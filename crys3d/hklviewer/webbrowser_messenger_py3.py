@@ -1,44 +1,14 @@
 from __future__ import absolute_import, division, print_function
 import traceback
-from libtbx.utils import Sorry, to_str
-import threading, sys
-import os.path, time
+from libtbx.utils import to_str
+import threading
+import time
 
 import struct
 import asyncio
-from websockets.legacy import server
-from typing import Optional
-from websockets.exceptions import (
-  ConnectionClosed,
-  ConnectionClosedError,
-  ConnectionClosedOK,
-)
-
-class MyWebSocketServerProtocol(server.WebSocketServerProtocol):
-  def __init__(self, *args, **kwargs):
-    self.client_connected = None
-    self.onconnect = None
-    self.ondisconnect = None
-    self.onlostconnect = None
-    super().__init__(*args, max_size=100000000) # allow for saving 100Mb size images
-  def connection_open(self) -> None:
-    #print("In connection_open()")
-    self.client_connected = self.local_address
-    if self.onconnect:
-      self.onconnect(self.client_connected)
-    super().connection_open()
-  def connection_lost(self, exc: Optional[Exception]) -> None:
-    #print("In connection_lost()")
-    self.client_connected = None
-    if self.onlostconnect and hasattr(self, "close_code"):
-      self.onlostconnect(self.client_connected, self.close_code, self.close_reason)
-    super().connection_lost(exc)
-  def connection_closed_exc(self) -> ConnectionClosed:
-    #print("In connection_closed_exc()")
-    self.client_connected = None
-    if self.ondisconnect:
-      self.ondisconnect(self.client_connected, self.close_code, self.close_reason)
-    return super().connection_closed_exc()
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+from websockets.protocol import State
 
 lock_timeout = 2
 
@@ -74,12 +44,19 @@ class WBmessenger(object):
   def start_server_loop(self):
     #time.sleep(10)
     self.mprint("HKLviewerWebSockServerThread started", verbose=1)
-    self.websockeventloop.run_until_complete(self.server)
+    self.websockeventloop.run_until_complete(self._start_websocket_server())
     self.mprint("websocket server is listening", verbose=1)
     self.listening_sem.release()
     self.mprint("WBmessenger released listening_sem", verbose="threadingmsg")
     self.websockeventloop.run_forever()
     self.mprint("websockeventloop has run forever", verbose=1)
+
+
+  async def _start_websocket_server(self):
+    self.server = await serve(
+      self.WebSockHandler, 'localhost', self.websockport,
+      max_size=100000000, # allow for saving 100Mb size images
+    )
 
 
   def StartWebsocket(self):
@@ -97,10 +74,6 @@ class WBmessenger(object):
           logger.setLevel(logging.DEBUG)
           logger.addHandler(logging.StreamHandler())
 
-      self.server = server.serve(self.WebSockHandler, 'localhost',
-                                      self.websockport, #ssl=ssl_context,
-                                      create_protocol=MyWebSocketServerProtocol,
-                                      )
       self.mprint("Starting websocket server on port %s" %str(self.websockport), verbose=1)
       # run_forever() blocks execution so put in a separate thread
       self.wst = threading.Thread(target=self.start_server_loop, name="HKLviewerWebSockServerThread" )
@@ -110,8 +83,6 @@ class WBmessenger(object):
                                                      name="WebsocketClientMessageThread")
       self.websocketclientmsgthrd.daemon = True # ensure thread dies whenever program terminates through sys.exit()
       self.websocketclientmsgthrd.start()
-      if not self.server:
-        raise Sorry("Could not connect to web browser")
     except Exception as e:
       self.mprint( to_str(e) + "\n" + traceback.format_exc(limit=10), verbose=0)
 
@@ -123,30 +94,33 @@ class WBmessenger(object):
     self.websockeventloop.stop()
 
 
-  async def WebSockHandler(self, mywebsock, path):
+  async def WebSockHandler(self, mywebsock):
     # invoked only when a new websocket client (the browser) is waiting to connect
     self.mprint("Pending websocket client wanting to connect", verbose=1)
-    if hasattr(self.mywebsock, "state") and self.mywebsock.state == 2 \
+    if self.mywebsock is not None and self.mywebsock.state is State.OPEN \
                                         and self.websockclient is not None:
       await self.mywebsock.wait_closed()
     if self.websockclient is not None or self.ishandling:
       await asyncio.sleep(0.5)
       return
     self.ishandling = True
-    mywebsock.onconnect = self.OnConnectWebsocketClient
-    self.OnConnectWebsocketClient(mywebsock.client_connected)
-    mywebsock.ondisconnect = self.OnDisconnectWebsocketClient
-    mywebsock.onlostconnect = self.OnLostConnectWebsocketClient
     self.mywebsock = mywebsock
+    self.OnConnectWebsocketClient(mywebsock.remote_address)
     getmsgtask = asyncio.ensure_future(self.ReceiveMsgQueue())
     sendmsgtask = asyncio.ensure_future(self.SendMsgQueue())
-    done, pending = await asyncio.wait( [getmsgtask, sendmsgtask],
-      return_when=asyncio.FIRST_COMPLETED,
-    )
-    for task in pending:
-      task.cancel()
-    self.mprint("Exiting WebSockHandler", verbose=1)
-    self.ishandling = False
+    try:
+      done, pending = await asyncio.wait(
+        [getmsgtask, sendmsgtask],
+        return_when=asyncio.FIRST_COMPLETED,
+      )
+      for task in pending:
+        task.cancel()
+    finally:
+      self.mprint("Exiting WebSockHandler", verbose=1)
+      self.OnLostConnectWebsocketClient(
+        mywebsock.remote_address, mywebsock.close_code, mywebsock.close_reason)
+      self.mywebsock = None
+      self.ishandling = False
 
 
   async def ReceiveMsgQueue(self):
@@ -154,7 +128,7 @@ class WBmessenger(object):
       await asyncio.sleep(self.sleeptime)
       if self.was_disconnected in [4242, # reload
                                     4241, # javascriptcleanup
-                                    1006, # WebSocketServerProtocol.close_code is absent
+                                    1006, # abnormal closure
                                     1001, # normal exit
                                     1005,
                                     1000
@@ -162,12 +136,14 @@ class WBmessenger(object):
         await self.mywebsock.wait_closed()
         self.mprint("ReceiveMsgQueue shutdown", verbose=1)
         return # shutdown
-      if self.websockclient is None or self.mywebsock.client_connected is None:
+      if self.websockclient is None or self.mywebsock is None:
         await asyncio.sleep(self.sleeptime)
         continue
       message = ""
       try: # use EAFP rather than LBYL style with websockets
         message = await self.mywebsock.recv()
+      except ConnectionClosed:
+        return
       except Exception as e:
         if self.was_disconnected != 4242:
           self.mprint( to_str(e) + "\n" + traceback.format_exc(limit=10), verbose=1)
@@ -197,7 +173,7 @@ class WBmessenger(object):
         await asyncio.sleep(self.sleeptime)
         if self.was_disconnected in [4242, # reload
                                       4241, # javascriptcleanup
-                                      1006, # WebSocketServerProtocol.close_code is absent
+                                      1006, # abnormal closure
                                       1001, # normal exit
                                       1005,
                                       1000
@@ -257,14 +233,6 @@ class WBmessenger(object):
     self.ishandling = False
 
 
-  def OnDisconnectWebsocketClient(self, client, close_code, close_reason):
-    msg =  "Browser disconnected %s, code %s, reason: %s" %(str(self.websockclient), close_code, close_reason)
-    self.mprint(msg , verbose=1 )
-    self.was_disconnected = close_code
-    self.websockclient = None
-    self.ishandling = False
-
-
   async def send_msg_to_browser(self, msgtype, msg="", binary=False):
     message = u"" + msgtype + self.msgdelim + str(msg)
     nwait = 0.0
@@ -283,7 +251,7 @@ class WBmessenger(object):
         self.was_disconnected = 1005
         #break
         return False
-    if self.browserisopen and self.websockclient is not None or self.mywebsock.client_connected is not None:
+    if self.mywebsock is not None and self.mywebsock.state is State.OPEN:
       try: # use EAFP rather than LBYL style with websockets
         if not binary:
           await self.mywebsock.send( message )
