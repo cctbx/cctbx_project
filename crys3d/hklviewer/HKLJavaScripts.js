@@ -130,6 +130,40 @@ function sleep(ms) {
 }
 
 
+function parseNumberArray(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  }
+  catch (err) {
+    throw new Error("Invalid numeric array: " + err.message);
+  }
+  if (!Array.isArray(value))
+    throw new Error("Expected an array");
+  return value;
+}
+
+
+function parseVector3Text(text) {
+  let numbers = text.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/g);
+  if (numbers == null || numbers.length != 3)
+    throw new Error("Expected a three-number vector");
+  let vector = numbers.map(parseFloat);
+  if (vector.some(Number.isNaN))
+    throw new Error("Vector contains an invalid number");
+  return vector;
+}
+
+
+async function waitForAutoview(timeoutMs=5000) {
+  let elapsed = 0;
+  while (isAutoviewing && elapsed < timeoutMs) {
+    await sleep(100);
+    elapsed += 100;
+  }
+}
+
+
 function createElement(name, properties, style, fsize=10)
 {
 // utility function used in for loop over colourgradvalarray
@@ -729,7 +763,7 @@ var radiiarray; // global for the binary data that are sent after receiving the 
 var ttipids; // global for the binary data that are sent after receiving the AddHKLTTipIds message
 var iswireframe = false;
 
-function onMessage(e)
+async function onMessage(e)
 {
   let c,
     si;
@@ -830,9 +864,9 @@ function onMessage(e)
 
     if (msgtype === "DisplayTooltips")
     {
-      let displaytooltips = val[0];
+      let tooltipSetting = val[0];
       stage.signals.hovered.removeAll();
-      if (displaytooltips == "hover")
+      if (tooltipSetting == "hover")
         stage.signals.hovered.add( HoverPickingProxyfunc );
     }
 
@@ -840,8 +874,9 @@ function onMessage(e)
     {
       if (ttipid != "")
       {
-        current_ttip = eval(datval[1]).split("\n\n")[0];
-        current_ttip_ids = eval(datval[1]).split("\n\n")[1];
+        let tooltipParts = datval[1].split("\n\n");
+        current_ttip = tooltipParts[0];
+        current_ttip_ids = tooltipParts[1];
 
 	      tooltip.innerText = current_ttip;
         tooltip.style.bottom = canvaspos.y + 7 + "px";
@@ -1107,10 +1142,7 @@ function onMessage(e)
 
     if (msgtype === "RotateStage")
     { // rotate stage and its components
-      while (isAutoviewing)
-      {
-        sleep(100);
-      }
+      await waitForAutoview();
 
       WebsockSendMsg('Rotating stage ');
 
@@ -1166,7 +1198,7 @@ function onMessage(e)
 
       let sm = new Float32Array(9);
       let m4 = new NGL.Matrix4();
-      stm4 = stage.viewerControls.getOrientation().elements;
+      let stm4 = stage.viewerControls.getOrientation().elements;
 
       for (let j = 0; j < 9; j++)
         sm[j] = parseFloat(val[j]);
@@ -1314,15 +1346,15 @@ function onMessage(e)
     if (msgtype === "DefineHKL_Axes")
     {
       let strarrs = datval[1].split("\n\n");
-      let hstart = eval(strarrs[0]);
-      let hend = eval(strarrs[1]);
-      let kstart = eval(strarrs[2]);
-      let kend = eval(strarrs[3]);
-      let lstart = eval(strarrs[4]);
-      let lend = eval(strarrs[5]);
-      let hlabelpos = eval(strarrs[6]);
-      let klabelpos = eval(strarrs[7]);
-      let llabelpos = eval(strarrs[8]);
+      let hstart = parseVector3Text(strarrs[0]);
+      let hend = parseVector3Text(strarrs[1]);
+      let kstart = parseVector3Text(strarrs[2]);
+      let kend = parseVector3Text(strarrs[3]);
+      let lstart = parseVector3Text(strarrs[4]);
+      let lend = parseVector3Text(strarrs[5]);
+      let hlabelpos = parseVector3Text(strarrs[6]);
+      let klabelpos = parseVector3Text(strarrs[7]);
+      let llabelpos = parseVector3Text(strarrs[8]);
 
       DefineHKL_Axes(hstart, hend, kstart, kend, 
                  lstart, lend, hlabelpos, klabelpos, llabelpos)
@@ -1419,7 +1451,6 @@ function onMessage(e)
       WebsockSendMsg('JavaScriptCleanUpDone:\nDestroying JavaScript objects');
       socket_intentionally_closed = true;
       mysocket.close(4241, 'Cleanup done');
-      document = null;
     }
 
     if (msgtype === "PrintInformation") {
@@ -1482,7 +1513,7 @@ function onMessage(e)
       let msg = datval[1].split("\n\n");
       millerlabel = msg[0];
       fomlabel = msg[1];
-      colourgradvalarrays = eval(msg[2]);
+      colourgradvalarrays = parseNumberArray(msg[2]);
       MakeColourChart();
       RenderRequest();
     }
@@ -1567,14 +1598,14 @@ function onMessage(e)
         columnSelect.remove(); 
 
       let msg = datval[1].split("\n\n");
-      let columnSelect = createElement("select", {
+      columnSelect = createElement("select", {
         onchange: function (e)
         {
           WebsockSendMsg('SelectedBrowserDataColumnComboBox: ' + e.target.value);
         },
       }, { top: "25px", right: "10px", width: "130px", position: "absolute" }, fsize = fontsize);
 
-      for (i = 0; i < msg.length - 1; i++) // last element is index of currently selected item
+      for (let i = 0; i < msg.length - 1; i++) // last element is index of currently selected item
       {
         labelval = msg[i].split("\n");
         columnSelect.add(createElement("option", { text: labelval[0], value: labelval[1] }, fsize = fontsize));
@@ -2238,7 +2269,7 @@ function MakePlusMinusButtons() {
   },
     {
     bottom: pmbottom.toString() + "px", left: pmleft.toString() + "px",
-        width: btnwidth.toString + "px", position: "absolute", fontWeight: "700" // bold font
+        width: btnwidth.toString() + "px", position: "absolute", fontWeight: "700" // bold font
     }, fontsize);
   addElement(PlusBtn);
 
@@ -2252,7 +2283,7 @@ function MakePlusMinusButtons() {
     },
   }, {
       bottom: pmbottom.toString() + "px", left: left2.toString() + "px",
-      width: btnwidth.toString + "px", position: "absolute", fontWeight: "700" // bold font
+      width: btnwidth.toString() + "px", position: "absolute", fontWeight: "700" // bold font
   }, fontsize);
   addElement(MinusBtn);
 };
@@ -2274,7 +2305,7 @@ function MakeButtons() {
         }
       );
     },
-  }, { bottom: "10px", left: "10px", width: btnwidth.toString + "px", position: "absolute" }, fontsize);
+  }, { bottom: "10px", left: "10px", width: btnwidth.toString() + "px", position: "absolute" }, fontsize);
   addElement(ResetViewBtn);
 
   if (StopAnimateBtn != null)
@@ -2290,7 +2321,7 @@ function MakeButtons() {
         AnimateRotation(animaaxis, animatheta);
       WebsockSendMsg('ToggleAnimation');
     },
-  }, { bottom: "10px", left: leftoffset.toString() + "px", width: btnwidth.toString + "px", position: "absolute" }, fontsize);
+  }, { bottom: "10px", left: leftoffset.toString() + "px", width: btnwidth.toString() + "px", position: "absolute" }, fontsize);
   addElement(StopAnimateBtn);
   StopAnimateBtn.style.display = "None";
 }

@@ -15,6 +15,7 @@ import threading, math, sys, cmath
 from crys3d.hklviewer.webbrowser_messenger_py3 import WBmessenger
 
 import os.path, time, copy, re, io, subprocess, atexit
+import json
 import libtbx
 import webbrowser, tempfile
 from six.moves import range
@@ -806,12 +807,12 @@ class HKLview_3d:
 
   def GetTooltipOnTheFly(self, id, sym_id, anomalous=False):
     rothkl, hkl = self.get_rothkl_from_IDs(id, sym_id)
-    spbufttip = '\'HKL: [%d,%d,%d]' %(rothkl[0], rothkl[1], rothkl[2])
+    spbufttip = 'HKL: [%d,%d,%d]' %(rothkl[0], rothkl[1], rothkl[2])
     if rothkl != hkl: # then show the original hkl before P1 or anomalous expansion
       spbufttip += ', (asu): [%d,%d,%d]' %(hkl[0], hkl[1], hkl[2])
     # resolution and Angstrom character for javascript
-    spbufttip += '\\ndres: %s \'+ String.fromCharCode(197) +\'' \
-      %str(roundoff(self.miller_array.unit_cell().d(hkl), 2) )
+    spbufttip += '\ndres: %s %s' %(
+      str(roundoff(self.miller_array.unit_cell().d(hkl), 2)), chr(197))
     for tablerow,proc_array in enumerate(self.proc_arrays):
       if not self.include_tooltip_lst[tablerow]:
         continue
@@ -839,17 +840,16 @@ class HKLview_3d:
             phase = 42.4242
           # Cast negative degrees to equivalent positive degrees
           phase = phase % 360.0
-        spbufttip +="\\n" + proc_array.info().label_string() + ': '
+        spbufttip += "\n" + proc_array.info().label_string() + ': '
         if proc_array.is_complex_array():
           spbufttip += str(roundoff(ampl, 2)) + ", " + str(roundoff(phase, 2)) + \
-            "\'+ String.fromCharCode(176) +\'" # degree character for javascript
+            chr(176)
         elif sigvals:
           sigma = sigvals[i]
           spbufttip += str(roundoff(datval, 2)) + ", " + str(roundoff(sigma, 2))
         else:
           spbufttip += str(roundoff(datval, 2))
-    spbufttip += '\\n\\n%d,%d' %(id, sym_id) # compared by the javascript
-    spbufttip += '\''
+    spbufttip += '\n\n%d,%d' %(id, sym_id) # compared by the javascript
     return spbufttip
 
 
@@ -2850,7 +2850,14 @@ in the space group %s\nwith unit cell %s""" \
 
 
   def MakeColourChart(self, label, fomlabel, colourgradarray):
-    msg = "%s\n\n%s\n\n%s" %(label, fomlabel, str(colourgradarray) )
+    serialisable_array = [
+      #[float(value) for value in row]
+      [value for value in row]
+      for row in colourgradarray
+    ]
+    msg = "%s\n\n%s\n\n%s" %(
+      label, fomlabel, json.dumps(colourgradarray))
+      #label, fomlabel, json.dumps(serialisable_array))
     self.AddToBrowserMsgQueue("MakeColourChart", msg )
 
 
