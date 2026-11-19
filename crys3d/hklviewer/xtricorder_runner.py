@@ -4,6 +4,7 @@ from libtbx.utils import Sorry
 import os
 import os.path
 import sys
+import subprocess
 
 def redirect_stdout_to_file(file_path):
     """
@@ -25,7 +26,6 @@ def redirect_stdout_to_file(file_path):
         sys.exit(1)
 
 
-
 def external_cmd(parent, master_phil, firstpart):
   from phasertng.scripts import xtricorder
   # Provide a temp directory for xtricorder in current working directory and replace any
@@ -35,37 +35,46 @@ def external_cmd(parent, master_phil, firstpart):
   from pathlib import PurePath
 
   logfname = firstpart + "_xtricorder.log"
-  original_stdout_fd = os.dup(sys.stdout.fileno())
-  redirect_stdout_to_file( logfname )
 
   tempdir = PurePath(os.path.join( os.getcwd(), "HKLviewerXtricorder")).as_posix() + str(random.randrange(100000))
   os.mkdir(tempdir)
   parent.hklin =  firstpart + "_xtricorder.mtz"
   tabname = "Xtricorder"
-  (retobj) = xtricorder.xtricorder(
-  r'''phasertng {
-              hklin.filename = "%s"
-              reflections.wavelength = 1.0
-              suite.store = logfile
-              suite.level = logfile
-              mtzout = "%s"
-              suite.database = "%s"
-            }
+  philstr =   r'''phasertng {
+    hklin.filename = "%s"
+    reflections.wavelength = 1.0
+    suite.store = logfile
+    suite.level = logfile
+    mtzout = "%s"
+    suite.database = "%s"
+  }
   ''' %(parent.loaded_file_name, parent.hklin, tempdir)
-  )
-  # reset stdout from logfname
-  os.dup2(original_stdout_fd, sys.stdout.fileno())
-  os.close(original_stdout_fd)
 
-  retval = retobj.exit_code()
-  errormsg = retobj.error_type() + " error, " + retobj.error_message()
+  philfname = tempdir + "/philstr.txt"
+  with open( philfname, "w") as f:
+      f.write(philstr)
+
+  compl_ret = subprocess.run([r"C:\Users\oeffner\Work\PhenixVoyager\build\bin\phasertng.xtricorder.bat", 
+                              philfname], 
+                             check=True, 
+                             text=True, 
+                             input="\n",
+                             capture_output=True,
+                             cwd=tempdir
+                             )
+
+  with open(logfname, "w") as f:
+      f.write( compl_ret.stdout)
+
+  parent.mprint( compl_ret.stdout)
+  retval = compl_ret.returncode
+  errormsg = compl_ret.stderr
+
   import shutil
-  mtzs = retobj.get_filenames(["mtz"])
-  if len(mtzs):
+  if os.path.exists(parent.hklin):
     parent.update_from_philstr("openfilename=" + parent.hklin) # resets all PHIL parameters
     parent.params.external_cmd = "runXtricorder" # allow this PHIL parameter to be shown
     parent.currentphil = master_phil.format(python_object=parent.params)
-
   else:
     raise Sorry("Could not find the mtz file from running Xtricorder")
 
