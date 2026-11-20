@@ -405,6 +405,8 @@ def test_bicarbonate():
     names, description = run(f'tst_reduce2_metal_acid_bct_{k}',
       bct_metal_str(metal, distance))
     assert (3, 'HO3') in names, (metal, distance, sorted(names))
+    assert 'Phenol, enol or N-OH H' not in description, (metal, distance,
+      description)
     lines = description.splitlines()
     if distance > 2.43:
       assert (1, 'HO3') in names, (metal, distance, sorted(names))
@@ -487,10 +489,9 @@ def test_altloc_of_bound_o():
   assert SUPPLIED not in description, description
 
 def test_phenol_not_an_acid():
-  '''A Tyr OH on Zn keeps HH: the ring C carries no second O, so it is not
-  an acid centre'''
+  '''A Tyr OH on Zn is not listed with the acids: the ring C carries no
+  second O, so it is not an acid centre'''
   names, description = run('tst_reduce2_metal_acid_tyr_zn', pdb_tyr_zn)
-  assert (61, 'HH') in names, sorted(names)
   assert NOT_PLACED not in description.splitlines(), description
 
 def test_supplied_h_kept():
