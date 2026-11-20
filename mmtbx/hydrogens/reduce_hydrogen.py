@@ -1272,7 +1272,7 @@ def get_output_crystal_symmetry(model):
 # ==============================================================================
 # H on atoms bound to metals: thiols and selenols (A4), backbone amide N and
 # T/U N3 (A5), primary amines, acids, phenols (also enols and N-OH),
-# alcohols, O-H bridging two metals, sulfonamide N
+# alcohols, O-H bridging two metals, sulfonamide N, azolium N
 
 # The metals, and As and Sb, which bind Cys thiolate as As(III) and Sb(III).
 # Membership makes an atom a coordination candidate only.
@@ -1358,7 +1358,7 @@ BRIDGING_H_SUPPLIED_NOTE = ('kept as supplied; O-H bridging two metals are '
   'usually deprotonated')
 
 METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N, '
-  'thymine/uracil N3 and sulfonamide N bound to metals are usually '
+  'thymine/uracil N3, sulfonamide and azolium N bound to metals are usually '
   'deprotonated')
 
 # thymine/uracil residues whose N3 carries H3
@@ -1517,7 +1517,7 @@ class metal_h_sites(object):
                        contacts, proxy,
                        sites: group_args(key, contacts, occ by altloc))
   reported: group_args(i_h, i_x, contacts) of the candidates not judged,
-            with counted contacts
+            with counted contacts, and of the sites prefer_kept() moves here
   '''
   metals = METAL_ELEMENTS
   window = THIOL_METAL_WINDOW
@@ -1545,7 +1545,7 @@ class metal_h_sites(object):
   def prefer_kept(self, kept):
     '''
     Let the verdicts agree with the H that stay anyway; a subclass may move
-    its verdicts, none by default.
+    its verdicts or move a site to reported, none by default.
 
     Parameters
     ----------
@@ -2224,12 +2224,14 @@ def residue_is_amino_acid(resname, mon_lib_srv):
 class metal_nh_sites(metal_h_sites):
   '''
   N-H bound to metals (A5): backbone amide N with a preceding residue,
-  thymine/uracil N3 and sulfonamide N are judged (covered: deprotonated).
-  Deprotonation takes one H per conformer, the last in atom order or, when
-  that one stays anyway, another of that N (prefer_kept()), and only off an
-  N that carries all its H (three less its heavy neighbours): a primary
-  sulfonamide keeps one (R-SO2-NH-), and an N that already lost its H is
-  reported only. Other N with H, not His ring N, are reported only. Metals:
+  thymine/uracil N3, sulfonamide N and azolium N are judged (covered:
+  deprotonated). Deprotonation takes one H per conformer, the last in atom
+  order or, when that one stays anyway, another of that N (prefer_kept()),
+  and only off an N that carries all its H (three less its heavy
+  neighbours): a primary sulfonamide keeps one (R-SO2-NH-), and an N that
+  already lost its H is reported only. The N-H of an azole that another N of
+  its ring could carry (is_azole_n()) is unresolved: the other tautomer, or
+  an anion. Other N with H, not His ring N, are reported only. Metals:
   NH_METAL_ELEMENTS; a sulfonamide N counts within ACID_METAL_WINDOW (in
   small-molecule structures 1 of 528 sulfonamide N that close to a metal
   carries all its H), but past THIOL_METAL_WINDOW not a metal within that
@@ -2243,9 +2245,16 @@ class metal_nh_sites(metal_h_sites):
   def __init__(self, model, crystal_symmetry=None):
     self._mon_lib_srv = model.get_mon_lib_srv()
     self._amino_acid = {}
+    self._unsaturated = {}
+    self._positive = {}
     # the N that count within ACID_METAL_WINDOW
     self._acid_window_n = set()
+    # the H of the candidates of class 'azole'
+    self._azole_h = set()
     metal_h_sites.__init__(self, model, crystal_symmetry)
+    for site in self.h_sites:
+      if site.i_h in self._azole_h and site.verdict == self.covered:
+        site.verdict, site.reason = 'unresolved', 'tautomer'
 
   def _window(self, i_x):
     if i_x in self._acid_window_n: return ACID_METAL_WINDOW
@@ -2273,6 +2282,17 @@ class metal_nh_sites(metal_h_sites):
       if not on_o: result.append(c)
     return result
 
+  def unresolved_message(self, site):
+    if site.reason != 'tautomer':
+      return metal_h_sites.unresolved_message(self, site)
+    a = self.atoms
+    h, x = a[site.i_h], a[site.i_x]
+    return ('%s: %s is bound to %s and carries the only N-H of its ring; the '
+      'H belongs on another N of the ring (the other tautomer), or the ring '
+      'is an anion. %s was added using the default %s state; review this '
+      'site.' % (_atom_label(h), x.name.strip(), _atom_label(a[site.i_metal]),
+      h.name.strip(), self.state))
+
   def is_amino_acid(self, resname):
     # residue_is_amino_acid(), cached per name
     resname = resname.strip()
@@ -2287,14 +2307,120 @@ class metal_nh_sites(metal_h_sites):
     return [atoms[j].occ for j in heavy.get(i_x, [])
             if atoms[j].parent().altloc == alt]
 
-  def n_class(self, atoms, heavy, i_n, i_h):
+  def is_azolium_n(self, atoms, heavy, h_on, i_n, h):
+    '''
+    Tell whether an N that carries H is an azolium N.
+
+    Azolium N: in a double, triple, aromatic or delocalized bond
+    (_unsaturated_atoms()), with two heavy neighbours joined by a path of at
+    most four bonds that avoids it (a ring of up to six atoms), all in the
+    conformer of the H; the ring has an N, this one included, with a positive
+    formal charge in the restraint dictionary (_positive_atoms()), or it is
+    five-membered and another of its N carries H.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+      The atoms of the model.
+    heavy : dict
+      The non-metal heavy neighbours (bond restraints) of each atom, i_seq to
+      list of i_seq.
+    h_on : dict
+      The H on each atom, i_seq to list of i_seq.
+    i_n : int
+      The i_seq of the N.
+    h : iotbx.pdb.hierarchy.atom
+      An H on the N; only atoms in its conformer count.
+
+    Returns
+    -------
+    bool
+    '''
+    n = atoms[i_n]
+    if n.name.strip() not in _unsaturated_atoms(n.parent().resname,
+        self._mon_lib_srv, self._unsaturated): return False
+    for ring in self._rings(atoms, heavy, i_n, h):
+      for k in [i_n] + ring:
+        if _atom_element(atoms[k]) != 'N': continue
+        if atoms[k].name.strip() in _positive_atoms(
+            atoms[k].parent().resname, self._mon_lib_srv, self._positive):
+          return True
+        if k == i_n or len(ring) != 4: continue
+        for l in h_on.get(k, []):
+          if _compatible(atoms[l], h): return True
+    return False
+
+  def is_azole_n(self, atoms, heavy, h_on, i_n, h):
+    '''
+    Tell whether the H of an azole N could sit on another N of its ring.
+
+    Such an N (the other tautomer exists): in a double, triple, aromatic or
+    delocalized bond (_unsaturated_atoms()), in a five-membered ring with
+    another N that carries no H and has two heavy neighbours, all in the
+    conformer of the H. No azolium N (is_azolium_n()), which is asked
+    first.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+      The atoms of the model.
+    heavy : dict
+      The non-metal heavy neighbours (bond restraints) of each atom, i_seq to
+      list of i_seq.
+    h_on : dict
+      The H on each atom, i_seq to list of i_seq.
+    i_n : int
+      The i_seq of the N.
+    h : iotbx.pdb.hierarchy.atom
+      An H on the N; only atoms in its conformer count.
+
+    Returns
+    -------
+    bool
+    '''
+    n = atoms[i_n]
+    if n.name.strip() not in _unsaturated_atoms(n.parent().resname,
+        self._mon_lib_srv, self._unsaturated): return False
+    for ring in self._rings(atoms, heavy, i_n, h):
+      if len(ring) != 4: continue
+      for k in ring:
+        if _atom_element(atoms[k]) != 'N': continue
+        if any(_compatible(atoms[l], h) for l in h_on.get(k, [])): continue
+        nb = set(_residue_atom(atoms[j]) for j in heavy.get(k, [])
+                 if _compatible(atoms[j], h))
+        if len(nb) == 2: return True
+    return False
+
+  def _rings(self, atoms, heavy, i_n, h):
+    # the rings of up to six atoms through the N i_n in the conformer of
+    # the H h, each as its other atoms from one heavy neighbour of the N to
+    # the other; none unless the N has two heavy neighbours
+    nb = {}
+    for j in heavy.get(i_n, []):
+      if _compatible(atoms[j], h): nb[_residue_atom(atoms[j])] = j
+    if len(nb) != 2: return []
+    start, end = list(nb.values())
+    rings, paths = [], [[start]]
+    while paths:
+      path = paths.pop()
+      if path[-1] == end:
+        rings.append(path)
+        continue
+      if len(path) == 5: continue
+      for k in heavy.get(path[-1], []):
+        if k != i_n and k not in path and _compatible(atoms[k], h):
+          paths.append(path + [k])
+    return rings
+
+  def n_class(self, atoms, heavy, h_on, i_n, i_h):
     '''
     The class of the N-H site (N i_n, H i_h): 'amide' (a peptide bond: N and
     the other residue amino acids, N bonded to the CA of its own residue and
     to the atom C of the other; no observed O needed), 'N3' (thymine/uracil
     N3), 'sulfonamide' (N bonded to an S that has two O bonded to nothing
-    else), 'his' (His ring N, left to the Optimizer) or 'other'. Neighbours:
-    only those compatible with the H's conformer.
+    else), 'his' (His ring N, left to the Optimizer), 'azolium'
+    (is_azolium_n()), 'azole' (is_azole_n()) or 'other'. Neighbours: only
+    those compatible with the H's conformer.
     '''
     n, h = atoms[i_n], atoms[i_h]
     ag = n.parent()
@@ -2313,6 +2439,10 @@ class metal_nh_sites(metal_h_sites):
           terminal_o.add(_residue_atom(atoms[k]))
       if len(terminal_o) >= 2:
         return 'sulfonamide'
+    if self.is_azolium_n(atoms, heavy, h_on, i_n, h):
+      return 'azolium'
+    if self.is_azole_n(atoms, heavy, h_on, i_n, h):
+      return 'azole'
     if name != 'N' or not self.is_amino_acid(resname):
       return 'other'
     own = ag.parent().memory_id()
@@ -2331,10 +2461,11 @@ class metal_nh_sites(metal_h_sites):
     for i_n, hs in h_on.items():
       if elements[i_n] != 'N': continue
       for i_h in hs:
-        kind = self.n_class(atoms, heavy, i_n, i_h)
+        kind = self.n_class(atoms, heavy, h_on, i_n, i_h)
         if kind == 'his': continue
         if kind == 'sulfonamide': self._acid_window_n.add(i_n)
-        judged = kind in ('amide', 'N3', 'sulfonamide')
+        judged = kind in ('amide', 'N3', 'sulfonamide', 'azolium', 'azole')
+        if kind == 'azole': self._azole_h.add(i_h)
         if judged:
           # deprotonation takes one H, the last of the conformer unless
           # prefer_kept() moves the verdict, off an N that carries all its H:
@@ -2352,7 +2483,8 @@ class metal_nh_sites(metal_h_sites):
     '''
     The H an N loses is one that does not stay anyway: the verdict of an H
     that stays moves to another H of that N in its conformer, reported until
-    then (metal_h_sites.prefer_kept()).
+    then; an azole N-H (is_azole_n()) that stays is reported only
+    (metal_h_sites.prefer_kept()).
     '''
     for site in self.h_sites:
       if site.verdict == 'not counted' or not kept(site): continue
@@ -2362,8 +2494,31 @@ class metal_nh_sites(metal_h_sites):
             _compatible(self.atoms[other.i_h], h)):
           site.i_h, other.i_h = other.i_h, site.i_h
           break
+    # an azole N-H that stays anyway is reported only
+    for site in [s for s in self.h_sites if s.i_h in self._azole_h]:
+      if site.verdict == 'not counted' or not kept(site): continue
+      self.h_sites.remove(site)
+      self.reported.append(group_args(i_h = site.i_h, i_x = site.i_x,
+        contacts = site.contacts))
 
 PRIMARY_AMINE = 'primary amine'
+
+def _positive_atoms(resname, mon_lib_srv, cache):
+  '''
+  Names of the atoms with a positive formal charge in the restraint
+  dictionary.
+  '''
+  resname = resname.strip()
+  if resname in cache: return cache[resname]
+  names = set()
+  try: cc = mon_lib_srv.get_comp_comp_id_direct(resname)
+  except Exception: cc = None
+  if cc is not None:
+    for a in cc.atom_list:
+      charge = a.formal_charge()
+      if charge is not None and charge > 0: names.add(a.atom_id.strip())
+  cache[resname] = names
+  return names
 
 def _unsaturated_atoms(resname, mon_lib_srv, cache):
   '''
@@ -3041,8 +3196,8 @@ METAL_PHENOL_NOT_PLACED = ('Phenol, enol or N-OH H not placed: the O is bound '
   'to a metal, taken as deprotonated')
 METAL_ALKOXIDE_NOT_PLACED = ('Alcohol H not placed: the O is bound to Ti, Zr, '
   'Hf, V, Mo or W, taken as alkoxide')
-METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3 '
-  'or sulfonamide N bound to a metal, taken as deprotonated')
+METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
+  'sulfonamide or azolium N bound to a metal, taken as deprotonated')
 # a neutral NH2 (orient_metal_bound_neutral_nh2()) with a metal of
 # AMINE_METAL_ELEMENTS this close to N but outside the coordination window
 # (metal_amine_sites) is turned with its lone pair at the metal too: an
@@ -3135,8 +3290,8 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
    'Alcohol O bound to Ti, Zr, Hf, V, Mo or W, taken as alkoxide', None,
    METAL_ALKOXIDE_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
-   'Backbone amide N, thymine/uracil N3 or sulfonamide N bound to a metal, '
-   'taken as deprotonated', None, METAL_NH_NOT_PLACED),
+   'Backbone amide N, thymine/uracil N3, sulfonamide or azolium N bound to '
+   'a metal, taken as deprotonated', None, METAL_NH_NOT_PLACED),
   ('metal_amine', 'metal-bound amine',
    'Metal-bound primary amine placed as NH2 (metal_bound_amines_as_nh2)',
    None, METAL_AMINE_CONVERTED),
@@ -4350,8 +4505,8 @@ class place_hydrogens():
     self.site_labels_bridging     = list()
     self.bridging_h_unresolved    = list()
     self.bridging_h_supplied_kept = list()
-    # the same for backbone amide N, T/U N3 and sulfonamide N bound to
-    # metals (metal_nh_sites), and the other N-H next to a metal, kept
+    # the same for backbone amide N, T/U N3, sulfonamide and azolium N bound
+    # to metals (metal_nh_sites), and the other N-H next to a metal, kept
     self.site_labels_metal_nh   = list()
     self.metal_nh_unresolved    = list()
     self.metal_nh_supplied_kept = list()
@@ -5682,11 +5837,11 @@ class place_hydrogens():
 
   def exclude_H_on_metal_bound_N(self):
     '''
-    A backbone amide N (with a preceding residue), a thymine/uracil N3 or a
-    sulfonamide N (one H of an NH2) bound to a metal of NH_METAL_ELEMENTS is
-    taken as deprotonated (A5): as exclude_H_on_metal_thiolates(), with
-    metal_nh_sites(). Other N-H next to such a metal (not His ring N) are
-    kept and listed.
+    A backbone amide N (with a preceding residue), a thymine/uracil N3, a
+    sulfonamide N (one H of an NH2) or an azolium N bound to a metal of
+    NH_METAL_ELEMENTS is taken as deprotonated (A5): as
+    exclude_H_on_metal_thiolates(), with metal_nh_sites(). Other N-H next to
+    such a metal (not His ring N) are kept and listed.
     '''
     self._exclude_H_at_metal_sites(metal_nh_sites, NH_METAL_ELEMENTS,
       self.site_labels_metal_nh, self.metal_nh_unresolved,
