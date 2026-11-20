@@ -1,8 +1,8 @@
 """reduce2: no H on a backbone amide N (with a preceding residue), a
-thymine/uracil N3 or a sulfonamide N bound to a metal (A5; a primary
-sulfonamide keeps one H). Alkali and alkaline-earth metals do not count;
-other N-H next to a metal are kept and listed; His ring N are left to the
-Optimizer. Same machinery as thiols (tst_reduce2_metal_thiol.py): window,
+thymine/uracil N3, a sulfonamide N or an azolium N bound to a metal (A5; a
+primary sulfonamide keeps one H). Alkali and alkaline-earth metals do not
+count; other N-H next to a metal are kept and listed; His ring N are left to
+the Optimizer. Same machinery as thiols (tst_reduce2_metal_thiol.py): window,
 symmetry, occupancy coverage, supplied H kept.
 """
 from __future__ import absolute_import, division, print_function
@@ -258,8 +258,201 @@ HETATM 4670  SBA 3QR A 302      -2.201   2.296  87.335  1.00  4.88           S
 END
 """
 
-NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3 or '
-  'sulfonamide N bound to a metal, taken as deprotonated')
+# 4PE3: imidazole A 402 N1 on Zn 407 (2.02 A; Zn occupancy 0.96 in 4PE3,
+# set to 1.00)
+pdb_4pe3 = """\
+CRYST1   79.072   97.938   35.788  90.00  90.00  90.00 P 21 21 2
+HETATM 4915  C2  IMD A 402       5.879  90.895  49.538  1.00 12.43           C
+HETATM 4916  C4  IMD A 402       8.044  91.155  49.329  1.00 14.02           C
+HETATM 4917  C5  IMD A 402       7.529  90.793  48.091  1.00 12.30           C
+HETATM 4918  N1  IMD A 402       6.185  90.618  48.249  1.00 11.41           N
+HETATM 4919  N3  IMD A 402       7.022  91.225  50.200  1.00 14.77           N
+HETATM 4943 ZN    ZN A 407       4.830  90.129  46.839  1.00 10.75          ZN
+END
+"""
+
+# the imidazolium restraints of the dictionary without formal charges
+cif_imd_no_charges = '''\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ IMD  IMD  '1H-imidazol-3-ium'  ligand  10  5  .  2022-03-22  2022-03-22  .
+
+data_comp_IMD
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ IMD N1 N NR15 0 -0.540 -13.5522 -13.4611 -0.3022
+ IMD C2 C CR15 0 0.256 -14.3651 -12.4983 -0.6994
+ IMD N3 N NR15 0 -0.539 -15.0541 -12.1022 0.3560
+ IMD C4 C CR15 0 -0.064 -14.6769 -12.8254 1.4555
+ IMD C5 C CR15 0 -0.064 -13.7222 -13.6904 1.0367
+ IMD HN1 H HNR5 0 0.463 -12.9018 -13.9458 -0.9065
+ IMD H2 H HCR5 0 0.361 -14.4495 -12.1073 -1.6988
+ IMD HN3 H HNR5 0 0.463 -15.7550 -11.3728 0.3425
+ IMD H4 H HCR5 0 0.332 -15.1107 -12.6694 2.4270
+ IMD H5 H HCR5 0 0.332 -13.1602 -14.4339 1.5729
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ IMD  N1  C2   aromatic  1.321  0.020  1.321
+ IMD  N1  C5   aromatic  1.369  0.020  1.369
+ IMD  N1  HN1  single    0.860  0.020  1.020
+ IMD  C2  N3   aromatic  1.321  0.020  1.321
+ IMD  C2  H2   single    0.930  0.020  1.080
+ IMD  N3  C4   aromatic  1.369  0.020  1.369
+ IMD  N3  HN3  single    0.860  0.020  1.020
+ IMD  C4  C5   aromatic  1.355  0.020  1.355
+ IMD  C4  H4   single    0.930  0.020  1.080
+ IMD  C5  H5   single    0.930  0.020  1.080
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ IMD  HN1  N1  C5  125.73  3.000
+ IMD  HN1  N1  C2  124.42  3.000
+ IMD  C5   N1  C2  109.85  3.000
+ IMD  H2   C2  N3  126.29  3.000
+ IMD  H2   C2  N1  126.30  3.000
+ IMD  N3   C2  N1  107.41  3.000
+ IMD  HN3  N3  C4  125.63  3.000
+ IMD  HN3  N3  C2  124.53  3.000
+ IMD  C4   N3  C2  109.84  3.000
+ IMD  H4   C4  C5  131.02  3.000
+ IMD  H4   C4  N3  122.53  3.000
+ IMD  C5   C4  N3  106.45  3.000
+ IMD  H5   C5  C4  130.98  3.000
+ IMD  H5   C5  N1  122.58  3.000
+ IMD  C4   C5  N1  106.44  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ IMD CONST_01 C4 N3 0 N1 0.00 0.0 0
+ IMD CONST_02 N3 C4 0 N1 0.00 0.0 0
+ IMD CONST_03 C4 C5 0 C2 0.00 0.0 0
+ IMD CONST_04 C5 C4 0 C2 0.00 0.0 0
+ IMD CONST_05 C5 N1 0 N3 0.00 0.0 0
+ IMD CONST_06 HN3 N3 0 N1 180.00 0.0 0
+ IMD CONST_07 H4 C4 0 N1 180.00 0.0 0
+ IMD CONST_08 H5 C5 0 C2 180.00 0.0 0
+ IMD CONST_09 HN1 N1 0 N3 180.00 0.0 0
+ IMD CONST_10 H2 C2 0 C4 180.00 0.0 0
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ IMD  plan-1  N1   0.020
+ IMD  plan-1  C2   0.020
+ IMD  plan-1  N3   0.020
+ IMD  plan-1  C4   0.020
+ IMD  plan-1  C5   0.020
+ IMD  plan-1  HN1  0.020
+ IMD  plan-1  H2   0.020
+ IMD  plan-1  HN3  0.020
+ IMD  plan-1  H4   0.020
+ IMD  plan-1  H5   0.020
+
+'''
+
+# 6MFL: OPV A 402 NAM on Fe 401 (2.14 A), a neutral imidazole with H2 on
+# NAM and none on NAO
+pdb_6mfl = """\
+CRYST1   37.762  137.055   56.208  90.00  90.02  90.00 P 1 21 1
+HETATM 8826 FE    FE A 401      -1.011  -6.350 -10.509  1.00 14.46          FE
+HETATM 8827  N   OPV A 402       1.335  -2.597 -10.595  1.00 15.78           N
+HETATM 8828  CA  OPV A 402       0.907  -1.218 -10.699  1.00 16.68           C
+HETATM 8829  C   OPV A 402      -0.504  -1.058 -10.087  1.00 13.05           C
+HETATM 8830  O   OPV A 402      -0.892  -1.690  -9.083  1.00 15.83           O
+HETATM 8831  CB  OPV A 402       0.517  -0.678 -12.125  1.00 19.64           C
+HETATM 8832  OG1 OPV A 402      -0.486   0.294 -11.814  1.00 18.45           O
+HETATM 8833  CG2 OPV A 402       1.659  -0.033 -12.954  1.00 16.15           C
+HETATM 8834  CAF OPV A 402       4.189  -6.615  -9.638  1.00 16.56           C
+HETATM 8835  CAG OPV A 402       3.113  -7.498  -9.853  1.00 14.03           C
+HETATM 8836  CAH OPV A 402       4.032  -5.221  -9.762  1.00 19.27           C
+HETATM 8837  CAI OPV A 402      -3.447  -4.494 -10.052  1.00 16.73           C
+HETATM 8838  CAJ OPV A 402      -2.195  -3.635 -11.659  1.00 17.79           C
+HETATM 8839  CAK OPV A 402      -3.309  -1.232 -12.004  1.00 12.10           C
+HETATM 8840  CAL OPV A 402      -2.824  -0.154 -10.995  1.00 14.39           C
+HETATM 8841  CAQ OPV A 402       2.562  -3.174 -10.208  1.00 14.72           C
+HETATM 8842  CAS OPV A 402       1.836  -6.991 -10.167  1.00 13.34           C
+HETATM 8843  CAT OPV A 402      -3.148  -2.639 -11.376  1.00 17.67           C
+HETATM 8844  CAU OPV A 402       1.669  -5.580 -10.293  1.00 13.11           C
+HETATM 8845  CAV OPV A 402       2.779  -4.676 -10.110  1.00 15.06           C
+HETATM 8846  NAM OPV A 402      -2.395  -4.759 -10.851  1.00 13.91           N
+HETATM 8847  NAO OPV A 402      -3.913  -3.204 -10.335  1.00 11.35           N
+HETATM 8848  NAY OPV A 402      -1.301  -0.128 -10.770  1.00 13.65           N
+HETATM 8849  OAB OPV A 402       3.454  -2.378  -9.858  1.00 17.85           O
+HETATM 8850  OAD OPV A 402       0.751  -7.789 -10.367  1.00 12.77           O
+HETATM 8851  OAE OPV A 402       0.459  -5.040 -10.656  1.00 10.90           O
+END
+"""
+
+# At the coordinates of the dictionary, the metal 2.05 A from the N on its
+# N-H line: 1-methylimidazolium N3 (charged in the dictionary) on Fe,
+# 2-aminopyridinium N1 (charged) on Zn
+pdb_1mz = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  1MZ A 201      20.677  20.014  19.991  1.00 20.00           N
+HETATM    2  C2  1MZ A 201      19.889  18.958  19.885  1.00 20.00           C
+HETATM    3  N3  1MZ A 201      18.635  19.376  19.914  1.00 20.00           N
+HETATM    4  C4  1MZ A 201      18.608  20.736  20.041  1.00 20.00           C
+HETATM    5  C5  1MZ A 201      19.899  21.141  20.090  1.00 20.00           C
+HETATM    6  CM1 1MZ A 201      22.130  19.990  20.000  1.00 20.00           C
+HETATM   10 FE    FE A 301      16.999  18.150  19.770  1.00 20.00          FE
+END
+"""
+
+pdb_2ap = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  2AP A 201      20.235  18.876  20.019  1.00 20.00           N
+HETATM    2  C2  2AP A 201      20.910  20.041  20.000  1.00 20.00           C
+HETATM    3  C3  2AP A 201      20.150  21.230  19.988  1.00 20.00           C
+HETATM    4  C4  2AP A 201      18.786  21.157  19.993  1.00 20.00           C
+HETATM    5  C5  2AP A 201      18.124  19.914  20.012  1.00 20.00           C
+HETATM    6  C6  2AP A 201      18.885  18.790  20.026  1.00 20.00           C
+HETATM    7  N   2AP A 201      22.233  20.030  19.999  1.00 20.00           N
+HETATM    8 ZN    ZN A 301      21.297  17.122  20.024  1.00 20.00          ZN
+END
+"""
+
+NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
+  'sulfonamide or azolium N bound to a metal, taken as deprotonated')
 UNRESOLVED = 'N-H placed at metal sites with unresolved protonation'
 SUPPLIED = 'Supplied N-H at metal sites'
 REPORTED = 'N-H next to a metal, not changed'
@@ -362,8 +555,8 @@ def test_supplied_kept():
     lines = description.splitlines()
     title = [l for l in lines if l.startswith(SUPPLIED)]
     assert title == [SUPPLIED + ': kept as supplied; backbone amide N, '
-      'thymine/uracil N3 and sulfonamide N bound to metals are usually '
-      'deprotonated'], lines
+      'thymine/uracil N3, sulfonamide and azolium N bound to metals are '
+      'usually deprotonated'], lines
     entries = section(description, title[0])
     assert entries[0].startswith('H   SER A 289  (N   SER A 289 - NI'), entries
     assert entries[1].startswith('H   HIS A 290  (N   HIS A 290 - NI'), entries
@@ -457,6 +650,53 @@ def test_sulfonamide():
   h, description, log = run('tst_reduce2_metal_nh_6gcy', pdb_6gcy)
   assert h_on(h, 302, 'NAZ') == [], h_on(h, 302, 'NAZ')
 
+def test_azolium():
+  '''Imidazolium on Zn (4PE3) loses HN1 on the bound N1 and keeps HN3, also
+  with restraints that carry no formal charges; the neutral imidazole of OPV
+  on Fe (6MFL) is no azolium: the dictionary's H2 on the bound NAM stays,
+  listed as unresolved, and on a rerun with the other N-H next to a metal,
+  also with the Fe at occupancy 0.5; 1-methylimidazolium on Fe and
+  2-aminopyridinium on Zn, charged in the dictionary, lose the H on the
+  bound N'''
+  h, description, log = run('tst_reduce2_metal_nh_4pe3', pdb_4pe3)
+  assert h_on(h, 402, 'N1') == [] and h_on(h, 402, 'N3') == ['HN3'], (
+    h_on(h, 402, 'N1'), h_on(h, 402, 'N3'))
+  assert section(description, NOT_PLACED) == ['HN1 IMD A 402  (N1  IMD A 402 '
+    '- ZN    ZN A 407 2.02 A (geometric))'], description
+  with open('tst_reduce2_metal_nh_imd.cif', 'w') as f:
+    f.write(cif_imd_no_charges)
+  h, description, log = run('tst_reduce2_metal_nh_4pe3_no_charges', pdb_4pe3,
+    ['tst_reduce2_metal_nh_imd.cif'])
+  assert h_on(h, 402, 'N1') == [] and h_on(h, 402, 'N3') == ['HN3'], (
+    h_on(h, 402, 'N1'), h_on(h, 402, 'N3'))
+  h, description, log = run('tst_reduce2_metal_nh_6mfl', pdb_6mfl)
+  assert NOT_PLACED not in description, description
+  assert h_on(h, 402, 'NAM') == ['H2'], h_on(h, 402, 'NAM')
+  lines = section(description, UNRESOLVED)
+  assert len(lines) == 1 and lines[0].startswith('H2  OPV A 402: NAM is '
+    'bound to FE    FE A 401 and carries the only N-H of its ring'), lines
+  assert REPORTED not in description, description
+  fe = [l for l in pdb_6mfl.splitlines(True) if l[12:16] == 'FE  ']
+  assert len(fe) == 1
+  half = pdb_6mfl.replace(fe[0], fe[0][:54] + '  0.50' + fe[0][60:])
+  h, description, log = run('tst_reduce2_metal_nh_6mfl_half', half)
+  for name in ('6mfl', '6mfl_half'):
+    with open(f'tst_reduce2_metal_nh_{name}_out.pdb') as f:
+      out = f.read()
+    for args in (['approach=optimize'], ['keep_existing_H=True']):
+      h, description, log = run(f'tst_reduce2_metal_nh_{name}_rerun', out,
+        args)
+      assert SUPPLIED not in description, (name, args, description)
+      assert section(description, REPORTED) == ['NAM OPV A 402 (H2)  (NAM '
+        'OPV A 402 - FE    FE A 401 2.14 A (geometric))'], (name, args,
+        description)
+  for name, pdb_str, n, h_name in (('1mz', pdb_1mz, 'N3', 'HN3'),
+      ('2ap', pdb_2ap, 'N1', 'HN1')):
+    h, description, log = run(f'tst_reduce2_metal_nh_{name}', pdb_str)
+    assert h_on(h, 201, n) == [], (name, h_on(h, 201, n))
+    lines = section(description, NOT_PLACED)
+    assert len(lines) == 1 and lines[0].startswith(h_name + ' '), (name, lines)
+
 def test_conformer_without_peptide_c():
   # Ser 289 H/A: Gly 288 C(A) and CA(A), an amide; H/B: no C of its
   # conformer bonded to N, kept and reported. His 290: Ser 289 C in A and B,
@@ -513,6 +753,7 @@ if __name__ == '__main__':
   test_partial_metal()
   test_ligand_n_kept()
   test_sulfonamide()
+  test_azolium()
   test_conformer_without_peptide_c()
   test_amino_acid_classification()
   test_peptide_without_o()
