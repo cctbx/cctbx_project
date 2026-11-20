@@ -1271,7 +1271,8 @@ def get_output_crystal_symmetry(model):
 
 # ==============================================================================
 # H on atoms bound to metals: thiols and selenols (A4), backbone amide N and
-# T/U N3 (A5), primary amines, acids, phenols (also enols and N-OH)
+# T/U N3 (A5), primary amines, acids, phenols (also enols and N-OH),
+# alcohols
 
 # The metals, and As and Sb, which bind Cys thiolate as As(III) and Sb(III).
 # Membership makes an atom a coordination candidate only.
@@ -1309,6 +1310,11 @@ PHENOLATE_METAL_ELEMENTS = METAL_ELEMENTS & frozenset((
 CATECHOL_MONOANION_METALS = METAL_ELEMENTS & frozenset(
   'MG MN FE CO NI CU ZN CD'.split())
 
+# alcohols bound to these (within ALKOXIDE_METAL_WINDOW) lose their H:
+# Ti(IV), Zr(IV), Hf(IV), V(IV/V) and Mo and W (IV-VI)
+ALKOXIDE_METAL_ELEMENTS = METAL_ELEMENTS & frozenset(
+  'TI ZR HF V MO W'.split())
+
 # images of one metal atom closer than this are one metal site
 METAL_SITE_IMAGE_DISTANCE = 2.0
 
@@ -1323,6 +1329,14 @@ THIOL_METAL_WINDOW = (-0.55, 0.25)
 # (Harding 2006, Acta Cryst. D62, 678)
 ACID_METAL_WINDOW = (-0.55, 0.55)
 
+# alcohol O-metal window for ALKOXIDE_METAL_ELEMENTS: in small-molecule
+# structures it holds 1026 of 1051 alkoxides on one of these metals (Mo 37
+# of 47) and 8 of 95 bonded neutral alcohols (Ti 2.05 and 2.08, V 2.02, Zr
+# 2.20 A, and one entry with four H misplaced at 1.80 A on V); a shorter
+# window misses more alkoxides than it spares alcohols. Homocitrate on the
+# Mo of FeMo-co (2.16-2.18 A) lies beyond it
+ALKOXIDE_METAL_WINDOW = (-0.55, -0.15)
+
 THIOL_H_SUPPLIED_NOTE = ('kept as supplied; thiols bound to metals are usually '
   'deprotonated')
 SELENOL_H_SUPPLIED_NOTE = ('kept as supplied; selenols bound to metals are '
@@ -1333,6 +1347,9 @@ ACID_H_SUPPLIED_NOTE = ('kept as supplied; acids bound to metals are '
 
 PHENOL_H_SUPPLIED_NOTE = ('kept as supplied; phenols, enols and N-OH bound to '
   'metals are usually deprotonated')
+
+ALKOXIDE_H_SUPPLIED_NOTE = ('kept as supplied; alcohols bound to Ti, Zr, Hf, '
+  'V, Mo or W are usually deprotonated')
 
 METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N and '
   'thymine/uracil N3 bound to metals are usually deprotonated')
@@ -2040,6 +2057,47 @@ class phenol_metal_sites(metal_h_sites):
     self._elements, self._heavy, self._h_on = elements, heavy, h_on
     return candidates
 
+class alkoxide_metal_sites(metal_h_sites):
+  '''
+  Alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+  Alcohol: an O with exactly one non-metal heavy neighbour (counted by
+  residue and atom name), a C in no double, triple, aromatic or delocalized
+  bond (_unsaturated_atoms()), in the bond restraints of the H site's
+  conformer, carrying that H. Covered: alkoxide. Metals:
+  ALKOXIDE_METAL_ELEMENTS, within ALKOXIDE_METAL_WINDOW. Contacts and verdicts
+  as in metal_h_sites.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The processed model.
+  crystal_symmetry : cctbx.crystal.symmetry, optional
+    The symmetry of the contacts; None: no symmetry.
+  '''
+  metals = ALKOXIDE_METAL_ELEMENTS
+  window = ALKOXIDE_METAL_WINDOW
+  covered = 'alkoxide'
+  state = 'alcohol'
+
+  def __init__(self, model, crystal_symmetry=None):
+    self._mon_lib_srv = model.get_mon_lib_srv()
+    self._unsaturated = {}
+    metal_h_sites.__init__(self, model, crystal_symmetry)
+
+  def _candidates(self, atoms, elements, heavy, h_on):
+    candidates = []
+    for i_o, hs in h_on.items():
+      if elements[i_o] != 'O': continue
+      for i_h in hs:
+        i_c = _one_heavy_neighbour(atoms, heavy, i_o, atoms[i_h])
+        if i_c is None or elements[i_c] != 'C': continue
+        c = atoms[i_c]
+        if c.name.strip() not in _unsaturated_atoms(c.parent().resname,
+            self._mon_lib_srv, self._unsaturated):
+          candidates.append((i_o, i_h, True))
+    return candidates
+
 def residue_is_amino_acid(resname, mon_lib_srv):
   '''
   The residue-name classes (common or modified amino acid); for other names
@@ -2657,6 +2715,36 @@ def metal_phenol_text(not_placed=(), unresolved=(), supplied=(), hint=None):
       f'{PHENOL_H_SUPPLIED_NOTE}')),
     not_placed, unresolved, supplied, hint)
 
+def metal_alkoxide_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  Write the report of alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+  Sites: alkoxide_metal_sites.
+
+  Parameters
+  ----------
+  not_placed : sequence of (str, str)
+    The H not placed, (label, contacts).
+  unresolved : sequence of str
+    The messages of the unresolved sites.
+  supplied : sequence of (str, str, str)
+    The supplied H kept (supplied_metal_h()), (label, contacts,
+    connectivity).
+  hint : str, optional
+    How to drop the supplied H.
+
+  Returns
+  -------
+  str
+    The report; '' if there is nothing to report.
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_ALKOXIDE_NOT_PLACED,
+    unresolved = 'Alcohol H placed at metal sites with unresolved protonation',
+    supplied = ('Supplied alcohol H at metal sites: '
+      f'{ALKOXIDE_H_SUPPLIED_NOTE}')),
+    not_placed, unresolved, supplied, hint)
+
 def metal_nh_text(not_placed=(), unresolved=(), supplied=(), reported=(),
                   hint=None):
   '''
@@ -2735,6 +2823,8 @@ METAL_ACID_NOT_PLACED = ('Acid H not placed: the acid is bound to a metal, '
   'taken as deprotonated')
 METAL_PHENOL_NOT_PLACED = ('Phenol, enol or N-OH H not placed: the O is bound '
   'to a metal, taken as deprotonated')
+METAL_ALKOXIDE_NOT_PLACED = ('Alcohol H not placed: the O is bound to Ti, Zr, '
+  'Hf, V, Mo or W, taken as alkoxide')
 METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N or thymine/uracil '
   'N3 bound to a metal, taken as deprotonated')
 # a neutral NH2 (orient_metal_bound_neutral_nh2()) with a metal of
@@ -2822,6 +2912,9 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
   ('metal_phenolate', 'metal phenolate',
    'Phenol, enol or N-OH O bound to a metal, taken as deprotonated', None,
    METAL_PHENOL_NOT_PLACED),
+  ('metal_alkoxide', 'metal alkoxide',
+   'Alcohol O bound to Ti, Zr, Hf, V, Mo or W, taken as alkoxide', None,
+   METAL_ALKOXIDE_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
    'Backbone amide N or thymine/uracil N3 bound to a metal, taken as '
    'deprotonated', None, METAL_NH_NOT_PLACED),
@@ -4030,6 +4123,10 @@ class place_hydrogens():
     self.site_labels_phenolate  = list()
     self.phenol_h_unresolved    = list()
     self.phenol_h_supplied_kept = list()
+    # and for alcohols bound to metals (alkoxide_metal_sites)
+    self.site_labels_alkoxide     = list()
+    self.alkoxide_h_unresolved    = list()
+    self.alkoxide_h_supplied_kept = list()
     # the same for backbone amide N and T/U N3 bound to metals
     # (metal_nh_sites), and the other N-H next to a metal, kept
     self.site_labels_metal_nh   = list()
@@ -4342,6 +4439,7 @@ class place_hydrogens():
     self.exclude_H_on_metal_thiolates()
     self.exclude_H_on_metal_acids()
     self.exclude_H_on_metal_phenolates()
+    self.exclude_H_on_metal_alkoxides()
     self.exclude_H_on_metal_bound_N()
     if self.metal_bound_amines_as_nh2:
       self.convert_metal_bound_amines()
@@ -5331,6 +5429,18 @@ class place_hydrogens():
       phenol_metal_sites.metals, self.site_labels_phenolate,
       self.phenol_h_unresolved, self.phenol_h_supplied_kept,
       cause='metal_phenolate')
+
+  def exclude_H_on_metal_alkoxides(self):
+    '''
+    Remove the H that reduce2 built on alcohols on Ti, Zr, Hf, V, Mo or W.
+
+    An alcohol (alkoxide_metal_sites()) bound to Ti, Zr, Hf, V, Mo or W is
+    taken as an alkoxide: as exclude_H_on_metal_thiolates().
+    '''
+    self._exclude_H_at_metal_sites(alkoxide_metal_sites,
+      ALKOXIDE_METAL_ELEMENTS, self.site_labels_alkoxide,
+      self.alkoxide_h_unresolved, self.alkoxide_h_supplied_kept,
+      cause='metal_alkoxide')
 
   def exclude_H_on_metal_bound_N(self):
     '''
@@ -7750,6 +7860,23 @@ class place_hydrogens():
 
 # ------------------------------------------------------------------------------
 
+  def metal_alkoxide_text(self):
+    '''
+    Write the report of alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+    For show() and reduce2's description, as metal_thiol_text().
+
+    Returns
+    -------
+    str
+      The report; '' if there is none.
+    '''
+    return metal_alkoxide_text(self.site_labels_alkoxide,
+      self.alkoxide_h_unresolved, self.alkoxide_h_supplied_kept,
+      self.supplied_h_hint)
+
+# ------------------------------------------------------------------------------
+
   def metal_nh_text(self):
     '''
     The report of N-H at metals (show(), reduce2's description); '' if
@@ -7795,7 +7922,8 @@ class place_hydrogens():
       print(self.unknown_atoms_text(verbose), file=log)
     #
     for text in (self.metal_thiol_text(), self.metal_acid_text(),
-                 self.metal_phenol_text(), self.metal_nh_text(),
+                 self.metal_phenol_text(), self.metal_alkoxide_text(),
+                 self.metal_nh_text(),
                  self.metal_amine_text(), self.chain_start_kept_text(),
                  self.nh2_side_fixed_text(),
                  self.na_terminal_h_text(), self.na_terminal_gap_text()):
@@ -7838,6 +7966,9 @@ class place_hydrogens():
       site_labels_phenolate = self.site_labels_phenolate,
       phenol_h_unresolved = self.phenol_h_unresolved,
       phenol_h_supplied_kept = self.phenol_h_supplied_kept,
+      site_labels_alkoxide = self.site_labels_alkoxide,
+      alkoxide_h_unresolved = self.alkoxide_h_unresolved,
+      alkoxide_h_supplied_kept = self.alkoxide_h_supplied_kept,
       site_labels_metal_nh = self.site_labels_metal_nh,
       metal_nh_unresolved = self.metal_nh_unresolved,
       metal_nh_supplied_kept = self.metal_nh_supplied_kept,

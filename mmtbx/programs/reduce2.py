@@ -1489,18 +1489,20 @@ NOTES:
     if reduce_add_h_obj.residues_unknown_atoms:
       self._unknown_atoms_note = '\n' + reduce_add_h_obj.unknown_atoms_text(
         verbose=self.params.verbosity > 2) + '\n'
-    # its report of thiols, acids, phenols and N-H at metals, of NH2 kept
-    # against IUPAC, of nucleic-acid ends and the full list of H not placed
-    # (last: it points to the others), for the description
+    # its report of thiols, acids, phenols, alcohols and N-H at metals, of
+    # NH2 kept against IUPAC, of nucleic-acid ends and the full list of H not
+    # placed (last: it points to the others), for the description
     self._metal_thiol_note = ''
     self._supplied_metal_rows = (reduce_add_h_obj.thiol_h_supplied_kept +
       reduce_add_h_obj.selenol_h_supplied_kept +
       reduce_add_h_obj.acid_h_supplied_kept +
       reduce_add_h_obj.phenol_h_supplied_kept +
+      reduce_add_h_obj.alkoxide_h_supplied_kept +
       reduce_add_h_obj.metal_nh_supplied_kept)
     for text in (reduce_add_h_obj.metal_thiol_text(),
                  reduce_add_h_obj.metal_acid_text(),
                  reduce_add_h_obj.metal_phenol_text(),
+                 reduce_add_h_obj.metal_alkoxide_text(),
                  reduce_add_h_obj.metal_nh_text(),
                  reduce_add_h_obj.metal_amine_text(),
                  reduce_add_h_obj.chain_start_kept_text(),
@@ -2393,8 +2395,8 @@ NOTES:
 
   def _SuppliedMetalHText(self):
     # approach=optimize keeps every input H: the H on thiols, selenols, acids,
-    # phenols and N bound to metals, and the other N-H next to a metal, as
-    # placement lists them (nothing is deleted here).
+    # phenols, alcohols and N bound to metals, and the other N-H next to a
+    # metal, as placement lists them (nothing is deleted here).
     # :return: The description-file text ('' if none); also in the log.
     cs = reduce_hydrogen.contact_symmetry(self._output_cs)
     thiols = reduce_hydrogen.supplied_metal_h(
@@ -2407,10 +2409,12 @@ NOTES:
       reduce_hydrogen.acid_metal_sites(self.model, cs), lambda a: True)
     phenols = reduce_hydrogen.supplied_metal_h(
       reduce_hydrogen.phenol_metal_sites(self.model, cs), lambda a: True)
+    alcohols = reduce_hydrogen.supplied_metal_h(
+      reduce_hydrogen.alkoxide_metal_sites(self.model, cs), lambda a: True)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)
     nh_supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True)
     self._supplied_metal_rows = (thiols + selenols + acids + phenols +
-      nh_supplied)
+      alcohols + nh_supplied)
     result = ''
     for text in (
         reduce_hydrogen.metal_thiol_text(supplied = thiols,
@@ -2420,6 +2424,8 @@ NOTES:
         reduce_hydrogen.metal_acid_text(supplied = acids,
           hint = self._RebuildHint()),
         reduce_hydrogen.metal_phenol_text(supplied = phenols,
+          hint = self._RebuildHint()),
+        reduce_hydrogen.metal_alkoxide_text(supplied = alcohols,
           hint = self._RebuildHint()),
         reduce_hydrogen.metal_nh_text(supplied = nh_supplied,
           reported = reduce_hydrogen.reported_metal_h(nh),
