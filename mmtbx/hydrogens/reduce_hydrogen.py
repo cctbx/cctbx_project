@@ -1272,7 +1272,7 @@ def get_output_crystal_symmetry(model):
 # ==============================================================================
 # H on atoms bound to metals: thiols and selenols (A4), backbone amide N and
 # T/U N3 (A5), primary amines, acids, phenols (also enols and N-OH),
-# alcohols, O-H bridging two metals
+# alcohols, O-H bridging two metals, sulfonamide N
 
 # The metals, and As and Sb, which bind Cys thiolate as As(III) and Sb(III).
 # Membership makes an atom a coordination candidate only.
@@ -1328,7 +1328,8 @@ THIOL_METAL_WINDOW = (-0.55, 0.25)
 # in X-ray entries at 1.5 A or better, bidentate carboxylates included
 # (Harding 2006, Acta Cryst. D62, 678). Also for a phenol, enol or N-OH O
 # shared by two metals, which carries no H up to it in small-molecule
-# structures (a phenol O on one metal does, past THIOL_METAL_WINDOW)
+# structures (a phenol O on one metal does, past THIOL_METAL_WINDOW), and
+# for a sulfonamide N (metal_nh_sites)
 ACID_METAL_WINDOW = (-0.55, 0.55)
 
 # alcohol O-metal window for ALKOXIDE_METAL_ELEMENTS: in small-molecule
@@ -1356,8 +1357,9 @@ ALKOXIDE_H_SUPPLIED_NOTE = ('kept as supplied; alcohols bound to Ti, Zr, Hf, '
 BRIDGING_H_SUPPLIED_NOTE = ('kept as supplied; O-H bridging two metals are '
   'usually deprotonated')
 
-METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N and '
-  'thymine/uracil N3 bound to metals are usually deprotonated')
+METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N, '
+  'thymine/uracil N3 and sulfonamide N bound to metals are usually '
+  'deprotonated')
 
 # thymine/uracil residues whose N3 carries H3
 THYMINE_URACIL = frozenset(('DT', 'T', 'U', 'DU'))
@@ -1548,8 +1550,8 @@ class metal_h_sites(object):
     Parameters
     ----------
     kept : callable
-      kept(site) is True when the H of site (one of h_sites) stays whatever
-      its verdict, as a supplied H does.
+      kept(site) is True when the H of site (one of h_sites or of reported)
+      stays whatever its verdict, as a supplied H does.
     '''
     return
 
@@ -2221,9 +2223,17 @@ def residue_is_amino_acid(resname, mon_lib_srv):
 
 class metal_nh_sites(metal_h_sites):
   '''
-  N-H bound to metals (A5): backbone amide N with a preceding residue and
-  thymine/uracil N3 are judged (covered: deprotonated); other N with H, not
-  His ring N, are reported only. Metals: NH_METAL_ELEMENTS. Each H is
+  N-H bound to metals (A5): backbone amide N with a preceding residue,
+  thymine/uracil N3 and sulfonamide N are judged (covered: deprotonated).
+  Deprotonation takes one H per conformer, the last in atom order or, when
+  that one stays anyway, another of that N (prefer_kept()), and only off an
+  N that carries all its H (three less its heavy neighbours): a primary
+  sulfonamide keeps one (R-SO2-NH-), and an N that already lost its H is
+  reported only. Other N with H, not His ring N, are reported only. Metals:
+  NH_METAL_ELEMENTS; a sulfonamide N counts within ACID_METAL_WINDOW (in
+  small-molecule structures 1 of 528 sulfonamide N that close to a metal
+  carries all its H), but past THIOL_METAL_WINDOW not a metal within that
+  window of an O on a neighbour of the N: it is bound to the O. Each H is
   classified with the heavy neighbours of its own conformer.
   '''
   metals = NH_METAL_ELEMENTS
@@ -2233,7 +2243,35 @@ class metal_nh_sites(metal_h_sites):
   def __init__(self, model, crystal_symmetry=None):
     self._mon_lib_srv = model.get_mon_lib_srv()
     self._amino_acid = {}
+    # the N that count within ACID_METAL_WINDOW
+    self._acid_window_n = set()
     metal_h_sites.__init__(self, model, crystal_symmetry)
+
+  def _window(self, i_x):
+    if i_x in self._acid_window_n: return ACID_METAL_WINDOW
+    return self.window
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    # past THIOL_METAL_WINDOW a metal does not count for the N when it lies
+    # within that window of an O on a heavy neighbour of the N (a carbonyl
+    # or sulfonyl O): it is bound to that O
+    contacts = metal_h_sites._site_contacts(self, i_x, i_h, by_x)
+    if i_x not in self._acid_window_n: return contacts
+    a = self.atoms
+    r_n, r_o = _covalent_radius('N'), _covalent_radius('O')
+    result = []
+    for c in contacts:
+      r_m = _covalent_radius(_atom_element(a[c.i_metal]))
+      on_o = False
+      if c.distance > r_n + r_m + self.window[1]:
+        for j in self._heavy.get(i_x, []):
+          for k in self._heavy.get(j, []):
+            if (_atom_element(a[k]) == 'O' and _compatible(a[k], a[i_h]) and
+                (c.image - matrix.col(a[k].xyz)).length() <=
+                r_o + r_m + self.window[1]):
+              on_o = True
+      if not on_o: result.append(c)
+    return result
 
   def is_amino_acid(self, resname):
     # residue_is_amino_acid(), cached per name
@@ -2254,7 +2292,8 @@ class metal_nh_sites(metal_h_sites):
     The class of the N-H site (N i_n, H i_h): 'amide' (a peptide bond: N and
     the other residue amino acids, N bonded to the CA of its own residue and
     to the atom C of the other; no observed O needed), 'N3' (thymine/uracil
-    N3), 'his' (His ring N, left to the Optimizer) or 'other'. Neighbours:
+    N3), 'sulfonamide' (N bonded to an S that has two O bonded to nothing
+    else), 'his' (His ring N, left to the Optimizer) or 'other'. Neighbours:
     only those compatible with the H's conformer.
     '''
     n, h = atoms[i_n], atoms[i_h]
@@ -2264,6 +2303,16 @@ class metal_nh_sites(metal_h_sites):
       return 'his'
     if name == 'N3' and resname in THYMINE_URACIL:
       return 'N3'
+    for j in heavy.get(i_n, []):
+      if _atom_element(atoms[j]) != 'S' or not _compatible(atoms[j], h):
+        continue
+      terminal_o = set()
+      for k in heavy.get(j, []):
+        if _atom_element(atoms[k]) != 'O': continue
+        if len(set(_residue_atom(atoms[l]) for l in heavy.get(k, []))) == 1:
+          terminal_o.add(_residue_atom(atoms[k]))
+      if len(terminal_o) >= 2:
+        return 'sulfonamide'
     if name != 'N' or not self.is_amino_acid(resname):
       return 'other'
     own = ag.parent().memory_id()
@@ -2284,8 +2333,35 @@ class metal_nh_sites(metal_h_sites):
       for i_h in hs:
         kind = self.n_class(atoms, heavy, i_n, i_h)
         if kind == 'his': continue
-        candidates.append((i_n, i_h, kind in ('amide', 'N3')))
+        if kind == 'sulfonamide': self._acid_window_n.add(i_n)
+        judged = kind in ('amide', 'N3', 'sulfonamide')
+        if judged:
+          # deprotonation takes one H, the last of the conformer unless
+          # prefer_kept() moves the verdict, off an N that carries all its H:
+          # three less its heavy neighbours
+          h = atoms[i_h]
+          same = [j for j in hs if _compatible(atoms[j], h)]
+          nb = set(_residue_atom(atoms[k]) for k in heavy.get(i_n, [])
+                   if _compatible(atoms[k], h))
+          judged = i_h == max(same) and len(same) == 3 - len(nb)
+        candidates.append((i_n, i_h, judged))
+    self._heavy = heavy
     return candidates
+
+  def prefer_kept(self, kept):
+    '''
+    The H an N loses is one that does not stay anyway: the verdict of an H
+    that stays moves to another H of that N in its conformer, reported until
+    then (metal_h_sites.prefer_kept()).
+    '''
+    for site in self.h_sites:
+      if site.verdict == 'not counted' or not kept(site): continue
+      h = self.atoms[site.i_h]
+      for other in self.reported:
+        if (other.i_x == site.i_x and not kept(other) and
+            _compatible(self.atoms[other.i_h], h)):
+          site.i_h, other.i_h = other.i_h, site.i_h
+          break
 
 PRIMARY_AMINE = 'primary amine'
 
@@ -2965,8 +3041,8 @@ METAL_PHENOL_NOT_PLACED = ('Phenol, enol or N-OH H not placed: the O is bound '
   'to a metal, taken as deprotonated')
 METAL_ALKOXIDE_NOT_PLACED = ('Alcohol H not placed: the O is bound to Ti, Zr, '
   'Hf, V, Mo or W, taken as alkoxide')
-METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N or thymine/uracil '
-  'N3 bound to a metal, taken as deprotonated')
+METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3 '
+  'or sulfonamide N bound to a metal, taken as deprotonated')
 # a neutral NH2 (orient_metal_bound_neutral_nh2()) with a metal of
 # AMINE_METAL_ELEMENTS this close to N but outside the coordination window
 # (metal_amine_sites) is turned with its lone pair at the metal too: an
@@ -3059,8 +3135,8 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
    'Alcohol O bound to Ti, Zr, Hf, V, Mo or W, taken as alkoxide', None,
    METAL_ALKOXIDE_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
-   'Backbone amide N or thymine/uracil N3 bound to a metal, taken as '
-   'deprotonated', None, METAL_NH_NOT_PLACED),
+   'Backbone amide N, thymine/uracil N3 or sulfonamide N bound to a metal, '
+   'taken as deprotonated', None, METAL_NH_NOT_PLACED),
   ('metal_amine', 'metal-bound amine',
    'Metal-bound primary amine placed as NH2 (metal_bound_amines_as_nh2)',
    None, METAL_AMINE_CONVERTED),
@@ -4274,8 +4350,8 @@ class place_hydrogens():
     self.site_labels_bridging     = list()
     self.bridging_h_unresolved    = list()
     self.bridging_h_supplied_kept = list()
-    # the same for backbone amide N and T/U N3 bound to metals
-    # (metal_nh_sites), and the other N-H next to a metal, kept
+    # the same for backbone amide N, T/U N3 and sulfonamide N bound to
+    # metals (metal_nh_sites), and the other N-H next to a metal, kept
     self.site_labels_metal_nh   = list()
     self.metal_nh_unresolved    = list()
     self.metal_nh_supplied_kept = list()
@@ -5606,10 +5682,11 @@ class place_hydrogens():
 
   def exclude_H_on_metal_bound_N(self):
     '''
-    A backbone amide N (with a preceding residue) or a thymine/uracil N3 bound
-    to a metal of NH_METAL_ELEMENTS is taken as deprotonated (A5): as
-    exclude_H_on_metal_thiolates(), with metal_nh_sites(). Other N-H next to
-    such a metal (not His ring N) are kept and listed.
+    A backbone amide N (with a preceding residue), a thymine/uracil N3 or a
+    sulfonamide N (one H of an NH2) bound to a metal of NH_METAL_ELEMENTS is
+    taken as deprotonated (A5): as exclude_H_on_metal_thiolates(), with
+    metal_nh_sites(). Other N-H next to such a metal (not His ring N) are
+    kept and listed.
     '''
     self._exclude_H_at_metal_sites(metal_nh_sites, NH_METAL_ELEMENTS,
       self.site_labels_metal_nh, self.metal_nh_unresolved,
@@ -6233,18 +6310,18 @@ class place_hydrogens():
     hierarchy = self.model.get_hierarchy()
     atoms = hierarchy.atoms()
     parts = residue_parts(hierarchy)
+    def supplied(a):
+      return (self.keep_existing_H and parts[a.parent().memory_id()] +
+        (a.parent().altloc, a.name) in self._existing_h)
+    sites.prefer_kept(lambda site: supplied(atoms[site.i_h]))
     if reported is not None:
       self._metal_nh_reported_src.append((reported, reported_metal_h_rows(
         sites, lambda a: self._atom_key(parts, a))))
     if not sites.h_sites: return
-    def supplied(a):
-      return (self.keep_existing_H and parts[a.parent().memory_id()] +
-        (a.parent().altloc, a.name) in self._existing_h)
     listed = self._metal_h_listed_src
     # the H of a protonation state stay, supplied or not
     # (_protonation_metal_conflicts() lists them)
     state_h = self._state_h_iseqs()
-    sites.prefer_kept(lambda site: supplied(atoms[site.i_h]))
     remove = []
     for site in sites.h_sites:
       if site.verdict == 'not counted': continue
