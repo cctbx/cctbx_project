@@ -5,6 +5,7 @@ import os
 import os.path
 import sys
 import subprocess
+import libtbx.load_env
 
 def redirect_stdout_to_file(file_path):
     """
@@ -54,8 +55,16 @@ def external_cmd(parent, master_phil, firstpart):
   with open( philfname, "w") as f:
       f.write(philstr)
 
-  compl_ret = subprocess.run([r"C:\Users\oeffner\Work\PhenixVoyager\build\bin\phasertng.xtricorder.bat", 
-                              philfname], 
+  xtricorder_path = libtbx.env.under_dist(
+                                  "phasertng", 
+                                  path= os.path.join(
+                                          "phasertng",
+                                          "command_line",
+                                          "xtricorder.py"
+                                        )
+                                )
+
+  compl_ret = subprocess.run([sys.executable, xtricorder_path, philfname],
                              check=True, 
                              text=True, 
                              input="\n",
