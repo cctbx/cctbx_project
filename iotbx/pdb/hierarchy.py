@@ -14,10 +14,11 @@ from libtbx.str_utils import show_sorted_by_counts
 from libtbx.utils import Sorry, plural_s, null_out
 from libtbx import Auto, dict_with_default_0, group_args
 from iotbx.pdb import hy36encode, hy36decode, common_residue_names_get_class
+from iotbx.pdb import label_ids_from_hierarchy, auth_asym_id_from_chain
+from iotbx.pdb import auth_seq_id_from_residue_group
 from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
 from iotbx.pdb.modified_aa_names import lookup as aa_3_as_1_mod
 from iotbx.pdb.modified_rna_dna_names import lookup as na_3_as_1_mod
-from iotbx.pdb.utils import label_asym_id_from_index
 import iotbx.cif.model
 from cctbx import crystal, adptbx, uctbx
 from cctbx.array_family import flex
@@ -1623,14 +1624,8 @@ class _():
 
   def get_auth_asym_id(self, chain, segid_as_auth_segid = False):
     """Return auth_asym_id of this chain"""
-    auth_asym_id = chain.id
-    if (not segid_as_auth_segid) and \
-       len(chain.atoms()[0].segid.strip()) > len(auth_asym_id):
-      auth_asym_id = chain.atoms()[0].segid.strip()
-    if auth_asym_id.strip() == '':
-      # chain id is empty, segid is empty, just duplicate label_asym_id
-      # since we cannot read mmCIF with empty auth_asym_id. Outputting a file
-      # that we cannot read - bad.
+    auth_asym_id = auth_asym_id_from_chain(chain, bool(segid_as_auth_segid))
+    if auth_asym_id == '':
       auth_asym_id = self.get_label_asym_id(chain.residue_groups()[0])
     return auth_asym_id
 
@@ -1639,76 +1634,11 @@ class _():
     assert self.atoms_size() > iseq
     return self.get_label_asym_id(self.atoms()[iseq].parent().parent())
 
-  def _residue_groups_are_backbone_linked(self, rg_prev, rg_next):
-    """True if rg_prev and rg_next are joined by a peptide (C-N) or a
-    phosphodiester (O3'-P) bond, judged by the inter-atomic distance."""
-    def get_atom(residue_group, name):
-      for ag in residue_group.atom_groups():
-        atom = ag.get_atom(name)
-        if atom is not None:
-          return atom
-      return None
-    # (atom in the preceding residue, atom in the following residue)
-    backbone_link_atom_names = (("C", "N"), ("O3'", "P"))
-    max_distance = 2.0 # Angstrom
-    for name_prev, name_next in backbone_link_atom_names:
-      a_prev = get_atom(rg_prev, name_prev)
-      if a_prev is None: continue
-      a_next = get_atom(rg_next, name_next)
-      if a_next is not None and a_prev.distance(a_next) < max_distance:
-        return True
-    return False
-
-  def _residue_group_kinds(self, chain):
-    """Classify every residue_group of the chain as 'poly', 'water' or
-    'ligand' for label_asym_id / label_seq_id assignment. A residue whose name
-    is not in the residue class tables (e.g. a ligand code given to a modified
-    amino acid, UNK, caps) is a polymer residue if it is backbone-linked to a
-    neighbouring residue group of the chain; otherwise it is a ligand."""
-    # residue classes that are polymer residues regardless of geometry
-    polymer_residue_classes = ('common_amino_acid', 'modified_amino_acid',
-      'd_amino_acid', 'common_rna_dna', 'modified_rna_dna')
-    rgs = chain.residue_groups()
-    result = []
-    for i, rg in enumerate(rgs):
-      residue_class = common_residue_names_get_class(
-        rg.atom_groups()[0].resname.strip())
-      if residue_class in polymer_residue_classes:
-        kind = 'poly'
-      elif residue_class == 'common_water':
-        kind = 'water'
-      elif ((i > 0 and self._residue_groups_are_backbone_linked(rgs[i-1], rg))
-            or (i+1 < len(rgs) and
-                self._residue_groups_are_backbone_linked(rg, rgs[i+1]))):
-        kind = 'poly'
-      else:
-        kind = 'ligand'
-      result.append(kind)
-    return result
-
   def get_label_asym_id(self, residue_group):
     """Return the label_asym_id for this residue group"""
     if not hasattr(self, '_lai_lookup'):
-      self._lai_lookup = {}
-      # fill self._lai_lookup for the whole hierarchy
-      number_label_asym_id = 0
-      for model in self.models():
-        for chain in model.chains():
-          previous = None
-          for rg, kind in zip(chain.residue_groups(),
-                              self._residue_group_kinds(chain)):
-            if kind == 'ligand':
-              # every ligand gets its own label_asym_id
-              if previous is not None:
-                number_label_asym_id += 1
-            elif previous != kind and previous is not None:
-              # a polymer or water run starts
-              number_label_asym_id += 1
-            self._lai_lookup[rg.memory_id()] = label_asym_id_from_index(
-              number_label_asym_id)
-            previous = kind
-          number_label_asym_id += 1 # up for each chain
-        number_label_asym_id += 1 # up for each model
+      ids = label_ids_from_hierarchy(self)
+      self._lai_lookup = dict(zip(ids.rg_memory_id, ids.rg_label_asym_id))
     rg_mid = residue_group.memory_id()
     result = self._lai_lookup.get(rg_mid, None)
     if result is None:
@@ -1722,11 +1652,7 @@ class _():
 
   def get_auth_seq_id(self, rg):
     """Return auth_seq_id for this residue group"""
-    resseq_strip = rg.resseq.strip()
-    if len(resseq_strip) == 4:
-      return str(hy36decode(4, rg.resseq.strip()))
-    else:
-      return resseq_strip
+    return auth_seq_id_from_residue_group(rg)
 
   def get_label_seq_id_iseq(self, iseq):
     """Return label_seq_id for atom with index iseq"""
@@ -1736,23 +1662,9 @@ class _():
   def get_label_seq_id(self, atom_group):
     """Return label_seq_id for this atom_group"""
     if not hasattr(self, '_label_seq_id_dict'):
-      # make it
-      prev_ac_key = ''
-      self._label_seq_id_dict = {}
-      for model in self.models():
-        for chain in model.chains():
-          label_seq_id = 0
-          for rg, kind in zip(chain.residue_groups(),
-                              self._residue_group_kinds(chain)):
-            cur_ac_key = chain.id + rg.resseq + rg.icode
-            if cur_ac_key != prev_ac_key:
-              label_seq_id += 1
-              prev_ac_key = cur_ac_key
-            label_seq_id_str = '.'
-            if kind == 'poly':
-              label_seq_id_str = str(label_seq_id)
-            for ag in rg.atom_groups():
-              self._label_seq_id_dict[ag.memory_id()] = label_seq_id_str
+      ids = label_ids_from_hierarchy(self)
+      self._label_seq_id_dict = dict(zip(ids.ag_memory_id,
+        ids.ag_label_seq_id))
     return self._label_seq_id_dict[atom_group.memory_id()]
 
   def clear_label_asym_id_lookups(self):
@@ -2036,47 +1948,6 @@ class _():
     #
     return h_cif_block
 
-  def _atom_site_labels(self, segid_as_auth_segid=False):
-    """The values of as_cif_block that Python resolves: label_asym_id and
-    label_seq_id, which depend on a residue's neighbours and its chain,
-    auth_asym_id, and auth_seq_id. One value per chain, residue group or
-    atom group, over all models in hierarchy order. The lookups are rebuilt
-    first.
-
-    Parameters
-    ----------
-    segid_as_auth_segid : bool
-      As in as_cif_block: when False, a segid longer than the chain id is
-      the auth_asym_id.
-
-    Returns
-    -------
-    libtbx.group_args
-      chain_auth_asym_id (per chain), rg_label_asym_id and rg_auth_seq_id
-      (per residue group), ag_label_seq_id (per atom group), each a
-      flex.std_string.
-    """
-    self.clear_label_asym_id_lookups()
-    chain_auth_asym_id = []
-    rg_label_asym_id = []
-    rg_auth_seq_id = []
-    ag_label_seq_id = []
-    for model in self.models():
-      for chain in model.chains():
-        chain_auth_asym_id.append(self.get_auth_asym_id(chain,
-          segid_as_auth_segid=segid_as_auth_segid))
-        for residue_group in chain.residue_groups():
-          rg_label_asym_id.append(
-            self.get_label_asym_id(residue_group).strip())
-          rg_auth_seq_id.append(self.get_auth_seq_id(residue_group))
-          for atom_group in residue_group.atom_groups():
-            ag_label_seq_id.append(self.get_label_seq_id(atom_group))
-    return group_args(
-      chain_auth_asym_id=flex.std_string(chain_auth_asym_id),
-      rg_label_asym_id=flex.std_string(rg_label_asym_id),
-      rg_auth_seq_id=flex.std_string(rg_auth_seq_id),
-      ag_label_seq_id=flex.std_string(ag_label_seq_id))
-
   def as_cif_block(self,
       crystal_symmetry=None,
       coordinate_precision=5,
@@ -2129,13 +2000,15 @@ class _():
 
     Notes
     -----
-    The per-chain and per-residue values come from _atom_site_labels; the
-    per-atom values are written in C++ by
-    iotbx.pdb.atom_site_columns_from_hierarchy. The block is the same as
-    that of _as_cif_block_python, the Python body this replaced, with two
-    exceptions. label_alt_id is the altloc of the atom group that holds the
-    atom; the Python body read the altloc of atom.parent(). The two differ
-    when parent() is another atom group or None: atoms added with
+    The per-chain and per-residue values come from
+    iotbx.pdb.atom_site_labels_from_hierarchy, the per-atom values from
+    iotbx.pdb.atom_site_columns_from_hierarchy, both in C++. The lookups of
+    get_label_asym_id and get_label_seq_id are cleared; those getters
+    rebuild them when next called. The block is the same as that of
+    _as_cif_block_python, the Python body this replaced, with two
+    exceptions. label_alt_id is the altloc of the atom group that
+    holds the atom; the Python body read the altloc of atom.parent(). The
+    two differ when parent() is another atom group or None: atoms added with
     atom_group.append_atom_with_other_parent, the atoms of a select()
     without copy_atoms (their parents are the original's atom groups), and
     the atoms such a selection shares with its original after
@@ -2149,7 +2022,8 @@ class _():
     counts as zero, so an atom whose other value is 0 or NaN gets "." in
     both columns.
     """
-    from iotbx.pdb import atom_site_labels, atom_site_columns_from_hierarchy
+    from iotbx.pdb import atom_site_labels_from_hierarchy
+    from iotbx.pdb import atom_site_columns_from_hierarchy
     if crystal_symmetry is None:
       crystal_symmetry = crystal.symmetry()
     cs_cif_block = crystal_symmetry.as_cif_block(format="mmcif")
@@ -2157,12 +2031,9 @@ class _():
       # Determine if there are any break records here to write out
       if not self.contains_break_records():
         output_break_records = False # no point
-    values = self._atom_site_labels(segid_as_auth_segid=segid_as_auth_segid)
-    labels = atom_site_labels()
-    labels.chain_auth_asym_id = values.chain_auth_asym_id
-    labels.rg_label_asym_id = values.rg_label_asym_id
-    labels.rg_auth_seq_id = values.rg_auth_seq_id
-    labels.ag_label_seq_id = values.ag_label_seq_id
+    self.clear_label_asym_id_lookups()
+    labels = atom_site_labels_from_hierarchy(self,
+      segid_as_auth_segid=segid_as_auth_segid)
     out = atom_site_columns_from_hierarchy(self, labels,
       coordinate_precision=coordinate_precision,
       occupancy_precision=occupancy_precision,
