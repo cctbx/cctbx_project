@@ -12,8 +12,9 @@ namespace iotbx { namespace pdb { namespace boost_python {
   void wrap_mmcif_writer()
   {
     using namespace boost::python;
-    // The members are af::shared<std::string>, passed by value through the
-    // shared <-> flex.std_string converters (same storage), as
+    // The members are af::shared<std::string> (and the memory ids
+    // af::shared<std::size_t>), passed by value through the shared <->
+    // flex.std_string (flex.size_t) converters (same storage), as
     // atom_site_columns in mmcif_hierarchy_bpl.cpp.
     typedef return_value_policy<return_by_value> rbv;
 #define IOTBX_PDB_MMCIF_COLUMN(name) \
@@ -25,6 +26,19 @@ namespace iotbx { namespace pdb { namespace boost_python {
         IOTBX_PDB_MMCIF_COLUMN(chain_auth_asym_id)
         IOTBX_PDB_MMCIF_COLUMN(rg_label_asym_id)
         IOTBX_PDB_MMCIF_COLUMN(rg_auth_seq_id)
+        IOTBX_PDB_MMCIF_COLUMN(ag_label_seq_id)
+      ;
+    }
+    {
+      typedef mmcif::hierarchy_label_ids w_t;
+      class_<w_t>("hierarchy_label_ids",
+        "The memory_id() and label of every residue group and atom group,"
+        " in hierarchy order over all models: the lookups of the getters"
+        " get_label_asym_id and get_label_seq_id of"
+        " iotbx.pdb.hierarchy.root.")
+        IOTBX_PDB_MMCIF_COLUMN(rg_memory_id)
+        IOTBX_PDB_MMCIF_COLUMN(ag_memory_id)
+        IOTBX_PDB_MMCIF_COLUMN(rg_label_asym_id)
         IOTBX_PDB_MMCIF_COLUMN(ag_label_seq_id)
       ;
     }
@@ -74,6 +88,37 @@ namespace iotbx { namespace pdb { namespace boost_python {
       ;
     }
 #undef IOTBX_PDB_MMCIF_COLUMN
+    def("label_ids_from_hierarchy",
+      mmcif::label_ids_from_hierarchy, (
+        arg("root")),
+      "The label_asym_id and label_seq_id of the whole hierarchy, as a"
+      " hierarchy_label_ids. Raises IndexError for a residue group without"
+      " atom groups and for a label_asym_id past the last one.");
+    def("auth_asym_id_from_chain",
+      mmcif::auth_asym_id_from_chain, (
+        arg("chain"),
+        arg("segid_as_auth_segid")),
+      "The chain id, or the stripped segid of the chain's first atom when it"
+      " is longer and segid_as_auth_segid is False (IndexError for a chain"
+      " without atoms). '' for a blank chain, in which case the"
+      " label_asym_id of the chain's first residue group is the"
+      " auth_asym_id (root.get_auth_asym_id does that).");
+    def("auth_seq_id_from_residue_group",
+      mmcif::auth_seq_id_from_residue_group, (
+        arg("residue_group")),
+      "The stripped residue number, hybrid-36 decoded when it has four"
+      " characters. Raises ValueError when such a number is not hybrid-36.");
+    def("_label_asym_id_from_index",
+      mmcif::label_asym_id_from_index, (
+        arg("index"),
+        arg("maximum_length")=4));
+    def("atom_site_labels_from_hierarchy",
+      mmcif::atom_site_labels_from_hierarchy, (
+        arg("root"),
+        arg("segid_as_auth_segid")),
+      "The label values of root.as_cif_block, as an atom_site_labels. Raises"
+      " what the getters of iotbx.pdb.hierarchy.root raise when called in"
+      " hierarchy order.");
     def("atom_site_columns_from_hierarchy",
       mmcif::atom_site_columns_from_hierarchy, (
         arg("root"),

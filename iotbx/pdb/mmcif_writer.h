@@ -9,15 +9,64 @@ namespace iotbx { namespace pdb { namespace mmcif {
 
   namespace af = scitbx::af;
 
-  //! The label values of the mmCIF writer that Python resolves.
-  /*! One value per chain, residue group or atom group of the hierarchy,
-      over all models in hierarchy order (root._atom_site_labels).
+  //! The label values of the mmCIF writer.
+  /*! One value per chain, residue group or atom group, over all models in
+      hierarchy order.
    */
   struct atom_site_labels
   {
     af::shared<std::string>
       chain_auth_asym_id, rg_label_asym_id, rg_auth_seq_id, ag_label_seq_id;
   };
+
+  //! memory_id() and label of every residue group and atom group.
+  /*! In hierarchy order, over all models: the lookups of the getters
+      get_label_asym_id and get_label_seq_id of iotbx.pdb.hierarchy.root.
+   */
+  struct hierarchy_label_ids
+  {
+    af::shared<std::size_t> rg_memory_id, ag_memory_id;
+    af::shared<std::string> rg_label_asym_id, ag_label_seq_id;
+  };
+
+  //! The label_asym_id and label_seq_id of the whole hierarchy.
+  /*! Throws std::out_of_range for a residue group without atom groups and
+      for a label_asym_id past the last one.
+   */
+  hierarchy_label_ids
+  label_ids_from_hierarchy(hierarchy::root const& root);
+
+  //! The chain id, or the stripped segid of the chain's first atom.
+  /*! The segid when it is longer and segid_as_auth_segid is false
+      (std::out_of_range without atoms); "" when blank, for the caller to
+      take the label_asym_id of the chain's first residue group.
+   */
+  std::string
+  auth_asym_id_from_chain(
+    hierarchy::chain const& chain, bool segid_as_auth_segid);
+
+  //! The auth_seq_id of a residue group.
+  /*! The stripped residue number, hybrid-36 decoded when it has four
+      characters; std::invalid_argument when such a number is not hybrid-36.
+   */
+  std::string
+  auth_seq_id_from_residue_group(
+    hierarchy::residue_group const& residue_group);
+
+  //! The label_asym_id at a position in the order A..Z, AA..ZZ, AAA..
+  /*! Throws std::out_of_range past the last id of maximum_length letters. */
+  std::string
+  label_asym_id_from_index(std::size_t index, unsigned maximum_length=4);
+
+  //! The label values of the mmCIF writer, resolved from the hierarchy.
+  /*! From the functions above, with the exception types of the getters of
+      iotbx.pdb.hierarchy.root called in hierarchy order. Text that is not
+      valid UTF-8 is passed on, not rejected.
+   */
+  atom_site_labels
+  atom_site_labels_from_hierarchy(
+    hierarchy::root const& root,
+    bool segid_as_auth_segid);
 
   //! The _atom_site and _atom_site_anisotrop columns of a hierarchy.
   /*! The _atom_site members have one value per atom; auth_segid and
@@ -45,9 +94,9 @@ namespace iotbx { namespace pdb { namespace mmcif {
   /*! A port of the atom loop of iotbx.pdb.hierarchy.root.
       _as_cif_block_python, which stays as the reference of
       iotbx/regression/tst_mmcif_writer_cpp.py: every value is the same
-      string. Python resolves the per-chain and per-residue values (labels)
-      and whether the hierarchy has break records (output_break_records is
-      used as given).
+      string. The caller resolves the per-chain and per-residue values
+      (labels, from atom_site_labels_from_hierarchy) and whether the
+      hierarchy has break records (output_break_records is used as given).
 
       One difference: label_alt_id is the altloc of the atom group that
       holds the atom; the reference read the altloc of atom.parent(). The

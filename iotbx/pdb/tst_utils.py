@@ -69,7 +69,11 @@ def exercise_label_asym_id_from_index():
   of all_label_asym_ids: compared at the first and last position of each id
   length, at random positions, and at all positions for maximum_length 1 to
   3. A position past the end or a negative one raises IndexError, past ZZZZ
-  with the default maximum_length."""
+  with the default maximum_length; so do a maximum_length below 1 and an
+  argument too large for the C++ types. Ids longer than four letters are
+  checked at the 13/14 boundary and at the largest C++ index; numpy
+  integers are accepted; a float index or maximum_length, even an integral
+  one, raises TypeError."""
   import random
   from iotbx.pdb.utils import all_label_asym_ids, label_asym_id_from_index
   ids = all_label_asym_ids()
@@ -85,13 +89,37 @@ def exercise_label_asym_id_from_index():
     for i in range(len(ids)):
       assert label_asym_id_from_index(i, maximum_length) == ids[i], \
         (i, maximum_length, ids[i])
-  for args in [(475254,), (-1,), (475254, 4), (18278, 3), (26, 1)]:
+  # the last id of 13 letters, the first of 14, and the largest std::size_t
+  # index, which has 14 letters: there are more ids of 14 letters than
+  # std::size_t counts
+  for args, expected in [((2580398988131886037, 14), "Z" * 13),
+                         ((2580398988131886038, 14), "A" * 14),
+                         ((2**64 - 1, 14), "GKGWBYLWRXTLPP"),
+                         ((2**64 - 1, 20), "GKGWBYLWRXTLPP")]:
+    got = label_asym_id_from_index(*args)
+    assert got == expected, (args, got)
+  try:
+    import numpy
+  except ImportError:
+    numpy = None
+  if numpy is not None:
+    got = label_asym_id_from_index(numpy.int64(701), numpy.int32(2))
+    assert got == "ZZ", got
+  for args in [(475254,), (-1,), (475254, 4), (18278, 3), (26, 1), (0, 0),
+               (2**64 - 1, 13), (0, -1), (2**64,), (0, 2**32)]:
     try:
       label_asym_id_from_index(*args)
     except IndexError:
       pass
     else:
       raise AssertionError("no IndexError for %s" % (args,))
+  for args in [(1.0,), (0, 4.0)]:
+    try:
+      label_asym_id_from_index(*args)
+    except TypeError:
+      pass
+    else:
+      raise AssertionError("no TypeError for %s" % (args,))
 
 def exercise_add_models_and_hierarchies():
   from iotbx.pdb.utils import get_pdb_info, add_models, add_hierarchies
