@@ -594,8 +594,10 @@ USE_OLD_REDUCE = False # SINGLE flip for switching to reduce2.
 def use_old_reduce():
   return USE_OLD_REDUCE
 
-USE_REDUCE2_FLIPS = True # under reduce2, accept reduce2's optimized H
-                          # positions and flips (atom-preserving). No-op unless reduce2 is on.
+USE_REDUCE2_FLIPS = False # under reduce2: False - reduce2 only decides which
+                          # residues flip and existing H are kept (they may be
+                          # refined against data); True - also accept reduce2's
+                          # optimized H positions. No-op unless reduce2 is on.
 
 def use_reduce2_flips():
   return (not use_old_reduce()) and USE_REDUCE2_FLIPS
@@ -698,6 +700,11 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
   # unflipped states only and no heavy atom moves: the ion lock-down then sets a
   # His only in its unflipped orientation. Without either option the ion
   # lock-down still flips a His so that a ring N binds a metal ion.
+  if not model.has_hd():
+    # no H placed (water or ions only, no restraints): nothing to optimize
+    if report is not None:
+      report.symmetry_copies.append('not used: no H placed')
+    return model
   kwargs = {}
   # copies of the placed model's own atoms, so built after placement
   copies = None
@@ -731,6 +738,9 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
   # Delete any hydrogens that we've been asked to delete.
   for a in opt.getHydrogensToDelete():
     a.parent().remove_atom(a)
+  # The Optimizer set up a riding H manager; atoms are removed here and sorted
+  # by the caller, so it does not describe the returned model.
+  model.unset_riding_h_manager()
   return model
 
 def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
@@ -837,6 +847,29 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     report.flips.extend(flipped_residues(before,
       _flip_sites(model.get_hierarchy())))
   return model
+
+def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
+      restraint_objects=None, monomer_parameters=None, nuclear=False,
+      do_flips=False):
+  """Copy of pdb_hierarchy with H added by reduce2 (existing H are replaced),
+  for clash analysis of a model without touching it. Best effort: residues
+  without restraints get no H."""
+  from libtbx.utils import null_out
+  if pdb_hierarchy.atoms_size() == 0: return pdb_hierarchy.deep_copy()
+  m = mmtbx.model.manager(
+    model_input        = None,
+    pdb_hierarchy      = pdb_hierarchy.deep_copy(),
+    crystal_symmetry   = crystal_symmetry,
+    restraint_objects  = restraint_objects,
+    monomer_parameters = monomer_parameters,
+    stop_for_unknowns  = False,
+    log                = null_out())
+  return place_and_optimize_hydrogens(
+    model            = m,
+    do_flips         = do_flips,
+    nuclear          = nuclear,
+    raise_on_missing = False,
+    log              = null_out()).get_hierarchy()
 
 def add_hydrogens(model, old=None, do_flips=False, nuclear=False,
                   keep_existing_H=False, probe_phil=None, log=None):

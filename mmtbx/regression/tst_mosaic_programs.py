@@ -102,9 +102,19 @@ def exercise_reciprocal_space_arrays(r_flat):
 
 def exercise_molprobity(r_flat):
   from mmtbx.command_line import molprobity
-  with counted(r_flat, "phenix.molprobity") as c:
-    result = molprobity.run(args = [PDB, MTZ], out = StringIO())
-    c.r = result.validation.r_work()
+  from mmtbx import hydrogens
+  # Clashscore needs H. The model is carbon shells: no H can be added to it,
+  # and trying takes two minutes (reduce2 looks for links between 1302 atoms
+  # that are a residue each). So give the model back as is.
+  saved = hydrogens.hierarchy_with_hydrogens
+  hydrogens.hierarchy_with_hydrogens = \
+    lambda pdb_hierarchy, **kw: pdb_hierarchy.deep_copy()
+  try:
+    with counted(r_flat, "phenix.molprobity") as c:
+      result = molprobity.run(args = [PDB, MTZ], out = StringIO())
+      c.r = result.validation.r_work()
+  finally:
+    hydrogens.hierarchy_with_hydrogens = saved
 
 def exercise_fem(o, r_flat):
   # The fmodel of the feature-enhanced map (the whole procedure is not for

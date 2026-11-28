@@ -1750,23 +1750,38 @@ def exercise_search():
         assert len(trials) <= 10, [power, w_answer, start, len(trials)]
         assert [t[0] for t in trials].count(w) == 1 # no weight tried twice
         if(start == w_answer*0.95): assert len(trials) == 1
-  # limits cannot be satisfied and lowering the weight stops helping: the
-  # search stops and takes the largest weight that is nearly as good as the
-  # best
-  n_calls = []
-  def score(w):
-    n_calls.append(w)
-    return 3 + w
-  trials, best = weight.search(refine = score, start = 1.)
-  assert len(trials) == len(n_calls) < 10, trials
-  s_min = min([t[1] for t in trials])
-  assert trials[best][1] <= 1.05*s_min
-  assert trials[best][0] == max([t[0] for t in trials if t[1] <= 1.05*s_min])
-  assert trials[best][0] > min([t[0] for t in trials])
+  # limits cannot be satisfied and lowering the weight stops helping (the
+  # score levels off at 3): the search does not go for ever lower weights,
+  # it takes the largest weight that keeps the score within
+  # unreachable_factor of the lowest possible one
+  f = weight.unreachable_factor
+  for start in [1.e-2, 1., 300.]:
+    n_calls = []
+    def score(w):
+      n_calls.append(w)
+      return 3 + w
+    trials, best = weight.search(refine = score, start = start)
+    assert len(trials) == len(n_calls) <= 10, trials
+    w, s = trials[best]
+    assert (1-tolerance)*f*3 <= s <= f*3.01, [start, trials]
+    assert w > min([t[0] for t in trials]), [start, trials]
+  # the same is known from trials done before (macro-cycles): no trials at
+  # lower weights
+  trials, best = weight.search(refine = score, start = 0.01,
+    previous = [[0.04, 3.04], [0.01, 3.01]])
+  assert min([t[0] for t in trials]) >= 0.01, trials
+  assert (1-tolerance)*f*3 <= trials[best][1] <= f*3.01, trials
+  # unreachable_floor: None if limits were satisfied once, or if the score
+  # still follows the weight
+  assert weight.unreachable_floor([[1., 4.]]) is None
+  assert weight.unreachable_floor([[1., 4.], [0.5, 3.]]) is None
+  assert weight.unreachable_floor([[1., 4.], [0.5, 3.95]]) == 3.95
+  assert weight.unreachable_floor([[1., 4.], [0.9, 3.99]]) is None
+  assert weight.unreachable_floor([[1., 4.], [0.5, 3.95], [0.1, 0.9]]) is None
   # score does not depend on the weight at all (refinement that does not
-  # converge): two trials, the start weight is kept
+  # converge): no weight is better than another, the search ends
   trials, best = weight.search(refine = lambda w: 1.1, start = 1.)
-  assert len(trials) == 2 and trials[best][0] == 1., trials
+  assert len(trials) <= 10 and trials[best][1] == 1.1, trials
   # weight too small to matter, then a steep rise
   score = lambda w: 0.45 if w < 2 else 0.45*(w/2.)**1.5
   trials, best = weight.search(refine = score, start = 0.03)

@@ -112,7 +112,21 @@ Example:
   """
     # if do_flips, make keep_hydrogens false
     if self.params.do_flips : self.params.keep_hydrogens = False
-    hierarchy = self.data_manager.get_model().get_hierarchy()
+    model = self.data_manager.get_model()
+    hierarchy = model.get_hierarchy()
+    keep_hydrogens = self.params.keep_hydrogens
+    from mmtbx import hydrogens
+    if not hydrogens.use_old_reduce():
+      # reduce2: H are added here; clashscore() itself would use reduce1
+      if not (keep_hydrogens and model.has_hd()):
+        hierarchy = hydrogens.hierarchy_with_hydrogens(
+          pdb_hierarchy      = hierarchy,
+          crystal_symmetry   = model.crystal_symmetry(),
+          restraint_objects  = model.get_restraint_objects(),
+          monomer_parameters = model.get_monomer_parameters(),
+          nuclear            = self.params.nuclear,
+          do_flips           = self.params.do_flips)
+      keep_hydrogens = True
     self.info_json = {"model_name":self.data_manager.get_default_model_name(),
                       "time_analyzed": str(datetime.now()),
                       "params": {"fast":self.params.fast,
@@ -125,7 +139,7 @@ Example:
       pdb_hierarchy=hierarchy,
       fast = self.params.fast,
       condensed_probe = self.params.condensed_probe,
-      keep_hydrogens=self.params.keep_hydrogens,
+      keep_hydrogens=keep_hydrogens,
       nuclear=self.params.nuclear,
       out=self.logger,
       verbose=self.params.verbose and not quiet,

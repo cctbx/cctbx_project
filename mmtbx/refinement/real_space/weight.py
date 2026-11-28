@@ -3,8 +3,28 @@ from cctbx.array_family import flex
 import mmtbx.refinement.real_space.individual_sites
 import math
 
+# If rmsd limits cannot be reached with any weight, weights are accepted that
+# keep the score (see search) within this factor of the lowest one possible
+unreachable_factor = 1.3
+
+def unreachable_floor(trials):
+  """
+  trials: list of [weight, score] (see search). If no trial satisfies the
+  limits (score <= 1) and there are two trials showing that a lower weight
+  (twofold or more) does not give a lower score (it changes slower than
+  weight**0.05, that is 3 % for a twofold lower weight), the limits cannot
+  be reached by changing the weight: return the lowest score seen. Otherwise
+  None.
+  """
+  if(len(trials) < 2 or min([t[1] for t in trials]) <= 1): return None
+  for w1, s1 in trials:
+    for w2, s2 in trials:
+      if(w1 > 0 and w1 < w2*0.55 and s1 > s2*(w1/w2)**0.05):
+        return min([t[1] for t in trials])
+  return None
+
 def search(refine, start, tolerance=0.2, max_trials=10, w_min=1.e-3,
-           w_max=1.e+4):
+           w_max=1.e+4, previous=None):
   """
   Find the largest weight that satisfies geometry limits.
 
@@ -21,58 +41,84 @@ def search(refine, start, tolerance=0.2, max_trials=10, w_min=1.e-3,
   near the answer (the weight found in the previous macro-cycle) needs one or
   two trials.
 
-  If the score is above 1 and lowering the weight does not lower it (less
-  than 3 % for a twofold lower weight) the limits cannot be reached by
-  changing the weight: the refinement did not converge in the iterations
-  given (start model with poor geometry) or restraints conflict. The search
-  stops; giving up the fit to the map would buy nothing.
+  If the score is above 1 and lowering the weight does not lower it (see
+  unreachable_floor) the limits cannot be reached by changing the weight:
+  the refinement did not converge in the iterations given (start model with
+  poor geometry) or restraints conflict. Lowering the weight further would
+  give up the fit to the map and buy nothing. The search then goes for the
+  largest weight that does not make geometry worse than it has to be: scores
+  are divided by unreachable_factor times the lowest score and the search
+  continues with these.
+
+  previous: trials [weight, score] done before the call (not repeated, not
+  returned), used only to tell that limits cannot be reached.
 
   Returns list of trials [weight, score] in the order they were done and the
-  index of the best one: the largest score not above 1; if there is none, the
-  largest weight among trials with score within 5 % of the smallest score.
+  index of the best one: the largest score not above 1 (scores divided as
+  above, if they were); if there is none, the largest weight among trials
+  with score within 5 % of the smallest score.
   """
   assert tolerance > 0 and tolerance < 1
   target = math.log(1 - tolerance/2.)
   log = lambda x: math.log(max(x, 1.e-9))
-  trials = []
-  lo, hi = None, None # [weight, score] closest to the target from each side
+  previous = [] if previous is None else [list(t) for t in previous]
+  trials = [] # [weight, score as returned by refine]
+  scale = [1.]
+  def brackets():
+    # [weight, score/scale] closest to the target from each side
+    lo, hi = None, None
+    for w, s in trials:
+      s = s/scale[0]
+      if(s < 1):
+        if(lo is None or w > lo[0]): lo = [w, s]
+      else:
+        if(hi is None or w < hi[0]): hi = [w, s]
+    if(lo is not None and hi is not None and hi[0] <= lo[0]):
+      # not monotonic (noise): keep the pair that brackets with larger weight
+      hi = None
+    return lo, hi
+  def set_scale():
+    if(scale[0] != 1): return False
+    floor = unreachable_floor(previous + trials)
+    if(floor is None): return False
+    scale[0] = unreachable_factor*floor
+    return True
+  set_scale()
   w = min(w_max, max(w_min, start))
   while True:
     s = refine(w)
     trials.append([w, s])
+    rescaled = set_scale()
+    s = s/scale[0]
     if(s <= 1 and s >= 1-tolerance): break
-    if(s < 1):
-      if(lo is None or w > lo[0]): lo = [w, s]
-    else:
-      if(hi is None or w < hi[0]): hi = [w, s]
-    if(lo is not None and hi is not None and hi[0] <= lo[0]):
-      # not monotonic (noise): keep the pair that brackets with larger weight
-      hi = None
     if(len(trials) >= max_trials): break
+    lo, hi = brackets()
     if(lo is not None and hi is not None):
       if(hi[0]/lo[0] < 1.1): break
       f = (target - log(lo[1]))/(log(hi[1]) - log(lo[1]))
       f = min(0.85, max(0.15, f))
-      w = math.exp(log(lo[0]) + f*(log(hi[0]) - log(lo[0])))
+      w_new = math.exp(log(lo[0]) + f*(log(hi[0]) - log(lo[0])))
     else:
       up = lo is not None
       if(up and w >= w_max): break
       if(not up and w <= w_min): break
       step = math.log(4. if (s < 0.5 or s > 2) else 2.)
-      if(len(trials) > 1):
+      if(len(trials) > 1 and not rescaled):
         (w1, s1), (w2, s2) = trials[-2], trials[-1]
         if(w1 != w2):
           slope = (log(s2) - log(s1))/(log(w2) - log(w1))
           if(slope > 0.1):
-            step = abs(target - log(s2))/slope
+            step = abs(target - log(s2/scale[0]))/slope
             step = min(math.log(100.), max(math.log(2.), step))
           elif(up):
             step = math.log(8.) # weight too small to matter yet
-          elif(s1 > 1 and abs(log(s2) - log(s1)) < 0.03):
-            break # lowering the weight does not help
       if(not up): step = -step
-      w = min(w_max, max(w_min, math.exp(log(w) + step)))
-  ok = [i for i, t in enumerate(trials) if t[1] <= 1]
+      # continue from the tried weight nearest to the answer
+      w_from = lo[0] if up else hi[0]
+      w_new = min(w_max, max(w_min, math.exp(log(w_from) + step)))
+    if(w_new in [t[0] for t in trials]): break
+    w = w_new
+  ok = [i for i, t in enumerate(trials) if t[1]/scale[0] <= 1]
   if(len(ok) > 0):
     best = max(ok, key = lambda i: trials[i][1])
   else:
@@ -142,7 +188,10 @@ one_trial: for a series of calls (macro-cycles). A trial refinement of the
   four at most. The weight thus converges to its target over macro-cycles
   instead of within each. If must_satisfy is true (pass it for the last
   macro-cycle only) and the score is above 1, the search continues from the
-  corrected weight until the limits are satisfied.
+  corrected weight until the limits are satisfied. If the history shows that
+  the limits cannot be reached with any weight (unreachable_floor), the aim
+  is the largest weight that keeps the score within unreachable_factor of
+  the lowest one, instead of ever lower weights.
 
 xray_structure is not modified. range_size, n_ranges and default_weight are
 not used (they belonged to the previous algorithm).
@@ -215,7 +264,10 @@ not used (they belonged to the previous algorithm).
         if(w1 > 0 and w2 > 0 and s1 > 0 and s2 > 0 and
            abs(math.log(w2/w1)) > 0.05):
           p = min(2., max(0.3, math.log(s2/s1)/math.log(w2/w1)))
-      f = (0.9/max(s, 1.e-6))**(1./p)
+      aim = 0.9
+      floor = unreachable_floor(self.history)
+      if(floor is not None): aim = 0.9*unreachable_factor*floor
+      f = (aim/max(s, 1.e-6))**(1./p)
       return min(1.e+4, max(1.e-3, w*min(4., max(0.25, f))))
     if(one_trial):
       w = start
@@ -224,16 +276,17 @@ not used (they belonged to the previous algorithm).
       s = refine(w)
       self.history.append([w, s])
       trials, best = [[w, s]], 0
-      if(s > 1 and must_satisfy):
-        more, junk = search(
+      floor = unreachable_floor(self.history)
+      if(s > 1 and must_satisfy and
+         (floor is None or s > unreachable_factor*floor)):
+        more, best_more = search(
           refine     = refine,
           start      = predicted(w, s),
           tolerance  = tolerance,
-          max_trials = max_trials)
+          max_trials = max_trials,
+          previous   = self.history)
         trials = trials + more
-        ok = [i for i, t in enumerate(trials) if t[1] <= 1]
-        if(len(ok) > 0): best = max(ok, key = lambda i: trials[i][1])
-        else: best = min(range(len(trials)), key = lambda i: trials[i][1])
+        best = 1 + best_more
         self.history.append(list(trials[best]))
     else:
       trials, best = search(

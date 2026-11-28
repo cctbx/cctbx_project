@@ -6,7 +6,7 @@ from itertools import count
 import iotbx.cif.model
 from libtbx.test_utils import approx_equal
 from libtbx import group_args
-from libtbx.utils import null_out
+from libtbx.utils import null_out, Sorry
 from mmtbx.validation import rama_z
 from mmtbx.validation.ramalyze import ramalyze
 from mmtbx.validation.rotalyze import rotalyze
@@ -195,20 +195,31 @@ class geometry(object):
     if("clash" in self._parallel): return self._parallel["clash"]
     from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
     keep_hydrogens = self.use_hydrogens
-    if not hydrogens.use_old_reduce():
-      # reduce2 regime: clash() is a NON-ADDING observer. We never force-add H
-      # here (that would re-introduce the reduce1 dependency); Probe itself is
-      # reduce-version-independent. With H present -> score on the existing H;
-      # with no H -> skip (score=None), so all callers must tolerate None.
-      elements = self.pdb_hierarchy.atoms().extract_element()
+    pdb_hierarchy = self.pdb_hierarchy
+    if not hydrogens.use_old_reduce() and self.cached_clash is None:
+      # reduce2 regime: clashscore() itself must not add H (it would use
+      # reduce1). With H present -> score on the existing H; with no H -> score
+      # on a temporary copy with H added by reduce2 (the model is not changed).
+      elements = pdb_hierarchy.atoms().extract_element()
       has_h = (elements.count('H') + elements.count(' H') +
                elements.count('D') + elements.count(' D')) > 0
       if not has_h:
-        return group_args(score = None, clashes = None)
-      keep_hydrogens = True  # H present => clashscore() will not invoke reduce
+        try:
+          pdb_hierarchy = hydrogens.hierarchy_with_hydrogens(
+            pdb_hierarchy      = pdb_hierarchy,
+            crystal_symmetry   = self.model.crystal_symmetry(),
+            restraint_objects  = self.model.get_restraint_objects(),
+            monomer_parameters = self.model.get_monomer_parameters(),
+            nuclear            = self.model.is_neutron())
+        except Sorry:
+          # reduce2 cannot process this model (it makes its own restraints,
+          # with its own linking rules): no clashscore, rather than stop the
+          # program that asked for statistics
+          return group_args(score = None, clashes = None)
+      keep_hydrogens = True  # clashscore() will not invoke reduce
     if self.cached_clash is None:
       self.cached_clash = clashscore(
-        pdb_hierarchy   = self.pdb_hierarchy,
+        pdb_hierarchy   = pdb_hierarchy,
         fast            = self.fast_clash,
         condensed_probe = self.condensed_probe,
         keep_hydrogens  = keep_hydrogens,

@@ -232,9 +232,12 @@ def flip(model, use_ncs=False, log=None):
   # NCS: flip only the master sub-model, then expand to the copies at the end.
   ncs       = bool(use_ncs and model.get_ncs_groups())
   selection = model.get_master_selection() if ncs else None
+  if not hydrogens.use_old_reduce():
+    # reduce2 works on a model with restraints; with interatomic scatterers
+    # (IAS) present that is a model made of the other atoms.
+    work_model, selection = _reduce2_work_model(model, selection)
   if not hydrogens.use_old_reduce() and hydrogens.use_reduce2_flips():
     # switch 1: apply reduce2's flips AND optimized H wholesale (atom-preserving).
-    work_model = model if selection is None else model.select(selection)
     if work_model.has_hd() == 0:
       # no H -> nothing for the reduce2 Optimizer to do; skip.
       print("No hydrogens present; skipping N/Q/H flips (reduce2 policy).", file=log)
@@ -254,7 +257,6 @@ def flip(model, use_ncs=False, log=None):
       flips  = _nqh_flips_reduce1(pdb_hierarchy, log)
     else:
       # reduce2 (in-process): decides on a (sub-)model, mirroring reduce1.
-      work_model    = model if selection is None else model.select(selection)
       pdb_hierarchy = work_model.get_hierarchy()
       if work_model.has_hd() == 0:
         # no H -> no flip to decide (none added mid-refinement); skip.
@@ -276,6 +278,32 @@ def flip(model, use_ncs=False, log=None):
   if ncs:
     # expand the flipped master to the NCS copies (no-op if nothing moved).
     model.set_sites_cart_from_hierarchy(multiply_ncs = True)
+
+def _reduce2_work_model(model, selection):
+  """The model reduce2 works on, and the selection of its atoms in model (None
+  if all): model itself, or its selected part. A model with interatomic
+  scatterers (IAS) cannot be selected or copied (its restraints do not include
+  them), so a new model with restraints is made of its other atoms."""
+  ias_selection = model.get_ias_selection()
+  if ias_selection is None or ias_selection.count(True) == 0:
+    if selection is None: return model, None
+    return model.select(selection), selection
+  import mmtbx.model # mmtbx.model imports this module
+  from libtbx.utils import null_out
+  if selection is None: selection = ~ias_selection
+  else:                 selection = selection & ~ias_selection
+  work_model = mmtbx.model.manager(
+    model_input        = None,
+    pdb_hierarchy      = model.get_hierarchy().select(selection, copy_atoms=True),
+    crystal_symmetry   = model.crystal_symmetry(),
+    restraint_objects  = model.get_restraint_objects(),
+    monomer_parameters = model.get_monomer_parameters(),
+    stop_for_unknowns  = False,
+    log                = null_out())
+  work_model.process(
+    make_restraints           = True,
+    pdb_interpretation_params = model.get_current_pdb_interpretation_params())
+  return work_model, selection
 
 def _nqh_flips_reduce1(pdb_hierarchy, log):
   """reduce1 detection: external molprobity.reduce. Returns (flip_list,
