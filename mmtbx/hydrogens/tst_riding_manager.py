@@ -161,6 +161,50 @@ def exercise2():
     answers          = answers3)
 
 # Ideal amino acid TYR
+#-------------------------------------------------
+# select() with the restraints of the selected model
+#-------------------------------------------------
+def exercise3():
+  pdb_inp = iotbx.pdb.input(lines=pdb_str.split("\n"), source_info=None)
+  model = mmtbx.model.manager(
+    model_input = pdb_inp,
+    log         = null_out())
+  model.process(make_restraints=True)
+  model.setup_riding_h_manager()
+  riding_h_manager = model.get_riding_h_manager()
+  geometry = model.get_restraints_manager().geometry
+  assert riding_h_manager.geometry_restraints is geometry
+  # without HH (the last atom)
+  selection = ~model.selection('name HH')
+  assert selection.count(False) == 1
+  selected_geometry = model.select(selection).get_restraints_manager().geometry
+
+  def values(manager):
+    return [None if rc is None else (rc.ih, rc.a0, rc.a1, rc.a2, rc.a3, rc.a,
+      rc.b, rc.h, rc.n, rc.disth, rc.htype) for rc in manager.h_parameterization]
+
+  # as before: the manager selects its restraints itself
+  plain = riding_h_manager.select(selection)
+  assert plain.geometry_restraints is not None
+  assert plain.geometry_restraints is not geometry
+  assert plain.geometry_restraints is not selected_geometry
+  # with the argument: the given restraints, and the same manager otherwise
+  given = riding_h_manager.select(selection,
+    geometry_restraints = selected_geometry)
+  assert given.geometry_restraints is selected_geometry
+  assert values(given) == values(plain)
+  assert len(values(given)) == 20
+  assert [rc.ih for rc in given.parameterization_cpp] == \
+    [rc.ih for rc in plain.parameterization_cpp]
+  assert len(given.parameterization_cpp) == 8
+  assert list(given.hd_selection) == list(plain.hd_selection)
+  assert list(given.pdb_hierarchy.atoms().extract_xyz()) == \
+    list(plain.pdb_hierarchy.atoms().extract_xyz())
+  # the manager selected from is as it was
+  assert riding_h_manager.geometry_restraints is geometry
+  assert len(riding_h_manager.h_parameterization) == 21
+  assert len(riding_h_manager.parameterization_cpp) == 9
+
 pdb_str = """\
 CRYST1   17.392   14.073   15.364  90.00  90.00  90.00 P 1
 SCALE1      0.057498  0.000000  0.000000        0.00000
@@ -195,4 +239,5 @@ if (__name__ == "__main__"):
   t0 = time.time()
   exercise1()
   exercise2()
+  exercise3()
   print("OK. Time: %8.3f"%(time.time()-t0))
