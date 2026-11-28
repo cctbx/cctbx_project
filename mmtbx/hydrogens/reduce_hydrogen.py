@@ -3696,6 +3696,9 @@ class place_hydrogens():
                metal_bound_amines_as_nh2 = False,
                protonation_states    = None):
     self.model                 = model
+    # True while _run() works on the model it built (see _select_model());
+    # a flag, so that no superseded model is kept alive
+    self._built_model          = False
     self.protonation_states    = dict(protonation_states or {})
     # residues with a state where a rule would have removed the H the state
     # carries, or whose protonated atom is at a metal: report lines
@@ -3879,7 +3882,11 @@ class place_hydrogens():
     '''
     Function that places H atoms
     '''
-    self._run()
+    try:
+      self._run()
+    finally:
+      # the model is the caller's from here on
+      self._built_model = False
     self._finish_metal_lists()
     if self.protonation_states:
       self._protonation_metal_conflicts()
@@ -4069,6 +4076,8 @@ class place_hydrogens():
       crystal_symmetry  = self.model.crystal_symmetry(),
       restraint_objects = ro,
       log               = null_out())
+    # built here: _select_model() may release its restraints early
+    self._built_model = True
     # plain_pairs_radius: that table is for ADP restraints only and ignores
     # model boundaries
     self.model.process(pdb_interpretation_params=p,
@@ -4194,6 +4203,9 @@ class place_hydrogens():
         else: continue
         bonds.setdefault(i, []).append(j)
         bonds.setdefault(j, []).append(i)
+      # not kept into the link stage: they hold the geometry of a model that
+      # _select_model() replaces
+      del grm, bps, asu
       tertiary = self.h_on_tertiary_amide_n(bonds, atoms, elements)
       def _heavy_neighbors(iseq):
         return [m for m in set(bonds.get(iseq, [])) if elements[m] not in ('H','D')]
@@ -4265,7 +4277,7 @@ class place_hydrogens():
         self.residues_missing_neighbor.append(resid)
     self._record_lone_h(sel_h_not_in_para & sel_lone_H)
     if not sel_h_not_in_para.all_eq(False):
-      self.model = self.model.select(~sel_h_not_in_para)
+      self._select_model(~sel_h_not_in_para)
     self.time_remove_H_nopara = round(time.time()-t0, 2)
     # Reset occupancies, ADPs and idealize H atom positions
     # -----------------------------------------------------
@@ -7226,10 +7238,38 @@ class place_hydrogens():
         self._not_placed(atom, 'link', parent, reason)
     #
     if sel_remove:
-      self.model = self.model.select(~flex.bool(self.model.size(), sel_remove))
+      self._select_model(~flex.bool(self.model.size(), sel_remove))
     self.sl_removed = sl_removed
     self.exclusion_iseqs = exclusion_iseqs
 
+  def _select_model(self, selection):
+    '''
+    self.model = self.model.select(selection) for a processed model. The
+    riding H manager is selected with the new model's restraints manager:
+    model.select() makes it select the restraints a second time (200 MiB
+    on a model of 150,000 atoms). The model selected from is left as it was,
+    except inside _run() after it built the model: nobody else has that one
+    or a selection of it, and its restraints are released at once (it is in
+    reference cycles and would otherwise stay until the next cyclic
+    collection).
+    '''
+    old = self.model
+    rhm = old.riding_h_manager
+    # off the model for the call only: select() would select it
+    old.riding_h_manager = None
+    try:
+      new = old.select(selection)
+    finally:
+      old.riding_h_manager = rhm
+    if rhm is not None:
+      new.riding_h_manager = rhm.select(selection,
+        geometry_restraints = new.get_restraints_manager().geometry)
+    self.model = new
+    if self._built_model:
+      old.riding_h_manager = None
+      old.restraints_manager = None
+      old._processed_pdb_file = None
+      if rhm is not None: rhm.geometry_restraints = None
 
 # ------------------------------------------------------------------------------
 
