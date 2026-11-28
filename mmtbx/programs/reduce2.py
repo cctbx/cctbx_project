@@ -3801,11 +3801,16 @@ NOTES:
       snapshot = self._NormalizeInput()
 
     # Stores the initial coordinates for all of the atoms and the rest of the information
-    # about the original model for use by Kinemages.
-    if snapshot is None:
+    # about the original model for use by Kinemages. Only the flipkin passes
+    # read it: without them no copy of the input is made.
+    make_flipkins = bool(self.params.add_flip_movers and
+      self.params.output.flipkin_directory is not None)
+    if snapshot is not None:
+      initialModel = snapshot
+    elif make_flipkins:
       initialModel = self.model.deep_copy()
     else:
-      initialModel = snapshot
+      initialModel = None
 
     neutron = self.params.neutron_option != 'none'
     if self.params.approach == 'place':
@@ -3857,7 +3862,7 @@ NOTES:
         outString += text
         outString += self._UnknownAtomsText()
         # and from the snapshot the flipkin passes restart from
-        if removed:
+        if removed and initialModel is not None:
           initialModel = self._RemoveFromSnapshot(initialModel, removed)
         # nothing to optimize: the Optimizer has no riding H manager then
         if not self.model.has_hd():
@@ -4286,7 +4291,7 @@ NOTES:
           writer.writerows(table)
 
     # If we've been asked to make Flipkins, then make each of them.
-    if self.params.add_flip_movers and self.params.output.flipkin_directory is not None:
+    if make_flipkins:
       make_sub_header('Producing flipkins', out=self.logger)
 
       # Find the base name of the two output files we will produce.
