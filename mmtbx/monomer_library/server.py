@@ -541,6 +541,22 @@ class server(process_cif_mixin):
           column.append(','.join(alt_value_angle[key][1:]))
       tors.add_column('_chem_comp_tor.alt_value_angle', column)
 
+  def _node_any_case(self, dir_name, lower_name):
+    """
+    Name of the entry of dir_name that is lower_name when lower-cased (the
+    first one in the directory listing), or None. The listing of a directory
+    is read once per server: a model with many residues that are not in the
+    library asked for it once per residue (seconds per thousand residues).
+    """
+    cache = self.__dict__.setdefault("_dir_nodes_lower", {})
+    nodes = cache.get(dir_name)
+    if (nodes is None):
+      nodes = {}
+      for node in os.listdir(dir_name):
+        nodes.setdefault(node.lower(), node)
+      cache[dir_name] = nodes
+    return nodes.get(lower_name)
+
   def get_comp_comp_id_direct(self,
                               comp_id,
                               pH_range=None, # low *neutral high
@@ -607,8 +623,8 @@ class server(process_cif_mixin):
                   return file_name
             else:
               cif_name = cif_name.lower()
-              for node in os.listdir(dir_name):
-                if (node.lower() != cif_name): continue
+              for node in [self._node_any_case(dir_name, cif_name)]:
+                if (node is None): continue
                 print('node',node)
                 print('i_pass'*10,i_pass)
                 print(dir_name)
@@ -629,8 +645,8 @@ class server(process_cif_mixin):
                 return file_name
             else:
               cif_name = cif_name.lower()
-              for node in os.listdir(dir_name):
-                if (node.lower() != cif_name): continue
+              node = self._node_any_case(dir_name, cif_name)
+              if (node is not None):
                 return os.path.join(dir_name, node)
       if user_supplied_restraints_directory:
         file_name = find_user_file(user_supplied_restraints_directory)
