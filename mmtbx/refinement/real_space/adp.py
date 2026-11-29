@@ -7,7 +7,6 @@ from mmtbx import bulk_solvent
 from libtbx.test_utils import approx_equal
 from six.moves import range
 from cctbx import crystal
-from cctbx import xray
 from cctbx import maptbx
 from mmtbx.refinement import adp_refinement
 from cctbx import adp_restraints

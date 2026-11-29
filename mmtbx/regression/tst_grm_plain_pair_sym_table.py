@@ -1,6 +1,5 @@
 from __future__ import absolute_import, division, print_function
 import time
-import iotbx.pdb
 import mmtbx.model
 from scitbx.array_family import flex
 from libtbx.utils import null_out

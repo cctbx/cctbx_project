@@ -1,6 +1,6 @@
 from __future__ import absolute_import, division, print_function
 import time
-from cctbx import xray, crystal, adptbx
+from cctbx import xray, crystal
 from cctbx.array_family import flex
 from cctbx.development import random_structure
 from cctbx import sgtbx

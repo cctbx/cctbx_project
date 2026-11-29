@@ -13,7 +13,6 @@ import boost_adaptbx.boost.python as bp
 from six.moves import range
 cctbx_maptbx_ext = bp.import_ext("cctbx_maptbx_ext")
 from cctbx import miller
-import mmtbx.utils
 
 def real_space_rigid_body_gradients_simple(
       unit_cell,
