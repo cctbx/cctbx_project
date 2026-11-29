@@ -1,8 +1,10 @@
-"""Check display=header of mmtbx.where_is_that_cif_file."""
+"""Check mmtbx.where_is_that_cif_file: display=header and the sources given
+as words after the code on the command line."""
 import os
 from io import StringIO
 
 import libtbx.load_env
+from libtbx.utils import Sorry
 
 def run_where(args):
   """Run the program with the command-line argument handling.
@@ -49,6 +51,25 @@ def exercise_header_ccd():
     assert 'loop_' not in log, log
     assert '_chem_comp_atom.' not in log, log
 
+def exercise_source_argument():
+  """The words after the code on the command line choose the sources."""
+  results, log = run_where(['ATP', 'ccd', 'display=oneline'])
+  assert list(results.keys()) == ['ccd'], list(results.keys())
+  results, log = run_where(['ATP', 'geostd', 'ccd', 'display=oneline'])
+  assert sorted(results.keys()) == ['ccd', 'geostd'], list(results.keys())
+
+def exercise_unknown_source():
+  """An unknown source after the code raises Sorry naming the valid
+  sources."""
+  for args in [['ATP', 'bogus'], ['ATP', 'ccd', 'bogus']]:
+    raised = False
+    try:
+      run_where(args)
+    except Sorry as e:
+      raised = True
+      assert 'bogus' in str(e) and 'geostd' in str(e), str(e)
+    assert raised, 'Sorry expected for %s' % args
+
 def run():
   for relative_path in [
       os.path.join('chem_data', 'geostd', 'a', 'data_ATP.cif'),
@@ -62,6 +83,8 @@ def run():
       return
   exercise_header_geostd()
   exercise_header_ccd()
+  exercise_source_argument()
+  exercise_unknown_source()
   print('OK')
 
 if __name__ == '__main__':
