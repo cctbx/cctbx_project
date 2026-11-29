@@ -24,6 +24,7 @@ mmtbx.where_is_that_cif_file:
 
 Usage examples:
   mmtbx.where_is_that_cif_file <code>
+  mmtbx.where_is_that_cif_file <code> [<source> ...] display=header
   '''
 
   datatypes = ['phil']
