@@ -88,6 +88,83 @@ steps:
     bash $(Pipeline.Workspace)/miniforge/Miniforge3-$(CONDA)-x86_64.sh -b -u -p $(Pipeline.Workspace)/miniforge
   displayName: Install miniforge
 
+# git and git-lfs for the next steps: the Linux containers have no git-lfs
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda install -y git git-lfs
+  displayName: Install git and git-lfs
+
+# update chem_data and geostd to the head of each repository. The artifacts
+# are a daily snapshot; everything is fetched before the files are touched,
+# so that a failed update leaves the snapshot in place.
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    cd $(Pipeline.Workspace)/modules/chem_data
+    git lfs install --local
+    git fetch origin
+    git lfs fetch origin origin/main
+    git reset --hard origin/main
+    git lfs checkout
+  displayName: Update chem_data
+  continueOnError: true
+
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    cd $(Pipeline.Workspace)/modules/chem_data/geostd
+    git fetch origin
+    git reset --hard origin/master
+  displayName: Update geostd
+  continueOnError: true
+
+# for a change that spans repositories: check out the branch being tested
+# in every other repository whose origin has a branch of the same name
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    # the builds have no SSH key: reach GitHub over https
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
+    export GIT_CONFIG_VALUE_0=git@github.com:
+    # the branch of the pull request, or else the pushed branch
+    branch=${SYSTEM_PULLREQUEST_SOURCEBRANCH:-$BUILD_SOURCEBRANCH}
+    branch=${branch#refs/heads/}
+    case "$branch" in
+      master|refs/*) echo "nothing to check out"; exit 0;;
+    esac
+    cd $(Pipeline.Workspace)/modules
+    ref="refs/heads/$branch"
+    for d in */ chem_data/geostd/; do
+      d=${d%/}
+      if [ ! -e "$d/.git" ]; then
+        continue
+      fi
+      # pyDiSCaMB stays at its pinned commit for now
+      case "$d" in
+        cctbx_project|pyDiSCaMB) continue;;
+      esac
+      # a failed lookup stops the build, which would otherwise test the
+      # default branch
+      if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+        echo "$d: could not look up $branch at origin"
+        exit 1
+      fi
+      # the pattern also matches refs that only end like this one, a tag
+      # for example: go on only if origin has the branch itself
+      if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+        continue
+      fi
+      git -C "$d" fetch origin "$ref"
+      git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+      echo "$d: checked out $branch"
+    done
+  displayName: Check out matching branches
+
 # create conda environment
 # fresh downloads for "Update build cache" and "Full" pipelines
 - task: DownloadPipelineArtifact@2
