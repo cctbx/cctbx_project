@@ -127,6 +127,28 @@ jobs:
           done
           mv geostd chem_data/geostd
 
+      # update chem_data and geostd to the head of each repository. The
+      # artifacts are a daily snapshot; everything is fetched before the files
+      # are touched, so that a failed update leaves the snapshot in place.
+      - name: Update chem_data
+        continue-on-error: true
+        run: |
+          set -xe
+          cd ./modules/chem_data
+          git lfs install --local
+          git fetch origin
+          git lfs fetch origin origin/main
+          git reset --hard origin/main
+          git lfs checkout
+
+      - name: Update geostd
+        continue-on-error: true
+        run: |
+          set -xe
+          cd ./modules/chem_data/geostd
+          git fetch origin
+          git reset --hard origin/master
+
       - name: Base environment info
         run: |
           set -xe
@@ -150,6 +172,43 @@ jobs:
           set -xe
           cd ./modules
           git clone https://github.com/rlabduke/probe.git
+
+      # for a change that spans repositories: check out the branch being
+      # tested in every other repository whose origin has a branch of the
+      # same name
+      - name: Check out matching branches
+        run: |
+          set -xe
+          branch=${GITHUB_REF#refs/heads/}
+          case "$branch" in
+            master|refs/*) echo "nothing to check out"; exit 0;;
+          esac
+          cd ./modules
+          ref="refs/heads/$branch"
+          for d in */ chem_data/geostd/; do
+            d=${d%/}
+            if [ ! -e "$d/.git" ]; then
+              continue
+            fi
+            # pyDiSCaMB stays at its pinned commit for now
+            case "$d" in
+              cctbx_project|pyDiSCaMB) continue;;
+            esac
+            # a failed lookup stops the build, which would otherwise test the
+            # default branch
+            if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+              echo "$d: could not look up $branch at origin"
+              exit 1
+            fi
+            # the pattern also matches refs that only end like this one, a tag
+            # for example: go on only if origin has the branch itself
+            if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+              continue
+            fi
+            git -C "$d" fetch origin "$ref"
+            git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+            echo "$d: checked out $branch"
+          done
 
       - name: Run bootstrap.py
         run: |
@@ -349,6 +408,42 @@ jobs:
           del geostd.zip
           if %errorlevel% neq 0 exit /b %errorlevel%
           move geostd chem_data\geostd
+
+      # update chem_data and geostd to the head of each repository. The
+      # artifacts are a daily snapshot; everything is fetched before the files
+      # are touched, so that a failed update leaves the snapshot in place.
+      # Their git configuration comes from a Linux clone, so keep the line
+      # endings and ignore the file modes.
+      - name: Update chem_data
+        continue-on-error: true
+        shell: cmd
+        run: |
+          cd .\modules\chem_data
+          git config core.autocrlf false
+          git config core.fileMode false
+          git lfs install --local
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git fetch origin
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git lfs fetch origin origin/main
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git reset --hard origin/main
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git lfs checkout
+          if %errorlevel% neq 0 exit /b %errorlevel%
+
+      - name: Update geostd
+        continue-on-error: true
+        shell: cmd
+        run: |
+          cd .\modules\chem_data\geostd
+          git config core.autocrlf false
+          git config core.fileMode false
+          git fetch origin
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git reset --hard origin/master
+          if %errorlevel% neq 0 exit /b %errorlevel%
+
       - name: Base environment info
         shell: cmd
         run: |
@@ -377,6 +472,47 @@ jobs:
         run: |
           cd .\modules
           git clone https://github.com/rlabduke/probe.git
+
+      # for a change that spans repositories: check out the branch being
+      # tested in every other repository whose origin has a branch of the
+      # same name. The repositories were cloned on Linux, so keep the line
+      # endings and ignore the file modes.
+      - name: Check out matching branches
+        shell: bash
+        run: |
+          set -xe
+          branch=${GITHUB_REF#refs/heads/}
+          case "$branch" in
+            master|refs/*) echo "nothing to check out"; exit 0;;
+          esac
+          cd ./modules
+          ref="refs/heads/$branch"
+          for d in */ chem_data/geostd/; do
+            d=${d%/}
+            if [ ! -e "$d/.git" ]; then
+              continue
+            fi
+            # pyDiSCaMB stays at its pinned commit for now
+            case "$d" in
+              cctbx_project|pyDiSCaMB) continue;;
+            esac
+            # a failed lookup stops the build, which would otherwise test the
+            # default branch
+            if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+              echo "$d: could not look up $branch at origin"
+              exit 1
+            fi
+            # the pattern also matches refs that only end like this one, a tag
+            # for example: go on only if origin has the branch itself
+            if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+              continue
+            fi
+            git -C "$d" config core.autocrlf false
+            git -C "$d" config core.fileMode false
+            git -C "$d" fetch origin "$ref"
+            git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+            echo "$d: checked out $branch"
+          done
 
       - name: Run bootstrap.py
         shell: cmd
