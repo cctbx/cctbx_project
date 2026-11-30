@@ -49,6 +49,23 @@ def exercise_header_ccd():
     assert 'loop_' not in log, log
     assert '_chem_comp_atom.' not in log, log
 
+def exercise_header_upper_case():
+  """CIF keywords are case-insensitive: a user file that spells the block
+  DATA_comp_ATP also shows none of the compound's restraints."""
+  results, log = run_where(['ATP', 'display=oneline'])
+  lines = results['geostd']['lines'].replace('data_comp_ATP', 'DATA_comp_ATP')
+  assert lines.count('DATA_comp_ATP') == 1
+  user_dir = 'tst_where_is_that_cif_file_user'
+  os.makedirs(os.path.join(user_dir, 'a'), exist_ok=True)
+  with open(os.path.join(user_dir, 'a', 'data_ATP.cif'), 'w') as f:
+    f.write(lines)
+  results, log = run_where(['ATP', 'sources=user', 'user_dir=%s' % user_dir,
+                            'display=header'])
+  assert list(results.keys()) == ['user'], list(results.keys())
+  assert 'data_comp_list' in log, log
+  assert 'DATA_comp_ATP' not in log, log
+  assert '_chem_comp_atom.' not in log, log
+
 def exercise_source_argument():
   """The words after the code on the command line choose the sources."""
   results, log = run_where(['ATP', 'ccd', 'display=oneline'])
@@ -81,6 +98,7 @@ def run():
       return
   exercise_header_geostd()
   exercise_header_ccd()
+  exercise_header_upper_case()
   exercise_source_argument()
   exercise_unknown_source()
   print('OK')

@@ -188,12 +188,14 @@ Usage examples:
         # a CCD file has no data_comp_list; print only its _chem_comp items
         has_comp_list=False
         for line in lines.splitlines():
-          if line.strip().find('data_comp_list')==0: has_comp_list=True
-          elif line.strip().find('data_comp_')==0: break
+          # CIF keywords and data names are case-insensitive
+          keyword=line.strip().lower()
+          if keyword.find('data_comp_list')==0: has_comp_list=True
+          elif keyword.find('data_comp_')==0: break
           elif not has_comp_list:
-            if line.strip()=='loop_': break
-            if (line.strip().find('_')==0 and
-                line.strip().find('_chem_comp.')!=0): break
+            if keyword=='loop_': break
+            if (keyword.find('_')==0 and
+                keyword.find('_chem_comp.')!=0): break
           print(line, file=self.logger)
       elif self.params.where.display in ['compact', 'ultra']:
         outl=''
