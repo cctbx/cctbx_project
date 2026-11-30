@@ -1938,6 +1938,21 @@ NOTES:
     try:
       return f()
     except Sorry as e:
+      metals = getattr(e, 'metals_without_charge', None)
+      if metals:
+        # electrons.py points to its PHIL parameter specific_atom_charges,
+        # which reduce2 does not have: the charge comes from the model
+        from mmtbx.ligands import electrons
+        shown = ', '.join(metals[:10])
+        if len(metals) > 10: shown += ', ... (%d in all)' % len(metals)
+        raise Sorry('The total charge (qmready=True) needs the charge of '
+          'every metal ion, and the model gives none for: %s.\n'
+          'Only %s have a default charge. Give the charge of any other metal '
+          'in the model: in a PDB file in columns 79-80 of its ATOM/HETATM '
+          'record, right after the element symbol (for example Mn2+, Fe3+); '
+          'in mmCIF as _atom_site.pdbx_formal_charge.' % (shown, ', '.join(
+          '%s %d+' % (k, v) for k, v in sorted(
+            electrons.default_metal_charges.items())))) from None
       if not getattr(e, 'conformer_charge_mismatch', False):
         raise
       hint = self._HisChargesHint()
@@ -3188,6 +3203,54 @@ NOTES:
     print(text, file=self.logger)
     return '\n' + text
 
+  def _ReorientWatersAtCaps(self, model, clashes):
+    # capping=True: the water H are placed before the caps exist, so a cap
+    # can end up inside a water H (4zm7: GLU 94 deposited without CD, a water
+    # 2.4 A from its CG). The H of such waters are taken off and placed again
+    # by the water placement, now with the caps in their environment; the
+    # other waters keep their H (existing_h=keep). The caps do not move.
+    # Not with several MODELs or a neutron_option (the placement takes one
+    # model and H only): the clash then stops capping, as any other.
+    # :param model: The capped copy; its hierarchy is changed in place.
+    # :param clashes: capping.cap_clashes(): (distance, cap, other, rt_mx).
+    from mmtbx.hydrogens import water_protonation
+    self._cap_water_lines = []
+    root = model.get_hierarchy()
+    if (len(root.models()) != 1 or self.params.neutron_option != 'none' or
+        not self._WaterHydrogensOn()):
+      return
+    get_class = pdb.common_residue_names_get_class
+    waters = []
+    for d, cap, other, rt_mx in clashes:
+      ag = other.parent()
+      if not other.element_is_hydrogen(): continue
+      if get_class(name=ag.resname) != 'common_water': continue
+      rg = ag.parent()
+      if rg.memory_id() in [w.memory_id() for w, line in waters]: continue
+      waters.append((rg, '%s %s %s%s: H placed again, %.2f A from cap %s of '
+        '%s %s %s%s' % (ag.resname.strip(), rg.parent().id.strip(),
+        rg.resseq.strip(), rg.icode.strip(), d, cap.name.strip(),
+        cap.parent().resname.strip(), cap.parent().parent().parent().id.strip(),
+        cap.parent().parent().resseq.strip(),
+        cap.parent().parent().icode.strip())))
+    if not waters: return
+    for rg, line in waters:
+      for ag in rg.atom_groups():
+        for a in [a for a in ag.atoms() if a.element_is_hydrogen()]:
+          ag.remove_atom(a)
+    use_neutron = self.params.use_neutron_distances
+    w = self.params.water_hydrogens
+    water_protonation.place_water_hydrogens(root,
+      oh_length=reduce_hydrogen._water_oh_targets(self.model, use_neutron)[0],
+      element='H', existing_h='keep',
+      geometry='neutron' if use_neutron else 'xray',
+      crystal_symmetry=reduce_hydrogen.contact_symmetry(self._output_cs),
+      n_refine=w.refine.max_sweeps, refine_tol=w.refine.tolerance,
+      n_basin=w.basin.rounds, cluster_search=w.cluster_search,
+      symmetry_mates=w.symmetry)
+    root.atoms().reset_i_seq()
+    self._cap_water_lines = [line for rg, line in waters]
+
   def _CapDanglingAtoms(self, model, r):
     # capping=True: the output model and the Capping report after
     # capping.cap_model() capped model's hierarchy in place, as the last
@@ -3235,7 +3298,13 @@ NOTES:
         'check them, or give a restraint file for the residue')
     section(['%s: %s' % (label, reason) for label, reason in dangling.skipped],
       'Not capped:')
+    if dangling.skipped:
+      lines.append('    Warning: with these atoms the model is not ready for '
+        'QM (qr.refine and phenix.refine main.use_qrefine=True stop on '
+        'them): add the missing atoms or remove the residue')
     section(list(result.warnings) + list(parity))
+    section(getattr(self, '_cap_water_lines', []),
+      'Waters re-oriented (their H were closer than 1.0 A to a cap):')
     lines.append('  Capped %d atoms in %d residues with %d H' % (
       result.n_atoms, result.n_residues, result.n_added))
     text = '\n'.join(lines) + '\n'
@@ -4039,7 +4108,8 @@ NOTES:
           guess_for_unknowns    = self.params.capping_guess_for_unknowns,
           use_neutron_distances = self.params.use_neutron_distances,
           calculate_charge      = self.params.approach == 'add',
-          log                   = self.logger))
+          log                   = self.logger,
+          on_clash              = self._ReorientWatersAtCaps))
         if self.params.approach == 'add':
           self._ApplyTotalCharge(r.total_charge)
         outString += self._CapDanglingAtoms(qm_model, r)

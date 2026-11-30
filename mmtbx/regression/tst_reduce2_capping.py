@@ -391,6 +391,51 @@ def test_clash():
   d = (matrix.col(caps[0].xyz) - matrix.col(cl[0].xyz)).length()
   assert d >= 1.0, d
 
+# THR A 46 without CG2 and a water 2.45 A from CB along CB-CG2 with H1 on
+# that line, 0.4 A from where the cap of CB goes
+pdb_thr_water = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+ATOM      1  N   THR A  46      14.783  17.153  14.239  1.00 19.37           N
+ATOM      2  CA  THR A  46      15.952  18.027  14.226  1.00 19.58           C
+ATOM      3  C   THR A  46      16.923  17.556  15.292  1.00 19.22           C
+ATOM      4  O   THR A  46      16.516  16.968  16.298  1.00 16.37           O
+ATOM      5  CB  THR A  46      15.588  19.477  14.547  1.00 17.37           C
+ATOM      6  OG1 THR A  46      14.999  19.537  15.849  1.00 18.86           O
+HETATM    7  O   HOH A  47      14.010  20.368  12.898  1.00 21.06           O
+HETATM    8  H1  HOH A  47      14.641  20.011  13.558  1.00 21.06           H
+HETATM    9  H2  HOH A  47      13.390  19.625  12.740  1.00 21.06           H
+END
+"""
+
+def test_water_h_at_cap():
+  # The water H are placed (here: kept) before the caps exist, and the cap
+  # of CB has a fixed direction: it lands on H1 of the water. The water gets
+  # its H again with the cap in place and is listed (was a Sorry, 4zm7 GLU
+  # 94 without CD next to HOH 339); the O and the cap do not move.
+  from scitbx import matrix
+  prefix = "tst_reduce2_capping_18"
+  fn_out = prefix + "_out.pdb"
+  run(pdb_thr_water, prefix, ["qmready=True",
+    "water_hydrogens.existing_h=keep"], fn_out=fn_out)
+  # the hierarchy must stay alive for the atoms to keep their parents
+  hierarchy = iotbx.pdb.input(file_name=fn_out).construct_hierarchy()
+  atoms = hierarchy.atoms()
+  cap = [a for a in atoms if a.name.strip() == "HCG2"]
+  water = [a for a in atoms if a.parent().resname == "HOH"]
+  assert len(cap) == 1, [a.name for a in atoms]
+  assert sorted(a.name.strip() for a in water) == ["H1", "H2", "O"]
+  o = [a for a in water if a.name.strip() == "O"][0]
+  assert o.xyz == (14.010, 20.368, 12.898), o.xyz
+  for a in water:
+    if a.name.strip() == "O": continue
+    d = (matrix.col(a.xyz) - matrix.col(cap[0].xyz)).length()
+    assert d > 1.5, (a.name, d)
+    d_oh = (matrix.col(a.xyz) - matrix.col(o.xyz)).length()
+    assert abs(d_oh - 0.98) < 0.01, d_oh
+  with open(prefix + "_out.txt") as f:
+    text = f.read()
+  assert "Waters re-oriented" in text and "HOH A 47" in text, text[-600:]
+
 def test_unknown_residue():
   # capping_guess_for_unknowns=Auto guesses with capping: only an explicit
   # False stops on a residue without a dictionary
@@ -654,6 +699,7 @@ if __name__ == "__main__":
   test_remove()
   test_guess_flag_alone()
   test_clash()
+  test_water_h_at_cap()
   test_unknown_residue()
   test_capping_false_stops()
   test_qmready_caps_by_default()

@@ -6303,6 +6303,9 @@ class place_hydrogens():
         if (atom.parent().parent().memory_id() == rgs.memory_id() and
             (rt.is_unit_mx() or atom.name.strip() != 'C')):
           continue
+        # an atom of another conformer is no bond partner (1zzk: O of water
+        # B 1.56 A from N of MET 10 conformer A)
+        if not _compatible(candidates[i_n][2], atom): continue
         bonded.add(i_n)
       for i_n, (rgs, ag, n) in enumerate(candidates):
         if i_n in bonded:
