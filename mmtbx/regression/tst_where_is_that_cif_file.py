@@ -30,10 +30,13 @@ def run_where(args):
   return results, log.getvalue()
 
 def exercise_header_geostd():
-  """A GeoStd file shows its data_comp_list block and none of the
-  compound's restraints."""
+  """A GeoStd file shows its comments and data_comp_list block and none of
+  the compound's restraints."""
   results, log = run_where(['ATP', 'display=header'])
   assert list(results.keys()) == ['geostd'], list(results.keys())
+  first_line = results['geostd']['lines'].splitlines()[0]
+  assert first_line.startswith('# '), first_line
+  assert first_line in log, log
   assert 'data_comp_list' in log, log
   assert '_chem_comp.id' in log, log
   assert 'data_comp_ATP' not in log, log
