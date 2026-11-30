@@ -4,7 +4,6 @@ import os
 import libtbx.load_env
 from mmtbx.monomer_library.server import find_mon_lib_file
 
-phenix_repository_dir = os.path.dirname(libtbx.env.dist_path("phenix"))
 lib_paths = [
   #os.path.join("chem_data", "monomers"),
   #os.path.join("chem_data", "geostd"),
@@ -12,7 +11,9 @@ lib_paths = [
   "mon_lib",
   os.path.join("ext_ref_files", "mon_lib"),
   ]
-mon_lib_directory = os.path.join(phenix_repository_dir, lib_paths[0])
+# None when chem_data is absent
+mon_lib_directory = libtbx.env.find_in_repositories(
+  relative_path=lib_paths[0], test=os.path.isdir)
 
 def get_residue_synonyms():
   synonyms = {}
@@ -91,7 +92,7 @@ def _get_monomer_cif_file_basic(code, old_fashion=False):
                                   "%s.cif" % code.upper(),
                                   ]
         )
-    if file_name is None:
+    if file_name is None and mon_lib_directory is not None:
       for d in os.listdir(mon_lib_directory):
         if not os.path.isdir(os.path.join(mon_lib_directory, d)): continue
         for tf in os.listdir(os.path.join(mon_lib_directory, d)):

@@ -19,8 +19,6 @@ def run_where(args):
   tuple of (dict, str)
     The program results and the text written to its log.
   """
-  # imported here: mmtbx.monomer_library.geostd_utils needs the phenix
-  # module at import time, and a build without it must reach the skip
   from iotbx.cli_parser import run_program
   from mmtbx.programs.elbow_services import Program_where_is_that_cif_file
   from mmtbx.command_line.where_is_that_cif_file import custom_args_proc
