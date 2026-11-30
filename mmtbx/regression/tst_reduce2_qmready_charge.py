@@ -4,7 +4,7 @@ model.pdb -> modelH_charge-2.pdb.
 """
 from __future__ import absolute_import, division, print_function
 import os
-from libtbx.utils import null_out
+from libtbx.utils import null_out, Sorry
 from iotbx.cli_parser import run_program
 from mmtbx.programs import reduce2
 
@@ -267,6 +267,59 @@ def test_qmready_ccd_only_ligand():
          if a.parent().resname.strip() == code and a.element_is_hydrogen()]
     assert len(h) == n_h, (code, len(h))
 
+def test_qmready_metal_without_charge():
+  # Mn has no default charge: the Sorry names the ion and says where the
+  # charge goes in the model (not electrons.py's PHIL parameter, which
+  # reduce2 does not have); with the charge in columns 79-80 it is used
+  # (Asp-Glu -2, Mn 2+ -> 0).
+  mn = "HETATM   17 MN    MN B   1       3.000   3.000   3.000  1.00 20.00          MN%s\n"
+  prefix = "tst_reduce2_qmready_charge_9"
+  try:
+    run(pdb_str_neg.replace("END\n", mn % "  " + "END\n"), prefix,
+      expected_files=[], extra_args=["qmready=True"])
+  except Sorry as e:
+    for word in ["MN", "B   1", "columns 79-80", "pdbx_formal_charge",
+                 "Zn 2+"]:
+      assert word in str(e), (word, str(e))
+    assert "specific_atom_charges" not in str(e), str(e)
+  else:
+    raise AssertionError("no Sorry for a metal without a charge")
+  prefix = "tst_reduce2_qmready_charge_10"
+  r = run(pdb_str_neg.replace("END\n", mn % "2+" + "END\n"), prefix,
+    expected_files=[prefix+"H_charge0.pdb", prefix+"H_charge0.txt"],
+    extra_args=["qmready=True"])
+  assert r.total_charge == 0, r.total_charge
+
+def test_qmready_chain_start_water_of_other_conformer():
+  # Asp-Glu in conformers A and B (B 1.2 A along x) and a water of conformer
+  # B 1.5 A from the N of ASP 1 A, 2.7 A from that of B. The water is not
+  # in conformer A, so the N of A is not bonded to it: both conformers get
+  # NH3+ (1zzk MET 10: the terminus was left without H1-H3, and the model
+  # not QM-ready)
+  import iotbx.pdb
+  lines = pdb_str_neg.splitlines()
+  atoms = [l for l in lines if l.startswith("ATOM")]
+  text = [lines[0]]
+  for altloc, dx in (("A", 0.), ("B", 1.2)):
+    for l in atoms:
+      text.append("%s%s%s%8.3f%s  0.50%s" % (l[:16], altloc, l[17:30],
+        float(l[30:38]) + dx, l[38:54], l[60:]))
+  text.append("HETATM   99  O  BHOH S   1       8.080   7.432   8.699  0.50"
+    " 20.00           O")
+  text.append("END")
+  prefix = "tst_reduce2_qmready_charge_11"
+  fn_out = prefix + "_out.pdb"
+  run("\n".join(text) + "\n", prefix, expected_files=[fn_out],
+    extra_args=["qmready=True", "output.filename=" + fn_out])
+  h = iotbx.pdb.input(file_name=fn_out).construct_hierarchy()
+  rg = h.models()[0].chains()[0].residue_groups()[0]
+  ags = rg.atom_groups()
+  assert [ag.altloc for ag in ags] == ["A", "B"], [ag.altloc for ag in ags]
+  for ag in ags:
+    names = set(a.name.strip() for a in ag.atoms())
+    assert set(["H1", "H2", "H3"]).issubset(names), (ag.altloc, sorted(names))
+    assert "H" not in names, (ag.altloc, sorted(names))
+
 if __name__ == "__main__":
   test_qmready_negative_charge()
   test_qmready_positive_charge()
@@ -276,4 +329,6 @@ if __name__ == "__main__":
   test_qmready_chain_breaks()
   test_qmready_no_cryst1()
   test_qmready_ccd_only_ligand()
+  test_qmready_metal_without_charge()
+  test_qmready_chain_start_water_of_other_conformer()
   print("OK")

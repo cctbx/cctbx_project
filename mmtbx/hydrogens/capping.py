@@ -126,7 +126,9 @@ atom of the residue (HCG, HC1: a cap is not an observed atom and adds nothing
 to Fcalc), else the parent's, as for any reduce2 H (HB2, HB3 on a truncated
 CB). Afterwards a cap closer than 1.0 A to any atom of its MODEL but its
 parent, symmetry mates included, is a Sorry (the clash check is
-symmetry-aware), as in reduce2's qmready clash check.
+symmetry-aware), as in reduce2's qmready clash check; reduce2 first
+re-orients a water whose H a cap ran into (the water H are placed before the
+caps exist).
 Several MODELs are capped independently: no atom of one MODEL orients or
 clashes with a cap of another. The bond table of the detection result is
 reused.
@@ -224,6 +226,9 @@ GUESS_CHARGED = ('N', 'O', 'S')
 # guessed bond: distance below the sum of the covalent radii plus this
 GUESS_BOND_TOLERANCE = 0.4
 GUESS_BOND_CUTOFF = 2.5
+# two atoms closer than this are one atom given twice (a symmetry copy of an
+# atom on a special position lies on the atom), not a bonded pair
+SAME_ATOM_DISTANCE = 0.5
 
 # steric numbers: substituents plus lone pairs
 TETRAHEDRAL, TRIGONAL, LINEAR = 4, 3, 2
@@ -1165,6 +1170,9 @@ def cut_bonds_by_distance(hierarchy, selection):
   the hierarchy is put in a P1 box larger than the cutoff. An unselected atom
   of a residue group that has selected atoms is an alternate conformer of
   the selection (fragments are residue-group complete), not a cut partner.
+  Nor is an unselected atom within SAME_ATOM_DISTANCE of a selected one: it
+  is that atom once more (a super cell of whole symmetry copies holds an
+  atom on a special position several times in one place).
   '''
   atoms = hierarchy.atoms()
   sites = atoms.extract_xyz()
@@ -1189,6 +1197,7 @@ def cut_bonds_by_distance(hierarchy, selection):
       pair.append(r)
     if len(pair) != 2: continue
     if d >= pair[0] + pair[1] + GUESS_BOND_TOLERANCE: continue
+    if d < SAME_ATOM_DISTANCE: continue
     k = position[i]
     result[k] = result.get(k, 0) + 1
   return result
@@ -1480,33 +1489,52 @@ def _model_index(hierarchy):
     result.set_selected(m.atoms().extract_i_seq(), i)
   return result
 
-def _check_clashes(model, caps):
+def cap_clashes(model, caps):
   '''
-  Sorry if a cap is closer than CLASH_DISTANCE to any atom of its MODEL but
-  its parent, symmetry mates included. caps: [(cap, parent)] after
-  reset_i_seq.
+  [(distance, cap, other atom, rt_mx)], closest first: the caps closer than
+  CLASH_DISTANCE to an altloc-compatible atom of their MODEL other than
+  their parent, symmetry mates included (rt_mx: the operator of the mate,
+  the identity inside the asymmetric unit). caps: [(cap, parent)]; i_seq of
+  the hierarchy must be current.
   '''
   hierarchy = model.get_hierarchy()
   atoms = hierarchy.atoms()
   model_index = _model_index(hierarchy)
   parent_of = dict((h.i_seq, parent.i_seq) for h, parent in caps)
-  worst = None
+  result = []
   for i, j, rt_mx, d in crystal.pairs_within(atoms.extract_xyz(),
       CLASH_DISTANCE, reduce_hydrogen.contact_symmetry(
         model.crystal_symmetry()), i_seqs=parent_of.keys()):
     if parent_of[i] == j: continue
     if model_index[i] != model_index[j]: continue
     if not reduce_hydrogen._compatible(atoms[i], atoms[j]): continue
-    if worst is None or d < worst[0]: worst = (d, i, j, rt_mx)
-  if worst is None: return
-  d, i, j, rt_mx = worst
-  other = atoms[j].id_str()
+    result.append((d, atoms[i], atoms[j], rt_mx))
+  result.sort(key=lambda c: c[0])
+  return result
+
+def _check_clashes(model, caps, on_clash=None):
+  '''
+  Sorry if a cap is closer than CLASH_DISTANCE to any atom of its MODEL but
+  its parent, symmetry mates included (cap_clashes()). caps: [(cap, parent)]
+  after reset_i_seq. on_clash: called once as on_clash(model, clashes) when
+  there are clashes; it may move, remove or add atoms other than the caps and
+  their parents (reduce2 re-orients the water H a cap ran into); the check
+  is then repeated on the changed hierarchy (i_seq reset here).
+  '''
+  clashes = cap_clashes(model, caps)
+  if clashes and on_clash is not None:
+    on_clash(model, clashes)
+    model.get_hierarchy().atoms().reset_i_seq()
+    clashes = cap_clashes(model, caps)
+  if not clashes: return
+  d, cap, other, rt_mx = clashes[0]
+  other = other.id_str()
   if not rt_mx.is_unit_mx(): other += ' (symmetry mate %s)' % str(rt_mx)
   raise Sorry('Capping H %s clashes with %s (%.2f A)' % (
-    atoms[i].id_str(), other, d))
+    cap.id_str(), other, d))
 
 def cap_dangling_atoms(model, result, use_neutron_distances=True,
-                       mon_lib_srv=None):
+                       mon_lib_srv=None, on_clash=None):
   '''
   Add the capping H of find_dangling_atoms() records to the hierarchy of
   model, the model the records come from (their i_seqs are used). Each H
@@ -1522,7 +1550,9 @@ def cap_dangling_atoms(model, result, use_neutron_distances=True,
   its conformer and away from the sites of its MODEL within
   ENVIRONMENT_RADIUS, the parent and those neighbours excluded; length
   xh_length(); names cap_names(). Sorry if a cap ends up closer than
-  CLASH_DISTANCE to an atom other than its parent, symmetry mates included.
+  CLASH_DISTANCE to an atom other than its parent, symmetry mates included;
+  on_clash(model, clashes) gets one chance to remove the clashes first
+  (_check_clashes()).
   Geometry by steric number (steric_number()): tetrahedral, 120 degrees or
   linear; free rotations sampled in 10 degree steps against the atoms of the
   parent's MODEL within ENVIRONMENT_RADIUS but the parent and its bonded
@@ -1625,7 +1655,9 @@ def cap_dangling_atoms(model, result, use_neutron_distances=True,
     residues.add(rg.memory_id())
   hierarchy.atoms().reset_i_seq()
   hierarchy.atoms().reset_serial()
-  if caps: _check_clashes(model, caps)
+  if caps:
+    _check_clashes(model, caps, on_clash=on_clash)
+    hierarchy.atoms().reset_serial()
   return group_args(
     added      = added,
     n_added    = len(caps),
@@ -1636,7 +1668,7 @@ def cap_dangling_atoms(model, result, use_neutron_distances=True,
 
 def cap_model(model, guess_for_unknowns=False, cut_bonds=None,
               use_neutron_distances=True, calculate_charge=True,
-              dangling=None, mon_lib_srv=None, log=None):
+              dangling=None, mon_lib_srv=None, log=None, on_clash=None):
   '''
   The capping sequence of reduce2 capping=True on model: find_dangling_atoms
   (unless dangling, a result for a model with the same atoms, is given: then
@@ -1644,7 +1676,8 @@ def cap_model(model, guess_for_unknowns=False, cut_bonds=None,
   guess_for_unknowns, the total charge of the capped molecule from
   electrons.run(model=, extra_sigma_bonds=) before anything is placed
   (calculate_charge; needs a processed model) with the open-shell warnings,
-  then cap_dangling_atoms on the model's hierarchy in place.
+  then cap_dangling_atoms on the model's hierarchy in place (on_clash: see
+  _check_clashes()).
   Returns group_args(dangling, capped, total_charge, formal_charges,
   warnings): dangling the find_dangling_atoms result used, capped the
   cap_dangling_atoms result, total_charge and formal_charges (the electrons
@@ -1672,7 +1705,8 @@ def cap_model(model, guess_for_unknowns=False, cut_bonds=None,
       if formal_charges.get(i_seq, 0):
         warnings.append('open-shell cap on %s' % atoms[i_seq].id_str())
   capped = cap_dangling_atoms(model, dangling,
-    use_neutron_distances=use_neutron_distances, mon_lib_srv=mon_lib_srv)
+    use_neutron_distances=use_neutron_distances, mon_lib_srv=mon_lib_srv,
+    on_clash=on_clash)
   return group_args(
     dangling       = dangling,
     capped         = capped,

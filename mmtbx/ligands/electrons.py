@@ -534,17 +534,21 @@ class electron_distribution(dict):
     return self._has_metal(atoms[key[0]], atoms[key[1]])
 
   def validate_metals(self):
-    for atom in self.hierarchy.atoms():
-      element = atom.element.strip()
-      if self.properties.is_metal(element):
-        if atom.i_seq not in self:
-          raise Sorry('''Charge error:
+    without = [atom for atom in self.hierarchy.atoms()
+      if self.properties.is_metal(atom.element.strip()) and
+         atom.i_seq not in self]
+    if without:
+      e = Sorry('''Charge error:
   Atom %s does not have a charge specified. Use PHIL parameter
   specific_atom_charges or specify in the input model.
   ''' % (
-    atom.quote(),
+    without[0].quote(),
     )
   )
+      # for a caller without that parameter (reduce2) to word its own
+      # message: id_str() of every metal without a charge
+      e.metals_without_charge = [atom.id_str() for atom in without]
+      raise e
 
   def _is_max_bond_valence(self, i_seq):
     max_valence = self.properties.get_valence(self.atoms[i_seq].element)
