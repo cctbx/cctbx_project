@@ -1443,15 +1443,17 @@ class metal_h_sites(object):
   Contacts: bond proxies with origin "metal coordination" (simple and asu), and
   atoms of self.metals within self.window of the summed cctbx covalent
   radii; same MODEL; across crystal_symmetry (None: no symmetry).
-  Verdict per H site, from the metals of a compatible conformer (blank or the
-  same altloc) with occupancy > 0. One metal site is a connected component of
-  the images of one metal atom (one name in one residue_group), with an edge
-  between two images closer than METAL_SITE_IMAGE_DISTANCE, whatever the
-  symmetry operator; its coverage is the sum of the occupancies of its
-  distinct altlocs (an altloc counted once), and the largest coverage is
-  compared with the population the H site represents: X's occupancy if
-  the H is blank or X is in the H's altloc; for a blank X and an H in
-  altloc X, the occupancy of the heavy atoms of conformer X.
+  Verdict per H site, from the contacts _site_contacts() selects (those of
+  the atoms _contact_atoms() gives: X unless a subclass adds others), with
+  the metals of a compatible conformer (blank or the same altloc) with
+  occupancy > 0. One metal site is a connected component of the images of
+  one metal atom (one name in one residue_group), with an edge between two
+  images closer than METAL_SITE_IMAGE_DISTANCE, whatever the symmetry
+  operator; its coverage is the sum of the occupancies of its distinct
+  altlocs (an altloc counted once), and the largest coverage is compared
+  with the population the H site represents: X's occupancy if the H is
+  blank or X is in the H's altloc; for a blank X and an H in altloc X, the
+  occupancy of the heavy atoms of conformer X.
     self.covered coverage >= population (1.e-6)
     unresolved   coverage < population; the H's group has no heavy atoms
                  (metal_nh_sites: and no heavy neighbour of X in its altloc);
@@ -1472,6 +1474,17 @@ class metal_h_sites(object):
 
   def _candidates(self, atoms, elements, heavy, h_on):
     raise NotImplementedError
+
+  def _contact_atoms(self, i_x, i_h):
+    # the atoms whose metal contacts are found for the H site i_h on i_x
+    return [i_x]
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    # the contacts (by_x: by atom) that decide the H site i_h on atom i_x
+    contacts = []
+    for j in self._contact_atoms(i_x, i_h):
+      contacts += by_x.get(j, [])
+    return contacts
 
   def __init__(self, model, crystal_symmetry=None):
     self.contacts = []
@@ -1507,7 +1520,10 @@ class metal_h_sites(object):
       add(p.i_seq, p.j_seq, p.origin_id, asu_mappings.get_rt_mx_ji(pair=p))
     candidates = self._candidates(atoms, elements, heavy, h_on)
     if not candidates: return
-    parents = sorted(set(i_x for i_x, i_h, judged in candidates))
+    parents = set()
+    for i_x, i_h, judged in candidates:
+      parents.update(self._contact_atoms(i_x, i_h))
+    parents = sorted(parents)
     # contacts: proxies, then geometric; one per metal image
     working_cs = model.crystal_symmetry()
     by_x = {}
@@ -1552,7 +1568,7 @@ class metal_h_sites(object):
         else:
           population = occ[0]
       sites, counted, reasons = [], [], []
-      for c in by_x.get(i_x, []):
+      for c in self._site_contacts(i_x, i_h, by_x):
         m = atoms[c.i_metal]
         if not _compatible(m, h_atom):
           reasons.append('%s: altloc %s, H in %s' % (_atom_label(m),
@@ -1696,6 +1712,24 @@ def _oxoacid_centre(atoms, elements, heavy, h_on, i_x, i_o, h):
       return True
   return False
 
+def _acid_group_o(atoms, elements, heavy, h_on, i_x, i_o, h):
+  '''
+  The O of the acid group at centre i_x, in the conformer of H h on O i_o:
+  (group, with_h), the O bonded to i_x and to no other heavy atom, i_o
+  first, and those of them that carry an H.
+  '''
+  group, with_h = [i_o], [i_o]
+  for j in heavy.get(i_x, []):
+    if elements[j] != 'O' or not _compatible(atoms[j], h): continue
+    if _residue_atom(atoms[j]) == _residue_atom(atoms[i_o]): continue
+    others = set(_residue_atom(atoms[l]) for l in heavy.get(j, [])
+                 if _compatible(atoms[l], h))
+    if len(others) != 1: continue
+    group.append(j)
+    if [l for l in h_on.get(j, []) if _compatible(atoms[l], h)]:
+      with_h.append(j)
+  return group, with_h
+
 class acid_metal_sites(metal_h_sites):
   '''
   Acids bound to metals.
@@ -1704,7 +1738,15 @@ class acid_metal_sites(metal_h_sites):
   (_oxoacid_centre(): carboxylic and carbonic acids, and the oxoacids of P
   and S with a P=O or S=O) in the bond restraints of the H site's conformer.
   Covered: deprotonated. Metals: METAL_ELEMENTS, within ACID_METAL_WINDOW.
-  Contacts and verdicts as in metal_h_sites.
+  Contacts and verdicts as in metal_h_sites, from the O of the group
+  (_acid_group_o()); neutral: every O of the group but one carries an H.
+    S oxoacid             every H of the group goes (pKa below 2)
+    neutral C or P acid   the H of every bound O-H goes, and the metals on
+                          O without H take one H: that of the O-H nearest
+                          any of them, an O-H with a metal first (first pKa
+                          below 5)
+    C or P acid anion     the H of a bound O only (bicarbonate, a phosphate
+                          monoanion: pKa 6 to 10)
 
   Parameters
   ----------
@@ -1719,14 +1761,68 @@ class acid_metal_sites(metal_h_sites):
 
   def _candidates(self, atoms, elements, heavy, h_on):
     candidates = []
+    # the O whose contacts are found, and the O-H of a neutral C or P acid
+    # group, by H site
+    self._group_o, self._neutral_oh = {}, {}
     for i_o, hs in h_on.items():
       if elements[i_o] != 'O': continue
       for i_h in hs:
         i_x = _one_heavy_neighbour(atoms, heavy, i_o, atoms[i_h])
-        if i_x is not None and _oxoacid_centre(atoms, elements, heavy, h_on,
+        if i_x is None or not _oxoacid_centre(atoms, elements, heavy, h_on,
             i_x, i_o, atoms[i_h]):
-          candidates.append((i_o, i_h, True))
+          continue
+        candidates.append((i_o, i_h, True))
+        group, with_h = _acid_group_o(atoms, elements, heavy, h_on, i_x, i_o,
+          atoms[i_h])
+        n_o = len(set(_residue_atom(atoms[j]) for j in group))
+        n_oh = len(set(_residue_atom(atoms[j]) for j in with_h))
+        if elements[i_x] != 'S' and n_oh == n_o - 1:
+          self._neutral_oh[(i_o, i_h)] = with_h
+        elif elements[i_x] != 'S':
+          group = [i_o]
+        self._group_o[(i_o, i_h)] = group
     return candidates
+
+  def _contact_atoms(self, i_x, i_h):
+    return self._group_o[(i_x, i_h)]
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    with_h = self._neutral_oh.get((i_x, i_h))
+    if with_h is None:
+      return metal_h_sites._site_contacts(self, i_x, i_h, by_x)
+    # only the metals that count for this H: its conformer, occupancy > 0
+    h = self.atoms[i_h]
+    counted = {}
+    for j in self._group_o[(i_x, i_h)]:
+      counted[j] = [c for c in by_x.get(j, [])
+        if _compatible(self.atoms[c.i_metal], h)
+        and self.atoms[c.i_metal].occ > 0]
+    bare = []
+    for j in self._group_o[(i_x, i_h)]:
+      if j not in with_h: bare += counted[j]
+    own = by_x.get(i_x, [])
+    if not bare: return own
+    # the metals on O without H take one H: that of the O-H nearest any of
+    # them, an O-H with a metal first; a tie goes to the first O in atom
+    # order, the same for every H of the group
+    takers = [j for j in with_h if counted[j]]
+    if not takers: takers = with_h
+    nearest, shortest = None, None
+    for j in takers:
+      for c in bare:
+        d = (c.image - matrix.col(self.atoms[j].xyz)).length()
+        if shortest is None or (d, j) < (shortest, nearest):
+          nearest, shortest = j, d
+    if nearest == i_x: return own + bare
+    return own
+
+  def unresolved_message(self, site):
+    # an H decided through another O of its group names that contact
+    text = metal_h_sites.unresolved_message(self, site)
+    other = [self.contact_text(c) for c in site.contacts
+             if c.i_metal == site.i_metal and c.i_x != site.i_x]
+    if not other: return text
+    return f"{text} Contact on another O of the group: {'; '.join(other)}."
 
 def residue_is_amino_acid(resname, mon_lib_srv):
   '''
@@ -2388,7 +2484,7 @@ METAL_THIOL_NOT_PLACED = ('Thiol H not placed: the S is bound to a metal, '
   'taken as thiolate')
 METAL_SELENOL_NOT_PLACED = ('Selenol H not placed: the Se is bound to a '
   'metal, taken as selenolate')
-METAL_ACID_NOT_PLACED = ('Acid H not placed: the O is bound to a metal, '
+METAL_ACID_NOT_PLACED = ('Acid H not placed: the acid is bound to a metal, '
   'taken as deprotonated')
 METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N or thymine/uracil '
   'N3 bound to a metal, taken as deprotonated')
@@ -2472,7 +2568,7 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
    'Selenol Se bound to a metal, taken as selenolate', None,
    METAL_SELENOL_NOT_PLACED),
   ('metal_acid', 'metal-bound acid',
-   'Acid O bound to a metal, taken as deprotonated', None,
+   'Acid bound to a metal, taken as deprotonated', None,
    METAL_ACID_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
    'Backbone amide N or thymine/uracil N3 bound to a metal, taken as '
@@ -3374,6 +3470,9 @@ PROTONATION_STATES = {
 # the heavy atom of each carried H
 PROTONATION_PARENTS = {('HIS', 'HD1'): 'ND1', ('HIS', 'HE2'): 'NE2',
   ('ASP', 'HD2'): 'OD2', ('GLU', 'HE2'): 'OE2'}
+# the O of the carboxyl group of Asp/Glu: a metal on either takes the acid H
+# away (acid_metal_sites)
+PROTONATION_CARBOXYL_O = {'ASP': ('OD1', 'OD2'), 'GLU': ('OE1', 'OE2')}
 
 def protonation_state_text(state, resname):
   '''"HE2 only", "protonated on OD2", ... for the report.'''
@@ -3817,8 +3916,9 @@ class place_hydrogens():
     return [i for i in remove if i not in state_h]
 
   def _protonation_metal_conflicts(self):
-    # an atom that carries an H of a protonation state, within the metal
-    # window of metal_contact_pairs() (also across the input's symmetry):
+    # an atom that carries an H of a protonation state (for Asp/Glu, either
+    # O of the carboxyl group), within the metal window of
+    # metal_contact_pairs() (also across the input's symmetry):
     # ACID_METAL_WINDOW for the Asp/Glu O, THIOL_METAL_WINDOW for the His N
     hierarchy = self.model.get_hierarchy()
     atoms = hierarchy.atoms()
@@ -3829,12 +3929,13 @@ class place_hydrogens():
     parents = []
     for i in sorted(self._state_h_iseqs()):
       h = atoms[i]
-      name = PROTONATION_PARENTS.get((h.parent().resname.strip(),
-        'H' + h.name.strip()[1:]))
+      resname = h.parent().resname.strip()
+      name = PROTONATION_PARENTS.get((resname, 'H' + h.name.strip()[1:]))
       for ag in h.parent().parent().atom_groups():
-        x = ag.get_atom(name)
-        if x is not None and _compatible(x, h) and x.i_seq not in parents:
-          parents.append(x.i_seq)
+        for n in PROTONATION_CARBOXYL_O.get(resname, (name,)):
+          x = ag.get_atom(n)
+          if x is not None and _compatible(x, h) and x.i_seq not in parents:
+            parents.append(x.i_seq)
     if not parents: return
     model_index = {}
     for i_model, m in enumerate(hierarchy.models()):
@@ -4940,7 +5041,8 @@ class place_hydrogens():
 
     An acid (acid_metal_sites(): carboxylic and carbonic acids, and the
     oxoacids of P and S with a P=O or S=O) bound to a metal is taken as
-    deprotonated: as exclude_H_on_metal_thiolates().
+    deprotonated, as acid_metal_sites() decides for each kind of group: as
+    exclude_H_on_metal_thiolates().
     '''
     self._exclude_H_at_metal_sites(acid_metal_sites, METAL_ELEMENTS,
       self.site_labels_acid, self.acid_h_unresolved,

@@ -203,13 +203,13 @@ def his_zn_str():
     "          ZN" % tuple(zn))
   return "\n".join(lines + ["END", ""])
 
-def glu_zn_str(distance=2.0):
-  # frag with a Zn distance A from OE2 of Glu 143, on the line from CD
-  # through OE2
+def glu_zn_str(distance=2.0, o="OE2"):
+  # frag with a Zn distance A from O o (OE1 or OE2) of Glu 143, on the line
+  # from CD through it
   lines = [l for l in frag_str.splitlines() if not l.startswith("END")]
   xyz = dict((l[12:16].strip(), matrix.col((float(l[30:38]), float(l[38:46]),
     float(l[46:54])))) for l in lines if l[17:26] == "GLU A 143")
-  zn = xyz["OE2"] + (xyz["OE2"] - xyz["CD"]).normalize() * distance
+  zn = xyz[o] + (xyz[o] - xyz["CD"]).normalize() * distance
   lines.append("HETATM 9001 ZN    ZN A 397    %8.3f%8.3f%8.3f  1.00  9.61"
     "          ZN" % tuple(zn))
   return "\n".join(lines + ["END", ""])
@@ -537,7 +537,7 @@ def test_acid_next_to_zn():
   '''The state is kept with a Zn at OE2, where the automatic rule takes the H
   of an acid O on a metal away, and the conflict is listed; with its H
   supplied as well, only the conflict is listed. A Zn 2.35 A from OE2 (in
-  the acid window) is a conflict too.'''
+  the acid window), and a Zn at OE1, are conflicts too.'''
   conflict = ("  GLU A 143: protonated on OE2, as set; OE2 2.00 A from ZN A"
     " 397\n")
   out, desc, _ = run("tst_reduce2_protonation_glu_zn", glu_zn_str(),
@@ -555,6 +555,12 @@ def test_acid_next_to_zn():
   assert "HE2" in h_names(out, 143), h_names(out, 143)
   assert ("  GLU A 143: protonated on OE2, as set; OE2 2.35 A from ZN A 397\n"
     ) in desc, desc
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_oe1",
+    glu_zn_str(o="OE1"), [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert ("  GLU A 143: protonated on OE2, as set; OE1 2.00 A from ZN A 397\n"
+    ) in desc, desc
+  assert "Acid H not placed" not in desc, desc
 
 def test_acid_chi_beyond_90():
   # protonated Asp/Glu named against IUPAC: the H is on the input's
