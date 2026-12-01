@@ -28,7 +28,8 @@ trial: 6E8 (GeoStd ideal coordinates), a pyrazolo-pyrimidinone, has no
 charged atom. Four N of one ring system bound to one metal keep two N-:
 the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-). A ring left
 with an electron no N can take is recorded in unresolved_cycles: a HIS
-without HD1 and HE2 is -1 on a ring N, also with its atoms in altloc A.
+without HD1 and HE2 is -1 on a ring N, also with its atoms in altloc A,
++1 with a Zn on either ring N and +3 with a Zn on each.
 """
 from __future__ import absolute_import, division, print_function
 import random
@@ -688,6 +689,11 @@ HETATM   72 HMD2 HEM A 700      75.201  -9.722  24.034  1.00 13.18           H
 HETATM   73 HMD3 HEM A 700      76.611  -8.981  23.877  1.00 13.18           H
 """
 
+pdb_zn = """\
+HETATM  901 ZN    ZN B 901       3.994 -11.626  21.274  1.00 20.00          ZN
+HETATM  902 ZN    ZN B 902       4.386 -13.722  15.652  1.00 20.00          ZN
+"""
+
 def get_model(text):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
   model = mmtbx.model.manager(model_input=inp, log=null_out())
@@ -813,7 +819,8 @@ def test_validate_padded_elements():
 def test_ring_systems():
   """6E8 has no charged atom for any global random seed; the heme with
   Fe(III) is -1 with two N- and two COO-; the HIS anion is -1 on a ring N,
-  its ring in unresolved_cycles, also in altloc A"""
+  its ring in unresolved_cycles, also in altloc A, +1 with a Zn 2.05 A
+  from ND1 or from NE2, +3 with both"""
   model = get_model(pdb_6e8)
   for i in range(5):
     random.seed(i)
@@ -843,6 +850,11 @@ def test_ring_systems():
     assert len(ed.unresolved_cycles) == 1, ed.unresolved_cycles
     names = sorted(atoms[i].name.strip() for i in ed.unresolved_cycles[0])
     assert names == ["CD2", "CE1", "CG", "ND1", "NE2"], names
+  nd1, ne2 = pdb_zn.splitlines()
+  for zn, total in ((nd1, 1), (ne2, 1), (nd1 + "\n" + ne2, 3)):
+    text = his_anion(pdb_amino_acids) + zn + "\n"
+    ed = electrons.run(model=get_model(text), return_formal_charges=True)
+    assert ed.get_total_charge() == total, (zn, ed.get_total_charge())
 
 if __name__ == "__main__":
   test_amino_acids()
