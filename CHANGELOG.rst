@@ -1,3 +1,17 @@
+2026.11
+=======
+
+* Bulk solvent: default mask radii 0.95/0.7 (were 1.1/0.9), a 10-20
+  times faster slow mode with parameters grouped by mode, a redesigned
+  mosaic model, and an optional SQUEEZE-style solvent term
+* mmtbx.reduce2 chooses His protonation without flips by default, accepts
+  per-residue protonation states, includes symmetry mates, and orients
+  water H toward H-bond acceptors
+* Fixed and faster occupancy refinement, and a 17 times faster rotamer
+  search in real-space refinement
+* Faster mmCIF writing, and mmCIF reading accepts wwPDB
+  alternative-setting space group symbols
+
 2026.10
 =======
 
