@@ -182,6 +182,8 @@ class electron_distribution(dict):
     self.atoms_with_charges_set = []
     self.first_i_seqs=[]
     self.frozen_bonds=[]
+    self.unresolved_cycles=[] # ring systems left with an electron (i_seqs)
+    self._macrocycle_n=set() # ring N a metal-bound macrocycle keeps N-
     self._bonds_by_i_seq=None # get_bonds_containing_i_seq()
     if log is None:
       self.logger = sys.stdout
@@ -322,6 +324,10 @@ class electron_distribution(dict):
         verbose                      = self.verbose,
         extra_sigma_bonds            = extra)
       self.conformers[altloc] = distribution
+      for cycle in distribution.unresolved_cycles:
+        cycle = tuple(sorted(i_seqs[i] for i in cycle))
+        if cycle not in self.unresolved_cycles:
+          self.unresolved_cycles.append(cycle)
       for key, electrons in distribution.items():
         if type(key)==type(tuple([])):
           key = (i_seqs[key[0]], i_seqs[key[1]])
@@ -791,17 +797,6 @@ class electron_distribution(dict):
           self._bonds_by_i_seq.setdefault(i, []).append(i_seqs)
     return list(self._bonds_by_i_seq.get(i_seq, []))
 
-  def get_cycle_charge_count(self, cycle):
-    tmp=[]
-    for c in cycle:
-      tmp.append(c[0])
-      tmp.append(c[1])
-    rc=0
-    for key, item in self.items():
-      if key in tmp:
-        if item: rc+=1
-    return rc
-
   def get_cycle_charge(self, cycle):
     tmp=[]
     for c in cycle:
@@ -851,13 +846,16 @@ class electron_distribution(dict):
     if (i_seq, j_seq) in self: return self[(i_seq, j_seq)]
     return self[(j_seq, i_seq)]
 
-  def _ring_nitrogen_takes_double_bond(self, cycle, verbose=False):
+  def _ring_nitrogen_takes_double_bond(self, cycle, verbose=False,
+                                       ring=True):
     # A ring left with one unpaired electron (imidazolium, pyridinium): a
     # ring N with three sigma bonds, frozen above as pyrrole-like with its
     # lone pair in the ring, takes a double bond instead and is N+. The
     # path from the unpaired electron to that N along the ring alternates
     # single, double, ..., single bonds; every bond on it changes order so
-    # that the double bonds move up to the N.
+    # that the double bonds move up to the N. With ring=False the bonds are
+    # those of a conjugated system and the N need not be in a ring
+    # (iminium).
     neighbours = {}
     for i_seq, j_seq in cycle:
       neighbours.setdefault(i_seq, []).append(j_seq)
@@ -874,7 +872,7 @@ class electron_distribution(dict):
         if self._bond_electrons(i_seq, j_seq)!=order: continue
         if single:
           if (self.atoms[j_seq].element.strip()=='N' and self[j_seq]==0 and
-              self._is_bond_frozen(i_seq, j_seq) and
+              (self._is_bond_frozen(i_seq, j_seq) or not ring) and
               len(self.get_bonds_containing_i_seq(j_seq))==3):
             return path+[j_seq]
           if self[j_seq]!=0: continue
@@ -893,6 +891,76 @@ class electron_distribution(dict):
                                                self.atoms[i_seqs[1]].quote(),
                                               ))
     return True
+
+  def _pair_free_electrons(self, verbose=False):
+    # The double bonds of each conjugated system (atoms with an electron
+    # left, joined by bonds) are a maximum matching of its atoms, C-C bonds
+    # preferred. Four N of one system bound to one metal (porphyrin,
+    # chlorin) keep two N- when every atom would pair: the bond graph alone
+    # does not tell that dianion from the neutral macrocycle. One electron
+    # left in a system goes to an N of three sigma bonds when a path of
+    # alternating bonds leads there.
+    import networkx as nx
+    from itertools import combinations
+    bonds = [b for b in self.generate_bond_i_seqs() if b in self]
+    g = nx.Graph()
+    for i_seq, j_seq in bonds:
+      if self[i_seq]>0 and self[j_seq]>0:
+        weight = 1
+        if self._is_c_c_bond(i_seq, j_seq): weight = 2
+        g.add_edge(i_seq, j_seq, weight=weight)
+    for component in sorted(nx.connected_components(g), key=min):
+      sub = g.subgraph(component)
+      matching = nx.max_weight_matching(sub, maxcardinality=True)
+      if 2*len(matching)==len(component):
+        on_metal = {}
+        for i_seq in sorted(component):
+          if self.atoms[i_seq].element.strip()!='N': continue
+          for bond in self.get_bonds_containing_i_seq(i_seq):
+            for j_seq in bond:
+              if self.properties.is_metal(self.atoms[j_seq].element):
+                on_metal.setdefault(j_seq, []).append(i_seq)
+        done = False
+        for metal, ring_n in sorted(on_metal.items()):
+          if len(ring_n)!=4: continue
+          for pair in combinations(ring_n, 2):
+            h = nx.Graph(sub)
+            h.remove_nodes_from(pair)
+            m = nx.max_weight_matching(h, maxcardinality=True)
+            if 2*len(m)==len(component)-2:
+              matching = m
+              self._macrocycle_n.update(pair)
+              done = True
+              break
+          if done: break
+      for i_seq, j_seq in sorted(matching):
+        self._add_electron_to_bond((i_seq, j_seq))
+        if verbose: print('double: %s-%s' % (self.atoms[i_seq].quote(),
+                                             self.atoms[j_seq].quote()))
+      left = [i_seq for i_seq in component
+              if self[i_seq]>0 and i_seq not in self._macrocycle_n]
+      if len(left)==1:
+        touching = [b for b in bonds
+                    if b[0] in component or b[1] in component]
+        self._ring_nitrogen_takes_double_bond(touching, verbose=verbose,
+                                              ring=False)
+
+  def _resolve_ring_system(self, cycle, verbose=False):
+    # A ring system still left with an electron: the hypervalent step, then
+    # a ring N (_ring_nitrogen_takes_double_bond); where neither takes it
+    # the ring system is recorded in unresolved_cycles.
+    atoms = set()
+    for i_seq, j_seq in cycle:
+      atoms.add(i_seq)
+      atoms.add(j_seq)
+    def left():
+      return [i_seq for i_seq in atoms
+              if self[i_seq]>0 and i_seq not in self._macrocycle_n]
+    if not left(): return
+    self.does_using_hyper_remove_electrons(cycle)
+    if not left(): return
+    if not self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose):
+      self.unresolved_cycles.append(tuple(sorted(atoms)))
 
   def form_bonds_using_networkx(self, verbose=False):
     import networkx as nx
@@ -925,16 +993,26 @@ class electron_distribution(dict):
       for i_seq, (node, attrs) in enumerate(g.nodes(data=True)):
         if i_seq in self.first_i_seqs: continue
         yield i_seq, node, attrs
-    def atom_in_ring(cycle_bases, i_seq):
-      for cb in cycle_bases:
-        if i_seq in cb:
+    def atom_in_ring(ring_systems, i_seq):
+      for ring_system in ring_systems:
+        if i_seq in ring_system:
           return True
       return False
     t0=time.time()
     g.add_nodes_from(generate_atom_nodes())
     g.add_edges_from(generate_bond_edges(verbose=verbose))
     h = g.to_undirected()
-    cycle_bases = nx.cycle_basis(h)
+    # fused rings (sharing an atom) as one ring system
+    ring_systems = []
+    for cycle in nx.cycle_basis(h):
+      ring_system = set(cycle)
+      separate = []
+      for other in ring_systems:
+        if ring_system & other:
+          ring_system |= other
+        else:
+          separate.append(other)
+      ring_systems = separate + [ring_system]
     if verbose: print('  Created graphs of molecule : %0.1fs' % (time.time()-t0))
     self.process_dangling_heavy_atoms()
 
@@ -944,7 +1022,7 @@ class electron_distribution(dict):
       if attrs['element'] in ['H', 'D']: continue
       assert i_seq==node, '%s %s' % (i_seq, node)
 
-      if not atom_in_ring(cycle_bases, i_seq):
+      if not atom_in_ring(ring_systems, i_seq):
         continue
       if attrs['element'] in ['N']:
         bonds=self.get_bonds_containing_i_seq(i_seq)
@@ -967,6 +1045,7 @@ class electron_distribution(dict):
           # assert 0
 
     # assert 0
+    self._pair_free_electrons(verbose=verbose)
     done_cycles = []
     t0=time.time()
     # for i_seq, (node, attrs) in enumerate(g.nodes(data=True)):
@@ -986,10 +1065,10 @@ class electron_distribution(dict):
 
       # rings
       cycle=[]
-      for cb in cycle_bases:
-        if i_seq in cb:
+      for ring_system in ring_systems:
+        if i_seq in ring_system:
           for e in g.edges:
-            if e[0]in cb and e[1] in cb:
+            if e[0] in ring_system and e[1] in ring_system:
               cycle.append(e)
 
       # for i_seqs in cycle:
@@ -1018,37 +1097,15 @@ class electron_distribution(dict):
       tmp.sort()
       if tmp in done_cycles: continue
       done_cycles.append(tmp)
-      tries=10
-      cycle_charge_count=self.get_cycle_charge_count(cycle)
-      # random.shuffle(cycle)
-
-      subtract=[]
-      while cycle_charge_count and tries:
-        tries-=1
-        if not tries:
-          self.does_using_hyper_remove_electrons(cycle)
-        while subtract:
-          i_seqs = subtract.pop()
-          self._subtract_electron_from_bond(i_seqs)
-        for filter_non_tetra_coordinate in range(2,-1,-1):
-          # cycle=_sort_on_element(cycle, self.atoms)
-          for i_seq, j_seq in cycle:
-            if filter_non_tetra_coordinate:
-              if not self._is_c_c_bond(i_seq, j_seq):
-                if verbose: print('skipping C-C bond')
-                continue
-            if self[i_seq]>0 and self[j_seq]>0:
-              self._add_electron_to_bond((i_seq, j_seq))
-              subtract.append((i_seq, j_seq))
-              if verbose: print('rings : %s-%s\n%s' % (self.atoms[i_seq].quote(),
-                                                       self.atoms[j_seq].quote(),
-                                                       self))
-        cycle_charge_count=self.get_cycle_charge_count(cycle)
-        import random
-        random.shuffle(cycle)
-        # assert 0
-      if cycle_charge_count:
-        self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose)
+      self._resolve_ring_system(cycle, verbose=verbose)
+    # then the ring systems without a ring N of three sigma bonds
+    for ring_system in ring_systems:
+      cycle = [e for e in g.edges
+               if e[0] in ring_system and e[1] in ring_system]
+      tmp = sorted(bond[0] for bond in cycle)
+      if tmp in done_cycles: continue
+      done_cycles.append(tmp)
+      self._resolve_ring_system(cycle, verbose=verbose)
     if verbose: print('  Double & rings : %0.1fs' % (time.time()-t0))
     #
     # hyper and triple

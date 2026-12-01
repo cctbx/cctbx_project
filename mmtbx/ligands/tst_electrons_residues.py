@@ -12,8 +12,17 @@ A ring N with three sigma bonds is first taken as pyrrole-like (no double
 bond); when the ring is then left with an unpaired electron that N takes
 the double bond instead and is N+: imidazolium, pyridinium. Before that
 rule every such ring was counted as a carbanion, -1 in place of +1.
+
+The double bonds of a conjugated system are a maximum matching of its
+atoms with an electron left, so the charges do not depend on an order of
+trial: 6E8 (GeoStd ideal coordinates), a pyrazolo-pyrimidinone, has no
+charged atom. Four N of one ring system bound to one metal keep two N-:
+the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-). A ring left
+with an electron no N can take is recorded in unresolved_cycles: a HIS
+without HD1 and HE2 is -1 on a ring N, also with its atoms in altloc A.
 """
 from __future__ import absolute_import, division, print_function
+import random
 import iotbx.pdb
 import mmtbx.model
 from libtbx.utils import null_out
@@ -537,6 +546,115 @@ residue_charges = {
   "VAL": 0,
   }
 
+pdb_6e8 = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C10 6E8 A   1      17.590  16.610  15.036  1.00 20.00           C
+HETATM    2  N12 6E8 A   1      15.585  15.963  15.015  1.00 20.00           N
+HETATM    3  C13 6E8 A   1      14.177  16.026  15.006  1.00 20.00           C
+HETATM    4  C15 6E8 A   1      18.762  14.351  15.020  1.00 20.00           C
+HETATM    5  C01 6E8 A   1      11.403  15.240  16.237  1.00 20.00           C
+HETATM    6  C03 6E8 A   1      11.433  15.291  13.703  1.00 20.00           C
+HETATM    7  C04 6E8 A   1      13.540  14.727  14.985  1.00 20.00           C
+HETATM    8  C05 6E8 A   1      14.294  13.587  14.982  1.00 20.00           C
+HETATM    9  C06 6E8 A   1      13.730  12.202  14.961  1.00 20.00           C
+HETATM   10  N07 6E8 A   1      15.658  13.647  14.993  1.00 20.00           N
+HETATM   11  C08 6E8 A   1      16.303  14.822  15.008  1.00 20.00           C
+HETATM   12  C09 6E8 A   1      17.640  15.194  15.021  1.00 20.00           C
+HETATM   13  N11 6E8 A   1      16.367  17.062  15.033  1.00 20.00           N
+HETATM   14  O14 6E8 A   1      13.637  17.110  15.016  1.00 20.00           O
+HETATM   15  N16 6E8 A   1      19.686  13.658  15.020  1.00 20.00           N
+HETATM   16  H1  6E8 A   1      18.432  17.284  15.050  1.00 20.00           H
+HETATM   17  H2  6E8 A   1      10.327  15.059  16.237  1.00 20.00           H
+HETATM   18  H3  6E8 A   1      11.820  14.769  17.128  1.00 20.00           H
+HETATM   19  H4  6E8 A   1      11.557  16.314  16.317  1.00 20.00           H
+HETATM   20  H5  6E8 A   1      11.751  13.609  14.937  1.00 20.00           H
+HETATM   21  H6  6E8 A   1      11.583  16.369  13.671  1.00 20.00           H
+HETATM   22  H7  6E8 A   1      11.873  14.860  12.803  1.00 20.00           H
+HETATM   23  H8  6E8 A   1      10.358  15.106  13.668  1.00 20.00           H
+HETATM   24  H9  6E8 A   1      13.176  12.025  14.039  1.00 20.00           H
+HETATM   25  H10 6E8 A   1      14.514  11.451  15.027  1.00 20.00           H
+HETATM   26  H11 6E8 A   1      13.047  12.046  15.794  1.00 20.00           H
+HETATM   27  H12 6E8 A   1      16.196  12.793  14.997  1.00 20.00           H
+HETATM   28  C02 6E8 A   1      12.028  14.664  14.965  1.00 20.00           C
+"""
+
+pdb_hem = """\
+CRYST1  187.034  187.034  274.861  90.00  90.00  90.00 I 41 2 2
+HETATM    1  NB  HEM A 700      73.398  -9.744  16.450  1.00 14.45           N
+HETATM    2  ND  HEM A 700      74.648  -8.466  20.141  1.00 13.99           N
+HETATM    3  C1A HEM A 700      74.303  -6.071  18.267  1.00 14.20           C
+HETATM    4  C1B HEM A 700      73.283  -8.990  15.297  1.00 13.78           C
+HETATM    5  C1C HEM A 700      73.504 -12.109  18.321  1.00 15.25           C
+HETATM    6  C1D HEM A 700      74.923  -9.270  21.242  1.00 11.58           C
+HETATM    7  C2A HEM A 700      74.305  -4.935  17.368  1.00 13.36           C
+HETATM    8  C2B HEM A 700      72.771  -9.829  14.243  1.00 14.97           C
+HETATM    9  C2C HEM A 700      73.681 -13.271  19.167  1.00 13.71           C
+HETATM   10  C2D HEM A 700      75.253  -8.443  22.380  1.00 13.08           C
+HETATM   11  C3A HEM A 700      74.035  -5.379  16.141  1.00 14.95           C
+HETATM   12  C3B HEM A 700      72.595 -11.049  14.764  1.00 13.49           C
+HETATM   13  C3C HEM A 700      74.237 -12.848  20.320  1.00 13.78           C
+HETATM   14  C3D HEM A 700      75.119  -7.015  21.873  1.00 13.77           C
+HETATM   15  C4A HEM A 700      73.854  -6.812  16.225  1.00 15.63           C
+HETATM   16  C4B HEM A 700      72.986 -11.027  16.164  1.00 14.12           C
+HETATM   17  C4C HEM A 700      74.410 -11.424  20.238  1.00 13.93           C
+HETATM   18  C4D HEM A 700      74.741  -7.116  20.473  1.00 15.03           C
+HETATM   19  CAA HEM A 700      74.593  -3.465  17.773  1.00 14.61           C
+HETATM   20  CAB HEM A 700      72.066 -12.282  14.034  1.00 13.08           C
+HETATM   21  CAC HEM A 700      74.651 -13.637  21.584  1.00 14.78           C
+HETATM   22  CAD HEM A 700      75.340  -5.743  22.712  1.00 16.11           C
+HETATM   23  CBA HEM A 700      76.099  -3.301  17.565  1.00 18.59           C
+HETATM   24  CBB HEM A 700      71.147 -13.036  14.658  1.00 10.45           C
+HETATM   25  CBC HEM A 700      74.440 -14.944  21.723  1.00 15.89           C
+HETATM   26  CBD HEM A 700      74.093  -5.530  23.570  1.00 18.61           C
+HETATM   27  CGA HEM A 700      76.589  -1.937  18.000  1.00 22.42           C
+HETATM   28  CGD HEM A 700      74.347  -4.318  24.444  1.00 21.21           C
+HETATM   29  CHA HEM A 700      74.528  -6.036  19.635  1.00 13.26           C
+HETATM   30  CHB HEM A 700      73.576  -7.653  15.176  1.00 14.47           C
+HETATM   31  CHC HEM A 700      72.963 -12.094  17.048  1.00 14.71           C
+HETATM   32  CHD HEM A 700      74.933 -10.642  21.241  1.00 13.22           C
+HETATM   33  CMA HEM A 700      73.920  -4.548  14.841  1.00 12.71           C
+HETATM   34  CMB HEM A 700      72.499  -9.363  12.791  1.00 13.61           C
+HETATM   35  CMC HEM A 700      73.312 -14.730  18.768  1.00 13.99           C
+HETATM   36  CMD HEM A 700      75.639  -8.872  23.818  1.00 13.18           C
+HETATM   37  NA  HEM A 700      74.021  -7.203  17.535  1.00 14.28           N
+HETATM   38  NC  HEM A 700      73.951 -10.993  19.013  1.00 13.28           N
+HETATM   39  O1A HEM A 700      76.786  -1.048  17.132  1.00 21.24           O
+HETATM   40  O1D HEM A 700      73.928  -3.189  24.061  1.00 20.65           O
+HETATM   41  O2A HEM A 700      76.813  -1.736  19.222  1.00 21.07           O
+HETATM   42  O2D HEM A 700      74.989  -4.479  25.514  1.00 21.26           O
+HETATM   43 FE   HEM A 700      74.029  -9.104  18.288  1.00 14.50          FE3+
+HETATM   44  HAB HEM A 700      72.381 -12.511  13.156  1.00 13.08           H
+HETATM   45  HAC HEM A 700      75.079 -13.163  22.301  1.00 14.78           H
+HETATM   46  HHA HEM A 700      74.537  -5.150  20.054  1.00 13.26           H
+HETATM   47  HHB HEM A 700      73.587  -7.271  14.273  1.00 14.47           H
+HETATM   48  HHC HEM A 700      72.522 -12.914  16.743  1.00 14.71           H
+HETATM   49  HHD HEM A 700      75.341 -11.096  22.008  1.00 13.22           H
+HETATM   50 HAA1 HEM A 700      74.356  -3.312  18.701  1.00 14.61           H
+HETATM   51 HAA2 HEM A 700      74.100  -2.850  17.208  1.00 14.61           H
+HETATM   52 HAD1 HEM A 700      75.473  -4.981  22.127  1.00 16.11           H
+HETATM   53 HAD2 HEM A 700      76.118  -5.854  23.281  1.00 16.11           H
+HETATM   54 HBA1 HEM A 700      76.562  -3.979  18.082  1.00 18.59           H
+HETATM   55 HBA2 HEM A 700      76.299  -3.419  16.623  1.00 18.59           H
+HETATM   56 HBB1 HEM A 700      70.791 -13.826  14.222  1.00 10.45           H
+HETATM   57 HBB2 HEM A 700      70.840 -12.791  15.545  1.00 10.45           H
+HETATM   58 HBC1 HEM A 700      74.717 -15.396  22.535  1.00 15.89           H
+HETATM   59 HBC2 HEM A 700      74.009 -15.444  21.012  1.00 15.89           H
+HETATM   60 HBD1 HEM A 700      73.322  -5.374  23.002  1.00 18.61           H
+HETATM   61 HBD2 HEM A 700      73.934  -6.311  24.124  1.00 18.61           H
+HETATM   62 HMA1 HEM A 700      74.506  -3.765  14.901  1.00 12.71           H
+HETATM   63 HMA2 HEM A 700      74.188  -5.099  14.076  1.00 12.71           H
+HETATM   64 HMA3 HEM A 700      72.993  -4.254  14.722  1.00 12.71           H
+HETATM   65 HMB1 HEM A 700      71.769  -9.880  12.416  1.00 13.61           H
+HETATM   66 HMB2 HEM A 700      72.261  -8.423  12.792  1.00 13.61           H
+HETATM   67 HMB3 HEM A 700      73.296  -9.494  12.254  1.00 13.61           H
+HETATM   68 HMC1 HEM A 700      73.406 -14.837  17.809  1.00 13.99           H
+HETATM   69 HMC2 HEM A 700      73.905 -15.349  19.222  1.00 13.99           H
+HETATM   70 HMC3 HEM A 700      72.395 -14.914  19.025  1.00 13.99           H
+HETATM   71 HMD1 HEM A 700      75.349  -8.185  24.453  1.00 13.18           H
+HETATM   72 HMD2 HEM A 700      75.201  -9.722  24.034  1.00 13.18           H
+HETATM   73 HMD3 HEM A 700      76.611  -8.981  23.877  1.00 13.18           H
+"""
+
 def get_model(text):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
   model = mmtbx.model.manager(model_input=inp, log=null_out())
@@ -589,17 +707,70 @@ def test_amino_acids():
       assert atom.name.strip() in ("N", "ND1", "NE2", "O", "OXT"), atom.quote()
       assert e == -1 or atom.name.strip() in ("O", "OXT"), (atom.quote(), e)
 
+def his_anion(text):
+  """the first HIS alone, without HD1 and HE2"""
+  out = []
+  resseq = None
+  for l in text.splitlines():
+    if l.startswith("CRYST1"):
+      out.append(l)
+    elif l.startswith("ATOM") and l[17:20] == "HIS":
+      if resseq is None:
+        resseq = l[22:26]
+      if l[22:26] == resseq and l[12:16].strip() not in ("HD1", "HE2"):
+        out.append(l)
+  return "\n".join(out) + "\n"
+
 def test_nadp():
-  """-3 every time: the ring double bonds are placed in a random order"""
+  """-3 for any global random seed, and the global random state is left as
+  it was"""
   model = get_model(pdb_nap)
   for i in range(5):
+    random.seed(i)
+    state = random.getstate()
     ed = electrons.run(model=model, return_formal_charges=True)
+    assert random.getstate() == state, i
     assert ed.get_total_charge() == -3, (i, ed.get_total_charge())
     charged = dict((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
     assert charged == {"N1N": 1, "O2A": -1, "O2N": -1, "O2X": -1, "O3X": -1}, \
       charged
 
+def test_ring_systems():
+  """6E8 has no charged atom for any global random seed; the heme with
+  Fe(III) is -1 with two N- and two COO-; the HIS anion is -1 on a ring N,
+  its ring in unresolved_cycles, also in altloc A"""
+  model = get_model(pdb_6e8)
+  for i in range(5):
+    random.seed(i)
+    ed = electrons.run(model=model, return_formal_charges=True)
+    charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
+    assert charged == [], (i, charged)
+    assert ed.unresolved_cycles == [], (i, ed.unresolved_cycles)
+  ed = electrons.run(model=get_model(pdb_hem), return_formal_charges=True)
+  assert ed.get_total_charge() == -1, ed.get_total_charge()
+  charged = sorted((a.element.strip(), -e) for a, e in ed.get_charged_atoms())
+  assert charged == [("FE", 3), ("N", -1), ("N", -1), ("O", -1), ("O", -1)], \
+    charged
+  assert ed.unresolved_cycles == [], ed.unresolved_cycles
+  text = his_anion(pdb_amino_acids)
+  altloc = []
+  for l in text.splitlines():
+    if l.startswith("ATOM"):
+      l = l[:16] + "A" + l[17:]
+    altloc.append(l)
+  for text in (text, "\n".join(altloc) + "\n"):
+    ed = electrons.run(model=get_model(text), return_formal_charges=True)
+    assert ed.get_total_charge() == -1, ed.get_total_charge()
+    atoms = ed.hierarchy.atoms()
+    ring = [a.name.strip() for a, e in ed.get_charged_atoms()
+            if a.name.strip() not in ("N", "O", "OXT")]
+    assert len(ring) == 1 and ring[0] in ("ND1", "NE2"), ring
+    assert len(ed.unresolved_cycles) == 1, ed.unresolved_cycles
+    names = sorted(atoms[i].name.strip() for i in ed.unresolved_cycles[0])
+    assert names == ["CD2", "CE1", "CG", "ND1", "NE2"], names
+
 if __name__ == "__main__":
   test_amino_acids()
   test_nadp()
+  test_ring_systems()
   print("OK")
