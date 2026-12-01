@@ -182,7 +182,7 @@ class electron_distribution(dict):
     self.atoms_with_charges_set = []
     self.first_i_seqs=[]
     self.frozen_bonds=[]
-    self.unresolved_cycles=[] # ring systems left with an electron (i_seqs)
+    self.unresolved_cycles=[] # rings left with an electron (i_seqs)
     self._macrocycle_n=set() # ring N a metal-bound macrocycle keeps N-
     self._bonds_by_i_seq=None # get_bonds_containing_i_seq()
     if log is None:
@@ -798,14 +798,13 @@ class electron_distribution(dict):
     return list(self._bonds_by_i_seq.get(i_seq, []))
 
   def get_cycle_charge(self, cycle):
-    tmp=[]
+    tmp=set()
     for c in cycle:
-      tmp.append(c[0])
-      tmp.append(c[1])
+      tmp.add(c[0])
+      tmp.add(c[1])
     rc=0
-    for key, item in self.items():
-      if key in tmp:
-        if item: rc-=self[key]
+    for key in tmp:
+      rc-=self[key]
     return rc
 
   def process_dangling_heavy_atoms(self, verbose=False):
@@ -948,10 +947,10 @@ class electron_distribution(dict):
         self._ring_nitrogen_takes_double_bond(touching, verbose=verbose,
                                               ring=False)
 
-  def _resolve_ring_system(self, cycle, verbose=False):
-    # A ring system still left with an electron: the hypervalent step, then
-    # a ring N (_ring_nitrogen_takes_double_bond); where neither takes it
-    # the ring system is recorded in unresolved_cycles.
+  def _resolve_ring(self, cycle, verbose=False):
+    # A ring still left with an electron: the hypervalent step, then a ring
+    # N (_ring_nitrogen_takes_double_bond); where neither takes it the ring
+    # is recorded in unresolved_cycles.
     atoms = set()
     for i_seq, j_seq in cycle:
       atoms.add(i_seq)
@@ -996,26 +995,25 @@ class electron_distribution(dict):
       for i_seq, (node, attrs) in enumerate(g.nodes(data=True)):
         if i_seq in self.first_i_seqs: continue
         yield i_seq, node, attrs
-    def atom_in_ring(ring_systems, i_seq):
-      for ring_system in ring_systems:
-        if i_seq in ring_system:
+    def atom_in_ring(cycle_bases, i_seq):
+      for cb in cycle_bases:
+        if i_seq in cb:
           return True
       return False
     t0=time.time()
     g.add_nodes_from(generate_atom_nodes())
     g.add_edges_from(generate_bond_edges(verbose=verbose))
     h = g.to_undirected()
-    # fused rings (sharing an atom) as one ring system
-    ring_systems = []
-    for cycle in nx.cycle_basis(h):
-      ring_system = set(cycle)
-      separate = []
-      for other in ring_systems:
-        if ring_system & other:
-          ring_system |= other
-        else:
-          separate.append(other)
-      ring_systems = separate + [ring_system]
+    cycle_bases = nx.cycle_basis(h)
+    # the bonds of each ring, in the order of g.edges
+    rings_of_atom = {}
+    for k, cb in enumerate(cycle_bases):
+      for i_seq in cb:
+        rings_of_atom.setdefault(i_seq, set()).add(k)
+    ring_edges = [[] for cb in cycle_bases]
+    for e in g.edges:
+      for k in rings_of_atom.get(e[0], set()) & rings_of_atom.get(e[1], set()):
+        ring_edges[k].append(e)
     if verbose: print('  Created graphs of molecule : %0.1fs' % (time.time()-t0))
     self.process_dangling_heavy_atoms()
 
@@ -1025,7 +1023,7 @@ class electron_distribution(dict):
       if attrs['element'] in ['H', 'D']: continue
       assert i_seq==node, '%s %s' % (i_seq, node)
 
-      if not atom_in_ring(ring_systems, i_seq):
+      if not atom_in_ring(cycle_bases, i_seq):
         continue
       if attrs['element'] in ['N']:
         bonds=self.get_bonds_containing_i_seq(i_seq)
@@ -1068,11 +1066,8 @@ class electron_distribution(dict):
 
       # rings
       cycle=[]
-      for ring_system in ring_systems:
-        if i_seq in ring_system:
-          for e in g.edges:
-            if e[0] in ring_system and e[1] in ring_system:
-              cycle.append(e)
+      for k in sorted(rings_of_atom.get(i_seq, set())):
+        cycle.extend(ring_edges[k])
 
       # for i_seqs in cycle:
       #   if i_seq in i_seqs:
@@ -1100,15 +1095,13 @@ class electron_distribution(dict):
       tmp.sort()
       if tmp in done_cycles: continue
       done_cycles.append(tmp)
-      self._resolve_ring_system(cycle, verbose=verbose)
-    # then the ring systems without a ring N of three sigma bonds
-    for ring_system in ring_systems:
-      cycle = [e for e in g.edges
-               if e[0] in ring_system and e[1] in ring_system]
+      self._resolve_ring(cycle, verbose=verbose)
+    # then the rings without a ring N of three sigma bonds
+    for cycle in ring_edges:
       tmp = sorted(bond[0] for bond in cycle)
       if tmp in done_cycles: continue
       done_cycles.append(tmp)
-      self._resolve_ring_system(cycle, verbose=verbose)
+      self._resolve_ring(cycle, verbose=verbose)
     if verbose: print('  Double & rings : %0.1fs' % (time.time()-t0))
     #
     # hyper and triple
