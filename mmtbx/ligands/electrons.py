@@ -579,15 +579,15 @@ class electron_distribution(dict):
                                             verbose=False):
     if verbose:
       print('processing %s %s' % (self.atoms[i_seq].quote(), self.atoms[j_seq].quote()))
-    # A bond is at most triple: electrons its atoms still hold stay on them as
-    # charges (cyanide C-; CO C- and O+).
-    if self._bond_electrons(i_seq, j_seq) >= 3:
-      return False
     if self[i_seq]>0 and self[j_seq]>0:
       if verbose:
         print('bonding %s %s' % (self.atoms[i_seq].quote(), self.atoms[j_seq].quote()))
       return True
     elif self[i_seq]==0 and self[j_seq]==0:
+      return False
+    # A lone pair adds no bond beyond a triple: the electron the other atom
+    # still holds stays on it as a charge (cyanide C-; CO C- and O+).
+    if self._bond_electrons(i_seq, j_seq) >= 3:
       return False
     # frozen
     if self._is_bond_frozen(i_seq, j_seq):
