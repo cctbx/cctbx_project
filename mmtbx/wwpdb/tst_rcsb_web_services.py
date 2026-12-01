@@ -184,7 +184,7 @@ def exercise_reference_chain_search():
   assert len(r) == 0, len(r)
 
 def exercise_similar_ligands_via_smiles():
-  smiles = 'NCCC(O)=O'
+  smiles = 'c1nc(c2c(n1)n(cn2)C3C(C(C(O3)COP(=O)(O)OP(=O)(O)OP(=O)(O)O)O)O)N'
   print(f'setting SMILES to {smiles}')
   rc = rcsb_web_services.get_similar_ligands_via_smiles(smiles)
   # print(rc)
