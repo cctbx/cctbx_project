@@ -1,3 +1,6 @@
+/libtbx                                         @bkpoon @olegsobolev
+/libtbx/langchain                               @terwill
+
 # Reduce2, hydrogen placement, and riding hydrogens
 /mmtbx/reduce/                                  @dcliebschner
 /mmtbx/hydrogens/                               @dcliebschner
@@ -51,3 +54,14 @@
 /cctbx/geometry_restraints/process_nonbonded_proxies.py     @dcliebschner
 /cctbx/geometry_restraints/tst_process_nonbonded_proxies.py @dcliebschner
 /mmtbx/**/nonbonded_overlaps.py                 @dcliebschner
+
+# DataManager
+/iotbx/data_manager                             @bkpoon
+/iotbx/file_io                                  @bkpoon
+
+# GUI
+/qttbx                                          @bkpoon
+/wxtbx                                          @bkpoon
+
+# xcif
+/xcif                                           @olegsobolev
