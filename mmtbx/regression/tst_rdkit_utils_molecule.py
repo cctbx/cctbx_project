@@ -1204,11 +1204,13 @@ def exercise_peptide_ends():
   '''
   A peptide restraint file whose unlinked N or C has a valence open gets a cap for
   the absent neighbour residue: GeoStd 4GJ (N-CA and N-H single, no H2) alone:
-  capped N, ok; GeoStd MH6 (imine N=CA, no H2): no cap, ok.
+  capped N, ok; GeoStd MH6 (imine N=CA, no H2): no cap on N, ok. Without a
+  terminal OXT (GeoStd amino acids since phenix-project/geostd#1) the C is
+  capped as well (MH6: C only).
   '''
   from mmtbx.monomer_library import server
   geostd = server.server().geostd_path
-  for code, capped in (('4GJ', True), ('MH6', False)):
+  for code, n_capped in (('4GJ', True), ('MH6', False)):
     with open(os.path.join(geostd, code[0].lower(), 'data_%s.cif' % code)) as fh:
       text = fh.read()
     model = get_model(pdb_from_cif(code, text), cifs=((code, text),))
@@ -1216,7 +1218,10 @@ def exercise_peptide_ends():
     assert r.ok, (code, r.reason)
     atoms = model.get_hierarchy().atoms()
     caps = [(atoms[c['on']].name.strip(), c['partner']) for c in r.caps]
-    assert caps == ([('N', '(no preceding residue)')] if capped else []), (code, caps)
+    expected = [('N', '(no preceding residue)')] if n_capped else []
+    if 'OXT' not in [a.name.strip() for a in atoms]:
+      expected.append(('C', '(no following residue)'))
+    assert caps == expected, (code, caps)
 
 def exercise_search():
   '''
