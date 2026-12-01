@@ -1444,6 +1444,24 @@ def test_miller_array_single_build():
   os.remove(data_mtz)
 
 # -----------------------------------------------------------------------------
+def test_datatype_order():
+  '''
+  The datatypes, and so the data_manager PHIL scope that is written to
+  parameter files, are in the same (sorted) order in every process, not in
+  set iteration order (PYTHONHASHSEED).
+  '''
+  dm = DataManager()
+  assert dm.datatypes == sorted(dm.datatypes), \
+    'datatypes are not in sorted order: %s' % dm.datatypes
+  first_names = []
+  for phil_object in dm.master_phil.objects[0].objects:
+    for datatype in dm.datatypes:
+      if phil_object.name in (datatype, '%s_files' % datatype):
+        first_names.append(datatype)
+  assert first_names == dm.datatypes, \
+    'data_manager PHIL is not in datatype order: %s' % first_names
+
+# -----------------------------------------------------------------------------
 if __name__ == '__main__':
 
   test_data_manager()
@@ -1463,6 +1481,7 @@ if __name__ == '__main__':
   test_user_selected_labels()
   test_duplicate_user_selected_labels()
   test_scattering_table_mixins()
+  test_datatype_order()
 
   if libtbx.env.find_in_repositories(relative_path='chem_data') is not None:
     test_model_and_restraint()
