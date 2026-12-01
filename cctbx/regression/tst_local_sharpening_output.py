@@ -133,5 +133,11 @@ def exercise():
     os.chdir(start_dir)
 
 if __name__ == "__main__":
-  exercise()
+  import libtbx.load_env
+  # Local sharpening boxes the map with mmtbx.command_line.map_box, which
+  # imports the phenix GUI (wxGUI2) when it is loaded
+  if not libtbx.env.has_module("phenix"):
+    print("phenix is not available, skipping local sharpening")
+  else:
+    exercise()
   print("OK")
