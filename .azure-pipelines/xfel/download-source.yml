@@ -71,7 +71,7 @@ jobs:
 
   - script: |
       if [ ! -d "$(Pipeline.Workspace)/modules/xfel_regression" ]; then
-        git co https://gitlab.com/cctbx/xfel_regression.git $(Pipeline.Workspace)/modules/xfel_regression
+        git clone https://gitlab.com/cctbx/xfel_regression.git $(Pipeline.Workspace)/modules/xfel_regression
       fi
       cd $(Pipeline.Workspace)/modules/xfel_regression
       git reset --hard origin/main
@@ -79,6 +79,56 @@ jobs:
       git pull --rebase
       git lfs pull
     displayName: Update xfel_regression
+
+  # for a change that spans repositories: check out the branch being tested
+  # in every other repository whose origin has a branch of the same name.
+  # This is done here, before the tarball is built, because the builds get
+  # the modules without their git repositories.
+  - script: |
+      set -xe
+      # the builds have no SSH key: reach GitHub and GitLab over https
+      export GIT_CONFIG_COUNT=2
+      export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
+      export GIT_CONFIG_VALUE_0=git@github.com:
+      export GIT_CONFIG_KEY_1=url.https://gitlab.com/.insteadOf
+      export GIT_CONFIG_VALUE_1=git@gitlab.com:
+      # the branch of the pull request, or else the pushed branch
+      branch=${SYSTEM_PULLREQUEST_SOURCEBRANCH:-$BUILD_SOURCEBRANCH}
+      branch=${branch#refs/heads/}
+      case "$branch" in
+        master|main|refs/*) echo "nothing to check out"; exit 0;;
+      esac
+      cd $(Pipeline.Workspace)/modules
+      ref="refs/heads/$branch"
+      for d in */; do
+        d=${d%/}
+        if [ ! -e "$d/.git" ]; then
+          continue
+        fi
+        case "$d" in
+          cctbx_project) continue;;
+        esac
+        # a failed lookup stops the build, which would otherwise test the
+        # default branch
+        if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+          echo "$d: could not look up $branch at origin"
+          exit 1
+        fi
+        # the pattern also matches refs that only end like this one, a tag
+        # for example: go on only if origin has the branch itself
+        if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+          continue
+        fi
+        git -C "$d" fetch origin "$ref"
+        git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+        # the LFS files of the branch can differ from the ones already here
+        if grep -qs 'filter=lfs' "$d/.gitattributes"; then
+          git -C "$d" lfs install --local
+          git -C "$d" lfs pull origin
+        fi
+        echo "$d: checked out $branch"
+      done
+    displayName: Check out matching branches
 
   # preserve permissions and delete extra files
   - script: |
