@@ -39,13 +39,17 @@ Full parameters:
   if (params.resname is None):
     raise Sorry("No residue ID specified.")
   from mmtbx.wwpdb import rcsb_web_services
-  pdb_ids = rcsb_web_services.chemical_id_search(
-    resname=params.resname,
-    d_max=params.d_max,
-    protein_only=params.protein_only,
-    xray_only=params.xray_only,
-    data_only=params.data_only,
-    )
+  import requests
+  try:
+    pdb_ids = rcsb_web_services.chemical_id_search(
+      resname=params.resname,
+      d_max=params.d_max,
+      protein_only=params.protein_only,
+      xray_only=params.xray_only,
+      data_only=params.data_only,
+      )
+  except requests.exceptions.HTTPError as e:
+    raise Sorry("RCSB search failed: %s" % e)
   pdb_ids = [ id.lower() for id in pdb_ids ]
   if (len(pdb_ids) == 0):
     raise Sorry("No structures found matching the specified criteria.")
