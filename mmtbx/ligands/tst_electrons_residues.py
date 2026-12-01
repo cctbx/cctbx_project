@@ -12,6 +12,9 @@ A ring N with three sigma bonds is first taken as pyrrole-like (no double
 bond); when the ring is then left with an unpaired electron that N takes
 the double bond instead and is N+: imidazolium, pyridinium. Before that
 rule every such ring was counted as a carbanion, -1 in place of +1.
+
+Cyanide (CYN of 1NGK) and carbon monoxide (CMO of 1A6G): a bond is at most
+triple, so the cyanide C is -1 and CO is C- and O+.
 """
 from __future__ import absolute_import, division, print_function
 import iotbx.pdb
@@ -537,6 +540,18 @@ residue_charges = {
   "VAL": 0,
   }
 
+pdb_cyn = """\
+CRYST1  187.034  187.034  274.861  90.00  90.00  90.00 I 41 2 2
+HETATM12894  C   CYN A 800      75.805  -9.221  17.898  1.00 14.50           C
+HETATM12895  N   CYN A 800      76.820  -9.146  17.327  1.00 11.26           N
+"""
+
+pdb_cmo = """\
+CRYST1   63.800   30.630   34.420  90.00 105.80  90.00 P 1 21 1
+HETATM 1417  C   CMO A 157      16.250  26.974   4.896  0.73 11.14           C
+HETATM 1418  O   CMO A 157      17.216  26.470   4.820  0.73 15.03           O
+"""
+
 def get_model(text):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
   model = mmtbx.model.manager(model_input=inp, log=null_out())
@@ -599,7 +614,17 @@ def test_nadp():
     assert charged == {"N1N": 1, "O2A": -1, "O2N": -1, "O2X": -1, "O3X": -1}, \
       charged
 
+def test_cyanide_and_co():
+  """no bond above a triple: cyanide -1 on C, CO C- and O+"""
+  for text, total, charged in ((pdb_cyn, -1, {"C": -1}),
+                               (pdb_cmo, 0, {"C": -1, "O": 1})):
+    ed = electrons.run(model=get_model(text), return_formal_charges=True)
+    assert ed.get_total_charge() == total, (text, ed.get_total_charge())
+    found = dict((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
+    assert found == charged, (text, found)
+
 if __name__ == "__main__":
   test_amino_acids()
   test_nadp()
+  test_cyanide_and_co()
   print("OK")
