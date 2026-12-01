@@ -16,14 +16,16 @@ rule every such ring was counted as a carbanion, -1 in place of +1.
 The double bonds of a conjugated system are a maximum matching of its
 atoms with an electron left, so the charges do not depend on an order of
 trial: 6E8 (GeoStd ideal coordinates), a pyrazolo-pyrimidinone, has no
-charged atom. Four N of one ring system bound to one metal keep two N-:
-the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-). A ring left
-with an electron no N can take is recorded in unresolved_cycles: a HIS
-without HD1 and HE2 is -1 on a ring N, also with its atoms in altloc A,
-+1 with a Zn on either ring N and +3 with a Zn on each.
+charged atom. Four N of one macrocycle bound to one metal keep two N-:
+the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-), while a
+quaterpyridine on Cu(II) has no charged N (+2). A ring left with an
+electron no N can take is recorded in unresolved_cycles: a HIS without HD1
+and HE2 is -1 on a ring N, also with its atoms in altloc A, +1 with a Zn
+on either ring N and +3 with a Zn on each.
 """
 from __future__ import absolute_import, division, print_function
 import random
+import iotbx.cif
 import iotbx.pdb
 import mmtbx.model
 from libtbx.utils import null_out
@@ -661,9 +663,169 @@ HETATM  901 ZN    ZN B 901       3.994 -11.626  21.274  1.00 20.00          ZN
 HETATM  902 ZN    ZN B 902       4.386 -13.722  15.652  1.00 20.00          ZN
 """
 
-def get_model(text):
+pdb_qpt = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1 CU   QPT A   1      14.379  18.184  15.000  1.00 20.00          CU2+
+HETATM    2  C2A QPT A   1      17.485  16.435  15.000  1.00 20.00           C
+HETATM    3  C2B QPT A   1      16.204  15.695  15.000  1.00 20.00           C
+HETATM    4  C2C QPT A   1      12.515  16.435  15.000  1.00 20.00           C
+HETATM    5  C2D QPT A   1      11.311  20.000  15.000  1.00 20.00           C
+HETATM    6  C3A QPT A   1      18.689  15.740  15.000  1.00 20.00           C
+HETATM    7  C3B QPT A   1      16.204  14.305  15.000  1.00 20.00           C
+HETATM    8  C3C QPT A   1      11.311  15.740  15.000  1.00 20.00           C
+HETATM    9  C3D QPT A   1      10.107  20.695  15.000  1.00 20.00           C
+HETATM   10  C4A QPT A   1      19.893  16.435  15.000  1.00 20.00           C
+HETATM   11  C4B QPT A   1      15.000  13.610  15.000  1.00 20.00           C
+HETATM   12  C4C QPT A   1      10.107  16.435  15.000  1.00 20.00           C
+HETATM   13  C4D QPT A   1      10.107  22.085  15.000  1.00 20.00           C
+HETATM   14  C5A QPT A   1      19.893  17.825  15.000  1.00 20.00           C
+HETATM   15  C5B QPT A   1      13.796  14.305  15.000  1.00 20.00           C
+HETATM   16  C5C QPT A   1      10.107  17.825  15.000  1.00 20.00           C
+HETATM   17  C5D QPT A   1      11.311  22.780  15.000  1.00 20.00           C
+HETATM   18  C6A QPT A   1      18.689  18.520  15.000  1.00 20.00           C
+HETATM   19  C6B QPT A   1      13.796  15.695  15.000  1.00 20.00           C
+HETATM   20  C6C QPT A   1      11.311  18.520  15.000  1.00 20.00           C
+HETATM   21  C6D QPT A   1      12.515  22.085  15.000  1.00 20.00           C
+HETATM   22  N1A QPT A   1      17.485  17.825  15.000  1.00 20.00           N
+HETATM   23  N1B QPT A   1      15.000  16.390  15.000  1.00 20.00           N
+HETATM   24  N1C QPT A   1      12.515  17.825  15.000  1.00 20.00           N
+HETATM   25  N1D QPT A   1      12.515  20.695  15.000  1.00 20.00           N
+HETATM   26  H3A QPT A   1      18.689  14.660  15.000  1.00 20.00           H
+HETATM   27  H3B QPT A   1      17.139  13.765  15.000  1.00 20.00           H
+HETATM   28  H3C QPT A   1      11.311  14.660  15.000  1.00 20.00           H
+HETATM   29  H3D QPT A   1       9.172  20.155  15.000  1.00 20.00           H
+HETATM   30  H4A QPT A   1      20.828  15.895  15.000  1.00 20.00           H
+HETATM   31  H4B QPT A   1      15.000  12.530  15.000  1.00 20.00           H
+HETATM   32  H4C QPT A   1       9.172  15.895  15.000  1.00 20.00           H
+HETATM   33  H4D QPT A   1       9.172  22.625  15.000  1.00 20.00           H
+HETATM   34  H5A QPT A   1      20.828  18.365  15.000  1.00 20.00           H
+HETATM   35  H5B QPT A   1      12.861  13.765  15.000  1.00 20.00           H
+HETATM   36  H5C QPT A   1       9.172  18.365  15.000  1.00 20.00           H
+HETATM   37  H5D QPT A   1      11.311  23.860  15.000  1.00 20.00           H
+HETATM   38  H6A QPT A   1      18.689  19.600  15.000  1.00 20.00           H
+HETATM   39  H6D QPT A   1      13.450  22.625  15.000  1.00 20.00           H
+"""
+
+cif_qpt = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+QPT QPT "Cu quaterpyridine" non-polymer 39 25 .
+
+data_comp_QPT
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+QPT CU   CU CU   0
+QPT C2A  C  CR6  0
+QPT C2B  C  CR6  0
+QPT C2C  C  CR6  0
+QPT C2D  C  CR6  0
+QPT C3A  C  CR16 0
+QPT C3B  C  CR16 0
+QPT C3C  C  CR16 0
+QPT C3D  C  CR16 0
+QPT C4A  C  CR16 0
+QPT C4B  C  CR16 0
+QPT C4C  C  CR16 0
+QPT C4D  C  CR16 0
+QPT C5A  C  CR16 0
+QPT C5B  C  CR16 0
+QPT C5C  C  CR16 0
+QPT C5D  C  CR16 0
+QPT C6A  C  CR16 0
+QPT C6B  C  CR6  0
+QPT C6C  C  CR6  0
+QPT C6D  C  CR16 0
+QPT N1A  N  NRD6 0
+QPT N1B  N  NRD6 0
+QPT N1C  N  NRD6 0
+QPT N1D  N  NRD6 0
+QPT H3A  H  HCR6 0
+QPT H3B  H  HCR6 0
+QPT H3C  H  HCR6 0
+QPT H3D  H  HCR6 0
+QPT H4A  H  HCR6 0
+QPT H4B  H  HCR6 0
+QPT H4C  H  HCR6 0
+QPT H4D  H  HCR6 0
+QPT H5A  H  HCR6 0
+QPT H5B  H  HCR6 0
+QPT H5C  H  HCR6 0
+QPT H5D  H  HCR6 0
+QPT H6A  H  HCR6 0
+QPT H6D  H  HCR6 0
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+QPT N1B  C2B  aromatic 1.390 0.020
+QPT C2B  C3B  aromatic 1.390 0.020
+QPT C3B  C4B  aromatic 1.390 0.020
+QPT C4B  C5B  aromatic 1.390 0.020
+QPT C5B  C6B  aromatic 1.390 0.020
+QPT C6B  N1B  aromatic 1.390 0.020
+QPT N1A  C2A  aromatic 1.390 0.020
+QPT C2A  C3A  aromatic 1.390 0.020
+QPT C3A  C4A  aromatic 1.390 0.020
+QPT C4A  C5A  aromatic 1.390 0.020
+QPT C5A  C6A  aromatic 1.390 0.020
+QPT C6A  N1A  aromatic 1.390 0.020
+QPT C2B  C2A  single   1.480 0.020
+QPT N1C  C2C  aromatic 1.390 0.020
+QPT C2C  C3C  aromatic 1.390 0.020
+QPT C3C  C4C  aromatic 1.390 0.020
+QPT C4C  C5C  aromatic 1.390 0.020
+QPT C5C  C6C  aromatic 1.390 0.020
+QPT C6C  N1C  aromatic 1.390 0.020
+QPT C6B  C2C  single   1.480 0.020
+QPT N1D  C2D  aromatic 1.390 0.020
+QPT C2D  C3D  aromatic 1.390 0.020
+QPT C3D  C4D  aromatic 1.390 0.020
+QPT C4D  C5D  aromatic 1.390 0.020
+QPT C5D  C6D  aromatic 1.390 0.020
+QPT C6D  N1D  aromatic 1.390 0.020
+QPT C6C  C2D  single   1.480 0.020
+QPT C3B  H3B  single   1.080 0.020
+QPT C4B  H4B  single   1.080 0.020
+QPT C5B  H5B  single   1.080 0.020
+QPT C3A  H3A  single   1.080 0.020
+QPT C4A  H4A  single   1.080 0.020
+QPT C5A  H5A  single   1.080 0.020
+QPT C6A  H6A  single   1.080 0.020
+QPT C3C  H3C  single   1.080 0.020
+QPT C4C  H4C  single   1.080 0.020
+QPT C5C  H5C  single   1.080 0.020
+QPT C3D  H3D  single   1.080 0.020
+QPT C4D  H4D  single   1.080 0.020
+QPT C5D  H5D  single   1.080 0.020
+QPT C6D  H6D  single   1.080 0.020
+QPT CU   N1B  single   1.898 0.020
+QPT CU   N1A  single   3.128 0.020
+QPT CU   N1C  single   1.898 0.020
+QPT CU   N1D  single   3.128 0.020
+"""
+
+def get_model(text, cif_text=None):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
-  model = mmtbx.model.manager(model_input=inp, log=null_out())
+  restraint_objects = None
+  if cif_text is not None:
+    cif_object = iotbx.cif.reader(input_string=cif_text).model()
+    restraint_objects = [("ligand.cif", cif_object)]
+  model = mmtbx.model.manager(model_input=inp,
+    restraint_objects=restraint_objects, log=null_out())
   model.process(make_restraints=True)
   return model
 
@@ -743,9 +905,10 @@ def test_nadp():
 
 def test_ring_systems():
   """6E8 has no charged atom for any global random seed; the heme with
-  Fe(III) is -1 with two N- and two COO-; the HIS anion is -1 on a ring N,
-  its ring in unresolved_cycles, also in altloc A, +1 with a Zn 2.05 A
-  from ND1 or from NE2, +3 with both"""
+  Fe(III) is -1 with two N- and two COO-; a quaterpyridine on Cu(II)
+  (bonds from its own restraints) has no charged N; the HIS anion is -1
+  on a ring N, its ring in unresolved_cycles, also in altloc A, +1 with a
+  Zn 2.05 A from ND1 or from NE2, +3 with both"""
   model = get_model(pdb_6e8)
   for i in range(5):
     random.seed(i)
@@ -759,6 +922,10 @@ def test_ring_systems():
   assert charged == [("FE", 3), ("N", -1), ("N", -1), ("O", -1), ("O", -1)], \
     charged
   assert ed.unresolved_cycles == [], ed.unresolved_cycles
+  ed = electrons.run(model=get_model(pdb_qpt, cif_qpt),
+                     return_formal_charges=True)
+  charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
+  assert charged == [("CU", 2)], charged
   text = his_anion(pdb_amino_acids)
   altloc = []
   for l in text.splitlines():
