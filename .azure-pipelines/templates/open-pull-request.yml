@@ -1,0 +1,103 @@
+# Stage that tells a branch pipeline whether its run was started by a push
+# that a pull request build also tests. A branch with an open pull request is
+# tested by the pull request pipeline, which runs on the merge with its base,
+# so the stages that depend on this one skip the push:
+#
+#   dependsOn: open_pull_request
+#   condition: >
+#     and(not(canceled()),
+#         ne(dependencies.open_pull_request.outputs['lookup.pull_request.skip'],
+#            'true'))
+#
+# Parameters:
+#   pipeline: <name of the pull request pipeline that tests the same things>
+
+stages:
+- stage: open_pull_request
+  displayName: Look for a pull request
+  jobs:
+  - job: lookup
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+
+    - checkout: none
+
+    # no shell tracing here: the traced copy of the last line would be read
+    # as a second, different value
+    - script: |
+        skip=false
+        if [ "$BUILD_REASON" = IndividualCI ] \
+            || [ "$BUILD_REASON" = BatchedCI ]; then
+          url="$BUILD_REPOSITORY_URI"
+          sha="$BUILD_SOURCEVERSION"
+          branch="${BUILD_SOURCEBRANCH#refs/heads/}"
+          builds="$SYSTEM_COLLECTIONURI$SYSTEM_TEAMPROJECTID/_apis/build/builds"
+          mkdir lookup
+          cd lookup
+          git init -q
+          # Pull requests whose head is the pushed commit and that have a
+          # merge commit. GitHub drops the merge commit of a pull request
+          # that is closed, so these are open.
+          numbers=`git ls-remote "$url" 'refs/pull/*/head' 'refs/pull/*/merge' \
+            | awk -v sha="$sha" '
+                {split($2, part, "/")}
+                part[4] == "head" && $1 == sha {head[part[3]] = 1}
+                part[4] == "merge" {merge[part[3]] = 1}
+                END {for (n in head) if (n in merge) print n}'`
+          echo "open pull requests with head $sha: $numbers"
+          # The pull request pipeline tests this commit if GitHub merged it
+          # with the base and the pipeline has a build of that merge commit,
+          # for the pushed branch of this repository, that is not canceled.
+          # GitHub renews the merge commit, and Azure queues the build, a
+          # little after the push; with a conflict neither happens, and then
+          # only the push can run.
+          attempts=0
+          while [ -n "$numbers" ] && [ "$skip" = false ] \
+              && [ "$attempts" -lt 7 ]; do
+            if [ "$attempts" -gt 0 ]; then
+              sleep 10
+            fi
+            attempts=`expr $attempts + 1`
+            for number in $numbers; do
+              merge=
+              merged=
+              if git fetch -q --depth=1 --filter=tree:0 "$url" \
+                  "refs/pull/$number/merge"; then
+                merge=`git rev-parse FETCH_HEAD`
+                merged=`git cat-file -p FETCH_HEAD \
+                  | awk '$1 == "parent" {n++; if (n == 2) print $2}'`
+              fi
+              found=
+              if [ "$merged" = "$sha" ]; then
+                found=`curl -sSf -G "$builds" \
+                    -H "Authorization: Bearer $SYSTEM_ACCESSTOKEN" \
+                    --data-urlencode "reasonFilter=pullRequest" \
+                    --data-urlencode "branchName=refs/pull/$number/merge" \
+                    --data-urlencode "api-version=7.1" \
+                  | jq --arg merge "$merge" --arg branch "$branch" \
+                    --arg pipeline "$PULL_REQUEST_PIPELINE" \
+                    '[.value[]
+                      | select(.definition.name == $pipeline
+                               and .sourceVersion == $merge
+                               and .status != "cancelling"
+                               and .result != "canceled"
+                               and .triggerInfo["pr.sourceBranch"] == $branch
+                               and .triggerInfo["pr.isFork"] == "False")]
+                     | length'`
+              fi
+              echo "attempt $attempts, pull request $number:" \
+                "merge commit $merge of $merged," \
+                "$PULL_REQUEST_PIPELINE builds of it: $found"
+              if [ -n "$found" ] && [ "$found" -gt 0 ]; then
+                skip=true
+              fi
+            done
+          done
+        fi
+        echo "##vso[task.setvariable variable=skip;isOutput=true]$skip"
+      name: pull_request
+      displayName: Look up the pushed branch and commit
+      env:
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+        PULL_REQUEST_PIPELINE: ${{ parameters.pipeline }}

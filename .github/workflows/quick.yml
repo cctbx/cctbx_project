@@ -1,13 +1,27 @@
 # Quick checks that run the defaults for bootstrap.py for linux, macOS and Windows
 
 name: quick
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  # A branch with an open pull request is tested by that pull request, which
+  # runs on the merge with its base, so a push to it is skipped here. A branch
+  # without a pull request still runs on every push, and so does master.
+  open_pull_request:
+    uses: ./.github/workflows/open_pull_request.yml
+    permissions:
+      pull-requests: read
+
+# -----------------------------------------------------------------------------
   download_source:
+
+    needs: open_pull_request
+    if: needs.open_pull_request.outputs.skip != 'true'
 
     name: Check out sources
     runs-on: ubuntu-latest
+    outputs:
+      skip_cache: ${{ steps.skip_cache.outputs.skip_cache }}
     steps:
 
       - name: Initial setup
@@ -32,6 +46,21 @@ jobs:
         uses: actions/checkout@v6
         with:
           path: ./modules/cctbx_project_checkout
+
+      # "[skip cache]" in the message of the tested commit asks for a build
+      # without the build cache. A pull request runs on its merge commit, so
+      # the message is read from the head of the pull request.
+      - name: Look for a request to skip the build cache
+        id: skip_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -x
+          if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" \
+              --jq .commit.message | grep -qiF '[skip cache]'; then
+            echo "skip_cache=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Update other sources and keep cctbx_project checkout
         run: |
@@ -161,7 +190,7 @@ jobs:
           df -h
 
       - name: Skip build cache, if requested
-        if: contains(github.event.head_commit.message, '[skip cache]')
+        if: needs.download_source.outputs.skip_cache == 'true'
         run: |
           set -xe
           rm -fr ./build
@@ -179,7 +208,9 @@ jobs:
       - name: Check out matching branches
         run: |
           set -xe
-          branch=${GITHUB_REF#refs/heads/}
+          # the branch of the pull request, or else the pushed branch
+          branch=${GITHUB_HEAD_REF:-$GITHUB_REF}
+          branch=${branch#refs/heads/}
           case "$branch" in
             master|refs/*) echo "nothing to check out"; exit 0;;
           esac
@@ -461,7 +492,7 @@ jobs:
           del /S /Q .\build\lib\_pycbf.pyd 2> nul
 
       - name: Skip build cache, if requested
-        if: contains(github.event.head_commit.message, '[skip cache]')
+        if: needs.download_source.outputs.skip_cache == 'true'
         shell: cmd
         run: |
           rmdir /s /q .\build
@@ -481,7 +512,9 @@ jobs:
         shell: bash
         run: |
           set -xe
-          branch=${GITHUB_REF#refs/heads/}
+          # the branch of the pull request, or else the pushed branch
+          branch=${GITHUB_HEAD_REF:-$GITHUB_REF}
+          branch=${branch#refs/heads/}
           case "$branch" in
             master|refs/*) echo "nothing to check out"; exit 0;;
           esac
