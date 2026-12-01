@@ -485,10 +485,16 @@ master_phil = iotbx.phil.parse("""
        .type = floats
        .short_caption = resolution_dependent b
        .help = If set, apply resolution_dependent_b (b0 b1 b2). \
-             Log10(amplitudes) will start at 1, change to b0 at half \
-             of resolution specified, changing linearly, \
-             change to b1/2 at resolution specified, \
-             and change to b1/2+b2 at d_min_ratio*resolution
+             The map amplitudes are first normalized in shells of \
+             resolution (which by itself sharpens a typical map), then \
+             multiplied by exp(x), where x changes linearly with 1/d**2 \
+             from 0 at infinite d to b0 at 1.414 times the resolution \
+             specified (half-way to it in 1/d**2), to b1 at the \
+             resolution specified, and to b1+b2 at d_min_ratio times \
+             the resolution specified (the highest resolution used). \
+             The final map always uses normalized amplitudes, and \
+             normalize_amplitudes_in_resdep only sets whether the search \
+             for b0 b1 b2 uses them.
 
      normalize_amplitudes_in_resdep = False
        .type = bool
@@ -4326,9 +4332,13 @@ def get_c_star_list(f_array = None,
   c_star_list.sort()
   return c_star_list
 
-def get_params_from_args(args):
+def get_params_from_args(args, out = sys.stdout):
   """Get a params object from a list of args for map_file, seq_file, pdb_file
-  and ncs_file and any other args"""
+  and ncs_file and any other args. An argument that is not recognised (a
+  name = value with a name that is not a parameter or that fits more than
+  one, or with a value that cannot be parsed, or a word that is not a file)
+  is ignored, and a note is written to out for each one. A name inside a
+  parameter file that is not a parameter is ignored without a note."""
   command_line = iotbx.phil.process_command_line_with_files(
     map_file_def = "input_files.map_file",
     seq_file_def = "input_files.seq_file",
@@ -4336,6 +4346,8 @@ def get_params_from_args(args):
     ncs_file_def = "input_files.ncs_file",
     args = args,
     master_phil = master_phil)
+  for arg in command_line.unused_args:
+    print("NOTE: argument not recognised and ignored: %s" %(arg), file = out)
 
   return command_line.work.extract()
 
@@ -5056,7 +5068,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     out = sys.stdout):
 
   """Get parameters from args for auto_sharpening"""
-  params = get_params_from_args(args)
+  params = get_params_from_args(args, out = out)
 
   # Set params specifically if coming in from call
   if sequence is not None:
@@ -9694,7 +9706,7 @@ def set_up_si(var_dict = None, crystal_symmetry = None,
          args.append("%s = %s" %(param, " ".join(xx)))
        else:
          args.append("%s = %s" %(param, x))
-    local_params = get_params_from_args(args)
+    local_params = get_params_from_args(args, out = out)
 
     # Set solvent content from molecular_mass if present
     if molecular_mass and not solvent_fraction:
@@ -10401,11 +10413,24 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
         'density_select = False', ]
     if si.is_crystal:
       args.append("is_crystal = True")
+    # The files of this segmentation go under the output directory of the
+    #  caller, if one was given: two local sharpenings run in the same
+    #  working directory with directories of their own then do not share
+    #  ./segmented_maps (the default, used as before if none was given).
+    #  The path is quoted for the parameter parser, so that backslashes
+    #  and quotes in it are kept; in single quotes, so that a "$" in it is
+    #  not taken for a variable to substitute
+    default_directory = master_phil.extract().output_files.output_directory
+    if si.output_directory and si.output_directory != default_directory:
+      from libtbx.phil.tokenizer import quote_python_str
+      args.append('output_directory = %s' %(quote_python_str("'",
+        os.path.join(si.output_directory, default_directory))))
     ncs_group_obj, remainder_ncs_group_obj, tracking_data = run(
      args,
      map_data = map.deep_copy(),
      ncs_obj = ncs_obj,
-     crystal_symmetry = si.crystal_symmetry)
+     crystal_symmetry = si.crystal_symmetry,
+     out = out)
 
   if si.output_weight_map_pickle_file:
     from libtbx import easy_pickle
@@ -10478,11 +10503,13 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
   sharpening_centers_file = os.path.join(
       si.output_directory, "sharpening_centers.pdb")
   write_atoms(file_name = sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = centers_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = centers_cart,
+    out = out)
   ncs_sharpening_centers_file = os.path.join(
       si.output_directory, "ncs_sharpening_centers.pdb")
   write_atoms(file_name = ncs_sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = all_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = all_cart,
+    out = out)
 
   print("\nSharpening centers (matching shifted_map_file).\n\n "+\
       "Written to: \n%s \n%s\n"%(

@@ -36,10 +36,16 @@ map_modification_phil_str = """
        .short_caption = resolution_dependent b
 
        .help = If set, apply resolution_dependent_b (b0 b1 b2). \
-             Log10(amplitudes) will start at 1, change to b0 at half \
-             of resolution specified, changing linearly, \
-             change to b1/2 at resolution specified, \
-             and change to b1/2+b2 at d_min_ratio*resolution
+             The map amplitudes are first normalized in shells of \
+             resolution (which by itself sharpens a typical map), then \
+             multiplied by exp(x), where x changes linearly with 1/d**2 \
+             from 0 at infinite d to b0 at 1.414 times the resolution \
+             specified (half-way to it in 1/d**2), to b1 at the \
+             resolution specified, and to b1+b2 at d_min_ratio times \
+             the resolution specified (the highest resolution used). \
+             The final map always uses normalized amplitudes, and \
+             normalize_amplitudes_in_resdep only sets whether the search \
+             for b0 b1 b2 uses them.
 
      normalize_amplitudes_in_resdep = False
        .type = bool
