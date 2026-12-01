@@ -1,6 +1,6 @@
 # Parameters:
 #   modules: <modules artifact name>
-#   timeoutInMinutes: <job timeout, default 180>
+#   timeoutInMinutes: <job timeout, default 180, 240 on macOS>
 
 jobs:
   - template: ./conda-win.yml
