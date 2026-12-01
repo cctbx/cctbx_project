@@ -855,7 +855,8 @@ class electron_distribution(dict):
     # single, double, ..., single bonds; every bond on it changes order so
     # that the double bonds move up to the N. With ring=False the bonds are
     # those of a conjugated system and the N need not be in a ring
-    # (iminium).
+    # (iminium). An N that already has a double bond does not take one: an
+    # imine N bound to a metal also has three bonds.
     neighbours = {}
     for i_seq, j_seq in cycle:
       neighbours.setdefault(i_seq, []).append(j_seq)
@@ -871,9 +872,11 @@ class electron_distribution(dict):
         if j_seq in path: continue
         if self._bond_electrons(i_seq, j_seq)!=order: continue
         if single:
+          bonds = self.get_bonds_containing_i_seq(j_seq)
           if (self.atoms[j_seq].element.strip()=='N' and self[j_seq]==0 and
               (self._is_bond_frozen(i_seq, j_seq) or not ring) and
-              len(self.get_bonds_containing_i_seq(j_seq))==3):
+              len(bonds)==3 and
+              not [bond for bond in bonds if self[bond]>1]):
             return path+[j_seq]
           if self[j_seq]!=0: continue
         rc = _find_path(path+[j_seq])
