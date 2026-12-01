@@ -447,6 +447,42 @@ def test_map_to_model_in_valid_programs():
     assert_in("phenix.map_to_model", available)
 
 
+def test_map_to_model_output_patterns():
+    """The final model of phenix.map_to_model is found in PDB and in mmCIF
+    format (it writes map_to_model.cif when its inputs are mmCIF), and its
+    intermediate files are not."""
+    files = PROGRAMS["phenix.map_to_model"]["outputs"]["files"]
+    patterns = [f["pattern"] for f in files if f.get("type") == "model"]
+    for name in ["map_to_model.pdb", "map_to_model.cif"]:
+        assert_true(any(fnmatch.fnmatch(name, p) for p in patterns),
+            "%s should match a map_to_model output pattern: %s" % (
+            name, patterns))
+    for name in ["unrefined_model_box_au_map_shifted.pdb", "map_to_model.mtz"]:
+        assert_false(any(fnmatch.fnmatch(name, p) for p in patterns),
+            "%s should not match a map_to_model output pattern: %s" % (
+            name, patterns))
+    from knowledge.yaml_loader import get_all_output_file_patterns
+    assert_in("map_to_model*.cif", get_all_output_file_patterns())
+
+
+def test_map_to_model_cif_is_a_model():
+    """map_to_model.cif is categorized as a model, as map_to_model.pdb is
+    (YAML rules); the hardcoded fallback treats it as the other whole-model
+    mmCIF files, not as a ligand restraint file."""
+    from agent.workflow_state import (
+        _categorize_files, _categorize_files_hardcoded)
+    paths = ["/run/map_to_model.pdb", "/run/map_to_model.cif"]
+    files = _categorize_files(paths, files_local=False)
+    for path in paths:
+        for category in ("model", "autobuild_output"):
+            assert_in(path, files.get(category, []),
+                "%s should be in %s" % (path, category))
+    files = _categorize_files_hardcoded(paths, files_local=False)
+    assert_false(paths[1] in files.get("ligand_cif", []),
+        "map_to_model.cif should not be a ligand_cif (hardcoded rules)")
+    assert_in(paths[1], files.get("pdb", []))
+
+
 # =============================================================================
 # UNCLASSIFIED PDB CATEGORIZATION TESTS
 # =============================================================================

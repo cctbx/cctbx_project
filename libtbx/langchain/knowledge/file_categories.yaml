@@ -332,6 +332,8 @@ autobuild_output:
     - "*buccaneer*"
     - "*arp_warp*"
     - "*shelxe*trace*"
+    - "map_to_model*.cif"  # final model of map_to_model (mmCIF inputs); the
+                           # .pdb one is moved here in workflow_state.py
   excludes:
     - "*predict*"
     - "*AutoBuild_run_*"  # Intermediate directory

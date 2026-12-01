@@ -1105,6 +1105,9 @@ phenix.map_to_model:
     files:
       - pattern: "map_to_model*.pdb"
         type: model
+      # (written instead of the .pdb file when the inputs are mmCIF)
+      - pattern: "map_to_model*.cif"
+        type: model
       # NOTE: Do NOT use "*.pdb" catch-all here - map_to_model produces many
       # intermediate PDB files (unrefined_model_box_au_map_shifted.pdb, etc.)
       # that should NOT be treated as the final positioned model.

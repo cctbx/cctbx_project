@@ -1464,8 +1464,8 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
                 files["refined"].append(f)
             elif any(pat in basename for pat in (
                     'overall_best', 'autobuild', 'predict_and_build',
-                    'autosol', 'model_cif')):
-                # Whole-model mmCIF from autobuild/predict_and_build:
+                    'autosol', 'model_cif', 'map_to_model')):
+                # Whole-model mmCIF from autobuild/predict_and_build/map_to_model:
                 # geometry restraints for the full protein, NOT a ligand.
                 # Putting these in ligand_cif causes them to be injected
                 # positionally into phenix.refine → "wrong number of models".
