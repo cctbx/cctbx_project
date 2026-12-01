@@ -14,7 +14,11 @@ the double bond instead and is N+: imidazolium, pyridinium. Before that
 rule every such ring was counted as a carbanion, -1 in place of +1.
 
 Cyanide (CYN of 1NGK) and carbon monoxide (CMO of 1A6G): a bond is at most
-triple, so the cyanide C is -1 and CO is C- and O+.
+triple, so the cyanide C is -1 and CO is C- and O+; validate() accepts
+these charges on an atom of a triple bond.
+
+validate() reads the element with or without padding: a SER without H1
+and H2 (N-) is reported either way.
 """
 from __future__ import absolute_import, division, print_function
 import iotbx.pdb
@@ -615,16 +619,39 @@ def test_nadp():
       charged
 
 def test_cyanide_and_co():
-  """no bond above a triple: cyanide -1 on C, CO C- and O+"""
+  """no bond above a triple: cyanide -1 on C, CO C- and O+, both passing
+  validate()"""
   for text, total, charged in ((pdb_cyn, -1, {"C": -1}),
                                (pdb_cmo, 0, {"C": -1, "O": 1})):
     ed = electrons.run(model=get_model(text), return_formal_charges=True)
     assert ed.get_total_charge() == total, (text, ed.get_total_charge())
     found = dict((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
     assert found == charged, (text, found)
+    report = ed.validate(raise_if_error=False)
+    assert report == {}, (text, report)
+
+def test_validate_padded_elements():
+  """validate() reports the N- of a SER without H1 and H2 also when the
+  elements are padded (' N')"""
+  lines = []
+  for l in pdb_amino_acids.splitlines():
+    if l.startswith("CRYST1") or (l[17:26] == "SER A   2" and
+                                  l[12:16].strip() not in ("H1", "H2")):
+      lines.append(l)
+  model = get_model("\n".join(lines) + "\n")
+  hierarchy = model.get_hierarchy().deep_copy()
+  for atom in hierarchy.atoms():
+    atom.set_element(atom.element.strip().rjust(2))
+  key = "Element has strange number of electrons  N  : 1"
+  for h in (model.get_hierarchy(), hierarchy):
+    ed = electrons.electron_distribution(h,
+      model.get_restraints_manager().geometry, log=null_out())
+    report = ed.validate(raise_if_error=False)
+    assert list(report) == [key], report
 
 if __name__ == "__main__":
   test_amino_acids()
   test_nadp()
   test_cyanide_and_co()
+  test_validate_padded_elements()
   print("OK")
