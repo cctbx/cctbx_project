@@ -141,7 +141,8 @@ def DataManager(datatypes=None, phil=None, custom_options=None,
           manager_classes.remove(parent_class)
         except ValueError:  # parent class already removed
           pass
-  datatypes = list(class_datatypes)
+  # sorted: set order varies between processes, and it sets the PHIL order
+  datatypes = sorted(class_datatypes)
 
   # add mixin classes if necessary
   mixin_classes = []
