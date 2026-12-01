@@ -189,6 +189,10 @@ def find_tests(dir_name):
       base, ext = os.path.splitext(file_name)
       if (file_name.startswith("tst")) and (ext in [".py", ".csh", ".sh"]):
         all_tests.append(os.path.join(root, file_name))
+  # sorted by path: os.walk follows the order of the file system, which
+  # differs between machines and runs; compared with "/" as the separator,
+  # so that the order is the same on Windows
+  all_tests.sort(key=lambda p: p.replace(os.sep, "/"))
   return all_tests
 
 TEST_TIMINGS_KEPT = 5
