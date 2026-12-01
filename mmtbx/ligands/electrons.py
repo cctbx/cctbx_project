@@ -905,11 +905,11 @@ class electron_distribution(dict):
   def _pair_free_electrons(self, verbose=False):
     # The double bonds of each conjugated system (atoms with an electron
     # left, joined by bonds) are a maximum matching of its atoms, C-C bonds
-    # preferred. Four N of one system bound to one metal (porphyrin,
-    # chlorin) keep two N- when every atom would pair: the bond graph alone
-    # does not tell that dianion from the neutral macrocycle. One electron
-    # left in a system goes to an N of three sigma bonds when a path of
-    # alternating bonds leads there.
+    # preferred. Four N of one macrocycle bound to one metal (porphyrin,
+    # chlorin: one biconnected block holds all four) keep two N- when every
+    # atom would pair: the bond graph alone does not tell that dianion from
+    # the neutral macrocycle. One electron left in a system goes to an N of
+    # three sigma bonds when a path of alternating bonds leads there.
     import networkx as nx
     from itertools import combinations
     bonds = [b for b in self.generate_bond_i_seqs() if b in self]
@@ -933,6 +933,10 @@ class electron_distribution(dict):
         done = False
         for metal, ring_n in sorted(on_metal.items()):
           if len(ring_n)!=4: continue
+          in_one_block = False
+          for block in nx.biconnected_components(sub):
+            if set(ring_n) <= block: in_one_block = True
+          if not in_one_block: continue
           for pair in combinations(ring_n, 2):
             h = nx.Graph(sub)
             h.remove_nodes_from(pair)
