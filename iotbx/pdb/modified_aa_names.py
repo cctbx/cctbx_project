@@ -7,7 +7,7 @@ procedure:
   phenix.python elbow/elbow/scripts/process_amino_acid_parentage_from_chemical_componts.py
 
 This file is intended to be generated monthly.
-The date of file generation: Thu Nov  5 09:36:50 2026
+The date of file generation: Mon Nov 30 09:33:24 2026
 """
 from __future__ import absolute_import, division, print_function
 
@@ -1647,6 +1647,7 @@ lookup = {
   "8WY" : "L",
   "A1A5T" : "L",
   "A1ADO" : "L",
+  "A1KEZ" : "L",
   "A1MF6" : "L",
   "AN6" : "L",
   "BL2" : "L",
@@ -1915,6 +1916,7 @@ lookup = {
   "HPH" : "F",
   "HPQ" : "F",
   "IAE" : "F",
+  "JUI" : "F",
   "LWI" : "F",
   "MEA" : "F",
   "MHU" : "F",
@@ -1981,6 +1983,7 @@ lookup = {
   "A1ICC" : "P",
   "A1JS9" : "P",
   "A1L2U" : "P",
+  "A1MCN" : "P",
   "BG4" : "P",
   "BG5" : "P",
   "DPL" : "P",
@@ -2032,6 +2035,7 @@ lookup = {
   "SYS" : "U",
   "UOX" : "U",
   "0AH" : "S",
+  "0K4" : "S",
   "175" : "S",
   "1X6" : "S",
   "2JG" : "S",
@@ -2240,6 +2244,7 @@ lookup = {
   "A1CCQ" : "Y",
   "A1D5P" : "Y",
   "A1EQM" : "Y",
+  "A1EQS" : "Y",
   "A30" : "Y",
   "AGQ" : "Y",
   "AZY" : "Y",
