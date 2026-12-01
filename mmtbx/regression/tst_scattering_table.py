@@ -1,6 +1,8 @@
 from __future__ import division, print_function
 import time, os
+import copy
 import pickle
+from io import StringIO
 import iotbx.pdb
 import mmtbx.model
 from cctbx import crystal
@@ -255,6 +257,167 @@ def tst004():
 
 # ------------------------------------------------------------------------------
 
+def tst005():
+  """
+  Test that a model can be processed after copy.deepcopy or pickling.
+
+  The pickle of an xray_structure keeps the scattering factors but not the
+  name of the table they came from: the name comes back as an empty string.
+  For a model that had no scattering table set, process() then stopped with
+  'Unknown scattering_table: ""'. A table that process() cannot restore
+  (custom scattering factors, a standard table passed as custom factors
+  included, or a name the model does not know) is replaced by the default
+  table with a note in the log of the model.
+
+  Returns
+  -------
+  None
+
+  Raises
+  ------
+  AssertionError
+      If the copy of a model does not report the scattering table that
+      model.deep_copy() reports, before or after process(), or if the note
+      in the log of the model is not the expected one.
+  """
+  def by_deepcopy(model):
+    return copy.deepcopy(model)
+  def by_pickle(model):
+    return pickle.loads(pickle.dumps(model, -1))
+  def new_model(table, log=None):
+    if log is None:
+      log = null_out()
+    pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
+    model = mmtbx.model.manager(model_input=pdb_inp, log=log)
+    if table is not None:
+      model.setup_scattering_dictionaries(scattering_table=table)
+    return model
+  for copy_method in [by_deepcopy, by_pickle]:
+    # No table set: process() of the copy works, and the copy has the default
+    # table, as model.deep_copy() has, before and after process()
+    model = new_model(table=None)
+    expected = model.deep_copy().get_scattering_table()
+    assert (expected == "n_gaussian"), expected
+    copied = copy_method(model)
+    copied.process(make_restraints=True)
+    assert (copied.get_scattering_table() == expected), \
+      "%s, no table set, after process: got %s" % (
+        copy_method.__name__, repr(copied.get_scattering_table()))
+    copied = copy_method(model)
+    assert (copied.get_scattering_table() == expected), \
+      "%s, no table set: got %s" % (
+        copy_method.__name__, repr(copied.get_scattering_table()))
+    # A table that was set is kept by the copy, and by process() of the copy
+    for table in ["n_gaussian", "wk1995", "it1992", "electron", "neutron"]:
+      copied = copy_method(new_model(table=table))
+      assert (copied.get_scattering_table() == table), \
+        "%s, table %s: got %s" % (
+          copy_method.__name__, table, repr(copied.get_scattering_table()))
+      copied.process(make_restraints=True)
+      assert (copied.get_scattering_table() == table), \
+        "%s, table %s, after process: got %s" % (
+          copy_method.__name__, table, repr(copied.get_scattering_table()))
+    # A table that was set on the xray_structure only (the model has no
+    # scattering_dict_info) is kept by the copy, as model.deep_copy() keeps
+    # it, and by process() of the copy
+    for table in ["wk1995", "it1992", "electron", "neutron"]:
+      model = new_model(table=None)
+      model.get_xray_structure().scattering_type_registry(table=table)
+      assert (model.deep_copy().get_scattering_table() == table)
+      copied = copy_method(model)
+      assert (copied.get_scattering_table() == table), \
+        "%s, table %s on xrs: got %s" % (
+          copy_method.__name__, table, repr(copied.get_scattering_table()))
+      copied.process(make_restraints=True)
+      assert (copied.get_scattering_table() == table), \
+        "%s, table %s on xrs, after process: got %s" % (
+          copy_method.__name__, table, repr(copied.get_scattering_table()))
+  # An xray_structure that was pickled on its own has lost the name of its
+  # table. process() of a model that holds it must not stop: it makes a new
+  # xray_structure, as it does for a model that never had a table. The
+  # default table is what that xray_structure had: no note.
+  note = "NOTE: the scattering table of the model"
+  def notes(log):
+    return [line for line in log.getvalue().splitlines() if note in line]
+  log = StringIO()
+  model = new_model(table=None, log=log)
+  xrs = model.get_xray_structure()
+  xrs.scattering_type_registry()
+  model.set_xray_structure(pickle.loads(pickle.dumps(xrs, -1)))
+  assert (model.get_scattering_table() == ""), model.get_scattering_table()
+  model.process(make_restraints=True)
+  reference = new_model(table=None)
+  reference.process(make_restraints=True)
+  assert (model.get_scattering_table() == reference.get_scattering_table())
+  assert (notes(log) == []), notes(log)
+  # A table other than the default one is still named in
+  # scattering_type_registry_params of the unpickled xray_structure:
+  # process() keeps that table.
+  log = StringIO()
+  model = new_model(table=None, log=log)
+  xrs = model.get_xray_structure()
+  xrs.scattering_type_registry(table="electron")
+  model.set_xray_structure(pickle.loads(pickle.dumps(xrs, -1)))
+  assert (model.get_scattering_table() == ""), model.get_scattering_table()
+  model.process(make_restraints=True)
+  assert (model.get_scattering_table() == "electron"), \
+    model.get_scattering_table()
+  assert (notes(log) == []), notes(log)
+  # Custom scattering factors (custom_dict) leave no table name: process()
+  # replaces them by the default table and says so, also after a pickle of
+  # the xray_structure.
+  from cctbx.eltbx import xray_scattering
+  custom_dict = {
+    "N": xray_scattering.gaussian(7.0),
+    "C": xray_scattering.gaussian(6.0),
+    "O": xray_scattering.gaussian(8.0)}
+  for pickled in [False, True]:
+    log = StringIO()
+    model = new_model(table=None, log=log)
+    xrs = model.get_xray_structure()
+    xrs.scattering_type_registry(custom_dict=custom_dict)
+    if pickled:
+      model.set_xray_structure(pickle.loads(pickle.dumps(xrs, -1)))
+    assert (model.get_scattering_table() == ""), model.get_scattering_table()
+    model.process(make_restraints=True)
+    assert (model.get_scattering_table() == "n_gaussian"), \
+      model.get_scattering_table()
+    assert (notes(log) == ['%s (custom scattering factors) cannot be '
+      'restored after processing: the default table (n_gaussian) is '
+      'used.' % note]), ("custom_dict, pickled: %s" % pickled, notes(log))
+  # A registry rebuilt from a full standard dictionary passed as custom_dict
+  # (as fmodel_xray() in mmtbx/__init__.py does) keeps no table name either:
+  # process() replaces those factors by the default table and says so.
+  log = StringIO()
+  model = new_model(table=None, log=log)
+  xrs = model.get_xray_structure()
+  standard_dict = xrs.scattering_type_registry(
+    table="wk1995", d_min=2).as_type_gaussian_dict()
+  xrs._scattering_type_registry = None
+  xrs.scattering_type_registry(custom_dict=standard_dict)
+  assert (model.get_scattering_table() == ""), model.get_scattering_table()
+  model.process(make_restraints=True)
+  assert (model.get_scattering_table() == "n_gaussian"), \
+    model.get_scattering_table()
+  assert (notes(log) == ['%s (custom scattering factors) cannot be '
+    'restored after processing: the default table (n_gaussian) is '
+    'used.' % note]), ("standard dictionary as custom_dict", notes(log))
+  # "xray" is a name the xray_structure accepts for the default table and the
+  # model does not know: process() gives the default table and does not stop,
+  # and says so.
+  log = StringIO()
+  model = new_model(table=None, log=log)
+  xrs = model.get_xray_structure()
+  xrs.scattering_type_registry(table="xray")
+  model.set_xray_structure(pickle.loads(pickle.dumps(xrs, -1)))
+  model.process(make_restraints=True)
+  assert (model.get_scattering_table() == "n_gaussian"), \
+    model.get_scattering_table()
+  assert (notes(log) == ['%s ("xray") cannot be restored after processing: '
+    'the default table (n_gaussian) is used.' % note]), notes(log)
+
+# ------------------------------------------------------------------------------
+
 if(__name__ == "__main__"):
   """
   Run the scattering table tests.
@@ -266,6 +429,7 @@ if(__name__ == "__main__"):
   - `tst002()`: Ensure consistency after xrs.select()
   - `tst003()`: illustrate toy example
   - `tst004()`: Ensure consistency after pickling a model
+  - `tst005()`: Ensure a copied or pickled model can be processed
 
   Returns
   -------
@@ -277,4 +441,5 @@ if(__name__ == "__main__"):
   tst002()
   tst003() # toy example
   tst004()
+  tst005()
   print("OK. Time: %8.3f"%(time.time()-t0))
