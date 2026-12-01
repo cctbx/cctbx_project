@@ -26,6 +26,7 @@
 /mmtbx/**/debug_riding.py                       @dcliebschner
 /mmtbx/regression/model/tst_*h_riding*.py       @dcliebschner
 /mmtbx/monomer_library/terminal_nh3.py          @dcliebschner
+/mmtbx/monomer_library/server.py                @nwmoriarty
 /mmtbx/regression/tst_monomer_library_terminal_nh3.py @dcliebschner
 
 # RDKit utilities (reduce2's CCD fallback), shared with Nigel
