@@ -2738,7 +2738,8 @@ class manager(object):
     elif(SAVE_custom_scattering_factors or
          SAVE_scatering_table not in [None, ""]):
       if(SAVE_custom_scattering_factors):
-        table_name = "custom scattering factors"
+        table_name = ("scattering factors given as a dictionary, not by "
+          "table name")
       else:
         table_name = '"%s"' % SAVE_scatering_table
       print("NOTE: the scattering table of the model (%s) cannot be "

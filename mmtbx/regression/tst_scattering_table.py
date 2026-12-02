@@ -265,7 +265,7 @@ def tst005():
   name of the table they came from: the name comes back as an empty string.
   For a model that had no scattering table set, process() then stopped with
   'Unknown scattering_table: ""'. A table that process() cannot restore
-  (custom scattering factors, a standard table passed as custom factors
+  (scattering factors given as a dictionary, standard factors passed that way
   included, or a name the model does not know) is replaced by the default
   table with a note in the log of the model.
 
@@ -382,7 +382,8 @@ def tst005():
     model.process(make_restraints=True)
     assert (model.get_scattering_table() == "n_gaussian"), \
       model.get_scattering_table()
-    assert (notes(log) == ['%s (custom scattering factors) cannot be '
+    assert (notes(log) == ['%s (scattering factors given as a dictionary, '
+      'not by table name) cannot be '
       'restored after processing: the default table (n_gaussian) is '
       'used.' % note]), ("custom_dict, pickled: %s" % pickled, notes(log))
   # A registry rebuilt from a full standard dictionary passed as custom_dict
@@ -399,7 +400,8 @@ def tst005():
   model.process(make_restraints=True)
   assert (model.get_scattering_table() == "n_gaussian"), \
     model.get_scattering_table()
-  assert (notes(log) == ['%s (custom scattering factors) cannot be '
+  assert (notes(log) == ['%s (scattering factors given as a dictionary, '
+    'not by table name) cannot be '
     'restored after processing: the default table (n_gaussian) is '
     'used.' % note]), ("standard dictionary as custom_dict", notes(log))
   # "xray" is a name the xray_structure accepts for the default table and the
