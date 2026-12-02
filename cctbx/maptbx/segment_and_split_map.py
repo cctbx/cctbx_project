@@ -4808,14 +4808,18 @@ def get_range(sites = None, unit_cell = None, map_data = None,
    boundary_tolerance = None, out = sys.stdout):
   """Create a box that can just hold all sites. Move boundaries just inside
    unit cell in all directions (boundary_tolerance)"""
+  a, b, c, al, bet, gam = unit_cell.parameters()
+  # Positions along the cell edges (a*u, b*v, c*w for fractional u, v, w):
+  #  equal to x, y, z in an orthogonal cell (up to rounding at exact grid
+  #  half-points), and correct in any cell
   x_values = flex.double()
   y_values = flex.double()
   z_values = flex.double()
   for site_cart in sites:
-    (x, y, z) = tuple(site_cart)
-    x_values.append(x)
-    y_values.append(y)
-    z_values.append(z)
+    (u, v, w) = unit_cell.fractionalize(tuple(site_cart))
+    x_values.append(a * u)
+    y_values.append(b * v)
+    z_values.append(c * w)
   x_min_max_mean = x_values.min_max_mean()
   x_min = x_min_max_mean.min
   x_max = x_min_max_mean.max
@@ -4834,7 +4838,6 @@ def get_range(sites = None, unit_cell = None, map_data = None,
   if x_min<= boundary_tolerance: x_min = 0.
   if y_min<= boundary_tolerance: y_min = 0.
   if z_min<= boundary_tolerance: z_min = 0.
-  a, b, c, al, bet, gam = unit_cell.parameters()
   if x_min>= a-boundary_tolerance: x_min = a
   if y_min>= b-boundary_tolerance: y_min = b
   if z_min>= c-boundary_tolerance: z_min = c

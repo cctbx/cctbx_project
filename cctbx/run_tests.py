@@ -170,6 +170,7 @@ tst_list = [
    "$D/regression/tst_grm_modifications.py",
    "$D/regression/tst_grm_modifications_rm.py",
    "$D/regression/tst_prepare_map_for_docking.py",
+   "$D/regression/tst_segment_and_split_map_get_range.py",
    "$D/regression/tst_wavelength_units.py",
    "$D/regression/tst_xray_scattering_table_pickle.py",
   ]
