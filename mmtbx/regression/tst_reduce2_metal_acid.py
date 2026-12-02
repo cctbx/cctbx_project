@@ -3,8 +3,8 @@ neighbour, an oxoacid centre (carboxylic and carbonic acids, and the
 oxoacids of P and S with a P=O or S=O), and is bound to a metal (within
 0.55 A of the summed covalent radii) is taken as deprotonated, and reduce2
 does not build its H. In a neutral carboxylic or P acid group (every
-terminal O but one carries an H) the metals on O without H take one H as
-well: that of the O-H nearest any of them, an O-H with a metal first. An S
+terminal O but one carries an H) each metal on an O without H takes one
+H as well: that of the O-H nearest it, an O-H with a metal first. An S
 oxoacid loses every H; an anion (bicarbonate, a phosphate monoanion) only
 the H on the O bound. A supplied H is kept and listed; with a metal of
 lower occupancy than the O the H is kept and listed as unresolved, with a
@@ -218,7 +218,8 @@ def test_6iht_phosphoserine():
   unresolved; with Mn 303 2.2 A from O1P, which carries no H, HOP2 on the
   nearer O (O2P 4.38 A, O3P 4.59 A) is not placed and HOP3 is; with Mn 303
   2.1 A from O2P only, HOP2 is not placed and HOP3 is; with Mn 303 and a Zn
-  2.1 A from O1P, the Zn nearer O3P (2.60 A), only HOP3 is not placed'''
+  2.1 A from O1P, the Zn nearer O3P (2.60 A), the Mn takes HOP2 and the Zn
+  HOP3: neither is placed'''
   names, description = run('tst_reduce2_metal_acid_6iht', pdb_6iht)
   assert (3, 'HOP3') not in names and (3, 'HOP2') not in names, sorted(names)
   lines = description.splitlines()
@@ -263,17 +264,19 @@ def test_6iht_phosphoserine():
     pdb_6iht.replace(mn, 'HETATM 1964 MN    MN A 303     -15.501   1.378'
       '  78.332  1.00 15.70          MN\nHETATM 1965 ZN    ZN A 304     '
       '-14.157   2.251  80.595  1.00 20.00          ZN'))
-  assert (3, 'HOP2') in names and (3, 'HOP3') not in names, sorted(names)
+  assert (3, 'HOP2') not in names and (3, 'HOP3') not in names, sorted(names)
   lines = description.splitlines()
   i = lines.index(NOT_PLACED)
-  assert lines[i + 1:i + 3] == ['  HOP3 SEP X   3  (O1P SEP X   3 - MN    MN '
-    'A 303 2.20 A (geometric); O1P SEP X   3 - ZN    ZN A 304 2.10 A '
-    '(geometric))', ''], description
+  assert lines[i + 1:i + 4] == ['  HOP2 SEP X   3  (O1P SEP X   3 - MN    MN '
+    'A 303 2.20 A (geometric))', '  HOP3 SEP X   3  (O1P SEP X   3 - ZN    '
+    'ZN A 304 2.10 A (geometric))', ''], description
 
 def test_metal_not_counted():
   '''With Mn 303 2.2 A from O1P, a Zn at occupancy 0 does not count, 2.0 A
   from O3P, or 2.0 A from O1P and nearer O3P (2.71 A) than the Mn is to O2P
-  (4.38 A): HOP2 is not placed and HOP3 is'''
+  (4.38 A): HOP2 is not placed and HOP3 is. Each metal takes its own H: the
+  Zn there at occupancy 0.01 takes HOP3, listed as unresolved, and the Mn
+  HOP2'''
   mn = ('HETATM 1964 MN    MN A 303     -12.440  -0.678  82.647  1.00 15.70'
     '          MN')
   mn_o1p = ('HETATM 1964 MN    MN A 303     -15.501   1.378  78.332  1.00 15.70'
@@ -289,6 +292,17 @@ def test_metal_not_counted():
     i = lines.index(NOT_PLACED)
     assert lines[i + 1:i + 3] == ['  HOP2 SEP X   3  (O1P SEP X   3 - MN    '
       'MN A 303 2.20 A (geometric))', ''], (k, description)
+  names, description = run('tst_reduce2_metal_acid_6iht_zn001',
+    pdb_6iht.replace(mn, f'{mn_o1p}\nHETATM 1965 ZN    ZN A 304     '
+      '-15.462   2.334  80.921  0.01 20.00          ZN'))
+  assert (3, 'HOP3') in names and (3, 'HOP2') not in names, sorted(names)
+  lines = description.splitlines()
+  i = lines.index(NOT_PLACED)
+  assert lines[i + 1:i + 3] == ['  HOP2 SEP X   3  (O1P SEP X   3 - MN    '
+    'MN A 303 2.20 A (geometric))', UNRESOLVED], description
+  i = lines.index(UNRESOLVED)
+  assert lines[i + 1].startswith('  HOP3 SEP X   3: O3P occupancy 1.00 '
+    'exceeds coordinating ZN occupancy 0.01.'), description
 
 def test_partly_bound_o_h():
   '''A metal on an O without H takes one H also when an O-H of the group
