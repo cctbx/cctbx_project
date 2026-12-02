@@ -538,7 +538,7 @@ def test_acid_next_to_zn():
   of an acid O on a metal away, and the conflict is listed; with its H
   supplied as well, only the conflict is listed. A Zn 2.35 A from OE2 (in
   the acid window), and a Zn at OE1, are conflicts too; a Zn at occupancy 0
-  is not.'''
+  is not, nor a K 2.8 A from OE2.'''
   conflict = ("  GLU A 143: protonated on OE2, as set; OE2 2.00 A from ZN A"
     " 397\n")
   out, desc, _ = run("tst_reduce2_protonation_glu_zn", glu_zn_str(),
@@ -566,6 +566,14 @@ def test_acid_next_to_zn():
   assert zn.count("  1.00  9.61          ZN") == 1
   out, desc, _ = run("tst_reduce2_protonation_glu_zn_occ0",
     zn.replace("  1.00  9.61          ZN", "  0.00  9.61          ZN"),
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert "as set; OE2" not in desc, desc
+  k = glu_zn_str(2.8).replace("HETATM 9001 ZN    ZN A 397",
+    "HETATM 9001  K     K A 397").replace("  1.00  9.61          ZN",
+    "  1.00  9.61           K")
+  assert " K     K A 397" in k and "ZN" not in k.split("A 397")[1]
+  out, desc, _ = run("tst_reduce2_protonation_glu_k", k,
     [("resseq 143", "protonated")])
   assert "HE2" in h_names(out, 143), h_names(out, 143)
   assert "as set; OE2" not in desc, desc
