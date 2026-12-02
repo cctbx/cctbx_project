@@ -10401,12 +10401,17 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
         'density_select = False', ]
     if si.is_crystal:
       args.append("is_crystal = True")
-    # The files of this segmentation go under the caller's output directory
-    #  (default ./segmented_maps), so that regions done in one working
-    #  directory do not share them
+    # The files of this segmentation go to <output_directory>/segmented_maps,
+    #  so that regions done in one working directory do not share them.
+    #  segmented_maps is itself the default output_directory, which callers
+    #  that give none get from set_up_si; then the files stay there, however
+    #  the default is spelled (segmented_maps/, ./segmented_maps). The path
+    #  is quoted so that PHIL keeps it as it is (runs of spaces, ;, #).
     default_directory = "segmented_maps"
-    if si.output_directory and si.output_directory != default_directory:
-      args.append('output_directory = %s' %(
+    if os.path.abspath(si.output_directory) != os.path.abspath(
+        default_directory):
+      from libtbx.str_utils import show_string
+      args.append('output_directory = %s' %show_string(
         os.path.join(si.output_directory, default_directory)))
     ncs_group_obj, remainder_ncs_group_obj, tracking_data = run(
      args,
