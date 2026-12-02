@@ -24,28 +24,12 @@ jobs:
       skip_cache: ${{ steps.skip_cache.outputs.skip_cache }}
     steps:
 
-      - name: Initial setup
-        run: |
-          set -xe
-          pwd
-          echo ${{ github.workspace }}
-          mkdir -p ./modules
-          mkdir -p ~/tmp
-
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
-        with:
-          path: ./modules
-          enableCrossOsArchive: true
-          key: modules-${{ github.sha }}
-          restore-keys: |
-            modules
-
+      # the sources, .git directories included, go into a public artifact
       - name: Check out cctbx_project
         uses: actions/checkout@v6
         with:
-          path: ./modules/cctbx_project_checkout
+          path: ./modules/cctbx_project
+          persist-credentials: false
 
       # "[skip cache]" in the message of the tested commit asks for a build
       # without the build cache. A pull request runs on its merge commit, so
@@ -62,24 +46,49 @@ jobs:
             echo "skip_cache=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Update other sources and keep cctbx_project checkout
+      # bootstrap.py pulls every repository that is on a branch, as the
+      # checkout of a push is, and does not update one with a detached HEAD:
+      # a detached cctbx_project stays at the tested commit
+      - name: Download other sources
         run: |
           set -xe
-          pwd
-          ls
-          mv ./modules/cctbx_project_checkout ~/tmp/cctbx_project
-          cp ~/tmp/cctbx_project/libtbx/auto_build/bootstrap.py .
+          git -C ./modules/cctbx_project checkout --detach
+          cp ./modules/cctbx_project/libtbx/auto_build/bootstrap.py .
           # bootstrap.py clones ksdssp over ssh and there is no ssh key here,
-          # so clone it over https; bootstrap.py then updates the checkout
-          if [ ! -d ./modules/ksdssp ]; then
-            git clone https://github.com/phenix-project/ksdssp.git ./modules/ksdssp
-          fi
+          # so clone it over https
+          git clone https://github.com/phenix-project/ksdssp.git ./modules/ksdssp
           python bootstrap.py hot update
-          cd modules
-          rm -fr cctbx_project
-          mv ~/tmp/cctbx_project .
-          cd ..
           rm bootstrap.py
+          test "`git -C ./modules/cctbx_project rev-parse HEAD`" = "$GITHUB_SHA"
+          # bootstrap.py goes on when a clone fails
+          for m in annlib annlib_adaptbx cbflib ccp4io ccp4io_adaptbx clipper \
+              dxtbx eigen gui_resources ncdist reduce tntbx; do
+            if [ ! -d "./modules/$m/.git" ]; then
+              echo "bootstrap.py did not clone $m"
+              exit 1
+            fi
+          done
+
+      # the build jobs get the sources from an artifact, which is kept for the
+      # 30 days in which a job can be re-run; an entry in the cache can be
+      # evicted sooner. A tarball keeps the file modes, which a zipped
+      # artifact would lose.
+      - name: Pack sources
+        shell: bash
+        run: |
+          set -xe
+          tar -cf - modules | zstd -T0 > modules.tar.zst
+          ls -l modules.tar.zst
+
+      - name: Upload sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: modules.tar.zst
+          path: modules.tar.zst
+          archive: false
+          retention-days: 30
+          # a re-run of the whole workflow uploads them again
+          overwrite: true
 
 # -----------------------------------------------------------------------------
   quick_unix_checks:
@@ -100,14 +109,17 @@ jobs:
           echo ${{ github.workspace }}
           mkdir -p ./build
 
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
+      - name: Download sources
+        uses: actions/download-artifact@v8
         with:
-          path: ./modules
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
-          key: modules-${{ github.sha }}
+          name: modules.tar.zst
+
+      - name: Unpack sources
+        shell: bash
+        run: |
+          set -xe
+          zstd -dc modules.tar.zst | tar -xf -
+          rm modules.tar.zst
 
       - name: Runner image id
         id: image
@@ -202,44 +214,8 @@ jobs:
           cd ./modules
           git clone https://github.com/rlabduke/probe.git
 
-      # for a change that spans repositories: check out the branch being
-      # tested in every other repository whose origin has a branch of the
-      # same name
       - name: Check out matching branches
-        run: |
-          set -xe
-          # the branch of the pull request, or else the pushed branch
-          branch=${GITHUB_HEAD_REF:-$GITHUB_REF}
-          branch=${branch#refs/heads/}
-          case "$branch" in
-            master|refs/*) echo "nothing to check out"; exit 0;;
-          esac
-          cd ./modules
-          ref="refs/heads/$branch"
-          for d in */ chem_data/geostd/; do
-            d=${d%/}
-            if [ ! -e "$d/.git" ]; then
-              continue
-            fi
-            # pyDiSCaMB stays at its pinned commit for now
-            case "$d" in
-              cctbx_project|pyDiSCaMB) continue;;
-            esac
-            # a failed lookup stops the build, which would otherwise test the
-            # default branch
-            if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
-              echo "$d: could not look up $branch at origin"
-              exit 1
-            fi
-            # the pattern also matches refs that only end like this one, a tag
-            # for example: go on only if origin has the branch itself
-            if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
-              continue
-            fi
-            git -C "$d" fetch origin "$ref"
-            git -C "$d" checkout --force -B "$branch" FETCH_HEAD
-            echo "$d: checked out $branch"
-          done
+        uses: ./modules/cctbx_project/.github/actions/match_branches
 
       - name: Run bootstrap.py
         run: |
@@ -350,14 +326,17 @@ jobs:
           mkdir -p ./build
           mkdir -p ./modules
 
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
+      - name: Download sources
+        uses: actions/download-artifact@v8
         with:
-          path: ./modules
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
-          key: modules-${{ github.sha }}
+          name: modules.tar.zst
+
+      - name: Unpack sources
+        shell: bash
+        run: |
+          set -xe
+          zstd -dc modules.tar.zst | tar -xf -
+          rm modules.tar.zst
 
       - name: Runner image id
         id: image
@@ -504,48 +483,8 @@ jobs:
           cd .\modules
           git clone https://github.com/rlabduke/probe.git
 
-      # for a change that spans repositories: check out the branch being
-      # tested in every other repository whose origin has a branch of the
-      # same name. The repositories were cloned on Linux, so keep the line
-      # endings and ignore the file modes.
       - name: Check out matching branches
-        shell: bash
-        run: |
-          set -xe
-          # the branch of the pull request, or else the pushed branch
-          branch=${GITHUB_HEAD_REF:-$GITHUB_REF}
-          branch=${branch#refs/heads/}
-          case "$branch" in
-            master|refs/*) echo "nothing to check out"; exit 0;;
-          esac
-          cd ./modules
-          ref="refs/heads/$branch"
-          for d in */ chem_data/geostd/; do
-            d=${d%/}
-            if [ ! -e "$d/.git" ]; then
-              continue
-            fi
-            # pyDiSCaMB stays at its pinned commit for now
-            case "$d" in
-              cctbx_project|pyDiSCaMB) continue;;
-            esac
-            # a failed lookup stops the build, which would otherwise test the
-            # default branch
-            if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
-              echo "$d: could not look up $branch at origin"
-              exit 1
-            fi
-            # the pattern also matches refs that only end like this one, a tag
-            # for example: go on only if origin has the branch itself
-            if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
-              continue
-            fi
-            git -C "$d" config core.autocrlf false
-            git -C "$d" config core.fileMode false
-            git -C "$d" fetch origin "$ref"
-            git -C "$d" checkout --force -B "$branch" FETCH_HEAD
-            echo "$d: checked out $branch"
-          done
+        uses: ./modules/cctbx_project/.github/actions/match_branches
 
       - name: Run bootstrap.py
         shell: cmd
