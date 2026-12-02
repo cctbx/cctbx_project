@@ -325,8 +325,91 @@ def exercise_box_overlapping_map_by_one_plane():
       (lower_bounds, upper_bounds)
   print ("OK")
 
+def exercise_boxes_around_requested_centers():
+  # A box around a requested center holds that center and has the size of
+  # a box around a center in the middle of the map, also at the map's edges
+  from cctbx import crystal
+  from cctbx.maptbx.box import get_boxes_to_tile_map
+  def bounds(center, target_for_boxes, n):
+    info = get_boxes_to_tile_map(target_for_boxes = target_for_boxes,
+      n_real = (n, n, n),
+      crystal_symmetry = crystal.symmetry(unit_cell = (n, n, n, 90, 90, 90),
+        space_group_symbol = "P1"),
+      target_xyz_center_list = flex.vec3_double([center]))
+    return info.lower_bounds_list[0], info.upper_bounds_list[0]
+  # the box size for target_for_boxes = 8 in a map of 60 x 60 x 60 grid
+  # points (one center per call)
+  lb, ub = bounds((30, 30, 30), 8, 60)
+  size = [u - l + 1 for l, u in zip(lb, ub)]
+  assert size == [29, 29, 29] and tuple(lb) == (16, 16, 16), (lb, ub)
+  for center in ((0, 30, 30), (0, 0, 30), (0, 0, 0), (59, 59, 59),
+      (2, 57, 30)):
+    lb, ub = bounds(center, 8, 60)
+    assert [u - l + 1 for l, u in zip(lb, ub)] == size, (center, lb, ub)
+    for l, u, c in zip(lb, ub, center):
+      assert 0 <= l <= c <= u <= 59, (center, lb, ub)
+  # one box for a map of 20 x 20 x 20 grid points: the box around any
+  # center is the whole map, and keeps the density at a corner
+  for center in ((0, 0, 0), (19, 0, 19), (10, 10, 10)):
+    lb, ub = bounds(center, 1, 20)
+    assert tuple(lb) == (0, 0, 0) and tuple(ub) == (19, 19, 19), \
+      (center, lb, ub)
+  map_data = flex.double(flex.grid(20, 20, 20), 0.)
+  map_data[0, 0, 0] = 7.
+  mm = map_manager(
+    unit_cell_grid             = map_data.all(),
+    unit_cell_crystal_symmetry = crystal.symmetry(
+      unit_cell = (20, 20, 20, 90, 90, 90), space_group_symbol = "P1"),
+    origin_shift_grid_units    = (0, 0, 0),
+    map_data                   = map_data,
+    wrapping                   = False)
+  info = mm.get_boxes_to_tile_map(target_for_boxes = 1, box_cushion = 0,
+    target_xyz_center_list = flex.vec3_double([(0, 0, 0)]))
+  box = cctbx.maptbx.box.with_bounds(
+    map_manager  = mm.deep_copy(),
+    lower_bounds = info.lower_bounds_with_cushion_list[0],
+    upper_bounds = info.upper_bounds_with_cushion_list[0],
+    wrapping     = False)
+  assert approx_equal(flex.sum(box.map_manager().map_data()), 7.)
+  print ("OK")
+
+def exercise_boxes_around_several_centers():
+  # Several centers in one call: boxes moved inside the map can coincide.
+  # The four bound lists are used together, entry by entry, so they must
+  # stay in step, and the box around each center must be kept
+  from cctbx import crystal
+  from cctbx.maptbx.box import get_boxes_to_tile_map
+  n = 60
+  centers = flex.vec3_double([(0, 30, 30), (10, 30, 30), (59, 30, 30)])
+  for cushion, x_with_cushion in ((None, [(0, 28), (31, 59)]),
+      ((0, 0, 0), [(0, 28), (31, 59)]), ((3, 3, 3), [(0, 31), (28, 59)]),
+      # different boxes whose boxes with cushion are the same (whole map)
+      # are both kept
+      ((60, 60, 60), [(0, 59), (0, 59)])):
+    info = get_boxes_to_tile_map(target_for_boxes = 8, n_real = (n, n, n),
+      crystal_symmetry = crystal.symmetry(unit_cell = (n, n, n, 90, 90, 90),
+        space_group_symbol = "P1"),
+      cushion_nx_ny_nz = cushion,
+      target_xyz_center_list = centers)
+    lists = (info.lower_bounds_list, info.upper_bounds_list,
+      info.lower_bounds_with_cushion_list, info.upper_bounds_with_cushion_list)
+    assert [len(x) for x in lists] == [2, 2, 2, 2], (cushion, lists)
+    records = list(zip(*lists))
+    assert [(r[0][0], r[1][0]) for r in records] == [(0, 28), (31, 59)], \
+      (cushion, records)
+    assert [(r[2][0], r[3][0]) for r in records] == x_with_cushion, \
+      (cushion, records)
+    for lb, ub, lbc, ubc in records:
+      # each box lies inside its box with cushion, and holds y = z = 30
+      for l, u, lc, uc in zip(lb, ub, lbc, ubc):
+        assert lc <= l <= u <= uc, (cushion, records)
+      assert tuple(lb[1:]) == (16, 16) and tuple(ub[1:]) == (44, 44)
+  print ("OK")
+
 if (__name__  ==  "__main__"):
   exercise_box_overlapping_map_by_one_plane()
+  exercise_boxes_around_requested_centers()
+  exercise_boxes_around_several_centers()
   if libtbx.env.has_module('phenix'):
     exercise_around_model()
   else:
