@@ -10401,11 +10401,19 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
         'density_select = False', ]
     if si.is_crystal:
       args.append("is_crystal = True")
+    # The files of this segmentation go under the caller's output directory
+    #  (default ./segmented_maps), so that regions done in one working
+    #  directory do not share them
+    default_directory = "segmented_maps"
+    if si.output_directory and si.output_directory != default_directory:
+      args.append('output_directory = %s' %(
+        os.path.join(si.output_directory, default_directory)))
     ncs_group_obj, remainder_ncs_group_obj, tracking_data = run(
      args,
      map_data = map.deep_copy(),
      ncs_obj = ncs_obj,
-     crystal_symmetry = si.crystal_symmetry)
+     crystal_symmetry = si.crystal_symmetry,
+     out = out)
 
   if si.output_weight_map_pickle_file:
     from libtbx import easy_pickle
@@ -10478,11 +10486,13 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
   sharpening_centers_file = os.path.join(
       si.output_directory, "sharpening_centers.pdb")
   write_atoms(file_name = sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = centers_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = centers_cart,
+    out = out)
   ncs_sharpening_centers_file = os.path.join(
       si.output_directory, "ncs_sharpening_centers.pdb")
   write_atoms(file_name = ncs_sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = all_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = all_cart,
+    out = out)
 
   print("\nSharpening centers (matching shifted_map_file).\n\n "+\
       "Written to: \n%s \n%s\n"%(
