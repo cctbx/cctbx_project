@@ -31,3 +31,4 @@ stages:
     - template: ./full-build.yml
       parameters:
         modules: modules
+        python_versions: [py311, py314]

@@ -1,7 +1,8 @@
 # Parameters:
 #   modules: <modules artifact name>
 #
-# CI tests only the oldest and newest Python; full-build.yml tests all of them
+# CI tests only the oldest and newest Python; the weekly pipeline tests all
+# of them
 
 jobs:
   - template: ./conda-win.yml

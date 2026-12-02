@@ -1,4 +1,5 @@
-# Weekly builds to test optimization flags
+# Weekly -O3 builds of all Python versions, without -ffast-math on Linux
+# and macOS
 
 # no continuous integration builds or pull requests
 trigger: none
@@ -26,15 +27,6 @@ stages:
     - template: ./download-source.yml
       parameters:
         optimization: 3
-    - template: ./download-source.yml
-      parameters:
-        optimization: 2
-    - template: ./download-source.yml
-      parameters:
-        optimization: 1
-    - template: ./download-source.yml
-      parameters:
-        optimization: 0
 
 - stage: Build_3
   displayName: Build and test -O3
@@ -44,28 +36,3 @@ stages:
       parameters:
         modules: modules3
 
-- stage: Build_2
-  displayName: Build and test -O2
-  dependsOn: Preparation
-  jobs:
-    - template: ./full-build.yml
-      parameters:
-        modules: modules2
-
-- stage: Build_1
-  displayName: Build and test -O1
-  dependsOn: Preparation
-  jobs:
-    - template: ./full-build.yml
-      parameters:
-        modules: modules1
-
-- stage: Build_0
-  displayName: Build and test -O0
-  dependsOn: Preparation
-  jobs:
-    - template: ./full-build.yml
-      parameters:
-        modules: modules0
-        # unoptimized tests need more than the default 180 minutes
-        timeoutInMinutes: 360
