@@ -1288,6 +1288,10 @@ NH_METAL_ELEMENTS = METAL_ELEMENTS - frozenset(
 # on Be is known (A5)
 AMINE_METAL_ELEMENTS = NH_METAL_ELEMENTS | frozenset(('MG',))
 
+# acid O-H next to these: METAL_ELEMENTS but the alkali metals, whose
+# contacts are ionic and leave the H of an acid (KH2PO4)
+ACID_METAL_ELEMENTS = METAL_ELEMENTS - frozenset('LI NA K RB CS FR'.split())
+
 # images of one metal atom closer than this are one metal site
 METAL_SITE_IMAGE_DISTANCE = 2.0
 
@@ -1742,7 +1746,8 @@ class acid_metal_sites(metal_h_sites):
   An O carrying H whose one non-metal heavy neighbour is an acid centre
   (_oxoacid_centre(): carboxylic and carbonic acids, and the oxoacids of P
   and S with a P=O or S=O) in the bond restraints of the H site's conformer.
-  Covered: deprotonated. Metals: METAL_ELEMENTS, within ACID_METAL_WINDOW.
+  Covered: deprotonated. Metals: ACID_METAL_ELEMENTS, within
+  ACID_METAL_WINDOW.
   Contacts and verdicts as in metal_h_sites, from the O of the group
   (_acid_group_o()); neutral: every O of the group but one carries an H.
     S oxoacid             every H of the group goes (pKa below 2)
@@ -1763,6 +1768,7 @@ class acid_metal_sites(metal_h_sites):
   covered = 'deprotonated'
   state = 'acid'
   window = ACID_METAL_WINDOW
+  metals = ACID_METAL_ELEMENTS
 
   def _candidates(self, atoms, elements, heavy, h_on):
     candidates = []
@@ -3955,7 +3961,8 @@ class place_hydrogens():
     other = [i for i in parents if elements[i] != 'O']
     pairs = metal_contact_pairs(sites, elements, other, metals,
       self._contact_cs, model_index)
-    pairs += metal_contact_pairs(sites, elements, acid_o, metals,
+    acid_metals = [i for i in metals if elements[i] in ACID_METAL_ELEMENTS]
+    pairs += metal_contact_pairs(sites, elements, acid_o, acid_metals,
       self._contact_cs, model_index, window=ACID_METAL_WINDOW)
     pairs.sort(key=lambda p: parents.index(p[0]))
     for i_x, i_m, rt in pairs:

@@ -1,14 +1,15 @@
 """reduce2 placement at acids bound to metals: an O-H whose O has one heavy
 neighbour, an oxoacid centre (carboxylic and carbonic acids, and the
-oxoacids of P and S with a P=O or S=O), and is bound to a metal (within
-0.55 A of the summed covalent radii) is taken as deprotonated, and reduce2
-does not build its H. In a neutral carboxylic or P acid group (every
-terminal O but one carries an H) each metal on an O without H takes one
-H as well: that of the O-H nearest it, an O-H with a metal first. An S
-oxoacid loses every H; an anion (bicarbonate, a phosphate monoanion) only
-the H on the O bound. A supplied H is kept and listed; with a metal of
-lower occupancy than the O the H is kept and listed as unresolved, with a
-contact on another O of the group named. A phenol is not an acid.
+oxoacids of P and S with a P=O or S=O), and is bound to a metal other
+than an alkali metal (within 0.55 A of the summed covalent radii) is taken
+as deprotonated, and reduce2 does not build its H. In a neutral carboxylic
+or P acid group (every terminal O but one carries an H) each metal on an O
+without H takes one H as well: that of the O-H nearest it, an O-H with a
+metal first. An S oxoacid loses every H; an anion (bicarbonate, a
+phosphate monoanion) only the H on the O bound. A supplied H is kept and
+listed; with a metal of lower occupancy than the O the H is kept and
+listed as unresolved, with a contact on another O of the group named. A
+phenol is not an acid.
 Models: 6IHT, phosphoserine X 3 and Mn 303 (O3P 2.25 A, O2P 2.40 A), and
 with the Mn placed 2.1 A from O2P, or 2.2 A from O1P (on the line from P),
 there also at occupancy 0.50, or with a second metal: a Zn 2.1 A from O1P,
@@ -397,7 +398,8 @@ def test_bicarbonate():
   '''Bicarbonate on Zn or Fe through O3, up to 0.55 A past the summed
   covalent radii (Zn-O 2.43 A), loses HO3 and is listed with the acids;
   farther away, or without a metal, it keeps HO3; on Zn through O1 it keeps
-  HO3'''
+  HO3. A K 2.8 A or an Na 2.4 A from O3, within the window, is an alkali
+  metal and leaves HO3'''
   for k, (metal, distance) in enumerate((('ZN', 2.0), ('FE', 2.0),
                                          ('ZN', 2.35), ('ZN', 2.6))):
     names, description = run(f'tst_reduce2_metal_acid_bct_{k}',
@@ -417,6 +419,11 @@ def test_bicarbonate():
     bct_metal_str('ZN', 2.0, o='O1'))
   assert (1, 'HO3') in names, sorted(names)
   assert NOT_PLACED not in description.splitlines(), description
+  for metal, distance in (('K', 2.8), ('NA', 2.4)):
+    names, description = run(f'tst_reduce2_metal_acid_bct_{metal}',
+      bct_metal_str(metal, distance))
+    assert (1, 'HO3') in names, (metal, sorted(names))
+    assert NOT_PLACED not in description.splitlines(), (metal, description)
 
 def test_bound_through_other_o():
   '''A Cys sulfinic acid on Mn through OD1 (6N1A, 2.12 A), a carboxylic acid
