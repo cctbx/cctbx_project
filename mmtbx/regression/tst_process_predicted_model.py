@@ -381,6 +381,30 @@ def tst_05():
   assert "Minimum_domain_length" in log.getvalue()
   assert "Minimum_domain_length" not in stdout.getvalue()
 
+def tst_06():
+  # set_defaults without a log prints to the standard output of the time
+  # of the call, not to the one of the time the module was imported
+  from io import StringIO
+  import contextlib
+  from mmtbx.process_predicted_model import set_defaults
+  params = master_phil.extract()
+  stdout = StringIO()
+  with contextlib.redirect_stdout(stdout):
+    set_defaults(params.process_predicted_model)
+  assert "Minimum_domain_length" in stdout.getvalue(), \
+    "set_defaults did not print to the current standard output"
+  # The same for process_predicted_model without a log
+  params = master_phil.extract()
+  params.process_predicted_model.split_model_by_compact_regions = False
+  dm = DataManager()
+  dm.set_overwrite(True)
+  m = dm.get_model(model_file)
+  stdout = StringIO()
+  with contextlib.redirect_stdout(stdout):
+    process_predicted_model(m, params)
+  assert "Minimum_domain_length" in stdout.getvalue(), \
+    "process_predicted_model did not print to the current standard output"
+
 if __name__ == "__main__":
 
   t0 = time.time()
@@ -389,5 +413,6 @@ if __name__ == "__main__":
   tst_03()
   tst_04()
   tst_05()
+  tst_06()
   print ("Time:", time.time()-t0)
   print ("OK")

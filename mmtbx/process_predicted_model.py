@@ -257,7 +257,7 @@ def process_predicted_model(
     pae_matrix = None,
     distance_model = None,
     mark_atoms_to_keep_with_occ_one = False,
-    log = sys.stdout):
+    log = None):
 
 
   """
@@ -374,6 +374,9 @@ def process_predicted_model(
 
 
   """
+
+  if log is None:
+    log = sys.stdout
 
   # Make sure we have what we expect:
   import mmtbx.model
@@ -596,8 +599,10 @@ def process_predicted_model(
     vrms_list = vrms_list,
     )
 
-def set_defaults(p, pae_matrix = None, log = sys.stdout):
+def set_defaults(p, pae_matrix = None, log = None):
   # Set defaults for some parameters that depend on inputs
+  if log is None:
+    log = sys.stdout
   if p.minimum_domain_length is None:
     if (pae_matrix is not None) and p.alt_pae_params:
       p.minimum_domain_length = 20
