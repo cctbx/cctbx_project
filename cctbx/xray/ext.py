@@ -10,6 +10,14 @@ import sys
 @bp.inject_into(scattering_type_registry)
 class _():
 
+  # __getinitargs__ (C++) carries the scattering factors, these the name of
+  # their table. A pickle without the name loads with last_table() "".
+  def __getstate__(self):
+    return {"last_table": self.last_table()}
+
+  def __setstate__(self, state):
+    self.set_last_table(state["last_table"])
+
   def type_count_dict(self):
     result = {}
     unique_counts = list(self.unique_counts)

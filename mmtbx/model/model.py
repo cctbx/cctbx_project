@@ -124,6 +124,20 @@ def _hierarchy_fingerprint(hierarchy):
             rg.resseq, rg.icode, ag.altloc, ag.resname, ag.atoms_size()))
   return hashlib.sha1("|".join(items).encode()).hexdigest()
 
+def _same_gaussians(gaussian_dict, reference):
+  """
+  True if every gaussian of gaussian_dict is the one reference has for its
+  scattering type.
+  """
+  for scattering_type, g in gaussian_dict.items():
+    r = reference.get(scattering_type)
+    if(r is None or
+       tuple(r.array_of_a()) != tuple(g.array_of_a()) or
+       tuple(r.array_of_b()) != tuple(g.array_of_b()) or
+       r.c() != g.c()):
+      return False
+  return True
+
 def _link_bond_counts(geometry, atoms):
   """
   Link bonds: covalent bonds other than those of monomer library residues and
@@ -1157,23 +1171,25 @@ class manager(object):
         delattr(self_dc, x)
       delattr(self_dc, 'attached_methods')
 
-    # The pickle of an xray_structure keeps the scattering factors but not the
-    # name of the table they came from. Keep the name for __setstate__.
-    self_dc._scattering_table_for_pickle = None
-    if self_dc._xray_structure is not None:
-      # The copy was made without xrs, so it has the default table. A table
-      # that was set on xrs only (no scattering_dict_info) is set up in the
-      # copy here, as select() does: scattering_dict_info of the copy then
-      # takes it to __setstate__.
-      table = None
-      if xrs is not None:
-        table = xrs.get_scattering_table()
-      if(self_dc.scattering_dict_info is None and
-         table in known_scattering_tables and
-         table != self_dc._xray_structure.get_scattering_table()):
-        self_dc.setup_scattering_dictionaries(scattering_table = table)
-      self_dc._scattering_table_for_pickle = \
-        self_dc._xray_structure.get_scattering_table()
+    # The copy was made without xrs: __setstate__ gives it the table of
+    # scattering_dict_info, else the default one. Like select(), keep the
+    # table of xrs instead, with the d_min and the inelastic form factors of
+    # scattering_dict_info (the copy's scatterers are rebuilt without them).
+    if(xrs is not None and self_dc._xray_structure is not None):
+      table = xrs.get_scattering_table()
+      sdi = self_dc.scattering_dict_info
+      if(sdi is None):
+        copy_table = self_dc._xray_structure.get_scattering_table()
+      else:
+        copy_table = sdi.scattering_table
+      if(table in known_scattering_tables and table != copy_table):
+        self_dc.scattering_dict_info = group_args(
+          scattering_table           = table,
+          d_min                      = None if sdi is None else sdi.d_min,
+          set_inelastic_form_factors =
+            None if sdi is None else sdi.set_inelastic_form_factors,
+          iff_wavelength             =
+            None if sdi is None else sdi.iff_wavelength)
 
     state = self_dc.__dict__
     return state
@@ -1182,7 +1198,6 @@ class manager(object):
     if sys.version_info.major >= 3:
       from libtbx.easy_pickle import fix_py2_pickle
       state = fix_py2_pickle(state)
-    scattering_table = state.pop("_scattering_table_for_pickle", None)
     self.__dict__.update(state)
 
     # Restore methods from pdb hierarchy
@@ -1193,12 +1208,6 @@ class manager(object):
     # without a scattering table and silently falls back to the default one.
     # scattering_dict_info survives pickling, so use it to put the table back.
     self._restore_scattering_dictionaries()
-    # Without scattering_dict_info the pickled _xray_structure is kept as it
-    # is, with its scattering factors: only the name of their table was lost.
-    xrs = self._xray_structure
-    if(xrs is not None and xrs.get_scattering_table() == "" and
-       scattering_table in known_scattering_tables):
-      xrs.set_scattering_table(scattering_table)
 
   def _restore_scattering_dictionaries(self):
     """Re-apply the scattering table remembered by scattering_dict_info.
@@ -2597,24 +2606,47 @@ class manager(object):
     self._processed = True
     SAVE_scatering_table = None
     SAVE_scatering_table_d_min = None
+    SAVE_inelastic_form_factors = None
+    SAVE_iff_wavelength = None
     SAVE_custom_scattering_factors = False
     if self._xray_structure is not None:
       SAVE_scatering_table = self._xray_structure.get_scattering_table()
-      SAVE_scatering_table_d_min = self.get_scattering_table_d_min()
-      # An unpickled xray_structure has an empty table name. If its table was
-      # not the default one, scattering_type_registry_params still names it.
-      # Custom scattering factors (custom_dict) leave no table name either;
-      # the IAS factors that setup_scattering_dictionaries() adds are not
-      # custom ones.
+      sdi = self.scattering_dict_info
       strp = self._xray_structure.scattering_type_registry_params
-      if(SAVE_scatering_table == "" and strp is not None):
-        SAVE_scatering_table = strp.table
+      if(sdi is not None):
+        SAVE_scatering_table_d_min = sdi.d_min
+        SAVE_inelastic_form_factors = sdi.set_inelastic_form_factors
+        SAVE_iff_wavelength = sdi.iff_wavelength
+      elif(strp is not None):
         SAVE_scatering_table_d_min = strp.d_min
-        if(strp.custom_dict is not None):
-          for scattering_type in strp.custom_dict:
-            if(scattering_type not in ias.ias_scattering_dict):
-              SAVE_custom_scattering_factors = True
-              break
+      # Custom scattering factors (custom_dict); the IAS factors that
+      # setup_scattering_dictionaries() adds are not custom ones.
+      if(strp is not None and strp.custom_dict is not None):
+        for scattering_type in strp.custom_dict:
+          if(scattering_type not in ias.ias_scattering_dict):
+            SAVE_custom_scattering_factors = True
+            break
+      # A registry rebuilt from a dictionary (as mmtbx.fmodels.fmodel_xray()
+      # does), or unpickled from a pickle made before the table name was
+      # pickled, has no table name. The table the model was set up with is
+      # in scattering_dict_info; else scattering_type_registry_params may
+      # name the table.
+      if(SAVE_scatering_table == ""):
+        if(sdi is not None):
+          SAVE_scatering_table = sdi.scattering_table
+        elif(strp is not None):
+          SAVE_scatering_table = strp.table
+      # The model's own factors of that table (what fmodel_xray() and
+      # fmodel_neutron() pass as custom_dict) are not custom ones.
+      if(SAVE_custom_scattering_factors and sdi is not None and
+         sdi.scattering_table == SAVE_scatering_table):
+        if(SAVE_scatering_table == "neutron"):
+          own_dict = self.neutron_scattering_dict
+        else:
+          own_dict = self.xray_scattering_dict
+        if(own_dict is not None and
+           _same_gaussians(strp.custom_dict, own_dict)):
+          SAVE_custom_scattering_factors = False
     if(pdb_interpretation_params is not None):
       self.unset_restraints_manager()
     if(pdb_interpretation_params is None):
@@ -2728,23 +2760,30 @@ class manager(object):
     # Order of calling this matters!
     self.link_records_in_pdb_format = link_record_output(acp)
     # Ensure we did not loose scattering_table (and the d_min it was set up
-    # with: "n_gaussian" means a different table for a different d_min).
-    # An unpickled xray_structure that had the default table has no table
-    # name left: nothing to restore.
+    # with: "n_gaussian" means a different table for a different d_min), and
+    # the inelastic form factors set up with it.
+    table_used = None
     if SAVE_scatering_table in known_scattering_tables:
       self.setup_scattering_dictionaries(
-        scattering_table = SAVE_scatering_table,
-        d_min            = SAVE_scatering_table_d_min)
-    elif(SAVE_custom_scattering_factors or
-         SAVE_scatering_table not in [None, ""]):
+        scattering_table           = SAVE_scatering_table,
+        d_min                      = SAVE_scatering_table_d_min,
+        set_inelastic_form_factors = SAVE_inelastic_form_factors,
+        iff_wavelength             = SAVE_iff_wavelength)
+      table_used = SAVE_scatering_table
+    if(SAVE_custom_scattering_factors or
+       (table_used is None and SAVE_scatering_table not in [None, ""])):
       if(SAVE_custom_scattering_factors):
         table_name = ("scattering factors given as a dictionary, not by "
           "table name")
       else:
         table_name = '"%s"' % SAVE_scatering_table
+      if(table_used is None):
+        used = "the default table (n_gaussian)"
+      else:
+        used = 'the table "%s"' % table_used
       print("NOTE: the scattering table of the model (%s) cannot be "
-        "restored after processing: the default table (n_gaussian) is "
-        "used." % table_name, file=self.log)
+        "restored after processing: %s is used." % (table_name, used),
+        file=self.log)
 
   def _get_missing_atoms_records(self, need_links=False):
     """
