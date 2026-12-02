@@ -1,5 +1,7 @@
 # Parameters:
 #   modules: <modules artifact name>
+#
+# CI tests only the oldest and newest Python; full-build.yml tests all of them
 
 jobs:
   - template: ./conda-win.yml
@@ -7,15 +9,18 @@ jobs:
       vmImage: windows-2022
       vs: 2022
       modules: modules
+      python_versions: [py311, py314]
   - template: ./conda-linux.yml
     parameters:
       distribution: cctbx/rockylinux
       version: [9]
       modules: ${{ parameters.modules }}
       template: ./unix-conda-build.yml
+      python_versions: [py311, py314]
   - template: ./conda-osx.yml
     parameters:
       vmImage: [15]
       xcode_version: [16, 4]
       modules: modules
       template: ./unix-conda-build.yml
+      python_versions: [py311, py314]
