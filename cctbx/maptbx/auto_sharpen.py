@@ -35,16 +35,20 @@ map_modification_phil_str = """
        .type = floats
        .short_caption = resolution_dependent b
 
-       .help = If set, apply resolution_dependent_b (b0 b1 b2). \
-             Log10(amplitudes) will start at 1, change to b0 at half \
-             of resolution specified, changing linearly, \
-             change to b1/2 at resolution specified, \
-             and change to b1/2+b2 at d_min_ratio*resolution
+       .help = If set to values other than 0 0 0, divide each amplitude \
+             by the square root of the mean amplitude near its resolution \
+             (interpolated between resolution bins) and multiply by exp(x), \
+             apart from an overall scale and after any anisotropy removal \
+             (remove_aniso). x is piecewise linear in 1/d**2 through 0 at \
+             infinite d, b0 at 1.414 times the resolution, b1 at the \
+             resolution, and b1+b2 at d_min_ratio times the resolution, \
+             where the map coefficients are cut off if the data extend \
+             that far.
 
      normalize_amplitudes_in_resdep = False
        .type = bool
        .short_caption = Normalize amplitudes in resdep
-       .help = Normalize amplitudes in resolution-dependent sharpening
+       .help = Not used: setting it has no effect.
 
      d_min_ratio = 0.833
        .type = float
