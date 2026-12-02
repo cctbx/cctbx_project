@@ -1741,9 +1741,9 @@ class acid_metal_sites(metal_h_sites):
   Contacts and verdicts as in metal_h_sites, from the O of the group
   (_acid_group_o()); neutral: every O of the group but one carries an H.
     S oxoacid             every H of the group goes (pKa below 2)
-    neutral C or P acid   the H of every bound O-H goes, and the metals on
-                          O without H take one H: that of the O-H nearest
-                          any of them, an O-H with a metal first (first pKa
+    neutral C or P acid   the H of every bound O-H goes, and each metal on
+                          an O without H takes one H: that of the O-H
+                          nearest it, an O-H with a metal first (first pKa
                           below 5)
     C or P acid anion     the H of a bound O only (bicarbonate, a phosphate
                           monoanion: pKa 6 to 10)
@@ -1802,19 +1802,20 @@ class acid_metal_sites(metal_h_sites):
       if j not in with_h: bare += counted[j]
     own = by_x.get(i_x, [])
     if not bare: return own
-    # the metals on O without H take one H: that of the O-H nearest any of
-    # them, an O-H with a metal first; a tie goes to the first O in atom
-    # order, the same for every H of the group
+    # each metal on an O without H takes one H: that of the O-H nearest it,
+    # an O-H with a metal first; a tie goes to the first O in atom order,
+    # the same for every H of the group
     takers = [j for j in with_h if counted[j]]
     if not takers: takers = with_h
-    nearest, shortest = None, None
-    for j in takers:
-      for c in bare:
+    taken = []
+    for c in bare:
+      nearest, shortest = None, None
+      for j in takers:
         d = (c.image - matrix.col(self.atoms[j].xyz)).length()
         if shortest is None or (d, j) < (shortest, nearest):
           nearest, shortest = j, d
-    if nearest == i_x: return own + bare
-    return own
+      if nearest == i_x: taken.append(c)
+    return own + taken
 
   def unresolved_message(self, site):
     # an H decided through another O of its group names that contact
