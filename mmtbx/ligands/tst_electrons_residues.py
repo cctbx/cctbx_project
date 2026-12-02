@@ -20,7 +20,8 @@ charged atom. Four N of one macrocycle bound to one metal keep two N-:
 the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-), while a
 quaterpyridine on Cu(II) has no charged N (+2). A HIS without HD1 and
 HE2 is -1 on a ring N, +1 with a Zn on either ring N and +3 with a Zn on
-each.
+each. An electron left in a conjugated system goes to an N of three sigma
+bonds also outside a ring: NYP (GeoStd), a vinyl iminium, is N8+.
 """
 from __future__ import absolute_import, division, print_function
 import random
@@ -580,6 +581,40 @@ HETATM   27  H12 6E8 A   1      16.196  12.793  14.997  1.00 20.00           H
 HETATM   28  C02 6E8 A   1      12.028  14.664  14.965  1.00 20.00           C
 """
 
+pdb_nyp = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C8N NYP A   1      16.586  13.721  13.512  1.00 20.00           C
+HETATM    2  N8  NYP A   1      16.418  14.215  14.877  1.00 20.00           N
+HETATM    3  C9  NYP A   1      17.281  14.982  15.443  1.00 20.00           C
+HETATM    4  C10 NYP A   1      18.494  15.456  14.841  1.00 20.00           C
+HETATM    5  C11 NYP A   1      19.304  16.240  15.560  1.00 20.00           C
+HETATM    6  C7  NYP A   1      15.179  13.843  15.563  1.00 20.00           C
+HETATM    7  C1  NYP A   1      13.959  14.524  14.950  1.00 20.00           C
+HETATM    8  C2  NYP A   1      12.710  14.087  15.712  1.00 20.00           C
+HETATM    9  C3  NYP A   1      11.451  14.647  15.060  1.00 20.00           C
+HETATM   10  C4  NYP A   1      11.605  16.089  14.688  1.00 20.00           C
+HETATM   11  C5  NYP A   1      12.778  16.717  14.663  1.00 20.00           C
+HETATM   12  C6  NYP A   1      14.084  16.046  14.965  1.00 20.00           C
+HETATM   13 H8N1 NYP A   1      15.831  12.967  13.318  1.00 20.00           H
+HETATM   14 H8N2 NYP A   1      16.470  14.534  12.797  1.00 20.00           H
+HETATM   15 H8N3 NYP A   1      17.567  13.268  13.393  1.00 20.00           H
+HETATM   16  H9  NYP A   1      17.062  15.291  16.459  1.00 20.00           H
+HETATM   17  H10 NYP A   1      18.737  15.189  13.822  1.00 20.00           H
+HETATM   18  H11 NYP A   1      19.071  16.522  16.579  1.00 20.00           H
+HETATM   19 H111 NYP A   1      20.224  16.623  15.142  1.00 20.00           H
+HETATM   20 HC71 NYP A   1      15.088  12.758  15.501  1.00 20.00           H
+HETATM   21 HC72 NYP A   1      15.280  14.114  16.614  1.00 20.00           H
+HETATM   22  H1  NYP A   1      13.850  14.193  13.911  1.00 20.00           H
+HETATM   23  H2  NYP A   1      12.781  14.443  16.745  1.00 20.00           H
+HETATM   24  H21 NYP A   1      12.652  12.997  15.758  1.00 20.00           H
+HETATM   25  H3  NYP A   1      10.602  14.533  15.739  1.00 20.00           H
+HETATM   26  H31 NYP A   1      11.193  14.064  14.169  1.00 20.00           H
+HETATM   27  H4  NYP A   1      10.704  16.635  14.430  1.00 20.00           H
+HETATM   28  H5  NYP A   1      12.817  17.770  14.405  1.00 20.00           H
+HETATM   29  H6  NYP A   1      14.829  16.380  14.236  1.00 20.00           H
+HETATM   30  H61 NYP A   1      14.454  16.387  15.942  1.00 20.00           H
+"""
+
 pdb_hem = """\
 CRYST1  187.034  187.034  274.861  90.00  90.00  90.00 I 41 2 2
 HETATM    1  NB  HEM A 700      73.398  -9.744  16.450  1.00 14.45           N
@@ -902,17 +937,20 @@ def test_nadp():
     assert charged == {"N1N": 1, "O2A": -1, "O2N": -1, "O2X": -1, "O3X": -1}, \
       charged
 
-def test_ring_systems():
-  """6E8 has no charged atom for any global random seed; the heme with
-  Fe(III) is -1 with two N- and two COO-; a quaterpyridine on Cu(II)
-  (bonds from its own restraints) has no charged N; the HIS anion is -1
-  on a ring N, +1 with a Zn 2.05 A from ND1 or from NE2, +3 with both"""
+def test_fused_rings():
+  """6E8 (fused rings, an exocyclic C=O) has no charged atom for any
+  global random seed"""
   model = get_model(pdb_6e8)
   for i in range(5):
     random.seed(i)
     ed = electrons.run(model=model, return_formal_charges=True)
     charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
     assert charged == [], (i, charged)
+
+def test_metal_macrocycle():
+  """four N of a macrocycle on one metal keep two N-: the heme with
+  Fe(III) is -1 with two N- and two COO-; a quaterpyridine on Cu(II)
+  (bonds from its own restraints) has no charged N"""
   ed = electrons.run(model=get_model(pdb_hem), return_formal_charges=True)
   assert ed.get_total_charge() == -1, ed.get_total_charge()
   charged = sorted((a.element.strip(), -e) for a, e in ed.get_charged_atoms())
@@ -922,6 +960,10 @@ def test_ring_systems():
                      return_formal_charges=True)
   charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
   assert charged == [("CU", 2)], charged
+
+def test_his_anion():
+  """a HIS without HD1 and HE2 is -1 on a ring N, +1 with a Zn 2.05 A
+  from ND1 or from NE2, +3 with both"""
   ed = electrons.run(model=get_model(his_anion(pdb_amino_acids)),
                      return_formal_charges=True)
   assert ed.get_total_charge() == -1, ed.get_total_charge()
@@ -934,8 +976,17 @@ def test_ring_systems():
     ed = electrons.run(model=get_model(text), return_formal_charges=True)
     assert ed.get_total_charge() == total, (zn, ed.get_total_charge())
 
+def test_iminium():
+  """the electron left on the vinyl C of NYP goes to its N: N8+"""
+  ed = electrons.run(model=get_model(pdb_nyp), return_formal_charges=True)
+  charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
+  assert charged == [("N8", 1)], charged
+
 if __name__ == "__main__":
   test_amino_acids()
   test_nadp()
-  test_ring_systems()
+  test_fused_rings()
+  test_metal_macrocycle()
+  test_his_anion()
+  test_iminium()
   print("OK")
