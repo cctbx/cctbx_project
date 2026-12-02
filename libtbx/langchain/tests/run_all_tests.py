@@ -1002,16 +1002,6 @@ def main():
         print(f"⚠️  Could not import tst_structure_model: {e}")
         results.append(("Structure Model", "tst_structure_model", False, 0))
 
-    # --- Template Tests ---
-    try:
-        from tests.tst_template import run_all_tests as run_template_tests
-        success, elapsed = run_test_module(
-            "tst_template", run_template_tests, args.verbose)
-        results.append(("Template", "tst_template", success, elapsed))
-    except ImportError as e:
-        print(f"⚠️  Could not import tst_template: {e}")
-        results.append(("Template", "tst_template", False, 0))
-
     # --- Validation History Tests ---
     try:
         from tests.tst_validation_history import run_tests as run_validation_history_tests

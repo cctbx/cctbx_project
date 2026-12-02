@@ -1648,7 +1648,7 @@ Phases S6–S8 are skipped in `--quick` mode. All phases produce machine-readabl
 findings in `findings/`. See `docs/PHASE_REVIEW_REPORT.md` for review details.
 
 **Additional test files (not in run_all_tests.py):**
-- tst_template.py (template builder), tst_utils.py (assert helpers)
+- tst_utils.py (assert helpers)
 
 ### Running Tests
 
