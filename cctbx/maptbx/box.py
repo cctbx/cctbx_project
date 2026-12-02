@@ -1382,20 +1382,20 @@ def get_boxes_to_tile_map(target_for_boxes = 24,
       lower_bounds_list = []
       upper_bounds_list = []
       uc = crystal_symmetry.unit_cell()
+      half_width = int((1+target_length)//2)
       for site_frac in uc.fractionalize(target_xyz_center_list):
         center_ijk = tuple([ int(0.5+x * n) for x,n in zip(site_frac, n_real)])
-        lower_bounds_list.append(
-          tuple( [
-             int(max(1,min(n-2,(i - (1+target_length)//2)))) for i,n in
-            zip(center_ijk,n_real)
-             ]
-          ))
-        upper_bounds_list.append(
-          tuple( [
-             int(max(1,min(n-2,(i + (1+target_length)//2)))) for i,n in
-            zip(center_ijk,n_real)
-             ]
-          ))
+        # Keep the size of the box; near the edge of the map, move the box
+        #  inside the map instead of cutting it off
+        lower_bounds = []
+        upper_bounds = []
+        for i,n in zip(center_ijk,n_real):
+          size = min(n, 2*half_width+1)
+          lower = max(0, min(n-size, i - half_width))
+          lower_bounds.append(lower)
+          upper_bounds.append(lower+size-1)
+        lower_bounds_list.append(tuple(lower_bounds))
+        upper_bounds_list.append(tuple(upper_bounds))
     elif target_for_boxes == 1:
       lower_bounds_list = [(0,0,0)]
       upper_bounds_list = [tuple([i - 1 for i in n_real])]
@@ -1436,18 +1436,17 @@ def get_boxes_to_tile_map(target_for_boxes = 24,
       lower_bounds_with_cushion_list = lower_bounds_list
       upper_bounds_with_cushion_list = upper_bounds_list
 
-    # Now remove any duplicates
-    lb_ub_list = []
-    new_lb_list = []
-    new_ub_list = []
-    for lb,ub in zip (
-         lower_bounds_with_cushion_list,upper_bounds_with_cushion_list):
-       if [lb,ub] in lb_ub_list: continue
-       lb_ub_list.append([lb,ub])
-       new_lb_list.append(lb)
-       new_ub_list.append(ub)
-    lower_bounds_with_cushion_list = new_lb_list
-    upper_bounds_with_cushion_list = new_ub_list
+    # Now remove any duplicate boxes, from all four lists together: callers
+    #  use the lists entry by entry, so they must stay in step
+    records = []
+    for record in zip(lower_bounds_list, upper_bounds_list,
+         lower_bounds_with_cushion_list, upper_bounds_with_cushion_list):
+       if record in records: continue
+       records.append(record)
+    lower_bounds_list = [r[0] for r in records]
+    upper_bounds_list = [r[1] for r in records]
+    lower_bounds_with_cushion_list = [r[2] for r in records]
+    upper_bounds_with_cushion_list = [r[3] for r in records]
 
     return group_args(
       lower_bounds_list = lower_bounds_list,
