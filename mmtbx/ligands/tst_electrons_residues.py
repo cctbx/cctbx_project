@@ -18,10 +18,9 @@ atoms with an electron left, so the charges do not depend on an order of
 trial: 6E8 (GeoStd ideal coordinates), a pyrazolo-pyrimidinone, has no
 charged atom. Four N of one macrocycle bound to one metal keep two N-:
 the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-), while a
-quaterpyridine on Cu(II) has no charged N (+2). A ring left with an
-electron no N can take is recorded in unresolved_cycles: a HIS without HD1
-and HE2 is -1 on a ring N, also with its atoms in altloc A, +1 with a Zn
-on either ring N and +3 with a Zn on each.
+quaterpyridine on Cu(II) has no charged N (+2). A HIS without HD1 and
+HE2 is -1 on a ring N, +1 with a Zn on either ring N and +3 with a Zn on
+each.
 """
 from __future__ import absolute_import, division, print_function
 import random
@@ -907,41 +906,28 @@ def test_ring_systems():
   """6E8 has no charged atom for any global random seed; the heme with
   Fe(III) is -1 with two N- and two COO-; a quaterpyridine on Cu(II)
   (bonds from its own restraints) has no charged N; the HIS anion is -1
-  on a ring N, its ring in unresolved_cycles, also in altloc A, +1 with a
-  Zn 2.05 A from ND1 or from NE2, +3 with both"""
+  on a ring N, +1 with a Zn 2.05 A from ND1 or from NE2, +3 with both"""
   model = get_model(pdb_6e8)
   for i in range(5):
     random.seed(i)
     ed = electrons.run(model=model, return_formal_charges=True)
     charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
     assert charged == [], (i, charged)
-    assert ed.unresolved_cycles == [], (i, ed.unresolved_cycles)
   ed = electrons.run(model=get_model(pdb_hem), return_formal_charges=True)
   assert ed.get_total_charge() == -1, ed.get_total_charge()
   charged = sorted((a.element.strip(), -e) for a, e in ed.get_charged_atoms())
   assert charged == [("FE", 3), ("N", -1), ("N", -1), ("O", -1), ("O", -1)], \
     charged
-  assert ed.unresolved_cycles == [], ed.unresolved_cycles
   ed = electrons.run(model=get_model(pdb_qpt, cif_qpt),
                      return_formal_charges=True)
   charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
   assert charged == [("CU", 2)], charged
-  text = his_anion(pdb_amino_acids)
-  altloc = []
-  for l in text.splitlines():
-    if l.startswith("ATOM"):
-      l = l[:16] + "A" + l[17:]
-    altloc.append(l)
-  for text in (text, "\n".join(altloc) + "\n"):
-    ed = electrons.run(model=get_model(text), return_formal_charges=True)
-    assert ed.get_total_charge() == -1, ed.get_total_charge()
-    atoms = ed.hierarchy.atoms()
-    ring = [a.name.strip() for a, e in ed.get_charged_atoms()
-            if a.name.strip() not in ("N", "O", "OXT")]
-    assert len(ring) == 1 and ring[0] in ("ND1", "NE2"), ring
-    assert len(ed.unresolved_cycles) == 1, ed.unresolved_cycles
-    names = sorted(atoms[i].name.strip() for i in ed.unresolved_cycles[0])
-    assert names == ["CD2", "CE1", "CG", "ND1", "NE2"], names
+  ed = electrons.run(model=get_model(his_anion(pdb_amino_acids)),
+                     return_formal_charges=True)
+  assert ed.get_total_charge() == -1, ed.get_total_charge()
+  ring = [a.name.strip() for a, e in ed.get_charged_atoms()
+          if a.name.strip() not in ("N", "O", "OXT")]
+  assert len(ring) == 1 and ring[0] in ("ND1", "NE2"), ring
   nd1, ne2 = pdb_zn.splitlines()
   for zn, total in ((nd1, 1), (ne2, 1), (nd1 + "\n" + ne2, 3)):
     text = his_anion(pdb_amino_acids) + zn + "\n"

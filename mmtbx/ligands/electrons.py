@@ -182,7 +182,6 @@ class electron_distribution(dict):
     self.atoms_with_charges_set = []
     self.first_i_seqs=[]
     self.frozen_bonds=[]
-    self.unresolved_cycles=[] # rings left with an electron (i_seqs)
     self._macrocycle_n=set() # ring N a metal-bound macrocycle keeps N-
     self._bonds_by_i_seq=None # get_bonds_containing_i_seq()
     if log is None:
@@ -324,10 +323,6 @@ class electron_distribution(dict):
         verbose                      = self.verbose,
         extra_sigma_bonds            = extra)
       self.conformers[altloc] = distribution
-      for cycle in distribution.unresolved_cycles:
-        cycle = tuple(sorted(i_seqs[i] for i in cycle))
-        if cycle not in self.unresolved_cycles:
-          self.unresolved_cycles.append(cycle)
       for key, electrons in distribution.items():
         if type(key)==type(tuple([])):
           key = (i_seqs[key[0]], i_seqs[key[1]])
@@ -953,8 +948,7 @@ class electron_distribution(dict):
 
   def _resolve_ring(self, cycle, verbose=False):
     # A ring still left with an electron: the hypervalent step, then a ring
-    # N (_ring_nitrogen_takes_double_bond); where neither takes it the ring
-    # is recorded in unresolved_cycles.
+    # N (_ring_nitrogen_takes_double_bond).
     atoms = set()
     for i_seq, j_seq in cycle:
       atoms.add(i_seq)
@@ -965,8 +959,7 @@ class electron_distribution(dict):
     if not left(): return
     self.does_using_hyper_remove_electrons(cycle)
     if not left(): return
-    if not self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose):
-      self.unresolved_cycles.append(tuple(sorted(atoms)))
+    self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose)
 
   def form_bonds_using_networkx(self, verbose=False):
     import networkx as nx
