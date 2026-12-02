@@ -452,7 +452,9 @@ def test_bound_through_other_o():
 def test_altloc_of_bound_o():
   '''With OD1 of the 6N1A Cys sulfinic acid split, conformer A on the Mn
   and conformer B turned away, HD2 of conformer A is not placed and HD2 of
-  conformer B is'''
+  conformer B is. With the Mn in conformer B, no O of conformer B is on
+  it: HD2 is placed in both conformers, and a supplied blank HD2 is not
+  listed'''
   names, description = run('tst_reduce2_metal_acid_csd_altloc',
     pdb_6n1a_od1_split)
   assert (98, 'HD2') in names, sorted(names)
@@ -460,6 +462,22 @@ def test_altloc_of_bound_o():
   i = lines.index(NOT_PLACED)
   assert lines[i + 1:i + 3] == ['  HD2ACSD A  98  (OD1ACSD A  98 - MN    MN '
     'A 501 2.12 A (geometric))', ''], description
+  mn = ('HETATM 3094 MN    MN A 501      20.322   2.758  12.643  1.00 13.54'
+    '          MN')
+  mn_b = mn.replace('MN    MN', 'MN  B MN').replace(' 1.00 13.54',
+    ' 0.70 13.54')
+  assert mn in pdb_6n1a_od1_split
+  names, description = run('tst_reduce2_metal_acid_csd_altloc_mn_b',
+    pdb_6n1a_od1_split.replace(mn, mn_b))
+  assert (98, 'HD2') in names, sorted(names)
+  assert NOT_PLACED not in description, description
+  hd2 = ('HETATM  755  HD2 CSD A  98      19.114   4.403  16.539  1.00 18.91'
+    '           H')
+  names, description = run('tst_reduce2_metal_acid_csd_altloc_mn_b_supplied',
+    pdb_6n1a_od1_split.replace(mn, hd2 + '\n' + mn_b),
+    ['approach=add', 'keep_existing_H=True'])
+  assert (98, 'HD2') in names, sorted(names)
+  assert SUPPLIED not in description, description
 
 def test_phenol_not_an_acid():
   '''A Tyr OH on Zn keeps HH: the ring C carries no second O, so it is not

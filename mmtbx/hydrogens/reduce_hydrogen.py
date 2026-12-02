@@ -1574,6 +1574,11 @@ class metal_h_sites(object):
           reasons.append('%s: altloc %s, H in %s' % (_atom_label(m),
             m.parent().altloc, alt))
           continue
+        if not _compatible(m, atoms[c.i_x]):
+          reasons.append('%s: altloc %s, %s in %s' % (_atom_label(m),
+            m.parent().altloc, atoms[c.i_x].name.strip(),
+            atoms[c.i_x].parent().altloc))
+          continue
         if m.occ <= 0:
           reasons.append('%s: occupancy 0' % _atom_label(m))
           continue
@@ -1790,12 +1795,14 @@ class acid_metal_sites(metal_h_sites):
     with_h = self._neutral_oh.get((i_x, i_h))
     if with_h is None:
       return metal_h_sites._site_contacts(self, i_x, i_h, by_x)
-    # only the metals that count for this H: its conformer, occupancy > 0
+    # only the metals that count for this H: its conformer and that of the
+    # O, occupancy > 0
     h = self.atoms[i_h]
     counted = {}
     for j in self._group_o[(i_x, i_h)]:
       counted[j] = [c for c in by_x.get(j, [])
         if _compatible(self.atoms[c.i_metal], h)
+        and _compatible(self.atoms[c.i_metal], self.atoms[j])
         and self.atoms[c.i_metal].occ > 0]
     bare = []
     for j in self._group_o[(i_x, i_h)]:
