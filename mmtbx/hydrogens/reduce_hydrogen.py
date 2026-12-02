@@ -3960,8 +3960,9 @@ class place_hydrogens():
     pairs.sort(key=lambda p: parents.index(p[0]))
     for i_x, i_m, rt in pairs:
       x, m = atoms[i_x], atoms[i_m]
-      # one conformer: a metal of another altloc is not there
-      if not _compatible(x, m): continue
+      # one conformer: a metal of another altloc is not there, nor one at
+      # occupancy 0
+      if not _compatible(x, m) or m.occ <= 0: continue
       conformer = x.parent().altloc or m.parent().altloc
       xyz = matrix.col(m.xyz)
       if not rt.is_unit_mx():

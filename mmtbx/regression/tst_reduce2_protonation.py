@@ -537,7 +537,8 @@ def test_acid_next_to_zn():
   '''The state is kept with a Zn at OE2, where the automatic rule takes the H
   of an acid O on a metal away, and the conflict is listed; with its H
   supplied as well, only the conflict is listed. A Zn 2.35 A from OE2 (in
-  the acid window), and a Zn at OE1, are conflicts too.'''
+  the acid window), and a Zn at OE1, are conflicts too; a Zn at occupancy 0
+  is not.'''
   conflict = ("  GLU A 143: protonated on OE2, as set; OE2 2.00 A from ZN A"
     " 397\n")
   out, desc, _ = run("tst_reduce2_protonation_glu_zn", glu_zn_str(),
@@ -561,6 +562,13 @@ def test_acid_next_to_zn():
   assert ("  GLU A 143: protonated on OE2, as set; OE1 2.00 A from ZN A 397\n"
     ) in desc, desc
   assert "Acid H not placed" not in desc, desc
+  zn = glu_zn_str()
+  assert zn.count("  1.00  9.61          ZN") == 1
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_occ0",
+    zn.replace("  1.00  9.61          ZN", "  0.00  9.61          ZN"),
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert "as set; OE2" not in desc, desc
 
 def test_acid_chi_beyond_90():
   # protonated Asp/Glu named against IUPAC: the H is on the input's
