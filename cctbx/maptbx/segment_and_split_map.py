@@ -6372,6 +6372,13 @@ def get_solvent_content_from_seq_file(params,
   print("Unique part of sequences:", file = out)
   copies_in_unique, base_copies, unique_sequence_dict = eups(sequences,
      out = out)
+  # copies_in_unique[seq] is the number of times seq occurs in the unique
+  #  set. If the chain counts are not all multiples of the smallest one, eups
+  #  puts the full counts there but still returns the smallest count as
+  #  base_copies, so count the copies of the unique set here
+  chains_in_unique = sum(copies_in_unique.values())
+  if chains_in_unique:
+    base_copies = len([seq for seq in sequences if seq])//chains_in_unique
   all_unique_sequence = []
   for seq in copies_in_unique.keys():
     print("Copies: %s  base copies: %s  Sequence: %s" %(
@@ -6393,8 +6400,8 @@ def get_solvent_content_from_seq_file(params,
     volume, nres, chain_type = get_volume_of_seq(seq,
       chain_type = overall_chain_type, out = out)
     if volume is None: continue
-    volume_of_chains+= volume
-    n_residues+= nres
+    volume_of_chains+= volume * copies_in_unique[seq]
+    n_residues+= nres * copies_in_unique[seq]
     if not chain_type in chain_types_considered:
       chain_types_considered.append(chain_type)
   chain_types_considered.sort()
