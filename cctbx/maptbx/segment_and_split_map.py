@@ -5063,7 +5063,19 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     return_params_only = None,
     out = sys.stdout):
 
-  """Get parameters from args for auto_sharpening"""
+  """Get parameters from args for auto_sharpening
+
+  Reads the map if map_data is not given, then sharpens and magnifies it
+  as the parameters ask.
+
+  Returns
+  -------
+  tuple
+    params, map_data, half_map_data_list, pdb_hierarchy, tracking_data and
+    the shifted ncs object. With sharpen_only the return is right after
+    sharpening and the last value is None. With return_params_only, params
+    alone.
+  """
   params = get_params_from_args(args, out = out)
 
   # Set params specifically if coming in from call
@@ -5357,7 +5369,8 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       params.map_modification.resolution_dependent_b = None
       if params.control.sharpen_only:
         print("Stopping after sharpening", file = out)
-        return
+        return params, map_data, half_map_data_list, pdb_hierarchy, \
+          tracking_data, None
 
   # check on size right away
   if params.control.memory_check:
