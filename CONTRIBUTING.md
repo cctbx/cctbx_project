@@ -445,8 +445,6 @@ if __name__ == "__main__":
 
   * Run tests from an empty scratch directory outside the checkout: `libtbx.run_tests_parallel` refuses to start in a non-empty directory, and many tests write fixed-name files into the current directory.
 
-  * CI runs no `mmtbx` tests and deletes `chem_data`, so run the `mmtbx` suite locally after a change to `cctbx`, `iotbx`, or `mmtbx`.
-  
   * If your changes result in failed tests: Review your code and fix the tests. Even if they have been written originally by other developers. If you break code, it is your responsibility to fix it.
 
   * Fix tests in a timely manner.

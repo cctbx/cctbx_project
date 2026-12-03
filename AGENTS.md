@@ -27,11 +27,9 @@ Where the two differ, this file governs.
   feature, write the test for the behavior you are adding first. Then
   write the minimal code that makes it pass, then run the changed
   module's suite and the suites of modules that use the changed code
-  (`mmtbx` after a `cctbx` or `iotbx` change; CI runs no `mmtbx` tests
-  and deletes `chem_data`, so that suite only ever runs locally). Keep
-  the regression test, limited to assertions about the new behavior;
-  delete any other test written only to check a hypothesis about the
-  cause.
+  (`mmtbx` after a `cctbx` or `iotbx` change). Keep the regression test,
+  limited to assertions about the new behavior; delete any other test
+  written only to check a hypothesis about the cause.
 - **Verify before reporting done.** Run the code, execute the tests, or
   open the generated file, and report what actually happened. If
   something fails or you skipped verification, say so plainly instead of
