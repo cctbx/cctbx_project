@@ -53,14 +53,13 @@ def map_values(fmodel, sites_frac, map_type="2mFo-DFmodel",
   flex.double
   """
   from cctbx import maptbx
-  from mmtbx import map_tools
   import cctbx.miller
   crystal_gridding = fmodel.f_obs().crystal_gridding(
     d_min             = fmodel.f_obs().d_min(),
     symmetry_flags    = maptbx.use_space_group_symmetry,
     resolution_factor = 1./4)
-  map_coefficients = map_tools.electron_density_map(
-    fmodel = fmodel).map_coefficients(
+  # with the llgi target, the LLGI map of the real-space steps
+  map_coefficients = fmodel.electron_density_map_for_model_building().map_coefficients(
       map_type     = map_type,
       isotropize   = True,
       fill_missing = False)
