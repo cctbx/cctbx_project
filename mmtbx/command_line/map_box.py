@@ -106,9 +106,10 @@ master_phil = libtbx.phil.parse("""
   output_format = xplor *mtz *ccp4
     .type = choice(multi = True)
     .help = Output format(s) for boxed map. Note that mtz format is only\
-            available if keep_origin = False or keep_map_size = True. (These \
-            are the cases where the map is cut down to size and placed \
-            at the origin or there is a full unit cell of data.)
+            written if keep_map_size = True, or if the boxed map is placed \
+            at origin (0, 0, 0) (keep_origin = False or \
+            output_origin_grid_units = 0,0,0) with no non-zero \
+            output_external_origin.
     .short_caption = Output format
 
   output_file_name_prefix = None
@@ -731,12 +732,6 @@ def modify_params(params = None,
   if upper_bounds:
      params.upper_bounds = upper_bounds
 
-  if (write_output_files) and ("mtz" in params.output_format) and (
-       (params.keep_origin) and (not params.keep_map_size)):
-    print("\nNOTE: Skipping write of mtz file as keep_origin = True and \n"+\
-       "keep_map_size is False\n", file = log)
-    params.output_format = remove_element(params.output_format, element = 'mtz')
-
   if params.output_external_origin and (not params.keep_origin):
     raise Sorry(
       "If you specify an external origin you must set keep_origin=True")
@@ -765,6 +760,16 @@ def modify_params(params = None,
     params.keep_origin = False
     print("Setting keep_origin = False as output_origin_grid_units is set",
        file = log)
+
+  if (write_output_files) and ("mtz" in params.output_format) and (
+       (params.keep_origin or
+        tuple(params.output_origin_grid_units or (0, 0, 0)) != (0, 0, 0) or
+        tuple(params.output_external_origin or (0, 0, 0)) != (0, 0, 0))
+       and (not params.keep_map_size)):
+    print("\nNOTE: Skipping write of mtz file. MTZ output needs "+\
+       "keep_map_size=True,\nor keep_origin=False with output origin "+\
+       "(0, 0, 0) and no non-zero output_external_origin\n", file = log)
+    params.output_format = remove_element(params.output_format, element = 'mtz')
 
   if params.soft_mask_radius is None:
     params.soft_mask_radius = params.resolution
