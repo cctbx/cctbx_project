@@ -707,8 +707,7 @@ class annotation(structure_base):
     struct_sheet_hbond_loop = cif_block.get_loop_or_row("_pdbx_struct_sheet_hbond")
     if (struct_sheet_loop is not None
         and struct_sheet_order_loop is not None
-        and struct_sheet_range_loop is not None
-        and struct_sheet_hbond_loop is not None):
+        and struct_sheet_range_loop is not None):
       # Check that keys are unique
       error_msg_list = []
       dups_sheet = struct_sheet_loop.check_key_is_unique(key_list=["_struct_sheet.id"])
@@ -716,8 +715,14 @@ class annotation(structure_base):
           "_struct_sheet_order.range_id_1", "_struct_sheet_order.range_id_2"])
       dups_range = struct_sheet_range_loop.check_key_is_unique(key_list=["_struct_sheet_range.sheet_id",
             "_struct_sheet_range.id"])
-      dups_hbond = struct_sheet_hbond_loop.check_key_is_unique(key_list=["_pdbx_struct_sheet_hbond.sheet_id",
-          "_pdbx_struct_sheet_hbond.range_id_1", "_pdbx_struct_sheet_hbond.range_id_2"])
+      hbond_keys = ["_pdbx_struct_sheet_hbond.sheet_id",
+          "_pdbx_struct_sheet_hbond.range_id_1", "_pdbx_struct_sheet_hbond.range_id_2"]
+      # No hbond loop (cctbx writes no empty loop): no registrations
+      dups_hbond = []
+      hbond_index = {}
+      if struct_sheet_hbond_loop is not None:
+        dups_hbond = struct_sheet_hbond_loop.check_key_is_unique(key_list=hbond_keys)
+        hbond_index = _index_rows(struct_sheet_hbond_loop, hbond_keys)
       for e_str, dups in [("Duplication in _struct_sheet.id: %s", dups_sheet),
           ("Duplication in _struct_sheet_order: %s %s %s", dups_order),
           ("Duplication in _struct_sheet_range: %s %s", dups_range),
@@ -734,10 +739,6 @@ class annotation(structure_base):
       order_index = _index_rows(struct_sheet_order_loop,
           ["_struct_sheet_order.sheet_id", "_struct_sheet_order.range_id_1",
            "_struct_sheet_order.range_id_2"])
-      hbond_index = _index_rows(struct_sheet_hbond_loop,
-          ["_pdbx_struct_sheet_hbond.sheet_id",
-           "_pdbx_struct_sheet_hbond.range_id_1",
-           "_pdbx_struct_sheet_hbond.range_id_2"])
       for sheet_row in struct_sheet_loop.iterrows():
         sheet_id = sheet_row['_struct_sheet.id']
         # we will count number_of_strands in from_cif_rows
@@ -2737,10 +2738,12 @@ class pdb_sheet(structure_base):
           elif str_sense == 'anti-parallel':
             sense = -1
         registration = hbond_index.get((sheet_id, str(i-1), str(i)))
-        if (res_range is not None and
-            registration is not None and sense is not None):
+        if res_range is not None and sense is not None:
+          # no hbond row: no registration, as for a SHEET record without one
           strands.append(pdb_strand.from_cif_dict(res_range, sense))
-          registrations.append(pdb_strand_register.from_cif_dict(registration))
+          if registration is not None:
+            registration = pdb_strand_register.from_cif_dict(registration)
+          registrations.append(registration)
     return cls(sheet_id=sheet_id,
                n_strands=number_of_strands,
                strands=strands,
