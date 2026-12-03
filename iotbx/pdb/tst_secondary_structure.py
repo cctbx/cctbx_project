@@ -2165,6 +2165,43 @@ SHEET    2   Y 2 VAL A  40  VAL A  44  1  N  ALA A  31   O  VAL A  41"""
   assert [sh.sheet_id for sh in ann.sheets] == ["Y"], ann.as_pdb_str()
   assert len(ann.sheets[0].strands) == 2, len(ann.sheets[0].strands)
 
+def exercise_cif_sheet_unregistered_strands():
+  """SHEET strands without a registration are kept when the annotation is
+  written as mmCIF and read again, also when no strand has a registration:
+  the _pdbx_struct_sheet_hbond loop is then empty and not written out."""
+  import iotbx.cif
+  from libtbx.utils import Sorry
+  none_registered = """\
+SHEET    1  S1 3 LEU A  29  TYR A  35  0
+SHEET    2  S1 3 ILE A  18  ASN A  24 -1
+SHEET    3  S1 3 PHE A  45  PHE A  45 -1"""
+  one_registered = """\
+SHEET    1   X 3 ALA A  10  ALA A  14  0
+SHEET    2   X 3 VAL A  20  VAL A  24 -1  N  ALA A  11   O  VAL A  21
+SHEET    3   X 3 GLY A  30  GLY A  34  1"""
+  for pdb_str in [none_registered, one_registered]:
+    expected = ss.annotation.from_records(pdb_str.split("\n"))
+    cif_model = iotbx.cif.model.cif()
+    cif_model["test"] = expected.as_cif_block()
+    cif_block = iotbx.cif.reader(input_string=str(cif_model)).model()["test"]
+    log = StringIO()
+    ann = ss.annotation.from_cif_block(cif_block, log=log)
+    assert log.getvalue() == "", log.getvalue()
+    assert ann.as_pdb_str() == expected.as_pdb_str(), (str(cif_model),
+        log.getvalue(), ann.as_pdb_str())
+  # a repeated hbond row is still an error
+  cif_block = ss.annotation.from_records(
+    one_registered.split("\n")).as_cif_block()
+  loop = cif_block.get_loop("_pdbx_struct_sheet_hbond")
+  row = list(loop.iterrows())[0]
+  loop.add_row([row[key] for key in loop.keys()])
+  try:
+    ss.annotation.from_cif_block(cif_block, log=StringIO())
+  except Sorry as e:
+    assert "Duplication in _pdbx_struct_sheet_hbond: X 1 2" in str(e), str(e)
+  else:
+    raise AssertionError("no Sorry for a repeated hbond row")
+
 def exercise(args):
   exercise_single()
   tst_pdb_file()
@@ -2173,6 +2210,7 @@ def exercise(args):
   exercise_multiplication()
   exercise_change_residue_numbering()
   exercise_cif_sheet_missing_first_strand()
+  exercise_cif_sheet_unregistered_strands()
 
 if (__name__ == "__main__"):
   exercise(sys.argv[1:])
