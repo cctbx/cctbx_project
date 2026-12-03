@@ -1434,6 +1434,30 @@ class test_alignment_parse(unittest.TestCase):
       )
 
 
+  def testFastaNoDescription(self):
+
+    # A header with no description must not take the first sequence line
+    for text in [
+      ">a\nACGT\nACGA\n>b\nAC-T\nACGA\n",
+      ">a  \nACGT\nACGA\n>b\t\nAC-T\nACGA\n",
+      ">a\r\nACGT\r\nACGA\r\n>b\r\nAC-T\r\nACGA\r\n",
+      ]:
+      ( ali, unknowns ) = bioinformatics.fasta_alignment_parse( text )
+      self.assertEqual( unknowns, "", repr( text ) )
+      self.assertEqual( ali.names, [ "a", "b" ], repr( text ) )
+      self.assertEqual( ali.descriptions, [ "", "" ], repr( text ) )
+      self.assertEqual( ali.alignments, [ "ACGTACGA", "AC-TACGA" ], repr( text ) )
+
+    # Descriptions of a CRLF string do not keep the carriage return
+    ali = bioinformatics.any_alignment_string( ">a x y\r\nACGT\r\n>b z\r\nAC-T\r\n" )
+    self.assertEqual( ali.descriptions, [ "x y", "z" ], ali.descriptions )
+
+    # A lone carriage return inside a header does not drop the record
+    ali = bioinformatics.any_alignment_string( ">a x\ry\nACGT\n>b\nAC-T\n" )
+    self.assertEqual( ali.names, [ "a", "b" ], ali.names )
+    self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], ali.alignments )
+
+
   def testAli(self):
 
     ( ali, unknowns ) = bioinformatics.ali_alignment_parse( ali_ali1 )
@@ -2067,4 +2091,6 @@ if __name__ == "__main__":
   exercise_guess_chain_types()
   exercise_merge_sequences()
   exercise_random_sequences()
-  unittest.TextTestRunner( stream=sys.stdout, verbosity = 2 ).run( alltests )
+  result = unittest.TextTestRunner( stream=sys.stdout, verbosity = 2 ).run(
+    alltests )
+  assert result.wasSuccessful()
