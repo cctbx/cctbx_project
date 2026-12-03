@@ -814,7 +814,8 @@ def run_test_unique_part_of_target_only(params=None,
        chain_type=None,
        target_length_from_matching_chains=None,
        distance_per_site=None,
-       min_similarity=None):
+       min_similarity=None,
+       target_unique_hierarchy=None):
   if params.control.verbose:
     local_out=out
   else:
@@ -841,6 +842,7 @@ def run_test_unique_part_of_target_only(params=None,
 
       rv=run(params=local_params,out=local_out,
           ncs_obj=ncs_obj,
+          target_unique_hierarchy=target_unique_hierarchy,
           target_hierarchy=target_hierarchy,
           chain_hierarchy=chain_hierarchy,
           crystal_symmetry=crystal_symmetry,
@@ -1356,6 +1358,7 @@ def run(args=None,
         params.input_files.ncs_file):
     return run_test_unique_part_of_target_only(params=params,out=out,
           ncs_obj=ncs_obj,
+          target_unique_hierarchy=target_unique_hierarchy,
           target_hierarchy=target_hierarchy,
           chain_hierarchy=chain_hierarchy,
           crystal_symmetry=crystal_symmetry,
