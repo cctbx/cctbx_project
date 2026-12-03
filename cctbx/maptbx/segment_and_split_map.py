@@ -6365,20 +6365,23 @@ def get_solvent_content_from_seq_file(params,
     sequence = open(seq_file).read()
   from iotbx.bioinformatics import get_sequences
   sequences = get_sequences(text = sequence)
-  # get unique part of these sequences
-
-  from mmtbx.validation.chain_comparison import \
-       extract_unique_part_of_sequences as eups
+  # Unique part of these sequences: chains with identical sequences are
+  #  copies. The sequences are base_copies copies of a unique set holding
+  #  copies_in_unique[seq] of each sequence, where base_copies is the
+  #  greatest common divisor of the numbers of copies (0 if no chains)
+  from functools import reduce
+  from math import gcd
   print("Unique part of sequences:", file = out)
-  copies_in_unique, base_copies, unique_sequence_dict = eups(sequences,
-     out = out)
-  # copies_in_unique[seq] is the number of times seq occurs in the unique
-  #  set. If the chain counts are not all multiples of the smallest one, eups
-  #  puts the full counts there but still returns the smallest count as
-  #  base_copies, so count the copies of the unique set here
-  chains_in_unique = sum(copies_in_unique.values())
-  if chains_in_unique:
-    base_copies = len([seq for seq in sequences if seq])//chains_in_unique
+  copies_found = {}
+  for seq in sequences:
+    if seq:
+      copies_found[seq] = copies_found.get(seq, 0) + 1
+  print("Numbers of copies of sequences: %s" %(
+     sorted(set(copies_found.values()))), file = out)
+  base_copies = reduce(gcd, copies_found.values(), 0)
+  copies_in_unique = {}
+  for seq in copies_found.keys():
+    copies_in_unique[seq] = copies_found[seq]//base_copies
   all_unique_sequence = []
   for seq in copies_in_unique.keys():
     print("Copies: %s  base copies: %s  Sequence: %s" %(
