@@ -203,8 +203,51 @@ def tst_sharpen_only():
     m_out.data.as_double().as_1d()).coefficient()
   assert cc < 0.95, "written map is the input map (cc %.4f)" % cc
 
+def tst_sharpened_map_cell_and_grid():
+  """The sharpened map has the unit cell, unit-cell grid and origin of the
+  input map file (also when crystal_symmetry is given), or, for map_data,
+  the given crystal_symmetry and the map's own grid. The map file without
+  crystal_symmetry is the unchanged reference path."""
+  import iotbx.mrcfile
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx.test_utils import approx_equal
+  from cctbx.maptbx.segment_and_split_map import run
+  out_dir = PREFIX + "map_data_out"
+  box_file = PREFIX + "map_data_box.ccp4"
+  def sharpened_map(args, **kw):
+    shutil.rmtree(out_dir, ignore_errors = True)
+    run(["resolution = 3", "b_iso = 50", "solvent_content = 0.5",
+      "shift_only = True", "density_select = False",
+      "output_directory = %s" % out_dir] + args, out = StringIO(), **kw)
+    return iotbx.mrcfile.map_reader(
+      file_name = os.path.join(out_dir, "sharpened_map.ccp4"))
+  def check(m, mm, origin, case):
+    cell = mm.crystal_symmetry().unit_cell().parameters()
+    assert approx_equal(m.unit_cell().parameters(), cell, eps = 0.01), \
+      (case, m.unit_cell().parameters(), cell)
+    assert tuple(m.unit_cell_grid) == tuple(mm.unit_cell_grid), \
+      (case, m.unit_cell_grid, mm.unit_cell_grid)
+    assert m.map_data().origin() == origin, (case, m.map_data().origin(),
+      origin)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mm = mmm.map_manager()
+  m = sharpened_map([], map_data = mm.map_data(),
+    crystal_symmetry = mm.crystal_symmetry())
+  check(m, mm, (0, 0, 0), "map_data")
+  mmm.box_all_maps_with_bounds_and_shift_origin(lower_bounds = (5, 5, 5),
+    upper_bounds = (20, 25, 20))
+  mmm.map_manager().write_map(box_file)
+  m = sharpened_map(["map_file = %s" % box_file])
+  check(m, mm, (5, 5, 5), "box file")  # reference: right before the fix too
+  box_symmetry = iotbx.mrcfile.map_reader(
+    file_name = box_file).crystal_symmetry()
+  m = sharpened_map(["map_file = %s" % box_file],
+    crystal_symmetry = box_symmetry)
+  check(m, mm, (5, 5, 5), "box file and crystal_symmetry")
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
-  tst_sharpen_only]
+  tst_sharpen_only, tst_sharpened_map_cell_and_grid]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

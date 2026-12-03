@@ -5251,14 +5251,16 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     file_name = params.input_files.map_file)
     if not crystal_symmetry:
       crystal_symmetry = ccp4_map.crystal_symmetry() # 2018-07-18
-      tracking_data.set_full_crystal_symmetry(
-         ccp4_map.unit_cell_crystal_symmetry())
-      tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
+    tracking_data.set_full_crystal_symmetry(
+       ccp4_map.unit_cell_crystal_symmetry())
+    tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
     map_data = ccp4_map.data.as_double()
   else:
     raise Sorry("Need ccp4 map")
   if not crystal_symmetry:
     raise Sorry("Need crystal_symmetry")
+  if tracking_data.full_crystal_symmetry is None:  # not read from a map file
+    tracking_data.set_full_crystal_symmetry(crystal_symmetry)
 
   if params.input_files.half_map_file:
     if len(params.input_files.half_map_file) !=  2:
