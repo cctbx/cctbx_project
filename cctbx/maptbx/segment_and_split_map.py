@@ -4877,7 +4877,28 @@ def get_range(sites = None, unit_cell = None, map_data = None,
 def get_bounds_for_au_box(params,
      box = None, out = sys.stdout):
 
-  """Try to get bounds for a box that include one au"""
+  """Try to get grid bounds of a box holding one asymmetric unit.
+
+  The box is a guess, built around sites chosen at random in the density.
+
+  Parameters
+  ----------
+  params : libtbx.phil.scope_extract
+    segment_and_split_map parameters (resolution, n_au_box, random_points).
+  box : group_args
+    The density-selected box: map_box, gridding_first, shift_cart,
+    box_crystal_symmetry and ncs_object.
+  out : file-like
+    Log.
+
+  Returns
+  -------
+  lower_bounds, upper_bounds : list of int or None
+    Grid points of the map the box was cut from (with its origin at
+    (0, 0, 0)); None if no au box is found.
+  sites_cart : scitbx.array_family.flex.vec3_double or None
+    Cartesian sites of one au, in the frame of that map.
+  """
 
   if not box.ncs_object or box.ncs_object.max_operators()<2:
     return None, None, None
@@ -4969,6 +4990,11 @@ def get_bounds_for_au_box(params,
      boundary_tolerance = params.crystal_info.resolution,
      unit_cell = box_crystal_symmetry.unit_cell(),
      out = out)
+  # These are grid points of the density-selected box; the caller cuts the
+  #  original map with them, so move them by the grid point of the original
+  #  map where that box starts
+  lower_bounds = [i + i0 for i, i0 in zip(lower_bounds, box.gridding_first)]
+  upper_bounds = [i + i0 for i, i0 in zip(upper_bounds, box.gridding_first)]
   return lower_bounds, upper_bounds, unique_closest_sites+coordinate_offset
 
 def get_low_res_map_data(sites_cart = None,
