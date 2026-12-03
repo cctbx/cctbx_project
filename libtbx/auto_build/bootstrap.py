@@ -2568,6 +2568,8 @@ in your path. """)
       self.add_test_command('phenix_regression.test_nightly')
     # Other Phenix tests.
     self.add_test_parallel(module='elbow')
+    self.add_test_parallel(module='phasertng_regression')
+    self.add_test_parallel(module='voyager_regression')
     self.rebuild_docs()
     self.add_test_command('phenix_regression.run_p9_sad_benchmark',
                           name="test p9 sad",
