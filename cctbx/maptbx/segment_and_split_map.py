@@ -4331,9 +4331,15 @@ def get_c_star_list(f_array = None,
   c_star_list.sort()
   return c_star_list
 
-def get_params_from_args(args):
+def get_params_from_args(args, out = sys.stdout):
   """Get a params object from a list of args for map_file, seq_file, pdb_file
-  and ncs_file and any other args"""
+  and ncs_file and any other args. Arguments the parser leaves unused are
+  ignored and noted in out, for example a name = value whose name is not
+  a parameter, a word that is not a readable file, or a value that
+  cannot be read, such as an empty value or one over several lines. A
+  value that can be read but is not allowed for a known parameter, such as
+  resolution = abc, stops with an error. A name inside a parameter file
+  that is not a parameter is ignored without a note."""
   command_line = iotbx.phil.process_command_line_with_files(
     map_file_def = "input_files.map_file",
     seq_file_def = "input_files.seq_file",
@@ -4341,6 +4347,8 @@ def get_params_from_args(args):
     ncs_file_def = "input_files.ncs_file",
     args = args,
     master_phil = master_phil)
+  for arg in command_line.unused_args:
+    print("NOTE: argument not recognised and ignored: %s" %(arg), file = out)
 
   return command_line.work.extract()
 
@@ -5064,7 +5072,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     out = sys.stdout):
 
   """Get parameters from args for auto_sharpening"""
-  params = get_params_from_args(args)
+  params = get_params_from_args(args, out = out)
 
   # Set params specifically if coming in from call
   if sequence is not None:
@@ -9718,7 +9726,7 @@ def set_up_si(var_dict = None, crystal_symmetry = None,
          args.append("%s = %s" %(param, " ".join(xx)))
        else:
          args.append("%s = %s" %(param, x))
-    local_params = get_params_from_args(args)
+    local_params = get_params_from_args(args, out = out)
 
     # Set solvent content from molecular_mass if present
     if molecular_mass and not solvent_fraction:
