@@ -246,8 +246,72 @@ def tst_sharpened_map_cell_and_grid():
     crystal_symmetry = box_symmetry)
   check(m, mm, (5, 5, 5), "box file and crystal_symmetry")
 
+def tst_au_box_bounds_on_original_map():
+  """get_bounds_for_au_box returns grid points of the original map, so a box
+  cut from the original map with them holds the asymmetric-unit sites it
+  returns, also when the density-selected box does not start at the map
+  origin."""
+  from libtbx import group_args
+  from libtbx.utils import null_out
+  from scitbx import matrix
+  from cctbx import crystal, maptbx
+  from cctbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import get_params_from_args, \
+    get_bounds_for_au_box
+  from mmtbx.ncs.ncs import ncs
+  random.seed(0)
+  flex.set_random_seed(0)
+  # a 40 A P1 cell sampled at 1 A, with two copies of a three-atom blob
+  #  related by a two-fold axis along z through (20, 20, z)
+  cs = crystal.symmetry((40, 40, 40, 90, 90, 90), "P1")
+  rotation = matrix.sqr((-1, 0, 0, 0, -1, 0, 0, 0, 1))
+  translation = matrix.col((40, 40, 0))
+  sites_a = [matrix.col(s) for s in ((10, 18, 20), (12, 22, 20), (14, 20, 24))]
+  sites = sites_a + [rotation * s + translation for s in sites_a]
+  map_data = flex.double(flex.grid(40, 40, 40), 0.)
+  for s in sites:  # a Gaussian blob, 4 A around each site
+    for d in flex.nested_loop((-4, -4, -4), (5, 5, 5), False):
+      i = tuple(int(x) + k for x, k in zip(s, d))
+      map_data[i] += math.exp(-(matrix.col(i) - s).length_sq() / 4.)
+  ncs_object = ncs()
+  ncs_object.import_ncs_group(ncs_rota_matr = [matrix.sqr(
+    (1, 0, 0, 0, 1, 0, 0, 0, 1)), rotation],
+    trans_orth = [matrix.col((0, 0, 0)), translation])
+  # the density-selected box: grid points (5, 5, 10) to (35, 35, 36) of the
+  #  original map, with its origin moved to (0, 0, 0)
+  first, last = (5, 5, 10), (35, 35, 36)
+  box_map = maptbx.copy(map_data, first, last)
+  box_map = box_map.shift_origin()
+  shift_cart = tuple(-i for i in first)  # 1 A grid
+  box = group_args(map_box = box_map, gridding_first = first,
+    shift_cart = shift_cart,
+    box_crystal_symmetry = crystal.symmetry(
+      tuple(box_map.all()) + (90, 90, 90), "P1"),
+    ncs_object = ncs_object.coordinate_offset(
+      coordinate_offset = matrix.col(shift_cart)))
+  params = get_params_from_args(["resolution=3", "random_points=10",
+    "n_au_box=1", "write_output_maps=False"])
+  lower_bounds, upper_bounds, sites_cart = get_bounds_for_au_box(params,
+    box = box, out = null_out())
+  assert lower_bounds is not None, "no au box found"
+  # every returned site (original frame, 1 A grid) is inside the bounds
+  outside = [tuple(round(x, 1) for x in s) for s in sites_cart
+    if not all(l - 0.5 <= x <= u + 0.5
+      for x, l, u in zip(s, lower_bounds, upper_bounds))]
+  assert not outside, "bounds %s to %s; %d of %d sites outside, first %s" % (
+    lower_bounds, upper_bounds, len(outside), sites_cart.size(), outside[0])
+  # and the box is close to the sites: within the boundary tolerance (the
+  #  resolution, 3 A) plus one grid point on each side
+  for k in range(3):
+    x_min = min(s[k] for s in sites_cart)
+    x_max = max(s[k] for s in sites_cart)
+    assert x_min - 4 <= lower_bounds[k] and upper_bounds[k] <= x_max + 4, \
+      "axis %d: bounds %s to %s, sites %.1f to %.1f" % (
+      k, lower_bounds[k], upper_bounds[k], x_min, x_max)
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
-  tst_sharpen_only, tst_sharpened_map_cell_and_grid]
+  tst_sharpen_only, tst_sharpened_map_cell_and_grid,
+  tst_au_box_bounds_on_original_map]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
