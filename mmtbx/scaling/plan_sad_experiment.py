@@ -910,7 +910,8 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
       f_ratio=ratio_mean_f_to_rms_f(dmin,b_value_anomalous)
 
       nrefl=get_nrefl(i_obs=i_obs,
-         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction)
+         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction,
+         chain_type=chain_type)
 
       # identify rms(sigF)/rms(F) necessary to get target_s_ano with this
       # many reflections, sites, atoms, f" value
