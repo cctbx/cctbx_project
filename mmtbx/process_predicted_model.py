@@ -1208,10 +1208,12 @@ def get_residues_present_list(m):
 
 def replace_numbers(section, unique_numbers, new_numbers):
   s = flex.int(section)
+  result = s.deep_copy()
   for old,new in zip(unique_numbers, new_numbers):
+    # select on the original labels: a new label may equal an old one
     sel = (s == old)
-    s.set_selected(sel, new)
-  return list(s)
+    result.set_selected(sel, new)
+  return list(result)
 
 def get_new_numbers(unique_numbers, used_numbers, keep_zeros = True):
   if used_numbers:
@@ -1220,13 +1222,15 @@ def get_new_numbers(unique_numbers, used_numbers, keep_zeros = True):
     max_n = 0
   new_numbers = []
   for i in unique_numbers:
+    # one number per label; label 0 is kept even if already used
     if keep_zeros and i == 0:
       if not 0 in used_numbers:
         used_numbers.append(i)
       new_numbers.append(i)
-    if not i in used_numbers:
+    elif not i in used_numbers:
       used_numbers.append(i)
       new_numbers.append(i)
+      max_n = max(max_n, i)
     else:
       max_n = max_n + 1
       used_numbers.append(max_n)
