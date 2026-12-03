@@ -173,9 +173,30 @@ def exercise_get_range():
         "cell %s, tolerance %s: grid %s to %s" % (
         parameters, boundary_tolerance, lower_bounds, upper_bounds)
 
+def exercise_sharpen_only():
+  """With sharpen_only = True, segment_and_split_map stops after sharpening
+  and returns the tracking data, with the solvent fraction from the
+  sharpening step."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.segment_and_split_map import run
+  file_name = "tst_ssm_small_fixes_sharpen_only.ccp4"
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mmm.map_manager().write_map(file_name)
+  log = StringIO()
+  map_data, ncs_obj, tracking_data = run(["map_file = %s" % file_name,
+    "resolution = 3", "resolution_dependent_b = 0.5 1 1.5",
+    "sharpen_only = True"], out = log)
+  assert (map_data, ncs_obj) == (None, None), (map_data, ncs_obj)
+  assert "Stopping after sharpening" in log.getvalue(), \
+    "no stop after sharpening in the log:\n" + log.getvalue()[-500:]
+  assert tracking_data.solvent_fraction is not None, \
+    tracking_data.solvent_fraction
+
 if (__name__ == "__main__"):
   exercise_score_map()
   exercise_site_mask()
   exercise_sequence_copies()
   exercise_get_range()
+  exercise_sharpen_only()
   print("OK")

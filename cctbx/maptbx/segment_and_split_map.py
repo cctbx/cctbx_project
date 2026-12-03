@@ -5352,7 +5352,8 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       params.map_modification.resolution_dependent_b = None
       if params.control.sharpen_only:
         print("Stopping after sharpening", file = out)
-        return
+        return params, map_data, half_map_data_list, pdb_hierarchy, \
+          tracking_data, None
 
   # check on size right away
   if params.control.memory_check:
