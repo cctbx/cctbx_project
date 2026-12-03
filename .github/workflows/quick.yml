@@ -493,7 +493,7 @@ jobs:
           )
           call %CONDA%\condabin\activate.bat base
           copy .\modules\cctbx_project\libtbx\auto_build\bootstrap.py .
-          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build --nproc=4
+          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build --nproc=6
           if %errorlevel% neq 0 exit /b %errorlevel%
           call .\build\setpaths.bat
           call libtbx.configure ^
@@ -559,7 +559,7 @@ jobs:
             module=spotfinder ^
             module=xcif ^
             max_retries=2 ^
-            nproc=4 ^
+            nproc=6 ^
             timings=..\timings\timings.csv
           if %errorlevel% neq 0 exit /b %errorlevel%
 
