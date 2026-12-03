@@ -1,6 +1,12 @@
 """
 segment_and_split_map.get_solvent_content_from_seq_file: every chain in the
-sequence counts, also when the chains occur different numbers of times.
+sequence counts, also when the chains occur different numbers of times. The
+residues counted are the unique set (the copy numbers of the chains divided
+by their greatest common divisor) times the NCS count, or times that divisor
+when the NCS count given is 1. So the sequence is the whole content when the
+NCS count is 1 or equals the divisor, and one NCS unit when the divisor is 1.
+Chains are copies only when their sequences are identical. Runs without
+phenix.
 """
 from libtbx.utils import null_out
 from libtbx.test_utils import approx_equal
@@ -18,10 +24,15 @@ def exercise_sequence_copies():
       ((a, b, a, b), 30, 60, 1),         # two copies of A, B
       ((a, a, a, a, b, b), 50, 100, 1),  # two copies of A, A, B
       ((a, a, b, b, b), 70, 70, 1),      # 2 A, 3 B: not multiples
-      ((a,)*4 + (b,)*6, 140, 140, 1),   # 4 A, 6 B: not multiples
+      ((a,)*4 + (b,)*6, 70, 140, 1),    # 4 A, 6 B: two copies of 2 A, 3 B
       ((a, a, b), 50, 150, 3),           # unique unit given, 3 copies
       ((a, "*"), 20, 20, 1),             # a record with only "*" is not a chain
+      ((a, a, "*"), 20, 40, 1),          # nor is it counted as a copy
       ((a, a, b, b, b), 70, 140, 2),     # not multiples, 2 copies given
+      ((a,)*4 + (b,)*6, 70, 140, 2),    # 4 A, 6 B: two copies of 2 A, 3 B
+      ((a,)*6 + (b,)*9, 70, 210, 3),    # 6 A, 9 B: three copies of 2 A, 3 B
+      ((a, a, b, b), 30, 60, 2),         # two copies of A, B
+      ((a, "A" * 19 + "G"), 40, 40, 1),  # one residue differs: not a copy
       (("",), 0, 0, 1)):                 # no chains
     text = "".join(">c%d\n%s\n" % (i, s) for i, s in enumerate(chains))
     solvent_fraction, n_residues, n_residues_times_ncs = \
