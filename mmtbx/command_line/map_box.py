@@ -617,6 +617,9 @@ def check_parameters(inputs = None, params = None,
     raise Sorry("Cannot set both density_select/mask_select and bounds")
   if (params.keep_map_size and params.upper_bounds):
     raise Sorry("Cannot set both keep_map_size and bounds")
+  if params.map_scale_factor == 0:
+    raise Sorry("map_scale_factor=0 would make an all-zero map. "+
+      "Leave it unset for no scaling.")
   if (params.upper_bounds and not params.lower_bounds):
     raise Sorry("Please set lower_bounds if you set upper_bounds")
   if (params.lower_bounds and params.use_cubic_boxing):
