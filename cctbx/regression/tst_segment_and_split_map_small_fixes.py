@@ -157,7 +157,54 @@ def tst_local_sharpening_output_dir():
     finally:
       shutil.rmtree("segmented_maps")  # created by this test
 
-TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir]
+def tst_sharpen_only():
+  """With sharpen_only = True, segment_and_split_map stops after sharpening,
+  returns the tracking data, with the solvent fraction from the sharpening
+  step, and writes the sharpened map on the grid of the input map."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.box import with_bounds
+  from cctbx.maptbx.segment_and_split_map import run
+  import iotbx.mrcfile
+  from scitbx.array_family import flex
+  map_file = PREFIX + "sharpen_only.ccp4"
+  out_dir = PREFIX + "sharpen_only_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  # a box, so that the map file has an origin of (5, 5, 5) and a grid
+  #  smaller than its unit_cell_grid; solvent_content is given because
+  #  estimating it without phenix needs an origin of (0, 0, 0)
+  with_bounds(mmm.map_manager(), lower_bounds = (5, 5, 5),
+    upper_bounds = (24, 34, 26)).map_manager().write_map(map_file)
+  log = StringIO()
+  map_data, ncs_obj, tracking_data = run(["map_file = %s" % map_file,
+    "resolution = 3", "solvent_content = 0.5",
+    "resolution_dependent_b = 0.5 1 1.5", "sharpen_only = True",
+    "output_directory = %s" % out_dir,
+    "sharpened_map_file = sharpened.ccp4"], out = log)
+  assert (map_data, ncs_obj) == (None, None), (map_data, ncs_obj)
+  assert "Stopping after sharpening" in log.getvalue(), \
+    "no stop after sharpening in the log:\n" + log.getvalue()[-500:]
+  assert tracking_data.solvent_fraction is not None, \
+    "no solvent_fraction in tracking_data"
+  file_name = os.path.join(out_dir, "sharpened.ccp4")
+  assert os.path.isfile(file_name), "no %s; %s has %s" % (
+    file_name, out_dir, os.listdir(out_dir) if os.path.isdir(out_dir) else None)
+  m_in = iotbx.mrcfile.map_reader(file_name = map_file)
+  m_out = iotbx.mrcfile.map_reader(file_name = file_name)
+  for name, v_in, v_out in (
+      ("origin", m_in.data.origin(), m_out.data.origin()),
+      ("grid", m_in.data.all(), m_out.data.all()),
+      ("unit_cell_grid", m_in.unit_cell_grid, m_out.unit_cell_grid)):
+    assert tuple(v_out) == tuple(v_in), (name, "in", v_in, "out", v_out)
+  assert m_out.unit_cell().is_similar_to(m_in.unit_cell()), (
+    m_in.unit_cell().parameters(), m_out.unit_cell().parameters())
+  cc = flex.linear_correlation(m_in.data.as_double().as_1d(),
+    m_out.data.as_double().as_1d()).coefficient()
+  assert cc < 0.95, "written map is the input map (cc %.4f)" % cc
+
+TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
+  tst_sharpen_only]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
