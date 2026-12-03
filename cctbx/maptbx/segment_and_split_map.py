@@ -9091,7 +9091,7 @@ def mask_from_sites_and_map(
       sites_cart = sites_cart,
       site_radii = flex.double(sites_cart.size(), radius))
   map_data_1d = map_data.as_1d()
-  mask = (map_data_1d == 0 and map_data_1d == 1)  # 1D bool array all False
+  mask = flex.bool(map_data_1d.size(), False)
   mask.set_selected(sel, True)  # mark points around sites
   mask.reshape(map_data.accessor())
   if overall_mask:
