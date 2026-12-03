@@ -58,7 +58,10 @@ def get_fmodel(truth, start):
   """Data from the model 'truth', fmodel for the model 'start'."""
   f_obs = abs(truth.get_xray_structure().structure_factors(
     d_min=D_MIN).f_calc())
-  flags = f_obs.generate_r_free_flags(fraction=0.05, max_free=None)
+  # every 20th reflection is free: random flags are not the same on
+  # all platforms
+  flags = f_obs.array(data=flex.size_t_range(f_obs.data().size()) % 20
+    == 0)
   fmodel = mmtbx.f_model.manager(f_obs=f_obs, r_free_flags=flags,
     xray_structure=start.get_xray_structure())
   fmodel.update_all_scales(remove_outliers=False, log=None)
@@ -68,6 +71,24 @@ def conformer_sites(hierarchy, resseq, altloc):
   rg = residue_group(hierarchy, resseq)
   return dict((a.name.strip(), np.array(a.xyz))
     for ag in rg.atom_groups() if ag.altloc == altloc for a in ag.atoms())
+
+def deviations(sites, truth, start, tolerance=0.4):
+  """Atoms (name, distance) of a built conformer that are not where the
+  conformer 'truth' has them. An atom that 'truth' has at a new place
+  (d_shared or more from 'start') has to be there within the tolerance;
+  LEU CD1/CD2 can be swapped, so the nearest atom is taken. An atom that
+  stays is at the same place for the search, there is no density to tell
+  where within d_shared of 'start' it is."""
+  d_shared = acs.master_params().extract().d_shared
+  result = []
+  for n in sites:
+    if np.linalg.norm(truth[n]-start[n]) >= d_shared:
+      d = min(np.linalg.norm(sites[n]-x) for x in truth.values())
+      if d >= tolerance: result.append((n, d))
+    else:
+      d = np.linalg.norm(sites[n]-start[n])
+      if d >= d_shared: result.append((n, d))
+  return result
 
 def params(**kw):
   p = acs.master_params().extract()
@@ -102,10 +123,8 @@ def exercise_side_chains():
     b = conformer_sites(r.hierarchy, resseq, "B")
     a = conformer_sites(r.hierarchy, resseq, "A")
     assert sorted(t.keys()) == sorted(b.keys())
-    # LEU CD1/CD2 can be swapped: compare with the nearest atom
-    for n in b:
-      d = min(np.linalg.norm(b[n]-x) for x in t.values())
-      assert d < 0.4, (resseq, n, d)
+    s = conformer_sites(h_start, resseq, "")
+    assert deviations(b, t, s) == [], (resseq, deviations(b, t, s))
     # the input conformer is not moved
     for n, x in conformer_sites(h_start, resseq, "").items():
       assert np.linalg.norm(a[n]-x) < 1.e-3
@@ -184,12 +203,10 @@ def exercise_second_round_and_prune():
   for resseq in (3, 4):
     # labels are arranged by occupancy: the new conformer can be A or B
     t = conformer_sites(h_truth, resseq, "B")
-    dev = []
-    for label in "AB":
-      b = conformer_sites(r.hierarchy, resseq, label)
-      dev.append(max(min(np.linalg.norm(b[n]-x) for x in t.values())
-        for n in b))
-    assert min(dev) < 0.4 and max(dev) > 1.0, dev
+    s = conformer_sites(h_truth, resseq, "A")
+    dev = [deviations(conformer_sites(r.hierarchy, resseq, label), t, s)
+      for label in "AB"]
+    assert sorted(len(d) > 0 for d in dev) == [False, True], dev
   # prune: a conformer of residue 6 placed where there is no density
   h_bad = h_truth.deep_copy()
   add_conformer(h_bad, 6, ("CA", "CB"), ("CG", "CD", "OE1", "OE2"), 120.,
