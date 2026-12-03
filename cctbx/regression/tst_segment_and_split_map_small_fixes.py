@@ -74,7 +74,90 @@ def tst_unrecognised_arguments():
   assert log.getvalue().count(note + "use_local_aniso = True\n") == 1, \
     log.getvalue()
 
-TESTS = [tst_unrecognised_arguments]
+def run_get_target_boxes(map_data, crystal_symmetry, output_directory):
+  """get_target_boxes as local sharpening calls it; returns its log and what
+  reached file descriptor 1 (standard output) meanwhile. The capture is at
+  the descriptor because the out = sys.stdout defaults in
+  segment_and_split_map are bound at import."""
+  from cctbx.maptbx.segment_and_split_map import sharpening_info, \
+    get_target_boxes
+  si = sharpening_info(n_real = map_data.all())
+  si.crystal_symmetry = crystal_symmetry
+  si.resolution = 3
+  si.solvent_fraction = 0.88
+  si.box_size = [40, 40, 40]
+  si.target_n_overlap = 10
+  si.output_directory = output_directory
+  out = StringIO()
+  sys.stdout.flush()
+  saved_fd = os.dup(1)
+  with open(PREFIX + "stdout.txt", "w+") as captured:
+    os.dup2(captured.fileno(), 1)
+    try:
+      get_target_boxes(si = si, map = map_data.deep_copy(), out = out)
+    finally:
+      sys.stdout.flush()
+      sys.__stdout__.flush()
+      os.dup2(saved_fd, 1)
+      os.close(saved_fd)
+    captured.seek(0)
+    stdout = captured.read()
+  os.remove(PREFIX + "stdout.txt")
+  return out.getvalue(), stdout
+
+def tst_local_sharpening_output_dir():
+  """The segmentation that local sharpening runs (get_target_boxes) writes
+  its files under the output directory it is given, not into ./segmented_maps,
+  and its log to the stream it is given, not to standard output. With the
+  default output directory, however spelled, the files stay in
+  ./segmented_maps (checked only where the test creates that folder)."""
+  from iotbx.map_model_manager import map_model_manager
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  map_data = mmm.map_manager().map_data()
+  crystal_symmetry = mmm.map_manager().crystal_symmetry()
+  # two regions, one with a name PHIL would change if it were not quoted
+  names = [PREFIX + "region_1", PREFIX + "region  2;x"]
+  for name in names:
+    shutil.rmtree(name, ignore_errors = True)
+  before = set(os.listdir("."))
+  for name in names:
+    os.mkdir(name)
+    log, stdout = run_get_target_boxes(map_data, crystal_symmetry, name)
+    new = set(os.listdir(".")) - before
+    assert new == set([name]), \
+      "output_directory = %s: new entries here: %s" % (name, sorted(new))
+    assert stdout == "", "output_directory = %s: written to stdout:\n%s" % (
+      name, stdout)
+    info_file = os.path.join(name, "segmented_maps",
+      "segment_and_split_map_info.pkl")
+    assert os.path.isfile(info_file), \
+      "output_directory = %s: no %s; it has %s" % (
+      name, info_file, os.listdir(name))
+    for text in ["Writing summary information to: %s" % info_file,
+        "Atoms written to %s" % os.path.join(name, "sharpening_centers.pdb"),
+        "Atoms written to %s" % os.path.join(name,
+          "ncs_sharpening_centers.pdb")]:
+      assert text in log, "output_directory = %s: not in the log: %s" % (
+        name, text)
+    shutil.rmtree(name)
+  # the default directory, in three spellings
+  if os.path.exists("segmented_maps"):
+    print("segmented_maps exists here: default-directory cases not run")
+    return
+  for name in ["segmented_maps", "segmented_maps" + os.sep,
+      os.path.join(".", "segmented_maps")]:
+    os.mkdir("segmented_maps")
+    try:
+      log, stdout = run_get_target_boxes(map_data, crystal_symmetry, name)
+      info_file = os.path.join("segmented_maps",
+        "segment_and_split_map_info.pkl")
+      assert os.path.isfile(info_file), "output_directory = %s: no %s" % (
+        name, info_file)
+    finally:
+      shutil.rmtree("segmented_maps")  # created by this test
+
+TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
