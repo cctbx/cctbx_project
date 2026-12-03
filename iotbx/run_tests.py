@@ -39,6 +39,7 @@ tst_list_base = [
   "$D/regression/tst_map_model_manager_9_remove_origin_shift_and_unit_cell_crystal_symmetry_cif.py",
   "$D/regression/tst_map_model_manager_local_resolution_10.py",
   "$D/regression/tst_map_model_manager_constructor_consistency.py",
+  "$D/regression/tst_map_model_manager_write_map_half_maps.py",
   "$D/regression/tst_map_model_manager_cleanup.py",
   "$D/regression/tst_map_model_manager_aniso_summary.py",
   "$D/regression/tst_map_model_manager_aniso_averaging.py",
