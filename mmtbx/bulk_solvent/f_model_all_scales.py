@@ -343,12 +343,11 @@ class run(mmtbx.f_model.manager):
         file=log)
     if(i.b_isotropic is not None):
       print("  b_isotropic: %.4f" % i.b_isotropic, file=log)
+    # name: numbers, as the phenix_regression log parser reads them; no b_cart
+    # line when the fast mode chose its polynomial scale
     if(i.b_cart is not None):
-      print("  k_anisotropic b_cart (b11,b22,b33,b12,b13,b23): %s" %
-        " ".join(["%.4f" % b for b in i.b_cart]), file=log)
-    else:
-      print("  k_anisotropic: not expressible as a single b_cart tensor "
-        "(higher-order anisotropic scale used)", file=log)
+      print("  b_cart:      %s" % " ".join(["%.4f" % b for b in i.b_cart]),
+        file=log)
 
   def need_to_refine_hd_scattering_contribution(self):
     if(self.xray_structure is None): return False
