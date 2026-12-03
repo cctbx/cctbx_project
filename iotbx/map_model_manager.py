@@ -4409,7 +4409,7 @@ class map_model_manager(object):
       local_kw = self._update_kw_with_map_info(local_kw, previous_kw = kw,
         text = 'overall')
 
-      method( **local_kw)  # run overall sharpening
+      self._run_sharpening_stage(method, local_kw)  # overall sharpening
 
       # Now our new maps to be sharpened are in local_kw['map_id_scaled_list']
 
@@ -4435,7 +4435,7 @@ class map_model_manager(object):
         text = 'final_overall', have_previous_scaled_data = True,
         map_id_scaled_list = final_map_id_scaled_list)
 
-      method( **local_kw) # Run overall sharpening
+      self._run_sharpening_stage(method, local_kw)  # final overall
 
       print("Scaled maps are '%s' "%(
         str(local_kw['map_id_scaled_list'])), file = self.log)
@@ -4453,6 +4453,22 @@ class map_model_manager(object):
 
       print ("\n",79*"=","\nDone with local and overall sharpening\n",79*"=",
            file = self.log)
+
+  def _run_sharpening_stage(self, method, kw):
+    """Run one stage of sharpening (method(**kw)).  Where the stage makes
+    no new map (for example, anisotropic scaling with every direction
+    rejected), use its starting map unchanged, so the next stage has one"""
+    maps_before = dict((id, self.map_dict().get(id))
+       for id in kw['map_id_scaled_list'])
+    method(**kw)
+    for id, new_id in zip(kw['map_id_to_be_scaled_list'],
+        kw['map_id_scaled_list']):
+      mm = self.map_dict().get(new_id)
+      if mm is maps_before[new_id]:  # none made (None) or not new
+        print("No sharpened map '%s' made: using '%s' unchanged" %(
+          new_id, id), file = self.log)
+        self.add_map_manager_by_id(map_id = new_id,
+          map_manager = self.get_map_manager_by_id(id).deep_copy())
 
   def set_map_id_lists(self,kw):
     """Set values of keywords for maps"""
@@ -4876,6 +4892,9 @@ class map_model_manager(object):
     # Now get scaling from comparison of working_map_id_to_be_scaled and
     #   map_id_model_map, and
     #  apply the scaling to  unmasked_map_id_list
+    # Copy back only the scaled maps this run makes, not maps already there
+    maps_before = dict((id, working_mmm.map_dict().get(id))
+       for id in kw['map_id_scaled_list'])
     if get_tls_info_only:
       return working_mmm._sharpen_map(**kw)
     else:
@@ -4892,13 +4911,12 @@ class map_model_manager(object):
           map_manager = working_mmm.get_map_manager_by_id(map_id_model_map),
           map_id = map_id_model_map)
     for id in kw['map_id_scaled_list']:
-      if working_mmm.get_map_manager_by_id(id):
+      mm = working_mmm.map_dict().get(id)
+      if mm and (mm is not maps_before[id]):
         print("Copying map '%s' in map_manager '%s' to '%s'" %(
           id,working_mmm.name,self.name),
           file = self.log)
-        self.add_map_manager_by_id(
-          map_manager = working_mmm.get_map_manager_by_id(id),
-          map_id = id)
+        self.add_map_manager_by_id(map_manager = mm, map_id = id)
         cc = self.map_model_cc(map_id=id,
            model_id=model_id)
         print ("Map-model CC after sharpening: %.3f " %(cc), file = self.log)
@@ -5650,8 +5668,15 @@ class map_model_manager(object):
          ].target_scale_factors
     if not target_scale_factors and (
         (not scaling_group_info) or not (scaling_group_info.scaling_info_list)
-         or len(scaling_group_info.scaling_info_list)==1):
-      print("Unable to scale dataset",file = self.log)
+         or len(scaling_group_info.scaling_info_list)==1 or
+         not [si for si in scaling_group_info.scaling_info_list
+           if si.target_scale_factors]):  # no direction has scale factors
+      if scaling_group_info and scaling_group_info.scaling_info_list and \
+          len(scaling_group_info.scaling_info_list) > 1:
+        print("Unable to scale dataset: every direction was rejected "+
+          "(for example, a low CC with the model map)",file = self.log)
+      else:
+        print("Unable to scale dataset",file = self.log)
       return None
 
     if aniso_b_cart: # first apply aniso_b_cart to the whole array
