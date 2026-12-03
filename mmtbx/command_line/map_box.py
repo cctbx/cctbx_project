@@ -1581,6 +1581,7 @@ def apply_mask_around_edge_of_box(mam, params = None, log = None):
 #  =============================================================================
 # GUI-specific class for running command
 from libtbx import runtime_utils
+from wxGUI2 import utils
 
 def validate_params(params):
   if params.write_mask_file and not params.mask_atoms:
@@ -1589,7 +1590,7 @@ def validate_params(params):
 
 class launcher(runtime_utils.target_with_save_result):
   def run(self):
-    os.makedirs(self.output_dir)
+    utils.safe_makedirs(self.output_dir)
     os.chdir(self.output_dir)
     result = run(args = self.args, log = sys.stdout)
     return 0
