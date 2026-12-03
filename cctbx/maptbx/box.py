@@ -1370,15 +1370,21 @@ def get_boxes_to_tile_map(target_for_boxes = 24,
       If cushion_nx_ny_nz is set ... create a second set of boxes that are
         expanded by cushion_nx_ny_nz in each direction
       Try to make boxes symmetrical in full map
-      If target_xyz_center_list is set, try to use them as centers but keep
-       size the same as would otherwise be used
+      If target_xyz_center_list is set, use them as centers of boxes of
+       the size the tiling would use (side about
+       (volume/target_for_boxes)**(1/3) grid points), moved inside the map
+       where needed. With target_for_boxes = 1 the one box is the whole map,
+       with or without centers.
     '''
     nx,ny,nz = n_real
     smallest = min(nx,ny,nz)
     largest = max(nx,ny,nz)
     target_volume_per_box = (nx*ny*nz)/target_for_boxes
     target_length = target_volume_per_box**0.33
-    if target_xyz_center_list:
+    if target_for_boxes == 1:
+      lower_bounds_list = [(0,0,0)]
+      upper_bounds_list = [tuple([i - 1 for i in n_real])]
+    elif target_xyz_center_list:
       lower_bounds_list = []
       upper_bounds_list = []
       uc = crystal_symmetry.unit_cell()
@@ -1396,9 +1402,6 @@ def get_boxes_to_tile_map(target_for_boxes = 24,
           upper_bounds.append(lower+size-1)
         lower_bounds_list.append(tuple(lower_bounds))
         upper_bounds_list.append(tuple(upper_bounds))
-    elif target_for_boxes == 1:
-      lower_bounds_list = [(0,0,0)]
-      upper_bounds_list = [tuple([i - 1 for i in n_real])]
     else:
       lower_bounds_list = []
       upper_bounds_list = []
