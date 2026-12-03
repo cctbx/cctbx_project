@@ -897,7 +897,9 @@ class maps(object):
     cutoff = -3
     result = (cc > min_cc and value_2 > min_value*atom.occ) and \
              not (diff_map_val < cutoff)
-    return group_args(result = result, cc=cc, value_2=value_2)
+    # fails only because the map value is low
+    weak = (not result) and cc > min_cc and not (diff_map_val < cutoff)
+    return group_args(result = result, cc=cc, value_2=value_2, weak=weak)
 
   def _estimate_diff_map_cutoff(self):
     scatterers = self.fmodel.xray_structure.scatterers()
@@ -1018,7 +1020,7 @@ class exclusion_distances(object):
 
   def max(self):
     return max(self.alt, self.dist_min, self.dist_min_h_nonpolar,
-      self.dist_min_h_polar)
+      self.dist_min_h_polar, 1.8 + clash_radii["O"] - clash_overlap)
 
   def __call__(self, atom):
     if(atom.element_is_hydrogen()):
@@ -1030,8 +1032,11 @@ class exclusion_distances(object):
       return self.dist_min_h_nonpolar
     if(water_altlocs.is_metal(atom)): return self.dist_min
     ag = atom.parent()
-    if(is_water(ag) or ag.altloc.strip() != "" or atom.occ < 1.):
-      return self.alt
+    if(is_water(ag)): return self.alt
+    if(ag.altloc.strip() != ""):
+      # present together with this conformation only if not clashing with it
+      return max(self.alt, clash_distance(atom))
+    if(atom.occ < 1.): return self.alt
     return self.dist_min
 
 def exclusion_distance(atom, params):
@@ -1315,6 +1320,118 @@ def set_altloc(model, atom_group, altloc, index_by_altloc=None):
     g.conformer_indices[a.i_seq] = index
   g.reset_internals()
 
+# Radii as used for all-atom contacts (clashscore); other elements: 1.8
+clash_radii = {"C": 1.7, "N": 1.55, "O": 1.4, "S": 1.8}
+clash_overlap = 0.4
+
+def clash_distance(atom):
+  """
+  Water O closer than this to a non-H atom overlaps with it by clash_overlap
+  or more: a clash unless the two are alternatives of each other.
+  """
+  return clash_radii.get(atom.element.strip().upper(), 1.8) + \
+    clash_radii["O"] - clash_overlap
+
+def fix_water_altlocs(model, params=None, fixed_water_selection=None):
+  """
+  Check altlocs of water against atoms in alternative conformations and
+  correct those that are wrong.
+
+  A water that clashes (see clash_distance) with a non-water, non-H atom in
+  alternative conformation that it is present together with (water without
+  altloc, or with the altloc of that atom) cannot belong to this
+  conformation. It gets the altloc of a conformation it does not clash with:
+  preferably one that has atoms it can H-bond with, else the most populated
+  one of the residue it clashed with. Its occupancy is made not larger than
+  that of the conformation. If there is no such altloc the water is removed.
+  Clashes with atoms without altloc are not a matter of altlocs and are left
+  to distance_filter_selection. Water selected by fixed_water_selection is
+  left as is.
+
+  Returns group_args: selection (flex.bool, atoms that stay), n_relabelled,
+  n_removed.
+  """
+  if(params is None): params = master_params().extract()
+  if(fixed_water_selection is None):
+    fixed_water_selection = flex.bool(model.size(), False)
+  selection = flex.bool(model.size(), True)
+  result = group_args(selection=selection, n_relabelled=0, n_removed=0)
+  letters = model_altlocs(model)
+  if(len(letters) < 2): return result
+  excl = exclusion_distances(
+    dist_min            = params.dist_min,
+    dist_min_h_nonpolar = params.dist_min_h_nonpolar,
+    dist_min_h_polar    = params.dist_min_h_polar)
+  d_clash_max = 1.8 + clash_radii["O"] - clash_overlap
+  only_model = model.get_hierarchy().only_model()
+  atoms = only_model.atoms()
+  neighbors = get_water_neighbors(model=model,
+    distance_cutoff=max(params.dist_max, excl.max(), d_clash_max))
+  interaction_selection = model.selection(
+    map_to_water.selection_string_interaction)
+  scatterers = model.get_xray_structure().scatterers()
+  index_by_altloc = conformer_index_by_altloc(model)
+  def clashes(aj, d):
+    agj = aj.parent()
+    if(is_water(agj) or aj.element_is_hydrogen()): return False
+    if(water_altlocs.is_metal(aj)): return False
+    return d < clash_distance(aj)
+  for agi in only_model.atom_groups():
+    if(not is_water(agi)): continue
+    ai = None
+    for a in agi.atoms():
+      if(not a.element_is_hydrogen()): ai = a
+    if(ai is None or fixed_water_selection[ai.i_seq]): continue
+    i = ai.i_seq
+    altloc_i = agi.altloc.strip()
+    nbrs = [(atoms[j], d) for j, d in neighbors.get(i, []) if j != i]
+    wrong = [aj for aj, d in nbrs if clashes(aj, d) and
+      aj.parent().altloc.strip() != "" and
+      can_coexist(altloc_i, aj.parent().altloc.strip())]
+    if(len(wrong) == 0): continue
+    siblings = set([ag.altloc.strip() for ag in agi.parent().atom_groups()
+      if ag.memory_id() != agi.memory_id()])
+    candidates = []
+    for letter in letters:
+      if(letter == altloc_i or letter in siblings): continue
+      ok, votes = True, 0
+      for aj, d in nbrs:
+        agj = aj.parent()
+        if(agj.altloc.strip() != letter): continue
+        if(clashes(aj, d) or (is_water(agj) and not aj.element_is_hydrogen()
+           and d < excl.alt) or (aj.element_is_hydrogen() and d < excl(aj))):
+          ok = False
+          break
+        if(d <= params.dist_max and interaction_selection[aj.i_seq] and
+           not aj.element_is_hydrogen()): votes += 1
+      if(not ok): continue
+      occ = flex.double()
+      for ag in wrong[0].parent().parent().atom_groups():
+        if(ag.altloc.strip() != letter): continue
+        for a in ag.atoms():
+          if(not a.element_is_hydrogen()): occ.append(a.occ)
+      occ = flex.mean(occ) if occ.size() > 0 else None
+      candidates.append((votes, occ if occ is not None else 0., letter, occ))
+    if(len(candidates) == 0):
+      selection.set_selected(agi.atoms().extract_i_seq(), False)
+      result.n_removed += 1
+      continue
+    candidates.sort(key = lambda c: (-c[0], -c[1], c[2]))
+    votes, _, letter, occ = candidates[0]
+    set_altloc(model=model, atom_group=agi, altloc=letter,
+      index_by_altloc=index_by_altloc)
+    if(occ is not None):
+      for a in agi.atoms():
+        if(a.occ > occ):
+          a.occ = occ
+          scatterers[a.i_seq].occupancy = occ
+    result.n_relabelled += 1
+  if(result.n_relabelled > 0): model._update_atom_selection_cache()
+  return result
+
+# See distance_filter_selection
+filter_distance_tolerance = 0.1
+
 def distance_filter_selection(model, params=None, fixed_water_selection=None,
                        dist_min=None, dist_max=None, dist_min_h_nonpolar=None,
                        dist_min_h_polar=None):
@@ -1323,9 +1440,17 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
     - cannot be present together with another atom (see exclusion_distances)
       unless the two are in different alternative conformations; of two
       waters the weaker one is removed;
-    - is closer than that to its own symmetry copy;
+    - is closer than that to its own symmetry copy, unless it is at a special
+      position or its occupancy is not above 0.5 (then the copy is its
+      alternative);
     - has no interacting atom (N, O, S, metals; not H) at distance up to
-      dist_max that can be present at the same time.
+      dist_max. An atom in another alternative conformation counts: water
+      is added next to such atoms (assign_conformers), its label is
+      book-keeping and not a statement about its partners.
+  Distances shorter than the exclusion distance by less than
+  filter_distance_tolerance are accepted: water is added using exclusion
+  distances as they are, and refinement moves it by a few hundredths of an
+  Angstrom.
   Atoms of the same residue group (own H) are ignored. Water selected by
   fixed_water_selection is never removed. Distances are taken from params
   unless given explicitly.
@@ -1351,6 +1476,8 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
   xrs = model.get_xray_structure()
   b_isos = xrs.extract_u_iso_or_u_equiv()*adptbx.u_as_b(1)
   occs = xrs.scatterers().extract_occupancies()
+  special = set(xrs.special_position_indices())
+  tol = filter_distance_tolerance
   def strength(i):
     if(fixed_water_selection[i]): return 1.e+9
     return water_strength(occ=occs[i], b_iso=b_isos[i])
@@ -1367,13 +1494,13 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
     altloc_i = agi.altloc.strip()
     for j, d in neighbors[i]:
       if(j == i):
-        if(d < excl.alt):
+        if(d < excl.alt-tol and i not in special and occs[i] > 0.5):
           removed.add(i)
           break
         continue
       if(j in removed): continue
       aj = atoms[j]
-      if(d >= excl(aj)): continue
+      if(d >= excl(aj)-tol): continue
       agj = aj.parent()
       if(not can_coexist(altloc_i, agj.altloc.strip())): continue
       if(is_water(agj) and not aj.element_is_hydrogen()):
@@ -1394,10 +1521,8 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
         if(not interaction_selection[j]): continue
         aj = atoms[j]
         if(aj.element_is_hydrogen()): continue
-        if(d < excl(aj) and j != i): continue
-        if(can_coexist(altloc_i, aj.parent().altloc.strip())):
-          found = True
-          break
+        found = True
+        break
       if(not found): removed.add(i)
     if(len(removed) == n_removed): break
   #
@@ -2010,6 +2135,7 @@ class manager(object):
     self._saved_u_iso = None
     #
     self._call(msg="Start",             func=self._unrestrain)
+    self._call(msg="Check altlocs",     func=self._fix_altlocs)
     self._call(msg="Filter (dist)",     func=self._filter_dist)
     self._call(msg="Filter (q & B)",    func=self._filter_q_b)
     self._call(msg="Filter (map)",      func=self._filter_map)
@@ -2018,6 +2144,7 @@ class manager(object):
     self._call(msg="Refine new water",  func=self._refine)
     self._call(msg="Filter (q & B)",    func=self._filter_q_b_new)
     self._call(msg="Build H",           func=self._build_h)
+    self._call(msg="Check altlocs",     func=self._fix_altlocs)
     self._call(msg="Filter (dist only)",func=self._filter_dist)
     self._call(msg="Assign chains",     func=self._assign_chains)
     self._call(msg="Restrain water",    func=self._restrain)
@@ -2368,6 +2495,16 @@ class manager(object):
         data_map_type        = p.secondary_map_and_map_cc_filter.cc_map_2_type)
     return self._maps
 
+  def _fix_altlocs(self):
+    r = fix_water_altlocs(
+      model                 = self.model,
+      params                = self.params,
+      fixed_water_selection = self._fixed_selection())
+    if(r.n_relabelled + r.n_removed > 0):
+      self.ma.add_and_show("  water with wrong altloc: %d relabelled, %d "
+        "removed"%(r.n_relabelled, r.n_removed))
+    self._select(r.selection)
+
   def _filter_dist(self):
     self._select(distance_filter_selection(
       model                 = self.model,
@@ -2401,6 +2538,7 @@ class manager(object):
       self.model.get_xray_structure().unit_cell()) * math.pi**2*8
     anisotropy = scatterers.anisotropy(unit_cell =
       self.model.get_xray_structure().unit_cell())
+    weak = {} # i_seq of O: i_seqs of water that fails the map value test only
     for m in self.model.get_hierarchy().models():
       for c in m.chains():
         for conf in c.conformers():
@@ -2434,11 +2572,35 @@ class manager(object):
                   min_cc    = mfp.poor_cc_threshold,
                   min_value = mfp.poor_map_value_threshold)
                 if(not good_map.result):
-                  keep = False
+                  if(good_map.weak): weak[i_seq] = i_seqs
+                  else: keep = False
             if(not has_oxygen): keep=False
             if(not keep):
               selection = selection.set_selected(i_seqs, False)
+    self._remove_weak(weak = weak, selection = selection)
     self._select(selection)
+
+  def _remove_weak(self, weak, selection):
+    """
+    Water with low map value (weak: i_seq of O and i_seqs of the molecule) is
+    removed unless the difference map computed without it has a peak that
+    water is added at. The map value test is in units of the rms of the
+    2mFo-DFc map and water is added at peaks in units of the rms of the
+    mFo-DFc map, which is the smaller the better the model: without this
+    check water added at a peak is removed and added again at each update.
+    """
+    weak = dict([(k, v) for k, v in weak.items() if selection[k]])
+    if(len(weak) == 0): return
+    omit = flex.size_t()
+    for i_seqs in weak.values(): omit.extend(i_seqs)
+    map_data = self._difference_map_without(i_seqs = omit)
+    uc = self.model.crystal_symmetry().unit_cell()
+    atoms = self.model.get_hierarchy().atoms()
+    for i_seq, i_seqs in weak.items():
+      value = map_data.eight_point_interpolation(
+        uc.fractionalize(atoms[i_seq].xyz))
+      if(value < self.params.primary_map_cutoff):
+        selection.set_selected(i_seqs, False)
 
   def _revert_orphan_altlocs(self):
     """

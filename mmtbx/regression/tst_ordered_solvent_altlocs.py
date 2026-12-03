@@ -237,10 +237,73 @@ def exercise_exclusion_distance():
     d[key] = ordered_solvent.exclusion_distance(a, p)
   assert water_altlocs.DISTANCE_CUTOFF == 2.2
   assert approx_equal(d[("HOH","O","")], 2.2)
-  assert approx_equal(d[("SER","OG","A")], 2.2)
+  # atom with altloc: not closer than a clash with it
+  assert approx_equal(ordered_solvent.clash_distance(
+    m.get_hierarchy().atoms()[5]), 2.4)
+  assert approx_equal(d[("SER","OG","A")], 2.4)
   assert approx_equal(d[("SER","N","")], 1.8)
   assert approx_equal(d[("MG","MG","A")], 1.8)
   assert approx_equal(d[("GLY","N","")], 2.2) # partial occupancy
+
+def exercise_fix_water_altlocs():
+  """ Water with altloc of the conformer it clashes with """
+  def fix(lines, fixed=False):
+    m = get_model(lines)
+    sel = None
+    if(fixed): sel = m.selection("water")
+    r = ordered_solvent.fix_water_altlocs(model=m, fixed_water_selection=sel)
+    return m, r
+  # 2.3 A from OG of B, away from A: fine as A, wrong as B or without altloc
+  p = OGB + (OGB-OGA).normalize()*2.3
+  assert (p-OGA).length() > 3.2
+  assert 2.2 < (p-OGB).length() < ordered_solvent.clash_distance(
+    get_model(ser_lines()).get_hierarchy().atoms()[6])
+  m, r = fix(ser_lines() + [hoh(1, p, altloc="A", occ=0.7)])
+  assert (r.n_relabelled, r.n_removed) == (0, 0)
+  assert r.selection.all_eq(True)
+  for altloc, occ in [("B", 0.3), (" ", 1.0)]:
+    m, r = fix(ser_lines() + [hoh(1, p, altloc=altloc, occ=occ)])
+    assert (r.n_relabelled, r.n_removed) == (1, 0)
+    assert r.selection.all_eq(True)
+    w = waters(m)[0]
+    assert w.parent().altloc == "A", w.parent().altloc
+    # occupancy: not above that of the conformer
+    assert approx_equal(w.occ, min(occ, 0.7))
+    assert approx_equal(m.get_xray_structure().scatterers()[w.i_seq
+      ].occupancy, w.occ)
+    assert m.selection("altloc A").count(True) == 2
+    # water that must not change
+    m, r = fix(ser_lines() + [hoh(1, p, altloc=altloc, occ=occ)], fixed=True)
+    assert (r.n_relabelled, r.n_removed) == (0, 0)
+    assert waters(m)[0].parent().altloc == altloc.strip()
+  # clashes with A and with B: removed
+  q = (OGA+OGB)*0.5 + matrix.col((0,0,1.9))
+  for xyz in (OGA, OGB): assert (q-xyz).length() < 2.4
+  m, r = fix(ser_lines() + [hoh(1, q), hoh(2, FREE)])
+  assert (r.n_relabelled, r.n_removed) == (0, 1)
+  assert r.selection.count(False) == 1 and not r.selection[m.size()-2]
+  # the altloc that would do is taken by water in that place
+  m, r = fix(ser_lines() + [hoh(1, p, altloc="B", occ=0.3),
+    hoh(2, p+matrix.col((0,0,1.0)), altloc="A", occ=0.7)])
+  assert (r.n_relabelled, r.n_removed) == (0, 1)
+  # clash with atom without altloc: not a matter of altlocs
+  m, r = fix(ser_lines() + [hoh(1, CA + matrix.col((0,0,-2.0)))])
+  assert (r.n_relabelled, r.n_removed) == (0, 0)
+  # no alternative conformations in the model
+  m, r = fix(ser_lines(altlocs=False) + [hoh(1, OGA+matrix.col((0,0,2.0)))])
+  assert (r.n_relabelled, r.n_removed) == (0, 0)
+
+def exercise_fix_water_altlocs_end_to_end():
+  """ Water update corrects altloc of input water """
+  p = OGB + (OGB-OGA).normalize()*2.3
+  lines_true = ser_lines() + [hoh(1, p, altloc="A", occ=0.7)]
+  lines      = ser_lines() + [hoh(1, p, altloc="B", occ=0.3)]
+  params = ordered_solvent.master_params().extract()
+  params.mode = "filter_only"
+  o = run_manager(lines_true, lines, d_min=1.0, params=params)
+  ws = waters(o.model)
+  assert len(ws) == 1, len(ws)
+  assert ws[0].parent().altloc == "A", ws[0].parent().altloc
 
 def get_fmodel(model_true, model, d_min):
   xrs = model_true.get_xray_structure()
@@ -408,6 +471,8 @@ def run():
   exercise_existing_water()
   exercise_metal()
   exercise_exclusion_distance()
+  exercise_fix_water_altlocs()
+  exercise_fix_water_altlocs_end_to_end()
   exercise_split_ser_end_to_end()
   exercise_free_pair_end_to_end()
   exercise_existing_water_preserved()
