@@ -354,6 +354,23 @@ def exercise_boxes_around_requested_centers():
     lb, ub = bounds(center, 1, 20)
     assert tuple(lb) == (0, 0, 0) and tuple(ub) == (19, 19, 19), \
       (center, lb, ub)
+  # one box for an elongated map of 10 x 10 x 100 grid points, as without
+  # centers: the whole map, not a cube around the center
+  info = get_boxes_to_tile_map(target_for_boxes = 1, n_real = (10, 10, 100),
+    crystal_symmetry = crystal.symmetry(unit_cell = (10, 10, 100, 90, 90, 90),
+      space_group_symbol = "P1"),
+    target_xyz_center_list = flex.vec3_double([(4, 4, 4), (5, 5, 90)]))
+  assert info.lower_bounds_list == [(0, 0, 0)] and \
+    info.upper_bounds_list == [(9, 9, 99)], \
+    (info.lower_bounds_list, info.upper_bounds_list)
+  # boxes longer than a short map axis are cut to that axis
+  info = get_boxes_to_tile_map(target_for_boxes = 8, n_real = (10, 10, 100),
+    crystal_symmetry = crystal.symmetry(unit_cell = (10, 10, 100, 90, 90, 90),
+      space_group_symbol = "P1"),
+    target_xyz_center_list = flex.vec3_double([(4, 4, 4), (5, 5, 90)]))
+  for lower, upper in zip(info.lower_bounds_list, info.upper_bounds_list):
+    assert min(lower) >= 0 and max(upper[:2]) <= 9 and upper[2] <= 99, \
+      ("box outside the map", lower, upper)
   map_data = flex.double(flex.grid(20, 20, 20), 0.)
   map_data[0, 0, 0] = 7.
   mm = map_manager(
