@@ -2238,7 +2238,7 @@ class PhaserBuilder(CCIBuilder):
 
 class PhaserTNGBuilder(PhaserBuilder):
   CODEBASES = PhaserBuilder.CODEBASES + ['phasertng', 'phasertng_webservices', 'phasertng_regression', 'phaser_voyager', 'voyager_regression']
-  LIBTBX = PhaserBuilder.LIBTBX + ['phasertng', 'phasertng_regression', 'phaser_voyager', 'voyager_regression']
+  LIBTBX = PhaserBuilder.LIBTBX + ['phasertng', 'phaser_voyager', 'voyager_regression']
 
   def add_tests(self):
     self.add_test_parallel(module='voyager_regression') # run voyager_regression/run_tests.py file
@@ -2509,7 +2509,6 @@ class PhenixBuilder(CCIBuilder):
     'reel',
     'phaser',
     'phasertng',
-    'phasertng_regression',
     'phaser_regression',
     'voyager_regression',
     'phaser_voyager',
