@@ -1203,6 +1203,10 @@ def run(args,
     mam.map_manager().set_original_origin_and_gridding(
        original_origin = params.output_origin_grid_units,
        gridding = params.output_unit_cell_grid)
+    if mask_map_manager:
+      mask_map_manager.set_original_origin_and_gridding(
+         original_origin = params.output_origin_grid_units,
+         gridding = params.output_unit_cell_grid)
     if mam.map_manager().ncs_object():
       mam.map_manager().ncs_object().set_shift_cart(
         mam.map_manager().shift_cart())
@@ -1233,6 +1237,8 @@ def run(args,
 
   if params.invert_hand:
     mam.map_manager().invert_hand()
+    if mask_map_manager:
+      mask_map_manager.invert_hand()
 
   # Print out any notes about the output files
   print_notes(params = params, mam = mam,
@@ -1298,6 +1304,9 @@ def run(args,
              isinstance(params.output_external_origin,list)) and \
              len(params.output_external_origin) == 3
       map_manager.set_output_external_origin(params.output_external_origin)
+      if mask_map_manager:
+        mask_map_manager.set_output_external_origin(
+          params.output_external_origin)
       print("Set output_external_origin to %s" %(
        str(params.output_external_origin)), file = log)
 
