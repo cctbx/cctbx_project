@@ -179,7 +179,6 @@ class conda_manager(object):
     'molprobity': default_file,
     'qrefine': default_file,
     'phaser': default_file,
-    'voyager': phenix_env,
   }
   env_locations['xfel'] = env_locations['labelit'] = env_locations['dials']
   # A set of builders where the environment files do not specify the python
