@@ -1,5 +1,7 @@
+import os
 from cctbx import crystal
 from cctbx.array_family import flex
+from iotbx import mtz
 from iotbx.map_manager import map_manager
 from iotbx.mrcfile import map_reader
 from libtbx.utils import null_out
@@ -62,6 +64,46 @@ def exercise_mask_file():
     # the same options without a mask file
     run_map_box(prefix + "_no_mask", extra, write_mask_file=False)
 
+def exercise_mtz_with_output_origin():
+  """MTZ is written only with keep_map_size=True, or for output origin
+  (0, 0, 0) and no non-zero output_external_origin."""
+  cs = crystal.symmetry(unit_cell=(30, 36, 40, 90, 90, 90),
+    space_group_symbol="P 1")
+  data = flex.double([i % 7 for i in range(30 * 36 * 40)])
+  data.reshape(flex.grid(30, 36, 40))
+  map_manager(map_data=data, unit_cell_grid=(30, 36, 40),
+    unit_cell_crystal_symmetry=cs, wrapping=False).write_map("tst_mbmf_v.ccp4")
+  coeffs = {}
+  box = ["lower_bounds=5,6,7", "upper_bounds=15,16,17"]
+  for label, extra, mtz_expected in [
+      ("keep_origin=False", box + ["keep_origin=False"], True),
+      ("output_origin_grid_units=0,0,0",
+        box + ["output_origin_grid_units=0,0,0"], True),
+      ("output_origin_grid_units=3,4,5",
+        box + ["output_origin_grid_units=3,4,5"], False),
+      ("keep_origin=False with 3,4,5",
+        box + ["keep_origin=False", "output_origin_grid_units=3,4,5"], False),
+      ("output origin 0,0,0 with output_external_origin",
+        box + ["output_origin_grid_units=0,0,0",
+          "output_external_origin=10,11,12"], False),
+      ("keep_origin=True", box, False),
+      ("keep_map_size=True", ["keep_map_size=True"], True)]:
+    prefix = "tst_mbmf_mtz_" + "".join(c for c in label if c.isalnum())
+    if os.path.isfile(prefix + ".mtz"):  # from an earlier run
+      os.remove(prefix + ".mtz")
+    map_box.run(args=["tst_mbmf_v.ccp4", "output_format=mtz",
+      "output_file_name_prefix=%s" % prefix] + extra, log=null_out())
+    if not mtz_expected:
+      assert not os.path.isfile(prefix + ".mtz"), "%s: MTZ written" % label
+    else:
+      assert os.path.isfile(prefix + ".mtz"), "%s: no MTZ file" % label
+      coeffs[label] = mtz.object(prefix + ".mtz").as_miller_arrays()[0].data()
+  a = coeffs["keep_origin=False"]
+  b = coeffs["output_origin_grid_units=0,0,0"]
+  assert a.size() > 0 and b.all_eq(a), \
+    "output origin 0,0,0 MTZ differs from keep_origin=False MTZ"
+
 if __name__ == "__main__":
   exercise_mask_file()
+  exercise_mtz_with_output_origin()
   print("OK")
