@@ -270,16 +270,16 @@ def exercise_filter_by_distance_h():
   P = peptide_h_str
   g = get_xyz
   def along(a, b, d): return b + (b-a).normalize()*d
-  w1 = along(g(P,"TYR","CD1"), g(P,"TYR","HD1"), 2.0)
+  w1 = along(g(P,"TYR","CD1"), g(P,"TYR","HD1"), 1.8)
   lines = [
-    # 1: 2.0 A from non-polar HD1 (2.9 A from CD1): removed
+    # 1: 1.8 A from non-polar HD1 (2.7 A from CD1): removed
     hoh_line(1, w1),
     # 2: only partner is 1 that is removed: removed
     hoh_line(2, along(g(P,"TYR","HD1"), w1, 2.8)),
     # 3: H-bond with polar HD21 (1.8 A), 2.8 A from ND2: kept
     hoh_line(3, along(g(P,"ASN","ND2"), g(P,"ASN","HD21"), 1.8)),
-    # 4: 1.4 A from polar HE21: removed
-    hoh_line(4, along(g(P,"GLN","NE2"), g(P,"GLN","HE21"), 1.4)),
+    # 4: 1.3 A from polar HE21: removed
+    hoh_line(4, along(g(P,"GLN","NE2"), g(P,"GLN","HE21"), 1.3)),
     # 6: 1.5 A from OE1 (non-H): removed
     hoh_line(6, along(g(P,"GLN","CD"), g(P,"GLN","OE1"), 1.5))]
   # 5: water with own H, H-bond to OD1 (2.8 A): kept
@@ -291,13 +291,74 @@ def exercise_filter_by_distance_h():
   assert kept_waters(r) == [3, 5], kept_waters(r)
   # thresholds are parameters
   r = ordered_solvent.filter_by_distance(m.deep_copy(),
-    dist_min_h_nonpolar=1.9, dist_min_h_polar=1.3, dist_min=1.4)
+    dist_min_h_nonpolar=1.8, dist_min_h_polar=1.3, dist_min=1.4)
   assert kept_waters(r) == [1, 2, 3, 4, 5, 6], kept_waters(r)
   # water that must be kept is kept
   fixed = m.selection("resname HOH and resseq 4")
   r = ordered_solvent.filter_by_distance(m.deep_copy(),
     fixed_water_selection=fixed)
   assert kept_waters(r) == [3, 4, 5], kept_waters(r)
+
+def exercise_filter_by_distance_matches_adding():
+  """
+  Distance filter does not remove what is added: a polar atom in another
+  alternative conformation is a partner, and distances shorter than the
+  exclusion distance by less than filter_distance_tolerance are accepted.
+  """
+  P = peptide_h_str
+  g = get_xyz
+  def along(a, b, d): return b + (b-a).normalize()*d
+  od1 = g(P,"ASN","OD1")
+  w1 = along(g(P,"ASN","CG"), od1, 2.8) # H-bond to OD1
+  w2 = along(od1, w1, 2.8)              # only partner is water 1
+  # partner with another label
+  m = get_model_h([hoh_line(1, w1, altloc="A", occ=0.5),
+                   hoh_line(2, w2, altloc="B", occ=0.5)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [1, 2], kept_waters(r)
+  # no partner at all
+  m = get_model_h([hoh_line(2, w2)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # two waters present together: slightly closer than allowed, much closer
+  tol = ordered_solvent.filter_distance_tolerance
+  alt = ordered_solvent.exclusion_distances(1.8, 2.0, 1.5).alt
+  for d, expected in [(alt-tol/2, [1, 2]), (alt-2*tol, [1])]:
+    m = get_model_h([hoh_line(1, w1),
+                     hoh_line(2, along(od1, w1, d), occ=0.5)])
+    r = ordered_solvent.filter_by_distance(m.deep_copy())
+    assert kept_waters(r) == expected, (d, kept_waters(r))
+
+def exercise_remove_weak():
+  """
+  Map filter: water with low map value stays if the difference map computed
+  without it has a peak that water is added at.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  oh, cz = get_xyz(P,"TYR","OH"), get_xyz(P,"TYR","CZ")
+  real  = hoh_line(1, oe1 + (oe1-cd).normalize()*2.8)
+  false = hoh_line(2, oh + (oh-cz).normalize()*2.7)
+  model_true = get_model_h([real], cryst1=cryst1)
+  model = get_model_h([real, false], cryst1=cryst1)
+  fmodel = get_fmodel(model_true, model, d_min=1.5)
+  params = ordered_solvent.master_params().extract()
+  o = get_manager_stub(model, fmodel, params)
+  n = model.size()
+  weak = {n-2: flex.size_t([n-2]), n-1: flex.size_t([n-1])}
+  selection = flex.bool(n, True)
+  o._remove_weak(weak = weak, selection = selection)
+  assert selection[n-2] and not selection[n-1]
+  assert selection.count(False) == 1
+  # water already removed for another reason is not considered
+  selection = flex.bool(n, True)
+  selection[n-1] = False
+  o._remove_weak(weak = weak, selection = selection)
+  assert selection[n-2] and selection.count(False) == 1
+  # the model in fmodel is as it was
+  assert approx_equal(fmodel.xray_structure.scatterers().extract_occupancies(),
+    model.get_xray_structure().scatterers().extract_occupancies())
 
 def exercise_no_duplicate_water_h_restraints():
   """ Adding water must not add restraints again for existing water with H """
@@ -635,6 +696,8 @@ def run():
   exercise_added_solvent_water_chain_not_last()
   exercise_added_solvent_extends_torsion_flags()
   exercise_filter_by_distance_h()
+  exercise_filter_by_distance_matches_adding()
+  exercise_remove_weak()
   exercise_no_duplicate_water_h_restraints()
   exercise_build_h()
   exercise_ideal_water_h_sites()

@@ -395,6 +395,8 @@ general_tests = [
   "$D/building/tst_extend_sidechains.py",
   "$D/building/tst_extend_sidechains_2.py",
   "$D/building/tst_split_into_conformers.py",
+  "$D/building/tst_alt_conf_search.py",
+  "$D/building/tst_alt_conf_search_segments.py",
   # alt confs
   "$D/disorder/tst.py",
   "$D/disorder/tst_backbone.py",

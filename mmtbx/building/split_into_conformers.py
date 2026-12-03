@@ -1528,7 +1528,8 @@ def _stop_on_unlabelled_alternates(arrangement, clashes, id_strs):
       "conformation labels that say so." % "\n".join(lines))
 
 def run(model, clash_distance=2.1, bond_stretch_threshold=0.5,
-        fill_occupancy_to_one=False, untangle=True, nproc=1, log=None):
+        fill_occupancy_to_one=False, untangle=True, nproc=1, log=None,
+        stop_on_unlabelled_alternates=True):
   """
   Split a model into complete conformers, see the module docstring.
 
@@ -1552,6 +1553,12 @@ def run(model, clash_distance=2.1, bond_stretch_threshold=0.5,
     in: no exchange for geometry, clashes or occupancy order.
   nproc : int
     Number of processes for untangling.
+  stop_on_unlabelled_alternates : bool
+    A polymer atom of partial occupancy that has one position and clashes
+    with another atom is an alternate encoded by occupancy only: copied
+    into every conformer it clashes in each of them. If True the function
+    stops (Sorry), if False it goes on and the clashes are in
+    report.clashes.
   log : file-like or None
 
   Returns
@@ -1660,7 +1667,8 @@ def run(model, clash_distance=2.1, bond_stretch_threshold=0.5,
     id_strs = [x.id_str() for x in hierarchy.atoms()]
     report.relabelled = [(id_start[i], old, new) for i, old, new in relabelled]
     report.clashes = [(id_strs[i], id_strs[j], d) for i, j, d in clashes]
-    _stop_on_unlabelled_alternates(a, clashes, id_strs)
+    if(stop_on_unlabelled_alternates):
+      _stop_on_unlabelled_alternates(a, clashes, id_strs)
     if(a.changed()):
       _sort_atom_groups(hierarchy)
       result = _model_from_hierarchy(hierarchy, template=model)
