@@ -510,6 +510,8 @@ def process_predicted_model(
            p.b_value_field_is))
       elif p.keep_all_if_no_residues_obtained:
         keep_all = True
+        # every residue is kept: the filtering selection (empty) is not used
+        selection_for_b_factor_filtering_no_chain_id = None
         print("Keeping everything as no residues obtained after filtering",
            file = log)
       else:
@@ -733,9 +735,14 @@ def split_model_by_chainid(m, chainid_list,
          get_selection_string_from_model
       selection_for_working = get_selection_string_from_model(model = m1a,
         skip_chain_id = True)
-      full_selection = "(%s) and (%s)" %(
-        selection_for_b_factor_filtering_no_chain_id,
-         selection_for_working)
+      if selection_for_b_factor_filtering_no_chain_id is None:
+        # no filtering selection (filtering off, or everything kept after
+        #  it kept nothing): every atom of this domain is marked
+        full_selection = selection_for_working
+      else:
+        full_selection = "(%s) and (%s)" %(
+          selection_for_b_factor_filtering_no_chain_id,
+           selection_for_working)
 
       m1 = full_model.deep_copy()
       ph1 = m1.get_hierarchy()
