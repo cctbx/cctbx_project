@@ -45,7 +45,7 @@ def external_cmd(parent, master_phil, firstpart):
   (retobj) = xtricorder.xtricorder(
   r'''phasertng {
               hklin.filename = "%s"
-              reflections.wavelength = 1.0
+              reflections.data_wavelength = 1.0
               suite.store = logfile
               suite.level = logfile
               mtzout = "%s"
