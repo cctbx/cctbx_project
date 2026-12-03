@@ -1,0 +1,67 @@
+from cctbx import crystal
+from cctbx.array_family import flex
+from iotbx.map_manager import map_manager
+from iotbx.mrcfile import map_reader
+from libtbx.utils import null_out
+from mmtbx.command_line import map_box
+
+pdb_str = """\
+CRYST1   30.000   36.000   40.000  90.00  90.00  90.00 P 1
+ATOM      1  CA  ALA A   1       8.000  10.000  10.000  1.00 10.00           C
+ATOM      2  CA  ALA A   2      14.000  10.000  16.000  1.00 10.00           C
+END
+"""
+
+def run_map_box(prefix, extra_args, write_mask_file=True):
+  map_box.run(args=["tst_mbmf.ccp4", "tst_mbmf.pdb", "mask_atoms=True",
+    "mask_atoms_atom_radius=2.5", "write_mask_file=%s" % write_mask_file,
+    "output_format=ccp4", "wrapping=False",
+    "output_file_name_prefix=%s" % prefix] + extra_args, log=null_out())
+  if write_mask_file:
+    return map_reader(file_name=prefix+".ccp4"), map_reader(
+      file_name=prefix+"_mask.ccp4")
+
+def check(label, density, mask):
+  for name in ("origin", "unit_cell_grid", "external_origin"):
+    d, m = getattr(density, name), getattr(mask, name)
+    assert tuple(d) == tuple(m), "%s: map %s %s but mask %s" % (
+      label, name, d, m)
+  d, m = density.unit_cell_parameters, mask.unit_cell_parameters
+  assert flex.double(d).all_approx_equal(flex.double(m)), \
+    "%s: map unit cell %s but mask %s" % (label, d, m)
+  d, m = density.data.all(), mask.data.all()
+  assert d == m, "%s: map grid %s but mask %s" % (label, d, m)
+  sel_d = (density.data.as_1d() > 0.5)
+  sel_m = (mask.data.as_1d() > 0.5)
+  n_d, n_m = sel_d.count(True), sel_m.count(True)
+  n_both = (sel_d & sel_m).count(True)
+  assert n_d > 0 and n_d == n_m == n_both, \
+    "%s: %d map voxels, %d mask voxels, %d in both" % (
+      label, n_d, n_m, n_both)
+  return n_d
+
+def exercise_mask_file():
+  """The mask file written with write_mask_file overlays the written map."""
+  cs = crystal.symmetry(unit_cell=(30, 36, 40, 90, 90, 90),
+    space_group_symbol="P 1")
+  map_manager(map_data=flex.double(flex.grid(30, 36, 40), 1.0),
+    unit_cell_grid=(30, 36, 40), unit_cell_crystal_symmetry=cs,
+    wrapping=False).write_map("tst_mbmf.ccp4")
+  with open("tst_mbmf.pdb", "w") as f:
+    f.write(pdb_str)
+  for label, extra in [
+      ("default", []),  # control: also right on master
+      ("invert_hand", ["invert_hand=True"]),
+      ("new origin and grid", ["keep_origin=False",
+        "keep_input_unit_cell_and_grid=False"]),
+      ("external origin", ["output_external_origin=10,11,12"])]:
+    prefix = "tst_mbmf_%s" % label.replace(" ", "_")
+    density, mask = run_map_box(prefix, extra)
+    n = check(label, density, mask)
+    print("%s: map and mask agree, %d voxels" % (label, n))
+    # the same options without a mask file
+    run_map_box(prefix + "_no_mask", extra, write_mask_file=False)
+
+if __name__ == "__main__":
+  exercise_mask_file()
+  print("OK")
