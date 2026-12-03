@@ -419,6 +419,7 @@ general_tests = [
   "$D/regression/tst_replace_site_symmetry.py",
   "$D/regression/tst_grm_plain_pair_sym_table.py",
   "$D/regression/tst_scattering_table_in_box.py",
+  "$D/regression/tst_map_box_import.py",
   "$D/regression/tst_geometry_statistics_nproc.py",
   "$D/monomer_library/tst_correct_hydrogens.py",
   "$D/monomer_library/tst_deuterium_terminii.py",
