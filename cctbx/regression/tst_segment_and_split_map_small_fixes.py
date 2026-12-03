@@ -309,9 +309,39 @@ def tst_au_box_bounds_on_original_map():
       "axis %d: bounds %s to %s, sites %.1f to %.1f" % (
       k, lower_bounds[k], upper_bounds[k], x_min, x_max)
 
+def tst_kurtosis_score():
+  """score_map with sharpening_target = kurtosis scores the map by its
+  kurtosis, with or without a solvent fraction."""
+  from libtbx.utils import null_out
+  from cctbx.array_family import flex
+  from cctbx import crystal
+  import cctbx.maptbx.segment_and_split_map as ssm
+  values = [10.] + [float(2 * (i % 2) - 1) for i in range(1, 512)]  # a peak
+  n = len(values)
+  mean = sum(values) / n
+  variance = sum((v - mean)**2 for v in values) / n
+  expected = sum((v - mean)**4 for v in values) / n / variance**2
+  for solvent_fraction in (None, 0.5):
+    map_data = flex.double(values)
+    map_data.reshape(flex.grid(8, 8, 8))
+    params = ssm.master_phil.extract()
+    params.map_modification.sharpening_target = "kurtosis"
+    params.crystal_info.use_sg_symmetry = False
+    params.crystal_info.resolution = 3.
+    info = ssm.sharpening_info()
+    info.update_with_params(params = params,
+      solvent_fraction = solvent_fraction)
+    info.crystal_symmetry = crystal.symmetry((16, 16, 16, 90, 90, 90), "P1")
+    result = ssm.score_map(map_data = map_data, sharpening_info_obj = info,
+      out = null_out())
+    assert result.score is not None and \
+      abs(result.score - expected) < 1.e-8, \
+      "solvent fraction %s: score %s, expected kurtosis %s" % (
+      solvent_fraction, result.score, expected)
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
-  tst_au_box_bounds_on_original_map]
+  tst_au_box_bounds_on_original_map, tst_kurtosis_score]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
