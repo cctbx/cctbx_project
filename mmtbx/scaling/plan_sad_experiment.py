@@ -868,7 +868,6 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
     self.dmin_ranges=get_dmin_ranges(resolution=self.resolution) # changed 2014-12-26 to always get it
     self.table_rows = []
     self.representative_values = None
-    self.skipped_resolutions = []
     self.missed_target_resolutions = []
     self.input_i_over_sigma=i_over_sigma
     self.used_max_i_over_sigma=True
@@ -952,9 +951,6 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
           f_ratio=f_ratio)
 
 
-      if local_i_over_sigma>=999:
-        self.skipped_resolutions.append(dmin)
-        continue  # hopeless
       if s_ano<0.95*target_s_ano:  # must not be able to get target s_ano
         self.missed_target_resolutions.append(dmin)
 
@@ -1141,21 +1137,20 @@ Normalized anomalous scattering:
     if self.missed_target_resolutions:
       self.missed_target_resolutions.sort()
       extra_note=""
-      if self.used_max_i_over_sigma:
-        extra_note="I/sigma shown is value of max_i_over_sigma."
-      elif not self.input_i_over_sigma:
-        extra_note="I/sigma shown achieves about %3.0f%% of \nmaximum anomalous signal." %(self.ratio_for_failure*100.)
+      if self.input_i_over_sigma:
+        tested="I/sigma of %g" %(self.input_i_over_sigma)
+      else:
+        tested="tested I/sigma"
+        if self.max_i_over_sigma:
+          tested+=" (up to %d )" %(int(self.max_i_over_sigma))
+        if self.used_max_i_over_sigma:
+          extra_note=" I/sigma shown is value of max_i_over_sigma."
+        else:
+          extra_note=" I/sigma shown achieves about %3.0f%% of \nmaximum anomalous signal." %(self.ratio_for_failure*100.)
       out.show_text("""
-Note: Target anomalous signal not achievable with tested I/sigma (up to %d )
-for resolutions of %5.2f A and lower. %s
-""" % (int(self.max_i_over_sigma),self.missed_target_resolutions[0],extra_note))
-
-    if self.skipped_resolutions:
-      self.skipped_resolutions.sort()
-      out.show_text("""
-Note: No plausible values of I/sigma found for  resolutions of %5.2f A
-and lower.
-""" % (self.skipped_resolutions[0]))
+Note: Target anomalous signal not achievable with %s
+for resolutions of %5.2f A and lower.%s
+""" % (tested,self.missed_target_resolutions[0],extra_note))
 
 
     out.show_text("""
