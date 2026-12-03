@@ -9395,7 +9395,7 @@ def score_map(map_data = None,
 
   if sharpening_info_obj.sharpening_target == 'kurtosis':
     sharpening_info_obj.score = sharpening_info_obj.kurtosis
-  if sharpening_info_obj.sharpening_target == 'adjusted_path_length':
+  elif sharpening_info_obj.sharpening_target == 'adjusted_path_length':
     sharpening_info_obj.score = sharpening_info_obj.adjusted_path_length
   else:
     sharpening_info_obj.score = sharpening_info_obj.adjusted_sa
