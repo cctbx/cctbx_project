@@ -367,8 +367,11 @@ def get_residues_and_ha(seq_file=None,atom_type=None,
     return n_aa,number_of_sites,number_of_s,solvent_fraction,ncs_copies
 
 def get_disorder_parameter(ideal_cc_anom=None):
-  if not ideal_cc_anom:
+  if ideal_cc_anom is None:
     return 0.  #
+  elif not (0 < ideal_cc_anom <= 1):
+    raise Sorry("ideal_cc_anom=%s: must be greater than 0 and at most 1" %(
+      ideal_cc_anom))
   else:
     # E=1+Q; ideal_cc_anom=1/sqrt(E) -> Q=1/ideal_cc_anom**2 - 1
     cc2=ideal_cc_anom**2
