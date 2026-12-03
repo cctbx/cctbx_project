@@ -35,15 +35,14 @@ map_modification_phil_str = """
        .type = floats
        .short_caption = resolution_dependent b
 
-       .help = If set to values other than 0 0 0, divide each amplitude \
-             by the square root of the mean amplitude near its resolution \
-             (interpolated between resolution bins) and multiply by exp(x), \
-             apart from an overall scale and after any anisotropy removal \
-             (remove_aniso). x is piecewise linear in 1/d**2 through 0 at \
-             infinite d, b0 at 1.414 times the resolution, b1 at the \
-             resolution, and b1+b2 at d_min_ratio times the resolution, \
-             where the map coefficients are cut off if the data extend \
-             that far.
+       .help = Sharpen with b0 b1 b2: after any anisotropy removal, divide \
+             each amplitude by the square root of the mean amplitude at its \
+             resolution and multiply by exp(x), x piecewise linear in \
+             1/d**2 through 0 at infinite d, b0 at 1.414*resolution, b1 at \
+             resolution and b1+b2 at d_min_ratio*resolution, where the map \
+             is cut off. 0 0 0 applies the division only (in \
+             phenix.map_sharpening it means not set). Ignored if b_iso, \
+             b_sharpen, half maps or model sharpening are used.
 
      normalize_amplitudes_in_resdep = False
        .type = bool
