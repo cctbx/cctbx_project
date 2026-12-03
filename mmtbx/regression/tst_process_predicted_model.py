@@ -348,12 +348,8 @@ def tst_04(log = sys.stdout):
   # Check splitting model into domains
   print("\nSplitting model with 2 chains into domains", file = log)
 
-  try:
-    from iotbx.cli_parser import run_program
-    from mmtbx.programs import process_predicted_model as run
-  except Exception as e:
-    print("process_predicted_model not available...skipping")
-    return
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import process_predicted_model as run
 
   args = "%s minimum_domain_length=10 minimum_sequential_residues=5 pae_power=1 pae_cutoff=5 pae_graph_resolution=0.5" %(two_chains_model_file)
 
