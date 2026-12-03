@@ -158,6 +158,15 @@ def exercise_percentile_based_spread():
   # Test small list processing
   assert percentile_based_spread([1,1]) > 0
 
+def exercise_mahalanobis_numpy_mean():
+  # a numpy mean given without data
+  import numpy as np
+  from libtbx.math_utils import mahalanobis_using_numpy
+  x = np.array([[1., 2.], [0., 0.]])
+  d2 = mahalanobis_using_numpy(x, mu=np.array([0., 1.]),
+    cov=np.array([[1., 0.], [0., 4.]]))
+  assert approx_equal(list(d2), [1.25, 0.25])
+
 
 def exercise():
   exercise_integer()
@@ -168,6 +177,7 @@ def exercise():
   exercise_prime_factors_of()
   exercise_normalize_angle()
   exercise_percentile_based_spread()
+  exercise_mahalanobis_numpy_mean()
   print("OK")
 
 if (__name__ == "__main__"):

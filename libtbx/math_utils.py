@@ -356,7 +356,7 @@ def mahalanobis_using_numpy(x, data=None, mu=None, cov=None, inv_cov=None, verbo
     print(cov)
     print(inv_cov)
   if data is None:
-    assert mu and (cov is not None or inv_cov is not None)
+    assert mu is not None and (cov is not None or inv_cov is not None)
   rc = _mahalanobis(x, data=data, mu=mu, cov=cov, inv_cov=inv_cov)
   return rc
 
