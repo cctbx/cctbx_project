@@ -130,6 +130,17 @@ class minimizer(object):
   factors calculated from all atoms at once, sampling of atoms in FFT
   calculations is fixed by the structure the minimization starts with.
 
+  Structure factors are linear in occupancies. The contribution of a large
+  selection (at least min_fraction_precalculated of all selected atoms, for
+  example a complete conformer of a chain) is calculated once. After that its
+  part of the structure factors and of the gradient is a product with this
+  contribution: no structure factor calculation is needed for its atoms.
+  Remaining (small) selections are recalculated at each evaluation. FFT
+  sampling of an atom depends on its occupancy, so the contribution is
+  calculated with the starting occupancy and scaled: the result is the same
+  as a calculation from all atoms if occupancies do not change, which is the
+  case when minimization is repeated until convergence.
+
   Parameters
   ----------
   fmodels : mmtbx.fmodels
@@ -157,7 +168,8 @@ class minimizer(object):
                par_initial,
                max_number_of_iterations,
                occupancy_min = 0,
-               occupancy_max = 1):
+               occupancy_max = 1,
+               min_fraction_precalculated = 0.05):
     self.fmodels = fmodels
     self.fmodels.create_target_functors()
     self.fmodels.prepare_target_functors_for_minimization()
@@ -184,6 +196,7 @@ class minimizer(object):
     fmodel = self.fmodels.fmodel_xray()
     self.occupancies = fmodel.xray_structure.scatterers(
       ).extract_occupancies()
+    self.occupancy_small = 0.01
     self.f_calc_fixed = None # from atoms that are not selected
     if(self.fmodels.fmodel_neutron() is None and fmodel.twin_law is None and
        fmodel.sfg_params.algorithm in ["fft", "direct"]):
@@ -207,6 +220,28 @@ class minimizer(object):
       xray_structure_fixed = fmodel.xray_structure.deep_copy_scatterers()
       xray_structure_fixed.set_occupancies(0, self.i_selection)
       self.f_calc_fixed = self.f_calc(xray_structure = xray_structure_fixed)
+    # Large selections: contribution per unit of occupancy, calculated once.
+    self.precalculated = [] # (index of q, for all reflections, for work ones)
+    self.i_rest = self.i_selection # atoms of selections recalculated each time
+    self.rest_ranges = list(enumerate(self.q_ranges)) # (index of q, range)
+    if(self.f_calc_fixed is not None and min_fraction_precalculated is not None
+       and min_fraction_precalculated > 0):
+      work = ~fmodel.r_free_flags().data()
+      positions = flex.size_t()
+      self.rest_ranges = []
+      for i_q, (start, end) in enumerate(self.q_ranges):
+        if(end-start >= max(2,
+           min_fraction_precalculated*self.i_selection.size())):
+          xrs = fmodel.xray_structure.select(self.i_selection[start:end])
+          q_start = max(self.occupancy_small, par_initial[i_q])
+          xrs.set_occupancies(q_start)
+          data = self.f_calc(xray_structure = xrs).data()*(1./q_start)
+          self.precalculated.append((i_q, data, data.select(work)))
+        else:
+          self.rest_ranges.append(
+            (i_q, (positions.size(), positions.size()+end-start)))
+          positions.extend(flex.size_t(range(start, end)))
+      self.i_rest = self.i_selection.select(positions)
     self.x = self.q_as_x(q = par_initial)
     for i in range(self.x.size()):
       self.x[i] = min(upper[i], max(lower[i], self.x[i]))
@@ -215,7 +250,6 @@ class minimizer(object):
     self.n_iterations = 0
     # L-BFGS-B stops on absolute changes of a target that is less than one.
     self.target_scale = None
-    self.occupancy_small = 0.01
     if(max_number_of_iterations > 0):
       from scitbx import lbfgsb
       n = self.x.size()
@@ -297,10 +331,13 @@ class minimizer(object):
     if(self.f_calc_fixed is None):
       self.fmodels.update_xray_structure(update_f_calc = True)
     else:
-      f_calc = self.f_calc(
-        xray_structure = fmodel.xray_structure.select(self.i_selection))
-      fmodel.update(f_calc = f_calc.customized_copy(
-        data = f_calc.data() + self.f_calc_fixed.data()))
+      data = self.f_calc_fixed.data().deep_copy()
+      for i_q, d_all, d_work in self.precalculated:
+        data += d_all*q[i_q]
+      if(self.i_rest.size() > 0):
+        data += self.f_calc(
+          xray_structure = fmodel.xray_structure.select(self.i_rest)).data()
+      fmodel.update(f_calc = self.f_calc_fixed.customized_copy(data = data))
 
   def compute_functional_and_gradients(self):
     q = self.x_as_q(x = self.x)
@@ -328,22 +365,33 @@ class minimizer(object):
       f = t_g.target_work()
       fmodel = self.fmodels.fmodel_xray()
       d_target_d_f_calc = t_g.d_target_d_f_calc_work()
-      g = self.sf_managers[1](
-        xray_structure         = fmodel.xray_structure.select(self.i_selection),
-        u_iso_refinable_params = None,
-        miller_set             = d_target_d_f_calc,
-        d_target_d_f_calc      = d_target_d_f_calc.data(),
-        n_parameters           = 0,
-        algorithm              = fmodel.sfg_params.algorithm
-        ).d_target_d_occupancy()
+      gq = flex.double(len(self.q_ranges), 0)
+      # dT/dq = sum over reflections of Re(conj(dT/dFcalc) * dFcalc/dq)
+      d_conj = flex.conj(d_target_d_f_calc.data())
+      for i_q, d_all, d_work in self.precalculated:
+        gq[i_q] = flex.sum(flex.real(d_conj*d_work))
+      if(self.i_rest.size() > 0):
+        g = self.sf_managers[1](
+          xray_structure         = fmodel.xray_structure.select(self.i_rest),
+          u_iso_refinable_params = None,
+          miller_set             = d_target_d_f_calc,
+          d_target_d_f_calc      = d_target_d_f_calc.data(),
+          n_parameters           = 0,
+          algorithm              = fmodel.sfg_params.algorithm
+          ).d_target_d_occupancy()
+        for i_q, (start, end) in self.rest_ranges:
+          gq[i_q] = flex.sum(g[start:end])
     scatterers.set_occupancies(self.occupancies)
-    gq = flex.double()
-    for start, end in self.q_ranges:
-      gq.append(flex.sum(g[start:end]))
+    if(self.f_calc_fixed is None):
+      gq = flex.double()
+      for start, end in self.q_ranges:
+        gq.append(flex.sum(g[start:end]))
     self.n_fun += 1
     if(self.target_scale is None):
+      # A start target at rounding level (model fits the data exactly) must
+      # not be scaled: the scaled gradients would be amplified noise.
       self.target_scale = 1
-      if(f > 0): self.target_scale = 1/f
+      if(f > 1.e-12): self.target_scale = 1/f
     gx = self.gradients_wrt_x(x = self.x, gq = gq)
     return self.x, f*self.target_scale, gx*self.target_scale
 

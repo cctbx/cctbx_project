@@ -152,11 +152,63 @@ def exercise_refinement():
     assert flex.min(occ) >= 0 and flex.max(occ) <= 1
     assert fmodels.fmodel_xray().r_work() < 0.7*r_start
 
+def exercise_precalculated():
+  """
+  Contributions of large selections calculated once (structure factors are
+  linear in occupancies) give the same target, gradients and refined
+  occupancies as recalculating them at each evaluation: exactly with direct
+  summation, within the accuracy of the FFT calculation otherwise (sampling
+  of an atom depends on its occupancy).
+  """
+  for algorithm, tol in [("direct", 1.e-6), ("fft", 5.e-3)]:
+    results = []
+    for fraction, n_precalculated in [(None, 0), (0.05, 5), (0.5, 0)]:
+      random.seed(0)
+      flex.set_random_seed(0) # same free reflections each time
+      model, fmodels, selections = get_model_and_fmodels(target_name = "ml")
+      fmodels.fmodel_xray().sfg_params.algorithm = algorithm
+      fmodels.update_xray_structure(update_f_calc = True)
+      scatterers = fmodels.fmodel_xray().xray_structure.scatterers()
+      scatterers.flags_set_grads(state=False)
+      i_selection = flex.size_t()
+      for s in selections:
+        for ss in s: i_selection.extend(ss)
+      scatterers.flags_set_grad_occupancy(iselection = i_selection)
+      par_initial = flex.double([0.6, 0.4, 0.5, 0.2, 0.3, 0.7, 0.8, 0.5])
+      m = occupancies.minimizer(
+        fmodels                    = fmodels,
+        selections                 = selections,
+        par_initial                = par_initial,
+        max_number_of_iterations   = 0,
+        min_fraction_precalculated = fraction)
+      # five selections of two atoms out of 13 selected atoms, three waters
+      assert len(m.precalculated) == n_precalculated
+      assert m.i_rest.size() == 13 - 2*n_precalculated
+      _, _, g = m.compute_functional_and_gradients()
+      g = g.deep_copy()
+      f = fmodels.fmodel_xray().target_w()
+      f_calc = fmodels.fmodel_xray().f_calc().data().deep_copy()
+      m = occupancies.minimizer(
+        fmodels                    = fmodels,
+        selections                 = selections,
+        par_initial                = par_initial,
+        max_number_of_iterations   = 50,
+        min_fraction_precalculated = fraction)
+      results.append((f, g, f_calc, m.par_min))
+    f0, g0, f_calc0, q0 = results[0]
+    for f, g, f_calc, q in results[1:]:
+      assert approx_equal(f, f0, tol*f0)
+      assert flex.max(flex.abs(f_calc-f_calc0)) < \
+        2*tol*flex.max(flex.abs(f_calc0))
+      assert approx_equal(g, g0, 10*tol*flex.max(flex.abs(g0)))
+      assert approx_equal(q, q0, 10*tol)
+
 if(__name__ == "__main__"):
   t0 = time.time()
   random.seed(0)
   flex.set_random_seed(0)
   exercise_gradients()
   exercise_refinement()
+  exercise_precalculated()
   print("Time: %6.2f"%(time.time()-t0))
   print("OK")

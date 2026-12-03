@@ -28,25 +28,30 @@ steps:
     tar -xf modules.tar
   displayName: Extract modules tarball
 
+# chem_data and geostd for the mmtbx tests (not in the modules tarball)
+- task: DownloadPipelineArtifact@2
+  inputs:
+    source: 'specific'
+    project: '$(resources.pipeline.data_cache.projectID)'
+    pipeline: '$(resources.pipeline.data_cache.pipelineID)'
+    artifact: 'chem_data'
+    path: $(Pipeline.Workspace)/modules/chem_data
+  displayName: Download chem_data
+
+- task: DownloadPipelineArtifact@2
+  inputs:
+    source: 'specific'
+    project: '$(resources.pipeline.data_cache.projectID)'
+    pipeline: '$(resources.pipeline.data_cache.pipelineID)'
+    artifact: 'geostd'
+    path: $(Pipeline.Workspace)/modules/chem_data/geostd
+  displayName: Download geostd
+
 - script: |
     set -xe
     cd $(Pipeline.Workspace)/modules
     rm -fr boost
   displayName: Remove subset of Boost sources
-
-- script: |
-    set -xe
-    cd $(Pipeline.Workspace)/modules/cctbx_project/scitbx
-    sed -i .bak 's/"$D\/suffixtree/#"$D\/suffixtree/g' run_tests.py
-  displayName: Skip scitbx/suffixtree/test/tst_single.py for -O1 on macOS
-  condition: and(eq(variables['MODULES'], 'modules1'), eq(variables['OS'], 'osx-64'))
-
-- script: |
-    set -xe
-    cd $(Pipeline.Workspace)/modules/cctbx_project/scitbx/math/tests
-    sed -i .back 's/  test_B_matrix/# test_B_matrix/g' tst_error_propagation_matrix_inverse.py
-  displayName: Skip test for -O0 on macOS
-  condition: and(eq(variables['MODULES'], 'modules0'), eq(variables['OS'], 'osx-64'))
 
 - script: |
     set -xe
@@ -68,6 +73,83 @@ steps:
     set -xe
     bash $(Pipeline.Workspace)/miniforge/Miniforge3-$(CONDA)-x86_64.sh -b -u -p $(Pipeline.Workspace)/miniforge
   displayName: Install miniforge
+
+# git and git-lfs for the next steps: the Linux containers have no git-lfs
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda install -y git git-lfs
+  displayName: Install git and git-lfs
+
+# update chem_data and geostd to the head of each repository. The artifacts
+# are a daily snapshot; everything is fetched before the files are touched,
+# so that a failed update leaves the snapshot in place.
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    cd $(Pipeline.Workspace)/modules/chem_data
+    git lfs install --local
+    git fetch origin
+    git lfs fetch origin origin/main
+    git reset --hard origin/main
+    git lfs checkout
+  displayName: Update chem_data
+  continueOnError: true
+
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    cd $(Pipeline.Workspace)/modules/chem_data/geostd
+    git fetch origin
+    git reset --hard origin/master
+  displayName: Update geostd
+  continueOnError: true
+
+# for a change that spans repositories: check out the branch being tested
+# in every other repository whose origin has a branch of the same name
+- script: |
+    set -xe
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate base
+    # the builds have no SSH key: reach GitHub over https
+    export GIT_CONFIG_COUNT=1
+    export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
+    export GIT_CONFIG_VALUE_0=git@github.com:
+    # the branch of the pull request, or else the pushed branch
+    branch=${SYSTEM_PULLREQUEST_SOURCEBRANCH:-$BUILD_SOURCEBRANCH}
+    branch=${branch#refs/heads/}
+    case "$branch" in
+      master|refs/*) echo "nothing to check out"; exit 0;;
+    esac
+    cd $(Pipeline.Workspace)/modules
+    ref="refs/heads/$branch"
+    for d in */ chem_data/geostd/; do
+      d=${d%/}
+      if [ ! -e "$d/.git" ]; then
+        continue
+      fi
+      # pyDiSCaMB stays at its pinned commit for now
+      case "$d" in
+        cctbx_project|pyDiSCaMB) continue;;
+      esac
+      # a failed lookup stops the build, which would otherwise test the
+      # default branch
+      if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+        echo "$d: could not look up $branch at origin"
+        exit 1
+      fi
+      # the pattern also matches refs that only end like this one, a tag
+      # for example: go on only if origin has the branch itself
+      if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+        continue
+      fi
+      git -C "$d" fetch origin "$ref"
+      git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+      echo "$d: checked out $branch"
+    done
+  displayName: Check out matching branches
 
 # create conda environment
 # fresh downloads for "Update build cache" and "Full" pipelines
@@ -175,6 +257,29 @@ steps:
   displayName: Install pyDiSCaMB
   retryCountOnTaskFailure: 3
 
+# test timings from the latest run on master, so that the longest tests
+# start first; pipelines that set timings_pipeline use them
+- script: |
+    set -xe
+    mkdir -p $(Pipeline.Workspace)/timings
+  displayName: Create test timings directory
+  condition: ne(variables['timings_pipeline'], '')
+
+- task: DownloadPipelineArtifact@2
+  inputs:
+    source: 'specific'
+    project: '$(System.TeamProjectId)'
+    pipeline: '$(timings_pipeline)'
+    runVersion: 'latestFromBranch'
+    runBranch: 'refs/heads/master'
+    allowPartiallySucceededBuilds: true
+    allowFailedBuilds: true
+    artifact: timings_$(job_name)
+    path: $(Pipeline.Workspace)/timings
+  displayName: Download test timings
+  condition: ne(variables['timings_pipeline'], '')
+  continueOnError: true
+
 # test
 - script: |
     set -xe
@@ -182,6 +287,10 @@ steps:
     conda activate $(PYTHON_VERSION)
     cd $(Pipeline.Workspace)
     source ./build/setpaths.sh
+    timings=""
+    if [ -d $(Pipeline.Workspace)/timings ]; then
+      timings="timings=$(Pipeline.Workspace)/timings/timings.csv"
+    fi
     rm -fr tests
     mkdir tests
     cd tests
@@ -200,6 +309,7 @@ steps:
       module=gltbx \
       module=iotbx \
       module=libtbx \
+      module=mmtbx \
       module=rstbx \
       module=scitbx \
       module=crys3d \
@@ -207,14 +317,25 @@ steps:
       module=smtbx \
       module=spotfinder \
       max_retries=2 \
-      nproc=4 || rc=$?
+      nproc=4 \
+      ${timings} || rc=$?
     if [ "$rc" -ne 0 ]; then
       echo "##vso[task.setvariable variable=tests_failed]true"
     fi
     exit $rc
   failOnStderr: false
   displayName: Test
-  retryCountOnTaskFailure: 3
+
+# only runs on master update the test timings
+- publish: $(Pipeline.Workspace)/timings
+  artifact: timings_$(job_name)
+  displayName: Save test timings
+  condition: >
+    and(always(),
+        ne(variables['timings_pipeline'], ''),
+        eq(variables['Build.SourceBranch'], 'refs/heads/master'),
+        ne(variables['Build.Reason'], 'PullRequest'))
+  continueOnError: true
 
 # delete currently failing test
 - script: |

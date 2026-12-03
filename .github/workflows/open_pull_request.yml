@@ -1,0 +1,70 @@
+# Tells a workflow whether it was started by a push that a pull request
+# also tests
+
+name: open_pull_request
+on:
+  workflow_call:
+    outputs:
+      skip:
+        description: "'true' for a push that a pull request also tests"
+        value: ${{ jobs.lookup.outputs.skip }}
+
+jobs:
+  lookup:
+
+    name: Look for a pull request
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.lookup.outputs.skip }}
+    steps:
+
+      - name: Look up the pushed branch and commit
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          skip=false
+          if [ "$GITHUB_EVENT_NAME" = push ] \
+              && [ "$GITHUB_REF_TYPE" = branch ] \
+              && [ "$GITHUB_REF_NAME" != master ]; then
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+            sha="$GITHUB_SHA"
+            mkdir lookup
+            cd lookup
+            git init -q
+            # Open pull requests from the pushed branch of this repository.
+            # A failed lookup counts as none: running twice is better than
+            # not running.
+            if ! numbers=`gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" \
+                -f state=open \
+                -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" \
+                --jq '.[].number'`; then
+              numbers=
+            fi
+            # A pull request runs on its merge commit, whose second parent
+            # is the head that was merged. GitHub renews it a moment after
+            # a push, unless the new head conflicts with the base: then
+            # only the push can run.
+            attempts=0
+            while [ -n "$numbers" ] && [ "$skip" = false ] \
+                && [ "$attempts" -lt 3 ]; do
+              if [ "$attempts" -gt 0 ]; then
+                sleep 10
+              fi
+              attempts=`expr $attempts + 1`
+              for number in $numbers; do
+                if git fetch -q --depth=1 --filter=tree:0 "$url" \
+                    "refs/pull/$number/merge"; then
+                  merged=`git cat-file -p FETCH_HEAD \
+                    | awk '$1 == "parent" {n++; if (n == 2) print $2}'`
+                  if [ "$merged" = "$sha" ]; then
+                    skip=true
+                  fi
+                fi
+              done
+            done
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"

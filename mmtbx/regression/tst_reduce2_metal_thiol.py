@@ -10,6 +10,8 @@ Models: 1BRF (Fe(Cys)4, no proxy), excerpts of 1IU5 (neutron Fe(Cys)4),
 1R27 (MGD dithiolene on Mo), 7PRG (fucose OH on Ca), 3CP5 (heme His), 5DKA
 (Zn(Cys)4, mcl proxies), the Zn-Cys model of tst_add_hydrogen_1 and cases
 built from it, and qrefine's Cu capping model (Cu 0.40 on SG 1.00).
+A selenol bound to a metal is a selenolate by the same rule: 1AA6 Sec A 140
+on Mo (Se-Mo 2.54 A).
 """
 from __future__ import absolute_import, division, print_function
 import os, itertools
@@ -28,6 +30,11 @@ SUPPLIED = ('Supplied thiol H at metal sites: kept as supplied; thiols bound '
   'to metals are usually deprotonated')
 PROXY = '; metal-coordination proxy'
 NO_PROXY = '; no metal-coordination proxy'
+SE_NOT_PLACED = ('Selenol H not placed: the Se is bound to a metal, taken as '
+  'selenolate')
+SE_UNRESOLVED = 'Selenol H placed at metal sites with unresolved protonation'
+SE_SUPPLIED = ('Supplied selenol H at metal sites: kept as supplied; selenols '
+  'bound to metals are usually deprotonated')
 
 m_zn_fixture = """\
 CRYST1  108.910  108.910  108.910  90.00  90.00  90.00 I 4 3 2
@@ -823,6 +830,24 @@ TER
 HETATM   25 ZN    ZN A 301      16.905  -9.935 -11.633  1.00 19.20          ZN
 """
 
+# 1AA6: Sec A 140 and the Mo of its active site (Se-Mo 2.54 A, no proxy)
+m_1aa6_sec = """\
+CRYST1  146.400  146.400   82.700  90.00  90.00  90.00 P 41 21 2
+ATOM   1086  N   SEC A 140      85.657  38.047  28.232  1.00 47.65           N
+ATOM   1087  CA  SEC A 140      84.611  37.715  29.202  1.00 47.80           C
+ATOM   1088  CB  SEC A 140      84.753  36.266  29.631  1.00 47.70           C
+ATOM   1089 SE   SEC A 140      83.466  35.104  29.018  1.00 20.00          SE
+ATOM   1090  C   SEC A 140      85.021  38.548  30.381  1.00 48.78           C
+ATOM   1091  O   SEC A 140      84.297  38.661  31.368  1.00 49.47           O
+TER
+HETATM 5564 MO   4MO A 803      81.460  36.208  27.915  1.00 28.69          MO
+"""
+
+# the same with the Mo moved along Se-Mo to 3.20 A, outside the Se-Mo window
+# (2.19-2.99 A)
+m_1aa6_sec_far = m_1aa6_sec.replace(
+  '81.460  36.208  27.915', '80.941  36.494  27.629')
+
 def run(model_text, prefix, extra_args=()):
   fn_in = prefix + ".pdb"
   fn_out = prefix + "_out.pdb"
@@ -947,8 +972,7 @@ def test_zn_supplied():
   out, desc = run(m_zn_fixture_H_charge, 'tst_reduce2_metal_thiol_zn_qm',
     ['qmready=True'])
   assert len(section(desc, SUPPLIED)) == 1, desc
-  assert drop_hint(desc) == ('remove the H/D first (approach=remove), then '
-    'run qmready=True'), desc
+  assert drop_hint(desc) == 'keep_existing_H=False', desc
   # built H at the same site: not placed (as on HEAD)
   out, desc = run(m_zn_fixture, 'tst_reduce2_metal_thiol_zn', ['approach=add'])
   assert not has(out, 'HG', '48')
@@ -958,6 +982,38 @@ def test_free_cys():
   out, desc = run(m_free_cys, 'tst_reduce2_metal_thiol_free', ['approach=add'])
   assert has(out, 'HG', '48')
   assert NOT_PLACED not in desc and UNRESOLVED not in desc
+
+def test_as():
+  '''As(III) (ARS) in place of the Zn of m_zn_fixture, 2.39 A from SG: no HG,
+  listed'''
+  model = m_zn_fixture.replace(
+    "HETATM   12 ZN    ZN A 102     -44.322 -17.446   8.351  1.00 98.67"
+    "          Zn",
+    "HETATM   12 AS   ARS A 102     -44.322 -17.446   8.351  1.00 98.67"
+    "          As")
+  assert "AS   ARS" in model
+  out, desc = run(model, 'tst_reduce2_metal_thiol_as', ['approach=add'])
+  assert not has(out, 'HG', '48'), out
+  assert len(section(desc, NOT_PLACED)) == 1, desc
+
+def test_linked_as():
+  '''As (ARS) 2.15 A from SG, linked to it by automatic linking (Misc. bond):
+  the link rule removes the HG that the thiol rule keeps, so it is listed
+  neither as placed (As at occupancy 0.40) nor as a supplied HG kept'''
+  zn = ("HETATM   12 ZN    ZN A 102     -44.322 -17.446   8.351  1.00 98.67"
+    "          Zn")
+  for base, occ, args, title in (
+      (m_zn_fixture, "0.40", [], UNRESOLVED),
+      (m_zn_fixture_H, "1.00", ["keep_existing_H=True"], SUPPLIED)):
+    assert zn in base
+    model = base.replace(zn,
+      "HETATM   12 AS   ARS A 102     -44.260 -17.219   8.304  " + occ +
+      " 98.67          As")
+    out, desc = run(model, 'tst_reduce2_metal_thiol_linked_as',
+      ['approach=add'] + args)
+    assert not has(out, 'HG', '48'), out
+    assert 'CYS A 48: HG on SG (Misc. bond)' in desc, desc
+    assert len(section(desc, title)) == 0, desc
 
 def test_occupancy_and_altlocs():
   '''constructed from the Zn-Cys model; per case the expected HG sites and
@@ -1182,12 +1238,108 @@ def test_5dka_place():
   for r in ('37', '40', '57', '60'): assert not has(out, 'HG', r), r
   assert len(section(desc, NOT_PLACED)) == 4, desc
 
+def test_1aa6_selenolate():
+  '''1AA6 Sec A 140 on Mo (2.54 A, no proxy): no HE, with add and place;
+  the selenol section names the site, the thiol section is not used'''
+  for approach in ('add', 'place'):
+    out, desc = run(m_1aa6_sec, 'tst_reduce2_metal_thiol_1aa6_' + approach,
+      ['approach=' + approach])
+    assert not has(out, 'HE', '140'), (approach, out)
+    assert section(desc, SE_NOT_PLACED) == ['  HE  SEC A 140  (SE   SEC A 140 '
+      '- MO   4MO A 803 2.54 A (geometric))'], (approach, desc)
+    assert NOT_PLACED not in desc and SE_UNRESOLVED not in desc, desc
+    lines = desc.split('\n')
+    assert ('Selenol Se bound to a metal, taken as selenolate: 1 H, 1 '
+      'residue') in lines, desc
+    assert "  Listed in full under '%s'." % SE_NOT_PLACED in lines, desc
+
+def test_1aa6_selenol_far():
+  '''the Mo at 3.20 A, outside the window: HE placed, no report (passes on
+  HEAD too)'''
+  out, desc = run(m_1aa6_sec_far, 'tst_reduce2_metal_thiol_1aa6_far',
+    ['approach=add'])
+  assert has(out, 'HE', '140'), out
+  assert 'Selenol' not in desc and NOT_PLACED not in desc, desc
+
+def test_1aa6_supplied_he():
+  '''a supplied HE on the Mo-bound Se is kept and listed, with add
+  keep_existing_H=True and with optimize, as a supplied HG is'''
+  mo = [l for l in m_1aa6_sec.split('\n') if l[17:20] == '4MO']
+  out, desc = run('\n'.join(l for l in m_1aa6_sec.split('\n') if l not in mo),
+    'tst_reduce2_metal_thiol_1aa6_nomo', ['approach=place'])
+  assert has(out, 'HE', '140'), out
+  supplied = '\n'.join([l for l in out.split('\n') if not l.startswith('END')]
+    + mo)
+  for args, hint in ((['approach=add', 'keep_existing_H=True'],
+                      'keep_existing_H=False'),
+                     (['approach=optimize'],
+                      'approach=add keep_existing_H=False')):
+    out, desc = run(supplied, 'tst_reduce2_metal_thiol_1aa6_supplied_' +
+      args[0][len('approach='):], args)
+    assert has(out, 'HE', '140'), (args, out)
+    listed = section(desc, SE_SUPPLIED)
+    assert len(listed) == 1 and listed[0].startswith('  HE  SEC A 140  (SE   '
+      'SEC A 140 - MO   4MO A 803 2.54 A (geometric))') and \
+      listed[0].endswith(NO_PROXY), (args, listed)
+    assert drop_hint(desc) == hint, (args, desc)
+    assert SE_NOT_PLACED not in desc and SUPPLIED not in desc, (args, desc)
+
+def as_d(model_text, name, resseq):
+  '''the H name of residue resseq renamed to D (name and element)'''
+  out = []
+  for l in model_text.split('\n'):
+    if l.startswith(('ATOM', 'HETATM')) and l[12:16].strip() == name and \
+       l[22:26].strip() == resseq:
+      l = l[:12] + l[12:16].replace('H', 'D', 1) + l[16:76] + ' D' + l[78:]
+    out.append(l)
+  return '\n'.join(out)
+
+def test_supplied_d_names():
+  '''a supplied D at a metal site is listed under the name or names it has
+  in the written model (the lists were made from the H-only working model:
+  HE for DE, HG for DG): one D, and an H/D pair in two altloc groups'''
+  mo = [l for l in m_1aa6_sec.split('\n') if l[17:20] == '4MO']
+  out, desc = run('\n'.join(l for l in m_1aa6_sec.split('\n') if l not in mo),
+    'tst_reduce2_metal_thiol_1aa6_nomo_d', ['approach=place'])
+  supplied = as_d('\n'.join([l for l in out.split('\n')
+    if not l.startswith('END')] + mo), 'HE', '140')
+  assert ' DE  SEC A 140' in supplied, supplied
+  for args in (['approach=add', 'keep_existing_H=True'], ['approach=optimize']):
+    out, desc = run(supplied, 'tst_reduce2_metal_thiol_1aa6_supplied_d_' +
+      args[0][len('approach='):], args + ['neutron_option=all_d'])
+    assert has(out, 'DE', '140') and not has(out, 'HE', '140'), (args, out)
+    listed = section(desc, SE_SUPPLIED)
+    assert len(listed) == 1 and listed[0].startswith('  DE  SEC A 140  (SE   '
+      'SEC A 140 - MO   4MO A 803 2.54 A (geometric))'), (args, listed)
+  for args in (['approach=add', 'keep_existing_H=True'], ['approach=optimize']):
+    prefix = 'tst_reduce2_metal_thiol_zn_d_names_' + args[0][len('approach='):]
+    # all_d: one D
+    out, desc = run(m_zn_fixture_D, prefix, args + ['neutron_option=all_d'])
+    assert has(out, 'DG', '48') and not has(out, 'HG', '48'), (args, out)
+    listed = section(desc, SUPPLIED)
+    assert len(listed) == 1 and listed[0].startswith('  DG  CYS A  48  (SG  '
+      'CYS A  48 - ZN ') and listed[0].endswith(PROXY), (args, listed)
+    # hd_and_h: the exchangeable HG is written as an H/D pair, both listed
+    out, desc = run(m_zn_fixture_D, prefix, args + ['neutron_option=hd_and_h'])
+    assert has(out, 'HG', '48', 'A') and has(out, 'DG', '48', 'B'), (args, out)
+    listed = section(desc, SUPPLIED)
+    assert len(listed) == 1 and listed[0].startswith('  HG ACYS A  48 and '
+      'DG BCYS A  48  (SG  CYS A  48 - ZN ') and listed[0].endswith(PROXY), \
+      (args, listed)
+    # H input, no neutron option: as before
+    out, desc = run(m_zn_fixture_H, prefix, args)
+    listed = section(desc, SUPPLIED)
+    assert len(listed) == 1 and listed[0].startswith('  HG  CYS A  48  (SG  '
+      'CYS A  48 - ZN '), (args, listed)
+
 if __name__ == "__main__":
   test_1brf()
   test_1iu5()
   test_1r27_mgd()
   test_zn_supplied()
   test_free_cys()
+  test_as()
+  test_linked_as()
   test_occupancy_and_altlocs()
   test_cu_capping()
   test_cell_boundary()
@@ -1201,4 +1353,8 @@ if __name__ == "__main__":
   test_ser_og_coordination_proxy()
   test_3cp5_heme_his()
   test_5dka_place()
+  test_1aa6_selenolate()
+  test_1aa6_selenol_far()
+  test_1aa6_supplied_he()
+  test_supplied_d_names()
   print("OK")

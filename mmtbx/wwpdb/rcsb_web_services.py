@@ -94,6 +94,9 @@ def post_query(query_json=None, xray_only=True, d_max=None, d_min=None,
 
   Returns:
       list: PDB ids
+
+  Raises:
+      requests.exceptions.HTTPError: RCSB answered with a server error (5xx).
   """
   if query_json is None:
     query_json = {
@@ -175,6 +178,9 @@ def post_query(query_json=None, xray_only=True, d_max=None, d_min=None,
       r_json = r.json()
       # print(json.dumps(r_json, indent=4))
       res_ids = r_json["result_set"]
+    elif r.status_code >= 500:
+      # a server failure is not "nothing found": do not return []
+      r.raise_for_status()
     attempt_number += 1
   return res_ids
 

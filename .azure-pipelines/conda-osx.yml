@@ -7,38 +7,43 @@
 #   vmImage: [10, 14]  # macOs version
 #   xcode_version: [11, 3, 1]  # xCode version
 #   modules: <modules artifact name>
-#   timeoutInMinutes: <job timeout, default 180>
+#   timeoutInMinutes: <job timeout, default 240>
 #   template: <build template file>
 #   prefix: <build artifact prefix>
+#   python_versions: <list of py311 ... py314 to test, default all>
 
 jobs:
 - job: ${{ format('{0}_{1}', format('macOS_{0}', join('_', parameters.vmImage)), format('xcode_{0}', join('_', parameters.xcode_version)) ) }}
   pool:
     vmImage: ${{ format('macOS-{0}', join('.', parameters.vmImage)) }}
-  timeoutInMinutes: ${{ coalesce(parameters.timeoutInMinutes, 180) }}
+  timeoutInMinutes: ${{ coalesce(parameters.timeoutInMinutes, 240) }}
   strategy:
     maxParallel: 2
     matrix:
-      python3.11:
-        CONDA: MacOSX
-        OS: osx-64
-        PYTHON_VERSION: py311
-        MODULES: ${{ parameters.modules }}
-      python3.12:
-        CONDA: MacOSX
-        OS: osx-64
-        PYTHON_VERSION: py312
-        MODULES: ${{ parameters.modules }}
-      python3.13:
-        CONDA: MacOSX
-        OS: osx-64
-        PYTHON_VERSION: py313
-        MODULES: ${{ parameters.modules }}
-      python3.14:
-        CONDA: MacOSX
-        OS: osx-64
-        PYTHON_VERSION: py314
-        MODULES: ${{ parameters.modules }}
+      ${{ if or(not(parameters.python_versions), containsValue(parameters.python_versions, 'py311')) }}:
+        python3.11:
+          CONDA: MacOSX
+          OS: osx-64
+          PYTHON_VERSION: py311
+          MODULES: ${{ parameters.modules }}
+      ${{ if or(not(parameters.python_versions), containsValue(parameters.python_versions, 'py312')) }}:
+        python3.12:
+          CONDA: MacOSX
+          OS: osx-64
+          PYTHON_VERSION: py312
+          MODULES: ${{ parameters.modules }}
+      ${{ if or(not(parameters.python_versions), containsValue(parameters.python_versions, 'py313')) }}:
+        python3.13:
+          CONDA: MacOSX
+          OS: osx-64
+          PYTHON_VERSION: py313
+          MODULES: ${{ parameters.modules }}
+      ${{ if or(not(parameters.python_versions), containsValue(parameters.python_versions, 'py314')) }}:
+        python3.14:
+          CONDA: MacOSX
+          OS: osx-64
+          PYTHON_VERSION: py314
+          MODULES: ${{ parameters.modules }}
 
   variables:
     - name: artifact_name
@@ -66,14 +71,6 @@ jobs:
       echo "Selecting Xcode version ${{ join('.', parameters.xcode_version) }}"
       sudo xcode-select --switch /Applications/Xcode_${{ join('.', parameters.xcode_version) }}.app/Contents/Developer
     displayName: Select Xcode version
-
-  # - script: |
-  #     echo "Removing homebrew from Azure to avoid conflicts."
-  #     curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/uninstall.sh > ~/uninstall_homebrew
-  #     chmod +x ~/uninstall_homebrew
-  #     ~/uninstall_homebrew -f -q
-  #     rm ~/uninstall_homebrew
-  #   displayName: Remove homebrew
 
   # download daily cached build directory for builds
   # always do builds from scratch for "Update build cache" on Saturday night (Pacific)

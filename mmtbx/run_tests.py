@@ -102,6 +102,8 @@ general_tests = [
   "$D/regression/model/tst_model_mtrix.py",
   "$D/regression/model/tst_model_ncs.py",
   "$D/regression/model/tst_model_2.py",
+  "$D/regression/model/tst_model_restraints_scale.py",
+  "$D/regression/tst_geo_vs_map.py",
   "$D/regression/model/tst_model_biomt_mtrix.py",
   "$D/regression/model/tst_model_biomt_mtrix_2.py",
   "$D/regression/model/tst_model_neutralize_scatterers.py",
@@ -175,6 +177,8 @@ general_tests = [
   # monomer library
   "$D/monomer_library/tst_rna_sugar_pucker_analysis.py",
   "$D/monomer_library/tst_cif_types.py",
+  "$D/regression/tst_monomer_library_terminal_nh3.py",
+  "$D/regression/tst_where_is_that_cif_file.py",
   "$D/monomer_library/tst_motif.py",
   "$D/monomer_library/tst_cif_triage.py",
   "$D/monomer_library/tst_rotamer_utils.py",
@@ -270,6 +274,7 @@ general_tests = [
   "$D/bulk_solvent/tst_aniso_scaler.py",
   "$D/bulk_solvent/tst_kb_sol_u_star_fd.py",
   "$D/bulk_solvent/tst_mosaic.py",
+  "$D/bulk_solvent/tst_squeeze.py",
   #
   "$D/invariant_domain.py",
   # restraints
@@ -309,6 +314,9 @@ general_tests = [
   # real-space tools
   "$D/refinement/real_space/tst_aa_residue_axes_and_clusters.py",
   "$D/refinement/real_space/tst_fit_residue_full_sampling.py",
+  "$D/refinement/real_space/tst_fit_residue_rotamer_class.py",
+  "$D/refinement/real_space/tst_fit_residues_neighbors.py",
+  "$D/refinement/real_space/tst_fit_ext_angles.py",
   "$D/refinement/real_space/tst_fit_residue_0.py",
   "$D/refinement/real_space/tst_backrub_move.py",
   "$D/refinement/real_space/tst_fit_residue_0H.py",
@@ -332,11 +340,17 @@ general_tests = [
   "$D/refinement/real_space/tst_individual_sites_1.py",
   "$D/refinement/real_space/tst_individual_sites_2.py",
   "$D/refinement/real_space/tst_individual_sites_3.py",
+  "$D/refinement/real_space/tst_individual_sites_shifts.py",
   "$D/refinement/real_space/tst_monitor.py",
   "$D/refinement/real_space/tst_rigid_body.py",
+  "$D/refinement/real_space/tst_rigid_body_groups.py",
   "$D/refinement/real_space/tst_weight.py",
+  "$D/refinement/real_space/tst_occupancy.py",
+  "$D/refinement/real_space/tst_adp.py",
+  "$D/refinement/real_space/tst_adp_occupancy_recovery.py",
   #
   "$D/idealized_aa_residues/tst.py",
+  "$D/idealized_aa_residues/tst_rotamer_manager.py",
   #
   "$D/regression/tst_validation_summary.py",
   "$D/regression/tst_maps_misc.py",
@@ -352,6 +366,7 @@ general_tests = [
   "$D/regression/tst_dynamics_cli.py",
   "$D/ligands/tst_xtal_screens.py",
   "$D/ligands/tst_ready_set_utils.py",
+  "$D/regression/tst_electrons_bond_index.py",
   "$D/regression/tst_mtz2map.py",
   # ringer
   "$D/regression/tst_ringer.py",
@@ -397,6 +412,7 @@ general_tests = [
   "$D/regression/tst_cif_as_mtz_wavelengths.py",
   "$D/building/tst_extend_sidechains.py",
   "$D/building/tst_extend_sidechains_2.py",
+  "$D/building/tst_split_into_conformers.py",
   # alt confs
   "$D/disorder/tst.py",
   "$D/disorder/tst_backbone.py",
@@ -417,6 +433,11 @@ general_tests = [
   "$D/regression/ncs/tst_minimization_ncs_constraints2.py",
   "$D/regression/ncs/tst_minimization_ncs_constraints3.py",
   "$D/regression/ncs/tst_minimization_ncs_constraints_real_space.py",
+  "$D/regression/ncs/tst_real_space_target_ncs.py",
+  "$D/regression/tst_replace_site_symmetry.py",
+  "$D/regression/tst_grm_plain_pair_sym_table.py",
+  "$D/regression/tst_scattering_table_in_box.py",
+  "$D/regression/tst_geometry_statistics_nproc.py",
   "$D/monomer_library/tst_correct_hydrogens.py",
   "$D/monomer_library/tst_deuterium_terminii.py",
   # automatic linking
@@ -445,6 +466,7 @@ general_tests = [
   "$D/regression/tst_validate_ligands_4.py",
   "$D/regression/tst_validate_ligands_5.py",
   "$D/regression/tst_ligand_interactions.py",
+  "$D/regression/tst_rdkit_utils_ccd_reader.py",
   "$D/regression/tst_rdkit_utils_fragmentation.py",
   "$D/regression/tst_rdkit_utils_molecule.py",
   #
@@ -480,6 +502,10 @@ general_tests = [
   "$D/regression/tst_cc_star.py",
   "$D/regression/tst_reduce_cryoem_resolution.py", # TODO move to maptbx?
   "$D/regression/tst_fmodel_2.py",
+  "$D/regression/tst_fmodel_mosaic.py",
+  "$D/regression/tst_fmodel_squeeze.py",
+  "$D/regression/tst_squeeze_programs.py",
+  "$D/regression/tst_mosaic_programs.py",
   "$D/regression/tst_rigid_bond_test.py",
   "$D/validation/regression/tst_cablam.py",
   "$D/validation/regression/tst_barbed_wire_analysis.py",
@@ -531,10 +557,12 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_no_symmetry.py",
   "$D/regression/tst_reduce2_qmready_charge.py",
   "$D/regression/tst_reduce2_qmready_clash.py",
+  "$D/regression/tst_reduce2_qmready_keep_h.py",
   "$D/regression/tst_reduce2_qmready_regularize.py",
   "$D/regression/tst_reduce2_symmetry_optimizer.py",
   "$D/regression/tst_reduce2_capping.py",
   "$D/regression/tst_reduce2_altloc_completion.py",
+  "$D/regression/tst_reduce2_microheterogeneity.py",
   "$D/regression/tst_reduce2_altloc_charge.py",
   "$D/regression/tst_reduce2_his_charges.py",
   "$D/regression/tst_reduce2_his_charges_optimizer.py",
@@ -547,6 +575,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_blank_chain.py",
   "$D/regression/tst_reduce2_his_no_h.py",
   "$D/regression/tst_reduce2_near_acceptor.py",
+  "$D/regression/tst_reduce2_missing_restraints.py",
   "$D/regression/tst_reduce2_model_id.py",
   "$D/regression/tst_reduce2_peak_memory.py",
   "$D/regression/tst_reduce2_place.py",
@@ -559,6 +588,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_metal_amine_supplied.py",
   "$D/regression/tst_reduce2_optimizer_conformers.py",
   "$D/regression/tst_reduce2_altloc_deletions.py",
+  "$D/regression/tst_reduce2_pass_environment.py",
   "$D/regression/tst_reduce2_his_acceptor.py",
   "$D/regression/tst_reduce2_output_files.py",
   "$D/regression/tst_reduce2_returned_model.py",
@@ -586,8 +616,10 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_clique_polish.py",
   "$D/regression/tst_reduce2_clique_limits.py",
   "$D/regression/tst_reduce2_optimizer_release.py",
+  "$D/regression/tst_reduce2_remove_blank_element.py",
   "$D/regression/tst_reduce2_report_renaming.py",
   "$D/regression/tst_reduce2_blank_parent_split.py",
+  "$D/regression/tst_reduce2_cross_letter_links.py",
   "$D/regression/tst_reduce2_nh2_names.py",
   "$D/regression/tst_reduce2_amide_h_sides.py",
   "$D/regression/tst_reduce2_water_h.py",
@@ -597,6 +629,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_amine_nh2.py",
   "$D/regression/tst_reduce2_free_form_h.py",
   "$D/regression/tst_reduce2_chain_start_ligands.py",
+  "$D/regression/tst_reduce2_terminal_nh3.py",
   "$D/regression/tst_reduce2_metal_neutral_nh2.py",
   "$D/regression/tst_altloc_chain_break.py",
   "$D/regression/ncs/tst_geometry_minimization_ncs_constraints.py",
@@ -607,6 +640,7 @@ molprobity_tests = [
   "$D/validation/regression/tst_cbetadev_05.py",
   "$D/validation/regression/tst_cbetadev_06.py",
   "$D/validation/regression/tst_cbetadev_07.py",
+  "$D/validation/regression/tst_cbetadev_08.py",
   "$D/validation/regression/tst_cbetadev_mahalanobis.py",
   "$D/validation/regression/tst_cbd_utils.py",
   "$D/validation/regression/tst_undowser.py",
@@ -643,6 +677,8 @@ else:
 tst_list_expected_failures = [
   "$D/monomer_library/tst_pdb_interpretation_2.py",
   "$D/monomer_library/tst_pdb_interpretation_4.py",
+  # an atom shared by the residues of a microheterogeneity site (1ejg 22)
+  "$D/monomer_library/tst_pdb_interpretation_microheterogeneity.py",
   ]
 
 def run():

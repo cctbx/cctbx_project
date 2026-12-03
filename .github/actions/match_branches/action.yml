@@ -1,0 +1,52 @@
+# For a change that spans repositories: checks out the branch being tested in
+# every other repository in ./modules whose origin has a branch of the same
+# name. On Windows the repositories were cloned on Linux, so keep the line
+# endings and ignore the file modes.
+
+name: match_branches
+description: Check out the tested branch in the other repositories that have it
+
+runs:
+  using: composite
+  steps:
+
+    - name: Check out matching branches
+      shell: bash
+      run: |
+        set -xe
+        # the branch of the pull request, or else the pushed branch
+        branch=${GITHUB_HEAD_REF:-$GITHUB_REF}
+        branch=${branch#refs/heads/}
+        case "$branch" in
+          master|refs/*) echo "nothing to check out"; exit 0;;
+        esac
+        cd ./modules
+        ref="refs/heads/$branch"
+        for d in */ chem_data/geostd/; do
+          d=${d%/}
+          if [ ! -e "$d/.git" ]; then
+            continue
+          fi
+          # pyDiSCaMB stays at its pinned commit for now
+          case "$d" in
+            cctbx_project|pyDiSCaMB) continue;;
+          esac
+          # a failed lookup stops the build, which would otherwise test the
+          # default branch
+          if ! refs=`git -C "$d" ls-remote origin "$ref"`; then
+            echo "$d: could not look up $branch at origin"
+            exit 1
+          fi
+          # the pattern also matches refs that only end like this one, a tag
+          # for example: go on only if origin has the branch itself
+          if ! printf '%s\n' "$refs" | cut -f 2 | grep -qxF "$ref"; then
+            continue
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            git -C "$d" config core.autocrlf false
+            git -C "$d" config core.fileMode false
+          fi
+          git -C "$d" fetch origin "$ref"
+          git -C "$d" checkout --force -B "$branch" FETCH_HEAD
+          echo "$d: checked out $branch"
+        done

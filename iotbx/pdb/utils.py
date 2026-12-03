@@ -179,22 +179,22 @@ def label_asym_id_from_index(index, maximum_length=4):
 
   Raises
   ------
+  TypeError
+    If index or maximum_length is not an integer.
   IndexError
-    If index is negative or past the last id of maximum_length characters.
+    If index is negative or past the last id of maximum_length characters,
+    or maximum_length is negative, or either is too large for C++.
   """
-  if index < 0:
-    raise IndexError("label_asym_id index out of range: %d" % index)
-  j = index
-  for length in range(1, maximum_length+1):
-    n = 26**length
-    if j < n:
-      chars = []
-      for _ in range(length):
-        j, r = divmod(j, 26)
-        chars.append(string.ascii_uppercase[r])
-      return "".join(reversed(chars))
-    j -= n
-  raise IndexError("label_asym_id index out of range: %d" % index)
+  import operator
+  from iotbx.pdb import ext
+  index = operator.index(index)
+  maximum_length = operator.index(maximum_length)
+  try:
+    return ext._label_asym_id_from_index(index, maximum_length)
+  except OverflowError:
+    # an argument outside the unsigned C++ types
+    raise IndexError("label_asym_id index %d or maximum_length %d out of "
+      "range" % (index, maximum_length)) from None
 
 def tst_get_input_model_file_name_from_params():
   from libtbx import group_args

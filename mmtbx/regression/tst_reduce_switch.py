@@ -262,7 +262,7 @@ def test_flip_nqh_use_ncs_without_groups_reduce2():
   """use_ncs=True on a model with no NCS groups falls back to a whole-model flip
   (get_master_selection is not consulted) and still flips a backwards ASN, atom-
   preservingly. The NCS master-flip + multiply_ncs propagation itself is covered
-  end-to-end by real_space_refine tst_73."""
+  end-to-end by real_space_refine tst_070."""
   import os, re, libtbx.load_env
   from io import StringIO
   p = libtbx.env.find_in_repositories(
@@ -288,24 +288,34 @@ def test_flip_nqh_use_ncs_without_groups_reduce2():
     reduce_switch.USE_OLD_REDUCE = saved
   print("test_flip_nqh_use_ncs_without_groups_reduce2 OK")
 
-def test_clash_none_when_no_h_reduce2():
-  """Under reduce2 (USE_OLD_REDUCE=False), geometry clash() is a NON-ADDING
-  observer: an H-less model yields score=None (no reduce1 force-add), and
-  mp_score()/show() tolerate the None instead of raising."""
+def test_clash_no_h_reduce2():
+  """Under reduce2 (USE_OLD_REDUCE=False), geometry clash() of an H-less model
+  is scored on a temporary copy with H added by reduce2: there is a number,
+  and the model itself gets no H."""
   saved = reduce_switch.USE_OLD_REDUCE
   try:
     reduce_switch.USE_OLD_REDUCE = False
     model = model_from_str(pdb_str)                    # no hydrogens
     model.process(make_restraints=True)
-    gs = model.geometry_statistics(use_hydrogens=True) # keep H (there are none)
-    c = gs.clash()
-    assert c.score is None, c.score
-    assert c.clashes is None, c.clashes
-    assert gs.mp_score() is None, gs.mp_score()
-    gs.show(log=null_out())                            # must not raise on None
+    n_atoms = model.get_number_of_atoms()
+    for use_hydrogens in [True, False]:
+      gs = model.geometry_statistics(use_hydrogens=use_hydrogens)
+      c = gs.clash()
+      assert c.score is not None
+      assert c.clashes is not None
+      assert gs.mp_score() is not None
+      gs.show(log=null_out())
+    assert not model.has_hd()
+    assert model.get_number_of_atoms() == n_atoms
+    # nothing to add H to (statistics without H of a model of H only)
+    from scitbx.array_family import flex
+    empty = model.get_hierarchy().select(flex.bool(n_atoms, False))
+    assert reduce_switch.hierarchy_with_hydrogens(
+      pdb_hierarchy    = empty,
+      crystal_symmetry = model.crystal_symmetry()).atoms_size() == 0
   finally:
     reduce_switch.USE_OLD_REDUCE = saved
-  print("test_clash_none_when_no_h_reduce2 OK")
+  print("test_clash_no_h_reduce2 OK")
 
 def test_clash_scores_existing_h_reduce2():
   """Under reduce2, an H-bearing model still gets a real (non-None) clashscore:
@@ -735,7 +745,7 @@ if __name__ == "__main__":
   test_get_nqh_flips_detects_flip()
   test_clashscore2_delegates()
   test_clashscore2_ignore_missing_restraints()
-  test_clash_none_when_no_h_reduce2()
+  test_clash_no_h_reduce2()
   test_clash_scores_existing_h_reduce2()
   test_flip_nqh_skips_h_less_model_reduce2()
   test_flip_nqh_applies_reduce2_flip()

@@ -4,6 +4,7 @@ import sys, time
 from libtbx.utils import Sorry
 import mmtbx.model
 import mmtbx.monomer_library.server
+from mmtbx.monomer_library import terminal_nh3
 import iotbx.pdb
 import boost_adaptbx.boost.python as bp
 from libtbx.utils import null_out
@@ -19,10 +20,12 @@ from cctbx.maptbx.box import shift_and_box_model
 # residue part of hd_exchange.site_key(), for the log of renamed input H
 from mmtbx.hydrogens.hd_exchange import residue_part, residue_parts
 from mmtbx.hydrogens.hd_exchange import normalized_name, rename_entry
+from mmtbx.hydrogens.hd_exchange import _conformer_occupancy
 import math
 import itertools
 from cctbx import crystal
 from cctbx import sgtbx
+from cctbx.eltbx import chemical_elements
 from cctbx.eltbx import covalent_radii
 
 ext = bp.import_ext("cctbx_geometry_restraints_ext")
@@ -610,6 +613,41 @@ no atom named 'H2' (e.g. 9FZ uses H3/H4).
 # metals do not count as bonded to N (coordination, not a covalent bond)
 nonmetals = ('C', 'N', 'O', 'S', 'P', 'SE', 'B', 'SI', 'F', 'CL', 'BR', 'I')
 
+def split_terminal_nh3_names(hierarchy, mon_lib_srv):
+  '''
+  Termini at a blank N whose supplied H/D carry a computed terminal_nh3
+  name (0A0 HN3/DN3) in some conformers and not in others: pdb_interpretation
+  then gives the shared N the NH3 type in one conformer and the
+  dictionary's in another, and stops on conflicting types. Per residue the
+  blank N's PDB label columns and a line naming the conformers; [] if none.
+  '''
+  result = []
+  for rg in hierarchy.residue_groups():
+    ags = rg.atom_groups()
+    blank = [ag for ag in ags if ag.altloc == '']
+    alts = [ag for ag in ags if ag.altloc != '']
+    n = [b.get_atom('N') for b in blank if b.get_atom('N')]
+    if not alts or not n: continue
+    with_name, without = [], []
+    for ag in alts:
+      try:
+        mon = mon_lib_srv.get_comp_comp_id_direct(ag.resname.strip())
+      except Exception:
+        mon = None
+      if mon is None or not terminal_nh3.applies(mon): continue
+      extra = set(terminal_nh3.extra_h_names(mon) or [])
+      names = set(a.name.strip().upper() for g in blank + [ag]
+        for a in g.atoms())
+      names.update('H' + x[1:] for x in list(names) if x[:1] == 'D')
+      (with_name if names & extra else without).append(ag.altloc)
+    if with_name and without:
+      result.append((n[0].pdb_label_columns(), 'N %s %s %s: computed '
+        'terminal name supplied in conformer %s, not in %s' % (
+        alts[0].resname.strip(), rg.parent().id.strip(),
+        rg.resseq.strip() + rg.icode.strip(), ', '.join(with_name),
+        ', '.join(without))))
+  return result
+
 def _blank_amide_group(rg, prev_rg):
   '''
   The blank atom group of rg if its amide H depends on no split atom: N and
@@ -912,6 +950,36 @@ def _dictionary_h_on_n(ag, mon_lib_srv):
       return 'N' in (b.atom_id_1, b.atom_id_2)
   return True
 
+def ccd_entry_status(resname):
+  '''
+  For a residue name that mon_lib_query() found no restraints for: what the
+  CCD has. Call it after mon_lib_query(), which fills the reader's message.
+  :return: group_args(has_entry, n_h (H/D in the entry's atom list; None
+  without an entry, or if the list cannot be counted or has an atom of
+  unknown element), error (the CCD reader's message, or None)).
+  '''
+  import os
+  from mmtbx.chemical_components import get_cif_filename, get_cif_dictionary
+  # not imported here: without RDKit there is no reader and no message
+  rdkit_utils = sys.modules.get('mmtbx.ligands.rdkit_utils')
+  filename = get_cif_filename(resname)
+  if not filename or not os.path.isfile(filename):
+    return group_args(has_entry=False, n_h=None, error=None)
+  try:
+    atoms = get_cif_dictionary(resname)['_chem_comp_atom']
+    n_h = len([a for a in atoms if a.type_symbol.upper() in ('H', 'D')])
+    if not atoms or [a for a in atoms if a.type_symbol in ('?', '.')]:
+      n_h = None
+  except Exception: n_h = None
+  return group_args(has_entry=True, n_h=n_h, error=None if rdkit_utils is None
+    else rdkit_utils.ccd_read_errors.get(resname))
+
+def ccd_not_usable_text(status):
+  '''"the CCD entry could not be used[: reader's message]"'''
+  text = 'the CCD entry could not be used'
+  if status.error: text += ': ' + status.error
+  return text
+
 def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry=True):
   # if get_class(residue.resname) in ['common_rna_dna']:
   #   md = get_h_restraints(residue.resname)
@@ -1202,36 +1270,31 @@ def get_output_crystal_symmetry(model):
   return crystal.symmetry((1, 1, 1, 90, 90, 90), 'P 1')
 
 # ==============================================================================
-# H on atoms bound to metals: thiols (A4), backbone amide N and T/U N3 (A5)
+# H on atoms bound to metals: thiols and selenols (A4), backbone amide N and
+# T/U N3 (A5)
 
-# alkali, alkaline earth, transition metals (Zn, Cd, Hg named), lanthanides,
-# actinides, Al Ga In Sn Tl Pb Bi; not B Si Ge As Sb Te. Membership makes an
-# atom a coordination candidate only. Left out: Rf-Cn and Fm-Lr, which never
-# occur in models, and Sg/No would match atom names when the element is
-# guessed from the name.
-METAL_ELEMENTS = frozenset((
-  'LI NA K RB CS FR BE MG CA SR BA RA '
-  'SC TI V CR MN FE CO NI CU ZN Y ZR NB MO TC RU RH PD AG CD '
-  'HF TA W RE OS IR PT AU HG '
-  'LA CE PR ND PM SM EU GD TB DY HO ER TM YB LU '
-  'AC TH PA U NP PU AM CM BK CF ES '
-  'AL GA IN SN TL PB BI').split())
+# The metals, and As and Sb, which bind Cys thiolate as As(III) and Sb(III).
+# Membership makes an atom a coordination candidate only.
+METAL_ELEMENTS = chemical_elements.metals_upper_set() | frozenset(('AS', 'SB'))
 
 # N-H next to these: alkali and alkaline-earth contacts are mostly ionic, with
-# no evidence for deprotonation (A5)
+# no evidence for deprotonation (A5); As and Sb do not count for N-H
 NH_METAL_ELEMENTS = METAL_ELEMENTS - frozenset(
-  'LI NA K RB CS FR BE MG CA SR BA RA'.split())
+  'LI NA K RB CS FR BE MG CA SR BA RA AS SB'.split())
 
 # images of one metal atom closer than this are one metal site
 METAL_SITE_IMAGE_DISTANCE = 2.0
 
 # X-metal window around the sum of the cctbx covalent radii (provisional: it
 # covers every S- and N-metal contact of the A4 B0 and A5 models; Ni, Co,
-# Cd, Hg untested for S)
+# Cd, Hg untested for S). Se: Se-Mo 2.19-2.99, Se-W 2.27-3.07 A; Sec in
+# formate dehydrogenases 2.41-2.59 A
 THIOL_METAL_WINDOW = (-0.55, 0.25)
 
 THIOL_H_SUPPLIED_NOTE = ('kept as supplied; thiols bound to metals are usually '
   'deprotonated')
+SELENOL_H_SUPPLIED_NOTE = ('kept as supplied; selenols bound to metals are '
+  'usually deprotonated')
 
 METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N and '
   'thymine/uracil N3 bound to metals are usually deprotonated')
@@ -1554,17 +1617,35 @@ class thiol_metal_sites(metal_h_sites):
   '''
   covered = 'thiolate'
   state = 'thiol'
+  element = 'S'
 
   def _candidates(self, atoms, elements, heavy, h_on):
     candidates = []
     for i_s, hs in h_on.items():
-      if elements[i_s] != 'S': continue
+      if elements[i_s] != self.element: continue
       for i_h in hs:
         nb = set((atoms[j].parent().parent().memory_id(), atoms[j].name)
                  for j in heavy.get(i_s, [])
                  if _compatible(atoms[j], atoms[i_h]))
         if len(nb) == 1: candidates.append((i_s, i_h, True))
     return candidates
+
+class selenol_metal_sites(thiol_metal_sites):
+  '''
+  Selenols bound to metals: as thiol_metal_sites, for an Se that carries an
+  H in the bond restraints (Sec SE, not MSE's). Covered: selenolate.
+  '''
+  covered = 'selenolate'
+  state = 'selenol'
+  element = 'SE'
+
+def has_selenium(hierarchy):
+  '''
+  Whether the model has an Se: without one, selenol_metal_sites() finds
+  nothing. Not narrower: placement checks before riding H gives new H their
+  coordinates.
+  '''
+  return any(_atom_element(a) == 'SE' for a in hierarchy.atoms())
 
 def residue_is_amino_acid(resname, mon_lib_srv):
   '''
@@ -2031,16 +2112,16 @@ def supplied_metal_h(sites, is_supplied):
   on judged sites with a counted metal; connectivity: whether the parent
   has a metal-coordination proxy.
   '''
-  result = []
-  for site in sites.h_sites:
-    if site.verdict == 'not counted': continue
-    h = sites.atoms[site.i_h]
-    if not is_supplied(h): continue
-    result.append((_atom_label(h),
-      '; '.join(sites.contact_text(c) for c in site.contacts),
-      'metal-coordination proxy' if site.proxy else
-      'no metal-coordination proxy'))
-  return result
+  return [supplied_metal_h_entry(sites, site) for site in sites.h_sites
+          if site.verdict != 'not counted' and
+            is_supplied(sites.atoms[site.i_h])]
+
+def supplied_metal_h_entry(sites, site):
+  '''(H label, contacts, connectivity) of the H of a judged site.'''
+  return (_atom_label(sites.atoms[site.i_h]),
+    '; '.join(sites.contact_text(c) for c in site.contacts),
+    'metal-coordination proxy' if site.proxy else
+    'no metal-coordination proxy')
 
 def reported_metal_h(sites):
   '''
@@ -2113,6 +2194,17 @@ def metal_thiol_text(not_placed=(), unresolved=(), supplied=(), hint=None):
     supplied = 'Supplied thiol H at metal sites: %s' % THIOL_H_SUPPLIED_NOTE),
     not_placed, unresolved, supplied, hint)
 
+def metal_selenol_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  metal_thiol_text() for selenols bound to metals (selenol_metal_sites).
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_SELENOL_NOT_PLACED,
+    unresolved = 'Selenol H placed at metal sites with unresolved protonation',
+    supplied = 'Supplied selenol H at metal sites: %s' %
+      SELENOL_H_SUPPLIED_NOTE),
+    not_placed, unresolved, supplied, hint)
+
 def metal_nh_text(not_placed=(), unresolved=(), supplied=(), reported=(),
                   hint=None):
   '''
@@ -2167,8 +2259,9 @@ def metal_amine_text(converted=(), unresolved=(), supplied=(),
 # cause (a key of NOT_PLACED_CAUSES) and detail (the link type, a metal
 # contact, ...). Every H placement adds and then removes has exactly one.
 # Two causes are records but not counted in the total of H not placed:
-#  - no_dictionary: one record per residue and conformer, h_name '', counted
-#    as residues not assessed;
+#  - no_dictionary, ccd_not_usable: one record per residue and conformer,
+#    h_name '', counted as residues not assessed; what: the text that stands
+#    for the H ('all H' if None);
 #  - letters_differ: the H is placed, once instead of once per conformer of
 #    its covalent partner; listed under its own heading.
 # Not records: the rules (place_hydrogens.not_placed_rules), stated with a
@@ -2184,6 +2277,8 @@ def metal_amine_text(converted=(), unresolved=(), supplied=(),
 # The section titles of the texts that list some causes with their contacts
 METAL_THIOL_NOT_PLACED = ('Thiol H not placed: the S is bound to a metal, '
   'taken as thiolate')
+METAL_SELENOL_NOT_PLACED = ('Selenol H not placed: the Se is bound to a '
+  'metal, taken as selenolate')
 METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N or thymine/uracil '
   'N3 bound to a metal, taken as deprotonated')
 # a neutral NH2 (orient_metal_bound_neutral_nh2()) with a metal of
@@ -2213,12 +2308,17 @@ def na_gap_title(n):
 # assessed: False for residues without a dictionary
 NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
                                 placed=(k in ('letters_differ', 'lone_parent')),
-                                assessed=(k != 'no_dictionary'))
+                                assessed=(k not in ('no_dictionary',
+                                                    'ccd_not_usable')))
   for k, s, t, h, l in (
   ('no_dictionary', 'no dictionary, not assessed',
    'No dictionary for the residue (library, CCD or restraint files): not '
    'assessed, no H placed on it', 'Supply a restraint CIF for the residue.',
    None),
+  ('ccd_not_usable', 'CCD entry could not be used, not assessed',
+   'The CCD entry of the residue could not be used, and the library and the '
+   'restraint files have none: not assessed, no H placed on it',
+   'Supply a restraint CIF for the residue.', None),
   ('no_restraints', 'no restraints in the processed model',
    'The residue has no bonds in the processed model',
    'Check that its restraints apply to its atom names.', None),
@@ -2257,6 +2357,9 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
   ('metal_thiolate', 'metal thiolate',
    'Thiol S bound to a metal, taken as thiolate', None,
    METAL_THIOL_NOT_PLACED),
+  ('metal_selenolate', 'metal selenolate',
+   'Selenol Se bound to a metal, taken as selenolate', None,
+   METAL_SELENOL_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
    'Backbone amide N or thymine/uracil N3 bound to a metal, taken as '
    'deprotonated', None, METAL_NH_NOT_PLACED),
@@ -2275,10 +2378,17 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
    "covalent partner's", None, None),
   )]
 
-def not_placed_record(atom, cause, parent='', detail='', h_name=None):
+# UNL: mon_lib_query() does not look for its restraints (two lines of
+# reduce2's stop; joined in the description)
+UNL_ADVICE = ('a restraint CIF for UNL is not used. Identify the component '
+  'and give it its', 'component ID in the model and in the restraint file.')
+
+def not_placed_record(atom, cause, parent='', detail='', h_name=None,
+                      what=None):
   '''
   One record of not_placed (the fields: see NOT_PLACED_CAUSES). atom: the H;
-  with h_name, an atom of the H's residue and conformer.
+  with h_name, an atom of the H's residue and conformer. what: for a record
+  without h_name, the text that stands for the H.
   '''
   ag = atom.parent()
   rg = ag.parent()
@@ -2288,7 +2398,7 @@ def not_placed_record(atom, cause, parent='', detail='', h_name=None):
     icode = rg.icode.strip(), resname = ag.resname.strip(),
     altloc = ag.altloc.strip(),
     h_name = atom.name.strip() if h_name is None else h_name,
-    parent = parent, cause = cause, detail = detail)
+    parent = parent, cause = cause, detail = detail, what = what)
 
 def not_placed_residue(r, with_model):
   '''"model 2 LYS A 35A conformer B" for record r; the model only with_model.'''
@@ -2339,8 +2449,11 @@ def _not_placed_head(records):
   parts = []
   if missing: parts.append('H atoms not placed: %s' % _not_placed_counts(
     missing))
-  if unassessed: parts.append('not assessed (no dictionary): %s' %
-    _plural(_residue_count(unassessed), 'residue'))
+  for key, why in (('no_dictionary', 'no dictionary'),
+                   ('ccd_not_usable', 'CCD entry could not be used')):
+    rs = [r for r in unassessed if r.cause == key]
+    if rs: parts.append('not assessed (%s): %s' % (why,
+      _plural(_residue_count(rs), 'residue')))
   return '; '.join(parts) or None
 
 def _not_placed_rules(rules, water_rule):
@@ -2381,7 +2494,12 @@ def not_placed_text(records, rules, with_model=False, water_rule=''):
   for cause, rs in _not_placed_by_cause(records):
     if lines: lines.append('')
     lines.append('%s: %s' % (cause.title, _not_placed_counts(rs)))
-    if cause.hint: lines.append('  What to do: ' + cause.hint)
+    hints = [cause.hint] if cause.hint else []
+    if cause.key == 'no_dictionary' and 'UNL' in [r.resname for r in rs]:
+      if not [r for r in rs if r.resname != 'UNL']: hints = []
+      hints.append('UNL: ' + ' '.join(UNL_ADVICE))
+    if hints: lines.append('  What to do: ' + hints[0])
+    lines.extend('  ' + h for h in hints[1:])
     if cause.listed_in is not None:
       lines.append("  Listed in full under '%s'." % _pointer(cause, rs))
       continue
@@ -2392,7 +2510,7 @@ def not_placed_text(records, rules, with_model=False, water_rule=''):
         if key not in groups:
           groups[key] = []
           order.append(key)
-        groups[key].append(r.h_name or 'all H')
+        groups[key].append(r.h_name or r.what or 'all H')
       parts = []
       for parent, detail in order:
         text = ' '.join(groups[(parent, detail)])
@@ -2419,6 +2537,8 @@ def not_placed_summary(records, rules, with_model=False, see=None, n_shown=3,
     for r in rs:
       label = not_placed_residue(group_args(**dict(r.__dict__, altloc='')),
         with_model)
+      # a residue not assessed: what stands for its H
+      if not cause.assessed and r.what: label += ' (%s)' % r.what
       if label not in residues: residues.append(label)
     shown = ', '.join(residues[:n_shown])
     if len(residues) > n_shown: shown += ', ...'
@@ -3165,6 +3285,124 @@ def _residue_label(atom):
   return '%s %s %s %s' % (atom.name.strip(), atom.parent().resname.strip(),
     rg.parent().id.strip(), rg.resseq.strip() + rg.icode.strip())
 
+def place_amide_h_across_letters(model, use_neutron_distances=None):
+  '''
+  Amide H on the N of a peptide bond that a pass of the Optimizer holds across
+  two letters (Optimizers.CrossLetterPeptideBonds(); e.g. N of Ser C after C of
+  Ala A). Restraints are made per conformer: this N has no proxy to that C, so
+  riding treats its H as rotatable. Its riding entry becomes a planar one on N,
+  the C held in the pass and CA: with the coefficients of the H in the first
+  bonded letter combination that has a planar one (as riding places a linked
+  amide H), or on the exterior bisector if none has. The H is put there at its
+  own riding distance. Only accepted bonds, only the H of the pass's own
+  letter, and only an ordinary amide: one H on N, and CA the only heavy atom
+  bonded to N in its residue, here and in the reference. Any other site (e.g.
+  the beta-amino acid HT7) is left as it is.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    with restraints and H; its riding H manager is set up if it has none
+  use_neutron_distances : bool or None
+    as for setup_riding_h_manager()
+
+  Returns
+  -------
+  list of (atom, float)
+    the H set and how far from its site on input
+  '''
+  from mmtbx.reduce.Optimizers import CrossLetterPeptideBonds
+  from mmtbx_hydrogens_ext import riding_coefficients
+  from scitbx.matrix import col
+  hierarchy = model.get_hierarchy()
+  letters = sorted(set(hierarchy.altloc_indices()) - set(['', ' ']))
+  if not letters:
+    return []
+  bond_table = model.get_restraints_manager().geometry.bond_params_table
+  found = []
+  for m in hierarchy.models():
+    for x in letters:
+      for c, n, c_ref, n_ref, ideal, accepted in CrossLetterPeptideBonds(
+          m, x, bond_table):
+        if accepted and n.parent().altloc.strip() == x:
+          found.append((c, n, c_ref, n_ref))
+  if not found:
+    return []
+  # how far from where it was, also if setting up the manager idealizes it
+  sites_before = model.get_sites_cart().deep_copy()
+  model.setup_riding_h_manager(use_neutron_distances = use_neutron_distances)
+  rhm = model.get_riding_h_manager()
+  if rhm is None:
+    return []
+  h_para = rhm.h_parameterization
+  def held_with(x):
+    # x's residue as it is held with x: its letter and blank
+    alt = x.parent().altloc.strip()
+    return [a for a in x.parent().parent().atoms()
+      if a.parent().altloc.strip() in ('', alt)]
+  def amide_h(n):
+    # the one H riding on n, else None (a second H: not an ordinary amide)
+    hs = [a for a in held_with(n) if a.element_is_hydrogen() and
+      h_para[a.i_seq] is not None and h_para[a.i_seq].a0 == n.i_seq]
+    return hs[0] if len(hs) == 1 else None
+  def residue_ca(n):
+    # CA, if it is the one heavy atom bonded to n in its residue (restraints)
+    heavy = [a for a in held_with(n) if a.i_seq != n.i_seq and
+      not a.element_is_hydrogen() and
+      bond_table.lookup(n.i_seq, a.i_seq) is not None]
+    if len(heavy) == 1 and heavy[0].name.strip() == 'CA':
+      return heavy[0]
+    return None
+  def reference_entry(c_ref, n_ref):
+    # (a1 is C, a, b) of the first bonded letter combination whose amide H
+    # has a planar entry on its C and CA
+    for c_r in c_ref.parent().parent().atoms():
+      if c_r.name.strip() != 'C':
+        continue
+      for n_r in n_ref.parent().parent().atoms():
+        if n_r.name.strip() != 'N' or \
+            bond_table.lookup(c_r.i_seq, n_r.i_seq) is None:
+          continue
+        h_r, ca_r = amide_h(n_r), residue_ca(n_r)
+        if h_r is None or ca_r is None:
+          continue
+        p_r = h_para[h_r.i_seq]
+        if p_r.htype != 'flat_2neigbs':
+          continue
+        if (p_r.a1, p_r.a2) == (c_r.i_seq, ca_r.i_seq):
+          return True, p_r.a, p_r.b
+        if (p_r.a1, p_r.a2) == (ca_r.i_seq, c_r.i_seq):
+          return False, p_r.a, p_r.b
+    return None
+  moved = []
+  for c, n, c_ref, n_ref in found:
+    # an ordinary amide only: one H on N, and N bonded to CA as in the
+    # reference; any other site is left as it is
+    h, ca = amide_h(n), residue_ca(n)
+    if h is None or ca is None or residue_ca(n_ref) is None:
+      continue
+    p = h_para[h.i_seq]
+    a1, a2, a, b = c, ca, -1., -1.
+    ref = reference_entry(c_ref, n_ref)
+    if ref is not None:
+      a, b = ref[1], ref[2]
+      if not ref[0]:
+        a1, a2 = ca, c
+    h_para[h.i_seq] = riding_coefficients(htype = 'flat_2neigbs',
+      ih = h.i_seq, a0 = n.i_seq, a1 = a1.i_seq, a2 = a2.i_seq, a3 = -1,
+      a = a, b = b, h = 0, n = 0, disth = p.disth)
+    r0 = col(n.xyz)
+    u1 = (col(a1.xyz) - r0).normalize()
+    u2 = (col(a2.xyz) - r0).normalize()
+    new = r0 + p.disth * (a * u1 + b * u2).normalize()
+    moved.append((h, (col(sites_before[h.i_seq]) - new).length()))
+    h.set_xyz(tuple(new))
+  if moved:
+    rhm.parameterization_cpp = rhm.get_parameterization_cpp(
+      h_parameterization = h_para)
+    model.set_sites_cart_from_hierarchy()
+  return moved
+
 class place_hydrogens():
   '''
   Add H atoms to a model
@@ -3312,6 +3550,10 @@ class place_hydrogens():
     self.site_labels_thiolate   = list()
     self.thiol_h_unresolved     = list()
     self.thiol_h_supplied_kept  = list()
+    # the same for selenols (selenol_metal_sites)
+    self.site_labels_selenolate  = list()
+    self.selenol_h_unresolved    = list()
+    self.selenol_h_supplied_kept = list()
     # the same for backbone amide N and T/U N3 bound to metals
     # (metal_nh_sites), and the other N-H next to a metal, kept
     self.site_labels_metal_nh   = list()
@@ -3321,6 +3563,10 @@ class place_hydrogens():
     # (target list, reported_metal_h_rows()) for metal_nh_reported,
     # filled in _finish_metal_lists() from the H that are left
     self._metal_nh_reported_src = list()
+    # (target list, H key, entry) of the unresolved sites and supplied H of
+    # the lists above, filled in there as well: the link rule may remove
+    # an H that the metal rules keep
+    self._metal_h_listed_src = list()
     # metal_bound_amines_as_nh2: sites placed as NH2 (group_args, see
     # convert_metal_bound_amines()), messages of sites left as NH3+,
     # supplied NH3+ kept and chain starts not built as NH3, (label, contacts)
@@ -3608,6 +3854,7 @@ class place_hydrogens():
     # heavy neighbour (2e4i BGM 14 -> BGM 15)
     self.exclude_H_on_esterified_O()
     self.exclude_H_without_link_angle()
+    self.add_shared_parent_h_restraints()
     # Return if no H have been placed
     sel_h = self.model.get_hd_selection()
     if sel_h.count(True) == 0: return
@@ -3795,6 +4042,8 @@ class place_hydrogens():
     self.model.idealize_h_riding(
       use_neutron_distances = True if self.use_neutron_distances else None)
     self.keep_h_on_own_sites()
+    place_amide_h_across_letters(self.model,
+      use_neutron_distances = True if self.use_neutron_distances else None)
     self.time_idealize = round(time.time()-t0, 2)
 
     # Remove H atoms that are involved in links (bonds, metal coordination, etc)
@@ -4100,6 +4349,148 @@ class place_hydrogens():
     lines.append('boundaries do not establish experimental termini.')
     return '\n'.join(lines)
 
+  def add_shared_parent_h_restraints(self):
+    '''
+    Microheterogeneity site (iotbx.pdb.altloc_completion: residue groups of
+    one position with more than one residue name) with an atom without
+    altloc: 1ejg Pro A 22 / Ser B, C 22, one blank N labelled PRO. The atom
+    belongs to every conformer of the site, but pdb_interpretation gives it
+    to the residue it is labelled with only: Ser B and C have no N, so no
+    N-H bond and no CA-N-H angle, and their amide H was a lone H, removed
+    (parent atom not in the model). The Ser CA is joined to the N by a bond
+    of automatic linking and nothing else (two residue groups, as read from
+    a PDB file), or not at all (one residue group, mmCIF).
+
+    For each H without a bond whose parent in its dictionary is not in its
+    own residue but is one such blank atom of the site, bonded to a non-H
+    atom of the H's atom group (by a bond restraint, or by distance and a
+    bond of the dictionary of the H's residue, which is then added): add
+    the bond and the angles at the parent
+    that the dictionary of the H's residue defines, with the atoms of the
+    H's conformer, and move the H off its bogus site to the bond length
+    from the parent, away from the parent's neighbours in the conformer
+    (the bond is added by distance). add_link_h_restraints() then adds what
+    the peptide link defines for an amide H. No non-H atom is touched.
+
+    Only reduce2 places H from these restraints, so this is not the whole
+    fix: refinement does not restrain these residues properly either, and
+    the place for that is pdb_interpretation
+    (mmtbx/monomer_library/tst_pdb_interpretation_microheterogeneity.py).
+    '''
+    from iotbx.pdb.altloc_completion import microheterogeneity_sites
+    from iotbx.pdb.altloc_completion import bonded as bonded_by_distance
+    sites = microheterogeneity_sites(self.model.get_hierarchy())
+    if not sites: return
+    grm = self.model.get_restraints_manager().geometry
+    atoms = self.model.get_atoms()
+    sites_cart = self.model.get_sites_cart()
+    bps, asu = grm.get_all_bond_proxies(sites_cart = sites_cart)
+    bonds = {}
+    for proxy in list(bps) + list(asu):
+      if   isinstance(proxy, ext.bond_simple_proxy): i,j = proxy.i_seqs
+      elif isinstance(proxy, ext.bond_asu_proxy):    i,j = proxy.i_seq, proxy.j_seq
+      else: continue
+      bonds.setdefault(i, []).append(j)
+      bonds.setdefault(j, []).append(i)
+    is_h = lambda a: a.element.strip().upper() in ('H', 'D')
+    new_bonds, new_angles = [], []
+    added = set()
+    for rgs in sites:
+      # the blank non-H atoms of the site, by name
+      blank = {}
+      for rg in rgs:
+        for ag in rg.atom_groups():
+          if ag.altloc != '': continue
+          for a in ag.atoms():
+            if not is_h(a): blank.setdefault(a.name.strip(), []).append(a)
+      if not blank: continue
+      for rg in rgs:
+        for ag in rg.atom_groups():
+          if ag.altloc == '': continue
+          lone = [a for a in ag.atoms() if is_h(a) and not bonds.get(a.i_seq)]
+          if not lone: continue
+          # its own residue: this group and the blank one of its name
+          own = [g for g in rg.atom_groups()
+                 if g.altloc == '' and g.resname == ag.resname] + [ag]
+          def find(name):
+            for g in own:
+              a = g.get_atom(name)
+              if a is not None: return a
+            shared = blank.get(name, [])
+            return shared[0] if len(shared) == 1 else None
+          mlq = mon_lib_query(residue=ag, mon_lib_srv=self.query_mon_lib_srv,
+            raise_sorry=False)[0]
+          if mlq is None: continue
+          parent_of = _h_parent_names(ag, self.query_mon_lib_srv)
+          for h in lone:
+            h_name = h.name.strip()
+            if h_name not in parent_of: h_name = normalized_name(h).strip()
+            p_name = parent_of.get(h_name)
+            if not p_name: continue
+            if any(g.get_atom(p_name) is not None for g in own): continue
+            parent = find(p_name)
+            if parent is None: continue
+            # the neighbours of the parent in the H's conformer; one of them
+            # in the H's atom group
+            near = [atoms[j] for j in set(bonds.get(parent.i_seq, []))
+                    if not is_h(atoms[j])
+                    and atoms[j].parent().altloc in ('', ag.altloc)]
+            if not [a for a in near
+                    if a.parent().memory_id() == ag.memory_id()]:
+              # no bond restraint to the H's atom group: the dictionary's,
+              # where the atoms are at bonding distance
+              for b in mlq.bond_list:
+                names = [b.atom_id_1, b.atom_id_2]
+                if p_name not in names or b.value_dist is None: continue
+                names.remove(p_name)
+                x = ag.get_atom(names[0])
+                if x is None or is_h(x): continue
+                if not bonded_by_distance(parent, x): continue
+                near.append(x)
+                key = tuple(sorted([parent.i_seq, x.i_seq]))
+                if key in added: continue
+                added.add(key)
+                new_bonds.append(geometry_restraints.bond_simple_proxy(
+                  i_seqs         = key,
+                  distance_ideal = b.value_dist,
+                  weight         = 1./(b.value_dist_esd or 0.02)**2))
+            if not [a for a in near
+                    if a.parent().memory_id() == ag.memory_id()]: continue
+            bond = [b for b in mlq.bond_list
+                    if set([b.atom_id_1, b.atom_id_2]) == set([p_name, h_name])]
+            if not bond or bond[0].value_dist is None: continue
+            ideal = bond[0].value_dist
+            if (self.use_neutron_distances and
+                bond[0].value_dist_neutron is not None):
+              ideal = bond[0].value_dist_neutron
+            esd = bond[0].value_dist_esd or 0.02
+            new_bonds.append(geometry_restraints.bond_simple_proxy(
+              i_seqs         = sorted([parent.i_seq, h.i_seq]),
+              distance_ideal = ideal,
+              weight         = 1./esd**2))
+            for a in mlq.angle_list:
+              ends = [a.atom_id_1, a.atom_id_3]
+              if a.atom_id_2 != p_name or h_name not in ends: continue
+              if a.value_angle is None or not a.value_angle_esd: continue
+              ends.remove(h_name)
+              x = find(ends[0])
+              if x is None or is_h(x): continue
+              new_angles.append(geometry_restraints.angle_proxy(
+                i_seqs      = [x.i_seq, parent.i_seq, h.i_seq],
+                angle_ideal = a.value_angle,
+                weight      = 1./a.value_angle_esd**2))
+            r_p = matrix.col(parent.xyz)
+            away = matrix.col((0, 0, 0))
+            for a in near:
+              away -= (matrix.col(a.xyz) - r_p).normalize()
+            if away.length() < 1.e-3: away = matrix.col((1, 0, 0))
+            sites_cart[h.i_seq] = r_p + ideal*away.normalize()
+    if not new_bonds: return
+    self.model.set_sites_cart(sites_cart)
+    grm.add_new_bond_restraints_in_place(proxies = new_bonds,
+      sites_cart = sites_cart)
+    if new_angles: grm.add_angles_in_place(new_angles)
+
   def add_na_terminal_h_restraints(self):
     '''
     The dihedral riding H needs for the HO5' of a 5'-OH end (na_terminal_h):
@@ -4264,10 +4655,16 @@ class place_hydrogens():
             i_seqs      = [i_c, i_n, i_h],
             angle_ideal = angle_ideal,
             weight      = 1./esd**2))
-        rg_id = rg_n.memory_id()
+        # the residue of N: its residue group, and another one at the same
+        # position (microheterogeneity read from a PDB file: the Ser CA of
+        # 1ejg 22 is bonded to the blank N stored in the Pro residue group)
+        rg_id = (rg_n.parent().memory_id(), rg_n.resid())
+        def position(j):
+          rg_j = atoms[j].parent().parent()
+          return (rg_j.parent().memory_id(), rg_j.resid())
         in_residue = [j for j in set(bonds.get(i_n, []))
                       if elements[j].strip() not in ('H', 'D')
-                      and atoms[j].parent().parent().memory_id() == rg_id]
+                      and position(j) == rg_id]
         i_ca = [j for j in in_residue
                 if atoms[j].name.strip() == 'CA' and same_conf(j, i_h)]
         fallback = False
@@ -4395,8 +4792,8 @@ class place_hydrogens():
 
   def exclude_H_on_metal_thiolates(self):
     '''
-    A thiol bound to a metal is taken as a thiolate (A4): an H that reduce2
-    built on it is removed when thiol_metal_sites() finds the site covered
+    A thiol bound to a metal is taken as a thiolate (A4), and a selenol as a
+    selenolate, listed apart: an H that reduce2 built on it is removed when thiol_metal_sites() finds the site covered
     (thiolate), and kept and reported when it is not (unresolved). Supplied
     H (keep_existing_H) are kept, with a note. Geometric contacts and
     metal-coordination proxies decide alike; exclude_H_on_links() leaves
@@ -4405,6 +4802,10 @@ class place_hydrogens():
     self._exclude_H_at_metal_sites(thiol_metal_sites, METAL_ELEMENTS,
       self.site_labels_thiolate, self.thiol_h_unresolved,
       self.thiol_h_supplied_kept, cause='metal_thiolate')
+    if has_selenium(self.model.get_hierarchy()):
+      self._exclude_H_at_metal_sites(selenol_metal_sites, METAL_ELEMENTS,
+        self.site_labels_selenolate, self.selenol_h_unresolved,
+        self.selenol_h_supplied_kept, cause='metal_selenolate')
 
   def exclude_H_on_metal_bound_N(self):
     '''
@@ -5009,6 +5410,9 @@ class place_hydrogens():
         if names and x_key not in self._metal_amine_listed_n:
           target.append(('%s (%s)' % (label, ', '.join(names)), contacts))
     self._metal_nh_reported_src = []
+    for target, key, entry in self._metal_h_listed_src:
+      if key in index: target.append(entry)
+    self._metal_h_listed_src = []
     self.metal_amine_converted_text = [(s.text, s.contact)
       for s in self.metal_amine_converted]
 
@@ -5033,21 +5437,23 @@ class place_hydrogens():
     def supplied(a):
       return (self.keep_existing_H and parts[a.parent().memory_id()] +
         (a.parent().altloc, a.name) in self._existing_h)
-    supplied_kept.extend(supplied_metal_h(sites, supplied))
+    listed = self._metal_h_listed_src
     remove = []
     for site in sites.h_sites:
       if site.verdict == 'not counted': continue
       h = atoms[site.i_h]
       label = _atom_label(h)
       contact = '; '.join(sites.contact_text(c) for c in site.contacts)
+      key = self._atom_key(parts, h)
       if supplied(h):
-        continue
+        listed.append((supplied_kept, key,
+          supplied_metal_h_entry(sites, site)))
       elif site.verdict == sites.covered:
         remove.append(site.i_h)
         not_placed.append((label, contact))
         self._not_placed(h, cause, atoms[site.i_x], contact)
       else:
-        unresolved.append(sites.unresolved_message(site))
+        listed.append((unresolved, key, sites.unresolved_message(site)))
     if remove:
       sel = flex.bool(atoms.size(), True).set_selected(
         flex.size_t(sorted(remove)), False)
@@ -5343,8 +5749,10 @@ class place_hydrogens():
     acids: always, as before. Any other residue: only with an outgoing peptide
     bond in every complete conformer (outgoing_peptide_bond()), and never where
     the dictionary does not bond N to CA (beta-amino acids: the propeller is
-    CA-based). Otherwise the residue keeps its dictionary placement and is
-    listed. Used for both propeller paths (n_terminal_charge, metal-bound).
+    CA-based) or bonds them by a double bond (an imine N: HHI, 4VI;
+    terminal_nh3.n_ca_single()). Otherwise the residue keeps its dictionary
+    placement and is listed. Used for both propeller paths
+    (n_terminal_charge, metal-bound).
     '''
     n = None
     for ag in rg.atom_groups():
@@ -5352,19 +5760,44 @@ class place_hydrogens():
       if n: break
     if n is None: return True # the propeller lists it
     resname = n.parent().resname.strip()
-    if get_class(name=resname) == 'common_amino_acid': return True
+    # an imine N by each conformer's own residue (HHI beside ALA: only the
+    # HHI conformer keeps its dictionary placement, _dictionary_nh3())
+    imine = [ag for ag in rg.atom_groups() if self._imine(ag)]
+    all_imine = len(imine) == len(rg.atom_groups())
+    def list_imine(ags):
+      for ag in ags:
+        # by the conformer's own residue name (N may be blank or ALA's)
+        label = 'N %s %s %s' % (ag.resname.strip(), rg.parent().id.strip(),
+          rg.resseq.strip() + rg.icode.strip())
+        if ag.altloc: label += ' conformer %s' % ag.altloc
+        self.chain_start_kept.append('%s: N=CA not a single bond in the '
+          'dictionary (imine N): terminal conversion not supported; '
+          'dictionary placement retained' % label)
+    if get_class(name=resname) == 'common_amino_acid':
+      list_imine(imine)
+      return True
     bonds = heavy_neighbors_in_restraints(n, self.query_mon_lib_srv)
     if bonds is None: return True # the propeller lists it
-    self._supplied_terminal_names(rg, n)
+    has_ca = 'CA' in [b.strip() for b in bonds]
+    if not has_ca: imine, all_imine = [], False
+    bond = (outgoing_peptide_bond(rg, next_rg) if has_ca and not all_imine
+      else None)
+    self._supplied_terminal_names(rg, n, converted=(bond == 'bonded'))
     label = self._start_label(n, rg)
-    if 'CA' not in [b.strip() for b in bonds]:
+    if not has_ca:
       if any(ag.get_atom('CA') for ag in rg.atom_groups()):
         self.chain_start_kept.append('%s: N bonded to %s, not CA, in the '
           'dictionary: terminal conversion not supported; dictionary '
           'placement retained' % (
           label, ', '.join(b.strip() for b in bonds) or 'no heavy atom'))
       return False
-    bond = outgoing_peptide_bond(rg, next_rg)
+    if all_imine:
+      self.chain_start_kept.append('%s: N=CA not a single bond in the '
+        'dictionary (imine N): terminal conversion not supported; '
+        'dictionary placement retained' % label)
+    else:
+      list_imine(imine)
+    if all_imine: return False
     if bond == 'bonded': return True
     if bond == 'mixed':
       why = 'ambiguous, conformers disagree on a peptide bond to the next residue'
@@ -5383,10 +5816,17 @@ class place_hydrogens():
       'dictionary placement retained' % (label, why))
     return False
 
-  def _supplied_terminal_names(self, rg, n):
-    # supplied H1-H3 (D1-D3) on N whose name the dictionary gives another
-    # parent (SAM/SAH ring H2): listed, not renamed; riding H moves it to the
-    # dictionary parent's site (on master too): the collision is unresolved
+  def _supplied_terminal_names(self, rg, n, converted):
+    '''
+    Supplied H1-H3 (D1-D3) on N at a chain start (keep_existing_H), in one
+    pass that knows the dictionary and the computed terminal names. A name
+    the dictionary gives another parent (SAM/SAH ring H2) is listed, not
+    renamed; riding H moves it to that parent's site (on master too): the
+    collision is unresolved. At a converted terminus (converted) of a
+    terminal_nh3 dictionary, a name the dictionary lacks is listed as
+    unknown (0A0 H1-H3; never parented by name), except a computed name
+    (TSY, 07O H3), which is the terminus's own.
+    '''
     if not (self.keep_existing_H and self._existing_h): return
     mlq = mon_lib_query(residue=n.parent(), mon_lib_srv=self.query_mon_lib_srv,
       raise_sorry=False)[0]
@@ -5395,25 +5835,53 @@ class place_hydrogens():
     for b in mlq.bond_list:
       parent.setdefault(b.atom_id_1.strip(), b.atom_id_2.strip())
       parent.setdefault(b.atom_id_2.strip(), b.atom_id_1.strip())
+    terminus = {}
+    def terminal_names(resname):
+      # (dictionary N-H, computed names) of a terminal_nh3 dictionary, or None
+      if resname not in terminus:
+        try:
+          mon = self.query_mon_lib_srv.get_comp_comp_id_direct(resname)
+        except Exception:
+          mon = None
+        terminus[resname] = None
+        if mon is not None and terminal_nh3.applies(mon):
+          terminus[resname] = (terminal_nh3.n_h_names(mon),
+            terminal_nh3.extra_h_names(mon) or [])
+      return terminus[resname]
+    unknown = {}
     for a in rg.atoms():
       name = a.name.strip()
       key = 'H' + name[1:] if name[:1] == 'D' else name
-      if (key in ('H1', 'H2', 'H3') and a.element.strip().upper() in ('H', 'D')
-          and residue_part(a.parent()) + (a.parent().altloc, a.name)
-            in self._existing_h
-          and _compatible(a, n) and a.distance(n) < 1.3
-          and parent.get(key, 'N') != 'N'):
+      if not (key in ('H1', 'H2', 'H3') and
+          a.element.strip().upper() in ('H', 'D') and
+          residue_part(a.parent()) + (a.parent().altloc, a.name)
+            in self._existing_h and
+          _compatible(a, n) and a.distance(n) < 1.3):
+        continue
+      resname = a.parent().resname.strip()
+      if parent.get(key, 'N') != 'N':
         self.chain_start_kept.append('%s %s %s %s: within bond length of N, '
           'but the %s dictionary bonds %s to %s; not renamed; name collision '
-          'unresolved' % (name, a.parent().resname.strip(),
-          rg.parent().id.strip(), rg.resseq.strip() + rg.icode.strip(),
-          a.parent().resname.strip(), key, parent[key]))
+          'unresolved' % (name, resname, rg.parent().id.strip(),
+          rg.resseq.strip() + rg.icode.strip(), resname, key, parent[key]))
+      elif converted and key not in parent:
+        names = terminal_names(resname)
+        if names is not None and key not in names[1]:
+          unknown.setdefault(resname, []).append(name)
+    for resname, names in sorted(unknown.items()):
+      on_n = terminal_names(resname)
+      self.chain_start_kept.append('%s %s %s %s: on N, not in the %s '
+        'dictionary (its terminal N-H: %s); listed as unknown atoms, not '
+        'renamed; reduce2 without keep_existing_H rebuilds them' % (
+        ', '.join(sorted(set(names))), resname, rg.parent().id.strip(),
+        rg.resseq.strip() + rg.icode.strip(), resname,
+        ', '.join(on_n[0] + on_n[1])))
 
   def chain_start_kept_text(self):
     # A57 report; '' if there is nothing to report
     if not self.chain_start_kept: return ''
-    lines = ['Chain starts: terminal conversion not applied, and supplied '
-      'H1-H3 names the dictionary gives another parent']
+    lines = ['Chain starts not converted, and supplied H1-H3 whose name the '
+      'dictionary gives another parent or lacks']
     for t in self.chain_start_kept:
       if '  ' + t not in lines: lines.append('  ' + t)
     return '\n'.join(lines)
@@ -5562,6 +6030,171 @@ class place_hydrogens():
           self._chain_start_handled.add((rg_key, alt))
           add_n_terminal_hydrogens_to_atom_group(ag, n_ca_c=(n, ca, c))
 
+  def _imine(self, ag):
+    # the dictionary of ag's residue bonds N=CA (terminal_nh3.n_ca_single())
+    if get_class(name=ag.resname) == 'common_amino_acid': return False
+    try:
+      mon = self.query_mon_lib_srv.get_comp_comp_id_direct(ag.resname.strip())
+    except Exception:
+      return False
+    return mon is not None and not terminal_nh3.n_ca_single(mon)
+
+  def _dictionary_nh3(self, rgs, n, rg_key):
+    '''
+    A terminus whose dictionary does not fit mod_NH3 (terminal_nh3.applies():
+    no atom H, or H1-H3 on another atom): its dictionary N-H stay (the
+    free-form ones are restored, the conformer is not marked handled) and
+    the missing H are added under terminal_nh3.extra_h_names(), which
+    pdb_interpretation restrains as an NH3. Decided per atom group that
+    carries the N-H (each group with N; a blank N with split CA: each CA
+    group, as _split_ca_groups(); N and CA blank: the blank group, also the
+    dictionary's N-H, _nh3_into_blank()), by that group's own residue name; the
+    other conformers (ALA beside 0A0) get the standard propeller here.
+    False if no group applies: the standard path for the whole residue.
+    Standard amino acids never apply.
+    '''
+    ags = rgs.atom_groups()
+    def extra_for(ag):
+      if self._imine(ag): return 'imine'
+      if get_class(name=ag.resname) == 'common_amino_acid': return None
+      try:
+        mon = self.query_mon_lib_srv.get_comp_comp_id_direct(ag.resname.strip())
+      except Exception:
+        return None
+      if mon is None or not terminal_nh3.applies(mon): return None
+      extra = terminal_nh3.extra_h_names(mon)
+      if extra is None: return None
+      return mon, extra
+    blank = [ag for ag in ags if ag.altloc == '']
+    with_ca = [ag for ag in ags if ag.get_atom('CA') is not None]
+    split_ca = (n.parent().altloc == '' and len(with_ca) > 1 and
+      not [ag for ag in with_ca if ag.altloc == ''])
+    targets = with_ca if split_ca else [ag for ag in ags
+      if ag.get_atom('N') is not None]
+    plan = [(ag, extra_for(ag)) for ag in targets]
+    # N and CA blank, only the side chain split: the three N-H depend on no
+    # split atom and all go into the blank group, as ALA's H1-H3
+    blank_n_ca = (not split_ca and n.parent().altloc == '' and
+      len(ags) > 1 and [ag for ag in blank if ag.get_atom('CA') is not None])
+    if not [x for ag, x in plan if x is not None]: return False
+    pick = lambda ag, name: ag.get_atom(name) or ([x.get_atom(name)
+      for x in blank if x.get_atom(name)] or [None])[0]
+    moved = set()
+    for ag, x in plan:
+      n_ag = pick(ag, 'N')
+      # an imine conformer keeps its dictionary placement (not handled)
+      if x == 'imine': continue
+      if x is None:
+        # a standard conformer: the propeller for this group only
+        h = ag.get_atom('H')
+        if h and _dictionary_h_on_n(ag, self.query_mon_lib_srv):
+          ag.remove_atom(h)
+        ca, c = pick(ag, 'CA'), pick(ag, 'C')
+        if ca is None or c is None: continue
+        self._chain_start_handled.add((rg_key, ag.altloc))
+        add_n_terminal_hydrogens_to_atom_group(ag, n_ca_c=(n_ag, ca, c))
+        continue
+      mon, extra = x
+      names = list(extra)
+      into = [ag]
+      if blank_n_ca and ag.altloc == '':
+        moved_in = self._nh3_into_blank(rgs, ag, rg_key,
+          terminal_nh3.n_h_names(mon), extra)
+        if moved_in is None:
+          # an N-H supplied in a conformer: the three stay per conformer,
+          # each set built from that conformer's sites; supplied blank N-H
+          # are copied into each conformer
+          into = [o for o in ags if o.altloc != '' and
+            o.resname == ag.resname]
+          self._nh3_blank_into_conformers(ag, into,
+            terminal_nh3.n_h_names(mon) + list(extra))
+        else:
+          names = moved_in + names
+      if split_ca:
+        # the blank group's N-H (dictionary and computed names, also
+        # supplied ones) follow the split CA too
+        for name in terminal_nh3.n_h_names(mon) + list(extra):
+          if [b for b in blank if b.get_atom(name) is not None]:
+            if name not in names: names.append(name)
+            moved.add(name)
+      for dest in into:
+        xyz = dest.atoms().extract_xyz().mean()
+        for name in names:
+          if dest.get_atom(name) or dest.get_atom(_hd_swapped(name)):
+            continue
+          a = (iotbx.pdb.hierarchy.atom()
+            .set_name(new_name=(' ' + name).ljust(4) if len(name) < 4
+              else name)
+            .set_element(new_element='H')
+            .set_xyz(new_xyz=(xyz[0]+0.5, xyz[1]+0.5, xyz[2]+0.5))
+            .set_hetero(new_hetero=n_ag.hetero)
+            .set_segid(new_segid=n_ag.segid))
+          dest.append_atom(a)
+    for b in blank:
+      for name in moved:
+        if b.get_atom(name) is not None: b.remove_atom(b.get_atom(name))
+    return True
+
+  def _nh3_blank_into_conformers(self, blank, into, names):
+    '''
+    N and CA blank, one of the three N-H sites supplied in a conformer: the
+    N-H at those sites in the blank group (supplied blank HN2, as H or D)
+    go into each conformer of into that lacks the site, coordinates kept,
+    each copy at its conformer's occupancy (as hd_exchange's conformer
+    copies); a supplied one stays supplied in each copy. Nothing of the
+    three stays in the blank group, so each conformer's missing sites are
+    built from its own.
+    '''
+    def site(ag, name):
+      return [a for a in ag.atoms() if a.name.strip().upper() in
+        (name.upper(), _hd_swapped(name))]
+    for name in names:
+      for a in site(blank, name):
+        key = residue_part(blank) + (blank.altloc, a.name)
+        supplied = self.keep_existing_H and key in self._existing_h
+        for dest in into:
+          if site(dest, name): continue
+          c = a.detached_copy()
+          occ = _conformer_occupancy(dest)
+          if isinstance(occ, float): c.set_occ(occ)
+          dest.append_atom(c)
+          if supplied:
+            k = residue_part(dest) + (dest.altloc, c.name)
+            self._existing_h.add(k)
+            self._existing_h_xyz[k] = c.xyz
+        blank.remove_atom(a)
+
+  def _nh3_into_blank(self, rgs, blank, rg_key, names, extra=()):
+    '''
+    The dictionary N-H names that _dictionary_nh3() adds to the blank group
+    (N and CA blank): placement put them into each conformer (the free-form
+    ones kept aside), where their angles at N follow no split atom. Those
+    placed H are removed from the conformers and the kept-aside ones
+    dropped. None if one of the three sites (names, or the computed extra)
+    is supplied in a conformer (keep_existing_H), as H or D: then nothing
+    moves, and the three stay per conformer.
+    '''
+    existing = self._existing_h if self.keep_existing_H else set()
+    def supplied(a):
+      return residue_part(a.parent()) + (a.parent().altloc, a.name) in existing
+    def site(ag, name):
+      # the H or D of that site (HN1 or DN1)
+      return [a for a in ag.atoms() if a.name.strip().upper() in
+        (name.upper(), _hd_swapped(name))]
+    others = [ag for ag in rgs.atom_groups() if ag.altloc != '']
+    if [a for ag in others for name in list(names) + list(extra)
+        for a in site(ag, name) if supplied(a)]:
+      return None
+    result = []
+    for name in names:
+      if site(blank, name): continue
+      for a in [a for ag in others for a in site(ag, name)]:
+        a.parent().remove_atom(a)
+      result.append(name)
+    self._free_form_pending = [p for p in self._free_form_pending
+      if not (p.rg_key == rg_key and p.ag.altloc != '' and p.name in result)]
+    return result
+
   def place_n_terminal_propeller(self, pdb_hierarchy):
     '''
     Place NH3 at residue #1, at first residue in chain, or at all chain starts
@@ -5670,18 +6303,25 @@ class place_hydrogens():
         if (atom.parent().parent().memory_id() == rgs.memory_id() and
             (rt.is_unit_mx() or atom.name.strip() != 'C')):
           continue
+        # an atom of another conformer is no bond partner (1zzk: O of water
+        # B 1.56 A from N of MET 10 conformer A)
+        if not _compatible(candidates[i_n][2], atom): continue
         bonded.add(i_n)
       for i_n, (rgs, ag, n) in enumerate(candidates):
         if i_n in bonded:
           if rgs.memory_id() in forced:
             unchanged(n, rgs, 'a nonmetal of another residue within 1.75 A')
           continue
-        self._chain_start_handled.add(((m.id, rgs.parent().id, rgs.resseq,
-          rgs.icode), ''))
         if rgs.memory_id() in forced:
+          # also for a dictionary NH3 (_dictionary_nh3())
           key = (residue_key(rgs), n.parent().altloc)
           self._chain_start_sites[key] = 'NH3'
           self._chain_start_label[key] = self._start_label(n, rgs)
+        if self._dictionary_nh3(rgs, n, (m.id, rgs.parent().id, rgs.resseq,
+            rgs.icode)):
+          continue
+        self._chain_start_handled.add(((m.id, rgs.parent().id, rgs.resseq,
+          rgs.icode), ''))
         # remove the amide H also for peptide-like residues of class 'other'
         # (UNK, ACB): add_n_terminal_hydrogens keeps an existing H in place of
         # H1, and H, H2, H3 do not match mod_NH3
@@ -5759,6 +6399,16 @@ class place_hydrogens():
           single_altloc = (n_atom_groups == 2 and
             sorted(ag.altloc == '' for ag in ags) == [False, True] and
             ags[0].resname == ags[1].resname)
+          # unless another residue group shares the position
+          # (microheterogeneity as read from a PDB file, 1ejg: Pro 22 blank
+          # N + A, Ser 22 B and C): the altloc is one conformer of several
+          # and the blank atoms belong to all of them, so the H go into the
+          # altloc group (in the blank group Pro's H were in B and C too)
+          site_altloc = single_altloc and (
+            (i_rg > 0 and chain_rgs[i_rg-1].resid() == rg.resid()) or
+            (i_rg+1 < len(chain_rgs) and
+             chain_rgs[i_rg+1].resid() == rg.resid()))
+          if site_altloc: single_altloc = False
           amide_ag = None
           if n_atom_groups > 2:
             amide_ag = _blank_amide_group(rg,
@@ -5772,6 +6422,8 @@ class place_hydrogens():
               continue
             if single_altloc and ag.altloc != '':
               continue
+            if site_altloc and ag.altloc == '':
+              continue
             #print list(ag.atoms().extract_name())
             if exclude_water:
               if(get_class(name=ag.resname) == "common_water"): continue
@@ -5784,6 +6436,10 @@ class place_hydrogens():
               actual += [a.name.strip().upper()
                          for other in ags if other.altloc != ''
                          for a in other.atoms()]
+            if site_altloc:
+              actual += [a.name.strip().upper()
+                         for other in ags if other.altloc == ''
+                         for a in other.atoms()]
             #
             mlq, cif_object = _mon_lib_query_cached(residue=ag, names=names,
               mon_lib_srv=mon_lib_srv, cache=mlq_cache)
@@ -5792,13 +6448,22 @@ class place_hydrogens():
                 self.no_H_placed_mlq.append(ag.resname)
               self.residue_keys_no_restraints.add(
                 (m.id, chain.id, rg.resseq, rg.icode, ag.resname))
+              status = ccd_entry_status(ag.resname)
+              cause, what = 'no_dictionary', None
               detail = ('no dictionary in the library, the CCD or the '
                 'restraint files')
+              if status.has_entry and ag.resname != 'UNL':
+                cause = 'ccd_not_usable'
+                detail = ccd_not_usable_text(status)
+                if status.n_h == 0:
+                  what = 'no H in its CCD entry'
+                elif status.n_h:
+                  what = 'the %d H of its CCD entry' % status.n_h
               if [a for a in ag.atoms()
                   if a.element.strip().upper() in ('H', 'D')]:
                 detail += '; its H/D from the input are kept'
-              self._not_placed(ag.atoms()[0], 'no_dictionary', h_name='',
-                detail=detail)
+              self._not_placed(ag.atoms()[0], cause, h_name='',
+                detail=detail, what=what)
               continue
 
             if cif_object:
@@ -6060,7 +6725,7 @@ class place_hydrogens():
     exclusion_iseqs = list()
     exclusion_dict = dict()
     link_partners = dict()
-    # Metal coordination is decided elsewhere (A4): thiols by
+    # Metal coordination is decided elsewhere (A4): thiols and selenols by
     # exclude_H_on_metal_thiolates(), other H on metal-bound atoms stay. It
     # neither marks a link nor counts as a bond here.
     metal = origin_ids['metal coordination']
@@ -6438,11 +7103,12 @@ class place_hydrogens():
           result[k].append((atom.parent().altloc.strip(), key[5:], partner))
     return result
 
-  def _not_placed(self, atom, cause, parent='', detail='', h_name=None):
+  def _not_placed(self, atom, cause, parent='', detail='', h_name=None,
+                  what=None):
     # one record (not_placed_record()); parent: an atom or its name
     if not isinstance(parent, str): parent = parent.name.strip()
     self.not_placed.append(not_placed_record(atom, cause, parent, detail,
-      h_name))
+      h_name, what))
 
   def _with_model_ids(self):
     return len(self.model.get_hierarchy().models()) > 1
@@ -6478,12 +7144,17 @@ class place_hydrogens():
 
   def metal_thiol_text(self):
     '''
-    The report of thiols bound to metals (show(), reduce2's description);
-    '' if there is none. supplied_h_hint, if set, says how to drop the
-    supplied H.
+    The report of thiols, then selenols, bound to metals (show(), reduce2's
+    description); '' if there is none. supplied_h_hint, if set, says how to
+    drop the supplied H.
     '''
-    return metal_thiol_text(self.site_labels_thiolate, self.thiol_h_unresolved,
-      self.thiol_h_supplied_kept, self.supplied_h_hint)
+    texts = (metal_thiol_text(self.site_labels_thiolate,
+        self.thiol_h_unresolved, self.thiol_h_supplied_kept,
+        self.supplied_h_hint),
+      metal_selenol_text(self.site_labels_selenolate,
+        self.selenol_h_unresolved, self.selenol_h_supplied_kept,
+        self.supplied_h_hint))
+    return '\n\n'.join(t for t in texts if t)
 
 # ------------------------------------------------------------------------------
 

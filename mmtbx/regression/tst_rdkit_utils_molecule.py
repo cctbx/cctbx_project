@@ -1186,7 +1186,8 @@ def exercise_file_first():
   import re
   from mmtbx.monomer_library import server
   path = os.path.join(server.server().geostd_path, 'a', 'data_AQS.cif')
-  text = open(path).read()
+  with open(path) as fh:
+    text = fh.read()
   coval = re.sub(r'( AQS\s+C1A\s+C2A\s+)single', r'\1coval ', text)
   assert coval != text
   r = build(get_model(pdb_from_cif('AQS', text), cifs=(('AQS', text),)))
@@ -1203,18 +1204,24 @@ def exercise_peptide_ends():
   '''
   A peptide restraint file whose unlinked N or C has a valence open gets a cap for
   the absent neighbour residue: GeoStd 4GJ (N-CA and N-H single, no H2) alone:
-  capped N, ok; GeoStd MH6 (imine N=CA, no H2): no cap, ok.
+  capped N, ok; GeoStd MH6 (imine N=CA, no H2): no cap on N, ok. Without a
+  terminal OXT (GeoStd amino acids since phenix-project/geostd#1) the C is
+  capped as well (MH6: C only).
   '''
   from mmtbx.monomer_library import server
   geostd = server.server().geostd_path
-  for code, capped in (('4GJ', True), ('MH6', False)):
-    text = open(os.path.join(geostd, code[0].lower(), 'data_%s.cif' % code)).read()
+  for code, n_capped in (('4GJ', True), ('MH6', False)):
+    with open(os.path.join(geostd, code[0].lower(), 'data_%s.cif' % code)) as fh:
+      text = fh.read()
     model = get_model(pdb_from_cif(code, text), cifs=((code, text),))
     r = build(model)
     assert r.ok, (code, r.reason)
     atoms = model.get_hierarchy().atoms()
     caps = [(atoms[c['on']].name.strip(), c['partner']) for c in r.caps]
-    assert caps == ([('N', '(no preceding residue)')] if capped else []), (code, caps)
+    expected = [('N', '(no preceding residue)')] if n_capped else []
+    if 'OXT' not in [a.name.strip() for a in atoms]:
+      expected.append(('C', '(no following residue)'))
+    assert caps == expected, (code, caps)
 
 def exercise_search():
   '''
@@ -1461,10 +1468,12 @@ def exercise_rigid_components():
     rc = rdkit_utils.residue_rigid_components(model, model.get_hierarchy().only_residue_group())
     from PIL import Image
     rdkit_utils.draw_colored_fragments(rc.mol, rc.frags, png.name)
-    h_plain = Image.open(png.name).size[1]
+    with Image.open(png.name) as im:
+      h_plain = im.size[1]
     rdkit_utils.draw_colored_fragments(rc.mol, rc.frags, png.name,
       note='approximate: a reason written below the figure')
-    assert Image.open(png.name).size[1] > h_plain
+    with Image.open(png.name) as im:
+      assert im.size[1] > h_plain
   finally:
     os.unlink(png.name)
 

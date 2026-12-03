@@ -784,7 +784,14 @@ def fmodel_simple(f_obs,
                   outliers_rejection       = True,
                   bulk_solvent_correction  = True,
                   anisotropic_scaling      = True,
-                  log                      = None):
+                  log                      = None,
+                  mosaic                   = False,
+                  squeeze                  = False,
+                  water_selection          = None):
+  """
+  squeeze, water_selection: see mmtbx.f_model.manager.update_all_scales. Used
+  for one model without twinning only.
+  """
   if(r_free_flags is None):
     r_free_flags = f_obs.customized_copy(
       data = flex.bool(f_obs.data().size(), False))
@@ -811,7 +818,8 @@ def fmodel_simple(f_obs,
       mask_params    = mask_params,
       twin_law       = None)
     fmodel.update_all_scales(params = bss_params, log = log,
-        optimize_mask=optimize_mask, remove_outliers=outliers_rejection)
+        optimize_mask=optimize_mask, remove_outliers=outliers_rejection,
+        mosaic=mosaic, squeeze=squeeze, water_selection=water_selection)
     r_work = fmodel.r_work()
     for twin_law in twin_laws:
       if(twin_law is not None):
@@ -1715,8 +1723,14 @@ class extract_box_around_model_and_map(object):
     sites_cart = xray_structure_box.sites_cart()
     sites_frac = new_unit_cell_box.fractionalize(sites_cart)
     xray_structure_box = xray_structure_box.replace_sites_frac(sites_frac)
+    # Same scattering table (electron, neutron, ...) as the input structure:
+    # a structure made from scatterers alone gets the default X-ray one.
     self.xray_structure_box = xray.structure(
-       sp,xray_structure_box.scatterers())
+      special_position_settings = sp,
+      scatterers                = xray_structure_box.scatterers(),
+      scattering_type_registry  = xray_structure.scattering_type_registry(),
+      scattering_type_registry_params =
+        xray_structure.scattering_type_registry_params)
     # Just for transition:
     from iotbx.map_manager import map_manager
     map_box_as_map_manager=map_manager(

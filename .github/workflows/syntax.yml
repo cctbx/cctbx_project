@@ -1,10 +1,21 @@
 # Basic syntax checks
 
 name: clutter_and_syntax
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  # A branch with an open pull request is tested by that pull request, which
+  # runs on the merge with its base, so a push to it is skipped here. A branch
+  # without a pull request still runs on every push, and so does master.
+  open_pull_request:
+    uses: ./.github/workflows/open_pull_request.yml
+    permissions:
+      pull-requests: read
+
   check_clutter:
+
+    needs: open_pull_request
+    if: needs.open_pull_request.outputs.skip != 'true'
 
     name: Check for clutter
     runs-on: ubuntu-latest
@@ -65,7 +76,8 @@ jobs:
           libtbx.find_clutter --verbose
 
   check_syntax:
-    if: ${{ always() }}
+    needs: open_pull_request
+    if: ${{ always() && needs.open_pull_request.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:

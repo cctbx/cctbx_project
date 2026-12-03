@@ -1,7 +1,10 @@
 #include <iotbx/pdb/mmcif_writer.h>
+#include <iotbx/pdb/common_residue_names.h>
+#include <iotbx/pdb/hybrid_36_cpp.h>
 #include <clocale>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -175,7 +178,256 @@ namespace iotbx { namespace pdb { namespace mmcif {
       }
     }
 
+    // Python's len() of the UTF-8 text s: the bytes that do not continue a
+    // character (10xxxxxx).
+    std::size_t
+    python_len(std::string const& s)
+    {
+      std::size_t n = 0;
+      for (std::size_t i = 0; i < s.size(); i++) {
+        if ((static_cast<unsigned char>(s[i]) & 0xc0) != 0x80) n++;
+      }
+      return n;
+    }
+
+    // The first atom called name in the atom groups of rg.
+    boost::optional<hierarchy::atom>
+    get_atom(hierarchy::residue_group const& rg, const char* name)
+    {
+      std::vector<hierarchy::atom_group> const& ags = rg.atom_groups();
+      for (std::size_t i = 0; i < ags.size(); i++) {
+        boost::optional<hierarchy::atom> atom = ags[i].get_atom(name);
+        if (atom) return atom;
+      }
+      return boost::optional<hierarchy::atom>();
+    }
+
+    // rg_prev and rg_next are joined by a peptide (C-N) or a
+    // phosphodiester (O3'-P) bond: a distance under 2 Angstrom.
+    bool
+    backbone_linked(
+      hierarchy::residue_group const& rg_prev,
+      hierarchy::residue_group const& rg_next)
+    {
+      static const char* const names[2][2] = {{"C", "N"}, {"O3'", "P"}};
+      for (std::size_t i = 0; i < 2; i++) {
+        boost::optional<hierarchy::atom>
+          a_prev = get_atom(rg_prev, names[i][0]);
+        if (!a_prev) continue;
+        boost::optional<hierarchy::atom>
+          a_next = get_atom(rg_next, names[i][1]);
+        if (a_next && a_prev->distance(*a_next) < 2.0) return true;
+      }
+      return false;
+    }
+
+    // "poly", "water" or "ligand" for each residue group of a chain. A
+    // residue name outside the polymer and water classes (a ligand code
+    // given to a modified amino acid, UNK, a cap) is a polymer residue when
+    // backbone-linked to a neighbour in the chain.
+    std::vector<std::string>
+    residue_group_kinds(std::vector<hierarchy::residue_group> const& rgs)
+    {
+      std::vector<std::string> result;
+      result.reserve(rgs.size());
+      for (std::size_t i = 0; i < rgs.size(); i++) {
+        std::vector<hierarchy::atom_group> const& ags = rgs[i].atom_groups();
+        if (ags.empty()) {
+          // no hierarchy text in the message: bytes that are not valid
+          // UTF-8 would turn the IndexError into a UnicodeDecodeError
+          throw std::out_of_range("residue group without atom groups");
+        }
+        std::string resname = python_strip(ags[0].data->resname);
+        std::string const& residue_class = common_residue_names::get_class(
+          resname);
+        if (   residue_class == "common_amino_acid"
+            || residue_class == "modified_amino_acid"
+            || residue_class == "d_amino_acid"
+            || residue_class == "common_rna_dna"
+            || residue_class == "modified_rna_dna") {
+          result.push_back("poly");
+        }
+        else if (residue_class == "common_water") {
+          result.push_back("water");
+        }
+        else if ((i > 0 && backbone_linked(rgs[i-1], rgs[i]))
+              || (i+1 < rgs.size() && backbone_linked(rgs[i], rgs[i+1]))) {
+          result.push_back("poly");
+        }
+        else {
+          result.push_back("ligand");
+        }
+      }
+      return result;
+    }
+
+    // The first atom of the chain in hierarchy order.
+    hierarchy::atom const&
+    first_atom(hierarchy::chain const& chain)
+    {
+      std::vector<hierarchy::residue_group> const&
+        rgs = chain.residue_groups();
+      for (std::size_t i_rg = 0; i_rg < rgs.size(); i_rg++) {
+        std::vector<hierarchy::atom_group> const&
+          ags = rgs[i_rg].atom_groups();
+        for (std::size_t i_ag = 0; i_ag < ags.size(); i_ag++) {
+          if (!ags[i_ag].atoms().empty()) return ags[i_ag].atoms()[0];
+        }
+      }
+      // no hierarchy text in the message, as in residue_group_kinds
+      throw std::out_of_range("chain without atoms");
+    }
+
   } // namespace <anonymous>
+
+  std::string
+  label_asym_id_from_index(std::size_t index, unsigned maximum_length)
+  {
+    std::size_t j = index;
+    // n is the number of ids of the current length; once that passes the
+    // largest std::size_t, n stays there, still above j
+    std::size_t n = 26;
+    for (unsigned length = 1; length <= maximum_length; length++) {
+      if (j < n) {
+        std::string result(length, 'A');
+        for (std::size_t i = length; i > 0; i--) {
+          result[i-1] = static_cast<char>('A' + j % 26);
+          j /= 26;
+        }
+        return result;
+      }
+      j -= n;
+      if (n > std::numeric_limits<std::size_t>::max() / 26) {
+        n = std::numeric_limits<std::size_t>::max();
+      }
+      else {
+        n *= 26;
+      }
+    }
+    std::ostringstream o;
+    o << "label_asym_id index out of range: " << index;
+    throw std::out_of_range(o.str());
+  }
+
+  std::string
+  auth_seq_id_from_residue_group(
+    hierarchy::residue_group const& residue_group)
+  {
+    std::string resseq = python_strip(residue_group.data->resseq.elems);
+    if (python_len(resseq) == 4) {
+      return decimal(hybrid_36::decode(4U, resseq));
+    }
+    return resseq;
+  }
+
+  std::string
+  auth_asym_id_from_chain(
+    hierarchy::chain const& chain, bool segid_as_auth_segid)
+  {
+    std::string const& chain_id = chain.data->id;
+    std::string result = chain_id;
+    if (!segid_as_auth_segid) {
+      std::string segid = python_strip(first_atom(chain).data->segid.elems);
+      if (python_len(segid) > python_len(chain_id)) result = segid;
+    }
+    if (python_strip(result).empty()) return "";
+    return result;
+  }
+
+  hierarchy_label_ids
+  label_ids_from_hierarchy(hierarchy::root const& root)
+  {
+    hierarchy_label_ids result;
+    std::vector<hierarchy::model> const& models = root.models();
+    std::size_t number_label_asym_id = 0;
+    // label_seq_id steps when this key changes; it is not reset, across
+    // chains and models
+    std::string prev_ac_key;
+    for (std::size_t i_model = 0; i_model < models.size(); i_model++) {
+      std::vector<hierarchy::chain> const& chains = models[i_model].chains();
+      for (std::size_t i_chain = 0; i_chain < chains.size(); i_chain++) {
+        hierarchy::chain const& chain = chains[i_chain];
+        std::vector<hierarchy::residue_group> const&
+          rgs = chain.residue_groups();
+        std::vector<std::string> kinds = residue_group_kinds(rgs);
+        std::string previous; // empty before the chain's first residue group
+        long label_seq_id = 0;
+        for (std::size_t i_rg = 0; i_rg < rgs.size(); i_rg++) {
+          hierarchy::residue_group const& rg = rgs[i_rg];
+          std::string const& kind = kinds[i_rg];
+          if (kind == "ligand") {
+            // every ligand gets its own label_asym_id
+            if (!previous.empty()) number_label_asym_id++;
+          }
+          else if (kind != previous && !previous.empty()) {
+            // a polymer or water run starts
+            number_label_asym_id++;
+          }
+          result.rg_label_asym_id.push_back(
+            label_asym_id_from_index(number_label_asym_id));
+          result.rg_memory_id.push_back(rg.memory_id());
+          previous = kind;
+          std::string cur_ac_key = chain.data->id + rg.data->resseq.elems
+            + rg.data->icode.elems;
+          if (cur_ac_key != prev_ac_key) {
+            label_seq_id++;
+            prev_ac_key = cur_ac_key;
+          }
+          std::string label_seq_id_str = kind == "poly"
+            ? decimal(label_seq_id) : std::string(".");
+          std::vector<hierarchy::atom_group> const& ags = rg.atom_groups();
+          for (std::size_t i_ag = 0; i_ag < ags.size(); i_ag++) {
+            result.ag_label_seq_id.push_back(label_seq_id_str);
+            result.ag_memory_id.push_back(ags[i_ag].memory_id());
+          }
+        }
+        number_label_asym_id++; // up for each chain
+      }
+      number_label_asym_id++; // up for each model
+    }
+    return result;
+  }
+
+  atom_site_labels
+  atom_site_labels_from_hierarchy(
+    hierarchy::root const& root,
+    bool segid_as_auth_segid)
+  {
+    // The label ids first, then the auth ids in hierarchy order: the
+    // exception type of the getters called in hierarchy order, whose first
+    // label getter builds the label ids of the whole hierarchy.
+    hierarchy_label_ids ids = label_ids_from_hierarchy(root);
+    atom_site_labels result;
+    result.rg_label_asym_id = ids.rg_label_asym_id;
+    result.ag_label_seq_id = ids.ag_label_seq_id;
+    std::vector<hierarchy::model> const& models = root.models();
+    std::size_t i_rg_all = 0;
+    for (std::size_t i_model = 0; i_model < models.size(); i_model++) {
+      std::vector<hierarchy::chain> const& chains = models[i_model].chains();
+      for (std::size_t i_chain = 0; i_chain < chains.size(); i_chain++) {
+        hierarchy::chain const& chain = chains[i_chain];
+        std::vector<hierarchy::residue_group> const&
+          rgs = chain.residue_groups();
+        std::string auth_asym_id = auth_asym_id_from_chain(
+          chain, segid_as_auth_segid);
+        if (auth_asym_id.empty()) {
+          // a blank auth_asym_id would not be read back
+          if (rgs.empty()) {
+            throw std::out_of_range(
+              "chain with a blank id has no residue groups");
+          }
+          auth_asym_id = ids.rg_label_asym_id[i_rg_all];
+        }
+        result.chain_auth_asym_id.push_back(auth_asym_id);
+        for (std::size_t i_rg = 0; i_rg < rgs.size(); i_rg++) {
+          result.rg_auth_seq_id.push_back(
+            auth_seq_id_from_residue_group(rgs[i_rg]));
+        }
+        i_rg_all += rgs.size();
+      }
+    }
+    return result;
+  }
 
   atom_site_output
   atom_site_columns_from_hierarchy(

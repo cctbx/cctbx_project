@@ -11,7 +11,16 @@ with two defects (exercise_errors). Retiring the reference deletes the
 PARITY blocks; compare and compare_columns then call check_block and
 cpp_columns directly in place of themselves, and the comments that name
 the reference are reworded.
+
+The columns are written from the C++ labels,
+iotbx.pdb.atom_site_labels_from_hierarchy. The exercises compare them with
+hand-derived values and with the label getters of the hierarchy
+(getter_labels), which label the TLS, NCS and struct_conn loops of a
+model's block. The getters wrap the same C++ functions, so that comparison
+checks the wrappers; exercise_label_lookups checks their lookups.
 """
+import contextlib
+import io
 import locale
 import os
 import libtbx.load_env
@@ -163,25 +172,14 @@ precision_names = ("coordinate_precision", "occupancy_precision",
 default_precisions = (5, 3, 5, 5, 2)
 
 
-def cpp_labels(h, segid_as_auth_segid=False):
-  """The arrays of h._atom_site_labels as an iotbx.pdb.atom_site_labels."""
-  values = h._atom_site_labels(segid_as_auth_segid=segid_as_auth_segid)
-  labels = iotbx.pdb.atom_site_labels()
-  labels.chain_auth_asym_id = values.chain_auth_asym_id
-  labels.rg_label_asym_id = values.rg_label_asym_id
-  labels.rg_auth_seq_id = values.rg_auth_seq_id
-  labels.ag_label_seq_id = values.ag_label_seq_id
-  return labels
-
-
 def cpp_columns(h, segid_as_auth_segid=False, output_break_records=False,
     **precisions):
   """atom_site_columns_from_hierarchy, with output_break_records resolved
   as as_cif_block resolves it."""
   args = [precisions.get(name, default)
     for name, default in zip(precision_names, default_precisions)]
-  return iotbx.pdb.atom_site_columns_from_hierarchy(h,
-    cpp_labels(h, segid_as_auth_segid=segid_as_auth_segid), *args,
+  labels = iotbx.pdb.atom_site_labels_from_hierarchy(h, segid_as_auth_segid)
+  return iotbx.pdb.atom_site_columns_from_hierarchy(h, labels, *args,
     segid_as_auth_segid=segid_as_auth_segid,
     output_break_records=output_break_records and h.contains_break_records())
 
@@ -287,28 +285,10 @@ def build_root(model_ids, serial=None):
   return root
 
 
-def exercise_atom_site_labels(fixture_list):
+def exercise_added_chain(fixture_list):
+  # a chain added to model 2 of multi_model_pdb gets its labels
   h, cs = fixture(fixture_list, "multi_model_pdb")
-  # model 1: chain A (ALA 1, GLY 2A in two conformers, SER 5 after the
-  # BREAK, ZN 101), chain B (HOH 1); model 2: chain A (ALA 1). The segid
-  # SEGA is longer than the chain id, so it is the auth_asym_id of A unless
-  # it is written as auth_segid.
-  for segid_as_auth_segid, chain_auth_asym_id in (
-      (False, ["SEGA", "B", "SEGA"]), (True, ["A", "B", "A"])):
-    labels = h._atom_site_labels(segid_as_auth_segid=segid_as_auth_segid)
-    assert list(labels.chain_auth_asym_id) == chain_auth_asym_id
-    assert list(labels.rg_label_asym_id) == ["A", "A", "A", "B", "C", "E"]
-    assert list(labels.rg_auth_seq_id) == ["1", "2", "5", "101", "1", "1"]
-    assert list(labels.ag_label_seq_id) == [
-      "1", "2", "2", "3", ".", ".", "1"]
-  # a hybrid-36 residue number is decoded
-  root = build_root([""], serial="    1")
-  root.only_residue_group().resseq = "A000"
-  assert list(root._atom_site_labels().rg_auth_seq_id) == ["10000"]
-  # the lookups are rebuilt on every call: a chain added after a call gets
-  # its label_asym_id
   h = h.deep_copy()
-  h._atom_site_labels()
   atom = iotbx.pdb.hierarchy.atom()
   atom.set_name(" O  ")
   ag = iotbx.pdb.hierarchy.atom_group(resname="HOH")
@@ -318,15 +298,434 @@ def exercise_atom_site_labels(fixture_list):
   chain = iotbx.pdb.hierarchy.chain(id="C")
   chain.append_residue_group(rg)
   h.models()[1].append_chain(chain)
-  labels = h._atom_site_labels()
-  assert list(labels.chain_auth_asym_id) == ["SEGA", "B", "SEGA", "C"]
-  assert list(labels.rg_label_asym_id) == ["A", "A", "A", "B", "C", "E", "F"]
   # model 2 now has a chain model 1 lacks: the label arrays run across
   # models
   compare("added chain", h, None)
   out = cpp_columns(h)
   assert list(out.auth_asym_id)[-3:] == ["SEGA", "SEGA", "C"]
   assert list(out.label_asym_id)[-3:] == ["E", "E", "F"]
+
+
+label_members = ("chain_auth_asym_id", "rg_label_asym_id", "rg_auth_seq_id",
+  "ag_label_seq_id")
+
+
+def getter_labels(h, segid_as_auth_segid=False):
+  """The label values the getters of the hierarchy give, as lists in the
+  order of label_members: get_auth_asym_id per chain, get_label_asym_id and
+  get_auth_seq_id per residue group, get_label_seq_id per atom group, over
+  all models in hierarchy order, the lookups rebuilt first. The getters
+  wrap the C++ label functions: this walks the wrappers."""
+  h.clear_label_asym_id_lookups()
+  chain_auth_asym_id = []
+  rg_label_asym_id = []
+  rg_auth_seq_id = []
+  ag_label_seq_id = []
+  for model in h.models():
+    for chain in model.chains():
+      chain_auth_asym_id.append(h.get_auth_asym_id(chain,
+        segid_as_auth_segid=segid_as_auth_segid))
+      for residue_group in chain.residue_groups():
+        rg_label_asym_id.append(h.get_label_asym_id(residue_group).strip())
+        rg_auth_seq_id.append(h.get_auth_seq_id(residue_group))
+        for atom_group in residue_group.atom_groups():
+          ag_label_seq_id.append(h.get_label_seq_id(atom_group))
+  return [chain_auth_asym_id, rg_label_asym_id, rg_auth_seq_id,
+    ag_label_seq_id]
+
+
+def labels_from_hierarchy(h, segid_as_auth_segid=False):
+  """The arrays of iotbx.pdb.atom_site_labels_from_hierarchy as lists, in
+  the order of label_members; each equals that of getter_labels, a check
+  of the getters' wrapping."""
+  labels = iotbx.pdb.atom_site_labels_from_hierarchy(h, segid_as_auth_segid)
+  result = [list(getattr(labels, member)) for member in label_members]
+  expected = getter_labels(h, segid_as_auth_segid)
+  for member, values, expected_values in zip(label_members, result, expected):
+    assert values == expected_values, (member, segid_as_auth_segid, values)
+  return result
+
+
+def labels_raise(h, exception, segid_as_auth_segid=False):
+  """Assert that atom_site_labels_from_hierarchy raises exception for h, as
+  the getters do (getter_labels)."""
+  try:
+    iotbx.pdb.atom_site_labels_from_hierarchy(h, segid_as_auth_segid)
+  except exception:
+    pass
+  else:
+    raise Exception_expected
+  try:
+    getter_labels(h, segid_as_auth_segid)
+  except exception:
+    pass
+  else:
+    raise Exception_expected
+
+
+def new_ag(resname, atoms=(), altloc="", segid=""):
+  """A new atom group of the atoms, each (name, x) at (x, 0, 0), with the
+  segid."""
+  ag = iotbx.pdb.hierarchy.atom_group(altloc=altloc, resname=resname)
+  for name, x in atoms:
+    atom = iotbx.pdb.hierarchy.atom()
+    atom.set_name(name)
+    atom.set_xyz((x, 0, 0))
+    atom.set_segid(segid)
+    ag.append_atom(atom)
+  return ag
+
+
+def new_rg(resseq, resname, atoms=(), icode="", segid=""):
+  """A new residue group of one atom group, new_ag(resname, atoms)."""
+  rg = iotbx.pdb.hierarchy.residue_group(resseq=resseq, icode=icode)
+  rg.append_atom_group(new_ag(resname, atoms, segid=segid))
+  return rg
+
+
+def new_root(*models):
+  """A root of one model per argument, each a list of chains given as
+  (chain id, list of residue groups)."""
+  root = iotbx.pdb.hierarchy.root()
+  for chains in models:
+    model = iotbx.pdb.hierarchy.model()
+    root.append_model(model)
+    for chain_id, residue_groups in chains:
+      chain = iotbx.pdb.hierarchy.chain(id=chain_id)
+      model.append_chain(chain)
+      for rg in residue_groups:
+        chain.append_residue_group(rg)
+  return root
+
+
+def ion_after_empty_models(n_models):
+  """A root of n_models models without chains (the PDB reader builds them
+  in C++), then a model with a chain A of one zinc ion; and that chain.
+  Every model steps the label_asym_id index once: the ion's is n_models."""
+  root = iotbx.pdb.input(source_info=None,
+    lines=flex.split_lines("MODEL\nENDMDL\n" * n_models)).construct_hierarchy()
+  chain = iotbx.pdb.hierarchy.chain(id="A")
+  chain.append_residue_group(new_rg("   1", "ZN", [("ZN", 0)]))
+  model = iotbx.pdb.hierarchy.model()
+  model.append_chain(chain)
+  root.append_model(model)
+  return root, chain
+
+
+def exercise_atom_site_labels_from_hierarchy(fixture_list):
+  # multi_model_pdb, model 1: chain A (ALA 1, GLY 2A in two conformers, SER
+  # 5 after the BREAK, ZN 101), chain B (HOH 1); model 2: chain A (ALA 1).
+  # The segid SEGA is longer than the chain id, so it is the auth_asym_id of
+  # A unless it is written as auth_segid.
+  h, cs = fixture(fixture_list, "multi_model_pdb")
+  for segid_as_auth_segid, chain_auth_asym_id in (
+      (False, ["SEGA", "B", "SEGA"]), (True, ["A", "B", "A"])):
+    got = labels_from_hierarchy(h, segid_as_auth_segid)
+    assert got == [chain_auth_asym_id, ["A", "A", "A", "B", "C", "E"],
+      ["1", "2", "5", "101", "1", "1"],
+      ["1", "2", "2", "3", ".", ".", "1"]], got
+  # label_ids_from_hierarchy: the memory_id() of every residue group and
+  # atom group in hierarchy order, the keys of the getters' lookups (their
+  # labels are those above)
+  ids = iotbx.pdb.label_ids_from_hierarchy(h)
+  got = list(ids.rg_memory_id)
+  assert got == [rg.memory_id() for rg in h.residue_groups()], got
+  got = list(ids.ag_memory_id)
+  assert got == [ag.memory_id() for ag in h.atom_groups()], got
+  # every fixture with both flags: the arrays of the getters
+  for name, h, cs in fixture_list:
+    for segid_as_auth_segid in (False, True):
+      labels_from_hierarchy(h, segid_as_auth_segid)
+
+
+def exercise_residue_classes():
+  # a residue of a polymer class is a polymer residue without a backbone
+  # link: chains of one residue group, one per class, each get label_seq_id
+  # 1 (a ligand would get ".")
+  classes = (("ALA", "common_amino_acid"), ("SEP", "modified_amino_acid"),
+    ("DAL", "d_amino_acid"), ("DA", "common_rna_dna"),
+    ("PSU", "modified_rna_dna"))
+  chains = []
+  for chain_id, (resname, residue_class) in zip("ABCDE", classes):
+    got = iotbx.pdb.common_residue_names_get_class(resname)
+    assert got == residue_class, got
+    chains.append((chain_id, [new_rg("   1", resname, [("CA", 0)])]))
+  got = labels_from_hierarchy(new_root(chains))
+  assert got == [list("ABCDE"), list("ABCDE"), ["1"] * 5, ["1"] * 5], got
+
+
+def exercise_residue_kinds_and_links():
+  # a residue name outside the residue classes (XYZ) is a polymer residue
+  # when backbone-linked to the residue group before or after it in the
+  # chain: C-N (A, B) or O3'-P (D) under 2 A; 2.0 exactly is not linked
+  # (C). O3'-P is tried when a C is found but not linked (E: the N is 5 A
+  # away), the next residue group when the previous one is not linked (F 2,
+  # between two polymer residues). A ligand gets its own label_asym_id and
+  # the label_seq_id "."
+  root = new_root([
+    ("A", [new_rg("   1", "ALA", [("C", 0)]),
+           new_rg("   2", "XYZ", [("N", 1.9)])]),
+    ("B", [new_rg("   1", "XYZ", [("C", 0)]),
+           new_rg("   2", "ALA", [("N", 1.9)])]),
+    ("C", [new_rg("   1", "ALA", [("C", 0)]),
+           new_rg("   2", "XYZ", [("N", 2.0)])]),
+    ("D", [new_rg("   1", "XYZ", [("O3'", 0)]),
+           new_rg("   2", "XYZ", [("P", 1.9)])]),
+    ("E", [new_rg("   1", "XYZ", [("C", 0), ("O3'", 10.0)]),
+           new_rg("   2", "XYZ", [("N", 5.0), ("P", 11.5)])]),
+    ("F", [new_rg("   1", "ALA", [("C", 0)]),
+           new_rg("   2", "XYZ", [("N", 5.0), ("C", 6.0)]),
+           new_rg("   3", "ALA", [("N", 7.0)])])])
+  got = labels_from_hierarchy(root)
+  assert got == [["A", "B", "C", "D", "E", "F"],
+    ["A", "A", "B", "B", "C", "D", "E", "E", "F", "F", "G", "G", "G"],
+    ["1", "2"] * 5 + ["1", "2", "3"],
+    ["1", "2", "1", "2", "1", ".", "1", "2", "1", "2", "1", "2", "3"]], got
+  # the kind comes from the resname of the first atom group (C 1 is a
+  # water, C 2 a ligand); a link atom is the first of its name over the
+  # atom groups: the N of A 2 is in the second one, the C of B 1 in the
+  # first one is 9 A from the N of B 2 (the C in the second one, 1 A, is
+  # not looked at); links stay within a chain (D 1, 1 A from E 1); the
+  # resname is stripped as str.strip() strips it (F 2)
+  a2 = new_rg("   2", "XYZ", [("CA", 1.0)])
+  a2.append_atom_group(new_ag("XYZ", [("N", 1.5)], altloc="B"))
+  b1 = new_rg("   1", "ALA", [("C", 0)])
+  b1.append_atom_group(new_ag("ALA", [("C", 8.0)], altloc="B"))
+  c1 = new_rg("   1", "HOH", [("O", 0)])
+  c1.append_atom_group(new_ag("ALA", [("CA", 0)], altloc="B"))
+  c2 = new_rg("   2", "XYZ", [("CA", 5.0)])
+  c2.append_atom_group(new_ag("ALA", [("CA", 5.0)], altloc="B"))
+  root = new_root([
+    ("A", [new_rg("   1", "ALA", [("C", 0)]), a2]),
+    ("B", [b1, new_rg("   2", "XYZ", [("N", 9.0)])]),
+    ("C", [c1, c2]),
+    ("D", [new_rg("   1", "XYZ", [("C", 0)])]),
+    ("E", [new_rg("   1", "ALA", [("N", 1.0)])]),
+    ("F", [new_rg("   1", "ALA", [("CA", 0)]),
+           new_rg("   2", "\u3000ALA\u3000", [("CA", 4.0)])])])
+  got = labels_from_hierarchy(root)
+  assert got == [["A", "B", "C", "D", "E", "F"],
+    ["A", "A", "B", "C", "D", "E", "F", "G", "H", "H"],
+    ["1", "2", "1", "2", "1", "2", "1", "1", "1", "2"],
+    ["1", "2", "2", "1", "1", ".", ".", ".", ".", ".", ".", "1", "1", "2"]], got
+
+
+def exercise_label_asym_id_runs_and_ids():
+  # label_asym_id steps at every ligand, and at every polymer residue or
+  # water of another kind than the residue group before it, except at a
+  # chain's first residue group; and at the end of every chain and of
+  # every model, empty or not. Chain A is A (ALA 1), B and C (the ligands
+  # ZN 2, MG 3), D (the waters) and E (GLY 6); the ends of chains A and B
+  # step to F and G, so C 1 is G; the ends of chain C, of model 1 and of
+  # the empty model 2 step to H, I and J, so the ions of model 3 are J (a
+  # chain's first residue group) and K. label_seq_id counts the residue
+  # groups of the chain. The empty chain has no atom to read the segid of:
+  # segid_as_auth_segid is True
+  root = new_root(
+    [("A", [new_rg("   1", "ALA", [("CA", 0)]),
+            new_rg("   2", "ZN", [("ZN", 4.0)]),
+            new_rg("   3", "MG", [("MG", 8.0)]),
+            new_rg("   4", "HOH", [("O", 12.0)]),
+            new_rg("   5", "HOH", [("O", 16.0)]),
+            new_rg("   6", "GLY", [("CA", 20.0)])]),
+     ("B", []),
+     ("C", [new_rg("   1", "ALA", [("CA", 0)])])],
+    [],
+    [("A", [new_rg("   1", "ZN", [("ZN", 0)]),
+            new_rg("   2", "ZN", [("ZN", 4.0)])])])
+  got = labels_from_hierarchy(root, True)
+  assert got == [["A", "B", "C", "A"],
+    ["A", "B", "C", "D", "D", "E", "G", "J", "K"],
+    ["1", "2", "3", "4", "5", "6", "1", "1", "2"],
+    ["1", ".", ".", ".", ".", "6", "1", ".", "."]], got
+  # the ids are those of label_asym_id_from_index with its default
+  # maximum_length, which iotbx/pdb/tst_utils.py checks: ZZZZ, index
+  # 475253, is the last, and an ion after it raises IndexError
+  root, chain = ion_after_empty_models(475253)
+  labels = iotbx.pdb.atom_site_labels_from_hierarchy(root, False)
+  got = list(labels.rg_label_asym_id)
+  assert got == ["ZZZZ"], got
+  chain.append_residue_group(new_rg("   2", "ZN", [("ZN", 3.0)]))
+  try:
+    iotbx.pdb.atom_site_labels_from_hierarchy(root, False)
+  except IndexError:
+    pass
+  else:
+    raise Exception_expected
+  # both getters raise it, get_label_seq_id too, as both build their lookup
+  # from label_ids_from_hierarchy
+  rg = chain.residue_groups()[0]
+  for getter, group in ((root.get_label_asym_id, rg),
+                        (root.get_label_seq_id, rg.atom_groups()[0])):
+    try:
+      getter(group)
+    except IndexError:
+      pass
+    else:
+      raise Exception_expected
+
+
+def exercise_label_seq_id_key():
+  # label_seq_id restarts in every chain, but the key it compares, chain id
+  # + resseq + icode, does not: a chain that starts with the key of the
+  # residue group before it starts at 0, in a model (the second chain A)
+  # and across models. Residue groups with the same resseq and icode share
+  # a number (GLY 4, SER 4)
+  root = new_root(
+    [("A", [new_rg("   1", "ALA", [("CA", 0)]),
+            new_rg("   2", "ALA", [("CA", 4.0)])]),
+     ("A", [new_rg("   2", "ALA", [("CA", 8.0)]),
+            new_rg("   3", "ALA", [("CA", 12.0)])])],
+    [("A", [new_rg("   3", "ALA", [("CA", 0)]),
+            new_rg("   4", "GLY", [("CA", 4.0)]),
+            new_rg("   4", "SER", [("CA", 8.0)]),
+            new_rg("   4", "SER", [("CA", 12.0)], icode="A")])])
+  got = labels_from_hierarchy(root)
+  assert got == [["A", "A", "A"],
+    ["A", "A", "B", "B", "D", "D", "D", "D"],
+    ["1", "2", "2", "3", "3", "4", "4", "4"],
+    ["1", "2", "0", "1", "0", "1", "1", "2"]], got
+  # the key starts as "": residue groups with an empty chain id, resseq and
+  # icode keep 0. The key is a concatenation: A + "  12" is "A " + " 12".
+  # auth_asym_id is the chain id as it is ("A "), for a blank one the
+  # label_asym_id of the chain's first residue group; an empty resseq is an
+  # empty auth_seq_id
+  root = new_root([
+    ("", [new_rg("", "ALA", [("CA", 0)]), new_rg("", "ALA", [("CA", 4.0)]),
+          new_rg("   1", "ALA", [("CA", 8.0)])]),
+    ("A", [new_rg("  12", "ALA", [("CA", 0)])]),
+    ("A ", [new_rg(" 12", "ALA", [("CA", 0)])])])
+  got = labels_from_hierarchy(root)
+  assert got == [["A", "A", "A "],
+    ["A", "A", "A", "B", "C"], ["", "", "1", "12", "12"],
+    ["0", "0", "1", "1", "0"]], got
+
+
+def exercise_auth_seq_id_and_auth_asym_id():
+  # auth_seq_id is the stripped resseq, hybrid-36 decoded when it has four
+  # characters: len() counts characters ("\xe912" is four bytes) and strip()
+  # removes the Unicode blanks too (U+00A0)
+  resseqs = ["A000", "0001", "-001", "123", "\xa012", "\xe912"]
+  root = new_root([("A", [new_rg(resseq, "ALA", [("CA", 4.0 * i)])
+    for i, resseq in enumerate(resseqs)])])
+  got = labels_from_hierarchy(root)
+  assert got == [["A"], ["A"] * 6,
+    ["10000", "1", "-1", "123", "12", "\xe912"],
+    ["1", "2", "3", "4", "5", "6"]], got
+  # auth_asym_id is the segid of the chain's first atom when it is longer
+  # than the chain id (1 and 5, not 2 or 3), len() counting characters:
+  # "\xe9" is one (7, 8); stripped as str.strip() strips (9, 10); the first
+  # atom in hierarchy order (11: the atom of the second atom group of
+  # residue 12, as residue 11 and the first atom group of 12 have none;
+  # 12: LONG, the segid of the second atom of residue 13 and of the atom of
+  # residue 14, is not read). A blank result is the label_asym_id of the
+  # chain's first residue group (4, 6, 10, 13 and, with
+  # segid_as_auth_segid, 5); " " is as long as "X" (6); 13 follows chains
+  # of two residue groups, and its first one is M, its second, a ligand, N
+  segids = [("AB", "SEGA"), ("AB", "CD"), ("ABC", "D"), ("", ""),
+    ("", "SEG"), (" ", "X"), ("\xe9", "AB"), ("A", "\xe9"),
+    ("A", "\xa0BC"), ("\u3000", "")]
+  chains = []
+  for i, (chain_id, segid) in enumerate(segids):
+    chains.append(
+      (chain_id, [new_rg("%4d" % (i + 1), "ALA", [("CA", 0)], segid=segid)]))
+  rg12 = new_rg("  12", "ALA")
+  rg12.append_atom_group(new_ag("ALA", [("CA", 0)], altloc="B", segid="LONG"))
+  chains.append(("A", [new_rg("  11", "ALA"), rg12]))
+  rg13 = new_rg("  13", "ALA", [("CA", 0), ("CB", 1.5)])
+  rg13.atom_groups()[0].atoms()[1].set_segid("LONG")
+  chains.append(("A", [rg13,
+    new_rg("  14", "ALA", [("CA", 4.0)], segid="LONG")]))
+  chains.append(("", [new_rg("  15", "ALA", [("CA", 0)]),
+    new_rg("  16", "ZN", [("ZN", 4.0)])]))
+  root = new_root(chains)
+  for segid_as_auth_segid, chain_auth_asym_id in (
+      (False, ["SEGA", "AB", "ABC", "D", "SEG", "F", "AB", "A", "BC", "J",
+               "LONG", "A", "M"]),
+      (True, ["AB", "AB", "ABC", "D", "E", "F", "\xe9", "A", "A", "J", "A",
+              "A", "M"])):
+    got = labels_from_hierarchy(root, segid_as_auth_segid)
+    assert got == [chain_auth_asym_id, list("ABCDEFGHIJKKLLMN"),
+      [str(i) for i in range(1, 17)],
+      ["1"] * 10 + ["1", "2", "2", "1", "2", "1", "."]], got
+
+
+def exercise_label_errors_and_empty_inputs():
+  # IndexError for a chain without atoms when the segid is read (B 1 has an
+  # atom group without atoms), for a blank chain id without residue groups,
+  # for a residue group without atom groups anywhere; ValueError for a
+  # four-character resseq that is not hybrid-36
+  root = new_root([("A", [new_rg("   1", "ALA", [("CA", 0)])]),
+                   ("B", [new_rg("   1", "ALA")])])
+  labels_raise(root, IndexError)
+  got = labels_from_hierarchy(root, True)
+  assert got == [["A", "B"], ["A", "B"], ["1", "1"], ["1", "1"]], got
+  labels_raise(new_root([("", [])]), IndexError, True)
+  for segid_as_auth_segid in (False, True):
+    root = new_root([("A", [new_rg("   1", "ALA", [("CA", 0)])])],
+      [("B", [iotbx.pdb.hierarchy.residue_group(resseq="   1")])])
+    labels_raise(root, IndexError, segid_as_auth_segid)
+    root = new_root([("A", [new_rg("1A2B", "ALA", [("CA", 0)])])])
+    labels_raise(root, ValueError, segid_as_auth_segid)
+    # two defects: the first in hierarchy order raises (the empty chain "",
+    # an IndexError with either flag, after or before a bad resseq), but
+    # the label_asym_ids are resolved for the whole hierarchy at the first
+    # residue group, before its auth_seq_id: a residue group without atom
+    # groups after a bad resseq raises IndexError
+    root = new_root([("A", [new_rg("1A2B", "ALA", [("CA", 0)])]), ("", [])])
+    labels_raise(root, ValueError, segid_as_auth_segid)
+    root = new_root([("", []), ("A", [new_rg("1A2B", "ALA", [("CA", 0)])])])
+    labels_raise(root, IndexError, segid_as_auth_segid)
+    root = new_root([("A", [new_rg("1A2B", "ALA", [("CA", 0)])]),
+      ("B", [iotbx.pdb.hierarchy.residue_group(resseq="   1")])])
+    labels_raise(root, IndexError, segid_as_auth_segid)
+  # two defects in one chain, the segid read: no atoms and a residue
+  # number that is not hybrid-36 raise IndexError, as the chain's
+  # auth_asym_id comes before its auth_seq_ids
+  labels_raise(new_root([("A", [new_rg("1A2B", "ALA")])]), IndexError)
+  # still IndexError for a residue group without atom groups whose residue
+  # number is not valid UTF-8, which iotbx.pdb.ext.input keeps as bytes (a
+  # message that held them could not be decoded)
+  lines = flex.std_string([
+    b"ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 10.00",
+    b"ATOM      2  CA  ALA A  \xff2       4.000   2.000   3.000  1.00 10.00"])
+  root = iotbx.pdb.ext.input(source_info=None,
+    lines=lines).construct_hierarchy()
+  rg = list(root.residue_groups())[1]
+  rg.remove_atom_group(rg.atom_groups()[0])
+  for segid_as_auth_segid in (False, True):
+    labels_raise(root, IndexError, segid_as_auth_segid)
+  # no chains: four empty arrays
+  for root in (iotbx.pdb.hierarchy.root(), new_root([])):
+    for segid_as_auth_segid in (False, True):
+      got = labels_from_hierarchy(root, segid_as_auth_segid)
+      assert got == [[], [], [], []], got
+
+
+def exercise_label_functions():
+  # auth_asym_id_from_chain gives "" for a blank auth_asym_id, which its
+  # callers replace with the label_asym_id of the chain's first residue
+  # group: a blank chain id and segid; a blank chain id without residue
+  # groups when the segid is not read (the IndexError is the caller's);
+  # IndexError for a chain without atoms when the segid is read
+  root = new_root([("\u3000", [new_rg("   1", "ALA", [("CA", 0)], segid=" ")]),
+                   (" ", []),
+                   ("A", [new_rg("   1", "ALA", [("CA", 0)], segid="SEGA")])])
+  blank, empty, chain_a = root.only_model().chains()
+  for chain, segid_as_auth_segid in ((blank, False), (blank, True),
+                                     (empty, True)):
+    got = iotbx.pdb.auth_asym_id_from_chain(chain, segid_as_auth_segid)
+    assert got == "", got
+  try:
+    iotbx.pdb.auth_asym_id_from_chain(empty, False)
+  except IndexError:
+    pass
+  else:
+    raise Exception_expected
+  # get_auth_asym_id takes the truth value of any segid_as_auth_segid
+  got = [root.get_auth_asym_id(chain_a, segid_as_auth_segid=flag)
+    for flag in ("yes", "", None)]
+  assert got == ["A", "SEGA", "SEGA"], got
 
 
 def exercise_cpp_columns(fixture_list):
@@ -607,7 +1006,8 @@ def exercise_rare_branches():
   rg.append_atom_group(iotbx.pdb.hierarchy.atom_group(resname="HOH"))
   root.only_chain().append_residue_group(rg)
   out = compare_columns("empty residue group", root)
-  assert list(cpp_labels(root).rg_label_asym_id) == ["A", "B"]
+  labels = iotbx.pdb.atom_site_labels_from_hierarchy(root, False)
+  assert list(labels.rg_label_asym_id) == ["A", "B"]
   assert list(out.struct_asym_ids) == ["A"]
 
 
@@ -618,7 +1018,7 @@ def exercise_errors(fixture_list):
   for member in ("chain_auth_asym_id", "rg_label_asym_id", "rg_auth_seq_id",
                  "ag_label_seq_id"):
     for change in ("short", "long"):
-      labels = cpp_labels(h)
+      labels = iotbx.pdb.atom_site_labels_from_hierarchy(h, False)
       values = getattr(labels, member)
       if change == "short":
         values = values[:-1]
@@ -749,18 +1149,25 @@ def exercise_atoms_with_other_parent():
 
 
 def exercise_switched(fixture_list):
+  # as_cif_block calls neither the Python label getters nor the Python
+  # reference
+  names = ["get_label_asym_id", "get_label_seq_id", "get_auth_seq_id",
+    "get_auth_asym_id"]
   # PARITY-BEGIN
-  # as_cif_block does not go through the Python reference
-  reference = iotbx.pdb.hierarchy.root._as_cif_block_python
+  names.append("_as_cif_block_python")
+  # PARITY-END
+  root_class = iotbx.pdb.hierarchy.root
+  methods = [getattr(root_class, name) for name in names]
   def refuse(self, *args, **kw):
-    raise AssertionError("as_cif_block called _as_cif_block_python")
+    raise AssertionError("as_cif_block called a Python getter or reference")
   h, cs = fixture(fixture_list, "multi_model_pdb")
-  iotbx.pdb.hierarchy.root._as_cif_block_python = refuse
+  for name in names:
+    setattr(root_class, name, refuse)
   try:
     h.as_cif_block()
   finally:
-    iotbx.pdb.hierarchy.root._as_cif_block_python = reference
-  # PARITY-END
+    for name, method in zip(names, methods):
+      setattr(root_class, name, method)
   # every fixture with the defaults; multi_model_pdb, which has segids and
   # break records, with every other combination of the flags and of a
   # coordinate precision other than the default
@@ -793,6 +1200,103 @@ def exercise_switched(fixture_list):
   compare("resolution", root, None)
 
 
+def label_asym_id_or_none(h, rg):
+  """h.get_label_asym_id(rg): None for a residue group the getter's lookup
+  lacks; the id the getter prints then is captured."""
+  with contextlib.redirect_stdout(io.StringIO()):
+    return h.get_label_asym_id(rg)
+
+
+def label_seq_id_or_none(h, rg):
+  """h.get_label_seq_id of the first atom group of rg: None for one the
+  getter's lookup lacks (KeyError)."""
+  try:
+    return h.get_label_seq_id(rg.atom_groups()[0])
+  except KeyError:
+    return None
+
+
+def exercise_label_lookups(fixture_list):
+  # get_label_asym_id builds its lookup at its first call and answers from
+  # it after: ALA 2, added to the chain of model 2 since, is not in it, so
+  # the getter prints its id_str() (chain id, resseq and icode as
+  # "%2s%4s%1s") and gives None. get_label_seq_id has its own lookup, not
+  # built yet: it holds ALA 2. clear_label_asym_id_lookups drops the
+  # lookups
+  h, cs = fixture(fixture_list, "multi_model_pdb")
+  h = h.deep_copy()
+  chain = h.models()[1].chains()[0]
+  rg1 = chain.residue_groups()[0]
+  assert label_asym_id_or_none(h, rg1) == "E"
+  rg2 = new_rg("   2", "ALA", [("CA", 4.0)])
+  chain.append_residue_group(rg2)
+  printed = io.StringIO()
+  with contextlib.redirect_stdout(printed):
+    got = h.get_label_asym_id(rg2)
+  assert got is None, got
+  got = printed.getvalue()
+  assert got == " A   2 \n", repr(got)
+  assert label_seq_id_or_none(h, rg2) == "2"
+  h.clear_label_asym_id_lookups()
+  assert label_asym_id_or_none(h, rg2) == "E"
+  # the same with get_label_seq_id first: it raises KeyError for ALA 3
+  h.clear_label_asym_id_lookups()
+  assert label_seq_id_or_none(h, rg1) == "1"
+  rg3 = new_rg("   3", "ALA", [("CA", 8.0)])
+  chain.append_residue_group(rg3)
+  try:
+    h.get_label_seq_id(rg3.atom_groups()[0])
+  except KeyError:
+    pass
+  else:
+    raise Exception_expected
+  assert label_asym_id_or_none(h, rg3) == "E"
+  h.clear_label_asym_id_lookups()
+  assert label_seq_id_or_none(h, rg3) == "3"
+  # a build that raises (a residue group without atom groups) leaves no
+  # lookup: the next call raises again
+  root = new_root([("A", [new_rg("   1", "ALA", [("CA", 0)]),
+    iotbx.pdb.hierarchy.residue_group(resseq="   2")])])
+  rg = root.only_chain().residue_groups()[0]
+  for getter, group in ((root.get_label_asym_id, rg),
+                        (root.get_label_seq_id, rg.atom_groups()[0])):
+    for i in range(2):
+      try:
+        getter(group)
+      except IndexError:
+        pass
+      else:
+        raise Exception_expected
+  # as_cif_block clears both lookups: the getters see a chain added after
+  # they built theirs
+  got = [label_asym_id_or_none(h, rg1), label_seq_id_or_none(h, rg1)]
+  assert got == ["E", "1"], got
+  rg = new_rg("   7", "HOH", [("O", 0)])
+  chain = iotbx.pdb.hierarchy.chain(id="C")
+  chain.append_residue_group(rg)
+  h.models()[1].append_chain(chain)
+  h.as_cif_block(cs)
+  got = [label_asym_id_or_none(h, rg), label_seq_id_or_none(h, rg)]
+  assert got == ["F", "."], got
+  # also when the write raises, in the labels (a residue number that is not
+  # hybrid-36) or in the columns (a serial that is not, in one model)
+  bad_resseq = new_root([("A", [new_rg("1A2B", "HOH", [("O", 0)])])])
+  for root, expected in ((bad_resseq, ["A", "."]),
+                         (build_root([""], serial="  x  "), ["B", "."])):
+    root.get_label_asym_id(root.only_residue_group())
+    root.get_label_seq_id(root.only_atom_group())
+    rg = new_rg("   9", "HOH", [("O", 0)])
+    root.only_chain().append_residue_group(rg)
+    try:
+      root.as_cif_block()
+    except ValueError:
+      pass
+    else:
+      raise Exception_expected
+    got = [label_asym_id_or_none(root, rg), label_seq_id_or_none(root, rg)]
+    assert got == expected, got
+
+
 def exercise_block_layout(fixture_list):
   # the loops in order, the symmetry items, the _chem_comp and _struct_asym
   # ids; no symmetry items without a crystal_symmetry
@@ -811,7 +1315,15 @@ def exercise_block_layout(fixture_list):
 
 def run():
   fixture_list = fixtures()
-  exercise_atom_site_labels(fixture_list)
+  exercise_added_chain(fixture_list)
+  exercise_atom_site_labels_from_hierarchy(fixture_list)
+  exercise_residue_classes()
+  exercise_residue_kinds_and_links()
+  exercise_label_asym_id_runs_and_ids()
+  exercise_label_seq_id_key()
+  exercise_auth_seq_id_and_auth_asym_id()
+  exercise_label_errors_and_empty_inputs()
+  exercise_label_functions()
   exercise_cpp_columns(fixture_list)
   exercise_programmatic_hierarchy()
   exercise_multi_model(fixture_list)
@@ -825,6 +1337,7 @@ def run():
   exercise_input_unchanged(fixture_list)
   exercise_atoms_with_other_parent()
   exercise_switched(fixture_list)
+  exercise_label_lookups(fixture_list)
   exercise_block_layout(fixture_list)
 
 

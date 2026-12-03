@@ -37,17 +37,17 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.21.0"
+version = "3.25.4"
 
 master_phil_str = '''
 approach = *add remove optimize place
   .type = choice
   .short_caption = Add (and optimize), remove, optimize, or place Hydrogens
   .help = Determines whether Reduce will add (and optimize), remove, or optimize Hydrogens from the model, or place them without optimizing (place). Note: with optimize, a His gets a His Mover only if it has both HD1 and HE2. A His with one ring H keeps its H as in the input: no protonation choice, no flip score in the Suggested flips and, with add_flip_movers=True, no flip. remove removes all H and D atoms and renames DOD waters to HOH.
-keep_existing_H = False
+keep_existing_H = Auto
   .type = bool
-  .short_caption = Do not remove Hydrogens in the original model
-  .help = Keep existing H and D atoms in the model. Kept D need a neutron_option other than none.
+  .short_caption = Do not remove Hydrogens in the original model (Auto: with qmready=True)
+  .help = Keep existing H and D atoms in the model. Auto: True with qmready=True, False otherwise. With qmready=True, keep_existing_H=False discards the input H and D: the result is the same as for the input without them. Kept D need a neutron_option other than none.
 n_terminal_charge = *residue_one first_in_chain all_chain_starts no_charge
   .type = choice(multi=False)
   .short_caption = N terminal charge approach
@@ -85,7 +85,7 @@ water_hydrogens
             adds the missing H of a water with one H, keep leaves them as \
             they are. complete and keep need the input H kept \
             (approach=optimize, keep_existing_H=True, or qmready=True with \
-            approach=add).
+            approach=add, which keeps them unless keep_existing_H=False).
   symmetry = True
     .type = bool
     .short_caption = Symmetry mates in the water environment
@@ -1160,6 +1160,16 @@ NOTES:
   for the final alternate tested.  This may leave other alternates in sub-optimal configurations.
   When a single alternate is selected using alt_id= on the command line, everything is
   optimized a single time and for that configuration.
+  In the pass for an alternate X, a residue without X takes part with its blank atoms
+  and, with one other altloc, that conformer only if every atom of it has occupancy
+  >= 0.99 (a ligand copy given altloc B is left out); with several, its alphabetically
+  first conformer; none if another residue group at its site (same chain, residue number
+  and insertion code) has X, as in microheterogeneity (e.g. Pro A / Ser B,C). The same
+  in every chain, also with alt_id=. Such a residue is only the environment of that
+  pass: its own passes optimize it and decide its H, the last of them its blank atoms
+  (e.g. a residue with B and C in a model with A: pass B).
+  With alt_id= the single pass optimizes every atom it holds, those of the other
+  conformer it gives such a residue included.
 
   By default (add_flip_movers=False) no heavy atom moves: each His chooses HD1, HE2 or
   both in its input orientation, and Asn/Gln amides keep theirs. The flips that would
@@ -1252,7 +1262,9 @@ NOTES:
   acid keep both H. At a chain start, n_terminal_charge decides the H on N, and the H on
   OXT is never added.
 
-  qmready=True prepares a model for QM: H on water (as add_h_to_water=True), longer XH
+  qmready=True prepares a model for QM: the input H kept (keep_existing_H=Auto, the
+  default, is True with qmready=True; keep_existing_H=False discards them, which gives
+  the same model as the input without H), H on water (as add_h_to_water=True), longer XH
   distances, OXT and NH3+ at chain ends and breaks, HO3' and HO5' at nucleic-acid chain
   ends and breaks, OP3 on a 5' phosphate that lacks it (a P with three O cannot be
   capped with H), altloc labels for unlabelled partial-occupancy alternates around waters
@@ -1414,7 +1426,7 @@ NOTES:
         n_terminal_charge     = "all_chain_starts",
         exclude_water         = True,
         stop_for_unknowns     = self.params.stop_on_any_missing_hydrogen,
-        keep_existing_H       = True,
+        keep_existing_H       = self.params.keep_existing_H,
         mon_lib_srv           = self.model.get_mon_lib_srv(),
         na_terminal_h         = True,
         metal_bound_amines_as_nh2 = self.params.metal_bound_amines_as_nh2,
@@ -1455,6 +1467,9 @@ NOTES:
     # nucleic-acid ends and the full list of H not placed (last: it points
     # to the others), for the description
     self._metal_thiol_note = ''
+    self._supplied_metal_rows = (reduce_add_h_obj.thiol_h_supplied_kept +
+      reduce_add_h_obj.selenol_h_supplied_kept +
+      reduce_add_h_obj.metal_nh_supplied_kept)
     for text in (reduce_add_h_obj.metal_thiol_text(),
                  reduce_add_h_obj.metal_nh_text(),
                  reduce_add_h_obj.metal_amine_text(),
@@ -1465,6 +1480,13 @@ NOTES:
                  reduce_add_h_obj.not_placed_text(water_rule)):
       if text:
         self._metal_thiol_note += '\n' + text + '\n'
+    # the supplied H/D that went with the residues without restraints
+    if self._unrestrained is not None and self._unrestrained.removed_hd:
+      text = '\n'.join(['Supplied H/D removed from residues without '
+        'restraints (keep_existing_H=True keeps them):'] +
+        self._unrestrained.removed_hd)
+      print(text + '\n', file=self.logger)
+      self._metal_thiol_note += '\n' + text + '\n'
     missed_residues = set(reduce_add_h_obj.no_H_placed_mlq)
     if not self.params.ignore_missing_restraints:
       if len(missed_residues) > 0:
@@ -1667,7 +1689,7 @@ NOTES:
     model = self.data_manager.get_model()
     hierarchy = model.get_hierarchy()
     n_models = len(hierarchy.models())
-    keep_input_h = p.keep_existing_H or p.qmready
+    keep_input_h = p.keep_existing_H
     owner = {}
     for k, e in enumerate(entries):
       try:
@@ -1713,7 +1735,8 @@ NOTES:
               '(the supplied H are kept: %s). Remove %s or change the state.'
               % (name(k, e), label, ', '.join(wrong),
               's' if len(wrong) == 1 else '', e.state,
-              'qmready=True' if p.qmready else 'keep_existing_H=True',
+              'keep_existing_H=True%s' % (
+                ', the default with qmready=True' if p.qmready else ''),
               'it' if len(wrong) == 1 else 'them'))
         altlocs = sorted(set(ag.altloc for ag in ags) - {''})
         result.states[key] = e.state
@@ -1757,7 +1780,7 @@ NOTES:
     # :return: The description-file text ('' without entries).
     pr = self._protonation
     if not pr.residues: return ''
-    keep_input_h = self.params.keep_existing_H or self.params.qmready
+    keep_input_h = self.params.keep_existing_H
     ags = {}
     for rg in self.model.get_hierarchy().residue_groups():
       key = reduce_hydrogen.protonation_key(rg)
@@ -1915,6 +1938,21 @@ NOTES:
     try:
       return f()
     except Sorry as e:
+      metals = getattr(e, 'metals_without_charge', None)
+      if metals:
+        # electrons.py points to its PHIL parameter specific_atom_charges,
+        # which reduce2 does not have: the charge comes from the model
+        from mmtbx.ligands import electrons
+        shown = ', '.join(metals[:10])
+        if len(metals) > 10: shown += ', ... (%d in all)' % len(metals)
+        raise Sorry('The total charge (qmready=True) needs the charge of '
+          'every metal ion, and the model gives none for: %s.\n'
+          'Only %s have a default charge. Give the charge of any other metal '
+          'in the model: in a PDB file in columns 79-80 of its ATOM/HETATM '
+          'record, right after the element symbol (for example Mn2+, Fe3+); '
+          'in mmCIF as _atom_site.pdbx_formal_charge.' % (shown, ', '.join(
+          '%s %d+' % (k, v) for k, v in sorted(
+            electrons.default_metal_charges.items())))) from None
       if not getattr(e, 'conformer_charge_mismatch', False):
         raise
       hint = self._HisChargesHint()
@@ -2062,8 +2100,68 @@ NOTES:
     return '\n'.join(lines), metal
 
   def _MissingRestraintsSorry(self, resnames):
-    return Sorry("Restraints were not found for the following residues:" +
-      "".join(" " + r.strip() for r in sorted(resnames)))
+    # The first line is matched by callers and tests: unchanged. Then each
+    # residue (at most 10 per name), why per name, and what to do.
+    # Call it after mon_lib_query() on these names (the CCD reader's text).
+    lines = ["Restraints were not found for the following residues:" +
+      "".join(" " + r.strip() for r in sorted(resnames))]
+    hierarchy = self.model.get_hierarchy()
+    n_models = len(hierarchy.models())
+    labels = dict((r, []) for r in resnames)
+    for m in hierarchy.models():
+      for chain in m.chains():
+        for rg in chain.residue_groups():
+          ags = rg.atom_groups()
+          mixed = len(set(ag.resname for ag in ags)) > 1
+          for ag in ags:
+            if ag.resname not in labels: continue
+            label = '%s %s %s%s' % (ag.resname.strip(), chain.id.strip(),
+              rg.resseq.strip(), rg.icode.strip())
+            if mixed and ag.altloc.strip():
+              label += ' altloc %s' % ag.altloc
+            if n_models > 1: label += ' (model %s)' % m.id.strip()
+            if label not in labels[ag.resname]:
+              labels[ag.resname].append(label)
+    max_shown = 10
+    reasons = []
+    for r in sorted(resnames):
+      for label in labels[r][:max_shown]:
+        lines.append('  ' + label)
+      if len(labels[r]) > max_shown:
+        lines.append('  ... and %d more of %s (%d in all)' % (
+          len(labels[r]) - max_shown, r.strip(), len(labels[r])))
+      status = reduce_hydrogen.ccd_entry_status(r)
+      if r == 'UNL':
+        why = 'an unknown ligand has no dictionary'
+      elif status.has_entry:
+        why = 'the CCD entry exists but could not be used'
+        if status.error: why += ' (%s)' % status.error
+      else:
+        why = ('no entry in GeoStd, the monomer library or the CCD, and no '
+          'restraint file for it')
+      reasons.append('  %s: %s' % (r.strip(), why))
+    lines.append('Why:')
+    lines.extend(reasons)
+    lines.append('What to do:')
+    # UNL: mon_lib_query() does not look for its restraints
+    named = [r.strip() for r in sorted(resnames) if r != 'UNL']
+    if named and len(named) == len(resnames):
+      lines.append('  Supply a restraint CIF for each of these residue names.')
+    elif named:
+      lines.append('  Supply a restraint CIF for %s.' % ', '.join(named))
+    if len(named) < len(resnames):
+      lines.append('  UNL: ' + reduce_hydrogen.UNL_ADVICE[0])
+      lines.append('  ' + reduce_hydrogen.UNL_ADVICE[1])
+    if self.params.approach == 'optimize':
+      effect = ('with approach=optimize such a residue is left exactly as '
+        'in the input.')
+    else:
+      effect = ('such a residue gets no H, and its supplied H are removed '
+        'unless keep_existing_H=True.')
+    lines.append('  Or run with ignore_missing_restraints=True: ' + effect)
+    lines.append('  Its atoms then have no bonds and no hydrogen-bond types, '
+      'so contacts to it and inside it are scored as clashes.')
+    return Sorry('\n'.join(lines))
 
 # ------------------------------------------------------------------------------
 
@@ -2077,7 +2175,8 @@ NOTES:
     # ignore_missing_restraints=True; then all their atoms are left as in
     # the input.
     # :return: group_args(keys (atom keys of the residues left unchanged),
-    # labels).
+    # labels, removed_hd (a line per residue whose supplied H/D placement
+    # removes)).
     # the objects are appended to the model's list: its own copy, so that
     # the input's list stays as it is
     ro = self.model.get_restraint_objects()
@@ -2092,7 +2191,13 @@ NOTES:
     n_models = len(hierarchy.models())
     missing = set()   # (residue_group memory_id, resname)
     labels = []
-    for model_index, m in enumerate(hierarchy.models()):
+    # their H/D that placement removes (add, place without keep_existing_H)
+    removes = self.params.approach in ('add', 'place') and \
+      not self.params.keep_existing_H
+    removed_hd = []
+    # as placement finds them (the element column can be blank)
+    hd_sel = self.model.get_hd_selection() if removes else None
+    for m in hierarchy.models():
       for chain in m.chains():
         for rg in chain.residue_groups():
           for resname in sorted(set(ag.resname for ag in rg.atom_groups())
@@ -2100,14 +2205,19 @@ NOTES:
             missing.add((rg.memory_id(), resname))
             label = '%s %s %s%s' % (resname.strip(), chain.id,
               rg.resseq.strip(), rg.icode.strip())
-            if n_models > 1: label += ' (model %d)' % (model_index + 1)
+            if n_models > 1: label += ' (model %s)' % m.id.strip()
             labels.append(label)
+            if not removes: continue
+            names = [a.name.strip() for ag in rg.atom_groups()
+                     if ag.resname == resname for a in ag.atoms()
+                     if hd_sel[a.i_seq]]
+            if names: removed_hd.append('  %s: %s' % (label, ' '.join(names)))
     keys = set()
     if missing:
       for a, k in zip(hierarchy.atoms(), hd_exchange.atom_keys(hierarchy)):
         if (a.parent().parent().memory_id(), a.parent().resname) in missing:
           keys.add(k)
-    return group_args(keys=keys, labels=labels)
+    return group_args(keys=keys, labels=labels, removed_hd=removed_hd)
 
 # ------------------------------------------------------------------------------
 
@@ -2193,7 +2303,7 @@ NOTES:
     # :return: The description-file text ('' if none).
     if not self._unrestrained.labels: return ''
     if self.params.approach != 'optimize' and \
-       not (self.params.keep_existing_H or self.params.qmready):
+       not self.params.keep_existing_H:
       return ''
     text = ('\nResidues without restraints, left unchanged:\n' +
       '\n'.join(self._unrestrained.labels) + '\n')
@@ -2330,20 +2440,27 @@ NOTES:
 # ------------------------------------------------------------------------------
 
   def _SuppliedMetalHText(self):
-    # approach=optimize keeps every input H: the H on thiols and N bound to
-    # metals, and the other N-H next to a metal, as placement lists them
-    # (nothing is deleted here).
+    # approach=optimize keeps every input H: the H on thiols, selenols and N
+    # bound to metals, and the other N-H next to a metal, as placement lists
+    # them (nothing is deleted here).
     # :return: The description-file text ('' if none); also in the log.
     cs = reduce_hydrogen.contact_symmetry(self._output_cs)
-    thiols = reduce_hydrogen.thiol_metal_sites(self.model, cs)
+    thiols = reduce_hydrogen.supplied_metal_h(
+      reduce_hydrogen.thiol_metal_sites(self.model, cs), lambda a: True)
+    selenols = []
+    if reduce_hydrogen.has_selenium(self.model.get_hierarchy()):
+      selenols = reduce_hydrogen.supplied_metal_h(
+        reduce_hydrogen.selenol_metal_sites(self.model, cs), lambda a: True)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)
+    nh_supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True)
+    self._supplied_metal_rows = thiols + selenols + nh_supplied
     result = ''
     for text in (
-        reduce_hydrogen.metal_thiol_text(
-          supplied = reduce_hydrogen.supplied_metal_h(thiols, lambda a: True),
+        reduce_hydrogen.metal_thiol_text(supplied = thiols,
           hint = self._RebuildHint()),
-        reduce_hydrogen.metal_nh_text(
-          supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True),
+        reduce_hydrogen.metal_selenol_text(supplied = selenols,
+          hint = self._RebuildHint()),
+        reduce_hydrogen.metal_nh_text(supplied = nh_supplied,
           reported = reduce_hydrogen.reported_metal_h(nh),
           hint = self._RebuildHint())):
       if not text: continue
@@ -2353,12 +2470,47 @@ NOTES:
 
 # ------------------------------------------------------------------------------
 
+  def _WrittenSuppliedNames(self, text, written):
+    # The lists of supplied H at metal sites name the H of the H-only working
+    # model (a supplied DE is HE there). neutron_option decides afterwards
+    # how each is written: H, D, or an H/D pair in two altloc groups. Their
+    # lines get the label or labels of the written atoms.
+    # :param text: the description so far.
+    # :param written: the hierarchy apply_neutron_option() wrote, before it
+    #   is finalized (its keys are those of the provenance).
+    # :return: the description; the changed lines are also in the log.
+    rows = getattr(self, '_supplied_metal_rows', None)
+    if not rows: return text
+    label = lambda a: hd_exchange.output_label(a).strip()
+    by_source = {}
+    for atom, key in zip(written.atoms(), hd_exchange.atom_keys(written)):
+      source = self._neutron_result.provenance.get(key)
+      if source is not None:
+        by_source.setdefault(source, []).append(label(atom))
+    working = self.model.get_hierarchy()
+    names = dict((label(atom), ' and '.join(by_source[key]))
+      for atom, key in zip(working.atoms(), hd_exchange.atom_keys(working))
+      if key in by_source)
+    changed = []
+    for row in rows:
+      new = names.get(row[0], row[0])
+      if new == row[0]: continue
+      line = '  %s  (%s); %s\n' % tuple(row)
+      if line not in text: continue
+      text = text.replace(line, '  %s  (%s); %s\n' % ((new,) + tuple(row[1:])))
+      changed.append('  %s: %s' % (row[0], new))
+    if changed:
+      print('Supplied H at metal sites, as written (listed above under the '
+        'names of the H-only model):\n' + '\n'.join(changed),
+        file=self.logger)
+    return text
+
+# ------------------------------------------------------------------------------
+
   def _RebuildHint(self):
-    # The parameters that discard the input H/D for this run: qmready and
-    # optimize always keep them (add also optimizes), add/place keep them
-    # only on request.
-    if self.params.qmready:
-      return 'remove the H/D first (approach=remove), then run qmready=True'
+    # The parameters that discard the input H/D for this run: optimize
+    # always keeps them (add also optimizes), add/place keep them only on
+    # request (keep_existing_H, by default with qmready).
     if self.params.approach == 'optimize':
       return 'approach=add keep_existing_H=False'
     return 'keep_existing_H=False'
@@ -2392,7 +2544,26 @@ NOTES:
     if self.params.neutron_option == 'none':
       raise Sorry('input contains deuterium; set neutron_option, or rebuild '
         'H: ' + self._RebuildHint())
-    self._ReinterpretModel(make_restraints=True)
+    try:
+      self._ReinterpretModel(make_restraints=True)
+    except Sorry as e:
+      # pdb_interpretation's nonbonded-type conflict at the shared N of a
+      # terminus that is NH3 in some conformers only (terminal_nh3 names):
+      # explained, original text kept. Every other Sorry unchanged (a
+      # scattering-type conflict there is the element column's).
+      text = str(e).strip()
+      head, _, atom = text.partition('atom:')
+      if head.splitlines()[0] != 'Conflicting nonbonded energy type symbols:':
+        raise
+      split = [line for label, line in
+        reduce_hydrogen.split_terminal_nh3_names(self.model.get_hierarchy(),
+        self.model.get_mon_lib_srv()) if label in atom]
+      if not split: raise
+      raise Sorry('Supplied H/D make an N terminus NH3 in some conformers '
+        'only, which cannot be interpreted with a shared N:\n  %s\n'
+        'Supply the terminal N-H/D under the same names in every conformer, '
+        'or rebuild them: %s\nOriginal error:\n%s' % ('\n  '.join(split),
+        self._RebuildHint(), text))
     skip = self._unrestrained.keys
     def checked_part(full):
       # the model without the residues left unchanged, and the full model's
@@ -3032,6 +3203,54 @@ NOTES:
     print(text, file=self.logger)
     return '\n' + text
 
+  def _ReorientWatersAtCaps(self, model, clashes):
+    # capping=True: the water H are placed before the caps exist, so a cap
+    # can end up inside a water H (4zm7: GLU 94 deposited without CD, a water
+    # 2.4 A from its CG). The H of such waters are taken off and placed again
+    # by the water placement, now with the caps in their environment; the
+    # other waters keep their H (existing_h=keep). The caps do not move.
+    # Not with several MODELs or a neutron_option (the placement takes one
+    # model and H only): the clash then stops capping, as any other.
+    # :param model: The capped copy; its hierarchy is changed in place.
+    # :param clashes: capping.cap_clashes(): (distance, cap, other, rt_mx).
+    from mmtbx.hydrogens import water_protonation
+    self._cap_water_lines = []
+    root = model.get_hierarchy()
+    if (len(root.models()) != 1 or self.params.neutron_option != 'none' or
+        not self._WaterHydrogensOn()):
+      return
+    get_class = pdb.common_residue_names_get_class
+    waters = []
+    for d, cap, other, rt_mx in clashes:
+      ag = other.parent()
+      if not other.element_is_hydrogen(): continue
+      if get_class(name=ag.resname) != 'common_water': continue
+      rg = ag.parent()
+      if rg.memory_id() in [w.memory_id() for w, line in waters]: continue
+      waters.append((rg, '%s %s %s%s: H placed again, %.2f A from cap %s of '
+        '%s %s %s%s' % (ag.resname.strip(), rg.parent().id.strip(),
+        rg.resseq.strip(), rg.icode.strip(), d, cap.name.strip(),
+        cap.parent().resname.strip(), cap.parent().parent().parent().id.strip(),
+        cap.parent().parent().resseq.strip(),
+        cap.parent().parent().icode.strip())))
+    if not waters: return
+    for rg, line in waters:
+      for ag in rg.atom_groups():
+        for a in [a for a in ag.atoms() if a.element_is_hydrogen()]:
+          ag.remove_atom(a)
+    use_neutron = self.params.use_neutron_distances
+    w = self.params.water_hydrogens
+    water_protonation.place_water_hydrogens(root,
+      oh_length=reduce_hydrogen._water_oh_targets(self.model, use_neutron)[0],
+      element='H', existing_h='keep',
+      geometry='neutron' if use_neutron else 'xray',
+      crystal_symmetry=reduce_hydrogen.contact_symmetry(self._output_cs),
+      n_refine=w.refine.max_sweeps, refine_tol=w.refine.tolerance,
+      n_basin=w.basin.rounds, cluster_search=w.cluster_search,
+      symmetry_mates=w.symmetry)
+    root.atoms().reset_i_seq()
+    self._cap_water_lines = [line for rg, line in waters]
+
   def _CapDanglingAtoms(self, model, r):
     # capping=True: the output model and the Capping report after
     # capping.cap_model() capped model's hierarchy in place, as the last
@@ -3079,7 +3298,13 @@ NOTES:
         'check them, or give a restraint file for the residue')
     section(['%s: %s' % (label, reason) for label, reason in dangling.skipped],
       'Not capped:')
+    if dangling.skipped:
+      lines.append('    Warning: with these atoms the model is not ready for '
+        'QM (qr.refine and phenix.refine main.use_qrefine=True stop on '
+        'them): add the missing atoms or remove the residue')
     section(list(result.warnings) + list(parity))
+    section(getattr(self, '_cap_water_lines', []),
+      'Waters re-oriented (their H were closer than 1.0 A to a cap):')
     lines.append('  Capped %d atoms in %d residues with %d H' % (
       result.n_atoms, result.n_residues, result.n_added))
     text = '\n'.join(lines) + '\n'
@@ -3199,6 +3424,11 @@ NOTES:
 
   def validate(self):
     p = self.params
+    # keep_existing_H: Auto follows qmready (a model prepared for QM keeps the
+    # protonation it came with); an explicit False discards the input H/D
+    # also with qmready. Resolved here, so the run gets a bool
+    if p.keep_existing_H in (None, Auto):
+      p.keep_existing_H = bool(p.qmready)
     # phil turns an explicit neutron_option=none into None
     if p.neutron_option is None:
       p.neutron_option = 'none'
@@ -3230,9 +3460,9 @@ NOTES:
       raise Sorry('water_hydrogens requires add_h_to_water=True, or '
         'qmready=True with approach=add: %s' % ', '.join(changed))
     if (w.existing_h != 'reorient' and p.approach in ('add', 'place') and
-        not (p.keep_existing_H or p.qmready)):
+        not p.keep_existing_H):
       keep = 'keep_existing_H=True'
-      if p.approach == 'add':
+      if p.approach == 'add' and not p.qmready:
         keep += ' or qmready=True'
       raise Sorry('water_hydrogens.existing_h=%s needs the input H kept: %s.'
         % (w.existing_h, keep))
@@ -3386,6 +3616,7 @@ NOTES:
     # Input H/D check (neutron_option): records of collapsed pairs, notes and
     # floating H/D dropped there
     self._hd_records = {}
+    self._supplied_metal_rows = []
     self._input_notes = []
     self._input_floating = []
     self._input_floating_resids = []
@@ -3463,7 +3694,10 @@ NOTES:
         print("qmready=True: added OP3 to %d 5' phosphate(s) that lacked it"
           % n_op3, file=self.logger)
       # residues with partial alternative conformations: borrow the atoms
-      # their conformers lack from each other. An ambiguous borrow is a Sorry
+      # their conformers lack from each other. An ambiguous borrow is a Sorry.
+      # A blank atom of a microheterogeneity site (1ejg N of Pro A / Ser B, C
+      # 22) goes into every conformer of the site: without its own N a Ser
+      # conformer gets no H on it and a charge of -1
       completion = self.model.complete_altlocs()
       self._altloc_completion = completion
       lines = altloc_completion.report_lines(completion)
@@ -3498,23 +3732,6 @@ NOTES:
 
     self._input_renames = []
     self._placement_renames = []
-    if self.data_manager.has_restraints():
-      self.model.set_stop_for_unknowns(self.params.stop_on_any_missing_hydrogen)
-      # default interpretation parameters without the IUPAC flip (B23): a
-      # restraint file must not decide the names. optimize and remove keep the
-      # input names; add and place rename once, in placement.
-      no_flip = mmtbx.model.manager.get_default_pdb_interpretation_params()
-      no_flip.pdb_interpretation.flip_symmetric_amino_acids = False
-      sites_before = reduce_hydrogen.atom_group_sites(self.model.get_hierarchy())
-      self.model.process(make_restraints=False,
-        pdb_interpretation_params=no_flip)
-      self._input_renames = reduce_hydrogen.symmetric_renames(sites_before,
-        self.model.get_hierarchy())
-      if self.params.model_id is not None:
-        selected = _SelectModelNumber(self.model.get_hierarchy(),
-          self.params.model_id).id.strip()
-        self._input_renames = [r for r in self._input_renames
-          if r.model == selected]
 
     # If we've been asked to only to a single model from the file, strip the model down to
     # only that one (checked in validate()); it keeps its MODEL number.
@@ -3554,20 +3771,24 @@ NOTES:
       # sites. A model read from a file has none of these.
       self.model._mon_lib_srv = None
       self.model.unset_riding_h_manager()
-      # Rebuilt unless it is already the hierarchy's own: process() (restraint
-      # file) replaces it with its interpretation's, the shift back changes it.
-      # Boxing and qmready's hierarchy changes rebuild it from the hierarchy.
+      # Rebuilt unless it is already the hierarchy's own: the shift back
+      # changes it. Boxing and qmready's hierarchy changes rebuild it from the
+      # hierarchy.
       self.model.get_xray_structure(force=not (xrs_from_hierarchy and
-        self._input_shift is None and not self.data_manager.has_restraints()))
+        self._input_shift is None))
       self.model.set_refinement_flags(None)
+      # the CCD reader's messages: of this run only. No import here: a run
+      # that needs no CCD reader needs no RDKit.
+      rdkit_utils = sys.modules.get('mmtbx.ligands.rdkit_utils')
+      if rdkit_utils is not None: rdkit_utils.ccd_read_errors.clear()
       self._unrestrained = self._PrepareRestraints()
 
-    # Input with D that the run keeps (never for remove; qmready forces
-    # keep_existing_H=True in _AddHydrogens()): checked and normalized to H;
+    # Input with D that the run keeps (never for remove; keep_existing_H is
+    # True by default with qmready): checked and normalized to H;
     # the H-only model is the snapshot for the flipkins
     snapshot = None
     if self.params.approach != 'remove' and \
-       (self.params.keep_existing_H or self.params.qmready or
+       (self.params.keep_existing_H or
         self.params.approach == 'optimize') and \
        any(e.strip().upper() == 'D'
            for e in self.model.get_hierarchy().atoms().extract_element()):
@@ -3652,6 +3873,19 @@ NOTES:
           if text:
             print('\n' + text, file=self.logger)
             outString += '\n' + text + '\n'
+        # a supplied amide H on a peptide bond that a pass holds across two
+        # letters: as placement puts it (riding treats it as rotatable);
+        # after the metal amines, which keep a manager set up without them
+        moved = reduce_hydrogen.place_amide_h_across_letters(self.model,
+          use_neutron_distances = True if self.params.use_neutron_distances
+            else None)
+        moved = [(h, d) for h, d in moved if d > 0.005]
+        if moved:
+          text = 'Amide H set on peptide bonds across altloc letters:\n' + \
+            ''.join('  %s moved %.2f A\n' % (h.id_str().replace('pdb=', ''), d)
+              for h, d in moved)
+          print('\n' + text, file=self.logger)
+          outString += '\n' + text + '\n'
 
       # A model of waters (and ions) has no H before its water H are placed:
       # nothing for the Optimizer.
@@ -3797,6 +4031,30 @@ NOTES:
       make_sub_header('Removing Hydrogens', out=self.logger)
       if self._input_renames:
         outString += self._RenamesText(self._input_renames)
+      # H and D are selected by element. Blank element fields: taken from
+      # an interpretation of this run's model, as a restraint file gave them
+      n_blank = [a.element.strip() for a in self.model.get_atoms()].count('')
+      if n_blank:
+        # a new monomer library server, as for the other approaches: a model
+        # passed in memory has the restraint files of its earlier runs in its
+        # server
+        self.model._mon_lib_srv = None
+        no_flip = mmtbx.model.manager.get_default_pdb_interpretation_params()
+        no_flip.pdb_interpretation.flip_symmetric_amino_acids = False
+        self.model.set_stop_for_unknowns(
+          self.params.stop_on_any_missing_hydrogen)
+        try:
+          self.model.process(make_restraints=False,
+            pdb_interpretation_params=no_flip)
+        except Sorry as e:
+          raise Sorry('%d atom(s) of the input have a blank element column. '
+            'approach=remove selects H and D by element and takes missing '
+            'elements from an interpretation of the model, which stopped:\n%s'
+            % (n_blank, str(e)))
+        still = [a.element.strip() for a in self.model.get_atoms()].count('')
+        print('Blank element columns in %d atom(s): the model was '
+          'interpreted for their elements; %d still blank.' % (n_blank,
+          still), file=self.logger)
       sel = self.model.selection("element H or element D")
       for a in self.model.get_atoms():
         if sel[a.i_seq]:
@@ -3850,7 +4108,8 @@ NOTES:
           guess_for_unknowns    = self.params.capping_guess_for_unknowns,
           use_neutron_distances = self.params.use_neutron_distances,
           calculate_charge      = self.params.approach == 'add',
-          log                   = self.logger))
+          log                   = self.logger,
+          on_clash              = self._ReorientWatersAtCaps))
         if self.params.approach == 'add':
           self._ApplyTotalCharge(r.total_charge)
         outString += self._CapDanglingAtoms(qm_model, r)
@@ -3872,6 +4131,7 @@ NOTES:
         self._neutron_result = hd_exchange.apply_neutron_option(h,
           self.params.neutron_option, parent_table=self._h_parents,
           records=self._hd_records, unchanged_keys=self._UnrestrainedKeys())
+        outString = self._WrittenSuppliedNames(outString, h)
         self._output_model = self._FinalizeModel(h)
         self._DropAutoRestraints(self._output_model)
         self._CheckNeutronOutput()

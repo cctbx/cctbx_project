@@ -39,18 +39,23 @@ Where the two differ, this file governs.
   or a claim about behavior you did not observe. Run `git fetch` and
   compare with `origin/master` before reporting what has landed upstream.
   When reviewing, follow the reviewer rules in `CONTRIBUTING.md`,
-  "Commits and pull requests", rank findings on its severity scale,
-  verify each finding against the code before reporting it, and quote
-  error text and failing test output in full.
+  "Commits and pull requests": check the change against these working
+  rules as well as for bugs, rank findings on its severity scale, verify
+  each finding against the code before reporting it, and quote error
+  text and failing test output in full.
 - **Ask before installing anything**, system-wide or into the project.
   Say what you want to install and why, then wait for an okay.
-- **Commit only on an explicit request to commit, and never push.** Show
-  the complete diff first; approving its content ("looks good") is not
-  that request, and a request to commit is never a request to push. Get
-  the same explicit approval before opening a pull request. Do not run
-  `git push` in any form (plain, `--force`, `--set-upstream`, or inside a
-  script), and do not let `gh` push for you: the person directing you
-  pushes the branch.
+- **Commit only on an explicit request to commit, push only on an
+  explicit request to push, and never push to master.** Show the
+  complete diff first; approving its content ("looks good") is not a
+  request to commit, and a request to commit is never a request to push.
+  Get the same explicit approval before opening a pull request. Push a
+  branch as `git push <remote> <branch>`, naming a branch other than
+  `master`. Never update `master` on any remote: no bare `git push`, no
+  `master`, `HEAD:master`, or `refs/heads/master` as the destination, no
+  `--all` or `--mirror`, and not from a script or through `gh`. Do not
+  force-push or delete a remote branch either: the person directing you
+  does that, and pushes to master.
 - **Measure before optimizing.** Before building an optimization, profile
   a realistic run of a program that uses the code; if the code takes a
   few percent of it, leave it.

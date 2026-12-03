@@ -331,9 +331,6 @@ def exercise_flip_nqh():
   """
   pdb_str = """
 CRYST1   19.391   14.196   16.627  90.00  90.00  90.00 P 1
-SCALE1      0.051570  0.000000  0.000000        0.00000
-SCALE2      0.000000  0.070442  0.000000        0.00000
-SCALE3      0.000000  0.000000  0.060143        0.00000
 ATOM      1  N   ASN A 190      14.391   7.875  10.959  1.00 25.08           N
 ATOM      2  CA  ASN A 190      12.965   7.729  10.710  1.00 25.31           C
 ATOM      3  C   ASN A 190      12.031   8.507  11.627  1.00 25.45           C
@@ -342,40 +339,62 @@ ATOM      5  CB  ASN A 190      12.578   6.250  10.760  1.00 29.15           C
 ATOM      6  CG  ASN A 190      11.141   6.007  10.323  1.00 31.49           C
 ATOM      7  OD1 ASN A 190      10.458   5.135  10.858  1.00 30.98           O
 ATOM      8  ND2 ASN A 190      10.682   6.773   9.339  1.00 34.25           N
+ATOM      9  H   ASN A 190      14.879   7.793  10.256  1.00 25.08           H
+ATOM     10  HA  ASN A 190      12.823   8.108   9.829  1.00 25.31           H
+ATOM     11  HB2 ASN A 190      13.161   5.750  10.168  1.00 29.15           H
+ATOM     12  HB3 ASN A 190      12.674   5.928  11.670  1.00 29.15           H
+ATOM     13 HD21 ASN A 190      11.191   7.368   8.984  1.00 34.25           H
+ATOM     14 HD22 ASN A 190       9.876   6.673   9.057  1.00 34.25           H
 TER
-ATOM      9  N   ASN B 212       7.583   7.891   7.004  1.00 63.62           N
-ATOM     10  CA  ASN B 212       6.962   6.727   6.387  1.00 70.84           C
-ATOM     11  C   ASN B 212       5.525   7.117   6.075  1.00 76.13           C
-ATOM     12  O   ASN B 212       5.000   6.819   5.000  1.00 78.13           O
-ATOM     13  CB  ASN B 212       6.978   5.532   7.341  1.00 71.04           C
-ATOM     14  CG  ASN B 212       8.376   5.163   7.790  1.00 72.56           C
-ATOM     15  OD1 ASN B 212       9.289   5.017   6.974  1.00 70.76           O
-ATOM     16  ND2 ASN B 212       8.551   5.000   9.096  1.00 73.07           N
+ATOM     15  N   ASN B 212       7.583   7.891   7.004  1.00 63.62           N
+ATOM     16  CA  ASN B 212       6.962   6.727   6.387  1.00 70.84           C
+ATOM     17  C   ASN B 212       5.525   7.117   6.075  1.00 76.13           C
+ATOM     18  O   ASN B 212       5.000   6.819   5.000  1.00 78.13           O
+ATOM     19  CB  ASN B 212       6.978   5.532   7.341  1.00 71.04           C
+ATOM     20  CG  ASN B 212       8.376   5.163   7.790  1.00 72.56           C
+ATOM     21  OD1 ASN B 212       9.289   5.017   6.974  1.00 70.76           O
+ATOM     22  ND2 ASN B 212       8.551   5.000   9.096  1.00 73.07           N
+ATOM     23  H   ASN B 212       8.205   7.699   7.566  1.00 63.62           H
+ATOM     24  HA  ASN B 212       7.436   6.451   5.587  1.00 70.84           H
+ATOM     25  HB2 ASN B 212       6.457   5.750   8.130  1.00 71.04           H
+ATOM     26  HB3 ASN B 212       6.594   4.763   6.891  1.00 71.04           H
+ATOM     27 HD21 ASN B 212       7.889   5.104   9.635  1.00 73.07           H
+ATOM     28 HD22 ASN B 212       9.326   4.790   9.403  1.00 73.07           H
 TER
-ATOM      1  N   ASN C 190      24.391  17.875  20.959  1.00 25.08           N
-ATOM      2  CA  ASN C 190      22.965  17.729  20.710  1.00 25.31           C
-ATOM      3  C   ASN C 190      22.031  18.507  21.627  1.00 25.45           C
-ATOM      4  O   ASN C 190      21.129  19.196  21.149  1.00 24.83           O
-ATOM      5  CB  ASN C 190      22.578  16.250  20.760  1.00 29.15           C
-ATOM      6  CG  ASN C 190      21.141  16.007  20.323  1.00 31.49           C
-ATOM      7  OD1 ASN C 190      20.458  15.135  20.858  1.00 30.98           O
-ATOM      8  ND2 ASN C 190      20.682  16.773  19.339  1.00 34.25           N
+ATOM     29  N   ASN C 190      24.391  17.875  20.959  1.00 25.08           N
+ATOM     30  CA  ASN C 190      22.965  17.729  20.710  1.00 25.31           C
+ATOM     31  C   ASN C 190      22.031  18.507  21.627  1.00 25.45           C
+ATOM     32  O   ASN C 190      21.129  19.196  21.149  1.00 24.83           O
+ATOM     33  CB  ASN C 190      22.578  16.250  20.760  1.00 29.15           C
+ATOM     34  CG  ASN C 190      21.141  16.007  20.323  1.00 31.49           C
+ATOM     35  OD1 ASN C 190      20.458  15.135  20.858  1.00 30.98           O
+ATOM     36  ND2 ASN C 190      20.682  16.773  19.339  1.00 34.25           N
+ATOM     37  H   ASN C 190      24.879  17.793  20.256  1.00 25.08           H
+ATOM     38  HA  ASN C 190      22.823  18.108  19.829  1.00 25.31           H
+ATOM     39  HB2 ASN C 190      23.161  15.750  20.168  1.00 29.15           H
+ATOM     40  HB3 ASN C 190      22.674  15.928  21.670  1.00 29.15           H
+ATOM     41 HD21 ASN C 190      21.191  17.368  18.984  1.00 34.25           H
+ATOM     42 HD22 ASN C 190      19.876  16.673  19.057  1.00 34.25           H
 TER
-ATOM      9  N   ASN D 212      17.583  17.891  17.004  1.00 63.62           N
-ATOM     10  CA  ASN D 212      16.962  16.727  16.387  1.00 70.84           C
-ATOM     11  C   ASN D 212      15.525  17.117  16.075  1.00 76.13           C
-ATOM     12  O   ASN D 212      15.000  16.819  15.000  1.00 78.13           O
-ATOM     13  CB  ASN D 212      16.978  15.532  17.341  1.00 71.04           C
-ATOM     14  CG  ASN D 212      18.376  15.163  17.790  1.00 72.56           C
-ATOM     15  OD1 ASN D 212      19.289  15.017  16.974  1.00 70.76           O
-ATOM     16  ND2 ASN D 212      18.551  15.000  19.096  1.00 73.07           N
+ATOM     43  N   ASN D 212      17.583  17.891  17.004  1.00 63.62           N
+ATOM     44  CA  ASN D 212      16.962  16.727  16.387  1.00 70.84           C
+ATOM     45  C   ASN D 212      15.525  17.117  16.075  1.00 76.13           C
+ATOM     46  O   ASN D 212      15.000  16.819  15.000  1.00 78.13           O
+ATOM     47  CB  ASN D 212      16.978  15.532  17.341  1.00 71.04           C
+ATOM     48  CG  ASN D 212      18.376  15.163  17.790  1.00 72.56           C
+ATOM     49  OD1 ASN D 212      19.289  15.017  16.974  1.00 70.76           O
+ATOM     50  ND2 ASN D 212      18.551  15.000  19.096  1.00 73.07           N
+ATOM     51  H   ASN D 212      18.205  17.699  17.566  1.00 63.62           H
+ATOM     52  HA  ASN D 212      17.436  16.451  15.587  1.00 70.84           H
+ATOM     53  HB2 ASN D 212      16.457  15.750  18.130  1.00 71.04           H
+ATOM     54  HB3 ASN D 212      16.594  14.763  16.891  1.00 71.04           H
+ATOM     55 HD21 ASN D 212      17.889  15.104  19.635  1.00 73.07           H
+ATOM     56 HD22 ASN D 212      19.326  14.790  19.403  1.00 73.07           H
+TER
 END
 """
   pdb_str_answer = """
 CRYST1   19.391   14.196   16.627  90.00  90.00  90.00 P 1
-SCALE1      0.051570  0.000000  0.000000        0.00000
-SCALE2      0.000000  0.070442  0.000000        0.00000
-SCALE3      0.000000  0.000000  0.060143        0.00000
 ATOM      1  N   ASN A 190      14.391   7.875  10.959  1.00 25.08           N
 ATOM      2  CA  ASN A 190      12.965   7.729  10.710  1.00 25.31           C
 ATOM      3  C   ASN A 190      12.031   8.507  11.627  1.00 25.45           C
@@ -384,42 +403,73 @@ ATOM      5  CB  ASN A 190      12.578   6.250  10.760  1.00 29.15           C
 ATOM      6  CG  ASN A 190      11.141   6.007  10.323  1.00 31.49           C
 ATOM      7  OD1 ASN A 190      10.633   6.678   9.426  1.00 30.98           O
 ATOM      8  ND2 ASN A 190      10.478   5.051  10.966  1.00 34.25           N
+ATOM      9  H   ASN A 190      14.888   7.422  10.423  1.00 25.08           H
+ATOM     10  HA  ASN A 190      12.823   8.108   9.829  1.00 25.31           H
+ATOM     11  HB2 ASN A 190      13.161   5.750  10.168  1.00 29.15           H
+ATOM     12  HB3 ASN A 190      12.674   5.928  11.670  1.00 29.15           H
+ATOM     13 HD21 ASN A 190      10.864   4.607  11.593  1.00 34.25           H
+ATOM     14 HD22 ASN A 190       9.663   4.876  10.755  1.00 34.25           H
 TER
-ATOM      9  N   ASN B 212       7.583   7.891   7.004  1.00 63.62           N
-ATOM     10  CA  ASN B 212       6.962   6.727   6.387  1.00 70.84           C
-ATOM     11  C   ASN B 212       5.525   7.117   6.075  1.00 76.13           C
-ATOM     12  O   ASN B 212       5.000   6.819   5.000  1.00 78.13           O
-ATOM     13  CB  ASN B 212       6.978   5.532   7.341  1.00 71.04           C
-ATOM     14  CG  ASN B 212       8.376   5.163   7.790  1.00 72.56           C
-ATOM     15  OD1 ASN B 212       8.639   4.999   8.984  1.00 70.76           O
-ATOM     16  ND2 ASN B 212       9.288   5.039   6.833  1.00 73.07           N
+ATOM     15  N   ASN B 212       7.583   7.891   7.004  1.00 63.62           N
+ATOM     16  CA  ASN B 212       6.962   6.727   6.387  1.00 70.84           C
+ATOM     17  C   ASN B 212       5.525   7.117   6.075  1.00 76.13           C
+ATOM     18  O   ASN B 212       5.000   6.819   5.000  1.00 78.13           O
+ATOM     19  CB  ASN B 212       6.978   5.532   7.341  1.00 71.04           C
+ATOM     20  CG  ASN B 212       8.376   5.163   7.790  1.00 72.56           C
+ATOM     21  OD1 ASN B 212       8.639   4.999   8.984  1.00 70.76           O
+ATOM     22  ND2 ASN B 212       9.288   5.039   6.833  1.00 73.07           N
+ATOM     23  H   ASN B 212       8.381   7.750   7.292  1.00 63.62           H
+ATOM     24  HA  ASN B 212       7.436   6.451   5.587  1.00 70.84           H
+ATOM     25  HB2 ASN B 212       6.457   5.750   8.130  1.00 71.04           H
+ATOM     26  HB3 ASN B 212       6.594   4.763   6.891  1.00 71.04           H
+ATOM     27 HD21 ASN B 212       9.069   5.167   6.011  1.00 73.07           H
+ATOM     28 HD22 ASN B 212      10.098   4.831   7.035  1.00 73.07           H
 TER
-ATOM     17  N   ASN C 190      24.391  17.875  20.959  1.00 25.08           N
-ATOM     18  CA  ASN C 190      22.965  17.729  20.710  1.00 25.31           C
-ATOM     19  C   ASN C 190      22.031  18.507  21.627  1.00 25.45           C
-ATOM     20  O   ASN C 190      21.129  19.196  21.149  1.00 24.83           O
-ATOM     21  CB  ASN C 190      22.578  16.250  20.760  1.00 29.15           C
-ATOM     22  CG  ASN C 190      21.141  16.007  20.323  1.00 31.49           C
-ATOM     23  OD1 ASN C 190      20.633  16.678  19.426  1.00 30.98           O
-ATOM     24  ND2 ASN C 190      20.478  15.051  20.966  1.00 34.25           N
+ATOM     29  N   ASN C 190      24.391  17.875  20.959  1.00 25.08           N
+ATOM     30  CA  ASN C 190      22.965  17.729  20.710  1.00 25.31           C
+ATOM     31  C   ASN C 190      22.031  18.507  21.627  1.00 25.45           C
+ATOM     32  O   ASN C 190      21.129  19.196  21.149  1.00 24.83           O
+ATOM     33  CB  ASN C 190      22.578  16.250  20.760  1.00 29.15           C
+ATOM     34  CG  ASN C 190      21.141  16.007  20.323  1.00 31.49           C
+ATOM     35  OD1 ASN C 190      20.633  16.678  19.426  1.00 30.98           O
+ATOM     36  ND2 ASN C 190      20.478  15.051  20.966  1.00 34.25           N
+ATOM     37  H   ASN C 190      24.888  17.422  20.423  1.00 25.08           H
+ATOM     38  HA  ASN C 190      22.823  18.108  19.829  1.00 25.31           H
+ATOM     39  HB2 ASN C 190      23.161  15.750  20.168  1.00 29.15           H
+ATOM     40  HB3 ASN C 190      22.674  15.928  21.670  1.00 29.15           H
+ATOM     41 HD21 ASN C 190      20.864  14.607  21.593  1.00 34.25           H
+ATOM     42 HD22 ASN C 190      19.663  14.876  20.755  1.00 34.25           H
 TER
-ATOM     25  N   ASN D 212      17.583  17.891  17.004  1.00 63.62           N
-ATOM     26  CA  ASN D 212      16.962  16.727  16.387  1.00 70.84           C
-ATOM     27  C   ASN D 212      15.525  17.117  16.075  1.00 76.13           C
-ATOM     28  O   ASN D 212      15.000  16.819  15.000  1.00 78.13           O
-ATOM     29  CB  ASN D 212      16.978  15.532  17.341  1.00 71.04           C
-ATOM     30  CG  ASN D 212      18.376  15.163  17.790  1.00 72.56           C
-ATOM     31  OD1 ASN D 212      18.639  14.999  18.984  1.00 70.76           O
-ATOM     32  ND2 ASN D 212      19.288  15.039  16.833  1.00 73.07           N
+ATOM     43  N   ASN D 212      17.583  17.891  17.004  1.00 63.62           N
+ATOM     44  CA  ASN D 212      16.962  16.727  16.387  1.00 70.84           C
+ATOM     45  C   ASN D 212      15.525  17.117  16.075  1.00 76.13           C
+ATOM     46  O   ASN D 212      15.000  16.819  15.000  1.00 78.13           O
+ATOM     47  CB  ASN D 212      16.978  15.532  17.341  1.00 71.04           C
+ATOM     48  CG  ASN D 212      18.376  15.163  17.790  1.00 72.56           C
+ATOM     49  OD1 ASN D 212      18.639  14.999  18.984  1.00 70.76           O
+ATOM     50  ND2 ASN D 212      19.288  15.039  16.833  1.00 73.07           N
+ATOM     51  H   ASN D 212      18.381  17.750  17.292  1.00 63.62           H
+ATOM     52  HA  ASN D 212      17.436  16.451  15.587  1.00 70.84           H
+ATOM     53  HB2 ASN D 212      16.457  15.750  18.130  1.00 71.04           H
+ATOM     54  HB3 ASN D 212      16.594  14.763  16.891  1.00 71.04           H
+ATOM     55 HD21 ASN D 212      19.069  15.167  16.011  1.00 73.07           H
+ATOM     56 HD22 ASN D 212      20.098  14.831  17.035  1.00 73.07           H
 TER
 END
 """
+  # The model has H: flips are done only for models with H. Compare non-H.
   pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
-  m = mmtbx.model.manager(model_input = pdb_inp)
-  nqh.flip(model = m, log = m.log)
-  sc_flipped = m.get_sites_cart()
-  sc_orig    = iotbx.pdb.input(source_info=None, lines=pdb_str).atoms().extract_xyz()
-  sc_answer  = iotbx.pdb.input(source_info=None, lines=pdb_str_answer).atoms().extract_xyz()
+  m = mmtbx.model.manager(model_input = pdb_inp, log = null_out())
+  m.process(make_restraints=True)
+  not_hd = ~m.get_hd_selection()
+  assert not_hd.count(False) > 0
+  nqh.flip(model = m, log = null_out())
+  def sites(lines):
+    return iotbx.pdb.input(
+      source_info=None, lines=lines).atoms().extract_xyz().select(not_hd)
+  sc_flipped = m.get_sites_cart().select(not_hd)
+  sc_orig    = sites(pdb_str)
+  sc_answer  = sites(pdb_str_answer)
   assert flex.max(flex.sqrt((sc_flipped - sc_answer).dot())) < 0.001
   assert flex.max(flex.sqrt((sc_flipped - sc_orig).dot())) > 2.3
 
@@ -481,12 +531,15 @@ END
 
 def exercise_model_filename():
   for suffix in ['.pdb', '.cif']:
-    with tempfile.NamedTemporaryFile(dir=os.getcwd(), suffix=suffix) as f:
+    # closed before reading: Windows cannot open a temporary file twice
+    with tempfile.NamedTemporaryFile(dir=os.getcwd(), suffix=suffix,
+                                     delete=False) as f:
       filename = f.name
-      inp = iotbx.pdb.input(file_name=os.path.basename(filename))
-      m = mmtbx.model.manager(model_input=inp)
-      assert os.path.abspath(filename) == m.get_source_filename()
-      assert os.path.basename(filename) == m.get_source_filename(full_path=False)
+    inp = iotbx.pdb.input(file_name=os.path.basename(filename))
+    m = mmtbx.model.manager(model_input=inp)
+    assert os.path.abspath(filename) == m.get_source_filename()
+    assert os.path.basename(filename) == m.get_source_filename(full_path=False)
+    os.remove(filename)
 
   inp = iotbx.pdb.input(source_info=None, lines=pdb_str_1)
   m = mmtbx.model.manager(model_input=inp)

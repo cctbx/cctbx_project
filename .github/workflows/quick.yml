@@ -1,51 +1,94 @@
 # Quick checks that run the defaults for bootstrap.py for linux, macOS and Windows
 
 name: quick
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  # A branch with an open pull request is tested by that pull request, which
+  # runs on the merge with its base, so a push to it is skipped here. A branch
+  # without a pull request still runs on every push, and so does master.
+  open_pull_request:
+    uses: ./.github/workflows/open_pull_request.yml
+    permissions:
+      pull-requests: read
+
+# -----------------------------------------------------------------------------
   download_source:
+
+    needs: open_pull_request
+    if: needs.open_pull_request.outputs.skip != 'true'
 
     name: Check out sources
     runs-on: ubuntu-latest
+    outputs:
+      skip_cache: ${{ steps.skip_cache.outputs.skip_cache }}
     steps:
 
-      - name: Initial setup
-        run: |
-          set -xe
-          pwd
-          echo ${{ github.workspace }}
-          mkdir -p ./modules
-          mkdir -p ~/tmp
-
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
-        with:
-          path: ./modules
-          enableCrossOsArchive: true
-          key: modules-${{ github.sha }}
-          restore-keys: |
-            modules
-
+      # the sources, .git directories included, go into a public artifact
       - name: Check out cctbx_project
         uses: actions/checkout@v6
         with:
-          path: ./modules/cctbx_project_checkout
+          path: ./modules/cctbx_project
+          persist-credentials: false
 
-      - name: Update other sources and keep cctbx_project checkout
+      # "[skip cache]" in the message of the tested commit asks for a build
+      # without the build cache. A pull request runs on its merge commit, so
+      # the message is read from the head of the pull request.
+      - name: Look for a request to skip the build cache
+        id: skip_cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -x
+          if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" \
+              --jq .commit.message | grep -qiF '[skip cache]'; then
+            echo "skip_cache=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # bootstrap.py pulls every repository that is on a branch, as the
+      # checkout of a push is, and does not update one with a detached HEAD:
+      # a detached cctbx_project stays at the tested commit
+      - name: Download other sources
         run: |
           set -xe
-          pwd
-          ls
-          mv ./modules/cctbx_project_checkout ~/tmp/cctbx_project
-          cp ~/tmp/cctbx_project/libtbx/auto_build/bootstrap.py .
+          git -C ./modules/cctbx_project checkout --detach
+          cp ./modules/cctbx_project/libtbx/auto_build/bootstrap.py .
+          # bootstrap.py clones ksdssp over ssh and there is no ssh key here,
+          # so clone it over https
+          git clone https://github.com/phenix-project/ksdssp.git ./modules/ksdssp
           python bootstrap.py hot update
-          cd modules
-          rm -fr cctbx_project
-          mv ~/tmp/cctbx_project .
-          cd ..
           rm bootstrap.py
+          test "`git -C ./modules/cctbx_project rev-parse HEAD`" = "$GITHUB_SHA"
+          # bootstrap.py goes on when a clone fails
+          for m in annlib annlib_adaptbx cbflib ccp4io ccp4io_adaptbx clipper \
+              dxtbx eigen gui_resources ncdist reduce tntbx; do
+            if [ ! -d "./modules/$m/.git" ]; then
+              echo "bootstrap.py did not clone $m"
+              exit 1
+            fi
+          done
+
+      # the build jobs get the sources from an artifact, which is kept for the
+      # 30 days in which a job can be re-run; an entry in the cache can be
+      # evicted sooner. A tarball keeps the file modes, which a zipped
+      # artifact would lose.
+      - name: Pack sources
+        shell: bash
+        run: |
+          set -xe
+          tar -cf - modules | zstd -T0 > modules.tar.zst
+          ls -l modules.tar.zst
+
+      - name: Upload sources
+        uses: actions/upload-artifact@v7
+        with:
+          name: modules.tar.zst
+          path: modules.tar.zst
+          archive: false
+          retention-days: 30
+          # a re-run of the whole workflow uploads them again
+          overwrite: true
 
 # -----------------------------------------------------------------------------
   quick_unix_checks:
@@ -66,14 +109,17 @@ jobs:
           echo ${{ github.workspace }}
           mkdir -p ./build
 
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
+      - name: Download sources
+        uses: actions/download-artifact@v8
         with:
-          path: ./modules
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
-          key: modules-${{ github.sha }}
+          name: modules.tar.zst
+
+      - name: Unpack sources
+        shell: bash
+        run: |
+          set -xe
+          zstd -dc modules.tar.zst | tar -xf -
+          rm modules.tar.zst
 
       - name: Runner image id
         id: image
@@ -103,23 +149,56 @@ jobs:
           path: ~/conda_pkgs_dir
           key: ${{ runner.os }}-conda-cache-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
 
-      - name: Download phenix_examples, phenix_regression
+      # a download can end early without an error, and then unzip fails: try
+      # each artifact up to 3 times, waiting 30 s and then 60 s in between
+      - name: Download chem_data, geostd, phenix_examples, phenix_regression
         run: |
           set -xe
           source ${CONDA}/etc/profile.d/conda.sh
           conda activate base
           cd ./modules
           curl -O https://raw.githubusercontent.com/cctbx/cctbx/refs/heads/master/scripts/download-azure-artifact.py
-          for artifact in phenix_examples phenix_regression; do
-            python download-azure-artifact.py \
-              --organization cctbx \
-              --project cctbx_project \
-              --definitions 4 \
-              --artifact-name $artifact \
-              --local-filename ${artifact}.zip
-            unzip ${artifact}.zip
+          for artifact in chem_data geostd phenix_examples phenix_regression; do
+            attempt=1
+            until python download-azure-artifact.py \
+                --organization cctbx \
+                --project cctbx_project \
+                --definitions 4 \
+                --artifact-name $artifact \
+                --local-filename ${artifact}.zip \
+              && unzip ${artifact}.zip; do
+              if [ $attempt -ge 3 ]; then
+                exit 1
+              fi
+              rm -fr ${artifact} ${artifact}.zip
+              sleep $((30 * attempt))
+              attempt=$((attempt + 1))
+            done
             rm ${artifact}.zip
           done
+          mv geostd chem_data/geostd
+
+      # update chem_data and geostd to the head of each repository. The
+      # artifacts are a daily snapshot; everything is fetched before the files
+      # are touched, so that a failed update leaves the snapshot in place.
+      - name: Update chem_data
+        continue-on-error: true
+        run: |
+          set -xe
+          cd ./modules/chem_data
+          git lfs install --local
+          git fetch origin
+          git lfs fetch origin origin/main
+          git reset --hard origin/main
+          git lfs checkout
+
+      - name: Update geostd
+        continue-on-error: true
+        run: |
+          set -xe
+          cd ./modules/chem_data/geostd
+          git fetch origin
+          git reset --hard origin/master
 
       - name: Base environment info
         run: |
@@ -133,11 +212,20 @@ jobs:
           df -h
 
       - name: Skip build cache, if requested
-        if: contains(github.event.head_commit.message, '[skip cache]')
+        if: needs.download_source.outputs.skip_cache == 'true'
         run: |
           set -xe
           rm -fr ./build
           ls
+
+      - name: Download probe
+        run: |
+          set -xe
+          cd ./modules
+          git clone https://github.com/rlabduke/probe.git
+
+      - name: Check out matching branches
+        uses: ./modules/cctbx_project/.github/actions/match_branches
 
       - name: Run bootstrap.py
         run: |
@@ -153,11 +241,22 @@ jobs:
             rstbx \
             spotfinder \
             cbflib_adaptbx \
+            chem_data \
             phenix_regression \
             phenix_examples
           cd build
           libtbx.scons -j 4
           libtbx.scons -j 4
+
+      # run times of the tests from the latest run on master, so that the
+      # longest tests start first; only runs on master save them
+      - name: Restore test timings
+        uses: actions/cache/restore@v5
+        with:
+          path: ./timings
+          key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-${{ runner.os }}-
 
       - name: Run tests
         id: run_tests
@@ -165,6 +264,7 @@ jobs:
           set -xe
           pwd
           source ./build/setpaths.sh
+          mkdir -p timings
           rm -fr tests
           mkdir tests
           cd tests
@@ -180,6 +280,7 @@ jobs:
             module=gltbx \
             module=iotbx \
             module=libtbx \
+            module=mmtbx \
             module=rstbx \
             module=scitbx \
             module=crys3d \
@@ -188,7 +289,15 @@ jobs:
             module=spotfinder \
             module=xcif \
             max_retries=2 \
-            nproc=4
+            nproc=4 \
+            timings=../timings/timings.csv
+
+      - name: Save test timings
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.run_tests.outcome != 'skipped' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ./timings
+          key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save test directory
         if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
@@ -227,14 +336,17 @@ jobs:
           mkdir -p ./build
           mkdir -p ./modules
 
-      - name: Setup source cache
-        id: modules-cache
-        uses: actions/cache@v5
+      - name: Download sources
+        uses: actions/download-artifact@v8
         with:
-          path: ./modules
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
-          key: modules-${{ github.sha }}
+          name: modules.tar.zst
+
+      - name: Unpack sources
+        shell: bash
+        run: |
+          set -xe
+          zstd -dc modules.tar.zst | tar -xf -
+          rm modules.tar.zst
 
       - name: Runner image id
         id: image
@@ -264,34 +376,78 @@ jobs:
           path: ~/conda_pkgs_dir
           key: ${{ runner.os }}-conda-cache-${{ hashFiles('.\\modules\\cctbx_project\\libtbx\\auto_build\\conda_envs') }}
 
-      - name: Download phenix_examples, phenix_regression
+      # a download can end early without an error, and then unzip fails: try
+      # each artifact up to 3 times, waiting 30 s and then 60 s in between
+      - name: Download chem_data, phenix_examples, phenix_regression
         shell: cmd
         run: |
           call %CONDA%\condabin\conda.bat activate base
           call %CONDA%\condabin\conda.bat install -y curl
           cd ./modules
           curl -O https://raw.githubusercontent.com/cctbx/cctbx/refs/heads/master/scripts/download-azure-artifact.py
+          for %%a in (phenix_examples phenix_regression chem_data geostd) do (
+            call :download %%a
+            if errorlevel 1 exit /b 1
+          )
+          move geostd chem_data\geostd
+          if errorlevel 1 exit /b 1
+          exit /b 0
+
+          :download
+          set attempt=1
+          :retry
           python download-azure-artifact.py ^
             --organization cctbx ^
             --project cctbx_project ^
             --definitions 4 ^
-            --artifact-name phenix_examples ^
-            --local-filename phenix_examples.zip
+            --artifact-name %1 ^
+            --local-filename %1.zip
+          if not errorlevel 1 unzip %1.zip
+          if not errorlevel 1 (
+            del %1.zip
+            exit /b 0
+          )
+          if %attempt% geq 3 exit /b 1
+          if exist %1 rmdir /s /q %1
+          if exist %1.zip del %1.zip
+          set /a wait=30*attempt
+          powershell -NoProfile -Command "Start-Sleep -Seconds %wait%"
+          set /a attempt+=1
+          goto retry
+
+      # update chem_data and geostd to the head of each repository. The
+      # artifacts are a daily snapshot; everything is fetched before the files
+      # are touched, so that a failed update leaves the snapshot in place.
+      # Their git configuration comes from a Linux clone, so keep the line
+      # endings and ignore the file modes.
+      - name: Update chem_data
+        continue-on-error: true
+        shell: cmd
+        run: |
+          cd .\modules\chem_data
+          git config core.autocrlf false
+          git config core.fileMode false
+          git lfs install --local
           if %errorlevel% neq 0 exit /b %errorlevel%
-          unzip phenix_examples.zip
+          git fetch origin
           if %errorlevel% neq 0 exit /b %errorlevel%
-          del phenix_examples.zip
+          git lfs fetch origin origin/main
           if %errorlevel% neq 0 exit /b %errorlevel%
-          python download-azure-artifact.py ^
-            --organization cctbx ^
-            --project cctbx_project ^
-            --definitions 4 ^
-            --artifact-name phenix_regression ^
-            --local-filename phenix_regression.zip
+          git reset --hard origin/main
           if %errorlevel% neq 0 exit /b %errorlevel%
-          unzip phenix_regression.zip
+          git lfs checkout
           if %errorlevel% neq 0 exit /b %errorlevel%
-          del phenix_regression.zip
+
+      - name: Update geostd
+        continue-on-error: true
+        shell: cmd
+        run: |
+          cd .\modules\chem_data\geostd
+          git config core.autocrlf false
+          git config core.fileMode false
+          git fetch origin
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          git reset --hard origin/master
           if %errorlevel% neq 0 exit /b %errorlevel%
 
       - name: Base environment info
@@ -311,11 +467,20 @@ jobs:
           del /S /Q .\build\lib\_pycbf.pyd 2> nul
 
       - name: Skip build cache, if requested
-        if: contains(github.event.head_commit.message, '[skip cache]')
+        if: needs.download_source.outputs.skip_cache == 'true'
         shell: cmd
         run: |
           rmdir /s /q .\build
           dir
+
+      - name: Download probe
+        shell: cmd
+        run: |
+          cd .\modules
+          git clone https://github.com/rlabduke/probe.git
+
+      - name: Check out matching branches
+        uses: ./modules/cctbx_project/.github/actions/match_branches
 
       - name: Run bootstrap.py
         shell: cmd
@@ -337,13 +502,26 @@ jobs:
             qttbx ^
             rstbx ^
             spotfinder ^
-            cbflib_adaptbx
+            cbflib_adaptbx ^
+            chem_data ^
+            phenix_regression ^
+            phenix_examples
           if %errorlevel% neq 0 exit /b %errorlevel%
           cd build
           call libtbx.scons -j 4
           if %errorlevel% neq 0 exit /b %errorlevel%
           call libtbx.scons -j 4
           if %errorlevel% neq 0 exit /b %errorlevel%
+
+      # run times of the tests from the latest run on master, so that the
+      # longest tests start first; only runs on master save them
+      - name: Restore test timings
+        uses: actions/cache/restore@v5
+        with:
+          path: ./timings
+          key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-${{ runner.os }}-
 
       - name: Run tests
         id: run_tests
@@ -356,6 +534,7 @@ jobs:
             call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           )
           call .\build\setpaths.bat
+          if not exist timings mkdir timings
           rmdir /S /Q tests
           mkdir tests
           cd tests
@@ -371,6 +550,7 @@ jobs:
             module=gltbx ^
             module=iotbx ^
             module=libtbx ^
+            module=mmtbx ^
             module=rstbx ^
             module=scitbx ^
             module=crys3d ^
@@ -379,8 +559,16 @@ jobs:
             module=spotfinder ^
             module=xcif ^
             max_retries=2 ^
-            nproc=4
+            nproc=4 ^
+            timings=..\timings\timings.csv
           if %errorlevel% neq 0 exit /b %errorlevel%
+
+      - name: Save test timings
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.run_tests.outcome != 'skipped' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ./timings
+          key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save test directory
         if: ${{ failure() && steps.run_tests.outcome == 'failure' }}

@@ -1,0 +1,67 @@
+/libtbx                                         @bkpoon @olegsobolev
+/libtbx/langchain                               @terwill
+
+# Reduce2, hydrogen placement, and riding hydrogens
+/mmtbx/reduce/                                  @dcliebschner
+/mmtbx/hydrogens/                               @dcliebschner
+# in mmtbx/hydrogens/ but not mine (no owner): Pavel
+/mmtbx/hydrogens/capping.py
+/mmtbx/hydrogens/lone_parent_h.py
+/mmtbx/hydrogens/xh_mapper.py
+/mmtbx/hydrogens/tst.py
+/mmtbx/hydrogens/tst_capping*.py
+/mmtbx/hydrogens/tst_riding_free_h.py
+/mmtbx/hydrogens/tst_riding_minimization.py
+/mmtbx/hydrogens/tst_fit_rotatable2.py
+/mmtbx/hydrogens/tst_xh_mapper.py
+# Nigel
+/mmtbx/hydrogens/specialised_hydrogen_atoms.py
+/mmtbx/hydrogens/neutron_utils.py
+# Kristoffer
+/mmtbx/hydrogens/water_protonation.py
+# old
+/mmtbx/hydrogens/build_hydrogens.py
+/mmtbx/**/reduce2*                              @dcliebschner
+/mmtbx/**/tst_reduce2*                          @dcliebschner
+/mmtbx/regression/tst_reduce.py                 @dcliebschner
+/mmtbx/regression/tst_reduce_custom_bond.py     @dcliebschner
+/mmtbx/regression/tst_reduce_switch.py          @dcliebschner
+/mmtbx/**/debug_riding.py                       @dcliebschner
+/mmtbx/regression/model/tst_*h_riding*.py       @dcliebschner
+/mmtbx/monomer_library/terminal_nh3.py          @dcliebschner
+/mmtbx/monomer_library/server.py                @nwmoriarty
+/mmtbx/regression/tst_monomer_library_terminal_nh3.py @dcliebschner
+
+# RDKit utilities (reduce2's CCD fallback), shared with Nigel
+/mmtbx/ligands/rdkit_utils.py                   @dcliebschner @nwmoriarty
+/mmtbx/regression/tst_rdkit_utils_*.py          @dcliebschner @nwmoriarty
+
+# Hydrogen validation (implementation and tests are in mmtbx/hydrogens/)
+/mmtbx/command_line/validate_H_cl_app.py        @dcliebschner
+
+# Polder maps
+/mmtbx/**/polder*                               @dcliebschner
+/mmtbx/**/tst_polder*                           @dcliebschner
+
+# Ligand validation and ligand interactions
+/mmtbx/**/validate_ligands*                     @dcliebschner
+/mmtbx/**/tst_validate_ligands*                 @dcliebschner
+/mmtbx/validation/ligands.py                    @dcliebschner
+/mmtbx/**/ligand_interactions*                  @dcliebschner
+/mmtbx/**/tst_ligand_interactions*              @dcliebschner
+
+# Nonbonded overlaps
+/cctbx/geometry_restraints/process_nonbonded_proxies.py     @dcliebschner
+/cctbx/geometry_restraints/tst_process_nonbonded_proxies.py @dcliebschner
+/mmtbx/**/nonbonded_overlaps.py                 @dcliebschner
+
+# DataManager
+/iotbx/data_manager                             @bkpoon
+/iotbx/file_io                                  @bkpoon
+
+# GUI
+/qttbx                                          @bkpoon
+/wxtbx                                          @bkpoon
+
+# xcif
+/xcif                                           @olegsobolev

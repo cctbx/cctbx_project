@@ -6,11 +6,10 @@ import libtbx.load_env
 import iotbx
 from mmtbx.ligands.hierarchy_utils import _new_atom
 
-phenix_repository_dir = os.path.dirname(libtbx.env.dist_path("phenix"))
-geostd_directory = os.path.join(phenix_repository_dir,
-                                "chem_data",
-                                "geostd",
-                                )
+# None when chem_data is absent
+geostd_directory = libtbx.env.find_in_repositories(
+  relative_path=os.path.join("chem_data", "geostd"),
+  test=os.path.isdir)
 
 def get_as_hierarchy(filename):
   model = iotbx.cif.reader(filename).model()
@@ -83,6 +82,7 @@ def remove_atoms_for_reduce(cif_object):
 def get_geostd_file(code, pH=None, file_format='cif'):
   assert code
   if pH: assert file_format=='cif', 'pH=%s only for cif' % pH
+  if geostd_directory is None: return None
   basename = "%s.%s" % (code.upper(), file_format)
   if file_format=='cif':
     basename='data_%s' % basename
@@ -101,6 +101,9 @@ def get_geostd_cif_file(code, pH=None):
 
 def get_cif_list(filename, verbose=False):
   import iotbx.cif
+  from libtbx.utils import Sorry
+  if geostd_directory is None:
+    raise Sorry('chem_data/geostd not found')
   list_cif = os.path.join(geostd_directory,
                           "list",
                           filename,
