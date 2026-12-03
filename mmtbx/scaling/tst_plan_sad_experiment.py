@@ -69,6 +69,32 @@ FVNQHLCGSHLVEALYLVCGERGFFYTPKA
   else :
     raise Exception_expected
 
+def exercise_nucleic_acid_nrefl():
+  # Without data, the number of reflections uses the volume of the chain type
+  from mmtbx.scaling.plan_sad_experiment import get_nrefl
+  nrefl = {}
+  for chain_type in ("PROTEIN", "RNA", "DNA"):
+    result = plan_sad_experiment.run(args=[
+      "chain_type=%s" % chain_type,
+      "residues=200",
+      "solvent_fraction=0.5",
+      "atom_type=Se",
+      "wavelength=0.979",
+      "sites=5",
+      "resolution=2.5",
+      "fixed_resolution=True",
+      "i_over_sigma=10",
+      ], out=null_out())
+    assert approx_equal(result.representative_nrefl(),
+      get_nrefl(residues=200, dmin=2.5, solvent_fraction=0.5,
+        chain_type=chain_type)), chain_type
+    nrefl[chain_type] = result.representative_nrefl()
+  # 495 A**3 per nucleotide, 135.3 A**3 per amino acid
+  for chain_type in ("RNA", "DNA"):
+    ratio = nrefl[chain_type] / nrefl["PROTEIN"]
+    assert approx_equal(ratio, 495. / 135.3), (chain_type, ratio)
+
 if (__name__ == "__main__"):
   exercise()
+  exercise_nucleic_acid_nrefl()
   print("OK")
