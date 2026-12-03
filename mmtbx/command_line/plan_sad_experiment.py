@@ -204,7 +204,8 @@ crystal_info {
              determined empirically.  It is typically not unity because \
              anomalous scatterers may have multiple locations with low \
              occupancy or may be non-isotropic. A value of about 0.75 \
-             is a reasonable guess.
+             is a reasonable guess. Values must be greater than 0 and at \
+             most 1. None means no disorder.
 
    include_weak_anomalous_scattering = Auto
      .type = bool

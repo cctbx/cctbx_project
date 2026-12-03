@@ -94,7 +94,22 @@ def exercise_nucleic_acid_nrefl():
     ratio = nrefl[chain_type] / nrefl["PROTEIN"]
     assert approx_equal(ratio, 495. / 135.3), (chain_type, ratio)
 
+def exercise_ideal_cc_anom_range():
+  # ideal_cc_anom outside (0, 1] gives a Sorry; None and 1 mean no disorder
+  from mmtbx.scaling.plan_sad_experiment import get_disorder_parameter
+  for ideal_cc_anom in (0, -0.5, 1.01):
+    try:
+      get_disorder_parameter(ideal_cc_anom=ideal_cc_anom)
+    except Sorry as e:
+      assert str(e).find("must be greater than 0 and at most 1") > -1, str(e)
+    else:
+      raise Exception_expected
+  for ideal_cc_anom, expected in ((None, 0), (1, 0), (0.05, 399)):
+    value = get_disorder_parameter(ideal_cc_anom=ideal_cc_anom)
+    assert approx_equal(value, expected), (ideal_cc_anom, value)
+
 if (__name__ == "__main__"):
   exercise()
   exercise_nucleic_acid_nrefl()
+  exercise_ideal_cc_anom_range()
   print("OK")
