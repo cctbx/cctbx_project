@@ -1857,6 +1857,14 @@ def run(args, command_name = "phenix.ensemble_refinement", out=None,
     model_input = pdb_inp,
     restraint_objects = cif_objects,
     log = log)
+  # without it the model is boxed in P1 and its cell differs from the data
+  model_cs = model.crystal_symmetry()
+  if (model_cs is None or model_cs.unit_cell() is None or
+      model_cs.space_group() is None):
+    raise Sorry(
+      "Crystal symmetry is missing or incomplete in the model file:\n  %s\n"
+      % pdb_file +
+      "Please add the unit cell and space group of the data to this file.")
   if er_params.remove_alt_conf_from_input_pdb:
     n_removed_atoms = model.remove_alternative_conformations(
         always_keep_one_conformer=True)
