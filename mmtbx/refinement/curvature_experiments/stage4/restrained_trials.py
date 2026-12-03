@@ -31,7 +31,12 @@
 #                    (serval_phenix_w) or servalcat's exp(0.9104 d_min +
 #                    0.2162) converted to our normalisation and adjusted by
 #                    the bond rms Z rule (serval_serval_w); the ADP
-#                    restraint carries wx/wxu in both
+#                    restraint carries wx/wxu in both. As in servalcat
+#                    (src/refine/geom.hpp, calc_adp_restraint), the ADP
+#                    restraint weights depend on the current interatomic
+#                    distances but only their u derivatives enter the
+#                    gradient and the matrix, so the joint gradient omits
+#                    w_adp dA/dx
 #   serval_full   5' as serval_phenix_w with the full data GN matrix
 #                    (inter-atom data coupling kept)
 #
@@ -230,7 +235,10 @@ class target(object):
   """wx * data + geometry (xyz) + w_adp * ADP restraint (u) over the
   variables of one mode: "xyz" (sites_cart, 3n), "adp" (u_iso, n) or
   "joint" (sites_cart | u_iso, 4n). Counts evaluations into the trace.
-  Interface of scitbx.minimizers.lbfgs calculators."""
+  Interface of scitbx.minimizers.lbfgs calculators.
+  In "joint" mode the ADP restraint is evaluated at the current sites but
+  only its u gradient is added, as servalcat does: the coordinate
+  gradient is not the derivative of the target (see the header)."""
 
   def __init__(self, model, fmodel, mode, wx, w_adp, tr):
     self.model, self.fmodel, self.mode = model, fmodel, mode
