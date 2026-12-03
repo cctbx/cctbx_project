@@ -1224,8 +1224,8 @@ fasta_alignment_parse = sequential_alignment_parser(
   regex = re.compile(
     r"""
     ^ >
-    (?P<names> \S+ ) \s+
-    (?P<descriptions> [^\n]* ) \n
+    (?P<names> \S+ ) [ \t]*
+    (?P<descriptions> [^\n]*? ) \r? \n
     (?P<alignments> [^>]* )
     \s*
     """,
