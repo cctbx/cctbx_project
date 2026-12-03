@@ -358,6 +358,7 @@ general_tests = [
   "$D/ringer/tst_emringer.py",
   "$D/ringer/tst_em_rscc.py",
   "$D/validation/regression/tst_zoom_selection.py",
+  "$D/validation/regression/tst_chain_comparison_reference.py",
   # validation/molprobity
   "$D/regression/tst_probe.py",
   "$D/regression/tst_probe2_name_cache.py",
