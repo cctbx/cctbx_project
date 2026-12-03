@@ -105,6 +105,7 @@ tst_list = [
   "$D/maptbx/tst_target_and_gradients_simple_methods.py",
   "$D/maptbx/tst_interpolation.py",
   "$D/maptbx/tst_interpolation_2.py",
+  "$D/regression/tst_segment_and_split_map_map_data.py",
   "$D/regression/tst_loc_res.py",
   "$D/maptbx/tst_target_and_gradients.py",
   ["$D/regression/tst_miller_merge_equivalents.py", "P31"],

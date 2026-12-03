@@ -5251,6 +5251,8 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     raise Sorry("Need ccp4 map")
   if not crystal_symmetry:
     raise Sorry("Need crystal_symmetry")
+  if tracking_data.full_crystal_symmetry is None:  # not read from a map file
+    tracking_data.set_full_crystal_symmetry(crystal_symmetry)
 
   if params.input_files.half_map_file:
     if len(params.input_files.half_map_file) !=  2:
