@@ -193,10 +193,49 @@ def exercise_sharpen_only():
   assert tracking_data.solvent_fraction is not None, \
     tracking_data.solvent_fraction
 
+def _sharpened_map(args, **kw):
+  """Run segment_and_split_map up to the shift and read the sharpened map."""
+  import iotbx.mrcfile
+  from cctbx.maptbx.segment_and_split_map import run
+  sharpened = os.path.join("segmented_maps", "sharpened_map.ccp4")
+  if os.path.isfile(sharpened):
+    os.remove(sharpened)  # from an earlier run of this test
+  run(["resolution = 3", "b_iso = 50", "solvent_content = 0.5",
+    "shift_only = True", "density_select = False"] + args,
+    out = StringIO(), **kw)
+  return iotbx.mrcfile.map_reader(file_name = sharpened)
+
+def exercise_map_data():
+  """segment_and_split_map writes the sharpened map with the unit cell of
+  the input, whether the map comes from a file or as map_data."""
+  from iotbx.map_model_manager import map_model_manager
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mm = mmm.map_manager()
+  cell = mm.crystal_symmetry().unit_cell().parameters()
+  # map as map_data: no file to take the unit cell from
+  m = _sharpened_map([], map_data = mm.map_data(),
+    crystal_symmetry = mm.crystal_symmetry())
+  assert approx_equal(m.unit_cell().parameters(), cell, eps = 0.01), \
+    (m.unit_cell().parameters(), cell)
+  assert tuple(m.unit_cell_grid) == tuple(mm.unit_cell_grid), \
+    (m.unit_cell_grid, mm.unit_cell_grid)
+  # box of the map in a file: the sharpened map keeps the full cell
+  file_name = "tst_ssm_small_fixes_box.ccp4"
+  mmm.box_all_maps_with_bounds_and_shift_origin(lower_bounds = (5, 5, 5),
+    upper_bounds = (20, 25, 20))
+  mmm.map_manager().write_map(file_name)
+  m = _sharpened_map(["map_file = %s" % file_name])
+  assert approx_equal(m.unit_cell().parameters(), cell, eps = 0.01), \
+    (m.unit_cell().parameters(), cell)
+  assert tuple(m.unit_cell_grid) == tuple(mm.unit_cell_grid), \
+    (m.unit_cell_grid, mm.unit_cell_grid)
+
 if (__name__ == "__main__"):
   exercise_score_map()
   exercise_site_mask()
   exercise_sequence_copies()
   exercise_get_range()
   exercise_sharpen_only()
+  exercise_map_data()
   print("OK")
