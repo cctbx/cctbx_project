@@ -163,8 +163,7 @@ def test_pla2_abs_2023():
         for i, (actual, expected_params) in enumerate(zip(results, expected)):
             print(i_ref, i)
             _assert_nearest_setting_matches(
-                actual, expected_params, reference_cell_params,
-            check_distance=(i != 4))  # 3mgd: out of tolerance, exact ties
+                actual, expected_params, reference_cell_params)
 
 
 def test_table11_database():
