@@ -2715,7 +2715,7 @@ def _unsaturated_atoms(resname, mon_lib_srv, cache):
       if str(b.type).strip().lower() in ('double', 'triple', 'aromatic',
                                          'deloc'):
         names.update((b.atom_id_1.strip(), b.atom_id_2.strip()))
-  if _ccd_describes(cc, resname):
+  if ccd_describes(cc, resname):
     from mmtbx.chemical_components import get_cif_dictionary
     try: cc_cif = get_cif_dictionary(resname)
     except Exception: cc_cif = None
@@ -3929,11 +3929,25 @@ def _dictionary_sites(source_info, resname):
     if sites: return sites
   return None
 
-def _ccd_describes(cc, resname):
+def ccd_describes(cc, resname):
   '''
-  False if resname's restraints come from a user file: the CCD may use the code
-  for another molecule (CCD LIG is C15H11N3). geostd/mon_lib and reduce2's own
-  auto_<code> dictionaries are built from the CCD.
+  Whether the CCD entry of a residue name describes the residue.
+
+  False where the restraints come from a user file: the CCD may use the
+  code for another molecule (CCD LIG is C15H11N3). geostd/mon_lib and
+  reduce2's own auto_<code> dictionaries are built from the CCD.
+
+  Parameters
+  ----------
+  cc : mmtbx.monomer_library.cif_types.comp_comp_id or None
+    the restraint dictionary of the residue
+    (mon_lib_srv.get_comp_comp_id_direct), None without one
+  resname : str
+    residue name
+
+  Returns
+  -------
+  bool
   '''
   if cc is None: return True
   parts = str(cc.source_info).replace("file:", "").strip().replace("\\", "/").split("/")
@@ -3960,7 +3974,7 @@ def _h_references(resname, mon_lib_srv, cache, n_h=2, n_heavy=2):
   try: cc = mon_lib_srv.get_comp_comp_id_direct(resname)
   except Exception: cc = None
   cc_cif = None
-  if _ccd_describes(cc, resname):
+  if ccd_describes(cc, resname):
     try: cc_cif = get_cif_dictionary(resname)
     except Exception: cc_cif = None
   if cc_cif:
@@ -4335,7 +4349,7 @@ def _bond_orders(resname, mon_lib_srv, cache):
       if o: orders[frozenset((b.atom_id_1, b.atom_id_2))] = o
   from mmtbx.chemical_components import get_cif_dictionary
   cc_cif = None
-  if _ccd_describes(cc, resname):
+  if ccd_describes(cc, resname):
     try: cc_cif = get_cif_dictionary(resname)
     except Exception: cc_cif = None
   if cc_cif:

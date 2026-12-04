@@ -87,7 +87,7 @@ Detection (find_dangling_atoms), on a model with a restraints manager:
    n is added to the guessed n_fill.
 
 Dictionary and bond orders. Atom and bond lists, and the atom names, are the
-CCD's wherever reduce_hydrogen._ccd_describes() holds, else the restraint
+CCD's wherever reduce_hydrogen.ccd_describes() holds, else the restraint
 dictionary's (a user CIF, or a residue the CCD does not have): geostd amino
 acids lack OXT and H2, so only the CCD gives V as above. Bond orders are
 reduce_hydrogen._bond_orders(): CCD DOUB/TRIP, or dictionary double/triple,
@@ -374,7 +374,7 @@ def _dictionary_atoms(resname, mon_lib_srv, log=None):
   try: cc = mon_lib_srv.get_comp_comp_id_direct(resname)
   except Exception: cc = None
   cc_cif = None
-  if reduce_hydrogen._ccd_describes(cc, resname):
+  if reduce_hydrogen.ccd_describes(cc, resname):
     try: cc_cif = get_cif_dictionary(resname)
     except Exception: cc_cif = None
   if cc_cif and cc_cif.get('_chem_comp_atom'):
@@ -384,7 +384,7 @@ def _dictionary_atoms(resname, mon_lib_srv, log=None):
     bonds = [(b.atom_id_1, b.atom_id_2, '')
              for b in cc_cif.get('_chem_comp_bond', [])]
   elif cc is not None and len(cc.atom_list):
-    if log is not None and reduce_hydrogen._ccd_describes(cc, resname):
+    if log is not None and reduce_hydrogen.ccd_describes(cc, resname):
       print('Capping: no CCD entry for %s; its valences come from the '
         'restraint dictionary and may be incomplete (no OXT, H2, OP3, bond '
         'orders)' % resname, file=log)
