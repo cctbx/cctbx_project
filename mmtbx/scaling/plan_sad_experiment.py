@@ -10,10 +10,12 @@ from six.moves import zip
 from six.moves import range
 
 def get_vol_per_residue(chain_type='PROTEIN'):
+  # Volumes as in segment_and_split_map and AutoSol: 110 Da x 1.23 per
+  #   amino acid, 330 Da x 1.15 per nucleotide
   if chain_type=='PROTEIN':
     vol_per_residue=135.3
   else:
-    vol_per_residue=495.
+    vol_per_residue=379.5
   return vol_per_residue
 
 def get_atoms_per_residue(chain_type='PROTEIN'):

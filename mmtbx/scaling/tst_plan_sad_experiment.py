@@ -89,10 +89,10 @@ def exercise_nucleic_acid_nrefl():
       get_nrefl(residues=200, dmin=2.5, solvent_fraction=0.5,
         chain_type=chain_type)), chain_type
     nrefl[chain_type] = result.representative_nrefl()
-  # 495 A**3 per nucleotide, 135.3 A**3 per amino acid
+  # 379.5 A**3 per nucleotide, 135.3 A**3 per amino acid
   for chain_type in ("RNA", "DNA"):
     ratio = nrefl[chain_type] / nrefl["PROTEIN"]
-    assert approx_equal(ratio, 495. / 135.3), (chain_type, ratio)
+    assert approx_equal(ratio, 379.5 / 135.3), (chain_type, ratio)
 
 def exercise_ideal_cc_anom_range():
   # ideal_cc_anom outside (0, 1] gives a Sorry; None and 1 mean no disorder
