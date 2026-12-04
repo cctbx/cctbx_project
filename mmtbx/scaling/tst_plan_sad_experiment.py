@@ -36,7 +36,9 @@ def exercise_missed_target_note():
       (["sites=12", "i_over_sigma=2", "max_i_over_sigma=None"],
         "not achievable with I/sigma of 2\n"),
       (["sites=1", "max_i_over_sigma=None"],
-        "not achievable with tested I/sigma\n"),
+        "not achievable with tested I/sigma\nfor resolutions of  5.00 A and"
+        " lower. I/sigma shown achieves about  95% of \nmaximum anomalous"
+        " signal.\n"),
       (["sites=12"],
         "not achievable with tested I/sigma (up to 100 )\nfor resolutions of"
         "  2.20 A and lower. I/sigma shown is value of max_i_over_sigma.\n"),
