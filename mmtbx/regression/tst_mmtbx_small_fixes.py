@@ -196,8 +196,64 @@ def tst_ppm_occupancy_marking():
       stop_if_no_residues_obtained = False,
       keep_all_if_no_residues_obtained = True)
 
+def tst_ppm_chunks_after_trimming():
+  """With default settings, chunks are made of the residues kept after
+  low-confidence residues are removed, so a removed stretch does not leave
+  a chunk without residues or neighbouring chunks without shared residues.
+  The model here without a gap gets the same chunks as before."""
+  import iotbx.pdb
+  import mmtbx.model
+  from iotbx.phil import parse
+  from mmtbx.process_predicted_model import master_phil_str, \
+    process_predicted_model, get_residue_ranges_for_chunks
+  def ca_model(n, low):
+    # blocks of 400 residues, each a compact box of CA atoms 3.8 A apart,
+    #  boxes 60 A apart; residues in low have pLDDT 30, others 95
+    lines = []
+    for i in range(n):
+      k = i % 400
+      x, y, z = k % 8, (k // 8) % 8, k // 64
+      if (k // 8) % 2: x = 7 - x
+      if (k // 64) % 2: y = 7 - y
+      lines.append("ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f  1.00%6.2f"
+        "           C" % (i + 1, i + 1, 3.8 * x + 60 * (i // 400), 3.8 * y,
+        3.8 * z, 30 if i + 1 in low else 95))
+    return mmtbx.model.manager(model_input = iotbx.pdb.input(
+      lines = lines, source_info = None), log = io.StringIO())
+  p = parse(master_phil_str).extract().process_predicted_model
+  def chunks(m):
+    return get_residue_ranges_for_chunks(model = m,
+      first_resno = m.first_resseq_as_int(),
+      last_resno = m.last_resseq_as_int(), chunk_size = p.chunk_size,
+      overlap_size = p.overlap_size)
+  # control: no gap, chunks as before
+  result = chunks(ca_model(1600, ()))
+  assert result == [[1, 600], [401, 1000], [801, 1400], [1001, 1600]], result
+  # 2400 residues; 801-1600 are removed by the default pLDDT cutoff
+  low = set(range(801, 1601))
+  kept = [r for r in range(1, 2401) if r not in low]
+  m = ca_model(2400, low)
+  trimmed = m.select(m.selection("not resseq 801:1600"))
+  info = process_predicted_model(m, parse(master_phil_str).extract(),
+    log = io.StringIO())
+  domain_of = {}
+  for rg in info.model.get_hierarchy().residue_groups():
+    domain_of[rg.resseq_as_int()] = rg.parent().id
+  missing = [r for r in kept if r not in domain_of]
+  assert not missing, "%d kept residues in no domain: %s" % (len(missing),
+    missing[:5])
+  # each block of 400 kept residues is one domain, also where a chunk ends
+  #  inside it (600, 1800, 2200), and the four blocks are four domains
+  blocks = [sorted(set([domain_of[r] for r in kept[i:i + 400]]))
+    for i in range(0, 1600, 400)]
+  assert all([len(b) == 1 for b in blocks]) and \
+    len(set([b[0] for b in blocks])) == 4, "domains per block: %s" % blocks
+  # chunks start and end on kept residues, and neighbours share kept ones
+  result = chunks(trimmed)
+  assert result == [[1, 600], [401, 1800], [1601, 2200], [1801, 2400]], result
+
 TESTS = [tst_find_ss_records_file, tst_ppm_chunk_labels,
-  tst_ppm_occupancy_marking]
+  tst_ppm_occupancy_marking, tst_ppm_chunks_after_trimming]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

@@ -1355,7 +1355,9 @@ def values_overlap(v1,v2):
 def get_residue_ranges_for_chunks(model = None,
      first_resno = None, last_resno = None,
      chunk_size = None, overlap_size = None):
-  resno_list = list(range(first_resno, last_resno+1))
+  # Residues present, so that every chunk has residues and neighbouring
+  #  chunks share residues
+  resno_list = get_residues_present_list(model)
 
   chunks = []
   while resno_list:
