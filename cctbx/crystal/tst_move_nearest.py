@@ -606,8 +606,7 @@ def test_search_nearest_cell_matches_direct_computation():
     computed independently: reduce each row to its minimum cell and take the
     minimum cell_distance to any of the query's nearly-reduced settings --
     exactly the quantity run() reports as "Distance" (see
-    test_min_cell_frame_prefilter). The pla2 rhombohedral row is written with
-    a bare "R 3" symbol to exercise the loader's :R retry.
+    test_min_cell_frame_prefilter).
     """
     import gzip, os, tempfile
     from cctbx.command_line import search_nearest_cell
@@ -644,7 +643,7 @@ def test_search_nearest_cell_matches_direct_computation():
         ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
         ['C2',   [ 39.741, 183.767, 140.649,  90,  90,      90    ]], # a2a
         ['P2',   [ 40.160, 142.899,  92.417,  90, 102.480,  90    ]], # a2a
-        ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2 (bare R 3 in file)
+        ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2
         ['C2',   [ 80.95,   80.57,   57.1,    90,  90.35,   90    ]], # pla2
     ]
 
@@ -669,8 +668,7 @@ def test_search_nearest_cell_matches_direct_computation():
         uc_min = cs_row.unit_cell().change_basis(cb_to_min).parameters()
         expected_dist[pdb_id] = min(
             cell_distance(uc_min, s) for s in query_settings)
-        sg_str = "R 3" if sg == 'R3:R' else sg
-        lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg_str]
+        lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg]
                               + ["%.3f" % x for x in uc_min]))
     fd, csv_path = tempfile.mkstemp(suffix=".csv.gz")
     os.close(fd)

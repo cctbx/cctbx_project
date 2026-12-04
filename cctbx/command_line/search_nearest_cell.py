@@ -1,11 +1,5 @@
 """Search a PDB unit-cell database for the entries nearest a query cell,
 correctly accounting for reduction-boundary settings.
-
-This is a demo CLI that ports the logic prototyped in search_full.py (see
-/Users/dwpaley/daily/20251120/search_full.py) onto the new
-crystal.symmetry.change_of_basis_op_to_nearest_setting API, which fixes a
-change-of-basis convention bug present in the original prototype (see the
-TODO in search_full.py for details).
 """
 # LIBTBX_SET_DISPATCHER_NAME cctbx.search_nearest_cell
 
@@ -83,16 +77,9 @@ def load_pdb_cells(path):
       entry = line.rstrip('\n').split(',')
       cell = [float(x) for x in entry[1:7]]
       sg_str = entry[7]
-      try:
-        if sg_str not in sg_info_cache:
-          sg_info_cache[sg_str] = sgtbx.space_group_info(symbol=sg_str)
-        cs = crystal.symmetry(unit_cell=cell, space_group_info=sg_info_cache[sg_str])
-      except Exception:
-        # bare rhombohedral "R ..." symbols may need the :R setting
-        sg_str += ' :R'
-        if sg_str not in sg_info_cache:
-          sg_info_cache[sg_str] = sgtbx.space_group_info(symbol=sg_str)
-        cs = crystal.symmetry(unit_cell=cell, space_group_info=sg_info_cache[sg_str])
+      if sg_str not in sg_info_cache:
+        sg_info_cache[sg_str] = sgtbx.space_group_info(symbol=sg_str)
+      cs = crystal.symmetry(unit_cell=cell, space_group_info=sg_info_cache[sg_str])
       rows.append((entry[0], cs))
       min_cell_rows.append([float(x) for x in entry[8:14]])
   return rows, np.array(min_cell_rows), cutoff
@@ -176,14 +163,11 @@ def run(args, out=sys.stdout):
   results = []
   for idx, dist in zip(candidate_order, candidate_dist):
     pdb_code, cs_row = rows[idx]
-    try:
-      cb_op = cs_ref.change_of_basis_op_to_nearest_setting(
-        cs_row,
-        length_tolerance=params.length_tolerance,
-        angle_tolerance=params.angle_tolerance,
-        test_multiples=False)
-    except Exception:
-      continue  # search failure, same bucket as parse failures
+    cb_op = cs_ref.change_of_basis_op_to_nearest_setting(
+      cs_row,
+      length_tolerance=params.length_tolerance,
+      angle_tolerance=params.angle_tolerance,
+      test_multiples=False)
     transformed_uc = cs_row.unit_cell().change_basis(cb_op)
     reindexed = not cb_op.is_identity_op()
     results.append((dist, pdb_code, transformed_uc.parameters(), reindexed))
