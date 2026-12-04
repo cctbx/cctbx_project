@@ -79,34 +79,39 @@ class atom_block_calculator(object):
     self.reg = xrs.scattering_type_registry()
 
   def derivatives(self, i):
-    """D_p (5 complex arrays over reflections) and S_pp' (5x5 of arrays)."""
+    """D_p (5 complex arrays over reflections) and S_pp' (5x5 of arrays).
+    F_j = q F_1 is linear in the occupancy q, so the occupancy entries are
+    the unit-occupancy contribution F_1 and its x and B derivatives, which
+    are finite (and generally nonzero) at q = 0."""
     sc = self.xrs.scatterers()[i]
     f0 = np.array(self.reg.gaussian_not_optional(sc.scattering_type)
                   .at_d_star_sq(self.xrs.unit_cell().d_star_sq(self.indices)))
     b = adptbx.u_as_b(sc.u_iso); q = sc.occupancy
     xf = np.array(sc.site)
     n = len(self.indices)
-    Fj = np.zeros(n, dtype=complex)
-    dFdx = np.zeros((3, n), dtype=complex)
-    d2Fdx2 = np.zeros((3, 3, n), dtype=complex)
+    F1 = np.zeros(n, dtype=complex)
+    dF1dx = np.zeros((3, n), dtype=complex)
+    d2F1dx2 = np.zeros((3, 3, n), dtype=complex)
     for R, t in self.ops:
       alpha = 2 * np.pi * (self.H @ (R @ xf + t))
-      G = q * f0 * np.exp(-b * self.s2 / 4) * np.exp(1j * alpha) * self.k_total
+      G = f0 * np.exp(-b * self.s2 / 4) * np.exp(1j * alpha) * self.k_total
       S = ((self.H @ R) @ self.Fm).T                     # (3, n)
-      Fj += G
-      dFdx += 2j * np.pi * S * G
-      d2Fdx2 += -4 * np.pi ** 2 * S[:, None, :] * S[None, :, :] * G
+      F1 += G
+      dF1dx += 2j * np.pi * S * G
+      d2F1dx2 += -4 * np.pi ** 2 * S[:, None, :] * S[None, :, :] * G
     s2 = self.s2
-    D = [dFdx[0], dFdx[1], dFdx[2], -s2 / 4 * Fj, Fj / q]
+    Fj = q * F1
+    dFdx = q * dF1dx
+    D = [dFdx[0], dFdx[1], dFdx[2], -s2 / 4 * Fj, F1]
     S2 = [[None] * 5 for _ in range(5)]
     for a_ in range(3):
       for b_ in range(3):
-        S2[a_][b_] = d2Fdx2[a_, b_]
+        S2[a_][b_] = q * d2F1dx2[a_, b_]
       S2[a_][3] = S2[3][a_] = -s2 / 4 * dFdx[a_]
-      S2[a_][4] = S2[4][a_] = dFdx[a_] / q
+      S2[a_][4] = S2[4][a_] = dF1dx[a_]
     S2[3][3] = (s2 / 4) ** 2 * Fj
     S2[4][4] = np.zeros(n, dtype=complex)
-    S2[3][4] = S2[4][3] = -s2 / 4 * Fj / q
+    S2[3][4] = S2[4][3] = -s2 / 4 * F1
     return Fj, D, S2
 
   def blocks(self, i, radial=None, tangential=None):
@@ -135,6 +140,7 @@ class atom_block_calculator(object):
     tan = self.t1 / self.fc_abs if tangential is None else tangential
     hbar = np.where(self.centric, t2, 0.5 * (t2 + tan))
     c = self.w * hbar * np.abs(Fj) ** 2
+    c1 = self.w * hbar * np.abs(D[4]) ** 2      # unit occupancy, F_j = q F_1
     sc = self.xrs.scatterers()[i]
     q = sc.occupancy; s2 = self.s2
     H = np.zeros((5, 5))
@@ -148,8 +154,8 @@ class atom_block_calculator(object):
       tr = np.trace(H[:3, :3])
       H[:3, :3] = np.eye(3) * tr / 3
     H[3, 3] = np.sum(c * (s2 / 4) ** 2)
-    H[4, 4] = np.sum(c / q ** 2)
-    H[3, 4] = H[4, 3] = -np.sum(c * s2 / 4 / q)
+    H[4, 4] = np.sum(c1)
+    H[3, 4] = H[4, 3] = -q * np.sum(c1 * s2 / 4)
     return H
 
 def phenix_gradient(fmodel, functor):
