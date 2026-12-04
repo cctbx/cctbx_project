@@ -135,6 +135,31 @@ HETATM 2650 MN MN    . MN  F 4 . 9.296   -44.783 -6.320  1.00 44.18 505 MN  A MN
   assert len(hierarchy.atoms()) == 7
   remarks = mmcif.file_object.input.remark_section()
   assert (len(remarks) == 0)
+  # an atom table that cannot be read as a model is not a restraints file
+  import iotbx.cif
+  cif_model = iotbx.cif.reader(input_string=input_4edr).model()
+  del cif_model["4EDR"]["_atom_site.occupancy"]
+  f = open_tmp_file(suffix=".cif", mode="w")
+  print(cif_model, file=f)
+  f.close()
+  assert any_file(f.name).file_type != "cif"
+  try :
+    any_file(f.name, raise_sorry_if_not_expected_format=True)
+  except Sorry as e :
+    assert "_atom_site.occupancy is missing" in str(e), str(e)
+  else :
+    raise Exception_expected
+  # unless it has restraint blocks as well
+  f = open_tmp_file(suffix=".cif", mode="w")
+  print(cif_model, file=f)
+  print("data_comp_list\nloop_\n_chem_comp.id\nHOH", file=f)
+  f.close()
+  any_file(f.name).assert_file_type("cif")
+  # and a CIF without an atom table stays a CIF
+  f = open_tmp_file(suffix=".cif", mode="w")
+  print("data_HOH\nloop_\n_chem_comp_atom.comp_id\nHOH", file=f)
+  f.close()
+  any_file(f.name).assert_file_type("cif")
 
 def exercise_pdb():
   pdb_data = """

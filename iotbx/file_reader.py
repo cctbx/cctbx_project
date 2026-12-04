@@ -428,6 +428,17 @@ class any_file_input(object):
           else:
             pdb_inp = iotbx.cif.reader(file_path=self.file_name,
               strict=False)
+            # mmCIF atom table and no restraints: a model that did not parse
+            from iotbx.file_io.detection import _cif_model_datatypes
+            cif_model = pdb_inp.model()
+            has_atom_table = False
+            for block in cif_model.values():
+              for key in block.keys():
+                if key.lower().startswith("_atom_site."):
+                  has_atom_table = True
+            if (has_atom_table and
+                "restraint" not in _cif_model_datatypes(cif_model)):
+              raise Sorry("%s: %s" % (self.file_name, e)) from None
             self._file_type = "cif"
             self._file_object = pdb_inp
 
