@@ -5275,10 +5275,20 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   elif params.input_files.map_file:
     ccp4_map = iotbx.mrcfile.map_reader(
     file_name = params.input_files.map_file)
+    full_crystal_symmetry = ccp4_map.unit_cell_crystal_symmetry()
     if not crystal_symmetry:
       crystal_symmetry = ccp4_map.crystal_symmetry() # 2018-07-18
-    tracking_data.set_full_crystal_symmetry(
-       ccp4_map.unit_cell_crystal_symmetry())
+    else:  # crystal_symmetry of the map in the file: scale to the full grid
+      cell = list(crystal_symmetry.unit_cell().parameters())
+      for i in range(3):
+        cell[i] *= ccp4_map.unit_cell_grid[i] / ccp4_map.data.all()[i]
+      try:
+        full_crystal_symmetry = crystal.symmetry(tuple(cell),
+          space_group = full_crystal_symmetry.space_group())
+      except AssertionError:
+        raise Sorry("Full cell %s from crystal_symmetry does not fit the "
+          "space group of %s" %(str(cell), params.input_files.map_file))
+    tracking_data.set_full_crystal_symmetry(full_crystal_symmetry)
     tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
     map_data = ccp4_map.data.as_double()
   else:
