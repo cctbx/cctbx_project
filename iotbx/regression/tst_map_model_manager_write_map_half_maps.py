@@ -7,9 +7,10 @@ full map being requested first. The average is not stored, so a later
 write reflects changes to the half maps, and write_map without a file
 name does nothing.
 Means and expected results: a manager made from two 8^3 half maps (random
-values, different in each) has no full map. write_map(None) stores no full
-map. write_map('full.ccp4') writes (half 1 + half 2) / 2 and stores no full
-map; write_map for another missing map_id writes nothing. After the second
+values, different in each) has no full map. write_map(None) calculates no
+average and stores no full map. write_map('full.ccp4') writes
+(half 1 + half 2) / 2 and stores no full map; write_map for another
+missing map_id writes nothing. After the second
 half map is replaced, a second write_map writes the new average. The half
 maps are not changed by writing. With one half map left, nothing is
 written.
@@ -54,7 +55,12 @@ def exercise_half_maps():
   mmm = map_model_manager(map_manager_1 = h1, map_manager_2 = h2)
   mmm.set_log(StringIO())
   assert mmm.map_dict().get("map_manager") is None
-  mmm.write_map(None)  # no file name: nothing done, nothing stored
+  calls = []  # no file name: no average calculated, nothing stored
+  average = mmm._average_of_half_maps
+  mmm._average_of_half_maps = lambda: calls.append(1) or average()
+  mmm.write_map(None)
+  del mmm._average_of_half_maps
+  assert not calls, "half-map average calculated without a file name"
   assert mmm.map_dict().get("map_manager") is None, "average stored"
   other = "tst_write_map_half_maps_other.ccp4"  # another id: no average
   if os.path.isfile(other):
