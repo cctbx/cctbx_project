@@ -718,6 +718,10 @@ class symmetry(object):
     """
     Find the setting of 'other' that is nearest to self.
 
+    Candidates are ranked by P3 distance in the minimum-cell frame. For cells
+    outside tolerance of self, the result is a valid setting of the lattice
+    but need not be the one whose cell looks nearest in self's own setting.
+
     This method is useful for comparing unit cells that may lie near
     reduction boundaries, where small measurement errors can cause
     different reduction paths and make similar cells appear different.
