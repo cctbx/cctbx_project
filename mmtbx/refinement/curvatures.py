@@ -43,7 +43,10 @@ def rice_radial_derivatives(f_obs, f_calc_abs, a, sigma, centric_flags):
   -------
   t1, t2 : flex.double
     d T / d|Fc| and d^2 T / d|Fc|^2 per reflection. Both are zero where
-    a <= 0, sigma <= 0 or |Fc| <= 0.
+    a <= 0 or sigma <= 0. Both targets are smooth and even in |Fc|, so at
+    |Fc| = 0 they are the limits t1 = 0 and
+    t2 = 2 a^2/sigma - 2 a^2 |Fo|^2/sigma^2 (acentric),
+    t2 = a^2/sigma - a^2 |Fo|^2/sigma^2 (centric).
   """
   import scitbx.math
   n = f_obs.size()
@@ -51,7 +54,7 @@ def rice_radial_derivatives(f_obs, f_calc_abs, a, sigma, centric_flags):
   assert a.size() == n
   assert sigma.size() == n
   assert centric_flags.size() == n
-  ok = (a > 0) & (sigma > 0) & (f_calc_abs > 0)
+  ok = (a > 0) & (sigma > 0)
   safe_sigma = sigma.deep_copy()
   safe_sigma.set_selected(~ok, 1.0)
   fo_over_sigma = f_obs / safe_sigma
@@ -81,7 +84,9 @@ def gradients_from_radial(f_calc, t1):
   """
   Gradient (da, db) of a target T(|Fc|) with respect to (Re Fc, Im Fc),
   as the complex number da + i db, from the radial derivative t1 = dT/d|Fc|.
-  Zero where |Fc| = 0.
+  Zero where |Fc| = 0: the gradient of a target smooth in Fc there
+  (t1 = 0), and a convention for a target with t1 != 0 there, which has
+  no gradient at that point (amplitude least squares with |Fo| > 0).
   """
   fc_abs = flex.abs(f_calc)
   ok = fc_abs > 0
@@ -101,7 +106,11 @@ def hessians_from_radial(f_calc, t1, t2):
     dbb = t2 B^2/|Fc|^2 + t1 A^2/|Fc|^3
     dab = (t2 - t1/|Fc|) A B/|Fc|^2
 
-  Zero where |Fc| = 0.
+  Where |Fc| = 0 and t1 = 0, the target is taken to be smooth in Fc with
+  t2 its finite radial limit, and the result is that limit, (t2, t2, 0).
+  Where |Fc| = 0 and t1 != 0 the target has no Hessian at that point
+  (amplitude least squares with |Fo| > 0) and zero is returned by
+  convention.
 
   Returns
   -------
@@ -122,6 +131,9 @@ def hessians_from_radial(f_calc, t1, t2):
   daa.set_selected(~ok, 0.0)
   dbb.set_selected(~ok, 0.0)
   dab.set_selected(~ok, 0.0)
+  smooth = (~ok) & (t1 == 0)
+  daa.set_selected(smooth, t2.select(smooth))
+  dbb.set_selected(smooth, t2.select(smooth))
   return flex.vec3_double(daa, dbb, dab)
 
 def mlf_hessians_work(f_obs, r_free_flags, f_calc, alpha, beta, scale_factor,
@@ -130,9 +142,11 @@ def mlf_hessians_work(f_obs, r_free_flags, f_calc, alpha, beta, scale_factor,
   Per-reflection second derivatives of the mlf target for the working set,
   normalised like the gradients of cctbx.xray.mlf_target_and_gradients
   (divided by the number of working reflections). The arguments are those
-  of mlf_target_and_gradients. Contributions are zero where
-  mlf.h's d_target_one_h_over_fc returns zero (alpha <= 0, beta <= 1e-3 or
-  |Fc| = 0).
+  of mlf_target_and_gradients. Contributions are zero where mlf.h drops
+  the reflection (alpha <= 0 or beta <= 1e-3). At |Fc| = 0 the result is
+  the curvature of the smooth likelihood, which the gradient of mlf.h
+  (d_target_one_h_over_fc) follows; mlf.h's target value is guarded to
+  zero there, which this function does not reproduce.
 
   Returns
   -------
