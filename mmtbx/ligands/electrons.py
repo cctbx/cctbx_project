@@ -1308,10 +1308,12 @@ class electron_distribution(dict):
         assert abs(electrons)<10
         element = atoms[key].element.strip()
         disallowed = disallowed_element_charges.get(element, None)
-        # an atom of a triple bond keeps its electron as a charge (cyanide
-        # C-; CO C- and O+)
+        # an atom of a triple bond to N or O keeps its electron as a charge
+        # (cyanide C-; isocyanide C-; CO C- and O+)
         for bond in self.get_bonds_containing_i_seq(key):
-          if self[bond]>=3: disallowed = None
+          if self[bond]<3: continue
+          for i_seq in bond:
+            if atoms[i_seq].element.strip() in ('N', 'O'): disallowed = None
         outl = 'Element has strange number of electrons  %s  : %d' % (
           element,
           electrons)
