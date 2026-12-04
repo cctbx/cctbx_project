@@ -705,14 +705,19 @@ class annotation(structure_base):
     struct_sheet_order_loop = cif_block.get_loop_or_row("_struct_sheet_order")
     struct_sheet_range_loop = cif_block.get_loop_or_row("_struct_sheet_range")
     struct_sheet_hbond_loop = cif_block.get_loop_or_row("_pdbx_struct_sheet_hbond")
-    if (struct_sheet_loop is not None
-        and struct_sheet_order_loop is not None
-        and struct_sheet_range_loop is not None):
+    if struct_sheet_loop is not None and struct_sheet_range_loop is not None:
       # Check that keys are unique
       error_msg_list = []
       dups_sheet = struct_sheet_loop.check_key_is_unique(key_list=["_struct_sheet.id"])
-      dups_order = struct_sheet_order_loop.check_key_is_unique(key_list=["_struct_sheet_order.sheet_id",
-          "_struct_sheet_order.range_id_1", "_struct_sheet_order.range_id_2"])
+      order_keys = ["_struct_sheet_order.sheet_id",
+          "_struct_sheet_order.range_id_1", "_struct_sheet_order.range_id_2"]
+      # No order loop when every sheet has one strand
+      dups_order = []
+      order_index = {}
+      if struct_sheet_order_loop is not None:
+        dups_order = struct_sheet_order_loop.check_key_is_unique(
+            key_list=order_keys)
+        order_index = _index_rows(struct_sheet_order_loop, order_keys)
       dups_range = struct_sheet_range_loop.check_key_is_unique(key_list=["_struct_sheet_range.sheet_id",
             "_struct_sheet_range.id"])
       hbond_keys = ["_pdbx_struct_sheet_hbond.sheet_id",
@@ -736,9 +741,6 @@ class annotation(structure_base):
       # call, which made reading an annotation quadratic in its size.
       range_index = _index_rows(struct_sheet_range_loop,
           ["_struct_sheet_range.sheet_id", "_struct_sheet_range.id"])
-      order_index = _index_rows(struct_sheet_order_loop,
-          ["_struct_sheet_order.sheet_id", "_struct_sheet_order.range_id_1",
-           "_struct_sheet_order.range_id_2"])
       for sheet_row in struct_sheet_loop.iterrows():
         sheet_id = sheet_row['_struct_sheet.id']
         # we will count number_of_strands in from_cif_rows
