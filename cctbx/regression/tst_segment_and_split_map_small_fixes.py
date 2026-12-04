@@ -120,11 +120,16 @@ def tst_local_sharpening_output_dir():
   names = [PREFIX + "region_1", PREFIX + "region  2;x"]
   for name in names:
     shutil.rmtree(name, ignore_errors = True)
-  before = set(os.listdir("."))
+  # other tests may write here at the same time: look only at our names
+  def ours():
+    return set(e for e in os.listdir(".") if e.startswith(PREFIX)
+      or e in ("segmented_maps", "sharpening_centers.pdb",
+        "ncs_sharpening_centers.pdb", "segment_and_split_map_info.pkl"))
+  before = ours()
   for name in names:
     os.mkdir(name)
     log, stdout = run_get_target_boxes(map_data, crystal_symmetry, name)
-    new = set(os.listdir(".")) - before
+    new = ours() - before
     assert new == set([name]), \
       "output_directory = %s: new entries here: %s" % (name, sorted(new))
     assert stdout == "", "output_directory = %s: written to stdout:\n%s" % (
