@@ -682,7 +682,6 @@ class pdb_input_from_any(object):
         # interpret as any file type
         if exc_info is None: exc_info = sys.exc_info()
         continue
-      else: exc_info = None
       if file_input is pdb_input:
         # XXX nasty hack:
         #   pdb_input only raises an error if there are lines starting with
@@ -715,6 +714,7 @@ class pdb_input_from_any(object):
         self.file_format = "pdb"
       else :
         self.file_format = "cif"
+      exc_info = None
       break
     if exc_info is not None:
       six.reraise(exc_info[0], exc_info[1], exc_info[2])
