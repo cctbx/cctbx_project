@@ -2,7 +2,7 @@ from __future__ import absolute_import, division, print_function
 import iotbx.mrcfile
 from cctbx.array_family import flex
 import os, sys
-from libtbx.test_utils import approx_equal
+from libtbx.test_utils import approx_equal, show_diff
 from libtbx.utils import Sorry
 from mmtbx.model import manager as model_manager
 from iotbx.data_manager import DataManager
@@ -290,13 +290,13 @@ def exercise(file_name=None, pdb_file_name = None, map_file_name = None ,
   assert new_model.model_as_pdb() == model.model_as_pdb()
 
   with open(output_cif_file_name) as f:
-    f.read()
+    lines = f.read()
   new_model_from_cif =  model_manager(
      model_input = iotbx.pdb.input(
          source_info = None,
          lines = flex.split_lines(lines)),
          crystal_symmetry = crystal_symmetry)
-  assert new_model_from_cif.model_as_pdb() == model.model_as_pdb()
+  assert not show_diff(new_model_from_cif.model_as_pdb(), model.model_as_pdb())
 
   # Read and box the original file again in case we modified m in any
   #   previous tests
