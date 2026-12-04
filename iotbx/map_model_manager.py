@@ -1086,14 +1086,15 @@ class map_model_manager(object):
     '''Write out map defined by map_id (default is 'map_manager').
        With half maps only, 'map_manager' is their average (not stored).'''
 
+    if not file_name:
+      self._print ("Need file name to write map")
+      return
     map_manager = self._map_dict.get(map_id)
     if (not map_manager) and map_id == 'map_manager':
       # average of the half maps (None unless both are present), not stored
       map_manager = self._average_of_half_maps()
     if not map_manager:
       self._print ("No map to write out with id='%s'" %(map_id))
-    elif not file_name:
-      self._print ("Need file name to write map")
     else:
       map_manager.write_map(file_name = file_name)
 
