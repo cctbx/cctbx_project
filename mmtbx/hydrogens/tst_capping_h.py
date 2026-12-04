@@ -435,6 +435,84 @@ def test_find_with_bond_table_equals_without():
   assert ([(x.i_seq, x.parent_i_seq, x.coordination) for x in a.records] ==
           [(x.i_seq, x.parent_i_seq, x.coordination) for x in b.records])
 
+# CYS at the 2-fold axis of P2, its SG 2.04 A from its own symmetry copy,
+# and acetate with its C on the 3-fold axis of I 41 3 2
+pdb_cys_symmetry = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
+ATOM      1  N   CYS A   1       2.855   6.761  -1.701  1.00 20.00           N
+ATOM      2  CA  CYS A   1       3.344   6.394  -0.365  1.00 20.00           C
+ATOM      3  C   CYS A   1       4.851   6.394  -0.367  1.00 20.00           C
+ATOM      4  O   CYS A   1       5.454   6.129  -1.378  1.00 20.00           O
+ATOM      5  CB  CYS A   1       2.834   5.000   0.000  1.00 20.00           C
+ATOM      6  SG  CYS A   1       1.020   5.000   0.000  1.00 20.00           S
+ATOM      7  OXT CYS A   1       5.523   6.689   0.758  1.00 20.00           O
+"""
+pdb_act_special = """\
+CRYST1   62.350   62.350   62.350  90.00  90.00  90.00 I 41 3 2
+HETATM    1  C   ACT A   1       0.000   0.000   0.000  1.00 20.00           C
+HETATM    2  O   ACT A   1      -0.610   1.056   0.000  1.00 20.00           O
+HETATM    3  OXT ACT A   1      -0.610  -1.056   0.000  1.00 20.00           O
+HETATM    4  CH3 ACT A   1       1.507   0.000   0.000  1.00 20.00           C
+"""
+
+def test_bond_table_covalent_and_caps():
+  """
+  bond_table(covalent_only=True) keeps cap bonds, an edit at 1.43 A and
+  an acetate C-O on a special position, and drops an edit at 2.9 A, H
+  bond restraints (secondary structure, solvent network) and SG-SG bonds
+  to a symmetry copy (one CYS or two); without covalent_only the H bonds
+  and SG-SG bonds are in.
+  """
+  from cctbx import geometry_restraints
+  from cctbx.geometry_restraints.linking_class import linking_class
+  m, result = processed(fixtures.pdb_arg)
+  bonds, angles = cap_proxies(m)
+  assert len(bonds) == 1
+  table = capping.bond_table(m, covalent_only=True)
+  i, j = bonds[0].i_seqs
+  assert j in table[i] and i in table[j], table
+  names = dict(((a.parent().parent().resseq.strip(), a.name.strip()),
+                a.i_seq) for a in m.get_hierarchy().atoms())
+  o, og = names[('3', 'O')], names[('4', 'OG')]
+  for origin in ('hydrogen bonds', 'solvent network'):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=2.9, weight=1,
+      origin_id=linking_class().get_origin_id(origin))
+    m.get_restraints_manager().geometry.add_new_hbond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert og not in table[o], (origin, table[o])
+    assert og in capping.bond_table(m)[o], origin
+  for distance, bonded in ((2.9, False), (1.43, True)):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=distance, weight=1,
+      origin_id=linking_class().get_origin_id('edits'))
+    m.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert (og in table[o]) == bonded, (distance, table[o])
+  lines = pdb_cys_symmetry.splitlines()
+  two_cys = [lines[0]]
+  for chain, d in (("A", 2), ("B", -2)):
+    for l in lines[1:]:
+      two_cys.append(l[:21] + chain + l[22:30] + "%8.3f" % (float(l[30:38]) + d)
+                     + l[38:46] + "%8.3f" % (float(l[46:54]) + d) + l[54:])
+  two_cys = "\n".join(two_cys) + "\n"
+  for text, (a, b), bonded in ((pdb_cys_symmetry, ("ASG", "ASG"), False),
+                               (two_cys, ("ASG", "BSG"), False),
+                               (pdb_act_special, ("AC", "AO"), True)):
+    m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+      lines=text.splitlines(), source_info=None), log=null_out())
+    m.process(make_restraints=True)
+    names = dict((atom.parent().parent().parent().id + atom.name.strip(),
+                  atom.i_seq) for atom in m.get_hierarchy().atoms())
+    i, j = names[a], names[b]
+    table = capping.bond_table(m, covalent_only=True)
+    assert (j in table.get(i, set())) == bonded, (text[:40], table.get(i))
+    assert j in capping.bond_table(m)[i], text[:40]
+
 def test_process_capped_model():
   m, result = processed(fixtures.pdb_arg)      # default stop_for_unknowns
   bonds, angles = cap_proxies(m)
@@ -745,6 +823,7 @@ def run():
   test_star_alias_not_a_cap()
   test_hook_acts_on_unattached_only()
   test_find_with_bond_table_equals_without()
+  test_bond_table_covalent_and_caps()
   test_process_capped_model()
   test_process_lys_angles()
   test_process_two_caps_on_one_parent()
