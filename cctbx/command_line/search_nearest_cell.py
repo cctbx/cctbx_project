@@ -11,6 +11,8 @@ TODO in search_full.py for details).
 
 from __future__ import absolute_import, division, print_function
 
+import gzip
+import os
 import sys
 import time
 from six.moves import cStringIO as StringIO
@@ -32,7 +34,7 @@ space_group = None
   .help = "Query space group, e.g. space_group=C222"
 data_file = None
   .type = path
-  .help = "Augmented PDB cell CSV (15 columns: pdb_id,a,b,c,alpha,beta,gamma,Z,space_group,min_cell_a,min_cell_b,min_cell_c,min_cell_alpha,min_cell_beta,min_cell_gamma), written by cctbx.fetch_pdb_cells, e.g. data/pdb_crystallography_data.csv"
+  .help = "Gzipped PDB cell CSV (format 1); default ~/.cctbx/pdb_cells.csv.gz, written by cctbx.fetch_pdb_cells"
 n_results = 10
   .type = int
   .help = "Number of top matches to display"
@@ -52,9 +54,9 @@ master_phil = iotbx.phil.parse(master_phil_str)
 
 usage_string = """\
 cctbx.search_nearest_cell unit_cell=39.741,183.767,140.649,90,90,90 \\
-  space_group=C222 data_file=pdb_crystallography_data.csv n_results=10
+  space_group=C222 n_results=10
 
-Search a PDB unit-cell database (CSV) for the entries nearest a query cell.
+Search the PDB unit-cell database (run cctbx.fetch_pdb_cells once to download it) for the entries nearest a query cell.
 The nearly-reduced settings of the query cell are computed once; each database
 cell is then reduced to its minimum cell and compared against all of those
 settings (via crystal.symmetry.change_of_basis_op_to_nearest_setting), so that
@@ -63,73 +65,37 @@ Each match is reported transformed into the query's setting."""
 
 
 def load_pdb_cells(path):
-  """Parse an augmented PDB cell CSV (15 columns, written by
-  cctbx.fetch_pdb_cells) into (rows, n_skipped, min_cell_params).
+  """Parse a gzipped pdb_cells format-1 CSV (see cctbx.fetch_pdb_cells) into
+  (rows, min_cell_params, cutoff).
 
-  rows: list of (pdb_code, crystal.symmetry) built from columns 0-8, same
-    semantics as before (skip-and-count on unparsable pdb_id/cell/space
-    group).
-  n_skipped: int, same semantics as before.
-  min_cell_params: (N, 6) float ndarray, N == len(rows), row-aligned with
-    `rows`. A row whose min-cell columns (9-14) are blank (precompute-time
-    reduction failure) has all 6 entries as np.nan; the caller derives
-    (min_cell_params_valid, valid_indices) via
-    `~np.isnan(min_cell_params).any(axis=1)`.
-
-  Assumes the augmented 15-column format unconditionally -- there is no
-  legacy plain-CSV fallback. A file lacking the 6 trailing min-cell columns
-  (e.g. an old 9-column data/pdb_crystallography_data.csv snapshot) will
-  raise IndexError on the first data row, since the min-cell fields are read
-  by direct positional indexing (entry[9]..entry[14]); regenerate such a
-  file with cctbx.fetch_pdb_cells.
+  rows: list of (pdb_code, crystal.symmetry).
+  min_cell_params: (N, 6) float ndarray, row-aligned with `rows`.
+  cutoff: the file's rcsb_release_cutoff date string.
   """
   rows = []
-  n_skipped = 0
   min_cell_rows = []
   sg_info_cache = {}
-  with open(path) as f:
-    for i, line in enumerate(f):
-      if i == 0:
-        continue  # header row
-      entry = line.strip().split(',')
+  with gzip.open(path, 'rt') as f:
+    assert f.readline() == "# cctbx pdb_cells format 1\n"
+    cutoff = f.readline().split()[-1]
+    f.readline()  # column names
+    for line in f:
+      entry = line.rstrip('\n').split(',')
+      cell = [float(x) for x in entry[1:7]]
+      sg_str = entry[7]
       try:
-        pdb_code = entry[0]
-        a, b, c, al, be, ga = [float(x) for x in entry[1:7]]
-        sg_str = entry[8]
         if sg_str not in sg_info_cache:
           sg_info_cache[sg_str] = sgtbx.space_group_info(symbol=sg_str)
-        # Mirrors fetch_pdb_cells.py's _crystal_symmetry_from_row (own inline
-        # copy, not shared -- see tst_move_nearest.py's equivalence test that
-        # pins the two together).
-        try:
-          cs = crystal.symmetry(
-            unit_cell=(a, b, c, al, be, ga),
-            space_group_info=sg_info_cache[sg_str])
-        except Exception:
-          sg_str_r = sg_str + ' :R'
-          if sg_str_r not in sg_info_cache:
-            sg_info_cache[sg_str_r] = sgtbx.space_group_info(symbol=sg_str_r)
-          cs = crystal.symmetry(
-            unit_cell=(a, b, c, al, be, ga),
-            space_group_info=sg_info_cache[sg_str_r])
+        cs = crystal.symmetry(unit_cell=cell, space_group_info=sg_info_cache[sg_str])
       except Exception:
-        n_skipped += 1
-        continue
-      rows.append((pdb_code, cs))
-      # Direct indexing (not a entry[9:15] slice) so a short/truncated data
-      # row raises IndexError immediately rather than silently producing a
-      # shorter-than-6 (or all-NaN) min-cell tuple.
-      min_cell_entry = []
-      for j in (9, 10, 11, 12, 13, 14):
-        x = entry[j]
-        try:
-          min_cell_entry.append(float(x))
-        except Exception:
-          min_cell_entry.append(np.nan)
-      min_cell_rows.append(tuple(min_cell_entry))
-  min_cell_params = np.array(min_cell_rows, dtype=float) if min_cell_rows \
-    else np.empty((0, 6))
-  return rows, n_skipped, min_cell_params
+        # bare rhombohedral "R ..." symbols may need the :R setting
+        sg_str += ' :R'
+        if sg_str not in sg_info_cache:
+          sg_info_cache[sg_str] = sgtbx.space_group_info(symbol=sg_str)
+        cs = crystal.symmetry(unit_cell=cell, space_group_info=sg_info_cache[sg_str])
+      rows.append((entry[0], cs))
+      min_cell_rows.append([float(x) for x in entry[8:14]])
+  return rows, np.array(min_cell_rows), cutoff
 
 
 def run(args, out=sys.stdout):
@@ -155,7 +121,9 @@ def run(args, out=sys.stdout):
   if (params.space_group is None):
     raise Sorry("Query space_group not specified.")
   if (params.data_file is None):
-    raise Sorry("data_file not specified.")
+    params.data_file = os.path.expanduser("~/.cctbx/pdb_cells.csv.gz")
+    if (not os.path.exists(params.data_file)):
+      raise Sorry("%s not found; run cctbx.fetch_pdb_cells first." % params.data_file)
 
   cs_ref = crystal.symmetry(
     unit_cell=params.unit_cell,
@@ -165,9 +133,9 @@ def run(args, out=sys.stdout):
     cs_ref.unit_cell(), cs_ref.space_group_info()), file=out)
   print("Metric: P3", file=out)
 
-  rows, n_skipped, precomputed = load_pdb_cells(params.data_file)
-  print("Loaded %d cells from %s (%d skipped: unparsable space group or cell)" % (
-    len(rows), params.data_file, n_skipped), file=out)
+  rows, precomputed, cutoff = load_pdb_cells(params.data_file)
+  print("Loaded %d cells from %s (RCSB release cutoff %s)" % (
+    len(rows), params.data_file, cutoff), file=out)
 
   print("Comparing nearly-reduced settings of the query against all database cells...",
         file=out)
@@ -191,13 +159,8 @@ def run(args, out=sys.stdout):
     test_multiples=False)
   query_feat = p3_features([s['cell'] for s in settings])  # (S,6)
 
-  # min-cell params are precomputed (see fetch_pdb_cells.py) and loaded
-  # directly from the CSV; a row whose min-cell columns were blank at
-  # precompute time (reduction failure) is NaN here and excluded via
-  # valid_mask, mirroring the old per-row try/except loop's behavior.
-  valid_mask = ~np.isnan(precomputed).any(axis=1)
-  valid_indices = np.nonzero(valid_mask)[0]
-  db_feat = p3_features(precomputed[valid_mask])  # (N,6)
+  # min-cell params are precomputed at build time and loaded from the CSV
+  db_feat = p3_features(precomputed)  # (N,6)
 
   best_dist = np.full(db_feat.shape[0], np.inf)
   for q_row in query_feat:
@@ -207,7 +170,7 @@ def run(args, out=sys.stdout):
   top_idx = np.argpartition(best_dist, margin)[:margin] \
     if margin < len(best_dist) else np.arange(len(best_dist))
   top_idx = top_idx[np.argsort(best_dist[top_idx])]
-  candidate_order = valid_indices[top_idx]
+  candidate_order = top_idx
   candidate_dist = best_dist[top_idx]
 
   results = []

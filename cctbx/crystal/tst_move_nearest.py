@@ -599,107 +599,18 @@ def test_min_cell_frame_prefilter_ties():
           "cycling; finalized cell remains lattice-equivalent each time")
 
 
-def test_fetch_and_search_symmetry_construction_agree():
-    """
-    Pins fetch_pdb_cells.py's private `_crystal_symmetry_from_row` and
-    search_nearest_cell.py's inline :R-retry block inside `load_pdb_cells`
-    together. Per Decision 3 of the fetch/precompute plan, these are two
-    independently duplicated copies of the same bare-rhombohedral-retry
-    logic (no shared helper module in cctbx/command_line/); this test
-    catches silent divergence between them.
-    """
-    from cctbx.command_line import fetch_pdb_cells, search_nearest_cell
-
-    # (pdb_id, a, b, c, alpha, beta, gamma, space_group_symbol): a few
-    # ordinary symbols, a bare rhombohedral symbol needing the :R retry (at
-    # two different pseudo-cubic cells -- see test_pla2_abs_2023), an
-    # explicit :H rhombohedral symbol that should NOT need a retry, and one
-    # row that should fail both variants.
-    rows_in = [
-        ('synC2a', 49.021, 52.475, 96.609, 90, 96.53, 90, 'C2'),
-        ('synP2a', 33.429, 95.775, 33.665, 90, 101.67, 90, 'P2'),
-        ('synP1a', 40.157, 41.867, 97.795, 91.11, 92.73, 107.18, 'P1'),
-        ('synC222', 37.656, 54.197, 95.677, 90, 90, 90, 'C222'),
-        ('synP4a', 29.130, 29.130, 94.257, 90, 90, 90, 'P4'),
-        ('synP3a', 33.200, 33.200, 96.040, 90, 90, 120, 'P3'),
-        ('synRhomA', 57.98, 57.98, 57.98, 92.02, 92.02, 92.02, 'R 3 2'),
-        ('synRhomB', 57.10, 57.10, 57.10, 89.75, 89.75, 89.75, 'R 3 2'),
-        ('synHexR3', 80.36, 80.36, 99.44, 90, 90, 120, 'R3:H'),
-        ('synBad', 10, 10, 10, 90, 90, 90, 'not a real symbol'),
-        ('synP222', 31.760, 33.552, 94.998, 90, 90, 90, 'P222'),
-        ('synC2b', 54.646, 79.135, 103.244, 90, 102.08, 90, 'C2'),
-    ]
-    expect_fail = {'synBad'}
-
-    sg_info_cache = {}
-    direct_cs = {}
-    for pdb_id, a, b, c, al, be, ga, sg in rows_in:
-        try:
-            cs = fetch_pdb_cells._crystal_symmetry_from_row(
-                a, b, c, al, be, ga, sg, sg_info_cache)
-        except Exception:
-            assert pdb_id in expect_fail, \
-                f"{pdb_id} unexpectedly failed _crystal_symmetry_from_row"
-            continue
-        assert pdb_id not in expect_fail, \
-            f"{pdb_id} unexpectedly succeeded in _crystal_symmetry_from_row"
-        direct_cs[pdb_id] = cs
-    assert set(direct_cs) == {r[0] for r in rows_in} - expect_fail
-
-    # Feed the same rows through the real CSV writer (process_entry-shaped
-    # dicts, Z filled with a placeholder), then load them back through
-    # search_nearest_cell's independent inline :R-retry copy.
-    base_rows = [
-        {
-            'pdb_id': pdb_id, 'unit_cell_a': a, 'unit_cell_b': b,
-            'unit_cell_c': c, 'unit_cell_alpha': al, 'unit_cell_beta': be,
-            'unit_cell_gamma': ga, 'unit_cell_Z': 1, 'space_group': sg,
-        }
-        for pdb_id, a, b, c, al, be, ga, sg in rows_in
-    ]
-    csv_path = '/Users/dwpaley/daily/20251120/.tmp/tst_symmetry_equiv.csv'
-    fetch_pdb_cells.write_cells_csv(base_rows, csv_path, out=io.StringIO())
-
-    loaded_rows, n_skipped, _ = search_nearest_cell.load_pdb_cells(csv_path)
-    loaded_cs = dict(loaded_rows)
-
-    assert n_skipped == len(expect_fail), \
-        f"expected {len(expect_fail)} skipped rows, got {n_skipped}"
-    assert set(loaded_cs) == set(direct_cs)
-
-    for pdb_id, cs_direct in direct_cs.items():
-        cs_loaded = loaded_cs[pdb_id]
-        np.testing.assert_allclose(
-            cs_direct.unit_cell().parameters(),
-            cs_loaded.unit_cell().parameters(),
-            rtol=1e-6, atol=1e-6,
-            err_msg=f"{pdb_id}: unit cell mismatch between the two code paths")
-        assert cs_direct.space_group_info().type().number() == \
-            cs_loaded.space_group_info().type().number(), \
-            f"{pdb_id}: space group mismatch between the two code paths"
-
-    print("fetch_pdb_cells._crystal_symmetry_from_row and "
-          "search_nearest_cell.load_pdb_cells agree on "
-          f"{len(direct_cs)} rows, including a bare-rhombohedral :R retry; "
-          f"{len(expect_fail)} row(s) correctly rejected by both")
-
-
 def test_search_nearest_cell_matches_direct_computation():
     """
     Ground-truth check for cctbx.search_nearest_cell.run() against a
-    synthetic augmented CSV. Replaces the retired "precomputed vs
-    on-the-fly fallback" comparison (there is no fallback path anymore --
-    see Decision 2 of the fetch/precompute plan). The augmented CSV's
-    min-cell columns are computed in-process via
-    fetch_pdb_cells.write_cells_csv (the same precompute step
-    cctbx.fetch_pdb_cells performs on a real fetch), and the expected
-    per-row distances are computed independently: reduce each row to its
-    minimum cell and take the minimum cell_distance to any of the query's
-    nearly-reduced settings -- exactly the quantity run() reports as
-    "Distance" (see test_min_cell_frame_prefilter's proof that the
-    min-cell-frame prefilter agrees exactly with this per-row computation).
+    synthetic format-1 gzip database. The expected per-row distances are
+    computed independently: reduce each row to its minimum cell and take the
+    minimum cell_distance to any of the query's nearly-reduced settings --
+    exactly the quantity run() reports as "Distance" (see
+    test_min_cell_frame_prefilter). The pla2 rhombohedral row is written with
+    a bare "R 3" symbol to exercise the loader's :R retry.
     """
-    from cctbx.command_line import fetch_pdb_cells, search_nearest_cell
+    import gzip, os, tempfile
+    from cctbx.command_line import search_nearest_cell
 
     # Table 12's cells (test_table11_database) plus a few cells from the
     # a2a/pla2 tables, for a synthetic database spanning several space
@@ -733,24 +644,11 @@ def test_search_nearest_cell_matches_direct_computation():
         ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
         ['C2',   [ 39.741, 183.767, 140.649,  90,  90,      90    ]], # a2a
         ['P2',   [ 40.160, 142.899,  92.417,  90, 102.480,  90    ]], # a2a
-        ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2
+        ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2 (bare R 3 in file)
         ['C2',   [ 80.95,   80.57,   57.1,    90,  90.35,   90    ]], # pla2
     ]
 
     pdb_ids = [f"synt{i:03d}" for i in range(len(sgs_ucs))]
-
-    # Build the augmented CSV in-process via the real writer, exercising the
-    # same precompute step cctbx.fetch_pdb_cells performs on a real fetch.
-    base_rows = []
-    for pdb_id, (sg, uc) in zip(pdb_ids, sgs_ucs):
-        a, b, c, al, be, ga = uc
-        base_rows.append({
-            'pdb_id': pdb_id, 'unit_cell_a': a, 'unit_cell_b': b,
-            'unit_cell_c': c, 'unit_cell_alpha': al, 'unit_cell_beta': be,
-            'unit_cell_gamma': ga, 'unit_cell_Z': 1, 'space_group': sg,
-        })
-    csv_path = '/Users/dwpaley/daily/20251120/.tmp/tst_search_ground_truth.csv'
-    fetch_pdb_cells.write_cells_csv(base_rows, csv_path, out=io.StringIO())
 
     # Ground truth, computed independently of both write_cells_csv and
     # search_nearest_cell.run(): the query is row 0's own cell/space group,
@@ -762,12 +660,22 @@ def test_search_nearest_cell_matches_direct_computation():
     query_settings = [s['cell'] for s in settings]
 
     expected_dist = {}
+    lines = ["# cctbx pdb_cells format 1", "# rcsb_release_cutoff 2026-01-01",
+             "pdb_id,a,b,c,alpha,beta,gamma,space_group,min_a,min_b,min_c,"
+             "min_alpha,min_beta,min_gamma"]
     for pdb_id, (sg, uc) in zip(pdb_ids, sgs_ucs):
         cs_row = symmetry(unit_cell=uc, space_group=sg)
         cb_to_min = cs_row.change_of_basis_op_to_minimum_cell()
         uc_min = cs_row.unit_cell().change_basis(cb_to_min).parameters()
         expected_dist[pdb_id] = min(
             cell_distance(uc_min, s) for s in query_settings)
+        sg_str = "R 3" if sg == 'R3:R' else sg
+        lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg_str]
+                              + ["%.3f" % x for x in uc_min]))
+    fd, csv_path = tempfile.mkstemp(suffix=".csv.gz")
+    os.close(fd)
+    with gzip.open(csv_path, "wt") as f:
+        f.write("\n".join(lines) + "\n")
 
     best_pdb_id = min(expected_dist, key=expected_dist.get)
     assert best_pdb_id == pdb_ids[0], \
@@ -782,10 +690,12 @@ def test_search_nearest_cell_matches_direct_computation():
     ]
     run_out = io.StringIO()
     search_nearest_cell.run(query_args, out=run_out)
-    lines = run_out.getvalue().splitlines()
+    os.remove(csv_path)
+    out_lines = run_out.getvalue().splitlines()
+    assert "RCSB release cutoff 2026-01-01" in run_out.getvalue()
 
-    header_idx = next(i for i, line in enumerate(lines) if line.startswith("Rank"))
-    data_lines = [l for l in lines[header_idx + 1:] if l.strip()]
+    header_idx = next(i for i, line in enumerate(out_lines) if line.startswith("Rank"))
+    data_lines = [l for l in out_lines[header_idx + 1:] if l.strip()]
     assert len(data_lines) > 0
 
     actual = []
@@ -836,7 +746,6 @@ if __name__ == '__main__':
     test_change_of_basis_op_to_nearest_setting()
     test_min_cell_frame_prefilter()
     test_min_cell_frame_prefilter_ties()
-    test_fetch_and_search_symmetry_construction_agree()
     test_search_nearest_cell_matches_direct_computation()
     test_p3_paper_oracle()
     print("ok")
