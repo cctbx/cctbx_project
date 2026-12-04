@@ -184,6 +184,9 @@ class clashscore2(validation):
       ignore_missing_restraints=False,
       keep_processed_model=False,
       optimize_his_protonation=False,
+      metal_bound_amines_as_nh2=False,
+      include_symmetric_copies=False,
+      crystal_symmetry=None,
       out=sys.stdout):
     validation.__init__(self)
     self.b_factor_cutoff = b_factor_cutoff
@@ -215,6 +218,19 @@ class clashscore2(validation):
     from mmtbx.validation import utils
 
     data_manager_model = data_manager.get_model()
+    # Copies need the input's own symmetry. Interpreting a model without a cell,
+    # here or by the caller, boxes it and drops its input, and a box is not a
+    # lattice: an interpreted model without crystal_symmetry gets no copies.
+    symmetry_for_copies = None
+    if include_symmetric_copies:
+      model_input = data_manager_model.get_model_input()
+      if crystal_symmetry is not None:
+        symmetry_for_copies = crystal_symmetry
+      elif model_input is not None:
+        symmetry_for_copies = model_input.crystal_symmetry()
+      elif not data_manager_model.processed():
+        from mmtbx.hydrogens import reduce_hydrogen
+        symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(data_manager_model)
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
     data_manager_model.add_crystal_symmetry_if_necessary()
 
@@ -229,6 +245,8 @@ class clashscore2(validation):
       do_flips = do_flips,
       ignore_missing_restraints=ignore_missing_restraints,
       optimize_his_protonation=optimize_his_protonation,
+      metal_bound_amines_as_nh2=metal_bound_amines_as_nh2,
+      crystal_symmetry=symmetry_for_copies,
       log=out)
 
     # Save the hydrogenated model for downstream use (e.g. kinemage generation)
@@ -898,7 +916,9 @@ def check_and_add_hydrogen(
         ignore_missing_restraints=False,
         log=None,
         stop_for_unknowns=True,
-        optimize_his_protonation=False):
+        optimize_his_protonation=False,
+        metal_bound_amines_as_nh2=False,
+        crystal_symmetry=None):
   """
   If no hydrogens present, force addition for clashscore calculation.
   Use REDUCE to add the hydrogen atoms.
@@ -922,6 +942,11 @@ def check_and_add_hydrogen(
     optimize_his_protonation (bool): with do_flips=False, still choose each His
       ring protonation in its deposited orientation instead of putting H on both
       ring N. No effect when do_flips=True.
+    metal_bound_amines_as_nh2 (bool): place an NH3+ bound to a metal as NH2, as
+      reduce2 does by default.
+    crystal_symmetry: the input's own symmetry (before any box), so that H
+      orientations and flips account for crystal contacts, as reduce2 does by
+      default. None: no symmetry copies.
 
   Returns:
     (model): Model with hydrogens added
@@ -969,6 +994,8 @@ def check_and_add_hydrogen(
       stop_for_unknowns = stop_for_unknowns and not ignore_missing_restraints,
       raise_on_missing = not ignore_missing_restraints,
       optimize_his_protonation = optimize_his_protonation,
+      metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2,
+      crystal_symmetry = crystal_symmetry,
       log             = log)
     return data_manager_model, True
   else:
