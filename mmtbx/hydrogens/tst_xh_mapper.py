@@ -339,6 +339,56 @@ def test_fit_rotatable2_keeps_nuclear():
   assert approx_equal(list(fmodel.xray_structure.sites_cart().as_double()),
     list(mp.shrink(sites).as_double()), 1.e-9)
 
+def test_exclude():
+  """
+  exclude: the selected H are not mapped (shrink and expand leave them where
+  they are, gradients pass unchanged); every other H is mapped as without
+  it. Selected atoms the mapper would not map anyway are ignored.
+  """
+  m = get_model(pdb_str, "n_gaussian", use_neutron_distances=True)
+  full = xh_mapper.mapper(m)
+  assert full.i_h_excluded.size() == 0
+  atoms = m.get_hierarchy().atoms()
+  water = [a.i_seq for a in atoms if a.parent().resname == "HOH"]
+  i_o  = [i for i in water if atoms[i].name.strip() == "O"][0]
+  i_h1 = [i for i in water if atoms[i].name.strip() == "H1"][0]
+  # H1 and its parent O selected: only H1 is excluded
+  exclude = flex.bool(m.size(), False)
+  exclude[i_h1] = True
+  exclude[i_o] = True
+  mp = xh_mapper.mapper(m, exclude=exclude)
+  assert list(mp.i_h_excluded) == [i_h1]
+  assert list(mp.i_x_excluded) == [i_o]
+  # H1 moved to 1.25 A from O: it stays there, H2 is mapped as before
+  sites = m.get_sites_cart()
+  u = unit(sites, i_h1, i_o)
+  sites[i_h1] = tuple(sites[i_o][k] + 1.25 * u[k] for k in range(3))
+  for f, f_full in [(mp.shrink, full.shrink), (mp.expand, full.expand)]:
+    out, out_full = f(sites), f_full(sites)
+    assert out[i_h1] == sites[i_h1]
+    assert dist(out_full, i_h1, i_o) < 1.1
+    keep = ~exclude
+    assert approx_equal(out.select(keep), out_full.select(keep), 1.e-12)
+  # gradients: finite differences through shrink, as in test_gradients_fd
+  f0, gx = smooth_target(mp.shrink(sites))
+  g = mp.gradients(sites, gx)
+  assert approx_equal(g[i_h1], gx[i_h1], 1.e-12)
+  for i in water:
+    for k in range(3):
+      gp = fd(lambda s: smooth_target(mp.shrink(s))[0], sites, i, k, 1.e-5)
+      assert approx_equal(g[i][k], gp, 1.e-6), (i, k, g[i][k], gp)
+  # wrong size
+  try:
+    xh_mapper.mapper(m, exclude=flex.bool(m.size() + 1, False))
+  except AssertionError:
+    pass
+  else:
+    raise AssertionError("AssertionError expected")
+  # identity mapper: nothing to exclude
+  mi = xh_mapper.mapper(get_model(pdb_str, "neutron",
+    use_neutron_distances=True), exclude=exclude)
+  assert mi.is_identity and mi.i_h_excluded.size() == 0
+
 def run():
   test_lengths()
   test_identity()
@@ -351,6 +401,7 @@ def run():
   test_gradients_fd_fmodel()
   test_gradients_identity()
   test_fit_rotatable2_keeps_nuclear()
+  test_exclude()
   print("OK")
 
 if __name__ == "__main__":
