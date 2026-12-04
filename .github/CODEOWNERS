@@ -63,5 +63,94 @@
 /qttbx                                          @bkpoon
 /wxtbx                                          @bkpoon
 
-# xcif
+# CIF parsers
 /xcif                                           @olegsobolev
+/ucif                                           @olegsobolev
+
+# Model input/output: PDB and mmCIF readers/writers, hierarchy
+/iotbx/pdb/                                     @olegsobolev
+/iotbx/cif/                                     @olegsobolev
+/iotbx/regression/tst_hierarchy_*.py            @olegsobolev
+/iotbx/regression/tst_mmcif_*.py                @olegsobolev
+/iotbx/regression/tst_all_chain_ids.py          @olegsobolev
+/iotbx/regression/tst_selected_hierarchy_flip.py @olegsobolev
+/iotbx/regression/tst_cif_as_pdb_1atom.py       @olegsobolev
+/iotbx/regression/tst_pdb_as_cif.py             @olegsobolev
+/iotbx/command_line/pdb_as_cif.py               @olegsobolev
+/iotbx/command_line/cif_as_pdb.py               @olegsobolev
+/iotbx/command_line/pdb.hierarchy.py            @olegsobolev
+/iotbx/command_line/pdb_split_models.py         @olegsobolev
+/mmtbx/programs/pdb_as_cif.py                   @olegsobolev
+/mmtbx/regression/model/tst_model_mmcif_precision.py @olegsobolev
+# in iotbx/pdb/ but not mine (no owner): Nigel
+/iotbx/pdb/modified_aa_names.*
+/iotbx/pdb/modified_rna_dna_names.*
+/iotbx/pdb/aa_utils.py
+# Tom
+/iotbx/pdb/pdb_v3_cif_conversion.py
+/iotbx/pdb/forward_compatible_pdb_cif_conversion.py
+/iotbx/pdb/nucleic_acid_codes.py
+/iotbx/pdb/utils.py
+/iotbx/pdb/tst_utils.py
+/iotbx/regression/tst_hierarchy_pdb_v3.py
+/iotbx/regression/tst_hierarchy_forward_compatible_pdb.py
+# Pavel
+/iotbx/pdb/*altloc*
+# Dorothee, Nigel
+/iotbx/pdb/tst_hierarchy_flip_symmetric*.py
+# Richardson lab
+/iotbx/pdb/remediation/
+
+# Fetching from the PDB, RCSB web services
+/iotbx/regression/tst_fetch.py                  @olegsobolev
+/mmtbx/**/fetch*.py                             @olegsobolev
+/mmtbx/wwpdb/                                   @olegsobolev
+
+# NCS search, constraints and restraints; BIOMT/MTRIX
+/iotbx/ncs/                                     @olegsobolev
+/iotbx/regression/ncs/                          @olegsobolev
+/iotbx/mtrix_biomt.py                           @olegsobolev
+/iotbx/command_line/*_reconstruction.py         @olegsobolev
+/iotbx/**/unique_with_biomt.py                  @olegsobolev
+/mmtbx/ncs/ncs_search.py                        @olegsobolev
+/mmtbx/ncs/ncs_utils.py                         @olegsobolev
+/mmtbx/ncs/ncs_restraints_group_list.py         @olegsobolev
+/mmtbx/ncs/cartesian_restraints*                @olegsobolev
+/mmtbx/regression/ncs/                          @olegsobolev
+/mmtbx/regression/model/tst_model_biomt_mtrix*.py @olegsobolev
+/mmtbx/regression/model/tst_model_mtrix.py      @olegsobolev
+/mmtbx/regression/model/tst_model_ncs.py        @olegsobolev
+/mmtbx/geometry_restraints/torsion_restraints/  @olegsobolev
+
+# Secondary structure annotations and restraints
+/iotbx/regression/secondary_structure/          @olegsobolev
+/mmtbx/secondary_structure/                     @olegsobolev
+/mmtbx/command_line/secondary_structure_*.py    @olegsobolev
+# in mmtbx/secondary_structure/ but not mine (no owner): Tom
+/mmtbx/secondary_structure/find_ss_from_ca.py
+/mmtbx/secondary_structure/regularize_from_pdb*
+/mmtbx/secondary_structure/secondary_structure_params.py
+
+# Ramachandran restraints, Rama-Z, comparama
+/mmtbx/geometry_restraints/ramachandran.*       @olegsobolev
+/mmtbx/geometry_restraints/tst_ramachandran.py  @olegsobolev
+/mmtbx/geometry_restraints/reference.py         @olegsobolev
+/mmtbx/**/rama_z.py                             @olegsobolev
+/mmtbx/**/comparama.py                          @olegsobolev
+/mmtbx/validation/regression/tst_rama_z_*.py    @olegsobolev
+
+# Model idealization, loop closure, geometry minimization
+/mmtbx/**/model_idealization.py                 @olegsobolev
+/mmtbx/**/cablam_idealization.py                @olegsobolev
+/mmtbx/**/ss_idealization.py                    @olegsobolev
+/mmtbx/building/loop_idealization.py            @olegsobolev
+/mmtbx/building/loop_closure/                   @olegsobolev
+/mmtbx/regression/tst_loop_closure.py           @olegsobolev
+/mmtbx/refinement/geometry_minimization.py      @olegsobolev
+/mmtbx/refinement/minimization_monitor.py       @olegsobolev
+
+# Parallelity restraints, map connectivity, GRM modifications
+/cctbx/geometry_restraints/parallelity*         @olegsobolev
+/cctbx/maptbx/connectivity.h                    @olegsobolev
+/cctbx/regression/tst_connectivity*.py          @olegsobolev
+/cctbx/regression/tst_grm_*.py                  @olegsobolev
