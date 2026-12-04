@@ -15,7 +15,8 @@ rule every such ring was counted as a carbanion, -1 in place of +1.
 
 Cyanide (CYN of 1NGK) and carbon monoxide (CMO of 1A6G): a bond is at most
 triple, so the cyanide C is -1 and CO is C- and O+; validate() accepts
-these charges on an atom of a triple bond.
+these charges on an atom of a triple bond to N or O. Propargylamine (RRA,
+GeoStd coordinates) without the alkyne H39 keeps C39- and is reported.
 
 validate() reads the element with or without padding: a SER without H1
 and H2 (N-) is reported either way.
@@ -556,6 +557,18 @@ HETATM 1417  C   CMO A 157      16.250  26.974   4.896  0.73 11.14           C
 HETATM 1418  O   CMO A 157      17.216  26.470   4.820  0.73 15.03           O
 """
 
+pdb_rra_no_h39 = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+HETATM    1  N03 RRA A   1       8.499  10.530  10.130  1.00 20.00           N
+HETATM    2  C37 RRA A   1       9.414   9.411   9.956  1.00 20.00           C
+HETATM    3  C38 RRA A   1      10.806   9.855  10.018  1.00 20.00           C
+HETATM    4  C39 RRA A   1      11.949  10.225  10.060  1.00 20.00           C
+HETATM    5 HN03 RRA A   1       8.539  11.122   9.310  1.00 20.00           H
+HETATM    6 HN0A RRA A   1       7.555  10.167  10.160  1.00 20.00           H
+HETATM    7  H37 RRA A   1       9.246   8.695  10.764  1.00 20.00           H
+HETATM    8 H37A RRA A   1       9.275   8.853   9.022  1.00 20.00           H
+"""
+
 def get_model(text):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
   model = mmtbx.model.manager(model_input=inp, log=null_out())
@@ -620,15 +633,18 @@ def test_nadp():
 
 def test_cyanide_and_co():
   """no bond above a triple: cyanide -1 on C, CO C- and O+, both passing
-  validate()"""
-  for text, total, charged in ((pdb_cyn, -1, {"C": -1}),
-                               (pdb_cmo, 0, {"C": -1, "O": 1})):
+  validate(); an alkyne C without its H is still reported"""
+  strange_c = ["Element has strange number of electrons  C  : 1"]
+  for text, total, charged, keys in (
+      (pdb_cyn, -1, {"C": -1}, []),
+      (pdb_cmo, 0, {"C": -1, "O": 1}, []),
+      (pdb_rra_no_h39, -1, {"C39": -1}, strange_c)):
     ed = electrons.run(model=get_model(text), return_formal_charges=True)
     assert ed.get_total_charge() == total, (text, ed.get_total_charge())
     found = dict((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
     assert found == charged, (text, found)
     report = ed.validate(raise_if_error=False)
-    assert report == {}, (text, report)
+    assert list(report) == keys, (text, report)
 
 def test_validate_padded_elements():
   """validate() reports the N- of a SER without H1 and H2 also when the
