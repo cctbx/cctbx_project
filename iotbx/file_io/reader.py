@@ -443,8 +443,8 @@ def _read_direct(filename, datatype):
   ------
   Sorry
       On a reader-level failure (the exception type is reader-specific);
-      _dispatch_read catches any such failure and falls back to any_file during
-      the deprecation window.
+      _dispatch_read reports a CifBuilderError and, during the deprecation
+      window, falls back to any_file on any other failure.
   '''
   if datatype == 'sequence':
     return _read_sequence(filename, datatype)
@@ -495,7 +495,11 @@ def _dispatch_read(filename, datatype, cif_engine):
       raise Sorry("Couldn't find the file %s" % filename)
     try:
       return _read_direct(filename, datatype)
-    except Exception:
+    except Exception as e:
+      from iotbx.cif.builders import CifBuilderError
+      if isinstance(e, CifBuilderError): # it says what the CIF lacks
+        raise Sorry('%s is not a recognized %s file: %s' % (
+          filename, datatype, e)) from None
       # any_file fallback for the deprecation window. The direct readers call the
       # same parsers any_file does, so any failure here is a direct-reader gap (a
       # datatype not yet migrated, or a compression/edge case) -- route it to
