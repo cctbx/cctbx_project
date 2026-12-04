@@ -13,7 +13,7 @@
 #
 # Variants as in h0_xyz.py (lbfgsb, lbfgs, lbfgsb_scaled, lbfgs_scaled,
 # lbfgs_once, lbfgs_always, optional floormax variants); the curvature is
-# the Gauss-Newton (expected) diagonal of the weighted target, derivation
+# the phase-averaged Gauss-Newton diagonal of the weighted target, derivation
 # document eq. 42, B and q parts, in the units of the refined variable:
 #   H_uu(j) = sum_h hbar_h |k_eff dF_j/du|^2,  dF_j/du = -2 pi^2 s^2 F_j
 #   H_qq(j) = sum_h hbar_h |k_eff F_j / q_j|^2

@@ -1,4 +1,4 @@
-# Preliminary H_0 experiment: does a Gauss-Newton (expected) curvature
+# Preliminary H_0 experiment: does a phase-averaged Gauss-Newton curvature
 # diagonal help the L-BFGS family in the simple xyz refinement of
 # mmtbx/refinement/wrappers.py (simple_fsr)?
 #

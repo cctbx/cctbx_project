@@ -1,6 +1,7 @@
 # Stage 2, step 4: the per-atom curvature formulas of the three codes
 # transcribed and compared with the exact block (step 2) and with the
-# expected (Gauss-Newton, phase-averaged) block on 1yjp.
+# GN phase-averaged block (the strong-signal approximation of the
+# expected block) on 1yjp.
 #
 # Phenix: cctbx/xray/curvatures_simple.h is the exact observed diagonal,
 #   model term included; shown equal to the exact block in step 2, not
@@ -19,7 +20,8 @@
 #   data_curvatures): xyz only, 40 resolution bins,
 #     H = (4 pi^2/3) n_sym q^2 / N_work sum_bins [sum_h I_h s^2] f^2(s_bin) e^{-B s_bin^2/2}
 #   with I_h = D^2/V x (1/2 acentric, 1 centric); in mlf terms D^2/V -> a^2/Sigma,
-#   which is half the acentric Fisher information 2 a^2/Sigma (discrepancy D3).
+#   which is half the acentric strong-signal radial curvature 2 a^2/Sigma
+#   (discrepancy D3).
 # Our mlf weights w_h = 1/N_work on the working set are applied to every
 # form. Run with build/bin/libtbx.python.
 import math
@@ -110,11 +112,11 @@ def report(label, fmodel):
   print("  servalcat tables (Friedel factor removed) / exact block, median (10%..90%) over atoms:")
   for k in ("svP/ex", "svB/ex", "svQ/ex", "svQB/ex"):
     print("    %-14s %s" % (k, stats(rows[k])))
-  print("  servalcat P / expected (GN averaged) block: %s; atoms with P <= 0: %d" % (stats(rows["svP/exp"]), n_neg))
+  print("  servalcat P / GN phase-averaged block: %s; atoms with P <= 0: %d" % (stats(rows["svP/exp"]), n_neg))
   print("  servalcat structure with hbar instead of t2 / exact: %s" % stats(rows["svP(hbar)/ex"]))
-  print("  servalcat structure with GN hbar / expected:        %s" % stats(rows["svP(GN)/exp"]))
-  print("  Randy data_curvatures / exact xx: %s;  / expected: %s" % (stats(rows["randy/ex"]), stats(rows["randy/exp"])))
-  print("  Randy's form with the corrected constant / expected: %s" % stats(rows["randy(fix)/exp"]))
+  print("  servalcat structure with GN hbar / GN phase-averaged: %s" % stats(rows["svP(GN)/exp"]))
+  print("  Randy data_curvatures / exact xx: %s;  / GN phase-averaged: %s" % (stats(rows["randy/ex"]), stats(rows["randy/exp"])))
+  print("  Randy's form with the corrected constant / GN phase-averaged: %s" % stats(rows["randy(fix)/exp"]))
 
 if __name__ == "__main__":
   for d_min in (1.5, 3.0):

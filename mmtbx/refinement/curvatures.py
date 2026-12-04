@@ -6,8 +6,9 @@ parts of the calculated structure factor, in the (da, db) / (daa, dbb, dab)
 convention of cctbx/xray/targets/common_results.h, so that the results feed
 cctbx.xray.structure.grads_and_curvs_target_simple.
 
-Layer 2: per-atom Gauss-Newton (expected) curvatures of the data target
-with respect to atomic parameters, from the per-reflection weights of
+Layer 2: per-atom Gauss-Newton curvatures of the data target with respect
+to atomic parameters, the phase-averaged strong-signal approximation of
+the expected curvature, from the per-reflection weights of
 gauss_newton_weights and the structure-factor derivatives of
 grads_and_curvs_target_simple.
 """
@@ -175,17 +176,33 @@ def mlf_hessians_work(f_obs, r_free_flags, f_calc, alpha, beta, scale_factor,
 
 def gauss_newton_weights(fmodel):
   """
-  Per-reflection weight of the Gauss-Newton curvature of fmodel's data
-  target: the expected curvature with respect to an atomic parameter p is
+  Per-reflection weights of the phase-averaged Gauss-Newton approximation
+  to the curvature of fmodel's data target: the approximate curvature
+  with respect to an atomic parameter p is
 
     sum_h  weights_h |d F_calc,h / d p|^2
 
   with weights_h = w_h hbar_h k_h^2, where w_h is the target's reflection
-  weight, hbar_h the expected radial curvature (half the per-reflection
-  Fisher information for acentric reflections, the full one for centric)
-  and k_h the overall scale of F_model. Zero on the test set. Implemented
-  for the targets ls_wunit_k1 and ml, which drops reflections with
-  alpha <= 0 or beta <= 1e-3 as cctbx/xray/targets/mlf.h does.
+  weight, hbar_h the scalar weight below and k_h the overall scale of
+  F_model. Zero on the test set.
+
+  For the ML target (Rice likelihood on acentric, folded normal on centric
+  reflections; a = k alpha, sigma = epsilon k^2 beta) the strong-signal
+  radial curvature is h_GN = 2 a^2/sigma (acentric) and a^2/sigma
+  (centric). Averaging over the direction of dF/dp relative to F_calc
+  halves the acentric value, so hbar = a^2/sigma for both classes. These
+  are approximate weights, not the Fisher information: the exact radial
+  Fisher information is h_GN r(zeta), zeta = a |F_calc| / sqrt(sigma),
+  with r_ac and r_c different functions of zeta that both tend to 1 as
+  zeta -> infinity and to 2 zeta^2 as zeta -> 0 (0.71 and 0.73 at
+  zeta = 1), and the phase-averaged Fisher weight would be hbar times the
+  same factor; neither factor is evaluated here. The observed curvature
+  (mlf_hessians_work) can be negative, these weights are positive.
+  Reflections with alpha <= 0 or beta <= 1e-3, which mlf.h drops, get
+  weight zero. For ls_wunit_k1 the radial curvature 2 k^2 / sum(Fo^2) of
+  the least-squares residual is exact, and the same phase average gives
+  hbar = k^2 / sum(Fo^2) on acentric and 2 k^2 / sum(Fo^2) on centric
+  reflections.
 
   Parameters
   ----------

@@ -18,7 +18,7 @@
 #   joint_atom_u   D  as C on the coordinates, per atom sqrt(GN) on u
 #   joint_atom     E  per entry sqrt(GN) on both blocks
 #
-# The GN (expected) diagonal is sum_h w hbar k^2 |dF_j/dp|^2 in the
+# The phase-averaged GN diagonal is sum_h w hbar k^2 |dF_j/dp|^2 in the
 # variables of x (derivation document eq. 42 with the u = B/8pi^2
 # conversion); the scale is rebuilt at the start of every macro-cycle and
 # normalised to geometric mean 1 over all 4n entries (a common factor has

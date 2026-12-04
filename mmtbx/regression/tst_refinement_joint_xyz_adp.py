@@ -274,9 +274,10 @@ def exercise_scaled_calculator():
 def exercise_gauss_newton_weights():
   """
   The Gauss-Newton weights are the work-set reflection weights times the
-  expected radial curvature: for ls_wunit_k1, k^2 / sum(Fo^2) on acentric
-  and twice that on centric reflections; for ml, (k alpha)^2 / (epsilon
-  beta k^2) / n_work where alpha > 0 and beta > 1e-3. Zero on the test set.
+  phase-averaged Gauss-Newton scalar: for ls_wunit_k1, k^2 / sum(Fo^2) on
+  acentric and twice that on centric reflections; for ml, (k alpha)^2 /
+  (epsilon beta k^2) / n_work where alpha > 0 and beta > 1e-3. Zero on the
+  test set.
   """
   from mmtbx.refinement import curvatures
   for target_name in ["ls_wunit_k1", "ml"]:

@@ -126,7 +126,8 @@ def conditioning(H, sub, label):
     label, n * m, neg, null, k0, kJ, kB))
 
 def gn_blocks(calc, D, exact_phase):
-  """Expected (Gauss-Newton) pair blocks: with exact_phase the projection
+  """Gauss-Newton pair blocks (the strong-signal approximation of the
+  expected blocks): with exact_phase the projection
   on the phase of F_c, sum w gn Re(D e^{-i phi}) Re(D' e^{-i phi}); else the
   phase average hbar = gn/2 (acentric), gn (centric)."""
   if exact_phase:
