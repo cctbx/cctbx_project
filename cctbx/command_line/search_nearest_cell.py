@@ -38,10 +38,6 @@ length_tolerance = 0.03
 angle_tolerance = 3.0
   .type = float
   .help = "Angle tolerance (degrees) passed to nearest_setting"
-max_search_index = 10
-  .type = int
-  .help = "Currently unused: change_of_basis_op_to_nearest_setting does not" \
-          "expose this knob; the internal find_near_minimum_settings default applies"
 """
 
 master_phil = iotbx.phil.parse(master_phil_str)
@@ -50,7 +46,8 @@ usage_string = """\
 cctbx.search_nearest_cell unit_cell=39.741,183.767,140.649,90,90,90 \\
   space_group=C222 n_results=10
 
-Search the PDB unit-cell database (run cctbx.fetch_pdb_cells once to download it) for the entries nearest a query cell.
+Search the PDB unit-cell database (run cctbx.fetch_pdb_cells once to
+download it) for the entries nearest a query cell.
 The nearly-reduced settings of the query cell are computed once; each database
 cell is then reduced to its minimum cell and compared against all of those
 settings (via crystal.symmetry.change_of_basis_op_to_nearest_setting), so that
@@ -128,22 +125,14 @@ def run(args, out=sys.stdout):
         file=out)
   t0 = time.time()
 
-  # Bulk architecture, ranking in the query's MINIMUM-CELL frame to match
-  # change_of_basis_op_to_nearest_setting's own internal selection criterion
-  # (it picks its best setting by minimizing the P3 distance between other's
-  # minimum cell and self's cached nearly-reduced settings):
-  # (1) get the query's S nearly-reduced settings once, as an (S,6) array of
-  # their cell parameters; (2) load every database row's precomputed
-  # minimum-cell params as an (N,6) array; (3) for each of the S settings,
-  # take the P3 distance to all N rows and keep a running elementwise
-  # minimum -- no (S,N,...) intermediate is ever built; (4) run the
-  # unmodified, exact change_of_basis_op_to_nearest_setting API on only the
-  # top-M candidates by this minimum-cell-frame distance for the final
-  # ranking.
-  settings, cbi_near_ops = cs_ref.near_minimum_settings_and_cb_ops(
+  # Prefilter + exact finalization: rank all database cells by their minimum-cell
+  # P3 distance to the closest of the query's nearly-reduced settings (running
+  # elementwise minimum, no (S,N) intermediate), then run the exact
+  # change_of_basis_op_to_nearest_setting on only the top candidates.
+  settings = cs_ref.near_minimum_settings_and_cb_ops(
     length_tolerance=params.length_tolerance,
     angle_tolerance=params.angle_tolerance,
-    test_multiples=False)
+    test_multiples=False)[0]
   query_feat = p3_features([s['cell'] for s in settings])  # (S,6)
 
   # min-cell params are precomputed at build time and loaded from the CSV
@@ -157,11 +146,10 @@ def run(args, out=sys.stdout):
   top_idx = np.argpartition(best_dist, margin)[:margin] \
     if margin < len(best_dist) else np.arange(len(best_dist))
   top_idx = top_idx[np.argsort(best_dist[top_idx])]
-  candidate_order = top_idx
   candidate_dist = best_dist[top_idx]
 
   results = []
-  for idx, dist in zip(candidate_order, candidate_dist):
+  for idx, dist in zip(top_idx, candidate_dist):
     pdb_code, cs_row = rows[idx]
     cb_op = cs_ref.change_of_basis_op_to_nearest_setting(
       cs_row,

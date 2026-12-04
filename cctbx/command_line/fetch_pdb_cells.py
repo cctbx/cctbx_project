@@ -13,7 +13,7 @@ url = "https://github.com/cctbx/uc_db/releases/latest/download/pdb_cells.csv.gz"
 path = os.path.expanduser("~/.cctbx/pdb_cells.csv.gz")
 
 
-def run(args=None):
+def run():
   os.makedirs(os.path.dirname(path), exist_ok=True)
   urllib.request.urlretrieve(url, path)
   with gzip.open(path, "rt") as f:
