@@ -1143,7 +1143,7 @@ Normalized anomalous scattering:
         tested="tested I/sigma"
         if self.max_i_over_sigma:
           tested+=" (up to %d )" %(int(self.max_i_over_sigma))
-        if self.used_max_i_over_sigma:
+        if self.used_max_i_over_sigma and self.max_i_over_sigma:
           extra_note=" I/sigma shown is value of max_i_over_sigma."
         else:
           extra_note=" I/sigma shown achieves about %3.0f%% of \nmaximum anomalous signal." %(self.ratio_for_failure*100.)
