@@ -24,8 +24,7 @@ from libtbx.utils import format_float_with_standard_uncertainty \
 import math
 from scitbx import matrix
 import scitbx.cubicle_neighbors
-from cctbx.uctbx.near_minimum import find_near_minimum_settings
-from cctbx.uctbx import cell_metrics
+from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
 import numpy as np
 from fractions import Fraction
 from functools import reduce
@@ -512,8 +511,7 @@ class symmetry(object):
     return self.unit_cell() is None or self.space_group() is None
 
   def _ensure_near_minimum_cache(self, length_tolerance, angle_tolerance,
-                                  test_multiples,
-                                  metric=cell_metrics.DEFAULT_METRIC):
+                                  test_multiples):
     """
     Build (if not already cached for these parameters) self's nearly-reduced
     settings and the composed change-of-basis operators that map a
@@ -524,7 +522,7 @@ class symmetry(object):
     disagree about how the cache is built or keyed.
     """
     if not hasattr(self, '_near_minimum_cache') or \
-       getattr(self, '_near_minimum_cache_params', None) != (length_tolerance, angle_tolerance, test_multiples, metric):
+       getattr(self, '_near_minimum_cache_params', None) != (length_tolerance, angle_tolerance, test_multiples):
       mc_self = self.minimum_cell()
       settings = find_near_minimum_settings(
         mc_self.unit_cell(),
@@ -533,9 +531,9 @@ class symmetry(object):
         test_multiples=test_multiples
       )
       self._near_minimum_cache = settings
-      self._near_minimum_cache_params = (length_tolerance, angle_tolerance, test_multiples, metric)
-      self._near_minimum_setting_features = cell_metrics.features(
-        metric, np.array([s['cell'] for s in settings]))
+      self._near_minimum_cache_params = (length_tolerance, angle_tolerance, test_multiples)
+      self._near_minimum_setting_features = p3_features(
+        [s['cell'] for s in settings])
       cbi_self = self.change_of_basis_op_to_minimum_cell().inverse()
       self._near_minimum_cbi_self = cbi_self
 
@@ -562,8 +560,7 @@ class symmetry(object):
 
   def near_minimum_settings_and_cb_ops(self, length_tolerance=0.03,
                                         angle_tolerance=3.0,
-                                        test_multiples=False,
-                                        metric=cell_metrics.DEFAULT_METRIC):
+                                        test_multiples=False):
     """
     Public accessor for self's cached nearly-reduced settings and their
     composed change-of-basis operators back to self's original setting.
@@ -582,10 +579,6 @@ class symmetry(object):
         Tolerance for angle perturbations in degrees (default 3.0)
     test_multiples : bool
         Whether to test multiples of the unit cell (default False)
-    metric : str
-        Distance metric used to select the nearest setting (default
-        `cctbx.uctbx.cell_metrics.DEFAULT_METRIC`). See
-        `cctbx.uctbx.cell_metrics.METRICS` for the available choices.
 
     Returns
     -------
@@ -604,14 +597,13 @@ class symmetry(object):
         setting dicts and change_of_basis_op objects -- are still shared
         with the cache and should be treated as read-only.
     """
-    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples, metric)
+    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples)
     return list(self._near_minimum_cache), list(self._near_minimum_cbi_near_ops)
 
   def change_of_basis_op_to_nearest_setting(self, other,
                                              length_tolerance=0.03,
                                              angle_tolerance=3.0,
-                                             test_multiples=False,
-                                             metric=cell_metrics.DEFAULT_METRIC):
+                                             test_multiples=False):
     """
     Compute the change-of-basis operator that transforms 'other' to the
     setting nearest to self.
@@ -629,11 +621,6 @@ class symmetry(object):
         Tolerance for angle perturbations in degrees (default 3.0)
     test_multiples : bool
         Whether to test multiples of the unit cell (default False)
-    metric : str
-        Distance metric used to select the nearest setting (default
-        `cctbx.uctbx.cell_metrics.DEFAULT_METRIC`). See
-        `cctbx.uctbx.cell_metrics.METRICS` for the available choices.
-        `v7` is a lattice invariant and cannot select a setting.
 
     Returns
     -------
@@ -641,10 +628,8 @@ class symmetry(object):
         The change-of-basis operator to transform 'other' to the nearest
         setting of self. Apply this directly to 'other' (not to its minimum cell).
     """
-    assert metric != 'v7', "v7 is a lattice invariant and cannot select a setting"
-
     # Get or compute cached nearly-reduced settings for self
-    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples, metric)
+    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples)
     settings = self._near_minimum_cache
     cbi_near_ops = self._near_minimum_cbi_near_ops
 
@@ -655,10 +640,8 @@ class symmetry(object):
     uc_other = other.unit_cell().change_basis(cb_other_to_min).parameters()
 
     # Compute distances for each nearly-reduced setting (vectorized)
-    distances = cell_metrics.distance(
-      metric,
-      cell_metrics.features(metric, np.asarray(uc_other)),
-      self._near_minimum_setting_features)
+    distances = np.linalg.norm(
+      p3_features(uc_other) - self._near_minimum_setting_features, axis=-1)
     best_dist = distances.min()
     tolerance = 1e-7
     tied_indices = [i for i, d in enumerate(distances) if abs(d - best_dist) <= tolerance]
@@ -696,8 +679,7 @@ class symmetry(object):
   def has_nearer_setting(self, other,
                          length_tolerance=0.03,
                          angle_tolerance=3.0,
-                         test_multiples=False,
-                         metric=cell_metrics.DEFAULT_METRIC):
+                         test_multiples=False):
     """
     Check if 'other' has a setting that is nearer to self than its current setting.
 
@@ -714,10 +696,6 @@ class symmetry(object):
         Tolerance for angle perturbations in degrees (default 3.0)
     test_multiples : bool
         Whether to test multiples of the unit cell (default False)
-    metric : str
-        Distance metric used to select the nearest setting (default
-        `cctbx.uctbx.cell_metrics.DEFAULT_METRIC`). See
-        `cctbx.uctbx.cell_metrics.METRICS` for the available choices.
 
     Returns
     -------
@@ -728,8 +706,7 @@ class symmetry(object):
       other,
       length_tolerance=length_tolerance,
       angle_tolerance=angle_tolerance,
-      test_multiples=test_multiples,
-      metric=metric
+      test_multiples=test_multiples
     )
     # Check if the operator is identity (x,y,z)
     return not cb_op.is_identity_op()
@@ -737,8 +714,7 @@ class symmetry(object):
   def nearest_setting(self, other,
                       length_tolerance=0.03,
                       angle_tolerance=3.0,
-                      test_multiples=False,
-                      metric=cell_metrics.DEFAULT_METRIC):
+                      test_multiples=False):
     """
     Find the setting of 'other' that is nearest to self.
 
@@ -762,11 +738,6 @@ class symmetry(object):
         Tolerance for angle perturbations in degrees (default 3.0)
     test_multiples : bool
         Whether to test multiples of the unit cell (default False)
-    metric : str
-        Distance metric used to select the nearest setting (default
-        `cctbx.uctbx.cell_metrics.DEFAULT_METRIC`). See
-        `cctbx.uctbx.cell_metrics.METRICS` for the available choices.
-        `v7` is a lattice invariant and cannot select a setting.
 
     Returns
     -------
@@ -780,8 +751,7 @@ class symmetry(object):
       other,
       length_tolerance=length_tolerance,
       angle_tolerance=angle_tolerance,
-      test_multiples=test_multiples,
-      metric=metric
+      test_multiples=test_multiples
     )
 
     # Apply transformation to other (the operator now includes the full transformation)

@@ -67,25 +67,21 @@ def metric_tensor_to_cell(G):
     return (a, b, c, alpha, beta, gamma)
 
 
-def cell_distance(cell1, cell2):
+def p3_features(params):
     """
-    Simple L1 distance between cell parameters.
+    P3 linearization of unit-cell parameters (Andrews & Bernstein, Acta Cryst.
+    (2026) A82, 128-131): [a cos(alpha), a sin(alpha), b cos(beta),
+    b sin(beta), c cos(gamma), c sin(gamma)]. The P3 distance between two
+    cells is the Euclidean norm of the difference of their P3 vectors.
 
-    Parameters
-    ----------
-    cell1, cell2 : array-like, shape (6,)
-        Cell parameters (a, b, c, alpha, beta, gamma)
-
-    Returns
-    -------
-    float
-        Sum of absolute differences
+    params : array-like, shape (..., 6), (a, b, c, alpha, beta, gamma) with
+    angles in degrees. Returns shape (..., 6).
     """
-    s = 0.0
-    for x1, x2 in zip(cell1, cell2):
-        d = x2 - x1
-        s += d if d >= 0 else -d
-    return s
+    p = np.asarray(params, dtype=float)
+    lengths, angles = p[..., :3], np.radians(p[..., 3:])
+    return np.stack(
+        [lengths * np.cos(angles), lengths * np.sin(angles)], axis=-1
+    ).reshape(p.shape[:-1] + (6,))
 
 
 def _quick_crossing_check(cell, vec1, vec2_array, delta_length_frac, delta_angle_deg):
