@@ -183,8 +183,12 @@ def gauss_newton_weights(fmodel):
     sum_h  weights_h |d F_calc,h / d p|^2
 
   with weights_h = w_h hbar_h k_h^2, where w_h is the target's reflection
-  weight, hbar_h the scalar weight below and k_h the overall scale of
-  F_model. Zero on the test set.
+  weight, hbar_h the scalar weight below and k_h the scale of F_model,
+  k_isotropic k_anisotropic k_isotropic_exp as mmtbx/f_model/f_model.h
+  composes it. (The atomic gradient of mmtbx.refinement.targets
+  propagates the first two factors only; the two agree where
+  k_isotropic_exp is one, as it is after update_all_scales on the tested
+  fixture.) Zero on the test set.
 
   For the ML target (Rice likelihood on acentric, folded normal on centric
   reflections; a = k alpha, sigma = epsilon k^2 beta) the strong-signal
@@ -239,7 +243,8 @@ def gauss_newton_weights(fmodel):
   else:
     raise Sorry("Gauss-Newton weights are not available for target %s" %
       fmodel.target_name)
-  k_eff = fmodel.k_isotropic() * fmodel.k_anisotropic()
+  k_eff = (fmodel.k_isotropic() * fmodel.k_anisotropic()
+           * fmodel.arrays.core.k_isotropic_exp)
   weights = hbar * k_eff * k_eff
   weights.set_selected(~work, 0.0)
   return weights

@@ -354,6 +354,116 @@ def exercise_gauss_newton_diagonal():
     checked += 1
   assert checked >= 9
 
+def reference_scalar(fmodel):
+  """
+  The phase-averaged Gauss-Newton scalar times the reflection weight,
+  from the target's own parameters: for ls_wunit_k1, k^2 / sum(Fo^2) on
+  acentric and twice that on centric reflections; for ml, (k alpha)^2 /
+  (epsilon beta k^2) / n_work where alpha > 0 and beta > 1e-3. Zero on
+  the test set. The scale of F_model is not included.
+  """
+  flags = fmodel.r_free_flags().data()
+  centric = fmodel.f_obs().centric_flags().data()
+  if fmodel.target_name == "ls_wunit_k1":
+    fo = fmodel.f_obs_work().data()
+    k = fmodel.scale_k1_w()
+    base = k * k / flex.sum(fo * fo)
+    scalar = flex.double(flags.size(), base)
+    scalar.set_selected(centric, 2 * base)
+  else:
+    alpha, beta = fmodel.alpha_beta()
+    k = fmodel.scale_ml_wrapper()
+    a = alpha.data() * k
+    sigma = fmodel.epsilons * beta.data() * k * k
+    ok = (alpha.data() > 0) & (beta.data() > 1.e-3)
+    scalar = flex.double(flags.size(), 0)
+    scalar.set_selected(ok, (a * a / sigma).select(ok))
+    scalar *= 1.0 / (~flags).count(True)
+  scalar.set_selected(flags, 0)
+  return scalar
+
+def exercise_gauss_newton_weights_scaled():
+  """
+  With non-unit scales the Gauss-Newton weights carry the full scale of
+  F_model, k_isotropic k_anisotropic k_isotropic_exp, so that the
+  diagonal sum_h weights_h |dF_calc,h/dp|^2 equals
+  sum_h scalar_h |dF_model,h/dp|^2 with dF_model/dp from central
+  differences of fmodel.f_model(). Checked after update_all_scales and
+  again with a resolution-dependent k_isotropic_exp injected into the
+  core, for both targets.
+  """
+  from mmtbx.refinement import curvatures
+  for target_name in ["ls_wunit_k1", "ml"]:
+    model, fmodel = get_fmodel(target_name=target_name)
+    shake(fmodel)
+    fmodel.update_all_scales(remove_outliers=False, fast=True)
+    assert flex.max(flex.abs(fmodel.k_isotropic() - 1)) > 1.e-4
+    assert flex.max(flex.abs(fmodel.k_anisotropic() - 1)) > 1.e-4
+    assert fmodel.arrays.core.k_isotropic_exp.all_eq(1)
+    check_gauss_newton_against_f_model(fmodel, curvatures)
+    s2 = fmodel.f_model().d_star_sq().data()
+    k_exp = 2 * flex.exp(-10 * s2 / 4)
+    fmodel.arrays.update_core(
+      core=fmodel.arrays.core.update(k_isotropic_exp=k_exp))
+    fmodel.alpha_beta_cache = None
+    assert flex.max(k_exp) - flex.min(k_exp) > 0.5
+    check_gauss_newton_against_f_model(fmodel, curvatures)
+    assert fmodel.arrays.core.k_isotropic_exp.all_eq(k_exp)
+
+def check_gauss_newton_against_f_model(fmodel, curvatures):
+  """
+  gauss_newton_weights equals the reference scalar times the squared
+  scale of F_model, and the Gauss-Newton diagonal of every 11th atom
+  equals the scalar-weighted sum of |dF_model/dp|^2 from central
+  differences of F_model, with the scales, observations, flags and alpha
+  and beta held fixed. The structure and F_model are restored at the end.
+  """
+  xrs0 = fmodel.xray_structure
+  f_model_0 = fmodel.f_model().data().deep_copy()
+  k_model = (fmodel.k_isotropic() * fmodel.k_anisotropic()
+             * fmodel.arrays.core.k_isotropic_exp)
+  # F_model = k_model (F_calc + bulk terms): the three factors as f_model.h
+  # composes them; the bulk terms do not move with the atoms
+  no_scales = fmodel.f_model_no_scales().data()
+  assert flex.max(flex.abs(f_model_0 - k_model * no_scales)) \
+    < 1.e-10 * flex.max(flex.abs(f_model_0))
+  scalar = reference_scalar(fmodel)
+  weights = curvatures.gauss_newton_weights(fmodel)
+  assert approx_equal(weights, scalar * k_model * k_model)
+  n = xrs0.scatterers().size()
+  indices = fmodel.f_model().indices()
+  sites, u_iso = curvatures.gauss_newton_diagonal_sites_u_iso(
+    xray_structure=xrs0, miller_indices=indices, weights=weights)
+  def f_model(xs):
+    fmodel.update_xray_structure(xray_structure=xs, update_f_calc=True)
+    return fmodel.f_model().data()
+  def gn(plus, minus, h):
+    d_f = (f_model(plus) - f_model(minus)) * (1.0 / (2 * h))
+    return flex.sum(scalar * flex.norm(d_f))
+  h = 1.e-4
+  for i in range(0, n, 11):
+    for k in range(3):
+      xp, xm = xrs0.deep_copy_scatterers(), xrs0.deep_copy_scatterers()
+      for xs, sign in [(xp, 1), (xm, -1)]:
+        sc = xs.sites_cart()
+        site = list(sc[i])
+        site[k] += sign * h
+        sc[i] = tuple(site)
+        xs.set_sites_cart(sc)
+      fd = gn(xp, xm, h)
+      assert approx_equal(sites[3 * i + k], fd, eps=1.e-5 * fd), (
+        fmodel.target_name, i, k, sites[3 * i + k], fd)
+    xp, xm = xrs0.deep_copy_scatterers(), xrs0.deep_copy_scatterers()
+    u = xrs0.scatterers()[i].u_iso
+    xp.scatterers()[i].u_iso = u + h
+    xm.scatterers()[i].u_iso = u - h
+    fd = gn(xp, xm, h)
+    assert approx_equal(u_iso[i], fd, eps=1.e-5 * fd), (
+      fmodel.target_name, i, u_iso[i], fd)
+  fmodel.update_xray_structure(xray_structure=xrs0, update_f_calc=True)
+  assert fmodel.xray_structure is xrs0
+  assert fmodel.f_model().data().all_eq(f_model_0)
+
 def run():
   exercise_joint_gradient_against_finite_differences()
   exercise_joint_gradient_equals_single_modes()
@@ -362,6 +472,7 @@ def run():
   exercise_scaled_calculator()
   exercise_gauss_newton_weights()
   exercise_gauss_newton_diagonal()
+  exercise_gauss_newton_weights_scaled()
   print("OK")
 
 if __name__ == "__main__":
