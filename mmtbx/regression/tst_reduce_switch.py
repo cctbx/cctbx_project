@@ -736,6 +736,49 @@ def test_metal_contact_symmetry():
   assert nh2(input_crystal_symmetry=None) == []
   print("test_metal_contact_symmetry OK")
 
+def test_clashscore2_places_h_with_reduce2_defaults():
+  """The probe2 scope clashscore2 is given is for scoring contacts; placing H must
+  use reduce2's own probe defaults, whatever they are."""
+  from mmtbx.validation import clashscore2
+  import mmtbx.hydrogens
+  import mmtbx.probe.Helpers
+  import iotbx.phil
+  scoring = iotbx.phil.parse(mmtbx.probe.Helpers.probe_phil_parameters).extract().probe
+  scoring.bump_weight = 1.234
+  seen = []
+  real = mmtbx.hydrogens.place_and_optimize_hydrogens
+  def spy(*args, **kwargs):
+    seen.append(kwargs.get("probe_phil"))
+    return real(*args, **kwargs)
+  mmtbx.hydrogens.place_and_optimize_hydrogens = spy
+  try:
+    clashscore2.check_and_add_hydrogen(
+      probe_parameters=scoring, data_manager_model=model_from_str(pdb_str),
+      keep_hydrogens=False, log=null_out())
+  finally:
+    mmtbx.hydrogens.place_and_optimize_hydrogens = real
+  assert len(seen) == 1
+  fields = lambda scope: {k: v for k, v in vars(scope).items() if not k.startswith("_")}
+  used = seen[0] if seen[0] is not None else reduce_switch.default_probe_phil()
+  assert fields(used) == fields(reduce_switch.default_probe_phil()), fields(used)
+  print("test_clashscore2_places_h_with_reduce2_defaults OK")
+
+def test_clashscore2_his_protonation_without_flips():
+  """clashscore2 passes optimize_his_protonation through: with do_flips=False it
+  picks each His protonation and flips nothing. Default keeps H on both ring N."""
+  from mmtbx.validation import clashscore2
+  s = _his_fragment_str()
+  for optimize, expected in ((False, dict((c, "HD1+HE2") for c in "ABCD")),
+      (True, {"A": "HD1", "B": "HE2", "C": "HD1+HE2", "D": "HD1"})):
+    model, _ = clashscore2.check_and_add_hydrogen(
+      probe_parameters=reduce_switch.default_probe_phil(),
+      data_manager_model=model_from_str(s), keep_hydrogens=False, do_flips=False,
+      optimize_his_protonation=optimize, log=null_out())
+    ring_h, shift = _ring_h_and_heavy_shift(model, model_from_str(s))
+    assert ring_h == expected, (optimize, ring_h)
+    assert shift < 1.e-3, shift
+  print("test_clashscore2_his_protonation_without_flips OK")
+
 if __name__ == "__main__":
   test_adds_hydrogens()
   test_dispatcher_explicit_reduce2()
@@ -760,4 +803,6 @@ if __name__ == "__main__":
   test_flips_from_final_model()
   test_ion_lock_without_flips()
   test_metal_contact_symmetry()
+  test_clashscore2_places_h_with_reduce2_defaults()
+  test_clashscore2_his_protonation_without_flips()
   print("OK")
