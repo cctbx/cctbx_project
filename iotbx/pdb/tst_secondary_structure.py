@@ -2168,7 +2168,8 @@ SHEET    2   Y 2 VAL A  40  VAL A  44  1  N  ALA A  31   O  VAL A  41"""
 def exercise_cif_sheet_unregistered_strands():
   """SHEET strands without a registration are kept when the annotation is
   written as mmCIF and read again, also when no strand has a registration:
-  the _pdbx_struct_sheet_hbond loop is then empty and not written out."""
+  the _pdbx_struct_sheet_hbond loop is then empty and not written out. The
+  same holds for _struct_sheet_order when every sheet has one strand."""
   import iotbx.cif
   from libtbx.utils import Sorry
   none_registered = """\
@@ -2179,7 +2180,9 @@ SHEET    3  S1 3 PHE A  45  PHE A  45 -1"""
 SHEET    1   X 3 ALA A  10  ALA A  14  0
 SHEET    2   X 3 VAL A  20  VAL A  24 -1  N  ALA A  11   O  VAL A  21
 SHEET    3   X 3 GLY A  30  GLY A  34  1"""
-  for pdb_str in [none_registered, one_registered]:
+  single_strand = """\
+SHEET    1   A 1 ALA A  10  ALA A  14  0"""
+  for pdb_str in [none_registered, one_registered, single_strand]:
     expected = ss.annotation.from_records(pdb_str.split("\n"))
     cif_model = iotbx.cif.model.cif()
     cif_model["test"] = expected.as_cif_block()
