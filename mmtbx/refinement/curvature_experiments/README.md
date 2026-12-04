@@ -4,10 +4,12 @@ Analysis scripts behind the study of second derivatives (curvatures) of
 the maximum-likelihood (ML) target for reciprocal-space refinement. They
 derive and check the curvature formulas, measure the resulting matrices
 and run refinement trials with curvature-based steps. They are research
-scripts, not tests: nothing here is registered in `run_tests.py`. The
-per-atom block calculator of `stage2/atom_blocks.py`, which later stages
-share, has a regression test,
-`mmtbx/regression/tst_curvature_experiments_atom_blocks.py`.
+scripts, not tests: nothing here is registered in `run_tests.py`. Two
+pieces that later stages or the document depend on have regression tests
+in `mmtbx/regression/`: the per-atom block calculator of
+`stage2/atom_blocks.py` (`tst_curvature_experiments_atom_blocks.py`) and
+the data u-block assembly of `stage3/adp_occ.py`
+(`tst_curvature_experiments_adp_occ.py`).
 
 ## Running
 

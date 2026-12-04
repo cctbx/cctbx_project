@@ -10,7 +10,10 @@
 # share of the diagonal, spectra (null, negative, kappa raw and Jacobi), the
 # Rayleigh quotient and null-space projection of the uniform shift, the
 # per-pair determinant sign for p_a = 1.03, 1.0, 0.97, the data u-block of
-# stage 2 and the two combined under a wxu-like gradient-norm ratio.
+# stage 2 (exact: pair blocks plus the per-atom model term, checked against
+# central differences of phenix's gradient; and Gauss-Newton) and the two
+# combined, each with its own restraint form, under a wxu-like
+# gradient-norm ratio.
 # Part B, the sum-to-one occupancy constraint of a two-conformer group:
 # an artificial conformer B of one residue, displaced by delta, with
 # q_A = 0.6, q_B = 0.4. The reduced curvature of x = q_A (q_B = 1 - x),
@@ -147,6 +150,73 @@ def rel(a, b):
   return np.linalg.norm(a - b) / np.linalg.norm(b)
 
 
+def data_u_blocks(calc):
+  """
+  Exact and Gauss-Newton u-blocks of the data term. The exact one is the
+  stage-2 pair blocks plus the per-atom model term (second derivative of
+  F_j with respect to B, zero between atoms); the GN one the exact-phase
+  Gauss-Newton pair blocks, the strong-signal weights of the other scripts
+  (not the exact Fisher information).
+
+  Parameters
+  ----------
+  calc : atom_blocks.atom_block_calculator
+    Calculator at the state to be measured.
+
+  Returns
+  -------
+  tuple of numpy.ndarray
+    (exact, GN), each (n_atoms, n_atoms) in fmodel atom order and u
+    units (u = B / 8 pi^2), with the target's 1/N_work normalisation.
+  """
+  D = AC.all_derivatives(calc)
+  H = AC.exact_blocks(calc, D)[:, 3, :, 3]
+  for i in range(H.shape[0]):
+    H[i, i] += calc.blocks(i)[1][3, 3]
+  Hgn = AC.gn_blocks(calc, D, exact_phase=True)[:, 3, :, 3]
+  return H * EIGHT_PI_SQ ** 2, Hgn * EIGHT_PI_SQ ** 2
+
+
+def fd_data_u_block(calc, atoms=None, h_b=1e-3):
+  """
+  Rows of the data u-block by central differences of phenix's gradient
+  with respect to each atom's B. The perturbations work on copies of the
+  structure; the fmodel is left at its initial structure.
+
+  Parameters
+  ----------
+  calc : atom_blocks.atom_block_calculator
+    Calculator with a ``functor`` attribute, the target functor with the
+    alpha and beta the calculator uses frozen in.
+  atoms : sequence of int, optional
+    Atoms whose rows to compute, in fmodel order; all atoms by default.
+  h_b : float
+    Step in B (A^2).
+
+  Returns
+  -------
+  numpy.ndarray
+    (len(atoms), n_atoms) in fmodel atom order and u units.
+  """
+  fmodel = calc.fmodel
+  xrs0 = fmodel.xray_structure
+  n = xrs0.scatterers().size()
+  if atoms is None:
+    atoms = range(n)
+  rows = np.zeros((len(atoms), n))
+  for r, i in enumerate(atoms):
+    gs = []
+    for sgn in (1, -1):
+      xr = xrs0.deep_copy_scatterers()
+      sc = xr.scatterers()[i]
+      sc.u_iso = adptbx.b_as_u(adptbx.u_as_b(sc.u_iso) + sgn * h_b)
+      fmodel.update_xray_structure(xray_structure=xr, update_f_calc=True)
+      gs.append(AB.phenix_gradient(fmodel, calc.functor)[:, 3])   # d/dB
+    rows[r] = (gs[0] - gs[1]) / (2 * h_b)
+  fmodel.update_xray_structure(xray_structure=xrs0, update_f_calc=True)
+  return rows * EIGHT_PI_SQ ** 2
+
+
 def adp_report(label, rm, xrs, params, pairs, u, log, norm, calc_data=None,
                perm=None):
   log("-" * 78); log("ADP restraint, " + label)
@@ -187,11 +257,14 @@ def adp_report(label, rm, xrs, params, pairs, u, log, norm, calc_data=None,
     log("  p_a = %.2f: pairs with det < 0 %3d, assembled negative %2d, null %2d, min eigen %.2e" % (
       pa, nx, negx, nullx, lx.min()))
   if calc_data is not None:
-    # data u-block (stage 2 exact blocks are per B; u = B / 8 pi^2)
-    D = AC.all_derivatives(calc_data)
-    Hd = AC.exact_blocks(calc_data, D)[:, 3, :, 3] * EIGHT_PI_SQ ** 2
+    # data u-block: exact (pair blocks plus model term) and Gauss-Newton
+    Hd, Hd_gn = data_u_blocks(calc_data)
+    log("  data u-block exact vs FD of phenix's gradient: rel %.1e" % rel(
+      Hd, fd_data_u_block(calc_data)))
     Hd = Hd[perm][:, perm]
+    Hd_gn = Hd_gn[perm][:, perm]
     spectrum_line("data u-block (exact, 1/N_work)", Hd, log)
+    spectrum_line("data u-block (GN, 1/N_work)", Hd_gn, log)
     log("  trace: restraint %.3e  data %.3e  ratio %.2e" % (
       np.trace(H), np.trace(Hd), np.trace(H) / np.trace(Hd)))
     # a wxu-like ratio: gradient norms after a +-10 A^2 B shake
@@ -212,9 +285,9 @@ def adp_report(label, rm, xrs, params, pairs, u, log, norm, calc_data=None,
     wxu = np.linalg.norm(gr_s) / np.linalg.norm(gx)
     log("  wxu-like ratio |g_restr|/|g_data| at B shaken by +-10: %.3e" % wxu)
     Hc = wxu * Hd + H
-    spectrum_line("wxu*data + restraint (exact)", Hc, log)
-    Hcg = wxu * Hd + Hgn
-    spectrum_line("wxu*data + restraint (GN)", Hcg, log)
+    spectrum_line("wxu*data + restraint (both exact)", Hc, log)
+    Hcg = wxu * Hd_gn + Hgn
+    spectrum_line("wxu*data + restraint (both GN)", Hcg, log)
     log("  combined: Frobenius share of the diagonal %.3f; share of restraint in trace %.3f" % (
       np.linalg.norm(np.diag(Hc)) ** 2 / np.linalg.norm(Hc) ** 2,
       np.trace(H) / np.trace(Hc)))
