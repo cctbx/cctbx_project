@@ -1,17 +1,18 @@
 """
-Formal charges of whole models by mmtbx.ligands.formal_charges; the
-residue template rules are in tst_formal_charges_templates.
+Formal charges of whole models by mmtbx.ligands.formal_charges and by
+electrons.run(engine="formal_charges"); the residue template rules are
+in tst_formal_charges_templates.
 """
 import mmtbx.model
 from libtbx.utils import null_out
 from libtbx import group_args
 from mmtbx.chemical_components import get_cif_dictionary
-from mmtbx.ligands import formal_charges
+from mmtbx.ligands import electrons, formal_charges
 from mmtbx.regression.formal_charges_utils import get_model, model_with_h
 from mmtbx.regression.formal_charges_utils import ccd_residue
 from mmtbx.regression.formal_charges_utils import ccd_residue_with_h, charges
 from mmtbx.regression.formal_charges_utils import i_seq_of, assert_sorry
-from mmtbx.regression.formal_charges_utils import pdb_ala_ala_ala
+from mmtbx.regression.formal_charges_utils import pdb_ala_ala_ala, pdb_unl
 
 # ASP side chain in A and B, HD2 only in A
 pdb_asp_altlocs = """\
@@ -817,6 +818,56 @@ def test_shared_atoms_and_symmetry():
   assert charges(model, method="template_free").total == -1
 
 
+def test_electrons_engine():
+  """electrons.run(engine="formal_charges") gives the formal_charges
+  total, or with return_formal_charges its charges in the interface of
+  electron_distribution (electrons per i_seq, get_charged_atoms,
+  validate, show, conformer charges). It passes on extra_sigma_bonds;
+  given charges and multiplicities work with either engine; an unknown
+  engine is a ValueError."""
+  model = get_model(pdb_unl, stop_for_unknowns=False)
+  extra = dict((i_seq_of(model, 1, n), 4) for n in ("C1", "C2", "C3"))
+  assert electrons.run(model=model, engine="formal_charges",
+                       extra_sigma_bonds=extra) == 0
+  model = get_model(ccd_residue("ASP", ("HD2",)))
+  assert electrons.run(model=model, engine="formal_charges") == -1
+  result = electrons.run(model=model, engine="formal_charges",
+                         return_formal_charges=True)
+  od2 = i_seq_of(model, 1, "OD2")
+  assert result.get_total_charge() == -1 and dict(result) == {od2: 1}
+  assert [(a.name.strip(), e) for a, e in result.get_charged_atoms()] == \
+    [("OD2", 1)], result.get_charged_atoms()
+  assert result.validate(ignore_water=True, raise_if_error=False) == {}
+  assert result.hierarchy is model.get_hierarchy()
+  assert "OD2" in result.show() and "-1" in result.show(), result.show()
+  model = model_with_h(pdb_cys_zn)
+  zn = [group_args(atom_selection="element ZN", charge=1)]
+  assert electrons.run(model=model, engine="formal_charges",
+    specific_atom_charges=zn) == charges(model).total - 1
+  assert electrons.run(model=model, specific_atom_charges=zn) == \
+    electrons.run(model=model) - 1
+  tyr = get_model(ccd_residue("TYR", ("HH",)))
+  for engine, selection in (("formal_charges", "name OH"),
+                            ("legacy", "resname TYR")):
+    doublet = [group_args(atom_selection=selection, multiplicity=2)]
+    assert electrons.run(model=tyr, engine=engine) == -1, engine
+    assert electrons.run(model=tyr, engine=engine,
+                         specific_atom_multiplicities=doublet) == 0, engine
+  asp = get_model(pdb_asp_altlocs)
+  result = electrons.run(model=asp, engine="formal_charges",
+                         return_formal_charges=True)
+  assert result.get_conformer_charges() == {"A": 0, "B": -1}, \
+    result.get_conformer_charges()
+  differences = result.get_conformer_charge_differences()
+  assert differences and differences == formal_charges.run(
+    asp).get_conformer_charge_differences(), differences
+  message = None
+  try:
+    electrons.run(model=model, engine="other")
+  except ValueError as e:
+    message = str(e)
+  assert message is not None and "other" in message, message
+
 if __name__ == "__main__":
   test_protonation_states()
   test_metals()
@@ -828,4 +879,5 @@ if __name__ == "__main__":
   test_template_free()
   test_given_charges_and_multiplicities()
   test_shared_atoms_and_symmetry()
+  test_electrons_engine()
   print("OK")
