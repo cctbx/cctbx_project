@@ -274,20 +274,86 @@ def _atom_label(atom):
   if altloc: label += ' (altloc %s)' % altloc
   return label
 
-def bond_table(model):
+def _at_bonding_distance(atoms, i, j, distance):
   '''
-  {i_seq: set(i_seq)} from all bond proxies, simple and ASU, without metal
-  coordination (it satisfies no valence).
+  Whether two atoms at a given distance are bonded by covalent radii.
+
+  Parameters
+  ----------
+  atoms : iotbx.pdb.hierarchy.af_shared_atom
+  i, j : int
+    Indices of the two atoms in atoms.
+  distance : float
+    Their distance (A).
+
+  Returns
+  -------
+  bool
+    True up to _covalent_cutoff, or for an element without a radius.
+  '''
+  cutoff = _covalent_cutoff(atoms[i], atoms[j])
+  return cutoff is None or distance <= cutoff
+
+def bond_table(model, covalent_only=False, symmetry_bonds=None):
+  '''
+  The bonds of a model from its bond proxies.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    Model with a restraints manager.
+  covalent_only : bool
+    Metal coordination is always left out; if True, also proxies that bond
+    no atoms (the origins of auto_linking_types.not_covalent but caps, and
+    solvent networks), bond edits whose ideal distance is beyond
+    _at_bonding_distance (an H bond), and ASU proxies of an atom to itself
+    or to an atom not at bonding distance in the model.
+  symmetry_bonds : dict or None
+    With covalent_only, {i_seq: n} to which each atom's ASU proxies left
+    out are added: its covalent bonds to symmetry copies (not a bond edit
+    at an H bond length, not a bond to a metal).
+
+  Returns
+  -------
+  dict
+    {i_seq: set(i_seq)}.
   '''
   grm = model.get_restraints_manager().geometry
-  bps, asu = grm.get_all_bond_proxies(sites_cart = model.get_sites_cart())
-  metal = linking_class().get_origin_id('metal coordination')
+  sites = model.get_sites_cart()
+  bps, asu = grm.get_all_bond_proxies(sites_cart = sites)
+  origins = linking_class()
+  skip = set([origins.get_origin_id('metal coordination')])
+  edits = None
+  if covalent_only:
+    from cctbx.geometry_restraints.auto_linking_types import not_covalent
+    skip.add(origins.get_origin_id('solvent network'))
+    for origin in not_covalent:
+      if origin != 'capping':
+        skip.add(origins.get_origin_id(origin))
+    edits = origins.get_origin_id('edits')
+  atoms = model.get_hierarchy().atoms()
+  from cctbx.eltbx.chemical_elements import metals_upper_set
+  metals = metals_upper_set()
   table = {}
   for proxy in list(bps) + list(asu):
-    if proxy.origin_id == metal: continue
+    if proxy.origin_id in skip: continue
+    symmetry = False
     if   isinstance(proxy, ext.bond_simple_proxy): i,j = proxy.i_seqs
-    elif isinstance(proxy, ext.bond_asu_proxy):    i,j = proxy.i_seq, proxy.j_seq
+    elif isinstance(proxy, ext.bond_asu_proxy):
+      i,j = proxy.i_seq, proxy.j_seq
+      symmetry = covalent_only and (i == j or not _at_bonding_distance(
+        atoms, i, j, math.dist(sites[i], sites[j])))
     else: continue
+    if (proxy.origin_id == edits and
+        not _at_bonding_distance(atoms, i, j, proxy.distance_ideal)):
+      continue
+    if symmetry:
+      if (symmetry_bonds is not None and
+          atoms[i].element.strip().upper() not in metals and
+          atoms[j].element.strip().upper() not in metals):
+        for k in set((i, j)):
+          symmetry_bonds[k] = symmetry_bonds.get(k, 0) + 1
+      continue
     table.setdefault(i, set()).add(j)
     table.setdefault(j, set()).add(i)
   return table
