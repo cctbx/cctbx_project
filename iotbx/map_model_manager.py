@@ -1477,7 +1477,8 @@ class map_model_manager(object):
      extract_box = False):
     '''
        Box all maps around the density in map_id map (default is map_manager)
-       shift origin of maps, model
+       shift origin of maps, model.  map_id must be a map in this manager
+       (None means map_manager).
 
        If extract_box=True:  Creates new object with deep_copies.
        Otherwise: replaces existing map_managers and shifts model in place
@@ -1516,6 +1517,11 @@ class map_model_manager(object):
 
     map_info=self._get_map_info()
     assert map_info.map_id is not None
+    if map_id is not None and map_id != map_info.map_id:
+      # Box around the density in map_id and apply that box to the others
+      assert map_id in self._map_dict, "No map with id '%s'" %(map_id)
+      map_info = group_args(map_id = map_id, other_map_id_list = sorted(
+        [id for id in self._map_dict.keys() if id != map_id]))
     model_info=self._get_model_info()
     model = self._model_dict[model_info.model_id]
     if extract_box and model: # make sure everything is deep_copy
@@ -1543,12 +1549,16 @@ class map_model_manager(object):
     # Now apply boxing to other maps and models and then insert them into
     #  either this map_model_manager object, replacing what is there (extract_box=False)
     #  or create and return a new map_model_manager object (extract_box=True)
-    return self._finish_boxing(box = box, model_info = model_info,
+    boxed = self._finish_boxing(box = box, model_info = model_info,
       map_info = map_info,
       soft_mask_radius = soft_mask_radius,
       soft_mask_around_edges = soft_mask_around_edges,
       boundary_to_smoothing_ratio = boundary_to_smoothing_ratio,
       extract_box = extract_box)
+    if extract_box:  # map_manager first: get_any_map_manager() returns it
+      boxed._map_dict = dict(sorted(boxed._map_dict.items(),
+        key = lambda item: item[0] != 'map_manager'))
+    return boxed
 
   def extract_all_maps_around_mask(self,
      box_cushion = 5.,
