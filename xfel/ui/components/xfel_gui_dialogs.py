@@ -6062,3 +6062,147 @@ class ClusterOptionsDialog(BaseDialog):
     self.plot_all_pairs = self.chk_all_pairs.GetValue()
     self.side_plot = [key for key in self.SIDE_PLOTS if getattr(self.side_plot_radio, key).GetValue()][0]
     e.Skip()
+
+class OutlierOptionsDialog(BaseDialog):
+  ''' Which unit cells the Unit Cell tab takes as outliers. The histograms
+      leave them out; the cluster plot clusters on every cell and then zooms
+      in on the rest. mode is one of MODES: 'none' keeps every cell, 'iqr'
+      rejects the cells with a parameter more than iqr_ratio interquartile
+      ranges outside that parameter's quartiles, and 'ranges' keeps the cells
+      within the given limits. ranges is six (low, high) pairs in the order of
+      CELL_PARAMETERS, either limit None when left blank, meaning no limit on
+      that side. hide_unclustered is whether the cluster plot leaves out the
+      cells no cluster claimed. On OK, mode, iqr_ratio, ranges and
+      hide_unclustered hold the validated values; the ratio and the ranges are
+      kept whichever mode is chosen so they are there on the next visit. '''
+
+  MODES = collections.OrderedDict([('none', 'Keep all cells'),
+                                   ('iqr', 'Reject outliers by interquartile range'),
+                                   ('ranges', 'Keep only cells within these ranges')])
+  UNITS = dict(zip(CELL_PARAMETERS, [u'\u212b'] * 3 + [u'\u00b0'] * 3))
+
+  def __init__(self, parent, mode='iqr', iqr_ratio=1.5, ranges=None, hide_unclustered=True,
+               label_style='bold',
+               content_style='normal',
+               *args, **kwargs):
+
+    BaseDialog.__init__(self, parent,
+                        label_style=label_style,
+                        content_style=content_style,
+                        *args, **kwargs)
+
+    self.mode = mode if mode in self.MODES else 'iqr'
+    self.iqr_ratio = iqr_ratio
+    self.ranges = tuple(ranges) if ranges is not None else ((None, None),) * len(CELL_PARAMETERS)
+    self.hide_unclustered = hide_unclustered
+    indent = 25
+
+    self.mode_radios = collections.OrderedDict()
+    for i, (key, label) in enumerate(self.MODES.items()):
+      self.mode_radios[key] = wx.RadioButton(self, label=label, style=wx.RB_GROUP if i == 0 else 0)
+    self.mode_radios[self.mode].SetValue(True)
+
+    self.main_sizer.Add(self.mode_radios['none'], flag=wx.ALL, border=10)
+
+    self.main_sizer.Add(self.mode_radios['iqr'], flag=wx.LEFT | wx.RIGHT | wx.TOP, border=10)
+    iqr_sizer = wx.BoxSizer(wx.HORIZONTAL)
+    self.iqr_label = wx.StaticText(self, label='IQR ratio:')
+    self.iqr_ctrl = wx.TextCtrl(self, name='uc_outlier_iqr_ratio', value='%g' % iqr_ratio, size=(80, -1))
+    setup_tooltip(self.iqr_ctrl)
+    iqr_sizer.Add(self.iqr_label, flag=wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, border=10)
+    iqr_sizer.Add(self.iqr_ctrl, flag=wx.ALIGN_CENTER_VERTICAL)
+    self.main_sizer.Add(iqr_sizer, flag=wx.LEFT, border=10 + indent)
+    self.main_sizer.AddSpacer(10)
+
+    self.main_sizer.Add(self.mode_radios['ranges'], flag=wx.LEFT | wx.RIGHT | wx.TOP, border=10)
+    self.range_note = wx.StaticText(self, label='Leave a limit blank for none on that side.')
+    self.main_sizer.Add(self.range_note, flag=wx.LEFT | wx.TOP, border=10 + indent)
+    grid = wx.FlexGridSizer(len(CELL_PARAMETERS) + 1, 4, 5, 10)
+    self.range_widgets = [self.range_note]
+    for label in ('', 'Minimum', 'Maximum', ''):
+      header = wx.StaticText(self, label=label)
+      self.range_widgets.append(header)
+      grid.Add(header)
+    self.range_ctrls = collections.OrderedDict()
+    for name, (low, high) in zip(CELL_PARAMETERS, self.ranges):
+      label = wx.StaticText(self, label=CELL_PARAMETER_LABELS[name])
+      ctrls = tuple(wx.TextCtrl(self, value='' if value is None else '%g' % value, size=(90, -1))
+                    for value in (low, high))
+      unit = wx.StaticText(self, label=self.UNITS[name])
+      self.range_ctrls[name] = ctrls
+      self.range_widgets.extend((label, unit) + ctrls)
+      grid.Add(label, flag=wx.ALIGN_CENTER_VERTICAL)
+      grid.Add(ctrls[0])
+      grid.Add(ctrls[1])
+      grid.Add(unit, flag=wx.ALIGN_CENTER_VERTICAL)
+    self.main_sizer.Add(grid, flag=wx.LEFT | wx.RIGHT | wx.TOP, border=10 + indent)
+    self.main_sizer.AddSpacer(10)
+
+    self.chk_hide_unclustered = wx.CheckBox(self, name='uc_outlier_hide_unclustered',
+                                            label='Hide unclustered cells in the cluster plot')
+    self.chk_hide_unclustered.SetValue(hide_unclustered)
+    setup_tooltip(self.chk_hide_unclustered)
+    self.main_sizer.Add(self.chk_hide_unclustered, flag=wx.ALL, border=10)
+
+    dialog_box = self.CreateSeparatedButtonSizer(wx.OK | wx.CANCEL)
+    self.main_sizer.Add(dialog_box, flag=wx.EXPAND | wx.ALL, border=10)
+
+    self.SetTitle('Outlier rejection')
+    self.onMode(None)
+    self.Fit()
+
+    for radio in self.mode_radios.values():
+      self.Bind(wx.EVT_RADIOBUTTON, self.onMode, radio)
+    self.Bind(wx.EVT_BUTTON, self.onOK, id=wx.ID_OK)
+
+  def selected_mode(self):
+    return [key for key, radio in self.mode_radios.items() if radio.GetValue()][0]
+
+  def onMode(self, e):
+    mode = self.selected_mode()
+    self.iqr_label.Enable(mode == 'iqr')
+    self.iqr_ctrl.Enable(mode == 'iqr')
+    for widget in self.range_widgets:
+      widget.Enable(mode == 'ranges')
+
+  def onOK(self, e):
+    mode = self.selected_mode()
+    # A field of the mode not in use that does not parse keeps its old value
+    # rather than blocking OK over something greyed out.
+    try:
+      iqr_ratio = float(self.iqr_ctrl.GetValue())
+      assert iqr_ratio >= 0
+    except (ValueError, AssertionError):
+      if mode == 'iqr':
+        wx.MessageBox('IQR ratio must be a number, zero or greater.',
+                      'Warning!', wx.ICON_EXCLAMATION)
+        return
+      iqr_ratio = self.iqr_ratio
+    ranges = []
+    for name, previous in zip(CELL_PARAMETERS, self.ranges):
+      label = CELL_PARAMETER_LABELS[name]
+      try:
+        low, high = [float(text) if text else None
+                     for text in (ctrl.GetValue().strip() for ctrl in self.range_ctrls[name])]
+      except ValueError:
+        if mode == 'ranges':
+          wx.MessageBox(u'The limits on %s must be numbers, or blank for no limit.' % label,
+                        'Warning!', wx.ICON_EXCLAMATION)
+          return
+        low, high = previous
+      if low is not None and high is not None and low > high:
+        if mode == 'ranges':
+          wx.MessageBox(u'The minimum of %s is greater than its maximum.' % label,
+                        'Warning!', wx.ICON_EXCLAMATION)
+          return
+        low, high = previous
+      ranges.append((low, high))
+    if mode == 'ranges' and all(limit is None for pair in ranges for limit in pair):
+      wx.MessageBox('Give at least one limit, or choose to keep all cells.',
+                    'Warning!', wx.ICON_EXCLAMATION)
+      return
+    self.mode = mode
+    self.iqr_ratio = iqr_ratio
+    self.ranges = tuple(ranges)
+    self.hide_unclustered = self.chk_hide_unclustered.GetValue()
+    e.Skip()

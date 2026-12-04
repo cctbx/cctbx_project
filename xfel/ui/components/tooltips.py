@@ -213,6 +213,15 @@ tooltips = {
   'uc_side_plot': 'What to draw beside the projections: a probability plot of each '
                   'cluster\'s Mahalanobis distances against a normal distribution, '
                   'or a histogram of unit cell volume colored by cluster.',
+  'uc_outlier_options': 'Which unit cells count as outliers: by interquartile range, '
+                        'or those outside ranges you give. The histograms leave them '
+                        'out. The cluster plot still clusters on every cell, then '
+                        'zooms in on the rest.',
+  'uc_outlier_iqr_ratio': 'How many interquartile ranges beyond the quartiles a cell '
+                          'parameter may lie before the cell is an outlier. A cell is '
+                          'an outlier if any of its six parameters is an outlier.',
+  'uc_outlier_hide_unclustered': 'In the cluster plot, do not draw the cells that were '
+                                 'not assigned to any cluster. They are still clustered on.',
   # MergingStatsTab, detector drift page
   'drift_origin': 'Detector origin to plot per chunk: the first experiment\'s, the '
                   'reflection-weighted average, the whole distribution as a heatmap, or '
