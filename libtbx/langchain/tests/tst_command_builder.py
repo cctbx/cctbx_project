@@ -984,6 +984,19 @@ def test_bare_basename_still_resolves():
             assert result is not None and expected in result, result
     assert builder._correct_file_path(
         "other.pdb", {"model.pdb": model_a}, [model_a]) is None
+    # a bare name is not taken to mean the copy in the current folder
+    here = os.path.join(os.getcwd(), "model.pdb")
+    with open(here, 'w', encoding='utf-8') as fh:
+        fh.write("test here")
+    try:
+        found = builder._correct_file_path(
+            "model.pdb", {"model.pdb": model_b}, [here, model_b])
+        assert found == model_b, found
+        found = builder._correct_file_path(
+            here, {"model.pdb": model_b}, [here, model_b])
+        assert found == here, found
+    finally:
+        os.remove(here)
     print("  PASSED")
 
 

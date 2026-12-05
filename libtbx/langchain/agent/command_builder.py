@@ -1463,18 +1463,20 @@ class CommandBuilder:
               available_files: List[str]) -> Optional[str]:
     """Correct a single file path.
 
-    A path that is one of the available files (as given, or as the same
-    file reached through a link) is that file.  Any other path is looked up
-    by basename; of several available files with that basename the last is
-    returned.
+    A request that carries a folder and is one of the available files (as
+    given, or as the same file reached through a link) is that file.  A
+    bare file name, and any other path, is looked up by basename; of
+    several available files with that basename the last is returned.
     """
     if not filepath:
       return None
-    real_path = os.path.realpath(filepath)
-    for candidate in available_files:
-      if candidate and os.path.realpath(candidate) == real_path:
-        return candidate
     basename = os.path.basename(filepath)
+    if basename != filepath:
+      real_path = os.path.realpath(filepath)
+      for candidate in available_files:
+        if (candidate and os.path.basename(candidate) == basename
+            and os.path.realpath(candidate) == real_path):
+          return candidate
     if basename in basename_to_path:
       return basename_to_path[basename]
     return None
