@@ -1426,6 +1426,202 @@ def test_yaml_phased_removed_when_other_data_exists():
 
 
 # =============================================================================
+# PHASED DATA FROM MTZ CONTENT (real MTZ files)
+# =============================================================================
+
+def _write_mtz(work_dir, name, contents, scale=1.0):
+  """Write a small MTZ file.  contents: list of "obs" (FP,SIGFP), "phib"
+  (PHIB and FOM), "hl" (HLA..HLD), "mapc" (2FOFCWT,PHI2FOFCWT), "free".
+  Amplitudes are multiplied by scale so that files can be told apart."""
+  from cctbx import crystal, miller
+  from cctbx.array_family import flex
+  symmetry = crystal.symmetry((30, 40, 50, 90, 90, 90), "P212121")
+  miller_set = miller.build_set(symmetry, anomalous_flag=False, d_min=5.0)
+  n = miller_set.size()
+  arrays = {
+    "obs": ("FP", None, miller_set.array(
+      data=flex.double(n, 10.0 * scale), sigmas=flex.double(n, 0.5)
+      ).set_observation_type_xray_amplitude()),
+    "phib": ("PHIB", "P", miller_set.array(data=flex.double(n, 45.0))),
+    "fom": ("FOM", "W", miller_set.array(data=flex.double(n, 0.5))),
+    "hl": ("HL", None, miller_set.array(
+      data=flex.hendrickson_lattman(n, (0.1, 0.2, 0.0, 0.0)))),
+    "mapc": ("2FOFCWT", None, miller_set.array(
+      data=flex.polar(flex.double(n, 3.0), flex.double(n, 1.0)))),
+    "free": ("FreeR_flag", "I", miller_set.array(data=flex.int(n, 0))),
+  }
+  dataset = None
+  for item in contents:
+    for key in ([item, "fom"] if item == "phib" else [item]):
+      label, column_types, array = arrays[key]
+      if dataset is None:
+        dataset = array.as_mtz_dataset(
+          column_root_label=label, column_types=column_types)
+      else:
+        dataset.add_miller_array(
+          array, column_root_label=label, column_types=column_types)
+  path = os.path.join(work_dir, name)
+  dataset.mtz_object().write(path)
+  return path
+
+
+def _mtz_work_dir(name):
+  """New empty folder under the current directory, or None (after a SKIP
+  message) when cctbx is not available to write MTZ files."""
+  try:
+    from cctbx import miller  # noqa: F401
+  except ImportError:
+    print("  SKIP (cctbx unavailable)")
+    return None
+  import shutil
+  import agent.workflow_state as ws
+  ws._PHASE_COLUMN_CACHE.clear()
+  work_dir = os.path.join(os.getcwd(), "tst_file_categorization_" + name)
+  if os.path.isdir(work_dir):
+    shutil.rmtree(work_dir)
+  os.makedirs(work_dir)
+  return work_dir
+
+
+def test_mtz_experimental_phases_read_from_content():
+  """Standalone phase columns and HL coefficients are experimental
+  phases; the phase of map coefficients is not; unreadable is not known."""
+  print("Test: mtz_experimental_phases_read_from_content")
+  import agent.workflow_state as ws
+  work_dir = _mtz_work_dir("content")
+  if work_dir is None:
+    return
+  expected = [
+    (["obs"], False), (["obs", "free"], False),
+    (["obs", "phib"], True), (["obs", "hl"], True), (["phib"], True),
+    (["obs", "free", "mapc"], False), (["mapc"], False),
+    (["obs", "mapc", "hl"], True),
+  ]
+  for i, (contents, has_phases) in enumerate(expected):
+    path = _write_mtz(work_dir, "file_%d.mtz" % i, contents)
+    assert_equal(ws._mtz_has_phase_columns(path), has_phases,
+      "contents %s" % contents)
+    assert_equal(ws._mtz_experimental_phases(path), has_phases,
+      "contents %s" % contents)
+    assert_equal(ws._has_phase_columns_cached(path), has_phases)
+  not_mtz = os.path.join(work_dir, "text_phases.mtz")
+  with open(not_mtz, "w", encoding="utf-8") as f:
+    f.write("not an mtz file\n")
+  missing = os.path.join(work_dir, "missing.mtz")
+  for path in (not_mtz, missing, None):
+    assert_equal(ws._mtz_experimental_phases(path), None)
+    assert_equal(ws._mtz_has_phase_columns(path), False)
+  print("  PASSED")
+
+
+def test_experimental_phases_cache():
+  """The cached answer keeps "not known" apart from "no phases" and is
+  read again when the file changes."""
+  print("Test: experimental_phases_cache")
+  import agent.workflow_state as ws
+  work_dir = _mtz_work_dir("cache")
+  if work_dir is None:
+    return
+  not_mtz = os.path.join(work_dir, "text_phases.mtz")
+  with open(not_mtz, "w", encoding="utf-8") as f:
+    f.write("not an mtz file\n")
+  assert_equal(ws._has_phase_columns_cached(not_mtz), False)
+  assert_equal(ws._experimental_phases_cached(not_mtz), None)
+  assert_equal(ws._experimental_phases_cached(
+    os.path.join(work_dir, "missing.mtz")), None)
+  path = _write_mtz(work_dir, "data.mtz", ["obs"])
+  assert_equal(ws._experimental_phases_cached(path), False)
+  mtime = os.path.getmtime(path)
+  _write_mtz(work_dir, "data.mtz", ["obs", "hl"])
+  os.utime(path, (mtime + 10, mtime + 10))
+  assert_equal(ws._experimental_phases_cached(path), True)
+  assert_equal(ws._has_phase_columns_cached(path), True)
+  print("  PASSED")
+
+
+def test_observations_named_like_phases_stay_data():
+  """A readable MTZ with observations only is data whatever its name;
+  a name-matched file that cannot be read stays phased as before."""
+  print("Test: observations_named_like_phases_stay_data")
+  import agent.workflow_state as ws
+  work_dir = _mtz_work_dir("names")
+  if work_dir is None:
+    return
+  other = _write_mtz(work_dir, "other.mtz", ["obs"], scale=4.0)
+  for name in ("lyso_solvent.mtz", "lyso_phases.mtz", "lyso_phased.mtz"):
+    ws._PHASE_COLUMN_CACHE.clear()
+    path = _write_mtz(work_dir, name, ["obs"])
+    files = ws._categorize_files([path, other])
+    assert_equal(sorted(files["data_mtz"]), sorted([path, other]), name)
+    assert_equal(files["phased_data_mtz"], [], name)
+    os.remove(path)
+  unreadable = os.path.join(work_dir, "lyso_phases.mtz")
+  with open(unreadable, "w", encoding="utf-8") as f:
+    f.write("not an mtz file\n")
+  for files_local in (True, False):
+    ws._PHASE_COLUMN_CACHE.clear()
+    files = ws._categorize_files(
+      [unreadable, other], files_local=files_local)
+    assert_equal(files["phased_data_mtz"], [unreadable])
+    assert_equal(files["data_mtz"], [other])
+  print("  PASSED")
+
+
+def test_experimental_phases_found_whatever_the_name():
+  """A file with experimental phases is phased data under a neutral name;
+  it leaves data_mtz only when another data file remains."""
+  print("Test: experimental_phases_found_whatever_the_name")
+  import agent.workflow_state as ws
+  work_dir = _mtz_work_dir("neutral")
+  if work_dir is None:
+    return
+  native = _write_mtz(work_dir, "native.mtz", ["obs"])
+  refined = _write_mtz(work_dir, "run2.mtz", ["obs", "free", "mapc"])
+  for name in ("crystal2.mtz", "crystal2_phases.mtz"):
+    ws._PHASE_COLUMN_CACHE.clear()
+    phased = _write_mtz(work_dir, name, ["obs", "phib", "hl"], scale=4.0)
+    files = ws._categorize_files([native, phased, refined])
+    assert_equal(files["phased_data_mtz"], [phased], name)
+    assert_equal(sorted(files["data_mtz"]), sorted([native, refined]), name)
+    files = ws._categorize_files([phased])
+    assert_equal(files["phased_data_mtz"], [phased], name)
+    assert_equal(files["data_mtz"], [phased], name)
+    os.remove(phased)
+  print("  PASSED")
+
+
+def test_autosol_gets_observations_not_phased_file():
+  """Downstream: with observations whose name looks phased and a phased
+  file with a neutral name, AutoSol is given the observations."""
+  print("Test: autosol_gets_observations_not_phased_file")
+  import agent.workflow_state as ws
+  from agent.command_builder import CommandBuilder, CommandContext
+  work_dir = _mtz_work_dir("autosol")
+  if work_dir is None:
+    return
+  for obs_name in ("lyso.mtz", "lyso_solvent.mtz"):
+    ws._PHASE_COLUMN_CACHE.clear()
+    observations = _write_mtz(work_dir, obs_name, ["obs"])
+    phased = _write_mtz(work_dir, "crystal2.mtz", ["obs", "phib", "hl"],
+      scale=4.0)
+    sequence = os.path.join(work_dir, "seq.fa")
+    with open(sequence, "w", encoding="utf-8") as f:
+      f.write(">a\nMKVLAAGIVGLLLAQ\n")
+    available_files = [observations, phased, sequence]
+    context = CommandContext(
+      experiment_type="xray",
+      categorized_files=ws._categorize_files(available_files),
+      llm_strategy={"atom_type": "Se", "sites": 2})
+    command = CommandBuilder().build(
+      "phenix.autosol", available_files, context)
+    assert command is not None, "no AutoSol command for %s" % obs_name
+    assert_in("autosol.data=%s" % observations, command, obs_name)
+    assert_not_in(phased, command, obs_name)
+    os.remove(observations)
+  print("  PASSED")
+
+
+# =============================================================================
 # RUN ALL TESTS
 # =============================================================================
 
