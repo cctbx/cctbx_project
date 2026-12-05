@@ -321,6 +321,15 @@ def test_cell_multiples():
     print(f"  Test:      {cs_test3.unit_cell().parameters()[:3]}")
     print(f"  Result:    {result3[:3]}")
 
+    # Test case 4: u+v+w-even (all-face-centred) double cell of the reference
+    cs_ref4 = symmetry(unit_cell=(10, 11, 12, 90, 90, 90), space_group='P1')
+    cs_test4 = symmetry(
+        unit_cell=(15.6205, 14.8661, 16.2788, 60.0003, 55.5076, 64.4922),
+        space_group='P1')
+    result4 = cs_ref4.nearest_setting(cs_test4, test_multiples=True)
+    assert cs_ref4.unit_cell().is_similar_to(
+        result4.unit_cell(), 0.001, 0.01)
+
     # For now, just verify the function runs without error
     # More specific assertions can be added once we understand expected behavior
     print("\nAll cell multiple tests completed successfully")

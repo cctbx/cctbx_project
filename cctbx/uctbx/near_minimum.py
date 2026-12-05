@@ -341,7 +341,7 @@ def find_near_minimum_settings(
         np.array([[1, 1, 0], [-1, 1, 0], [0, 0, 1]]),  # C-face diagonal
         np.array([[1, 0, 1], [0, 1, 0], [-1, 0, 1]]),  # B-face diagonal
         np.array([[1, 0, 0], [0, 1, 1], [0, -1, 1]]),  # A-face diagonal
-        np.array([[1, 1, 1], [-1, 1, 0], [-1, 0, 1]]),  # body diagonal
+        np.array([[1, 1, 0], [0, 1, 1], [1, 0, 1]]),  # u+v+w even (all-face-centred)
     ]
 
     # Subcell transforms are the inverses of supercell transforms
