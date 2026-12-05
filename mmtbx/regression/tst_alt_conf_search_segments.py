@@ -86,9 +86,9 @@ def exercise_segment_flanks():
         assert 0.15 <= d < params().d_shared, d
         assert r[i][0].dot(shift) > 0
   # no shift is one of the shifts that are tried
-  p = params()
-  n = int(p.seg_max_shift/p.seg_step+1.e-6)
-  assert 0. in list(p.seg_step*np.arange(-n, n+1))
+  g = acs.shift_grid(params())
+  assert np.abs(g).sum(axis=1).min() == 0
+  assert np.abs(g.min(axis=0)+g.max(axis=0)).max() < 1.e-9
 
 def exercise_neighbour_edits():
   """A move of a backbone atom of the next residue that a new conformer
@@ -165,6 +165,14 @@ def exercise_diverge_adp():
       for l in "AB"]
     assert moved[0] < moved[1] <= params().diverge_max+1.e-6, moved
     assert moved[1] > 0.2, moved
+  # copies of a ligand stay
+  h, cs = start_hierarchy()
+  for a in h.atoms(): a.uij = (0.30, 0.05, 0.04, 0.01, 0., 0.)
+  shift_conformer(h, (3,), (0., 0., 0.))
+  for ag in residue_group(h, 3).atom_groups(): ag.resname = "LIG"
+  sites = h.atoms().extract_xyz().deep_copy()
+  acs.diverge_by_adp(h, params(), null_out())
+  assert h.atoms().extract_xyz().max_distance(sites) == 0
 
 def exercise_metal():
   """A new conformer that coordinates a metal ion is not a clash with it."""
@@ -178,7 +186,7 @@ def exercise_metal():
   new[names.index("OG")] = conformer_sites(truth_side_chains()[0], 2, "B")["OG"]
   ion = water_site(truth_side_chains()[0], new[names.index("OG")], 2.4)
   i_rg = [r.resseq_as_int() for r in h.only_chain().residue_groups()].index(2)
-  def kept(element):
+  def kept(element, ion=ion):
     line = "HETATM 9001 %2s    %2s M   1    %8.3f%8.3f%8.3f  1.00 10.00          %2s" % (
       element, element, ion[0], ion[1], ion[2], element)
     hi = h.deep_copy()
@@ -191,6 +199,16 @@ def exercise_metal():
   assert kept("CA") == 1
   # an atom that is not a metal at this place is a clash
   assert kept(" C") == 0
+  # on top of the ion: a clash
+  og = new[names.index("OG")]
+  best = None
+  for t in np.linspace(0, np.pi, 19):
+    for p in np.linspace(0, 2*np.pi, 36, endpoint=False):
+      x = og+1.0*np.array([np.sin(t)*np.cos(p), np.sin(t)*np.sin(p), np.cos(t)])
+      d = np.sqrt(((own-x)**2).sum(axis=1)).min()
+      if best is None or d > best[0]: best = (d, x)
+  assert best[0] > 2.3, best[0] # not bonded to the present conformation
+  assert kept("CA", ion=best[1]) == 0
 
 def water_site(h, near, distance, away=3.0):
   """A place at the given distance from 'near' that is at least 'away' from
@@ -275,6 +293,21 @@ def exercise_waters():
     n = acs._follow_labels(ws, before, after)
     assert n == int(exchange), n
     assert [ag.altloc for ag in waters(ws)] == ["A" if exchange else "B"]
+  # the same when complete conformers are made: labels of a residue are
+  # exchanged or not, whatever a neighbour does
+  for occ_2, occ_3 in ((0.3, 0.6), (0.6, 0.3)):
+    h, cs = truth_side_chains()
+    for resseq, occ in ((2, occ_2), (3, occ_3)):
+      for ag in residue_group(h, resseq).atom_groups():
+        for a in ag.atoms():
+          if ag.altloc: a.occ = occ if ag.altloc == "B" else 1-occ
+    add_water(h, w3, 3, altloc="B")
+    for a in waters(h)[0].atoms(): a.occ = occ_2
+    r = acs.complete_conformers(h.deep_copy(), get_model(h, cs), null_out())
+    now = [l for l in "AB" if np.linalg.norm(
+      conformer_sites(r, 2, l)["OG"]-og_b) < 0.01]
+    assert now == ["A" if occ_2 < 0.5 else "B"], now
+    assert [ag.altloc for ag in waters(r)] == now
   # only waters have labels (no new conformer): the model is as it was
   h_start, cs = start_hierarchy()
   for i, d in enumerate((0., 1.2)):

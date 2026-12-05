@@ -296,6 +296,15 @@ def exercise_fix_water_altlocs():
     m, r = fix(ser_lines() + [hoh(1, p, altloc=altloc, occ=occ)], fixed=True)
     assert (r.n_relabelled, r.n_removed) == (0, 0)
     assert waters(m)[0].parent().altloc == altloc.strip()
+  # the altloc is one that the residue has, also if an H-bond partner of
+  # the water has another one
+  v = (OGB-OGA).normalize().cross(matrix.col((0,0,1))).normalize()
+  o_c = p + v*2.8
+  assert min((o_c-OGA).length(), (o_c-OGB).length()) > 3.2
+  m, r = fix(ser_lines() + [atom_line(8, " O  ", o_c, altloc="C", occ=0.25,
+    resname="GLY", resseq=5), hoh(1, p)])
+  assert (r.n_relabelled, r.n_removed) == (1, 0)
+  assert waters(m)[0].parent().altloc == "A"
   # close to A and to B: no altloc is better than another, not a matter of
   # altlocs. Also if there is a third altloc elsewhere in the model
   q = (OGA+OGB)*0.5 + matrix.col((0,0,1.9))
