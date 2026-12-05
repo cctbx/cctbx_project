@@ -7,578 +7,578 @@ import numpy as np
 
 
 def cell_distance(cell1, cell2):
-    return np.linalg.norm(p3_features(cell1) - p3_features(cell2), axis=-1)
+  return np.linalg.norm(p3_features(cell1) - p3_features(cell2), axis=-1)
 
 
 def _assert_nearest_setting_matches(actual, expected, reference_cell_params,
                                     check_distance=True):
-    """
-    The tabulated `expected` cell parameters encode an arbitrary tie-break
-    phase (see docstrings above) among settings that are equally close to the
-    reference, so an exact match is not required. Instead, check that:
-    1) `actual` describes the same lattice as `expected` (up to a similarity
-       transformation), and
-    2) `actual` is at least as close to the reference cell as the tabulated
-       `expected` value is.
-    """
-    sim_ops = uctbx.unit_cell(actual).similarity_transformations(
-        uctbx.unit_cell(expected),
-        relative_length_tolerance=0.02,
-        absolute_angle_tolerance=0.5,
-        unimodular_generator_range=1)
-    assert len(sim_ops) > 0, \
-        f"No similarity transformation found between {actual} and {expected}"
+  """
+  The tabulated `expected` cell parameters encode an arbitrary tie-break
+  phase (see docstrings above) among settings that are equally close to the
+  reference, so an exact match is not required. Instead, check that:
+  1) `actual` describes the same lattice as `expected` (up to a similarity
+   transformation), and
+  2) `actual` is at least as close to the reference cell as the tabulated
+   `expected` value is.
+  """
+  sim_ops = uctbx.unit_cell(actual).similarity_transformations(
+    uctbx.unit_cell(expected),
+    relative_length_tolerance=0.02,
+    absolute_angle_tolerance=0.5,
+    unimodular_generator_range=1)
+  assert len(sim_ops) > 0, \
+    f"No similarity transformation found between {actual} and {expected}"
 
-    if not check_distance:
-        return
-    d_actual = cell_distance(reference_cell_params, actual)
-    d_expected = cell_distance(reference_cell_params, expected)
-    # The tabulated values are only given to a handful of decimal places, so
-    # a strict 1e-3 absolute tolerance is too tight: rounding the tabulated
-    # cell alone can shift its P3 distance by more than that. Allow
-    # a small tolerance that scales with the tabulated distance itself.
-    tolerance = max(1e-3, d_expected * 1e-3)
-    assert d_actual <= d_expected + tolerance, \
-        f"{actual} is farther from the reference cell than " \
-        f"{expected} ({d_actual} > {d_expected})"
+  if not check_distance:
+    return
+  d_actual = cell_distance(reference_cell_params, actual)
+  d_expected = cell_distance(reference_cell_params, expected)
+  # The tabulated values are only given to a handful of decimal places, so
+  # a strict 1e-3 absolute tolerance is too tight: rounding the tabulated
+  # cell alone can shift its P3 distance by more than that. Allow
+  # a small tolerance that scales with the tabulated distance itself.
+  tolerance = max(1e-3, d_expected * 1e-3)
+  assert d_actual <= d_expected + tolerance, \
+    f"{actual} is farther from the reference cell than " \
+    f"{expected} ({d_actual} > {d_expected})"
 
 
 def test_a2a_abs_2023():
-    """
-    Reproduce tables 6-8 from Andrews, Bernstein, Sauter, 2023.
-    The order of some entries has been changed.
-    """
-    cells = [
-        [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
-        [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
-        [180.613, 40.156, 142.737, 90.0, 90.017, 90.0]
-    ]
-    sgs = ['C2', 'P2', 'C2']
-    all_expected = [
-        [
-            [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
-            [40.160, 180.467, 142.899, 90.0, 90.0, 89.931],
-            [40.156, 180.613, 142.737, 89.983, 90.0, 90.0],
-        ],
-        [
-            [39.741, 140.649, 94.008, 90.0, 102.21, 90.0],
-            [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
-            [40.156, 142.73, 92.512, 89.983, 102.535, 90.0],
-        ],
-        [
-            [183.767, 39.741, 140.649, 90.0, 90.0, 90.0],
-            [180.467, 40.160, 142.899, 90.0, 90.0, 90.069],
-            [180.613, 40.156, 142.737, 90.0, 90.017, 90.0],
-        ],
-    ]
+  """
+  Reproduce tables 6-8 from Andrews, Bernstein, Sauter, 2023.
+  The order of some entries has been changed.
+  """
+  cells = [
+    [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
+    [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
+    [180.613, 40.156, 142.737, 90.0, 90.017, 90.0]
+  ]
+  sgs = ['C2', 'P2', 'C2']
+  all_expected = [
+    [
+      [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
+      [40.160, 180.467, 142.899, 90.0, 90.0, 89.931],
+      [40.156, 180.613, 142.737, 89.983, 90.0, 90.0],
+    ],
+    [
+      [39.741, 140.649, 94.008, 90.0, 102.21, 90.0],
+      [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
+      [40.156, 142.73, 92.512, 89.983, 102.535, 90.0],
+    ],
+    [
+      [183.767, 39.741, 140.649, 90.0, 90.0, 90.0],
+      [180.467, 40.160, 142.899, 90.0, 90.0, 90.069],
+      [180.613, 40.156, 142.737, 90.0, 90.017, 90.0],
+    ],
+  ]
 
-    for i_ref in range(3):
-        cs_ref = symmetry(unit_cell=cells[i_ref], space_group=sgs[i_ref])
-        results = []
+  for i_ref in range(3):
+    cs_ref = symmetry(unit_cell=cells[i_ref], space_group=sgs[i_ref])
+    results = []
 
-        # Transform all cells to match reference setting
-        for i in range(3):
-            cs_test = symmetry(unit_cell=cells[i], space_group=sgs[i])
-            cs_transformed = cs_ref.nearest_setting(cs_test)
-            results.append(cs_transformed.unit_cell().parameters())
+    # Transform all cells to match reference setting
+    for i in range(3):
+      cs_test = symmetry(unit_cell=cells[i], space_group=sgs[i])
+      cs_transformed = cs_ref.nearest_setting(cs_test)
+      results.append(cs_transformed.unit_cell().parameters())
 
-        expected = all_expected[i_ref]
+    expected = all_expected[i_ref]
 
-        assert len(results) == 3, f"Expected 3 results for reference {i_ref}"
-        assert len(results) == len(expected)
-        for i, (actual, expected_params) in enumerate(zip(results, expected)):
-            print(i)
-            np.testing.assert_allclose(actual, expected_params, rtol=1e-3)
+    assert len(results) == 3, f"Expected 3 results for reference {i_ref}"
+    assert len(results) == len(expected)
+    for i, (actual, expected_params) in enumerate(zip(results, expected)):
+      print(i)
+      np.testing.assert_allclose(actual, expected_params, rtol=1e-3)
 
 
 def test_pla2_abs_2023():
-    """
-    Reproduce tables 2-4 from Andrews, Bernstein, Sauter, 2023.
+  """
+  Reproduce tables 2-4 from Andrews, Bernstein, Sauter, 2023.
 
-    Note that often there are multiple settings that fit the reference
-    equally well. Examples could include: 1) Ambiguity between a pair of
-    supplementary angles when the reference angle is 90 deg; 2) Exchanging a
-    with b and alpha with beta when the reference cell is hexagonal. In these
-    cases and when our result did not match the table, we have manually
-    checked the correctness, changed the expected result and added a comment.
+  Note that often there are multiple settings that fit the reference
+  equally well. Examples could include: 1) Ambiguity between a pair of
+  supplementary angles when the reference angle is 90 deg; 2) Exchanging a
+  with b and alpha with beta when the reference cell is hexagonal. In these
+  cases and when our result did not match the table, we have manually
+  checked the correctness, changed the expected result and added a comment.
 
-    The order of some entries has been changed.
-    """
-    cells = [
-        [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
-        [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
-        [80.36, 80.36, 99.44, 90, 90, 120],
-        [80.95, 80.57, 57.1, 90, 90.35, 90],
-        [80.36, 80.36, 99.44, 90, 90, 120],
-        [57.10, 57.10, 57.10, 89.75, 89.75, 89.75],
-    ]
+  The order of some entries has been changed.
+  """
+  cells = [
+    [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
+    [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
+    [80.36, 80.36, 99.44, 90, 90, 120],
+    [80.95, 80.57, 57.1, 90, 90.35, 90],
+    [80.36, 80.36, 99.44, 90, 90, 120],
+    [57.10, 57.10, 57.10, 89.75, 89.75, 89.75],
+  ]
 
-    sgs = ['R3:R', 'R3:R', 'R3:H', 'C2', 'R3:H', 'R3:R']
+  sgs = ['R3:R', 'R3:R', 'R3:H', 'C2', 'R3:H', 'R3:R']
 
-    all_expected = [
-        [
-            [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
-            [57.980, 57.980, 57.980, 92.020, 92.020, 92.020],
-            [57.020, 57.020, 57.020, 89.605, 90.395, 90.395], # Exchange al,ga
-            [57.106, 57.100, 57.106, 90.248, 90.270, 89.752], # Exchange b,c and be,ga
-            [57.020, 57.020, 57.020, 89.605, 90.395, 90.395], # Exchange al, ga
-            [57.100, 57.100, 57.100, 90.250, 90.250, 89.750],
-        ],
-        ...,
-        ...,
-        [
-            [83.42999, 80.53835, 57.98115, 87.0908, 89.9992, 90.00114],
-            [83.43, 80.54, 57.98, 92.909, 89.999, 90.001], # al -> 180-al
-            [80.91861, 80.35937, 57.02143, 89.9996, 90.5644, 90.00144],
-            [80.95, 80.570, 57.10, 90.0, 90.35, 90.0],
-            [80.91861, 80.35937, 57.02143, 89.9996, 90.5603, 90.00144],
-            [80.92799, 80.57842, 57.10254, 90.0002, 90.3502, 89.99745],
-        ],
-        [
-            [83.4287, 80.5380, 101.5974, 91.6597, 90.0, 121.195],
-            [80.5380, 83.4287, 101.5974, 90.0, 88.3403, 121.195],
-            # ^ First exchange a,b and al,be. Then be=180-be
-            [80.3600, 80.3600, 99.4400, 90.0, 90.0, 120.0],
-            [80.5809, 80.5809, 99.3468, 90.0138, 89.986, 120.009],
-            [80.36, 80.36, 99.44, 90.0, 90.0, 120.0],
-            [80.5752, 80.5752, 99.3307, 90.0, 90.0, 120.0],
-        ],
-    ]
+  all_expected = [
+    [
+      [57.98, 57.98, 57.98, 92.02, 92.02, 92.02],
+      [57.980, 57.980, 57.980, 92.020, 92.020, 92.020],
+      [57.020, 57.020, 57.020, 89.605, 90.395, 90.395], # Exchange al,ga
+      [57.106, 57.100, 57.106, 90.248, 90.270, 89.752], # Exchange b,c and be,ga
+      [57.020, 57.020, 57.020, 89.605, 90.395, 90.395], # Exchange al, ga
+      [57.100, 57.100, 57.100, 90.250, 90.250, 89.750],
+    ],
+    ...,
+    ...,
+    [
+      [83.42999, 80.53835, 57.98115, 87.0908, 89.9992, 90.00114],
+      [83.43, 80.54, 57.98, 92.909, 89.999, 90.001], # al -> 180-al
+      [80.91861, 80.35937, 57.02143, 89.9996, 90.5644, 90.00144],
+      [80.95, 80.570, 57.10, 90.0, 90.35, 90.0],
+      [80.91861, 80.35937, 57.02143, 89.9996, 90.5603, 90.00144],
+      [80.92799, 80.57842, 57.10254, 90.0002, 90.3502, 89.99745],
+    ],
+    [
+      [83.4287, 80.5380, 101.5974, 91.6597, 90.0, 121.195],
+      [80.5380, 83.4287, 101.5974, 90.0, 88.3403, 121.195],
+      # ^ First exchange a,b and al,be. Then be=180-be
+      [80.3600, 80.3600, 99.4400, 90.0, 90.0, 120.0],
+      [80.5809, 80.5809, 99.3468, 90.0138, 89.986, 120.009],
+      [80.36, 80.36, 99.44, 90.0, 90.0, 120.0],
+      [80.5752, 80.5752, 99.3307, 90.0, 90.0, 120.0],
+    ],
+  ]
 
-    for i_ref in [0,3,4]:
-        cs_ref = symmetry(unit_cell=cells[i_ref], space_group=sgs[i_ref])
-        reference_cell_params = cs_ref.unit_cell().parameters()
-        results = []
-
-        # Transform all cells to match reference setting
-        for i in range(6):
-            cs_test = symmetry(unit_cell=cells[i], space_group=sgs[i])
-            cs_transformed = cs_ref.nearest_setting(cs_test)
-            results.append(cs_transformed.unit_cell().parameters())
-
-        expected = all_expected[i_ref]
-
-        assert len(results) == 6, f"Expected 6 results for reference {i_ref}"
-        assert len(results) == len(expected)
-        for i, (actual, expected_params) in enumerate(zip(results, expected)):
-            print(i_ref, i)
-            _assert_nearest_setting_matches(
-                actual, expected_params, reference_cell_params)
-
-
-def test_table11_database():
-    """
-    Reproduce table 12 from Andrews, Bernstein, Sauter, 2023.
-
-    Note that often there are multiple settings that fit the reference
-    equally well. Examples could include: 1) Ambiguity between a pair of
-    supplementary angles when the reference angle is 90 deg; 2) Exchanging a
-    with b and alpha with beta when the reference cell is hexagonal. In these
-    cases and when our result did not match the table, we have manually
-    checked the correctness, changed the expected result and added a comment.
-
-    For entry 3t47, ABS have exchanged a with b in their "best matched cell"
-    by S6 angle. By inspection, the setting below (a=36.7, b=41.6) appears
-    closer matched to the reference with a=49.0, b=52.5.
-    """
-    sgs_ucs = [
-        ['C2',   [ 49.021,  52.475,  96.609,  90,  96.53,  90     ]], # 1rgx
-        ['P2',   [ 33.429,  95.775,  33.665,  90, 101.67,  90     ]], # 1r8m
-        ['P1',   [ 40.157,  41.867,  97.795,  91.11, 92.73, 107.18]], # 2fxo
-        ['C222', [ 37.656,  54.197,  95.677,  90,  90,     90     ]], # 4rne
-        ['C2',   [ 57.933,  56.341,  99.721,  90,  98.86,  90     ]], # 3mgd
-        ['C222', [ 40.328,  50.126,  94.237,  90,  90,     90     ]], # 5yo3
-        ['C222', [ 40.218,  60.641,  96.119,  90,  90,     90     ]], # 4gzn
-        ['C2',   [195.72,   37.420,  40.280,  90,  94.66,  90     ]], # 3vvw
-        ['P2',   [ 33.078,  33.621,  99.138,  90,  96.75,  90     ]], # 4bhv
-        ['C2',   [ 54.646,  79.135, 103.244,  90, 102.08,  90     ]], # 3ihu
-        ['C222', [ 36.429,  53.884,  94.219,  90,  90,     90     ]], # 5wou
-        ['C2',   [ 56.616,  40.408,  99.617,  90, 102.28,  90     ]], # 3nhm
-        ['P4',   [ 29.130,  29.130,  94.257,  90,  90,     90     ]], # 5k2l
-        ['P2',   [ 26.152,  94.356,  29.196,  90,  97.19,  90     ]], # 3t47
-        ['P4',   [ 31.376,  31.376,  94.804,  90,  90,     90     ]], # 4ruv
-        ['C2',   [ 86.371,  34.743,  99.839,  90, 101.49,  90     ]], # 5ed9
-        ['C222', [ 32.180,  62.520,  95.760,  90,  90,     90     ]], # 1sip
-        ['C222', [ 62.700,  32.200,  96.100,  90,  90,     90     ]], # 2sam
-        ['C222', [ 62.300,  32.100,  96.300,  90,  90,     90     ]], # 1ytj
-        ['C222', [ 34.790,  73.610,  95.900,  90,  90,     90     ]], # 4hhx
-        ['P222', [ 31.760,  33.552,  94.998,  90,  90,     90     ]], # 3w92
-        ['P3',   [ 33.200,  33.200,  96.040,  90,  90,    120     ]], # 167d
-        ['P4',   [ 31.237,  31.237,  93.848,  90,  90,     90     ]], # 4qeg
-        ['C2',   [200.700,  38.350,  34.100,  90,  91.35,  90     ]], # 2ygg
-        ['P2',   [ 37.966,  95.258,  42.611,  90, 112.58,  90     ]], # 1oz7
-        ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
-    ]
-
-    css = [symmetry(unit_cell=uc, space_group=sg) for sg, uc in sgs_ucs]
-
-    i_ref = 0
-    cs_ref = css[i_ref]
+  for i_ref in [0,3,4]:
+    cs_ref = symmetry(unit_cell=cells[i_ref], space_group=sgs[i_ref])
     reference_cell_params = cs_ref.unit_cell().parameters()
     results = []
 
     # Transform all cells to match reference setting
-    for i in range(len(sgs_ucs)):
-        cs_transformed = cs_ref.nearest_setting(css[i])
-        results.append(cs_transformed.unit_cell().parameters())
+    for i in range(6):
+      cs_test = symmetry(unit_cell=cells[i], space_group=sgs[i])
+      cs_transformed = cs_ref.nearest_setting(cs_test)
+      results.append(cs_transformed.unit_cell().parameters())
 
-    expected = [
-        [49.021, 52.475, 96.609, 90.0, 96.53, 90.0],
-        [42.374, 52.020, 95.775, 90.0, 90.0, 89.59], # ga -> 180-ga
-        [48.706, 66.020, 97.795, 90.96, 93.21, 92.50], # supplements of al and ga
-        [37.656, 54.197, 95.677, 90.0, 90.0, 90.0],
-        [57.933, 56.341, 99.721, 90, 98.86, 90], # 3mgd: out of tolerance, exact ties; only lattice checked
-        [40.328, 50.126, 94.237, 90.0, 90.0, 90.0],
-        [40.218, 60.641, 96.119, 90.0, 90.0, 90.0],
-        [54.979, 54.979, 99.633, 86.02, 100.74, 85.78],
-        [47.165, 47.165, 99.138, 94.72, 94.73, 90.93], # supplements of al and ga
-        [54.646, 79.135, 103.244, 90.0, 102.08, 90.0],
-        [36.429, 53.884, 94.219, 90.0, 90.0, 90.0],
-        [56.616, 40.408, 99.617, 90.0, 102.28, 90.0],
-        [41.196, 41.196, 94.257, 90.0, 90.0, 90.0],
-        [36.677, 41.563, 94.356, 90.0, 90.0, 83.65], # 3t47: see note above
-        [44.372, 44.372, 94.804, 90.0, 90.0, 90.0],
-        [46.548, 67.682, 99.839, 97.3, 100.65, 72.27], # supplements of al and ga
-        [35.158, 57.508, 95.760, 90.0, 90.0, 95.69], # supplement of ga
-        [35.242, 57.582, 96.10, 90.0, 90.0, 84.20],
-        [35.042, 57.348, 96.30, 90.0, 90.0, 95.64], # supplement of ga
-        [40.709, 63.858, 95.90, 90.0, 90.0, 80.10],
-        [46.200, 46.200, 94.998, 90.0, 90.0, 93.14], # supplement of ga
-        [33.20, 57.504, 96.040, 90.0, 90.0, 90.0],
-        [44.176, 44.176, 93.848, 90.0, 90.0, 90.0],
-        [51.318, 51.318, 102.166, 97.17, 98.954, 83.29], # suppl. of al and ga
-        [44.886, 67.078, 95.258, 90.0, 90.0, 97.14], # supplement of ga
-        [46.294, 46.294, 94.679, 90.0, 90.0, 97.30], # supplement of ga
-    ]
+    expected = all_expected[i_ref]
 
-    assert len(results) == 26, f"Expected 26 results, got {len(results)}"
+    assert len(results) == 6, f"Expected 6 results for reference {i_ref}"
+    assert len(results) == len(expected)
     for i, (actual, expected_params) in enumerate(zip(results, expected)):
-        print(i)
-        _assert_nearest_setting_matches(
-            actual, expected_params, reference_cell_params,
-            check_distance=(i != 4))  # 3mgd: out of tolerance, exact ties
+      print(i_ref, i)
+      _assert_nearest_setting_matches(
+        actual, expected_params, reference_cell_params)
+
+
+def test_table11_database():
+  """
+  Reproduce table 12 from Andrews, Bernstein, Sauter, 2023.
+
+  Note that often there are multiple settings that fit the reference
+  equally well. Examples could include: 1) Ambiguity between a pair of
+  supplementary angles when the reference angle is 90 deg; 2) Exchanging a
+  with b and alpha with beta when the reference cell is hexagonal. In these
+  cases and when our result did not match the table, we have manually
+  checked the correctness, changed the expected result and added a comment.
+
+  For entry 3t47, ABS have exchanged a with b in their "best matched cell"
+  by S6 angle. By inspection, the setting below (a=36.7, b=41.6) appears
+  closer matched to the reference with a=49.0, b=52.5.
+  """
+  sgs_ucs = [
+    ['C2',   [ 49.021,  52.475,  96.609,  90,  96.53,  90     ]], # 1rgx
+    ['P2',   [ 33.429,  95.775,  33.665,  90, 101.67,  90     ]], # 1r8m
+    ['P1',   [ 40.157,  41.867,  97.795,  91.11, 92.73, 107.18]], # 2fxo
+    ['C222', [ 37.656,  54.197,  95.677,  90,  90,     90     ]], # 4rne
+    ['C2',   [ 57.933,  56.341,  99.721,  90,  98.86,  90     ]], # 3mgd
+    ['C222', [ 40.328,  50.126,  94.237,  90,  90,     90     ]], # 5yo3
+    ['C222', [ 40.218,  60.641,  96.119,  90,  90,     90     ]], # 4gzn
+    ['C2',   [195.72,   37.420,  40.280,  90,  94.66,  90     ]], # 3vvw
+    ['P2',   [ 33.078,  33.621,  99.138,  90,  96.75,  90     ]], # 4bhv
+    ['C2',   [ 54.646,  79.135, 103.244,  90, 102.08,  90     ]], # 3ihu
+    ['C222', [ 36.429,  53.884,  94.219,  90,  90,     90     ]], # 5wou
+    ['C2',   [ 56.616,  40.408,  99.617,  90, 102.28,  90     ]], # 3nhm
+    ['P4',   [ 29.130,  29.130,  94.257,  90,  90,     90     ]], # 5k2l
+    ['P2',   [ 26.152,  94.356,  29.196,  90,  97.19,  90     ]], # 3t47
+    ['P4',   [ 31.376,  31.376,  94.804,  90,  90,     90     ]], # 4ruv
+    ['C2',   [ 86.371,  34.743,  99.839,  90, 101.49,  90     ]], # 5ed9
+    ['C222', [ 32.180,  62.520,  95.760,  90,  90,     90     ]], # 1sip
+    ['C222', [ 62.700,  32.200,  96.100,  90,  90,     90     ]], # 2sam
+    ['C222', [ 62.300,  32.100,  96.300,  90,  90,     90     ]], # 1ytj
+    ['C222', [ 34.790,  73.610,  95.900,  90,  90,     90     ]], # 4hhx
+    ['P222', [ 31.760,  33.552,  94.998,  90,  90,     90     ]], # 3w92
+    ['P3',   [ 33.200,  33.200,  96.040,  90,  90,    120     ]], # 167d
+    ['P4',   [ 31.237,  31.237,  93.848,  90,  90,     90     ]], # 4qeg
+    ['C2',   [200.700,  38.350,  34.100,  90,  91.35,  90     ]], # 2ygg
+    ['P2',   [ 37.966,  95.258,  42.611,  90, 112.58,  90     ]], # 1oz7
+    ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
+  ]
+
+  css = [symmetry(unit_cell=uc, space_group=sg) for sg, uc in sgs_ucs]
+
+  i_ref = 0
+  cs_ref = css[i_ref]
+  reference_cell_params = cs_ref.unit_cell().parameters()
+  results = []
+
+  # Transform all cells to match reference setting
+  for i in range(len(sgs_ucs)):
+    cs_transformed = cs_ref.nearest_setting(css[i])
+    results.append(cs_transformed.unit_cell().parameters())
+
+  expected = [
+    [49.021, 52.475, 96.609, 90.0, 96.53, 90.0],
+    [42.374, 52.020, 95.775, 90.0, 90.0, 89.59], # ga -> 180-ga
+    [48.706, 66.020, 97.795, 90.96, 93.21, 92.50], # supplements of al and ga
+    [37.656, 54.197, 95.677, 90.0, 90.0, 90.0],
+    [57.933, 56.341, 99.721, 90, 98.86, 90], # 3mgd: out of tolerance, exact ties; only lattice checked
+    [40.328, 50.126, 94.237, 90.0, 90.0, 90.0],
+    [40.218, 60.641, 96.119, 90.0, 90.0, 90.0],
+    [54.979, 54.979, 99.633, 86.02, 100.74, 85.78],
+    [47.165, 47.165, 99.138, 94.72, 94.73, 90.93], # supplements of al and ga
+    [54.646, 79.135, 103.244, 90.0, 102.08, 90.0],
+    [36.429, 53.884, 94.219, 90.0, 90.0, 90.0],
+    [56.616, 40.408, 99.617, 90.0, 102.28, 90.0],
+    [41.196, 41.196, 94.257, 90.0, 90.0, 90.0],
+    [36.677, 41.563, 94.356, 90.0, 90.0, 83.65], # 3t47: see note above
+    [44.372, 44.372, 94.804, 90.0, 90.0, 90.0],
+    [46.548, 67.682, 99.839, 97.3, 100.65, 72.27], # supplements of al and ga
+    [35.158, 57.508, 95.760, 90.0, 90.0, 95.69], # supplement of ga
+    [35.242, 57.582, 96.10, 90.0, 90.0, 84.20],
+    [35.042, 57.348, 96.30, 90.0, 90.0, 95.64], # supplement of ga
+    [40.709, 63.858, 95.90, 90.0, 90.0, 80.10],
+    [46.200, 46.200, 94.998, 90.0, 90.0, 93.14], # supplement of ga
+    [33.20, 57.504, 96.040, 90.0, 90.0, 90.0],
+    [44.176, 44.176, 93.848, 90.0, 90.0, 90.0],
+    [51.318, 51.318, 102.166, 97.17, 98.954, 83.29], # suppl. of al and ga
+    [44.886, 67.078, 95.258, 90.0, 90.0, 97.14], # supplement of ga
+    [46.294, 46.294, 94.679, 90.0, 90.0, 97.30], # supplement of ga
+  ]
+
+  assert len(results) == 26, f"Expected 26 results, got {len(results)}"
+  for i, (actual, expected_params) in enumerate(zip(results, expected)):
+    print(i)
+    _assert_nearest_setting_matches(
+      actual, expected_params, reference_cell_params,
+      check_distance=(i != 4))  # 3mgd: out of tolerance, exact ties
 
 
 def test_cell_multiples():
-    """
-    nearest_setting(test_multiples=True) recognises `other` when it is an
-    index-2 super- or subcell of the reference, in any setting.
-    """
-    # Columns are the new basis vectors, in terms of the reference basis
-    # (G_new = S.T G S). The 7 index-2 sublattices: a, b, c doubled; the
-    # three face-diagonal ones; u+v+w even.
-    index2 = [
-        [[2, 0, 0], [0, 1, 0], [0, 0, 1]],
-        [[1, 0, 0], [0, 2, 0], [0, 0, 1]],
-        [[1, 0, 0], [0, 1, 0], [0, 0, 2]],
-        [[1, 1, 0], [1, -1, 0], [0, 0, 1]],
-        [[1, 1, 0], [0, 0, 1], [1, -1, 0]],
-        [[0, 1, 0], [1, 0, 1], [-1, 0, 1]],
-        [[1, 0, 2], [1, 1, 0], [0, 1, 0]],
-    ]
-    # Non-trivial unimodular reindexings, applied to the multiple's basis.
-    reindex = [
-        np.eye(3),
-        [[1, 1, 0], [0, 1, 0], [0, 0, 1]],
-        [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
-        [[1, 0, 1], [0, 1, 1], [0, 0, -1]],
-    ]
-    for ref_params in [(10, 11, 12, 90, 90, 90), (10.3, 11.7, 13.1, 82, 95, 101)]:
-        ref = symmetry(unit_cell=ref_params, space_group='P1')
-        B = np.array(ref.unit_cell().orthogonalization_matrix()).reshape(3, 3)
-        G = B.T @ B
-        for i, S in enumerate(index2):
-            S = np.array(S, dtype=float)
-            for name, T in [('super', S), ('sub', np.linalg.inv(S))]:
-                U = np.array(reindex[i % len(reindex)], dtype=float)
-                Gn = (T @ U).T @ G @ (T @ U)
-                other = symmetry(
-                    unit_cell=uctbx.unit_cell(
-                        metrical_matrix=(Gn[0, 0], Gn[1, 1], Gn[2, 2],
-                                       Gn[0, 1], Gn[0, 2], Gn[1, 2])),
-                    space_group='P1')
-                result = ref.nearest_setting(other, test_multiples=True)
-                assert ref.unit_cell().is_similar_to(
-                    result.unit_cell(), 0.001, 0.01), \
-                    (ref_params, name, S.astype(int).tolist(),
-                     result.unit_cell().parameters())
+  """
+  nearest_setting(test_multiples=True) recognises `other` when it is an
+  index-2 super- or subcell of the reference, in any setting.
+  """
+  # Columns are the new basis vectors, in terms of the reference basis
+  # (G_new = S.T G S). The 7 index-2 sublattices: a, b, c doubled; the
+  # three face-diagonal ones; u+v+w even.
+  index2 = [
+    [[2, 0, 0], [0, 1, 0], [0, 0, 1]],
+    [[1, 0, 0], [0, 2, 0], [0, 0, 1]],
+    [[1, 0, 0], [0, 1, 0], [0, 0, 2]],
+    [[1, 1, 0], [1, -1, 0], [0, 0, 1]],
+    [[1, 1, 0], [0, 0, 1], [1, -1, 0]],
+    [[0, 1, 0], [1, 0, 1], [-1, 0, 1]],
+    [[1, 0, 2], [1, 1, 0], [0, 1, 0]],
+  ]
+  # Non-trivial unimodular reindexings, applied to the multiple's basis.
+  reindex = [
+    np.eye(3),
+    [[1, 1, 0], [0, 1, 0], [0, 0, 1]],
+    [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+    [[1, 0, 1], [0, 1, 1], [0, 0, -1]],
+  ]
+  for ref_params in [(10, 11, 12, 90, 90, 90), (10.3, 11.7, 13.1, 82, 95, 101)]:
+    ref = symmetry(unit_cell=ref_params, space_group='P1')
+    B = np.array(ref.unit_cell().orthogonalization_matrix()).reshape(3, 3)
+    G = B.T @ B
+    for i, S in enumerate(index2):
+      S = np.array(S, dtype=float)
+      for name, T in [('super', S), ('sub', np.linalg.inv(S))]:
+        U = np.array(reindex[i % len(reindex)], dtype=float)
+        Gn = (T @ U).T @ G @ (T @ U)
+        other = symmetry(
+          unit_cell=uctbx.unit_cell(
+            metrical_matrix=(Gn[0, 0], Gn[1, 1], Gn[2, 2],
+                             Gn[0, 1], Gn[0, 2], Gn[1, 2])),
+          space_group='P1')
+        result = ref.nearest_setting(other, test_multiples=True)
+        assert ref.unit_cell().is_similar_to(
+          result.unit_cell(), 0.001, 0.01), \
+          (ref_params, name, S.astype(int).tolist(),
+           result.unit_cell().parameters())
 
-    ref = symmetry(unit_cell=(10.3, 11.7, 13.1, 82, 95, 101), space_group='P1')
-    doubled = symmetry(unit_cell=(20.6, 11.7, 13.1, 82, 95, 101),
-                       space_group='P1')
-    result = ref.nearest_setting(doubled, test_multiples=False)
-    assert not ref.unit_cell().is_similar_to(result.unit_cell(), 0.001, 0.01)
+  ref = symmetry(unit_cell=(10.3, 11.7, 13.1, 82, 95, 101), space_group='P1')
+  doubled = symmetry(unit_cell=(20.6, 11.7, 13.1, 82, 95, 101),
+                     space_group='P1')
+  result = ref.nearest_setting(doubled, test_multiples=False)
+  assert not ref.unit_cell().is_similar_to(result.unit_cell(), 0.001, 0.01)
 
 def test_change_of_basis_op_to_nearest_setting():
-    """
-    Test the new change_of_basis_op_to_nearest_setting method.
+  """
+  Test the new change_of_basis_op_to_nearest_setting method.
 
-    This test verifies that:
-    1. The method returns a valid change-of-basis operator
-    2. The operator can be inspected via as_xyz()
-    3. Applying the operator gives the same result as nearest_setting()
-    """
-    # Use a simple example from the A2A test
-    cells = [
-        [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
-        [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
-    ]
-    sgs = ['C2', 'P2']
+  This test verifies that:
+  1. The method returns a valid change-of-basis operator
+  2. The operator can be inspected via as_xyz()
+  3. Applying the operator gives the same result as nearest_setting()
+  """
+  # Use a simple example from the A2A test
+  cells = [
+    [39.741, 183.767, 140.649, 90.0, 90.0, 90.0],
+    [40.160, 142.899, 92.417, 90.0, 102.480, 90.0],
+  ]
+  sgs = ['C2', 'P2']
 
-    cs_ref = symmetry(unit_cell=cells[0], space_group=sgs[0])
-    cs_test = symmetry(unit_cell=cells[1], space_group=sgs[1])
+  cs_ref = symmetry(unit_cell=cells[0], space_group=sgs[0])
+  cs_test = symmetry(unit_cell=cells[1], space_group=sgs[1])
 
-    # Get the change-of-basis operator
-    cb_op = cs_ref.change_of_basis_op_to_nearest_setting(cs_test)
+  # Get the change-of-basis operator
+  cb_op = cs_ref.change_of_basis_op_to_nearest_setting(cs_test)
 
-    # Check that we got a change-of-basis operator
-    assert cb_op is not None
+  # Check that we got a change-of-basis operator
+  assert cb_op is not None
 
-    # Inspect the operator via as_xyz()
-    xyz_str = cb_op.as_xyz()
-    print(f"\nChange-of-basis operator as_xyz(): {xyz_str}")
+  # Inspect the operator via as_xyz()
+  xyz_str = cb_op.as_xyz()
+  print(f"\nChange-of-basis operator as_xyz(): {xyz_str}")
 
-    # Verify it's a valid transformation (should be a string with commas)
-    assert isinstance(xyz_str, str)
-    assert ',' in xyz_str
+  # Verify it's a valid transformation (should be a string with commas)
+  assert isinstance(xyz_str, str)
+  assert ',' in xyz_str
 
-    # Apply the operator manually and compare to nearest_setting()
-    # The operator should be applied directly to other, not to its minimum cell
-    transformed_uc = cs_test.unit_cell().change_basis(cb_op)
+  # Apply the operator manually and compare to nearest_setting()
+  # The operator should be applied directly to other, not to its minimum cell
+  transformed_uc = cs_test.unit_cell().change_basis(cb_op)
 
-    # Get the result from nearest_setting for comparison
-    cs_nearest = cs_ref.nearest_setting(cs_test)
-    nearest_uc = cs_nearest.unit_cell()
+  # Get the result from nearest_setting for comparison
+  cs_nearest = cs_ref.nearest_setting(cs_test)
+  nearest_uc = cs_nearest.unit_cell()
 
-    # The unit cells should match
-    print(f"Transformed via cb_op: {transformed_uc.parameters()}")
-    print(f"Transformed via nearest_setting: {nearest_uc.parameters()}")
+  # The unit cells should match
+  print(f"Transformed via cb_op: {transformed_uc.parameters()}")
+  print(f"Transformed via nearest_setting: {nearest_uc.parameters()}")
+  np.testing.assert_allclose(
+    transformed_uc.parameters(),
+    nearest_uc.parameters(),
+    rtol=1e-6
+  )
+
+  print("change_of_basis_op_to_nearest_setting test passed!")
+
+  # Test case 2: Simple axis swap
+  # ref: (5, 6, 7, 90, 90, 90)
+  # test: (6, 5, 7, 90, 90, 90) - a and b swapped
+  # There are 4 equally valid cb_ops that all have det=1 and transform
+  # test to match ref. The algorithm cycles through them deterministically.
+  cs_ref2 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')
+  cs_test2 = symmetry(unit_cell=(6, 5, 7, 90, 90, 90), space_group='P1')
+
+  # Collect the cb_ops from multiple calls to see the cycling behavior
+  valid_cb_ops = ["-y,-x,-z", "-y,x,z", "y,-x,z", "y,x,-z"]
+  observed_cb_ops = []
+
+  for i in range(4):
+    cb_op2 = cs_ref2.change_of_basis_op_to_nearest_setting(cs_test2)
+    xyz_str2 = cb_op2.as_xyz()
+    observed_cb_ops.append(xyz_str2)
+
+    # Each should be one of the valid options
+    assert xyz_str2 in valid_cb_ops, \
+      f"Iteration {i}: Expected one of {valid_cb_ops}, got '{xyz_str2}'"
+
+    # Verify transformation works correctly
+    transformed_uc2 = cs_test2.unit_cell().change_basis(cb_op2)
+    cs_nearest2 = cs_ref2.nearest_setting(cs_test2)
+    nearest_uc2 = cs_nearest2.unit_cell()
+
     np.testing.assert_allclose(
-        transformed_uc.parameters(),
-        nearest_uc.parameters(),
-        rtol=1e-6
+      transformed_uc2.parameters(),
+      nearest_uc2.parameters(),
+      rtol=1e-6
     )
 
-    print("change_of_basis_op_to_nearest_setting test passed!")
+  assert len(set(observed_cb_ops)) >= 2, "tie cycling not observed"
 
-    # Test case 2: Simple axis swap
-    # ref: (5, 6, 7, 90, 90, 90)
-    # test: (6, 5, 7, 90, 90, 90) - a and b swapped
-    # There are 4 equally valid cb_ops that all have det=1 and transform
-    # test to match ref. The algorithm cycles through them deterministically.
-    cs_ref2 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')
-    cs_test2 = symmetry(unit_cell=(6, 5, 7, 90, 90, 90), space_group='P1')
+  print(f"\nTest case 2 - axis swap:")
+  print(f"  Reference: {cs_ref2.unit_cell().parameters()[:3]}")
+  print(f"  Test:      {cs_test2.unit_cell().parameters()[:3]}")
+  print(f"  Valid cb_ops (all det=1): {valid_cb_ops}")
+  print(f"  Observed cycling: {observed_cb_ops}")
+  print(f"  All transformations verified!")
 
-    # Collect the cb_ops from multiple calls to see the cycling behavior
-    valid_cb_ops = ["-y,-x,-z", "-y,x,z", "y,-x,z", "y,x,-z"]
-    observed_cb_ops = []
+  print("\nAll change_of_basis_op_to_nearest_setting tests passed!")
 
-    for i in range(4):
-        cb_op2 = cs_ref2.change_of_basis_op_to_nearest_setting(cs_test2)
-        xyz_str2 = cb_op2.as_xyz()
-        observed_cb_ops.append(xyz_str2)
+  # Test case 3: Verify has_nearer_setting returns False when identity is among tied settings
+  cs_ref3 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')
+  cs_test3 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')  # Already matching
 
-        # Each should be one of the valid options
-        assert xyz_str2 in valid_cb_ops, \
-            f"Iteration {i}: Expected one of {valid_cb_ops}, got '{xyz_str2}'"
+  has_nearer = cs_ref3.has_nearer_setting(cs_test3)
+  print(f"\nTest case 3 - identity setting:")
+  print(f"  Reference: {cs_ref3.unit_cell().parameters()[:3]}")
+  print(f"  Test:      {cs_test3.unit_cell().parameters()[:3]}")
+  print(f"  has_nearer_setting: {has_nearer}")
+  assert not has_nearer, "Should return False when current setting is already optimal"
 
-        # Verify transformation works correctly
-        transformed_uc2 = cs_test2.unit_cell().change_basis(cb_op2)
-        cs_nearest2 = cs_ref2.nearest_setting(cs_test2)
-        nearest_uc2 = cs_nearest2.unit_cell()
+  # Also test with the axis swap case - should still prefer identity
+  cs_test4 = symmetry(unit_cell=(6, 5, 7, 90, 90, 90), space_group='P1')
+  cb_op_first = cs_ref3.change_of_basis_op_to_nearest_setting(cs_test4)
+  print(f"\nTest case 4 - axis swap with identity preference:")
+  print(f"  First call cb_op (should prefer identity if tied): {cb_op_first.as_xyz()}")
+  # Note: This won't be identity since (6,5,7) != (5,6,7), but we're testing the preference logic
 
-        np.testing.assert_allclose(
-            transformed_uc2.parameters(),
-            nearest_uc2.parameters(),
-            rtol=1e-6
-        )
-
-    assert len(set(observed_cb_ops)) >= 2, "tie cycling not observed"
-
-    print(f"\nTest case 2 - axis swap:")
-    print(f"  Reference: {cs_ref2.unit_cell().parameters()[:3]}")
-    print(f"  Test:      {cs_test2.unit_cell().parameters()[:3]}")
-    print(f"  Valid cb_ops (all det=1): {valid_cb_ops}")
-    print(f"  Observed cycling: {observed_cb_ops}")
-    print(f"  All transformations verified!")
-
-    print("\nAll change_of_basis_op_to_nearest_setting tests passed!")
-
-    # Test case 3: Verify has_nearer_setting returns False when identity is among tied settings
-    cs_ref3 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')
-    cs_test3 = symmetry(unit_cell=(5, 6, 7, 90, 90, 90), space_group='P1')  # Already matching
-
-    has_nearer = cs_ref3.has_nearer_setting(cs_test3)
-    print(f"\nTest case 3 - identity setting:")
-    print(f"  Reference: {cs_ref3.unit_cell().parameters()[:3]}")
-    print(f"  Test:      {cs_test3.unit_cell().parameters()[:3]}")
-    print(f"  has_nearer_setting: {has_nearer}")
-    assert not has_nearer, "Should return False when current setting is already optimal"
-
-    # Also test with the axis swap case - should still prefer identity
-    cs_test4 = symmetry(unit_cell=(6, 5, 7, 90, 90, 90), space_group='P1')
-    cb_op_first = cs_ref3.change_of_basis_op_to_nearest_setting(cs_test4)
-    print(f"\nTest case 4 - axis swap with identity preference:")
-    print(f"  First call cb_op (should prefer identity if tied): {cb_op_first.as_xyz()}")
-    # Note: This won't be identity since (6,5,7) != (5,6,7), but we're testing the preference logic
-
-    print("\nAll has_nearer_setting tests passed!")
+  print("\nAll has_nearer_setting tests passed!")
 
 
 def test_search_nearest_cell_matches_direct_computation():
-    """
-    Ground-truth check for cctbx.search_nearest_cell.run() against a
-    synthetic format-1 database. The expected per-row distances are
-    computed independently: reduce each row to its minimum cell and take the
-    minimum cell_distance to any of the query's nearly-reduced settings --
-    exactly the quantity run() reports as "Distance".
-    """
-    import os, tempfile
-    from cctbx.command_line import search_nearest_cell
+  """
+  Ground-truth check for cctbx.search_nearest_cell.run() against a
+  synthetic format-1 database. The expected per-row distances are
+  computed independently: reduce each row to its minimum cell and take the
+  minimum cell_distance to any of the query's nearly-reduced settings --
+  exactly the quantity run() reports as "Distance".
+  """
+  import os, tempfile
+  from cctbx.command_line import search_nearest_cell
 
-    # Table 12's cells (test_table11_database) plus a few cells from the
-    # a2a/pla2 tables, for a synthetic database spanning several space
-    # groups.
-    sgs_ucs = [
-        ['C2',   [ 49.021,  52.475,  96.609,  90,  96.53,  90     ]], # 1rgx
-        ['P2',   [ 33.429,  95.775,  33.665,  90, 101.67,  90     ]], # 1r8m
-        ['P1',   [ 40.157,  41.867,  97.795,  91.11, 92.73, 107.18]], # 2fxo
-        ['C222', [ 37.656,  54.197,  95.677,  90,  90,     90     ]], # 4rne
-        ['C2',   [ 57.933,  56.341,  99.721,  90,  98.86,  90     ]], # 3mgd
-        ['C222', [ 40.328,  50.126,  94.237,  90,  90,     90     ]], # 5yo3
-        ['C222', [ 40.218,  60.641,  96.119,  90,  90,     90     ]], # 4gzn
-        ['C2',   [195.72,   37.420,  40.280,  90,  94.66,  90     ]], # 3vvw
-        ['P2',   [ 33.078,  33.621,  99.138,  90,  96.75,  90     ]], # 4bhv
-        ['C2',   [ 54.646,  79.135, 103.244,  90, 102.08,  90     ]], # 3ihu
-        ['C222', [ 36.429,  53.884,  94.219,  90,  90,     90     ]], # 5wou
-        ['C2',   [ 56.616,  40.408,  99.617,  90, 102.28,  90     ]], # 3nhm
-        ['P4',   [ 29.130,  29.130,  94.257,  90,  90,     90     ]], # 5k2l
-        ['P2',   [ 26.152,  94.356,  29.196,  90,  97.19,  90     ]], # 3t47
-        ['P4',   [ 31.376,  31.376,  94.804,  90,  90,     90     ]], # 4ruv
-        ['C2',   [ 86.371,  34.743,  99.839,  90, 101.49,  90     ]], # 5ed9
-        ['C222', [ 32.180,  62.520,  95.760,  90,  90,     90     ]], # 1sip
-        ['C222', [ 62.700,  32.200,  96.100,  90,  90,     90     ]], # 2sam
-        ['C222', [ 62.300,  32.100,  96.300,  90,  90,     90     ]], # 1ytj
-        ['C222', [ 34.790,  73.610,  95.900,  90,  90,     90     ]], # 4hhx
-        ['P222', [ 31.760,  33.552,  94.998,  90,  90,     90     ]], # 3w92
-        ['P3',   [ 33.200,  33.200,  96.040,  90,  90,    120     ]], # 167d
-        ['P4',   [ 31.237,  31.237,  93.848,  90,  90,     90     ]], # 4qeg
-        ['C2',   [200.700,  38.350,  34.100,  90,  91.35,  90     ]], # 2ygg
-        ['P2',   [ 37.966,  95.258,  42.611,  90, 112.58,  90     ]], # 1oz7
-        ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
-        ['C2',   [ 39.741, 183.767, 140.649,  90,  90,      90    ]], # a2a
-        ['P2',   [ 40.160, 142.899,  92.417,  90, 102.480,  90    ]], # a2a
-        ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2
-        ['C2',   [ 80.95,   80.57,   57.1,    90,  90.35,   90    ]], # pla2
-    ]
-    # Last row: the query's lattice in another setting (a, c swapped: A2).
-    cs_reset = symmetry(unit_cell=sgs_ucs[0][1], space_group=sgs_ucs[0][0]
-                        ).change_basis("c,b,-a")
-    sgs_ucs.append([str(cs_reset.space_group_info()),
-                    list(cs_reset.unit_cell().parameters())])
+  # Table 12's cells (test_table11_database) plus a few cells from the
+  # a2a/pla2 tables, for a synthetic database spanning several space
+  # groups.
+  sgs_ucs = [
+    ['C2',   [ 49.021,  52.475,  96.609,  90,  96.53,  90     ]], # 1rgx
+    ['P2',   [ 33.429,  95.775,  33.665,  90, 101.67,  90     ]], # 1r8m
+    ['P1',   [ 40.157,  41.867,  97.795,  91.11, 92.73, 107.18]], # 2fxo
+    ['C222', [ 37.656,  54.197,  95.677,  90,  90,     90     ]], # 4rne
+    ['C2',   [ 57.933,  56.341,  99.721,  90,  98.86,  90     ]], # 3mgd
+    ['C222', [ 40.328,  50.126,  94.237,  90,  90,     90     ]], # 5yo3
+    ['C222', [ 40.218,  60.641,  96.119,  90,  90,     90     ]], # 4gzn
+    ['C2',   [195.72,   37.420,  40.280,  90,  94.66,  90     ]], # 3vvw
+    ['P2',   [ 33.078,  33.621,  99.138,  90,  96.75,  90     ]], # 4bhv
+    ['C2',   [ 54.646,  79.135, 103.244,  90, 102.08,  90     ]], # 3ihu
+    ['C222', [ 36.429,  53.884,  94.219,  90,  90,     90     ]], # 5wou
+    ['C2',   [ 56.616,  40.408,  99.617,  90, 102.28,  90     ]], # 3nhm
+    ['P4',   [ 29.130,  29.130,  94.257,  90,  90,     90     ]], # 5k2l
+    ['P2',   [ 26.152,  94.356,  29.196,  90,  97.19,  90     ]], # 3t47
+    ['P4',   [ 31.376,  31.376,  94.804,  90,  90,     90     ]], # 4ruv
+    ['C2',   [ 86.371,  34.743,  99.839,  90, 101.49,  90     ]], # 5ed9
+    ['C222', [ 32.180,  62.520,  95.760,  90,  90,     90     ]], # 1sip
+    ['C222', [ 62.700,  32.200,  96.100,  90,  90,     90     ]], # 2sam
+    ['C222', [ 62.300,  32.100,  96.300,  90,  90,     90     ]], # 1ytj
+    ['C222', [ 34.790,  73.610,  95.900,  90,  90,     90     ]], # 4hhx
+    ['P222', [ 31.760,  33.552,  94.998,  90,  90,     90     ]], # 3w92
+    ['P3',   [ 33.200,  33.200,  96.040,  90,  90,    120     ]], # 167d
+    ['P4',   [ 31.237,  31.237,  93.848,  90,  90,     90     ]], # 4qeg
+    ['C2',   [200.700,  38.350,  34.100,  90,  91.35,  90     ]], # 2ygg
+    ['P2',   [ 37.966,  95.258,  42.611,  90, 112.58,  90     ]], # 1oz7
+    ['P222', [ 30.584,  34.753,  94.679,  90,  90,     90     ]], # 6nfs
+    ['C2',   [ 39.741, 183.767, 140.649,  90,  90,      90    ]], # a2a
+    ['P2',   [ 40.160, 142.899,  92.417,  90, 102.480,  90    ]], # a2a
+    ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2
+    ['C2',   [ 80.95,   80.57,   57.1,    90,  90.35,   90    ]], # pla2
+  ]
+  # Last row: the query's lattice in another setting (a, c swapped: A2).
+  cs_reset = symmetry(unit_cell=sgs_ucs[0][1], space_group=sgs_ucs[0][0]
+                      ).change_basis("c,b,-a")
+  sgs_ucs.append([str(cs_reset.space_group_info()),
+                  list(cs_reset.unit_cell().parameters())])
 
-    pdb_ids = [f"synt{i:03d}" for i in range(len(sgs_ucs))]
+  pdb_ids = [f"synt{i:03d}" for i in range(len(sgs_ucs))]
 
-    # Ground truth, computed independently of both write_cells_csv and
-    # search_nearest_cell.run(): the query is row 0's own cell/space group,
-    # so it should be its own nearest match at ~0 distance.
-    query_sg, query_uc = sgs_ucs[0]
-    cs_ref = symmetry(unit_cell=query_uc, space_group=query_sg)
-    settings = cs_ref.near_minimum_settings(
-        length_tolerance=0.03, angle_tolerance=3.0, test_multiples=False)
-    query_settings = [s['cell'] for s in settings]
+  # Ground truth, computed independently of both write_cells_csv and
+  # search_nearest_cell.run(): the query is row 0's own cell/space group,
+  # so it should be its own nearest match at ~0 distance.
+  query_sg, query_uc = sgs_ucs[0]
+  cs_ref = symmetry(unit_cell=query_uc, space_group=query_sg)
+  settings = cs_ref.near_minimum_settings(
+    length_tolerance=0.03, angle_tolerance=3.0, test_multiples=False)
+  query_settings = [s['cell'] for s in settings]
 
-    expected_dist = {}
-    lines = ["# cctbx pdb_cells format 1", "# rcsb_release_cutoff 2026-01-01",
-             "pdb_id,a,b,c,alpha,beta,gamma,space_group,min_a,min_b,min_c,"
-             "min_alpha,min_beta,min_gamma"]
-    for pdb_id, (sg, uc) in zip(pdb_ids, sgs_ucs):
-        cs_row = symmetry(unit_cell=uc, space_group=sg)
-        cb_to_min = cs_row.change_of_basis_op_to_minimum_cell()
-        uc_min = cs_row.unit_cell().change_basis(cb_to_min).parameters()
-        expected_dist[pdb_id] = min(
-            cell_distance(uc_min, s) for s in query_settings)
-        lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg]
-                              + ["%.3f" % x for x in uc_min]))
-    fd, csv_path = tempfile.mkstemp(suffix=".csv")
-    os.close(fd)
-    with open(csv_path, "w") as f:
-        f.write("\n".join(lines) + "\n")
+  expected_dist = {}
+  lines = ["# cctbx pdb_cells format 1", "# rcsb_release_cutoff 2026-01-01",
+           "pdb_id,a,b,c,alpha,beta,gamma,space_group,min_a,min_b,min_c,"
+           "min_alpha,min_beta,min_gamma"]
+  for pdb_id, (sg, uc) in zip(pdb_ids, sgs_ucs):
+    cs_row = symmetry(unit_cell=uc, space_group=sg)
+    cb_to_min = cs_row.change_of_basis_op_to_minimum_cell()
+    uc_min = cs_row.unit_cell().change_basis(cb_to_min).parameters()
+    expected_dist[pdb_id] = min(
+      cell_distance(uc_min, s) for s in query_settings)
+    lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg]
+                          + ["%.3f" % x for x in uc_min]))
+  fd, csv_path = tempfile.mkstemp(suffix=".csv")
+  os.close(fd)
+  with open(csv_path, "w") as f:
+    f.write("\n".join(lines) + "\n")
 
-    best_pdb_id = min(expected_dist, key=expected_dist.get)
-    assert best_pdb_id == pdb_ids[0], \
-        "query cell (synt000) should be its own nearest match"
-    assert expected_dist[pdb_ids[0]] < 1e-6
+  best_pdb_id = min(expected_dist, key=expected_dist.get)
+  assert best_pdb_id == pdb_ids[0], \
+    "query cell (synt000) should be its own nearest match"
+  assert expected_dist[pdb_ids[0]] < 1e-6
 
-    query_args = [
-        "unit_cell=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f" % tuple(query_uc),
-        "space_group=%s" % query_sg,
-        "data_file=%s" % csv_path,
-        "n_results=%d" % len(sgs_ucs),
-    ]
-    run_out = io.StringIO()
-    search_nearest_cell.run(query_args, out=run_out)
-    os.remove(csv_path)
-    out_lines = run_out.getvalue().splitlines()
-    assert "RCSB release cutoff 2026-01-01" in run_out.getvalue()
+  query_args = [
+    "unit_cell=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f" % tuple(query_uc),
+    "space_group=%s" % query_sg,
+    "data_file=%s" % csv_path,
+    "n_results=%d" % len(sgs_ucs),
+  ]
+  run_out = io.StringIO()
+  search_nearest_cell.run(query_args, out=run_out)
+  os.remove(csv_path)
+  out_lines = run_out.getvalue().splitlines()
+  assert "RCSB release cutoff 2026-01-01" in run_out.getvalue()
 
-    header_idx = next(i for i, line in enumerate(out_lines) if line.startswith("Rank"))
-    data_lines = [l for l in out_lines[header_idx + 1:] if l.strip()]
-    assert len(data_lines) > 0
+  header_idx = next(i for i, line in enumerate(out_lines) if line.startswith("Rank"))
+  data_lines = [l for l in out_lines[header_idx + 1:] if l.strip()]
+  assert len(data_lines) > 0
 
-    actual = []
-    for line in data_lines:
-        tok = line.split()
-        actual.append((tok[1], float(tok[2])))
+  actual = []
+  for line in data_lines:
+    tok = line.split()
+    actual.append((tok[1], float(tok[2])))
 
-    # Top hit: the query's own cell/space group (or its re-set copy, which ties
-    # with it), at ~0 distance.
-    rank1_pdb, rank1_dist = actual[0]
-    assert rank1_pdb in (pdb_ids[0], pdb_ids[-1]), \
-        f"expected top hit {pdb_ids[0]}, got {rank1_pdb}"
-    assert rank1_dist < 1e-3, \
-        f"expected ~0 distance for exact match, got {rank1_dist}"
+  # Top hit: the query's own cell/space group (or its re-set copy, which ties
+  # with it), at ~0 distance.
+  rank1_pdb, rank1_dist = actual[0]
+  assert rank1_pdb in (pdb_ids[0], pdb_ids[-1]), \
+    f"expected top hit {pdb_ids[0]}, got {rank1_pdb}"
+  assert rank1_dist < 1e-3, \
+    f"expected ~0 distance for exact match, got {rank1_dist}"
 
-    # The re-set row must match at ~0, flagged as reindexed, and be displayed
-    # in the query's setting.
-    tok = next(l.split() for l in data_lines if l.split()[1] == pdb_ids[-1])
-    assert float(tok[2]) < 1e-3 and tok[-1] == "yes"
-    assert max(abs(float(x) - y) for x, y in zip(tok[3:9], query_uc)) < 0.01
+  # The re-set row must match at ~0, flagged as reindexed, and be displayed
+  # in the query's setting.
+  tok = next(l.split() for l in data_lines if l.split()[1] == pdb_ids[-1])
+  assert float(tok[2]) < 1e-3 and tok[-1] == "yes"
+  assert max(abs(float(x) - y) for x, y in zip(tok[3:9], query_uc)) < 0.01
 
-    # Sane ranking: non-decreasing distance, every reported row present
-    # (n_results covers the whole synthetic table), and every reported
-    # row's printed distance agrees with the independently computed ground
-    # truth (matched by pdb code, not position -- exact ties among returned
-    # rows are not required to break in any particular order).
-    dists = [d for _, d in actual]
-    assert dists == sorted(dists), "run() output is not sorted by distance"
-    actual_order = [p for p, _ in actual]
-    assert set(actual_order) == set(pdb_ids)
-    for pdb_id, dist in actual:
-        assert abs(dist - expected_dist[pdb_id]) < 1e-3, \
-            f"{pdb_id}: run() reported {dist}, expected {expected_dist[pdb_id]}"
+  # Sane ranking: non-decreasing distance, every reported row present
+  # (n_results covers the whole synthetic table), and every reported
+  # row's printed distance agrees with the independently computed ground
+  # truth (matched by pdb code, not position -- exact ties among returned
+  # rows are not required to break in any particular order).
+  dists = [d for _, d in actual]
+  assert dists == sorted(dists), "run() output is not sorted by distance"
+  actual_order = [p for p, _ in actual]
+  assert set(actual_order) == set(pdb_ids)
+  for pdb_id, dist in actual:
+    assert abs(dist - expected_dist[pdb_id]) < 1e-3, \
+      f"{pdb_id}: run() reported {dist}, expected {expected_dist[pdb_id]}"
 
-    print("search_nearest_cell.run() ranking matches independent "
-          f"ground-truth computation for {len(sgs_ucs)} synthetic rows "
-          f"(top hit: {rank1_pdb} at distance {rank1_dist:.6f})")
+  print("search_nearest_cell.run() ranking matches independent "
+        f"ground-truth computation for {len(sgs_ucs)} synthetic rows "
+        f"(top hit: {rank1_pdb} at distance {rank1_dist:.6f})")
 
 
 def test_p3_paper_oracle():
-    """Distances from Andrews & Bernstein, Acta Cryst. (2026) A82, 128-131."""
-    cells = [(10, 10, 10, 90, 90, 90), (10, 10, 10, 90, 90, 91),
-             (10, 10, 10.1, 90, 90, 90)]
-    d = [round(cell_distance(cells[i], cells[j]), 3)
-         for i, j in ((0, 1), (0, 2), (1, 2))]
-    assert d == [0.175, 0.100, 0.202], d
-    print("P3 distances match the paper's oracle")
+  """Distances from Andrews & Bernstein, Acta Cryst. (2026) A82, 128-131."""
+  cells = [(10, 10, 10, 90, 90, 90), (10, 10, 10, 90, 90, 91),
+           (10, 10, 10.1, 90, 90, 90)]
+  d = [round(cell_distance(cells[i], cells[j]), 3)
+       for i, j in ((0, 1), (0, 2), (1, 2))]
+  assert d == [0.175, 0.100, 0.202], d
+  print("P3 distances match the paper's oracle")
 
 
 if __name__ == '__main__':
-    test_a2a_abs_2023()
-    test_pla2_abs_2023()
-    test_table11_database()
-    test_cell_multiples()
-    test_change_of_basis_op_to_nearest_setting()
-    test_search_nearest_cell_matches_direct_computation()
-    test_p3_paper_oracle()
-    print("ok")
+  test_a2a_abs_2023()
+  test_pla2_abs_2023()
+  test_table11_database()
+  test_cell_multiples()
+  test_change_of_basis_op_to_nearest_setting()
+  test_search_nearest_cell_matches_direct_computation()
+  test_p3_paper_oracle()
+  print("ok")
