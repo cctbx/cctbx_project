@@ -4,6 +4,53 @@ from mmtbx.command_line import plan_sad_experiment
 from libtbx.test_utils import approx_equal, Exception_expected
 from libtbx.utils import null_out, Sorry
 
+def exercise_large_i_over_sigma():
+  # An I/sigma of 999 or more, given or from max_i_over_sigma, gives predictions
+  base_args = [
+    "resolution=2.2",
+    "atom_type=Se",
+    "residues=300",
+    "wavelength=0.9794",
+    "include_weak_anomalous_scattering=False",
+    "sites=12",
+  ]
+  for extra_args in (["i_over_sigma=999"], ["i_over_sigma=1000"],
+      ["max_i_over_sigma=2000", "min_cc_ano=0.99"]):
+    result = plan_sad_experiment.run(args=base_args+extra_args, out=null_out())
+    assert len(result.table_rows) == len(result.dmin_ranges) > 0, extra_args
+
+def exercise_missed_target_note():
+  # The note on a missed target names a given I/sigma, and works without
+  # max_i_over_sigma
+  from six.moves import cStringIO as StringIO
+  base_args = [
+    "resolution=2.2",
+    "atom_type=Se",
+    "residues=300",
+    "wavelength=0.9794",
+    "include_weak_anomalous_scattering=False",
+    ]
+  for extra_args, expected in (
+      (["sites=12", "i_over_sigma=2"],
+        "not achievable with I/sigma of 2\nfor resolutions of  2.20 A and lower.\n"),
+      (["sites=12", "i_over_sigma=2", "max_i_over_sigma=None"],
+        "not achievable with I/sigma of 2\n"),
+      (["sites=1", "max_i_over_sigma=None"],
+        "not achievable with tested I/sigma\nfor resolutions of  5.00 A and"
+        " lower. I/sigma shown achieves about  95% of \nmaximum anomalous"
+        " signal.\n"),
+      (["sites=12"],
+        "not achievable with tested I/sigma (up to 100 )\nfor resolutions of"
+        "  2.20 A and lower. I/sigma shown is value of max_i_over_sigma.\n"),
+      ):
+    out = StringIO()
+    result = plan_sad_experiment.run(args=base_args + extra_args, out=out)
+    assert result.missed_target_resolutions, extra_args
+    text = out.getvalue()
+    assert text.find(expected) > -1, (extra_args, text)
+    if "i_over_sigma=2" in extra_args:
+      assert text.find("shown is value of max_i_over_sigma") < 0, extra_args
+
 def exercise():
   # Generic SeMet protein (actually Rv0577)
   args = [
@@ -70,5 +117,7 @@ FVNQHLCGSHLVEALYLVCGERGFFYTPKA
     raise Exception_expected
 
 if (__name__ == "__main__"):
+  exercise_large_i_over_sigma()
+  exercise_missed_target_note()
   exercise()
   print("OK")
