@@ -422,6 +422,13 @@ Inputs: Model file (PDB, mmCIF)
       self.distance_model = None
 
     if self.params.input_files.pae_file and \
+       self.params.process_predicted_model.split_model_by_compact_regions \
+       and not os.path.isfile(self.params.input_files.pae_file):
+      # the PAE matrix would be used to split the model into domains
+      raise Sorry("The PAE file '%s' is missing or is not a file" %(
+        self.params.input_files.pae_file))
+
+    if self.params.input_files.pae_file and \
        os.path.isfile(self.params.input_files.pae_file):
       from mmtbx.domains_from_pae import parse_pae_file
       self.pae_matrix = parse_pae_file(self.params.input_files.pae_file)

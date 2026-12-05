@@ -377,6 +377,45 @@ def tst_05():
   assert "Minimum_domain_length" in log.getvalue()
   assert "Minimum_domain_length" not in stdout.getvalue()
 
+def run_program_for_domains(extra_args, model = pae_model_file):
+  """ Run the program on a model with extra_args. Return the number of
+  residues in each chain of the processed model. """
+  from io import StringIO
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import process_predicted_model as run
+  args = ("%s minimum_domain_length=10 minimum_sequential_residues=5 "
+    "pae_power=1 pae_cutoff=5 pae_graph_resolution=0.5 "
+    "write_files=False" %(model)).split()
+  pp = run_program(program_class=run.Program, args=args + extra_args,
+    logger=StringIO())
+  m = pp.processed_model
+  return [m.apply_selection_string("chain '%s'" %(chain_id)).overall_counts(
+    ).n_residues for chain_id in m.chain_ids()]
+
+def tst_06():
+  """ A PAE file that is named but is not there (or is a directory) stops
+  the run if the model is to be split into domains (the PAE matrix gives
+  119 and 180 residues, no matrix gives 299). Without splitting, the run
+  completes. """
+  from libtbx.utils import Sorry
+  found = run_program_for_domains(["pae_file=%s" %(pae_file)])
+  assert found == [119, 180], found
+  pae_dir = "tst_06_pae_dir.json"
+  if not os.path.isdir(pae_dir):
+    os.mkdir(pae_dir)
+  for name in ("tst_06_no_such_pae.json", pae_dir):
+    assert not os.path.isfile(name), name
+    try:
+      found = run_program_for_domains(["pae_file=%s" %(name)])
+    except Sorry as e:
+      assert "PAE file" in str(e) and name in str(e), str(e)
+    else:
+      raise AssertionError("no Sorry for pae_file=%s: domains %s" %(
+        name, found))
+    found = run_program_for_domains(["pae_file=%s" %(name),
+      "split_model_by_compact_regions=False"])
+    assert found == [299], (name, found)
+
 if __name__ == "__main__":
 
   t0 = time.time()
@@ -385,5 +424,6 @@ if __name__ == "__main__":
   tst_03()
   tst_04()
   tst_05()
+  tst_06()
   print ("Time:", time.time()-t0)
   print ("OK")
