@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 import numpy as np
+from cctbx import uctbx
 
 MAX_SEARCH_INDEX = 10
 
@@ -17,31 +18,14 @@ SUPERCELL_TRANSFORMS = [
 SUBCELL_TRANSFORMS = [np.linalg.inv(S) for S in SUPERCELL_TRANSFORMS]
 
 
-def cell_to_metric_tensor(cell):
-    """Metric tensor (3x3) of cell parameters (a, b, c, alpha, beta, gamma)."""
-    a, b, c, alpha, beta, gamma = cell
-    cos_alpha = np.cos(np.radians(alpha))
-    cos_beta = np.cos(np.radians(beta))
-    cos_gamma = np.cos(np.radians(gamma))
-    return np.array([
-        [a**2, a*b*cos_gamma, a*c*cos_beta],
-        [a*b*cos_gamma, b**2, b*c*cos_alpha],
-        [a*c*cos_beta, b*c*cos_alpha, c**2]
-    ])
+def _metric_tensor(cell):
+    g11, g22, g33, g12, g13, g23 = uctbx.unit_cell(cell).metrical_matrix()
+    return np.array([[g11, g12, g13], [g12, g22, g23], [g13, g23, g33]])
 
 
-def metric_tensor_to_cell(G):
-    """Cell parameters (a, b, c, alpha, beta, gamma) of a metric tensor."""
-    a = np.sqrt(G[0, 0])
-    b = np.sqrt(G[1, 1])
-    c = np.sqrt(G[2, 2])
-    cos_alpha = np.clip(G[1, 2] / (b * c), -1, 1)
-    cos_beta = np.clip(G[0, 2] / (a * c), -1, 1)
-    cos_gamma = np.clip(G[0, 1] / (a * b), -1, 1)
-    return (a, b, c,
-            np.degrees(np.arccos(cos_alpha)),
-            np.degrees(np.arccos(cos_beta)),
-            np.degrees(np.arccos(cos_gamma)))
+def _cell_in_basis(cell, P):
+    """Parameters of `cell` expressed in the basis whose columns are P."""
+    return uctbx.unit_cell(cell).change_basis(P.ravel().tolist()).parameters()
 
 
 def p3_features(params):
@@ -92,7 +76,7 @@ def _quick_crossing_check(cell, vec1, vec2_array, delta_length_frac, delta_angle
     up to delta_length_frac (fractional) and delta_angle_deg (degrees), using
     first-order sensitivities. Returns a boolean array of shape (N,).
     """
-    G = cell_to_metric_tensor(cell)
+    G = _metric_tensor(cell)
     len1_sq = vec1 @ G @ vec1
     len2_sq = np.sum((vec2_array @ G) * vec2_array, axis=1)
     current_diff = len1_sq - len2_sq
@@ -113,7 +97,7 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
     the input basis) and the 'cell' parameters in that basis, sorted by sum of
     axis lengths.
     """
-    G = cell_to_metric_tensor(cell)
+    G = _metric_tensor(cell)
     n = MAX_SEARCH_INDEX
     grid = np.mgrid[-n:n+1, -n:n+1, -n:n+1]
     indices = grid.reshape(3, -1).T
@@ -138,7 +122,7 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
                 P = np.column_stack([a_vec, b_vec, c_vec])
                 results.append({
                     'P': P,
-                    'cell': metric_tensor_to_cell(P.T @ G @ P),
+                    'cell': _cell_in_basis(cell, P),
                 })
 
     results.sort(key=lambda x: sum(x['cell'][:3]))
@@ -163,15 +147,14 @@ def find_near_minimum_settings(
     results = _find_settings_of_cell(cell, length_tolerance, angle_tolerance)
 
     if test_multiples:
-        G = cell_to_metric_tensor(cell)
         for S in SUPERCELL_TRANSFORMS + SUBCELL_TRANSFORMS:
-            cell_multiple = metric_tensor_to_cell(S.T @ G @ S)
+            cell_multiple = _cell_in_basis(cell, S)
             for result in _find_settings_of_cell(
                     cell_multiple, length_tolerance, angle_tolerance):
                 P = S @ result['P']
                 results.append({
                     'P': P,
-                    'cell': metric_tensor_to_cell(P.T @ G @ P),
+                    'cell': _cell_in_basis(cell, P),
                 })
 
     results.sort(key=lambda x: sum(x['cell'][:3]))

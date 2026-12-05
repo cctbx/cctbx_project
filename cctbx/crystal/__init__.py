@@ -24,6 +24,10 @@ from libtbx.utils import format_float_with_standard_uncertainty \
 import math
 from scitbx import matrix
 import scitbx.cubicle_neighbors
+from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
+import numpy as np
+from fractions import Fraction
+from functools import reduce
 cubicles_max_memory_allocation_set(
   number_of_bytes=scitbx.cubicle_neighbors.cubicles_max_memory_allocation_get())
 
@@ -513,8 +517,6 @@ class symmetry(object):
     of self's nearly-reduced settings. The i-th op maps a minimum-cell-frame
     `other` into self's original setting, as setting i.
     """
-    from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
-    import numpy as np
     key = (length_tolerance, angle_tolerance, test_multiples)
     cache = getattr(self, '_near_minimum_cache', None)
     if cache is None or cache[0] != key:
@@ -527,10 +529,9 @@ class symmetry(object):
       cbi_self = self.change_of_basis_op_to_minimum_cell().inverse()
       cbi_near_ops = []
       for setting in settings:
-        P = setting['P']
-        # P is integer, or (for sub-cells) has half-integer entries
-        denominator = 1 if np.allclose(P, np.rint(P), atol=1e-8) else 2
-        P_int = tuple(int(x) for x in np.rint(denominator * P).ravel())
+        fractions = [Fraction(x).limit_denominator(10) for x in setting['P'].ravel()]
+        denominator = int(reduce(np.lcm, [f.denominator for f in fractions]))
+        P_int = tuple(int(f * denominator) for f in fractions)
         rot_mx = sgtbx.rot_mx(P_int, denominator)
         cb_near = sgtbx.change_of_basis_op(sgtbx.rt_mx(rot_mx).as_xyz())
         # The stored op is the inverse of the op mapping the minimum cell to
@@ -546,6 +547,7 @@ class symmetry(object):
     Nearly-reduced settings of self's minimum cell, as dicts with keys 'cell'
     (parameters) and 'P' (transformation matrix). See
     cctbx.uctbx.near_minimum.find_near_minimum_settings.
+    Returns the cached list itself: do not modify.
     """
     return self._near_minimum_data(
       length_tolerance, angle_tolerance, test_multiples)[0]
@@ -559,8 +561,6 @@ class symmetry(object):
     self. Apply it directly to 'other' (not to its minimum cell). See
     nearest_setting for how ties are resolved.
     """
-    from cctbx.uctbx.near_minimum import p3_features
-    import numpy as np
     _, setting_features, cbi_near_ops = self._near_minimum_data(
       length_tolerance, angle_tolerance, test_multiples)
 
