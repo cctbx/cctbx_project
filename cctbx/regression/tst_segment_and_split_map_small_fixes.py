@@ -282,21 +282,22 @@ def tst_sharpened_map_cell_and_grid():
       unit_cell_grid = unit_cell_grid, map_data = mm.map_data(),
       labels = flex.std_string(["p4"]))
   def group(m):
-    return str(m.unit_cell_crystal_symmetry().space_group_info())
+    return m.unit_cell_crystal_symmetry().space_group()
+  p4_group, p1_group = p4.space_group(), p1.space_group()
   write_p4(p4_file, p4, n)
   note = "NOTE: space group P 1 of crystal_symmetry used instead of P 4"
   values = {}
   for case, args, kw, expected, noted in (
-      ("P 4 file", ["map_file = %s" % p4_file], {}, "P 4", False),
+      ("P 4 file", ["map_file = %s" % p4_file], {}, p4_group, False),
       ("P 4 file and P 4", ["map_file = %s" % p4_file],
-        {"crystal_symmetry": p4}, "P 4", False),
+        {"crystal_symmetry": p4}, p4_group, False),
       ("P 4 file and P 1", ["map_file = %s" % p4_file],
-        {"crystal_symmetry": p1}, "P 1", True),
+        {"crystal_symmetry": p1}, p1_group, True),
       ("map_data and P 1", [], {"crystal_symmetry": p1,
         "map_data": iotbx.mrcfile.map_reader(
-          file_name = p4_file).data.as_double()}, "P 1", False)):
+          file_name = p4_file).data.as_double()}, p1_group, False)):
     m = sharpened_map(args, **kw)
-    assert group(m) == expected, (case, group(m))
+    assert group(m) == expected, (case, str(group(m).info()))
     assert logs[-1].count(note) == int(noted), (case, logs[-1])
     assert logs[-1].count("NOTE: space group") == int(noted), (case,
       logs[-1])
@@ -308,7 +309,7 @@ def tst_sharpened_map_cell_and_grid():
   # the same file given a P 1 cell with a != b: that cell, in P 1
   m = sharpened_map(["map_file = %s" % p4_file], crystal_symmetry =
     crystal.symmetry((40, 44, 50, 90, 90, 90), "P1"))
-  assert group(m) == "P 1", group(m)
+  assert group(m) == p1_group, str(group(m).info())
   assert approx_equal(m.unit_cell().parameters()[:3], (40, 44, 50),
     eps = 0.01), m.unit_cell().parameters()
   # a box from a P 4 cell twice its size: crystal_symmetry is that of the
@@ -317,7 +318,7 @@ def tst_sharpened_map_cell_and_grid():
   write_p4(p4_box_file, crystal.symmetry((80, 80, 100, 90, 90, 90), "P 4"),
     tuple([2 * x for x in n]))
   m = sharpened_map(["map_file = %s" % p4_box_file], crystal_symmetry = p1)
-  assert group(m) == "P 4", group(m)
+  assert group(m) == p4_group, str(group(m).info())
   assert "NOTE: space group" not in logs[-1], logs[-1]
   assert approx_equal(m.unit_cell().parameters()[:3], (80, 80, 100),
     eps = 0.01), m.unit_cell().parameters()
