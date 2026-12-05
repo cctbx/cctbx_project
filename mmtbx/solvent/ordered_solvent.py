@@ -1446,9 +1446,12 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
           if(not a.element_is_hydrogen()): occ.append(a.occ)
       occ = flex.mean(occ) if occ.size() > 0 else None
       if(occ is None):
-        # residue with one altloc: what it leaves
-        rest = flex.double([a.occ for a in wrong[0][0].atoms()
-          if not a.element_is_hydrogen()])
+        # residue with one altloc: what the atoms that have it leave
+        rest = flex.double()
+        for ag in wrong[0][0].atom_groups():
+          if ag.altloc.strip() == "": continue
+          for a in ag.atoms():
+            if not a.element_is_hydrogen(): rest.append(a.occ)
         if(rest.size() > 0 and 0 < flex.mean(rest) < 1):
           occ = 1 - flex.mean(rest)
       candidates.append((votes, occ if occ is not None else 0., letter, occ))

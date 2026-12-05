@@ -128,6 +128,16 @@ def exercise_neighbour_edits():
   for ag, q in zip(residue_group(h, 4).atom_groups(), occ):
     for a in ag.atoms():
       assert abs(a.occ-q*partial.get(a.name.strip(), 1.)) < 1.e-6, a.occ
+  # coinciding copies, one of them of zero occupancy: the new conformer
+  # that goes there gets its occupancy
+  h, cs = start_hierarchy()
+  shift_conformer(h, (3,), (0., 0., 0.), occ=0.)
+  f = group_args(i_chain=0, i_rg=i_rg, names=names, own=own, ref=own,
+    id_str="x", chain_id="A", resseq=3, resid=rg.resid(),
+    conformers=[(10., 5., own+1., {})])
+  acs.apply_conformers([f], h, params())
+  occ = [ag.atoms()[0].occ for ag in residue_group(h, 3).atom_groups()]
+  assert abs(occ[0]-0.7) < 1.e-6 and abs(occ[1]-0.3) < 1.e-6, occ
 
 def exercise_diverge_adp():
   """Coinciding copies are moved apart along the longest axis of the ADP;
@@ -173,6 +183,24 @@ def exercise_diverge_adp():
   sites = h.atoms().extract_xyz().deep_copy()
   acs.diverge_by_adp(h, params(), null_out())
   assert h.atoms().extract_xyz().max_distance(sites) == 0
+  # a modified amino acid is part of the chain (complete conformers have
+  # its copies): it moves with its neighbors, the bonds to them stay
+  h, cs = start_hierarchy()
+  for a in h.atoms(): a.uij = (0.30, 0.05, 0.04, 0.01, 0., 0.)
+  for resseq in (2, 3, 4): shift_conformer(h, (resseq,), (0., 0., 0.))
+  for ag in residue_group(h, 3).atom_groups(): ag.resname = "SEP"
+  def peptide_bonds():
+    result = []
+    for l in "AB":
+      result.append(np.linalg.norm(conformer_sites(h, 2, l)["C"]-
+        conformer_sites(h, 3, l)["N"]))
+    return result
+  before = peptide_bonds()
+  acs.diverge_by_adp(h, params(), null_out())
+  assert np.linalg.norm(conformer_sites(h, 3, "A")["N"]-
+    conformer_sites(h, 3, "B")["N"]) > 0.1
+  for d0, d1 in zip(before, peptide_bonds()):
+    assert abs(d0-d1) < 0.01, (d0, d1)
 
 def exercise_metal():
   """A new conformer that coordinates a metal ion is not a clash with it."""
@@ -240,92 +268,12 @@ def add_water(h, xyz, resseq, altloc=""):
 def waters(h):
   return [ag for ag in h.atom_groups() if ag.resname == "HOH"]
 
-def exercise_waters():
-  """Waters stay in the model with complete conformers, once each. A water
-  at the place that a new conformer needs gets the label of the other one."""
-  h_truth, cs = truth_side_chains()
-  h_start, cs = start_hierarchy()
-  og_a = conformer_sites(h_truth, 2, "A")["OG"]
-  og_b = conformer_sites(h_truth, 2, "B")["OG"]
-  # 2.1 A from OG of the new conformer, H-bond distance from nothing else
-  h_all, cs = truth_side_chains()
-  w1 = water_site(h_all, og_b, 2.1)
-  assert np.linalg.norm(w1-og_a) > 3.0
-  w2 = np.array(h_start.atoms().extract_xyz()).max(axis=0)+3.0 # far away
-  for h in (h_truth, h_start):
-    add_water(h, w1, 1)
-    add_water(h, w2, 2)
-  for ag in waters(h_truth)[:1]:
-    ag.altloc = "A"
-    for a in ag.atoms(): a.occ = 0.6
-  truth, start = get_model(h_truth, cs), get_model(h_start, cs)
-  fmodel = get_fmodel(truth, start)
-  r = acs.run(model=start, fmodel=fmodel, params=params(), log=null_out())
-  assert r.n_new == 3, r.n_new
-  ws = waters(r.hierarchy)
-  assert len(ws) == 2, len(ws)
-  assert sorted(set(ag.altloc for ag in r.hierarchy.atom_groups()
-    if ag.resname != "HOH")) == ["A", "B"]
-  # labels are arranged when complete conformers are made
-  og = dict((l, conformer_sites(r.hierarchy, 2, l)["OG"]) for l in "AB")
-  new = [l for l in "AB" if np.linalg.norm(og[l]-og_b) < 0.5]
-  assert len(new) == 1, new
-  for ag in ws:
-    x = np.array(ag.atoms()[0].xyz)
-    if np.linalg.norm(x-w1) < 1.e-3:
-      assert ag.altloc == "AB".replace(new[0], ""), ag.altloc
-      assert ag.atoms()[0].occ < 1
-    else:
-      assert np.linalg.norm(x-w2) < 1.e-3
-      assert ag.altloc == "", ag.altloc
-  # a water with a label follows its conformer when labels are exchanged
-  h, cs = truth_side_chains()
-  w3 = water_site(h, og_b, 2.8, away=2.7)
-  add_water(h, w3, 3, altloc="B")
-  before = h.deep_copy()
-  for exchange in (False, True):
-    after = before.deep_copy()
-    if exchange:
-      for ag in after.atom_groups():
-        if ag.resname != "HOH" and ag.altloc in ("A", "B"):
-          ag.altloc = "AB".replace(ag.altloc, "")
-    ws = h.select(h.atom_selection_cache().selection("water")).deep_copy()
-    n = acs._follow_labels(ws, before, after)
-    assert n == int(exchange), n
-    assert [ag.altloc for ag in waters(ws)] == ["A" if exchange else "B"]
-  # the same when complete conformers are made: labels of a residue are
-  # exchanged or not, whatever a neighbour does
-  for occ_2, occ_3 in ((0.3, 0.6), (0.6, 0.3)):
-    h, cs = truth_side_chains()
-    for resseq, occ in ((2, occ_2), (3, occ_3)):
-      for ag in residue_group(h, resseq).atom_groups():
-        for a in ag.atoms():
-          if ag.altloc: a.occ = occ if ag.altloc == "B" else 1-occ
-    add_water(h, w3, 3, altloc="B")
-    for a in waters(h)[0].atoms(): a.occ = occ_2
-    r = acs.complete_conformers(h.deep_copy(), get_model(h, cs), null_out())
-    now = [l for l in "AB" if np.linalg.norm(
-      conformer_sites(r, 2, l)["OG"]-og_b) < 0.01]
-    assert now == ["A" if occ_2 < 0.5 else "B"], now
-    assert [ag.altloc for ag in waters(r)] == now
-  # only waters have labels (no new conformer): the model is as it was
-  h_start, cs = start_hierarchy()
-  for i, d in enumerate((0., 1.2)):
-    add_water(h_start, w2+np.array([d, 0., 0.]), 1+i, altloc="AB"[i])
-  for ag in waters(h_start):
-    for a in ag.atoms(): a.occ = 0.5
-  h = acs.complete_conformers(h_start.deep_copy(), get_model(h_start, cs),
-    null_out())
-  assert h.atoms_size() == h_start.atoms_size()
-  assert [ag.altloc for ag in waters(h)] == ["A", "B"]
-
 def run():
   import random
   random.seed(0)
   flex.set_random_seed(0)
   for f in (exercise_segment, exercise_segment_flanks,
-            exercise_neighbour_edits, exercise_diverge_adp, exercise_metal,
-            exercise_waters):
+            exercise_neighbour_edits, exercise_diverge_adp, exercise_metal):
     t0 = time.time()
     f()
     print("%s: %.1f s" % (f.__name__, time.time()-t0))

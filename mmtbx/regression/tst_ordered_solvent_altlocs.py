@@ -365,6 +365,19 @@ def exercise_fix_water_altlocs():
   # no alternative conformations in the model
   m, r = fix(ser_lines(altlocs=False) + [hoh(1, OGA+matrix.col((0,0,2.0)))])
   assert (r.n_relabelled, r.n_removed) == (0, 0)
+  # residue with one altloc on some of its atoms: the water gets what these
+  # atoms leave, atoms without altloc do not count
+  lines = [atom_line(1, " N  ", N), atom_line(2, " CA ", CA),
+    atom_line(3, " C  ", C), atom_line(4, " O  ", O),
+    atom_line(5, " CB ", CB, altloc="A", occ=0.6),
+    atom_line(6, " OG ", OGA, altloc="A", occ=0.6),
+    atom_line(8, " O  ", FREE, altloc="A", occ=0.5, resname="GLY", resseq=5),
+    atom_line(9, " O  ", FREE+matrix.col((1.,0,0)), altloc="B", occ=0.5,
+      resname="GLY", resseq=5)]
+  m, r = fix(lines + [hoh(1, OGA + (OGA-CB).normalize()*2.2)])
+  assert (r.n_relabelled, r.n_removed) == (1, 0)
+  assert waters(m)[0].parent().altloc == "B"
+  assert approx_equal(waters(m)[0].occ, 0.4)
 
 def exercise_fix_water_altlocs_end_to_end():
   """ Water update corrects altloc of input water """
