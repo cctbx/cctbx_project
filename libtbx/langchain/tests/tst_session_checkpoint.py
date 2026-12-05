@@ -182,47 +182,46 @@ def test_save_when_mode_cannot_be_copied_still_saves():
     assert_equal(os.listdir(work_dir), ["agent_session.json"])
 
 
-def test_save_when_rename_is_refused_still_saves():
-    """Windows refuses the rename while another process has the file open."""
-    work_dir = _new_work_dir("rename_refused")
+def test_save_when_rename_is_refused_once_still_saves():
+    """Windows refuses the rename while another process has the file
+    open: the rename is tried again."""
+    work_dir = _new_work_dir("rename_refused_once")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
-    with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
+    real_replace = os.replace
+    calls = []
+    def replace(source, target):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(13, "in use")
+        return real_replace(source, target)
+    with mock.patch("os.replace", side_effect=replace):
         session.save()
+    assert_equal(len(calls), 3)
     assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 2)
     assert_equal(os.listdir(work_dir), ["agent_session.json"])
 
 
-def _short_write_on_second_call(session):
-    """Replacement for session._write_text: the first call (temporary
-    file) writes normally, the second (session file in place) writes 12
-    bytes and fails."""
-    real_write = session._write_text
-    calls = []
-    def write(f, text):
-        calls.append(1)
-        if len(calls) == 1:
-            return real_write(f, text)
-        f.write(text[:12])
-        f.flush()
-        raise OSError(28, "No space left on device")
-    return write
-
-
-def test_refused_rename_then_short_write_keeps_previous_checkpoint():
-    """The temporary file cannot be renamed over the session file and the
-    write in place then fails part way: the last complete session file,
-    with its R-free lock, is kept."""
-    work_dir = _new_work_dir("rename_refused_short_write")
+def test_save_when_rename_stays_refused_keeps_previous_checkpoint():
+    """The rename is refused every time: the session file is not written
+    in place; the last complete file, with its R-free lock, is kept and
+    no temporary file is left."""
+    work_dir = _new_work_dir("rename_refused")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
-    session._write_text = _short_write_on_second_call(session)
+    def no_write_in_place(text):
+        raise AssertionError("session file written in place")
+    session._write_session_file_in_place = no_write_in_place
     with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
         session.save()
     assert_equal(_read(session.session_file), good_bytes)
     reloaded = AgentSession(session_dir=work_dir)
     assert_equal(reloaded.data["rfree_mtz"], "/data/first_rfree.mtz")
     assert_equal(os.listdir(work_dir), ["agent_session.json"])
+    # the next save, with the rename allowed, saves
+    del session._write_session_file_in_place
+    session.save()
+    assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 2)
 
 
 def test_no_temporary_file_then_short_write_keeps_previous_checkpoint():

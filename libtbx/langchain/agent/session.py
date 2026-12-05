@@ -472,15 +472,23 @@ class AgentSession:
 
         The data are serialized before any file is opened, and an existing
         session file is replaced only by a completely written one, so a
-        save that fails leaves the previous file as it was.
+        save that fails leaves the previous file as it was.  If the
+        completely written file cannot be renamed over the session file
+        the previous file is kept and a warning is printed.  Only when no
+        temporary file can be made in the folder (or there is no session
+        file yet) is the session file written in place.
         """
         try:
             # Include best files tracker in saved data
             self.data["best_files"] = self.best_files.to_dict()
             self.data["best_files_history"] = [h.to_dict() for h in self.best_files.get_history()]
             text = json.dumps(self.data, indent=2)
-            if not self._replace_session_file(text):
+            outcome = self._replace_session_file(text)
+            if outcome == "no_temporary_file":
                 self._write_session_file_in_place(text)
+            elif outcome == "rename_refused":
+                print("Warning: Could not replace session file %s: "
+                      "the previous file is kept" % self.session_file)
         except Exception as e:
             print(f"Warning: Could not save session file: {e}")
 
@@ -492,7 +500,7 @@ class AgentSession:
 
     def _write_session_file_in_place(self, text):
         """Write text directly to the session file (no session file yet,
-        or it could not be replaced by a temporary file).
+        or no temporary file can be made in its folder).
 
         The bytes of an existing session file are read first; if the
         write fails they are written back, so that the last complete
@@ -526,23 +534,29 @@ class AgentSession:
         """Write text to a temporary file beside the session file and
         rename it over the session file.
 
-        Returns False, with nothing written, when the caller should write the
-        session file in place as before: there is no session file yet, or a
-        temporary file cannot be made in its folder, or it cannot be renamed
-        over the session file (Windows, while another process has it open).
+        The rename is tried up to 5 times, 0.1 s apart (Windows refuses
+        it while another process has the session file open).
+
+        Returns:
+          "replaced": the session file is the new one.
+          "no_temporary_file": nothing was written; there is no session
+            file yet, or a temporary file cannot be made in its folder.
+            The caller writes the session file in place as before.
+          "rename_refused": the session file is as it was and the
+            temporary file is removed.
         A failure while writing the temporary file is raised.
         """
         import shutil
         import tempfile
         target = os.path.realpath(self.session_file)
         if not os.path.isfile(target):
-            return False
+            return "no_temporary_file"
         try:
             fd, temp_path = tempfile.mkstemp(
                 dir=os.path.dirname(target),
                 prefix="." + os.path.basename(target) + ".", suffix=".tmp")
         except OSError:
-            return False
+            return "no_temporary_file"
         replaced = False
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -551,18 +565,22 @@ class AgentSession:
                 shutil.copymode(target, temp_path)
             except OSError:
                 pass  # the save matters more than the mode
-            try:
-                os.replace(temp_path, target)
-                replaced = True
-            except OSError:
-                pass
+            import time
+            for attempt in range(5):
+                try:
+                    os.replace(temp_path, target)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 4:
+                        time.sleep(0.1)
         finally:
             if not replaced:
                 try:
                     os.remove(temp_path)
                 except OSError:
                     pass
-        return replaced
+        return "replaced" if replaced else "rename_refused"
 
     def set_project_info(self, project_advice=None, original_files=None):
         """Set project-level information.

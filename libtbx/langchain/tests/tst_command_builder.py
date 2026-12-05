@@ -1085,6 +1085,26 @@ def test_recovery_labels_follow_the_file_through_a_link():
         assert original in command.split(), command
         assert "obs_labels=FP" in command or \
             'obs_labels="FP"' in command, command
+    # the recorded path is not listed, a link to it and a different file
+    # with its basename are: the link is used, in either order, and a
+    # selected different file does not get the labels
+    for available_files in ([different, alias], [alias, different]):
+        builder = CommandBuilder()
+        ctx = CommandContext(
+            experiment_type="xray",
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={original: _label_recovery("FP")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert alias in command.split() and different not in command, command
+        assert "obs_labels=FP" in command or \
+            'obs_labels="FP"' in command, command
+        ctx = CommandContext(
+            recovery_strategies={original: _label_recovery("FP")})
+        for selected, expected in ((alias, labels), (different, {})):
+            result = builder._apply_recovery_strategies(
+                'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+            assert result == expected, (available_files, selected, result)
     builder = CommandBuilder()
     builder._available_paths = {alias, original, different}
     ctx = CommandContext(recovery_strategies={original: _label_recovery("FP")})

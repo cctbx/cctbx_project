@@ -1457,6 +1457,19 @@ class CommandBuilder:
 
     return selected_files
 
+  def _recovery_file_is_available(self, recovery_file):
+    """Whether the file a recovery was recorded for is one of the
+    available files: listed as recorded, or under another name for the
+    same existing file (a link).  The labels then go to that file only."""
+    if recovery_file in self._available_paths:
+      return True
+    basename = os.path.basename(recovery_file)
+    for path in self._available_paths:
+      if (os.path.basename(path) == basename
+          and _is_same_existing_file(path, recovery_file)):
+        return True
+    return False
+
   def _correct_file_path(self, filepath: Any, basename_to_path: Dict[str, str],
              available_files: List[str]) -> Optional[str]:
     """Correct/validate a file path from LLM."""
@@ -1588,7 +1601,7 @@ class CommandBuilder:
         for avail in available_files:
           if (avail and _is_recovery_file(
                 avail, recovery_file,
-                recovery_file in self._available_paths) and
+                self._recovery_file_is_available(recovery_file)) and
               any(avail.lower().endswith(ext) for ext in extensions)):
             # v119.H10/H12: honor exclude_patterns even for recovery files
             if not _file_passes_exclude_patterns(avail, _exclude_patterns):
@@ -2245,7 +2258,7 @@ class CommandBuilder:
       for selected_path in selected_paths:
         if _is_recovery_file(
             selected_path, recovery_file,
-            recovery_file in self._available_paths):
+            self._recovery_file_is_available(recovery_file)):
           file_match = True
 
       self._log(context,
