@@ -241,6 +241,11 @@ SHARED_RUNS = {
 }
 _shared = {}
 
+def shared_prefix(key):
+  '''File prefix of shared(key). It has the process id: the two test files
+  run at the same time in one folder.'''
+  return 'tst_reduce2_metal_amine_%d_%s' % (os.getpid(), key)
+
 def shared(key):
   '''(hierarchy, description, log) of SHARED_RUNS[key], run once.'''
   if key not in _shared:
@@ -255,7 +260,7 @@ def shared(key):
         return finish(self)
       reduce_hydrogen.place_hydrogens._finish_metal_lists = collected_first
     try:
-      _shared[key] = run('tst_reduce2_metal_amine_' + key, globals()[pdb], args)
+      _shared[key] = run(shared_prefix(key), globals()[pdb], args)
     finally:
       if finish is not None:
         reduce_hydrogen.place_hydrogens._finish_metal_lists = finish
@@ -264,7 +269,7 @@ def shared(key):
 def shared_text(key):
   '''The written model of shared(key).'''
   shared(key)
-  with open('tst_reduce2_metal_amine_%s_out.pdb' % key) as f:
+  with open(shared_prefix(key) + '_out.pdb') as f:
     return f.read()
 
 def processed(pdb_str):
