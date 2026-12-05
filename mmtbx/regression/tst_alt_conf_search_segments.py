@@ -4,10 +4,10 @@ import numpy as np
 from scitbx.array_family import flex
 from libtbx.utils import null_out
 from mmtbx.building import alt_conf_search as acs
-from mmtbx.building.tst_alt_conf_search import start_hierarchy, params
-from mmtbx.building.tst_alt_conf_search import shift_conformer
-from mmtbx.building.tst_alt_conf_search import get_model, get_fmodel
-from mmtbx.building.tst_alt_conf_search import conformer_sites
+from mmtbx.regression.tst_alt_conf_search import start_hierarchy, params
+from mmtbx.regression.tst_alt_conf_search import shift_conformer
+from mmtbx.regression.tst_alt_conf_search import get_model, get_fmodel
+from mmtbx.regression.tst_alt_conf_search import conformer_sites
 
 VERBOSE = False
 
