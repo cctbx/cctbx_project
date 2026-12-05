@@ -6359,13 +6359,23 @@ def get_solvent_content_from_seq_file(params,
     sequence = open(seq_file).read()
   from iotbx.bioinformatics import get_sequences
   sequences = get_sequences(text = sequence)
-  # get unique part of these sequences
-
-  from mmtbx.validation.chain_comparison import \
-       extract_unique_part_of_sequences as eups
+  # Unique part of these sequences: chains with identical sequences are
+  #  copies. The sequences are base_copies copies of a unique set holding
+  #  copies_in_unique[seq] of each sequence, where base_copies is the
+  #  greatest common divisor of the numbers of copies (0 if no chains)
+  from functools import reduce
+  from math import gcd
   print("Unique part of sequences:", file = out)
-  copies_in_unique, base_copies, unique_sequence_dict = eups(sequences,
-     out = out)
+  copies_found = {}
+  for seq in sequences:
+    if seq:
+      copies_found[seq] = copies_found.get(seq, 0) + 1
+  print("Numbers of copies of sequences: %s" %(
+     sorted(set(copies_found.values()))), file = out)
+  base_copies = reduce(gcd, copies_found.values(), 0)
+  copies_in_unique = {}
+  for seq in copies_found.keys():
+    copies_in_unique[seq] = copies_found[seq]//base_copies
   all_unique_sequence = []
   for seq in copies_in_unique.keys():
     print("Copies: %s  base copies: %s  Sequence: %s" %(
@@ -6387,8 +6397,8 @@ def get_solvent_content_from_seq_file(params,
     volume, nres, chain_type = get_volume_of_seq(seq,
       chain_type = overall_chain_type, out = out)
     if volume is None: continue
-    volume_of_chains+= volume
-    n_residues+= nres
+    volume_of_chains+= volume * copies_in_unique[seq]
+    n_residues+= nres * copies_in_unique[seq]
     if not chain_type in chain_types_considered:
       chain_types_considered.append(chain_type)
   chain_types_considered.sort()
