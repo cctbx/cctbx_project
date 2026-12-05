@@ -556,6 +556,137 @@ def test_failure_diagnosis_path_in_summary():
   print("  PASSED")
 
 
+def _session_with_best_model(name):
+  """Session in a new folder under the current directory whose best model
+  is overall_best_refine_001.pdb (clashscore 8.12); other.pdb is a second
+  model. The name contains overall_best so that the model is tracked when
+  the tests are started below a folder named tmp (the tracker skips paths
+  that contain /tmp/ unless the file name marks a valuable output)."""
+  import shutil
+  work_dir = os.path.join(os.getcwd(), "tst_session_summary_" + name)
+  if os.path.isdir(work_dir):
+    shutil.rmtree(work_dir)
+  os.makedirs(work_dir)
+  best = os.path.join(work_dir, "overall_best_refine_001.pdb")
+  other = os.path.join(work_dir, "other.pdb")
+  for path in (best, other):
+    with open(path, "w", encoding="utf-8") as f:
+      f.write("CRYST1 %s\n" % os.path.basename(path))
+  session = AgentSession(session_dir=work_dir)
+  session.data["experiment_type"] = "xray"
+  session.record_decision(1, program="phenix.refine",
+    command="phenix.refine %s data.mtz" % best)
+  session.record_result(1,
+    "SUCCESS: Command completed\nR Free: 0.2500\nR Work: 0.2100\n"
+    "Clashscore: 8.12", output_files=[best])
+  entry = session.best_files.best["model"]
+  assert entry.path == best, entry.path
+  assert entry.metrics.get("clashscore") == 8.12, entry.metrics
+  return session, best, other
+
+
+def _validate(session, cycle, command, clashscore):
+  session.record_decision(cycle, program="phenix.molprobity", command=command)
+  session.record_result(cycle,
+    "SUCCESS: Command completed\nClashscore: %s" % clashscore)
+
+
+def test_validation_of_another_model_leaves_best_model_metrics():
+  """A validation run on a model that is not the best model must not
+  replace the best model's clashscore, in the tracker or in the summary."""
+  print("Test: validation_of_another_model_leaves_best_model_metrics")
+  session, best, other = _session_with_best_model("other_model")
+  _validate(session, 2, "phenix.molprobity %s" % other, "13.43")
+  entry = session.best_files.best["model"]
+  assert entry.metrics.get("clashscore") == 8.12, entry.metrics
+  assert "best_model_score_update" not in session.data["cycles"][1]
+  # the validation cycle keeps its own result
+  assert session.data["cycles"][1]["metrics"]["clashscore"] == 13.43
+  _validate(session, 3, "phenix.molprobity model=%s" % other, "20.00")
+  assert entry.metrics.get("clashscore") == 8.12, entry.metrics
+  # only validation programs are looked at
+  assert not session._validated_another_model(
+    {"program": "phenix.refine", "command": "phenix.refine %s" % other})
+  # a model file that cannot be read: the result is recorded as before
+  # (same size as the best model, so that the contents have to be read)
+  if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+    locked = os.path.join(os.path.dirname(best), "locked.pdb")
+    with open(best, encoding="utf-8") as f:
+      text = f.read()
+    with open(locked, "w", encoding="utf-8") as f:
+      f.write(text[:-2] + "X\n")
+    os.chmod(locked, 0)
+    try:
+      _validate(session, 4, "phenix.molprobity %s" % locked, "9.99")
+    finally:
+      os.chmod(locked, 0o644)
+    assert session.data["cycles"][-1]["metrics"]["clashscore"] == 9.99
+  print("  PASSED")
+
+
+def test_validation_of_best_model_updates_its_metrics():
+  """Validation of the best model, also when named through a link or with
+  a second coordinate file on the command, updates the best model."""
+  print("Test: validation_of_best_model_updates_its_metrics")
+  session, best, other = _session_with_best_model("best_model")
+  _validate(session, 2, "phenix.molprobity %s" % best, "5.50")
+  assert session.best_files.best["model"].metrics["clashscore"] == 5.5
+  assert "best_model_score_update" in session.data["cycles"][1]
+  # a copy of the best model under another name is the same model
+  import shutil
+  copy = os.path.join(os.path.dirname(best), "copy.pdb")
+  shutil.copy(best, copy)
+  _validate(session, 8, "phenix.molprobity %s" % copy, "5.20")
+  assert session.best_files.best["model"].metrics["clashscore"] == 5.2
+  if os.name != "nt":
+    link = os.path.join(os.path.dirname(best), "link.pdb")
+    os.symlink(best, link)
+    _validate(session, 3, "phenix.molprobity model=%s" % link, "4.40")
+    assert session.best_files.best["model"].metrics["clashscore"] == 4.4
+  # a command that does not name exactly one existing coordinate file
+  # says nothing about which model was validated: treated as before
+  for cycle, command, value in (
+      (4, "phenix.molprobity %s %s" % (other, best), 3.3),
+      (5, "phenix.molprobity /not/there/gone.pdb", 2.2),
+      (6, "phenix.molprobity", 1.1),
+      (7, 'phenix.molprobity "unbalanced', 0.9)):
+    _validate(session, cycle, command, str(value))
+    metrics = session.best_files.best["model"].metrics
+    assert metrics["clashscore"] == value, (command, metrics)
+  # no command recorded for the cycle: as before
+  session.record_decision(9, program="phenix.molprobity")
+  session.record_result(9, "SUCCESS: Command completed\nClashscore: 0.8")
+  assert session.best_files.best["model"].metrics["clashscore"] == 0.8
+  # the best model's file is gone: nothing can be compared, as before
+  os.remove(best)
+  _validate(session, 10, "phenix.molprobity %s" % other, "0.7")
+  assert session.best_files.best["model"].metrics["clashscore"] == 0.7
+  print("  PASSED")
+
+
+def test_summary_metrics_come_from_the_latest_cycles():
+  """The final metrics are the most recent values, as before: R-free and
+  clashscore of a later, worse and validated model go together."""
+  print("Test: summary_metrics_come_from_the_latest_cycles")
+  session, best, other = _session_with_best_model("summary")
+  later = os.path.join(os.path.dirname(best), "refine_002.pdb")
+  with open(later, "w", encoding="utf-8") as f:
+    f.write("CRYST1 refine_002\n")
+  session.record_decision(2, program="phenix.refine",
+    command="phenix.refine %s data.mtz" % later)
+  session.record_result(2,
+    "SUCCESS: Command completed\nR Free: 0.2800\nR Work: 0.2400",
+    output_files=[later])
+  _validate(session, 3, "phenix.molprobity %s" % later, "13.43")
+  entry = session.best_files.best["model"]
+  assert entry.path == best, entry.path
+  assert entry.metrics.get("clashscore") == 8.12, entry.metrics
+  final = session._extract_final_metrics(session.data["cycles"], "xray")
+  assert final["r_free"] == 0.28, final
+  assert final["clashscore"] == 13.43, final
+  print("  PASSED")
+
+
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""
   from tests.tst_utils import run_tests_with_fail_fast
