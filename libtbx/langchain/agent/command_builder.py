@@ -1435,14 +1435,22 @@ class CommandBuilder:
 
   def _correct_single_path(self, filepath: str, basename_to_path: Dict[str, str],
               available_files: List[str]) -> Optional[str]:
-    """Correct a single file path."""
+    """Correct a single file path.
+
+    A path that is one of the available files (as given, or as the same
+    file reached through a link) is that file.  Any other path is looked up
+    by basename; of several available files with that basename the last is
+    returned.
+    """
     if not filepath:
       return None
+    real_path = os.path.realpath(filepath)
+    for candidate in available_files:
+      if candidate and os.path.realpath(candidate) == real_path:
+        return candidate
     basename = os.path.basename(filepath)
     if basename in basename_to_path:
       return basename_to_path[basename]
-    if filepath in available_files:
-      return filepath
     return None
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,

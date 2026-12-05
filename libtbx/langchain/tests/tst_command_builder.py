@@ -895,6 +895,98 @@ def test_autosol_partpdb_file_in_command():
         shutil.rmtree(temp_dir)
 
 
+def _same_name_models(name):
+    """Two folders under the current directory, each with a model.pdb."""
+    import shutil
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_" + name)
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    models = []
+    for sub in ("run_a", "run_b"):
+        os.makedirs(os.path.join(work_dir, sub))
+        model = os.path.join(work_dir, sub, "model.pdb")
+        with open(model, 'w', encoding='utf-8') as fh:
+            fh.write("test " + sub)
+        models.append(model)
+    return work_dir, models[0], models[1]
+
+
+def _molprobity_command(requested, available_files, **kw):
+    context = CommandContext(
+        cycle_number=3, experiment_type="xray",
+        categorized_files={"model": list(available_files)}, **kw)
+    return CommandBuilder().build(
+        "phenix.molprobity", available_files, context)
+
+
+def test_requested_path_wins_over_same_basename():
+    """
+    A model requested by its full path is used even when another available
+    file has the same basename (the basename lookup returned the last one).
+    """
+    print("test_requested_path_wins_over_same_basename:", end=" ")
+    work_dir, model_a, model_b = _same_name_models("same_name")
+    for available_files in ([model_a, model_b], [model_b, model_a]):
+        for requested in (model_a, model_b):
+            other = model_b if requested == model_a else model_a
+            result = _molprobity_command(
+                requested, available_files, llm_files={"model": requested})
+            assert result is not None, "Command generation failed"
+            assert requested in result and other not in result, \
+                "Asked for %s, got: %s" % (requested, result)
+            result = _molprobity_command(
+                requested, available_files,
+                directives={"file_preferences": {"model": requested}})
+            assert result is not None, "Command generation failed"
+            assert requested in result and other not in result, \
+                "Preferred %s, got: %s" % (requested, result)
+    # empty entries in the list of available files are passed over
+    assert CommandBuilder()._correct_file_path(
+        model_a, {"model.pdb": model_b}, [None, "", model_a]) == model_a
+    print("  PASSED")
+
+
+def test_requested_path_through_link_wins_over_same_basename():
+    """The same file named through a linked folder is still that file."""
+    print("test_requested_path_through_link_wins_over_same_basename:", end=" ")
+    if os.name == "nt":
+        print("  SKIPPED (no links)")
+        return
+    work_dir, model_a, model_b = _same_name_models("link")
+    os.symlink(os.path.dirname(model_a), os.path.join(work_dir, "link_a"))
+    requested = os.path.join(work_dir, "link_a", "model.pdb")
+    result = _molprobity_command(
+        requested, [model_a, model_b], llm_files={"model": requested})
+    assert result is not None, "Command generation failed"
+    assert model_a in result and model_b not in result, \
+        "Asked for %s, got: %s" % (requested, result)
+    print("  PASSED")
+
+
+def test_bare_basename_still_resolves():
+    """
+    A bare file name, or a path that is not available, is still resolved by
+    basename, to the last available file of that name when there are two.
+    """
+    print("test_bare_basename_still_resolves:", end=" ")
+    work_dir, model_a, model_b = _same_name_models("bare")
+    builder = CommandBuilder()
+    for requested in ("model.pdb", os.path.join("/not/there", "model.pdb")):
+        for available_files, expected in (
+                ([model_a, model_b], model_b), ([model_a], model_a)):
+            basename_to_path = {
+                os.path.basename(f): f for f in available_files}
+            found = builder._correct_file_path(
+                requested, basename_to_path, available_files)
+            assert found == expected, (requested, found, expected)
+            result = _molprobity_command(
+                requested, available_files, llm_files={"model": requested})
+            assert result is not None and expected in result, result
+    assert builder._correct_file_path(
+        "other.pdb", {"model.pdb": model_a}, [model_a]) is None
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast
