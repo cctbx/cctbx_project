@@ -435,6 +435,20 @@ def tst_07():
     raise AssertionError("no Sorry for two chains and a PAE file: %s" %(
       found))
 
+def tst_08():
+  """ A PAE file with an empty matrix gives a Sorry with the shape of the
+  matrix and the number of residues in the model. """
+  from libtbx.utils import Sorry
+  empty_pae = "tst_08_empty_pae.json"
+  with open(empty_pae, "w") as f:
+    f.write('{"pae": []}')
+  try:
+    found = run_program_for_domains(["pae_file=%s" %(empty_pae)])
+  except Sorry as e:
+    assert "(0,)" in str(e) and "309" in str(e), str(e)
+  else:
+    raise AssertionError("no Sorry for an empty PAE matrix: %s" %(found))
+
 if __name__ == "__main__":
 
   t0 = time.time()
@@ -445,5 +459,6 @@ if __name__ == "__main__":
   tst_05()
   tst_06()
   tst_07()
+  tst_08()
   print ("Time:", time.time()-t0)
   print ("OK")
