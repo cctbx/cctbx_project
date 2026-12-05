@@ -106,9 +106,10 @@ master_phil = libtbx.phil.parse("""
   output_format = xplor *mtz *ccp4
     .type = choice(multi = True)
     .help = Output format(s) for boxed map. Note that mtz format is only\
-            available if keep_origin = False or keep_map_size = True. (These \
-            are the cases where the map is cut down to size and placed \
-            at the origin or there is a full unit cell of data.)
+            written if keep_map_size = True, or if the boxed map is placed \
+            at origin (0, 0, 0) (keep_origin = False or \
+            output_origin_grid_units = 0,0,0) with no non-zero \
+            output_external_origin.
     .short_caption = Output format
 
   output_file_name_prefix = None
@@ -616,6 +617,9 @@ def check_parameters(inputs = None, params = None,
     raise Sorry("Cannot set both density_select/mask_select and bounds")
   if (params.keep_map_size and params.upper_bounds):
     raise Sorry("Cannot set both keep_map_size and bounds")
+  if params.map_scale_factor == 0:
+    raise Sorry("map_scale_factor=0 would make an all-zero map. "+
+      "Leave it unset for no scaling.")
   if (params.upper_bounds and not params.lower_bounds):
     raise Sorry("Please set lower_bounds if you set upper_bounds")
   if (params.lower_bounds and params.use_cubic_boxing):
@@ -731,12 +735,6 @@ def modify_params(params = None,
   if upper_bounds:
      params.upper_bounds = upper_bounds
 
-  if (write_output_files) and ("mtz" in params.output_format) and (
-       (params.keep_origin) and (not params.keep_map_size)):
-    print("\nNOTE: Skipping write of mtz file as keep_origin = True and \n"+\
-       "keep_map_size is False\n", file = log)
-    params.output_format = remove_element(params.output_format, element = 'mtz')
-
   if params.output_external_origin and (not params.keep_origin):
     raise Sorry(
       "If you specify an external origin you must set keep_origin=True")
@@ -765,6 +763,16 @@ def modify_params(params = None,
     params.keep_origin = False
     print("Setting keep_origin = False as output_origin_grid_units is set",
        file = log)
+
+  if (write_output_files) and ("mtz" in params.output_format) and (
+       (params.keep_origin or
+        tuple(params.output_origin_grid_units or (0, 0, 0)) != (0, 0, 0) or
+        tuple(params.output_external_origin or (0, 0, 0)) != (0, 0, 0))
+       and (not params.keep_map_size)):
+    print("\nNOTE: Skipping write of mtz file. MTZ output needs "+\
+       "keep_map_size=True,\nor keep_origin=False with output origin "+\
+       "(0, 0, 0) and no non-zero output_external_origin\n", file = log)
+    params.output_format = remove_element(params.output_format, element = 'mtz')
 
   if params.soft_mask_radius is None:
     params.soft_mask_radius = params.resolution
@@ -1203,6 +1211,10 @@ def run(args,
     mam.map_manager().set_original_origin_and_gridding(
        original_origin = params.output_origin_grid_units,
        gridding = params.output_unit_cell_grid)
+    if mask_map_manager:
+      mask_map_manager.set_original_origin_and_gridding(
+         original_origin = params.output_origin_grid_units,
+         gridding = params.output_unit_cell_grid)
     if mam.map_manager().ncs_object():
       mam.map_manager().ncs_object().set_shift_cart(
         mam.map_manager().shift_cart())
@@ -1233,6 +1245,8 @@ def run(args,
 
   if params.invert_hand:
     mam.map_manager().invert_hand()
+    if mask_map_manager:
+      mask_map_manager.invert_hand()
 
   # Print out any notes about the output files
   print_notes(params = params, mam = mam,
@@ -1298,6 +1312,9 @@ def run(args,
              isinstance(params.output_external_origin,list)) and \
              len(params.output_external_origin) == 3
       map_manager.set_output_external_origin(params.output_external_origin)
+      if mask_map_manager:
+        mask_map_manager.set_output_external_origin(
+          params.output_external_origin)
       print("Set output_external_origin to %s" %(
        str(params.output_external_origin)), file = log)
 
