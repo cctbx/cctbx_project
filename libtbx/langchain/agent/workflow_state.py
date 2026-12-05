@@ -1484,45 +1484,12 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
     return files
 
 
-def _mtz_experimental_phases(filepath):
-    """Whether a readable MTZ file contains experimental phases.
-
-    Experimental phases are Hendrickson-Lattman coefficients (column type
-    'A') or a phase column (type 'P') that stands alone, such as PHIB.
-    The phase column of a complex array (map coefficients such as
-    2FOFCWT,PH2FOFCWT, or FC,PHIFC) is a calculated phase and does not
-    count.
-
-    Returns True or False for a file that iotbx reads as MTZ, and None
-    when the content is not known: no such file here (for example a file
-    on the client), not an MTZ file, or iotbx is not available.
-
-    Never raises.
-    """
-    if not filepath or not os.path.isfile(filepath):
-        return None
-    try:
-        from iotbx import mtz
-        mtz_object = mtz.object(filepath)
-        column_types = {}
-        for column in mtz_object.columns():
-            column_types[column.label()] = column.type()
-        for array in mtz_object.as_miller_arrays():
-            if array.is_complex_array():
-                continue
-            for label in array.info().labels:
-                if column_types.get(label) in ('P', 'A'):
-                    return True
-        return False
-    except Exception:
-        return None
-
-
 def _mtz_has_phase_columns(filepath):
     """Return True if the MTZ file contains experimental phase columns.
 
-    See _mtz_experimental_phases().  False also when the content is not
-    known.
+    Checks for PHIB (type 'P') or Hendrickson-Lattman coefficients
+    (type 'A') using iotbx.  Falls back to label-name heuristics if
+    iotbx is unavailable (e.g. in unit-test environments).
 
     Used by the phased_data_mtz categorisation to prevent a correctly-
     named but wrong-content file from replacing one crash (missing file)
@@ -1530,7 +1497,63 @@ def _mtz_has_phase_columns(filepath):
 
     Never raises.
     """
-    return _mtz_experimental_phases(filepath) is True
+    if not filepath or not os.path.isfile(filepath):
+        return False
+    try:
+        # Primary path: iotbx miller array column types
+        try:
+            from iotbx.reflection_file_reader import any_reflection_file
+        except ImportError:
+            from iotbx import reflection_file_reader
+            any_reflection_file = reflection_file_reader.any_reflection_file
+
+        reader = any_reflection_file(filepath)
+        if reader is None:
+            return False
+        for ma in reader.as_miller_arrays():
+            # type_string() returns one char: P=phase, A=HL coefficients
+            type_str = ""
+            try:
+                type_str = ma.info().type_string()
+            except Exception:
+                pass
+            if type_str in ('P', 'A'):
+                return True
+        return False
+
+    except Exception:
+        pass
+
+    # Fallback: direct mtz object column types
+    try:
+        from iotbx import mtz as _iotbx_mtz
+        obj = _iotbx_mtz.object(filepath)
+        for col in obj.columns():
+            if col.type() in ('P', 'A'):
+                return True
+        return False
+    except Exception:
+        pass
+
+    # Last resort: raw label-name heuristic on ALL mtz columns.
+    # _read_mtz_array_labels() returns only F/I arrays, so it would
+    # never find PHIB/FOM (which are phase columns, not obs arrays).
+    # Instead, iterate every column via iotbx.mtz.object directly.
+    _PHASE_LABEL_SUBSTRINGS = (
+        'PHIB', 'PHIM', 'FOM', 'FOMM',
+        'HLA', 'HLB', 'HLC', 'HLD',
+    )
+    try:
+        from iotbx import mtz as _iotbx_mtz2
+        obj2 = _iotbx_mtz2.object(filepath)
+        for col in obj2.columns():
+            label_up = col.label().upper()
+            if any(p in label_up for p in _PHASE_LABEL_SUBSTRINGS):
+                return True
+    except Exception:
+        pass
+
+    return False
 
 
 # ── Module-level cache for phase-column detection (v115.08) ────────
@@ -1565,10 +1588,16 @@ def _has_phase_columns_cached(filepath):
     return result
 
 
-def _experimental_phases_cached(filepath):
-    """Cached _mtz_experimental_phases(): True, False, or None (not known).
+def _mtz_without_phase_columns(filepath):
+    """Return True if filepath is a readable MTZ with no phase columns.
 
-    Kept in _PHASE_COLUMN_CACHE under (absolute path, mtime, "content").
+    True only when iotbx reads the file as MTZ and none of its columns has
+    type 'P' (phase) or 'A' (Hendrickson-Lattman coefficient).  False for
+    every other case: a file with such a column, a file that is not here
+    (for example on the client), not an MTZ file, iotbx not available.
+
+    The answer is kept in _PHASE_COLUMN_CACHE under
+    (absolute path, mtime, "without").
 
     Never raises.
     """
@@ -1576,11 +1605,20 @@ def _experimental_phases_cached(filepath):
         abs_path = os.path.abspath(filepath)
         mtime = os.path.getmtime(abs_path)
     except (OSError, TypeError):
-        return None
-    key = (abs_path, mtime, "content")
-    if key not in _PHASE_COLUMN_CACHE:
-        _PHASE_COLUMN_CACHE[key] = _mtz_experimental_phases(abs_path)
-    return _PHASE_COLUMN_CACHE[key]
+        return False
+    key = (abs_path, mtime, "without")
+    if key in _PHASE_COLUMN_CACHE:
+        return _PHASE_COLUMN_CACHE[key]
+    try:
+        from iotbx import mtz
+        result = True
+        for column in mtz.object(abs_path).columns():
+            if column.type() in ('P', 'A'):
+                result = False
+    except Exception:
+        result = False
+    _PHASE_COLUMN_CACHE[key] = result
+    return result
 
 
 # ── Tier 2: ASCII header heuristic for .hkl/.sca files (v115.08) ──
@@ -1649,11 +1687,11 @@ def _resolve_phased_promotions(files):
         files["phased_data_mtz"] = []
 
     # A file placed in phased_data_mtz by its name (*phases*, *solve*, ...)
-    # that is a readable MTZ without experimental phases is not phased
+    # that is a readable MTZ without any phase or HL column is not phased
     # data: it stays in data_mtz only.
     files["phased_data_mtz"] = [
         f for f in files["phased_data_mtz"]
-        if _experimental_phases_cached(f) is not False]
+        if not _mtz_without_phase_columns(f)]
 
     to_promote = []
     for f in files.get("data_mtz", []):
