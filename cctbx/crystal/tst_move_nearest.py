@@ -497,6 +497,11 @@ def test_search_nearest_cell_matches_direct_computation():
         ['R3:R', [ 57.98,   57.98,   57.98,   92.02, 92.02, 92.02 ]], # pla2
         ['C2',   [ 80.95,   80.57,   57.1,    90,  90.35,   90    ]], # pla2
     ]
+    # Last row: the query's lattice in another setting (a, c swapped: A2).
+    cs_reset = symmetry(unit_cell=sgs_ucs[0][1], space_group=sgs_ucs[0][0]
+                        ).change_basis("c,b,-a")
+    sgs_ucs.append([str(cs_reset.space_group_info()),
+                    list(cs_reset.unit_cell().parameters())])
 
     pdb_ids = [f"synt{i:03d}" for i in range(len(sgs_ucs))]
 
@@ -552,12 +557,19 @@ def test_search_nearest_cell_matches_direct_computation():
         tok = line.split()
         actual.append((tok[1], float(tok[2])))
 
-    # Top hit: the query's own cell/space group, at ~0 distance.
+    # Top hit: the query's own cell/space group (or its re-set copy, which ties
+    # with it), at ~0 distance.
     rank1_pdb, rank1_dist = actual[0]
-    assert rank1_pdb == pdb_ids[0], \
+    assert rank1_pdb in (pdb_ids[0], pdb_ids[-1]), \
         f"expected top hit {pdb_ids[0]}, got {rank1_pdb}"
     assert rank1_dist < 1e-3, \
         f"expected ~0 distance for exact match, got {rank1_dist}"
+
+    # The re-set row must match at ~0, flagged as reindexed, and be displayed
+    # in the query's setting.
+    tok = next(l.split() for l in data_lines if l.split()[1] == pdb_ids[-1])
+    assert float(tok[2]) < 1e-3 and tok[-1] == "yes"
+    assert max(abs(float(x) - y) for x, y in zip(tok[3:9], query_uc)) < 0.01
 
     # Sane ranking: non-decreasing distance, every reported row present
     # (n_results covers the whole synthetic table), and every reported
