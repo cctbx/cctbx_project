@@ -468,18 +468,64 @@ class AgentSession:
                     )
 
     def save(self):
-        """Save session to file."""
+        """Save session to file.
+
+        An existing session file is replaced only by a completely written
+        one, so a save that fails part-way leaves the previous file as it was.
+        """
         try:
             # Include best files tracker in saved data
             self.data["best_files"] = self.best_files.to_dict()
             self.data["best_files_history"] = [h.to_dict() for h in self.best_files.get_history()]
-            with open(self.session_file, 'w', encoding='utf-8') as f:
-                json.dump(self.data, f, indent=2)
-                f.flush()
-                import os
-                os.fsync(f.fileno())  # Ensure data is written to disk
+            if not self._replace_session_file():
+                with open(self.session_file, 'w', encoding='utf-8') as f:
+                    self._write_data(f)
         except Exception as e:
             print(f"Warning: Could not save session file: {e}")
+
+    def _write_data(self, f):
+        """Write the session data to the open file f and sync it to disk."""
+        json.dump(self.data, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())  # Ensure data is written to disk
+
+    def _replace_session_file(self):
+        """Write a temporary file beside the session file and rename it over.
+
+        Returns False, with nothing written, when the caller should write the
+        session file in place as before: there is no session file yet, or a
+        temporary file cannot be made in its folder, or it cannot be renamed
+        over the session file (Windows, while another process has it open).
+        A failure while writing the temporary file is raised.
+        """
+        import shutil
+        import tempfile
+        target = os.path.realpath(self.session_file)
+        if not os.path.isfile(target):
+            return False
+        try:
+            fd, temp_path = tempfile.mkstemp(
+                dir=os.path.dirname(target),
+                prefix="." + os.path.basename(target) + ".", suffix=".tmp")
+        except OSError:
+            return False
+        replaced = False
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                self._write_data(f)
+            shutil.copymode(target, temp_path)
+            try:
+                os.replace(temp_path, target)
+                replaced = True
+            except OSError:
+                pass
+        finally:
+            if not replaced:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+        return replaced
 
     def set_project_info(self, project_advice=None, original_files=None):
         """Set project-level information.
