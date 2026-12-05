@@ -320,6 +320,26 @@ def exercise_filter_by_distance_matches_adding():
   m = get_model_h([hoh_line(2, w2)])
   r = ordered_solvent.filter_by_distance(m.deep_copy())
   assert kept_waters(r) == [], kept_waters(r)
+  # an alternative position of the water is not a partner: two positions
+  # 1.2 A apart...
+  far = matrix.col((35., 35., 35.))
+  m = get_model_h([hoh_line(1, far, altloc="A", occ=0.5),
+                   hoh_line(2, far+matrix.col((1.2,0,0)), altloc="B", occ=0.5)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # ...water 1 A from its own symmetry copy (two-fold axis along b)
+  m = get_model_h([hoh_line(1, matrix.col((0.5, 35., 0.)), occ=0.5)],
+    cryst1="CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1 2 1")
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # ...but with a partner (water 2 on the axis) it is an alternative of its
+  # copy and stays; at full occupancy it is not
+  for occ, expected in [(0.5, [1, 2]), (1.0, [])]:
+    m = get_model_h([hoh_line(1, matrix.col((0.5, 35., 0.)), occ=occ),
+                     hoh_line(2, matrix.col((0., 37.76, 0.)), occ=0.5)],
+      cryst1="CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1 2 1")
+    r = ordered_solvent.filter_by_distance(m.deep_copy())
+    assert kept_waters(r) == expected, (occ, kept_waters(r))
   # two waters present together: slightly closer than allowed, much closer
   tol = ordered_solvent.filter_distance_tolerance
   alt = ordered_solvent.exclusion_distances(1.8, 2.0, 1.5).alt

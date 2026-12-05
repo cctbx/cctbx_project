@@ -1020,7 +1020,7 @@ class exclusion_distances(object):
 
   def max(self):
     return max(self.alt, self.dist_min, self.dist_min_h_nonpolar,
-      self.dist_min_h_polar, 1.8 + clash_radii["O"] - clash_overlap)
+      self.dist_min_h_polar)
 
   def __call__(self, atom):
     if(atom.element_is_hydrogen()):
@@ -1032,11 +1032,8 @@ class exclusion_distances(object):
       return self.dist_min_h_nonpolar
     if(water_altlocs.is_metal(atom)): return self.dist_min
     ag = atom.parent()
-    if(is_water(ag)): return self.alt
-    if(ag.altloc.strip() != ""):
-      # present together with this conformation only if not clashing with it
-      return max(self.alt, clash_distance(atom))
-    if(atom.occ < 1.): return self.alt
+    if(is_water(ag) or ag.altloc.strip() != "" or atom.occ < 1.):
+      return self.alt
     return self.dist_min
 
 def exclusion_distance(atom, params):
@@ -1188,12 +1185,20 @@ def assign_conformers(model, sites_cart, heights, params, d_min=None,
       if(j in relabel): r.add(relabel[j])
     return r
   def choose(k, excluded):
-    candidates = [l for l in letters if l not in excluded]
-    if(len(candidates) == 0): return None, None
     rgs = {}
     for j in site_model_excl[k]:
       rg = atoms[j].parent().parent()
       rgs[rg.memory_id()] = rg
+    # a conformation that a residue the site excludes does not have is not
+    # an alternative to the excluded one
+    candidates = [l for l in letters if l not in excluded]
+    # (a residue with one altloc is an alternative to something else)
+    for rg in rgs.values():
+      if(is_water(rg.atom_groups()[0])): continue
+      present = set([ag.altloc.strip() for ag in rg.atom_groups()])
+      if(len(present - set([""])) < 2): continue
+      candidates = [l for l in candidates if l in present]
+    if(len(candidates) == 0): return None, None
     def residue_occupancy(l):
       r = None
       for rg in rgs.values():
@@ -1337,16 +1342,19 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
   Check altlocs of water against atoms in alternative conformations and
   correct those that are wrong.
 
-  A water that clashes (see clash_distance) with a non-water, non-H atom in
-  alternative conformation that it is present together with (water without
-  altloc, or with the altloc of that atom) cannot belong to this
-  conformation. It gets the altloc of a conformation it does not clash with:
-  preferably one that has atoms it can H-bond with, else the most populated
-  one of the residue it clashed with. Its occupancy is made not larger than
-  that of the conformation. If there is no such altloc the water is removed.
-  Clashes with atoms without altloc are not a matter of altlocs and are left
-  to distance_filter_selection. Water selected by fixed_water_selection is
-  left as is.
+  A water that clashes (see clash_distance) with non-water, non-H atoms of
+  some but not all alternative conformations of a residue, and is present
+  together with one of those it clashes with (water without altloc, or with
+  the altloc of that atom), cannot belong to this conformation. It gets the
+  altloc of a conformation it does not clash with, which all residues in
+  question have: preferably one that has atoms it can H-bond with, else the
+  most populated one of the residue it clashed with. Its occupancy is made
+  not larger than that of the conformation. If there is no such altloc the
+  water is removed. A water that is close to all conformations of a residue
+  is not a matter of altlocs, same as a water close to atoms without altloc:
+  these are left to distance_filter_selection. Water that is being removed
+  does not stand in the way of others. Water selected by
+  fixed_water_selection is left as is.
 
   Returns group_args: selection (flex.bool, atoms that stay), n_relabelled,
   n_removed.
@@ -1376,48 +1384,78 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
     if(is_water(agj) or aj.element_is_hydrogen()): return False
     if(water_altlocs.is_metal(aj)): return False
     return d < clash_distance(aj)
-  for agi in only_model.atom_groups():
-    if(not is_water(agi)): continue
-    ai = None
-    for a in agi.atoms():
-      if(not a.element_is_hydrogen()): ai = a
-    if(ai is None or fixed_water_selection[ai.i_seq]): continue
-    i = ai.i_seq
+  def choose(agi, ai, ignore):
+    """
+    None: altloc of the water is fine. Else list of (votes, occupancy or 0,
+    altloc, occupancy or None) of altlocs it can get, empty if there is none.
+    Water with non-H atom in ignore does not count.
+    """
     altloc_i = agi.altloc.strip()
-    nbrs = [(atoms[j], d) for j, d in neighbors.get(i, []) if j != i]
-    wrong = [aj for aj, d in nbrs if clashes(aj, d) and
-      aj.parent().altloc.strip() != "" and
-      can_coexist(altloc_i, aj.parent().altloc.strip())]
-    if(len(wrong) == 0): continue
+    nbrs = [(atoms[j], d) for j, d in neighbors.get(ai.i_seq, [])
+      if j != ai.i_seq]
+    # per residue with alternative conformations: altlocs water clashes with
+    clashing = {}
+    for aj, d in nbrs:
+      agj = aj.parent()
+      if(agj.altloc.strip() == "" or not clashes(aj, d)): continue
+      rg = agj.parent()
+      clashing.setdefault(rg.memory_id(), (rg, set()))[1].add(
+        agj.altloc.strip())
+    wrong = [] # (residue group, its altlocs water does not clash with)
+    blocked = set() # altlocs water clashes with
+    for rg, bad in clashing.values():
+      present = set([ag.altloc.strip() for ag in rg.atom_groups()])
+      # a residue with one altloc is an alternative to something else
+      if(len(present - set([""])) < 2): present = set(letters)
+      free = present - bad - set([""])
+      if(len(free) == 0): continue # close to all conformations
+      blocked.update(bad)
+      if(len([l for l in bad if can_coexist(altloc_i, l)]) == 0): continue
+      wrong.append((rg, free))
+    if(len(wrong) == 0): return None
     siblings = set([ag.altloc.strip() for ag in agi.parent().atom_groups()
       if ag.memory_id() != agi.memory_id()])
     candidates = []
     for letter in letters:
       if(letter == altloc_i or letter in siblings): continue
+      if(letter in blocked): continue
+      if(len([1 for rg, free in wrong if letter not in free]) > 0): continue
       ok, votes = True, 0
       for aj, d in nbrs:
         agj = aj.parent()
         if(agj.altloc.strip() != letter): continue
-        if(clashes(aj, d) or (is_water(agj) and not aj.element_is_hydrogen()
-           and d < excl.alt) or (aj.element_is_hydrogen() and d < excl(aj))):
-          ok = False
-          break
+        if(is_water(agj) and not aj.element_is_hydrogen()):
+          if(aj.i_seq in ignore): continue
+          if(d < excl.alt):
+            ok = False
+            break
+        elif(aj.element_is_hydrogen()):
+          if(is_water(agj)):
+            o = [a.i_seq for a in agj.atoms() if not a.element_is_hydrogen()]
+            if(len(o) > 0 and o[0] in ignore): continue
+          if(d < excl(aj)):
+            ok = False
+            break
         if(d <= params.dist_max and interaction_selection[aj.i_seq] and
            not aj.element_is_hydrogen()): votes += 1
       if(not ok): continue
       occ = flex.double()
-      for ag in wrong[0].parent().parent().atom_groups():
+      for ag in wrong[0][0].atom_groups():
         if(ag.altloc.strip() != letter): continue
         for a in ag.atoms():
           if(not a.element_is_hydrogen()): occ.append(a.occ)
       occ = flex.mean(occ) if occ.size() > 0 else None
+      if(occ is None):
+        # residue with one altloc: what it leaves
+        rest = flex.double([a.occ for a in wrong[0][0].atoms()
+          if not a.element_is_hydrogen()])
+        if(rest.size() > 0 and 0 < flex.mean(rest) < 1):
+          occ = 1 - flex.mean(rest)
       candidates.append((votes, occ if occ is not None else 0., letter, occ))
-    if(len(candidates) == 0):
-      selection.set_selected(agi.atoms().extract_i_seq(), False)
-      result.n_removed += 1
-      continue
     candidates.sort(key = lambda c: (-c[0], -c[1], c[2]))
-    votes, _, letter, occ = candidates[0]
+    return candidates
+  def relabel(agi, candidate):
+    letter, occ = candidate[2:]
     set_altloc(model=model, atom_group=agi, altloc=letter,
       index_by_altloc=index_by_altloc)
     if(occ is not None):
@@ -1426,6 +1464,32 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
           a.occ = occ
           scatterers[a.i_seq].occupancy = occ
     result.n_relabelled += 1
+  doomed = [] # (atom group, non-H atom) of water with no altloc to take
+  for agi in only_model.atom_groups():
+    if(not is_water(agi)): continue
+    ai = None
+    for a in agi.atoms():
+      if(not a.element_is_hydrogen()): ai = a
+    if(ai is None or fixed_water_selection[ai.i_seq]): continue
+    candidates = choose(agi, ai, ignore=set())
+    if(candidates is None): continue
+    if(len(candidates) == 0): doomed.append((agi, ai))
+    else: relabel(agi, candidates[0])
+  # Water that is going to be removed must not block an altloc for another
+  while True:
+    ignore = set([ai.i_seq for agi, ai in doomed])
+    rescued = None
+    for k, (agi, ai) in enumerate(doomed):
+      candidates = choose(agi, ai, ignore=ignore-set([ai.i_seq]))
+      if(candidates is not None and len(candidates) == 0): continue
+      if(candidates is not None): relabel(agi, candidates[0])
+      rescued = k
+      break
+    if(rescued is None): break
+    del doomed[rescued]
+  for agi, ai in doomed:
+    selection.set_selected(agi.atoms().extract_i_seq(), False)
+    result.n_removed += 1
   if(result.n_relabelled > 0): model._update_atom_selection_cache()
   return result
 
@@ -1444,9 +1508,11 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
       position or its occupancy is not above 0.5 (then the copy is its
       alternative);
     - has no interacting atom (N, O, S, metals; not H) at distance up to
-      dist_max. An atom in another alternative conformation counts: water
-      is added next to such atoms (assign_conformers), its label is
-      book-keeping and not a statement about its partners.
+      dist_max and not closer than its exclusion distance. An atom in
+      another alternative conformation counts: water is added next to such
+      atoms (assign_conformers), its label is book-keeping and not a
+      statement about its partners. An alternative position of the water
+      itself (closer than the exclusion distance) is not a partner.
   Distances shorter than the exclusion distance by less than
   filter_distance_tolerance are accepted: water is added using exclusion
   distances as they are, and refinement moves it by a few hundredths of an
@@ -1514,13 +1580,13 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
     for agi, ai in water_o:
       i = ai.i_seq
       if(i in removed or fixed_water_selection[i]): continue
-      altloc_i = agi.altloc.strip()
       found = False
       for j, d in neighbors[i]:
         if(d > dist_max or j in removed): continue
         if(not interaction_selection[j]): continue
         aj = atoms[j]
         if(aj.element_is_hydrogen()): continue
+        if(d < excl(aj)-tol): continue
         found = True
         break
       if(not found): removed.add(i)

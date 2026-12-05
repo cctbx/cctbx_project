@@ -79,6 +79,7 @@ P_B = OGB + (OGB-CB).normalize()*0.9
 # the same but with OG of conformer A farther than dist_max
 P_B2 = OGB + (OGB-OGA).normalize()*1.0
 FREE = matrix.col((18., 18., 2.))
+FREE2 = matrix.col((2., 18., 18.))
 
 def exercise_no_letters():
   """ No altlocs in the model: no water in alternative conformations """
@@ -178,7 +179,9 @@ def exercise_three_letters():
   assert (P_B2-OGA).length() > 3.2
   partner = P_B2 + matrix.col((0,-2.8,0))
   far     = matrix.col((3., 17., 17.))
-  for xyz, expected, occ in [(partner, "C", 0.25), (far, "A", 0.7)]:
+  # the residue the site excludes has no conformer C: not C, even if the
+  # H-bond partner is C
+  for xyz, expected, occ in [(partner, "A", 0.7), (far, "A", 0.7)]:
     lines = ser_lines() + [
       atom_line(8, " O  ", xyz, altloc="C", occ=0.25, resname="GLY",
         resseq=5)]
@@ -188,6 +191,23 @@ def exercise_three_letters():
     assert list(r.keep) == [True]
     assert r.altlocs == [expected], r.altlocs
     assert approx_equal(r.occupancies[0], occ)
+
+def exercise_one_altloc():
+  """ Site at the place of a residue that has one altloc and partial
+  occupancy: its alternative """
+  lig = [atom_line(8, " O  ", FREE, altloc="A", occ=0.6, resname="GOL",
+    resseq=5, het=True)]
+  m = get_model(ser_lines() + lig)
+  r = assign(m, [FREE + matrix.col((0.9,0,0))])
+  assert list(r.keep) == [True] and r.altlocs == ["B"], r.altlocs
+  # the same for water that is there
+  m = get_model(ser_lines() + lig + [hoh(1, FREE + matrix.col((0.9,0,0))),
+    hoh(2, FREE + matrix.col((3.7,0,0)))])
+  r = ordered_solvent.fix_water_altlocs(model=m)
+  assert (r.n_relabelled, r.n_removed) == (1, 0)
+  w = waters(m)[0]
+  assert w.parent().altloc == "B"
+  assert approx_equal(w.occ, 0.4)
 
 def exercise_existing_water():
   """ Site next to existing water without altloc """
@@ -237,10 +257,10 @@ def exercise_exclusion_distance():
     d[key] = ordered_solvent.exclusion_distance(a, p)
   assert water_altlocs.DISTANCE_CUTOFF == 2.2
   assert approx_equal(d[("HOH","O","")], 2.2)
-  # atom with altloc: not closer than a clash with it
+  assert approx_equal(d[("SER","OG","A")], 2.2)
+  # a clash with it: fix_water_altlocs
   assert approx_equal(ordered_solvent.clash_distance(
     m.get_hierarchy().atoms()[5]), 2.4)
-  assert approx_equal(d[("SER","OG","A")], 2.4)
   assert approx_equal(d[("SER","N","")], 1.8)
   assert approx_equal(d[("MG","MG","A")], 1.8)
   assert approx_equal(d[("GLY","N","")], 2.2) # partial occupancy
@@ -276,16 +296,60 @@ def exercise_fix_water_altlocs():
     m, r = fix(ser_lines() + [hoh(1, p, altloc=altloc, occ=occ)], fixed=True)
     assert (r.n_relabelled, r.n_removed) == (0, 0)
     assert waters(m)[0].parent().altloc == altloc.strip()
-  # clashes with A and with B: removed
+  # close to A and to B: no altloc is better than another, not a matter of
+  # altlocs. Also if there is a third altloc elsewhere in the model
   q = (OGA+OGB)*0.5 + matrix.col((0,0,1.9))
   for xyz in (OGA, OGB): assert (q-xyz).length() < 2.4
-  m, r = fix(ser_lines() + [hoh(1, q), hoh(2, FREE)])
+  other = [atom_line(8, " O  ", FREE, altloc="C", occ=0.25, resname="GLY",
+    resseq=5)]
+  for extra in ([], other):
+    m, r = fix(ser_lines() + extra + [hoh(1, q), hoh(2, FREE2)])
+    assert (r.n_relabelled, r.n_removed) == (0, 0)
+    assert [w.parent().altloc for w in waters(m)] == ["", ""]
+  # all atoms of the residue in two coinciding copies, water H-bonded to N
+  lines = []
+  for altloc, occ in (("A", 0.6), ("B", 0.4)):
+    for name, xyz in ((" N  ", N), (" CA ", CA), (" C  ", C), (" O  ", O),
+                      (" CB ", CB), (" OG ", OGA)):
+      lines.append(atom_line(len(lines)+1, name, xyz, altloc=altloc, occ=occ))
+  w = N + matrix.col((-2.5,0,0))
+  assert (w-N).length() < ordered_solvent.clash_distance(
+    get_model(lines).get_hierarchy().atoms()[0])
+  m, r = fix(lines + [hoh(1, w)])
+  assert (r.n_relabelled, r.n_removed) == (0, 0)
+  assert waters(m)[0].parent().altloc == ""
+  assert len(waters(ordered_solvent.filter_by_distance(m))) == 1
+  # clashes with B of one residue and with A of another: removed
+  u = (OGB-OGA).normalize()
+  v = u.cross(matrix.col((0,0,1))).normalize()
+  o_a = p + v*2.0
+  assert (o_a-OGA).length() > 3.2 and (o_a-OGB).length() > 2.4
+  gly = [atom_line(8, " O  ", o_a, altloc="A", occ=0.7, resname="GLY",
+           resseq=5),
+         atom_line(9, " O  ", FREE, altloc="B", occ=0.3, resname="GLY",
+           resseq=5)]
+  m, r = fix(ser_lines() + gly + [hoh(1, p), hoh(2, FREE2)])
   assert (r.n_relabelled, r.n_removed) == (0, 1)
   assert r.selection.count(False) == 1 and not r.selection[m.size()-2]
   # the altloc that would do is taken by water in that place
   m, r = fix(ser_lines() + [hoh(1, p, altloc="B", occ=0.3),
     hoh(2, p+matrix.col((0,0,1.0)), altloc="A", occ=0.7)])
   assert (r.n_relabelled, r.n_removed) == (0, 1)
+  # ...unless that water is removed itself (it clashes with B of SER and
+  # with A of another residue)
+  w2 = p - u*0.3 + v*0.95
+  o_a = w2 + v*2.0
+  assert (w2-OGB).length() < 2.4 and (w2-OGA).length() > 2.4
+  assert (o_a-p).length() > 2.4
+  gly = [atom_line(8, " O  ", o_a, altloc="A", occ=0.7, resname="GLY",
+           resseq=5),
+         atom_line(9, " O  ", FREE, altloc="B", occ=0.3, resname="GLY",
+           resseq=5)]
+  m, r = fix(ser_lines() + gly + [hoh(1, p, altloc="B", occ=0.3),
+    hoh(2, w2, altloc="A", occ=0.7)])
+  assert (r.n_relabelled, r.n_removed) == (1, 1), (r.n_relabelled, r.n_removed)
+  assert r.selection.count(False) == 1 and not r.selection[m.size()-1]
+  assert waters(m)[0].parent().altloc == "A"
   # clash with atom without altloc: not a matter of altlocs
   m, r = fix(ser_lines() + [hoh(1, CA + matrix.col((0,0,-2.0)))])
   assert (r.n_relabelled, r.n_removed) == (0, 0)
@@ -468,6 +532,7 @@ def run():
   exercise_free_pair()
   exercise_order()
   exercise_three_letters()
+  exercise_one_altloc()
   exercise_existing_water()
   exercise_metal()
   exercise_exclusion_distance()
