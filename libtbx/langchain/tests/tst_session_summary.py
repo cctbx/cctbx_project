@@ -558,13 +558,16 @@ def test_failure_diagnosis_path_in_summary():
 
 def _session_with_best_model(name):
   """Session in a new folder under the current directory whose best model
-  is refine_001.pdb (clashscore 8.12); other.pdb is a second model."""
+  is overall_best_refine_001.pdb (clashscore 8.12); other.pdb is a second
+  model. The name contains overall_best so that the model is tracked when
+  the tests are started below a folder named tmp (the tracker skips paths
+  that contain /tmp/ unless the file name marks a valuable output)."""
   import shutil
   work_dir = os.path.join(os.getcwd(), "tst_session_summary_" + name)
   if os.path.isdir(work_dir):
     shutil.rmtree(work_dir)
   os.makedirs(work_dir)
-  best = os.path.join(work_dir, "refine_001.pdb")
+  best = os.path.join(work_dir, "overall_best_refine_001.pdb")
   other = os.path.join(work_dir, "other.pdb")
   for path in (best, other):
     with open(path, "w", encoding="utf-8") as f:
