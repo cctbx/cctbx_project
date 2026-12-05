@@ -1481,8 +1481,8 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
     rescued = None
     for k, (agi, ai) in enumerate(doomed):
       candidates = choose(agi, ai, ignore=ignore-set([ai.i_seq]))
-      if(candidates is not None and len(candidates) == 0): continue
-      if(candidates is not None): relabel(agi, candidates[0])
+      if(len(candidates) == 0): continue
+      relabel(agi, candidates[0])
       rescued = k
       break
     if(rescued is None): break

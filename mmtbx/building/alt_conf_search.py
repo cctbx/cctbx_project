@@ -295,12 +295,24 @@ class maps(object):
 
 MAX_NEW = 7 # new conformers of a residue: altloc labels A-H
 
+# an atom that coordinates a metal ion can be as close as 1.8 A to it
+METAL_RADIUS = 0.8
 VDW = {"C": 1.7, "N": 1.55, "O": 1.52, "S": 1.8, "SE": 1.9, "P": 1.8}
 def _vdw(elements):
   """Radii (A) and polar flags for element symbols."""
   e = [x.strip().upper() for x in elements]
   return (np.array([VDW.get(x, 1.7) for x in e]),
     np.array([x in ("N", "O") for x in e]))
+
+def shift_grid(params):
+  """Shifts (n,3) of a stretch that are tried: a grid of step seg_step
+  within seg_max_shift, symmetric about zero, so that no shift is one of
+  them."""
+  m = params.seg_max_shift; st = params.seg_step
+  n_g = int(m/st+1.e-6)
+  g = st*np.arange(-n_g, n_g+1)
+  T = np.array([(x, y, z) for x in g for y in g for z in g])
+  return T[np.sqrt((T*T).sum(axis=1)) <= m]
 
 def steric_limits(r1, p1, r2, p2, params):
   """Matrix of the shortest allowed distances for two sets of atoms."""
@@ -757,13 +769,8 @@ def segment_shifts(items, maps, params, log):
   """
   n = len(items)
   if n < 2: return {}
-  m = params.seg_max_shift; st = params.seg_step
-  # symmetric about zero: no shift is one of the states
-  n_g = int(m/st+1.e-6)
-  g = st*np.arange(-n_g, n_g+1)
-  T = np.array([(x, y, z) for x in g for y in g for z in g])
+  T = shift_grid(params)
   r = np.sqrt((T*T).sum(axis=1))
-  T = T[r <= m]; r = r[r <= m]
   far = r >= params.d_shared
   i_near = np.where(~far)[0]
   i_far = np.where(far)[0]
@@ -1006,10 +1013,8 @@ def resolve_sterics(found, hierarchy, params, log):
     for i_rg, rg in enumerate(chain.residue_groups()):
       ags = rg.atom_groups()
       if get_class(ags[0].resname) == "common_water": continue
-      # a metal is not a contact to avoid: atoms coordinate it
       def judged(a):
-        return a.element.strip().upper() not in ("H", "D") and \
-          not water_altlocs.is_metal(a)
+        return a.element.strip().upper() not in ("H", "D")
       blank = [a for g in ags if not g.altloc.strip() for a in g.atoms()
         if judged(a)]
       alts = [g for g in ags if g.altloc.strip()]
@@ -1027,6 +1032,9 @@ def resolve_sterics(found, hierarchy, params, log):
         id_str="%s %s %s" % (chain.id, ags[0].resname, rg.resid()))
       for c in confs:
         r, p = _vdw([a.element for a in c])
+        # atoms coordinate a metal ion: it is a contact only if much closer
+        for i, a in enumerate(c):
+          if water_altlocs.is_metal(a): r[i] = METAL_RADIUS
         item.confs.append((np.array([a.xyz for a in c]), r, p,
           [a.name.strip() for a in c]))
       xyz = np.concatenate([c[0] for c in item.confs])
@@ -1251,9 +1259,9 @@ def complete_conformers(hierarchy, model, log, nproc=1, clash_distance=2.1):
 
 def _follow_labels(waters, before, after, radius=5.):
   """Labels of conformers can be exchanged when complete conformers are
-  made. A water with a label gets the label that the atoms of its conformer
-  next to it (within radius) have now; if there are none, the label that
-  most atoms of its conformer have now. waters is changed in place; before
+  made. A water with a label gets the label that the nearest atom of its
+  conformer (within radius) has now; if there is none, the label that most
+  atoms of its conformer have now. waters is changed in place; before
   and after: the model without and with complete conformers (atoms are at
   the same places). Returns the number of waters with a new label."""
   def labels_by_site(hierarchy):
@@ -1285,8 +1293,10 @@ def _follow_labels(waters, before, after, radius=5.):
     x = np.array([a.xyz for a in ag.atoms()
       if a.element.strip().upper() not in ("H", "D")] or
       [a.xyz for a in ag.atoms()])[0]
-    near = same & (np.sqrt(((xyz-x)**2).sum(axis=1)) <= radius)
-    label = most_common(l_new[near] if near.any() else l_new[same])
+    d = np.where(same, np.sqrt(((xyz-x)**2).sum(axis=1)), np.inf)
+    i_min = int(np.argmin(d))
+    label = str(l_new[i_min]) if d[i_min] <= radius else most_common(
+      l_new[same])
     if label != ag.altloc:
       ag.altloc = label
       n_changed += 1
