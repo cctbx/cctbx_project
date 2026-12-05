@@ -1137,6 +1137,53 @@ def test_recovery_labels_follow_the_file_through_a_link():
     print("  PASSED")
 
 
+def test_recovery_file_identity_is_checked_once():
+    """Whether a recovery's file is among the available files is worked
+    out once for a set of available files: the number of file comparisons
+    in a build grows with the number of files, not with its square."""
+    print("test_recovery_file_identity_is_checked_once:", end=" ")
+    import shutil
+    import agent.command_builder as cb
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_scan")
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    os.makedirs(work_dir)
+    available_files = []
+    for i in range(40):
+        path = os.path.join(work_dir, "data_%d.mtz" % i)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write("test %d" % i)
+        available_files.append(path)
+    recorded_here = os.path.join(work_dir, "recorded.mtz")
+    with open(recorded_here, 'w', encoding='utf-8') as fh:
+        fh.write("recorded")
+    calls = []
+    real = cb._is_same_existing_file
+    def counted(path_1, path_2):
+        calls.append(1)
+        return real(path_1, path_2)
+    cb._is_same_existing_file = counted
+    try:
+        for recorded in (os.path.join(os.sep, "not", "here", "old.mtz"),
+                         recorded_here):
+            del calls[:]
+            ctx = CommandContext(
+                experiment_type="xray", files_local=False,
+                categorized_files={"data_mtz": list(available_files)},
+                recovery_strategies={recorded: _label_recovery("FP")})
+            command = CommandBuilder().build(
+                "phenix.xtriage", available_files, ctx)
+            assert command is not None, "Command generation failed"
+            assert "obs_labels" not in command, command
+            # (each file is compared directly as a candidate, and once
+            # more when the recorded file exists here; 40 * 40 before)
+            assert len(calls) <= 4 * len(available_files), (
+                recorded, len(calls))
+    finally:
+        cb._is_same_existing_file = real
+    print("  PASSED")
+
+
 def test_recovery_recorded_under_another_spelling_still_applies():
     """
     The recorded path is not among the available files (the same file under

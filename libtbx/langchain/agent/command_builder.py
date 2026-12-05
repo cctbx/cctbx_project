@@ -479,6 +479,9 @@ class CommandBuilder:
     # Basename lookup for _file_is_available() — populated at start of build()
     self._available_basenames = set()
     self._available_paths = set()
+    # _recovery_file_is_available(): answers for one _available_paths set
+    self._recovery_available_for = None
+    self._recovery_available = {}
 
   def get_prerequisite(self):
     """
@@ -1461,13 +1464,23 @@ class CommandBuilder:
     """Whether the file a recovery was recorded for is one of the
     available files: listed as recorded, or under another name for the
     same existing file (a link, whatever its name).  The labels then go
-    to that file only."""
-    if recovery_file in self._available_paths:
-      return True
-    for path in self._available_paths:
-      if _is_same_existing_file(path, recovery_file):
-        return True
-    return False
+    to that file only.
+
+    The answer is kept for the current set of available files, so the
+    files are compared once for each recovery; a recovery file that does
+    not exist here (for example on the client) is compared with none."""
+    if self._recovery_available_for is not self._available_paths:
+      self._recovery_available_for = self._available_paths
+      self._recovery_available = {}
+    if recovery_file not in self._recovery_available:
+      available = recovery_file in self._available_paths
+      if not available and os.path.exists(recovery_file):
+        for path in self._available_paths:
+          if _is_same_existing_file(path, recovery_file):
+            available = True
+            break
+      self._recovery_available[recovery_file] = available
+    return self._recovery_available[recovery_file]
 
   def _correct_file_path(self, filepath: Any, basename_to_path: Dict[str, str],
              available_files: List[str]) -> Optional[str]:
