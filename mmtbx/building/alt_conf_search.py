@@ -862,9 +862,11 @@ def _run_searches(jobs, maps, params, nproc):
   try:
     if nproc is not None and nproc > 1 and len(jobs) >= 2*nproc:
       from libtbx import easy_mp
-      return easy_mp.pool_map(processes=nproc, fixed_func=_search_job,
-        args=list(range(len(jobs))),
-        chunksize=max(1, len(jobs)//(8*nproc)))
+      # no process pool here (platform, start method): one process
+      if easy_mp.multiprocessing_Pool is not object:
+        return easy_mp.pool_map(processes=nproc, fixed_func=_search_job,
+          args=list(range(len(jobs))),
+          chunksize=max(1, len(jobs)//(8*nproc)))
     return [_search_job(i) for i in range(len(jobs))]
   finally:
     _SEARCH = None
@@ -1165,7 +1167,7 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
           # a copy of zero occupancy has no shares to keep
           if top > 0: a.occ = occ*share(a, top)
           else: a.occ = occ
-      return
+      return q
     ag = ags[0]
     strip_h(ag)
     q = min(params.occupancy_new, 1./(n_new+1))
@@ -1176,18 +1178,24 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
       for a in ag2.atoms(): a.occ = q*share(a, 1.)
       rg.append_atom_group(ag2)
     for a in ag.atoms(): a.occ = (1.-q*n_new)*share(a, 1.)
+    return q
   neighbour_edits = []
   for f in found:
     rgs = all_rgs[f.i_chain]
     rg = rgs[f.i_rg]
-    split(rg, len(f.conformers))
+    q = split(rg, len(f.conformers))
     ags = rg.atom_groups()
     n_new = len(f.conformers)
     for i, c in enumerate(f.conformers):
       sites = dict(zip(f.names, c[2]))
       ag = ags[len(ags)-n_new+i]
       for a in ag.atoms():
-        a.xyz = tuple(sites[a.name.strip()])
+        xyz = sites[a.name.strip()]
+        # an atom that the conformer moves is there with the conformer,
+        # whatever share of the occupancy it had where it was
+        if a.occ < q and np.linalg.norm(xyz-np.array(a.xyz)) >= \
+            params.d_shared: a.occ = q
+        a.xyz = tuple(xyz)
       for shift, edit in c[3].items():
         j = f.i_rg+shift
         if 0 <= j < len(rgs) and len(edit) > 0:
@@ -1259,14 +1267,16 @@ def complete_conformers(hierarchy, model, log, nproc=1, clash_distance=2.1):
       h.only_model().append_chain(chain.detached_copy())
   return h
 
-def _follow_labels(waters, before, after, radius=5.):
+def _follow_labels(waters, before, after, radius=5., together=2.4):
   """Labels of conformers can be exchanged when complete conformers are
   made. A water with a label gets the label that the nearest atom of its
   conformer (within radius) has now; if there is none, the label that most
-  atoms of its conformer have now. The positions of one water are
-  alternatives of each other and do not share a label: the position
-  nearest to its conformer takes its label first, a position that would get
-  the same one takes a label of this water that is left. waters is changed
+  atoms of its conformer have now. The positions of one water (atom groups
+  of one residue, or waters stored as separate residues that have
+  different labels and are closer than together) are alternatives of each
+  other and do not share a label: the position nearest to its conformer
+  takes its label first, a position that would get the same one takes a
+  label of this water that is left. waters is changed
   in place; before and after: the model without and with complete
   conformers (atoms are at the same places). Returns the number of water
   positions with a new label."""
@@ -1291,20 +1301,37 @@ def _follow_labels(waters, before, after, radius=5.):
   def most_common(labels):
     values, counts = np.unique(labels, return_counts=True)
     return str(values[int(np.argmax(counts))])
+  def site(ag):
+    return np.array([a.xyz for a in ag.atoms()
+      if a.element.strip().upper() not in ("H", "D")] or
+      [a.xyz for a in ag.atoms()])[0]
+  # Positions that are alternates of each other: those of one residue, and
+  # those of waters stored as separate residues that have different labels
+  # and are too close to be present together
+  groups = [[ag for ag in rg.atom_groups() if ag.altloc.strip()]
+    for rg in waters.residue_groups()]
+  groups = [g for g in groups if len(g) > 0]
+  owner = [i for i, g in enumerate(groups) for ag in g]
+  x_all = np.array([site(ag) for g in groups for ag in g])
+  if len(owner) > 1:
+    for i, j in pairs_within(x_all, together):
+      a, b = owner[i], owner[j]
+      if a == b: continue
+      labels = [ag.altloc for ag in groups[a]+groups[b]]
+      if len(set(labels)) < len(labels): continue
+      groups[a].extend(groups[b])
+      groups[b] = []
+      owner = [a if o == b else o for o in owner]
   n_changed = 0
-  for rg in waters.residue_groups():
+  for group in groups:
     # per position: distance to the atom that tells, atom group, label
     wanted = []
-    for ag in rg.atom_groups():
-      if not ag.altloc.strip(): continue
+    for ag in group:
       same = l_old == ag.altloc
       if not same.any():
         wanted.append((np.inf, ag, ag.altloc))
         continue
-      x = np.array([a.xyz for a in ag.atoms()
-        if a.element.strip().upper() not in ("H", "D")] or
-        [a.xyz for a in ag.atoms()])[0]
-      d = np.where(same, np.sqrt(((xyz-x)**2).sum(axis=1)), np.inf)
+      d = np.where(same, np.sqrt(((xyz-site(ag))**2).sum(axis=1)), np.inf)
       i_min = int(np.argmin(d))
       label = str(l_new[i_min]) if d[i_min] <= radius else most_common(
         l_new[same])

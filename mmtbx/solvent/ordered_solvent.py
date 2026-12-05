@@ -1329,6 +1329,11 @@ def set_altloc(model, atom_group, altloc, index_by_altloc=None):
 clash_radii = {"C": 1.7, "N": 1.55, "O": 1.4, "S": 1.8}
 clash_overlap = 0.4
 
+# Copies of an atom in alternative conformations closer than this are one
+# atom for water next to it, same as two water sites closer than 1 A are one
+# anisotropic water (min_water_separation)
+same_site_distance = 1.0
+
 def clash_distance(atom):
   """
   Water O closer than this to a non-H atom overlaps with it by clash_overlap
@@ -1352,9 +1357,12 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
   not larger than that of the conformation. If there is no such altloc the
   water is removed. A water that is close to all conformations of a residue
   is not a matter of altlocs, same as a water close to atoms without altloc:
-  these are left to distance_filter_selection. Water that is being removed
-  does not stand in the way of others. Water selected by
-  fixed_water_selection is left as is.
+  these are left to distance_filter_selection. Copies of an atom closer to
+  each other than same_site_distance are one atom here: a water that is
+  close to one of them is close to all of them, so that a short H-bond to
+  an atom whose copies nearly coincide does not give the water an altloc.
+  Water that is being removed does not stand in the way of others. Water
+  selected by fixed_water_selection is left as is.
 
   Returns group_args: selection (flex.bool, atoms that stay), n_relabelled,
   n_removed.
@@ -1399,8 +1407,13 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
       agj = aj.parent()
       if(agj.altloc.strip() == "" or not clashes(aj, d)): continue
       rg = agj.parent()
-      clashing.setdefault(rg.memory_id(), (rg, set()))[1].add(
-        agj.altloc.strip())
+      bad = clashing.setdefault(rg.memory_id(), (rg, set()))[1]
+      bad.add(agj.altloc.strip())
+      for ag in rg.atom_groups():
+        if(ag.altloc.strip() == "" or ag.altloc.strip() in bad): continue
+        for a in ag.atoms():
+          if(a.name == aj.name and a.distance(aj) < same_site_distance):
+            bad.add(ag.altloc.strip())
     wrong = [] # (residue group, its altlocs water does not clash with)
     blocked = set() # altlocs water clashes with
     for rg, bad in clashing.values():

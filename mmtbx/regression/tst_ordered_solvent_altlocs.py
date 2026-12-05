@@ -328,6 +328,20 @@ def exercise_fix_water_altlocs():
   assert (r.n_relabelled, r.n_removed) == (0, 0)
   assert waters(m)[0].parent().altloc == ""
   assert len(waters(ordered_solvent.filter_by_distance(m))) == 1
+  # the same with the copies of N moved apart along the line to the water:
+  # one atom as long as they are closer than same_site_distance, so the
+  # water closer than clash_distance to one of them only is left as it is
+  for half, n_relabelled in ((0.3, 0), (0.45, 0), (0.6, 1)):
+    assert (2*half < ordered_solvent.same_site_distance) == (n_relabelled == 0)
+    moved = list(lines)
+    for i, sign in ((0, 1), (6, -1)):
+      moved[i] = atom_line(i+1, " N  ", N+matrix.col((-sign*half,0,0)),
+        altloc="AB"[i//6], occ=(0.6, 0.4)[i//6])
+    w = N + matrix.col((-2.7,0,0))
+    m, r = fix(moved + [hoh(1, w)])
+    assert (r.n_relabelled, r.n_removed) == (n_relabelled, 0), (half,
+      r.n_relabelled, r.n_removed)
+    assert waters(m)[0].parent().altloc == ("" if n_relabelled == 0 else "B")
   # clashes with B of one residue and with A of another: removed
   u = (OGB-OGA).normalize()
   v = u.cross(matrix.col((0,0,1))).normalize()
