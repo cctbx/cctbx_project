@@ -5068,6 +5068,14 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   Reads the map if map_data is not given, then sharpens and magnifies it
   as the parameters ask.
 
+  Full cell written with the sharpened and magnified maps: from the map
+  file; with a map file and crystal_symmetry, the cell of crystal_symmetry
+  scaled to the full grid of the file, with the space group of
+  crystal_symmetry for a full map (a NOTE in out if the file has another)
+  and the space group of the file for a box cut from a larger cell;
+  with map_data, crystal_symmetry itself. Sorry if that cell does not fit
+  the space group.
+
   Returns
   -------
   tuple
@@ -5264,16 +5272,30 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     full_crystal_symmetry = ccp4_map.unit_cell_crystal_symmetry()
     if not crystal_symmetry:
       crystal_symmetry = ccp4_map.crystal_symmetry() # 2018-07-18
-    else:  # crystal_symmetry of the map in the file: scale to the full grid
+    else:
+      # crystal_symmetry is that of the map in the file. Cell: scaled to the
+      #  full grid. Space group: for a full map, that of crystal_symmetry
+      #  (as for map_data); for a box cut from a larger cell, that of the file
       cell = list(crystal_symmetry.unit_cell().parameters())
       for i in range(3):
         cell[i] *= ccp4_map.unit_cell_grid[i] / ccp4_map.data.all()[i]
+      space_group = full_crystal_symmetry.space_group()
+      is_full_map = (tuple(ccp4_map.data.all()) ==
+        tuple(ccp4_map.unit_cell_grid))
+      if is_full_map and crystal_symmetry.space_group() is not None and \
+          crystal_symmetry.space_group() != space_group:
+        print("NOTE: space group %s of crystal_symmetry used instead of "
+          "%s of %s" %(crystal_symmetry.space_group_info(),
+          full_crystal_symmetry.space_group_info(),
+          params.input_files.map_file), file = out)
+        space_group = crystal_symmetry.space_group()
       try:
         full_crystal_symmetry = crystal.symmetry(tuple(cell),
-          space_group = full_crystal_symmetry.space_group())
+          space_group = space_group)
       except AssertionError:
         raise Sorry("Full cell %s from crystal_symmetry does not fit the "
-          "space group of %s" %(str(cell), params.input_files.map_file))
+          "space group %s (map file %s)" %(str(cell),
+          space_group.info(), params.input_files.map_file))
     tracking_data.set_full_crystal_symmetry(full_crystal_symmetry)
     tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
     map_data = ccp4_map.data.as_double()
