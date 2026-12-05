@@ -3620,9 +3620,10 @@ FINAL REPORT:"""
         """Whether cycle is a validation run on a model other than the best.
 
         True only when the cycle's command names exactly one existing
-        coordinate file and that file is not the best model.  False when
-        this cannot be told (no command, several coordinate files, a file
-        that is not there), so that such a cycle is treated as before.
+        coordinate file and that file is neither the best model nor a
+        copy of it (same bytes).  False when this cannot be told (no
+        command, several coordinate files, a file that is not there), so
+        that such a cycle is treated as before.
         """
         program = (cycle.get("program") or "").lower()
         if not any(vp in program
@@ -3647,7 +3648,10 @@ FINAL REPORT:"""
                 models.append(path)
         if len(models) != 1:
             return False
-        return not os.path.samefile(models[0], best_model.path)
+        if os.path.samefile(models[0], best_model.path):
+            return False
+        import filecmp
+        return not filecmp.cmp(models[0], best_model.path, shallow=False)
 
     def _extract_final_metrics(self, cycles, experiment_type):
         """Extract final quality metrics from the last relevant cycles."""
@@ -3655,8 +3659,6 @@ FINAL REPORT:"""
 
         # Work backwards through cycles to get most recent values
         for cycle in reversed(cycles):
-            if self._validated_another_model(cycle):
-                continue  # its values describe a different model
             result = str(cycle.get("result", ""))
             program = (cycle.get("program") or "").lower()
             # Also check pre-parsed metrics stored in cycle

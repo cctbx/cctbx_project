@@ -568,7 +568,7 @@ def _session_with_best_model(name):
   other = os.path.join(work_dir, "other.pdb")
   for path in (best, other):
     with open(path, "w", encoding="utf-8") as f:
-      f.write("CRYST1\n")
+      f.write("CRYST1 %s\n" % os.path.basename(path))
   session = AgentSession(session_dir=work_dir)
   session.data["experiment_type"] = "xray"
   session.record_decision(1, program="phenix.refine",
@@ -601,9 +601,6 @@ def test_validation_of_another_model_leaves_best_model_metrics():
   assert session.data["cycles"][1]["metrics"]["clashscore"] == 13.43
   _validate(session, 3, "phenix.molprobity model=%s" % other, "20.00")
   assert entry.metrics.get("clashscore") == 8.12, entry.metrics
-  final = session._extract_final_metrics(session.data["cycles"], "xray")
-  assert final["clashscore"] == 8.12, final
-  assert final["r_free"] == 0.25, final
   # only validation programs are looked at
   assert not session._validated_another_model(
     {"program": "phenix.refine", "command": "phenix.refine %s" % other})
@@ -618,8 +615,12 @@ def test_validation_of_best_model_updates_its_metrics():
   _validate(session, 2, "phenix.molprobity %s" % best, "5.50")
   assert session.best_files.best["model"].metrics["clashscore"] == 5.5
   assert "best_model_score_update" in session.data["cycles"][1]
-  final = session._extract_final_metrics(session.data["cycles"], "xray")
-  assert final["clashscore"] == 5.5, final
+  # a copy of the best model under another name is the same model
+  import shutil
+  copy = os.path.join(os.path.dirname(best), "copy.pdb")
+  shutil.copy(best, copy)
+  _validate(session, 8, "phenix.molprobity %s" % copy, "5.20")
+  assert session.best_files.best["model"].metrics["clashscore"] == 5.2
   if os.name != "nt":
     link = os.path.join(os.path.dirname(best), "link.pdb")
     os.symlink(best, link)
@@ -635,8 +636,37 @@ def test_validation_of_best_model_updates_its_metrics():
     _validate(session, cycle, command, str(value))
     metrics = session.best_files.best["model"].metrics
     assert metrics["clashscore"] == value, (command, metrics)
+  # no command recorded for the cycle: as before
+  session.record_decision(9, program="phenix.molprobity")
+  session.record_result(9, "SUCCESS: Command completed\nClashscore: 0.8")
+  assert session.best_files.best["model"].metrics["clashscore"] == 0.8
+  # the best model's file is gone: nothing can be compared, as before
+  os.remove(best)
+  _validate(session, 10, "phenix.molprobity %s" % other, "0.7")
+  assert session.best_files.best["model"].metrics["clashscore"] == 0.7
+  print("  PASSED")
+
+
+def test_summary_metrics_come_from_the_latest_cycles():
+  """The final metrics are the most recent values, as before: R-free and
+  clashscore of a later, worse and validated model go together."""
+  print("Test: summary_metrics_come_from_the_latest_cycles")
+  session, best, other = _session_with_best_model("summary")
+  later = os.path.join(os.path.dirname(best), "refine_002.pdb")
+  with open(later, "w", encoding="utf-8") as f:
+    f.write("CRYST1 refine_002\n")
+  session.record_decision(2, program="phenix.refine",
+    command="phenix.refine %s data.mtz" % later)
+  session.record_result(2,
+    "SUCCESS: Command completed\nR Free: 0.2800\nR Work: 0.2400",
+    output_files=[later])
+  _validate(session, 3, "phenix.molprobity %s" % later, "13.43")
+  entry = session.best_files.best["model"]
+  assert entry.path == best, entry.path
+  assert entry.metrics.get("clashscore") == 8.12, entry.metrics
   final = session._extract_final_metrics(session.data["cycles"], "xray")
-  assert final["clashscore"] == 0.9, final
+  assert final["r_free"] == 0.28, final
+  assert final["clashscore"] == 13.43, final
   print("  PASSED")
 
 
