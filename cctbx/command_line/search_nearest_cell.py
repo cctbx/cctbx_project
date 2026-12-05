@@ -5,7 +5,6 @@ correctly accounting for reduction-boundary settings.
 
 from __future__ import absolute_import, division, print_function
 
-import gzip
 import os
 import sys
 import time
@@ -28,7 +27,7 @@ space_group = None
   .help = "Query space group, e.g. space_group=C222"
 data_file = None
   .type = path
-  .help = "Gzipped PDB cell CSV (format 1); default ~/.cctbx/pdb_cells.csv.gz, written by cctbx.fetch_pdb_cells"
+  .help = "PDB cell CSV (format 1); default ~/.cctbx/pdb_cells.csv, written by cctbx.fetch_pdb_cells"
 n_results = 10
   .type = int
   .help = "Number of top matches to display"
@@ -56,7 +55,7 @@ Each match is reported transformed into the query's setting."""
 
 
 def load_pdb_cells(path):
-  """Parse a gzipped pdb_cells format-1 CSV (see cctbx.fetch_pdb_cells) into
+  """Parse a pdb_cells format-1 CSV (see cctbx.fetch_pdb_cells) into
   (rows, min_cell_params, cutoff).
 
   rows: list of (pdb_code, crystal.symmetry).
@@ -66,7 +65,7 @@ def load_pdb_cells(path):
   rows = []
   min_cell_rows = []
   sg_info_cache = {}
-  with gzip.open(path, 'rt') as f:
+  with open(path) as f:
     assert f.readline() == "# cctbx pdb_cells format 1\n"
     cutoff = f.readline().split()[-1]
     f.readline()  # column names
@@ -105,7 +104,7 @@ def run(args, out=sys.stdout):
   if (params.space_group is None):
     raise Sorry("Query space_group not specified.")
   if (params.data_file is None):
-    params.data_file = os.path.expanduser("~/.cctbx/pdb_cells.csv.gz")
+    params.data_file = os.path.expanduser("~/.cctbx/pdb_cells.csv")
     if (not os.path.exists(params.data_file)):
       raise Sorry("%s not found; run cctbx.fetch_pdb_cells first." % params.data_file)
 

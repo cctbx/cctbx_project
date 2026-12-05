@@ -602,13 +602,13 @@ def test_min_cell_frame_prefilter_ties():
 def test_search_nearest_cell_matches_direct_computation():
     """
     Ground-truth check for cctbx.search_nearest_cell.run() against a
-    synthetic format-1 gzip database. The expected per-row distances are
+    synthetic format-1 database. The expected per-row distances are
     computed independently: reduce each row to its minimum cell and take the
     minimum cell_distance to any of the query's nearly-reduced settings --
     exactly the quantity run() reports as "Distance" (see
     test_min_cell_frame_prefilter).
     """
-    import gzip, os, tempfile
+    import os, tempfile
     from cctbx.command_line import search_nearest_cell
 
     # Table 12's cells (test_table11_database) plus a few cells from the
@@ -670,9 +670,9 @@ def test_search_nearest_cell_matches_direct_computation():
             cell_distance(uc_min, s) for s in query_settings)
         lines.append(",".join([pdb_id] + ["%.3f" % x for x in uc] + [sg]
                               + ["%.3f" % x for x in uc_min]))
-    fd, csv_path = tempfile.mkstemp(suffix=".csv.gz")
+    fd, csv_path = tempfile.mkstemp(suffix=".csv")
     os.close(fd)
-    with gzip.open(csv_path, "wt") as f:
+    with open(csv_path, "w") as f:
         f.write("\n".join(lines) + "\n")
 
     best_pdb_id = min(expected_dist, key=expected_dist.get)
