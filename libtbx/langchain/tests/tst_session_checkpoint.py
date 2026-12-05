@@ -133,6 +133,55 @@ def test_save_in_read_only_directory_still_saves():
     assert_equal(len(reloaded.data["cycles"]), 2)
 
 
+def test_unserializable_data_in_read_only_directory_keeps_checkpoint():
+    """The in-place route must not truncate the file either."""
+    if os.name == "nt" or os.geteuid() == 0:
+        return
+    work_dir = _new_work_dir("read_only_dir_bad")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2, "bad": {1, 2}})
+    os.chmod(work_dir, 0o555)
+    try:
+        session.save()
+    finally:
+        os.chmod(work_dir, 0o755)
+    assert_equal(_read(session.session_file), good_bytes)
+    # and with the rename refused
+    with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
+        session.save()
+    assert_equal(_read(session.session_file), good_bytes)
+    assert_equal(os.listdir(work_dir), ["agent_session.json"])
+
+
+def test_temporary_file_is_made_beside_the_session_file():
+    """A rename is atomic only within one folder."""
+    import tempfile
+    work_dir = _new_work_dir("beside")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2})
+    real_mkstemp = tempfile.mkstemp
+    folders = []
+
+    def recording_mkstemp(*args, **kwargs):
+        folders.append(kwargs.get("dir"))
+        return real_mkstemp(*args, **kwargs)
+
+    with mock.patch("tempfile.mkstemp", side_effect=recording_mkstemp):
+        session.save()
+    assert_equal(folders, [os.path.realpath(work_dir)])
+    assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 2)
+
+
+def test_save_when_mode_cannot_be_copied_still_saves():
+    work_dir = _new_work_dir("copymode")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2})
+    with mock.patch("shutil.copymode", side_effect=OSError(1, "no")):
+        session.save()
+    assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 2)
+    assert_equal(os.listdir(work_dir), ["agent_session.json"])
+
+
 def test_save_when_rename_is_refused_still_saves():
     """Windows refuses the rename while another process has the file open."""
     work_dir = _new_work_dir("rename_refused")

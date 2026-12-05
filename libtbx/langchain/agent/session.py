@@ -470,27 +470,30 @@ class AgentSession:
     def save(self):
         """Save session to file.
 
-        An existing session file is replaced only by a completely written
-        one, so a save that fails part-way leaves the previous file as it was.
+        The data are serialized before any file is opened, and an existing
+        session file is replaced only by a completely written one, so a
+        save that fails leaves the previous file as it was.
         """
         try:
             # Include best files tracker in saved data
             self.data["best_files"] = self.best_files.to_dict()
             self.data["best_files_history"] = [h.to_dict() for h in self.best_files.get_history()]
-            if not self._replace_session_file():
+            text = json.dumps(self.data, indent=2)
+            if not self._replace_session_file(text):
                 with open(self.session_file, 'w', encoding='utf-8') as f:
-                    self._write_data(f)
+                    self._write_text(f, text)
         except Exception as e:
             print(f"Warning: Could not save session file: {e}")
 
-    def _write_data(self, f):
-        """Write the session data to the open file f and sync it to disk."""
-        json.dump(self.data, f, indent=2)
+    def _write_text(self, f, text):
+        """Write text to the open file f and sync it to disk."""
+        f.write(text)
         f.flush()
         os.fsync(f.fileno())  # Ensure data is written to disk
 
-    def _replace_session_file(self):
-        """Write a temporary file beside the session file and rename it over.
+    def _replace_session_file(self, text):
+        """Write text to a temporary file beside the session file and
+        rename it over the session file.
 
         Returns False, with nothing written, when the caller should write the
         session file in place as before: there is no session file yet, or a
@@ -512,8 +515,11 @@ class AgentSession:
         replaced = False
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                self._write_data(f)
-            shutil.copymode(target, temp_path)
+                self._write_text(f, text)
+            try:
+                shutil.copymode(target, temp_path)
+            except OSError:
+                pass  # the save matters more than the mode
             try:
                 os.replace(temp_path, target)
                 replaced = True
