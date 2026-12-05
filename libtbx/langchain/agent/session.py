@@ -3654,10 +3654,13 @@ FINAL REPORT:"""
                 models.append(path)
         if len(models) != 1:
             return False
-        if os.path.samefile(models[0], best_model.path):
-            return False
         import filecmp
-        return not filecmp.cmp(models[0], best_model.path, shallow=False)
+        try:
+            if os.path.samefile(models[0], best_model.path):
+                return False
+            return not filecmp.cmp(models[0], best_model.path, shallow=False)
+        except OSError:
+            return False # a file cannot be read: record as before
 
     def _extract_final_metrics(self, cycles, experiment_type):
         """Extract final quality metrics from the last relevant cycles."""

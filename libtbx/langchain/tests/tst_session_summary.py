@@ -604,6 +604,20 @@ def test_validation_of_another_model_leaves_best_model_metrics():
   # only validation programs are looked at
   assert not session._validated_another_model(
     {"program": "phenix.refine", "command": "phenix.refine %s" % other})
+  # a model file that cannot be read: the result is recorded as before
+  # (same size as the best model, so that the contents have to be read)
+  if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+    locked = os.path.join(os.path.dirname(best), "locked.pdb")
+    with open(best, encoding="utf-8") as f:
+      text = f.read()
+    with open(locked, "w", encoding="utf-8") as f:
+      f.write(text[:-2] + "X\n")
+    os.chmod(locked, 0)
+    try:
+      _validate(session, 4, "phenix.molprobity %s" % locked, "9.99")
+    finally:
+      os.chmod(locked, 0o644)
+    assert session.data["cycles"][-1]["metrics"]["clashscore"] == 9.99
   print("  PASSED")
 
 
