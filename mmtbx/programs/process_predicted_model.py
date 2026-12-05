@@ -439,7 +439,7 @@ Inputs: Model file (PDB, mmCIF)
       if self.distance_model:
         raise Sorry(
           "The distance model cannot currently be used for multiple chains")
-      if self.pae_matrix:
+      if self.pae_matrix is not None:
         raise Sorry(
           "The PAE matrix cannot currently be used for multiple chains")
 

@@ -416,6 +416,25 @@ def tst_06():
       "split_model_by_compact_regions=False"])
     assert found == [299], (name, found)
 
+def tst_07():
+  """ A PAE file with a model that has two chains gives the Sorry about
+  multiple chains. """
+  from libtbx.utils import Sorry
+  two_chains = "tst_07_two_chains.pdb"
+  with open(pae_model_file) as f:
+    lines = [line for line in f.readlines() if line.startswith("ATOM")]
+  with open(two_chains, "w") as f:
+    f.write("".join(lines))
+    f.write("".join([line[:21] + "B" + line[22:] for line in lines]))
+  try:
+    found = run_program_for_domains(["pae_file=%s" %(pae_file)],
+      model = two_chains)
+  except Sorry as e:
+    assert "multiple chains" in str(e), str(e)
+  else:
+    raise AssertionError("no Sorry for two chains and a PAE file: %s" %(
+      found))
+
 if __name__ == "__main__":
 
   t0 = time.time()
@@ -425,5 +444,6 @@ if __name__ == "__main__":
   tst_04()
   tst_05()
   tst_06()
+  tst_07()
   print ("Time:", time.time()-t0)
   print ("OK")
