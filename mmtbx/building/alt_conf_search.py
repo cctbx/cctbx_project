@@ -191,7 +191,7 @@ master_phil_str = """
     .help = Scale of the separation derived from the ADP
   diverge_max = 0.4
     .type = float
-    .help = Maximal half-separation (A)
+    .help = Maximal shift (A) of a copy
   diverge_min = 0.05
     .type = float
     .help = Smaller half-separations (A) are not applied
@@ -348,7 +348,7 @@ class residue_search(object):
     self._rho_own = None
     # sterics within the residue: pairs four or more bonds apart
     self.dmin = None
-    if getattr(params, "sterics", False) and len(names) > 4:
+    if params.sterics and len(names) > 4:
       n = len(names)
       d = np.sqrt(((own[:, None, :]-own[None, :, :])**2).sum(axis=2))
       bonded = (d < 1.95) & ~np.eye(n, dtype=bool)
@@ -498,7 +498,6 @@ class residue_search(object):
     rot = rotate(self.own, p1, p2, angles)
     result = []
     for i, a in enumerate(angles):
-      edits = {}
       pe = dict((n, rotate(prev[n][None, :], p1, p2, a)[0, 0])
         for n in ("C", "O") if n in prev)
       ne = dict((n, rotate(nxt[n][None, :], p1, p2, a)[0, 0])
@@ -759,7 +758,9 @@ def segment_shifts(items, maps, params, log):
   n = len(items)
   if n < 2: return {}
   m = params.seg_max_shift; st = params.seg_step
-  g = np.arange(-m, m+1.e-6, st)
+  # symmetric about zero: no shift is one of the states
+  n_g = int(m/st+1.e-6)
+  g = st*np.arange(-n_g, n_g+1)
   T = np.array([(x, y, z) for x in g for y in g for z in g])
   r = np.sqrt((T*T).sum(axis=1))
   T = T[r <= m]; r = r[r <= m]
@@ -822,9 +823,11 @@ def segment_shifts(items, maps, params, log):
         s = np.clip(v, -params.seg_level, None).sum(axis=1)
         result[k] = (trial[int(np.argmax(s))], S[k])
       # tapering neighbours move too (no density evidence of their own)
-      for k in (i-1, j):
-        if 0 <= k < n and not k in result and r[path[k]] >= 0.15 and \
-            len(items[k][1]) > 0:
+      # (only those bonded to the stretch: the shift of a residue across a
+      # chain break is not related to that of the stretch)
+      for k, bonded in ((i-1, items[i][2]), (j, j < n and items[j][2])):
+        if bonded and 0 <= k < n and not k in result and \
+            r[path[k]] >= 0.15 and len(items[k][1]) > 0:
           result[k] = (T[path[k]], 0.)
     i = j
   return result
@@ -852,12 +855,9 @@ def _run_searches(jobs, maps, params, nproc):
   try:
     if nproc is not None and nproc > 1 and len(jobs) >= 2*nproc:
       from libtbx import easy_mp
-      try:
-        return easy_mp.pool_map(processes=nproc, fixed_func=_search_job,
-          args=list(range(len(jobs))),
-          chunksize=max(1, len(jobs)//(8*nproc)))
-      except Exception: # no fork on this platform
-        pass
+      return easy_mp.pool_map(processes=nproc, fixed_func=_search_job,
+        args=list(range(len(jobs))),
+        chunksize=max(1, len(jobs)//(8*nproc)))
     return [_search_job(i) for i in range(len(jobs))]
   finally:
     _SEARCH = None
@@ -935,6 +935,7 @@ def find_conformers(hierarchy, mon_lib_srv, maps, params, log, nproc=1):
           prev=prev, nxt=nxt, ref=ref, shift=sh[0], shift_score=sh[1],
           resname=ag.resname, n_states=len(ags), i_chain=i_chain, i_rg=i_rg,
           residue=residue, chain_id=chain.id, resseq=rg.resseq_as_int(),
+          resid=rg.resid(),
           id_str="%s %s%s" % (chain.id, ag.resname, rg.resid())))
   # hierarchy objects stay in this process
   light = [group_args(names=j.names, own=j.own, clusters=j.clusters,
@@ -955,7 +956,8 @@ def find_conformers(hierarchy, mon_lib_srv, maps, params, log, nproc=1):
     if len(confs) == 0: continue
     found.append(group_args(i_chain=j.i_chain, i_rg=j.i_rg, names=j.names,
       own=j.own, ref=j.own if j.ref is None else j.ref, id_str=j.id_str,
-      chain_id=j.chain_id, resseq=j.resseq, conformers=confs))
+      chain_id=j.chain_id, resseq=j.resseq, resid=j.resid,
+      conformers=confs))
   print("  residues searched: %d, with candidates: %d" % (len(jobs),
     len(found)), file=log)
   return found
@@ -994,7 +996,8 @@ def resolve_sterics(found, hierarchy, params, log):
   comes close to there is a conformation it does not clash with: a present
   one or a new one that is kept. The others are left out, the weakest
   first. Water is not looked at: it is updated in refinement."""
-  if not getattr(params, "sterics", False) or len(found) == 0: return found
+  if not params.sterics or len(found) == 0: return found
+  from iotbx.pdb import water_altlocs
   get_class = iotbx.pdb.common_residue_names_get_class
   # present atoms: per residue group, per conformation
   groups = [] # dict(key, xyz{altloc: (n,3)}, r, p, names per altloc)
@@ -1003,8 +1006,12 @@ def resolve_sterics(found, hierarchy, params, log):
     for i_rg, rg in enumerate(chain.residue_groups()):
       ags = rg.atom_groups()
       if get_class(ags[0].resname) == "common_water": continue
+      # a metal is not a contact to avoid: atoms coordinate it
+      def judged(a):
+        return a.element.strip().upper() not in ("H", "D") and \
+          not water_altlocs.is_metal(a)
       blank = [a for g in ags if not g.altloc.strip() for a in g.atoms()
-        if a.element.strip().upper() not in ("H", "D")]
+        if judged(a)]
       alts = [g for g in ags if g.altloc.strip()]
       confs = []
       if len(alts) == 0:
@@ -1013,8 +1020,7 @@ def resolve_sterics(found, hierarchy, params, log):
         confs.append([a for a in blank if a.occ >= 0.9])
       else:
         for g in alts:
-          confs.append(blank+[a for a in g.atoms()
-            if a.element.strip().upper() not in ("H", "D")])
+          confs.append(blank+[a for a in g.atoms() if judged(a)])
       confs = [c for c in confs if len(c) > 0]
       if len(confs) == 0: continue
       item = group_args(i_chain=i_chain, i_rg=i_rg, confs=[], new=[],
@@ -1136,13 +1142,19 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
       if a.element.strip().upper() in ("H", "D"): ag.remove_atom(a)
   def split(rg, n_new):
     ags = rg.atom_groups()
+    # An atom that is not fully occupied (zero occupancy, an alternate
+    # encoded by occupancy) keeps its share of the occupancy of its copy
+    def share(a, top): return 1. if a.occ >= 0.99*top else a.occ/top
     if len(ags) > 1:
       # complete copies exist: the last n_new get the new conformers
       for g in ags: strip_h(g)
       q = min(params.occupancy_new, 1./len(ags))
       rest = (1.-q*n_new)/(len(ags)-n_new)
       for i, g in enumerate(ags):
-        for a in g.atoms(): a.occ = q if i >= len(ags)-n_new else rest
+        top = max([a.occ for a in g.atoms()])
+        if top <= 0: continue
+        for a in g.atoms():
+          a.occ = (q if i >= len(ags)-n_new else rest)*share(a, top)
       return
     ag = ags[0]
     strip_h(ag)
@@ -1151,9 +1163,9 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
     for i in range(n_new):
       ag2 = ag.detached_copy()
       ag2.altloc = labels[i+1]
-      for a in ag2.atoms(): a.occ = q
+      for a in ag2.atoms(): a.occ = q*share(a, 1.)
       rg.append_atom_group(ag2)
-    for a in ag.atoms(): a.occ = 1.-q*n_new
+    for a in ag.atoms(): a.occ = (1.-q*n_new)*share(a, 1.)
   neighbour_edits = []
   for f in found:
     rgs = all_rgs[f.i_chain]
@@ -1163,17 +1175,28 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
     n_new = len(f.conformers)
     for i, c in enumerate(f.conformers):
       sites = dict(zip(f.names, c[2]))
-      for a in ags[len(ags)-n_new+i].atoms():
+      ag = ags[len(ags)-n_new+i]
+      for a in ag.atoms():
         a.xyz = tuple(sites[a.name.strip()])
       for shift, edit in c[3].items():
         j = f.i_rg+shift
         if 0 <= j < len(rgs) and len(edit) > 0:
-          neighbour_edits.append((rgs[j], edit))
-  for rg, edit in neighbour_edits:
-    if len(rg.atom_groups()) == 1: split(rg, 1)
+          neighbour_edits.append((rgs[j], ag.altloc, edit))
+  # a move of a backbone atom of a neighbour belongs to the conformer that
+  # needs it: it goes to the neighbour's atom group with the same label
+  n_copies = {} # for a neighbour with one conformation: copies to make
+  for rg, altloc, edit in neighbour_edits:
+    if len(rg.atom_groups()) == 1 and altloc in labels[1:]:
+      k = rg.memory_id()
+      n_copies[k] = (rg, max(n_copies.get(k, (rg, 0))[1],
+        labels.index(altloc)))
+  for rg, n in n_copies.values(): split(rg, n)
+  for rg, altloc, edit in neighbour_edits:
     ags = rg.atom_groups()
+    target = [g for g in ags[1:] if g.altloc == altloc]
+    if len(target) == 0: continue
     ref = dict((a.name.strip(), a.xyz) for a in ags[0].atoms())
-    for a in ags[-1].atoms():
+    for a in target[0].atoms():
       n = a.name.strip()
       if n in edit and n in ref and np.linalg.norm(np.array(a.xyz)-
           np.array(ref[n])) < params.d_shared: a.xyz = tuple(edit[n])
@@ -1209,15 +1232,65 @@ def complete_conformers(hierarchy, model, log, nproc=1, clash_distance=2.1):
   result = split_into_conformers.run(model=m,
     clash_distance=clash_distance, nproc=nproc, log=None,
     stop_on_unlabelled_alternates=False)
-  h = result.hierarchy.deep_copy()
   r = result.report
+  # nothing to do (only water has labels): the result is the input, with
+  # its waters
+  if r.nothing_done: return hierarchy
+  h = result.hierarchy.deep_copy()
   print("  split_into_conformers: labels %s, moves %s, clash permutations %s, "
     "clashes left %d" % ("".join(r.labels), str(r.n_moves),
     str(r.n_clash_permutations), len(r.clashes)), file=log)
   if waters.atoms_size() > 0:
+    n = _follow_labels(waters, hierarchy, h)
+    if n > 0:
+      print("  waters that follow the new label of their conformer: %d" % n,
+        file=log)
     for chain in waters.only_model().chains():
       h.only_model().append_chain(chain.detached_copy())
   return h
+
+def _follow_labels(waters, before, after, radius=5.):
+  """Labels of conformers can be exchanged when complete conformers are
+  made. A water with a label gets the label that the atoms of its conformer
+  next to it (within radius) have now; if there are none, the label that
+  most atoms of its conformer have now. waters is changed in place; before
+  and after: the model without and with complete conformers (atoms are at
+  the same places). Returns the number of waters with a new label."""
+  def labels_by_site(hierarchy):
+    result = {}
+    for chain in hierarchy.only_model().chains():
+      for rg in chain.residue_groups():
+        for ag in rg.atom_groups():
+          if not ag.altloc.strip() or ag.resname in ("HOH", "DOD"): continue
+          for a in ag.atoms():
+            key = (chain.id, rg.resid(), a.name,
+              tuple([round(v, 2) for v in a.xyz]))
+            result.setdefault(key, set()).add(ag.altloc)
+    return result
+  old, new = labels_by_site(before), labels_by_site(after)
+  # atoms that tell: one label before and one label now
+  keys = [k for k in old if len(old[k]) == 1 and len(new.get(k, ())) == 1]
+  if len(keys) == 0: return 0
+  xyz = np.array([k[3] for k in keys])
+  l_old = np.array([list(old[k])[0] for k in keys])
+  l_new = np.array([list(new[k])[0] for k in keys])
+  def most_common(labels):
+    values, counts = np.unique(labels, return_counts=True)
+    return str(values[int(np.argmax(counts))])
+  n_changed = 0
+  for ag in waters.atom_groups():
+    if not ag.altloc.strip(): continue
+    same = l_old == ag.altloc
+    if not same.any(): continue
+    x = np.array([a.xyz for a in ag.atoms()
+      if a.element.strip().upper() not in ("H", "D")] or
+      [a.xyz for a in ag.atoms()])[0]
+    near = same & (np.sqrt(((xyz-x)**2).sum(axis=1)) <= radius)
+    label = most_common(l_new[near] if near.any() else l_new[same])
+    if label != ag.altloc:
+      ag.altloc = label
+      n_changed += 1
+  return n_changed
 
 def pairs_within(x, cutoff):
   """Pairs (i,j), i<j, of points x (n,3) closer than cutoff (sweep along the
@@ -1308,7 +1381,9 @@ def diverge_by_adp(hierarchy, params, log):
   for chain in hierarchy.chains():
     for rg in chain.residue_groups():
       for ag in rg.atom_groups():
-        if not ag.altloc.strip() or ag.resname == "HOH": continue
+        # protein only: copies of ligands, ions and waters stay
+        if not ag.altloc.strip() or iotbx.pdb.common_residue_names_get_class(
+            ag.resname) != "common_amino_acid": continue
         for a in ag.atoms():
           sites.setdefault((chain.id, rg.resid(), a.name), {})[ag.altloc] = a
   keys = [k for k, v in sites.items() if len(v) >= 2]
@@ -1331,6 +1406,10 @@ def diverge_by_adp(hierarchy, params, log):
     d2 = w[2]-0.5*(w[0]+w[1])
     if d2 <= 0: continue
     d = min(params.diverge_scale*math.sqrt(d2), params.diverge_max)
+    # the copy with the smaller occupancy moves more (see below): it is not
+    # moved by more than diverge_max
+    qa = max(sites[k][la].occ, 0.05); qb = max(sites[k][lb].occ, 0.05)
+    d = min(d, params.diverge_max*math.sqrt(min(qa, qb)/max(qa, qb)))
     if d < params.diverge_min: continue
     delta[i] = d; axis[i] = v[:, 2]
   sign = diverge_signs(xa, sep, differ, delta, axis)
@@ -1347,8 +1426,16 @@ def diverge_by_adp(hierarchy, params, log):
     d2 = delta[i]**2*frac
     for at in sites[k].values():
       u = at.uij
+      if u[0] < 0: continue # isotropic
       m = np.array([[u[0], u[3], u[4]], [u[3], u[1], u[5]], [u[4], u[5], u[2]]])
-      m = m-d2*np.outer(axis[i], axis[i])
+      # the copies can have different ADP and the separation can be larger
+      # than what this ADP has along the axis: the smallest eigenvalue is
+      # not made smaller than half of what it was
+      w = np.linalg.eigvalsh(m)
+      if w[0] <= 0: continue
+      e = axis[i]
+      t_max = 1./float(e.dot(np.linalg.solve(m-0.5*w[0]*np.eye(3), e)))
+      m = m-min(d2, t_max)*np.outer(e, e)
       at.uij = (m[0, 0], m[1, 1], m[2, 2], m[0, 1], m[0, 2], m[1, 2])
       at.b = float(np.trace(m))/3.*8*math.pi**2
     n_moved += 1
@@ -1458,9 +1545,10 @@ def run(model, fmodel, params, log=None, later_round=False, last_round=True,
       hierarchy = complete_conformers(hierarchy, model, log, nproc=nproc,
         clash_distance=params.clash_distance)
     except Sorry as e:
-      ids = set((m_.group(4).strip(), int(m_.group(5))) for m_ in re.finditer(
-        r'pdb="(.{4})(.)(.{3})(.{2})(.{4})(.)"', str(e)))
-      drop = [f for f in found if (f.chain_id.strip(), f.resseq) in ids]
+      # residue number and insertion code as text (hybrid-36 numbers)
+      ids = set((m_.group(4).strip(), m_.group(5)+m_.group(6))
+        for m_ in re.finditer(r'pdb="(.{4})(.)(.{3})(.{2})(.{4})(.)"', str(e)))
+      drop = [f for f in found if (f.chain_id.strip(), f.resid) in ids]
       if len(drop) == 0 or attempt == 4:
         print("  complete conformers could not be made:\n  %s" % str(e)[:400],
           file=log)

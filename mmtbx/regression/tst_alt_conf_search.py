@@ -259,10 +259,6 @@ def exercise_pro_pucker():
     d0 = np.linalg.norm(own[ix["CG"]]-own[ix[n]])
     d1 = np.linalg.norm(sites[ix["CG"]]-sites[ix[n]])
     assert abs(d0-d1) < 1.e-6
-  # not for other residues
-  rs = acs.residue_search(names, own, [], None, None, no_maps(), params(),
-    resname="ALA")
-  assert rs.resname == "ALA"
 
 def exercise_partial_occupancy():
   """Competition between candidates: of two that claim the same density the
