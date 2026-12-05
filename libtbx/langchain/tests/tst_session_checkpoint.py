@@ -209,11 +209,16 @@ def test_save_when_rename_stays_refused_keeps_previous_checkpoint():
     work_dir = _new_work_dir("rename_refused")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
-    def no_write_in_place(text):
-        raise AssertionError("session file written in place")
-    session._write_session_file_in_place = no_write_in_place
-    with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
+    written_in_place = []
+    session._write_session_file_in_place = written_in_place.append
+    refused = []
+    def refuse(source, target):
+        refused.append(target)
+        raise PermissionError(13, "in use")
+    with mock.patch("os.replace", side_effect=refuse):
         session.save()
+    assert_equal(written_in_place, [])
+    assert_equal(len(refused), 5)
     assert_equal(_read(session.session_file), good_bytes)
     reloaded = AgentSession(session_dir=work_dir)
     assert_equal(reloaded.data["rfree_mtz"], "/data/first_rfree.mtz")
