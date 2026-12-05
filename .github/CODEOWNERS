@@ -4,17 +4,17 @@
 # Reduce2, hydrogen placement, and riding hydrogens
 /mmtbx/reduce/                                  @dcliebschner
 /mmtbx/hydrogens/                               @dcliebschner
-# in mmtbx/hydrogens/ but not mine (no owner): Pavel
-/mmtbx/hydrogens/capping.py
-/mmtbx/hydrogens/lone_parent_h.py
-/mmtbx/hydrogens/xh_mapper.py
-/mmtbx/hydrogens/tst.py
-/mmtbx/hydrogens/tst_capping*.py
-/mmtbx/hydrogens/tst_riding_free_h.py
-/mmtbx/hydrogens/tst_riding_minimization.py
-/mmtbx/hydrogens/tst_fit_rotatable2.py
-/mmtbx/hydrogens/tst_xh_mapper.py
-# Nigel
+# in mmtbx/hydrogens/ but not mine: Pavel
+/mmtbx/hydrogens/capping.py                     @pafonine
+/mmtbx/hydrogens/lone_parent_h.py               @pafonine
+/mmtbx/hydrogens/xh_mapper.py                   @pafonine
+/mmtbx/hydrogens/tst.py                         @pafonine
+/mmtbx/hydrogens/tst_capping*.py                @pafonine
+/mmtbx/hydrogens/tst_riding_free_h.py           @pafonine
+/mmtbx/hydrogens/tst_riding_minimization.py     @pafonine
+/mmtbx/hydrogens/tst_fit_rotatable2.py          @pafonine
+/mmtbx/hydrogens/tst_xh_mapper.py               @pafonine
+# in mmtbx/hydrogens/ but not mine (no owner): Nigel
 /mmtbx/hydrogens/specialised_hydrogen_atoms.py
 /mmtbx/hydrogens/neutron_utils.py
 # Kristoffer
@@ -31,6 +31,9 @@
 /mmtbx/monomer_library/terminal_nh3.py          @dcliebschner
 /mmtbx/monomer_library/server.py                @nwmoriarty
 /mmtbx/regression/tst_monomer_library_terminal_nh3.py @dcliebschner
+# shared with Pavel
+/mmtbx/hydrogens/reduce_hydrogen.py             @dcliebschner @pafonine
+/mmtbx/programs/reduce2.py                      @dcliebschner @pafonine
 
 # RDKit utilities (reduce2's CCD fallback), shared with Nigel
 /mmtbx/ligands/rdkit_utils.py                   @dcliebschner @nwmoriarty
@@ -95,7 +98,7 @@
 /iotbx/regression/tst_hierarchy_pdb_v3.py
 /iotbx/regression/tst_hierarchy_forward_compatible_pdb.py
 # Pavel
-/iotbx/pdb/*altloc*
+/iotbx/pdb/*altloc*                             @pafonine
 # Dorothee, Nigel
 /iotbx/pdb/tst_hierarchy_flip_symmetric*.py
 # Richardson lab
@@ -154,3 +157,78 @@
 /cctbx/maptbx/connectivity.h                    @olegsobolev
 /cctbx/regression/tst_connectivity*.py          @olegsobolev
 /cctbx/regression/tst_grm_*.py                  @olegsobolev
+
+# Fmodel, bulk solvent and scaling, solvent masks
+/mmtbx/f_model/                                 @pafonine
+/mmtbx/f_model_info.py                          @pafonine
+/mmtbx/programs/fmodel.py                       @pafonine
+/mmtbx/command_line/fmodel.py                   @pafonine
+/mmtbx/regression/tst_fmodel*.py                @pafonine
+/mmtbx/bulk_solvent/                            @pafonine
+/mmtbx/regression/tst_mosaic_programs.py        @pafonine
+/mmtbx/twinning/tst_twin_f_model_bulk_solvent.py @pafonine
+/mmtbx/masks/                                   @pafonine
+/mmtbx/programs/mask.py                         @pafonine
+/mmtbx/command_line/mask.py                     @pafonine
+/mmtbx/regression/tst_mask_radii_default.py     @pafonine
+/cctbx/masks/around_atoms.h                     @pafonine
+
+# Maps: Pavel's files (apart from bcr/, these folders have several
+# authors, so files are listed one by one)
+/mmtbx/map_tools.py                             @pafonine
+/mmtbx/maps/__init__.py                         @pafonine
+/mmtbx/maps/composite_omit_map.py               @pafonine
+/mmtbx/maps/correlation.py                      @pafonine
+/mmtbx/maps/fem.py                              @pafonine
+/mmtbx/maps/fobs_minus_fobs_map.py              @pafonine
+/mmtbx/maps/kick.py                             @pafonine
+/mmtbx/maps/map_model_cc.py                     @pafonine
+/mmtbx/maps/mtriage.py                          @pafonine
+/mmtbx/maps/superpose.py                        @pafonine
+/mmtbx/maps/tst_composite_omit_map*.py          @pafonine
+/mmtbx/maps/tst_correlation.py                  @pafonine
+/mmtbx/maps/tst_map_model_cc_and_vals_per_atom_xtal.py @pafonine
+/mmtbx/maps/utils.py                            @pafonine
+/mmtbx/command_line/maps.py                     @pafonine
+/mmtbx/command_line/development_fem.py          @pafonine
+/mmtbx/command_line/fobs_minus_fobs_map.py      @pafonine
+/mmtbx/command_line/map_to_model_histogram.py   @pafonine
+/mmtbx/command_line/model_map.py                @pafonine
+/mmtbx/command_line/model_vs_map.py             @pafonine
+/mmtbx/command_line/real_space_diff_map.py      @pafonine
+/mmtbx/solvent/map_to_water.py                  @pafonine
+/iotbx/ccp4_map/crystal_symmetry_from_ccp4_map.py @pafonine
+/cctbx/maptbx/__init__.py                       @pafonine
+/cctbx/maptbx/bcr/                              @pafonine
+/cctbx/maptbx/boost_python/maptbx_ext.cpp       @pafonine
+/cctbx/maptbx/average_densities.h               @pafonine
+/cctbx/maptbx/fsc.h                             @pafonine
+/cctbx/maptbx/fsc_curve.py                      @pafonine
+/cctbx/maptbx/ft_analytical_1d_point_scatterer_at_origin.h @pafonine
+/cctbx/maptbx/histogram.h                       @pafonine
+/cctbx/maptbx/interpolation.h                   @pafonine
+/cctbx/maptbx/loft.h                            @pafonine
+/cctbx/maptbx/map_accumulator.h                 @pafonine
+/cctbx/maptbx/mask.h                            @pafonine
+/cctbx/maptbx/mem.py                            @pafonine
+/cctbx/maptbx/real_space_refinement_simple.py   @pafonine
+/cctbx/maptbx/resolution.h                      @pafonine
+/cctbx/maptbx/resolution_from_map_and_model.py  @pafonine
+/cctbx/maptbx/servalcat_difference_map.py       @pafonine
+/cctbx/maptbx/sphericity.h                      @pafonine
+/cctbx/maptbx/target_and_gradients.h            @pafonine
+/cctbx/maptbx/utils.h                           @pafonine
+/cctbx/maptbx/tst_MapPeakLocator.py             @pafonine
+/cctbx/maptbx/tst_atom_curves.py                @pafonine
+/cctbx/maptbx/tst_atom_radius_as_central_peak_width.py @pafonine
+/cctbx/maptbx/tst_bcr.py                        @pafonine
+/cctbx/maptbx/tst_ccp.py                        @pafonine
+/cctbx/maptbx/tst_get_percentile_cutoffs.py     @pafonine
+/cctbx/maptbx/tst_interpolation*.py             @pafonine
+/cctbx/maptbx/tst_loft.py                       @pafonine
+/cctbx/maptbx/tst_map_peak_3d_as_2d.py          @pafonine
+/cctbx/maptbx/tst_mask.py                       @pafonine
+/cctbx/maptbx/tst_peak_volume_estimate.py       @pafonine
+/cctbx/maptbx/tst_resolution_from_map_and_model.py @pafonine
+/cctbx/maptbx/tst_target_and_gradients*.py      @pafonine
+/cctbx/regression/tst_mem.py                    @pafonine
