@@ -88,6 +88,27 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
     os.path.basename(file_path), exclude_patterns)
 
 
+def _is_recovery_file(file_path, recovery_file):
+  """Return True if file_path is the file a recovery was recorded for.
+
+  The same path is the same file and two different absolute paths are
+  different files, also when their basenames agree.  When one of the two
+  is a bare or relative name the basenames are compared.
+
+  Args:
+    file_path: path of a candidate or selected file
+    recovery_file: key of an entry of recovery_strategies
+
+  Returns:
+    bool
+  """
+  if os.path.realpath(file_path) == os.path.realpath(recovery_file):
+    return True
+  if os.path.isabs(file_path) and os.path.isabs(recovery_file):
+    return False
+  return os.path.basename(file_path) == os.path.basename(recovery_file)
+
+
 # =============================================================================
 # COMMAND CONTEXT
 # =============================================================================
@@ -1542,7 +1563,7 @@ class CommandBuilder:
         recovery_base = os.path.basename(recovery_file)
         # Check if this recovery file is available and has the right extension
         for avail in available_files:
-          if (os.path.basename(avail) == recovery_base and
+          if (avail and _is_recovery_file(avail, recovery_file) and
               any(avail.lower().endswith(ext) for ext in extensions)):
             # v119.H10/H12: honor exclude_patterns even for recovery files
             if not _file_passes_exclude_patterns(avail, _exclude_patterns):
@@ -2182,34 +2203,23 @@ class CommandBuilder:
     self._log(context,
          f"BUILD: Selected files: {files}")
 
-    # Build a robust set of identifiers for selected files
-    # Include raw paths, absolute paths, and basenames
-    selected_identifiers = set()
+    selected_paths = []
     for slot, value in files.items():
       if isinstance(value, str):
-        selected_identifiers.add(value)                       # Raw path
-        selected_identifiers.add(os.path.abspath(value))      # Absolute
-        selected_identifiers.add(os.path.basename(value))     # Basename
+        selected_paths.append(value)
       elif isinstance(value, list):
         for v in value:
           if isinstance(v, str):
-            selected_identifiers.add(v)
-            selected_identifiers.add(os.path.abspath(v))
-            selected_identifiers.add(os.path.basename(v))
-
-    self._log(context, f"BUILD: File identifiers: {selected_identifiers}")
+            selected_paths.append(v)
 
     # Check each recovery strategy
     for recovery_file, recovery in context.recovery_strategies.items():
-      # Robust matching: Check if ANY identifier matches
-      recovery_abs = os.path.abspath(recovery_file)
       recovery_base = os.path.basename(recovery_file)
 
-      file_match = (
-        recovery_file in selected_identifiers or
-        recovery_abs in selected_identifiers or
-        recovery_base in selected_identifiers
-      )
+      file_match = False
+      for selected_path in selected_paths:
+        if _is_recovery_file(selected_path, recovery_file):
+          file_match = True
 
       self._log(context,
            f"BUILD: Checking {recovery_base}: match={file_match}")

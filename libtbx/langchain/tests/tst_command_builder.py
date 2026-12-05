@@ -987,6 +987,114 @@ def test_bare_basename_still_resolves():
     print("  PASSED")
 
 
+def _label_recovery(label):
+    return {'flags': {'scaling.input.xray_data.obs_labels': label},
+            'program_scope': [], 'reason': 'test',
+            'selected_label': label, 'selected_label_pair': label}
+
+
+def test_recovery_labels_not_given_to_same_basename_file():
+    """
+    Labels recorded for one file are not applied to a different file that
+    has the same basename, and that other file is not preferred as input.
+    """
+    print("test_recovery_labels_not_given_to_same_basename_file:", end=" ")
+    builder = CommandBuilder()
+    recorded = os.path.join(os.sep, "project", "run_a", "data.mtz")
+    other = os.path.join(os.sep, "project", "run_b", "data.mtz")
+    ctx = CommandContext(recovery_strategies={recorded: _label_recovery("I(+)")})
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': other}, {}, ctx)
+    assert result == {}, "labels of %s given to %s: %s" % (
+        recorded, other, result)
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': recorded}, {}, ctx)
+    assert result == {'scaling.input.xray_data.obs_labels': 'I(+)'}, result
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': [other, recorded]}, {}, ctx)
+    assert result == {'scaling.input.xray_data.obs_labels': 'I(+)'}, result
+    # input selection: the recorded file, whatever the order
+    for available_files in ([other, recorded], [recorded, other]):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert recorded in command and other not in command, command
+        assert 'obs_labels="I(+)"' in command or \
+            "obs_labels=I(+)" in command, command
+    # only the other file is available: used, without the labels
+    ctx = CommandContext(
+        experiment_type="xray", files_local=False,
+        categorized_files={"data_mtz": [other]},
+        recovery_strategies={recorded: _label_recovery("I(+)")})
+    command = builder.build("phenix.xtriage", [other], ctx)
+    assert command is not None and other in command, command
+    assert "obs_labels" not in command, command
+    print("  PASSED")
+
+
+def test_recovery_recorded_with_a_bare_name_still_applies():
+    """A recovery recorded under a bare or relative file name is matched
+    by basename as before."""
+    print("test_recovery_recorded_with_a_bare_name_still_applies:", end=" ")
+    builder = CommandBuilder()
+    selected = os.path.join(os.sep, "project", "run_b", "data.mtz")
+    for recorded in ("data.mtz", os.path.join("run_b", "data.mtz")):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": [selected]},
+            recovery_strategies={recorded: _label_recovery("FP")})
+        result = builder._apply_recovery_strategies(
+            'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+        assert result == {'scaling.input.xray_data.obs_labels': 'FP'}, result
+        command = builder.build("phenix.xtriage", [selected], ctx)
+        assert command is not None and "obs_labels" in command, command
+    print("  PASSED")
+
+
+def test_retry_after_ambiguous_labels_in_two_files():
+    """
+    From the error text to the retry command: the labels chosen for the
+    retry and the file given to it belong together.
+    """
+    print("test_retry_after_ambiguous_labels_in_two_files:", end=" ")
+    from agent.error_analyzer import ErrorAnalyzer
+    native = os.path.join(os.sep, "project", "native.mtz")
+    peak = os.path.join(os.sep, "project", "peak.mtz")
+    log = "\n".join([
+        "Sorry: Multiple equally suitable arrays of observed xray data found.",
+        "", "Possible choices:",
+        "  %s:FP,SIGFP" % native,
+        "  %s:I(+),SIGI(+),I(-),SIGI(-)" % peak,
+        "", "Please use scaling.input.xray_data.obs_labels",
+        "to specify an unambiguous substring of the target label.", ""])
+    expected = {"anomalous": (peak, "I(+)", native),
+                "": (native, "FP", peak)}
+    for advice in expected:
+        recovery = ErrorAnalyzer().analyze(
+            log, "phenix.xtriage", {"project_advice": advice}, None)
+        assert recovery is not None
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": [native, peak]},
+            recovery_strategies={recovery.affected_file: {
+                'flags': recovery.flags, 'program_scope': [],
+                'reason': recovery.reason,
+                'selected_label': recovery.selected_label,
+                'selected_label_pair': recovery.selected_label_pair}})
+        command = CommandBuilder().build(
+            "phenix.xtriage", [native, peak], ctx)
+        assert command is not None, "Command generation failed"
+        data_file, label, other_file = expected[advice]
+        assert recovery.selected_label == label, recovery.selected_label
+        assert data_file in command and other_file not in command, command
+        assert ('obs_labels=%s' % label in command or
+                'obs_labels="%s"' % label in command), command
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast
