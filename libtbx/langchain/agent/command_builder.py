@@ -88,13 +88,23 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
     os.path.basename(file_path), exclude_patterns)
 
 
+def _is_same_existing_file(path_1, path_2):
+  """Return True if both paths exist here and are one file (for example a
+  link and its target).  False when either is missing or cannot be read."""
+  try:
+    return os.path.samefile(path_1, path_2)
+  except (OSError, TypeError, ValueError):
+    return False
+
+
 def _is_recovery_file(file_path, recovery_file, recovery_file_is_available):
   """Return True if file_path is the file a recovery was recorded for.
 
   When the recorded path is itself one of the available files, only that
-  path is the file: another available file with the same basename is a
-  different file.  Otherwise (the recovery was recorded under another
-  spelling of the path, or a bare name) basenames are compared.
+  path, or another name for the same existing file (a link), is the file:
+  another available file with the same basename is a different file.
+  Otherwise (the recovery was recorded under another spelling of the
+  path, or a bare name) basenames are compared.
 
   Args:
     file_path: path of a candidate or selected file
@@ -106,6 +116,8 @@ def _is_recovery_file(file_path, recovery_file, recovery_file_is_available):
     bool
   """
   if file_path == recovery_file:
+    return True
+  if _is_same_existing_file(file_path, recovery_file):
     return True
   if recovery_file_is_available:
     return False
@@ -1463,8 +1475,10 @@ class CommandBuilder:
               available_files: List[str]) -> Optional[str]:
     """Correct a single file path.
 
-    A request that carries a folder and is one of the available files (as
-    given, or as the same file reached through a link) is that file.  A
+    A request that carries a folder and is one of the available files is
+    that file, returned as requested.  If it is not listed as given but an
+    available file with its basename is the same file (reached through a
+    link), that available file is returned.  A
     bare file name, and any other path, is looked up by basename; of
     several available files with that basename the last is returned.
     """
@@ -1472,6 +1486,8 @@ class CommandBuilder:
       return None
     basename = os.path.basename(filepath)
     if basename != filepath:
+      if filepath in available_files:
+        return filepath
       real_path = os.path.realpath(filepath)
       for candidate in available_files:
         if (candidate and os.path.basename(candidate) == basename

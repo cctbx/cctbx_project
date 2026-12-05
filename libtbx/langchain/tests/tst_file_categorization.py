@@ -1593,6 +1593,38 @@ def test_observations_named_like_phases_are_data():
   print("  PASSED")
 
 
+def test_flags_only_file_does_not_displace_phased_observations():
+  """An MTZ file with R-free flags only is not another data file: the
+  phased file, the only one with observations, stays in data_mtz.  With a
+  real second data file the phased file leaves data_mtz as before."""
+  print("Test: flags_only_file_does_not_displace_phased_observations")
+  import agent.workflow_state as ws
+  work_dir = _mtz_work_dir("flags_only")
+  if work_dir is None:
+    return
+  for name in ("solvent_flags.mtz", "flags.mtz", "lyso_phases.mtz"):
+    ws._PHASE_COLUMN_CACHE.clear()
+    flags = _write_mtz(work_dir, name, ["free"])
+    phased = _write_mtz(work_dir, "phases_hl.mtz", ["obs", "hl"])
+    assert_equal(ws._mtz_without_observations(flags), True, name)
+    assert_equal(ws._mtz_without_observations(phased), False, name)
+    for order in ([flags, phased], [phased, flags]):
+      files = ws._categorize_files(order)
+      assert_equal(files["phased_data_mtz"], [phased], name)
+      assert_equal(sorted(files["data_mtz"]), sorted([flags, phased]), name)
+    os.remove(flags)
+  ws._PHASE_COLUMN_CACHE.clear()
+  other = _write_mtz(work_dir, "other.mtz", ["obs", "free"])
+  files = ws._categorize_files([other, phased])
+  assert_equal(files["phased_data_mtz"], [phased])
+  assert_equal(files["data_mtz"], [other])
+  anom = _write_mtz(work_dir, "anom.mtz", ["anom"])
+  assert_equal(ws._mtz_without_observations(anom), False)
+  for path in (os.path.join(work_dir, "missing.mtz"), None):
+    assert_equal(ws._mtz_without_observations(path), False)
+  print("  PASSED")
+
+
 def test_phaser_mr_output_stays_phased():
   """Phaser MR output without HL columns (F SIGF FC PHIFC FWT PHIFWT FOM)
   stays phased data: refinement and AutoSol are given the data file."""

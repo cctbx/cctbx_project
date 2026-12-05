@@ -193,6 +193,55 @@ def test_save_when_rename_is_refused_still_saves():
     assert_equal(os.listdir(work_dir), ["agent_session.json"])
 
 
+def _short_write_on_second_call(session):
+    """Replacement for session._write_text: the first call (temporary
+    file) writes normally, the second (session file in place) writes 12
+    bytes and fails."""
+    real_write = session._write_text
+    calls = []
+    def write(f, text):
+        calls.append(1)
+        if len(calls) == 1:
+            return real_write(f, text)
+        f.write(text[:12])
+        f.flush()
+        raise OSError(28, "No space left on device")
+    return write
+
+
+def test_refused_rename_then_short_write_keeps_previous_checkpoint():
+    """The temporary file cannot be renamed over the session file and the
+    write in place then fails part way: the last complete session file,
+    with its R-free lock, is kept."""
+    work_dir = _new_work_dir("rename_refused_short_write")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2})
+    session._write_text = _short_write_on_second_call(session)
+    with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
+        session.save()
+    assert_equal(_read(session.session_file), good_bytes)
+    reloaded = AgentSession(session_dir=work_dir)
+    assert_equal(reloaded.data["rfree_mtz"], "/data/first_rfree.mtz")
+    assert_equal(os.listdir(work_dir), ["agent_session.json"])
+
+
+def test_no_temporary_file_then_short_write_keeps_previous_checkpoint():
+    """No temporary file can be made and the write in place fails part
+    way: the last complete session file is kept."""
+    work_dir = _new_work_dir("no_temp_short_write")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2})
+    def short_write(f, text):
+        f.write(text[:12])
+        f.flush()
+        raise OSError(28, "No space left on device")
+    session._write_text = short_write
+    with mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "no")):
+        session.save()
+    assert_equal(_read(session.session_file), good_bytes)
+    assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 1)
+
+
 def test_load_ignores_leftover_temporary_file():
     """A temporary file left by a killed process is not read as the session."""
     work_dir = _new_work_dir("leftover")

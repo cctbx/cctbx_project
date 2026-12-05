@@ -1042,6 +1042,60 @@ def test_recovery_labels_not_given_to_same_basename_file():
     print("  PASSED")
 
 
+def test_recovery_labels_follow_the_file_through_a_link():
+    """
+    The requested file is listed after a link to it with the same basename:
+    the command names the file as requested and carries its labels.  A
+    selected link to the recorded file gets the labels too; a different
+    file with that basename does not.
+    """
+    print("test_recovery_labels_follow_the_file_through_a_link:", end=" ")
+    if os.name == "nt":
+        print("  SKIPPED (no links)")
+        return
+    import shutil
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_alias")
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    paths = {}
+    for sub in ("original", "different"):
+        os.makedirs(os.path.join(work_dir, sub))
+        paths[sub] = os.path.join(work_dir, sub, "data.mtz")
+        with open(paths[sub], 'w', encoding='utf-8') as fh:
+            fh.write("test " + sub)
+    os.symlink(os.path.join(work_dir, "original"),
+               os.path.join(work_dir, "alias"))
+    original, different = paths["original"], paths["different"]
+    alias = os.path.join(work_dir, "alias", "data.mtz")
+    labels = {'scaling.input.xray_data.obs_labels': 'FP'}
+    for available_files in ([alias, original], [original, alias],
+                            [alias, original, different]):
+        builder = CommandBuilder()
+        found = builder._correct_file_path(
+            original, {os.path.basename(f): f for f in available_files},
+            available_files)
+        assert found == original, (available_files, found)
+        ctx = CommandContext(
+            experiment_type="xray",
+            categorized_files={"data_mtz": list(available_files)},
+            llm_files={"data_mtz": original},
+            recovery_strategies={original: _label_recovery("FP")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert original in command.split(), command
+        assert "obs_labels=FP" in command or \
+            'obs_labels="FP"' in command, command
+    builder = CommandBuilder()
+    builder._available_paths = {alias, original, different}
+    ctx = CommandContext(recovery_strategies={original: _label_recovery("FP")})
+    for selected, expected in (
+            (original, labels), (alias, labels), (different, {})):
+        result = builder._apply_recovery_strategies(
+            'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+        assert result == expected, (selected, result)
+    print("  PASSED")
+
+
 def test_recovery_recorded_under_another_spelling_still_applies():
     """
     The recorded path is not among the available files (the same file under

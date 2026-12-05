@@ -480,8 +480,7 @@ class AgentSession:
             self.data["best_files_history"] = [h.to_dict() for h in self.best_files.get_history()]
             text = json.dumps(self.data, indent=2)
             if not self._replace_session_file(text):
-                with open(self.session_file, 'w', encoding='utf-8') as f:
-                    self._write_text(f, text)
+                self._write_session_file_in_place(text)
         except Exception as e:
             print(f"Warning: Could not save session file: {e}")
 
@@ -490,6 +489,38 @@ class AgentSession:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())  # Ensure data is written to disk
+
+    def _write_session_file_in_place(self, text):
+        """Write text directly to the session file (no session file yet,
+        or it could not be replaced by a temporary file).
+
+        The bytes of an existing session file are read first; if the
+        write fails they are written back, so that the last complete
+        session file is kept, and the failure is raised.  If the previous
+        bytes cannot be read, or cannot be written back, the file is left
+        as the failed write left it.
+        """
+        previous = None
+        target = self.session_file  # bytes are read and written back as is
+        if os.path.isfile(target):
+            try:
+                with open(target, 'rb') as f:
+                    previous = f.read()
+            except OSError:
+                previous = None
+        try:
+            with open(self.session_file, 'w', encoding='utf-8') as f:
+                self._write_text(f, text)
+        except Exception:
+            if previous is not None:
+                try:
+                    with open(target, 'wb') as f:
+                        f.write(previous)
+                        f.flush()
+                        os.fsync(f.fileno())
+                except OSError:
+                    pass
+            raise
 
     def _replace_session_file(self, text):
         """Write text to a temporary file beside the session file and
