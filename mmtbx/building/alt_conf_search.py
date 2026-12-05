@@ -1267,7 +1267,7 @@ def complete_conformers(hierarchy, model, log, nproc=1, clash_distance=2.1):
       h.only_model().append_chain(chain.detached_copy())
   return h
 
-def _follow_labels(waters, before, after, radius=5., together=2.4):
+def _follow_labels(waters, before, after, radius=5., together=2.2):
   """Labels of conformers can be exchanged when complete conformers are
   made. A water with a label gets the label that the nearest atom of its
   conformer (within radius) has now; if there is none, the label that most
@@ -1307,7 +1307,8 @@ def _follow_labels(waters, before, after, radius=5., together=2.4):
       [a.xyz for a in ag.atoms()])[0]
   # Positions that are alternates of each other: those of one residue, and
   # those of waters stored as separate residues that have different labels
-  # and are too close to be present together
+  # and are too close to be present together (closer than water picking
+  # lets two waters be, mmtbx.solvent.ordered_solvent)
   groups = [[ag for ag in rg.atom_groups() if ag.altloc.strip()]
     for rg in waters.residue_groups()]
   groups = [g for g in groups if len(g) > 0]

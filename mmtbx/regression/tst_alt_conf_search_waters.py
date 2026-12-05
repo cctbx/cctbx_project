@@ -134,30 +134,36 @@ def exercise_waters():
   def nearest(site, label):
     d = [np.linalg.norm(site-xyz) for resseq, xyz in x[label]]
     return x[label][int(np.argmin(d))][0], min(d)
-  pair = None
-  for u in acs._sphere():
-    for v in acs._sphere():
-      s_a = og_a+2.8*u
-      s_b = s_a+1.4*v
-      (r_a, d_a), (r_b, d_b) = nearest(s_a, "A"), nearest(s_b, "B")
-      if r_a == 2 and r_b == 3 and abs(d_a-d_b) > 0.3 and \
-         (pair is None or max(d_a, d_b) < pair[0]):
-        pair = (max(d_a, d_b), s_a, s_b, d_a, d_b)
-  assert pair is not None and pair[0] < 5
-  s_a, s_b, d_a, d_b = pair[1:]
   after = before.deep_copy()
   for ag in residue_group(after, 3).atom_groups():
     ag.altloc = "AB".replace(ag.altloc, "")
-  add_water(before, s_a, 5, altloc="A")
-  add_water(before, s_b, 6, altloc="B")
-  ws = before.select(before.atom_selection_cache().selection("water"))
-  n = acs._follow_labels(ws, before, after)
-  # the one that is nearer to its conformer has the label of the conformer,
-  # the other one has the label that is left
-  expected = ["A", "B"] if d_a < d_b else ["B", "A"]
-  assert [ag.altloc for ag in waters(ws)] == expected, (
-    [ag.altloc for ag in waters(ws)], expected)
-  assert n == (0 if d_a < d_b else 2), n
+  for separation in (1.4, 2.3):
+    pair = None
+    for u in acs._sphere():
+      for v in acs._sphere():
+        s_a = og_a+2.8*u
+        s_b = s_a+separation*v
+        (r_a, d_a), (r_b, d_b) = nearest(s_a, "A"), nearest(s_b, "B")
+        if r_a == 2 and r_b == 3 and abs(d_a-d_b) > 0.3 and \
+           (pair is None or max(d_a, d_b) < pair[0]):
+          pair = (max(d_a, d_b), s_a, s_b, d_a, d_b)
+    assert pair is not None and pair[0] < 5
+    s_a, s_b, d_a, d_b = pair[1:]
+    h = before.deep_copy()
+    add_water(h, s_a, 5, altloc="A")
+    add_water(h, s_b, 6, altloc="B")
+    ws = h.select(h.atom_selection_cache().selection("water"))
+    n = acs._follow_labels(ws, h, after)
+    if separation < 2.2:
+      # the one that is nearer to its conformer has the label of the
+      # conformer, the other one has the label that is left
+      expected = ["A", "B"] if d_a < d_b else ["B", "A"]
+    else:
+      # two waters that can be present together: each follows its conformer
+      expected = ["A", "A"]
+    assert [ag.altloc for ag in waters(ws)] == expected, (separation,
+      [ag.altloc for ag in waters(ws)], expected)
+    assert n == len([l for l, e in zip("AB", expected) if l != e]), n
 
 def exercise_waters_before_divergence():
   """Waters are checked against the conformers as they are built, before
