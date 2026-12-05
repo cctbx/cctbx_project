@@ -1446,16 +1446,33 @@ class test_alignment_parse(unittest.TestCase):
       self.assertEqual( unknowns, "", repr( text ) )
       self.assertEqual( ali.names, [ "a", "b" ], repr( text ) )
       self.assertEqual( ali.descriptions, [ "", "" ], repr( text ) )
-      self.assertEqual( ali.alignments, [ "ACGTACGA", "AC-TACGA" ], repr( text ) )
+      self.assertEqual(
+        ali.alignments, [ "ACGTACGA", "AC-TACGA" ], repr( text ) )
 
     # Descriptions of a CRLF string do not keep the carriage return
-    ali = bioinformatics.any_alignment_string( ">a x y\r\nACGT\r\n>b z\r\nAC-T\r\n" )
+    ali = bioinformatics.any_alignment_string(
+      ">a x y\r\nACGT\r\n>b z\r\nAC-T\r\n" )
     self.assertEqual( ali.descriptions, [ "x y", "z" ], ali.descriptions )
 
     # A lone carriage return inside a header does not drop the record
     ali = bioinformatics.any_alignment_string( ">a x\ry\nACGT\n>b\nAC-T\n" )
     self.assertEqual( ali.names, [ "a", "b" ], ali.names )
     self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], ali.alignments )
+
+    # Any blank character but a newline separates name and description
+    for blank in [ " ", "\t", "\xa0", "\x0c", "\x0b" ]:
+      ali = bioinformatics.any_alignment_string(
+        ">a%sdesc\nACGT\n>b\nAC-T\n" % blank )
+      self.assertEqual( ali.names, [ "a", "b" ], repr( blank ) )
+      self.assertEqual( ali.descriptions, [ "desc", "" ], repr( blank ) )
+
+    # A long last header with no newline is given up on in linear time
+    import time
+    text = ">a\nACGT\n>b\nAC-T\n>" + "C" * 32000
+    t0 = time.time()
+    ali = bioinformatics.any_alignment_string( text )
+    self.assertTrue( time.time() - t0 < 1, time.time() - t0 )
+    self.assertEqual( ali.names, [ "a", "b" ], ali.names )
 
 
   def testAli(self):
