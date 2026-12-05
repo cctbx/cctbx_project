@@ -89,6 +89,11 @@ def exercise_segment_flanks():
   g = acs.shift_grid(params())
   assert np.abs(g).sum(axis=1).min() == 0
   assert np.abs(g.min(axis=0)+g.max(axis=0)).max() < 1.e-9
+  # the largest shift is one of them whatever the step is
+  for m, step in ((1.2, 0.4), (1.6, 0.2), (0.9, 0.3), (1.4, 0.7)):
+    g = acs.shift_grid(params(seg_max_shift=m, seg_step=step))
+    assert abs(np.abs(g).max()-m) < 1.e-6, (m, step, np.abs(g).max())
+    assert np.abs(g.min(axis=0)+g.max(axis=0)).max() < 1.e-9
 
 def exercise_neighbour_edits():
   """A move of a backbone atom of the next residue that a new conformer
@@ -138,6 +143,38 @@ def exercise_neighbour_edits():
   acs.apply_conformers([f], h, params())
   occ = [ag.atoms()[0].occ for ag in residue_group(h, 3).atom_groups()]
   assert abs(occ[0]-0.7) < 1.e-6 and abs(occ[1]-0.3) < 1.e-6, occ
+  # coinciding copies with atoms of zero occupancy: the atom that the new
+  # conformer moves gets the occupancy of the conformer, the atom that it
+  # leaves where it was stays as it was
+  h, cs = start_hierarchy()
+  shift_conformer(h, (3,), (0., 0., 0.), occ=0.4)
+  for a in residue_group(h, 3).atoms():
+    if a.name.strip() in ("N", "NZ"): a.occ = 0.
+  sites = own+1.
+  sites[names.index("N")] = own[names.index("N")]
+  f = group_args(i_chain=0, i_rg=i_rg, names=names, own=own, ref=own,
+    id_str="x", chain_id="A", resseq=3, resid=rg.resid(),
+    conformers=[(10., 5., sites, {})])
+  acs.apply_conformers([f], h, params())
+  for ag, q in zip(residue_group(h, 3).atom_groups(), (0.7, 0.3)):
+    for a in ag.atoms():
+      n = a.name.strip()
+      expected = 0. if n == "N" or (n == "NZ" and ag.altloc == "A") else q
+      assert abs(a.occ-expected) < 1.e-6, (ag.altloc, n, a.occ)
+
+def exercise_no_pool():
+  """Without a process pool (platform, start method) the search is done in
+  one process."""
+  from libtbx import easy_mp
+  saved = (easy_mp.multiprocessing_Pool, acs._search_job)
+  try:
+    easy_mp.multiprocessing_Pool = object
+    acs._search_job = lambda i: 10*i
+    r = acs._run_searches(jobs=list(range(8)), maps=None, params=None,
+      nproc=2)
+  finally:
+    easy_mp.multiprocessing_Pool, acs._search_job = saved
+  assert r == [10*i for i in range(8)], r
 
 def exercise_diverge_adp():
   """Coinciding copies are moved apart along the longest axis of the ADP;
@@ -273,7 +310,8 @@ def run():
   random.seed(0)
   flex.set_random_seed(0)
   for f in (exercise_segment, exercise_segment_flanks,
-            exercise_neighbour_edits, exercise_diverge_adp, exercise_metal):
+            exercise_neighbour_edits, exercise_no_pool,
+            exercise_diverge_adp, exercise_metal):
     t0 = time.time()
     f()
     print("%s: %.1f s" % (f.__name__, time.time()-t0))

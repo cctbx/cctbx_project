@@ -120,6 +120,44 @@ def exercise_waters():
       conformer_sites(r, 2, l)["OG"]-og_a) < 0.01]
     assert [ag.altloc for ag in waters(r)
       if np.linalg.norm(np.array(ag.atoms()[0].xyz)-w4) < 1.e-3] == now
+  # the same for two waters stored as separate residues that are too close
+  # to be present together: A next to residue 2, B next to residue 3 whose
+  # labels are exchanged
+  before, cs = truth_side_chains()
+  x = dict((l, [(rg.resseq_as_int(), np.array(a.xyz))
+    for rg in before.residue_groups() for ag in rg.atom_groups()
+    if ag.altloc == l for a in ag.atoms()]) for l in "AB")
+  # atoms that tell which conformer is which: the two copies differ
+  x = dict((l, [(resseq, xyz) for resseq, xyz in x[l]
+    if min(np.linalg.norm(xyz-y) for r, y in x[m]) > 0.01])
+    for l, m in ("AB", "BA"))
+  def nearest(site, label):
+    d = [np.linalg.norm(site-xyz) for resseq, xyz in x[label]]
+    return x[label][int(np.argmin(d))][0], min(d)
+  pair = None
+  for u in acs._sphere():
+    for v in acs._sphere():
+      s_a = og_a+2.8*u
+      s_b = s_a+1.4*v
+      (r_a, d_a), (r_b, d_b) = nearest(s_a, "A"), nearest(s_b, "B")
+      if r_a == 2 and r_b == 3 and abs(d_a-d_b) > 0.3 and \
+         (pair is None or max(d_a, d_b) < pair[0]):
+        pair = (max(d_a, d_b), s_a, s_b, d_a, d_b)
+  assert pair is not None and pair[0] < 5
+  s_a, s_b, d_a, d_b = pair[1:]
+  after = before.deep_copy()
+  for ag in residue_group(after, 3).atom_groups():
+    ag.altloc = "AB".replace(ag.altloc, "")
+  add_water(before, s_a, 5, altloc="A")
+  add_water(before, s_b, 6, altloc="B")
+  ws = before.select(before.atom_selection_cache().selection("water"))
+  n = acs._follow_labels(ws, before, after)
+  # the one that is nearer to its conformer has the label of the conformer,
+  # the other one has the label that is left
+  expected = ["A", "B"] if d_a < d_b else ["B", "A"]
+  assert [ag.altloc for ag in waters(ws)] == expected, (
+    [ag.altloc for ag in waters(ws)], expected)
+  assert n == (0 if d_a < d_b else 2), n
 
 def exercise_waters_before_divergence():
   """Waters are checked against the conformers as they are built, before
@@ -167,6 +205,12 @@ def exercise_waters_before_divergence():
   assert min(np.linalg.norm(x-site) for x in n) < 2.55
   (w,) = waters(r.hierarchy)
   assert w.altloc == "", w.altloc
+  # ...also when the check is done on the result, as the next water update
+  # does: copies that are this close are one atom for the water
+  h = acs.label_waters(r.hierarchy.deep_copy(), cs, null_out())
+  (w2,) = waters(h)
+  assert w2.altloc == "", w2.altloc
+  assert abs(w2.atoms()[0].occ-w.atoms()[0].occ) < 1.e-6
   assert w.atoms()[0].occ == 1, w.atoms()[0].occ
 
 def exercise_retry():
