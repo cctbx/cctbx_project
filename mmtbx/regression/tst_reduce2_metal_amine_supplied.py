@@ -4,13 +4,14 @@ Placement and geometry: tst_reduce2_metal_amine.py.
 """
 from __future__ import absolute_import, division, print_function
 from mmtbx.regression.reduce2_metal_amine_utils import *
-from mmtbx.regression.reduce2_metal_amine_utils import shared, shared_text
+from mmtbx.regression.reduce2_metal_amine_utils import shared, shared_text, \
+  shared_prefix
 
 def test_chain_start_rerun():
   # add -> optimize -> add keep_existing_H=True, and plain add on the output:
   # NH2 every time, at the same positions
   h0, d, l = shared('x1_on')
-  previous = 'tst_reduce2_metal_amine_x1_on_out.pdb'
+  previous = shared_prefix('x1_on') + '_out.pdb'
   for i, args in enumerate((['approach=optimize'], ['keep_existing_H=True'],
                             [])):
     with open(previous) as f:
@@ -98,7 +99,7 @@ def test_rerun_stable():
   # add -> optimize -> add keep_existing_H=True: same H, same positions; a
   # supplied NH2 is not completed (placement's new HZ1 is dropped)
   h0, description, log = shared('lys_on')
-  previous = 'tst_reduce2_metal_amine_lys_on_out.pdb'
+  previous = shared_prefix('lys_on') + '_out.pdb'
   for i, args in enumerate((['approach=optimize'], ['keep_existing_H=True'])):
     prefix = 'tst_reduce2_metal_amine_rr%d' % (i + 1)
     with open(previous) as f:
