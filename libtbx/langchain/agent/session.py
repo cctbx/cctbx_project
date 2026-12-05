@@ -1998,7 +1998,7 @@ class AgentSession:
             validation_programs = ["molprobity", "validation", "clashscore"]
             is_validation = any(vp in program_lower for vp in validation_programs)
 
-            if is_validation:
+            if is_validation and not self._validated_another_model(cycle):
                 # Extract model-relevant metrics
                 model_metrics = {}
                 for key in ["clashscore", "rama_favored", "rama_outliers",
@@ -3616,12 +3616,47 @@ FINAL REPORT:"""
         formatted = format_step_metric(program, metrics)
         return formatted if formatted else ""
 
+    def _validated_another_model(self, cycle):
+        """Whether cycle is a validation run on a model other than the best.
+
+        True only when the cycle's command names exactly one existing
+        coordinate file and that file is not the best model.  False when
+        this cannot be told (no command, several coordinate files, a file
+        that is not there), so that such a cycle is treated as before.
+        """
+        program = (cycle.get("program") or "").lower()
+        if not any(vp in program
+                   for vp in ("molprobity", "validation", "clashscore")):
+            return False
+        best_model = self.best_files.best.get("model")
+        command = cycle.get("command")
+        if not best_model or not command:
+            return False
+        if not os.path.isfile(best_model.path):
+            return False
+        import shlex
+        try:
+            tokens = shlex.split(command)[1:]
+        except ValueError:
+            return False
+        models = []
+        for token in tokens:
+            path = token.split("=", 1)[-1]
+            ext = os.path.splitext(path)[1].lower()
+            if ext in (".pdb", ".cif", ".mmcif", ".ent") and os.path.isfile(path):
+                models.append(path)
+        if len(models) != 1:
+            return False
+        return not os.path.samefile(models[0], best_model.path)
+
     def _extract_final_metrics(self, cycles, experiment_type):
         """Extract final quality metrics from the last relevant cycles."""
         metrics = {}
 
         # Work backwards through cycles to get most recent values
         for cycle in reversed(cycles):
+            if self._validated_another_model(cycle):
+                continue  # its values describe a different model
             result = str(cycle.get("result", ""))
             program = (cycle.get("program") or "").lower()
             # Also check pre-parsed metrics stored in cycle
