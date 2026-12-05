@@ -48,9 +48,8 @@ cctbx.search_nearest_cell unit_cell=39.741,183.767,140.649,90,90,90 \\
 Search the PDB unit-cell database (run cctbx.fetch_pdb_cells once to
 download it) for the entries nearest a query cell.
 The nearly-reduced settings of the query cell are computed once; each database
-cell is then reduced to its minimum cell and compared against all of those
-settings (via crystal.symmetry.change_of_basis_op_to_nearest_setting), so that
-matches which are only visible across a cell-reduction boundary are not missed.
+cell's minimum cell is compared against all of those settings, so that matches
+which are only visible across a cell-reduction boundary are not missed.
 Each match is reported transformed into the query's setting."""
 
 
@@ -124,10 +123,9 @@ def run(args, out=sys.stdout):
         file=out)
   t0 = time.time()
 
-  # Prefilter + exact finalization: rank all database cells by their minimum-cell
-  # P3 distance to the closest of the query's nearly-reduced settings (running
-  # elementwise minimum, no (S,N) intermediate), then run the exact
-  # change_of_basis_op_to_nearest_setting on only the top candidates.
+  # Rank all database cells by their minimum-cell P3 distance to the closest
+  # of the query's nearly-reduced settings (running elementwise minimum, no
+  # (S,N) intermediate). The cb_op for display is then found for the top rows only.
   settings = cs_ref.near_minimum_settings_and_cb_ops(
     length_tolerance=params.length_tolerance,
     angle_tolerance=params.angle_tolerance,
@@ -141,28 +139,19 @@ def run(args, out=sys.stdout):
   for q_row in query_feat:
     np.minimum(best_dist, np.linalg.norm(db_feat - q_row, axis=-1), out=best_dist)
 
-  margin = max(100, 10 * params.n_results)
-  top_idx = np.argpartition(best_dist, margin)[:margin] \
-    if margin < len(best_dist) else np.arange(len(best_dist))
-  top_idx = top_idx[np.argsort(best_dist[top_idx])]
-  candidate_dist = best_dist[top_idx]
-
-  results = []
-  for idx, dist in zip(top_idx, candidate_dist):
+  top = []
+  for idx in np.argsort(best_dist)[:params.n_results]:
     pdb_code, cs_row = rows[idx]
     cb_op = cs_ref.change_of_basis_op_to_nearest_setting(
       cs_row,
       length_tolerance=params.length_tolerance,
       angle_tolerance=params.angle_tolerance,
       test_multiples=False)
-    transformed_uc = cs_row.unit_cell().change_basis(cb_op)
-    reindexed = not cb_op.is_identity_op()
-    results.append((dist, pdb_code, transformed_uc.parameters(), reindexed))
+    top.append((best_dist[idx], pdb_code,
+                cs_row.unit_cell().change_basis(cb_op).parameters(),
+                not cb_op.is_identity_op()))
   elapsed = time.time() - t0
   print("done (%.1fs)" % elapsed, file=out)
-
-  results.sort(key=lambda r: r[0])
-  top = results[:params.n_results]
 
   print("", file=out)
   print("%-6s%-8s%-9s%9s%10s%10s%9s%9s%9s   %s" % (

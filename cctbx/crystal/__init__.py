@@ -566,7 +566,7 @@ class symmetry(object):
     composed change-of-basis operators back to self's original setting.
 
     This is the same cache change_of_basis_op_to_nearest_setting builds and
-    uses internally; it is exposed here for bulk / vectorized callers that
+    uses internally; it is exposed here for vectorized callers that
     need to compare many candidate cells against self's settings at once
     (see cctbx/command_line/search_nearest_cell.py for a worked example)
     without reaching into private attributes.

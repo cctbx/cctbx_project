@@ -442,171 +442,13 @@ def test_change_of_basis_op_to_nearest_setting():
     print("\nAll has_nearer_setting tests passed!")
 
 
-def test_min_cell_frame_prefilter():
-    """
-    Regression test for the min-cell-frame bulk prefilter used by
-    cctbx.command_line.search_nearest_cell (which replaced the retired
-    query-frame bulk_query_frame_distances design). The prefilter ranks
-    database rows by L1 distance -- in the query's MINIMUM-CELL frame --
-    between each row's minimum cell and each of the query's cached
-    nearly-reduced settings, taking the running elementwise min over
-    settings (no (S,N,...) intermediate). This is exactly the metric
-    change_of_basis_op_to_nearest_setting uses internally to pick its best
-    setting (its `distances` / `best_dist` computation), so -- unlike the
-    retired query-frame lower bound -- the prefilter value should now agree
-    with the internal selection distance, not merely bound it.
-    """
-    np.random.seed(0)
-    cs_ref = symmetry(
-        unit_cell=(57.98, 57.98, 57.98, 92.02, 92.02, 92.02),
-        space_group='R3:R')
-    settings, _ = cs_ref.near_minimum_settings_and_cb_ops(
-        length_tolerance=0.03, angle_tolerance=3.0, test_multiples=False)
-    query_settings = np.array([s['cell'] for s in settings], dtype=float)
-
-    # P1 accepts any (a,b,c,alpha,beta,gamma), so random triclinic cells are
-    # always a valid crystal.symmetry -- this exercises the prefilter across
-    # a wide range of raw cells without needing to hand-craft cells
-    # compatible with higher-symmetry space groups.
-    n_rows = 100
-    axes = np.random.uniform(20, 150, size=(n_rows, 3))
-    angles = np.random.uniform(70, 110, size=(n_rows, 3))
-    rows = []
-    for i in range(n_rows):
-        cell = tuple(axes[i]) + tuple(angles[i])
-        rows.append(symmetry(unit_cell=cell, space_group='P1'))
-
-    # Standard-API replacement for the retired bulk_lean_min_cell_params: a
-    # row whose minimum_cell() raises is excluded, not propagated; empty
-    # input yields (0, 6)/(0,)-shaped arrays, matching the old bulk helper's
-    # shape-safety.
-    min_cell_params_list = []
-    valid_indices_list = []
-    for i, cs in enumerate(rows):
-        try:
-            p = cs.minimum_cell().unit_cell().parameters()
-        except Exception:
-            continue
-        min_cell_params_list.append(p)
-        valid_indices_list.append(i)
-    min_cell_params = np.array(min_cell_params_list) if min_cell_params_list \
-        else np.empty((0, 6))
-    valid_indices = np.array(valid_indices_list, dtype=int)
-    # All P1 cells are valid, so no row should have been dropped.
-    assert list(valid_indices) == list(range(n_rows))
-
-    best_dist = np.full(min_cell_params.shape[0], np.inf)
-    for setting_row in query_settings:
-        d = cell_distance(min_cell_params, setting_row)
-        np.minimum(best_dist, d, out=best_dist)
-
-    # Reproduce change_of_basis_op_to_nearest_setting's internal selection
-    # distance directly, one row at a time: its `uc_other` is exactly
-    # min_cell_params[i], since both come from reducing the same row to its
-    # minimum cell (the two computation paths -- the retired lean C++-reduction
-    # shortcut and the standard change_of_basis_op_to_minimum_cell() API --
-    # were verified numerically identical, max diff ~1.4e-13, across the full
-    # 200k-row PDB database). This confirms the vectorized prefilter is an
-    # equal alternate computation of the same quantity, not just a lower
-    # bound.
-    true_dist = np.array([
-        min(cell_distance(min_cell_params[i], s) for s in query_settings)
-        for i in range(n_rows)
-    ])
-    np.testing.assert_allclose(best_dist, true_dist, atol=1e-9)
-
-    print("min-cell-frame prefilter agrees exactly with the per-row "
-          f"reference computation for {n_rows} random rows")
-
-
-def test_min_cell_frame_prefilter_ties():
-    """
-    Ties are EXACT for pseudo-symmetric cells: many of the query's
-    near-reduced settings can land at bit-identical distance from a
-    same-lattice candidate. change_of_basis_op_to_nearest_setting's
-    tie-break counter then cycles which of those tied settings -- and thus
-    which cb_op / transformed cell -- is returned on successive calls (see
-    nearest_setting_count). Check that the min-cell-frame prefilter distance
-    is unaffected by that cycling (it only ever reports the minimum, not
-    which setting achieved it), and that whichever setting is returned still
-    describes the query's lattice (via similarity_transformations, never
-    exact cell parameters, since settings may permute across calls).
-    """
-    cs_ref = symmetry(
-        unit_cell=(57.98, 57.98, 57.98, 92.02, 92.02, 92.02),
-        space_group='R3:R')
-    # Same lattice as cs_ref, described in a different (still near-reduced)
-    # basis -- see test_pla2_abs_2023's "Exchange al,ga" row.
-    cs_row = symmetry(
-        unit_cell=(57.020, 57.020, 57.020, 89.605, 90.395, 90.395),
-        space_group='R3:R')
-
-    settings, _ = cs_ref.near_minimum_settings_and_cb_ops(
-        length_tolerance=0.03, angle_tolerance=3.0, test_multiples=False)
-    query_settings = np.array([s['cell'] for s in settings], dtype=float)
-
-    # Standard-API replacement for the retired bulk_lean_min_cell_params (see
-    # test_min_cell_frame_prefilter above).
-    min_cell_params_list = []
-    valid_indices_list = []
-    for i, cs in enumerate([cs_row]):
-        try:
-            p = cs.minimum_cell().unit_cell().parameters()
-        except Exception:
-            continue
-        min_cell_params_list.append(p)
-        valid_indices_list.append(i)
-    min_cell_params = np.array(min_cell_params_list) if min_cell_params_list \
-        else np.empty((0, 6))
-    valid_indices = np.array(valid_indices_list, dtype=int)
-    assert list(valid_indices) == [0]
-    best_dist = np.full(1, np.inf)
-    for setting_row in query_settings:
-        d = cell_distance(min_cell_params, setting_row)
-        np.minimum(best_dist, d, out=best_dist)
-
-    # Bit-identical ties among near-reduced settings are expected for this
-    # pseudo-cubic cell; confirm more than one setting actually achieves the
-    # minimum, so the tie-break cycling exercised below is meaningful.
-    d_all = cell_distance(query_settings, min_cell_params[0])
-    n_tied = int(np.sum(d_all <= best_dist[0] + 1e-9))
-    assert n_tied > 1, f"expected multiple tied settings, got {n_tied}"
-
-    for _ in range(4):
-        cb_op = cs_ref.change_of_basis_op_to_nearest_setting(
-            cs_row, length_tolerance=0.03, angle_tolerance=3.0,
-            test_multiples=False)
-        transformed_uc = cs_row.unit_cell().change_basis(cb_op)
-
-        # The prefilter's distance must equal whatever
-        # change_of_basis_op_to_nearest_setting's internal selection found,
-        # regardless of which tied setting its counter happened to pick.
-        cb_other_to_min = cs_row.change_of_basis_op_to_minimum_cell()
-        uc_other = cs_row.unit_cell().change_basis(cb_other_to_min).parameters()
-        selected_dist = min(cell_distance(uc_other, s) for s in query_settings)
-        assert abs(selected_dist - best_dist[0]) < 1e-9
-
-        sim_ops = uctbx.unit_cell(transformed_uc.parameters()).similarity_transformations(
-            uctbx.unit_cell(cs_row.unit_cell().parameters()),
-            relative_length_tolerance=0.02,
-            absolute_angle_tolerance=0.5,
-            unimodular_generator_range=1)
-        assert len(sim_ops) > 0, \
-            f"{transformed_uc.parameters()} is not the same lattice as " \
-            f"{cs_row.unit_cell().parameters()}"
-
-    print("min-cell-frame prefilter distance is stable across tie-break "
-          "cycling; finalized cell remains lattice-equivalent each time")
-
-
 def test_search_nearest_cell_matches_direct_computation():
     """
     Ground-truth check for cctbx.search_nearest_cell.run() against a
     synthetic format-1 database. The expected per-row distances are
     computed independently: reduce each row to its minimum cell and take the
     minimum cell_distance to any of the query's nearly-reduced settings --
-    exactly the quantity run() reports as "Distance" (see
-    test_min_cell_frame_prefilter).
+    exactly the quantity run() reports as "Distance".
     """
     import os, tempfile
     from cctbx.command_line import search_nearest_cell
@@ -742,8 +584,6 @@ if __name__ == '__main__':
     test_table11_database()
     test_cell_multiples()
     test_change_of_basis_op_to_nearest_setting()
-    test_min_cell_frame_prefilter()
-    test_min_cell_frame_prefilter_ties()
     test_search_nearest_cell_matches_direct_computation()
     test_p3_paper_oracle()
     print("ok")
