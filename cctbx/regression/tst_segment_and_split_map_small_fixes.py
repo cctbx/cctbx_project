@@ -213,8 +213,10 @@ def tst_sharpened_map_cell_and_grid():
   file, and the unit cell of the file or, with crystal_symmetry for the map
   in the file, that cell scaled to the unit-cell grid; for map_data, the
   given crystal_symmetry and the map's own grid. The map file without
-  crystal_symmetry is the unchanged reference path. A crystal_symmetry
-  whose full cell does not fit the file's space group is refused."""
+  crystal_symmetry is the unchanged reference path. The space group written
+  is that of crystal_symmetry for a full map (file or map_data) and that of
+  the file for a box cut from a larger cell; a box cell whose full cell does
+  not fit the file's space group is refused."""
   import iotbx.mrcfile
   from cctbx import crystal
   from iotbx.map_model_manager import map_model_manager
@@ -224,11 +226,16 @@ def tst_sharpened_map_cell_and_grid():
   from cctbx.maptbx.segment_and_split_map import run
   out_dir = PREFIX + "map_data_out"
   box_file = PREFIX + "map_data_box.ccp4"
+  logs = []
   def sharpened_map(args, **kw):
     shutil.rmtree(out_dir, ignore_errors = True)
-    run(["resolution = 3", "b_iso = 50", "solvent_content = 0.5",
-      "shift_only = True", "density_select = False",
-      "output_directory = %s" % out_dir] + args, out = StringIO(), **kw)
+    log = StringIO()
+    try:
+      run(["resolution = 3", "b_iso = 50", "solvent_content = 0.5",
+        "shift_only = True", "density_select = False",
+        "output_directory = %s" % out_dir] + args, out = log, **kw)
+    finally:
+      logs.append(log.getvalue())
     return iotbx.mrcfile.map_reader(
       file_name = os.path.join(out_dir, "sharpened_map.ccp4"))
   def check(m, mm, origin, case, scale = 1):
@@ -263,22 +270,68 @@ def tst_sharpened_map_cell_and_grid():
     crystal_symmetry = crystal.symmetry(
       tuple([x * 1.25 for x in p[:3]]) + tuple(p[3:]), "P1"))
   check(m, mm, (5, 5, 5), "box file and crystal_symmetry * 1.25", 1.25)
-  # a P 4 file given a cell with a != b is refused before anything is written
+  # space group. A full map in a P 4 file: crystal_symmetry gives the group
+  #  written, as it does for map_data, with a note when it is not the file's
   p4_file = PREFIX + "map_data_p4.ccp4"
   p4 = crystal.symmetry((40, 40, 50, 90, 90, 90), "P 4")
-  iotbx.mrcfile.write_ccp4_map(file_name = p4_file,
-    unit_cell = p4.unit_cell(), space_group = p4.space_group(),
-    unit_cell_grid = mm.map_data().all(), map_data = mm.map_data(),
-    labels = flex.std_string(["p4"]))
+  p1 = crystal.symmetry((40, 40, 50, 90, 90, 90), "P 1")
+  n = mm.map_data().all()
+  def write_p4(file_name, symmetry, unit_cell_grid):
+    iotbx.mrcfile.write_ccp4_map(file_name = file_name,
+      unit_cell = symmetry.unit_cell(), space_group = symmetry.space_group(),
+      unit_cell_grid = unit_cell_grid, map_data = mm.map_data(),
+      labels = flex.std_string(["p4"]))
+  def group(m):
+    return str(m.unit_cell_crystal_symmetry().space_group_info())
+  write_p4(p4_file, p4, n)
+  note = "NOTE: space group P 1 of crystal_symmetry used instead of P 4"
+  values = {}
+  for case, args, kw, expected, noted in (
+      ("P 4 file", ["map_file = %s" % p4_file], {}, "P 4", False),
+      ("P 4 file and P 4", ["map_file = %s" % p4_file],
+        {"crystal_symmetry": p4}, "P 4", False),
+      ("P 4 file and P 1", ["map_file = %s" % p4_file],
+        {"crystal_symmetry": p1}, "P 1", True),
+      ("map_data and P 1", [], {"crystal_symmetry": p1,
+        "map_data": iotbx.mrcfile.map_reader(
+          file_name = p4_file).data.as_double()}, "P 1", False)):
+    m = sharpened_map(args, **kw)
+    assert group(m) == expected, (case, group(m))
+    assert logs[-1].count(note) == int(noted), (case, logs[-1])
+    assert logs[-1].count("NOTE: space group") == int(noted), (case,
+      logs[-1])
+    assert approx_equal(m.unit_cell().parameters(), p4.unit_cell(
+      ).parameters(), eps = 0.01), (case, m.unit_cell().parameters())
+    values[case] = m.data.as_double().as_1d()
+  assert approx_equal(values["P 4 file and P 1"], values["map_data and P 1"],
+    eps = 1.e-4, out = None), "file and map_data routes differ"
+  # the same file given a P 1 cell with a != b: that cell, in P 1
+  m = sharpened_map(["map_file = %s" % p4_file], crystal_symmetry =
+    crystal.symmetry((40, 44, 50, 90, 90, 90), "P1"))
+  assert group(m) == "P 1", group(m)
+  assert approx_equal(m.unit_cell().parameters()[:3], (40, 44, 50),
+    eps = 0.01), m.unit_cell().parameters()
+  # a box from a P 4 cell twice its size: crystal_symmetry is that of the
+  #  box, the full cell keeps the file's group, and no note is written
+  p4_box_file = PREFIX + "map_data_p4_box.ccp4"
+  write_p4(p4_box_file, crystal.symmetry((80, 80, 100, 90, 90, 90), "P 4"),
+    tuple([2 * x for x in n]))
+  m = sharpened_map(["map_file = %s" % p4_box_file], crystal_symmetry = p1)
+  assert group(m) == "P 4", group(m)
+  assert "NOTE: space group" not in logs[-1], logs[-1]
+  assert approx_equal(m.unit_cell().parameters()[:3], (80, 80, 100),
+    eps = 0.01), m.unit_cell().parameters()
+  # a box cell that gives a full cell with a != b is refused before anything
+  #  is written
   try:
-    sharpened_map(["map_file = %s" % p4_file], crystal_symmetry =
+    sharpened_map(["map_file = %s" % p4_box_file], crystal_symmetry =
       crystal.symmetry((40, 44, 50, 90, 90, 90), "P1"))
   except Sorry as e:
-    assert "does not fit" in str(e), str(e)
+    assert "does not fit the space group P 4" in str(e), str(e)
   else:
-    raise AssertionError("P 4 file and cell 40 44 50: no Sorry")
+    raise AssertionError("P 4 box and cell 40 44 50: no Sorry")
   assert not os.path.exists(os.path.join(out_dir, "sharpened_map.ccp4")), \
-    "P 4 file and cell 40 44 50: sharpened map written"
+    "P 4 box and cell 40 44 50: sharpened map written"
 
 def tst_au_box_bounds_on_original_map():
   """get_bounds_for_au_box returns grid points of the original map, so a box
