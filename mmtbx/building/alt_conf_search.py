@@ -312,7 +312,7 @@ def shift_grid(params):
   n_g = int(m/st+1.e-6)
   g = st*np.arange(-n_g, n_g+1)
   T = np.array([(x, y, z) for x in g for y in g for z in g])
-  return T[np.sqrt((T*T).sum(axis=1)) <= m]
+  return T[np.sqrt((T*T).sum(axis=1)) <= m+1.e-6]
 
 def steric_limits(r1, p1, r2, p2, params):
   """Matrix of the shortest allowed distances for two sets of atoms."""
@@ -1159,10 +1159,12 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
       q = min(params.occupancy_new, 1./len(ags))
       rest = (1.-q*n_new)/(len(ags)-n_new)
       for i, g in enumerate(ags):
+        occ = q if i >= len(ags)-n_new else rest
         top = max([a.occ for a in g.atoms()])
-        if top <= 0: continue
         for a in g.atoms():
-          a.occ = (q if i >= len(ags)-n_new else rest)*share(a, top)
+          # a copy of zero occupancy has no shares to keep
+          if top > 0: a.occ = occ*share(a, top)
+          else: a.occ = occ
       return
     ag = ags[0]
     strip_h(ag)
@@ -1261,9 +1263,13 @@ def _follow_labels(waters, before, after, radius=5.):
   """Labels of conformers can be exchanged when complete conformers are
   made. A water with a label gets the label that the nearest atom of its
   conformer (within radius) has now; if there is none, the label that most
-  atoms of its conformer have now. waters is changed in place; before
-  and after: the model without and with complete conformers (atoms are at
-  the same places). Returns the number of waters with a new label."""
+  atoms of its conformer have now. The positions of one water are
+  alternatives of each other and do not share a label: the position
+  nearest to its conformer takes its label first, a position that would get
+  the same one takes a label of this water that is left. waters is changed
+  in place; before and after: the model without and with complete
+  conformers (atoms are at the same places). Returns the number of water
+  positions with a new label."""
   def labels_by_site(hierarchy):
     result = {}
     for chain in hierarchy.only_model().chains():
@@ -1286,20 +1292,33 @@ def _follow_labels(waters, before, after, radius=5.):
     values, counts = np.unique(labels, return_counts=True)
     return str(values[int(np.argmax(counts))])
   n_changed = 0
-  for ag in waters.atom_groups():
-    if not ag.altloc.strip(): continue
-    same = l_old == ag.altloc
-    if not same.any(): continue
-    x = np.array([a.xyz for a in ag.atoms()
-      if a.element.strip().upper() not in ("H", "D")] or
-      [a.xyz for a in ag.atoms()])[0]
-    d = np.where(same, np.sqrt(((xyz-x)**2).sum(axis=1)), np.inf)
-    i_min = int(np.argmin(d))
-    label = str(l_new[i_min]) if d[i_min] <= radius else most_common(
-      l_new[same])
-    if label != ag.altloc:
-      ag.altloc = label
-      n_changed += 1
+  for rg in waters.residue_groups():
+    # per position: distance to the atom that tells, atom group, label
+    wanted = []
+    for ag in rg.atom_groups():
+      if not ag.altloc.strip(): continue
+      same = l_old == ag.altloc
+      if not same.any():
+        wanted.append((np.inf, ag, ag.altloc))
+        continue
+      x = np.array([a.xyz for a in ag.atoms()
+        if a.element.strip().upper() not in ("H", "D")] or
+        [a.xyz for a in ag.atoms()])[0]
+      d = np.where(same, np.sqrt(((xyz-x)**2).sum(axis=1)), np.inf)
+      i_min = int(np.argmin(d))
+      label = str(l_new[i_min]) if d[i_min] <= radius else most_common(
+        l_new[same])
+      wanted.append((float(d[i_min]), ag, label))
+    wanted.sort(key=lambda w: w[0])
+    left = sorted([ag.altloc for d_min, ag, label in wanted])
+    taken = []
+    for d_min, ag, label in wanted:
+      if label in taken:
+        label = [l for l in left if l not in taken][0]
+      taken.append(label)
+      if label != ag.altloc:
+        ag.altloc = label
+        n_changed += 1
   return n_changed
 
 def pairs_within(x, cutoff):
@@ -1385,15 +1404,17 @@ def diverge_by_adp(hierarchy, params, log):
   shortened along this axis so that mean position and second moments are
   kept. Signs are chosen so that bonded atoms of one conformer move the
   same way, starting from atoms next to conformers that already differ."""
+  from mmtbx.building import split_into_conformers
   atoms = hierarchy.atoms()
   # copies: key (chain, resid, name) -> {altloc: atom}
   sites = {}
   for chain in hierarchy.chains():
     for rg in chain.residue_groups():
+      # the residues that complete conformers have copies of (polymer):
+      # copies of ligands, ions and waters stay
+      if not split_into_conformers._is_polymer(rg): continue
       for ag in rg.atom_groups():
-        # protein only: copies of ligands, ions and waters stay
-        if not ag.altloc.strip() or iotbx.pdb.common_residue_names_get_class(
-            ag.resname) != "common_amino_acid": continue
+        if not ag.altloc.strip(): continue
         for a in ag.atoms():
           sites.setdefault((chain.id, rg.resid(), a.name), {})[ag.altloc] = a
   keys = [k for k, v in sites.items() if len(v) >= 2]
@@ -1545,6 +1566,7 @@ def run(model, fmodel, params, log=None, later_round=False, last_round=True,
   # is copied into every conformer: such conformers are left out
   import re
   from libtbx.utils import Sorry
+  completed = False
   for attempt in range(5):
     hierarchy = searched.deep_copy()
     apply_conformers(found, hierarchy, params)
@@ -1569,10 +1591,13 @@ def run(model, fmodel, params, log=None, later_round=False, last_round=True,
         "%s" % ", ".join([f.id_str for f in drop]), file=log)
       found = [f for f in found if not f in drop]
       continue
-    if params.diverge: diverge_by_adp(hierarchy, params, log)
+    completed = True
     break
   print("  residues with new conformers: %d" % len(found), file=log)
+  # waters are checked against the conformers as they are built: copies
+  # that coincide are moved apart after that
   hierarchy = label_waters(hierarchy, model.crystal_symmetry(), log)
+  if completed and params.diverge: diverge_by_adp(hierarchy, params, log)
   hierarchy.atoms().reset_serial()
   return group_args(hierarchy=hierarchy, n_new=len(found))
 
