@@ -1003,6 +1003,7 @@ def test_recovery_labels_not_given_to_same_basename_file():
     recorded = os.path.join(os.sep, "project", "run_a", "data.mtz")
     other = os.path.join(os.sep, "project", "run_b", "data.mtz")
     ctx = CommandContext(recovery_strategies={recorded: _label_recovery("I(+)")})
+    builder._available_paths = {recorded, other}
     result = builder._apply_recovery_strategies(
         'phenix.xtriage', {'data_mtz': other}, {}, ctx)
     assert result == {}, "labels of %s given to %s: %s" % (
@@ -1013,6 +1014,7 @@ def test_recovery_labels_not_given_to_same_basename_file():
     result = builder._apply_recovery_strategies(
         'phenix.xtriage', {'data_mtz': [other, recorded]}, {}, ctx)
     assert result == {'scaling.input.xray_data.obs_labels': 'I(+)'}, result
+    builder = CommandBuilder()
     # input selection: the recorded file, whatever the order
     for available_files in ([other, recorded], [recorded, other]):
         ctx = CommandContext(
@@ -1024,14 +1026,32 @@ def test_recovery_labels_not_given_to_same_basename_file():
         assert recorded in command and other not in command, command
         assert 'obs_labels="I(+)"' in command or \
             "obs_labels=I(+)" in command, command
-    # only the other file is available: used, without the labels
-    ctx = CommandContext(
-        experiment_type="xray", files_local=False,
-        categorized_files={"data_mtz": [other]},
-        recovery_strategies={recorded: _label_recovery("I(+)")})
-    command = builder.build("phenix.xtriage", [other], ctx)
-    assert command is not None and other in command, command
-    assert "obs_labels" not in command, command
+    print("  PASSED")
+
+
+def test_recovery_recorded_under_another_spelling_still_applies():
+    """
+    The recorded path is not among the available files (the same file under
+    another absolute spelling, as through a link or a mount): the labels go
+    to the available file with that basename, as before.
+    """
+    print("test_recovery_recorded_under_another_spelling_still_applies:",
+          end=" ")
+    recorded = os.path.join(os.sep, "net", "filer", "project", "data.mtz")
+    available = os.path.join(os.sep, "home", "project", "data.mtz")
+    unrelated = os.path.join(os.sep, "home", "project", "native.mtz")
+    for available_files in ([available], [unrelated, available],
+                            [available, unrelated]):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = CommandBuilder().build(
+            "phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert available in command and unrelated not in command, command
+        assert "obs_labels=I(+)" in command or \
+            'obs_labels="I(+)"' in command, command
     print("  PASSED")
 
 

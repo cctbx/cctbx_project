@@ -88,23 +88,26 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
     os.path.basename(file_path), exclude_patterns)
 
 
-def _is_recovery_file(file_path, recovery_file):
+def _is_recovery_file(file_path, recovery_file, recovery_file_is_available):
   """Return True if file_path is the file a recovery was recorded for.
 
-  The same path is the same file and two different absolute paths are
-  different files, also when their basenames agree.  When one of the two
-  is a bare or relative name the basenames are compared.
+  When the recorded path is itself one of the available files, only that
+  path is the file: another available file with the same basename is a
+  different file.  Otherwise (the recovery was recorded under another
+  spelling of the path, or a bare name) basenames are compared.
 
   Args:
     file_path: path of a candidate or selected file
     recovery_file: key of an entry of recovery_strategies
+    recovery_file_is_available: whether recovery_file is one of the
+      available files
 
   Returns:
     bool
   """
-  if os.path.realpath(file_path) == os.path.realpath(recovery_file):
+  if file_path == recovery_file:
     return True
-  if os.path.isabs(file_path) and os.path.isabs(recovery_file):
+  if recovery_file_is_available:
     return False
   return os.path.basename(file_path) == os.path.basename(recovery_file)
 
@@ -463,6 +466,7 @@ class CommandBuilder:
     self._prerequisite_reason = None
     # Basename lookup for _file_is_available() — populated at start of build()
     self._available_basenames = set()
+    self._available_paths = set()
 
   def get_prerequisite(self):
     """
@@ -523,6 +527,7 @@ class CommandBuilder:
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
     self._available_basenames = {os.path.basename(f) for f in available_files if f}
+    self._available_paths = {f for f in available_files if f}
     # Also include best_files and rfree_mtz — these are client-validated
     # paths that may not appear verbatim in available_files.
     if context.best_files:
@@ -1563,7 +1568,9 @@ class CommandBuilder:
         recovery_base = os.path.basename(recovery_file)
         # Check if this recovery file is available and has the right extension
         for avail in available_files:
-          if (avail and _is_recovery_file(avail, recovery_file) and
+          if (avail and _is_recovery_file(
+                avail, recovery_file,
+                recovery_file in self._available_paths) and
               any(avail.lower().endswith(ext) for ext in extensions)):
             # v119.H10/H12: honor exclude_patterns even for recovery files
             if not _file_passes_exclude_patterns(avail, _exclude_patterns):
@@ -2218,7 +2225,9 @@ class CommandBuilder:
 
       file_match = False
       for selected_path in selected_paths:
-        if _is_recovery_file(selected_path, recovery_file):
+        if _is_recovery_file(
+            selected_path, recovery_file,
+            recovery_file in self._available_paths):
           file_match = True
 
       self._log(context,
