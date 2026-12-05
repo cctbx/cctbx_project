@@ -484,7 +484,7 @@ def test_search_nearest_cell_matches_direct_computation():
     # so it should be its own nearest match at ~0 distance.
     query_sg, query_uc = sgs_ucs[0]
     cs_ref = symmetry(unit_cell=query_uc, space_group=query_sg)
-    settings, _ = cs_ref.near_minimum_settings_and_cb_ops(
+    settings = cs_ref.near_minimum_settings(
         length_tolerance=0.03, angle_tolerance=3.0, test_multiples=False)
     query_settings = [s['cell'] for s in settings]
 

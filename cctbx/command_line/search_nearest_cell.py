@@ -126,10 +126,10 @@ def run(args, out=sys.stdout):
   # Rank all database cells by their minimum-cell P3 distance to the closest
   # of the query's nearly-reduced settings (running elementwise minimum, no
   # (S,N) intermediate). The cb_op for display is then found for the top rows only.
-  settings = cs_ref.near_minimum_settings_and_cb_ops(
+  settings = cs_ref.near_minimum_settings(
     length_tolerance=params.length_tolerance,
     angle_tolerance=params.angle_tolerance,
-    test_multiples=False)[0]
+    test_multiples=False)
   query_feat = p3_features([s['cell'] for s in settings])  # (S,6)
 
   # min-cell params are precomputed at build time and loaded from the CSV

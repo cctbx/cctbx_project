@@ -24,10 +24,6 @@ from libtbx.utils import format_float_with_standard_uncertainty \
 import math
 from scitbx import matrix
 import scitbx.cubicle_neighbors
-from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
-import numpy as np
-from fractions import Fraction
-from functools import reduce
 cubicles_max_memory_allocation_set(
   number_of_bytes=scitbx.cubicle_neighbors.cubicles_max_memory_allocation_get())
 
@@ -510,197 +506,87 @@ class symmetry(object):
   def is_incomplete(self):
     return self.unit_cell() is None or self.space_group() is None
 
-  def _ensure_near_minimum_cache(self, length_tolerance, angle_tolerance,
-                                  test_multiples):
+  def _near_minimum_data(self, length_tolerance, angle_tolerance,
+                         test_multiples):
     """
-    Build (if not already cached for these parameters) self's nearly-reduced
-    settings and the composed change-of-basis operators that map a
-    minimum-cell-frame `other` back into self's original setting.
-
-    Shared by change_of_basis_op_to_nearest_setting and the public
-    near_minimum_settings_and_cb_ops() accessor below, so the two never
-    disagree about how the cache is built or keyed.
+    Cached (settings, p3 features of the settings' cells, change-of-basis ops)
+    of self's nearly-reduced settings. The i-th op maps a minimum-cell-frame
+    `other` into self's original setting, as setting i.
     """
-    if not hasattr(self, '_near_minimum_cache') or \
-       getattr(self, '_near_minimum_cache_params', None) != (length_tolerance, angle_tolerance, test_multiples):
-      mc_self = self.minimum_cell()
+    from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
+    import numpy as np
+    key = (length_tolerance, angle_tolerance, test_multiples)
+    cache = getattr(self, '_near_minimum_cache', None)
+    if cache is None or cache[0] != key:
       settings = find_near_minimum_settings(
-        mc_self.unit_cell(),
+        self.minimum_cell().unit_cell().parameters(),
         length_tolerance=length_tolerance,
         angle_tolerance=angle_tolerance,
         test_multiples=test_multiples
       )
-      self._near_minimum_cache = settings
-      self._near_minimum_cache_params = (length_tolerance, angle_tolerance, test_multiples)
-      self._near_minimum_setting_features = p3_features(
-        [s['cell'] for s in settings])
       cbi_self = self.change_of_basis_op_to_minimum_cell().inverse()
-      self._near_minimum_cbi_self = cbi_self
-
-      # Precompute the composed change-of-basis operator (cbi_self * cb_near)
-      # for each cached setting. This depends only on `self`'s cached
-      # settings, not on `other`, so it can be computed once per cache build
-      # instead of being reconstructed on every call.
       cbi_near_ops = []
       for setting in settings:
         P = setting['P']
-        P_round = np.rint(P)
-        if np.allclose(P, P_round, atol=1e-8):
-          P_int = tuple(int(x) for x in P_round.ravel())
-          common_denominator = 1
-        else:
-          fractions = [Fraction(x).limit_denominator(10) for x in P.ravel()]
-          denominators = [f.denominator for f in fractions]
-          common_denominator = int(reduce(np.lcm, denominators))
-          P_int = tuple(int(f * common_denominator) for f in fractions)
-        rot_mx = sgtbx.rot_mx(P_int, common_denominator)
+        # P is integer, or (for sub-cells) has half-integer entries
+        denominator = 1 if np.allclose(P, np.rint(P), atol=1e-8) else 2
+        P_int = tuple(int(x) for x in np.rint(denominator * P).ravel())
+        rot_mx = sgtbx.rot_mx(P_int, denominator)
         cb_near = sgtbx.change_of_basis_op(sgtbx.rt_mx(rot_mx).as_xyz())
+        # The stored op is the inverse of the op mapping the minimum cell to
+        # setting P.
         cbi_near_ops.append(cbi_self * cb_near)
-      self._near_minimum_cbi_near_ops = cbi_near_ops
+      self._near_minimum_cache = (
+        key, settings, p3_features([s['cell'] for s in settings]), cbi_near_ops)
+    return self._near_minimum_cache[1:]
 
-  def near_minimum_settings_and_cb_ops(self, length_tolerance=0.03,
-                                        angle_tolerance=3.0,
-                                        test_multiples=False):
+  def near_minimum_settings(self, length_tolerance=0.03, angle_tolerance=3.0,
+                            test_multiples=False):
     """
-    Public accessor for self's cached nearly-reduced settings and their
-    composed change-of-basis operators back to self's original setting.
-
-    This is the same cache change_of_basis_op_to_nearest_setting builds and
-    uses internally; it is exposed here for vectorized callers that
-    need to compare many candidate cells against self's settings at once
-    (see cctbx/command_line/search_nearest_cell.py for a worked example)
-    without reaching into private attributes.
-
-    Parameters
-    ----------
-    length_tolerance : float
-        Fractional tolerance for length perturbations (default 0.03 = 3%)
-    angle_tolerance : float
-        Tolerance for angle perturbations in degrees (default 3.0)
-    test_multiples : bool
-        Whether to test multiples of the unit cell (default False)
-
-    Returns
-    -------
-    (settings, cbi_near_ops) : (list of dict, list of sgtbx.change_of_basis_op)
-        settings[i]['cell'] is nearly-reduced setting i's cell parameters
-        (tuple of 6 floats); cbi_near_ops[i] is its composed change-of-basis
-        operator, i.e. cbi_near_ops[i] applied to a minimum-cell-frame
-        `other` (by minimum_cell then change_basis) transforms it into
-        self's original setting.
-
-        Each call returns a fresh shallow copy of the two cached lists, so
-        a caller that appends/removes/reorders elements of the returned
-        lists cannot corrupt self's cache (subsequent calls, including
-        change_of_basis_op_to_nearest_setting's internal use of the same
-        cache, are unaffected). The list *elements* themselves -- the
-        setting dicts and change_of_basis_op objects -- are still shared
-        with the cache and should be treated as read-only.
+    Nearly-reduced settings of self's minimum cell, as dicts with keys 'cell'
+    (parameters) and 'P' (transformation matrix). See
+    cctbx.uctbx.near_minimum.find_near_minimum_settings.
     """
-    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples)
-    return list(self._near_minimum_cache), list(self._near_minimum_cbi_near_ops)
+    return self._near_minimum_data(
+      length_tolerance, angle_tolerance, test_multiples)[0]
 
   def change_of_basis_op_to_nearest_setting(self, other,
                                              length_tolerance=0.03,
                                              angle_tolerance=3.0,
                                              test_multiples=False):
     """
-    Compute the change-of-basis operator that transforms 'other' to the
-    setting nearest to self.
-
-    This method is useful for transforming indexed crystals (with Miller
-    indices, reflections, etc.) to match the setting of a reference crystal.
-
-    Parameters
-    ----------
-    other : symmetry
-        The crystal symmetry to find the transformation for
-    length_tolerance : float
-        Fractional tolerance for length perturbations (default 0.03 = 3%)
-    angle_tolerance : float
-        Tolerance for angle perturbations in degrees (default 3.0)
-    test_multiples : bool
-        Whether to test multiples of the unit cell (default False)
-
-    Returns
-    -------
-    sgtbx.change_of_basis_op
-        The change-of-basis operator to transform 'other' to the nearest
-        setting of self. Apply this directly to 'other' (not to its minimum cell).
+    Change-of-basis operator that transforms 'other' to the setting nearest to
+    self. Apply it directly to 'other' (not to its minimum cell). See
+    nearest_setting for how ties are resolved.
     """
-    # Get or compute cached nearly-reduced settings for self
-    self._ensure_near_minimum_cache(length_tolerance, angle_tolerance, test_multiples)
-    settings = self._near_minimum_cache
-    cbi_near_ops = self._near_minimum_cbi_near_ops
+    from cctbx.uctbx.near_minimum import p3_features
+    import numpy as np
+    _, setting_features, cbi_near_ops = self._near_minimum_data(
+      length_tolerance, angle_tolerance, test_multiples)
 
-    # Convert other to minimum cell. change_basis with the explicit cb_op
-    # avoids other.minimum_cell() redundantly recomputing the same
-    # change_of_basis_op_to_minimum_cell() internally.
     cb_other_to_min = other.change_of_basis_op_to_minimum_cell()
     uc_other = other.unit_cell().change_basis(cb_other_to_min).parameters()
-
-    # Compute distances for each nearly-reduced setting (vectorized)
-    distances = np.linalg.norm(
-      p3_features(uc_other) - self._near_minimum_setting_features, axis=-1)
-    best_dist = distances.min()
-    tolerance = 1e-7
-    tied_indices = [i for i, d in enumerate(distances) if abs(d - best_dist) <= tolerance]
-
-    # Helper function to build change-of-basis operator from a setting index
-    def build_cb_op(idx):
-      return cbi_near_ops[idx] * cb_other_to_min
-
-    # Check if any of the tied settings results in an identity operator
-    # If so, prefer it to avoid unnecessary reindexing
-    identity_idx = None
-    for idx in tied_indices:
-      cb_op = build_cb_op(idx)
-      if cb_op.is_identity_op():
-        identity_idx = idx
-        break
+    distances = np.linalg.norm(p3_features(uc_other) - setting_features, axis=-1)
+    tied_indices = np.flatnonzero(abs(distances - distances.min()) <= 1e-7)
+    tied_cb_ops = [cbi_near_ops[i] * cb_other_to_min for i in tied_indices]
 
     if not hasattr(self, 'nearest_setting_count'):
       self.nearest_setting_count = 0
-
-    if identity_idx is not None:
-      # Prefer identity to avoid unnecessary reindexing
-      best_idx = identity_idx
-      self.nearest_setting_count += 1
+    identity_cb_ops = [cb_op for cb_op in tied_cb_ops if cb_op.is_identity_op()]
+    if identity_cb_ops:
+      chosen = identity_cb_ops[0]
     else:
-      # If there are multiple best settings and we are handling multiple cells,
-      # then we want all best settings to be represented; but we want to do it
-      # deterministically for testing purposes.
-      best_idx = tied_indices[self.nearest_setting_count % len(tied_indices)]
-      self.nearest_setting_count += 1
-
-    # Return the composed transformation for the chosen setting
-    return build_cb_op(best_idx)
+      chosen = tied_cb_ops[self.nearest_setting_count % len(tied_cb_ops)]
+    self.nearest_setting_count += 1
+    return chosen
 
   def has_nearer_setting(self, other,
                          length_tolerance=0.03,
                          angle_tolerance=3.0,
                          test_multiples=False):
     """
-    Check if 'other' has a setting that is nearer to self than its current setting.
-
-    This is useful for determining whether an indexed crystal is in a
-    non-optimal setting compared to a reference crystal and needs reindexing.
-
-    Parameters
-    ----------
-    other : symmetry
-        The crystal symmetry to check
-    length_tolerance : float
-        Fractional tolerance for length perturbations (default 0.03 = 3%)
-    angle_tolerance : float
-        Tolerance for angle perturbations in degrees (default 3.0)
-    test_multiples : bool
-        Whether to test multiples of the unit cell (default False)
-
-    Returns
-    -------
-    bool
-        True if a nearer setting exists (change-of-basis operator is not identity)
+    True if 'other' has a setting nearer to self than its current one, i.e.
+    if change_of_basis_op_to_nearest_setting is not the identity.
     """
     cb_op = self.change_of_basis_op_to_nearest_setting(
       other,
@@ -708,7 +594,6 @@ class symmetry(object):
       angle_tolerance=angle_tolerance,
       test_multiples=test_multiples
     )
-    # Check if the operator is identity (x,y,z)
     return not cb_op.is_identity_op()
 
   def nearest_setting(self, other,
@@ -716,55 +601,32 @@ class symmetry(object):
                       angle_tolerance=3.0,
                       test_multiples=False):
     """
-    Find the setting of 'other' that is nearest to self.
+    Return 'other' (as a P1-like symmetry with self's centring) in the setting
+    nearest to self.
 
-    Candidates are ranked by P3 distance in the minimum-cell frame. For cells
-    outside tolerance of self, the result is a valid setting of the lattice
-    but need not be the one whose cell looks nearest in self's own setting.
+    Candidates are the nearly-reduced settings of self's minimum cell, ranked
+    by P3 distance to other's minimum cell. For cells outside tolerance of
+    self, the result is a valid setting of the lattice but need not be the
+    one whose cell looks nearest in self's own setting.
 
-    This method is useful for comparing unit cells that may lie near
-    reduction boundaries, where small measurement errors can cause
-    different reduction paths and make similar cells appear different.
-
-    The algorithm:
-    1. Convert self to minimum cell and find all nearly-reduced settings
-    2. Convert other to minimum cell
-    3. Find which nearly-reduced setting of self best matches other
-    4. Apply the corresponding transformation to other
-
-    Parameters
-    ----------
-    other : symmetry
-        The crystal symmetry to transform
-    length_tolerance : float
-        Fractional tolerance for length perturbations (default 0.03 = 3%)
-    angle_tolerance : float
-        Tolerance for angle perturbations in degrees (default 3.0)
-    test_multiples : bool
-        Whether to test multiples of the unit cell (default False)
-
-    Returns
-    -------
-    symmetry
-        A new symmetry object representing 'other' in the setting
-        that best matches self
+    When self's lattice has exact symmetry, several settings are equally
+    near. The identity op is preferred if it is among them; otherwise
+    repeated calls deliberately cycle through the tied settings rather than
+    always returning the same one, so that e.g. angle distributions of many
+    cells matched against a monoclinic reference stay symmetric about 90
+    degrees instead of being folded to one side.
     """
-
-    # Get the change-of-basis operator
     cb_op = self.change_of_basis_op_to_nearest_setting(
       other,
       length_tolerance=length_tolerance,
       angle_tolerance=angle_tolerance,
       test_multiples=test_multiples
     )
-
-    # Apply transformation to other (the operator now includes the full transformation)
     result_uc = other.unit_cell().change_basis(cb_op)
 
-    # Create result space group with same centering as self but no rotational symmetry
+    # same centring as self, but no rotational symmetry
     self_centring = self.space_group().conventional_centring_type_symbol()
-    result_sg_symbol = self_centring + ' 1'
-    result_sg = sgtbx.space_group(result_sg_symbol)
+    result_sg = sgtbx.space_group(self_centring + ' 1')
 
     return symmetry(
       unit_cell=result_uc,
