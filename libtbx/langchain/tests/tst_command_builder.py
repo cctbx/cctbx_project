@@ -895,6 +895,200 @@ def test_autosol_partpdb_file_in_command():
         shutil.rmtree(temp_dir)
 
 
+_AUTOBUILD_FILES = ("beta_blip.mtz", "beta.seq", "blip.seq", "picard_2.1.pdb",
+                    "refine_001_001.pdb", "refine_001_001.mtz",
+                    "refine_001_data.mtz")
+
+
+def _autobuild_command(capabilities, llm_files=None, names=_AUTOBUILD_FILES,
+                       best_files=None, directives=None):
+    """An AutoBuild command after MR and one refinement, as in the live run
+    of 2026-12-06 (one sequence file for each of two chains), with file
+    names in place of paths."""
+    import shutil
+    import tempfile
+    from tests.tst_mr_routing import _write
+    from agent.workflow_state import _categorize_files
+    d = tempfile.mkdtemp()
+    try:
+        files = [_write(d, n) for n in names]
+        p = dict((os.path.basename(f), f) for f in files)
+        llm = None if llm_files is None else dict(
+            (k, [p[n] for n in v] if isinstance(v, list) else p[v])
+            for k, v in llm_files.items())
+        context = CommandContext(
+            cycle_number=5, experiment_type="xray", resolution=3.0,
+            best_files=dict((k, p[v]) for k, v in (best_files or {}).items()),
+            rfree_mtz=p["refine_001_data.mtz"],
+            categorized_files=_categorize_files(files),
+            workflow_state="xray_refined", history=[], llm_files=llm,
+            llm_strategy=None, recovery_strategies=None,
+            directives=directives or {}, log=lambda m: None,
+            client_capabilities=capabilities)
+        cmd = CommandBuilder().build("phenix.autobuild", files, context)
+        return " ".join(os.path.basename(w) if "=" not in w else
+                        w.replace(d + os.sep, "") for w in (cmd or "").split())
+    finally:
+        shutil.rmtree(d)
+
+
+def test_autobuild_every_sequence_file_with_capability():
+    """
+    AutoBuild gets every sequence file when the client can merge them.
+
+    Live run 2026-12-06: beta.seq and blip.seq, one chain each.  AutoBuild
+    reads one sequence file and was given beta.seq only.  For a client
+    that declared merge_sequence_files the command now has one seq_file=
+    for each file (the client merges them); any other client gets the
+    command it got before.
+    """
+    print("test_autobuild_every_sequence_file_with_capability:", end=" ")
+    merge = ["voyager_mr", "merge_sequence_files"]
+
+    # clients without the capability: one file, the same one as before
+    before = _autobuild_command(None)
+    assert before.count("seq_file=") == 1, before
+    for caps in ([], ["voyager_mr"], "merge_sequence_files", [None, 3]):
+        assert _autobuild_command(caps) == before, (caps, before)
+
+    # with it: both, the file chosen as before first
+    cmd = _autobuild_command(merge)
+    chosen = [w for w in before.split() if w.startswith("seq_file=")][0]
+    other = "seq_file=beta.seq" if chosen.endswith("blip.seq") \
+        else "seq_file=blip.seq"
+    assert cmd == before.replace(chosen, "%s %s" % (chosen, other)), cmd
+
+    # the LLM names one file (either slot name), or it is the best file
+    for llm in ({"sequence": "beta.seq"}, {"seq_file": "beta.seq"}):
+        cmd = _autobuild_command(merge, llm_files=llm)
+        assert " seq_file=beta.seq seq_file=blip.seq " in cmd, cmd
+    cmd = _autobuild_command(merge, best_files={"sequence": "beta.seq"})
+    assert " seq_file=beta.seq seq_file=blip.seq " in cmd, cmd
+
+    # the LLM names both as a list: a client without the capability gets
+    # the first only, as before; a capable client gets every file, a third
+    # one included
+    both = {"sequence": ["beta.seq", "blip.seq"]}
+    for caps in (None, ["voyager_mr"]):
+        cmd = _autobuild_command(caps, llm_files=both)
+        assert cmd.count("seq_file=") == 1 and "seq_file=beta.seq" in cmd, cmd
+    three = _AUTOBUILD_FILES + ("gamma.fa",)
+    cmd = _autobuild_command(merge, llm_files=both, names=three)
+    assert cmd.count("seq_file=") == 3, cmd
+    assert " seq_file=beta.seq " in cmd and "seq_file=gamma.fa" in cmd, cmd
+    assert cmd.index("seq_file=beta.seq") < cmd.index("seq_file=blip.seq")
+    # the registry writes a list in full only for the slots it is told to
+    from agent.program_registry import ProgramRegistry
+    files = {"data_mtz": "d.mtz", "sequence": ["a.seq", "b.seq"]}
+    cmd = ProgramRegistry().build_command("phenix.autobuild", dict(files))
+    assert cmd.count("seq_file=") == 1 and "seq_file=a.seq" in cmd, cmd
+    cmd = ProgramRegistry().build_command("phenix.autobuild", dict(files),
+                                          list_slots=set(["sequence"]))
+    assert "seq_file=a.seq seq_file=b.seq" in cmd, cmd
+
+    # a file name with a space or a "+" is not added (the graph's
+    # validation reads such a name in pieces)
+    cmd = _autobuild_command(merge, llm_files={"sequence": "beta.seq"},
+        names=_AUTOBUILD_FILES + ("chain C.seq", "chain+D.seq"))
+    assert cmd.count("seq_file=") == 2 and "chain" not in cmd, cmd
+    from agent.command_builder import _PLAIN_FILE_PATH
+    for path, plain in (("/a/b-c/x_1.seq", True), ("C:\\a\\x.seq", True),
+                        ("/a/O'Brien/x.seq", False), ("/a b/x.seq", False),
+                        ("/a/x.pdb copies/y.seq", False)):
+        assert bool(_PLAIN_FILE_PATH.match(path)) is plain, path
+
+    # one sequence file: nothing to add
+    one = tuple(n for n in _AUTOBUILD_FILES if n != "blip.seq")
+    cmd = _autobuild_command(merge, names=one)
+    assert cmd.count("seq_file=") == 1 and "seq_file=beta.seq" in cmd, cmd
+    assert cmd == _autobuild_command(None, names=one)
+
+    # a file the user excluded is not added
+    cmd = _autobuild_command(merge, llm_files={"sequence": "beta.seq"},
+        directives={"file_preferences": {"exclude": ["blip.seq"]}})
+    assert cmd.count("seq_file=") == 1 and "blip.seq" not in cmd, cmd
+
+    # only AutoBuild's sequence is declared this way
+    from knowledge.yaml_loader import load_programs
+    declared = []
+    for name, prog in load_programs().items():
+        inputs = (prog or {}).get("inputs", {}) or {}
+        for group in ("required", "optional"):
+            for slot, slot_def in (inputs.get(group) or {}).items():
+                if (slot_def or {}).get("multiple_with_capability"):
+                    declared.append((name, slot,
+                                     slot_def["multiple_with_capability"]))
+    assert declared == [("phenix.autobuild", "sequence",
+                         "merge_sequence_files")], declared
+    print("  PASSED")
+
+
+def test_autobuild_sequence_files_through_graph():
+    """
+    The graph's own BUILD and VALIDATE nodes keep both seq_file= arguments
+    for a capable client (they build their own CommandContext from the
+    request's session_info, and post-process the command).
+    """
+    print("test_autobuild_sequence_files_through_graph:", end=" ")
+    import shutil
+    import tempfile
+    from tests.tst_mr_routing import _write
+    from agent import graph_nodes as gn
+
+    def run(capabilities):
+        saved = gn.USE_RULES_SELECTOR
+        gn.set_rules_only_mode(True)
+        d = tempfile.mkdtemp()
+        try:
+            files = [_write(d, n) for n in _AUTOBUILD_FILES]
+            history = [
+                {"cycle_number": 1, "program": "phenix.xtriage",
+                 "command": "phenix.xtriage beta_blip.mtz",
+                 "result": "SUCCESS: done"},
+                {"cycle_number": 2, "program": "phenix.voyager.picard",
+                 "command": "phenix.voyager.picard beta_blip.mtz b.pdb",
+                 "result": "SUCCESS: done"},
+                {"cycle_number": 3, "program": "phenix.refine",
+                 "command": "phenix.refine picard_2.1.pdb beta_blip.mtz",
+                 "result": "SUCCESS: R-free 0.356",
+                 "analysis": {"r_free": 0.356, "r_work": 0.277}}]
+            session_info = {"experiment_type": "xray",
+                            "client_protocol_version": 10}
+            if capabilities is not None:
+                session_info["client_capabilities"] = capabilities
+            state = {"log_text": "", "history": history,
+                     "available_files": files, "guidelines": "",
+                     "user_advice": "", "session_resolution": 3.0,
+                     "session_info": session_info,
+                     "abort_on_red_flags": False, "abort_on_warnings": False,
+                     "cycle_number": 4, "directives": {},
+                     "bad_inject_params": {}}
+            state = gn.perceive(state)
+            assert "phenix.autobuild" in state["workflow_state"][
+                "valid_programs"], state["workflow_state"]
+            state = gn.plan(state)
+            intent = dict(state.get("intent") or {})
+            intent.update(program="phenix.autobuild", files={}, strategy={})
+            state["intent"] = intent
+            state = gn.build(state)
+            state = gn.validate(state)
+            assert not state.get("validation_error"), state.get(
+                "validation_error")
+            return (state.get("command") or "").replace(d + os.sep, "")
+        finally:
+            shutil.rmtree(d)
+            gn.set_rules_only_mode(saved)
+
+    old = run(None)
+    assert old.startswith("phenix.autobuild "), old
+    assert old.count("seq_file=") == 1, old
+    assert run(["voyager_mr"]) == old
+    new = run(["voyager_mr", "merge_sequence_files"])
+    assert new.count("seq_file=") == 2, new
+    assert "seq_file=beta.seq" in new and "seq_file=blip.seq" in new, new
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast

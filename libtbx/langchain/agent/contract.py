@@ -242,6 +242,9 @@ SESSION_INFO_FIELDS = [
     # that also contains the support itself.
     #   "voyager_mr": the client stages inputs for phenix.voyager.picard and
     #                 recognises its results (see agent/mr_routing.py).
+    #   "merge_sequence_files": the client merges several seq_file=
+    #                 arguments into one file, for a program that reads one
+    #                 (multiple_with_capability in programs.yaml).
     # Default []: an old client gets the programs it always had.
     ("client_capabilities",    [],    10,
      "List of capability names the client supports (list of str); "

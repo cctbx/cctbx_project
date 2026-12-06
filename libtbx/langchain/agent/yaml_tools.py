@@ -418,6 +418,7 @@ def _validate_programs(data):
     valid_input_fields = {
         'extensions', 'flag', 'required', 'optional', 'type', 'description',
         'default', 'pattern', 'multiple', 'exclude_patterns', 'priority_patterns',
+        'multiple_with_capability',  # every file, for a client with this capability
         'prefer_patterns', 'from_session',
         # Command builder fields
         'auto_fill',              # False to skip automatic fuzzy-match filling

@@ -836,6 +836,11 @@ phenix.autobuild:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # AutoBuild reads one sequence file.  A client that declares this
+        # capability merges several seq_file= arguments into one file, so
+        # every sequence file is passed to it (a complex with one file per
+        # chain); any other client gets one file, as before.
+        multiple_with_capability: merge_sequence_files
     optional:
       model:
         extensions: [.pdb]

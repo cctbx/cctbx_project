@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -64,6 +65,21 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # patterns (i.e., should be rejected).  This helper returns True if
 # the file PASSES (i.e., is NOT rejected).  Call-site reads more
 # naturally as `if not _file_passes_exclude_patterns(f, excl): continue`.
+
+# A file path that every later step reads whole and without quotes: word
+# characters, ".", "-", folder separators and a drive colon (the graph's
+# validation and the client read the files a command names as runs of
+# these characters).
+_PLAIN_FILE_PATH = re.compile(r"^[\w./\\:-]+$")
+
+
+def capability_list(value):
+  """The client's capability names as a list of str ([] for anything that
+  is not a list or tuple: an old client sends none)."""
+  if not isinstance(value, (list, tuple)):
+    return []
+  return [v for v in value if isinstance(v, str)]
+
 
 def _merge_by_path(first, more):
   """first, then each file of more not already there (compared by real
@@ -203,6 +219,11 @@ class CommandContext:
     """Return list of basenames/paths explicitly excluded by the user."""
     return self.file_preferences().get("exclude", [])
 
+  # Capability names the client declared (session_info, protocol v10).
+  # A slot with multiple_with_capability gets every file only for a client
+  # that declared that capability.
+  client_capabilities: Optional[List[str]] = None
+
   @classmethod
   def from_state(cls, state: dict) -> 'CommandContext':
     """
@@ -288,6 +309,8 @@ class CommandContext:
       directives=state.get("directives", {}),
       model_hetatm_residues=session_info.get("model_hetatm_residues"),
       files_local=state.get("files_local", True),
+      client_capabilities=capability_list(
+        session_info.get("client_capabilities", [])),
       mtz_inspection=mtz_inspection,
       # v120: client-extracted R-free presence for the input data MTZ (tri-state).
       # Same plumbing pattern as model_hetatm_residues / unplaced_model_cell.
@@ -511,6 +534,7 @@ class CommandBuilder:
     self._selection_details = {}
     self._prerequisite_program = None
     self._prerequisite_reason = None
+    self._list_slots = set()
 
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
@@ -645,6 +669,11 @@ class CommandBuilder:
         else:
           self._log(context, "BUILD: BLOCKED - %s (not in strategy or context)" % msg)
           return None
+
+    # A slot with multiple_with_capability takes every file it accepts
+    # when the client declared that capability (AutoBuild's sequence: the
+    # client merges the files into one).
+    self._expand_capability_slots(program, files, context)
 
     # Build file provenance dict from _selection_details
     file_sources = {}
@@ -1517,6 +1546,67 @@ class CommandBuilder:
         input_name, len(merged), collect))
       self._record_selection(input_name, merged, "collect_all_categories")
     return merged or None
+
+  def _expand_capability_slots(self, program, files, context):
+    """
+        Give every eligible file to the slots whose multiple_with_capability
+        names a capability the client declared.
+
+        The slot is chosen as a single file like any other; here, last
+        before the command is written, the other files of its categories
+        (its input_priorities categories, or the category named like the
+        slot) are added after the chosen one.  Files are compared by real
+        path.  A client without the capability, or a slot with one
+        eligible file, is left with the single file chosen.
+
+        The slots given a list are recorded in self._list_slots, which
+        tells the registry to write those lists out in full; for any other
+        client, and for a list the LLM gave, the slot keeps one file.
+
+        Parameters
+        ----------
+        program : str
+        files : dict
+            Slot name -> selected file; changed in place (the slot's
+            value becomes a list when files are added).
+        context : CommandContext
+        """
+    self._list_slots = set()
+    capabilities = capability_list(context.client_capabilities)
+    if not files:
+      return
+    prog_def = self._registry.get_program(program) or {}
+    inputs = prog_def.get("inputs", {}) or {}
+    for group in ("required", "optional"):
+      for slot, input_def in (inputs.get(group) or {}).items():
+        needed = (input_def or {}).get("multiple_with_capability")
+        if not needed:
+          continue
+        chosen = files.get(slot)
+        if isinstance(chosen, (list, tuple)):
+          # the LLM named several files: the first is the one used for
+          # any client, as before
+          chosen = chosen[0] if chosen else None
+          files[slot] = chosen
+        if not chosen or needed not in capabilities:
+          continue
+        priorities = self._registry.get_input_priorities(program, slot)
+        categories = priorities.get("categories") or [
+          self.SLOT_TO_BEST_CATEGORY.get(slot, slot)]
+        # (only a file with a plain path is added: a path with a space, a
+        # quote or a "+", in the name or in a folder, is read in pieces
+        # by the graph's validation or by the client)
+        merged = _merge_by_path([chosen], [
+          f for f in self._eligible_files(
+            input_def, priorities, categories, context)
+          if _PLAIN_FILE_PATH.match(f)])
+        if len(merged) > 1:
+          files[slot] = merged
+          self._list_slots.add(slot)
+          self._log(context,
+            "BUILD: %s takes %d files (client capability %s): %s" % (
+              slot, len(merged), needed,
+              ", ".join(os.path.basename(f) for f in merged)))
 
   def _excluded_files(self, priorities, context):
     """Every file in the slot's exclude_categories."""
@@ -2932,7 +3022,8 @@ class CommandBuilder:
         program, files, strategy,
         log=log_fn,
         file_sources=file_sources,
-        strategy_sources=strategy_sources)
+        strategy_sources=strategy_sources,
+        list_slots=getattr(self, "_list_slots", None))
     except Exception as e:
       return None
 

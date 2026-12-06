@@ -44,6 +44,30 @@ from libtbx.langchain.knowledge.yaml_loader import (
 
 
 
+def _slot_takes_list(slot_name, slot_def, list_slots):
+    """
+    Say whether a list of files for this input is written out in full.
+
+    True for a slot with ``multiple: true``, and for a slot the caller
+    named in list_slots (the command builder names a slot with
+    ``multiple_with_capability`` only for a client that declared the
+    capability).  For any other slot the first file of a list is used.
+
+    Parameters
+    ----------
+    slot_name : str
+    slot_def : dict
+        The input's definition in programs.yaml.
+    list_slots : collection of str or None
+
+    Returns
+    -------
+    bool
+    """
+    return bool(slot_def.get("multiple") or
+                (list_slots and slot_name in list_slots))
+
+
 def _quote_if_needed(path):
     """Quote a file path if it contains spaces (for shell-safe command assembly).
 
@@ -487,7 +511,8 @@ class ProgramRegistry:
             return []
 
     def build_command(self, program_name, files, strategy=None, log=None,
-                      file_sources=None, strategy_sources=None):
+                      file_sources=None, strategy_sources=None,
+                      list_slots=None):
         """
         Build a command string.
 
@@ -500,6 +525,10 @@ class ProgramRegistry:
                          (e.g., {"model": "llm_selected", "data_mtz": "best_files"})
             strategy_sources: Optional dict mapping strategy keys to source strings
                              (e.g., {"resolution": "invariant", "nproc": "llm_strategy"})
+            list_slots: Optional names of inputs without ``multiple: true``
+                        whose list of files is written out in full (one
+                        flag for each file); for any other such input
+                        the first file of a list is used
 
         Returns:
             str: Complete command string
@@ -537,7 +566,7 @@ class ProgramRegistry:
                     # Get the flag for this input
                     slot_def = all_inputs.get(slot_name, {})
                     flag = slot_def.get("flag", "")
-                    is_multiple = slot_def.get("multiple", False)
+                    is_multiple = _slot_takes_list(slot_name, slot_def, list_slots)
 
                     if is_multiple and isinstance(file_path, list):
                         # Multiple files - add flag prefix to each
@@ -567,7 +596,7 @@ class ProgramRegistry:
                     slot_def = all_inputs.get(slot_name, {})
                     flag = slot_def.get("flag", "")
                     if flag and file_path:
-                        is_multiple = slot_def.get("multiple", False)
+                        is_multiple = _slot_takes_list(slot_name, slot_def, list_slots)
                         if is_multiple and isinstance(file_path, list):
                             for fp in file_path:
                                 cmd += " %s%s" % (flag, _quote_if_needed(fp))

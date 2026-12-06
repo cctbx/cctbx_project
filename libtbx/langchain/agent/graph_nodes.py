@@ -3966,6 +3966,7 @@ def _build_with_new_builder(state):
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
+        client_capabilities=session_info.get("client_capabilities", []),
     )
 
     # Build command
@@ -4023,6 +4024,7 @@ def _build_with_new_builder(state):
                     llm_strategy=None,
                     directives=context.directives,
                     log=prereq_log_wrapper,
+                    client_capabilities=context.client_capabilities,
                 )
 
                 prereq_builder = CommandBuilder()
@@ -4541,6 +4543,7 @@ def _fallback_with_new_builder(state):
         llm_strategy=None,  # No LLM hints
         directives=state.get("directives", {}),
         log=_fallback_log,
+        client_capabilities=session_info.get("client_capabilities", []),
     )
 
     builder = CommandBuilder()

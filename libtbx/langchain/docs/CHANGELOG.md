@@ -205,6 +205,20 @@ the values above.
   the processed one (`voyager_mr.processed_model_suffix`).  A plain model
   .cif is categorised only as "cif" and still reaches no MR program (as
   before, Phaser included).
+- Live run 4 placed both chains, then gave phenix.autobuild beta.seq
+  only: AutoBuild reads one sequence file, and the structure had one file
+  for each chain.  AutoBuild's sequence input now has
+  `multiple_with_capability: merge_sequence_files`: for a client that
+  declares that capability the command has one `seq_file=` for every
+  sequence file (the file chosen as before first), and the client copies
+  their text into `agent_inputs_<cycle>/sequence.fa` and names that file
+  instead (phenix `phenix_ai/sequence_merge.py`; a file other than the
+  first is added only if it reads as sequences, since any .dat file is
+  in the "sequence" category).  A client without the capability gets the
+  one file it got before, also when the LLM names several.  The registry
+  writes such a list in full only for the slots the builder names
+  (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes
+  now pass `client_capabilities` to the command builder.
 
 ### Tests
 
