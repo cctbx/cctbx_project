@@ -69,33 +69,33 @@ def _squared_length_sensitivities(cell, vectors):
   return wrt_lengths, wrt_angles
 
 
-def _quick_crossing_check(cell, vec1, vec2_array, delta_length_frac, delta_angle_deg):
+def _quick_crossing_check(cell, vec1, vec2, delta_length_frac, delta_angle_deg):
   """
-  For each integer vector in vec2_array (N, 3), say whether its length could
-  become shorter than that of vec1 when the cell parameters are perturbed by
-  up to delta_length_frac (fractional) and delta_angle_deg (degrees), using
-  first-order sensitivities. Returns a boolean array of shape (N,).
+  Say whether integer vec1 is, or could become, no longer than integer vec2
+  when the cell parameters are perturbed by up to delta_length_frac
+  (fractional) and delta_angle_deg (degrees), using first-order
+  sensitivities. vec1 and vec2 (shape (..., 3)) broadcast against each other.
   """
   G = _metric_tensor(cell)
-  len1_sq = vec1 @ G @ vec1
-  len2_sq = np.sum((vec2_array @ G) * vec2_array, axis=1)
-  current_diff = len1_sq - len2_sq
+  current_diff = (
+    np.sum((vec1 @ G) * vec1, axis=-1) - np.sum((vec2 @ G) * vec2, axis=-1))
 
   lengths1, angles1 = _squared_length_sensitivities(cell, vec1)
-  lengths2, angles2 = _squared_length_sensitivities(cell, vec2_array)
+  lengths2, angles2 = _squared_length_sensitivities(cell, vec2)
   max_change = (
     np.abs(lengths1 - lengths2).sum(axis=-1) * delta_length_frac +
     np.abs(angles1 - angles2).sum(axis=-1) * np.radians(delta_angle_deg))
-  return np.abs(current_diff) <= max_change
+  return current_diff <= max_change
 
 
 def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
   """
   Right-handed bases (a, b, c) of the lattice of `cell` whose vectors could
-  each be the shortest of their kind under the given perturbations of the
-  cell. Returns dicts with the basis matrix 'P' (columns a, b, c in terms of
-  the input basis) and the 'cell' parameters in that basis, sorted by sum of
-  axis lengths.
+  each be the shortest of their kind (a: of all vectors; b: of those not
+  parallel to a; c: of those not coplanar with a and b) under the given
+  perturbations of the cell. Returns dicts with the basis matrix 'P'
+  (columns a, b, c in terms of the input basis) and the 'cell' parameters in
+  that basis, sorted by sum of axis lengths.
   """
   G = _metric_tensor(cell)
   n = MAX_SEARCH_INDEX
@@ -105,21 +105,33 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
   lengths = np.sqrt(np.sum((indices @ G) * indices, axis=1))
   indices = indices[np.argsort(lengths)]
 
-  def candidates_shorter_than_first(vectors):
-    can_cross = _quick_crossing_check(
-      cell, vectors[0], vectors, length_tolerance, angle_tolerance)
-    return vectors[can_cross]
+  # Pool: vectors that could become no longer than one of the three current
+  # successive minima w1, w2, w3. The third successive minimum of any
+  # perturbed lattice is no longer than the longest of the perturbed w1, w2,
+  # w3, so no other vector can be a, b or c.
+  i2 = np.cross(indices[0], indices).any(axis=1).argmax()
+  i3 = (indices @ np.cross(indices[0], indices[i2]) != 0).argmax()
+  pool = np.zeros(len(indices), dtype=bool)
+  for i in (0, i2, i3):
+    pool |= _quick_crossing_check(
+      cell, indices, indices[i], length_tolerance, angle_tolerance)
+  indices = indices[pool]
+  # shorter[i, j]: vector i is, or could become, no longer than vector j
+  shorter = np.array([
+    _quick_crossing_check(cell, v, indices, length_tolerance, angle_tolerance)
+    for v in indices])
+
+  def candidates(in_class):
+    return np.flatnonzero(in_class & shorter[:, in_class].all(axis=1))
 
   results = []
-  for a_vec in candidates_shorter_than_first(indices):
-    non_parallel = indices[np.cross(a_vec, indices).any(axis=1)]
-    for b_vec in candidates_shorter_than_first(non_parallel):
-      normal = np.cross(a_vec, b_vec)
-      non_coplanar = indices[indices @ normal != 0]
-      for c_vec in candidates_shorter_than_first(non_coplanar):
-        if c_vec @ normal != 1:  # not right-handed (or not unimodular)
+  for a in candidates(np.ones(len(indices), dtype=bool)):
+    for b in candidates(np.cross(indices[a], indices).any(axis=1)):
+      normal = np.cross(indices[a], indices[b])
+      for c in candidates(indices @ normal != 0):
+        if indices[c] @ normal != 1:  # not right-handed (or not unimodular)
           continue
-        P = np.column_stack([a_vec, b_vec, c_vec])
+        P = np.column_stack([indices[a], indices[b], indices[c]])
         results.append({
           'P': P,
           'cell': _cell_in_basis(cell, P),

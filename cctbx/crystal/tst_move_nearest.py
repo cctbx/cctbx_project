@@ -2,7 +2,7 @@ import io
 
 from cctbx import uctbx, sgtbx
 from cctbx.crystal import symmetry
-from cctbx.uctbx.near_minimum import p3_features
+from cctbx.uctbx.near_minimum import find_near_minimum_settings, p3_features
 import numpy as np
 
 
@@ -573,6 +573,19 @@ def test_p3_paper_oracle():
   print("P3 distances match the paper's oracle")
 
 
+def test_settings_independent_of_ties():
+  """The enumerated settings do not depend on rounding among tied vectors."""
+  for cell in [(60, 60, 30, 90, 90, 120), (30, 40, 50, 90, 90, 90)]:
+    sets = [
+      {tuple(np.round(s['P'], 6).ravel()) for s in
+       find_near_minimum_settings(
+         tuple(scale * x if i < 3 else x for i, x in enumerate(cell)),
+         test_multiples=True)}
+      for scale in (1, 1 + 1e-15, 1 - 1e-15)]
+    assert sets[0] == sets[1] == sets[2], (cell, [len(x) for x in sets])
+  print("enumerated settings are stable under 1e-15 perturbation of the cell")
+
+
 if __name__ == '__main__':
   test_a2a_abs_2023()
   test_pla2_abs_2023()
@@ -581,4 +594,5 @@ if __name__ == '__main__':
   test_change_of_basis_op_to_nearest_setting()
   test_search_nearest_cell_matches_direct_computation()
   test_p3_paper_oracle()
+  test_settings_independent_of_ties()
   print("ok")
