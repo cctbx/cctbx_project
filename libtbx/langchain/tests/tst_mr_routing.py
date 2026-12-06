@@ -217,6 +217,103 @@ def test_picard_command():
   assert_equal(cmd, "phenix.phaser data.mtz beta.pdb phaser.mode=MR_AUTO")
 
 
+_PLAIN_FILES = ("beta_blip.mtz", "beta.pdb", "blip.pdb", "beta.seq",
+                "blip.seq")
+
+
+def _build_plain_named(program, llm_files, names=_PLAIN_FILES,
+                       best_files=None):
+  """Build a command as in live run 3 (2026-12-06): models named plainly
+  (beta.pdb, blip.pdb), so they are only in the "model" category, and
+  the LLM naming one model or none.  names: the files present;
+  best_files: {category: file name}."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in names]
+    p = dict((os.path.basename(f), f) for f in files)
+    cats = _categorize_files(files)
+    if "blip.pdb" in p:
+      assert_not_in(p["blip.pdb"], cats.get("search_model") or [])
+    llm = None if llm_files is None else dict(
+      (k, [p[n] for n in v] if isinstance(v, list) else p[v])
+      for k, v in llm_files.items())
+    ctx = CommandContext(
+      cycle_number=2, experiment_type="xray", resolution=3.0,
+      best_files=dict((k, p[v]) for k, v in (best_files or {}).items()),
+      rfree_mtz=None, categorized_files=cats,
+      workflow_state="xray_analyzed", history=[], llm_files=llm,
+      llm_strategy=None, recovery_strategies=None, directives={},
+      log=lambda m: None, files_local=True)
+    cmd = CommandBuilder().build(program, files, ctx)
+    return " ".join(os.path.basename(w) for w in (cmd or "").split())
+  finally:
+    shutil.rmtree(d)
+
+
+def test_picard_command_plain_named_models():
+  """Every search model reaches picard when the models are named plainly
+  (live run 3 placed beta only: the LLM named beta.pdb, and the fallback
+  "model" category gave one file).  Phaser, which uses the first model,
+  is unchanged."""
+  run3 = {"data_mtz": "beta_blip.mtz", "model": "beta.pdb",
+          "sequence": ["beta.seq", "blip.seq"]}
+  for llm_files in (run3, None):
+    cmd = _build_plain_named(PICARD, llm_files)
+    assert_true(cmd.startswith("phenix.voyager.picard "), cmd)
+    assert_in(" beta.pdb ", cmd)
+    assert_in(" blip.pdb ", cmd)
+  cmd = _build_plain_named(PHASER, run3)
+  assert_true(cmd.startswith("phenix.phaser beta_blip.mtz beta.pdb "), cmd)
+  assert_not_in("blip.pdb", cmd)
+  # a best model, with and without the LLM naming it
+  for llm_files in (run3, None):
+    cmd = _build_plain_named(PICARD, llm_files, best_files={"model":
+                                                            "beta.pdb"})
+    assert_in(" beta.pdb ", cmd)
+    assert_in(" blip.pdb ", cmd)
+  # a processed model next to plain ones: all reach picard, whose client
+  # chooses one model per component
+  mixed = _PLAIN_FILES + ("beta_processed.pdb",)
+  cmd = _build_plain_named(PICARD, None, names=mixed)
+  for n in ("beta_processed.pdb", "beta.pdb", "blip.pdb"):
+    assert_in(" %s " % n, cmd)
+  # two alternatives named for one component, another component left out
+  cmd = _build_plain_named(PICARD, {"data_mtz": "beta_blip.mtz", "model": [
+    "beta.pdb", "beta_processed.pdb"]}, names=mixed + ("blip_processed.pdb",))
+  assert_in(" blip_processed.pdb ", cmd)
+  assert_in(" blip.pdb ", cmd)
+  # two named by the LLM, one of them outside the collected categories (a
+  # .cif is only "cif"), and the other component left out: the lists are
+  # merged by file, not compared by length
+  cmd = _build_plain_named(PICARD, {"data_mtz": "beta_blip.mtz",
+                                    "model": "beta.pdb",
+                                    "model_2": "beta.cif"},
+                           names=("beta_blip.mtz", "beta.pdb", "beta.cif",
+                                  "blip_processed.pdb"))
+  assert_in(" blip_processed.pdb ", cmd)
+  # models placed by earlier cycles are not search models, also when they
+  # are in a collected category too (beta_modified.pdb is unclassified_pdb
+  # and refined)
+  placed = _PLAIN_FILES + ("refine_001_001.pdb", "PHASER.1.pdb",
+                           "picard_2.1.pdb", "beta_modified.pdb",
+                           "beta_plus_lig.pdb", "map_to_model.pdb",
+                           "model_processed_modified.pdb")
+  for best in ({}, {"model": "refine_001_001.pdb"},
+               {"model": "model_processed_modified.pdb"}):
+    cmd = _build_plain_named(PICARD, None, names=placed, best_files=best)
+    assert_in(" beta.pdb ", cmd)
+    assert_in(" blip.pdb ", cmd)
+    for n in placed[len(_PLAIN_FILES):]:
+      assert_not_in(n, cmd)
+  # Phaser keeps its single model in each case
+  for names, best, llm_files in ((mixed, None, None),
+                                 (_PLAIN_FILES, {"model": "beta.pdb"}, None)):
+    cmd = _build_plain_named(PHASER, llm_files, names=names, best_files=best)
+    assert_equal(len([w for w in cmd.split() if w.endswith(".pdb")]), 1)
+
+
 def test_picard_strategy_translation():
   """Phaser-style settings reach picard in picard's form, or not at all:
   observation labels become phasertng.labin.labels; copies, resolution

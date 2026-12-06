@@ -468,6 +468,8 @@ def _validate_programs(data):
         'prefer_subcategories',  # Preferred subcategories within the priority categories
         'fallback_categories',   # Fallback categories if primary ones have no match
         'skip_rfree_lock',       # Skip R-free MTZ locking for this input (autosol)
+        'only_listed_categories',  # Only files in the listed categories
+        'collect_all_categories',  # Multiple slot: pass every file in these
     }
 
     for prog_name, prog_def in programs.items():

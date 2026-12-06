@@ -189,9 +189,26 @@ the values above.
   the explicit program, so a later step the rewrite names ("refinement
   with phenix.refine") no longer skips MR.
 
+- Live run 3 gave picard only beta.pdb: plainly named models are only in
+  the "model" category, and a multiple slot took one file from it (and one
+  from best_files).  picard's model slot now lists
+  `collect_all_categories: [search_model, unclassified_pdb]`
+  (`command_builder._find_file_for_slot`): every eligible search model
+  follows the file chosen as usual, and the client chooses one per
+  component.  Its `exclude_categories` now also list models placed by
+  earlier cycles (refined, phaser_output, ...), so an MR retry does not
+  search with them; for the collection these exclusions hold even for a
+  file also in a collected category (beta_modified.pdb is unclassified_pdb
+  and refined).  The multiple-slot supplement merges by file for such a
+  slot.  Other programs, phenix.phaser included, build the same commands
+  as before.  The client pairs X_processed.pdb with X.pdb and keeps only
+  the processed one (`voyager_mr.processed_model_suffix`).  A plain model
+  .cif is categorised only as "cif" and still reaches no MR program (as
+  before, Phaser included).
+
 ### Tests
 
-`tests/tst_mr_routing.py` (cctbx, 33 tests; run 2's advice and
+`tests/tst_mr_routing.py` (cctbx, 34 tests; run 2's advice and
 directives in `tests/live_mr_run_2026_12_06.json`);
 `tests/tst_plan_generator.py` (MR-then-refine constraints, MR-first advice,
 refinement of an existing MR result); `tests/tst_fix_verification.py`

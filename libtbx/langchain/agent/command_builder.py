@@ -65,6 +65,19 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # the file PASSES (i.e., is NOT rejected).  Call-site reads more
 # naturally as `if not _file_passes_exclude_patterns(f, excl): continue`.
 
+def _merge_by_path(first, more):
+  """first, then each file of more not already there (compared by real
+  path)."""
+  out = list(first)
+  seen = set(os.path.realpath(f) for f in out)
+  for f in more:
+    r = os.path.realpath(f)
+    if r not in seen:
+      out.append(f)
+      seen.add(r)
+  return out
+
+
 def _file_passes_exclude_patterns(file_path, exclude_patterns):
   """Return True if file_path is NOT rejected by exclude_patterns.
 
@@ -1341,8 +1354,12 @@ class CommandBuilder:
         available_files, context, basename_to_path)
       if not isinstance(all_found, list):
         continue  # single file or None — nothing to supplement
-      if len(all_found) <= len(existing_list):
-        continue  # no extra files available
+      collects_all = self._registry.get_input_priorities(
+        program, input_name).get("collect_all_categories")
+      if len(all_found) <= len(existing_list) and not collects_all:
+        continue  # no extra files available (a slot that collects every
+                  # file is merged by path below: the LLM may name two
+                  # alternatives of one component and leave another out)
       # Merge: add files not already selected.
       # Use os.path.realpath to handle symlinks robustly.
       existing_real = set(os.path.realpath(f) for f in existing_list)
@@ -1470,6 +1487,73 @@ class CommandBuilder:
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
               available_files: List[str], context: CommandContext,
+              basename_to_path: Dict[str, str]) -> Optional[str]:
+    """
+        Find the file(s) for an input slot.
+
+        The file chosen as usual (_find_one_file_for_slot).  For a multiple
+        slot whose input_priorities list collect_all_categories (picard's
+        search models), every other eligible file in those categories
+        follows it.
+        """
+    result = self._find_one_file_for_slot(
+      program, input_name, input_def, available_files, context,
+      basename_to_path)
+    if not input_def.get("multiple"):
+      return result
+    priorities = self._registry.get_input_priorities(program, input_name)
+    collect = priorities.get("collect_all_categories") or []
+    if not collect:
+      return result
+    chosen = [] if result is None else (
+      list(result) if isinstance(result, list) else [result])
+    # the exclusions hold for the file chosen as usual too
+    excluded = self._excluded_files(priorities, context)
+    chosen = [f for f in chosen if f not in excluded]
+    more = self._eligible_files(input_def, priorities, collect, context)
+    merged = _merge_by_path(chosen, more)
+    if len(merged) > len(chosen):
+      self._log(context, "BUILD: %s: %d file(s) from %s" % (
+        input_name, len(merged), collect))
+      self._record_selection(input_name, merged, "collect_all_categories")
+    return merged or None
+
+  def _excluded_files(self, priorities, context):
+    """Every file in the slot's exclude_categories."""
+    excluded = set()
+    for cat in priorities.get("exclude_categories", []):
+      excluded.update(context.categorized_files.get(cat, []))
+    return excluded
+
+  def _eligible_files(self, input_def, priorities, categories, context):
+    """
+        Every file in the given categories that the slot accepts: the right
+        extension, not matching its exclude_patterns, in none of its
+        exclude_categories (here membership of a listed category does not
+        override an exclusion: beta_modified.pdb is both unclassified_pdb
+        and refined, and a placed model is not a search model) and not
+        excluded by the user.
+        """
+    extensions = input_def.get("extensions", [])
+    exclude_patterns = input_def.get("exclude_patterns", [])
+    excluded = self._excluded_files(priorities, context)
+    user_excl = (context.excluded_files()
+                 if callable(getattr(context, 'excluded_files', None)) else [])
+    user_excl = set(os.path.basename(e).lower() for e in (user_excl or []))
+    found = []
+    for cat in categories:
+      for f in context.categorized_files.get(cat, []):
+        if (f not in found
+            and any(f.lower().endswith(ext) for ext in extensions)
+            and _file_passes_exclude_patterns(f, exclude_patterns)
+            and f not in excluded
+            and os.path.basename(f).lower() not in user_excl):
+          found.append(f)
+    return found
+
+  def _find_one_file_for_slot(self, program: str, input_name: str,
+              input_def: dict, available_files: List[str],
+              context: CommandContext,
               basename_to_path: Dict[str, str]) -> Optional[str]:
     """
         Find the best file for an input slot.

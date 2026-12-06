@@ -682,7 +682,16 @@ phenix.voyager.picard:
       categories: [search_model]
       prefer_subcategories: [processed_predicted, pdb_template, predicted]
       fallback_categories: [model]
-      exclude_categories: [ligand, ligand_pdb, ligand_cif, ligand_fit_output]
+      # Models already placed by an earlier cycle are not search models
+      # (an MR retry after a wrong placement must not search with it).
+      exclude_categories: [ligand, ligand_pdb, ligand_cif, ligand_fit_output,
+                           refined, rsr_output, phaser_output,
+                           autobuild_output, docked, with_ligand,
+                           predict_and_build_output]
+      # Every search model in these categories is passed, after the file
+      # chosen as usual; the client's picard support chooses one model per
+      # component (phenix_ai/picard_support.py).
+      collect_all_categories: [search_model, unclassified_pdb]
     data_mtz:
       categories: [data_mtz]
 

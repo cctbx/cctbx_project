@@ -298,6 +298,10 @@ class ProgramRegistry:
                 # recovery names one (command_builder)
                 "only_listed_categories": bool(
                     slot_priorities.get("only_listed_categories", False)),
+                # multiple slot: every file in these categories is passed,
+                # after the one chosen as usual (command_builder)
+                "collect_all_categories": list(
+                    slot_priorities.get("collect_all_categories", [])),
             }
         else:
             # Legacy JSON doesn't have this feature
