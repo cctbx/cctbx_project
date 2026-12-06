@@ -4803,16 +4803,21 @@ def get_closest_sites(
 
 def get_range(sites = None, unit_cell = None, map_data = None,
    boundary_tolerance = None, out = sys.stdout):
-  """Create a box that can just hold all sites. Move boundaries just inside
-   unit cell in all directions (boundary_tolerance)"""
+  """Create a box that can just hold all sites. A lower boundary within
+   boundary_tolerance (measured along the cell edge) of the cell origin moves
+   to it; grid bounds stay within map_data."""
+  a, b, c, al, bet, gam = unit_cell.parameters()
+  # Positions along the cell edges (a*u, b*v, c*w for fractional u, v, w):
+  #  equal to x, y, z in an orthogonal cell (up to rounding at exact grid
+  #  half-points), and correct in any cell
   x_values = flex.double()
   y_values = flex.double()
   z_values = flex.double()
   for site_cart in sites:
-    (x, y, z) = tuple(site_cart)
-    x_values.append(x)
-    y_values.append(y)
-    z_values.append(z)
+    (u, v, w) = unit_cell.fractionalize(tuple(site_cart))
+    x_values.append(a * u)
+    y_values.append(b * v)
+    z_values.append(c * w)
   x_min_max_mean = x_values.min_max_mean()
   x_min = x_min_max_mean.min
   x_max = x_min_max_mean.max
@@ -4831,10 +4836,6 @@ def get_range(sites = None, unit_cell = None, map_data = None,
   if x_min<= boundary_tolerance: x_min = 0.
   if y_min<= boundary_tolerance: y_min = 0.
   if z_min<= boundary_tolerance: z_min = 0.
-  a, b, c, al, bet, gam = unit_cell.parameters()
-  if x_min>= a-boundary_tolerance: x_min = a
-  if y_min>= b-boundary_tolerance: y_min = b
-  if z_min>= c-boundary_tolerance: z_min = c
   print("\nAdjusted range for box:", file = out)
   print("            X        Y        Z", file = out)
   print(" LOW:  %7.1f    %7.1f     %7.1f " %(tuple([x_min, y_min, z_min])), file = out)
@@ -4842,12 +4843,12 @@ def get_range(sites = None, unit_cell = None, map_data = None,
 
   nx, ny, nz = map_data.all()
   # convert to grid units
-  i_min = max(0, min(nx, int(0.5+nx*x_min/a)))
-  j_min = max(0, min(ny, int(0.5+ny*y_min/b)))
-  k_min = max(0, min(nz, int(0.5+nz*z_min/c)))
-  i_max = max(0, min(nx, int(0.5+nx*x_max/a)))
-  j_max = max(0, min(ny, int(0.5+ny*y_max/b)))
-  k_max = max(0, min(nz, int(0.5+nz*z_max/c)))
+  i_min = max(0, min(nx-1, int(0.5+nx*x_min/a)))
+  j_min = max(0, min(ny-1, int(0.5+ny*y_min/b)))
+  k_min = max(0, min(nz-1, int(0.5+nz*z_min/c)))
+  i_max = max(0, min(nx-1, int(0.5+nx*x_max/a)))
+  j_max = max(0, min(ny-1, int(0.5+ny*y_max/b)))
+  k_max = max(0, min(nz-1, int(0.5+nz*z_max/c)))
   lower_bounds = [i_min, j_min, k_min]
   upper_bounds = [i_max, j_max, k_max]
 
