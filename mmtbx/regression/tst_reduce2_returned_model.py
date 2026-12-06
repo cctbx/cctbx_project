@@ -11,11 +11,12 @@ from __future__ import absolute_import, division, print_function
 import os
 import iotbx.pdb
 from libtbx.utils import null_out
-from iotbx.cli_parser import run_program
+from iotbx.cli_parser import CCTBXParser, run_program
 from mmtbx.programs import reduce2
 from mmtbx.regression.tst_reduce2_place import pdb_str as peptide
 from mmtbx.regression.tst_reduce2_metal_thiol import m_zn_fixture_H as cys_h
 from mmtbx.regression.reduce2_neutron_utils import his_no_h
+from mmtbx.regression.tst_qmready_charge import ccd_ligand_pdb
 
 # his_no_h with a Zn ion and ANISOU records, for the mmCIF input
 his_zn_anisou = """\
@@ -135,9 +136,120 @@ def test_written_files():
     assert len(zn) == 1 and zn[0].element.strip() == 'ZN'
     assert zn[0].uij_is_defined()
 
+def test_results_fields():
+  prefix = 'tst_reduce2_returned_model_fields'
+  out, txt = prefix + '_out.pdb', prefix + '.txt'
+  for f in (out, txt):
+    if os.path.exists(f): os.remove(f)
+  fn = prefix + '_in.pdb'
+  with open(fn, 'w') as f:
+    f.write(his_no_h)
+  parser = CCTBXParser(program_class=reduce2.Program, logger=null_out())
+  parser.parse_args([fn, 'approach=add', 'output.filename=' + out,
+    'output.description_file_name=' + txt, 'output.overwrite=True'])
+  p = reduce2.Program(parser.data_manager, parser.working_phil.extract(),
+    master_phil=parser.master_phil, logger=null_out())
+  p.validate()
+  p.run()
+  r = p.get_results()
+  with open(txt) as f:
+    assert r.description == f.read()
+  assert 'HIS 45' in r.description, r.description
+  cs = iotbx.pdb.input(source_info=None, lines=his_no_h).crystal_symmetry()
+  assert r.output_crystal_symmetry.is_identical_symmetry(cs), \
+    r.output_crystal_symmetry
+  assert r.his_charges is not None
+  m = p.rebuild_model(r.model.get_hierarchy().deep_copy(),
+    make_restraints=True)
+  assert m.get_restraints_manager() is not None
+  assert m.get_number_of_atoms() == r.model.get_number_of_atoms()
+
+def test_rebuild_after_run_ccd_only():
+  # BGM is in the CCD only: the run interprets it with a dictionary made from
+  # the CCD, which the returned model does not carry. rebuild_model() after
+  # run() still uses it: every BGM atom is restrained.
+  prefix = 'tst_reduce2_returned_model_ccd'
+  fn = prefix + '_in.pdb'
+  with open(fn, 'w') as f:
+    f.write('CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1\n' +
+      ccd_ligand_pdb('BGM', center=(15, 15, 15)) + 'END\n')
+  parser = CCTBXParser(program_class=reduce2.Program, logger=null_out())
+  parser.parse_args([fn, 'output.write_files=False'])
+  p = reduce2.Program(parser.data_manager, parser.working_phil.extract(),
+    master_phil=parser.master_phil, logger=null_out())
+  p.validate()
+  p.run()
+  r = p.get_results()
+  names = [n for n, o in r.model.get_restraint_objects() or []]
+  assert 'auto_BGM' not in names, names
+  m = p.rebuild_model(r.model.get_hierarchy().deep_copy(),
+    make_restraints=True)
+  bonded = set()
+  for proxy in m.get_restraints_manager().geometry.pair_proxies(
+      sites_cart=m.get_sites_cart()).bond_proxies.simple:
+    bonded.update(proxy.i_seqs)
+  n = m.get_number_of_atoms()
+  assert n > 13 and bonded == set(range(n)), (n, sorted(bonded))
+
+def test_results_of_second_run():
+  # a second run() returns its own results: approach=remove runs no
+  # Optimizer, so his_charges is None after a run that had them
+  prefix = 'tst_reduce2_returned_model_second_run'
+  fn = prefix + '_in.pdb'
+  with open(fn, 'w') as f:
+    f.write(his_no_h)
+  parser = CCTBXParser(program_class=reduce2.Program, logger=null_out())
+  parser.parse_args([fn, 'output.write_files=False'])
+  p = reduce2.Program(parser.data_manager, parser.working_phil.extract(),
+    master_phil=parser.master_phil, logger=null_out())
+  p.validate()
+  p.run()
+  assert p.get_results().his_charges is not None
+  p.params.approach = 'remove'
+  p.run()
+  r = p.get_results()
+  assert r.his_charges is None, r.his_charges
+  assert 'HIS 45' not in r.description, r.description
+
+def test_water_placement_settings():
+  # the settings of the water H placement come from the parameters
+  prefix = 'tst_reduce2_returned_model_water'
+  fn = prefix + '_in.pdb'
+  with open(fn, 'w') as f:
+    f.write(his_no_h)
+  parser = CCTBXParser(program_class=reduce2.Program, logger=null_out())
+  parser.parse_args([fn, 'output.write_files=False', 'add_h_to_water=True',
+    'water_hydrogens.basin.rounds=2', 'water_hydrogens.symmetry=False',
+    'water_hydrogens.refine.max_sweeps=7',
+    'water_hydrogens.refine.tolerance=2',
+    'water_hydrogens.cluster_search=False'])
+  p = reduce2.Program(parser.data_manager, parser.working_phil.extract(),
+    master_phil=parser.master_phil, logger=null_out())
+  p.validate()
+  assert p.water_hydrogens_on()
+  p.run()
+  s = p.water_placement_settings(p.get_results().model)
+  assert s['n_basin'] == 2, s
+  assert s['symmetry_mates'] is False, s
+  assert s['n_refine'] == 7, s
+  assert s['refine_tol'] == 2, s
+  assert s['cluster_search'] is False, s
+  assert s['geometry'] == 'xray', s
+  assert abs(s['oh_length'] - 0.85) < 0.01, s
+  cs = iotbx.pdb.input(source_info=None, lines=his_no_h).crystal_symmetry()
+  assert s['crystal_symmetry'].is_identical_symmetry(cs), s
+  assert sorted(s) == ['cluster_search', 'crystal_symmetry', 'geometry',
+    'n_basin', 'n_refine', 'oh_length', 'refine_tol', 'symmetry_mates'], s
+  p.params.add_h_to_water = False
+  assert not p.water_hydrogens_on()
+
 if __name__ == '__main__':
   test_peptide_selections()
   test_remove_has_hd()
   test_his_deletion_selection()
   test_written_files()
+  test_results_fields()
+  test_rebuild_after_run_ccd_only()
+  test_results_of_second_run()
+  test_water_placement_settings()
   print('OK')

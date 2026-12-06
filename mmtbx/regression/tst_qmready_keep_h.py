@@ -1,4 +1,4 @@
-"""reduce2 with qmready=True keeps the input H by default (keep_existing_H=Auto).
+"""phenix.qmready keeps the input H by default.
 An explicit keep_existing_H=False discards them: the result is the same as for
 the input without H.
 """
@@ -6,7 +6,7 @@ from __future__ import absolute_import, division, print_function
 import os
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 import iotbx.pdb
 
 # Asp-Glu (1ywf A 128-129, centred in the box). Without H: Asp -1, Glu -1,
@@ -41,8 +41,8 @@ def run(model_text, prefix, extra_args=()):
   fn_out = prefix + "_out.pdb"
   with open(fn_in, "w") as f:
     f.write(model_text)
-  r = run_program(program_class=reduce2.Program, logger=null_out(),
-    args=[fn_in, "overwrite=True", "qmready=True",
+  r = run_program(program_class=qmready.Program, logger=null_out(),
+    args=[fn_in, "overwrite=True",
           "output.filename=" + fn_out] + list(extra_args))
   assert os.path.isfile(fn_out), fn_out
   with open(fn_out) as f:
@@ -50,29 +50,29 @@ def run(model_text, prefix, extra_args=()):
   return r.total_charge, records
 
 def test_default_keeps_input_h():
-  charge, records = run(pdb_str % hd2, "tst_reduce2_qmready_keep_h_1")
+  charge, records = run(pdb_str % hd2, "tst_qmready_keep_h_1")
   assert charge == -1, charge
   assert len([r for r in records if " HD2 ASP" in r]) == 1
 
 def test_explicit_true_keeps_input_h():
-  charge, records = run(pdb_str % hd2, "tst_reduce2_qmready_keep_h_2",
+  charge, records = run(pdb_str % hd2, "tst_qmready_keep_h_2",
     extra_args=["keep_existing_H=True"])
   assert charge == -1, charge
   assert len([r for r in records if " HD2 ASP" in r]) == 1
 
 def test_explicit_false_discards_input_h():
   # the same model as from the input without H
-  charge_ref, records_ref = run(pdb_str % "", "tst_reduce2_qmready_keep_h_3")
+  charge_ref, records_ref = run(pdb_str % "", "tst_qmready_keep_h_3")
   assert charge_ref == -2, charge_ref
-  charge, records = run(pdb_str % hd2, "tst_reduce2_qmready_keep_h_4",
+  charge, records = run(pdb_str % hd2, "tst_qmready_keep_h_4",
     extra_args=["keep_existing_H=False"])
   assert charge == -2, charge
   assert not [r for r in records if " HD2 ASP" in r]
   assert records == records_ref
 
-def test_auto_without_qmready_discards_input_h():
-  # keep_existing_H=Auto is False without qmready, as the former default
-  prefix = "tst_reduce2_qmready_keep_h_5"
+def test_reduce2_default_discards_input_h():
+  # reduce2 itself discards the input H by default (keep_existing_H=False)
+  prefix = "tst_qmready_keep_h_5"
   fn_in, fn_out = prefix + ".pdb", prefix + "_out.pdb"
   with open(fn_in, "w") as f:
     f.write(pdb_str % hd2)
@@ -86,5 +86,5 @@ if __name__ == "__main__":
   test_default_keeps_input_h()
   test_explicit_true_keeps_input_h()
   test_explicit_false_discards_input_h()
-  test_auto_without_qmready_discards_input_h()
+  test_reduce2_default_discards_input_h()
   print("OK")
