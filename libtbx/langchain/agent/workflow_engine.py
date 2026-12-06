@@ -731,16 +731,12 @@ class WorkflowEngine:
             # current state — e.g. "do MR then refine".  In that case, do NOT
             # infer placement from refinement keywords alone.
             constraints = directives.get("constraints", [])
-            _mr_keywords = [
-                "molecular replacement", "phaser", " mr ", "autobuild",
-                "place the model", "molecular_replacement",
-            ]
-            _wants_mr_first = any(
-                any(kw in (c.lower() if isinstance(c, str) else "")
-                    for kw in _mr_keywords)
-                for c in constraints
-            )
-            if not _wants_mr_first:
+            try:
+                from libtbx.langchain.agent.placement_checker import (
+                    constraints_ask_for_mr)
+            except ImportError:
+                from agent.placement_checker import constraints_ask_for_mr
+            if not constraints_ask_for_mr(constraints):
                 placement_keywords = [
                     "refine", "refinement", "ligandfit", "fit ligand",
                     "fit a ligand", "polder", "validate", "molprobity",

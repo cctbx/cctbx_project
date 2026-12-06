@@ -448,18 +448,27 @@ def _build_context(data_characteristics=None,
     ctx["model_is_placed"] = True
     ctx["wants_rebuild"] = True
 
-  # Also check directives for placement signals
+  # Also check directives for placement signals.  Constraints that also
+  # ask for MR ("After molecular replacement, refine the placed model")
+  # name refinement as a later step, so they do not mean the model is
+  # placed (the same test as workflow_engine._has_placed_model).
   d = directives or {}
   _d_constraints = d.get("constraints", [])
-  for c in _d_constraints:
-    c_lower = (c.lower()
-               if isinstance(c, str) else "")
-    if any(kw in c_lower for kw in (
-      "refine", "ligandfit", "fit ligand",
-      "polder", "validate",
-    )):
-      ctx["model_is_placed"] = True
-      break
+  try:
+    from libtbx.langchain.agent.placement_checker import (
+      constraints_ask_for_mr)
+  except ImportError:
+    from agent.placement_checker import constraints_ask_for_mr
+  if not constraints_ask_for_mr(_d_constraints):
+    for c in _d_constraints:
+      c_lower = (c.lower()
+                 if isinstance(c, str) else "")
+      if any(kw in c_lower for kw in (
+        "refine", "ligandfit", "fit ligand",
+        "polder", "validate",
+      )):
+        ctx["model_is_placed"] = True
+        break
   # Rebuild intent can also arrive via directives.constraints
   # (e.g. "Improve model by refinement/rebuilding whatever is
   # necessary").  Mirror the advice-based detection above.

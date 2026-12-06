@@ -70,6 +70,8 @@ def run_tests():
     test_context_from_sequence_file)
   test("context_from_directives",
     test_context_from_directives)
+  test("context_mr_then_refine_constraints",
+    test_context_mr_then_refine_constraints)
   test("context_from_advice_ligand",
     test_context_from_advice_ligand)
   test("context_from_advice_cryoem",
@@ -245,6 +247,60 @@ def test_context_from_directives():
     },
   )
   assert ctx["has_ligand_code"] is True
+
+
+# The constraints an LLM wrote for "Solve the structure by molecular
+# replacement with the beta and blip models, then refine." (live run,
+# 2026-12-06): refinement is a later step, so the model is not placed.
+_MR_THEN_REFINE = {
+  "workflow_preferences": {"use_molecular_replacement": True},
+  "constraints": [
+    "Use two search models in molecular replacement: one for beta and "
+    "one for blip; search for both components so the solution contains "
+    "the complex",
+    "After molecular replacement, refine the placed model with "
+    "phenix.refine",
+    "Generate R-free flags if the data has none",
+  ],
+}
+
+
+def test_context_mr_then_refine_constraints():
+  files = ["/data/beta_blip.mtz", "/data/beta.pdb", "/data/blip.pdb",
+           "/data/beta.seq", "/data/blip.seq"]
+  advice = ("Solve the structure by molecular replacement with the beta "
+            "and blip models, then refine.")
+  ctx = _build_context(available_files=files, user_advice=advice,
+                       directives=_MR_THEN_REFINE)
+  assert ctx["model_is_placed"] is False, ctx
+  plan = generate_plan(available_files=files, user_advice=advice,
+                       directives=_MR_THEN_REFINE)
+  assert plan is not None and plan.template_id != "refine_placed", (
+    plan and plan.template_id)
+  assert "molecular_replacement" in [s.id for s in plan.stages], (
+    [s.id for s in plan.stages])
+  # control: a refinement constraint with no MR still means placed
+  ctx = _build_context(available_files=files, directives={
+    "constraints": ["Refine the model with phenix.refine"]})
+  assert ctx["model_is_placed"] is True, ctx
+  # the shared test, with the MR program names of protocol v10
+  from agent.placement_checker import constraints_ask_for_mr
+  assert constraints_ask_for_mr(_MR_THEN_REFINE["constraints"])
+  assert constraints_ask_for_mr(["Run picard, then refine"])
+  assert constraints_ask_for_mr(["Use Voyager MR first; refine after"])
+  assert not constraints_ask_for_mr(["Refine the model", None, 3])
+  assert not constraints_ask_for_mr(None)
+  # the workflow engine uses the same test
+  try:
+    from agent.workflow_engine import WorkflowEngine
+  except ImportError:
+    return "SKIP"
+  engine = WorkflowEngine()
+  files_d = {"model": ["/data/beta.pdb"]}
+  assert engine._has_placed_model(files_d, {}, {
+    "constraints": ["Run picard, then refine the placed model"]}) is False
+  assert engine._has_placed_model(files_d, {}, {
+    "constraints": ["Refine the model"]}) is True
 
 
 def test_context_from_advice_ligand():

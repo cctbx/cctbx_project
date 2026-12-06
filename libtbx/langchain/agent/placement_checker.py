@@ -290,3 +290,45 @@ def check_cryoem_cell_mismatch(pdb_path, map_path):
         return True
 
     return False
+
+
+# =============================================================================
+# Directive constraints that ask for MR first
+# =============================================================================
+
+# Words in a directive constraint that mean the model still has to be placed
+# by molecular replacement (Phaser or Voyager picard) before any refinement
+# the same constraints mention.
+MR_FIRST_CONSTRAINT_WORDS = (
+    "molecular replacement", "molecular_replacement", "phaser", " mr ",
+    "picard", "voyager", "autobuild", "place the model",
+)
+
+
+def constraints_ask_for_mr(constraints):
+    """
+    Say whether directive constraints ask for molecular replacement.
+
+    A constraint such as "After molecular replacement, refine the placed
+    model" mentions refinement as a later step: the model is not placed
+    yet.  Used by workflow_engine._has_placed_model and plan_generator
+    before refinement words in the constraints are read as placement.
+
+    Parameters
+    ----------
+    constraints : list of str
+        The "constraints" of the directives (other items are ignored).
+
+    Returns
+    -------
+    bool
+        True if any constraint contains a word of MR_FIRST_CONSTRAINT_WORDS
+        (case-insensitive).
+    """
+    for c in constraints or []:
+        if not isinstance(c, str):
+            continue
+        c_lower = c.lower()
+        if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS):
+            return True
+    return False
