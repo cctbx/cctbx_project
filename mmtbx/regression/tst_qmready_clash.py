@@ -1,7 +1,7 @@
-"""reduce2 with qmready=True stops with a Sorry when the finished model has a
+"""phenix.qmready stops with a Sorry when the finished model has a
 non-bonded contact below 1.0 A, H included, after the geometry regularization
-of qmready (tst_reduce2_qmready_regularize.py). Model: 1yjp Asn 3 and Gln 4
-with C3-N4 = 3.1 A, too long for a peptide bond, so qmready adds OXT to Asn 3
+of phenix.qmready (tst_qmready_regularize.py). Model: 1yjp Asn 3 and Gln 4
+with C3-N4 = 3.1 A, too long for a peptide bond, so phenix.qmready adds OXT to Asn 3
 and NH3 to Gln 4; OXT ASN A 3 - H3 GLN A 4 = 0.892 A, which the
 regularization resolves; plus two waters 0.2 A apart, which it cannot
 separate within its shift budget.
@@ -10,7 +10,7 @@ from __future__ import absolute_import, division, print_function
 import os
 from libtbx.utils import null_out, Sorry
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 
 pdb_str_gap = """\
 CRYST1   60.000   60.000   60.000  90.00  90.00  90.00 P 1
@@ -34,7 +34,7 @@ ATOM     29  NE2 GLN A   4      31.780  29.480  23.753  1.00  9.05           N
 END
 """
 
-# HEAD's qmready add output for pdb_str_gap (before the check saw H)
+# HEAD's phenix.qmready add output for pdb_str_gap (before the check saw H)
 pdb_str_gap_h = """\
 CRYST1   60.000   60.000   60.000  90.00  90.00  90.00 P 1
 ATOM      1  N   ASN A   3      23.342  28.731  29.139  1.00 12.26           N
@@ -101,7 +101,7 @@ def run(model_text, prefix, extra_args=()):
     f.write(model_text)
   if os.path.exists(fn_out): os.remove(fn_out)
   args = [fn_in, "output.filename=" + fn_out, "overwrite=True"]
-  run_program(program_class=reduce2.Program, logger=null_out(),
+  run_program(program_class=qmready.Program, logger=null_out(),
     args=args + list(extra_args))
   return fn_out
 
@@ -109,26 +109,20 @@ def check_sorry(model_text, prefix, extra_args):
   try:
     fn_out = run(model_text, prefix, extra_args)
   except Sorry as e:
-    assert "Bad clash(es) prevents qmready=True" in str(e), str(e)
+    assert "Bad clash(es) prevents phenix.qmready" in str(e), str(e)
     assert "HOH" in str(e), str(e)
     assert not os.path.exists(prefix + "_out.pdb")
   else:
     raise AssertionError("no Sorry, %s written" % fn_out)
 
 def test_add():
-  check_sorry(pdb_str_pile, "tst_reduce2_qmready_clash_1", ["qmready=True"])
+  check_sorry(pdb_str_pile, "tst_qmready_clash_1", [])
 
 def test_optimize():
-  check_sorry(pdb_str_pile_h, "tst_reduce2_qmready_clash_2",
-    ["qmready=True", "approach=optimize"])
-
-def test_add_no_qmready():
-  # no termini added, no clash, no check
-  fn_out = run(pdb_str_gap, "tst_reduce2_qmready_clash_3")
-  assert os.path.isfile(fn_out)
+  check_sorry(pdb_str_pile_h, "tst_qmready_clash_2",
+    ["approach=optimize"])
 
 if __name__ == "__main__":
   test_add()
   test_optimize()
-  test_add_no_qmready()
   print("OK")

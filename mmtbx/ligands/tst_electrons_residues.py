@@ -1,8 +1,8 @@
 """Formal charges of mmtbx.ligands.electrons (electron_distribution, the
-path reduce2 qmready, capping and qr.finalise use) residue by residue.
+path phenix.qmready, capping and qr.finalise use) residue by residue.
 
-The 20 amino acids as free residues from 1PWM, H placed by reduce2
-qmready=True (NH3+ and COO- on each; charged side chains; both ring H on
+The 20 amino acids as free residues from 1PWM, H placed by
+phenix.qmready (NH3+ and COO- on each; charged side chains; both ring H on
 HIS): every residue is neutral but ARG and LYS (+1), ASP and GLU (-1) and
 the doubly protonated HIS (+1). A second and third HIS lose HD1 or HE2 and
 are neutral. NADP+ (NAP of 1PWM, H as reduce2 placed them): a pyridinium

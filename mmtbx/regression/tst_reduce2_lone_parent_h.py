@@ -9,7 +9,8 @@ import iotbx.pdb
 from scitbx import matrix
 from scitbx.array_family import flex
 from mmtbx.hydrogens import lone_parent_h
-from mmtbx.regression.tst_reduce2_capping import run, pdb_lys_asp_gly
+from mmtbx.regression.tst_qmready_capping import run, run_reduce2, \
+  pdb_lys_asp_gly
 
 # ASP A 5 - GLY A 6 of pdb_lys_asp_gly and an ammonium ion 2.83 A from OD1
 # of ASP 5 as read (10.549 7.831 5.406), away from CG
@@ -59,7 +60,7 @@ def check_nh4(hierarchy, nh_length):
 def test_add():
   prefix = "tst_reduce2_lone_parent_1"
   fn_out = prefix + "_out.pdb"
-  run(pdb_str, prefix, [], fn_out=fn_out)
+  run_reduce2(pdb_str, prefix, fn_out=fn_out)
   h = iotbx.pdb.input(fn_out).construct_hierarchy()
   check_nh4(h, 0.89)
   with open(prefix + "_out.txt") as f:
@@ -71,7 +72,7 @@ def test_add():
 def test_qmready_charge():
   prefix = "tst_reduce2_lone_parent_2"
   fn_out = prefix + "_out.pdb"
-  r = run(pdb_str, prefix, ["qmready=True"], fn_out=fn_out)
+  r = run(pdb_str, prefix, [], fn_out=fn_out)
   h = iotbx.pdb.input(fn_out).construct_hierarchy()
   check_nh4(h, 1.04)
   # ASP-GLY -1 (NH3+, COO-, ASP), NH4+ +1

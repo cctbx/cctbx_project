@@ -1,16 +1,16 @@
-"""reduce2 with qmready=True completes the conformers of residues with partial
+"""phenix.qmready completes the conformers of residues with partial
 alternative conformations (iotbx/pdb/altloc_completion.py) before the
 atom-complete check: atoms the conformers of a residue share are borrowed
-between them, a truncated conformer is still capped (capping=Auto is True
-with qmready=True; capping=False stops on it).
+between them, a truncated conformer is still capped (capping=Auto is True;
+capping=False stops on it).
 """
 import os
 from six.moves import cStringIO as StringIO
 import iotbx.pdb
 from iotbx.cli_parser import run_program
 from scitbx.matrix import col
-from mmtbx.programs import reduce2
-from mmtbx.regression.tst_reduce2_capping import run, check_sorry
+from mmtbx.programs import qmready
+from mmtbx.regression.tst_qmready_capping import run, check_sorry
 from mmtbx.regression.model.tst_model_atom_completeness import tripeptide
 
 HEADING = "Altloc completion (atoms borrowed between conformers of a residue):"
@@ -24,7 +24,7 @@ def run_log(model_text, prefix, extra_args, fn_out):
     f.write(model_text)
   if os.path.exists(fn_out): os.remove(fn_out)
   logger = StringIO()
-  run_program(program_class=reduce2.Program, logger=logger,
+  run_program(program_class=qmready.Program, logger=logger,
     args=[fn_in, "overwrite=True", "output.filename=" + fn_out]
       + list(extra_args))
   return logger.getvalue()
@@ -62,9 +62,9 @@ def test_single_source_completed():
   model = single_source_model()
   out = "tst_r2ac_1_out.pdb"
   fn_txt = "tst_r2ac_1_out.txt"
-  # before altloc completion qmready stopped with "Model must be atom-complete"
+  # before altloc completion phenix.qmready stopped with "Model must be atom-complete"
   log = run_log(model, "tst_r2ac_1",
-    ["qmready=True", "output.description_file_name=" + fn_txt], out)
+    ["output.description_file_name=" + fn_txt], out)
   h = iotbx.pdb.input(out).construct_hierarchy()
   oh = [a for a in h.atoms() if a.name.strip() == "OH"]
   assert len(oh) == 1 and oh[0].parent().altloc == "", len(oh)
@@ -86,7 +86,7 @@ def test_single_source_completed():
 
 def test_no_heading_without_partial_conformers():
   out = "tst_r2ac_0_out.pdb"
-  log = run_log(CRYST1 + tripeptide, "tst_r2ac_0", ["qmready=True"], out)
+  log = run_log(CRYST1 + tripeptide, "tst_r2ac_0", [], out)
   assert "Altloc completion" not in log, log
 
 # ASN 2 with CB under A (0.81) and B (0.19, shifted 0.7 A), CG/OD1/ND2 under
@@ -148,7 +148,7 @@ def multi_source_model(occ_d=0.20):
 def test_multi_source_copies():
   model = multi_source_model()
   out = "tst_r2ac_2_out.pdb"
-  run_log(model, "tst_r2ac_2", ["qmready=True"], out)
+  run_log(model, "tst_r2ac_2", [], out)
   h = iotbx.pdb.input(out).construct_hierarchy()
   asn = [rg for rg in h.residue_groups() if rg.resseq.strip() == "2"][0]
   occ = {}
@@ -171,7 +171,7 @@ def test_multi_source_copies():
         if a.element.strip() != "H") == ["C", "CA", "N", "O"]
 
 def test_ambiguous_sorry():
-  check_sorry(multi_source_model(0.45), "tst_r2ac_3", ["qmready=True"],
+  check_sorry(multi_source_model(0.45), "tst_r2ac_3", [],
     "Cannot complete conformer D", "ASN", "CB", "altloc A", "altloc B")
 
 def truncated_model():
@@ -204,11 +204,11 @@ def truncated_model():
 
 def test_truncated_still_needs_capping():
   model = truncated_model()
-  check_sorry(model, "tst_r2ac_4", ["qmready=True", "capping=False"],
+  check_sorry(model, "tst_r2ac_4", ["capping=False"],
     "Model must be atom-complete")
   out = "tst_r2ac_4b_out.pdb"
   # capping=Auto: capped
-  run(model, "tst_r2ac_4b", ["qmready=True"], fn_out=out)
+  run(model, "tst_r2ac_4b", [], fn_out=out)
   h = iotbx.pdb.input(out).construct_hierarchy()
   asn = [rg for rg in h.residue_groups() if rg.resseq.strip() == "2"][0]
   names_b = [a.name.strip() for ag in asn.atom_groups() if ag.altloc == "B"
@@ -220,7 +220,7 @@ def test_truncated_still_needs_capping():
   assert not r.changed, (r.shared, r.copied)
   with open(out) as f:
     capped = f.read()
-  log = run_log(capped, "tst_r2ac_4c", ["qmready=True", "capping=True"],
+  log = run_log(capped, "tst_r2ac_4c", ["capping=True"],
     "tst_r2ac_4c_out.pdb")
   # the truncation of B is reported again (CB, and HCB in A and C), but
   # nothing is shared or copied
@@ -230,14 +230,14 @@ def test_truncated_still_needs_capping():
 def test_microheterogeneity_shared_n():
   """1ejg Pro A 22 / Ser B, C 22 with one blank N, stored in the Pro residue
   group. The Ser conformers had no N of their own: no H on it, a charge of
-  -1 each, and qmready stopped with 'The alternate conformations have
+  -1 each, and phenix.qmready stopped with 'The alternate conformations have
   different total charges (A: 0, B: -1, C: -1)'. Altloc completion gives
   every conformer of the site its N."""
   from mmtbx.regression.tst_reduce2_pass_environment import m_1ejg_22
   out = "tst_r2ac_5_out.pdb"
   fn_txt = "tst_r2ac_5_out.txt"
   log = run_log(m_1ejg_22, "tst_r2ac_5",
-    ["qmready=True", "output.description_file_name=" + fn_txt], out)
+    ["output.description_file_name=" + fn_txt], out)
   line = " PRO A  22  N: blank -> A, B (SER), C (SER)"
   with open(fn_txt) as f:
     description = f.read()

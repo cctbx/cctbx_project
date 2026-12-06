@@ -6,7 +6,7 @@ from __future__ import absolute_import, division, print_function
 import iotbx.pdb
 import mmtbx.model
 from scitbx import matrix
-from mmtbx.regression.tst_reduce2_capping import pdb_dna3
+from mmtbx.regression.tst_qmready_capping import pdb_dna3
 
 def get_model(text):
   return mmtbx.model.manager(model_input=iotbx.pdb.input(

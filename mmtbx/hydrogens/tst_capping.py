@@ -11,7 +11,7 @@ from mmtbx.ligands import electrons
 
 # ------------------------------------------------------------------------------
 # Fragments: real coordinates (sources at each string), boxed in a P1 cell.
-# Chain ends carry OXT, as qmready gives them: a C without OXT is dangling.
+# Chain ends carry OXT, as phenix.qmready gives them: a C without OXT is dangling.
 
 # ARG A 3 truncated at CB, SER A 4 (OXT); phenix_regression
 # ala_lys_arg_ser_tyr_neutron_hd.pdb
@@ -1609,7 +1609,7 @@ END
 """
 
 # ASP A 1 complete, OXT at the N of GLU 2
-# (mmtbx/regression/tst_reduce2_qmready_charge.py)
+# (mmtbx/regression/tst_qmready_charge.py)
 pdb_asp_full = """\
 CRYST1   50.000   50.000   50.000  90.00  90.00  90.00 P 1
 ATOM      1  N   ASP A   1       9.580   7.432   8.699  1.00 37.74           N

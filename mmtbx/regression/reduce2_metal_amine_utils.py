@@ -212,8 +212,9 @@ REPORTED = 'N-H next to a metal, not changed'
 ON = 'metal_bound_amines_as_nh2=True'
 OFF = 'metal_bound_amines_as_nh2=False'
 
-def run(prefix, pdb_str, args=(), result=False):
-  '''reduce2 on pdb_str. :return: (output hierarchy, description, log
+def run(prefix, pdb_str, args=(), result=False,
+        program_class=reduce2.Program):
+  '''reduce2 (or program_class) on pdb_str. :return: (output hierarchy, description, log
   [, program result]).'''
   fn, out, txt = prefix + '_in.pdb', prefix + '_out.pdb', prefix + '.txt'
   with open(fn, 'w') as f:
@@ -221,7 +222,7 @@ def run(prefix, pdb_str, args=(), result=False):
   for n in (out, txt):
     if os.path.exists(n): os.remove(n)
   log = StringIO()
-  r = run_program(program_class=reduce2.Program, logger=log, args=[fn,
+  r = run_program(program_class=program_class, logger=log, args=[fn,
     'output.filename=' + out, 'output.description_file_name=' + txt]
     + list(args))
   with open(txt) as f:
