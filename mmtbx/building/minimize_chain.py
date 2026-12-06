@@ -217,8 +217,8 @@ def get_pdb_inp(
         raise Sorry("Need an input PDB file")
     from iotbx.pdb.utils import get_pdb_input
     pdb_inp=get_pdb_input(pdb_string)
-    cryst1_line=iotbx.pdb.format_cryst1_record(
-         crystal_symmetry=crystal_symmetry)
+  cryst1_line=iotbx.pdb.format_cryst1_record(
+       crystal_symmetry=crystal_symmetry)
   if pdb_string is None:
     ph = pdb_inp.construct_hierarchy()
     pdb_string = ph.as_pdb_or_mmcif_string(
