@@ -1,4 +1,158 @@
-# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2
+# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2 / v122
+
+## Version 122 (molecular replacement with Voyager picard; protocol v10)
+
+### Summary
+
+The agent's molecular-replacement program is now
+`phenix.voyager.picard` (phasertng Voyager) for clients that can run
+it, and `phenix.phaser` otherwise.  Picard searches for every copy and
+component itself, handles tNCS and space-group alternatives, and
+screens its own solutions.
+
+### Routing (server)
+
+- Protocol v10 adds `client_capabilities` (list of str, default `[]`).
+  A client that stages and reads picard declares `"voyager_mr"`.  The
+  protocol version cannot gate this: a client may be newer than the
+  server's protocol and still lack the code.
+- `agent/mr_routing.py` keeps exactly one of picard and Phaser in every
+  program list.  It is applied at the end of PERCEIVE (after workflow,
+  directive, explicit-program and plan-stage injection), to a
+  directive's `after_program`, and again in BUILD on the chosen
+  program.  Phaser is kept when the client lacks the capability, when
+  the user asks for Phaser (explicit program, `prefer_programs`, the
+  word "phaser" in the advice) or skips picard, or when
+  `routing_enabled` in picard's `programs.yaml` entry (the rollback
+  switch) is false or missing.
+- Old clients send no capabilities and get Phaser exactly as before.
+  Once the next release's product key is required, every client can run
+  picard and the capability gate is to be removed (follow-up).
+
+### Knowledge
+
+- `programs.yaml`: new `phenix.voyager.picard` entry (done flag
+  `picard_done`, count `picard_count`, outputs `picard_*.pdb` and
+  `picard_*_data.mtz`, metrics `tfz` = z-score of the selected
+  solution, `picard_llg`, `picard_r_factor`, `space_group`;
+  `phasertng.macxref.macrocycle=off`: picard's final refinement step
+  runs but refines no atoms, so picard's own test set is never used;
+  `use_xref=False` would stop picard exporting any solution).
+- `workflows.yaml`: picard is offered beside Phaser in obtain_model and
+  molecular_replacement; both use the new `not_done: mr` condition
+  (`mr_done` = phaser_done or picard_done), so a second MR program is
+  never offered after the first succeeded.
+- `file_categories.yaml`: `phaser_output` (name kept) also holds
+  `picard_*` models.
+- `plan_templates.yaml`: picard in both MR stages; the thinking agent
+  reads picard's z-score as the stage's `tfz` (its LLG is on another
+  scale and is not read as `llg`).
+- `tutorial_expectations.yaml`: the five MR tutorials expect picard.
+- Every check that asked "did Phaser place the model" now asks "did MR
+  place the model" (`_mr_done`, history `picard_done`, best-model and
+  session name checks).  The autobuild phase prerequisite is unchanged:
+  picard's placement counts through `has_placed_model_from_history`.
+
+### Client (phenix)
+
+`phenix/phenix_ai/picard_support.py`, called from `ai_agent.py` (CLI
+and GUI runs alike):
+
+- stages the inputs in a new folder: every model as a PDB copy with a
+  plain name (CIF converted), and all sequence files merged into one;
+- drops a model only when every chain it holds is covered by a model
+  already kept (processed models and larger models first), so a complex
+  is never replaced by one of its parts;
+- gives each run a new database folder;
+- decides solved / no solution / failed.  picard exits 0 when it fails,
+  so failed is: the process was killed or crashed, a non-zero Exit
+  Code, an internal-error message ("An error occurred on line"), no
+  final "Finish:" line, or a best.1 model without atoms or without
+  readable cards.  A staging error is a failed step, and picard is not
+  run;
+- after Exit Code 66 retries once, with one composition file holding
+  every model's chains, in a new database;
+- only after all checks pass, copies the solution to
+  `picard_<cycle>.1.pdb` and relabels the data when picard's space
+  group has the same point group and cell (otherwise the step fails);
+- keeps picard's database and staged inputs out of tracked files
+  (output scan, log parser, session rediscovery).
+
+No solution is a failed step.
+
+### Further fixes (review round 2)
+
+- After any successful MR (picard or Phaser), PERCEIVE removes both MR
+  programs, also after an explicit-program or plan injection.
+- Skipping one MR program marks it done only if it is the routed one,
+  so skipping picard leaves Phaser available.
+- Observation labels reach picard as `phasertng.labin.labels` (auto-fill
+  on a multi-array MTZ prefers intensities).  `strict_strategy_flags`:
+  copies, resolution and other short names are not passed; picard finds
+  the copies itself.
+- AutoBuild's `map_file` is filled only from map coefficients or phased
+  data.  After picard (no phased MTZ) it is left out; after
+  phenix.refine it is now the map-coefficient file instead of the
+  refinement's data copy.
+
+### Further fixes (review round 3)
+
+- A Phaser run whose files or folder are named "picard" counts as
+  Phaser again (Phaser's history exclusion names only picard's program).
+- A user's Phaser settings (directive `program_settings`) reach picard
+  when picard has a strategy flag for them (labels, threads); any other
+  Phaser setting keeps Phaser (`mr_routing.picard_carries()`: picard's
+  strategy flags in `programs.yaml`).
+- A "stop after MR" directive is satisfied by either MR program's
+  successful run (a session resumed with other routing).
+- AutoBuild's `map_file`: `only_listed_categories` also applies to a
+  file the LLM or an error recovery names.
+- Model selection: a model is dropped only when the kept models cover
+  enough of each of its chains (`region_coverage`, default 90 %; overlap
+  is not enough).
+- The same space group with another cell (another setting) is refused.
+
+### Further fixes (review rounds 4 to 8)
+
+- The user's MR choice is read by one function, `mr_routing.advice_choice`
+  (Phaser, picard or open): preference and replacement wording, rejection
+  of picard alone, quotes and emphasis, negation after the program, and
+  "do not skip X".  Negation reaches a program only through filler words.
+  Free-text wording is not fully covered; the rest is a follow-up.
+- Skip directives: phasertng, phaser_voyager and phaser-voyager are not
+  Phaser, and "do not skip X" is not a skip.
+- `phenix.voyager.picard` is a valid program name in directives, so
+  skip_programs, prefer_programs and after_program keep it ("skip
+  picard"; "do not use picard or phaser" skips both).  Settings given for
+  picard are read as MR settings (with Phaser's): obs_labels reaches
+  either program, a setting only Phaser has keeps Phaser, and a setting
+  only picard has (nproc) stays with picard.  "Stop after picard" with later work
+  asked for is cleared, as for Phaser.
+- The client reads an explicit Phaser request with the same
+  `advice_choice` (a rejected phenix.phaser is not a request).
+
+### Parameters
+
+Every limit or choice of this change is a parameter; the defaults are
+the values above.
+
+- Agent server (`programs.yaml`, `phenix.voyager.picard`):
+  `routing_enabled`, `advice_routing.negation_window_words` (3) and
+  `advice_routing.preference_window_words` (2).
+- Client (`ai_analysis.voyager_mr` in `phenix.ai_agent`): model
+  selection limits, alignment style, model ranking, minimum chain
+  length, the Exit Code 66 retry, cell tolerances, and the word window
+  of the client's fallback reading of a Phaser rejection.
+- `phenix.predict_and_build` (`predict_and_build.voyager`): the
+  z-score below which a complete picard solution is uncertain (8; Phaser
+  is then tried too), cell tolerances, picard's own refinement (off), and
+  the STOPWIZARD check interval.
+
+### Tests
+
+`tests/tst_mr_routing.py` (cctbx, 31 tests);
+`tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
+`phenix_regression/ai_tools/tst_picard_support.py`.
 
 ## Version 121.2 (the transport chain: seven dropped fields, and every metric they broke)
 

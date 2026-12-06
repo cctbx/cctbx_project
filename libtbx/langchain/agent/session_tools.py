@@ -431,7 +431,7 @@ def rebuild_best_files(data):
             return "refined"
         elif "real_space_refine" in program_lower:
             return "rsr_output"
-        elif "phaser" in program_lower:
+        elif "phaser" in program_lower or "picard" in program_lower:
             return "phaser_output"
         elif "process_predicted_model" in program_lower:
             return "processed_predicted"
@@ -504,7 +504,7 @@ def rebuild_best_files(data):
                     # Only apply program stage if file basename matches expected output
                     if stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                    elif stage == "phaser_output" and ('phaser' in basename or 'picard' in basename or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"
@@ -547,7 +547,7 @@ def _program_to_stage(program):
 
     if "refine" in program_lower:
         return "refined"
-    elif "phaser" in program_lower:
+    elif "phaser" in program_lower or "picard" in program_lower:
         return "phaser_output"
     elif "predict_and_build" in program_lower:
         return "predicted"

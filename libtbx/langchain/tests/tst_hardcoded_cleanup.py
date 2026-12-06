@@ -678,6 +678,9 @@ def test_gui_app_id_coverage():
         "phenix.autobuild_denmod",
         "phenix.model_vs_data",
         "phenix.holton_geometry_validation",
+        # No wxGUI2 window; the agent GUI uses its "AIAgent" fallback
+        # (programs/ai_agent.py get_app_id_for_program).
+        "phenix.voyager.picard",
     }
 
     missing = []

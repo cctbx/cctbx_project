@@ -1333,7 +1333,7 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
             # and trip _pdb_is_small_molecule).
             _is_program_output = False
 
-            if 'phaser' in basename or basename.startswith('phaser'):
+            if 'phaser' in basename or 'picard' in basename:
                 files["phaser_output"].append(f)
                 _is_program_output = True
 
@@ -1901,7 +1901,7 @@ def _is_failed_result(result):
 _DONE_TRACKING_CACHE = None
 
 # Allowed count_field values — rejects typos at load time
-ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count"}
+ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count", "picard_count"}
 
 
 def _load_done_tracking_configs():

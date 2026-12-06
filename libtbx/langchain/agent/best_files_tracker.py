@@ -817,7 +817,7 @@ class BestFilesTracker:
                 stage = "refined"
             elif 'rsr_' in basename or '_rsr' in basename or 'real_space_refined' in basename:
                 stage = "rsr_output"
-            elif 'phaser' in basename:
+            elif 'phaser' in basename or 'picard' in basename:
                 stage = "phaser_output"
             elif 'autobuild' in basename or 'overall_best' in basename:
                 stage = "autobuild_output"
@@ -1266,7 +1266,7 @@ class BestFilesTracker:
                 return "autobuild_output"
             if 'placed' in basename or 'dock' in basename:
                 return "docked"
-            if 'phaser' in basename:
+            if 'phaser' in basename or 'picard' in basename:
                 return "phaser_output"
             if basename.endswith('.cif') and 'refine' in basename:
                 return "model_cif"

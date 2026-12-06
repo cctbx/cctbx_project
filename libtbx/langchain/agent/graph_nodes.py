@@ -482,6 +482,26 @@ def resolve_session_resolution(state, workflow_state=None, metrics_history=None)
 # NODE: PERCEIVE
 # =============================================================================
 
+def _mr_routing():
+    """Import agent/mr_routing.py (server and client import paths)."""
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing
+
+
+def _mr_routing_info(state):
+    """What mr_routing needs from the graph state, in one dict."""
+    si = state.get("session_info", {}) or {}
+    return {
+        "client_capabilities": si.get("client_capabilities") or [],
+        "explicit_program": si.get("explicit_program"),
+        "user_advice": state.get("user_advice") or si.get("user_advice") or "",
+        "directives": state.get("directives") or {},
+    }
+
+
 def perceive(state):
     """
     Node A: Extract metrics from log text and build metrics history.
@@ -543,6 +563,46 @@ def perceive(state):
     except ImportError:
         # contract.py not available (shouldn't happen, but safe fallback)
         pass
+
+    # ── MR routing: an MR after_program names the routed MR program ──────
+    # "stop after molecular replacement" is extracted as phenix.phaser;
+    # when this client runs picard instead, the directive must name picard
+    # or it is never satisfied.  See agent/mr_routing.py.
+    try:
+        _dirs = state.get("directives") or {}
+        _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
+        _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
+        if _ap:
+            _new_ap, _note = _mr_routing().gate_program(
+                _ap, _mr_routing_info(state))
+            # an MR that already succeeded satisfies the directive,
+            # whichever program ran it (a session resumed with other
+            # routing; Codex J2 round 2, 10)
+            _mr = _mr_routing()
+            if _ap in (_mr.PICARD, _mr.PHASER):
+                try:
+                    from libtbx.langchain.agent.workflow_state import \
+                        _analyze_history
+                except ImportError:
+                    from agent.workflow_state import _analyze_history
+                _h = _analyze_history(state.get("history") or [])
+                _ran = [p for p, f in ((_mr.PICARD, "picard_done"),
+                                       (_mr.PHASER, "phaser_done"))
+                        if _h.get(f)]
+                if _ran and _ap not in _ran:
+                    _new_ap = _ran[0]
+                    _note = ("%s -> %s (MR already done by %s)"
+                             % (_ap, _new_ap, _new_ap))
+                elif _ran:
+                    _new_ap, _note = _ap, None
+            if _note:
+                _dirs = dict(_dirs)
+                _dirs["stop_conditions"] = dict(_sc, after_program=_new_ap)
+                state = {**state, "directives": _dirs}
+                state = _log(state, "PERCEIVE: after_program: " + _note)
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR routing of after_program "
+                     "skipped (%s)" % _mr_e)
 
     log_text = state.get("log_text", "")
     history = state.get("history", [])
@@ -1279,7 +1339,7 @@ def perceive(state):
         if current_best_model:
             current_best_basename = os.path.basename(current_best_model).lower()
             # Check if best model is a phaser/early-stage model
-            if 'phaser' in current_best_basename or 'mr_' in current_best_basename:
+            if 'phaser' in current_best_basename or 'picard' in current_best_basename or 'mr_' in current_best_basename:
                 # Check if we have refined models in available_files
                 for f in available_files:
                     basename = os.path.basename(f).lower()
@@ -1503,6 +1563,37 @@ def perceive(state):
             "stop_reason": "consecutive_cap",
             "abort_message": _cap_reason,
         }
+
+    # ── MR routing: exactly one of phenix.phaser / phenix.voyager.picard ──
+    # Runs after every step above that can add programs (workflow
+    # selection, directives, explicit-program and plan-stage injection).
+    try:
+        if isinstance(workflow_state, dict) and \
+                workflow_state.get("valid_programs"):
+            _vp, _note = _mr_routing().gate_mr_programs(
+                list(workflow_state["valid_programs"]),
+                _mr_routing_info(state))
+            if _note:
+                workflow_state["valid_programs"] = _vp
+                state = _log(state, "PERCEIVE: " + _note)
+        # Once MR has succeeded (either program), neither MR program is
+        # offered again, however it was added (explicit program, plan
+        # stage, directive).  The workflows say the same (not_done: mr);
+        # this covers the injections that bypass them.
+        _ctx = (workflow_state or {}).get("context") or {}
+        if isinstance(workflow_state, dict) and \
+                workflow_state.get("valid_programs") and \
+                (_ctx.get("mr_done") or _ctx.get("phaser_done") or
+                 _ctx.get("picard_done")):
+            _mr_set = (_mr_routing().PHASER, _mr_routing().PICARD)
+            _vp = [p for p in workflow_state["valid_programs"]
+                   if p not in _mr_set]
+            if len(_vp) != len(workflow_state["valid_programs"]):
+                workflow_state["valid_programs"] = _vp
+                state = _log(state, "PERCEIVE: MR already done; removed "
+                             "the MR programs from the valid programs")
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR routing skipped (%s)" % _mr_e)
 
     return {
         **state,
@@ -3243,6 +3334,19 @@ def _build_with_new_builder(state):
 
     program = intent.get("program", "phenix.refine")
     available_files = state.get("available_files", [])
+
+    # MR routing at command construction: a plan, a resumed session or the
+    # LLM may name the MR program the client cannot (or should not) run.
+    try:
+        _mr_prog, _note = _mr_routing().gate_program(
+            program, _mr_routing_info(state))
+        if _note:
+            program = _mr_prog
+            intent = dict(intent, program=program)
+            state = {**state, "intent": intent}
+            state = _log(state, "BUILD: " + _note)
+    except Exception as _mr_e:
+        state = _log(state, "BUILD: MR routing skipped (%s)" % _mr_e)
 
     # Get the CommandBuilder and CommandContext classes
     CommandBuilder, CommandContext = _get_command_builder()

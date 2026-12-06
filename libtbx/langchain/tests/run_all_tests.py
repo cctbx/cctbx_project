@@ -1475,6 +1475,19 @@ def main():
         results.append(("Protocol Version Invariants",
                        "tst_protocol_version", False, 0))
 
+    # --- MR routing: Voyager picard or Phaser (protocol v10) ---
+    try:
+        from tests.tst_mr_routing import (
+            run_all_tests as run_mr_routing_tests)
+        success, elapsed = run_test_module(
+            "tst_mr_routing", run_mr_routing_tests, args.verbose)
+        results.append(("MR routing (picard/Phaser)",
+                       "tst_mr_routing", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_mr_routing: {e}")
+        results.append(("MR routing (picard/Phaser)",
+                       "tst_mr_routing", False, 0))
+
     # --- Sequence-Only Routing (v116.10 Phase 6b) ---
     try:
         from tests.tst_sequence_only_routing import (

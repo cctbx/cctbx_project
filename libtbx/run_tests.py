@@ -98,6 +98,7 @@ try:
       "$D/langchain/tests/tst_history_analysis.py",
       "$D/langchain/tests/tst_integration.py",
       "$D/langchain/tests/tst_metric_patterns.py",
+      "$D/langchain/tests/tst_mr_routing.py",
       "$D/langchain/tests/tst_metrics_analyzer.py",
       "$D/langchain/tests/tst_new_programs.py",
       "$D/langchain/tests/tst_pattern_manager.py",

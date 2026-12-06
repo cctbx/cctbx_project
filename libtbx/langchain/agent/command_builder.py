@@ -755,6 +755,21 @@ class CommandBuilder:
     """Log a message through context."""
     context._log(msg)
 
+  def _outside_listed_categories(self, path, priorities, categorized_files):
+    """True when the slot accepts only its listed categories
+    (input_priorities only_listed_categories: true) and path is in none
+    of them.  Applied to LLM and recovery choices, which otherwise pass
+    with any extension-compatible file (e.g. observed data as AutoBuild's
+    map_file)."""
+    if not priorities or not priorities.get("only_listed_categories"):
+      return False
+    base = os.path.basename(path)
+    for cat in priorities.get("categories", []):
+      for f in (categorized_files or {}).get(cat, []):
+        if f == path or os.path.basename(f) == base:
+          return False
+    return True
+
   def _should_exclude(self, path, exclude_categories, desired_categories,
             categorized_files):
     """Check if a file should be excluded from selection.
@@ -1061,6 +1076,14 @@ class CommandBuilder:
                 break
             if excluded:
               continue  # Skip this file, let auto-fill find the right one
+          if isinstance(corrected_str, str) and \
+              self._outside_listed_categories(corrected_str, priorities,
+                                              context.categorized_files):
+            self._log(context,
+              "BUILD: LLM file rejected (not in %s): %s=%s" % (
+                priorities.get("categories"), canonical_slot,
+                os.path.basename(corrected_str)))
+            continue  # Skip this file, let auto-fill find the right one
 
           # Universal safety check: reject any file in intermediate categories
           # These are NEVER valid inputs regardless of program
@@ -1541,6 +1564,11 @@ class CommandBuilder:
               self._log(context, "BUILD: Recovery file rejected (matches exclude_patterns): %s" %
                   recovery_base)
               continue
+            if self._outside_listed_categories(avail, priorities,
+                                               context.categorized_files):
+              self._log(context, "BUILD: Recovery file rejected (not in %s): %s" %
+                  (priorities.get("categories"), recovery_base))
+              continue
             self._log(context, "BUILD: Using file with recovery strategy for %s: %s" %
                 (input_name, recovery_base))
             self._record_selection(input_name, avail, "recovery_preferred")
@@ -1897,10 +1925,21 @@ class CommandBuilder:
       # "macro_cycles" map to the same key)
       directive_keys_set = set()
 
-      # Program-specific settings first, then default
-      for settings_key in [program, "default"]:
+      # Program-specific settings first, then default.  For picard, the
+      # Phaser settings it can take come next: routing replaced Phaser
+      # by picard, and the user's settings were made for Phaser.
+      settings_keys = [program, "default"]
+      if program == "phenix.voyager.picard":
+        settings_keys = [program, "phenix.phaser", "default"]
+      for settings_key in settings_keys:
         settings = prog_settings.get(
           settings_key, {})
+        if settings_key == "phenix.phaser" and isinstance(settings, dict):
+          # only those picard has strategy flags for (the same set as
+          # mr_routing.picard_carries; any other keeps Phaser)
+          picard_flags = self._registry.get_strategy_flags(program) or {}
+          settings = dict((k, v) for k, v in settings.items()
+                          if k in picard_flags)
         if isinstance(settings, dict):
           for key, value in settings.items():
             # Map common aliases

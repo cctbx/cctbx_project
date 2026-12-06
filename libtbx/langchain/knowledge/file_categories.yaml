@@ -308,12 +308,15 @@ rsr_output:
   notes: "Output from phenix.real_space_refine - highest quality cryo-EM model"
 
 phaser_output:
-  description: "Models from molecular replacement (Phaser)"
+  # Name kept for compatibility: every reader of this category (and saved
+  # sessions) uses it.  It holds the output of either MR program.
+  description: "Models from molecular replacement (Phaser or Voyager picard)"
   parent_category: model
   extensions: [".pdb"]
   patterns:
     - "PHASER*"
     - "phaser*"
+    - "picard_*"  # phenix.voyager.picard selected solution, copied by the client
     - "*_MR_*.pdb"
   excludes:
     - "*predict*"  # predict_and_build paths contain 'phaser' but intermediate files aren't MR output
@@ -389,6 +392,7 @@ predicted:
     - "*processed*"
     - "*PHASER*"
     - "*phaser*"
+    - "*picard*"
     - "*refine*"
     - "*CarryOn*"  # Intermediate directory
     - "*superposed_predicted_models*"  # These are intermediate alignment files, not search models
@@ -408,6 +412,7 @@ processed_predicted:
   excludes:
     - "*PHASER*"
     - "*phaser*"
+    - "*picard*"
     - "*refine*"
   notes: "Ready for MR but NOT for refinement - still not positioned in unit cell"
 
@@ -442,6 +447,7 @@ unclassified_pdb:
     - "*rsr*"
     - "*real_space*"
     - "*phaser*"
+    - "*picard*"
     - "*autobuild*"
     - "*overall_best*"
     - "*dock*"

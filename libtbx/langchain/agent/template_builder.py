@@ -461,7 +461,7 @@ class TemplateBuilder(object):
                 return "processed_predicted"
             if 'predict' in basename or 'alphafold' in basename:
                 return "predicted"
-            if 'phaser' in basename:
+            if 'phaser' in basename or 'picard' in basename:
                 return "phaser_output"
             return "pdb"
 
@@ -517,7 +517,7 @@ class TemplateBuilder(object):
             score += 40
         if "real_space_refined" in basename or "rsr_" in basename:
             score += 40
-        if "phaser" in basename:
+        if "phaser" in basename or "picard" in basename:
             score += 30
 
         # Prefer higher cycle numbers (for iterative refinement outputs)

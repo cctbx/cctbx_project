@@ -38,6 +38,19 @@ from libtbx.langchain.knowledge.yaml_loader import (
 from libtbx.langchain.agent.program_registry import ProgramRegistry
 
 
+def _mr_done(context):
+    """True when molecular replacement has run (Phaser or Voyager picard).
+
+    context["mr_done"] is set by build_context; phaser_done and picard_done
+    are also read so that callers passing a partial context (tests, older
+    callers) get the same answer.
+    """
+    if not context:
+        return False
+    return bool(context.get("mr_done") or context.get("phaser_done")
+                or context.get("picard_done"))
+
+
 class WorkflowEngine:
     """
     Interprets workflow definitions from YAML.
@@ -137,6 +150,14 @@ class WorkflowEngine:
 
             # Complex program flags (need special logic beyond simple detection)
             "phaser_done": history_info.get("phaser_done", False),
+            # Voyager picard molecular replacement (see agent/mr_routing.py).
+            # mr_done: a model has been placed by MR, by either program.
+            # Used for placement and retry control ("MR should only run
+            # once").  phaser_done alone still means "Phaser ran", which
+            # some data-prerequisite checks need (picard writes no MTZ).
+            "picard_done": history_info.get("picard_done", False),
+            "mr_done": bool(history_info.get("phaser_done", False)
+                            or history_info.get("picard_done", False)),
             "predict_done": history_info.get("predict_done", False),
             "predict_full_done": history_info.get("predict_full_done", False),
             "autobuild_done": history_info.get("autobuild_done", False),
@@ -276,7 +297,32 @@ class WorkflowEngine:
             if skip_programs:
                 # get_program_done_flag_map already imported above
                 program_to_done_flag = get_program_done_flag_map()
+                # MR programs: skipping one MR program skips MR only when
+                # it is the one routing would run (mr_routing.mr_program;
+                # skipping picard routes to Phaser).  Otherwise its done
+                # flag is not set, so the other MR program stays offered.
+                _mr_skip_ignored = set()
+                try:
+                    try:
+                        from libtbx.langchain.agent import mr_routing as _mrr
+                    except ImportError:
+                        from agent import mr_routing as _mrr
+                    _routed = _mrr.mr_program({
+                        "client_capabilities": (session_info or {}).get(
+                            "client_capabilities") or [],
+                        "explicit_program": (session_info or {}).get(
+                            "explicit_program"),
+                        "directives": directives,
+                        "user_advice": (session_info or {}).get(
+                            "user_advice") or "",
+                    })
+                    _mr_skip_ignored = set(
+                        p for p in (_mrr.PHASER, _mrr.PICARD) if p != _routed)
+                except Exception:
+                    pass
                 for prog in skip_programs:
+                    if prog in _mr_skip_ignored:
+                        continue
                     done_flag = program_to_done_flag.get(prog)
                     if done_flag and not context.get(done_flag):
                         context[done_flag] = True
@@ -292,7 +338,7 @@ class WorkflowEngine:
         if (context.get("use_mr_sad") and
             context.get("has_model") and
             not context.get("has_search_model") and
-            not context.get("phaser_done")):
+            not _mr_done(context)):
             context["force_mr"] = True
             context["has_model_for_mr"] = True
 
@@ -710,6 +756,7 @@ class WorkflowEngine:
 
         # ---- 1. History-based: definitive evidence of placement ----
         if (history_info.get("phaser_done") or
+            history_info.get("picard_done") or
             history_info.get("autobuild_done") or
             history_info.get("dock_done") or
             history_info.get("predict_full_done") or
@@ -806,6 +853,7 @@ class WorkflowEngine:
         """
         # History-based: definitive evidence
         if (history_info.get("phaser_done") or
+            history_info.get("picard_done") or
             history_info.get("autobuild_done") or
             history_info.get("dock_done") or
             history_info.get("predict_full_done") or
@@ -1082,7 +1130,7 @@ class WorkflowEngine:
             context.get("xtriage_done") or
             # Downstream programs whose completion proves analysis is past
             context.get("refine_done", False) or
-            context.get("phaser_done", False) or
+            _mr_done(context) or
             context.get("autobuild_done", False) or
             context.get("autosol_done", False) or
             context.get("autosol_attempted", False) or
@@ -1137,7 +1185,7 @@ class WorkflowEngine:
         # Also triggered if user explicitly requested MR-SAD workflow.
         # Guard: if autosol was already attempted (even if it failed, e.g.
         # "Unable to find anomalous amplitude arrays"), do NOT loop back here.
-        if (context.get("phaser_done") and
+        if (_mr_done(context) and
             (context.get("has_anomalous") or context.get("use_mr_sad")) and
             not context.get("autosol_done") and
             not context.get("autosol_attempted")):
@@ -1177,7 +1225,7 @@ class WorkflowEngine:
         # v115.09 Fix 4: force_mr overrides placement checks.
         # When directives indicate MR-SAD and phaser hasn't run,
         # route directly to MR instead of probing placement.
-        if context.get("force_mr") and not context.get("phaser_done"):
+        if context.get("force_mr") and not _mr_done(context):
             return self._make_step_result(steps, "molecular_replacement",
                 "MR-SAD: model needs placement by phaser first")
 
@@ -1199,7 +1247,7 @@ class WorkflowEngine:
         if (_r_free_now is not None and
                 _r_free_now >= 0.45 and
                 context.get("refine_count", 0) >= 1 and
-                context.get("phaser_done") and
+                _mr_done(context) and
                 context.get("has_model_for_mr") and
                 context.get("autobuild_done")):
             return self._make_step_result(steps, "obtain_model",
@@ -1629,7 +1677,7 @@ class WorkflowEngine:
             (context.get("has_search_model") or
              context.get("force_mr")) and
             (context.get("has_anomalous") or context.get("use_mr_sad")) and
-            not context.get("phaser_done") and
+            not _mr_done(context) and
             "phenix.autosol" in valid):
             valid.remove("phenix.autosol")
 
@@ -1823,6 +1871,7 @@ class WorkflowEngine:
         if context.get("model_is_placed_confirmed"):
           _destructive = {
             "phenix.phaser",
+            "phenix.voyager.picard",
             "phenix.autosol",
             "phenix.predict_and_build",
           }
@@ -2220,13 +2269,14 @@ class WorkflowEngine:
         # In obtain_model phase: prioritize phaser (need to place model first)
         # In experimental_phasing phase: autosol is already the only option
         if workflow_prefs.get("use_mr_sad"):
-            if "phenix.phaser" in result:
-                result.remove("phenix.phaser")
-                result.insert(0, "phenix.phaser")
-                modifications.append("Prioritized phenix.phaser (use_mr_sad: place model first)")
+            for _mr in ("phenix.phaser", "phenix.voyager.picard"):
+                if _mr in result:
+                    result.remove(_mr)
+                    result.insert(0, _mr)
+                    modifications.append("Prioritized %s (use_mr_sad: place model first)" % _mr)
             # Don't run autosol until phaser has placed the model
             # This applies to ALL phases before experimental_phasing
-            phaser_done = context.get("phaser_done", False) if context else False
+            phaser_done = _mr_done(context) if context else False
             if not phaser_done and "phenix.autosol" in result:
                 result.remove("phenix.autosol")
                 modifications.append("Removed phenix.autosol (use_mr_sad: phaser must run first)")
@@ -2256,10 +2306,12 @@ class WorkflowEngine:
                 result.remove("phenix.predict_and_build")
                 result.insert(0, "phenix.predict_and_build")
                 modifications.append("Prioritized phenix.predict_and_build (use_molecular_replacement)")
-            elif "phenix.phaser" in result:
-                result.remove("phenix.phaser")
-                result.insert(0, "phenix.phaser")
-                modifications.append("Prioritized phenix.phaser (use_molecular_replacement)")
+            else:
+                for _mr in ("phenix.phaser", "phenix.voyager.picard"):
+                    if _mr in result:
+                        result.remove(_mr)
+                        result.insert(0, _mr)
+                        modifications.append("Prioritized %s (use_molecular_replacement)" % _mr)
 
         # Bug D fix: deprioritize autosol when anomalous signal is negligible
         # and predict_and_build is also available.  When anomalous_measurability
@@ -2272,7 +2324,7 @@ class WorkflowEngine:
                 "phenix.autosol" in result and
                 "phenix.predict_and_build" in result and
                 not context.get("autosol_done") and
-                not context.get("phaser_done")):
+                not _mr_done(context)):
             anomalous_meas = context.get("anomalous_measurability") or 0
             if anomalous_meas < 0.05:
                 result.remove("phenix.autosol")
@@ -2618,7 +2670,10 @@ class WorkflowEngine:
             # {"not_done": "autobuild"} → context["autobuild_done"] falsy
             if "not_done" in clause:
                 key = clause["not_done"] + "_done"
-                if context.get(key):
+                if key == "mr_done":
+                    if _mr_done(context):
+                        return False
+                elif context.get(key):
                     return False
 
             # ── any_of ─────────────────────────────────────────────
@@ -2770,7 +2825,7 @@ class WorkflowEngine:
                 context.get("use_mr_sad") or
                 (context.get("has_search_model") and context.get("has_anomalous"))
             )
-            if needs_phaser_first and not context.get("phaser_done"):
+            if needs_phaser_first and not _mr_done(context):
                 return False
             # PredictAndBuild guard: if a sequence file and a model are both present
             # and predict_and_build has not yet completed, the appropriate workflow is
@@ -2859,7 +2914,10 @@ class WorkflowEngine:
             # {"not_done": "autobuild"} → context["autobuild_done"] must be falsy
             if "not_done" in cond:
                 key = cond["not_done"] + "_done"
-                if context.get(key):
+                if key == "mr_done":
+                    if _mr_done(context):
+                        return False
+                elif context.get(key):
                     return False
 
             # ── not ───────────────────────────────────────────────────────
@@ -2975,7 +3033,7 @@ class WorkflowEngine:
                 reasons.append("xtriage must run first")
             elif (context.get("has_search_model") and
                   (context.get("has_anomalous") or context.get("use_mr_sad")) and
-                  not context.get("phaser_done")):
+                  not _mr_done(context)):
                 reasons.append("MR-SAD: phaser must place model before autosol runs")
             elif (context.get("has_sequence") and
                   context.get("has_model_for_mr") and

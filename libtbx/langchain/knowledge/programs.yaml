@@ -502,7 +502,11 @@ phenix.phaser:
     count_field: "phaser_count"
     history_detection:
       markers: ['phaser']
-      exclude_markers: ['real_space']
+      # picard: a picard command may name Phaser files (PHASER.1.pdb as a
+      # search model); it must not set phaser_done.  Only picard's program
+      # names are excluded, so a Phaser run on picard_model.pdb or in a
+      # folder named picard still counts (Codex J2 round 2, 11).
+      exclude_markers: ['real_space', 'voyager.picard', 'phasertng.picard']
 
   gui_app_id: "AutoMR"
   stop_directive_patterns:
@@ -610,6 +614,168 @@ phenix.phaser:
         auto_fill_obs_labels: true
       message: "obs_labels auto-fill for multi-array MTZ (non-blocking)"
 
+# Voyager molecular replacement (phasertng picard).  Offered only to clients
+# that declare the "voyager_mr" capability; agent/mr_routing.py keeps exactly
+# one of phenix.phaser and phenix.voyager.picard in the valid programs.
+#
+# The client (phenix programs/ai_agent.py) prepares the inputs and reads the
+# result, because picard differs from Phaser in ways the server cannot see:
+#   - it reads only the first sequence file: the client merges all sequence
+#     files into one;
+#   - it exits 0 even when it fails ("Exit Code: <n> : <message>" in the
+#     log): the client decides success from the log and the database;
+#   - its result is <database>/best.1.coordinates.pdb: the client copies it
+#     to picard_<cycle>.1.pdb and appends one summary line
+#     "PICARD SELECTED SOLUTION: ..." read by log_parsing below;
+#   - it may choose another space group: the client then also writes
+#     picard_<cycle>_data.mtz with the data in that space group.
+phenix.voyager.picard:
+  description: "Molecular replacement with Voyager (phasertng picard): places one or more search models, finds copies, tNCS and space group"
+  category: model_building
+  experiment_types: [xray]
+  multi_ensemble: true  # all search models are passed; picard chooses
+  # Rollback switch for MR routing (agent/mr_routing.py): false routes every
+  # client to phenix.phaser.  picard stays registered, so sessions that
+  # already ran it still load and continue.
+  routing_enabled: true
+  # How agent/mr_routing.py reads a choice between Phaser and picard in the
+  # user's advice: the most filler words ("the new fast", "use the") that
+  # may stand between a word against a program and the program
+  # ("not the new fast picard"), and between the first program and "over"
+  # ("phaser program over picard").
+  advice_routing:
+    negation_window_words: 3
+    preference_window_words: 2
+  log_detection:
+    markers: ["phenix.voyager.picard", "phasertng.picard", "PICARD SELECTED SOLUTION"]
+  done_tracking:
+    flag: "picard_done"
+    strategy: "count"
+    count_field: "picard_count"
+    history_detection:
+      markers: ['voyager.picard', 'phasertng.picard']
+
+  # "molecular replacement" maps to phenix.phaser (its entry above);
+  # agent/mr_routing.py maps an MR after_program to the routed program.
+  stop_directive_patterns:
+    - 'picard'
+    - 'voyager'
+
+  inputs:
+    required:
+      data_mtz:
+        extensions: [.mtz, .sca, .hkl, .sdf]
+        flag: ""
+        description: "Reflection data with Fobs for MR"
+      model:
+        extensions: [.pdb, .cif]
+        flag: ""
+        multiple: true
+    optional:
+      sequence:
+        extensions: [.fa, .fasta, .seq, .dat]
+        flag: ""
+        multiple: true  # the client merges them into one file
+
+  input_priorities:
+    model:
+      categories: [search_model]
+      prefer_subcategories: [processed_predicted, pdb_template, predicted]
+      fallback_categories: [model]
+      exclude_categories: [ligand, ligand_pdb, ligand_cif, ligand_fit_output]
+    data_mtz:
+      categories: [data_mtz]
+
+  outputs:
+    files:
+      - pattern: "picard_*.pdb"
+        type: model
+      - pattern: "picard_*_data.mtz"
+        type: data_mtz
+        description: "Input data in the space group picard chose (written only when it differs)"
+    metrics:
+      - tfz
+      - picard_llg
+      - picard_r_factor
+
+  command: "phenix.voyager.picard {data_mtz} {model} {sequence}"
+
+  defaults:
+    # No per-atom refinement inside picard.  Its xref step refines every
+    # atom (xyz, B, occupancy) against a test set it picks itself (none
+    # when the data have no free flags; with CCP4 flags 0-19, the smallest
+    # groups), so R-free in the agent's later phenix.refine runs would be
+    # biased.  The step itself must still run: picard exports only
+    # solutions found in xref folders (phasertng run/runTREE.py,
+    # rfactor_from_walk), so use_xref=False gives no best.1 at all.
+    # macrocycle=off runs it with nothing refined (beta-blip, 2026-12-06:
+    # exported, LLG 611.5 and R 41.83 %, the same as before the step).
+    phasertng.macxref.macrocycle: "off"
+
+  # Only the flags below reach picard.  It accepts no phenix-style short
+  # names: copies (ncopies, component_copies) are found by picard itself
+  # from the composition, and a resolution limit is not passed (phaser's
+  # entry passes none either).
+  strict_strategy_flags: true
+
+  strategy_flags:
+    nproc:
+      flag: "phasertng.threads.number={value}"
+      type: int
+      hint: "Number of threads (default: 3)."
+    # phasertng splits the value at commas and selects the array whose
+    # first column matches one of them, so "IMEAN,SIGIMEAN" and "IMEAN"
+    # both work (phasertng run/runIMTZ.cc, io/MtzHandler.cc).  Without it,
+    # picard takes the first suitable array on a multi-array MTZ.
+    obs_labels:
+      flag: "phasertng.labin.labels={value}"
+      type: string
+      hint: "Observation column labels for multi-array MTZ"
+
+  invariants:
+    - name: auto_fill_obs_labels
+      description: "Disambiguate multi-array MTZ, as for phenix.phaser: inject obs_labels only when inspect_mtz reports is_multi_array (non-blocking)."
+      fix:
+        auto_fill_obs_labels: true
+      message: "obs_labels auto-fill for multi-array MTZ (non-blocking)"
+
+  user_advice_keywords:
+    - "molecular replacement"
+    - "voyager"
+    - "picard"
+    - "search model"
+
+  log_parsing:
+    # Only the selected solution counts.  picard prints many intermediate
+    # TFZ and LLG values (LOOP INFO lines) for rejected poses; never parse
+    # those.  The zscore of the selected solution is reported as "tfz" so
+    # the MR gates in plan_templates.yaml (tfz > 8 solved, < 5 failed)
+    # apply to picard unchanged.
+    tfz:
+      pattern: 'PICARD SELECTED SOLUTION:.*\bzscore=(-?[0-9.]+)'
+      type: float
+      extract: last
+      display_name: "TFZ (picard zscore)"
+      summary_format: "TFZ: {value:.1f}"
+    picard_llg:
+      # picard's LLG can be negative for a correct solution: not the
+      # Phaser "llg" metric and not used in any gate.
+      pattern: 'Best Solution:\s+R-factor\s*=\s*[0-9.]+/[0-9.]+\s+LLG\s*=\s*(-?[0-9]+)'
+      type: float
+      extract: last
+      display_name: "LLG (picard)"
+      summary_format: "LLG: {value:.0f}"
+    picard_r_factor:
+      pattern: 'Best Solution:\s+R-factor\s*=\s*([0-9.]+)/'
+      type: float
+      extract: last
+      display_name: "R-factor (picard, %)"
+      summary_format: "R: {value:.1f}%"
+    space_group:
+      pattern: 'Best Solution:.*\bsg\s*=\s*(\S+)'
+      type: string
+      extract: last
+      display_name: "Space Group"
 
 phenix.autobuild:
   description: "Iterative model building and refinement"
@@ -679,6 +845,14 @@ phenix.autobuild:
       exclude_categories: [predicted, ligand, ligand_pdb]
     data_mtz:
       categories: [phased_data_mtz, original_data_mtz, data_mtz]  # Prefer phased data
+    map_coeffs:
+      # Only files that carry phases.  Without this entry the slot fell
+      # back to any .mtz, and after picard (which writes no phased MTZ)
+      # the observed data went in as map_file (Codex J2 review 8).
+      categories: [denmod_map_coeffs, predict_build_map_coeffs, refine_map_coeffs, map_coeffs_mtz, phased_data_mtz]
+      exclude_categories: [original_data_mtz]
+      # also for a file the LLM or an error recovery names
+      only_listed_categories: true
 
   outputs:
     files:

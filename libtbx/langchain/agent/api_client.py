@@ -160,6 +160,12 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("log_cycle") is not None:
             session_state["log_cycle"] = session_info["log_cycle"]
 
+        # v10: capabilities of this client (e.g. "voyager_mr").  Copied
+        # again on the server side in phenix_ai/run_ai_agent.py.
+        if session_info.get("client_capabilities"):
+            session_state["client_capabilities"] = list(
+                session_info["client_capabilities"])
+
         # Thinking agent (v113): accumulated scientific understanding
         if session_info.get("strategy_memory"):
             session_state["strategy_memory"] = session_info["strategy_memory"]

@@ -293,7 +293,11 @@ class ProgramRegistry:
                 "categories": categories,
                 "prefer_subcategories": prefer_subcategories,
                 "fallback_categories": fallback_categories,
-                "exclude_categories": exclude_categories
+                "exclude_categories": exclude_categories,
+                # only files in these categories, also when the LLM or a
+                # recovery names one (command_builder)
+                "only_listed_categories": bool(
+                    slot_priorities.get("only_listed_categories", False)),
             }
         else:
             # Legacy JSON doesn't have this feature

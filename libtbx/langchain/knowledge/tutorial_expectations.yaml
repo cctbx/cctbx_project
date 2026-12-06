@@ -9,7 +9,7 @@
 a2u-globulin-mr:
   topic: "Molecular replacement"
   experiment_type: xray
-  expected_programs: [phenix.phaser, phenix.refine]
+  expected_programs: [phenix.voyager.picard, phenix.refine]
   expected_method: molecular_replacement
   stop_after: phenix.refine
   result_files_to_remove: [a2u-globulin.pdb, Facts.list]
@@ -18,7 +18,7 @@ a2u-globulin-mr:
 ICAM-mr:
   topic: "MR with multi-domain model"
   experiment_type: xray
-  expected_programs: [phenix.phaser, phenix.refine]
+  expected_programs: [phenix.voyager.picard, phenix.refine]
   expected_method: molecular_replacement
   stop_after: phenix.refine
   result_files_to_remove: []
@@ -27,7 +27,7 @@ ICAM-mr:
 CASP7-T0283-mr:
   topic: "MR with ab initio models"
   experiment_type: xray
-  expected_programs: [phenix.phaser, phenix.refine]
+  expected_programs: [phenix.voyager.picard, phenix.refine]
   expected_method: molecular_replacement
   stop_after: phenix.refine
   result_files_to_remove: []
@@ -160,7 +160,7 @@ AF_bromodomain_ligand:
 AF_POMGNT2:
   topic: "AlphaFold MR with multiple domains"
   experiment_type: xray
-  expected_programs: [phenix.process_predicted_model, phenix.phaser, phenix.refine]
+  expected_programs: [phenix.process_predicted_model, phenix.voyager.picard, phenix.refine]
   expected_method: molecular_replacement
   stop_after: phenix.refine
   result_files_to_remove: []
@@ -169,7 +169,7 @@ AF_POMGNT2:
 AF_exoV_MRSAD:
   topic: "MR-SAD phasing with AlphaFold model"
   experiment_type: xray
-  expected_programs: [phenix.process_predicted_model, phenix.phaser, phenix.autosol]
+  expected_programs: [phenix.process_predicted_model, phenix.voyager.picard, phenix.autosol]
   expected_method: mr_sad
   stop_after: phenix.autosol
   result_files_to_remove: []

@@ -1518,6 +1518,7 @@ VALID_PROGRAMS = {
     "phenix.autosol",
     "phenix.autobuild",
     "phenix.phaser",
+    "phenix.voyager.picard",
     "phenix.molprobity",
     "phenix.predict_and_build",
     "phenix.process_predicted_model",
@@ -2058,6 +2059,9 @@ def _program_name_variants(program):
     variants = [program]
     if suffix != program:
         variants.append(suffix)
+    # picard is written as "picard" alone (phenix.voyager.picard)
+    if program == "phenix.voyager.picard":
+        variants.append("picard")
     # underscored → spaces
     spaced = suffix.replace("_", " ")
     if spaced != suffix and spaced not in variants:
@@ -3153,7 +3157,48 @@ def validate_directives(directives, log=None):
     # e.g., "don't run mtriage" but stop_conditions.after_program=phenix.mtriage
     validated = _fix_skip_after_program_conflict(validated, _log)
 
+    # MR settings given for picard go with the Phaser settings, which MR
+    # routing reads (mr_routing.picard_carries): obs_labels reaches either
+    # program, and a setting only Phaser has keeps Phaser.  A setting only
+    # picard has (nproc) stays with picard.
+    validated = _merge_picard_settings_into_phaser(validated, _log)
+
     return validated
+
+
+def _merge_picard_settings_into_phaser(directives, log=None):
+    """Move program_settings["phenix.voyager.picard"] to
+    program_settings["phenix.phaser"], except the settings only picard has
+    (its strategy_flags in programs.yaml that Phaser lacks: nproc); picard's
+    value wins a conflict."""
+    ps = directives.get("program_settings")
+    if not isinstance(ps, dict):
+        return directives
+    picard = ps.get("phenix.voyager.picard")
+    if not isinstance(picard, dict) or not picard:
+        return directives
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    picard_only = mr_routing.program_flags(mr_routing.PICARD) - \
+        mr_routing.program_flags(mr_routing.PHASER)
+    moved = dict((k, v) for k, v in picard.items() if k not in picard_only)
+    if not moved:
+        return directives
+    phaser = ps.get("phenix.phaser")
+    phaser = dict(phaser) if isinstance(phaser, dict) else {}
+    phaser.update(moved)
+    ps["phenix.phaser"] = phaser
+    kept = dict((k, v) for k, v in picard.items() if k in picard_only)
+    if kept:
+        ps["phenix.voyager.picard"] = kept
+    else:
+        del ps["phenix.voyager.picard"]
+    if log:
+        log("DIRECTIVES: picard settings %s read as MR settings "
+            "(phenix.phaser)" % sorted(moved))
+    return directives
 
 
 def _fix_ligand_workflow_conflict(directives, log):
@@ -3307,6 +3352,12 @@ def _fix_multi_step_workflow_conflict(directives, log):
             r'ligand',
         ],
         "phenix.phaser": [
+            r'refine',
+            r'ligand',
+            r'build',
+            r'validate',
+        ],
+        "phenix.voyager.picard": [
             r'refine',
             r'ligand',
             r'build',
@@ -3542,6 +3593,9 @@ def _fix_program_name(name):
         # Phasing
         "autosol": "phenix.autosol",
         "phaser": "phenix.phaser",
+        "picard": "phenix.voyager.picard",
+        "voyager.picard": "phenix.voyager.picard",
+        "phasertng.picard": "phenix.voyager.picard",
 
         # Model building - X-ray
         "autobuild": "phenix.autobuild",
@@ -4753,7 +4807,9 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?autobuild', 'phenix.autobuild'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?phaser', 'phenix.phaser'),
+        # not phaser_voyager, phaser-voyager, phasertng (picard's packages)
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?phaser\b(?![-_.]?(?:voyager|tng))', 'phenix.phaser'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|voyager)\b', 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),
@@ -4762,8 +4818,20 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?resolve', 'phenix.resolve_cryo_em'),
     ]
 
+    # A negated rejection ("do not skip phaser") is no rejection.
+    advice_skip = re.sub(r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b",
+                         "use", advice_lower.replace(u"\u2019", "'"))
+    # Both MR programs rejected in one phrase: "do not use picard or phaser"
+    _mr_names = re.sub(r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b",
+                       "picard", advice_skip)
+    _mr_names = re.sub(r"\bphenix\.phaser\b", "phaser", _mr_names)
+    if re.search(r"(?:skip|avoid|neither|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
+                 r"(?:the\s+)?(?:phenix\.)?(?:picard|voyager|phaser)\s+"
+                 r"(?:or|nor|and)\s+(?:the\s+)?(?:phenix\.)?"
+                 r"(?:picard|voyager|phaser)\b", _mr_names):
+        advice_skip += " ; skip phaser ; skip picard"
     for pattern, program in skip_program_patterns:
-        if re.search(pattern, advice_lower, re.IGNORECASE):
+        if re.search(pattern, advice_skip, re.IGNORECASE):
             if "workflow_preferences" not in directives:
                 directives["workflow_preferences"] = {"skip_programs": []}
             if "skip_programs" not in directives["workflow_preferences"]:

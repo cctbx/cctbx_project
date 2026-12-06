@@ -720,7 +720,7 @@ class RulesSelector:
                     category_score = 7000
                 elif '_refine_' in basename or 'refined' in basename:
                     category_score = 6000
-                elif 'phaser' in basename or '.1.pdb' in basename:
+                elif 'phaser' in basename or 'picard' in basename or '.1.pdb' in basename:
                     category_score = 5000
                 elif 'real_space_refined' in basename or '_rsr_' in basename:
                     category_score = 4000

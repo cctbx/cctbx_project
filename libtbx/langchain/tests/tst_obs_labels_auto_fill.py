@@ -200,8 +200,12 @@ def test_policy_table_covers_intended_programs():
     program-specific label conventions outside the agent's current
     comma-pair handling.  Adding them risks malformed PHIL.  If
     they're added, the test must be updated in lockstep with verified
-    format support."""
-    expected = {"refine", "phaser"}
+    format support.
+
+    voyager.picard (v122) was added after checking its format on real
+    picard: phasertng.labin.labels=FB,SIGFB read FB from a two-array
+    MTZ, and without it picard read the first array."""
+    expected = {"refine", "phaser", "voyager.picard"}
     actual = set(_PROGRAM_PREFERENCES.keys())
     assert actual == expected, (
         "Policy table programs mismatch.\n"

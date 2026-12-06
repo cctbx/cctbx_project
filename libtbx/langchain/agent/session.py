@@ -408,7 +408,7 @@ class AgentSession:
                         # Only apply program stage if file basename matches expected output
                         if stage == "refined" and 'refine' in basename:
                             file_stage = "refined"
-                        elif stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                        elif stage == "phaser_output" and ('phaser' in basename or 'picard' in basename or basename.startswith('mr_')):
                             file_stage = "phaser_output"
                         elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                             file_stage = "predicted"
@@ -1867,7 +1867,7 @@ class AgentSession:
 
                     if model_stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif model_stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                    elif model_stage == "phaser_output" and ('phaser' in basename or 'picard' in basename or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif model_stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"
@@ -2003,7 +2003,7 @@ class AgentSession:
             return "processed_predicted"
         if "predict_and_build" in program_lower:
             return "predicted"
-        if "phaser" in program_lower:
+        if "phaser" in program_lower or "picard" in program_lower:
             return "phaser_output"
         if "ligandfit" in program_lower:
             return "ligand_fit_output"
@@ -4024,7 +4024,7 @@ FINAL REPORT:"""
                     "description": "Best model from automated building",
                     "priority": True
                 }
-            elif "phaser" in basename_lower:
+            elif "phaser" in basename_lower or "picard" in basename_lower:
                 return {
                     "name": basename,
                     "type": "model",

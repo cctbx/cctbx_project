@@ -44,6 +44,7 @@ xray:
         - phenix.mtriage
         - phenix.predict_and_build
         - phenix.phaser
+        - phenix.voyager.picard
 
     # Step 2-pre: Probe model placement (runs at most once per session)
     # Triggered when: model + data present, no history evidence, no directive,
@@ -83,7 +84,15 @@ xray:
             # We only reach this step when has_placed_model is False, so a PDB
             # here is an unpositioned model suitable for MR.
             - has: model_for_mr
-            - not_done: phaser  # MR should only run once
+            - not_done: mr  # MR should only run once (Phaser or picard)
+
+        # Voyager MR.  Offered with Phaser; agent/mr_routing.py keeps exactly
+        # one of the two (picard only for clients with the voyager_mr
+        # capability, unless the user asked for Phaser).
+        - program: phenix.voyager.picard
+          conditions:
+            - has: model_for_mr
+            - not_done: mr
 
         - program: phenix.autosol
           conditions:
@@ -104,18 +113,20 @@ xray:
       rules_priority:
         default:
           - phenix.phaser
+          - phenix.voyager.picard
           - phenix.dock_in_map
           - phenix.predict_and_build
           - phenix.autobuild
         when_sequence_only:
           - phenix.predict_and_build
           - phenix.phaser
+          - phenix.voyager.picard
           - phenix.autobuild
 
     # Step 2b: Place predicted model (if needed)
     molecular_replacement:
       description: "Place search model by molecular replacement"
-      goal: "Position model in the unit cell using MR (phenix.phaser)"
+      goal: "Position model in the unit cell using MR (phenix.voyager.picard or phenix.phaser)"
 
       programs:
         - program: phenix.process_predicted_model
@@ -131,7 +142,12 @@ xray:
             #   PDB search models (e.g. beta.pdb) that are used directly in MR
             #   without going through process_predicted_model first.
             - has_any: [processed_model, model_for_mr]
-            - not_done: phaser  # MR should only run once
+            - not_done: mr  # MR should only run once (Phaser or picard)
+
+        - program: phenix.voyager.picard
+          conditions:
+            - has_any: [processed_model, model_for_mr]
+            - not_done: mr
 
       transitions:
         on_complete: refine
@@ -687,6 +703,7 @@ shared:
       - phenix.autobuild
       - phenix.predict_and_build
       - phenix.phaser
+      - phenix.voyager.picard
 
     # Ligand-related steps (matched by substring in state name)
     ligand_priority:
