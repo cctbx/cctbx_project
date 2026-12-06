@@ -1,0 +1,465 @@
+"""
+Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
+fix. Each function fails without its fix. Files are written in the current
+folder, under names that start with tst_ssm_small_, and in ./segmented_maps
+only when that is absent (it is then removed); output of an earlier run is
+removed first. Function names given on the command line run only
+those functions.
+"""
+import math
+import os
+import random
+import shutil
+import sys
+from io import StringIO
+
+PREFIX = "tst_ssm_small_"
+
+def tst_unrecognised_arguments():
+  """Arguments that are not used are reported in the log, once each; used
+  arguments are not; set_up_si writes the note to the log it was given."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import get_params, set_up_si
+  note = "NOTE: argument not recognised and ignored: "
+  def get(args):
+    log = StringIO()
+    params = get_params(args, return_params_only = True, out = log)
+    return params, log.getvalue()
+  # unknown arguments are ignored, as before, and noted once each
+  params, log = get(["nonsense_name = 3", "resolution = 3.5",
+    "resolution_dependent_b_sharpen = 1 2 3", "bare_word"])
+  assert params.crystal_info.resolution == 3.5, \
+    "resolution %s" % params.crystal_info.resolution
+  assert params.map_modification.resolution_dependent_b is None, \
+    "resolution_dependent_b %s" % params.map_modification.resolution_dependent_b
+  for arg in ("nonsense_name = 3", "resolution_dependent_b_sharpen = 1 2 3",
+      "bare_word"):
+    assert log.count(note + arg + "\n") == 1, (arg, log)
+  assert log.count(note) == 3, log
+  # full and partial names, a choice, a list, a parameter file, a sequence
+  #  file given by name alone and an empty argument give no note
+  eff_file = PREFIX + "args.eff"
+  seq_file = PREFIX + "args_seq.dat"
+  with open(eff_file, "w") as f:
+    f.write("crystal_info {\n  solvent_content = 0.4\n}\n")
+  with open(seq_file, "w") as f:
+    f.write("> one chain\nMKVLAAGIVGLLLAQPSQE\n")
+  params, log = get(["resolution = 3.5", "crystal_info.chain_type = RNA",
+    "map_modification.b_iso = 80", "auto_sharpen_methods = *b_iso",
+    "resolution_dependent_b = 1 2 3", "soft_mask = False",
+    "--verbose", "", eff_file, seq_file])
+  assert note not in log, log
+  ci = params.crystal_info
+  mm = params.map_modification
+  for name, value, expected in (
+      ("resolution", ci.resolution, 3.5),
+      ("chain_type", ci.chain_type, "RNA"),
+      ("b_iso", mm.b_iso, 80),
+      ("auto_sharpen_methods", mm.auto_sharpen_methods, ["b_iso"]),
+      ("resolution_dependent_b", mm.resolution_dependent_b, [1, 2, 3]),
+      ("soft_mask", mm.soft_mask, False),
+      ("verbose", params.control.verbose, True),
+      ("solvent_content", ci.solvent_content, 0.4),
+      ("seq_file", os.path.basename(str(params.input_files.seq_file)),
+        seq_file)):
+    assert value == expected, "%s: %s, expected %s" % (name, value, expected)
+  # set_up_si forwards use_local_aniso, which is not a parameter; the note
+  #  goes to the log set_up_si was given (if use_local_aniso is no longer
+  #  forwarded, use another trigger, such as an empty output_directory)
+  log = StringIO()
+  set_up_si(var_dict = {"resolution": 3, "use_local_aniso": True},
+    crystal_symmetry = crystal.symmetry((20, 20, 20, 90, 90, 90), "P1"),
+    map = flex.double(flex.grid(8, 8, 8), 0), out = log)
+  assert log.getvalue().count(note + "use_local_aniso = True\n") == 1, \
+    log.getvalue()
+
+def run_get_target_boxes(map_data, crystal_symmetry, output_directory):
+  """get_target_boxes as local sharpening calls it; returns its log and what
+  reached file descriptor 1 (standard output) meanwhile. The capture is at
+  the descriptor because the out = sys.stdout defaults in
+  segment_and_split_map are bound at import."""
+  from cctbx.maptbx.segment_and_split_map import sharpening_info, \
+    get_target_boxes
+  si = sharpening_info(n_real = map_data.all())
+  si.crystal_symmetry = crystal_symmetry
+  si.resolution = 3
+  si.solvent_fraction = 0.88
+  si.box_size = [40, 40, 40]
+  si.target_n_overlap = 10
+  si.output_directory = output_directory
+  out = StringIO()
+  sys.stdout.flush()
+  saved_fd = os.dup(1)
+  with open(PREFIX + "stdout.txt", "w+") as captured:
+    os.dup2(captured.fileno(), 1)
+    try:
+      get_target_boxes(si = si, map = map_data.deep_copy(), out = out)
+    finally:
+      sys.stdout.flush()
+      sys.__stdout__.flush()
+      os.dup2(saved_fd, 1)
+      os.close(saved_fd)
+    captured.seek(0)
+    stdout = captured.read()
+  os.remove(PREFIX + "stdout.txt")
+  return out.getvalue(), stdout
+
+def tst_local_sharpening_output_dir():
+  """The segmentation that local sharpening runs (get_target_boxes) writes
+  its files under the output directory it is given, not into ./segmented_maps,
+  and its log to the stream it is given, not to standard output. With the
+  default output directory, however spelled, the files stay in
+  ./segmented_maps (checked only where the test creates that folder)."""
+  from iotbx.map_model_manager import map_model_manager
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  map_data = mmm.map_manager().map_data()
+  crystal_symmetry = mmm.map_manager().crystal_symmetry()
+  # two regions, one with a name PHIL would change if it were not quoted
+  names = [PREFIX + "region_1", PREFIX + "region  2;x"]
+  for name in names:
+    shutil.rmtree(name, ignore_errors = True)
+  # other tests may write here at the same time: look only at our names
+  def ours():
+    return set(e for e in os.listdir(".") if e.startswith(PREFIX)
+      or e in ("segmented_maps", "sharpening_centers.pdb",
+        "ncs_sharpening_centers.pdb", "segment_and_split_map_info.pkl"))
+  before = ours()
+  for name in names:
+    os.mkdir(name)
+    log, stdout = run_get_target_boxes(map_data, crystal_symmetry, name)
+    new = ours() - before
+    assert new == set([name]), \
+      "output_directory = %s: new entries here: %s" % (name, sorted(new))
+    assert stdout == "", "output_directory = %s: written to stdout:\n%s" % (
+      name, stdout)
+    info_file = os.path.join(name, "segmented_maps",
+      "segment_and_split_map_info.pkl")
+    assert os.path.isfile(info_file), \
+      "output_directory = %s: no %s; it has %s" % (
+      name, info_file, os.listdir(name))
+    for text in ["Writing summary information to: %s" % info_file,
+        "Atoms written to %s" % os.path.join(name, "sharpening_centers.pdb"),
+        "Atoms written to %s" % os.path.join(name,
+          "ncs_sharpening_centers.pdb")]:
+      assert text in log, "output_directory = %s: not in the log: %s" % (
+        name, text)
+    shutil.rmtree(name)
+  # the default directory, in three spellings
+  if os.path.exists("segmented_maps"):
+    print("segmented_maps exists here: default-directory cases not run")
+    return
+  for name in ["segmented_maps", "segmented_maps" + os.sep,
+      os.path.join(".", "segmented_maps")]:
+    os.mkdir("segmented_maps")
+    try:
+      log, stdout = run_get_target_boxes(map_data, crystal_symmetry, name)
+      info_file = os.path.join("segmented_maps",
+        "segment_and_split_map_info.pkl")
+      assert os.path.isfile(info_file), "output_directory = %s: no %s" % (
+        name, info_file)
+    finally:
+      shutil.rmtree("segmented_maps")  # created by this test
+
+def tst_sharpen_only():
+  """With sharpen_only = True, segment_and_split_map stops after sharpening,
+  returns the tracking data, with the solvent fraction from the sharpening
+  step, and writes the sharpened map on the grid of the input map."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.box import with_bounds
+  from cctbx.maptbx.segment_and_split_map import run
+  import iotbx.mrcfile
+  from scitbx.array_family import flex
+  map_file = PREFIX + "sharpen_only.ccp4"
+  out_dir = PREFIX + "sharpen_only_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  # a box, so that the map file has an origin of (5, 5, 5) and a grid
+  #  smaller than its unit_cell_grid; solvent_content is given because
+  #  estimating it without phenix needs an origin of (0, 0, 0)
+  with_bounds(mmm.map_manager(), lower_bounds = (5, 5, 5),
+    upper_bounds = (24, 34, 26)).map_manager().write_map(map_file)
+  log = StringIO()
+  map_data, ncs_obj, tracking_data = run(["map_file = %s" % map_file,
+    "resolution = 3", "solvent_content = 0.5",
+    "resolution_dependent_b = 0.5 1 1.5", "sharpen_only = True",
+    "output_directory = %s" % out_dir,
+    "sharpened_map_file = sharpened.ccp4"], out = log)
+  assert (map_data, ncs_obj) == (None, None), (map_data, ncs_obj)
+  assert "Stopping after sharpening" in log.getvalue(), \
+    "no stop after sharpening in the log:\n" + log.getvalue()[-500:]
+  assert tracking_data.solvent_fraction is not None, \
+    "no solvent_fraction in tracking_data"
+  file_name = os.path.join(out_dir, "sharpened.ccp4")
+  assert os.path.isfile(file_name), "no %s; %s has %s" % (
+    file_name, out_dir, os.listdir(out_dir) if os.path.isdir(out_dir) else None)
+  m_in = iotbx.mrcfile.map_reader(file_name = map_file)
+  m_out = iotbx.mrcfile.map_reader(file_name = file_name)
+  for name, v_in, v_out in (
+      ("origin", m_in.data.origin(), m_out.data.origin()),
+      ("grid", m_in.data.all(), m_out.data.all()),
+      ("unit_cell_grid", m_in.unit_cell_grid, m_out.unit_cell_grid)):
+    assert tuple(v_out) == tuple(v_in), (name, "in", v_in, "out", v_out)
+  assert m_out.unit_cell().is_similar_to(m_in.unit_cell()), (
+    m_in.unit_cell().parameters(), m_out.unit_cell().parameters())
+  cc = flex.linear_correlation(m_in.data.as_double().as_1d(),
+    m_out.data.as_double().as_1d()).coefficient()
+  assert cc < 0.95, "written map is the input map (cc %.4f)" % cc
+
+def tst_sharpened_map_cell_and_grid():
+  """The sharpened map has the unit-cell grid and origin of the input map
+  file, and the unit cell of the file or, with crystal_symmetry for the map
+  in the file, that cell scaled to the unit-cell grid; for map_data, the
+  given crystal_symmetry and the map's own grid. The map file without
+  crystal_symmetry is the unchanged reference path. The space group written
+  is that of crystal_symmetry for a full map (file or map_data) and that of
+  the file for a box cut from a larger cell; a box cell whose full cell does
+  not fit the file's space group is refused."""
+  import iotbx.mrcfile
+  from cctbx import crystal
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx.test_utils import approx_equal
+  from libtbx.utils import Sorry
+  from scitbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import run
+  out_dir = PREFIX + "map_data_out"
+  box_file = PREFIX + "map_data_box.ccp4"
+  logs = []
+  def sharpened_map(args, **kw):
+    shutil.rmtree(out_dir, ignore_errors = True)
+    log = StringIO()
+    try:
+      run(["resolution = 3", "b_iso = 50", "solvent_content = 0.5",
+        "shift_only = True", "density_select = False",
+        "output_directory = %s" % out_dir] + args, out = log, **kw)
+    finally:
+      logs.append(log.getvalue())
+    return iotbx.mrcfile.map_reader(
+      file_name = os.path.join(out_dir, "sharpened_map.ccp4"))
+  def check(m, mm, origin, case, scale = 1):
+    cell = mm.crystal_symmetry().unit_cell().parameters()
+    cell = [x * scale for x in cell[:3]] + list(cell[3:])
+    assert approx_equal(m.unit_cell().parameters(), cell, eps = 0.01), \
+      (case, m.unit_cell().parameters(), cell)
+    assert tuple(m.unit_cell_grid) == tuple(mm.unit_cell_grid), \
+      (case, m.unit_cell_grid, mm.unit_cell_grid)
+    assert m.map_data().origin() == origin, (case, m.map_data().origin(),
+      origin)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mm = mmm.map_manager()
+  m = sharpened_map([], map_data = mm.map_data(),
+    crystal_symmetry = mm.crystal_symmetry())
+  check(m, mm, (0, 0, 0), "map_data")
+  mmm.box_all_maps_with_bounds_and_shift_origin(lower_bounds = (5, 5, 5),
+    upper_bounds = (20, 25, 20))
+  mmm.map_manager().write_map(box_file)
+  m = sharpened_map(["map_file = %s" % box_file])
+  check(m, mm, (5, 5, 5), "box file")  # reference: right before the fix too
+  box_symmetry = iotbx.mrcfile.map_reader(
+    file_name = box_file).crystal_symmetry()
+  m = sharpened_map(["map_file = %s" % box_file],
+    crystal_symmetry = box_symmetry)
+  check(m, mm, (5, 5, 5), "box file and crystal_symmetry")
+  # the box in the file given a cell 1.25 times its own: the full cell
+  #  written is 1.25 times that of the file
+  p = box_symmetry.unit_cell().parameters()
+  m = sharpened_map(["map_file = %s" % box_file],
+    crystal_symmetry = crystal.symmetry(
+      tuple([x * 1.25 for x in p[:3]]) + tuple(p[3:]), "P1"))
+  check(m, mm, (5, 5, 5), "box file and crystal_symmetry * 1.25", 1.25)
+  # space group. A full map in a P 4 file: crystal_symmetry gives the group
+  #  written, as it does for map_data, with a note when it is not the file's
+  p4_file = PREFIX + "map_data_p4.ccp4"
+  p4 = crystal.symmetry((40, 40, 50, 90, 90, 90), "P 4")
+  p1 = crystal.symmetry((40, 40, 50, 90, 90, 90), "P 1")
+  n = mm.map_data().all()
+  def write_p4(file_name, symmetry, unit_cell_grid):
+    iotbx.mrcfile.write_ccp4_map(file_name = file_name,
+      unit_cell = symmetry.unit_cell(), space_group = symmetry.space_group(),
+      unit_cell_grid = unit_cell_grid, map_data = mm.map_data(),
+      labels = flex.std_string(["p4"]))
+  def group(m):
+    return m.unit_cell_crystal_symmetry().space_group()
+  p4_group, p1_group = p4.space_group(), p1.space_group()
+  write_p4(p4_file, p4, n)
+  note = "NOTE: space group P 1 of crystal_symmetry used instead of P 4"
+  values = {}
+  for case, args, kw, expected, noted in (
+      ("P 4 file", ["map_file = %s" % p4_file], {}, p4_group, False),
+      ("P 4 file and P 4", ["map_file = %s" % p4_file],
+        {"crystal_symmetry": p4}, p4_group, False),
+      ("P 4 file and P 1", ["map_file = %s" % p4_file],
+        {"crystal_symmetry": p1}, p1_group, True),
+      ("map_data and P 1", [], {"crystal_symmetry": p1,
+        "map_data": iotbx.mrcfile.map_reader(
+          file_name = p4_file).data.as_double()}, p1_group, False)):
+    m = sharpened_map(args, **kw)
+    assert group(m) == expected, (case, str(group(m).info()))
+    assert logs[-1].count(note) == int(noted), (case, logs[-1])
+    assert logs[-1].count("NOTE: space group") == int(noted), (case,
+      logs[-1])
+    assert approx_equal(m.unit_cell().parameters(), p4.unit_cell(
+      ).parameters(), eps = 0.01), (case, m.unit_cell().parameters())
+    values[case] = m.data.as_double().as_1d()
+  assert approx_equal(values["P 4 file and P 1"], values["map_data and P 1"],
+    eps = 1.e-4, out = None), "file and map_data routes differ"
+  # the same file given a P 1 cell with a != b: that cell, in P 1
+  m = sharpened_map(["map_file = %s" % p4_file], crystal_symmetry =
+    crystal.symmetry((40, 44, 50, 90, 90, 90), "P1"))
+  assert group(m) == p1_group, str(group(m).info())
+  assert approx_equal(m.unit_cell().parameters()[:3], (40, 44, 50),
+    eps = 0.01), m.unit_cell().parameters()
+  # a box from a P 4 cell twice its size: crystal_symmetry is that of the
+  #  box, the full cell keeps the file's group, and no note is written
+  p4_box_file = PREFIX + "map_data_p4_box.ccp4"
+  write_p4(p4_box_file, crystal.symmetry((80, 80, 100, 90, 90, 90), "P 4"),
+    tuple([2 * x for x in n]))
+  m = sharpened_map(["map_file = %s" % p4_box_file], crystal_symmetry = p1)
+  assert group(m) == p4_group, str(group(m).info())
+  assert "NOTE: space group" not in logs[-1], logs[-1]
+  assert approx_equal(m.unit_cell().parameters()[:3], (80, 80, 100),
+    eps = 0.01), m.unit_cell().parameters()
+  # a box cell that gives a full cell with a != b is refused before anything
+  #  is written
+  try:
+    sharpened_map(["map_file = %s" % p4_box_file], crystal_symmetry =
+      crystal.symmetry((40, 44, 50, 90, 90, 90), "P1"))
+  except Sorry as e:
+    assert "does not fit the space group P 4" in str(e), str(e)
+  else:
+    raise AssertionError("P 4 box and cell 40 44 50: no Sorry")
+  assert not os.path.exists(os.path.join(out_dir, "sharpened_map.ccp4")), \
+    "P 4 box and cell 40 44 50: sharpened map written"
+
+def tst_au_box_bounds_on_original_map():
+  """get_bounds_for_au_box returns grid points of the original map, so a box
+  cut from the original map with them holds the asymmetric-unit sites it
+  returns, also when the density-selected box does not start at the map
+  origin."""
+  from libtbx import group_args
+  from libtbx.utils import null_out
+  from scitbx import matrix
+  from cctbx import crystal, maptbx
+  from cctbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import get_params_from_args, \
+    get_bounds_for_au_box
+  from mmtbx.ncs.ncs import ncs
+  random.seed(0)
+  flex.set_random_seed(0)
+  # a 40 A P1 cell sampled at 1 A, with two copies of a three-atom blob
+  #  related by a two-fold axis along z through (20, 20, z)
+  cs = crystal.symmetry((40, 40, 40, 90, 90, 90), "P1")
+  rotation = matrix.sqr((-1, 0, 0, 0, -1, 0, 0, 0, 1))
+  translation = matrix.col((40, 40, 0))
+  sites_a = [matrix.col(s) for s in ((10, 18, 20), (12, 22, 20), (14, 20, 24))]
+  sites = sites_a + [rotation * s + translation for s in sites_a]
+  map_data = flex.double(flex.grid(40, 40, 40), 0.)
+  for s in sites:  # a Gaussian blob, 4 A around each site
+    for d in flex.nested_loop((-4, -4, -4), (5, 5, 5), False):
+      i = tuple(int(x) + k for x, k in zip(s, d))
+      map_data[i] += math.exp(-(matrix.col(i) - s).length_sq() / 4.)
+  ncs_object = ncs()
+  ncs_object.import_ncs_group(ncs_rota_matr = [matrix.sqr(
+    (1, 0, 0, 0, 1, 0, 0, 0, 1)), rotation],
+    trans_orth = [matrix.col((0, 0, 0)), translation])
+  # the density-selected box: grid points (5, 5, 10) to (35, 35, 36) of the
+  #  original map, with its origin moved to (0, 0, 0)
+  first, last = (5, 5, 10), (35, 35, 36)
+  box_map = maptbx.copy(map_data, first, last)
+  box_map = box_map.shift_origin()
+  shift_cart = tuple(-i for i in first)  # 1 A grid
+  box = group_args(map_box = box_map, gridding_first = first,
+    shift_cart = shift_cart,
+    box_crystal_symmetry = crystal.symmetry(
+      tuple(box_map.all()) + (90, 90, 90), "P1"),
+    ncs_object = ncs_object.coordinate_offset(
+      coordinate_offset = matrix.col(shift_cart)))
+  params = get_params_from_args(["resolution=3", "random_points=10",
+    "n_au_box=1", "write_output_maps=False"])
+  lower_bounds, upper_bounds, sites_cart = get_bounds_for_au_box(params,
+    box = box, out = null_out())
+  assert lower_bounds is not None, "no au box found"
+  # every returned site (original frame, 1 A grid) is inside the bounds
+  outside = [tuple(round(x, 1) for x in s) for s in sites_cart
+    if not all(l - 0.5 <= x <= u + 0.5
+      for x, l, u in zip(s, lower_bounds, upper_bounds))]
+  assert not outside, "bounds %s to %s; %d of %d sites outside, first %s" % (
+    lower_bounds, upper_bounds, len(outside), sites_cart.size(), outside[0])
+  # and the box is close to the sites: within the boundary tolerance (the
+  #  resolution, 3 A) plus one grid point on each side
+  for k in range(3):
+    x_min = min(s[k] for s in sites_cart)
+    x_max = max(s[k] for s in sites_cart)
+    assert x_min - 4 <= lower_bounds[k] and upper_bounds[k] <= x_max + 4, \
+      "axis %d: bounds %s to %s, sites %.1f to %.1f" % (
+      k, lower_bounds[k], upper_bounds[k], x_min, x_max)
+
+def tst_kurtosis_score():
+  """score_map with sharpening_target = kurtosis scores the map by its
+  kurtosis, with or without a solvent fraction."""
+  from libtbx.utils import null_out
+  from cctbx.array_family import flex
+  from cctbx import crystal
+  import cctbx.maptbx.segment_and_split_map as ssm
+  values = [10.] + [float(2 * (i % 2) - 1) for i in range(1, 512)]  # a peak
+  n = len(values)
+  mean = sum(values) / n
+  variance = sum((v - mean)**2 for v in values) / n
+  expected = sum((v - mean)**4 for v in values) / n / variance**2
+  for solvent_fraction in (None, 0.5):
+    map_data = flex.double(values)
+    map_data.reshape(flex.grid(8, 8, 8))
+    params = ssm.master_phil.extract()
+    params.map_modification.sharpening_target = "kurtosis"
+    params.crystal_info.use_sg_symmetry = False
+    params.crystal_info.resolution = 3.
+    info = ssm.sharpening_info()
+    info.update_with_params(params = params,
+      solvent_fraction = solvent_fraction)
+    info.crystal_symmetry = crystal.symmetry((16, 16, 16, 90, 90, 90), "P1")
+    result = ssm.score_map(map_data = map_data, sharpening_info_obj = info,
+      out = null_out())
+    assert result.score is not None and \
+      abs(result.score - expected) < 1.e-8, \
+      "solvent fraction %s: score %s, expected kurtosis %s" % (
+      solvent_fraction, result.score, expected)
+
+def tst_site_mask_empty():
+  """mask_from_sites_and_map marks only grid points near the sites, whatever
+  the map values (here almost all exactly 1)."""
+  from cctbx.array_family import flex
+  from cctbx import uctbx
+  from cctbx.maptbx.segment_and_split_map import mask_from_sites_and_map
+  unit_cell = uctbx.unit_cell((16, 16, 16, 90, 90, 90))
+  map_data = flex.double(flex.grid(8, 8, 8), 1.)  # 2 A grid, values 1
+  map_data[0, 0, 0] = 0.
+  map_data[1, 1, 1] = 2.
+  for sites_cart, expected in (
+      (flex.vec3_double(), []),                         # no sites: empty
+      (flex.vec3_double([(4., 4., 4.)]), [(2, 2, 2)])):  # one grid point
+    mask = mask_from_sites_and_map(map_data = map_data,
+      unit_cell = unit_cell, sites_cart = sites_cart, radius = 0.1)
+    marked = [i for i in flex.nested_loop(mask.all()) if mask[i]]
+    assert marked == expected, "%d sites: %d points marked, first %s" % (
+      sites_cart.size(), len(marked), marked[:3])
+
+TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
+  tst_sharpen_only, tst_sharpened_map_cell_and_grid,
+  tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty]
+
+def run(args):
+  names = [t.__name__ for t in TESTS]
+  for arg in args:
+    assert arg in names, "Unknown test %s (tests: %s)" % (arg, " ".join(names))
+  for t in TESTS:
+    if args and t.__name__ not in args:
+      continue
+    t()
+    print("%s OK" % t.__name__)
+
+if (__name__ == "__main__"):
+  run(sys.argv[1:])
+  print("OK")
