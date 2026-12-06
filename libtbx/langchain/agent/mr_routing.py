@@ -329,6 +329,27 @@ def _phaser_settings(directives):
   return s if isinstance(s, dict) else {}
 
 
+def routing_advice(info):
+  """
+  The advice text the MR program choice is read from.
+
+  The user's own words ("raw_user_advice", protocol v10) when the client
+  sent them; otherwise the advice as rewritten by the LLM
+  ("user_advice").  The rewrite may name phenix.phaser only as an
+  example, which is not a request for it.
+
+  Parameters
+  ----------
+  info : dict
+
+  Returns
+  -------
+  str
+  """
+  info = info or {}
+  return info.get("raw_user_advice") or info.get("user_advice") or ""
+
+
 def phaser_requested(info):
   """
   Say whether the user asked for Phaser rather than picard.
@@ -336,7 +357,8 @@ def phaser_requested(info):
   Parameters
   ----------
   info : dict
-    Keys read: "explicit_program", "directives", "user_advice".
+    Keys read: "explicit_program", "directives", "raw_user_advice",
+    "user_advice" (see routing_advice).
 
   Returns
   -------
@@ -354,7 +376,7 @@ def phaser_requested(info):
   if any(k not in carries
          for k in _phaser_settings(info.get("directives"))):
     return True
-  return advice_choice(info.get("user_advice")) == PHASER
+  return advice_choice(routing_advice(info)) == PHASER
 
 
 def mr_program(info):
@@ -365,7 +387,7 @@ def mr_program(info):
   ----------
   info : dict
     Keys read: "client_capabilities", "explicit_program", "directives",
-    "user_advice".
+    "raw_user_advice", "user_advice".
 
   Returns
   -------

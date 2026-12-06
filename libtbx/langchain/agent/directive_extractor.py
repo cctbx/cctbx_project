@@ -4501,13 +4501,20 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
         "add ligand", "add the ligand",
         "dock ligand", "dock the ligand",
     ]
-    _mr_signals = [
+    try:
+        from libtbx.langchain.agent.placement_checker import (
+            remove_existing_mr_results, MR_PROGRAM_WORDS)
+    except ImportError:
+        from agent.placement_checker import (
+            remove_existing_mr_results, MR_PROGRAM_WORDS)
+    _mr_signals = list(MR_PROGRAM_WORDS) + [
         "molecular replacement", "phaser", "solve",
         "mr ", "autosol", "predict",
         "dock in map", "dock_in_map", "dock into",
     ]
+    _advice_for_mr = remove_existing_mr_results(advice_lower)
     if (any(sig in advice_lower for sig in _ligand_fit_signals) and
-            not any(sig in advice_lower for sig in _mr_signals)):
+            not any(sig in _advice_for_mr for sig in _mr_signals)):
         if "workflow_preferences" not in directives:
             directives["workflow_preferences"] = {}
         directives["workflow_preferences"][

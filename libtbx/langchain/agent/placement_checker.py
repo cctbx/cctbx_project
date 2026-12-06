@@ -305,14 +305,78 @@ MR_FIRST_CONSTRAINT_WORDS = (
 )
 
 
+# Words that name an MR program without asking for a new MR run.  Advice
+# heuristics in workflow_engine and plan_generator add these to their own
+# MR keyword lists, so "Run picard, then refine" is not read as refinement
+# of a placed model.
+MR_PROGRAM_WORDS = ("picard", "voyager")
+
+# Verbs that act on the result of an MR run already done.  A phrase naming
+# an MR result counts as an existing result only right after one of these
+# ("Refine the molecular replacement solution", "fit ATP into the Voyager
+# MR solution"); "Find the molecular replacement solution" or "after the
+# model is placed by Phaser" still ask for MR.
+MR_RESULT_VERBS = ("refine", "re-refine", "improve", "validate", "rebuild",
+                   "polish", "into")
+
+# Words that end the gap between the verb's object and the MR name: a
+# phrase that crosses one ("Refine the model after MR placement") names a
+# later MR step, not an existing result.
+MR_RESULT_GAP_STOP_WORDS = ("after", "following", "once", "when", "before",
+                            "until", "then", "by", "with", "using", "from",
+                            "and")
+
+_MR_NAME = r"(?:molecular[ _]replacement|mr|phaser|picard|voyager)"
+_GAP_WORD = (r"(?:(?!(?:" + "|".join(re.escape(w)
+             for w in MR_RESULT_GAP_STOP_WORDS) + r")\b)[\w-]+\s+)")
+_DETERMINER = r"(?:the|this|that|my|our|your|existing|current)"
+
+# Phrases that name the result of an MR run already done.  Group 1 is the
+# verb, which is kept; the rest is removed before MR words are looked for.
+MR_EXISTING_RESULT_PATTERNS = (
+    r"\b(" + "|".join(re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
+    + _DETERMINER + r"\s+" + _GAP_WORD + r"{0,3}?" + _MR_NAME
+    + r"(?:\s+mr)?\s+(?:solutions?|results?|models?|placements?)\b",
+    r"\b(" + "|".join(re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
+    + _DETERMINER + r"\s+" + _GAP_WORD + r"{0,2}?models?\s+(?:already\s+)?"
+    r"(?:placed|solved|found|obtained)\s+(?:by|with|using)\s+" + _MR_NAME
+    + r"\b",
+)
+
+
+def remove_existing_mr_results(text):
+    """
+    Remove phrases that name the result of an MR run already done.
+
+    Parameters
+    ----------
+    text : str
+        Advice or constraint text, any case.
+
+    Returns
+    -------
+    str
+        Lower-case text with each match of MR_EXISTING_RESULT_PATTERNS
+        replaced by its verb.  Other MR words are kept, so "Check the MR
+        solution, after molecular replacement" or "Find the molecular
+        replacement solution" still ask for MR.
+    """
+    t = (text or "").lower()
+    for pattern in MR_EXISTING_RESULT_PATTERNS:
+        t = re.sub(pattern, lambda m: m.group(1) + " ", t)
+    return t
+
+
 def constraints_ask_for_mr(constraints):
     """
     Say whether directive constraints ask for molecular replacement.
 
     A constraint such as "After molecular replacement, refine the placed
     model" mentions refinement as a later step: the model is not placed
-    yet.  Used by workflow_engine._has_placed_model and plan_generator
-    before refinement words in the constraints are read as placement.
+    yet.  A constraint that only names an MR result already obtained
+    ("Refine the molecular replacement solution") does not ask for MR.
+    Used by workflow_engine._has_placed_model and plan_generator before
+    refinement words in the constraints are read as placement.
 
     Parameters
     ----------
@@ -322,13 +386,13 @@ def constraints_ask_for_mr(constraints):
     Returns
     -------
     bool
-        True if any constraint contains a word of MR_FIRST_CONSTRAINT_WORDS
-        (case-insensitive).
+        True if any constraint, after remove_existing_mr_results, contains
+        a word of MR_FIRST_CONSTRAINT_WORDS (case-insensitive).
     """
     for c in constraints or []:
         if not isinstance(c, str):
             continue
-        c_lower = c.lower()
+        c_lower = remove_existing_mr_results(c)
         if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS):
             return True
     return False

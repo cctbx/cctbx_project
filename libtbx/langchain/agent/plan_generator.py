@@ -397,8 +397,19 @@ def _build_context(data_characteristics=None,
   # Model placement from advice: if user says
   # "refine", "fit ligand", etc. WITHOUT mentioning
   # "molecular replacement", "phaser", "solve", etc.,
-  # the model is already placed.
-  _mr_keywords = (
+  # the model is already placed.  Phrases naming an MR
+  # result already obtained ("refine the molecular
+  # replacement solution") are removed before the MR
+  # words are looked for.
+  try:
+    from libtbx.langchain.agent.placement_checker import (
+      constraints_ask_for_mr, remove_existing_mr_results,
+      MR_PROGRAM_WORDS)
+  except ImportError:
+    from agent.placement_checker import (
+      constraints_ask_for_mr, remove_existing_mr_results,
+      MR_PROGRAM_WORDS)
+  _mr_keywords = MR_PROGRAM_WORDS + (
     "molecular replacement", "phaser", "solve",
     "mr ", "autosol", "predict",
     "sad ", "sad,", "mad ", "mad,",
@@ -418,11 +429,17 @@ def _build_context(data_characteristics=None,
     "just refine", "only refine",
     "further refine", "continue refin",
   )
-  _mentions_mr = any(w in advice for w in _mr_keywords)
+  _advice_for_mr = remove_existing_mr_results(advice)
+  _mentions_mr = any(w in _advice_for_mr for w in _mr_keywords)
   _mentions_placed = any(
     w in advice for w in _placed_keywords
   )
-  if _mentions_placed and not _mentions_mr:
+  # MR comes first when the advice or the directive constraints ask for
+  # it; refinement or rebuilding words then name later steps.
+  d = directives or {}
+  _d_constraints = d.get("constraints", [])
+  _mr_first = _mentions_mr or constraints_ask_for_mr(_d_constraints)
+  if _mentions_placed and not _mr_first:
     ctx["model_is_placed"] = True
 
   # Polder override (v115.05): polder ALWAYS implies
@@ -444,22 +461,18 @@ def _build_context(data_characteristics=None,
     "rebuild", "re-build", "autobuild", "auto-build",
     "build the model", "model building", "model rebuilding",
   )
+  # When MR comes first, rebuilding is a later step: keep the intent but
+  # do not mark the model as placed.
   if any(w in advice for w in _rebuild_keywords):
-    ctx["model_is_placed"] = True
     ctx["wants_rebuild"] = True
+    if not _mr_first:
+      ctx["model_is_placed"] = True
 
   # Also check directives for placement signals.  Constraints that also
   # ask for MR ("After molecular replacement, refine the placed model")
   # name refinement as a later step, so they do not mean the model is
   # placed (the same test as workflow_engine._has_placed_model).
-  d = directives or {}
-  _d_constraints = d.get("constraints", [])
-  try:
-    from libtbx.langchain.agent.placement_checker import (
-      constraints_ask_for_mr)
-  except ImportError:
-    from agent.placement_checker import constraints_ask_for_mr
-  if not constraints_ask_for_mr(_d_constraints):
+  if not _mr_first:
     for c in _d_constraints:
       c_lower = (c.lower()
                  if isinstance(c, str) else "")
@@ -476,8 +489,9 @@ def _build_context(data_characteristics=None,
     c_lower = (c.lower()
                if isinstance(c, str) else "")
     if any(w in c_lower for w in _rebuild_keywords):
-      ctx["model_is_placed"] = True
       ctx["wants_rebuild"] = True
+      if not _mr_first:
+        ctx["model_is_placed"] = True
       break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})

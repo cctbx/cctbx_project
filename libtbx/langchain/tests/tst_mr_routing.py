@@ -12,6 +12,7 @@ dummy files, so they need no LLM and no data.
 Run with: libtbx.python tests/tst_mr_routing.py
 """
 
+import json
 import os
 import shutil
 import sys
@@ -337,15 +338,15 @@ def _write(d, name):
 
 
 def _run_pipeline(session_info, user_advice="", history=None, extra=(),
-                  directives=None):
+                  directives=None,
+                  models=("beta_processed.pdb", "blip_processed.pdb")):
   from agent import graph_nodes as gn
   saved = gn.USE_RULES_SELECTOR
   gn.set_rules_only_mode(True)
   d = tempfile.mkdtemp()
   try:
     files = [_write(d, n) for n in
-             ("beta_blip.mtz", "beta_processed.pdb", "blip_processed.pdb")
-             + tuple(extra)]
+             ("beta_blip.mtz",) + tuple(models) + tuple(extra)]
     if history is None:
       history = []
     history = [{"cycle_number": 1, "program": "phenix.xtriage",
@@ -748,6 +749,103 @@ def test_round11_negated_prefer_and_picard_directives():
       "constraints": ["then refine the model"]})
     assert_not_in("after_program", d.get("stop_conditions") or {}, prog)
   assert_in("picard", _program_name_variants(PICARD))
+
+
+# Live run 2026-12-06 (beta-blip, anthropic, run 2): the user's advice,
+# the LLM's complete rewrite of it (which names Phaser only as an example
+# and mentions later "model rebuilding") and the directives.
+def _live_run():
+  path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "live_mr_run_2026_12_06.json")
+  with open(path, encoding="utf-8") as f:
+    return json.load(f)
+
+
+_LIVE_RUN = _live_run()
+_RAW_ADVICE = _LIVE_RUN["raw_advice"]
+_REWRITTEN_ADVICE = _LIVE_RUN["processed_advice"]
+_LIVE_DIRECTIVES = _LIVE_RUN["directives"]
+
+
+def test_routing_reads_the_users_own_advice():
+  """The MR choice comes from the user's own words (raw_user_advice,
+  protocol v10), not from the LLM's rewrite of them."""
+  # the rewrite alone reads as a Phaser request (the bug in the live run)
+  assert_equal(mr_routing.advice_choice(_REWRITTEN_ADVICE), PHASER)
+  info = dict(CAPABLE, user_advice=_REWRITTEN_ADVICE,
+              raw_user_advice=_RAW_ADVICE)
+  assert_equal(mr_routing.routing_advice(info), _RAW_ADVICE)
+  assert_equal(mr_routing.mr_program(info), PICARD)
+  # the user's own request for Phaser is still honoured
+  info = dict(CAPABLE, user_advice=_REWRITTEN_ADVICE,
+              raw_user_advice="Solve it with phenix.phaser")
+  assert_equal(mr_routing.mr_program(info), PHASER)
+  # a client that does not send raw_user_advice: the rewrite, as before
+  info = dict(CAPABLE, user_advice=_REWRITTEN_ADVICE)
+  assert_equal(mr_routing.mr_program(info), PHASER)
+  # the field crosses the client/server boundary and defaults to ""
+  from agent import contract
+  assert_equal(contract.normalize_session_info({})["raw_user_advice"], "")
+  from agent.api_client import build_session_state
+  st = build_session_state({"raw_user_advice": _RAW_ADVICE})
+  assert_equal(st.get("raw_user_advice"), _RAW_ADVICE)
+  assert_not_in("raw_user_advice", build_session_state({}))
+  # the whole PERCEIVE -> BUILD path
+  state, valid = _run_pipeline(dict(CAPABLE, raw_user_advice=_RAW_ADVICE),
+                               user_advice=_REWRITTEN_ADVICE)
+  assert_in(PICARD, valid)
+  assert_not_in(PHASER, valid)
+  assert_true(state["command"].startswith("phenix.voyager.picard "),
+              state.get("command"))
+  state, valid = _run_pipeline(dict(CAPABLE),
+                               user_advice=_REWRITTEN_ADVICE)
+  assert_in(PHASER, valid)
+  # the same with the run's directives and its plain file names
+  state, valid = _run_pipeline(dict(CAPABLE, raw_user_advice=_RAW_ADVICE),
+                               user_advice=_REWRITTEN_ADVICE,
+                               directives=_LIVE_DIRECTIVES,
+                               models=("beta.pdb", "blip.pdb"))
+  assert_true(state["command"].split()[0] in (
+    "phenix.voyager.picard", "phenix.model_vs_data"), state.get("command"))
+  assert_not_in("phenix.refine", valid)
+  assert_not_in(PHASER, valid)
+
+
+def test_pipeline_mr_first_advice_with_plain_names():
+  """Advice that asks for picard or Voyager before refinement is not read
+  as refinement of a placed model (plain beta.pdb/blip.pdb names, so no
+  name hints placement).  Advice that names an MR result already obtained
+  still means refinement."""
+  cases = [(advice, [advice]) for advice in (
+    "Run picard, then refine the placed model",
+    "Use Voyager to place the models, then refine",
+    "Find the molecular replacement solution with the beta and blip "
+    "models, then refine",
+    "After the model is placed by Phaser, refine it",
+    "Refine the model after MR placement",
+    "Refine the model after Phaser placement")]
+  # refinement advice while a constraint asks for MR first
+  cases.append(("Refine the model", ["Place beta and blip with picard first"]))
+  for advice, constraints in cases:
+    state, valid = _run_pipeline(
+      dict(CAPABLE), user_advice=advice,
+      directives={"constraints": constraints},
+      models=("beta.pdb", "blip.pdb"))
+    # placement is not taken as given: picard runs, or the placement probe
+    # runs first (these models have no cell), never refinement
+    assert_true(state["command"].split()[0] in (
+      "phenix.voyager.picard", "phenix.model_vs_data"),
+                (advice, state.get("command"), valid))
+    assert_not_in("phenix.refine", valid, advice)
+  for advice in ("Refine the molecular replacement solution",
+                 "Refine the Voyager MR solution"):
+    state, valid = _run_pipeline(
+      dict(CAPABLE), user_advice=advice,
+      directives={"constraints": [advice]},
+      models=("beta.pdb", "blip.pdb"))
+    assert_not_in(PICARD, valid, advice)
+    assert_true(state["command"].startswith("phenix.refine "),
+                (advice, state.get("command"), valid))
 
 
 def run_all_tests():

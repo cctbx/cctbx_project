@@ -16,6 +16,13 @@ screens its own solutions.
   A client that stages and reads picard declares `"voyager_mr"`.  The
   protocol version cannot gate this: a client may be newer than the
   server's protocol and still lack the code.
+- Protocol v10 also adds `raw_user_advice` (str, default `""`): the
+  user's advice before the LLM rewrites it.  The choice between Phaser
+  and picard is read from it (`mr_routing.routing_advice`), and the
+  client's explicit-request check reads it too: the rewrite may name
+  phenix.phaser only as an example ("for example with phenix.phaser"),
+  which made a live run use Phaser.  Without the field, the rewritten
+  advice is read as before.
 - `agent/mr_routing.py` keeps exactly one of picard and Phaser in every
   program list.  It is applied at the end of PERCEIVE (after workflow,
   directive, explicit-program and plan-stage injection), to a
@@ -148,9 +155,47 @@ the values above.
   is then tried too), cell tolerances, picard's own refinement (off), and
   the STOPWIZARD check interval.
 
+### Fixed after the live test
+
+- `plan_generator` read "refine" in any directive constraint as a placed
+  model, so "After molecular replacement, refine the placed model"
+  chose the refine-only plan and MR never ran.  It now uses the workflow
+  engine's MR test, shared as
+  `placement_checker.constraints_ask_for_mr` (which also knows picard and
+  voyager).
+- The MR choice reads the user's own advice (`raw_user_advice`, above).
+- The advice heuristics (`plan_generator`, `workflow_engine`, and the
+  ligand rule in `directive_extractor`) did not count picard or Voyager
+  as MR, so "Run picard, then refine" was read as a placed model.  They
+  now add `placement_checker.MR_PROGRAM_WORDS`, and the engine's
+  advice check, like the plan generator's, also gives way to constraints
+  that ask for MR first.
+- Rebuilding words ("model rebuilding" in the run-2 rewrite) marked the
+  model as placed even when MR was asked for.  In `plan_generator` MR
+  now comes first when the advice or the constraints ask for it; the
+  rebuilding intent is kept, and refinement or rebuilding words then do
+  not mark the model as placed.
+- Phrases that name an MR result already obtained, right after a verb that
+  acts on it ("Refine the molecular replacement solution", "fit ATP into
+  the Voyager MR solution", "refine the model placed by Phaser"; verbs in
+  `placement_checker.MR_RESULT_VERBS`), are removed before MR words are
+  looked for (`remove_existing_mr_results`), so such requests stay
+  refinement only.  "Find the molecular replacement solution", "after
+  the model is placed by Phaser" and "refine the model after MR
+  placement" (words in `MR_RESULT_GAP_STOP_WORDS` end a match) still ask
+  for MR.
+- Client (phenix `ai_agent._detect_explicit_program_request`): when the
+  advice names phenix.phaser but Phaser is not chosen, only picard can be
+  the explicit program, so a later step the rewrite names ("refinement
+  with phenix.refine") no longer skips MR.
+
 ### Tests
 
-`tests/tst_mr_routing.py` (cctbx, 31 tests);
+`tests/tst_mr_routing.py` (cctbx, 33 tests; run 2's advice and
+directives in `tests/live_mr_run_2026_12_06.json`);
+`tests/tst_plan_generator.py` (MR-then-refine constraints, MR-first advice,
+refinement of an existing MR result); `tests/tst_fix_verification.py`
+(source check follows the new MR-first test);
 `tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
 `phenix_regression/ai_tools/tst_picard_support.py`.
 

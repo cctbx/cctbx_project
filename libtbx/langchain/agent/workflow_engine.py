@@ -315,6 +315,8 @@ class WorkflowEngine:
                         "directives": directives,
                         "user_advice": (session_info or {}).get(
                             "user_advice") or "",
+                        "raw_user_advice": (session_info or {}).get(
+                            "raw_user_advice") or "",
                     })
                     _mr_skip_ignored = set(
                         p for p in (_mrr.PHASER, _mrr.PICARD) if p != _routed)
@@ -400,7 +402,21 @@ class WorkflowEngine:
                 "user_advice", "")
         ).lower()
         if _raw_advice and not _user_asserts_placed:
-            _mr_kw = (
+            # Phrases naming an MR result already obtained ("refine the
+            # molecular replacement solution") are removed before the MR
+            # words are looked for; picard and voyager are MR words.
+            # Constraints that ask for MR first also block the inference,
+            # as in plan_generator._build_context.
+            try:
+                from libtbx.langchain.agent.placement_checker import (
+                    remove_existing_mr_results, MR_PROGRAM_WORDS,
+                    constraints_ask_for_mr)
+            except ImportError:
+                from agent.placement_checker import (
+                    remove_existing_mr_results, MR_PROGRAM_WORDS,
+                    constraints_ask_for_mr)
+            _advice_for_mr = remove_existing_mr_results(_raw_advice)
+            _mr_kw = MR_PROGRAM_WORDS + (
                 "molecular replacement", "phaser",
                 "solve", "mr ", "autosol", "predict",
                 "sad ", "sad,", "mad ", "mad,",
@@ -423,9 +439,10 @@ class WorkflowEngine:
                 "just refine", "only refine",
                 "further refine", "continue refin",
             )
-            _advice_says_mr = any(
-                kw in _raw_advice for kw in _mr_kw
-            )
+            _advice_says_mr = (
+                any(kw in _advice_for_mr for kw in _mr_kw)
+                or constraints_ask_for_mr(
+                    (directives or {}).get("constraints")))
             _advice_says_placed = any(
                 kw in _raw_advice
                 for kw in _placed_kw

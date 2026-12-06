@@ -117,7 +117,7 @@ def run(verbose=False):
     has_override = False
     # Look for the pattern: if "polder" in advice → model_is_placed = True
     # This must appear AFTER the _mentions_mr/_mentions_placed check
-    idx_mr_check = src_pg.find("_mentions_placed and not _mentions_mr")
+    idx_mr_check = src_pg.find("_mentions_placed and not _mr_first")
     if idx_mr_check >= 0:
         after_check = src_pg[idx_mr_check:]
         # The override should set model_is_placed when polder is in advice
