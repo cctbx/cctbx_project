@@ -106,9 +106,9 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
   indices = indices[np.argsort(lengths)]
 
   # Pool: vectors that could become no longer than one of the three current
-  # successive minima w1, w2, w3. The third successive minimum of any
-  # perturbed lattice is no longer than the longest of the perturbed w1, w2,
-  # w3, so no other vector can be a, b or c.
+  # successive minima (rows 0, i2, i3 of the length-sorted `indices`). The
+  # third successive minimum of any perturbed lattice is no longer than the
+  # longest of the perturbed three, so no other vector can be a, b or c.
   i2 = np.cross(indices[0], indices).any(axis=1).argmax()
   i3 = (indices @ np.cross(indices[0], indices[i2]) != 0).argmax()
   pool = np.zeros(len(indices), dtype=bool)
@@ -125,13 +125,13 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
     return np.flatnonzero(in_class & shorter[:, in_class].all(axis=1))
 
   results = []
-  for a in candidates(np.ones(len(indices), dtype=bool)):
-    for b in candidates(np.cross(indices[a], indices).any(axis=1)):
-      normal = np.cross(indices[a], indices[b])
-      for c in candidates(indices @ normal != 0):
-        if indices[c] @ normal != 1:  # not right-handed (or not unimodular)
+  for ia in candidates(np.ones(len(indices), dtype=bool)):
+    for ib in candidates(np.cross(indices[ia], indices).any(axis=1)):
+      normal = np.cross(indices[ia], indices[ib])
+      for ic in candidates(indices @ normal != 0):
+        if indices[ic] @ normal != 1:  # not right-handed (or not unimodular)
           continue
-        P = np.column_stack([indices[a], indices[b], indices[c]])
+        P = np.column_stack([indices[ia], indices[ib], indices[ic]])
         results.append({
           'P': P,
           'cell': _cell_in_basis(cell, P),
