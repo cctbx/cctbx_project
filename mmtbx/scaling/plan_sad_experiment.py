@@ -10,10 +10,12 @@ from six.moves import zip
 from six.moves import range
 
 def get_vol_per_residue(chain_type='PROTEIN'):
+  # Volumes as in segment_and_split_map and AutoSol: 110 Da x 1.23 per
+  #   amino acid, 330 Da x 1.15 per nucleotide
   if chain_type=='PROTEIN':
     vol_per_residue=135.3
   else:
-    vol_per_residue=495.
+    vol_per_residue=379.5
   return vol_per_residue
 
 def get_atoms_per_residue(chain_type='PROTEIN'):
@@ -367,8 +369,11 @@ def get_residues_and_ha(seq_file=None,atom_type=None,
     return n_aa,number_of_sites,number_of_s,solvent_fraction,ncs_copies
 
 def get_disorder_parameter(ideal_cc_anom=None):
-  if not ideal_cc_anom:
+  if ideal_cc_anom is None:
     return 0.  #
+  elif not (0 < ideal_cc_anom <= 1):
+    raise Sorry("ideal_cc_anom=%s: must be greater than 0 and at most 1" %(
+      ideal_cc_anom))
   else:
     # E=1+Q; ideal_cc_anom=1/sqrt(E) -> Q=1/ideal_cc_anom**2 - 1
     cc2=ideal_cc_anom**2
@@ -910,7 +915,8 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
       f_ratio=ratio_mean_f_to_rms_f(dmin,b_value_anomalous)
 
       nrefl=get_nrefl(i_obs=i_obs,
-         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction)
+         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction,
+         chain_type=chain_type)
 
       # identify rms(sigF)/rms(F) necessary to get target_s_ano with this
       # many reflections, sites, atoms, f" value
