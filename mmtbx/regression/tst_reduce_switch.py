@@ -736,6 +736,123 @@ def test_metal_contact_symmetry():
   assert nh2(input_crystal_symmetry=None) == []
   print("test_metal_contact_symmetry OK")
 
+def test_clashscore2_places_h_with_reduce2_defaults():
+  """The probe2 scope clashscore2 is given is for scoring contacts; placing H must
+  use reduce2's own probe defaults, whatever they are."""
+  from mmtbx.validation import clashscore2
+  import mmtbx.hydrogens
+  import mmtbx.probe.Helpers
+  import iotbx.phil
+  scoring = iotbx.phil.parse(mmtbx.probe.Helpers.probe_phil_parameters).extract().probe
+  scoring.bump_weight = 1.234
+  seen = []
+  real = mmtbx.hydrogens.place_and_optimize_hydrogens
+  def spy(*args, **kwargs):
+    seen.append(kwargs.get("probe_phil"))
+    return real(*args, **kwargs)
+  mmtbx.hydrogens.place_and_optimize_hydrogens = spy
+  try:
+    clashscore2.check_and_add_hydrogen(
+      probe_parameters=scoring, data_manager_model=model_from_str(pdb_str),
+      keep_hydrogens=False, log=null_out())
+  finally:
+    mmtbx.hydrogens.place_and_optimize_hydrogens = real
+  assert len(seen) == 1
+  fields = lambda scope: {k: v for k, v in vars(scope).items() if not k.startswith("_")}
+  used = seen[0] if seen[0] is not None else reduce_switch.default_probe_phil()
+  assert fields(used) == fields(reduce_switch.default_probe_phil()), fields(used)
+  print("test_clashscore2_places_h_with_reduce2_defaults OK")
+
+def test_clashscore2_his_protonation_without_flips():
+  """clashscore2 passes optimize_his_protonation through: with do_flips=False it
+  picks each His protonation and flips nothing. Default keeps H on both ring N."""
+  from mmtbx.validation import clashscore2
+  s = _his_fragment_str()
+  for optimize, expected in ((False, dict((c, "HD1+HE2") for c in "ABCD")),
+      (True, {"A": "HD1", "B": "HE2", "C": "HD1+HE2", "D": "HD1"})):
+    model, _ = clashscore2.check_and_add_hydrogen(
+      probe_parameters=reduce_switch.default_probe_phil(),
+      data_manager_model=model_from_str(s), keep_hydrogens=False, do_flips=False,
+      optimize_his_protonation=optimize, log=null_out())
+    ring_h, shift = _ring_h_and_heavy_shift(model, model_from_str(s))
+    assert ring_h == expected, (optimize, ring_h)
+    assert shift < 1.e-3, shift
+  print("test_clashscore2_his_protonation_without_flips OK")
+
+def test_clashscore2_places_h_as_reduce2_with_its_options():
+  """With optimize_his_protonation, metal_bound_amines_as_nh2 and
+  include_symmetric_copies, clashscore2 places the H that mmtbx.reduce2 writes
+  by default: a Ser HG turned to an Asp of a symmetry mate, a metal-bound Lys NZ
+  as NH2. Without them neither happens."""
+  import os
+  import iotbx.pdb
+  from iotbx.cli_parser import run_program
+  from iotbx.data_manager import DataManager
+  from mmtbx.programs import reduce2
+  from mmtbx.validation import clashscore2
+  from mmtbx.regression import tst_reduce2_symmetry_copies as tsc
+  from mmtbx.regression.reduce2_metal_amine_utils import pdb_lys_cd
+  def atoms(h):
+    return dict(((a.parent().parent().parent().id, a.parent().parent().resseq_as_int(),
+                  a.name.strip()), a.xyz) for a in h.atoms())
+  def by_clashscore2(s, **options):
+    dm = DataManager(["model"])
+    dm.process_model_str("in.pdb", s)
+    cs = clashscore2.clashscore2(probe_parameters=reduce_switch.default_probe_phil(),
+      data_manager=dm, keep_hydrogens=False, out=null_out(), **options)
+    return cs.hydrogenated_model
+  options = dict(optimize_his_protonation=True, metal_bound_amines_as_nh2=True,
+                 include_symmetric_copies=True)
+  for name, s in (("ser_asp", tsc.ser_asp_str), ("lys_cd", pdb_lys_cd)):
+    fn, out = "tst_cs2_as_reduce2_%s.pdb" % name, "tst_cs2_as_reduce2_%sH.pdb" % name
+    with open(fn, "w") as f:
+      f.write(s)
+    if os.path.exists(out): os.remove(out)
+    run_program(program_class=reduce2.Program, logger=null_out(),
+      args=[fn, "output.filename=" + out, "overwrite=True"])
+    program_h = iotbx.pdb.input(out).construct_hierarchy()
+    program = atoms(program_h)
+    model = by_clashscore2(s, **options)
+    library = atoms(model.get_hierarchy())
+    assert sorted(library) == sorted(program), (name, sorted(set(library) ^ set(program)))
+    moved = [k for k in library if max(abs(x - y) for x, y in zip(library[k], program[k])) > 0.01]
+    assert not moved, (name, moved)
+  default = by_clashscore2(tsc.ser_asp_str)
+  assert _hg_to_asp(default) > 2.5, _hg_to_asp(default)
+  # A model interpreted first has lost its input and has a box if it had no
+  # cell: copies come only from the symmetry the caller passes, never a box.
+  def interpreted(s):
+    dm = DataManager(["model"])
+    dm.process_model_str("in.pdb", s)
+    cs = dm.get_model().get_model_input().crystal_symmetry()
+    dm.get_model().process(make_restraints=True)
+    return dm, cs
+  for passed in (False, True):
+    dm, cs = interpreted(tsc.ser_asp_str)
+    model = clashscore2.clashscore2(probe_parameters=reduce_switch.default_probe_phil(),
+      data_manager=dm, keep_hydrogens=False, out=null_out(), include_symmetric_copies=True,
+      crystal_symmetry=cs if passed else None).hydrogenated_model
+    assert (_hg_to_asp(model) < 2.0) == passed, (passed, _hg_to_asp(model))
+  import mmtbx.hydrogens
+  seen = []
+  real = mmtbx.hydrogens.place_and_optimize_hydrogens
+  def spy(*args, **kwargs):
+    seen.append(kwargs.get("crystal_symmetry"))
+    return real(*args, **kwargs)
+  mmtbx.hydrogens.place_and_optimize_hydrogens = spy
+  try:
+    no_cell = "".join(l + "\n" for l in tsc.ser_asp_str.splitlines() if l.startswith("ATOM"))
+    dm, cs = interpreted(no_cell + "END\n")
+    clashscore2.clashscore2(probe_parameters=reduce_switch.default_probe_phil(),
+      data_manager=dm, keep_hydrogens=False, out=null_out(), include_symmetric_copies=True)
+  finally:
+    mmtbx.hydrogens.place_and_optimize_hydrogens = real
+  assert seen == [None], seen
+  default = by_clashscore2(pdb_lys_cd)
+  nz_h = [a for a in default.get_hierarchy().atoms() if a.name.strip().startswith("HZ")]
+  assert len(nz_h) == 3, len(nz_h)
+  print("test_clashscore2_places_h_as_reduce2_with_its_options OK")
+
 if __name__ == "__main__":
   test_adds_hydrogens()
   test_dispatcher_explicit_reduce2()
@@ -760,4 +877,7 @@ if __name__ == "__main__":
   test_flips_from_final_model()
   test_ion_lock_without_flips()
   test_metal_contact_symmetry()
+  test_clashscore2_places_h_with_reduce2_defaults()
+  test_clashscore2_his_protonation_without_flips()
+  test_clashscore2_places_h_as_reduce2_with_its_options()
   print("OK")

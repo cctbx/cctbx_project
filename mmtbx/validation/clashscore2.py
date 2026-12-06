@@ -183,6 +183,10 @@ class clashscore2(validation):
       save_probe_output=False,
       ignore_missing_restraints=False,
       keep_processed_model=False,
+      optimize_his_protonation=False,
+      metal_bound_amines_as_nh2=False,
+      include_symmetric_copies=False,
+      crystal_symmetry=None,
       out=sys.stdout):
     validation.__init__(self)
     self.b_factor_cutoff = b_factor_cutoff
@@ -214,6 +218,19 @@ class clashscore2(validation):
     from mmtbx.validation import utils
 
     data_manager_model = data_manager.get_model()
+    # Copies need the input's own symmetry. Interpreting a model without a cell,
+    # here or by the caller, boxes it and drops its input, and a box is not a
+    # lattice: an interpreted model without crystal_symmetry gets no copies.
+    symmetry_for_copies = None
+    if include_symmetric_copies:
+      model_input = data_manager_model.get_model_input()
+      if crystal_symmetry is not None:
+        symmetry_for_copies = crystal_symmetry
+      elif model_input is not None:
+        symmetry_for_copies = model_input.crystal_symmetry()
+      elif not data_manager_model.processed():
+        from mmtbx.hydrogens import reduce_hydrogen
+        symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(data_manager_model)
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
     data_manager_model.add_crystal_symmetry_if_necessary()
 
@@ -227,6 +244,9 @@ class clashscore2(validation):
       keep_hydrogens=keep_hydrogens,
       do_flips = do_flips,
       ignore_missing_restraints=ignore_missing_restraints,
+      optimize_his_protonation=optimize_his_protonation,
+      metal_bound_amines_as_nh2=metal_bound_amines_as_nh2,
+      crystal_symmetry=symmetry_for_copies,
       log=out)
 
     # Save the hydrogenated model for downstream use (e.g. kinemage generation)
@@ -895,12 +915,17 @@ def check_and_add_hydrogen(
         do_flips=False,
         ignore_missing_restraints=False,
         log=None,
-        stop_for_unknowns=True):
+        stop_for_unknowns=True,
+        optimize_his_protonation=False,
+        metal_bound_amines_as_nh2=False,
+        crystal_symmetry=None):
   """
   If no hydrogens present, force addition for clashscore calculation.
   Use REDUCE to add the hydrogen atoms.
 
   Args:
+    probe_parameters : the caller's probe2 scope, for contact scoring only. H are
+      placed with reduce2's own probe defaults, whose weights differ from probe2's.
     data_manager_model : Model from the data_manager
     nuclear (bool): When True use nuclear cloud x-H distances and vdW radii,
       otherwise use electron cloud x-H distances and vdW radii
@@ -914,13 +939,20 @@ def check_and_add_hydrogen(
       hydrogens added, and the rest of the model is still analyzed. This also
       relaxes stop_for_unknowns for the re-process step, since a residue with no
       restraints necessarily leaves atoms with unknown energy types.
+    optimize_his_protonation (bool): with do_flips=False, still choose each His
+      ring protonation in its deposited orientation instead of putting H on both
+      ring N. No effect when do_flips=True.
+    metal_bound_amines_as_nh2 (bool): place an NH3+ bound to a metal as NH2, as
+      reduce2 does by default.
+    crystal_symmetry: the input's own symmetry (before any box), so that H
+      orientations and flips account for crystal contacts, as reduce2 does by
+      default. None: no symmetry copies.
 
   Returns:
     (model): Model with hydrogens added
     (bool): True when the model was modified/replaced
   """
   if not log: log = sys.stdout
-  assert probe_parameters
   assert data_manager_model
   if keep_hydrogens:
     elements = data_manager_model.get_hierarchy().atoms().extract_element()
@@ -953,7 +985,7 @@ def check_and_add_hydrogen(
       do_flips        = do_flips,
       nuclear         = nuclear,
       keep_existing_H = False,
-      probe_phil      = probe_parameters,
+      # No probe_phil: placement follows reduce2's defaults, wherever they move.
       # Best-effort mode has to open both gates: raise_on_missing covers the
       # "no restraints for this residue" check, and stop_for_unknowns covers the
       # unknown-atom-type check in the re-process that follows. Relaxing only the
@@ -961,6 +993,9 @@ def check_and_add_hydrogen(
       # by mmtbx/programs/validate_ligands.py.
       stop_for_unknowns = stop_for_unknowns and not ignore_missing_restraints,
       raise_on_missing = not ignore_missing_restraints,
+      optimize_his_protonation = optimize_his_protonation,
+      metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2,
+      crystal_symmetry = crystal_symmetry,
       log             = log)
     return data_manager_model, True
   else:
