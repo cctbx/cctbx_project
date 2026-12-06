@@ -510,6 +510,8 @@ def process_predicted_model(
            p.b_value_field_is))
       elif p.keep_all_if_no_residues_obtained:
         keep_all = True
+        # every residue is kept: the filtering selection (empty) is not used
+        selection_for_b_factor_filtering_no_chain_id = None
         print("Keeping everything as no residues obtained after filtering",
            file = log)
       else:
@@ -733,9 +735,14 @@ def split_model_by_chainid(m, chainid_list,
          get_selection_string_from_model
       selection_for_working = get_selection_string_from_model(model = m1a,
         skip_chain_id = True)
-      full_selection = "(%s) and (%s)" %(
-        selection_for_b_factor_filtering_no_chain_id,
-         selection_for_working)
+      if selection_for_b_factor_filtering_no_chain_id is None:
+        # no filtering selection (filtering off, or everything kept after
+        #  it kept nothing): every atom of this domain is marked
+        full_selection = selection_for_working
+      else:
+        full_selection = "(%s) and (%s)" %(
+          selection_for_b_factor_filtering_no_chain_id,
+           selection_for_working)
 
       m1 = full_model.deep_copy()
       ph1 = m1.get_hierarchy()
@@ -1208,10 +1215,12 @@ def get_residues_present_list(m):
 
 def replace_numbers(section, unique_numbers, new_numbers):
   s = flex.int(section)
+  result = s.deep_copy()
   for old,new in zip(unique_numbers, new_numbers):
+    # select on the original labels: a new label may equal an old one
     sel = (s == old)
-    s.set_selected(sel, new)
-  return list(s)
+    result.set_selected(sel, new)
+  return list(result)
 
 def get_new_numbers(unique_numbers, used_numbers, keep_zeros = True):
   if used_numbers:
@@ -1220,13 +1229,15 @@ def get_new_numbers(unique_numbers, used_numbers, keep_zeros = True):
     max_n = 0
   new_numbers = []
   for i in unique_numbers:
+    # one number per label; label 0 is kept even if already used
     if keep_zeros and i == 0:
       if not 0 in used_numbers:
         used_numbers.append(i)
       new_numbers.append(i)
-    if not i in used_numbers:
+    elif not i in used_numbers:
       used_numbers.append(i)
       new_numbers.append(i)
+      max_n = max(max_n, i)
     else:
       max_n = max_n + 1
       used_numbers.append(max_n)
@@ -1344,7 +1355,9 @@ def values_overlap(v1,v2):
 def get_residue_ranges_for_chunks(model = None,
      first_resno = None, last_resno = None,
      chunk_size = None, overlap_size = None):
-  resno_list = list(range(first_resno, last_resno+1))
+  # Residues present, so that every chunk has residues and neighbouring
+  #  chunks share residues
+  resno_list = get_residues_present_list(model)
 
   chunks = []
   while resno_list:

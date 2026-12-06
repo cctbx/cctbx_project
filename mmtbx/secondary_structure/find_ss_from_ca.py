@@ -4258,6 +4258,9 @@ class find_secondary_structure:
 
     local_params=deepcopy(self.params)
     local_params.find_ss_structure.ss_by_chain=False
+    # No records file from the analyses of single chains; the combined
+    #   annotation of all chains is written at the end
+    local_params.output_files.pdb_records_file=None
     if self.params.control.verbose:
       local_out=self.out
     else:
@@ -4356,7 +4359,9 @@ class find_secondary_structure:
     print(80*"=", file=self.out)
     print("\nFinal annotation and selections", file=self.out)
     print(80*"=", file=self.out)
-    self.show_summary(out=self.out)
+    self.show_summary(
+      pdb_records_file=self.params.output_files.pdb_records_file,
+      out=self.out)
 
 
 
