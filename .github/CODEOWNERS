@@ -1,5 +1,5 @@
-/libtbx                                         @bkpoon @olegsobolev
-/libtbx/langchain                               @terwill
+/libtbx/                                        @bkpoon @olegsobolev
+/libtbx/langchain/                              @terwill
 
 # Reduce2, hydrogen placement, and riding hydrogens
 /mmtbx/reduce/                                  @dcliebschner
@@ -56,16 +56,16 @@
 /mmtbx/**/nonbonded_overlaps.py                 @dcliebschner
 
 # DataManager
-/iotbx/data_manager                             @bkpoon
-/iotbx/file_io                                  @bkpoon
+/iotbx/data_manager/                            @bkpoon
+/iotbx/file_io/                                 @bkpoon
 
 # GUI
-/qttbx                                          @bkpoon
-/wxtbx                                          @bkpoon
+/qttbx/                                         @bkpoon
+/wxtbx/                                         @bkpoon
 
 # CIF parsers
-/xcif                                           @olegsobolev
-/ucif                                           @olegsobolev
+/xcif/                                          @olegsobolev
+/ucif/                                          @olegsobolev
 
 # Model input/output: PDB and mmCIF readers/writers, hierarchy
 /iotbx/pdb/                                     @olegsobolev
