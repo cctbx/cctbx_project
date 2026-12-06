@@ -736,6 +736,15 @@ ATOM  60  CA . VAL  C   26  ?  -12.16900  22.54800  -4.78000  1.000   8.45988  C
     assert any(err_message == m or err_message.endswith(": " + m)
                for m in accepted), "got: %r" % err_message
   else: raise Exception_expected
+  # a data block without a name, as Coot writes it
+  from libtbx.utils import Sorry
+  f = open_tmp_file(suffix="no_name.cif")
+  f.write("data_\n_cell.length_a 10\n")
+  f.close()
+  try: pdb_inp = pdb.input(file_name=f.name, source_info=None)
+  except Sorry as e:
+    assert "data block without a name" in str(e), str(e)
+  else: raise Exception_expected
 
 def exercise_extract_authors():
   pdb_in = """
