@@ -1,6 +1,6 @@
 """
 A rotatable H on a shared atom whose bonded partner carries altlocs: TYR
-with OH in the blank atom group and CZ under A and B (reduce2 qmready
+with OH in the blank atom group and CZ under A and B (phenix.qmready
 makes this shape when it borrows OH between the conformers, mmtbx.reduce2
 with 1PWM or 1R6J; deposited models have it too). place_hydrogens adds
 HH to A and to B at a bogus position; exclude_H_on_esterified_O used to see

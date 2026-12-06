@@ -1990,7 +1990,8 @@ class Optimizer(object):
 
   def _HisReport(self, mi, cases, st, out, run):
     """Per His: decision text and category (fixed, metal, cost, rejected,
-    restored, unchanged, changed; from the structure, for the qmready hint); the
+    restored, unchanged, changed; from the structure, for the phenix.qmready
+    hint); the
     model record for getHisCharges()."""
     lines = []
     for c in cases:

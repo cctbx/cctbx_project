@@ -2,8 +2,8 @@
 Tests for mmtbx.hydrogens.xh_mapper.
 
 The model is ARG 3 (truncated at CB, so it has the cap HCG at occupancy 0)
-and SER 4 with OXT, plus a water, hydrogenated by mmtbx.reduce2
-qmready=true capping=true. SER 4 OG and HG are split into altlocs A and B
+and SER 4 with OXT, plus a water, hydrogenated by
+phenix.qmready capping=true. SER 4 OG and HG are split into altlocs A and B
 (occupancy 0.5, B displaced by 0.3 A) and the backbone amide H of SER 4 is
 renamed D (element D).
 """

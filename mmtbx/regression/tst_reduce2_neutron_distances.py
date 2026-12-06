@@ -3,6 +3,7 @@ approach and mode"""
 from __future__ import absolute_import, division, print_function
 import iotbx.pdb
 from libtbx.test_utils import approx_equal
+from mmtbx.programs import qmready
 from mmtbx.reduce import Optimizers
 from mmtbx.regression.model.tst_model_idealize_h_riding_water import \
   pdb_water, hoh_cif_096, make_model, check_oh
@@ -51,8 +52,8 @@ def test_neutron_optimize():
 def test_qmready():
   # 9b: also explicit neutron_option=none
   fn, log, description = run_reduce2("tst_r2n_distances_qmready", pdb_1yjp,
-    ["qmready=True", "neutron_option=none"])
-  assert "qmready=True: use_neutron_distances set to True" in log
+    ["neutron_option=none"], program_class=qmready.Program)
+  assert "phenix.qmready: use_neutron_distances set to True" in log
   check_bond_lengths(fn, use_neutron_distances=True)
   check_water(fn, 0.98, 7)
   assert INFO_TRUE in description and INFO_FALSE not in description

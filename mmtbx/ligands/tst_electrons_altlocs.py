@@ -15,7 +15,7 @@ import mmtbx.model
 from libtbx.utils import null_out, Sorry
 from mmtbx.ligands import electrons
 
-# reduce2 qmready=True on ASP A 5 - GLY A 6 with the side chain (and HA) of
+# phenix.qmready on ASP A 5 - GLY A 6 with the side chain (and HA) of
 # the ASP in altlocs A and B. NH3+ and COO-, ASP -1: charge -1.
 pdb_str = """\
 CRYST1   50.000   50.000   50.000  90.00  90.00  90.00 P 1
