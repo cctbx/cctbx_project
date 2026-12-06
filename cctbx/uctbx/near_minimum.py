@@ -71,10 +71,12 @@ def _squared_length_sensitivities(cell, vectors):
 
 def _quick_crossing_check(cell, vec1, vec2, delta_length_frac, delta_angle_deg):
   """
-  Say whether integer vec1 is, or could become, no longer than integer vec2
-  when the cell parameters are perturbed by up to delta_length_frac
-  (fractional) and delta_angle_deg (degrees), using first-order
-  sensitivities. vec1 and vec2 (shape (..., 3)) broadcast against each other.
+  Say whether integer vec1 is "competitive" with integer vec2: it
+  is, or could become, no longer than vec2 when the cell parameters
+  are perturbed by up to delta_length_frac (fractional) and
+  delta_angle_deg (degrees), using first-order
+  sensitivities. vec1 or vec2 may be (N, 3) array, in both of which cases the
+  result is a (N,) array.
   """
   G = _metric_tensor(cell)
   current_diff = (
@@ -90,12 +92,12 @@ def _quick_crossing_check(cell, vec1, vec2, delta_length_frac, delta_angle_deg):
 
 def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
   """
-  Right-handed bases (a, b, c) of the lattice of `cell` whose vectors could
-  each be the shortest of their kind (a: of all vectors; b: of those not
-  parallel to a; c: of those not coplanar with a and b) under the given
-  perturbations of the cell. Returns dicts with the basis matrix 'P'
-  (columns a, b, c in terms of the input basis) and the 'cell' parameters in
-  that basis, sorted by sum of axis lengths.
+  Right-handed bases (a, b, c) of the lattice of `cell` such that, under the
+  given perturbations of the cell, (1) a is competitive with every lattice
+  vector, (2) b is competitive with every vector not parallel to a, and (3) c
+  is competitive with every vector not coplanar with a and b. Returns dicts
+  with the basis matrix 'P' (columns a, b, c in terms of the input basis) and
+  the 'cell' parameters in that basis, sorted by sum of axis lengths.
   """
   G = _metric_tensor(cell)
   n = MAX_SEARCH_INDEX
@@ -105,26 +107,30 @@ def _find_settings_of_cell(cell, length_tolerance, angle_tolerance):
   lengths = np.sqrt(np.sum((indices @ G) * indices, axis=1))
   indices = indices[np.argsort(lengths)]
 
-  # Pool: vectors that could become no longer than one of the three current
-  # successive minima (rows 0, i2, i3 of the length-sorted `indices`). The
-  # third successive minimum of any perturbed lattice is no longer than the
-  # longest of the perturbed three, so no other vector can be a, b or c.
-  i2 = np.cross(indices[0], indices).any(axis=1).argmax()
-  i3 = (indices @ np.cross(indices[0], indices[i2]) != 0).argmax()
+  # Pool: vectors competitive with s0, s1 or s2, the successive minima of the
+  # unperturbed lattice (shortest vector; shortest not parallel to s0;
+  # shortest not coplanar with s0 and s1). The third successive minimum of any
+  # perturbed lattice is no longer than the longest of the perturbed s0, s1,
+  # s2, so no other vector can be a, b or c.
+  s0 = indices[0]
+  s1 = indices[np.cross(s0, indices).any(axis=1).argmax()]
+  s2 = indices[(indices @ np.cross(s0, s1) != 0).argmax()]
   pool = np.zeros(len(indices), dtype=bool)
-  for i in (0, i2, i3):
+  for s in (s0, s1, s2):
     pool |= _quick_crossing_check(
-      cell, indices, indices[i], length_tolerance, angle_tolerance)
+      cell, indices, s, length_tolerance, angle_tolerance)
   indices = indices[pool]
-  # shorter[i, j]: vector i is, or could become, no longer than vector j
-  shorter = np.array([
+  # competitive[i, j]: vector i is, or could become, no longer than vector j
+  competitive = np.array([
     _quick_crossing_check(cell, v, indices, length_tolerance, angle_tolerance)
     for v in indices])
 
   def candidates(in_class):
-    return np.flatnonzero(in_class & shorter[:, in_class].all(axis=1))
+    # vectors in in_class competitive with every vector in in_class
+    return np.flatnonzero(in_class & competitive[:, in_class].all(axis=1))
 
   results = []
+  # criteria (1), (2), (3) in turn
   for ia in candidates(np.ones(len(indices), dtype=bool)):
     for ib in candidates(np.cross(indices[ia], indices).any(axis=1)):
       normal = np.cross(indices[ia], indices[ib])
