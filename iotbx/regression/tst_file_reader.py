@@ -161,6 +161,11 @@ HETATM 2650 MN MN    . MN  F 4 . 9.296   -44.783 -6.320  1.00 44.18 505 MN  A MN
   print("data_HOH\nloop_\n_chem_comp_atom.comp_id\nHOH", file=f)
   f.close()
   any_file(f.name).assert_file_type("cif")
+  # and so does a small-molecule CIF with dotted names
+  f = open_tmp_file(suffix=".cif", mode="w")
+  print("data_sm\nloop_\n_atom_site.label\n_atom_site.Cartn_x\nC1 0.1", file=f)
+  f.close()
+  any_file(f.name).assert_file_type("cif")
 
 def exercise_pdb():
   pdb_data = """
