@@ -1312,12 +1312,17 @@ class electron_distribution(dict):
         assert abs(electrons)<10
         element = atoms[key].element.strip()
         disallowed = disallowed_element_charges.get(element, None)
-        # an atom of a triple bond to N or O keeps its electron as a charge
-        # (cyanide C-; isocyanide C-; CO C- and O+)
+        # the C of a triple bond to N or O keeps its electron as a charge
+        # (cyanide, isocyanide and CO: C-), and so does the O on such a C-
+        # (CO: O+); the bonds of another conformer are not in self
         for bond in self.get_bonds_containing_i_seq(key):
-          if self[bond]<3: continue
+          if bond not in self or self[bond]<3: continue
           for i_seq in bond:
-            if atoms[i_seq].element.strip() in ('N', 'O'): disallowed = None
+            if i_seq==key: continue
+            other = atoms[i_seq].element.strip()
+            if element=='C' and other in ('N', 'O'): disallowed = None
+            if element=='O' and other=='C' and self[i_seq]==1:
+              disallowed = None
         outl = 'Element has strange number of electrons  %s  : %d' % (
           element,
           electrons)
