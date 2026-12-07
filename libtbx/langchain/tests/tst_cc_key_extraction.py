@@ -144,12 +144,14 @@ def _extract_best_cc(cycles_metrics):
     for _la in cycles_metrics:
         if not isinstance(_la, dict):
             continue
-        _cc = (
-            _la.get("model_map_cc")
-            or _la.get("map_model_cc")
-            or _la.get("map_cc")
-            or _la.get("cc_mask")
-        )
+        # first value that is not None or empty, canonical key first:
+        # a CC of exactly 0 is a value
+        _cc = None
+        for _key in ("model_map_cc", "map_model_cc", "map_cc", "cc_mask"):
+            _cc = _la.get(_key)
+            if _cc is not None and _cc != "":
+                break
+            _cc = None
         if _cc is not None:
             try:
                 _cc_f = float(_cc)
@@ -202,6 +204,28 @@ def test_best_value_wins():
         {"model_map_cc": 0.62},
     ]
     assert _extract_best_cc(cycles) == 0.78
+    print("  PASS")
+
+
+def test_zero_cc_is_a_value():
+    """A CC of exactly 0 is kept: it is not passed over for a later
+    key, and a run whose only CC is 0 has a best CC of 0, not None."""
+    print("Test: zero_cc_is_a_value")
+    assert _extract_best_cc([{"model_map_cc": 0.0}]) == 0.0, \
+        "a single CC of 0.0 is lost"
+    assert _extract_best_cc([{"model_map_cc": 0}]) == 0.0, \
+        "a single CC of integer 0 is lost"
+    # canonical key first: its 0 is not replaced by a later key
+    assert _extract_best_cc(
+        [{"model_map_cc": 0.0, "map_cc": 0.9}]) == 0.0, \
+        "a CC of 0 under the canonical key is replaced by a later key"
+    # None and empty values are still passed over
+    assert _extract_best_cc(
+        [{"model_map_cc": None, "map_cc": 0.9}]) == 0.9, \
+        "a None value is not passed over"
+    assert _extract_best_cc(
+        [{"model_map_cc": "", "cc_mask": 0.0}]) == 0.0, \
+        "an empty value is not passed over, or the 0 after it is lost"
     print("  PASS")
 
 
@@ -271,6 +295,7 @@ def run_all_tests(verbose=False):
         test_workflow_engine_variant_key,
         test_cc_mask_key,
         test_best_value_wins,
+        test_zero_cc_is_a_value,
         test_no_cc_present_returns_none,
         test_string_cc_value_coerced,
         test_garbage_cc_value_skipped,
