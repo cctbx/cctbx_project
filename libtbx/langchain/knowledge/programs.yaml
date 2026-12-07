@@ -351,6 +351,8 @@ phenix.predict_and_build:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "input_files.seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       data_mtz:
         extensions: [.mtz, .sca, .hkl, .sdf]
@@ -973,6 +975,8 @@ phenix.autobuild_denmod:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       model:
         extensions: [.pdb]
@@ -1036,6 +1040,8 @@ phenix.autosol:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       partial_model:
         extensions: [.pdb]
@@ -1274,6 +1280,8 @@ phenix.map_to_model:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       half_map:
         extensions: [.mrc, .ccp4, .map]
@@ -2007,6 +2015,8 @@ phenix.resolve_cryo_em:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
         description: "Sequence file required to define protein mass for masking"
     optional:
       ncs_spec:
@@ -2093,6 +2103,8 @@ phenix.map_sharpening:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
 
   input_priorities:
     full_map:

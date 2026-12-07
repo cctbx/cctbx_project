@@ -1020,7 +1020,7 @@ def test_autobuild_every_sequence_file_with_capability():
         directives={"file_preferences": {"exclude": ["blip.seq"]}})
     assert cmd.count("seq_file=") == 1 and "blip.seq" not in cmd, cmd
 
-    # only AutoBuild's sequence is declared this way
+    # the programs that read one sequence file are declared this way
     from knowledge.yaml_loader import load_programs
     declared = []
     for name, prog in load_programs().items():
@@ -1030,8 +1030,74 @@ def test_autobuild_every_sequence_file_with_capability():
                 if (slot_def or {}).get("multiple_with_capability"):
                     declared.append((name, slot,
                                      slot_def["multiple_with_capability"]))
-    assert declared == [("phenix.autobuild", "sequence",
-                         "merge_sequence_files")], declared
+    assert sorted(declared) == [
+        (name, "sequence", "merge_sequence_files")
+        for name in sorted(_ONE_SEQUENCE_FILE_PROGRAMS)], declared
+    print("  PASSED")
+
+
+# programs whose seq_file is one path (programs.yaml)
+_ONE_SEQUENCE_FILE_PROGRAMS = (
+    "phenix.autobuild", "phenix.autobuild_denmod", "phenix.autosol",
+    "phenix.map_sharpening", "phenix.map_to_model",
+    "phenix.predict_and_build", "phenix.resolve_cryo_em")
+
+
+def test_one_sequence_file_programs_with_capability():
+    """
+    Every program that reads one sequence file gets every sequence file
+    when the client can merge them, and one file otherwise.
+    """
+    print("test_one_sequence_file_programs_with_capability:", end=" ")
+    import shutil
+    import tempfile
+    from tests.tst_mr_routing import _write
+    from agent.workflow_state import _categorize_files
+    merge = ["voyager_mr", "merge_sequence_files"]
+    d = tempfile.mkdtemp()
+    try:
+        names = ("data.mtz", "beta.seq", "blip.seq", "model.pdb")
+        files = [_write(d, n) for n in names]
+        beta, blip = files[1], files[2]
+
+        def context(capabilities):
+            return CommandContext(
+                cycle_number=2, experiment_type="xray", resolution=3.0,
+                best_files={}, rfree_mtz=None,
+                categorized_files=_categorize_files(files),
+                workflow_state="xray_initial", history=[], llm_files=None,
+                llm_strategy=None, recovery_strategies=None, directives={},
+                log=lambda m: None, client_capabilities=capabilities)
+
+        # the step that adds the files, for each program
+        for program in _ONE_SEQUENCE_FILE_PROGRAMS:
+            for capabilities, expected in ((None, beta), (["voyager_mr"], beta),
+                                           (merge, [beta, blip])):
+                builder = CommandBuilder()
+                builder._list_slots = set()
+                chosen = {"sequence": beta}
+                builder._expand_capability_slots(
+                    program, chosen, context(capabilities))
+                assert chosen == {"sequence": expected}, (program, chosen)
+                assert builder._list_slots == (
+                    set(["sequence"]) if capabilities == merge else set())
+
+        # whole commands, each with the program's own flag
+        for program, flag in (
+                ("phenix.autosol", "seq_file="),
+                ("phenix.map_sharpening", "seq_file="),
+                ("phenix.predict_and_build", "input_files.seq_file=")):
+            old = CommandBuilder().build(program, files, context(None))
+            new = CommandBuilder().build(program, files, context(merge))
+            assert old and old.count(flag) == 1, (program, old)
+            first = [w for w in old.split() if w.startswith(flag)][0]
+            other = flag + (blip if first.endswith("beta.seq") else beta)
+            assert new == old.replace(first, "%s %s" % (first, other)), (
+                program, new)
+            assert CommandBuilder().build(
+                program, files, context(["voyager_mr"])) == old
+    finally:
+        shutil.rmtree(d)
     print("  PASSED")
 
 
