@@ -853,7 +853,9 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
       do_flips=False):
   """Copy of pdb_hierarchy with H added by reduce2 (existing H are replaced),
   for clash analysis of a model without touching it. Best effort: residues
-  without restraints get no H."""
+  without restraints get no H. With do_flips=False each His ring keeps its
+  input orientation and its protonation (HD1, HE2 or both) is chosen
+  (optimize_his_protonation of place_and_optimize_hydrogens())."""
   from libtbx.utils import null_out
   if pdb_hierarchy.atoms_size() == 0: return pdb_hierarchy.deep_copy()
   m = mmtbx.model.manager(
@@ -869,6 +871,7 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
     do_flips         = do_flips,
     nuclear          = nuclear,
     raise_on_missing = False,
+    optimize_his_protonation = True,
     log              = null_out()).get_hierarchy()
 
 def add_hydrogens(model, old=None, do_flips=False, nuclear=False,
