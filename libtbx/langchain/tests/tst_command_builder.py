@@ -992,10 +992,22 @@ def test_autobuild_every_sequence_file_with_capability():
         names=_AUTOBUILD_FILES + ("chain C.seq", "chain+D.seq"))
     assert cmd.count("seq_file=") == 2 and "chain" not in cmd, cmd
     from agent.command_builder import _PLAIN_FILE_PATH
+    from agent.command_builder import read_whole_from_command
     for path, plain in (("/a/b-c/x_1.seq", True), ("C:\\a\\x.seq", True),
                         ("/a/O'Brien/x.seq", False), ("/a b/x.seq", False),
                         ("/a/x.pdb copies/y.seq", False)):
         assert bool(_PLAIN_FILE_PATH.match(path)) is plain, path
+        if not plain:
+            assert not read_whole_from_command(path), path
+    # a ":" or a "\\" that is part of a name where the server runs: the
+    # graph's validation finds "b.seq" in such a path
+    for path, whole in (("/a/b-c/x_1.seq", True), ("/a.map/x_1.seq", True),
+                        ("/a/x.dat", True), ("x.seq", True),
+                        ("/a/chain:b.seq", False),
+                        ("/a/chain\\b.seq", os.sep == "\\"),
+                        ("C:\\a\\x.seq", os.sep == "\\"),
+                        ("/a/x.pdb.d/y.dat", False)):
+        assert read_whole_from_command(path) is whole, path
 
     # one sequence file: nothing to add
     one = tuple(n for n in _AUTOBUILD_FILES if n != "blip.seq")
@@ -1035,12 +1047,12 @@ def test_autobuild_sequence_files_through_graph():
     from tests.tst_mr_routing import _write
     from agent import graph_nodes as gn
 
-    def run(capabilities):
+    def run(capabilities, more_files=(), sequence=None):
         saved = gn.USE_RULES_SELECTOR
         gn.set_rules_only_mode(True)
         d = tempfile.mkdtemp()
         try:
-            files = [_write(d, n) for n in _AUTOBUILD_FILES]
+            files = [_write(d, n) for n in _AUTOBUILD_FILES + more_files]
             history = [
                 {"cycle_number": 1, "program": "phenix.xtriage",
                  "command": "phenix.xtriage beta_blip.mtz",
@@ -1068,7 +1080,8 @@ def test_autobuild_sequence_files_through_graph():
                 "valid_programs"], state["workflow_state"]
             state = gn.plan(state)
             intent = dict(state.get("intent") or {})
-            intent.update(program="phenix.autobuild", files={}, strategy={})
+            intent.update(program="phenix.autobuild", strategy={}, files={
+                "sequence": os.path.join(d, sequence)} if sequence else {})
             state["intent"] = intent
             state = gn.build(state)
             state = gn.validate(state)
@@ -1086,6 +1099,18 @@ def test_autobuild_sequence_files_through_graph():
     new = run(["voyager_mr", "merge_sequence_files"])
     assert new.count("seq_file=") == 2, new
     assert "seq_file=beta.seq" in new and "seq_file=blip.seq" in new, new
+    # sequence files whose names validation reads in pieces are not added:
+    # the command passes validation, as it does without the capability
+    if os.sep == "/":
+        # (beta.seq is named as the sequence file, so that none of the
+        # others is the one file that every client gets)
+        odd = ("zeta:C.seq", "zeta\\D.seq", "zeta+E.seq", "zeta F.seq")
+        merge = ["voyager_mr", "merge_sequence_files"]
+        for capabilities in (None, merge):
+            plain = run(capabilities, sequence="beta.seq")
+            assert plain.count("seq_file=") == (2 if capabilities else 1)
+            assert run(capabilities, more_files=odd,
+                       sequence="beta.seq") == plain, plain
     print("  PASSED")
 
 

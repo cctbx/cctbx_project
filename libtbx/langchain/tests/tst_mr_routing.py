@@ -811,8 +811,9 @@ def test_round11_negated_prefer_and_picard_directives():
   programs by full names; picard program_settings, after_program and
   grounding now that phenix.voyager.picard is a valid directive name."""
   from agent.mr_routing import advice_choice
-  from agent.directive_extractor import (extract_directives_simple,
-    validate_directives, _program_name_variants)
+  from agent.directive_extractor import extract_directives_simple
+  from agent.directive_extractor import validate_directives
+  from agent.directive_extractor import _program_name_variants
   assert_equal(advice_choice(u"Don\u2019t prefer Phaser over picard"), PICARD)
   assert_equal(advice_choice("Do not prefer picard over Phaser"), PHASER)
   for advice in ("Do not use phenix.voyager.picard or phenix.phaser",

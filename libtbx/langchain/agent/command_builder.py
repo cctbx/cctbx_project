@@ -72,6 +72,25 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # these characters).
 _PLAIN_FILE_PATH = re.compile(r"^[\w./\\:-]+$")
 
+# The file names the graph's validation (graph_nodes.validate) finds in a
+# command: it looks each one up, by its base name, among the client's files.
+_VALIDATED_FILE_NAME = re.compile(
+  r"[\w\-\.\/]+\.(?:pdb|mtz|fa|fasta|seq|cif|mrc|ccp4|map)\b", re.IGNORECASE)
+
+
+def read_whole_from_command(path):
+  """True if the file path is read from a command as this one file by
+  every later step: it is a plain path (_PLAIN_FILE_PATH), and each file
+  name the graph's validation finds in it has the file's own base name.
+  (On the server "/in/chain:b.seq" and "/in/chain\\b.seq" are plain, but
+  validation finds "b.seq" in them, which is not one of the client's
+  files.)"""
+  if not _PLAIN_FILE_PATH.match(path):
+    return False
+  name = os.path.basename(path)
+  return all(os.path.basename(found) == name
+             for found in _VALIDATED_FILE_NAME.findall(path))
+
 
 def capability_list(value):
   """The client's capability names as a list of str ([] for anything that
@@ -1594,12 +1613,13 @@ class CommandBuilder:
         categories = priorities.get("categories") or [
           self.SLOT_TO_BEST_CATEGORY.get(slot, slot)]
         # (only a file with a plain path is added: a path with a space, a
-        # quote or a "+", in the name or in a folder, is read in pieces
-        # by the graph's validation or by the client)
+        # quote, a "+" or, on the server, a ":" or a "\\", in the name or
+        # in a folder, is read in pieces by the graph's validation or by
+        # the client)
         merged = _merge_by_path([chosen], [
           f for f in self._eligible_files(
             input_def, priorities, categories, context)
-          if _PLAIN_FILE_PATH.match(f)])
+          if read_whole_from_command(f)])
         if len(merged) > 1:
           files[slot] = merged
           self._list_slots.add(slot)
