@@ -345,6 +345,50 @@ def test_inspect_mtz_with_real_cctbx():
               "fixture synthesis failed: %s)" % e)
 
 
+def test_inspect_mtz_bare_free_label():
+    """Recognize the existing FREE partition used by the refinement reader."""
+    try:
+        from cctbx import crystal, miller
+        from cctbx.array_family import flex
+    except ImportError:
+        print("  SKIP: test_inspect_mtz_bare_free_label (cctbx unavailable)")
+        return
+
+    symmetry = crystal.symmetry(
+        unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P1")
+    indices = miller.build_set(
+        crystal_symmetry=symmetry, anomalous_flag=False, d_min=10)
+    n = indices.size()
+    amplitudes = miller.array(
+        indices, data=flex.double(n, 100), sigmas=flex.double(n, 5),
+    ).set_observation_type_xray_amplitude()
+    valid_flags = flex.int([int(i % 10 != 0) for i in range(n)])
+    invalid_flags = flex.int(n, 0)
+
+    # files are written in the current folder as tst_obs_labels_free_*.mtz
+    cases = (
+        ("bare", "FREE", valid_flags, "FREE"),
+        ("mixed_case", "Free", valid_flags, "Free"),
+        ("constant", "FREE", invalid_flags, None),
+        ("longer_name", "FREEDOM", valid_flags, None),
+        ("other", "QUALITY", valid_flags, None),
+        ("canonical", "R-free-flags", valid_flags, "R-free-flags"),
+    )
+    for name, label, values, expected in cases:
+        path = "tst_obs_labels_free_%s.mtz" % name
+        dataset = amplitudes.as_mtz_dataset(column_root_label="FP")
+        dataset.add_miller_array(miller.array(indices, data=values),
+                                  column_root_label=label)
+        dataset.mtz_object().write(file_name=path)
+
+        info = inspect_mtz(path)
+        assert info is not None, "Inspector could not read %s" % path
+        assert info["rfree_label"] == expected, (
+            "%s: expected R-free label %r, got %r"
+            % (name, expected, info["rfree_label"]))
+    print("  PASS: test_inspect_mtz_bare_free_label")
+
+
 # =====================================================================
 # §C: Builder-integration simulation
 #
@@ -750,6 +794,7 @@ def run_all_tests():
     # §B: Inspector
     test_inspect_mtz_none_paths_graceful()
     test_inspect_mtz_with_real_cctbx()
+    test_inspect_mtz_bare_free_label()
     # §C: Builder simulation
     test_builder_simulation_injects_on_ambiguous_mtz()
     test_builder_simulation_respects_user_override_and_skips_single_array()
