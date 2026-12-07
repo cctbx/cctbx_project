@@ -89,6 +89,22 @@ namespace scitbx { namespace sparse {
         SCITBX_ASSERT(*p == w[p.index()])(p.index())(*p);
       }
     }
+    {
+      unsigned n = 1000;
+      vector<double> v(n);
+      v[900] += 1.;
+      v[3] = 2.;
+      v[900] += 3.;
+      v[3] += 4.;
+      v.compact();
+      SCITBX_ASSERT(v[3] == 6.)(v[3]);
+      SCITBX_ASSERT(v[900] == 4.)(v[900]);
+      af::shared<double> w(n);
+      w[3] = 6.; w[900] = 4.;
+      for (vector<double>::iterator p=v.begin(); p != v.end(); ++p) {
+        SCITBX_ASSERT(*p == w[p.index()])(p.index())(*p);
+      }
+    }
   }
 
   /// Permuted vector expression
