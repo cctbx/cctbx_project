@@ -392,6 +392,55 @@ def exercise_column_selection():
   c1 = sparse.matrix(6, len(q), [ columns[k] for k in q ])
   assert c == c1
 
+def exercise_compact_runs():
+  """compact() must keep, for each index below the size, the value assigned
+  last, in increasing index order, whether the runs of elements cover the
+  indices densely or sparsely; and assign_block must stack blocks whose
+  columns hold several runs."""
+  import struct
+  def bits(elements):
+    return [(i, struct.pack("d", x)) for i, x in elements]
+  def reference(n, assigned):
+    last = {}
+    for i, x in assigned:
+      if i < n: last[i] = x
+    return sorted(last.items())
+  rng = random.Random(0)
+  for n, n_runs, density in ((1000, 7, 0.5), (100000, 5, 0.001)):
+    for trial in range(5):
+      assigned = []
+      for r in range(n_runs):
+        rows = [i for i in range(n + 10) if rng.random() < density]
+        assigned.extend((i, rng.choice((-0., 0., float("nan"), rng.random())))
+                        for i in rows)
+      if trial % 2:
+        assigned[1:1] = assigned[-3:]
+      u = sparse.matrix_column(n)
+      u.set_selected(flex.size_t([i for i, _ in assigned]),
+                     flex.double([x for _, x in assigned]))
+      expected = bits(reference(n, assigned))
+      assert bits(u.compact()) == expected, (n, n_runs, density, trial)
+
+  m, n = 300, 4
+  a = sparse.matrix(3*m, n)
+  dense = flex.double(flex.grid(3*m, n), 0)
+  for d in range(3):
+    b = sparse.matrix(m, n)
+    for j in range(n):
+      col = sparse.matrix_column(m)
+      for r in range(5):
+        rows = flex.size_t([i for i in range(r, m, 5) if rng.random() < 0.6])
+        values = flex.random_double(len(rows))
+        col.set_selected(rows, values)
+        for i, x in zip(rows, values):
+          dense[d*m + i, j] = x
+      b[:, j] = col
+    a.assign_block(b, d*m, 0)
+  assert list(a.as_dense_matrix()) == list(dense)
+  for j in range(n):
+    rows = [i for i, _ in a.col(j)]
+    assert rows == sorted(set(rows)), j
+
 def exercise_block_assignment():
   a = sparse.matrix(4, 6)
   a[1, 2] = 3
@@ -448,6 +497,7 @@ def exercise_python_pickle():
 def run():
   libtbx.utils.show_times_at_exit()
   exercise_block_assignment()
+  exercise_compact_runs()
   exercise_column_selection()
   exercise_a_tr_a()
   exercise_a_tr_diag_a_and_a_diag_a_tr()
