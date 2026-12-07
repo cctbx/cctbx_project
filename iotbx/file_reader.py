@@ -312,7 +312,8 @@ class any_file_input(object):
             # XXX we need to be a little careful about what extensions we
             # do this for - they are not necessarily all unambiguous!
             if ((raise_sorry_if_not_expected_format) and
-                (file_ext in [".pdb",".mtz",".cif",".sca",".xml",".phil"])):
+                (file_ext in [".pdb",".mtz",".cif",".mmcif",".sca",".xml",
+                             ".phil"])):
               raise Sorry("File format error:\n" + str(e))
             self._errors[file_type] = str(e)
             self._file_type = None
