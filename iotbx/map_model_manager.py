@@ -4002,6 +4002,8 @@ class map_model_manager(object):
 
     if model is None:
       model = mmm.model()
+    else:
+      model = model.deep_copy()
 
     if d_min is None:
       d_min = mmm.resolution()
