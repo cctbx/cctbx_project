@@ -48,6 +48,21 @@ def exercise_vector():
   assert list(v.compact()) == [ (3,2.), (4,3.), (5,4.) ]
   assert v.non_zeroes == 3
 
+  v = sparse.vector(10)
+  v.set_selected(flex.size_t((0, 2, 12)), flex.double((1, 2, 3)))
+  assert list(v.compact()) == [ (0,1.), (2,2.) ]
+
+  v = sparse.vector(5)
+  v.set_selected(flex.size_t((0, 2, 4)), flex.double((1, 2, 3)))
+  assert list(v.compact()) == [ (0,1.), (2,2.), (4,3.) ]
+  v[2] += 1
+  assert list(v.compact()) == [ (0,1.), (2,3.), (4,3.) ]
+
+  v = sparse.vector(6)
+  v.set_selected(flex.size_t((1, 3, 3, 5)), flex.double((1, 2, 3, 4)))
+  compacted = list(v.compact())
+  assert compacted == [ (1,1.), (3,3.), (5,4.) ], compacted
+
   v = sparse.vector(6)
   v[3] = 1
   v[2] = 1
@@ -392,6 +407,65 @@ def exercise_column_selection():
   c1 = sparse.matrix(6, len(q), [ columns[k] for k in q ])
   assert c == c1
 
+def exercise_compact_runs():
+  """compact() must keep, for each index below the size, the value assigned
+  last, in increasing index order, whether the elements arrive in one run
+  or several, and whether the runs cover the indices densely or sparsely;
+  and assign_block must stack blocks whose columns hold several runs."""
+  import struct
+  def bits(elements):
+    return [(i, struct.pack("d", x)) for i, x in elements]
+  def reference(n, assigned):
+    last = {}
+    for i, x in assigned:
+      if i < n: last[i] = x
+    return sorted(last.items())
+  rng = random.Random(0)
+  for n, n_runs, density in ((1000, 1, 0.5), (1000, 7, 0.5), (1000, 7, 0.9),
+                             (100000, 5, 0.001), (5000, 30, 0.2),
+                             (50, 3, 1)):
+    for trial in range(5):
+      assigned = []
+      for r in range(n_runs):
+        rows = [i for i in range(n + 10) if rng.random() < density]
+        assigned.extend((i, rng.choice((-0., 0., float("nan"), rng.random())))
+                        for i in rows)
+      if trial % 2:
+        assigned[1:1] = assigned[-3:]
+      u = sparse.matrix_column(n)
+      u.set_selected(flex.size_t([i for i, _ in assigned]),
+                     flex.double([x for _, x in assigned]))
+      expected = bits(reference(n, assigned))
+      assert bits(u.compact()) == expected, (n, n_runs, density, trial)
+
+  v = sparse.vector(20)
+  v.set_selected(flex.size_t((1, 4, 6)), flex.double((1, 2, 3)))
+  v.set_selected(flex.size_t((9, 7, 8)), flex.double((4, 5, 6)))
+  assert list(v.compact()) == [(1,1.), (4,2.), (6,3.), (7,5.), (8,6.), (9,4.)]
+  v.set_selected(flex.size_t((15, 4, 25)), flex.double((7, 8, 9)))
+  assert list(v.compact()) == [(1,1.), (4,8.), (6,3.), (7,5.), (8,6.), (9,4.),
+                               (15,7.)]
+
+  m, n = 300, 4
+  a = sparse.matrix(3*m, n)
+  dense = flex.double(flex.grid(3*m, n), 0)
+  for d in range(3):
+    b = sparse.matrix(m, n)
+    for j in range(n):
+      col = sparse.matrix_column(m)
+      for r in range(5):
+        rows = flex.size_t([i for i in range(r, m, 5) if rng.random() < 0.6])
+        values = flex.random_double(len(rows))
+        col.set_selected(rows, values)
+        for i, x in zip(rows, values):
+          dense[d*m + i, j] = x
+      b[:, j] = col
+    a.assign_block(b, d*m, 0)
+  assert list(a.as_dense_matrix()) == list(dense)
+  for j in range(n):
+    rows = [i for i, _ in a.col(j)]
+    assert rows == sorted(set(rows)), j
+
 def exercise_block_assignment():
   a = sparse.matrix(4, 6)
   a[1, 2] = 3
@@ -448,6 +522,7 @@ def exercise_python_pickle():
 def run():
   libtbx.utils.show_times_at_exit()
   exercise_block_assignment()
+  exercise_compact_runs()
   exercise_column_selection()
   exercise_a_tr_a()
   exercise_a_tr_diag_a_and_a_diag_a_tr()

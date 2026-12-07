@@ -4,7 +4,9 @@
 #include <memory>
 #include <algorithm>
 #include <functional>
+#include <vector>
 # include <boost/iterator/iterator_facade.hpp>
+#include <boost/cstdint.hpp>
 #include <boost/foreach.hpp>
 #include <boost/operators.hpp>
 #include <scitbx/error.h>
@@ -127,7 +129,7 @@ private:
 
     value_type &value() { return value_; }
 
-    bool summed() { return index_ & sum_flag(); }
+    bool summed() const { return index_ & sum_flag(); }
 
     template <class PermutationType>
     void apply(PermutationType const &p) {
@@ -166,34 +168,129 @@ private:
     sorted = false;
   }
 
-  void do_compact() {
-    if (elements.size()) {
-      std::stable_sort(elements.begin(), elements.end());
+  /// Number of leading elements that are assignments with strictly
+  /// increasing indices below size(), i.e. that compacting leaves unchanged
+  /// if no later element has a lower index.
+  std::size_t compact_prefix_size() const {
+    std::size_t k = 0;
+    for (; k < elements.size(); ++k) {
+      if (elements[k].summed() || elements[k].index() >= size_) break;
+      if (k && elements[k-1].index() >= elements[k].index()) break;
+    }
+    return k;
+  }
 
-      typedef typename container_type::iterator iter_t;
-      iter_t q = elements.end()-1, overwrite = q;
-      while (q >= elements.begin())
-      {
-        iter_t p;
-        index_type current_index = q->index();
-        if (current_index >= size_) {
-          --q;
-          continue;
-        }
-        for (p=q; p >= elements.begin() + 1; --p) {
-          if (p[-1].index() != current_index) break;
-          if (!p->summed()) break;
-        }
-        value_type x = p->value();
-        for (iter_t r=p+1; r <= q; ++r) x += r->value();
-        *overwrite-- = element(current_index, x);
-        for (q=p-1; q >= elements.begin(); --q) {
-          if (q->index() != current_index) break;
-        }
+  void do_compact() {
+    typedef typename container_type::iterator iter_t;
+    std::size_t n_prefix = compact_prefix_size();
+    if (n_prefix < elements.size()) {
+      // Try first to leave the prefix as it is and compact the elements
+      // after it, which succeeds if their indices are all greater
+      iter_t first = elements.begin() + n_prefix;
+      index_type lo = n_prefix ? first[-1].index() + 1 : 0;
+      bool done = false;
+      if (dense_enough(lo, elements.end() - first)) {
+        done = compact_by_scatter(first, lo);
       }
-      elements.erase(elements.begin(), overwrite + 1);
+      else {
+        done = true;
+        for (iter_t e = first; e != elements.end(); ++e) {
+          if (e->index() < lo) {
+            done = false;
+            break;
+          }
+        }
+        if (done) compact_by_sort(first);
+      }
+      if (!done) {
+        if (dense_enough(0, elements.size())) {
+          compact_by_scatter(elements.begin(), 0);
+        }
+        else compact_by_sort(elements.begin());
+      }
     }
     sorted = true;
+  }
+
+  /// Whether n elements with indices in [lo, size()) are compacted faster
+  /// through a dense array of size() - lo values than by sorting. The
+  /// ratio 16 was measured with glibc: above it, the array is allocated
+  /// by mmap and page-faults on every call.
+  bool dense_enough(index_type lo, std::size_t n) const {
+    return lo >= size_ || size_ - lo <= 16*n;
+  }
+
+  /// Compact the elements from first on by accumulating them into a dense
+  /// array indexed by i - lo and a bitmap of the indices stored.
+  /** Return false, leaving the elements unchanged, if one of them has an
+      index below lo. */
+  bool compact_by_scatter(typename container_type::iterator first,
+                          index_type lo)
+  {
+    typedef typename container_type::iterator iter_t;
+    index_type span = lo < size_ ? size_ - lo : 0;
+    std::unique_ptr<value_type[]> value(new value_type[span]);
+    std::vector<boost::uint64_t> stored((span + 63)/64, 0);
+    for (iter_t e = first; e != elements.end(); ++e) {
+      index_type i = e->index();
+      if (i >= size_) continue;
+      if (i < lo) return false;
+      index_type r = i - lo;
+      boost::uint64_t bit = boost::uint64_t(1) << (r % 64);
+      if (e->summed() && (stored[r/64] & bit)) value[r] += e->value();
+      else {
+        value[r] = e->value();
+        stored[r/64] |= bit;
+      }
+    }
+    iter_t out = first;
+    for (index_type w = 0; w < stored.size(); ++w) {
+      for (boost::uint64_t bits = stored[w]; bits; bits &= bits - 1) {
+        index_type r = w*64 + lowest_set_bit(bits);
+        *out++ = element(lo + r, value[r]);
+      }
+    }
+    elements.erase(out, elements.end());
+    return true;
+  }
+
+  /// Position of the lowest set bit of a non-zero word, by a de Bruijn
+  /// sequence
+  static unsigned lowest_set_bit(boost::uint64_t bits) {
+    static const unsigned char position[64] = {
+       0,  1, 48,  2, 57, 49, 28,  3, 61, 58, 50, 42, 38, 29, 17,  4,
+      62, 55, 59, 36, 53, 51, 43, 22, 45, 39, 33, 30, 24, 18, 12,  5,
+      63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21, 44, 32, 23, 11,
+      46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19,  9, 13,  8,  7,  6};
+    boost::uint64_t const de_bruijn = 0x03f79d71b4cb0a89ULL;
+    return position[((bits & (0 - bits))*de_bruijn) >> 58];
+  }
+
+  /// Compact the elements from first on by sorting them
+  void compact_by_sort(typename container_type::iterator first) {
+    typedef typename container_type::iterator iter_t;
+    std::stable_sort(first, elements.end());
+    iter_t q = elements.end()-1, overwrite = q;
+    while (q >= first)
+    {
+      iter_t p;
+      index_type current_index = q->index();
+      if (current_index >= size_) {
+        --q;
+        continue;
+      }
+      for (p=q; p >= first + 1; --p) {
+        if (p[-1].index() != current_index) break;
+        if (!p->summed()) break;
+      }
+      value_type x = p->value();
+      for (iter_t r=p+1; r <= q; ++r) x += r->value();
+      *overwrite-- = element(current_index, x);
+      for (q=p-1; q >= first; --q) {
+        if (q->index() != current_index) break;
+      }
+    }
+    elements.erase(first, overwrite + 1);
   }
 
   /// Base class for iterators over the records
