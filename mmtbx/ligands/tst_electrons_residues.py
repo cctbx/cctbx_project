@@ -15,8 +15,9 @@ rule every such ring was counted as a carbanion, -1 in place of +1.
 
 Cyanide (CYN of 1NGK) and carbon monoxide (CMO of 1A6G): a bond is at most
 triple, so the cyanide C is -1 and CO is C- and O+; validate() accepts
-these charges on an atom of a triple bond to N or O. Propargylamine (RRA,
-GeoStd coordinates) without the alkyne H39 keeps C39- and is reported.
+the C- of a triple bond to N or O and the O+ on such a C-. Propargylamine
+(RRA, GeoStd coordinates) without the alkyne H39 keeps C39- and is reported,
+and so is the O+ of a GLY without OXT, whose C is neutral.
 
 validate() reads the element with or without padding: a SER without H1
 and H2 (N-) is reported either way.
@@ -633,12 +634,20 @@ def test_nadp():
 
 def test_cyanide_and_co():
   """no bond above a triple: cyanide -1 on C, CO C- and O+, both passing
-  validate(); an alkyne C without its H is still reported"""
+  validate(); an alkyne C without its H is still reported, and so is the O
+  of a C terminus without OXT"""
   strange_c = ["Element has strange number of electrons  C  : 1"]
+  no_oxt = ["Element has strange number of electrons  O  : -1",
+            "Unlikely charge for GLY of -2"]
+  gly = [l for l in pdb_amino_acids.splitlines()
+         if l.startswith("CRYST1") or (l[17:26] == "GLY A  18" and
+                                       l[12:16].strip() != "OXT")]
+  pdb_gly_no_oxt = "\n".join(gly) + "\n"
   for text, total, charged, keys in (
       (pdb_cyn, -1, {"C": -1}, []),
       (pdb_cmo, 0, {"C": -1, "O": 1}, []),
-      (pdb_rra_no_h39, -1, {"C39": -1}, strange_c)):
+      (pdb_rra_no_h39, -1, {"C39": -1}, strange_c),
+      (pdb_gly_no_oxt, 2, {"N": 1, "O": 1}, no_oxt)):
     ed = electrons.run(model=get_model(text), return_formal_charges=True)
     assert ed.get_total_charge() == total, (text, ed.get_total_charge())
     found = dict((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
