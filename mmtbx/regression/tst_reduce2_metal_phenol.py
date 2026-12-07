@@ -21,8 +21,9 @@ window (2.59 A). 4GHG
 and with O3 and O4 each on its own Fe 2.05 A out on the C-O line. 2TRT (TetR),
 tetracycline TAC A 222 chelating Mg 223 through O12 (enol, 1.84 A) and O11
 (2.04 A), and the same with the Mg 2.0 A from O12 on the C12-O12 line, out of
-reach of O11, with the Mg 2.05 A from O12 and the alcohol O1C, and with the
-Mg 2.05 A from O3 and the amide O21. Salicylate (SAL) with a Mg 2.05 A from
+reach of O11, with the Mg 2.05 A from O12 and the alcohol O1C, with the
+Mg 2.05 A from O3 and the amide O21, with the Mg in altloc A and O11 in
+altloc B, and with O11 at occupancy 0. Salicylate (SAL) with a Mg 2.05 A from
 O2 and O1', the same as salicylic acid (SAX, restraints below) with HOX
 supplied, and as methyl salicylate (MSX, the same restraints with a methyl on
 O2'). In ideal coordinates with a Mg 2.05 A from two atoms: magnolol
@@ -657,7 +658,8 @@ def test_2trt_tetracycline():
   '''Tetracycline chelating Mg through O12 (enol) and O11 loses HO2 on O12
   and keeps HO1 on O10, outside the window; with the Mg on O12 alone or on
   O12 and the alcohol O1C it keeps HO2; chelating through O3 (enol) and the
-  amide O21 it loses HO3'''
+  amide O21 it loses HO3; it keeps HO2 with the Mg in altloc A and O11 in
+  altloc B (occupancies 1), and with O11 at occupancy 0'''
   h, description = run('tst_reduce2_metal_phenol_tetracycline', pdb_2trt)
   names = sorted(a.name.strip() for a in h.atoms()
                  if a.name.strip() in ('HO1', 'HO2'))
@@ -686,6 +688,21 @@ def test_2trt_tetracycline():
       assert len(lines) == 1 and lines[0].startswith('HO3 TAC A 222 '), lines
     else:
       assert NOT_PLACED not in description, (name, description)
+  o11 = [l for l in pdb_2trt.splitlines() if l[12:16] == ' O11']
+  assert len(o11) == 1
+  for name, old, new in (
+      ('altlocs', (mg[0], o11[0]), (mg[0][:16] + 'A' + mg[0][17:],
+        o11[0][:16] + 'B' + o11[0][17:])),
+      ('o11_occ0', (o11[0],), (o11[0][:54] + '  0.00' + o11[0][60:],))):
+    pdb_str = pdb_2trt
+    for o, n in zip(old, new):
+      pdb_str = pdb_str.replace(o, n)
+    h, description = run(f'tst_reduce2_metal_phenol_tetracycline_{name}',
+      pdb_str)
+    names = sorted(a.name.strip() for a in h.atoms()
+                   if a.name.strip() in ('HO1', 'HO2'))
+    assert names == ['HO1', 'HO2'], (name, names)
+    assert NOT_PLACED not in description, (name, description)
 
 def test_mg_salicylates():
   '''On Mg, chelating through the phenol O2 and O1': salicylate (a
