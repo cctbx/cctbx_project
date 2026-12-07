@@ -636,6 +636,16 @@ def main():
         print(f"⚠️  Could not import tst_session_directives: {e}")
         results.append(("Session Directives", "tst_session_directives", False, 0))
 
+    # --- Session Checkpoint Tests ---
+    try:
+        from tests.tst_session_checkpoint import run_all_tests as run_session_checkpoint_tests
+        success, elapsed = run_test_module(
+            "tst_session_checkpoint", run_session_checkpoint_tests, args.verbose)
+        results.append(("Session Checkpoint", "tst_session_checkpoint", success, elapsed))
+    except ImportError as e:
+        print(f"⚠️  Could not import tst_session_checkpoint: {e}")
+        results.append(("Session Checkpoint", "tst_session_checkpoint", False, 0))
+
     # --- YAML Tools Tests ---
     try:
         from tests.tst_yaml_tools import run_all_tests as run_yaml_tools_tests

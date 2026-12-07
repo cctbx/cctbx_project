@@ -652,7 +652,7 @@ ${HOME}/.conda/environments.txt.
     python: str
       If set, the specific Python version of the environment for the
       builder is used instead of the default. Current options are
-      '27' and '36' for Python 2.7 and 3.6, respectively.
+      '311' to '314' for Python 3.11 to 3.14.
     copy: bool
       If set to True, the --copy flag is passed to conda
     offline: bool
@@ -677,9 +677,9 @@ format(builder=builder, builders=', '.join(sorted(self.env_locations.keys()))))
       filename = os.path.join(
         self.root_dir, 'modules', self.env_locations[builder])
       if python is not None:
-        if python not in ['27', '37', '38', '39', '310', '311', '312', '313']:
+        if python not in ['311', '312', '313', '314']:
           raise RuntimeError(
-            """Only Python 2.7, 3.7, 3.8, 3.9, and 3.10 are currently supported.""")
+            """Only Python 3.11 to 3.14 are currently supported.""")
         filename = filename.replace('PYTHON_VERSION', python)
     else:
       filename = os.path.abspath(filename)
@@ -981,8 +981,8 @@ Example usage:
   {prog} --install_conda --builder=<builder>
     Install conda and default environment for <builder>
 
-  {prog} --install_conda --builder=<builder> --python=37
-    Install conda and default Python 3.7 environment for <builder>
+  {prog} --install_conda --builder=<builder> --python=311
+    Install conda and default Python 3.11 environment for <builder>
 
   {prog} --conda_base=<path> --builder=<builder>
     Install default environment for <builder> with known conda installation
@@ -1003,8 +1003,8 @@ Example usage:
     help="""Install the default environment for a builder. The choices are the
       same as the ones for bootstrap.py. The default builder is "cctbx." """)
   parser.add_argument(
-    '--python', default='37', type=str, nargs='?', const='37',
-    choices=['27', '37', '38', '39', '310', '311', '312', '313'],
+    '--python', default='311', type=str, nargs='?', const='311',
+    choices=['311', '312', '313', '314'],
     help="""When set, a specific Python version of the environment will be used.
     This only affects environments selected with the --builder flag.""")
   parser.add_argument(

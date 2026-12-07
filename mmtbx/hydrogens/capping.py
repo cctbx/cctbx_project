@@ -1,9 +1,9 @@
 '''
-Capping H on dangling bonds (reduce2 capping=True, for QM).
+Capping H on dangling bonds (phenix.qmready capping=True, for QM).
 
 A dangling bond is a valence of a non-H atom left unsatisfied because a
 non-H partner is missing from the model: a truncated side chain, a ligand
-with missing atoms, a residue so incomplete that qmready's own OXT/NH3+
+with missing atoms, a residue so incomplete that phenix.qmready's own OXT/NH3+
 treatment skipped it. Capping puts H on such atoms, as many as the missing
 bonds need. Only H atoms are ever built; a missing non-H atom is never
 rebuilt, so a missing internal atom (one with two present dangling
@@ -72,8 +72,8 @@ Detection (find_dangling_atoms), on a model with a restraints manager:
    them with a Sorry: add the missing oxygen (for example OP3 on a 5' P
    deposited without it, or the O3' lost at an internal chain break) or
    remove the fragment. A thiol or thioether S (2 substituents) is capped.
-   Nucleic-acid chain ends are not dangling: qmready places HO3' and HO5'
-   there (reduce_hydrogen na_terminal_h); a 5' phosphate keeps its charge.
+   Nucleic-acid chain ends are not dangling: phenix.qmready places HO3' and
+   HO5' there (reduce_hydrogen na_terminal_h); a 5' phosphate keeps its charge.
 
 9. Cut bonds (cut_bonds, {i_seq: n}): bonds of the model's atoms to atoms
    that are not in the model, a fragment cut out of a larger model (QM
@@ -99,8 +99,8 @@ H (for example TYR without CE1: CD1 one, CZ two) and the fragment stays
 closed-shell.
 Only a dictionary without CCD backing (a user CIF) can type a bond aromatic or
 deloc; such a bond counts as 1 (the deloc fallback), i.e. one H. Where that
-leaves the fragment open-shell, reduce2's charge step reports it in the
-Capping report as 'open-shell cap on <atom>'.
+leaves the fragment open-shell, phenix.qmready's charge step reports it in
+the Capping report as 'open-shell cap on <atom>'.
 
 Missing names. The missing_names of a record (and the 'missing' list of the
 report) are the missing dictionary heavy partners except the CCD leaving atoms
@@ -126,7 +126,7 @@ atom of the residue (HCG, HC1: a cap is not an observed atom and adds nothing
 to Fcalc), else the parent's, as for any reduce2 H (HB2, HB3 on a truncated
 CB). Afterwards a cap closer than 1.0 A to any atom of its MODEL but its
 parent, symmetry mates included, is a Sorry (the clash check is
-symmetry-aware), as in reduce2's qmready clash check; reduce2 first
+symmetry-aware), as in the phenix.qmready clash check; phenix.qmready first
 re-orients a water whose H a cap ran into (the water H are placed before the
 caps exist).
 Several MODELs are capped independently: no atom of one MODEL orients or
@@ -140,9 +140,9 @@ Names of the caps, unique within the conformer and at most 4 characters:
 Never a dictionary name of the residue unless it is a free H name of the
 parent: HO3' is the H of O3', not a cap on a C3' whose O3' is absent (HC1).
 
-Guess mode (guess_for_unknowns, reduce2's capping_guess_for_unknowns): V by
-element and formal charge, bonds from the bond table or covalent radii, as in
-rule 6. The bonds found by distance that the bond table lacks are returned as
+Guess mode (guess_for_unknowns, phenix.qmready's capping_guess_for_unknowns):
+V by element and formal charge, bonds from the bond table or covalent radii, as
+in rule 6. The bonds found by distance that the bond table lacks are returned as
 guessed_bonds and, with the cap H, given to the charge calculation by
 extra_sigma_bonds().
 
@@ -150,7 +150,7 @@ Sorry conditions. Here: an internal gap (rule 7; at most 20 listed); a cap
 closer than 1.0 A to any altloc-compatible atom of its MODEL other than the
 cap's own parent; a dangling atom with no bonded neighbour; no covalent
 radius for the parent's element (xh_length); records that do not belong to
-the model given to cap_dangling_atoms. In reduce2: capping without qmready;
+the model given to cap_dangling_atoms. In phenix.qmready: capping with
 approach=remove; capping_guess_for_unknowns without capping; a residue
 without a dictionary when not guessing.
 
@@ -179,7 +179,8 @@ switches this off; reduce2's own H placement does
 dictionary H, also those whose parent atom is absent, and removes the ones
 left isolated after processing, so a cap must not attach such a placeholder to
 the neighbour (the H of a SER without N on its CA). reduce2 turns it back on
-when it processes the placed model (_ReinterpretModel, the qmready copy).
+when it processes the placed model (_ReinterpretModel, also for the copy
+phenix.qmready caps).
 
 Limitations.
 - An old capped file may hold a cap named like a dictionary H of another
@@ -191,10 +192,10 @@ Limitations.
   copies of the symmetry mates by default. With
   include_symmetric_copies=False it sees only the asymmetric unit, and a
   hydroxyl H at a crystal contact is only pushed past the symmetry-aware
-  qmready clash check by the regularization
+  phenix.qmready clash check by the regularization
   (mmtbx/regression/tst_reduce2_symmetry_optimizer.py).
-- A residue reduced to N and CA gets no NH3+ from qmready (the propeller needs
-  C) and its N is not examined by capping.
+- A residue reduced to N and CA gets no NH3+ from phenix.qmready (the
+  propeller needs C) and its N is not examined by capping.
 - reduce2 drops an input H on a truncated atom even with keep_existing_H=True;
   capping adds it back under its dictionary name.
 - A missing internal atom is not capped (rule 7); the remedy is to rebuild
@@ -240,7 +241,7 @@ CAP_BOND_LENGTH = 1.0 # A, H placed this far for scoring a rotation
 # building the caps
 H_COVALENT_RADIUS = 0.31 # A, for X-H of elements without a library length
 ENVIRONMENT_RADIUS = 4.0 # A, sites a free rotation keeps away from
-CLASH_DISTANCE = 1.0 # A, as reduce2's qmready clash check
+CLASH_DISTANCE = 1.0 # A, as the phenix.qmready clash check
 
 # ==============================================================================
 
@@ -1518,8 +1519,8 @@ def _check_clashes(model, caps, on_clash=None):
   its parent, symmetry mates included (cap_clashes()). caps: [(cap, parent)]
   after reset_i_seq. on_clash: called once as on_clash(model, clashes) when
   there are clashes; it may move, remove or add atoms other than the caps and
-  their parents (reduce2 re-orients the water H a cap ran into); the check
-  is then repeated on the changed hierarchy (i_seq reset here).
+  their parents (phenix.qmready re-orients the water H a cap ran into); the
+  check is then repeated on the changed hierarchy (i_seq reset here).
   '''
   clashes = cap_clashes(model, caps)
   if clashes and on_clash is not None:
@@ -1670,9 +1671,10 @@ def cap_model(model, guess_for_unknowns=False, cut_bonds=None,
               use_neutron_distances=True, calculate_charge=True,
               dangling=None, mon_lib_srv=None, log=None, on_clash=None):
   '''
-  The capping sequence of reduce2 capping=True on model: find_dangling_atoms
-  (unless dangling, a result for a model with the same atoms, is given: then
-  model may be unprocessed), Sorry on residues without a dictionary unless
+  The capping sequence of phenix.qmready capping=True on model:
+  find_dangling_atoms (unless dangling, a result for a model with the same
+  atoms, is given: then model may be unprocessed), Sorry on residues without
+  a dictionary unless
   guess_for_unknowns, the total charge of the capped molecule from
   electrons.run(model=, extra_sigma_bonds=) before anything is placed
   (calculate_charge; needs a processed model) with the open-shell warnings,

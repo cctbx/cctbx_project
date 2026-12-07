@@ -1,8 +1,8 @@
-"""reduce2 with qmready=True regularizes the geometry of the finished model
+"""phenix.qmready regularizes the geometry of the finished model
 (mmtbx.model.manager.regularize_geometry: bond outliers and clashes, with
 the smallest shift) once the H are placed and optimized, before the clash
 check and before the caps. Models: 1yjp Asn 3 and Gln 4 with C3-N4 = 3.1 A,
-so qmready adds OXT to Asn 3 and NH3 to Gln 4 and OXT ASN A 3 - H3 GLN A 4 is
+so phenix.qmready adds OXT to Asn 3 and NH3 to Gln 4 and OXT ASN A 3 - H3 GLN A 4 is
 0.892 A (a clash the check used to stop on); and a single Ala, which gets
 its NH3 and OXT without a violation. Both in a P 1 box without symmetry
 contacts.
@@ -13,7 +13,7 @@ import iotbx.pdb
 import mmtbx.model
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 from mmtbx.refinement.geometry_minimization import geometry_violations
 
 pdb_str_gap = """\
@@ -120,7 +120,7 @@ def run(model_text, prefix, extra_args=()):
     if os.path.exists(fn): os.remove(fn)
   args = [fn_in, "output.filename=" + fn_out,
     "output.description_file_name=" + fn_desc, "overwrite=True"]
-  run_program(program_class=reduce2.Program, logger=null_out(),
+  run_program(program_class=qmready.Program, logger=null_out(),
     args=args + list(extra_args))
   assert os.path.isfile(fn_out), fn_out
   assert os.path.isfile(fn_desc), fn_desc
@@ -131,7 +131,7 @@ def run(model_text, prefix, extra_args=()):
 def get_model(file_name):
   model = mmtbx.model.manager(
     model_input=iotbx.pdb.input(file_name=file_name), log=null_out())
-  # the X-H distances of qmready
+  # the X-H distances of phenix.qmready
   p = model.get_default_pdb_interpretation_params()
   p.pdb_interpretation.use_neutron_distances = True
   model.process(make_restraints=True, pdb_interpretation_params=p)
@@ -166,8 +166,7 @@ def max_heavy_shift(text_1, text_2):
 def test_gap_regularized():
   """The clash the check used to stop on is regularized away: the model is
   written, free of bond outliers and clashes, with a small shift."""
-  fn_out, desc = run(pdb_str_gap, "tst_reduce2_qmready_regularize_1",
-    ["qmready=True"])
+  fn_out, desc = run(pdb_str_gap, "tst_qmready_regularize_1")
   assert len(violations(fn_out)) == 0, violations(fn_out)
   assert "Regularize geometry" in desc, desc
   with open(fn_out) as fh:
@@ -176,7 +175,7 @@ def test_gap_regularized():
   assert 0.01 < shift <= 1.0, shift
   # The regularized model needs nothing on a second run.
   fn_out_2, desc_2 = run(out_text,
-    "tst_reduce2_qmready_regularize_1b", ["qmready=True"])
+    "tst_qmready_regularize_1b")
   assert "regularization not needed" in desc_2, desc_2
   with open(fn_out_2) as fh:
     out_text_2 = fh.read()
@@ -185,27 +184,18 @@ def test_gap_regularized():
 def test_clean_untouched():
   """No violations: the non-H atoms are the input ones, and the description
   says so."""
-  fn_out, desc = run(pdb_str_clean, "tst_reduce2_qmready_regularize_2",
-    ["qmready=True"])
+  fn_out, desc = run(pdb_str_clean, "tst_qmready_regularize_2")
   assert len(violations(fn_out)) == 0, violations(fn_out)
   assert "regularization not needed" in desc, desc
   with open(fn_out) as fh:
     assert max_heavy_shift(pdb_str_clean, fh.read()) == 0
 
-def test_no_qmready():
-  """Without qmready nothing is regularized."""
-  fn_out, desc = run(pdb_str_gap, "tst_reduce2_qmready_regularize_3")
-  assert "Regularize geometry" not in desc, desc
-  assert "regularization not needed" not in desc, desc
-  with open(fn_out) as fh:
-    assert max_heavy_shift(pdb_str_gap, fh.read()) == 0
-
 def test_capping():
   """With capping=True the regularized coordinates are the capped ones."""
-  fn_out, desc = run(pdb_str_gap, "tst_reduce2_qmready_regularize_4",
-    ["qmready=True", "capping=True"])
+  fn_out, desc = run(pdb_str_gap, "tst_qmready_regularize_4",
+    ["capping=True"])
   assert "Regularize geometry" in desc, desc
-  fn_ref = "tst_reduce2_qmready_regularize_1_out.pdb"
+  fn_ref = "tst_qmready_regularize_1_out.pdb"
   with open(fn_ref) as fh:
     ref_text = fh.read()
   with open(fn_out) as fh:
@@ -214,10 +204,9 @@ def test_capping():
 
 def test_metal_site():
   """Collapsed bonds to a metal (1nlt: Zn-S 1.42-1.45 A) are bond outliers
-  too: qmready regularizes them to within 0.2 A of the ideal 2.33 A, the S
+  too: phenix.qmready regularizes them to within 0.2 A of the ideal 2.33 A, the S
   stay thiolates and nothing needs a cap."""
-  fn_out, desc = run(pdb_str_zn, "tst_reduce2_qmready_regularize_5",
-    ["qmready=True"])
+  fn_out, desc = run(pdb_str_zn, "tst_qmready_regularize_5")
   assert "Regularize geometry" in desc, desc
   assert len(violations(fn_out)) == 0, violations(fn_out)
   hierarchy = iotbx.pdb.input(file_name=fn_out).construct_hierarchy()
@@ -239,7 +228,6 @@ def test_metal_site():
 if __name__ == "__main__":
   test_gap_regularized()
   test_clean_untouched()
-  test_no_qmready()
   test_capping()
   test_metal_site()
   print("OK")

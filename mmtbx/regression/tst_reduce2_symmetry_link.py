@@ -1,11 +1,11 @@
 """reduce2 on 6UF7, a cyclic peptide whose N-terminal PRO A 1 N is bonded to
 C of the symmetry mate 3666 of DAR A 5 (LINK record; the asymmetric unit
 holds half of the macrocycle). Neither end is a terminus: no NH3 at the
-PRO N, and with qmready=True no OXT on the DAR C (it stopped with a "Bad
+PRO N, and with phenix.qmready no OXT on the DAR C (it stopped with a "Bad
 clash" between that OXT and the PRO N of the mate).
 
 The restraints know the bond too (automatic linking, a symmetry peptide
-closure): the qmready geometry regularization, which minimizes clashes
+closure): the phenix.qmready geometry regularization, which minimizes clashes
 away, keeps the 1.33 A contact instead of pushing the two atoms apart.
 """
 import os
@@ -14,7 +14,7 @@ import iotbx.pdb
 import mmtbx.model
 from iotbx.cli_parser import run_program
 from libtbx.utils import null_out
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 
 pdb_str = """\
 LINK         C   PRO A   1                 N   DSN A   2     1555   1555  1.35
@@ -122,12 +122,12 @@ HETATM   96  H2  HOH A 103       7.531   8.084   9.627  1.00  4.51           H
 END
 """
 
-def run(prefix, extra_args=(), pdb=pdb_str):
-  """reduce2 on pdb; returns the output hierarchy."""
+def run(prefix, extra_args=(), pdb=pdb_str, program_class=reduce2.Program):
+  """reduce2 (or program_class) on pdb; returns the output hierarchy."""
   with open(prefix + ".pdb", "w") as f:
     f.write(pdb)
   fn_out = prefix + "_out.pdb"
-  run_program(program_class=reduce2.Program, logger=StringIO(), args=[
+  run_program(program_class=program_class, logger=StringIO(), args=[
     prefix + ".pdb", "output.filename=" + fn_out,
     "output.description_file_name=" + prefix + ".txt", "overwrite=True"]
     + list(extra_args))
@@ -176,7 +176,7 @@ def test_add():
   check(run("tst_reduce2_symmetry_link_1"))
 
 def test_qmready():
-  h = run("tst_reduce2_symmetry_link_2", ["qmready=True"])
+  h = run("tst_reduce2_symmetry_link_2", program_class=qmready.Program)
   check(h)
   # the regularization keeps the symmetry peptide bond (it was a "clash"
   # that minimization pushed to 2.3 A)
@@ -245,7 +245,7 @@ END
 def test_closure_with_own_mate():
   # cyclo(Gly-Gly) on a 2-fold, one Gly in the asymmetric unit: N is bonded to
   # C of its own mate, 1.44 A. Neither end is a terminus
-  h = run("tst_reduce2_symmetry_link_5", ["qmready=True"], pdb="""\
+  h = run("tst_reduce2_symmetry_link_5", program_class=qmready.Program, pdb="""\
 CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
 ATOM      1  N   GLY A   1       1.440  10.000   0.000  1.00 20.00           N
 ATOM      2  CA  GLY A   1       0.720  10.000   1.247  1.00 20.00           C

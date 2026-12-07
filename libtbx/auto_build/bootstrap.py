@@ -3018,7 +3018,7 @@ def run(root=None):
   python_args = parser.add_mutually_exclusive_group(required=False)
   python_args.add_argument('--python',
                     default='311', type=str, nargs='?', const='311',
-                    choices=['39', '310', '311', '312', '313', '314'],
+                    choices=['311', '312', '313', '314'],
                     help="""When set, a specific Python version of the
 conda environment will be used. This only affects environments selected with
 the --builder flag. For non-conda dependencies, any Python 3 implies

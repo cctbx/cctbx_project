@@ -379,7 +379,7 @@ master_params_str = """\
   recognize_capping_h = True
     .type = bool
     .short_caption = Recognize capping H
-    .help = "Restrain capping H (mmtbx.reduce2 capping=True) found on atoms" \
+    .help = "Restrain capping H (phenix.qmready capping=True) found on atoms" \
             "with a dangling valence; off during reduce2's own H placement"
   apply_cis_trans_specification
     .optional = True
@@ -6263,7 +6263,7 @@ class process(object):
 
     self._geometry_restraints_manager = None
     self._xray_structure = None
-    # capping H (mmtbx.reduce2 capping=True); None when all atoms attached
+    # capping H (phenix.qmready capping=True); None when all atoms attached
     # or recognize_capping_h=False (reduce2's placement: every H provisional)
     self.capping_h = None
     acp = self.all_chain_proxies

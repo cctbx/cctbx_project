@@ -3,6 +3,7 @@ approach=remove"""
 from __future__ import absolute_import, division, print_function
 import iotbx.pdb
 from libtbx.utils import Sorry
+from mmtbx.programs import qmready
 from mmtbx.regression import reduce2_neutron_utils
 from mmtbx.regression.reduce2_neutron_utils import (
   atom_records, cached_run, check_removed, cif_lig, dg_moved, dipeptide,
@@ -181,16 +182,15 @@ def test_d_input_none():
   assert not [k for k in hd_values(fn) if k[3] == "D"]
 
 def test_d_input_qmready():
-  # qmready keeps the input H/D by default (keep_existing_H=Auto) and allows
-  # only none: D input stops, with the hint to discard the H/D
+  # phenix.qmready keeps the input H/D by default and allows only none: D input stops, with the hint to discard the H/D
   try:
     run_reduce2("tst_r2n_d_input_dqm", pdb_ser_dg,
-      ["approach=add", "qmready=True"])
+      ["approach=add"], program_class=qmready.Program)
   except Sorry as e:
     assert str(e) == ("input contains deuterium; set neutron_option, or "
       "rebuild H: keep_existing_H=False"), str(e)
   else:
-    raise AssertionError("D input with qmready ran")
+    raise AssertionError("D input with phenix.qmready ran")
 
 def test_unused_records():
   # input pairs on His HD1 and HE2: the Optimizer flips the His and deletes
@@ -241,8 +241,8 @@ def test_remove_d_input():
     assert sorted(set(ag.altloc for ag in h.atom_groups())) == [""]
 
 def test_remove_then_qmready():
-  # the qmready hint: hd_and_h output -> approach=remove -> qmready=True runs
-  # free His: atom-complete, as qmready requires (the dipeptide is not)
+  # the phenix.qmready hint: hd_and_h output -> approach=remove -> phenix.qmready
+  # runs free His: atom-complete, as phenix.qmready requires (the dipeptide is not)
   src = cached_run(his_no_h, neutron_option="hd_and_h",
     approach="place").text
   assert " DD1BHIS" in src
@@ -250,7 +250,7 @@ def test_remove_then_qmready():
     ["approach=remove"])
   with open(fn) as f: src = f.read()
   fn, log, description = run_reduce2("tst_r2n_d_input_rmq2", src,
-    ["approach=add", "qmready=True"])
+    ["approach=add"], program_class=qmready.Program)
   assert not [k for k in hd_values(fn) if k[3] == "D"]
   assert hd_values(fn)
 

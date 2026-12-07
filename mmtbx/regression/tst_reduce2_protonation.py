@@ -28,7 +28,7 @@ import mmtbx.model
 from libtbx.utils import Sorry, null_out
 from iotbx.cli_parser import run_program
 from scitbx import matrix
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 from mmtbx.hydrogens import reduce_hydrogen
 from mmtbx.regression.tst_reduce2_blank_parent_split import pdb_glycan
 
@@ -282,15 +282,16 @@ def eff(prefix, entries):
     % e for e in entries))
   return name
 
-def run(prefix, pdb_text, entries=(), extra_args=()):
-  """reduce2 on pdb_text with the protonation entries; returns (output
-  model text, description, log)."""
+def run(prefix, pdb_text, entries=(), extra_args=(),
+        program_class=reduce2.Program):
+  """reduce2 (or program_class) on pdb_text with the protonation entries;
+  returns (output model text, description, log)."""
   write(prefix + ".pdb", pdb_text)
   args = [prefix + ".pdb", "output.filename=" + prefix + "_out.pdb",
     "output.description_file_name=" + prefix + ".txt", "overwrite=True"]
   if entries: args.append(eff(prefix, entries))
   log = StringIO()
-  run_program(program_class=reduce2.Program, logger=log,
+  run_program(program_class=program_class, logger=log,
     args=args + list(extra_args))
   with open(prefix + "_out.pdb") as f:
     model_text = f.read()
@@ -871,12 +872,13 @@ def h_names_all(text, resseq):
     and a.element.strip() in ("H", "D")))
 
 def test_qmready_charge():
-  # The qmready total charge follows the states: +1 per protonated acid,
+  # The phenix.qmready total charge follows the states: +1 per protonated acid,
   # -1 for a His with one ring H instead of both, -1 per deprotonated
   # Cys or Tyr. His 56 is set to both ring H in the reference runs (by
   # default it chooses one).
   def charge(prefix, entries):
-    _, _, log = run(prefix, frag_str, entries, ["qmready=True"])
+    _, _, log = run(prefix, frag_str, entries,
+      program_class=qmready.Program)
     lines = [l for l in log.splitlines() if l.startswith("Total charge:")]
     assert len(lines) == 1, lines
     return int(lines[0].split()[-1])

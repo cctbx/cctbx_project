@@ -476,18 +476,119 @@ class AgentSession:
                     )
 
     def save(self):
-        """Save session to file."""
+        """Save session to file.
+
+        The data are serialized before any file is opened, and an existing
+        session file is replaced only by a completely written one, so a
+        save that fails leaves the previous file as it was.  If the
+        completely written file cannot be renamed over the session file
+        the previous file is kept and a warning is printed.  Only when no
+        temporary file can be made in the folder (or there is no session
+        file yet) is the session file written in place.
+        """
         try:
             # Include best files tracker in saved data
             self.data["best_files"] = self.best_files.to_dict()
             self.data["best_files_history"] = [h.to_dict() for h in self.best_files.get_history()]
-            with open(self.session_file, 'w', encoding='utf-8') as f:
-                json.dump(self.data, f, indent=2)
-                f.flush()
-                import os
-                os.fsync(f.fileno())  # Ensure data is written to disk
+            text = json.dumps(self.data, indent=2)
+            outcome = self._replace_session_file(text)
+            if outcome == "no_temporary_file":
+                self._write_session_file_in_place(text)
+            elif outcome == "rename_refused":
+                print("Warning: Could not replace session file %s: "
+                      "the previous file is kept" % self.session_file)
         except Exception as e:
             print(f"Warning: Could not save session file: {e}")
+
+    def _write_text(self, f, text):
+        """Write text to the open file f and sync it to disk."""
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())  # Ensure data is written to disk
+
+    def _write_session_file_in_place(self, text):
+        """Write text directly to the session file (no session file yet,
+        or no temporary file can be made in its folder).
+
+        The bytes of an existing session file are read first; if the
+        write fails they are written back, so that the last complete
+        session file is kept, and the failure is raised.  If the previous
+        bytes cannot be read, or cannot be written back, the file is left
+        as the failed write left it.
+        """
+        previous = None
+        target = self.session_file  # bytes are read and written back as is
+        if os.path.isfile(target):
+            try:
+                with open(target, 'rb') as f:
+                    previous = f.read()
+            except OSError:
+                previous = None
+        try:
+            with open(self.session_file, 'w', encoding='utf-8') as f:
+                self._write_text(f, text)
+        except Exception:
+            if previous is not None:
+                try:
+                    with open(target, 'wb') as f:
+                        f.write(previous)
+                        f.flush()
+                        os.fsync(f.fileno())
+                except OSError:
+                    pass
+            raise
+
+    def _replace_session_file(self, text):
+        """Write text to a temporary file beside the session file and
+        rename it over the session file.
+
+        The rename is tried up to 5 times, 0.1 s apart (Windows refuses
+        it while another process has the session file open).
+
+        Returns:
+          "replaced": the session file is the new one.
+          "no_temporary_file": nothing was written; there is no session
+            file yet, or a temporary file cannot be made in its folder.
+            The caller writes the session file in place as before.
+          "rename_refused": the session file is as it was and the
+            temporary file is removed.
+        A failure while writing the temporary file is raised.
+        """
+        import shutil
+        import tempfile
+        target = os.path.realpath(self.session_file)
+        if not os.path.isfile(target):
+            return "no_temporary_file"
+        try:
+            fd, temp_path = tempfile.mkstemp(
+                dir=os.path.dirname(target),
+                prefix="." + os.path.basename(target) + ".", suffix=".tmp")
+        except OSError:
+            return "no_temporary_file"
+        replaced = False
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                self._write_text(f, text)
+            try:
+                shutil.copymode(target, temp_path)
+            except OSError:
+                pass  # the save matters more than the mode
+            import time
+            for attempt in range(5):
+                try:
+                    os.replace(temp_path, target)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 4:
+                        time.sleep(0.1)
+        finally:
+            if not replaced:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+        return "replaced" if replaced else "rename_refused"
 
     def set_project_info(self, project_advice=None, original_files=None):
         """Set project-level information.
@@ -1960,7 +2061,7 @@ class AgentSession:
             validation_programs = ["molprobity", "validation", "clashscore"]
             is_validation = any(vp in program_lower for vp in validation_programs)
 
-            if is_validation:
+            if is_validation and not self._validated_another_model(cycle):
                 # Extract model-relevant metrics
                 model_metrics = {}
                 for key in ["clashscore", "rama_favored", "rama_outliers",
@@ -3577,6 +3678,46 @@ FINAL REPORT:"""
         # Format using YAML config
         formatted = format_step_metric(program, metrics)
         return formatted if formatted else ""
+
+    def _validated_another_model(self, cycle):
+        """Whether cycle is a validation run on a model other than the best.
+
+        True only when the cycle's command names exactly one existing
+        coordinate file and that file is neither the best model nor a
+        copy of it (same bytes).  False when this cannot be told (no
+        command, several coordinate files, a file that is not there), so
+        that such a cycle is treated as before.
+        """
+        program = (cycle.get("program") or "").lower()
+        if not any(vp in program
+                   for vp in ("molprobity", "validation", "clashscore")):
+            return False
+        best_model = self.best_files.best.get("model")
+        command = cycle.get("command")
+        if not best_model or not command:
+            return False
+        if not os.path.isfile(best_model.path):
+            return False
+        import shlex
+        try:
+            tokens = shlex.split(command)[1:]
+        except ValueError:
+            return False
+        models = []
+        for token in tokens:
+            path = token.split("=", 1)[-1]
+            ext = os.path.splitext(path)[1].lower()
+            if ext in (".pdb", ".cif", ".mmcif", ".ent") and os.path.isfile(path):
+                models.append(path)
+        if len(models) != 1:
+            return False
+        import filecmp
+        try:
+            if os.path.samefile(models[0], best_model.path):
+                return False
+            return not filecmp.cmp(models[0], best_model.path, shallow=False)
+        except OSError:
+            return False # a file cannot be read: record as before
 
     def _extract_final_metrics(self, cycles, experiment_type):
         """Extract final quality metrics from the last relevant cycles."""

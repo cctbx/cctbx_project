@@ -7,7 +7,7 @@ import iotbx.pdb
 from libtbx.utils import null_out, Sorry
 from libtbx.test_utils import approx_equal, Exception_expected
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 from mmtbx.hydrogens import reduce_hydrogen
 from mmtbx.hydrogens.water_protonation import place_water_hydrogens
 from scitbx import matrix
@@ -52,13 +52,15 @@ HETATM    4  O   HOH A   4      14.900  10.000  10.000  1.00 20.00           O
 END
 """
 
-def run_reduce2(prefix, extra_args=(), model_str=pdb_str):
-  """Run reduce2 on model_str; returns the output hierarchy."""
+def run_reduce2(prefix, extra_args=(), model_str=pdb_str,
+                program_class=reduce2.Program):
+  """Run reduce2 (or program_class) on model_str; returns the output
+  hierarchy."""
   fn_in, fn_out = prefix + ".pdb", prefix + "_out.pdb"
   with open(fn_in, "w") as f:
     f.write(model_str)
   if os.path.exists(fn_out): os.remove(fn_out)
-  run_program(program_class=reduce2.Program, logger=null_out(),
+  run_program(program_class=program_class, logger=null_out(),
     args=[fn_in, "output.filename=" + fn_out, "overwrite=True",
           "output.description_file=" + prefix + ".txt"] + list(extra_args))
   return iotbx.pdb.input(fn_out).construct_hierarchy()
@@ -211,8 +213,8 @@ def exercise_no_crystal_symmetry():
   assert "without crystal symmetry" in text, text
 
 def exercise_qmready():
-  """qmready=True places water H too, each water toward its acceptor."""
-  h = run_reduce2("tst_reduce2_water_h_qm", ["qmready=True"])
+  """phenix.qmready places water H too, each water toward its acceptor."""
+  h = run_reduce2("tst_reduce2_water_h_qm", program_class=qmready.Program)
   n = len(water_h_of(h))
   assert n == 4, n
   check_toward_acceptors(h)
@@ -221,7 +223,7 @@ def exercise_optimize():
   """
   approach=optimize on a model with H everywhere but on the waters:
   add_h_to_water=True places the water H after the optimization, toward
-  their acceptors; without it, and with qmready=True alone, the waters stay
+  their acceptors; without it, and with phenix.qmready alone, the waters stay
   without H.
   """
   run_reduce2("tst_reduce2_water_h_opt_in")
@@ -232,9 +234,10 @@ def exercise_optimize():
   n = len(water_h_of(h))
   assert n == 4, n
   check_toward_acceptors(h)
-  for args in (["approach=optimize"], ["approach=optimize", "qmready=True"]):
-    h = run_reduce2("tst_reduce2_water_h_opt_off", args, with_h)
-    assert water_h_of(h) == {}, args
+  for program_class in (reduce2.Program, qmready.Program):
+    h = run_reduce2("tst_reduce2_water_h_opt_off", ["approach=optimize"],
+      with_h, program_class)
+    assert water_h_of(h) == {}, program_class
 
 def exercise_remove_sorry():
   """add_h_to_water=True with approach=remove is a Sorry."""

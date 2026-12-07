@@ -3655,7 +3655,7 @@ class place_hydrogens():
     only on the last nucleotide of a chain object, or of a free nucleotide
     heterogen (_na_chain_ends()); a free end at a chain break inside it gets
     none and is reported. 'all_unlinked_ends' or True
-    (qmready): every free end. Such an O is a hydroxyl in the model as
+    (phenix.qmready): every free end. Such an O is a hydroxyl in the model as
     given; this does not show whether a phosphate was present
     experimentally.
   n_terminal_charge : str

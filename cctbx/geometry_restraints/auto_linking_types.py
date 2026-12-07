@@ -168,7 +168,7 @@ for link_info in [
     ],
 
     ['capping',
-     'Capping H placed by mmtbx.reduce2 capping=True on atoms with a dangling '
+     'Capping H placed by phenix.qmready on atoms with a dangling '
      'valence (truncated side chains, incomplete ligands); for QM use',
      '',
      ['Capping H', 'Capping H'],
