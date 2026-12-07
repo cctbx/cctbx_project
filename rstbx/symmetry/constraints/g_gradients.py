@@ -16,6 +16,9 @@ class g_gradients:
 
 
   def get_all_da(self):
+    return [flex.double(da) for da in self._all_da()]
+
+  def _all_da(self):
     # Aij : 9 elements of the reciprocal A* matrix [Rsymop paper, eqn(3)]
     # df_Aij: 9 gradients of the functional with respect to Aij elements
 
@@ -65,7 +68,7 @@ class g_gradients:
     astrx = sqrt(g[0] - astry*astry -astrz*astrz)
 
     # dAij_dphi: Partial derivatives of the 9 A components with respect to phi
-    dAij_dphi = flex.double((
+    dAij_dphi = (
       -astry * trig1 - astrx * trig2 -astrz * cosf * cosp,
       -bstry * trig1 - bstrz * cosf * cosp,
       -cstrz * cosf * cosp,
@@ -75,10 +78,10 @@ class g_gradients:
       astry * trig3 + astrx * trig4 -astrz * cosp * sinf,
       bstry * trig3 - bstrz * cosp * sinf,
       -cstrz * cosp * sinf
-    ))
+    )
 
     # dAij_dpsi: Partial derivatives of the 9 A components with respect to psi
-    dAij_dpsi = flex.double((
+    dAij_dpsi = (
       -astry * cosp * cost * sinf + astrz * sinf * sinp - astrx * cosp * sinf * sint,
       -bstry*cosp*cost*sinf + bstrz*sinf*sinp,
       cstrz * sinf * sinp,
@@ -88,10 +91,10 @@ class g_gradients:
       astry * cosf * cosp * cost - astrz * cosf * sinp + astrx * cosf * cosp * sint,
       bstry * cosf * cosp * cost - bstrz * cosf * sinp,
       -cstrz * cosf * sinp
-    ))
+    )
 
     # dAij_dtheta: Partial derivatives of the 9 A components with respect to theta
-    dAij_dtheta = flex.double((
+    dAij_dtheta = (
       -astry*trig4 + astrx*trig3,
       -bstry*trig4,
       0,
@@ -101,14 +104,14 @@ class g_gradients:
       -astry*trig2 + astrx*trig1,
       -bstry*trig2,
       0
-    ))
+    )
 
     # Partial derivatives of the 9 A components with respect to metrical matrix elements
     g0,g1,g2,g3,g4,g5 = g
     rad3 = g0-((g2*g3*g3+g1*g4*g4-2*g3*g4*g5)/(g1*g2-g5*g5))
     sqrt_rad3 = sqrt(rad3)
 
-    dAij_dg0 = flex.double((
+    dAij_dg0 = (
       0.5*trig4/sqrt_rad3,
       0,
       0,
@@ -118,7 +121,7 @@ class g_gradients:
       0.5*trig2/sqrt_rad3,
       0,
       0,
-    ))
+    )
 
     fac4 = g2*g3-g4*g5
     fac4_sq = fac4*fac4
@@ -129,7 +132,7 @@ class g_gradients:
     factor_dg1 = fac4*fac4/(fac3*fac3*sqrt(rad2))
     fac5 = g3-(g4*g5/g2)
 
-    dAij_dg1 = flex.double((
+    dAij_dg1 = (
      -0.5*fac5*trig3/rad1_three_half + 0.5*factor_dg1*trig4,
       0.5*trig3/sqrt(rad1),
       0,
@@ -139,14 +142,14 @@ class g_gradients:
      -0.5*fac5*trig1/rad1_three_half + 0.5*factor_dg1*trig2,
       0.5*trig1/sqrt(rad1),
       0
-    ))
+    )
 
     rat5_22 = g5/(g2*g2)
     fac1 = g5*(g3-g4*g5/g2)
     fac2 = (g1*g4-g3*g5)
     fac2sq = fac2*fac2
 
-    dAij_dg2 = flex.double((
+    dAij_dg2 = (
      -0.5*rat5_22*fac1*trig3/rad1_three_half + g4*rat5_22*trig3/sqrt(rad1) +
           0.5*fac2sq*trig4/(fac3*fac3*sqrt(rad2)) + 0.5*g4*cosp*sinf/pow(g2,1.5),
       0.5*rat5_22*(g5*trig3/sqrt(rad1)+sqrt(g2)*cosp*sinf),
@@ -161,9 +164,9 @@ class g_gradients:
           0.5*fac2sq*trig2/(fac3*fac3*sqrt(rad2)) - 0.5*g4*cosf*cosp/pow(g2,1.5),
       0.5*rat5_22*(g5*trig1/sqrt(rad1)-sqrt(g2)*cosf*cosp),
       0.5*cosf*cosp/sqrt(g2)
-    ))
+    )
 
-    dAij_dg3 = flex.double((
+    dAij_dg3 = (
       trig3/sqrt(rad1) + fac4*trig4/(fac3*sqrt(rad2)),
       0,
       0,
@@ -173,9 +176,9 @@ class g_gradients:
       trig1/sqrt(rad1) + fac4*trig2/(fac3*sqrt(rad2)),
       0,
       0
-    ))
+    )
 
-    dAij_dg4 = flex.double((
+    dAij_dg4 = (
     -g5*trig3/(g2*sqrt(rad1)) + fac2*trig4/(fac3*sqrt(rad2)) - cosp*sinf/sqrt(g2),
     0,
     0,
@@ -185,11 +188,11 @@ class g_gradients:
     -g5*trig1/(g2*sqrt(rad1)) + fac2*trig2/(fac3*sqrt(rad2)) + cosf*cosp/sqrt(g2),
     0,
     0
-    ))
+    )
 
     better_ratio = (fac2/fac3)*(fac4/fac3)
 
-    dAij_dg5 = flex.double((
+    dAij_dg5 = (
     fac1*trig3/(g2*rad1_three_half) -g4*trig3/(g2*sqrt(rad1)) +
       better_ratio*trig4/sqrt(rad2),
     -g5*trig3/(g2*sqrt(rad1)) - cosp*sinf/sqrt(g2),
@@ -204,7 +207,7 @@ class g_gradients:
       better_ratio*trig2/sqrt(rad2),
     -g5*trig1/(g2*sqrt(rad1))+cosf*cosp/sqrt(g2),
     0,
-    ))
+    )
 
     all_da = [dAij_dphi, dAij_dpsi, dAij_dtheta,
               dAij_dg0, dAij_dg1, dAij_dg2, dAij_dg3, dAij_dg4, dAij_dg5]
@@ -216,19 +219,13 @@ class g_gradients:
 
     # First get the partial derivatives with respect to the six metrical
     # matrix parameters:
-    dB_dg = self.get_all_da()[3:9]
-    values=[]
-    Nindep = self.symred_constraints.n_independent_params()
-    for n in range(Nindep):
-      values.append(flex.double(9))
+    dB_dg = self._all_da()[3:9]
     # Now convert to partial derivatives with respect to the independent
-    for x in range(9):  # loop over the 9 elements of B
-      all_gradients = [t[x] for t in dB_dg]
-      g_indep = self.symred_constraints.independent_gradients(
-              all_gradients=tuple(all_gradients))
-      for a in range(Nindep):
-        values[a][x] = g_indep[a]
-    return values
+    # parameters, one element of B at a time
+    independent_gradients = self.symred_constraints.independent_gradients
+    g_indep = [independent_gradients(all_gradients)
+               for all_gradients in zip(*dB_dg)]
+    return [flex.double(values) for values in zip(*g_indep)]
 
   def df_dgi(self,df_dAij):
     self.all_da = self.get_all_da()
