@@ -3496,6 +3496,45 @@ def exercise_matrix_inversion_in_place():
             x_i = matrix.col(x.elems[i_b*n:(i_b+1)*n])
             assert approx_equal(m_orig*x_i, b_i)
 
+def exercise_iteration():
+  a = flex.double([1, 2, 3, 4, 5, 6])
+  a.reshape(flex.grid(2, 3))
+  assert list(a) == [1, 2, 3, 4, 5, 6]
+  it = iter(a)
+  assert iter(it) is it
+  assert next(it) == 1
+  it2 = pickle.loads(pickle.dumps(it))
+  assert list(it2) == [2, 3, 4, 5, 6]
+  assert list(it) == [2, 3, 4, 5, 6]
+  a = flex.double([1])
+  it = iter(a)
+  assert list(it) == [1]
+  a.append(2)
+  assert list(it) == []
+  assert list(pickle.loads(pickle.dumps(it))) == []
+  assert list(flex.bool([True, False])) == [True, False]
+  assert list(flex.size_t([4, 5])) == [4, 5]
+  assert list(flex.vec3_double([(1, 2, 3)])) == [(1, 2, 3)]
+  assert tuple(flex.std_string(["a", "b"])) == ("a", "b")
+  a = flex.int([1, 2, 3])
+  seen = []
+  for x in a:
+    seen.append(x)
+    if (len(a) < 5): a.append(10)
+  assert seen == [1, 2, 3, 10, 10]
+  a = flex.int([1, 2, 3, 4])
+  seen = []
+  for x in a:
+    seen.append(x)
+    a.pop_back()
+  assert seen == [1, 2]
+  class first_only(flex.double):
+    def __getitem__(self, i):
+      if (i > 0): raise IndexError
+      return flex.double.__getitem__(self, i)
+  assert list(first_only([1, 2, 3])) == [1]
+  assert type(iter(flex.double())) is not type(iter(first_only([1])))
+
 def exercise_pickle_single_buffered():
   a = flex.bool((True,False,True))
   p = pickle.dumps(a)
@@ -3926,6 +3965,7 @@ def run(iterations):
     exercise_pickle_single_buffered()
     exercise_pickle_double_buffered()
     pickle_large_arrays(max_exp=2, verbose=0)
+    exercise_iteration()
     exercise_py_object()
     exercise_condense_as_ranges()
     exercise_python_functions()
