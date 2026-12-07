@@ -617,6 +617,20 @@ class ErrorAnalyzer:
             selected_choice="",
         )
 
+    def _file_of_choice(self, error_info: Dict[str, Any],
+                        selected: str) -> str:
+        """
+        File that lists the selected labels.
+
+        The choices of one message can be in different files.  Returns the
+        first file listed with the selected labels; without that
+        information, the first file of the message.
+        """
+        for file_path, labels in error_info.get("choice_details", []):
+            if labels == selected:
+                return file_path
+        return error_info.get("affected_file", "unknown")
+
     def _resolve_ambiguous_labels(self, error_info: Dict[str, Any],
                                   program: str,
                                   context: Dict[str, Any]) -> Optional[ErrorRecovery]:
@@ -631,8 +645,6 @@ class ErrorAnalyzer:
         """
         choices = error_info.get("choices", [])
         keyword = error_info.get("keyword")
-        affected_file = error_info.get("affected_file", "unknown")
-
         if not choices or not keyword:
             return None
 
@@ -670,7 +682,7 @@ class ErrorAnalyzer:
 
         return ErrorRecovery(
             error_type="ambiguous_data_labels",
-            affected_file=affected_file,
+            affected_file=self._file_of_choice(error_info, selected),
             flags={keyword: label_value},
             reason=reason,
             retry_program=program,
@@ -696,8 +708,6 @@ class ErrorAnalyzer:
         """
         choices = error_info.get("choices", [])
         keyword = error_info.get("keyword")
-        affected_file = error_info.get("affected_file", "unknown")
-
         if not choices or not keyword:
             return None
 
@@ -742,7 +752,7 @@ class ErrorAnalyzer:
 
         return ErrorRecovery(
             error_type="ambiguous_experimental_phases",
-            affected_file=affected_file,
+            affected_file=self._file_of_choice(error_info, selected),
             flags={keyword: label_value},
             reason=reason,
             retry_program=program,
