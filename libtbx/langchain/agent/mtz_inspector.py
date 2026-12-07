@@ -184,6 +184,14 @@ def _classify_array(arr):
     if _is_rfree_labels(labels):
         return ("rfree", labels[0])
 
+    # A column labelled just FREE is the R-free label when iotbx scores it
+    # as a flag array.
+    if len(labels) == 1 and labels[0].lower() == "free":
+        from iotbx.reflection_file_utils import get_r_free_flags_scores
+        scores = get_r_free_flags_scores([arr], test_flag_value=None)
+        if scores.scores[0] > 0:
+            return ("rfree", labels[0])
+
     # Determine anomalous flag
     try:
         anom = bool(arr.anomalous_flag())

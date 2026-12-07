@@ -100,6 +100,7 @@ try:
       "$D/langchain/tests/tst_metric_patterns.py",
       "$D/langchain/tests/tst_metrics_analyzer.py",
       "$D/langchain/tests/tst_new_programs.py",
+      "$D/langchain/tests/tst_obs_labels_auto_fill.py",
       "$D/langchain/tests/tst_pattern_manager.py",
       "$D/langchain/tests/tst_phaser_multimodel.py",
       "$D/langchain/tests/tst_program_registration.py",
