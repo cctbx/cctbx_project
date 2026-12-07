@@ -1924,8 +1924,9 @@ class phenol_metal_sites(metal_h_sites):
   an N in such a bond or bonded to such an atom (hydroxamic acids, N-hydroxy
   heterocycles). Covered: phenolate. Metals: PHENOLATE_METAL_ELEMENTS, and Mg
   for a phenol, enol or N-OH whose O chelates it with a keto, enol, phenol,
-  amide or ester O (not an acid) or an N 3 or 4 bonds away, a 5- or
-  6-membered chelate ring (in small-molecule structures a phenol or enol O
+  amide or ester O (not an acid) or an N 3 or 4 bonds away, with occupancy
+  > 0 and in a conformer of the O, its H and the Mg, a 5- or 6-membered
+  chelate ring (in small-molecule structures a phenol or enol O
   chelating Mg with a keto, enol, phenol or N partner carries no H; amide and
   ester O count alike, as carbonyl donors).
   Contacts and verdicts as in metal_h_sites; for two O-H of one catechol
@@ -1958,17 +1959,20 @@ class phenol_metal_sites(metal_h_sites):
     # Mg counts only for a phenol, enol or N-OH whose O chelates it
     return [c for c in metal_h_sites._site_contacts(self, i_x, i_h, by_x)
             if _atom_element(self.atoms[c.i_metal]) != 'MG' or
-            self._chelates(c)]
+            self._chelates(c, i_h)]
 
-  def _chelates(self, c):
+  def _chelates(self, c, i_h):
     # a chelate donor 3 or 4 bonds from the O of contact c (a 5- or
-    # 6-membered chelate ring) lies within the window of its metal image
+    # 6-membered chelate ring), with occupancy > 0 and in a conformer of the
+    # O, the H i_h and the metal, lies within the window of its metal image
     a = self.atoms
-    x = a[c.i_x]
-    r_metal = _covalent_radius(_atom_element(a[c.i_metal]))
+    x, h, m = a[c.i_x], a[i_h], a[c.i_metal]
+    r_metal = _covalent_radius(_atom_element(m))
     for i_p, n in self._bonds_from(c.i_x, 4).items():
       p = a[i_p]
-      if n < 3 or not _compatible(p, x) or not self._chelate_donor(i_p):
+      if (n < 3 or p.occ <= 0 or not _compatible(p, x) or
+          not _compatible(p, h) or not _compatible(p, m) or
+          not self._chelate_donor(i_p)):
         continue
       r = r_metal + _covalent_radius(_atom_element(p))
       if (r + self.window[0] <= (matrix.col(p.xyz) - c.image).length() <=
