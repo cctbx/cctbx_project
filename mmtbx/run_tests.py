@@ -545,6 +545,7 @@ molprobity_tests = [
   "$D/regression/model/tst_model.py",
   "$D/regression/tst_reduce_timeout.py",
   "$D/regression/tst_reduce_switch.py",
+  "$D/regression/tst_clashscore2_h_placement.py",
   "$D/regression/tst_reduce_custom_bond.py",
   "$D/regression/tst_reduce2_no_symmetry.py",
   "$D/regression/tst_qmready_charge.py",

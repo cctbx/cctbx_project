@@ -2,8 +2,8 @@
 All-atom contact analysis.
 This is a rewrite of the original clashscore.  This version uses mmtbx.reduce and
 mmtbx.probe to generate the contact information rather than stand-alone programs.
-It take the same parameters as the original clashscore (except for time_limit)
-and it also takes mmtbx.probe parameters.
+It take the same parameters as the original clashscore (except for time_limit).
+It accepts mmtbx.probe parameters for existing scripts, but does not use them.
 """
 
 from __future__ import absolute_import, division, print_function

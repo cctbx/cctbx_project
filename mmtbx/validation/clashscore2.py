@@ -901,6 +901,8 @@ def check_and_add_hydrogen(
   Use REDUCE to add the hydrogen atoms.
 
   Args:
+    probe_parameters : unused, kept for existing callers. H are placed with
+      reduce2's own probe settings, and probe2 scores with its defaults.
     data_manager_model : Model from the data_manager
     nuclear (bool): When True use nuclear cloud x-H distances and vdW radii,
       otherwise use electron cloud x-H distances and vdW radii
@@ -920,7 +922,6 @@ def check_and_add_hydrogen(
     (bool): True when the model was modified/replaced
   """
   if not log: log = sys.stdout
-  assert probe_parameters
   assert data_manager_model
   if keep_hydrogens:
     elements = data_manager_model.get_hierarchy().atoms().extract_element()
@@ -953,7 +954,7 @@ def check_and_add_hydrogen(
       do_flips        = do_flips,
       nuclear         = nuclear,
       keep_existing_H = False,
-      probe_phil      = probe_parameters,
+      # No probe_phil: placement follows reduce2's defaults, wherever they move.
       # Best-effort mode has to open both gates: raise_on_missing covers the
       # "no restraints for this residue" check, and stop_for_unknowns covers the
       # unknown-atom-type check in the re-process that follows. Relaxing only the
