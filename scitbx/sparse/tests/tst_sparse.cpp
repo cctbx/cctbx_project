@@ -91,6 +91,75 @@ namespace scitbx { namespace sparse {
     }
   }
 
+  /// Whether set_selected leaves a vector compact, and reserve
+  void exercise_compactness_after_set_selected() {
+    unsigned const n = 10;
+    af::shared<std::size_t> i1(3), i2(2), i3(1);
+    af::init(i1) = 1, 3, 4;
+    af::init(i2) = 6, 8;
+    af::init(i3) = 7;
+    af::shared<double> x1(3), x2(2), x3(1);
+    af::init(x1) = 1., 2., 3.;
+    af::init(x2) = 4., 5.;
+    af::init(x3) = 6.;
+    {
+      vector<double> v(n);
+      v.set_selected(i1.const_ref(), x1.const_ref());
+      SCITBX_ASSERT(v.is_compact());
+      v.set_selected(i2.const_ref(), x2.const_ref());
+      SCITBX_ASSERT(v.is_compact());
+      v.reserve(20);
+      SCITBX_ASSERT(v.is_compact());
+      SCITBX_ASSERT(v.non_zeroes() == 5)(v.non_zeroes());
+      v.set_selected(i3.const_ref(), x3.const_ref());
+      SCITBX_ASSERT(!v.is_compact());
+      SCITBX_ASSERT(v[1] == 1. && v[4] == 3. && v[7] == 6. && v[8] == 5.);
+    }
+    {
+      vector<double> v(n);
+      v[2] = 1.;
+      v.set_selected(i1.const_ref(), x1.const_ref());
+      SCITBX_ASSERT(!v.is_compact());
+      SCITBX_ASSERT(v[1] == 1. && v[2] == 1. && v[3] == 2.);
+    }
+    {
+      vector<double> v(n);
+      af::shared<std::size_t> i(2);
+      af::init(i) = 2, 2;
+      af::shared<double> x(2);
+      af::init(x) = 1., 2.;
+      v.set_selected(i.const_ref(), x.const_ref());
+      SCITBX_ASSERT(!v.is_compact());
+      SCITBX_ASSERT(v[2] == 2.)(v[2]);
+      SCITBX_ASSERT(v.non_zeroes() == 1)(v.non_zeroes());
+    }
+    {
+      vector<double> v(n);
+      af::shared<std::size_t> i(2);
+      af::init(i) = 2, 12;
+      af::shared<double> x(2);
+      af::init(x) = 1., 2.;
+      v.set_selected(i.const_ref(), x.const_ref());
+      SCITBX_ASSERT(!v.is_compact());
+      SCITBX_ASSERT(v.non_zeroes() == 1)(v.non_zeroes());
+    }
+    {
+      vector<double> v(n);
+      af::shared<bool> mask(1000, false);
+      mask[2] = true;
+      mask[5] = true;
+      af::shared<double> x(1000, 7.);
+      v.set_selected(mask.const_ref(), x.const_ref());
+      SCITBX_ASSERT(v.is_compact());
+      v.set_selected(i3.const_ref(), x3.const_ref());
+      SCITBX_ASSERT(v.is_compact());
+      v.set_selected(mask.const_ref(), x.const_ref());
+      SCITBX_ASSERT(!v.is_compact());
+      SCITBX_ASSERT(v[2] == 7. && v[5] == 7. && v[7] == 6.);
+      SCITBX_ASSERT(v.non_zeroes() == 3)(v.non_zeroes());
+    }
+  }
+
   /// Permuted vector expression
   void exercise_permutation() {
     unsigned const n = 5;
@@ -268,6 +337,7 @@ int main() {
   exercise_triangular_proxy();
   exercise_operations_with_dense_matrices();
   exercise_vector_element_assignment();
+  exercise_compactness_after_set_selected();
   exercise_permutation();
   exercise_permutation_of_compact_vector();
   exercise_vector_linear_algebra();

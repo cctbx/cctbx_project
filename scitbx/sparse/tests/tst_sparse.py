@@ -411,7 +411,9 @@ def exercise_compact_runs():
   """compact() must keep, for each index below the size, the value assigned
   last, in increasing index order, whether the elements arrive in one run
   or several, and whether the runs cover the indices densely or sparsely;
-  and assign_block must stack blocks whose columns hold several runs."""
+  set_selected must leave the same elements whether it is called once or in
+  batches; and assign_block must stack blocks whose columns hold several
+  runs."""
   import struct
   def bits(elements):
     return [(i, struct.pack("d", x)) for i, x in elements]
@@ -432,10 +434,16 @@ def exercise_compact_runs():
                         for i in rows)
       if trial % 2:
         assigned[1:1] = assigned[-3:]
+      v = sparse.matrix_column(n)
+      for k in range(0, len(assigned), 17):
+        batch = assigned[k:k + 17]
+        v.set_selected(flex.size_t([i for i, _ in batch]),
+                       flex.double([x for _, x in batch]))
       u = sparse.matrix_column(n)
       u.set_selected(flex.size_t([i for i, _ in assigned]),
                      flex.double([x for _, x in assigned]))
       expected = bits(reference(n, assigned))
+      assert bits(v.compact()) == expected, (n, n_runs, density, trial)
       assert bits(u.compact()) == expected, (n, n_runs, density, trial)
 
   v = sparse.vector(20)

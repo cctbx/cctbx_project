@@ -168,6 +168,30 @@ private:
     sorted = false;
   }
 
+  /// Make room for n more elements, at least doubling the capacity when it
+  /// grows, so that appending in many small batches stays linear
+  void reserve_for(std::size_t n) {
+    std::size_t needed = elements.size() + n;
+    if (elements.capacity() < needed) {
+      reserve(std::max(needed, 2*elements.capacity()));
+    }
+  }
+
+  /// After assignments were appended from the n0-th element on, the vector
+  /// stays compact if it was compact (or empty) and they continue its
+  /// strictly increasing indices below size()
+  void update_compactness(std::size_t n0) {
+    if (elements.size() == n0) return;
+    bool compact = sorted || n0 == 0;
+    for (std::size_t k = n0; compact && k < elements.size(); ++k) {
+      if (elements[k].index() >= size_) compact = false;
+      else if (k && elements[k-1].index() >= elements[k].index()) {
+        compact = false;
+      }
+    }
+    sorted = compact;
+  }
+
   /// Number of leading elements that are assignments with strictly
   /// increasing indices below size(), i.e. that compacting leaves unchanged
   /// if no later element has a lower index.
@@ -531,6 +555,12 @@ public:
     return elements.size();
   }
 
+  /// Make room for n stored elements in all
+  /** Assignments v[i] = ... then do not reallocate until n elements are
+      stored.
+   */
+  void reserve(index_type n) { elements.reserve(n); }
+
   /// Zero vector
   void zero() {
     elements.clear();
@@ -557,10 +587,11 @@ public:
     SCITBX_ASSERT(selection.size() == value.size())
                  (selection.size())(value.size());
     index_type n0 = elements.size();
+    reserve_for(std::count(selection.begin(), selection.end(), true));
     for(index_type i=0; i< selection.size(); ++i) {
       if(selection[i]) elements.push_back(element(i, value[i]));
     }
-    if(elements.size() > n0) sorted = false;
+    update_compactness(n0);
   }
 
   /// Selection using an array of indices
@@ -569,12 +600,12 @@ public:
     SCITBX_ASSERT(index.size() == value.size())
                  (index.size())(value.size());
     index_type n0 = elements.size();
+    reserve_for(index.size());
     for(index_type i=0; i< index.size(); ++i) {
       elements.push_back(element(index[i], value[i]));
     }
-    if(elements.size() > n0) sorted = false;
+    update_compactness(n0);
   }
-
 
   /// The dense vector corresponding to this
   af::shared<T> as_dense_vector() const {
