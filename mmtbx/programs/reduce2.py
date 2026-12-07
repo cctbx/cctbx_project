@@ -19,7 +19,7 @@ import os
 import time
 from datetime import datetime
 from libtbx.program_template import ProgramTemplate
-from libtbx import group_args, phil
+from libtbx import group_args, phil, Auto
 from libtbx.str_utils import make_sub_header
 from libtbx.utils import Sorry, Abort, null_out, peak_memory_usage, human_readable_size
 import mmtbx
@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.1"
+version = "3.26.2"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -3179,6 +3179,12 @@ NOTES:
 
   def validate(self):
     p = self.params
+    # an explicit Auto (the default up to 3.25) or None is False: Auto is true
+    # in a condition
+    if p.keep_existing_H in (None, Auto):
+      p.keep_existing_H = False
+    if p.reconcile_his_charges in (None, Auto):
+      p.reconcile_his_charges = False
     # phil turns an explicit neutron_option=none into None
     if p.neutron_option is None:
       p.neutron_option = 'none'
