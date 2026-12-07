@@ -446,9 +446,53 @@ def tst_site_mask_empty():
     assert marked == expected, "%d sites: %d points marked, first %s" % (
       sites_cart.size(), len(marked), marked[:3])
 
+def tst_magnification_map():
+  """With a magnification other than 1, a map read from a file and no
+  sharpening, the magnified map is written: cell lengths times the
+  magnification, the same unit-cell grid, origin, grid and density values
+  as the input map."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.box import with_bounds
+  from cctbx.maptbx.segment_and_split_map import run
+  import iotbx.mrcfile
+  from scitbx.array_family import flex
+  map_file = PREFIX + "magnification.ccp4"
+  out_dir = PREFIX + "magnification_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  # a box, so that the grid of the map differs from its unit_cell_grid;
+  #  soft_mask = False because the soft mask needs phenix
+  with_bounds(mmm.map_manager(), lower_bounds = (5, 5, 5),
+    upper_bounds = (24, 34, 26)).map_manager().write_map(map_file)
+  magnification = 1.25
+  run(["map_file = %s" % map_file, "resolution = 3",
+    "solvent_content = 0.5", "shift_only = True", "auto_sharpen = False",
+    "soft_mask = False", "magnification = %s" % magnification,
+    "output_directory = %s" % out_dir], out = StringIO())
+  file_name = os.path.join(out_dir, "magnification_map.ccp4")
+  assert os.path.isfile(file_name), "no %s; %s has %s" % (
+    file_name, out_dir, os.listdir(out_dir) if os.path.isdir(out_dir) else None)
+  m_in = iotbx.mrcfile.map_reader(file_name = map_file)
+  m_out = iotbx.mrcfile.map_reader(file_name = file_name)
+  cell_in = m_in.unit_cell().parameters()
+  cell_out = m_out.unit_cell().parameters()
+  expected = tuple(magnification * x for x in cell_in[:3]) + cell_in[3:]
+  assert max(abs(a - b) for a, b in zip(cell_out, expected)) < 1.e-3, (
+    "cell", cell_out, "expected", expected)
+  for name, v_in, v_out in (
+      ("origin", m_in.data.origin(), m_out.data.origin()),
+      ("grid", m_in.data.all(), m_out.data.all()),
+      ("unit_cell_grid", m_in.unit_cell_grid, m_out.unit_cell_grid)):
+    assert tuple(v_out) == tuple(v_in), (name, "in", v_in, "out", v_out)
+  difference = flex.max(flex.abs(
+    m_out.data.as_double().as_1d() - m_in.data.as_double().as_1d()))
+  assert difference < 1.e-6, "density changed by up to %s" % difference
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
-  tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty]
+  tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
+  tst_magnification_map]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

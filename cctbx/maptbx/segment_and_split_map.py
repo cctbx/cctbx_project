@@ -453,8 +453,10 @@ master_phil = iotbx.phil.parse("""
      magnification = None
        .type = float
        .short_caption = Magnification
-       .help = Magnification to apply to input map.  Input map grid will be \
-                scaled by magnification factor before anything else is done.
+       .help = Magnification to apply to input map.  The cell of the input \
+                map is scaled by the magnification factor after any \
+                sharpening and before everything else. The sharpened map \
+                file is written without it.
 
      b_iso = None
        .type = float
@@ -5100,7 +5102,8 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   crystal_symmetry for a full map (a NOTE in out if the file has another)
   and the space group of the file for a box cut from a larger cell;
   with map_data, crystal_symmetry itself. Sorry if that cell does not fit
-  the space group.
+  the space group. The magnified map of a map file gets the space group
+  of the file.
 
   Returns
   -------
@@ -5489,7 +5492,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
         crystal.symmetry(tuple(cell), ccp4_map.space_group_number))
     print("New original (full unit cell): "+\
         "  (%7.4f, %7.4f, %7.4f, %7.4f, %7.4f, %7.4f)" %(
-      tracking_data.full_crystal_symmetry.unit_cell.parameters()), file = out)
+      tracking_data.full_crystal_symmetry.unit_cell().parameters()), file = out)
 
     if params.output_files.magnification_map_file:
       file_name = os.path.join(params.output_files.output_directory,
@@ -5502,7 +5505,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       #  NOTE: original unit cell and grid
       write_ccp4_map(tracking_data.full_crystal_symmetry,
         file_name, map_data,
-        output_unit_cell_grid = tracking_data.original_unit_cell_grid, )
+        output_unit_cell_grid = tracking_data.full_unit_cell_grid, )
       params.input_files.map_file = file_name
     else:
       raise Sorry("Need a file name to write out magnification_map_file")
