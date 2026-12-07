@@ -109,14 +109,16 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
       SCITBX_ASSERT(   a.n_rows() == b.size()
                     && b.size()   == w.size())(a.n_rows())(b.size())(w.size());
       SCITBX_ASSERT(a.n_cols() == n_parameters());
-      sparse::matrix<scalar_t> at_w_a;
       if (optimise_for_tall_matrix) {
-        at_w_a = a.this_transpose_times_diagonal_times_this(w);
+        normal_matrix_ += a.this_transpose_times_diagonal_times_this_packed_u(
+          w).const_ref();
       } else {
-        at_w_a = a.transpose().this_times_diagonal_times_this_transpose(w);
+        normal_matrix_ += sparse::upper_diagonal_of(
+          a.transpose().this_times_diagonal_times_this_transpose(w));
       }
       vector_t a_t_w_b = a.transpose_times((w * b).const_ref());
-      update_matrix(at_w_a, a_t_w_b, negate_right_hand_side);
+      if (negate_right_hand_side) right_hand_side_ -= a_t_w_b.const_ref();
+      else                        right_hand_side_ += a_t_w_b.const_ref();
     }
 
     // Add directly to the normal matrix equation
