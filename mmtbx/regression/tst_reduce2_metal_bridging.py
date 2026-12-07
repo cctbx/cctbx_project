@@ -8,8 +8,9 @@ positions of one metal. The bridge decides before the phenol and alcohol
 rules, and an H that more than one rule judges is listed once.
 Models: 8U7C, bis-tris D 207 with Tb D 202 (O4 2.21 A) and Er D 203 (O4
 2.45 A, also O3 and O6); the same with Ca in place of Tb, with Er in altlocs
-A and B at the Er and Tb positions, and with Mg at the Tb position and on the
-O4-Er line 2.10 A from O4; 6LZB, hydroxamate EYF A 403 with Co A 401 and
+A and B at the Er and Tb positions, with Mg at the Tb position and on the
+O4-Er line 2.10 A from O4, and at occupancy 0.70 with Tb in altlocs A and B
+and Er in A and C; 6LZB, hydroxamate EYF A 403 with Co A 401 and
 A 402 (O1 1.91 and 1.99 A), and the same with Fe; 3OYA, raltegravir RLT
 A 398 with Mg A 396 and A 397 (OAH 2.26 and 2.03 A); 3S3M, dolutegravir DLU
 A 398 with Mg A 396 and A 397 (OAE 1.95 and 2.33 A); 3L2T, raltegravir RLT
@@ -223,7 +224,9 @@ def test_8u7c_bis_tris():
 def test_8u7c_controls():
   '''O4 keeps HO4 with Ca in place of Tb, with Er in altlocs A and B at the
   Er and Tb positions, between two Mg (an alcohol), and between two Zn at
-  2.10 and 2.30 A (an alcohol: 2.30 A is past its window)'''
+  2.10 and 2.30 A (an alcohol: 2.30 A is past its window); bis-tris at
+  occupancy 0.70 with Tb in altlocs A (0.40) and B (0.30) and Er in A (0.40)
+  and C (0.30), both only in A, keeps HO4, listed as unresolved'''
   pdb_ca = pdb_8u7c.replace('TB    TB D 202', 'CA    CA D 202').replace(
     '          TB\n', '          CA\n')
   assert ' TB' not in pdb_ca
@@ -259,6 +262,19 @@ def test_8u7c_controls():
     pdb_8u7c.replace(metals, zn))
   assert 'HO4' in names, sorted(names)
   assert 'Hydroxyl H' not in description, description
+  split = ''
+  for line, alts in zip(metals.splitlines(True), ('AB', 'AC')):
+    for alt, occ in zip(alts, ('0.40', '0.30')):
+      split += line[:16] + alt + line[17:54] + '  ' + occ + line[60:]
+  btb = ''.join(l[:54] + '  0.70' + l[60:] if l[17:20] == 'BTB' else l
+                for l in pdb_8u7c.replace(metals, split).splitlines(True))
+  names, description = run('tst_reduce2_metal_bridging_split', btb)
+  assert 'HO4' in names, sorted(names)
+  assert NOT_PLACED not in description, description
+  lines = description.splitlines()
+  assert UNRESOLVED in lines, description
+  site = lines[lines.index(UNRESOLVED) + 1]
+  assert site.startswith('  HO4 BTB D 207'), site
 
 def test_6lzb_hydroxamate():
   '''The N-O oxygen of the hydroxamate, between two Co, loses H9; the N keeps

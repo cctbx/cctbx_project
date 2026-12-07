@@ -2135,8 +2135,9 @@ class bridging_metal_sites(metal_h_sites):
   atom name), an N or a C that is no acid centre (_oxoacid_centre()), in the
   bond restraints of the H site's conformer, carrying that H (alcohols,
   phenols, N-OH). Two metal sites must coexist (one has a blank altloc, or
-  they share one); the verdict is from the less covered site of the best such
-  pair, and an O with no such pair is not counted. Covered: deprotonated.
+  they share one); a pair covers its less covered site, counted over the
+  conformers of the other (blank: all), the verdict is from the best pair,
+  and an O with no such pair is not counted. Covered: deprotonated.
   Metals: AMINE_METAL_ELEMENTS (NH_METAL_ELEMENTS and Mg: two Mg share the
   enolate O of HIV integrase inhibitors), Mg not for an alcohol (C in no
   multiple bond, _unsaturated_atoms()); never Ca or the alkali metals.
@@ -2183,7 +2184,8 @@ class bridging_metal_sites(metal_h_sites):
     return ACID_METAL_WINDOW
 
   def _coverage(self, sites):
-    # Mg counts for a phenol, enol or N-OH, not for an alcohol
+    # Mg counts for a phenol, enol or N-OH, not for an alcohol; each site of
+    # a pair counts its occupancy in the conformers of the other
     if sites[0].contacts[0].i_x in self._alcohol_o:
       sites = [s for s in sites
                if _atom_element(self.atoms[s.contacts[0].i_metal]) != 'MG']
@@ -2192,8 +2194,13 @@ class bridging_metal_sites(metal_h_sites):
       for t in sites[:k]:
         if not ('' in s.occ or '' in t.occ or set(s.occ) & set(t.occ)):
           continue
-        pair = min((sum(u.occ.values()), min(c.i_metal for c in u.contacts))
-                   for u in (s, t))
+        pair = None
+        for u, v in ((s, t), (t, s)):
+          occ = sum(o for alt, o in u.occ.items()
+                    if alt == '' or '' in v.occ or alt in v.occ)
+          entry = (occ, min(c.i_metal for c in u.contacts))
+          if pair is None or entry < pair:
+            pair = entry
         if best is None or pair > best:
           best = pair
     return best
