@@ -41,6 +41,34 @@ def exercise_linear_normal_equations():
   assert approx_equal(
     list(eqs_0.right_hand_side()), [ 11, -6, -2 ], eps=1e-15)
 
+def exercise_linear_normal_equations_sparse_accumulation():
+  """Adding sparse equations, in several batches and either side of the 20
+  columns where A^T W A switches method, must accumulate exactly the upper
+  triangle of A^T W A of each batch and A^T W b."""
+  from scitbx.random import variate, uniform_distribution
+  import scitbx.random
+  scitbx.random.set_random_seed(0)
+  flex.set_random_seed(0)
+  for n in (5, 19, 20, 40):
+    eqs = normal_eqns.linear_ls(n)
+    expected_matrix = flex.double(n*(n+1)//2, 0)
+    expected_rhs = flex.double(n, 0)
+    for batch in range(3):
+      a = next(variate(sparse.matrix_distribution(
+        200, n, density=0.2, elements=uniform_distribution(min=-3, max=3))))
+      b = flex.random_double(200)
+      w = flex.random_double(200)
+      eqs.add_equations(right_hand_side=b, design_matrix=a, weights=w)
+      at_w_a = a.self_transpose_times_diagonal_times_self(w)
+      k = 0
+      for i in range(n):
+        for j in range(i, n):
+          expected_matrix[k] += at_w_a[i, j]
+          k += 1
+      expected_rhs += a.transpose() * (w * b)
+    assert list(eqs.normal_matrix_packed_u()) == list(expected_matrix), n
+    assert approx_equal(eqs.right_hand_side(), expected_rhs, eps=1e-12), n
+
 
 non_linear_ls_with_separable_scale_factor__impls = (
   normal_eqns.non_linear_ls_with_separable_scale_factor__level_2_blas_impl,
@@ -188,6 +216,7 @@ def run():
   t = test_problems.exponential_fit()
   exercise_levenberg_marquardt(t, plot)
   exercise_linear_normal_equations()
+  exercise_linear_normal_equations_sparse_accumulation()
   exercise_non_linear_ls_with_separable_scale_factor()
   exercise_non_linear_ls_with_separable_scale_factor_plus_penalty()
   print('OK')
