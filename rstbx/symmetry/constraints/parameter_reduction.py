@@ -25,7 +25,7 @@ class symmetrize_reduce_enlarge(object):
 
     # length unit defaults to 1.E-10 meters = 1 Angstrom
 
-    if "direct_matrix" in dir(orientation):
+    if hasattr(orientation, "direct_matrix"):
       self.orientation = orientation # data is already a cctbx orientation
     else:
       from cctbx.crystal_orientation import crystal_orientation
