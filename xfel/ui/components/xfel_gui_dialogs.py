@@ -4300,6 +4300,13 @@ class DatasetStagePanel(wx.Panel):
       self.btn_edit = gctr.Button(self, label='Edit PHIL', size=(110, -1))
       header.Add(self.btn_edit, flag=wx.ALL, border=5)
       self.Bind(wx.EVT_BUTTON, self.onEditPhil, self.btn_edit)
+    self.btn_import = None
+    if task_type == 'merging':
+      self.import_txt = wx.StaticText(self, label='')
+      header.Add(self.import_txt, flag=wx.ALL | wx.ALIGN_CENTER_VERTICAL, border=5)
+      self.btn_import = gctr.Button(self, name='dataset_import_data', label='Import data...', size=(130, -1))
+      header.Add(self.btn_import, flag=wx.ALL, border=5)
+      self.Bind(wx.EVT_BUTTON, self.onImportData, self.btn_import)
     if removable:
       self.btn_remove = gctr.Button(self, label='Remove', size=(90, -1))
       header.Add(self.btn_remove, flag=wx.ALL, border=5)
@@ -4338,7 +4345,39 @@ class DatasetStagePanel(wx.Panel):
     self.sizer.Add(self.body, flag=wx.EXPAND | wx.ALL, border=5)
     self._build_controls()
     self.sync_controls()
+    self.show_input_paths()
     self._update_enabled_state()
+
+  # -- input paths from other projects ---------------------------------------
+  # The merging stage's parameters may carry input.path entries, on top of the
+  # ones the merging job writes for the dataset's own runs. They are plain
+  # parameters: copied in once by Import data, and not tracked after that.
+  def input_paths(self):
+    ''' The input.path entries in working_phil_scope '''
+    try:
+      paths = self.working_phil_scope.extract().input.path
+    except Exception:
+      return []
+    return [p for p in paths if p is not None]
+
+  def set_input_paths(self, paths):
+    ''' Make paths the input.path entries of working_phil_scope. Fetching onto
+        the working scope can only add to a multiple definition like this one,
+        so the scope is rebuilt from its diff with the old entries taken out. '''
+    diff = self.phil_scope.fetch_diff(self.working_phil_scope)
+    for obj in diff.objects:
+      if obj.is_scope and obj.name == 'input':
+        obj.objects = [o for o in obj.objects if not (o.is_definition and o.name == 'path')]
+    lines = ''.join('input.path = "%s"\n' % p.replace('\\', '\\\\').replace('"', '\\"') for p in paths)
+    self.working_phil_scope = self.phil_scope.fetch(sources=[diff, parse(lines)])
+
+  def show_input_paths(self):
+    ''' Say beside the Import data button how many paths the stage carries '''
+    if self.btn_import is None:
+      return
+    n = len(self.input_paths())
+    self.import_txt.SetLabel('%d imported path%s' % (n, '' if n == 1 else 's') if n else '')
+    self.Layout()
 
   # -- construction helpers --------------------------------------------------
   def _add_body(self, ctrl, toggle=True):
@@ -4691,14 +4730,191 @@ class DatasetStagePanel(wx.Panel):
                               working_phil_scope=self.working_phil_scope)
     edit_dlg.Fit()
     if edit_dlg.ShowModal() == wx.ID_OK:
-      _, msg = self._fetch(edit_dlg.phil_box.GetValue())
+      text = edit_dlg.phil_box.GetValue()
+      _, msg = self._fetch(text)
       if msg is None:
+        if self.btn_import is not None:
+          # input.path entries deleted in the editor are to go: the fetch above
+          # leaves them in, see set_input_paths
+          edited = self.phil_scope.fetch(parse(text)).extract().input.path
+          self.set_input_paths([p for p in edited if p is not None])
+          self.show_input_paths()
         self.sync_controls()
     edit_dlg.Destroy()
+
+  def onImportData(self, e):
+    msg = self.push_scope()
+    if msg is not None:
+      self.dialog._warn(msg + '\nFix the parameters and try again')
+      return
+    import_dlg = ImportDataDialog(self.dialog)
+    if import_dlg.ShowModal() == wx.ID_OK:
+      paths = self.input_paths()
+      paths.extend(p for p in import_dlg.paths if p not in paths)
+      self.set_input_paths(paths)
+      self.show_input_paths()
+      self.sync_controls()
+    import_dlg.Destroy()
 
   def onRemove(self, e):
     self.dialog.remove_stage(self)
 
+
+def dataset_task_input_paths(app, dataset, task):
+  ''' Where the latest version of a dataset keeps the output of one of its
+      tasks, as (version, paths); (None, []) for a dataset with no version yet.
+      app is the database application the dataset and task came from.
+
+      A version is linked to the jobs of its last local task, one per run,
+      and to its global jobs (merging, phenix). So a global task's output is
+      that of its job in the version, and the last local task's is those of
+      the linked jobs; for an earlier local task, the jobs are looked up by
+      the trial, rungroup and run of the linked ones. Nothing is checked:
+      a path is listed whatever its job's status and whether or not it
+      exists. '''
+  version = dataset.latest_version
+  if version is None:
+    return None, []
+  jobs = version.jobs
+  if task.scope == 'global':
+    found = [j for j in jobs if j.task_id == task.id]
+  else:
+    # indexing jobs belong to the trial and carry no task
+    task_id = None if task.type == 'indexing' else task.id
+    local = [j for j in jobs if j.task is None or j.task.scope == 'local']
+    if all(j.task_id == task_id for j in local):
+      found = local
+    else:
+      order = {(j.trial_id, j.rungroup_id, j.run_id): i for i, j in enumerate(local)}
+      where = "WHERE job.task_id IS NULL" if task_id is None else "WHERE job.task_id = %d" % task_id
+      found = [j for j in app.get_all_jobs(where = where)
+               if (j.trial_id, j.rungroup_id, j.run_id) in order]
+      found.sort(key=lambda j: order[(j.trial_id, j.rungroup_id, j.run_id)])
+  paths = []
+  for job in found:
+    path = job.get_output_files()[0]
+    if path is not None and path not in paths:
+      paths.append(path)
+  return version, paths
+
+class ImportDataDialog(BaseDialog):
+  ''' Choose data processed in another project to add to a merge: a project,
+      one of its datasets, and the task of that dataset whose output to take.
+      On OK, paths holds where the dataset's latest version keeps that task's
+      output (see dataset_task_input_paths). This only reads the other
+      project's database, and keeps no connection to it. '''
+
+  def __init__(self, parent,
+               label_style='bold',
+               content_style='normal',
+               *args, **kwargs):
+    from xfel.ui import list_settings_projects
+
+    BaseDialog.__init__(self, parent,
+                        label_style=label_style,
+                        content_style=content_style,
+                        *args, **kwargs)
+
+    self.paths = []
+    self.app = None       # the chosen project's database
+    self.datasets = []
+    self.tasks = []
+
+    grid = wx.FlexGridSizer(3, 2, 10, 10)
+    grid.AddGrowableCol(1)
+    self.project_choice = wx.Choice(self, choices=list_settings_projects())
+    self.dataset_choice = wx.Choice(self, choices=[])
+    self.task_choice = wx.Choice(self, choices=[])
+    for label, choice in (('Project:', self.project_choice),
+                          ('Dataset:', self.dataset_choice),
+                          ('Output of task:', self.task_choice)):
+      txt = wx.StaticText(self, label=label)
+      txt.SetFont(self.font)
+      grid.Add(txt, flag=wx.ALIGN_CENTER_VERTICAL)
+      grid.Add(choice, flag=wx.EXPAND)
+    self.main_sizer.Add(grid, flag=wx.EXPAND | wx.ALL, border=10)
+
+    self.status = wx.StaticText(self, label='Choose a project.')
+    self.main_sizer.Add(self.status, flag=wx.LEFT | wx.RIGHT, border=10)
+    self.path_box = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP, size=(560, 200))
+    self.main_sizer.Add(self.path_box, 1, flag=wx.EXPAND | wx.ALL, border=10)
+    note = wx.StaticText(self, label='These paths are added to the merging parameters as they stand. '
+                                     'Nothing is checked: the unit cell, space group and file suffixes '
+                                     'have to suit this merge.')
+    note.Wrap(560)
+    self.main_sizer.Add(note, flag=wx.LEFT | wx.RIGHT, border=10)
+
+    dialog_box = self.CreateSeparatedButtonSizer(wx.OK | wx.CANCEL)
+    self.main_sizer.Add(dialog_box, flag=wx.EXPAND | wx.ALL, border=10)
+
+    self.SetTitle('Import data from another project')
+    self.show_paths()
+    self.Fit()
+
+    self.Bind(wx.EVT_CHOICE, self.onProject, self.project_choice)
+    self.Bind(wx.EVT_CHOICE, self.onDataset, self.dataset_choice)
+    self.Bind(wx.EVT_CHOICE, self.onTask, self.task_choice)
+
+  def show_paths(self, status=None):
+    self.path_box.SetValue('\n'.join(self.paths))
+    if status is not None:
+      self.status.SetLabel(status)
+    self.FindWindowById(wx.ID_OK).Enable(len(self.paths) > 0)
+
+  def onProject(self, e):
+    from xfel.ui import load_project_settings
+    from xfel.ui.db.xfel_db import xfel_db_application
+    name = self.project_choice.GetStringSelection()
+    self.app = None
+    self.datasets = []
+    self.tasks = []
+    self.paths = []
+    self.dataset_choice.Clear()
+    self.task_choice.Clear()
+    try:
+      with wx.BusyCursor():
+        app = xfel_db_application(load_project_settings(name))
+        datasets = app.get_all_datasets()
+    except Exception as error:
+      self.show_paths('Could not read project %s.' % name)
+      wx.MessageBox('Could not read the database of project %s:\n%s' % (name, str(error)),
+                    'Warning!', wx.ICON_EXCLAMATION)
+      return
+    self.app = app
+    self.datasets = datasets
+    self.dataset_choice.AppendItems([d.name for d in datasets])
+    self.show_paths('Choose a dataset.' if datasets else 'Project %s has no datasets.' % name)
+
+  def onDataset(self, e):
+    dataset = self.datasets[self.dataset_choice.GetSelection()]
+    self.tasks = dataset.tasks
+    self.paths = []
+    self.task_choice.Clear()
+    self.task_choice.AppendItems(['%s (task %d)' % (DATASET_STAGE_LABELS.get(t.type, t.type), t.id)
+                                  for t in self.tasks])
+    # offer what the dataset itself merges: the output of its last local task
+    local = [i for i, t in enumerate(self.tasks) if t.scope == 'local']
+    if local:
+      self.task_choice.SetSelection(local[-1])
+      self.onTask(None)
+    else:
+      self.show_paths('Choose a task.' if self.tasks else 'Dataset %s has no tasks.' % dataset.name)
+
+  def onTask(self, e):
+    dataset = self.datasets[self.dataset_choice.GetSelection()]
+    task = self.tasks[self.task_choice.GetSelection()]
+    try:
+      with wx.BusyCursor():
+        version, self.paths = dataset_task_input_paths(self.app, dataset, task)
+    except Exception as error:
+      self.paths = []
+      self.show_paths('Could not read the jobs of dataset %s: %s' % (dataset.name, str(error)))
+      return
+    if version is None:
+      self.show_paths('Dataset %s has no versions yet.' % dataset.name)
+    else:
+      n = len(self.paths)
+      self.show_paths('%d path%s from version %d of dataset %s:' % (n, '' if n == 1 else 's', version.version, dataset.name))
 
 class DatasetDialog(BaseDialog):
   def __init__(self, parent, db,
