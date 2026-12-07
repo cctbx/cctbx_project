@@ -719,6 +719,26 @@ def test_ion_lock_without_flips():
   assert abs(d["CD2"] - 2.1) < 0.01 and d["HD2"] < 1.3, d
   print("test_ion_lock_without_flips OK")
 
+def test_hierarchy_with_hydrogens_his():
+  """hierarchy_with_hydrogens() (the copy that clashscore and the model
+  statistics score), flips off: each His ring keeps its input orientation
+  and its protonation is chosen, also for a His whose Zn binds only the
+  flipped ring."""
+  def run(s):
+    m = model_from_str(s)
+    h = reduce_switch.hierarchy_with_hydrogens(
+      pdb_hierarchy    = m.get_hierarchy(),
+      crystal_symmetry = m.crystal_symmetry())
+    assert not m.has_hd()                            # the input gets no H
+    return _ring_h_and_heavy_shift(group_args(get_hierarchy=lambda: h),
+      model_from_str(s))
+  ring_h, shift = run(_his_fragment_str())
+  assert ring_h == {"A": "HD1", "B": "HE2", "C": "HD1+HE2", "D": "HD1"}, ring_h
+  assert shift < 1.e-3, shift
+  ring_h, shift = run(his_zn_str())
+  assert shift < 1.e-3, shift                        # no ion lock-down flip
+  print("test_hierarchy_with_hydrogens_his OK")
+
 def test_metal_contact_symmetry():
   """input_crystal_symmetry: placement's metal contacts across the model's
   own symmetry by default ('from_model', as before), none with None (a map
@@ -759,5 +779,6 @@ if __name__ == "__main__":
   test_new_options_default_off()
   test_flips_from_final_model()
   test_ion_lock_without_flips()
+  test_hierarchy_with_hydrogens_his()
   test_metal_contact_symmetry()
   print("OK")
