@@ -121,6 +121,30 @@ def exercise_to_tuple(verbose=0):
   assert rt.make_boost_int_2() == (7, 2)
   if (verbose): print('OK')
 
+def exercise_sequence_kinds(verbose=0):
+  if (verbose): print('Checking conversions from lists and tuples')
+  import collections
+  def as_vec3(obj):
+    a = flex.vec3_double()
+    a.append(obj)
+    return a[0]
+  class float_subclass(float): pass
+  for obj in [(1.5, 2, -3.25), [1.5, 2, -3.25],
+              (float_subclass(1.5), 2, -3.25)]:
+    assert as_vec3(obj) == (1.5, 2.0, -3.25)
+  assert flex.mat3_double([tuple(range(9))])[0] == tuple(map(float, range(9)))
+  class reversed_tuple(tuple):
+    def __iter__(self):
+      return reversed(tuple(tuple.__iter__(self)))
+  assert as_vec3(reversed_tuple((1, 2, 3))) == (3, 2, 1)
+  point = collections.namedtuple("point", "x y z")
+  assert as_vec3(point(1, 2, 3)) == (1, 2, 3)
+  for obj in [(1, 2, "c"), [1, 2], (1, 2, 3, 4)]:
+    try: as_vec3(obj)
+    except TypeError: pass
+    else: raise RuntimeError("TypeError expected.")
+  if (verbose): print('OK')
+
 def run(args):
   iterations = 100
   if (len(args) > 0):
@@ -138,6 +162,7 @@ def run(args):
     exercise_ref_flex_grid_flex_conversions(verbose)
     exercise_c_grid_conversions(verbose)
     exercise_to_tuple(verbose)
+    exercise_sequence_kinds(verbose)
     i += 1
   if (not verbose): print('OK')
 
