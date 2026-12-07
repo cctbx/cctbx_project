@@ -139,16 +139,17 @@ HETATM 2650 MN MN    . MN  F 4 . 9.296   -44.783 -6.320  1.00 44.18 505 MN  A MN
   import iotbx.cif
   cif_model = iotbx.cif.reader(input_string=input_4edr).model()
   del cif_model["4EDR"]["_atom_site.occupancy"]
-  f = open_tmp_file(suffix=".cif", mode="w")
-  print(cif_model, file=f)
-  f.close()
-  assert any_file(f.name).file_type != "cif"
-  try :
-    any_file(f.name, raise_sorry_if_not_expected_format=True)
-  except Sorry as e :
-    assert "_atom_site.occupancy is missing" in str(e), str(e)
-  else :
-    raise Exception_expected
+  for suffix in [".cif", ".mmcif"]:
+    f = open_tmp_file(suffix=suffix, mode="w")
+    print(cif_model, file=f)
+    f.close()
+    assert any_file(f.name).file_type != "cif"
+    try :
+      any_file(f.name, raise_sorry_if_not_expected_format=True)
+    except Sorry as e :
+      assert "_atom_site.occupancy is missing" in str(e), str(e)
+    else :
+      raise Exception_expected
   # unless it has restraint blocks as well
   f = open_tmp_file(suffix=".cif", mode="w")
   print(cif_model, file=f)
