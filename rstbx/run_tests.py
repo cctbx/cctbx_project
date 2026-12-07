@@ -26,6 +26,7 @@ tst_list = (
   "$D/diffraction/tst_partial_derivatives.py",
   "$D/diffraction/fastbragg/tst_bragg_minimal.py",
   "$D/sublattice_support/tst_sublattice.py",
+  "$D/regression/tst_symmetry_constraints.py",
   run,
   )
 
