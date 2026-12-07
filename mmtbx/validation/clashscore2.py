@@ -183,7 +183,8 @@ class clashscore2(validation):
       save_probe_output=False,
       ignore_missing_restraints=False,
       keep_processed_model=False,
-      out=sys.stdout):
+      out=sys.stdout,
+      optimize_his_protonation=True): # choose His H with do_flips=False
     validation.__init__(self)
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
@@ -227,6 +228,7 @@ class clashscore2(validation):
       keep_hydrogens=keep_hydrogens,
       do_flips = do_flips,
       ignore_missing_restraints=ignore_missing_restraints,
+      optimize_his_protonation=optimize_his_protonation,
       log=out)
 
     # Save the hydrogenated model for downstream use (e.g. kinemage generation)
@@ -895,7 +897,8 @@ def check_and_add_hydrogen(
         do_flips=False,
         ignore_missing_restraints=False,
         log=None,
-        stop_for_unknowns=True):
+        stop_for_unknowns=True,
+        optimize_his_protonation=False):
   """
   If no hydrogens present, force addition for clashscore calculation.
   Use REDUCE to add the hydrogen atoms.
@@ -916,6 +919,9 @@ def check_and_add_hydrogen(
       hydrogens added, and the rest of the model is still analyzed. This also
       relaxes stop_for_unknowns for the re-process step, since a residue with no
       restraints necessarily leaves atoms with unknown energy types.
+    optimize_his_protonation (bool): with do_flips=False, still choose each His
+      ring protonation in its deposited orientation instead of putting H on both
+      ring N. No effect when do_flips=True.
 
   Returns:
     (model): Model with hydrogens added
@@ -962,6 +968,7 @@ def check_and_add_hydrogen(
       # by mmtbx/programs/validate_ligands.py.
       stop_for_unknowns = stop_for_unknowns and not ignore_missing_restraints,
       raise_on_missing = not ignore_missing_restraints,
+      optimize_his_protonation = optimize_his_protonation,
       log             = log)
     return data_manager_model, True
   else:
