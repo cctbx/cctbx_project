@@ -145,6 +145,41 @@ def exercise_sequence_kinds(verbose=0):
     else: raise RuntimeError("TypeError expected.")
   if (verbose): print('OK')
 
+def exercise_matrix_conversions(verbose=0):
+  if (verbose): print('Checking conversions from scitbx.matrix objects')
+  from scitbx import matrix
+  def as_vec3(obj):
+    a = flex.vec3_double()
+    a.append(obj)
+    return a[0]
+  for obj in [matrix.col((1.5, 2, -3.25)), matrix.row((1.5, 2, -3.25)),
+              matrix.mutable_col([1.5, 2, -3.25])]:
+    assert as_vec3(obj) == (1.5, 2.0, -3.25)
+  m = matrix.sqr(range(9))
+  assert flex.mat3_double([m, m])[1] == tuple(map(float, range(9)))
+  assert rt.boost_array(matrix.col((8, 9, 10, 11))) == 38
+  class doubled(matrix.col):
+    def __getitem__(self, i):
+      return 2 * self.elems[i]
+    def __iter__(self):
+      return iter([2 * e for e in self.elems])
+  assert as_vec3(doubled((1, 2, 3))) == (2, 4, 6)
+  class sequence_with_elems(object):
+    elems = (9, 9, 9)
+    def __len__(self):
+      return 3
+    def __getitem__(self, i):
+      return (1, 2, 3)[i]
+  assert as_vec3(sequence_with_elems()) == (1, 2, 3)
+  class elems_only(object):
+    elems = (1, 2, 3)
+  for obj in [matrix.col((1, 2, 3, 4, 5)), matrix.col((1, 2, "c")),
+              elems_only()]:
+    try: rt.boost_array(obj)
+    except TypeError: pass
+    else: raise RuntimeError("TypeError expected.")
+  if (verbose): print('OK')
+
 def run(args):
   iterations = 100
   if (len(args) > 0):
@@ -163,6 +198,7 @@ def run(args):
     exercise_c_grid_conversions(verbose)
     exercise_to_tuple(verbose)
     exercise_sequence_kinds(verbose)
+    exercise_matrix_conversions(verbose)
     i += 1
   if (not verbose): print('OK')
 
