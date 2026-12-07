@@ -103,6 +103,18 @@ sequence:
   description: "Protein/nucleic acid sequence files"
   extensions: [".fa", ".fasta", ".seq", ".dat"]
   notes: "Required for AlphaFold prediction and some phasing methods"
+  # Read by the client (phenix programs/ai_agent.py, _track_output_files):
+  # a file with these extensions that a program wrote is not added to the
+  # files available for later steps.  phenix.predict_and_build writes one
+  # sequence file per chain and an edited copy, and none of them is a
+  # sequence input.  The user's own files, and files that a cycle records
+  # as its output, are not affected.
+  program_written_files_are_not_inputs: true
+  # ...except these (file name patterns): files a program writes for later
+  # steps.  phenix.map_sharpening writes the sequence of its model, which
+  # phenix.resolve_cryo_em then needs.
+  program_written_inputs:
+    - "seq_from_model.fa"
 
 map:
   description: "Electron density or cryo-EM map files"
