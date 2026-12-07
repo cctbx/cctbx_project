@@ -79,12 +79,23 @@ _VALIDATED_FILE_NAME = re.compile(
 
 
 def read_whole_from_command(path):
-  """True if the file path is read from a command as this one file by
-  every later step: it is a plain path (_PLAIN_FILE_PATH), and each file
-  name the graph's validation finds in it has the file's own base name.
-  (On the server "/in/chain:b.seq" and "/in/chain\\b.seq" are plain, but
-  validation finds "b.seq" in them, which is not one of the client's
-  files.)"""
+  """
+  Say whether a file path is read from a command as that one file.
+
+  Parameters
+  ----------
+  path : str
+    A file path, as the client gave it.
+
+  Returns
+  -------
+  bool
+    True if every later step reads the path whole: it is a plain path
+    (_PLAIN_FILE_PATH), and each file name the graph's validation finds
+    in it has the file's own base name.  (On the server "/in/chain:b.seq"
+    and "/in/chain\\b.seq" are plain, but validation finds "b.seq" in
+    them, which is not one of the client's files.)
+  """
   if not _PLAIN_FILE_PATH.match(path):
     return False
   name = os.path.basename(path)
@@ -93,8 +104,20 @@ def read_whole_from_command(path):
 
 
 def capability_list(value):
-  """The client's capability names as a list of str ([] for anything that
-  is not a list or tuple: an old client sends none)."""
+  """
+  The client's capability names.
+
+  Parameters
+  ----------
+  value : object
+    The client_capabilities field of session_info, as received.
+
+  Returns
+  -------
+  list of str
+    The names ([] for anything that is not a list or tuple: an old
+    client sends none).
+  """
   if not isinstance(value, (list, tuple)):
     return []
   return [v for v in value if isinstance(v, str)]

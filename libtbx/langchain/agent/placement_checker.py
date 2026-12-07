@@ -331,17 +331,51 @@ _GAP_WORD = (r"(?:(?!(?:" + "|".join(re.escape(w)
              for w in MR_RESULT_GAP_STOP_WORDS) + r")\b)[\w-]+\s+)")
 _DETERMINER = r"(?:the|this|that|my|our|your|existing|current)"
 
-# Phrases that name the result of an MR run already done.  Group 1 is the
-# verb, which is kept; the rest is removed before MR words are looked for.
-MR_EXISTING_RESULT_PATTERNS = (
-    r"\b(" + "|".join(re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
-    + _DETERMINER + r"\s+" + _GAP_WORD + r"{0,3}?" + _MR_NAME
-    + r"(?:\s+mr)?\s+(?:solutions?|results?|models?|placements?)\b",
-    r"\b(" + "|".join(re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
-    + _DETERMINER + r"\s+" + _GAP_WORD + r"{0,2}?models?\s+(?:already\s+)?"
-    r"(?:placed|solved|found|obtained)\s+(?:by|with|using)\s+" + _MR_NAME
-    + r"\b",
-)
+_EXISTING_RESULT_PATTERNS = {}
+
+
+def _advice_routing():
+    """advice_routing of picard's programs.yaml entry ({} if missing)."""
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing._program_entry(mr_routing.PICARD).get(
+        "advice_routing") or {}
+
+
+def mr_existing_result_patterns():
+    """
+    Patterns for phrases that name the result of an MR run already done.
+
+    Group 1 of each is the verb, which is kept; the rest is removed before
+    MR words are looked for.  The most words between the determiner and
+    the MR name ("the current high quality Phaser solution": 3), and
+    between the determiner and "model placed by ..." (2), are
+    existing_result_window_words and placed_model_window_words of
+    advice_routing in picard's programs.yaml entry (a missing value is 0).
+
+    Returns
+    -------
+    tuple of str
+        Regular expressions for lower-case text.
+    """
+    r = _advice_routing()
+    key = (int(r.get("existing_result_window_words") or 0),
+           int(r.get("placed_model_window_words") or 0))
+    if key not in _EXISTING_RESULT_PATTERNS:
+        verbs = r"\b(" + "|".join(
+            re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
+        _EXISTING_RESULT_PATTERNS[key] = (
+            verbs + _DETERMINER + r"\s+" + _GAP_WORD + "{0,%d}?" % key[0]
+            + _MR_NAME
+            + r"(?:\s+mr)?\s+(?:solutions?|results?|models?|placements?)\b",
+            verbs + _DETERMINER + r"\s+" + _GAP_WORD + "{0,%d}?" % key[1]
+            + r"models?\s+(?:already\s+)?"
+            r"(?:placed|solved|found|obtained)\s+(?:by|with|using)\s+"
+            + _MR_NAME + r"\b",
+        )
+    return _EXISTING_RESULT_PATTERNS[key]
 
 
 def remove_existing_mr_results(text):
@@ -356,13 +390,13 @@ def remove_existing_mr_results(text):
     Returns
     -------
     str
-        Lower-case text with each match of MR_EXISTING_RESULT_PATTERNS
+        Lower-case text with each match of mr_existing_result_patterns()
         replaced by its verb.  Other MR words are kept, so "Check the MR
         solution, after molecular replacement" or "Find the molecular
         replacement solution" still ask for MR.
     """
     t = (text or "").lower()
-    for pattern in MR_EXISTING_RESULT_PATTERNS:
+    for pattern in mr_existing_result_patterns():
         t = re.sub(pattern, lambda m: m.group(1) + " ", t)
     return t
 

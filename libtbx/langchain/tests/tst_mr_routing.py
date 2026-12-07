@@ -172,6 +172,74 @@ def test_advice_windows_are_parameters():
   assert_equal(mr_routing.advice_choice(neg), PHASER)
 
 
+def test_existing_result_windows_are_parameters():
+  """The word windows of the phrases that name an MR result already there
+  come from advice_routing in picard's programs.yaml entry."""
+  from agent import placement_checker as pc
+  result = "refine the current high quality phaser solution"   # 3 words
+  placed = "refine the best search model placed by phaser"     # 2 words
+  assert_equal(pc.remove_existing_mr_results(result), "refine ")
+  assert_equal(pc.remove_existing_mr_results(placed), "refine ")
+  # one word more than the window: still read as asking for MR
+  assert_in("phaser", pc.remove_existing_mr_results(
+    "refine the current very high quality phaser solution"))
+  saved = pc._advice_routing
+  assert_equal(saved().get("existing_result_window_words"), 3)
+  assert_equal(saved().get("placed_model_window_words"), 2)
+
+  def with_windows(result_words, placed_words):
+    return lambda: dict(saved(),
+                        existing_result_window_words=result_words,
+                        placed_model_window_words=placed_words)
+  try:
+    pc._advice_routing = with_windows(2, 2)
+    assert_in("phaser", pc.remove_existing_mr_results(result))
+    assert_equal(pc.remove_existing_mr_results(placed), "refine ")
+    pc._advice_routing = with_windows(3, 1)
+    assert_equal(pc.remove_existing_mr_results(result), "refine ")
+    assert_in("phaser", pc.remove_existing_mr_results(placed))
+    # missing: adjacent words only
+    pc._advice_routing = lambda: {}
+    assert_equal(pc.remove_existing_mr_results(
+      "refine the phaser solution"), "refine ")
+    assert_in("phaser", pc.remove_existing_mr_results(
+      "refine the current phaser solution"))
+  finally:
+    pc._advice_routing = saved
+  assert_equal(pc.remove_existing_mr_results(result), "refine ")
+
+
+def test_gui_picard_folder_is_found_again():
+  """A restarted session finds picard's outputs in the folder the GUI
+  made for the step, sub_NN_voyager.picard (the program name with its
+  dot), when the stored paths no longer exist."""
+  from agent.session import AgentSession
+  d = tempfile.mkdtemp()
+  try:
+    session = AgentSession(session_dir=d)
+    cycle = {"cycle_number": 2, "program": PICARD,
+             "result": "SUCCESS: done",
+             "output_files": ["/gone/sub_02_voyager.picard/picard_2.1.pdb"]}
+    for name in ("sub_02_voyager.picard", "sub_03_refine"):
+      os.makedirs(os.path.join(d, name))
+      with open(os.path.join(d, name, "picard_2.1.pdb"
+                if "picard" in name else "refine_3.pdb"), "w") as f:
+        f.write("x\n")
+    found = session._discover_cycle_outputs(cycle)
+    assert_equal(found, [os.path.join(d, "sub_02_voyager.picard",
+                                      "picard_2.1.pdb")])
+    # a folder numbered differently (after a restart), and the name with
+    # an underscore, are found as before
+    os.rename(os.path.join(d, "sub_02_voyager.picard"),
+              os.path.join(d, "sub_05_voyager.picard"))
+    assert_equal(len(session._discover_cycle_outputs(cycle)), 1)
+    os.rename(os.path.join(d, "sub_05_voyager.picard"),
+              os.path.join(d, "sub_02_voyager_picard"))
+    assert_equal(len(session._discover_cycle_outputs(cycle)), 1)
+  finally:
+    shutil.rmtree(d)
+
+
 def test_gate_program():
   assert_equal(mr_routing.gate_program("phenix.refine", {}),
                ("phenix.refine", None))

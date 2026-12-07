@@ -270,13 +270,19 @@ class AgentSession:
             # Only scan for successful cycles with a known program
             if (cycle_num > 0 and program
                     and "FAILED" not in result.upper()):
-                shortname = program.replace("phenix.", "").replace(".", "_")
+                # (the GUI names the folder with the program name as it
+                # is, dots included: sub_02_voyager.picard)
+                shortnames = [program.replace("phenix.", "").replace(".", "_")]
+                if program.replace("phenix.", "") not in shortnames:
+                    shortnames.append(program.replace("phenix.", ""))
 
                 # Try 1: Exact cycle-number-based pattern
-                dir_pattern = os.path.join(
-                    session_dir, "sub_%02d_%s*" % (cycle_num, shortname))
-                matched_dirs = [d for d in glob.glob(dir_pattern)
-                                if os.path.isdir(d)]
+                matched_dirs = []
+                for shortname in shortnames:
+                    dir_pattern = os.path.join(
+                        session_dir, "sub_%02d_%s*" % (cycle_num, shortname))
+                    matched_dirs.extend(d for d in glob.glob(dir_pattern)
+                                        if os.path.isdir(d))
 
                 # Try 2: If exact match fails, scan ALL sub_*_{program}*
                 # directories.  This handles the common case where session
@@ -284,11 +290,13 @@ class AgentSession:
                 # an agent restart (e.g., session says cycle 2 but GUI
                 # created sub_04_pdbtools).
                 if not matched_dirs:
-                    broad_pattern = os.path.join(
-                        session_dir, "sub_*_%s*" % shortname)
-                    matched_dirs = sorted(
-                        [d for d in glob.glob(broad_pattern)
-                         if os.path.isdir(d)])
+                    for shortname in shortnames:
+                        broad_pattern = os.path.join(
+                            session_dir, "sub_*_%s*" % shortname)
+                        matched_dirs.extend(
+                            d for d in glob.glob(broad_pattern)
+                            if os.path.isdir(d))
+                    matched_dirs = sorted(matched_dirs)
 
                 for output_dir in matched_dirs:
                     for ext in ("*.mtz", "*.pdb", "*.cif",

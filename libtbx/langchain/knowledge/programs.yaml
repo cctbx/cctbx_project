@@ -642,10 +642,16 @@ phenix.voyager.picard:
   # user's advice: the most filler words ("the new fast", "use the") that
   # may stand between a word against a program and the program
   # ("not the new fast picard"), and between the first program and "over"
-  # ("phaser program over picard").
+  # ("phaser program over picard").  And how agent/placement_checker.py
+  # reads a phrase that names an MR result already there: the most words
+  # between "the" and the MR name ("the current high quality Phaser
+  # solution"), and between "the" and "model placed by ..." ("the best
+  # search model placed by Phaser").
   advice_routing:
     negation_window_words: 3
     preference_window_words: 2
+    existing_result_window_words: 3
+    placed_model_window_words: 2
   log_detection:
     markers: ["phenix.voyager.picard", "phasertng.picard", "PICARD SELECTED SOLUTION"]
   done_tracking:
