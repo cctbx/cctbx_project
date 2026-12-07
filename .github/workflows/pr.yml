@@ -1,0 +1,57 @@
+# Pull request checks that run the defaults for bootstrap.py: Python 3.11 on
+# the oldest and Python 3.14 on the newest image of each platform. A build
+# starts from the build of an earlier run of the pull request, or from scratch.
+
+name: pr
+on:
+  pull_request:
+    # closing a pull request starts a run only to cancel the one in progress
+    types: [opened, synchronize, reopened, closed]
+
+# a new push to a pull request, or its closing, cancels its run in progress
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # A push to a branch before its pull request was opened started quick, which
+  # this pull request now tests: cancel the quick runs of the branch that are
+  # still going. A pull request from a fork has no quick runs here.
+  cancel_quick:
+    if: >-
+      github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    name: Cancel quick runs of the branch
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel quick runs of the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -xe
+          ids=`gh run list -R "$GITHUB_REPOSITORY" --workflow quick.yml \
+            --branch "$BRANCH" --event push --json databaseId,status \
+            --jq '.[] | select(.status != "completed") | .databaseId'`
+          for id in $ids; do
+            # a run can finish between the listing and the cancel
+            gh run cancel -R "$GITHUB_REPOSITORY" "$id" \
+              || echo "run $id was not canceled"
+          done
+
+  build_and_test:
+    if: github.event.action != 'closed'
+    uses: ./.github/workflows/build_and_test.yml
+    with:
+      unix: >-
+        [{"os": "ubuntu-22.04", "python": "3.11", "nproc": 6},
+         {"os": "ubuntu-26.04", "python": "3.14", "nproc": 6},
+         {"os": "macos-15", "python": "3.11", "nproc": 6},
+         {"os": "macos-26", "python": "3.14", "nproc": 6}]
+      windows: >-
+        [{"os": "windows-2022", "python": "3.11", "nproc": 6},
+         {"os": "windows-2025", "python": "3.14", "nproc": 6}]
+      build_cache: false
+      build_artifact: true
