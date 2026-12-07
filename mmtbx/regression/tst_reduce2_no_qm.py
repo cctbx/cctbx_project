@@ -2,8 +2,11 @@
 the parameters are not recognized, the defaults of keep_existing_H,
 reconcile_his_charges and his_conformers are plain values, the program and
 its description do not mention them and get_results() has no total_charge.
+An explicit Auto (the default up to 3.25) or None for keep_existing_H and
+reconcile_his_charges means False.
 """
 import re
+from six.moves import cStringIO as StringIO
 from libtbx.utils import Sorry, null_out
 from iotbx.cli_parser import CCTBXParser, run_program
 from mmtbx.programs import reduce2
@@ -23,6 +26,31 @@ ATOM      9  CB  ASN A   2      -6.346   1.881   1.341  1.00 15.38           C
 ATOM     10  CG  ASN A   2      -7.584   1.342   0.692  1.00 14.08           C
 ATOM     11  OD1 ASN A   2      -8.025   0.227   1.016  1.00 17.46           O
 ATOM     12  ND2 ASN A   2      -8.204   2.155  -0.169  1.00 11.72           N
+END
+"""
+
+# Asp-Glu (1ywf A 128-129, centred in the box) with an H on the Asp carboxyl:
+# kept, it makes Asp neutral; rebuilt, the Asp has none
+pdb_str_hd2 = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+ATOM      1  N   ASP A   1       9.580   7.432   8.699  1.00 37.74           N
+ATOM      2  CA  ASP A   1      10.692   8.369   8.630  1.00 38.33           C
+ATOM      3  C   ASP A   1      10.828   9.231   9.884  1.00 37.17           C
+ATOM      4  O   ASP A   1      11.938   9.511  10.322  1.00 36.50           O
+ATOM      5  CB  ASP A   1      10.625   9.197   7.354  1.00 39.43           C
+ATOM      6  CG  ASP A   1      11.281   8.467   6.194  1.00 43.72           C
+ATOM      7  OD1 ASP A   1      10.549   7.831   5.406  1.00 49.92           O
+ATOM      8  OD2 ASP A   1      12.531   8.382   6.067  1.00 51.10           O
+ATOM      0  HD2 ASP A   1      13.000   9.200   5.900  1.00 51.10           H
+ATOM      9  N   GLU A   2       9.691   9.552  10.506  1.00 36.16           N
+ATOM     10  CA  GLU A   2       9.668  10.262  11.762  1.00 35.61           C
+ATOM     11  C   GLU A   2      10.374   9.397  12.850  1.00 34.61           C
+ATOM     12  O   GLU A   2      11.228   9.895  13.566  1.00 33.43           O
+ATOM     13  CB  GLU A   2       8.215  10.575  12.185  1.00 35.86           C
+ATOM     14  CG  GLU A   2       7.535  11.724  11.472  1.00 39.43           C
+ATOM     15  CD  GLU A   2       8.237  13.046  11.659  1.00 43.81           C
+ATOM     16  OE1 GLU A   2       8.519  13.430  12.812  1.00 45.30           O
+ATOM     17  OE2 GLU A   2       8.508  13.706  10.637  1.00 49.24           O
 END
 """
 
@@ -70,9 +98,55 @@ def test_results():
     "overwrite=True"], logger=null_out())
   assert not hasattr(r, "total_charge"), r
 
+def run_reduce2(model_text, prefix, extra_args=()):
+  # :return: the records of the output model, the description file without
+  # its lines of date, command and times, and the log
+  write(model_text, prefix + ".pdb")
+  log = StringIO()
+  r = run_program(program_class=reduce2.Program, logger=log,
+    args=[prefix + ".pdb", "overwrite=True",
+          "output.filename=" + prefix + "_out.pdb"] + list(extra_args))
+  with open(prefix + "_out.pdb") as f:
+    records = [l.rstrip() for l in f if l.startswith(("ATOM", "HETATM"))]
+  description = [l for l in r.description.splitlines()[2:]
+    if not l.lstrip().startswith("Time ")]
+  return records, description, log.getvalue()
+
+def test_keep_existing_h_auto():
+  # an explicit Auto or None gives the model of False, not the one of True
+  kept = run_reduce2(pdb_str_hd2, "tst_reduce2_no_qm_keep_true",
+    ["keep_existing_H=True"])[0]
+  rebuilt = run_reduce2(pdb_str_hd2, "tst_reduce2_no_qm_keep_false",
+    ["keep_existing_H=False"])[0]
+  assert [r for r in kept if " HD2 ASP" in r]
+  assert not [r for r in rebuilt if " HD2 ASP" in r]
+  for value in ("Auto", "None"):
+    records = run_reduce2(pdb_str_hd2, "tst_reduce2_no_qm_keep_" + value,
+      ["keep_existing_H=" + value])[0]
+    assert records == rebuilt, value
+
+def test_reconcile_his_charges_auto():
+  # an explicit Auto or None gives the output of the default: no report of
+  # a step that did not run
+  header = "(reconcile_his_charges=True)"
+  ref = run_reduce2(pdb_str, "tst_reduce2_no_qm_reconcile_default")
+  on = run_reduce2(pdb_str, "tst_reduce2_no_qm_reconcile_true",
+    ["reconcile_his_charges=True"])
+  assert header not in "\n".join(ref[1]) + ref[2]
+  assert header in "\n".join(on[1]) and header in on[2]
+  for value in ("Auto", "None"):
+    records, description, log = run_reduce2(pdb_str,
+      "tst_reduce2_no_qm_reconcile_" + value,
+      ["reconcile_his_charges=" + value])
+    assert records == ref[0], value
+    assert description == ref[1], value
+    assert header not in log, value
+
 if __name__ == "__main__":
   test_parameters_gone()
   test_plain_defaults()
   test_no_traces()
   test_results()
+  test_keep_existing_h_auto()
+  test_reconcile_his_charges_auto()
   print("OK")
