@@ -1,5 +1,6 @@
-# Quick checks that run the defaults for bootstrap.py for linux, macOS and
-# Windows on pushes to master and other branches; pr.yml tests pull requests
+# Quick checks on Linux, macOS and Windows with Python 3.11, the default of
+# bootstrap.py, on pushes to master and other branches; pr.yml tests pull
+# requests
 
 name: quick
 on: [push, workflow_dispatch]

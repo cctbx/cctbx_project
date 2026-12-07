@@ -1,10 +1,11 @@
-# Runs the defaults for bootstrap.py on Linux, macOS and Windows and tests the
-# build. Called by quick.yml and pr.yml.
+# Builds with bootstrap.py on Linux, macOS and Windows, with the Python
+# version of each job, and tests the build. Called by quick.yml and pr.yml.
 #
 # Inputs:
 #   unix, windows: JSON lists of jobs, each {"os": <runner image label>,
 #     "python": "3.11" ... "3.14", "nproc": <processes for building and
-#     testing>}
+#     testing>, "name": <optional job name, by default "Python <python> on
+#     <os>">}
 #   build_cache: start from the cached build directory and save the new one
 #   build_artifact: start from the build directory of an earlier run of the
 #     same pull request and save the new one as an artifact
@@ -14,11 +15,11 @@ on:
   workflow_call:
     inputs:
       unix:
-        description: JSON list of {"os", "python", "nproc"} for Linux and macOS
+        description: JSON list of the Linux and macOS jobs, as described above
         type: string
         required: true
       windows:
-        description: JSON list of {"os", "python", "nproc"} for Windows
+        description: JSON list of the Windows jobs, as described above
         type: string
         required: true
       build_cache:
@@ -114,7 +115,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.unix) }}
 
-    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    name: ${{ matrix.name || format('Python {0} on {1}', matrix.python, matrix.os) }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHON_VERSION: ${{ matrix.python }}
@@ -431,7 +432,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.windows) }}
 
-    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    name: ${{ matrix.name || format('Python {0} on {1}', matrix.python, matrix.os) }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHON_VERSION: ${{ matrix.python }}
