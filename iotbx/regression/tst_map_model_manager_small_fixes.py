@@ -24,6 +24,10 @@ box_map_id  extract_all_maps_around_density and
   which leaves out its own block (sum 0), and is still the map that
   get_any_map_manager() returns. map_id=None boxes around map_manager
   (sum 1250 kept). An unknown map_id is an error.
+map_rmse_model  get_map_rmse with a model supplied by the caller works on a
+  copy. The B values of the supplied model are unchanged, and a model in
+  another frame than the map (the model before boxing, given to the boxed
+  manager) keeps its coordinates and its shift.
 Each function can be run alone:
   libtbx.python tst_map_model_manager_small_fixes.py box_map_id
 """
@@ -157,9 +161,44 @@ def exercise_box_map_id():
   else:
     raise AssertionError("no error for an unknown map_id")
 
+def exercise_map_rmse_model():
+  """get_map_rmse with a model supplied by the caller leaves that model
+  unchanged: its B values, and for a model in another frame than the map
+  its coordinates and shift."""
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx.utils import null_out
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(d_min = 3, n_residues = 20)
+  expected = mmm.get_map_rmse()
+  supplied = mmm.model().deep_copy()
+  supplied.set_b_iso(flex.double(supplied.get_sites_cart().size(), 80.))
+  b_before = list(supplied.get_b_iso())
+  mmm.get_map_rmse(model = supplied)
+  b_change = max(abs(a - b) for a, b in zip(supplied.get_b_iso(), b_before))
+  assert b_change == 0, "B values of the supplied model changed by up to %s" % (
+    b_change)
+  own = mmm.get_map_rmse(model = mmm.model())
+  assert abs(own.map_rmse - expected.map_rmse) < 1.e-6, (
+    "map_rmse with the manager's model supplied", own.map_rmse,
+    "expected", expected.map_rmse)
+  # a model in the frame before boxing, given to the boxed manager
+  unboxed = mmm.model().deep_copy()
+  sites_before = unboxed.get_sites_cart().deep_copy()
+  shift_before = unboxed.shift_cart()
+  boxed = mmm.extract_all_maps_around_model()
+  boxed.set_log(null_out())
+  boxed.get_map_rmse(model = unboxed)
+  moved = flex.max((unboxed.get_sites_cart() - sites_before).norms())
+  assert moved == 0, (
+    "coordinates of the supplied model moved by up to %.3f A" % moved)
+  assert unboxed.shift_cart() == shift_before, (
+    "shift of the supplied model", unboxed.shift_cart(), "was", shift_before)
+
 def run(args):
-  """Run the named test functions (half_maps, box_map_id); all if none."""
-  tests = {"half_maps": exercise_half_maps, "box_map_id": exercise_box_map_id}
+  """Run the named test functions (half_maps, box_map_id, map_rmse_model);
+  all if none."""
+  tests = {"half_maps": exercise_half_maps, "box_map_id": exercise_box_map_id,
+    "map_rmse_model": exercise_map_rmse_model}
   for name in (args or sorted(tests)):
     tests[name]()
 
