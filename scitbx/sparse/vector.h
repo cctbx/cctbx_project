@@ -703,6 +703,7 @@ public:
     BOOST_FOREACH(element &e, elements) {
       e.apply(permutation);
     }
+    sorted = false;
     return *this;
   }
 

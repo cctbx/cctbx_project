@@ -108,6 +108,39 @@ namespace scitbx { namespace sparse {
     SCITBX_ASSERT(u == v);
   }
 
+  /// Permuting a compact vector, then reading or appending to it
+  void exercise_permutation_of_compact_vector() {
+    unsigned const n = 10;
+    std::vector<int> p(n);
+    af::init(p) = 5, 6, 0, 1, 2, 3, 4, 7, 8, 9;
+    {
+      vector<double> v(n);
+      v[0] = 1.;
+      v[1] = 2.;
+      v[2] = 3.;
+      v.compact();
+      v.permute(p);
+      SCITBX_ASSERT(v[5] == 1.)(v[5]);
+      SCITBX_ASSERT(v[6] == 2.)(v[6]);
+      SCITBX_ASSERT(v[0] == 3.)(v[0]);
+    }
+    {
+      vector<double> v(n);
+      v[0] = 1.;
+      v[1] = 2.;
+      v[2] = 3.;
+      v.compact();
+      v.permute(p);
+      af::shared<std::size_t> i(1, 3);
+      af::shared<double> x(1, 4.);
+      v.set_selected(i.const_ref(), x.const_ref());
+      SCITBX_ASSERT(v[5] == 1.)(v[5]);
+      SCITBX_ASSERT(v[6] == 2.)(v[6]);
+      SCITBX_ASSERT(v[0] == 3.)(v[0]);
+      SCITBX_ASSERT(v[3] == 4.)(v[3]);
+    }
+  }
+
 
   /// Test vector linear combinations
   void exercise_vector_linear_algebra() {
@@ -236,6 +269,7 @@ int main() {
   exercise_operations_with_dense_matrices();
   exercise_vector_element_assignment();
   exercise_permutation();
+  exercise_permutation_of_compact_vector();
   exercise_vector_linear_algebra();
   exercise_matrix_times_dense_vector();
   exercise_matrix_transpose_times_dense_vector();
