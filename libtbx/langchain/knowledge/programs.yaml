@@ -505,10 +505,12 @@ phenix.phaser:
     history_detection:
       markers: ['phaser']
       # picard: a picard command may name Phaser files (PHASER.1.pdb as a
-      # search model); it must not set phaser_done.  Only picard's program
-      # names are excluded, so a Phaser run on picard_model.pdb or in a
-      # folder named picard still counts (Codex J2 round 2, 11).
-      exclude_markers: ['real_space', 'voyager.picard', 'phasertng.picard']
+      # search model); it must not set phaser_done.  Only a picard program
+      # that ran is excluded (its name as the program, not in a file or
+      # folder name of the command), so a Phaser run on picard_model.pdb
+      # or in a folder named after picard still counts.
+      exclude_markers: ['real_space']
+      exclude_program_markers: ['voyager.picard', 'phasertng.picard']
 
   gui_app_id: "AutoMR"
   stop_directive_patterns:
@@ -661,7 +663,10 @@ phenix.voyager.picard:
     strategy: "count"
     count_field: "picard_count"
     history_detection:
-      markers: ['voyager.picard', 'phasertng.picard']
+      # looked for in the name of the program that ran only: a later
+      # command naming a file in a folder called after picard (the
+      # folder of a picard job) is not a picard run
+      program_markers: ['voyager.picard', 'phasertng.picard']
 
   # "molecular replacement" maps to phenix.phaser (its entry above);
   # agent/mr_routing.py maps an MR after_program to the routed program.
@@ -715,6 +720,9 @@ phenix.voyager.picard:
         # place of the data file chosen before, even one that is locked
         # for its R-free flags (session._adopt_rewritten_data).
         replaces_input_data: true
+        # The models written with picard_<cycle>_data.mtz ({tag} is the
+        # text the "*" of the pattern matched).
+        model_pattern: "picard_{tag}.*.pdb"
     metrics:
       - tfz
       - picard_llg
@@ -751,7 +759,8 @@ phenix.voyager.picard:
     # phasertng splits the value at commas and selects the array whose
     # first column matches one of them, so "IMEAN,SIGIMEAN" and "IMEAN"
     # both work (phasertng run/runIMTZ.cc, io/MtzHandler.cc).  Without it,
-    # picard takes the first suitable array on a multi-array MTZ.
+    # phasertng chooses among the arrays of a multi-array MTZ itself (of
+    # several merged intensity arrays, the last one).
     obs_labels:
       flag: "phasertng.labin.labels={value}"
       type: string

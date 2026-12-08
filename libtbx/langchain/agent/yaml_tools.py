@@ -436,6 +436,7 @@ def _validate_programs(data):
     valid_output_fields = {
         'pattern', 'type', 'description', 'multiple',
         'replaces_input_data',  # Later steps take it in place of the data
+        'model_pattern',        # The model written with such a data file
     }
 
     # Valid fields for log_parsing

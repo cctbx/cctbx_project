@@ -1289,7 +1289,9 @@ class AgentSession:
         replaces_input_data in programs.yaml (picard writes
         picard_<cycle>_data.mtz, the data in the space group it chose),
         when such a file is among the cycle's output files and a model
-        among them is the best model.  The file then becomes the best
+        among them, chosen as best in this cycle, is the best model and
+        the file is the one written with that model
+        (best_files_tracker.rewritten_data_of_model).  The file then becomes the best
         data_mtz and an R-free lock moves to it, so that the next step
         gets the model with the data it belongs to.  When the model of
         the cycle is not the best model nothing changes.
@@ -1309,26 +1311,38 @@ class AgentSession:
             bool: True if the best data or the lock changed
         """
         try:
-            from libtbx.langchain.agent.best_files_tracker import replaces_input_data
+            from libtbx.langchain.agent.best_files_tracker import (
+                replaces_input_data, rewritten_data_of_model)
         except ImportError:
-            from agent.best_files_tracker import replaces_input_data
+            from agent.best_files_tracker import (
+                replaces_input_data, rewritten_data_of_model)
         program = cycle.get("program") or ""
         files = [f for f in (output_files or []) if f]
         rewritten = [f for f in files
                      if replaces_input_data(f, program=program)]
         if not rewritten:
             return False
-        path = rewritten[-1]
 
         def resolved(file_path, base=None):
             # (one file under any of its names: links and relative paths)
             if base and not os.path.isabs(file_path):
                 file_path = os.path.join(base, file_path)
             return os.path.realpath(os.path.abspath(file_path))
+        # the best model must be among the cycle's files and chosen in
+        # this cycle, and the data file must be the one written with that
+        # model (the cycle's files can list older files of the folder,
+        # earlier models and data of the same program among them)
         model = self.best_files.best.get("model")
         if model is None or not model.path or resolved(model.path) not in \
                 set(resolved(f) for f in files):
             return False
+        if model.cycle != cycle.get("cycle_number", 0):
+            return False
+        rewritten = [f for f in rewritten if rewritten_data_of_model(
+            resolved(f), resolved(model.path), program)]
+        if not rewritten:
+            return False
+        path = rewritten[-1]
         # the files the command names: each argument, and the value of
         # each key=value argument, read from the working directory and
         # from the folder of the rewritten file
@@ -1354,9 +1368,15 @@ class AgentSession:
             keep_rfree_record=current is not None
             and named_in_command(current.path))
         locked = self.data.get("rfree_mtz")
-        if locked and locked != path:
+        # (a cycle record that already holds this lock move is being
+        # replayed: the lock and the record of the file it replaced stay)
+        if locked and locked != path and \
+                cycle.get("rfree_mtz_locked") != path:
             self.data["rfree_mtz"] = path
             cycle["rfree_mtz_locked"] = path
+            # (put back when this cycle is removed:
+            # session_tools.remove_last_cycles)
+            cycle["rfree_mtz_replaced"] = locked
             if named_in_command(locked):
                 reason = "the same data and flags, in the space group of " \
                          "the model of this cycle"

@@ -1147,7 +1147,7 @@ def test_count_field_validation():
             errors.append(f"{name}: count_field={cf!r} not in ALLOWED_COUNT_FIELDS")
 
         hd = tracking.get("history_detection", {})
-        if not hd.get("markers"):
+        if not (hd.get("markers") or hd.get("program_markers")):
             errors.append(f"{name}: strategy='count' but no history_detection markers")
 
     assert not errors, (

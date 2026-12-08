@@ -4,8 +4,8 @@ Molecular-replacement routing: Voyager picard or Phaser.
 The agent's MR program is phenix.voyager.picard for clients that can run
 it, and phenix.phaser otherwise.  Both programs stay registered in
 programs.yaml (RULE 4) and both appear in the workflow program lists; the
-functions here remove whichever of the two must not run, so exactly one MR
-program is offered.
+functions here remove whichever of the two must not run, so at most one
+MR program is offered.
 
 Picard is eligible only when all of these hold:
 
@@ -230,8 +230,9 @@ _EITHER = re.compile(
 
 
 def _normalize_advice(advice):
-  """Plain words: curly apostrophes, quotes and emphasis marks removed,
-  contractions spelled out ("can't" -> "can not"), "used to use X" read
+  """Plain words: curly apostrophes made straight, quotes around words
+  (double, or single at a word's edge; an apostrophe inside a word
+  stays) and emphasis marks removed, contractions spelled out ("can't" -> "can not"), "used to use X" read
   as past, full program names shortened."""
   advice = advice.replace(u"\u2019", "'").replace(u"\u2018", "'")
   advice = re.sub(r"\bcan'?t\b|\bcannot\b", "can not", advice, flags=re.I)
@@ -243,6 +244,10 @@ def _normalize_advice(advice):
   advice = re.sub(r"(?<![A-Za-z0-9])_+(?=[A-Za-z0-9])|"
                   r"(?<=[A-Za-z0-9])_+(?![A-Za-z0-9])", " ", advice)
   advice = re.sub(u"[`*\"\u201c\u201d]+(?=\\w)|(?<=\\w)[`*\"\u201c\u201d]+",
+                  " ", advice)
+  # (single quotes around a word; after the contractions above, so that
+  # "can't" is already spelled out)
+  advice = re.sub(r"(?<![A-Za-z0-9])'+(?=\w)|(?<=\w)'+(?![A-Za-z0-9])",
                   " ", advice)
   for pattern, word in _QUALIFIED:
     advice = pattern.sub(word, advice)
@@ -416,7 +421,9 @@ def _reason(info):
 
 def gate_mr_programs(programs, info):
   """
-  Keep exactly one of picard and Phaser in a list of programs.
+  Keep at most one of picard and Phaser in a list of programs.
+
+  A list with neither is returned as it is.
 
   The order of the list is kept: the removed program's place is taken by
   the kept one unless that is already in the list.

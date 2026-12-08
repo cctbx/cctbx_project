@@ -1159,18 +1159,20 @@ def test_pipeline_mr_first_advice_with_plain_names():
 
 
 def _picard_session(d, command_data="native.mtz", better_model=None,
-                    program=PICARD, data_key=""):
+                    program=PICARD, data_key="", scanned=False):
   """A session with native.mtz locked for its R-free flags, then one
   cycle of program whose outputs are picard_1.1.pdb and picard_1_data.mtz
-  (after the model better_model with a low R-free, if given).  The
-  command names command_data, after data_key if given."""
+  (after the model better_model with a low R-free, if given; with
+  scanned, that model is also among the cycle's output files, as when
+  the client lists every file of the folder).  The command names
+  command_data, after data_key if given."""
   from agent.session import AgentSession
   os.makedirs(os.path.join(d, "sub"))
-  paths = dict((n, _write(d, n)) for n in (
+  paths = dict((n, _write(d, n)) for n in [
     "native.mtz", "alternate.mtz", "new_native.mtz", "beta.pdb",
-    "refine_001.pdb", "picard_1.1.pdb", "picard_1_data.mtz",
-    os.path.join("sub", "native.mtz"),
-    os.path.join("sub", "picard_1.1.pdb")))
+    "picard_1.1.pdb", "picard_1_data.mtz",
+    os.path.join("sub", "native.mtz")] + (
+      [better_model] if better_model else []))
   session = AgentSession(session_dir=d)
   session.data["original_files"] = [paths["native.mtz"], paths["beta.pdb"]]
   session.best_files.evaluate_file(
@@ -1186,7 +1188,8 @@ def _picard_session(d, command_data="native.mtz", better_model=None,
     1, program=program, command="%s %s%s %s" % (
       program, data_key, paths[command_data], paths["beta.pdb"]))
   session.record_result(1, "SUCCESS: done", output_files=[
-    paths["picard_1.1.pdb"], paths["picard_1_data.mtz"]])
+    paths["picard_1.1.pdb"], paths["picard_1_data.mtz"]] + (
+      [paths[better_model]] if scanned else []))
   return session, paths
 
 
@@ -1206,6 +1209,21 @@ def test_rewritten_data_replaces_the_data_chosen_before():
   for name in ("native.mtz", "refine_001_data.mtz", "picard_2.1.pdb",
                "picard_data.mtz"):
     assert_false(replaces_input_data(name), name)
+  from agent.best_files_tracker import rewritten_data_of_model
+  for model, expected in (("/w/picard_2.1.pdb", True),
+                          ("/w/PICARD_2.3.PDB", True),
+                          ("/w/picard_1.1.pdb", False),
+                          ("/w/picard_20.1.pdb", False),
+                          ("/v/picard_2.1.pdb", False),
+                          ("/w/refine_001.pdb", False)):
+    assert_equal(rewritten_data_of_model(
+      "/w/picard_2_data.mtz", model, PICARD), expected, model)
+  assert_false(rewritten_data_of_model(
+    "/w/picard_2_data.mtz", "/w/picard_2.1.pdb", PHASER))
+  assert_false(rewritten_data_of_model(
+    "/w/new_1.mtz", "/w/any.pdb", "p", programs={"p": {"outputs": {"files": [
+      {"pattern": "new_*.mtz", "replaces_input_data": True}]}}}),
+    "no model_pattern: not known")
   rules = {"p": {"outputs": {"files": [
     {"pattern": "new_*.mtz", "replaces_input_data": True},
     {"pattern": "other_*.mtz"}]}}}
@@ -1256,15 +1274,66 @@ def test_rewritten_data_replaces_the_data_chosen_before():
       cycle = session.data["cycles"][-1]
       assert_in("same data and flags", cycle.get("rfree_mtz_note", ""))
       assert_in("data_mtz", cycle.get("best_file_updates", []))
+      assert_equal(cycle.get("rfree_mtz_replaced"), p["native.mtz"])
       # a session saved with the lock still on native.mtz (before this
-      # rule): loading it and rebuilding the best files moves the lock too
+      # rule; no record of a lock move in the cycle): loading it and
+      # rebuilding the best files moves the lock too
       session.data["rfree_mtz"] = p["native.mtz"]
+      del cycle["rfree_mtz_locked"], cycle["rfree_mtz_replaced"]
       session.save()
       again = AgentSession(session_dir=d)
       again._rebuild_best_files_from_cycles()
       assert_equal(again.get_best_files_dict().get("data_mtz"),
                    p["picard_1_data.mtz"])
       assert_equal(again.get_rfree_mtz(), p["picard_1_data.mtz"])
+      # removing the picard cycle puts the lock back on the file it
+      # replaced, with the best files
+      from agent.session_tools import remove_last_cycles
+      assert_equal(again.data["cycles"][-1].get("rfree_mtz_replaced"),
+                   p["native.mtz"])
+      # a second picard cycle, whose listed files include the first
+      # cycle's (the client lists every file of the folder): each model
+      # stays with the data written with it
+      for name in ("picard_2.1.pdb", "picard_2_data.mtz"):
+        p[name] = _write(d, name)
+      again.start_cycle(2)
+      again.record_decision(2, program=PICARD, command="%s %s %s" % (
+        PICARD, p["picard_1_data.mtz"], p["beta.pdb"]))
+      again.record_result(2, "SUCCESS: done", output_files=[
+        p["picard_2.1.pdb"], p["picard_2_data.mtz"],
+        p["picard_1.1.pdb"], p["picard_1_data.mtz"]])
+
+      def tag(path):
+        return os.path.basename(path).replace(".", "_").split("_")[1]
+
+      def pair(a_session):
+        best = a_session.get_best_files_dict()
+        return (tag(best["model"]), tag(best["data_mtz"]),
+                tag(a_session.get_rfree_mtz()))
+      first = pair(again)
+      assert_equal(len(set(first)), 1, str(first))
+      # saved, loaded and rebuilt: the same pair, and each cycle still
+      # records the file its lock move replaced
+      replaced = [c.get("rfree_mtz_replaced") for c in again.data["cycles"]]
+      again.save()
+      third = AgentSession(session_dir=d)
+      third._rebuild_best_files_from_cycles()
+      assert_equal(pair(third), first)
+      assert_equal([c.get("rfree_mtz_replaced")
+                    for c in third.data["cycles"]], replaced)
+      # removing both picard cycles puts the lock back on native.mtz
+      data, removed = remove_last_cycles(third.data, 2)
+      assert_equal(removed, 2)
+      assert_equal(data.get("rfree_mtz"), p["native.mtz"])
+    finally:
+      shutil.rmtree(d)
+    # removing the one picard cycle of a live session
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _picard_session(d)
+      assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+      data, removed = remove_last_cycles(session.data, 1)
+      assert_equal(data.get("rfree_mtz"), p["native.mtz"])
     finally:
       shutil.rmtree(d)
 
@@ -1283,7 +1352,12 @@ def test_rewritten_data_replaces_the_data_chosen_before():
     # nothing changes when picard's model is not the model in use (another
     # model, or a model of the same name in another folder), or when a
     # file with picard's name is among the outputs of another program
+    # (the earlier model may be among the files listed for the cycle,
+    # and may be named like a picard model: it was not chosen in this
+    # cycle)
     for kw in (dict(better_model="refine_001.pdb"),
+               dict(better_model="refine_001.pdb", scanned=True),
+               dict(better_model="picard_0.1.pdb", scanned=True),
                dict(better_model=os.path.join("sub", "picard_1.1.pdb")),
                dict(program="phenix.xtriage")):
       d = tempfile.mkdtemp()
@@ -1318,6 +1392,55 @@ def test_rewritten_data_replaces_the_data_chosen_before():
         shutil.rmtree(d)
   finally:
     session_tracker._is_intermediate_file = saved
+
+
+def test_single_quotes_around_a_program_name():
+  """'Phaser' in single quotes is read as Phaser in double quotes or in
+  none; an apostrophe inside a word is not a quote."""
+  from agent.mr_routing import advice_choice
+  plain = "Use Phaser; picard failed before"
+  assert_equal(advice_choice(plain), PHASER)
+  for advice in ("Use 'Phaser'; picard failed before",
+                 'Use "Phaser"; picard failed before',
+                 u"Use \u2018Phaser\u2019; picard failed before",
+                 "Use 'phenix.phaser'; picard failed before"):
+    assert_equal(advice_choice(advice), PHASER, advice)
+  for advice, same_as in (
+      ("don't use 'phaser'", "do not use phaser"),
+      ("I can't use 'picard'", "I can not use picard"),
+      ("the model's chains; use 'picard'", "the models chains; use picard")):
+    assert_equal(advice_choice(advice), advice_choice(same_as), advice)
+  assert_equal(advice_choice("don't use 'phaser'"), PICARD)
+
+
+def test_program_named_in_a_path_is_not_a_run_of_it():
+  """A done flag of picard is set by a run of picard, not by a command
+  that names a file in a folder called after picard; and such a folder
+  does not hide a Phaser run."""
+  from agent.workflow_state import _set_done_flags, _program_identity
+
+  def flags(program, command):
+    info = {}
+    _set_done_flags(info, (program + " " + command).lower(), "SUCCESS",
+                    identity=_program_identity(program, command))
+    return sorted(k for k in info if "picard" in k or "phaser" in k)
+  picard = ["picard_count", "picard_done"]
+  phaser = ["phaser_count", "phaser_done"]
+  assert_equal(flags(PICARD, "phenix.voyager.picard d.mtz m.pdb"), picard)
+  assert_equal(flags("", "phenix.voyager.picard d.mtz m.pdb"), picard)
+  assert_equal(flags("", "/a/bin/phenix.voyager.picard d.mtz m.pdb"), picard)
+  assert_equal(flags(PICARD, "phenix.voyager.picard d.mtz PHASER.1.pdb"),
+               picard, "a Phaser file named by picard")
+  for program in ("phenix.xtriage", "phenix.refine"):
+    assert_equal(flags(program, "%s /w/sub_02_voyager.picard/data.mtz "
+                       "/w/sub_02_voyager.picard/picard_2.1.pdb" % program),
+                 [], program)
+  assert_equal(flags("", "/w/voyager.picard/bin/phenix.xtriage d.mtz"), [])
+  assert_equal(flags(PHASER, "phenix.phaser /w/sub_02_voyager.picard/d.mtz "
+                     "m.pdb"), phaser, "Phaser run in picard's folder")
+  assert_equal(_program_identity("Phenix.Refine", "/a b/x.py 1"),
+               "phenix.refine a", "the file name of the first word")
+  assert_equal(_program_identity(None, ""), "")
 
 
 def run_all_tests():

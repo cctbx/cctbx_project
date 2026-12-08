@@ -23,8 +23,8 @@ screens its own solutions.
   phenix.phaser only as an example ("for example with phenix.phaser"),
   which made a live run use Phaser.  Without the field, the rewritten
   advice is read as before.
-- `agent/mr_routing.py` keeps exactly one of picard and Phaser in every
-  program list.  It is applied at the end of PERCEIVE (after workflow,
+- `agent/mr_routing.py` keeps at most one of picard and Phaser in every
+  program list (a list with neither stays as it is).  It is applied at the end of PERCEIVE (after workflow,
   directive, explicit-program and plan-stage injection), to a
   directive's `after_program`, and again in BUILD on the chosen
   program.  Phaser is kept when the client lacks the capability, when
@@ -41,7 +41,9 @@ screens its own solutions.
   client and uses the picard rules for every client.
 - picard's data file goes with its model.  The output
   `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
-  when the model of a picard cycle becomes the model in use, that file
+  when the model a picard cycle wrote becomes the model in use (chosen
+  in that cycle; the data file is the one written with it,
+  `model_pattern`), that file
   becomes the best `data_mtz` and an R-free lock moves to it
   (`session._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;
@@ -60,6 +62,23 @@ screens its own solutions.
   `picard_*_data.mtz` with the columns of that array's crystal when
   the file holds data of more than one crystal.  A file in which the
   columns needed share a label is passed on whole, with a note.
+  In the file for picard, a dataset holding only the indices and flags
+  of that crystal gets the selected array's wavelength (phasertng reads
+  the wavelength of the crystal's first dataset); a file with one
+  observation array, with or without labels, is staged for this too
+  when the two wavelengths differ by more than
+  `voyager_mr.wavelength_tolerance`.  A `picard_<cycle>_data.mtz` left
+  by an earlier run with the same cycle number is moved aside before
+  picard runs.
+- The done flags of picard are set by the program that ran
+  (`history_detection.program_markers`, `workflow_state._program_identity`),
+  not by a command that names a file in a folder called after picard;
+  Phaser's exclusion of picard runs is read the same way
+  (`exclude_program_markers`).
+- When a picard cycle is removed (`session_tools.remove_last_cycles`),
+  the R-free lock goes back to the file it replaced
+  (`rfree_mtz_replaced` in the cycle record).
+- A program name in single quotes ('Phaser') is read as in double quotes.
   Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 

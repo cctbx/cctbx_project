@@ -265,11 +265,25 @@ def remove_last_cycles(data, n, session_dir=None):
         print("Nothing to remove (n=%d)" % n)
         return data, 0
 
+    removed_cycles = data.get("cycles", [])[-n:] if n < original_count \
+        else list(data.get("cycles", []))
     if n >= original_count:
         print("Removing all %d cycles" % original_count)
         data["cycles"] = []
     else:
         data["cycles"] = data["cycles"][:-n]
+
+    # An R-free lock that a removed cycle moved to the data it wrote
+    # (AgentSession._adopt_rewritten_data) goes back to the file it
+    # replaced, last cycle first.
+    for cycle in reversed(removed_cycles):
+        if not isinstance(cycle, dict):
+            continue
+        replaced = cycle.get("rfree_mtz_replaced")
+        if replaced and data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
+            data["rfree_mtz"] = replaced
+            print("R-free MTZ lock put back on %s"
+                  % os.path.basename(replaced))
 
     # Renumber remaining cycles
     for i, cycle in enumerate(data["cycles"]):

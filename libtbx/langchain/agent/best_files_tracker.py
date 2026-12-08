@@ -99,6 +99,71 @@ def replaces_input_data(path, program=None, programs=None):
     return False
 
 
+def rewritten_data_of_model(data_path, model_path, program, programs=None):
+    """
+    True if a rewritten data file is the one written with a model.
+
+    The output entry of the data file in knowledge/programs.yaml (marked
+    replaces_input_data) may carry model_pattern, the name of the model
+    written with it, where {tag} stands for the text the "*" of the
+    entry's pattern matched in the data file's name
+    (picard_2_data.mtz, pattern picard_*_data.mtz, model_pattern
+    picard_{tag}.*.pdb: the models picard_2.<n>.pdb).  The two files must
+    also be in one folder.
+
+    Parameters
+    ----------
+    data_path, model_path : str
+    program : str
+        The program of knowledge/programs.yaml that wrote them.
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+        False also when the entry has no model_pattern: which model the
+        data belong to is then not known.
+    """
+    import fnmatch
+    import re
+    if programs is None:
+        try:
+            from libtbx.langchain.knowledge.yaml_loader import load_programs
+        except ImportError:
+            try:
+                from knowledge.yaml_loader import load_programs
+            except ImportError:
+                return False
+        try:
+            programs = load_programs()
+        except Exception:
+            return False
+    if os.path.dirname(os.path.abspath(str(data_path))) != \
+            os.path.dirname(os.path.abspath(str(model_path))):
+        return False
+    definition = (programs or {}).get(program)
+    outputs = definition.get("outputs") if isinstance(definition, dict) \
+        else None
+    files = outputs.get("files") if isinstance(outputs, dict) else None
+    data_name = os.path.basename(str(data_path)).lower()
+    model_name = os.path.basename(str(model_path)).lower()
+    for entry in files or []:
+        if not (isinstance(entry, dict) and entry.get("replaces_input_data")
+                and entry.get("pattern") and entry.get("model_pattern")):
+            continue
+        pattern = str(entry["pattern"]).lower()
+        found = re.match("^%s$" % "(.*)".join(
+            re.escape(piece) for piece in pattern.split("*")), data_name)
+        if found is None:
+            continue
+        tag = found.group(1) if found.groups() else ""
+        if fnmatch.fnmatch(model_name, str(entry["model_pattern"]).lower(
+                ).replace("{tag}", tag)):
+            return True
+    return False
+
+
 class BestFileEntry:
     """
     Represents the current best file for a category.
