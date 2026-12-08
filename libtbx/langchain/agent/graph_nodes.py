@@ -278,6 +278,32 @@ def get_planning_llm(provider=None):
 # HELPER FUNCTIONS
 # =============================================================================
 
+def _with_builder_notes(state, builder):
+    """
+    Add the command builder's notes for the user to the warnings.
+
+    Parameters
+    ----------
+    state : dict
+        The graph state.
+    builder : CommandBuilder
+        After build(): its left_out_notes name each file that a list
+        slot could not take (_expand_capability_slots).
+
+    Returns
+    -------
+    dict
+        state, with each note not yet in state["warnings"] appended (the
+        client prints the warnings of a response).
+    """
+    notes = getattr(builder, "left_out_notes", None) or []
+    warnings = list(state.get("warnings") or [])
+    new = [n for n in notes if n not in warnings]
+    if not new:
+        return state
+    return {**state, "warnings": warnings + new}
+
+
 def _log(state, msg):
     """
     Helper to add debug message to state.
@@ -3972,6 +3998,8 @@ def _build_with_new_builder(state):
     # Build command
     builder = CommandBuilder()
     command = builder.build(program, available_files, context)
+    if command:
+        state = _with_builder_notes(state, builder)
 
     # Add builder logs to state
     for log_msg in build_logs:
@@ -4589,6 +4617,7 @@ def _fallback_with_new_builder(state):
 
         if cmd and cmd not in previous_commands:
             state = _log(state, "FALLBACK: Built command for %s" % program)
+            state = _with_builder_notes(state, builder)
 
             # Update reasoning if fallback chose a different program than planned
             original_program = state.get("intent", {}).get("program", "")

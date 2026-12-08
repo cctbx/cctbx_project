@@ -129,7 +129,8 @@ class WorkflowEngine:
             "has_processed_model": bool(files.get("processed_predicted")) or history_info.get("process_predicted_done", False),
             "has_placed_model": self._has_placed_model(
                 files, history_info, directives,
-                user_wants_ligandfit=_early_wants_ligandfit),
+                user_wants_ligandfit=_early_wants_ligandfit,
+                session_info=session_info),
             # Placement confirmed by history/files only — does NOT reflect the
             # model_is_placed directive.  Used by Tier 1 routing and S1 short-circuit
             # so that a mis-set directive cannot suppress a real cell-mismatch signal.
@@ -406,17 +407,21 @@ class WorkflowEngine:
             # molecular replacement solution") are removed before the MR
             # words are looked for; picard and voyager are MR words.
             # Constraints that ask for MR first also block the inference,
-            # as in plan_generator._build_context.
+            # as in plan_generator._build_context.  These three rules
+            # apply to a client that can run picard; advice from any
+            # other client is read as before.
             try:
                 from libtbx.langchain.agent.placement_checker import (
-                    remove_existing_mr_results, MR_PROGRAM_WORDS,
-                    constraints_ask_for_mr)
+                    remove_existing_mr_results, mr_program_words,
+                    constraints_ask_for_mr, reads_picard_advice)
             except ImportError:
                 from agent.placement_checker import (
-                    remove_existing_mr_results, MR_PROGRAM_WORDS,
-                    constraints_ask_for_mr)
-            _advice_for_mr = remove_existing_mr_results(_raw_advice)
-            _mr_kw = MR_PROGRAM_WORDS + (
+                    remove_existing_mr_results, mr_program_words,
+                    constraints_ask_for_mr, reads_picard_advice)
+            _picard_rules = reads_picard_advice(session_info)
+            _advice_for_mr = remove_existing_mr_results(
+                _raw_advice, _picard_rules)
+            _mr_kw = mr_program_words(_picard_rules) + (
                 "molecular replacement", "phaser",
                 "solve", "mr ", "autosol", "predict",
                 "sad ", "sad,", "mad ", "mad,",
@@ -441,8 +446,8 @@ class WorkflowEngine:
             )
             _advice_says_mr = (
                 any(kw in _advice_for_mr for kw in _mr_kw)
-                or constraints_ask_for_mr(
-                    (directives or {}).get("constraints")))
+                or (_picard_rules and constraints_ask_for_mr(
+                    (directives or {}).get("constraints"))))
             _advice_says_placed = any(
                 kw in _raw_advice
                 for kw in _placed_kw
@@ -717,7 +722,8 @@ class WorkflowEngine:
 
     def _has_placed_model(self, files, history_info,
                           directives=None,
-                          user_wants_ligandfit=False):
+                          user_wants_ligandfit=False,
+                          session_info=None):
         """
         Check if model is placed (after MR/building) or is ready-to-refine.
 
@@ -748,12 +754,16 @@ class WorkflowEngine:
             # current state — e.g. "do MR then refine".  In that case, do NOT
             # infer placement from refinement keywords alone.
             constraints = directives.get("constraints", [])
+            # The picard rules of constraints_ask_for_mr apply to a client
+            # that can run picard (placement_checker.reads_picard_advice).
             try:
                 from libtbx.langchain.agent.placement_checker import (
-                    constraints_ask_for_mr)
+                    constraints_ask_for_mr, reads_picard_advice)
             except ImportError:
-                from agent.placement_checker import constraints_ask_for_mr
-            if not constraints_ask_for_mr(constraints):
+                from agent.placement_checker import (
+                    constraints_ask_for_mr, reads_picard_advice)
+            if not constraints_ask_for_mr(
+                    constraints, reads_picard_advice(session_info)):
                 placement_keywords = [
                     "refine", "refinement", "ligandfit", "fit ligand",
                     "fit a ligand", "polder", "validate", "molprobity",

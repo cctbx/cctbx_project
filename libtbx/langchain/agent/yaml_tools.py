@@ -318,6 +318,9 @@ def _validate_file_categories(data):
         'invalid_for',          # Experiment types this category does not apply to
         'is_deprecated',        # Category is deprecated (use redirect_to)
         'redirect_to',          # Replacement category for deprecated entries
+        # A file a program wrote is not a new input of this category...
+        'program_written_files_are_not_inputs',
+        'program_written_inputs',  # ...unless its name matches one of these
     }
 
     # Track category names for cross-reference validation
@@ -412,6 +415,10 @@ def _validate_programs(data):
         'keep_half_maps_with_full_map',  # Keep half-maps when full map present (cryo-EM)
         'multi_ensemble',       # Program supports multiple search ensembles (phaser)
         'fixes',                # Program-specific fix definitions (pdbtools)
+        # MR routing (agent/mr_routing.py, phenix.voyager.picard)
+        'routing_enabled',      # Rollback switch for routing MR to picard
+        'advice_routing',       # Word windows of the advice reading
+        'strict_strategy_flags',  # Only the listed strategy_flags reach it
     }
 
     # Valid fields for input definitions
@@ -427,7 +434,8 @@ def _validate_programs(data):
 
     # Valid fields for output definitions
     valid_output_fields = {
-        'pattern', 'type', 'description', 'multiple'
+        'pattern', 'type', 'description', 'multiple',
+        'replaces_input_data',  # Later steps take it in place of the data
     }
 
     # Valid fields for log_parsing

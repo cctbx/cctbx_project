@@ -617,6 +617,7 @@ class CommandBuilder:
     self._prerequisite_program = None
     self._prerequisite_reason = None
     self._list_slots = set()
+    self.left_out_notes = []
 
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
@@ -1691,6 +1692,7 @@ class CommandBuilder:
         context : CommandContext
         """
     self._list_slots = set()
+    self.left_out_notes = []
     capabilities = capability_list(context.client_capabilities)
     if not files:
       return
@@ -1716,10 +1718,22 @@ class CommandBuilder:
         # quote, a "+" or, on the server, a ":" or a "\\", in the name or
         # in a folder, is read in pieces by the graph's validation or by
         # the client)
+        eligible = self._eligible_files(
+          input_def, priorities, categories, context)
         merged = _merge_by_path([chosen], [
-          f for f in self._eligible_files(
-            input_def, priorities, categories, context)
-          if read_whole_from_command(f)])
+          f for f in eligible if read_whole_from_command(f)])
+        # a file left out is named to the user (self.left_out_notes; the
+        # graph adds them to the warnings the client prints)
+        for f in _merge_by_path([chosen], eligible)[1:]:
+          if not read_whole_from_command(f):
+            self.left_out_notes.append(
+              "%s is not given to %s as %s: a command line does not "
+              "carry its path whole (a space, a quote, a \"+\" or "
+              "another such character in the file or folder name). "
+              "Rename it to have it used." % (
+                os.path.basename(f), program, slot))
+            self._log(context, "BUILD: %s left out of %s (path not plain)"
+                      % (os.path.basename(f), slot))
         if len(merged) > 1:
           files[slot] = merged
           self._list_slots.add(slot)

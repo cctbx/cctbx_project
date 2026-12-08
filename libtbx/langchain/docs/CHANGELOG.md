@@ -32,7 +32,34 @@ screens its own solutions.
   word "phaser" in the advice) or skips picard, or when
   `routing_enabled` in picard's `programs.yaml` entry (the rollback
   switch) is false or missing.
-- Old clients send no capabilities and get Phaser exactly as before.
+- Old clients send no capabilities and get Phaser, as before.  Their
+  advice and constraints are also read as before
+  (`placement_checker.reads_picard_advice`): the picard rules below
+  (picard and Voyager as MR words, phrases naming an MR result already
+  obtained) apply in the workflow engine only to a client that declared
+  `voyager_mr`.  The server's directive extraction does not know the
+  client and uses the picard rules for every client.
+- picard's data file goes with its model.  The output
+  `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
+  when the model of a picard cycle becomes the model in use, that file
+  becomes the best `data_mtz` and an R-free lock moves to it
+  (`session._adopt_rewritten_data`, when a cycle is recorded and when the
+  best files are rebuilt from saved cycles;
+  `best_files_tracker.adopt_rewritten_data`).  Before, the next step got
+  picard's model with the locked input data, in another space group.
+- A sequence file that a list slot cannot take (a path with a space, a
+  quote or a "+") is named in the response's warnings, which the client
+  prints (`command_builder.left_out_notes`,
+  `graph_nodes._with_builder_notes`).  The file chosen first is passed
+  as before.
+- phasertng reads every merged intensity array of an MTZ file, whatever
+  labels are named.  The client therefore gives picard a file with only
+  the array the labels select and the R-free flags when the data file
+  holds more than one observation array (phenix
+  `picard_support`, `voyager_mr.stage_selected_data`), and writes
+  `picard_*_data.mtz` with the columns of that array's crystal when
+  the file holds data of more than one crystal.  A file in which the
+  columns needed share a label is passed on whole, with a note.
   Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 
@@ -43,7 +70,8 @@ screens its own solutions.
   `picard_*_data.mtz`, metrics `tfz` = z-score of the selected
   solution, `picard_llg`, `picard_r_factor`, `space_group`;
   `phasertng.macxref.macrocycle=off`: picard's final refinement step
-  runs but refines no atoms, so picard's own test set is never used;
+  runs but refines no atoms (it still refines sigma-A against picard's
+  own test set, which does not change the model);
   `use_xref=False` would stop picard exporting any solution).
 - `workflows.yaml`: picard is offered beside Phaser in obtain_model and
   molecular_replacement; both use the new `not_done: mr` condition
@@ -140,8 +168,10 @@ No solution is a failed step.
 
 ### Parameters
 
-Every limit or choice of this change is a parameter; the defaults are
-the values above.
+The thresholds and switches named below are parameters; the defaults
+are the values above.  The word lists of the advice reading
+(`placement_checker.MR_RESULT_VERBS`, `MR_RESULT_GAP_STOP_WORDS`,
+`MR_FIRST_CONSTRAINT_WORDS`, `MR_PROGRAM_WORDS`) are module constants.
 
 - Agent server (`programs.yaml`, `phenix.voyager.picard`):
   `routing_enabled`, `advice_routing.negation_window_words` (3) and
@@ -213,8 +243,9 @@ the values above.
   sequence file (the file chosen as before first), and the client copies
   their text into `agent_inputs_<cycle>/sequence.fa` and names that file
   instead (phenix `phenix_ai/sequence_merge.py`; a file other than the
-  first is added only if it reads as sequences, since any .dat file is
-  in the "sequence" category).  A client without the capability gets the
+  first is added only if its extension is .fa, .fasta or .seq and it
+  reads as sequences: any .dat file is in the "sequence" category, so a
+  later .dat file is left out and the client's notes name it).  A client without the capability gets the
   one file it got before, also when the LLM names several.  The registry
   writes such a list in full only for the slots the builder names
   (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes
@@ -222,7 +253,7 @@ the values above.
 
 ### Tests
 
-`tests/tst_mr_routing.py` (cctbx, 34 tests; run 2's advice and
+`tests/tst_mr_routing.py` (cctbx; run 2's advice and
 directives in `tests/live_mr_run_2026_12_06.json`);
 `tests/tst_plan_generator.py` (MR-then-refine constraints, MR-first advice,
 refinement of an existing MR result); `tests/tst_fix_verification.py`

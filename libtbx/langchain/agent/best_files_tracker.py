@@ -44,6 +44,61 @@ def is_half_map(basename):
 # DATA CLASSES
 # =============================================================================
 
+def replaces_input_data(path, program=None, programs=None):
+    """
+    True for a file named like data a program writes in place of its input.
+
+    That is a file whose name matches the pattern of a program output
+    marked replaces_input_data in knowledge/programs.yaml
+    (phenix.voyager.picard writes picard_<cycle>_data.mtz, the data of
+    its model's crystal in the space group it chose).  The name alone
+    does not say which program wrote the file: the session adopts such a
+    file only among the outputs of a cycle of that program
+    (AgentSession._adopt_rewritten_data).
+
+    Parameters
+    ----------
+    path : str
+        A data file.
+    program : str, optional
+        Only this program's outputs are looked at (default: every
+        program's).
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+    """
+    import fnmatch
+    if programs is None:
+        try:
+            from libtbx.langchain.knowledge.yaml_loader import load_programs
+        except ImportError:
+            try:
+                from knowledge.yaml_loader import load_programs
+            except ImportError:
+                return False
+        try:
+            programs = load_programs()
+        except Exception:
+            return False
+    name = os.path.basename(str(path)).lower()
+    for name_of_program, definition in (programs or {}).items():
+        if not isinstance(definition, dict):
+            continue
+        if program is not None and name_of_program != program:
+            continue
+        outputs = definition.get("outputs")
+        files = outputs.get("files") if isinstance(outputs, dict) else None
+        for entry in files or []:
+            if (isinstance(entry, dict) and entry.get("replaces_input_data")
+                    and entry.get("pattern")
+                    and fnmatch.fnmatch(name, str(entry["pattern"]).lower())):
+                return True
+    return False
+
+
 class BestFileEntry:
     """
     Represents the current best file for a category.
@@ -914,6 +969,53 @@ class BestFilesTracker:
             return True
 
         return False
+
+    def adopt_rewritten_data(self, path, cycle, keep_rfree_record=False):
+        """
+        Make a data file the best data_mtz in place of the current one,
+        locked or not.
+
+        For data a program wrote in place of its input, with the model
+        that belongs to it (AgentSession._adopt_rewritten_data decides
+        when; picard's data in the space group it chose).  The ordinary
+        rule (_evaluate_data_mtz) never replaces locked data.
+
+        Parameters
+        ----------
+        path : str
+            The rewritten data file.
+        cycle : int
+            The cycle that wrote it.
+        keep_rfree_record : bool
+            True when the file holds the reflections and flags of the
+            file it replaces: that file's R-free record
+            (has_rfree_flags, rfree_resolution_limited, rfree_resolution)
+            is kept.
+
+        Returns
+        -------
+        bool
+            True if the best data_mtz changed.
+        """
+        category = "data_mtz"
+        current = self.best.get(category)
+        if current is not None and current.path == path:
+            return False
+        metrics = {}
+        if keep_rfree_record and current is not None:
+            for key in ("has_rfree_flags", "rfree_resolution_limited",
+                        "rfree_resolution"):
+                if key in (current.metrics or {}):
+                    metrics[key] = current.metrics[key]
+        stage = self._classify_stage(path, category)
+        score = self._calculate_score(path, category, stage, metrics)
+        self._update_best(
+            path, category, stage, score, metrics, cycle,
+            "Data rewritten for the model of this cycle (replaces %s)" % (
+                os.path.basename(current.path) if current is not None
+                else "no earlier data file"),
+            old_entry=current)
+        return True
 
     def _evaluate_map_coeffs_mtz(self, path, cycle, metrics, stage, score):
         """

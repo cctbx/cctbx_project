@@ -709,7 +709,12 @@ phenix.voyager.picard:
         type: model
       - pattern: "picard_*_data.mtz"
         type: data_mtz
-        description: "Input data in the space group picard chose (written only when it differs)"
+        description: "Data for picard's model: in the space group it chose, or of the crystal it used (written only when the input file does not fit the model)"
+        # The model belongs to this file.  When the model of a picard
+        # cycle becomes the model in use, later steps take this file in
+        # place of the data file chosen before, even one that is locked
+        # for its R-free flags (session._adopt_rewritten_data).
+        replaces_input_data: true
     metrics:
       - tfz
       - picard_llg
@@ -719,14 +724,17 @@ phenix.voyager.picard:
 
   defaults:
     # No per-atom refinement inside picard.  Its xref step refines every
-    # atom (xyz, B, occupancy) against a test set it picks itself (none
-    # when the data have no free flags; with CCP4 flags 0-19, the smallest
-    # groups), so R-free in the agent's later phenix.refine runs would be
-    # biased.  The step itself must still run: picard exports only
+    # atom (xyz, B, occupancy) against the reflections outside a test set
+    # it picks itself (none when the data have no free flags; with CCP4
+    # flags 0-19, the smallest groups).  That set need not be the free
+    # set of the agent's later phenix.refine runs, whose R-free would
+    # then be biased.  The step itself must still run: picard exports only
     # solutions found in xref folders (phasertng run/runTREE.py,
     # rfactor_from_walk), so use_xref=False gives no best.1 at all.
-    # macrocycle=off runs it with nothing refined (beta-blip, 2026-12-06:
+    # macrocycle=off runs it with no atom refined (beta-blip, 2026-12-06:
     # exported, LLG 611.5 and R 41.83 %, the same as before the step).
+    # The step still refines sigma-A against its test set, which does
+    # not change the model.
     phasertng.macxref.macrocycle: "off"
 
   # Only the flags below reach picard.  It accepts no phenix-style short

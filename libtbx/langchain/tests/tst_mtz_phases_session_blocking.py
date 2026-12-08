@@ -455,7 +455,7 @@ def test_has_placed_model_wants_mr_guard_exists():
     # The MR test is shared with plan_generator
     # (placement_checker.constraints_ask_for_mr); placement_keywords are
     # read only when it says the constraints do not ask for MR.
-    idx = src.find("if not constraints_ask_for_mr(constraints):")
+    idx = src.find("if not constraints_ask_for_mr(")
     assert idx >= 0, \
         "Bug E fix: constraints_ask_for_mr guard not found in workflow_engine.py"
     block = src[idx:idx+1000]
@@ -475,7 +475,7 @@ def test_has_placed_model_placement_keywords_still_conditional():
         src = _f.read()
     assert "placement_keywords" in src, \
         "placement_keywords logic must still exist"
-    assert "if not constraints_ask_for_mr(constraints):" in src, \
+    assert "if not constraints_ask_for_mr(" in src, \
         "placement_keywords must only run when not constraints_ask_for_mr"
     print("  PASS: test_has_placed_model_placement_keywords_still_conditional")
 

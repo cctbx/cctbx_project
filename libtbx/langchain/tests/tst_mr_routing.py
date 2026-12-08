@@ -977,6 +977,150 @@ def test_routing_reads_the_users_own_advice():
   assert_not_in(PHASER, valid)
 
 
+# A result line in the format picard prints, a line for a pose picard
+# rejected, and the client's summary line.
+_PICARD_LOG = (
+  "LOOP INFO tfz=3.2 llg=40\n"
+  "    Best Solution:  R-factor = 41.83/47.74 LLG = 612 dmin =  3.00 "
+  "poses =  2 sg = P3221          tncs = 1:(---None,---None,---None) "
+  "twin = N 0000000051-xref 1480155706-xref\n"
+  "PICARD SELECTED SOLUTION: zscore=12.50 poses=2 space_group=P3221 "
+  "model=picard_2.1.pdb\n")
+
+
+def test_picard_log_metrics():
+  """The metrics read from a picard log: the selected solution's z-score
+  as tfz, picard's own LLG and R-factor under their own names (not the
+  Phaser "llg"), and the space group."""
+  from knowledge.metric_patterns import extract_metrics_for_program
+  m = extract_metrics_for_program(_PICARD_LOG, PICARD)
+  assert_equal(m.get("tfz"), 12.5)
+  assert_equal(m.get("picard_llg"), 612.0)
+  assert_equal(m.get("picard_r_factor"), 41.83)
+  assert_equal(m.get("space_group"), "P3221")
+  assert_not_in("llg", m)
+  # a picard with no selected solution reports no tfz
+  m = extract_metrics_for_program("LOOP INFO tfz=3.2 llg=40\n", PICARD)
+  assert_not_in("tfz", m)
+
+
+def test_structure_model_takes_picard_result():
+  """The structure model takes the MR result (z-score, space group) from
+  a picard cycle of the history, as it does from a Phaser cycle."""
+  from agent import thinking_agent as ta
+  if ta.StructureModel is None or ta.ValidationHistory is None:
+    return
+  for program, expected in ((PICARD, 12.5), (PHASER, 9.0),
+                            ("phenix.xtriage", None)):
+    history = [{"cycle_number": 1, "program": program,
+                "analysis": {"tfz": 12.5 if program == PICARD else 9.0,
+                             "space_group": "P 32 2 1"}}]
+    sm, vh = ta._update_structure_model(
+      {"cycle_number": 2, "history": history}, None, {}, "phenix.refine",
+      {})
+    assert_true(sm is not None)
+    assert_equal(sm.data_characteristics.get("mr_tfz"), expected)
+
+
+def test_fallback_passes_client_capabilities():
+  """The fallback node gives the command builder the client's
+  capabilities: a client that merges sequence files gets the plain-named
+  files of this case added to the one chosen, any other client only the
+  one chosen."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in (
+      "beta_blip.mtz", "beta_processed.pdb", "blip_processed.pdb",
+      "a.seq", "b.seq", "chain C.seq", "zz y.seq")]
+    for capabilities, n_seq in (
+        (["voyager_mr", "merge_sequence_files"], 2), ([], 0)):
+      state = {
+        "log_text": "", "available_files": files, "guidelines": "",
+        "user_advice": "", "session_resolution": 3.0,
+        "history": [{"cycle_number": 1, "program": "phenix.xtriage",
+                     "command": "phenix.xtriage beta_blip.mtz",
+                     "result": "SUCCESS: done"}],
+        "session_info": {"experiment_type": "xray",
+                         "client_protocol_version": 10,
+                         "client_capabilities": capabilities},
+        "abort_on_red_flags": False, "abort_on_warnings": False,
+        "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
+      state = gn.fallback(gn.perceive(state))
+      command = state.get("command") or ""
+      assert_true(command.startswith("phenix.predict_and_build "), command)
+      assert_equal(len([w for w in ("a.seq", "b.seq")
+                        if w in command]), n_seq, command)
+      # the file chosen first is passed as before, whatever its name; an
+      # added file whose path is not plain is left out and named in the
+      # warnings (one of the two here is the file chosen first)
+      odd = [n for n in ("chain C.seq", "zz y.seq") if n in command]
+      assert_equal(len(odd), 1, command)
+      warnings = [w for w in state.get("warnings") or []
+                  if " is not given to phenix.predict_and_build" in w]
+      assert_equal(len(warnings), 1 if n_seq == 2 else 0, warnings)
+      if warnings:
+        assert_false(warnings[0].startswith(odd[0]), warnings)
+  finally:
+    shutil.rmtree(d)
+    gn.set_rules_only_mode(saved)
+
+
+def test_pipeline_names_sequence_files_left_out():
+  """A sequence file whose path a command line does not carry whole is
+  left out of the list, and the response's warnings name it."""
+  info = {"client_capabilities": ["voyager_mr", "merge_sequence_files"]}
+  state, valid = _run_pipeline(
+    info, extra=("a.seq", "chain B.seq", "c+d.fa"))
+  command = state["command"]
+  assert_true(command.startswith("phenix.predict_and_build "), command)
+  assert_in("a.seq", command)
+  assert_not_in("chain", command)
+  warnings = state.get("warnings") or []
+  assert_equal(len(warnings), 2)
+  for name in ("chain B.seq", "c+d.fa"):
+    assert_true([w for w in warnings if w.startswith(
+      name + " is not given to phenix.predict_and_build")], warnings)
+  state, valid = _run_pipeline(info, extra=("a.seq", "b.seq"))
+  assert_in("b.seq", state["command"])
+  assert_false(state.get("warnings"))
+
+
+def test_pipeline_old_client_advice_read_as_before():
+  """A client without the voyager_mr capability: advice naming an MR
+  result, or picard, chooses the programs it chose before picard (the
+  placement probe for plain model names, never picard)."""
+  for advice in ("Refine the molecular replacement solution",
+                 "Refine the Voyager MR solution"):
+    for directives in ({"constraints": [advice]}, {}):
+      state, valid = _run_pipeline(
+        {}, user_advice=advice, directives=directives,
+        models=("beta.pdb", "blip.pdb"))
+      assert_not_in(PICARD, valid, advice)
+      assert_true(state["command"].startswith("phenix.model_vs_data "),
+                  (advice, state.get("command"), valid))
+  # picard is not an MR word for this client: refinement, as before
+  state, valid = _run_pipeline(
+    {}, user_advice="Run picard, then refine the placed model",
+    models=("beta.pdb", "blip.pdb"))
+  assert_not_in(PICARD, valid)
+  assert_true(state["command"].startswith("phenix.refine "),
+              state.get("command"))
+  from agent import placement_checker as pc
+  assert_false(pc.reads_picard_advice(None))
+  assert_false(pc.reads_picard_advice({"client_capabilities": []}))
+  assert_true(pc.reads_picard_advice(CAPABLE))
+  assert_equal(pc.mr_program_words(False), ())
+  assert_equal(pc.remove_existing_mr_results(
+    "Refine the Phaser solution", False), "refine the phaser solution")
+  assert_true(pc.constraints_ask_for_mr(["Run picard, then refine"]))
+  assert_false(pc.constraints_ask_for_mr(["Run picard, then refine"], False))
+  assert_true(pc.constraints_ask_for_mr(
+    ["Refine the molecular replacement solution"], False))
+
+
 def test_pipeline_mr_first_advice_with_plain_names():
   """Advice that asks for picard or Voyager before refinement is not read
   as refinement of a placed model (plain beta.pdb/blip.pdb names, so no
@@ -1012,6 +1156,168 @@ def test_pipeline_mr_first_advice_with_plain_names():
     assert_not_in(PICARD, valid, advice)
     assert_true(state["command"].startswith("phenix.refine "),
                 (advice, state.get("command"), valid))
+
+
+def _picard_session(d, command_data="native.mtz", better_model=None,
+                    program=PICARD, data_key=""):
+  """A session with native.mtz locked for its R-free flags, then one
+  cycle of program whose outputs are picard_1.1.pdb and picard_1_data.mtz
+  (after the model better_model with a low R-free, if given).  The
+  command names command_data, after data_key if given."""
+  from agent.session import AgentSession
+  os.makedirs(os.path.join(d, "sub"))
+  paths = dict((n, _write(d, n)) for n in (
+    "native.mtz", "alternate.mtz", "new_native.mtz", "beta.pdb",
+    "refine_001.pdb", "picard_1.1.pdb", "picard_1_data.mtz",
+    os.path.join("sub", "native.mtz"),
+    os.path.join("sub", "picard_1.1.pdb")))
+  session = AgentSession(session_dir=d)
+  session.data["original_files"] = [paths["native.mtz"], paths["beta.pdb"]]
+  session.best_files.evaluate_file(
+    paths["native.mtz"], cycle=0, metrics={"has_rfree_flags": True},
+    stage="original_data_mtz")
+  session.set_rfree_mtz(paths["native.mtz"], 0)
+  if better_model:
+    session.best_files.evaluate_file(
+      paths[better_model], cycle=0, metrics={"r_free": 0.20},
+      stage="refined")
+  session.start_cycle(1)
+  session.record_decision(
+    1, program=program, command="%s %s%s %s" % (
+      program, data_key, paths[command_data], paths["beta.pdb"]))
+  session.record_result(1, "SUCCESS: done", output_files=[
+    paths["picard_1.1.pdb"], paths["picard_1_data.mtz"]])
+  return session, paths
+
+
+def test_rewritten_data_replaces_the_data_chosen_before():
+  """picard writes the data in the space group it chose.  When its model
+  becomes the model in use, the next step must get that data file, not
+  the one chosen (and locked for its R-free flags) before, which is in
+  another space group than the model."""
+  from agent.best_files_tracker import BestFilesTracker, replaces_input_data
+  from agent.session import AgentSession
+  assert_true(replaces_input_data("/x/picard_2_data.mtz"),
+              "picard's data copy is marked in programs.yaml")
+  assert_true(replaces_input_data("PICARD_12_DATA.MTZ"), "any case")
+  assert_true(replaces_input_data("picard_2_data.mtz", program=PICARD))
+  assert_false(replaces_input_data("picard_2_data.mtz", program=PHASER),
+               "only among the outputs of the program that writes it")
+  for name in ("native.mtz", "refine_001_data.mtz", "picard_2.1.pdb",
+               "picard_data.mtz"):
+    assert_false(replaces_input_data(name), name)
+  rules = {"p": {"outputs": {"files": [
+    {"pattern": "new_*.mtz", "replaces_input_data": True},
+    {"pattern": "other_*.mtz"}]}}}
+  assert_true(replaces_input_data("new_1.mtz", programs=rules))
+  assert_false(replaces_input_data("other_1.mtz", programs=rules))
+  assert_false(replaces_input_data("new_1.mtz", programs={}), "no rule")
+
+  # the name alone changes nothing in the tracker: locked data stay
+  tracker = BestFilesTracker()
+  tracker.evaluate_file("/w/native.mtz", cycle=0,
+                        metrics={"has_rfree_flags": True}, stage="data_mtz")
+  assert_false(tracker.evaluate_file("/w/picard_2_data.mtz", cycle=2,
+                                     metrics={}, stage="data_mtz"))
+  assert_equal(tracker.best["data_mtz"].path, "/w/native.mtz")
+  # adopt_rewritten_data replaces them, keeping the R-free record if told
+  assert_true(tracker.adopt_rewritten_data("/w/picard_2_data.mtz", 2, True))
+  assert_equal(tracker.best["data_mtz"].path, "/w/picard_2_data.mtz")
+  assert_true(tracker.best["data_mtz"].metrics.get("has_rfree_flags"))
+  assert_false(tracker.adopt_rewritten_data("/w/picard_2_data.mtz", 2, True),
+               "the same file again changes nothing")
+  assert_true(tracker.adopt_rewritten_data("/w/picard_3_data.mtz", 3))
+  assert_not_in("has_rfree_flags", tracker.best["data_mtz"].metrics)
+  # (the data file that refinement writes later does not undo it)
+  tracker.evaluate_file("/w/refine_001_data.mtz", cycle=4,
+                        metrics={"has_rfree_flags": True},
+                        stage="original_data_mtz")
+  assert_equal(tracker.best["data_mtz"].path, "/w/picard_3_data.mtz")
+
+  # (the tracker leaves out files under a temporary folder, where these
+  # test files are: that rule is switched off for the session cases)
+  from agent import session as session_module
+  session_tracker = session_module.BestFilesTracker
+  saved = session_tracker._is_intermediate_file
+  session_tracker._is_intermediate_file = lambda self, path: False
+  try:
+    # a recorded picard cycle: model, data and R-free lock go together
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _picard_session(d)
+      assert_equal(session.best_files.best["model"].path,
+                   p["picard_1.1.pdb"])
+      best = session.get_best_files_dict()
+      assert_equal(best.get("model"), p["picard_1.1.pdb"])
+      assert_equal(best.get("data_mtz"), p["picard_1_data.mtz"])
+      assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+      assert_true(session.best_files.best["data_mtz"].metrics.get(
+        "has_rfree_flags"), "the R-free record of native.mtz is kept")
+      cycle = session.data["cycles"][-1]
+      assert_in("same data and flags", cycle.get("rfree_mtz_note", ""))
+      assert_in("data_mtz", cycle.get("best_file_updates", []))
+      # a session saved with the lock still on native.mtz (before this
+      # rule): loading it and rebuilding the best files moves the lock too
+      session.data["rfree_mtz"] = p["native.mtz"]
+      session.save()
+      again = AgentSession(session_dir=d)
+      again._rebuild_best_files_from_cycles()
+      assert_equal(again.get_best_files_dict().get("data_mtz"),
+                   p["picard_1_data.mtz"])
+      assert_equal(again.get_rfree_mtz(), p["picard_1_data.mtz"])
+    finally:
+      shutil.rmtree(d)
+
+    # the command may name the data as the value of an argument
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _picard_session(d, data_key="xray_data.file_name=")
+      assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+      assert_true(session.best_files.best["data_mtz"].metrics.get(
+        "has_rfree_flags"))
+      assert_in("same data and flags",
+                session.data["cycles"][-1].get("rfree_mtz_note", ""))
+    finally:
+      shutil.rmtree(d)
+
+    # nothing changes when picard's model is not the model in use (another
+    # model, or a model of the same name in another folder), or when a
+    # file with picard's name is among the outputs of another program
+    for kw in (dict(better_model="refine_001.pdb"),
+               dict(better_model=os.path.join("sub", "picard_1.1.pdb")),
+               dict(program="phenix.xtriage")):
+      d = tempfile.mkdtemp()
+      try:
+        session, p = _picard_session(d, **kw)
+        assert_equal(session.get_best_files_dict().get("data_mtz"),
+                     p["native.mtz"], str(kw))
+        assert_equal(session.get_rfree_mtz(), p["native.mtz"], str(kw))
+        assert_true("rfree_mtz_note" not in session.data["cycles"][-1],
+                    str(kw))
+      finally:
+        shutil.rmtree(d)
+
+    # picard run on other data than the locked file (another file, a file
+    # whose name ends with the locked file's name, a file of the same name
+    # in another folder): its model still goes with its own data, and the
+    # note does not claim the same flags
+    for command_data in ("alternate.mtz", "new_native.mtz",
+                         os.path.join("sub", "native.mtz")):
+      d = tempfile.mkdtemp()
+      try:
+        session, p = _picard_session(d, command_data=command_data)
+        assert_equal(session.get_best_files_dict().get("data_mtz"),
+                     p["picard_1_data.mtz"], command_data)
+        assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+        assert_not_in("has_rfree_flags",
+                      session.best_files.best["data_mtz"].metrics)
+        note = session.data["cycles"][-1].get("rfree_mtz_note", "")
+        assert_in("not to native.mtz", note)
+        assert_not_in("same data and flags", note)
+      finally:
+        shutil.rmtree(d)
+  finally:
+    session_tracker._is_intermediate_file = saved
 
 
 def run_all_tests():

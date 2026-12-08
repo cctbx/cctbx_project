@@ -443,6 +443,10 @@ class AgentSession:
                         stage=file_stage
                     )
 
+            # As when the cycle was recorded: rewritten data go with the
+            # model of the cycle, and an R-free lock saved before follows
+            self._adopt_rewritten_data(cycle, output_files)
+
             # Also evaluate supplemental files discovered by _find_missing_outputs.
             # These are companion outputs (e.g. map coefficients MTZ from refine)
             # that the client may not have tracked in output_files.
@@ -1277,6 +1281,93 @@ class AgentSession:
         self.save()
         return True, f"R-free MTZ locked to {os.path.basename(path)} at cycle {cycle}"
 
+    def _adopt_rewritten_data(self, cycle, output_files):
+        """
+        Take the data a program wrote in place of its input, with its model.
+
+        Applies to a cycle of a program with an output marked
+        replaces_input_data in programs.yaml (picard writes
+        picard_<cycle>_data.mtz, the data in the space group it chose),
+        when such a file is among the cycle's output files and a model
+        among them is the best model.  The file then becomes the best
+        data_mtz and an R-free lock moves to it, so that the next step
+        gets the model with the data it belongs to.  When the model of
+        the cycle is not the best model nothing changes.
+
+        The R-free record of the replaced data file is kept only when the
+        cycle's command names that file (the rewritten file then holds
+        its reflections and flags).  Files are compared by resolved path,
+        not by name: a model or data file of the same name in another
+        folder is another file.  Called when a cycle is recorded and
+        when the best files are rebuilt from the saved cycles.
+
+        Args:
+            cycle: The cycle record (a note is added when a lock moves)
+            output_files: The cycle's output files
+
+        Returns:
+            bool: True if the best data or the lock changed
+        """
+        try:
+            from libtbx.langchain.agent.best_files_tracker import replaces_input_data
+        except ImportError:
+            from agent.best_files_tracker import replaces_input_data
+        program = cycle.get("program") or ""
+        files = [f for f in (output_files or []) if f]
+        rewritten = [f for f in files
+                     if replaces_input_data(f, program=program)]
+        if not rewritten:
+            return False
+        path = rewritten[-1]
+
+        def resolved(file_path, base=None):
+            # (one file under any of its names: links and relative paths)
+            if base and not os.path.isabs(file_path):
+                file_path = os.path.join(base, file_path)
+            return os.path.realpath(os.path.abspath(file_path))
+        model = self.best_files.best.get("model")
+        if model is None or not model.path or resolved(model.path) not in \
+                set(resolved(f) for f in files):
+            return False
+        # the files the command names: each argument, and the value of
+        # each key=value argument, read from the working directory and
+        # from the folder of the rewritten file
+        command = cycle.get("command") or ""
+        try:
+            import shlex
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
+        named = set()
+        for word in words:
+            for value in (word, word.partition("=")[2]):
+                if value:
+                    named.add(resolved(value))
+                    named.add(resolved(value, os.path.dirname(
+                        os.path.abspath(path))))
+
+        def named_in_command(data_path):
+            return bool(data_path) and resolved(data_path) in named
+        current = self.best_files.best.get("data_mtz")
+        changed = self.best_files.adopt_rewritten_data(
+            path, cycle.get("cycle_number", 0),
+            keep_rfree_record=current is not None
+            and named_in_command(current.path))
+        locked = self.data.get("rfree_mtz")
+        if locked and locked != path:
+            self.data["rfree_mtz"] = path
+            cycle["rfree_mtz_locked"] = path
+            if named_in_command(locked):
+                reason = "the same data and flags, in the space group of " \
+                         "the model of this cycle"
+            else:
+                reason = "the model of this cycle belongs to the data of " \
+                         "its command, not to %s" % os.path.basename(locked)
+            cycle["rfree_mtz_note"] = "R-free MTZ moved from %s to %s: %s" % (
+                os.path.basename(locked), os.path.basename(path), reason)
+            changed = True
+        return changed
+
     def is_rfree_mtz_locked(self):
         """Check if an R-free MTZ has been locked."""
         return self.data.get("rfree_mtz") is not None
@@ -2017,6 +2108,11 @@ class AgentSession:
                     category = self.best_files._classify_category(f)
                     if category:
                         cycle.setdefault("best_file_updates", []).append(category)
+
+            # Data the program wrote in place of its input (picard's data
+            # in the space group it chose) go with the model of the cycle
+            if self._adopt_rewritten_data(cycle, output_files):
+                cycle.setdefault("best_file_updates", []).append("data_mtz")
 
             # Discover and evaluate supplemental output files that the client
             # may not have tracked.  Same logic as _rebuild_best_files_from_cycles

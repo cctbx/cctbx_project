@@ -192,9 +192,9 @@ def test_has_ambiguous_arrays_gating():
 
 
 def test_policy_table_covers_intended_programs():
-    """The policy table should contain exactly the 2 programs targeted
-    by H16: refine, phaser.  Regression guard against accidental
-    policy additions/removals.
+    """The policy table should contain exactly 3 programs: the 2
+    targeted by H16 (refine, phaser) and voyager.picard.  Regression
+    guard against accidental policy additions/removals.
 
     autosol and autobuild are deliberately EXCLUDED — both have
     program-specific label conventions outside the agent's current

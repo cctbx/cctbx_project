@@ -311,6 +311,37 @@ MR_FIRST_CONSTRAINT_WORDS = (
 # of a placed model.
 MR_PROGRAM_WORDS = ("picard", "voyager")
 
+
+def reads_picard_advice(session_info):
+    """
+    Say whether advice and constraints are read with the picard rules.
+
+    The rules added with Voyager picard (picard and voyager as MR words,
+    phrases naming an MR result already obtained) apply to a client that
+    declared the voyager_mr capability.  For any other client the
+    workflow engine reads advice as it did before.  (Directive extraction
+    does not know the client and uses the picard rules for every client.)
+
+    Parameters
+    ----------
+    session_info : dict or None
+        The request's session_info; reads "client_capabilities".
+
+    Returns
+    -------
+    bool
+    """
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing.client_supports_picard(session_info)
+
+
+def mr_program_words(picard_rules=True):
+    """MR_PROGRAM_WORDS, or () when the picard rules are off."""
+    return MR_PROGRAM_WORDS if picard_rules else ()
+
 # Verbs that act on the result of an MR run already done.  A phrase naming
 # an MR result counts as an existing result only right after one of these
 # ("Refine the molecular replacement solution", "fit ATP into the Voyager
@@ -378,7 +409,7 @@ def mr_existing_result_patterns():
     return _EXISTING_RESULT_PATTERNS[key]
 
 
-def remove_existing_mr_results(text):
+def remove_existing_mr_results(text, picard_rules=True):
     """
     Remove phrases that name the result of an MR run already done.
 
@@ -386,6 +417,8 @@ def remove_existing_mr_results(text):
     ----------
     text : str
         Advice or constraint text, any case.
+    picard_rules : bool
+        False (see reads_picard_advice): nothing is removed.
 
     Returns
     -------
@@ -396,12 +429,14 @@ def remove_existing_mr_results(text):
         replacement solution" still ask for MR.
     """
     t = (text or "").lower()
+    if not picard_rules:
+        return t
     for pattern in mr_existing_result_patterns():
         t = re.sub(pattern, lambda m: m.group(1) + " ", t)
     return t
 
 
-def constraints_ask_for_mr(constraints):
+def constraints_ask_for_mr(constraints, picard_rules=True):
     """
     Say whether directive constraints ask for molecular replacement.
 
@@ -416,6 +451,9 @@ def constraints_ask_for_mr(constraints):
     ----------
     constraints : list of str
         The "constraints" of the directives (other items are ignored).
+    picard_rules : bool
+        False (see reads_picard_advice): MR results are not removed and
+        the words of MR_PROGRAM_WORDS do not count.
 
     Returns
     -------
@@ -426,7 +464,8 @@ def constraints_ask_for_mr(constraints):
     for c in constraints or []:
         if not isinstance(c, str):
             continue
-        c_lower = remove_existing_mr_results(c)
-        if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS):
+        c_lower = remove_existing_mr_results(c, picard_rules)
+        if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS
+               if picard_rules or w not in MR_PROGRAM_WORDS):
             return True
     return False

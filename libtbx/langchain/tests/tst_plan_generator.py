@@ -301,8 +301,17 @@ def test_context_mr_then_refine_constraints():
     return "SKIP"
   engine = WorkflowEngine()
   files_d = {"model": ["/data/beta.pdb"]}
+  picard_client = {"client_capabilities": ["voyager_mr"]}
   assert engine._has_placed_model(files_d, {}, {
-    "constraints": ["Run picard, then refine the placed model"]}) is False
+    "constraints": ["Run picard, then refine the placed model"]},
+    session_info=picard_client) is False
+  # a client that cannot run picard: its constraints are read as before
+  assert engine._has_placed_model(files_d, {}, {
+    "constraints": ["Run picard, then refine the placed model"]}) is True
+  for info in (None, picard_client):
+    assert engine._has_placed_model(files_d, {}, {
+      "constraints": ["After molecular replacement, refine the model"]},
+      session_info=info) is False
   assert engine._has_placed_model(files_d, {}, {
     "constraints": ["Refine the model"]}) is True
 
@@ -383,7 +392,25 @@ def test_context_mr_first_advice():
       ("Run picard, then refine", [], False),
       ("Use Voyager, then refine", [], False),
       ("Refine the model", ["Place beta and blip with picard first"], False),
+      ("", ["Run picard, then refine the placed model"], False),
       ("Refine the Voyager MR solution", [], True),
+      ("Refine the model", [], True)):
+    ctx = engine.build_context(
+      files={"model": ["/data/beta.pdb"], "data_mtz": ["/data/beta_blip.mtz"]},
+      history_info={}, analysis=None,
+      directives={"constraints": constraints},
+      session_info={"user_advice": advice,
+                    "client_capabilities": ["voyager_mr"]})
+    assert bool(ctx.get("has_placed_model")) is placed, (advice, ctx.get(
+      "has_placed_model"))
+  # a client that cannot run picard: the advice is read as before (picard
+  # and Voyager are not MR words; "MR solution" still mentions MR)
+  for advice, constraints, placed in (
+      ("Run picard, then refine", [], True),
+      ("Refine the model", ["Place beta and blip with picard first"], True),
+      ("", ["Run picard, then refine the placed model"], True),
+      ("Refine the Voyager MR solution", [], False),
+      ("Run Phaser, then refine", [], False),
       ("Refine the model", [], True)):
     ctx = engine.build_context(
       files={"model": ["/data/beta.pdb"], "data_mtz": ["/data/beta_blip.mtz"]},

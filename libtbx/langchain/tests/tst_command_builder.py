@@ -901,7 +901,7 @@ _AUTOBUILD_FILES = ("beta_blip.mtz", "beta.seq", "blip.seq", "picard_2.1.pdb",
 
 
 def _autobuild_command(capabilities, llm_files=None, names=_AUTOBUILD_FILES,
-                       best_files=None, directives=None):
+                       best_files=None, directives=None, notes=None):
     """An AutoBuild command after MR and one refinement, as in the live run
     of 2026-12-06 (one sequence file for each of two chains), with file
     names in place of paths."""
@@ -925,7 +925,10 @@ def _autobuild_command(capabilities, llm_files=None, names=_AUTOBUILD_FILES,
             llm_strategy=None, recovery_strategies=None,
             directives=directives or {}, log=lambda m: None,
             client_capabilities=capabilities)
-        cmd = CommandBuilder().build("phenix.autobuild", files, context)
+        builder = CommandBuilder()
+        cmd = builder.build("phenix.autobuild", files, context)
+        if notes is not None:
+            notes.extend(builder.left_out_notes)
         return " ".join(os.path.basename(w) if "=" not in w else
                         w.replace(d + os.sep, "") for w in (cmd or "").split())
     finally:
@@ -988,9 +991,30 @@ def test_autobuild_every_sequence_file_with_capability():
 
     # a file name with a space or a "+" is not added (the graph's
     # validation reads such a name in pieces)
+    notes = []
     cmd = _autobuild_command(merge, llm_files={"sequence": "beta.seq"},
-        names=_AUTOBUILD_FILES + ("chain C.seq", "chain+D.seq"))
+        names=_AUTOBUILD_FILES + ("chain C.seq", "chain+D.seq"), notes=notes)
     assert cmd.count("seq_file=") == 2 and "chain" not in cmd, cmd
+    # each file left out is named to the user, and the graph puts the
+    # notes into the warnings the client prints (once)
+    assert len(notes) == 2, notes
+    for name in ("chain C.seq", "chain+D.seq"):
+        assert [n for n in notes if n.startswith(name + " is not given to "
+                "phenix.autobuild as sequence")], (name, notes)
+    from agent import graph_nodes
+
+    class _Builder(object):
+        left_out_notes = notes
+    state = graph_nodes._with_builder_notes({"warnings": ["w"]}, _Builder())
+    assert state["warnings"] == ["w"] + notes, state
+    assert graph_nodes._with_builder_notes(state, _Builder()) is state
+    # nothing left out, or a client that does not merge: no note
+    for caps, names in ((merge, _AUTOBUILD_FILES),
+                        ([], _AUTOBUILD_FILES + ("chain C.seq",))):
+        notes = []
+        _autobuild_command(caps, llm_files={"sequence": "beta.seq"},
+                           names=names, notes=notes)
+        assert notes == [], notes
     from agent.command_builder import _PLAIN_FILE_PATH
     from agent.command_builder import read_whole_from_command
     for path, plain in (("/a/b-c/x_1.seq", True), ("C:\\a\\x.seq", True),
