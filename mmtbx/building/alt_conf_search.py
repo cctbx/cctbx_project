@@ -32,9 +32,11 @@ from __future__ import absolute_import, division, print_function
 import sys, math
 import numpy as np
 from scitbx.array_family import flex
+from scitbx import matrix
 from libtbx import group_args
 import iotbx.pdb
 import iotbx.phil
+from cctbx import maptbx, adptbx, crystal
 import mmtbx.refinement.real_space
 import mmtbx.idealized_aa_residues.rotamer_manager
 
@@ -232,14 +234,12 @@ def rotate(points, p1, p2, angles_deg):
   return p1+v[None, :, :]*c+kxv*s+k[None, None, :]*kdv*(1-c)
 
 class maps(object):
-  """Sigma-scaled mFo-DFc ("diff") and 2mFo-DFc ("full") maps with
-  vectorized periodic trilinear interpolation. "coarse" is the mFo-DFc map
+  """Sigma-scaled mFo-DFc ("diff") and 2mFo-DFc ("full") maps and their
+  values at sites (eight-point interpolation). "coarse" is the mFo-DFc map
   at the resolution search_d_min (the same as "diff" if the data do not go
   beyond it)."""
   def __init__(self, fmodel, map_d_min, grid_step, log, search_d_min=None):
-    from cctbx import maptbx
-    uc = fmodel.xray_structure.unit_cell()
-    self.frac = np.array(uc.fractionalization_matrix()).reshape(3, 3)
+    self.unit_cell = fmodel.xray_structure.unit_cell()
     self.d_min_data = fmodel.f_obs().d_min()
     d_min = max(self.d_min_data, map_d_min)
     if grid_step is None: grid_step = min(0.25, d_min/3.)
@@ -257,9 +257,7 @@ class maps(object):
       fft_map = mc.fft_map(crystal_gridding=cg)
       self.sigma[key] = fft_map.statistics().sigma()
       fft_map.apply_sigma_scaling()
-      self.data[key] = fft_map.real_map_unpadded().as_numpy_array().astype(
-        np.float32)
-    self.n = np.array(cg.n_real())
+      self.data[key] = fft_map.real_map_unpadded()
     # difference map of lower resolution, on the same grid
     self.data["coarse"] = self.data["diff"]
     self.sigma["coarse"] = self.sigma["diff"]
@@ -270,28 +268,18 @@ class maps(object):
       fft_map = mc.fft_map(crystal_gridding=cg)
       self.sigma["coarse"] = fft_map.statistics().sigma()
       fft_map.apply_sigma_scaling()
-      self.data["coarse"] = fft_map.real_map_unpadded().as_numpy_array(
-        ).astype(np.float32)
+      self.data["coarse"] = fft_map.real_map_unpadded()
     print("  maps: d_min=%.2f%s grid step=%.2f A grid=%s" % (d_min,
       (" and %.2f" % search_d_min) if self.two_scale else "", grid_step,
       str(cg.n_real())), file=log)
 
   def values(self, key, sites):
     """sites: (...,3) Cartesian -> (...) map values."""
-    d = self.data[key]
-    x = (sites @ self.frac.T)*self.n
-    i0 = np.floor(x).astype(int)
-    f = x-i0
-    n = self.n
-    i0 = i0 % n
-    i1 = (i0+1) % n
-    fx, fy, fz = f[..., 0], f[..., 1], f[..., 2]
-    x0, y0, z0 = i0[..., 0], i0[..., 1], i0[..., 2]
-    x1, y1, z1 = i1[..., 0], i1[..., 1], i1[..., 2]
-    return (d[x0, y0, z0]*(1-fx)*(1-fy)*(1-fz)+d[x1, y0, z0]*fx*(1-fy)*(1-fz)+
-            d[x0, y1, z0]*(1-fx)*fy*(1-fz)+d[x0, y0, z1]*(1-fx)*(1-fy)*fz+
-            d[x1, y1, z0]*fx*fy*(1-fz)+d[x1, y0, z1]*fx*(1-fy)*fz+
-            d[x0, y1, z1]*(1-fx)*fy*fz+d[x1, y1, z1]*fx*fy*fz)
+    sites = np.ascontiguousarray(sites, dtype=float)
+    v = maptbx.real_space_target_simple_per_site(
+      unit_cell=self.unit_cell, density_map=self.data[key],
+      sites_cart=flex.vec3_double(flex.double(sites.ravel())))
+    return v.as_numpy_array().reshape(sites.shape[:-1])
 
 MAX_NEW = 7 # new conformers of a residue: altloc labels A-H
 
@@ -304,6 +292,14 @@ def _vdw(elements):
   return (np.array([VDW.get(x, 1.7) for x in e]),
     np.array([x in ("N", "O") for x in e]))
 
+def _distances(a, b):
+  """Matrix (n,m) of the distances between points a (n,3) and b (m,3)."""
+  return np.sqrt(((a[:, None, :]-b[None, :, :])**2).sum(axis=2))
+
+def _cube(g):
+  """Points (n**3,3) of the cubic grid with coordinates g (n,)."""
+  return np.array([(x, y, z) for x in g for y in g for z in g])
+
 def shift_grid(params):
   """Shifts (n,3) of a stretch that are tried: a grid of step seg_step
   within seg_max_shift, symmetric about zero, so that no shift is one of
@@ -311,7 +307,7 @@ def shift_grid(params):
   m = params.seg_max_shift; st = params.seg_step
   n_g = int(m/st+1.e-6)
   g = st*np.arange(-n_g, n_g+1)
-  T = np.array([(x, y, z) for x in g for y in g for z in g])
+  T = _cube(g)
   return T[np.sqrt((T*T).sum(axis=1)) <= m+1.e-6]
 
 def steric_limits(r1, p1, r2, p2, params):
@@ -362,7 +358,7 @@ class residue_search(object):
     self.dmin = None
     if params.sterics and len(names) > 4:
       n = len(names)
-      d = np.sqrt(((own[:, None, :]-own[None, :, :])**2).sum(axis=2))
+      d = _distances(own, own)
       bonded = (d < 1.95) & ~np.eye(n, dtype=bool)
       topo = np.full((n, n), 99, dtype=int)
       for i in range(n):
@@ -433,7 +429,7 @@ class residue_search(object):
   def _sterics_ok(self, sites):
     """No two atoms of the residue, four or more bonds apart, too close."""
     if self.dmin is None: return True
-    d = np.sqrt(((sites[:, None, :]-sites[None, :, :])**2).sum(axis=2))
+    d = _distances(sites, sites)
     return bool((d >= self.dmin).all())
 
   # ---- scoring
@@ -634,7 +630,7 @@ class residue_search(object):
     the density at its side-chain atoms."""
     if residue_search._shifts is None:
       g = np.arange(-0.3, 0.3+1.e-6, 0.1)
-      s = np.array([(x, y, z) for x in g for y in g for z in g])
+      s = _cube(g)
       residue_search._shifts = s[(s*s).sum(axis=1) <= 0.3**2+1.e-6]
     shifts = residue_search._shifts
     obj = self._objective(sites[self.side][None, :, :]+shifts[:, None, :],
@@ -679,7 +675,7 @@ class residue_search(object):
     v = self.maps.values(key, sites).copy()
     if len(peaks) == 0: return v
     for i, x in enumerate(sites):
-      r = np.sqrt(((peaks-x)**2).sum(axis=1))
+      r = np.linalg.norm(peaks-x, axis=1)
       tail = 0.
       for y, ry in zip(peaks[r < r_max], r[r < r_max]):
         if ry < 1.e-3: tail = max(tail, v[i]); continue
@@ -810,7 +806,7 @@ def segment_shifts(items, maps, params, log):
     if i > 0: k = int(back[i][k])
   result = {}
   g = np.arange(-0.2, 0.2+1.e-6, 0.1)
-  fine = np.array([(x, y, z) for x in g for y in g for z in g])
+  fine = _cube(g)
   i = 0
   is_far = [bool(far[path[k]]) for k in range(n)]
   while i < n:
@@ -917,7 +913,7 @@ def find_conformers(hierarchy, mon_lib_srv, maps, params, log, nproc=1):
             continue
           x0 = np.array([a.xyz for a in ags[0].atoms()])
           xs = [np.array([a.xyz for a in g.atoms()]) for g in ags]
-          if max(np.sqrt(((x-x0)**2).sum(axis=1)).max() for x in xs) >= \
+          if max(np.linalg.norm(x-x0, axis=1).max() for x in xs) >= \
               params.d_shared: continue
           ref = np.concatenate(xs)
         clusters = []
@@ -976,7 +972,7 @@ def resolve_competition(found, params, log):
   items = []
   for f in found:
     for c in f.conformers:
-      d = np.sqrt(((c[2][:, None, :]-f.ref[None, :, :])**2).sum(axis=2)
+      d = _distances(c[2], f.ref
         ).min(axis=1)
       items.append((c[0], f, c, c[2][d >= params.d_shared]))
   items.sort(key=lambda x: x[0], reverse=True)
@@ -1015,10 +1011,8 @@ def resolve_sterics(found, hierarchy, params, log):
     for i_rg, rg in enumerate(chain.residue_groups()):
       ags = rg.atom_groups()
       if get_class(ags[0].resname) == "common_water": continue
-      def judged(a):
-        return a.element.strip().upper() not in ("H", "D")
       blank = [a for g in ags if not g.altloc.strip() for a in g.atoms()
-        if judged(a)]
+        if not a.element_is_hydrogen()]
       alts = [g for g in ags if g.altloc.strip()]
       confs = []
       if len(alts) == 0:
@@ -1027,7 +1021,8 @@ def resolve_sterics(found, hierarchy, params, log):
         confs.append([a for a in blank if a.occ >= 0.9])
       else:
         for g in alts:
-          confs.append(blank+[a for a in g.atoms() if judged(a)])
+          confs.append(blank+[a for a in g.atoms()
+            if not a.element_is_hydrogen()])
       confs = [c for c in confs if len(c) > 0]
       if len(confs) == 0: continue
       item = group_args(i_chain=i_chain, i_rg=i_rg, confs=[], new=[],
@@ -1041,7 +1036,7 @@ def resolve_sterics(found, hierarchy, params, log):
           [a.name.strip() for a in c]))
       xyz = np.concatenate([c[0] for c in item.confs])
       item.center = xyz.mean(axis=0)
-      item.radius = float(np.sqrt(((xyz-item.center)**2).sum(axis=1)).max())
+      item.radius = float(np.linalg.norm(xyz-item.center, axis=1).max())
       key_index[(i_chain, i_rg)] = len(groups)
       groups.append(item)
   centers = np.array([g.center for g in groups])
@@ -1061,7 +1056,7 @@ def resolve_sterics(found, hierarchy, params, log):
     """link: None, or True if residue 1 precedes residue 2 (bonded), False
     if it follows it."""
     if len(x1) == 0 or len(x2) == 0: return False
-    d = np.sqrt(((x1[:, None, :]-x2[None, :, :])**2).sum(axis=2))
+    d = _distances(x1, x2)
     bad = d < steric_limits(r1, p1, r2, p2, params)
     if link is not None: bad &= link_sep(n1, n2, link) >= 4
     return bool(bad.any())
@@ -1071,7 +1066,7 @@ def resolve_sterics(found, hierarchy, params, log):
     gi = key_index.get((f.i_chain, f.i_rg))
     r, p = _vdw([_element_of_name(n) for n in f.names])
     for c in f.conformers:
-      d = np.sqrt(((c[2][:, None, :]-f.ref[None, :, :])**2).sum(axis=2)
+      d = _distances(c[2], f.ref
         ).min(axis=1)
       sel = d >= params.d_shared
       it = group_args(f=f, c=c, gi=gi, x=c[2], r=r, p=p, names=list(f.names),
@@ -1103,8 +1098,8 @@ def resolve_sterics(found, hierarchy, params, log):
     x = it.x[it.sel]; r = it.r[it.sel]; p = it.p[it.sel]
     nm = [n for n, s in zip(it.names, it.sel) if s]
     c0 = x.mean(axis=0)
-    reach = float(np.sqrt(((x-c0)**2).sum(axis=1)).max())+4.
-    near = np.where(np.sqrt(((centers-c0)**2).sum(axis=1)) < radii+reach)[0]
+    reach = float(np.linalg.norm(x-c0, axis=1).max())+4.
+    near = np.where(np.linalg.norm(centers-c0, axis=1) < radii+reach)[0]
     result = []
     for j in near:
       if j == it.gi: continue
@@ -1149,7 +1144,7 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
     for chain in hierarchy.models()[0].chains()]
   def strip_h(ag):
     for a in ag.atoms():
-      if a.element.strip().upper() in ("H", "D"): ag.remove_atom(a)
+      if a.element_is_hydrogen(): ag.remove_atom(a)
   def split(rg, n_new):
     ags = rg.atom_groups()
     # An atom that is not fully occupied (zero occupancy, an alternate
@@ -1280,12 +1275,14 @@ def _follow_labels(waters, before, after, radius=5., together=2.2):
   in place; before and after: the model without and with complete
   conformers (atoms are at the same places). Returns the number of water
   positions with a new label."""
+  get_class = iotbx.pdb.common_residue_names_get_class
   def labels_by_site(hierarchy):
     result = {}
     for chain in hierarchy.only_model().chains():
       for rg in chain.residue_groups():
         for ag in rg.atom_groups():
-          if not ag.altloc.strip() or ag.resname in ("HOH", "DOD"): continue
+          if not ag.altloc.strip() or \
+              get_class(ag.resname) == "common_water": continue
           for a in ag.atoms():
             key = (chain.id, rg.resid(), a.name,
               tuple([round(v, 2) for v in a.xyz]))
@@ -1303,7 +1300,7 @@ def _follow_labels(waters, before, after, radius=5., together=2.2):
     return str(values[int(np.argmax(counts))])
   def site(ag):
     return np.array([a.xyz for a in ag.atoms()
-      if a.element.strip().upper() not in ("H", "D")] or
+      if not a.element_is_hydrogen()] or
       [a.xyz for a in ag.atoms()])[0]
   # Positions that are alternates of each other: those of one residue, and
   # those of waters stored as separate residues that have different labels
@@ -1332,7 +1329,7 @@ def _follow_labels(waters, before, after, radius=5., together=2.2):
       if not same.any():
         wanted.append((np.inf, ag, ag.altloc))
         continue
-      d = np.where(same, np.sqrt(((xyz-site(ag))**2).sum(axis=1)), np.inf)
+      d = np.where(same, np.linalg.norm(xyz-site(ag), axis=1), np.inf)
       i_min = int(np.argmin(d))
       label = str(l_new[i_min]) if d[i_min] <= radius else most_common(
         l_new[same])
@@ -1350,21 +1347,13 @@ def _follow_labels(waters, before, after, radius=5., together=2.2):
   return n_changed
 
 def pairs_within(x, cutoff):
-  """Pairs (i,j), i<j, of points x (n,3) closer than cutoff (sweep along the
-  first coordinate)."""
-  order = np.argsort(x[:, 0])
-  xs = x[order]
-  result = []
-  n = len(xs)
-  start = 0
-  for i in range(n):
-    while xs[i, 0]-xs[start, 0] > cutoff: start += 1
-    if i > start:
-      d2 = ((xs[start:i]-xs[i])**2).sum(axis=1)
-      for j in np.where(d2 < cutoff*cutoff)[0]:
-        a, b = int(order[start+j]), int(order[i])
-        result.append((min(a, b), max(a, b)))
-  return result
+  """Pairs (i,j), i<j, of points x (n,3) not farther apart than cutoff,
+  sorted."""
+  if len(x) < 2: return []
+  pairs = crystal.pairs_within(distance_cutoff=cutoff,
+    sites_cart=flex.vec3_double(flex.double(
+      np.ascontiguousarray(x, dtype=float).ravel())))
+  return sorted(set((i, j) for i, j, rt_mx, d in pairs if i < j))
 
 def diverge_signs(x, sep, differ, delta, axis, cutoff=4.0, bond=1.95):
   """Directions (+1 or -1 along axis) in which coincident copies are moved
@@ -1460,9 +1449,9 @@ def diverge_by_adp(hierarchy, params, log):
     if differ[i]: continue
     u = sites[k][la].uij
     if u[0] < 0: continue # isotropic
-    m = np.array([[u[0], u[3], u[4]], [u[3], u[1], u[5]], [u[4], u[5], u[2]]])
-    w, v = np.linalg.eigh(m)
-    d2 = w[2]-0.5*(w[0]+w[1])
+    es = adptbx.eigensystem(u)
+    w = es.values() # largest first
+    d2 = w[0]-0.5*(w[1]+w[2])
     if d2 <= 0: continue
     d = min(params.diverge_scale*math.sqrt(d2), params.diverge_max)
     # the copy with the smaller occupancy moves more (see below): it is not
@@ -1470,7 +1459,7 @@ def diverge_by_adp(hierarchy, params, log):
     qa = max(sites[k][la].occ, 0.05); qb = max(sites[k][lb].occ, 0.05)
     d = min(d, params.diverge_max*math.sqrt(min(qa, qb)/max(qa, qb)))
     if d < params.diverge_min: continue
-    delta[i] = d; axis[i] = v[:, 2]
+    delta[i] = d; axis[i] = es.vectors(0)
   sign = diverge_signs(xa, sep, differ, delta, axis)
   n_moved = 0
   for i, k in enumerate(keys):
@@ -1486,14 +1475,14 @@ def diverge_by_adp(hierarchy, params, log):
     for at in sites[k].values():
       u = at.uij
       if u[0] < 0: continue # isotropic
-      m = np.array([[u[0], u[3], u[4]], [u[3], u[1], u[5]], [u[4], u[5], u[2]]])
+      m = np.array(matrix.sym(sym_mat3=u).as_mat3()).reshape(3, 3)
       # the copies can have different ADP and the separation can be larger
       # than what this ADP has along the axis: the smallest eigenvalue is
       # not made smaller than half of what it was
-      w = np.linalg.eigvalsh(m)
-      if w[0] <= 0: continue
+      w_min = min(adptbx.eigenvalues(u))
+      if w_min <= 0: continue
       e = axis[i]
-      t_max = 1./float(e.dot(np.linalg.solve(m-0.5*w[0]*np.eye(3), e)))
+      t_max = 1./float(e.dot(np.linalg.solve(m-0.5*w_min*np.eye(3), e)))
       m = m-min(d2, t_max)*np.outer(e, e)
       at.uij = (m[0, 0], m[1, 1], m[2, 2], m[0, 1], m[0, 2], m[1, 2])
       at.b = float(np.trace(m))/3.*8*math.pi**2
@@ -1514,7 +1503,7 @@ def prune(hierarchy, maps, params, log):
     if len(ags) < 2: continue
     if get_class(ags[0].resname) != "common_amino_acid": continue
     heavy = lambda g: [a for a in g.atoms()
-      if a.element.strip().upper() not in ("H", "D")]
+      if not a.element_is_hydrogen()]
     bad = []
     for ag in ags:
       atoms = heavy(ag)
@@ -1522,8 +1511,7 @@ def prune(hierarchy, maps, params, log):
         for a in heavy(g)])
       x = np.array([a.xyz for a in atoms])
       if len(x) == 0 or len(others) == 0: continue
-      d = np.sqrt(((x[:, None, :]-others[None, :, :])**2).sum(axis=2)
-        ).min(axis=1)
+      d = _distances(x, others).min(axis=1)
       sel = d >= params.d_shared
       if not sel.any(): continue
       n_checked += 1
