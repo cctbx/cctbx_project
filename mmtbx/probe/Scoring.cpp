@@ -197,7 +197,9 @@ DotScorer::CheckDotResult DotScorer::check_dot(
       if (couldHBond && ((!bothCharged) || chargeComplement)) {
         isHydrogenBond = true;
         hydrogenBondMinDist = bothCharged ? m_maxChargedHydrogenOverlap : m_maxRegularHydrogenOverlap;
-        tooCloseHydrogenBond = (gap < -hydrogenBondMinDist);
+        // Phantom Hydrogens are placed with exactly this overlap (Helpers.BEST_HBOND_OVERLAP),
+        // so a dot at their deepest point must not fall past the cutoff by rounding.
+        tooCloseHydrogenBond = (gap < -hydrogenBondMinDist - 1e-6);
       } else {
         // If one of the atoms is a dummy Hydrogen, then we pretend that it does not exist
         // for non-Hydrogen-bond interactions.
