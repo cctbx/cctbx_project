@@ -1373,8 +1373,11 @@ def get_boxes_to_tile_map(target_for_boxes = 24,
       If target_xyz_center_list is set, use them as centers of boxes of
        the size the tiling would use (side about
        (volume/target_for_boxes)**(1/3) grid points), moved inside the map
-       where needed. With target_for_boxes = 1 the one box is the whole map,
-       with or without centers.
+       where needed. A box longer than a map axis is cut to that axis.
+       With target_for_boxes = 1 the one box is the whole map, with or
+       without centers.
+      Boxes that are the same, with and without cushion, are returned once:
+       the four bound lists have the same length and order.
     '''
     nx,ny,nz = n_real
     smallest = min(nx,ny,nz)
