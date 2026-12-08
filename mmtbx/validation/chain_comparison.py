@@ -1356,9 +1356,12 @@ def run(args=None,
   if params.input_files.test_unique_part_of_target_only or \
       (params.input_files.test_unique_part_of_target_only is None and
         params.input_files.ncs_file):
+    # The reference is kept for the trials only with unique_query_only, so
+    #  that trials without unique_query_only run as they did before
     return run_test_unique_part_of_target_only(params=params,out=out,
           ncs_obj=ncs_obj,
-          target_unique_hierarchy=target_unique_hierarchy,
+          target_unique_hierarchy=(target_unique_hierarchy
+            if params.input_files.unique_query_only else None),
           target_hierarchy=target_hierarchy,
           chain_hierarchy=chain_hierarchy,
           crystal_symmetry=crystal_symmetry,

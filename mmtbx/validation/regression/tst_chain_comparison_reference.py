@@ -64,6 +64,35 @@ def exercise_reference_in_trials():
   finally:
     chain_comparison.seq_it_is_similar_to=saved
 
+def exercise_reference_without_unique_query_only():
+  """Target copies A and B, query at B, reference at A, default settings.
+
+  Without unique_query_only the trials run without the reference, as they
+  did before it was kept for the trials: the unique part of the target
+  (copy B, next to the query) is found and all of it is matched.
+  """
+  for file_name,chains in (("tst_ccr_target_AB.pdb",[("A",0),("B",100)]),
+      ("tst_ccr_query_B.pdb",[("B",100)]),
+      ("tst_ccr_reference_A.pdb",[("A",0)])):
+    with open(file_name,"w") as f:
+      f.write(hierarchy(chains).as_pdb_string())
+  saved=chain_comparison.seq_it_is_similar_to
+  chain_comparison.seq_it_is_similar_to=same_sequence
+  try:
+    rv=chain_comparison.run(args=["tst_ccr_target_AB.pdb",
+      "tst_ccr_query_B.pdb",
+      "unique_target_pdb_in=tst_ccr_reference_A.pdb",
+      "use_crystal_symmetry=False"],out=StringIO())
+    percent_close=rv.get_close_to_target_percent("close")
+    print("reference without unique_query_only: %.1f %% close" %(
+      percent_close))
+    assert percent_close==100, \
+      "reference without unique_query_only: %.1f %% close, expected 100" %(
+       percent_close)
+  finally:
+    chain_comparison.seq_it_is_similar_to=saved
+
 if __name__=="__main__":
   exercise_reference_in_trials()
+  exercise_reference_without_unique_query_only()
   print("OK")
