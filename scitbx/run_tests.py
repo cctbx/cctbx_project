@@ -130,6 +130,7 @@ tst_list = [
   "$D/rigid_body/proto/tst_singular.py",
   "$D/rigid_body/proto/tst_spherical_refinement.py",
   "$D/rigid_body/proto/tst_molecules.py",
+  "$B/sparse/tests/tst_sparse",
   "$D/sparse/tests/tst_sparse.py",
   "$D/sparse/tests/tst_lu_factorization.py",
   "$D/iso_surface/tst_iso_surface.py",

@@ -226,7 +226,7 @@ private:
 
     void advance(int n) { p += n; }
 
-    int distance_to(base_iterator const &i) const { return p - i.p; }
+    int distance_to(base_iterator const &i) const { return i.p - p; }
   };
 
 public:

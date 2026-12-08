@@ -228,6 +228,19 @@ namespace scitbx { namespace sparse {
     SCITBX_ASSERT(b.all_eq(b0));
   }
 
+  /// Distance between iterators over the records
+  void exercise_iterator_distance() {
+    vector<double> v(10);
+    v[1] = 1.;
+    v[4] = 2.;
+    v[7] = 3.;
+    v.compact();
+    vector<double> const &u = v;
+    SCITBX_ASSERT(v.end() - v.begin() == 3)(v.end() - v.begin());
+    SCITBX_ASSERT(u.end() - u.begin() == 3)(u.end() - u.begin());
+    SCITBX_ASSERT((u.begin() + 2).index() == 7);
+  }
+
 }}
 
 int main() {
@@ -239,6 +252,7 @@ int main() {
   exercise_vector_linear_algebra();
   exercise_matrix_times_dense_vector();
   exercise_matrix_transpose_times_dense_vector();
+  exercise_iterator_distance();
   std::cout << "OK\n" << std::endl;
   return 0;
 }
