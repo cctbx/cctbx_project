@@ -73,9 +73,7 @@ def _find_ai_agent_py():
         tried.append(cand)
         if os.path.exists(cand):
             return cand
-    raise RuntimeError(
-        "Cannot locate ai_agent.py. Tried:\n  %s"
-        % "\n  ".join(tried))
+    return None  # phenix is not present (a cctbx-only installation)
 
 
 # --- Source-level invariants -----------------------------------------------
@@ -88,7 +86,11 @@ def test_canonical_cc_key_is_recognized():
     silently.
     """
     print("Test: canonical_cc_key_is_recognized")
-    with open(_find_ai_agent_py(), encoding='utf-8') as f:
+    ai_agent_py = _find_ai_agent_py()
+    if ai_agent_py is None:
+        print("  SKIP (phenix/programs/ai_agent.py is not present)")
+        return
+    with open(ai_agent_py, encoding='utf-8') as f:
         source = f.read()
 
     # Find the `_cc = (` block that lives near the "model_map_cc"
@@ -108,7 +110,11 @@ def test_canonical_cc_key_is_recognized():
 def test_fallback_structure_model_uses_canonical_cc_key():
     """The structure-model fallback path must also use `model_map_cc`."""
     print("Test: fallback_structure_model_uses_canonical_cc_key")
-    with open(_find_ai_agent_py(), encoding='utf-8') as f:
+    ai_agent_py = _find_ai_agent_py()
+    if ai_agent_py is None:
+        print("  SKIP (phenix/programs/ai_agent.py is not present)")
+        return
+    with open(ai_agent_py, encoding='utf-8') as f:
         source = f.read()
 
     # Find the for-loop that iterates CC fallback keys.
