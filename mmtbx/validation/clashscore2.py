@@ -184,7 +184,9 @@ class clashscore2(validation):
       ignore_missing_restraints=False,
       keep_processed_model=False,
       out=sys.stdout,
-      optimize_his_protonation=True): # choose His H with do_flips=False
+      optimize_his_protonation=True, # choose His H with do_flips=False
+      metal_bound_amines_as_nh2=False, # metal-bound NH3+ placed as NH2
+      include_symmetric_copies=False): # H placement sees symmetry mates
     validation.__init__(self)
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
@@ -215,6 +217,14 @@ class clashscore2(validation):
     from mmtbx.validation import utils
 
     data_manager_model = data_manager.get_model()
+    # Copies use the model's own symmetry as mmtbx.reduce2 takes it, read
+    # before the box below. A box gives none: its cushion keeps images beyond
+    # the copy distance.
+    symmetry_for_copies = None
+    if include_symmetric_copies:
+      from mmtbx.hydrogens import reduce_hydrogen
+      symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(
+        data_manager_model)
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
     data_manager_model.add_crystal_symmetry_if_necessary()
 
@@ -229,6 +239,8 @@ class clashscore2(validation):
       do_flips = do_flips,
       ignore_missing_restraints=ignore_missing_restraints,
       optimize_his_protonation=optimize_his_protonation,
+      metal_bound_amines_as_nh2=metal_bound_amines_as_nh2,
+      crystal_symmetry=symmetry_for_copies,
       log=out)
 
     # Save the hydrogenated model for downstream use (e.g. kinemage generation)
@@ -898,7 +910,9 @@ def check_and_add_hydrogen(
         ignore_missing_restraints=False,
         log=None,
         stop_for_unknowns=True,
-        optimize_his_protonation=False):
+        optimize_his_protonation=False,
+        metal_bound_amines_as_nh2=False,
+        crystal_symmetry=None):
   """
   If no hydrogens present, force addition for clashscore calculation.
   Use REDUCE to add the hydrogen atoms.
@@ -922,6 +936,11 @@ def check_and_add_hydrogen(
     optimize_his_protonation (bool): with do_flips=False, still choose each His
       ring protonation in its deposited orientation instead of putting H on both
       ring N. No effect when do_flips=True.
+    metal_bound_amines_as_nh2 (bool): place an NH3+ bound to a metal as NH2, as
+      reduce2 does by default.
+    crystal_symmetry: the symmetry of the model's own cell, read before any
+      box, so that H orientations and flips account for crystal contacts, as
+      reduce2 does by default. None: no symmetry copies.
 
   Returns:
     (model): Model with hydrogens added
@@ -955,6 +974,16 @@ def check_and_add_hydrogen(
     from mmtbx.hydrogens import place_and_optimize_hydrogens
     if verbose:
       print("\nTrimming and adding hydrogens with mmtbx.reduce2...\n")
+    # Copies come from the original cell, so with copies a shifted model is
+    # placed in its original frame and shifted back, as mmtbx.reduce2 does.
+    # Without copies the default path is left as it was.
+    shift = data_manager_model.shift_cart()
+    shifted = (crystal_symmetry is not None and shift is not None
+               and tuple(shift) != (0, 0, 0))
+    if shifted:
+      box_cs = data_manager_model.crystal_symmetry()
+      data_manager_model = data_manager_model.deep_copy()
+      data_manager_model.shift_model_back()
     data_manager_model = place_and_optimize_hydrogens(
       model           = data_manager_model,
       do_flips        = do_flips,
@@ -969,7 +998,12 @@ def check_and_add_hydrogen(
       stop_for_unknowns = stop_for_unknowns and not ignore_missing_restraints,
       raise_on_missing = not ignore_missing_restraints,
       optimize_his_protonation = optimize_his_protonation,
+      metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2,
+      crystal_symmetry = crystal_symmetry,
       log             = log)
+    if shifted:
+      data_manager_model.shift_model_and_set_crystal_symmetry(
+        shift_cart=shift, crystal_symmetry=box_cs)
     return data_manager_model, True
   else:
     if verbose:
