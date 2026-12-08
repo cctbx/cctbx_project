@@ -1211,10 +1211,10 @@ pir_alignment_parse = sequential_alignment_parser(
     r"""
     ^ >
     (?P<types> [PFDRN][13LC] ) ;
-    (?P<names> \S+ ) \n
-    (?P<descriptions> [^\n]* ) \n
-    (?P<alignments> [^>]* )
-    \* \s*
+    (?P<names> \S+ ) [^\S\n]* \n
+    (?P<descriptions> [^\n]*? ) \r? \n
+    (?P<alignments> [^>]* (?= \* ) | [^>*]* )
+    \*? \s*
     """,
     re.MULTILINE | re.VERBOSE
     ),
