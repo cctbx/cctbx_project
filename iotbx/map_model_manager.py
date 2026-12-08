@@ -4715,7 +4715,17 @@ class map_model_manager(object):
     ):
     '''
      Scale map_id with scale factors identified from map_id vs model
-     Changes the working map_manager unless map_id_scaled is set.
+     The scaled map is stored as map_id + '_scaled' unless
+     map_id_scaled_list is set.
+
+     No scaled map is made if scaling fails, for example if
+     anisotropic_sharpen is set and every direction is rejected (CC of map
+     and model map at low resolution below minimum_low_res_cc in each).
+     The log then has a line "Unable to scale dataset...", the maps
+     already present are left unchanged, and get_map_manager_by_id() for
+     an output id with no earlier map returns None.  With
+     overall_sharpen_before_and_after_local, an overall stage that makes
+     no map passes its starting map on unchanged.
 
      Supplied TLS (tlso_group_info, used in local anisotropic sharpening)
       uses the model model_id for group masks and model points
@@ -5659,7 +5669,10 @@ class map_model_manager(object):
       b_iso = None,
       ):
 
-    """Apply scale factors in shells of resolution"""
+    """Apply scale factors in shells of resolution.  Returns the scaled
+    map as a map_manager, or None (with a line "Unable to scale dataset..."
+    in the log) if there are no scale factors: none overall, or
+    none in any direction because every direction was rejected"""
     f_array_info = get_map_coeffs_as_fp_phi(map_coeffs, n_bins = n_bins,
         d_min = d_min)
 
