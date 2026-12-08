@@ -101,7 +101,7 @@ def exercise_half_maps():
   mmm.write_map(one_half)
   assert not os.path.isfile(one_half), "full map written from one half map"
 
-def _box_manager():
+def _box_manager(extra_ids = ()):
   from cctbx import crystal
   from iotbx.map_manager import map_manager
   from iotbx.map_model_manager import map_model_manager
@@ -116,8 +116,9 @@ def _box_manager():
     return map_manager(map_data = data, unit_cell_grid = (32, 32, 32),
       unit_cell_crystal_symmetry = cs, wrapping = False)
   mmm = map_model_manager(map_manager = make_map(4, 10),
-    extra_map_manager_list = [make_map(21, 20)],
-    extra_map_manager_id_list = ["reference"])
+    extra_map_manager_list = [make_map(21, 20)] + [
+      make_map(12, 5) for id in extra_ids],
+    extra_map_manager_id_list = ["reference"] + list(extra_ids))
   mmm.set_log(StringIO())
   return mmm
 
@@ -150,6 +151,25 @@ def exercise_box_map_id():
   mmm.box_all_maps_around_density_and_shift_origin(map_id = "reference",
     **kw)
   _check_box("in_place", mmm)
+  # A map whose id sorts before 'map_manager': every map is boxed alike
+  #  and map_manager is still the first map
+  for test in ("extract", "in_place"):
+    mmm = _box_manager(extra_ids = ("aaa", "zzz"))
+    if test == "extract":
+      boxed = mmm.extract_all_maps_around_density(map_id = "reference", **kw)
+    else:
+      mmm.box_all_maps_around_density_and_shift_origin(map_id = "reference",
+        **kw)
+      boxed = mmm
+    _check_box("%s with aaa, zzz" %(test), boxed)
+    ids = list(boxed.map_id_list())
+    print("box_map_id %s: map ids %s" %(test, ids))
+    assert ids == ["map_manager", "reference", "aaa", "zzz"], ids
+    for id in ("aaa", "zzz"):
+      other = boxed.get_map_manager_by_id(id)
+      assert flex.sum(other.map_data().as_1d()) == 0, (test, id)
+      assert other.map_data().all() == boxed.map_manager().map_data().all()
+      assert other.shift_cart() == boxed.map_manager().shift_cart(), (test, id)
   default = _box_manager().extract_all_maps_around_density(map_id = None,
     **kw)
   assert flex.sum(default.map_manager().map_data().as_1d()) == 1250, (
