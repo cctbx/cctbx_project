@@ -33,6 +33,7 @@ import sys, math
 import numpy as np
 from scitbx.array_family import flex
 from scitbx import matrix
+from scitbx.math import golden_spiral
 from libtbx import group_args
 import iotbx.pdb
 import iotbx.phil
@@ -308,7 +309,7 @@ def shift_grid(params):
   n_g = int(m/st+1.e-6)
   g = st*np.arange(-n_g, n_g+1)
   T = _cube(g)
-  return T[np.sqrt((T*T).sum(axis=1)) <= m+1.e-6]
+  return T[np.linalg.norm(T, axis=1) <= m+1.e-6]
 
 def steric_limits(r1, p1, r2, p2, params):
   """Matrix of the shortest allowed distances for two sets of atoms."""
@@ -320,12 +321,8 @@ def _element_of_name(name):
   if n.startswith("SE"): return "SE"
   return n[:1]
 
-def _sphere(n=40):
-  i = np.arange(n)+0.5
-  phi = np.arccos(1.-2.*i/n); th = math.pi*(1.+5**0.5)*i
-  return np.stack([np.cos(th)*np.sin(phi), np.sin(th)*np.sin(phi),
-    np.cos(phi)], axis=1)
-SPHERE = _sphere()
+# directions (40,3) evenly spread over the sphere
+SPHERE = np.array([tuple(p) for p in golden_spiral(count=40).points])
 
 class residue_search(object):
   """Candidates for new conformers of one residue (heavy atoms only).
@@ -766,7 +763,7 @@ def segment_shifts(items, maps, params, log):
   n = len(items)
   if n < 2: return {}
   T = shift_grid(params)
-  r = np.sqrt((T*T).sum(axis=1))
+  r = np.linalg.norm(T, axis=1)
   far = r >= params.d_shared
   i_near = np.where(~far)[0]
   i_far = np.where(far)[0]
@@ -1442,7 +1439,7 @@ def diverge_by_adp(hierarchy, params, log):
   xa = np.array([sites[k][la].xyz for k in keys])
   xb = np.array([sites[k][lb].xyz for k in keys])
   sep = xa-xb
-  differ = np.sqrt((sep*sep).sum(axis=1)) > 0.02
+  differ = np.linalg.norm(sep, axis=1) > 0.02
   n = len(keys)
   delta = np.zeros(n); axis = np.zeros((n, 3))
   for i, k in enumerate(keys):
