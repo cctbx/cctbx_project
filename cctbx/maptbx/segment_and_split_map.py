@@ -27,6 +27,8 @@ master_phil = iotbx.phil.parse("""
        .type = path
        .short_caption = Sequence file
        .help = Sequence file (unique chains only,  \
+               a chain present more than once in the unique part \
+               listed that many times, \
                1-letter code, chains separated by \
                blank line or greater-than sign.)  \
                Can have chains that are DNA/RNA/protein and\
@@ -6353,7 +6355,13 @@ def get_solvent_content_from_seq_file(params,
     out = sys.stdout):
 
   """Estimate solvent content from map volume, sequence or sequence file,
-    and ncs_copies"""
+    and ncs_copies.
+  Chains with identical sequences are copies. The unique set holds each
+  distinct sequence its number of copies divided by the greatest common
+  divisor of all the numbers of copies (4 A + 6 B: divisor 2, unique set
+  2 A + 3 B). The residues counted are the unique set times ncs_copies,
+  or times the divisor when ncs_copies is 1.
+  Returns solvent fraction, residues in the unique set, residues counted"""
   if params and not overall_chain_type:
      overall_chain_type = params.crystal_info.chain_type
 
