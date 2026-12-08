@@ -1,4 +1,3 @@
-from __future__ import absolute_import, division, print_function
 from cctbx import xray
 from cctbx import sgtbx
 from cctbx.development import random_structure

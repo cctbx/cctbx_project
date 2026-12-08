@@ -12,7 +12,6 @@ the expected curvature, from the per-reflection weights of
 gauss_newton_weights and the structure-factor derivatives of
 grads_and_curvs_target_simple.
 """
-from __future__ import absolute_import, division, print_function
 from cctbx.array_family import flex
 
 def rice_radial_derivatives(f_obs, f_calc_abs, a, sigma, centric_flags):
