@@ -30,9 +30,11 @@ except Exception:
     PromptTemplate = None  # Will be mocked if needed
 
 try:
-    from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+    from libtbx.langchain.agent.best_files_tracker import (
+        BestFilesTracker, is_picard_model_name)
 except Exception:
-    from agent.best_files_tracker import BestFilesTracker
+    from agent.best_files_tracker import (
+        BestFilesTracker, is_picard_model_name)
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +418,7 @@ class AgentSession:
                         # Only apply program stage if file basename matches expected output
                         if stage == "refined" and 'refine' in basename:
                             file_stage = "refined"
-                        elif stage == "phaser_output" and ('phaser' in basename or 'picard' in basename or basename.startswith('mr_')):
+                        elif stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
                             file_stage = "phaser_output"
                         elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                             file_stage = "predicted"
@@ -2100,7 +2102,7 @@ class AgentSession:
 
                     if model_stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif model_stage == "phaser_output" and ('phaser' in basename or 'picard' in basename or basename.startswith('mr_')):
+                    elif model_stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif model_stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"
@@ -4302,7 +4304,7 @@ FINAL REPORT:"""
                     "description": "Best model from automated building",
                     "priority": True
                 }
-            elif "phaser" in basename_lower or "picard" in basename_lower:
+            elif "phaser" in basename_lower or is_picard_model_name(basename_lower):
                 return {
                     "name": basename,
                     "type": "model",

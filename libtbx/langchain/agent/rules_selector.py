@@ -30,6 +30,7 @@ import os
 import warnings
 
 # Import dependencies
+from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
 from libtbx.langchain.agent.workflow_engine import WorkflowEngine
 from libtbx.langchain.agent.metric_evaluator import MetricEvaluator
 from libtbx.langchain.agent.program_registry import ProgramRegistry
@@ -720,7 +721,7 @@ class RulesSelector:
                     category_score = 7000
                 elif '_refine_' in basename or 'refined' in basename:
                     category_score = 6000
-                elif 'phaser' in basename or 'picard' in basename or '.1.pdb' in basename:
+                elif 'phaser' in basename or is_picard_model_name(basename) or '.1.pdb' in basename:
                     category_score = 5000
                 elif 'real_space_refined' in basename or '_rsr_' in basename:
                     category_score = 4000

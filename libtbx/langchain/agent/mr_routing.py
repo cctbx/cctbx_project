@@ -230,9 +230,22 @@ _EITHER = re.compile(
 
 
 def strip_quotes(advice):
-  """Quotes and emphasis marks around words removed: double quotes,
-  backquotes and asterisks, and single quotes at a word's edge (an
-  apostrophe inside a word stays)."""
+  """
+  Remove quotes and emphasis marks around words.
+
+  Double quotes, backquotes and asterisks next to a word are removed,
+  and single quotes at a word's edge (an apostrophe inside a word
+  stays).  Each is replaced by a space.
+
+  Parameters
+  ----------
+  advice : str
+    Advice text, with straight apostrophes.
+
+  Returns
+  -------
+  str
+  """
   advice = re.sub(u"[`*\"\u201c\u201d]+(?=\\w)|(?<=\\w)[`*\"\u201c\u201d]+",
                   " ", advice)
   return re.sub(r"(?<![A-Za-z0-9])'+(?=\w)|(?<=\w)'+(?![A-Za-z0-9])",

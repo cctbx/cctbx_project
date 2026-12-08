@@ -19,6 +19,10 @@ import os
 import re
 import fnmatch
 import logging
+try:
+    from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
+except ImportError:
+    from agent.best_files_tracker import is_picard_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -1335,8 +1339,7 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
 
             # (picard's model as the client names it,
             # picard_<cycle>.<n>.pdb: file_categories.yaml, phaser_output)
-            if 'phaser' in basename or re.match(
-                    r'picard_[0-9]+\.[0-9]+\.pdb$', basename):
+            if 'phaser' in basename or is_picard_model_name(basename):
                 files["phaser_output"].append(f)
                 _is_program_output = True
 

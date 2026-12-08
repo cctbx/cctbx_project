@@ -438,7 +438,8 @@ def _build_context(data_characteristics=None,
   # it; refinement or rebuilding words then name later steps.
   d = directives or {}
   _d_constraints = d.get("constraints", [])
-  _mr_first = _mentions_mr or constraints_ask_for_mr(_d_constraints)
+  _mr_first = _mentions_mr or constraints_ask_for_mr(
+    _d_constraints, rebuild_words=False)
   if _mentions_placed and not _mr_first:
     ctx["model_is_placed"] = True
 

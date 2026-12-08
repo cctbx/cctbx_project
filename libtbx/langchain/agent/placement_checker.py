@@ -304,6 +304,13 @@ MR_FIRST_CONSTRAINT_WORDS = (
     "picard", "voyager", "autobuild", "place the model",
 )
 
+# Those of MR_FIRST_CONSTRAINT_WORDS that name a rebuilding program, not
+# MR.  The workflow engine has always read them as "not placed yet" when
+# it infers placement from a constraint; the readers added with picard
+# (plan_generator, the advice check of workflow_engine) do not: "Run
+# AutoBuild after refinement" asks for no MR.
+MR_FIRST_REBUILD_WORDS = ("autobuild",)
+
 
 # Words that name an MR program without asking for a new MR run.  Advice
 # heuristics in workflow_engine and plan_generator add these to their own
@@ -339,7 +346,19 @@ def reads_picard_advice(session_info):
 
 
 def mr_program_words(picard_rules=True):
-    """MR_PROGRAM_WORDS, or () when the picard rules are off."""
+    """
+    The MR program words that count for a client.
+
+    Parameters
+    ----------
+    picard_rules : bool
+        False (see reads_picard_advice): the picard rules are off.
+
+    Returns
+    -------
+    tuple of str
+        MR_PROGRAM_WORDS, or () when the picard rules are off.
+    """
     return MR_PROGRAM_WORDS if picard_rules else ()
 
 # Verbs that act on the result of an MR run already done.  A phrase naming
@@ -436,7 +455,8 @@ def remove_existing_mr_results(text, picard_rules=True):
     return t
 
 
-def constraints_ask_for_mr(constraints, picard_rules=True):
+def constraints_ask_for_mr(constraints, picard_rules=True,
+                           rebuild_words=True):
     """
     Say whether directive constraints ask for molecular replacement.
 
@@ -452,20 +472,30 @@ def constraints_ask_for_mr(constraints, picard_rules=True):
     constraints : list of str
         The "constraints" of the directives (other items are ignored).
     picard_rules : bool
-        False (see reads_picard_advice): MR results are not removed and
-        the words of MR_PROGRAM_WORDS do not count.
+        False (see reads_picard_advice): MR results are not removed, the
+        words of MR_PROGRAM_WORDS do not count, and "mr" counts only
+        between spaces (as before picard).
+    rebuild_words : bool
+        False: the words of MR_FIRST_REBUILD_WORDS (autobuild) do not
+        count.
 
     Returns
     -------
     bool
         True if any constraint, after remove_existing_mr_results, contains
-        a word of MR_FIRST_CONSTRAINT_WORDS (case-insensitive).
+        a word of MR_FIRST_CONSTRAINT_WORDS (case-insensitive) that counts,
+        or, with picard_rules, "mr" as a word of its own.
     """
     for c in constraints or []:
         if not isinstance(c, str):
             continue
         c_lower = remove_existing_mr_results(c, picard_rules)
         if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS
-               if picard_rules or w not in MR_PROGRAM_WORDS):
+               if (picard_rules or w not in MR_PROGRAM_WORDS)
+               and (rebuild_words or w not in MR_FIRST_REBUILD_WORDS)):
+            return True
+        # (with the picard rules, MR as a word of its own also counts
+        # next to punctuation or at an end: "Run MR, then refine")
+        if picard_rules and re.search(r"\bmr\b", c_lower):
             return True
     return False

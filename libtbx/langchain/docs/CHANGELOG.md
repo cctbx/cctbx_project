@@ -71,6 +71,11 @@ screens its own solutions.
   by an earlier run with the same cycle number is moved aside before
   picard runs; one that is the run's own data file stays, and is moved
   aside only when picard writes its data file of that name.
+  Known limit: in that last case (a run given a file named
+  `picard_<cycle>_data.mtz` of its own cycle number, which a user has
+  to pass by hand) the session still knows the earlier data under that
+  name, so an earlier model that stays the best one is then paired with
+  the new file; the earlier data are in `picard_<cycle>_data.mtz.old_<n>`.
 - The done flags of picard are set by the program that ran
   (`history_detection.program_markers`, `workflow_state._program_identity`),
   not by a command that names a file in a folder called after picard;
@@ -251,8 +256,9 @@ are the values above.  The word lists of the advice reading
   search with them; for the collection these exclusions hold even for a
   file also in a collected category (beta_modified.pdb is unclassified_pdb
   and refined).  The multiple-slot supplement merges by file for such a
-  slot.  Other programs, phenix.phaser included, build the same commands
-  as before.  The client pairs X_processed.pdb with X.pdb and keeps only
+  slot.  This model-collection rule changes only picard's model slot: the
+  model arguments of other programs, phenix.phaser included, are as
+  before.  The client pairs X_processed.pdb with X.pdb and keeps only
   the processed one (`voyager_mr.processed_model_suffix`).  A plain model
   .cif is categorised only as "cif" and still reaches no MR program (as
   before, Phaser included).

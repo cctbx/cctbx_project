@@ -1394,6 +1394,35 @@ def test_rewritten_data_replaces_the_data_chosen_before():
     finally:
       shutil.rmtree(d)
 
+    # a search model named like picard's model plus other text
+    # (picard_1.1_processed.pdb), listed before picard's own files as
+    # the client's folder scan may list it: it is not the cycle's model,
+    # and picard's model and data stay together, also after a rebuild
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _picard_session(d)
+      for name in ("picard_1.1_processed.pdb", "picard_2.1.pdb",
+                   "picard_2_data.mtz"):
+        p[name] = _write(d, name)
+      session.start_cycle(2)
+      session.record_decision(2, program=PICARD, command="%s %s %s" % (
+        PICARD, p["picard_1_data.mtz"], p["picard_1.1_processed.pdb"]))
+      session.record_result(2, "SUCCESS: done", output_files=[
+        p["picard_1.1_processed.pdb"], p["picard_2.1.pdb"],
+        p["picard_2_data.mtz"]])
+      for a_session in (session, None):
+        if a_session is None:
+          session.save()
+          a_session = AgentSession(session_dir=d)
+          a_session._rebuild_best_files_from_cycles()
+        best = a_session.get_best_files_dict()
+        assert_equal((best.get("model"), best.get("data_mtz"),
+                      a_session.get_rfree_mtz()),
+                     (p["picard_2.1.pdb"], p["picard_2_data.mtz"],
+                      p["picard_2_data.mtz"]))
+    finally:
+      shutil.rmtree(d)
+
     # removing the one picard cycle of a live session
     d = tempfile.mkdtemp()
     try:
@@ -1510,13 +1539,25 @@ def test_model_named_after_picard_is_not_placed():
   the same name without it, and an old client still gets Phaser."""
   from agent.workflow_state import (
     _categorize_files, _categorize_files_hardcoded)
-  from agent.best_files_tracker import _is_picard_model_name
+  from agent.best_files_tracker import is_picard_model_name as _is_picard_model_name
   assert_true(_is_picard_model_name("picard_3.1.pdb"))
   assert_true(_is_picard_model_name("picard_12.1.pdb"))
   for name in ("picard_search_processed.pdb", "picard_search.v1.pdb",
                "picard_search_processed.v1.pdb", "picard_.1.pdb",
                "picard_1.1_processed.pdb", "picard_1x.1.pdb"):
     assert_false(_is_picard_model_name(name), name)
+  # (every reader of file names uses the one test)
+  import agent.session as session_module
+  for name in ("session.py", "session_tools.py", "template_builder.py",
+               "rules_selector.py", "graph_nodes.py", "workflow_state.py",
+               "best_files_tracker.py"):
+    with open(os.path.join(os.path.dirname(session_module.__file__), name),
+              encoding="utf-8") as f:
+      source = f.read()
+    for quote in ("'", '"'):
+      assert_not_in("%spicard%s in basename" % (quote, quote), source, name)
+      assert_not_in("%spicard%s in current_best" % (quote, quote), source,
+                    name)
   d = tempfile.mkdtemp()
   try:
     output = _write(d, "picard_3.1.pdb")

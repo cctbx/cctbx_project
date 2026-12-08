@@ -294,6 +294,41 @@ def test_context_mr_then_refine_constraints():
   assert constraints_ask_for_mr(["Use Voyager MR first; refine after"])
   assert not constraints_ask_for_mr(["Refine the model", None, 3])
   assert not constraints_ask_for_mr(None)
+  # a rebuilding step after refinement asks for no MR: the plan for a
+  # model to refine is the one without MR, as before picard
+  rebuild = {"constraints": ["Run AutoBuild after refinement"]}
+  one = ["/data/beta_blip.mtz", "/data/model.pdb", "/data/target.seq"]
+  ctx = _build_context(available_files=one,
+                       user_advice="Refine the placed model",
+                       directives=rebuild)
+  assert ctx["model_is_placed"] is True, ctx
+  plan = generate_plan(available_files=one,
+                       user_advice="Refine the placed model",
+                       directives=rebuild)
+  assert "molecular_replacement" not in [s.id for s in plan.stages], (
+    plan.template_id)
+  assert constraints_ask_for_mr(rebuild["constraints"])
+  assert not constraints_ask_for_mr(rebuild["constraints"],
+                                    rebuild_words=False)
+  assert constraints_ask_for_mr(["Run Phaser, then AutoBuild"],
+                                rebuild_words=False)
+  # MR next to punctuation or at an end is still a request for MR
+  for constraint in ("Run MR, then AutoBuild and refine",
+                     "MR first, AutoBuild afterwards, then refine the model",
+                     "Refine after MR."):
+    asks = {"constraints": [constraint]}
+    assert constraints_ask_for_mr(asks["constraints"],
+                                  rebuild_words=False), constraint
+    ctx = _build_context(available_files=one,
+                         user_advice="Refine the model", directives=asks)
+    assert ctx["model_is_placed"] is False, constraint
+  # (a client without the picard rules: "mr" between spaces only, and
+  # an MR result already obtained is no request)
+  assert not constraints_ask_for_mr(["Run MR, then refine"], False,
+                                    rebuild_words=False)
+  assert constraints_ask_for_mr(["Run mr then refine"], False)
+  assert not constraints_ask_for_mr(["Refine the MR solution."],
+                                    rebuild_words=False)
   # the workflow engine uses the same test
   try:
     from agent.workflow_engine import WorkflowEngine

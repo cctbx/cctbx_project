@@ -448,7 +448,8 @@ class WorkflowEngine:
             _advice_says_mr = (
                 any(kw in _advice_for_mr for kw in _mr_kw)
                 or (_picard_rules and constraints_ask_for_mr(
-                    (directives or {}).get("constraints"))))
+                    (directives or {}).get("constraints"),
+                    rebuild_words=False)))
             _advice_says_placed = any(
                 kw in _raw_advice
                 for kw in _placed_kw
