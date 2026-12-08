@@ -160,6 +160,19 @@ class cablam_idealization(object):
     # This is slightly faster, but poorer code. We'll see if it is needed.
     a1 = self._get_ca_atom(chain, prevresid)
     a2 = self._get_ca_atom(chain, curresid)
+    # rotation about CA-CA cannot make a cis or twisted peptide trans, it
+    # only distorts it
+    from mmtbx.rotamer import get_omega_atoms
+    from mmtbx.validation import omegalyze
+    omega = omegalyze.get_omega(
+      get_omega_atoms(a1.parent().atoms(), a2.parent().atoms()))
+    if (omega is not None and
+        omegalyze.find_omega_type(omega) != omegalyze.OMEGALYZE_TRANS):
+      if self.params.verbose > 0:
+        print("Chain %s: peptide %s - %s is not trans (omega %.1f). Skipping."
+          % (chain.strip(), prevresid.strip(), curresid.strip(), omega),
+          file=self.log)
+      return
     if self.params.verbose > 1:
       print("*"*80, file=self.log)
       print("Atoms for rotation:", chain, prevresid, curresid, file=self.log)
