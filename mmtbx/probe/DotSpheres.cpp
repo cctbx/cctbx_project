@@ -20,6 +20,36 @@
 namespace molprobity {
 namespace probe {
 
+namespace {
+  // Dots in latitude rings from the +z pole to the -z pole, as DotDph.cpp in Reduce lays
+  // them out, then turned by tilt radians about x.
+  void ringDots(double radius, double density, double tilt, scitbx::af::shared<Point>& out)
+  {
+    size_t num_dots = static_cast<size_t>(floor(4.0 * scitbx::constants::pi * density * (radius * radius)));
+    double offset = 0.2;
+    double theta, xy0, x0, y0, z0;
+    double cosang = cos(tilt), sinang = sin(tilt);
+    bool odd = true;
+    int nequator = static_cast<int>(floor(sqrt(num_dots * scitbx::constants::pi)));
+    int nvert = nequator / 2;
+    for (int j = 0; j <= nvert; j++) {
+      double phi = (scitbx::constants::pi * j) / nvert;
+      z0 = cos(phi) * radius;
+      xy0 = sin(phi) * radius;
+      int nhoriz = static_cast<int>(floor(nequator * sin(phi)));
+      if (nhoriz < 1) { nhoriz = 1; }
+      for (int k = 0; k < nhoriz; k++) {
+        if (odd) { theta = (2.0 * scitbx::constants::pi * k + offset) / nhoriz; }
+        else { theta = (2.0 * scitbx::constants::pi * k) / nhoriz; }
+        x0 = cos(theta) * xy0;
+        y0 = sin(theta) * xy0;
+        out.push_back(Point(x0, y0 * cosang - z0 * sinang, y0 * sinang + z0 * cosang));
+      }
+      odd = !odd;
+    }
+  }
+}
+
 DotSphere::DotSphere(double radius, double density)
   : m_rad(radius), m_dens(density)
 {
@@ -30,40 +60,14 @@ DotSphere::DotSphere(double radius, double density)
   // If we have a zero radius or density, we're done
   if (m_rad == 0 || m_dens == 0) { return; }
 
-  // Estimate the number of dots to be placed given the radius and density.
-  // This code is pulled from DotDph.cpp in Reduce.
-  size_t num_dots = static_cast<size_t>(floor(4.0 * scitbx::constants::pi * density * (radius * radius)));
+  ringDots(m_rad, m_dens, 5.0 * scitbx::constants::pi / 360.0, m_vec);
+}
 
-  // Generate the dots, spreading them across the sphere.
-  double offset = 0.2;
-  double ang, cosang, sinang, phi, theta, xy0, x0, y0, z0;
-  int nequator, nvert, nhoriz;
-  bool odd = true;
-
-  nequator = static_cast<int>(floor(sqrt(num_dots * scitbx::constants::pi)));
-
-  ang = 5.0 * scitbx::constants::pi / 360.0;
-  cosang = cos(ang);
-  sinang = sin(ang);
-
-  nvert = nequator / 2;
-  for (int j = 0; j <= nvert; j++) {
-    phi = (scitbx::constants::pi * j) / nvert;
-    z0 = cos(phi) * radius;
-    xy0 = sin(phi) * radius;
-
-    nhoriz = static_cast<int>(floor(nequator * sin(phi)));
-    if (nhoriz < 1) { nhoriz = 1; }
-    for (int k = 0; k < nhoriz; k++) {
-      if (odd) { theta = (2.0 * scitbx::constants::pi * k + offset) / nhoriz; }
-      else { theta = (2.0 * scitbx::constants::pi * k) / nhoriz; }
-      x0 = cos(theta) * xy0;
-      y0 = sin(theta) * xy0;
-
-      m_vec.push_back(molprobity::probe::Point(x0, y0 * cosang - z0 * sinang, y0 * sinang + z0 * cosang));
-    }
-    odd = !odd;
-  }
+scitbx::af::shared<Point> polar_dots(double radius, double density)
+{
+  scitbx::af::shared<Point> ret;
+  if (radius > 0 && density > 0) { ringDots(radius, density, 0, ret); }
+  return ret;
 }
 
 std::string DotSphere::test()

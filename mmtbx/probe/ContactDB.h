@@ -19,6 +19,7 @@
 #include <boost/python/list.hpp>
 #include <boost/python/tuple.hpp>
 #include <cmath>
+#include <map>
 #include <vector>
 
 namespace molprobity {
@@ -127,6 +128,12 @@ namespace molprobity {
       /// Also keep every reported dot (off by default; ~70 bytes per dot).
       void set_keep_dots(bool keep) { m_keepDots = keep; }
 
+      /// Lay out each (source, cause) pair's dots on their own sphere, whose pole is on the
+      /// source surface point deepest inside the cause, instead of one sphere fixed in the
+      /// coordinate frame. The deepest dot is then the exact overlap, and the dots turn with
+      /// the model, so results do not depend on its orientation.
+      void set_oriented_dots(bool on) { m_orientedDots = on; }
+
       /// Score every source atom, in the given order.
       void build(scitbx::af::shared<iotbx::pdb::hierarchy::atom> sources);
 
@@ -146,6 +153,27 @@ namespace molprobity {
       std::vector<iotbx::pdb::hierarchy::atom> excluded_for(iotbx::pdb::hierarchy::atom const& a,
                                                             unsigned N, unsigned nonHydrogenN) const;
       void score_atom(iotbx::pdb::hierarchy::atom const& src, std::vector<PairRecord>& out);
+      scitbx::af::shared<DotScorer::CheckDotResult> oriented_dots(iotbx::pdb::hierarchy::atom const& src,
+        double srcVdw, scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude);
+      Point deepest_direction(Point const& s, double rs, Point const& b,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude) const;
+      Point roll_axis(Point const& s, Point const& axis, iotbx::pdb::hierarchy::atom const& b,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude) const;
+      bool caused_by(iotbx::pdb::hierarchy::atom const& src, Point const& off,
+        iotbx::pdb::hierarchy::atom const& b,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude, DotScorer::CheckDotResult& res);
+      double first_angle(iotbx::pdb::hierarchy::atom const& src, double rs, Point const& u,
+        Point const& e1, Point const& e2, double phi, double step, double maxAngle,
+        iotbx::pdb::hierarchy::atom const& b,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude);
+      bool search_pole(iotbx::pdb::hierarchy::atom const& src, double rs, Point const& u,
+        iotbx::pdb::hierarchy::atom const& b, double maxAngle,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude, Point& pole);
       void keep_dot(unsigned si, int sf, unsigned ci, Point const& sXYZ, double srcVdw,
                     int itype, DotScorer::CheckDotResult const& res);
 
@@ -158,10 +186,11 @@ namespace molprobity {
       std::vector<iotbx::pdb::hierarchy::atom> m_bondTargets, m_sources;
       std::vector<std::vector<PairRecord> > m_records;
       std::vector<DotRecord> m_dots;
+      std::map<double, scitbx::af::shared<Point> > m_polar;   ///< polar_dots() by radius
       double m_probeRadius, m_maxRadius, m_minOccupancy, m_overlapScale;
       int m_excludedBondChainLength;
       bool m_includeMainchainMainchain, m_includeWaterWater, m_separateWorseClashes,
-           m_reportHBonds, m_reportClashes, m_reportVdws, m_onlyBadClashes, m_keepDots;
+           m_reportHBonds, m_reportClashes, m_reportVdws, m_onlyBadClashes, m_keepDots, m_orientedDots;
     };
 
   }

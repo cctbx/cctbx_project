@@ -13,6 +13,7 @@
 #include "ContactDB.h"
 #include <boost/python.hpp>
 #include <boost/python/stl_iterator.hpp>
+#include <scitbx/constants.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -66,6 +67,18 @@ namespace molprobity {
         }
       };
 
+      // Is offset x from the source centre trimmed by an excluded atom? On the source sphere,
+      // x is inside excluded atom k exactly when x.n[k] > h[k] (see deepest_direction()).
+      bool trimmed(Point const& x, std::vector<Point> const& n, std::vector<double> const& h) {
+        for (size_t k = 0; k < n.size(); k++) { if (x * n[k] > h[k]) { return true; } }
+        return false;
+      }
+
+      // Unit vector at angle theta from u, turned phi about it from e1 toward e2.
+      Point ray(Point const& u, Point const& e1, Point const& e2, double phi, double theta) {
+        return u * std::cos(theta) + (e1 * std::cos(phi) + e2 * std::sin(phi)) * std::sin(theta);
+      }
+
       // Helpers.compatibleConformations
       struct AltlocCompatible {
         static bool blank(atom const& a) {
@@ -95,7 +108,7 @@ namespace molprobity {
       , m_probeRadius(0.25), m_maxRadius(0), m_minOccupancy(0), m_overlapScale(0.5)
       , m_excludedBondChainLength(4), m_includeMainchainMainchain(true), m_includeWaterWater(false)
       , m_separateWorseClashes(false), m_reportHBonds(true), m_reportClashes(true)
-      , m_reportVdws(true), m_onlyBadClashes(false), m_keepDots(false)
+      , m_reportVdws(true), m_onlyBadClashes(false), m_keepDots(false), m_orientedDots(false)
     {}
 
     void ContactDB::set_atom_data(af::shared<int> flags, af::shared<int> model, af::shared<int> chain,
@@ -279,9 +292,10 @@ namespace molprobity {
         interacting.push_back(atomSet[k]);
       }
 
-      af::shared<Point> const& dots = m_dotCache.get_sphere(srcVdw).dots();
-      af::shared<DotScorer::CheckDotResult> results =
-        m_scorer.check_dots(src, dots, m_probeRadius, interacting, exclude, m_overlapScale);
+      af::shared<DotScorer::CheckDotResult> results = m_orientedDots
+        ? oriented_dots(src, srcVdw, interacting, exclude)
+        : m_scorer.check_dots(src, m_dotCache.get_sphere(srcVdw).dots(), m_probeRadius, interacting,
+                              exclude, m_overlapScale);
       bool srcWild = m_altloc[si] == 0;
       for (size_t k = 0; k < results.size(); k++) {
         DotScorer::CheckDotResult const& res = results[k];
@@ -327,6 +341,211 @@ namespace molprobity {
                                sXYZ[2] + res.dotOffset[2]);
         }
       }
+    }
+
+    Point ContactDB::deepest_direction(Point const& s, double rs, Point const& b,
+                                       af::shared<atom> const& exclude) const
+    {
+      // Unit vector from s to the point of its sphere nearest b that no excluded atom trims.
+      // Untrimmed, that is the point facing b. Otherwise it lies on the edge of the trimmed
+      // region: the point nearest b on one trim circle, or a corner where two circles meet.
+      Point toB = b - s;
+      Point u = toB.normalize();
+      std::vector<Point> n;
+      std::vector<double> h;
+      for (size_t k = 0; k < exclude.size(); k++) {
+        Point v = exclude[k].data->xyz - s;
+        double d = v.length();
+        if (d == 0) { continue; }
+        double re = m_info.getMappingFor(exclude[k]).getVdwRadius();
+        n.push_back(v / d);
+        h.push_back((rs*rs + d*d - re*re) / (2 * d));
+      }
+      if (!trimmed(u * rs, n, h)) { return u; }
+
+      // Candidates are moved this far (A) off the circles they sit on, so rounding in
+      // check_dot() cannot trim the dot placed there.
+      const double nudge = 1e-7;
+      bool found = false;
+      Point best = u;
+      double bestDist = 0;
+      for (size_t j = 0; j < n.size(); j++) {
+        if (std::fabs(h[j]) >= rs) { continue; }
+        double rho = std::sqrt(rs*rs - h[j]*h[j]);
+        Point w = toB - n[j] * (toB * n[j]);
+        double wl = w.length();
+        if (wl == 0) { continue; }   // every point of the circle is equally near; corners cover it
+        Point x = (n[j] * h[j] + w * (rho / wl) - n[j] * nudge).normalize() * rs;
+        if (trimmed(x, n, h)) { continue; }
+        double dist = (toB - x).length_sq();
+        if (!found || dist < bestDist) { found = true; best = x; bestDist = dist; }
+      }
+      for (size_t j = 0; j < n.size(); j++) {
+        for (size_t k = j + 1; k < n.size(); k++) {
+          double c = n[j] * n[k], det = 1 - c*c;
+          if (det < 1e-12) { continue; }
+          double a = (h[j] - c*h[k]) / det, bb = (h[k] - c*h[j]) / det;
+          Point p0 = n[j] * a + n[k] * bb;
+          double rem = rs*rs - p0.length_sq();
+          if (rem < 0) { continue; }
+          Point m = n[j].cross(n[k]) * std::sqrt(rem / det);
+          for (int sign = -1; sign <= 1; sign += 2) {
+            Point x = (p0 + m * double(sign) - (n[j] + n[k]) * nudge).normalize() * rs;
+            if (trimmed(x, n, h)) { continue; }
+            double dist = (toB - x).length_sq();
+            if (!found || dist < bestDist) { found = true; best = x; bestDist = dist; }
+          }
+        }
+      }
+      return found ? best.normalize() : u;
+    }
+
+    Point ContactDB::roll_axis(Point const& s, Point const& axis, atom const& b,
+                               af::shared<atom> const& interacting, af::shared<atom> const& exclude) const
+    {
+      // A unit vector across axis set by the first other nearby atom off the axis's line, so
+      // a layout turned to it depends only on the atoms' relative positions.
+      Point ref(0, 0, 0);
+      for (int list = 0; list < 2 && ref.length_sq() == 0; list++) {
+        af::shared<atom> const& atoms = list ? exclude : interacting;
+        for (size_t k = 0; k < atoms.size(); k++) {
+          if (atoms[k].data == b.data) { continue; }
+          Point v = atoms[k].data->xyz - s;
+          double l = v.length();
+          if (l == 0) { continue; }
+          if (std::fabs((v / l) * axis) < 0.98) { ref = v / l; break; }
+        }
+      }
+      if (ref.length_sq() == 0) { ref = (std::fabs(axis[0]) < 0.9) ? Point(1, 0, 0) : Point(0, 1, 0); }
+      return (ref - axis * (ref * axis)).normalize();
+    }
+
+    bool ContactDB::caused_by(atom const& src, Point const& off, atom const& b,
+                              af::shared<atom> const& interacting, af::shared<atom> const& exclude,
+                              DotScorer::CheckDotResult& res)
+    {
+      res = m_scorer.check_dot(src, off, m_probeRadius, interacting, exclude, m_overlapScale);
+      if (res.overlapType == DotScorer::Ignore) { return false; }
+      if (res.overlapType == DotScorer::NoOverlap && res.annular) { return false; }
+      return res.cause.data == b.data;
+    }
+
+    double ContactDB::first_angle(atom const& src, double rs, Point const& u, Point const& e1,
+                                  Point const& e2, double phi, double step, double maxAngle,
+                                  atom const& b, af::shared<atom> const& interacting,
+                                  af::shared<atom> const& exclude)
+    {
+      // Smallest angle from u along ray phi at which b causes the dot, to 1e-6 radians, or a
+      // value past maxAngle if there is none.
+      DotScorer::CheckDotResult res;
+      double lo = 0;
+      for (double t = step; t <= maxAngle + step; t += step) {
+        if (caused_by(src, ray(u, e1, e2, phi, t) * rs, b, interacting, exclude, res)) {
+          double hi = t;
+          while (hi - lo > 1e-6) {
+            double mid = 0.5 * (lo + hi);
+            if (caused_by(src, ray(u, e1, e2, phi, mid) * rs, b, interacting, exclude, res)) { hi = mid; }
+            else { lo = mid; }
+          }
+          return hi;
+        }
+        lo = t;
+      }
+      return maxAngle + 1;
+    }
+
+    bool ContactDB::search_pole(atom const& src, double rs, Point const& u, atom const& b,
+                                double maxAngle, af::shared<atom> const& interacting,
+                                af::shared<atom> const& exclude, Point& pole)
+    {
+      // The gap to b depends only on the angle from u, so the deepest dot b causes is the one
+      // nearest u: take the best of a fan of rays, then golden-section search around it.
+      Point e1 = roll_axis(src.data->xyz, u, b, interacting, exclude);
+      Point e2 = u.cross(e1);
+      double step = 0.25 / std::sqrt(m_dotCache.density()) / rs;   // a quarter dot spacing
+      const int nRays = 32;
+      double width = 2 * scitbx::constants::pi / nRays;
+      double best = maxAngle + 1, bestPhi = 0;
+      for (int r = 0; r < nRays; r++) {
+        double t = first_angle(src, rs, u, e1, e2, r * width, step, maxAngle, b, interacting, exclude);
+        if (t < best) { best = t; bestPhi = r * width; }
+      }
+      if (best > maxAngle) { return false; }
+
+      const double g = 0.5 * (std::sqrt(5.0) - 1);
+      double a = bestPhi - width, c = bestPhi + width;
+      double x1 = c - g * (c - a), x2 = a + g * (c - a);
+      double f1 = first_angle(src, rs, u, e1, e2, x1, step, maxAngle, b, interacting, exclude);
+      double f2 = first_angle(src, rs, u, e1, e2, x2, step, maxAngle, b, interacting, exclude);
+      for (int it = 0; it < 16; it++) {
+        if (f1 < best) { best = f1; bestPhi = x1; }
+        if (f2 < best) { best = f2; bestPhi = x2; }
+        if (f1 < f2) {
+          c = x2; x2 = x1; f2 = f1; x1 = c - g * (c - a);
+          f1 = first_angle(src, rs, u, e1, e2, x1, step, maxAngle, b, interacting, exclude);
+        } else {
+          a = x1; x1 = x2; f1 = f2; x2 = a + g * (c - a);
+          f2 = first_angle(src, rs, u, e1, e2, x2, step, maxAngle, b, interacting, exclude);
+        }
+      }
+      if (f1 < best) { best = f1; bestPhi = x1; }
+      if (f2 < best) { best = f2; bestPhi = x2; }
+      pole = ray(u, e1, e2, bestPhi, best);
+      return true;
+    }
+
+    af::shared<DotScorer::CheckDotResult> ContactDB::oriented_dots(atom const& src, double srcVdw,
+      af::shared<atom> const& interacting, af::shared<atom> const& exclude)
+    {
+      af::shared<DotScorer::CheckDotResult> ret;
+      if (srcVdw <= 0) { return ret; }
+      std::map<double, af::shared<Point> >::iterator it = m_polar.find(srcVdw);
+      if (it == m_polar.end()) {
+        it = m_polar.insert(std::make_pair(srcVdw, polar_dots(srcVdw, m_dotCache.density()))).first;
+      }
+      af::shared<Point> const& polar = it->second;
+      Point const& s = src.data->xyz;
+      double rs = srcVdw, rp = m_probeRadius, rsp = rs + rp;
+      DotScorer::CheckDotResult res;
+
+      for (size_t i = 0; i < interacting.size(); i++) {
+        atom const& b = interacting[i];
+        Point const& bXYZ = b.data->xyz;
+        double rb = m_info.getMappingFor(b).getVdwRadius(), rbp = rb + rp;
+        Point toB = bXYZ - s;
+        double d = toB.length();
+        if (d == 0) { continue; }
+        Point u = toB / d;
+        // check_dot() lets b cause only dots whose probe centre, rsp out from s, is within
+        // rbp of b: a cap of half-angle acos(cosReach) about u.
+        double cosReach = (rsp*rsp + d*d - rbp*rbp) / (2 * rsp * d);
+        if (cosReach > 1) { continue; }
+        double capAngle = std::acos(std::max(-1.0, cosReach));
+        Point pole = deepest_direction(s, rs, bXYZ, exclude);
+        // Another atom can claim the deepest untrimmed point, as a water's Phantom Hydrogen
+        // does toward an acceptor; then search for the deepest point b does cause. Pairs that
+        // do not overlap skip the search: their dots are already laid out by the geometry alone.
+        if (d < rs + rb && !caused_by(src, pole * rs, b, interacting, exclude, res)) {
+          Point found;
+          if (search_pole(src, rs, u, b, capAngle, interacting, exclude, found)) { pole = found; }
+        }
+        double reach = capAngle + std::acos(std::max(-1.0, std::min(1.0, pole * u)));
+        double minZ = (reach >= scitbx::constants::pi) ? -2 * rs : rs * std::cos(reach) - 1e-9;
+        Point e1 = roll_axis(s, pole, b, interacting, exclude);
+        Point e2 = pole.cross(e1);
+
+        for (size_t k = 0; k < polar.size(); k++) {
+          Point const& q = polar[k];
+          if (q[2] < minZ) { break; }
+          Point off = e1 * q[0] + e2 * q[1] + pole * q[2];
+          if ((s + off * (rsp / rs) - bXYZ).length_sq() > rbp * rbp) { continue; }
+          // Each pair keeps only the dots it causes; the other pairs' spheres cover the rest.
+          if (!caused_by(src, off, b, interacting, exclude, res)) { continue; }
+          res.dotOffset = off;
+          ret.push_back(res);
+        }
+      }
+      return ret;
     }
 
   }

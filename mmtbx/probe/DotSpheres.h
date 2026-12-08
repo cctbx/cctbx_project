@@ -90,6 +90,8 @@ namespace molprobity {
       /// @return The number of unique spheres in the cache
       size_t size() const { return m_spheres.size(); }
 
+      double density() const { return m_dens; }
+
       //===========================================================================
       // Seldom-used methods below here.
 
@@ -101,6 +103,10 @@ namespace molprobity {
       double  m_dens;                         ///< Density of the constructed spheres
       std::map<double, DotSphere> m_spheres;  ///< Already-constructed spheres by radius
     };
+
+    /// The dots of DotSphere(radius, density) before its tilt: one on the +z pole, then
+    /// rings of falling z, so a caller can stop at the first dot below a cutoff.
+    scitbx::af::shared<Point> polar_dots(double radius, double density);
 
     /// @brief Test function to verify that all classes are behaving as intended.
     /// @return Empty string on success, string telling what went wrong on failure.

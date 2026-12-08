@@ -108,6 +108,13 @@ overlap_scale_factor = 0.5
   .short_caption = Overlap scale factor
   .help = Fraction of overlap assigned to each atom (-spike in probe)
 
+oriented_contact_dots = False
+  .type = bool
+  .short_caption = Lay out contact dots per atom pair
+  .help = Place each atom pair's contact dots on a dot sphere whose pole is the point of \
+          deepest contact, so the deepest dot gives the exact overlap and results do not \
+          depend on the model's orientation. Surface dots are not affected.
+
 ignore_lack_of_explicit_hydrogens = False
   .type = bool
   .short_caption = Ignore lack of explicit hydrogens
@@ -915,6 +922,7 @@ Note:
                   params.include_water_water, params.overlap_scale_factor, spo.separate_worse_clashes,
                   spo.report_hydrogen_bonds, spo.report_clashes, spo.report_vdws, spo.only_report_bad_clashes)
     db.set_keep_dots(keep_dots)
+    db.set_oriented_dots(params.oriented_contact_dots)
     db.build(list(sourceAtoms))
     return db
 
