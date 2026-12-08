@@ -197,7 +197,8 @@ END
 
 CONFORMER_SITES = 'Conformer sites written as one isotope'
 NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
-  'sulfonamide or azolium N bound to a metal, taken as deprotonated')
+  'sulfonamide, azolium or lactam N bound to a metal, taken as '
+  'deprotonated')
 UNRESOLVED = 'N-H placed at metal sites with unresolved protonation'
 LETTERS = ("H placed once, not split: the residue's altloc letters differ "
   "from its covalent partner's")
