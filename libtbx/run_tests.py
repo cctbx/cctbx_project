@@ -80,6 +80,7 @@ try:
       "$D/langchain/tests/tst_old_client_compat.py",
       "$D/langchain/tests/tst_mtz_crosscheck.py",
       "$D/langchain/tests/tst_command_symmetry_setting.py",
+      "$D/langchain/tests/tst_cc_key_extraction.py",
       "$D/langchain/tests/tst_autosol_bugs.py",
       "$D/langchain/tests/tst_hardcoded_cleanup.py",
       "$D/langchain/tests/tst_advice_preprocessing.py",
