@@ -333,7 +333,9 @@ def _space_groups_agree(directive_sg_str, data_sg):
 
     directive_sg_str: the raw directive value (e.g. "P 32 2 1").
     data_sg: a cctbx space_group object from the data file (or None).
-    Compares symmetry operators in the coordinates used by the data file.
+    Compares the symmetry operations of the two groups as given, with no
+    change of basis: two settings of one space group (P 2 21 21 and
+    P 21 21 2) do not agree; spellings of one setting do.
     If the directive cannot be parsed or file symmetry is missing, allows
     the directive through this check.
     """
