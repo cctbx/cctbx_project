@@ -232,7 +232,9 @@ def _classify_array(arr):
 # positives here are mild — an unrelated array with "free" in its
 # label gets misclassified — but that's a rare case and doesn't
 # affect the obs_labels injection path (R-free injection is not
-# part of H16; rfree_label is for future use).
+# part of H16; command_builder.py reads rfree_label as "this file
+# has free flags").  A column labelled just FREE matches no token;
+# _classify_array accepts it when iotbx scores it as a flag array.
 _RFREE_TOKENS = ("rfree", "r-free", "r_free", "freer", "free_r")
 
 
