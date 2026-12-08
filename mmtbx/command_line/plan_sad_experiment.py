@@ -59,7 +59,9 @@ crystal_info {
     .type = choice
     .short_caption = Chain type
     .help = Chain type (PROTEIN RNA DNA). This is used to estimate the \
-            number of atoms from the number of residues
+            number of atoms from the number of residues and, without \
+            data, the number of reflections (135.3 A**3 per amino acid, \
+            379.5 A**3 per nucleotide).
 
   ncs_copies = None
     .type = int
