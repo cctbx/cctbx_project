@@ -1281,6 +1281,34 @@ def known_alignment_formats():
   """List known alignment formats"""
   return list(_implemented_alignment_parsers.keys())
 
+# A PIR record that ends in "*" (the complete form of a record)
+_pir_starred_record = re.compile(
+  r"""
+  ^ >
+  [PFDRN][13LC] ;
+  \S+ [^\S\n]* \n
+  [^\n]* \n
+  [^>]* \*
+  """,
+  re.MULTILINE | re.VERBOSE
+  )
+
+def _pir_read_every_record(text, aln):
+  """True if a PIR reading of text can be taken as the reading of the text
+
+  Used in automatic format detection. The reading is taken if every record
+  it has ends in "*", or if it has a record for every ">" header line.
+  Otherwise (records with no closing "*" and a header that is not read)
+  it is kept only if no other format reads the text.
+  """
+  n_records = len( aln.names )
+  if len( _pir_starred_record.findall( text ) ) == n_records:
+    return True
+  n_headers = len( [ line for line in text.splitlines()
+    if line.startswith( ">" ) ] )
+  return n_records == n_headers
+
+
 def any_alignment_file(file_name):
   """Parse any alignment file"""
   base, ext = os.path.splitext(file_name)
@@ -1296,6 +1324,7 @@ def any_alignment_file(file_name):
     except Exception as e : pass
     else :
       return aln
+  partial_pir = None
   for parser in [pir_alignment_parse, clustal_alignment_parse,
                  fasta_alignment_parse, ali_alignment_parse] :
     if (parser is parser1):
@@ -1306,7 +1335,13 @@ def any_alignment_file(file_name):
     except KeyboardInterrupt : raise
     except Exception as e : pass
     else :
+      if (parser is pir_alignment_parse and
+          not _pir_read_every_record(data, aln)):
+        partial_pir = aln # use only if no other format reads the text
+        continue
       return aln
+  if partial_pir is not None:
+    return partial_pir
   raise RuntimeError("Not a recognizeable sequence alignment format!")
 
 
@@ -1326,6 +1361,8 @@ def any_alignment_string(data, extension = None):
     if aln and aln.multiplicity() != 0:
       return aln
 
+  partial_pir = None
+
   for parser in [pir_alignment_parse, clustal_alignment_parse,
                  fasta_alignment_parse, ali_alignment_parse] :
     if parser is tried:
@@ -1334,7 +1371,15 @@ def any_alignment_string(data, extension = None):
     aln = parser( text = data)[0]
 
     if aln and aln.multiplicity() != 0:
+      if ( parser is pir_alignment_parse
+          and not _pir_read_every_record( data, aln ) ):
+        partial_pir = aln # use only if no other format reads the text
+        continue
+
       return aln
+
+  if partial_pir is not None:
+    return partial_pir
 
   raise RuntimeError("Not a recognizeable sequence alignment format!")
 

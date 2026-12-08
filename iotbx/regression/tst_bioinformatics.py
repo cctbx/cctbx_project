@@ -2,6 +2,7 @@ from __future__ import absolute_import, division, print_function
 from iotbx import bioinformatics
 
 import unittest
+import os
 import sys
 from six.moves import zip
 
@@ -1522,6 +1523,62 @@ class test_alignment_parse(unittest.TestCase):
     ali = bioinformatics.any_alignment_string( text )
     self.assertTrue( time.time() - t0 < 1, time.time() - t0 )
     self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], ali.names )
+
+    # A PIR reading that leaves out a record does not win the detection:
+    # FASTA text whose first name looks like a PIR header keeps both records
+    text = ">P1;a\nAAAA\nCCCC\n>b\nAAAACCCC\n"
+    ali = bioinformatics.any_alignment_string( text )
+    self.assertEqual( ali.names, [ "P1;a", "b" ], ali.names )
+    self.assertEqual( ali.alignments, [ "AAAACCCC", "AAAACCCC" ] )
+    with open( "tst_bioinformatics_pir_partial.dat", "w" ) as f:
+      f.write( text )
+    try:
+      ali = bioinformatics.any_alignment_file(
+        "tst_bioinformatics_pir_partial.dat" )
+    finally:
+      os.remove( "tst_bioinformatics_pir_partial.dat" )
+    self.assertEqual( ali.names, [ "P1;a", "b" ], ali.names )
+    self.assertEqual( ali.alignments, [ "AAAACCCC", "AAAACCCC" ] )
+
+    # Starred PIR records are the reading even with another ">" line
+    for extra in [ "> trailing note\n", ">XX;c\nd3\nACGT*\n", "> b\nAC-T\n",
+        ">b\nAC-TAA\n" ]:
+      text = ">P1;a\nd1\nACGT*\n>P1;b\nd2\nAC-T*\n" + extra
+      for route in ( "string", "file" ):
+        if route == "string":
+          ali = bioinformatics.any_alignment_string( text )
+        else:
+          with open( "tst_bioinformatics_pir_partial.dat", "w" ) as f:
+            f.write( text )
+          try:
+            ali = bioinformatics.any_alignment_file(
+              "tst_bioinformatics_pir_partial.dat" )
+          finally:
+            os.remove( "tst_bioinformatics_pir_partial.dat" )
+        self.assertTrue(
+          isinstance( ali, bioinformatics.pir_alignment ), repr( text ) )
+        self.assertEqual( ali.names, [ "a", "b" ], repr( text ) )
+        self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], repr( text ) )
+
+    # An unstarred partial PIR reading is used when no other format reads
+    # the text (string and file)
+    text = ">P1;a\nd1\nACGT\n>b x\nAC-TA\n>b\nAC\n"
+    with open( "tst_bioinformatics_pir_partial.dat", "w" ) as f:
+      f.write( text )
+    try:
+      ali = bioinformatics.any_alignment_file(
+        "tst_bioinformatics_pir_partial.dat" )
+    finally:
+      os.remove( "tst_bioinformatics_pir_partial.dat" )
+    self.assertEqual( ali.names, [ "a" ], ali.names )
+    self.assertEqual(
+      bioinformatics.any_alignment_string( text ).names, [ "a" ] )
+
+    # ... and a starred one is used as before
+    text = ">P1;a\nd1\nACGT*\n>b\nAC-TA\n"
+    ali = bioinformatics.any_alignment_string( text )
+    self.assertEqual( ali.names, [ "a" ], ali.names )
+    self.assertEqual( ali.alignments, [ "ACGT" ], ali.alignments )
 
     # A "*" inside a sequence is kept, as before
     ali = bioinformatics.any_alignment_string(
