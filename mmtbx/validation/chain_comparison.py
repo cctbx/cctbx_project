@@ -37,7 +37,10 @@ master_params = """
     unique_target_pdb_in = None
       .type = path
       .help = Target model identifying which element is selected with \
-           unique_query_only. NOTE: must be specified by keyword.
+           unique_query_only. With unique_query_only it is also used in \
+           the trials of test_unique_part_of_target_only, where the \
+           unique part of the target is the copy next to this model. \
+           NOTE: must be specified by keyword.
       .short_caption = Target model
       .style = file_type:pdb input_file
 
@@ -816,6 +819,13 @@ def run_test_unique_part_of_target_only(params=None,
        distance_per_site=None,
        min_similarity=None,
        target_unique_hierarchy=None):
+  """Run the trials of unique_part_of_target_only.
+
+  The trials are True and False, or only the value that is set. Returns
+  the result of the trial with the highest percentage close.
+  target_unique_hierarchy is the model read from unique_target_pdb_in, or
+  None; it is passed to each trial, where it selects the unique copies.
+  """
   if params.control.verbose:
     local_out=out
   else:
