@@ -1578,6 +1578,49 @@ def test_model_named_after_picard_is_not_placed():
     shutil.rmtree(d)
 
 
+def test_picard_model_is_mr_output_for_each_reader():
+  """picard's model and a run of picard are read as MR output by the
+  readers of file and program names that knew only Phaser's; a search
+  model named after picard is not."""
+  from agent.best_files_tracker import BestFilesTracker
+  from agent.template_builder import TemplateBuilder
+  from agent.session import AgentSession
+  import agent.session_tools as session_tools
+  model, other = "picard_2.1.pdb", "picard_1.1_processed.pdb"
+  tracker = BestFilesTracker()
+  assert_equal(tracker._classify_stage("/w/" + model, "model"),
+               "phaser_output", "tracker stage of picard's model")
+  assert_true(tracker._classify_stage("/w/" + other, "model")
+              != "phaser_output", "tracker stage of a search model")
+  builder = TemplateBuilder()
+  assert_equal(builder._get_file_stage("/w/" + model), "phaser_output",
+               "template builder stage of picard's model")
+  assert_equal(builder._get_file_stage("/w/blip.pdb"), "pdb",
+               "template builder stage of a plain model")
+  # (the same name without "picard" scores lower by the MR term)
+  assert_true(builder._score_file("/w/" + model, [], [])
+              > builder._score_file("/w/blip99_2.1.pdb", [], []) + 20,
+              "picard's model has the score of an MR solution")
+  assert_true(builder._score_file("/w/picard_search.pdb", [], [])
+              < builder._score_file("/w/blip99_search.pdb", [], []) + 20,
+              "a search model named after picard has no such score")
+  assert_equal(session_tools._program_to_stage(PICARD), "phaser_output",
+               "session_tools stage of a picard run")
+  d = tempfile.mkdtemp()
+  try:
+    session = AgentSession(session_dir=d)
+    assert_equal(session._infer_stage_from_program(PICARD), "phaser_output",
+                 "session stage of a picard run")
+    described = session._describe_output_file(model, PICARD)
+    assert_equal((described or {}).get("description"),
+                 "Molecular replacement solution", described)
+    described = session._describe_output_file("picard_search.pdb", PICARD)
+    assert_true((described or {}).get("description")
+                != "Molecular replacement solution", described)
+  finally:
+    shutil.rmtree(d)
+
+
 def test_program_named_in_a_path_is_not_a_run_of_it():
   """A done flag of picard is set by a run of picard, not by a command
   that names a file in a folder called after picard; and such a folder

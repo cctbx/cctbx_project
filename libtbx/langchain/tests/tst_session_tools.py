@@ -221,6 +221,52 @@ def test_reset_session():
     print("  PASSED")
 
 
+def test_help_runs_without_libtbx():
+    """agent/session_tools.py --help runs as a script where neither libtbx
+    nor the agent package can be imported (its documented stand-alone use)."""
+    import runpy
+
+    class _Blocked(object):
+        def find_spec(self, name, path=None, target=None):
+            if name.split(".")[0] in ("libtbx", "agent"):
+                raise ImportError("No module named %r (blocked)" % name)
+            return None
+
+    script = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "agent", "session_tools.py")
+    saved_modules = dict(sys.modules)
+    saved_path, saved_argv = list(sys.path), list(sys.argv)
+    saved_stdout = sys.stdout
+    blocker = _Blocked()
+    for name in list(sys.modules):
+        if name.split(".")[0] in ("libtbx", "agent"):
+            del sys.modules[name]
+    code, error, text = None, None, ""
+    try:
+        import io
+        sys.meta_path.insert(0, blocker)
+        sys.argv = [script, "--help"]
+        sys.stdout = io.StringIO()
+        try:
+            runpy.run_path(script, run_name="__main__")
+        except SystemExit as e:
+            code = e.code
+        except ImportError as e:
+            error = str(e)
+        text = sys.stdout.getvalue()
+    finally:
+        sys.stdout = saved_stdout
+        sys.meta_path.remove(blocker)
+        sys.argv[:] = saved_argv
+        sys.path[:] = saved_path
+        sys.modules.clear()
+        sys.modules.update(saved_modules)
+    assert error is None, "session_tools.py --help: %s" % error
+    assert code in (0, None), "session_tools.py --help exit %r" % code
+    assert "--remove-last" in text, "help text: %r" % text[:200]
+    print("  Passed: --help without libtbx")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast
