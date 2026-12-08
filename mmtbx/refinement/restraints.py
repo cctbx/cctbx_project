@@ -77,8 +77,24 @@ class manager(object):
     """
     Box bounds for joint refinement of sites and u_iso, in block order
     (sites_cart of all atoms, then u_iso of all atoms): the bounds of
-    set_use_xyz followed by those of set_use_adp. Restraint targets are
-    not available in this mode.
+    set_use_xyz followed by those of set_use_adp.
+
+    Sets x (4n entries for n atoms), lower_bound() and upper_bound() (4n
+    each) and bound_flags() (2 everywhere: both bounds active).
+    Unselected atoms get lower = upper = current value in both blocks,
+    so they stay fixed. No restraint term is set up: target() and
+    gradients() return None, and use_target must be False.
+
+    Parameters
+    ----------
+    selection : flex.bool, optional
+      One flag per atom; None means all atoms.
+    max_shift : float
+      Half-width of the box around each selected atom's current site,
+      in Angstrom.
+    b_min, b_max : float
+      Bounds on the selected atoms' B, in Angstrom squared, converted to
+      u_iso (u = B / (8 pi^2)) for the second block.
     """
     assert not self.use_target
     self.set_use_xyz(selection=selection, max_shift=max_shift)

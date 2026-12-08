@@ -87,6 +87,19 @@ def gradients_from_radial(f_calc, t1):
   Zero where |Fc| = 0: the gradient of a target smooth in Fc there
   (t1 = 0), and a convention for a target with t1 != 0 there, which has
   no gradient at that point (amplitude least squares with |Fo| > 0).
+
+  Parameters
+  ----------
+  f_calc : flex.complex_double
+    Calculated structure factors, one per reflection.
+  t1 : flex.double
+    dT/d|Fc| per reflection, as rice_radial_derivatives returns it.
+
+  Returns
+  -------
+  flex.complex_double
+    da + i db per reflection, with da = dT/d Re Fc and db = dT/d Im Fc,
+    the (da, db) convention of cctbx/xray/targets/common_results.h.
   """
   fc_abs = flex.abs(f_calc)
   ok = fc_abs > 0
@@ -111,6 +124,14 @@ def hessians_from_radial(f_calc, t1, t2):
   Where |Fc| = 0 and t1 != 0 the target has no Hessian at that point
   (amplitude least squares with |Fo| > 0) and zero is returned by
   convention.
+
+  Parameters
+  ----------
+  f_calc : flex.complex_double
+    Calculated structure factors, one per reflection.
+  t1, t2 : flex.double
+    dT/d|Fc| and d^2 T/d|Fc|^2 per reflection, as rice_radial_derivatives
+    returns them.
 
   Returns
   -------
@@ -142,16 +163,37 @@ def mlf_hessians_work(f_obs, r_free_flags, f_calc, alpha, beta, scale_factor,
   Per-reflection second derivatives of the mlf target for the working set,
   normalised like the gradients of cctbx.xray.mlf_target_and_gradients
   (divided by the number of working reflections). The arguments are those
-  of mlf_target_and_gradients. Contributions are zero where mlf.h drops
-  the reflection (alpha <= 0 or beta <= 1e-3). At |Fc| = 0 the result is
-  the curvature of the smooth likelihood, which the gradient of mlf.h
-  (d_target_one_h_over_fc) follows; mlf.h's target value is guarded to
-  zero there, which this function does not reproduce.
+  of mlf_target_and_gradients. Contributions are zero where the gradient
+  of mlf.h drops the reflection (alpha <= 0 or beta <= 1e-3). At |Fc| = 0
+  the result is the curvature of the smooth likelihood, which the gradient
+  of mlf.h (d_target_one_h_over_fc) follows; mlf.h's target value is
+  guarded to zero there, which this function does not reproduce.
+
+  Parameters
+  ----------
+  f_obs : flex.double
+    Observed amplitudes |Fobs|.
+  r_free_flags : flex.bool
+    True on the test set. An empty array puts every reflection in the
+    working set.
+  f_calc : flex.complex_double
+    The structure factors the target is evaluated at: F_model, scales
+    included, as mmtbx.refinement.targets passes them.
+  alpha, beta : flex.double
+    Distribution parameters per reflection.
+  scale_factor : float
+    Overall scale k, entering as a = k alpha and sigma = epsilon k^2 beta.
+    A value <= 0 means 1, as in mlf.h.
+  epsilons : flex.double
+    Statistical weights epsilon per reflection.
+  centric_flags : flex.bool
+    True for centric reflections.
 
   Returns
   -------
   flex.vec3_double
-    (daa, dbb, dab) for each working reflection, in reflection order.
+    (daa, dbb, dab) for each working reflection, in reflection order,
+    divided by the number of working reflections.
   """
   k = scale_factor
   if k <= 0:

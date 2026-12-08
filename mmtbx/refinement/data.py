@@ -81,10 +81,22 @@ class fs(object):
     """
     Refine Cartesian sites and u_iso of the selected atoms together.
 
-    The parameter vector is in block order, the sites_cart of all atoms
-    (3 per atom) followed by the u_iso of all atoms; gradients of
-    unselected atoms are zero. One structure-factor gradient calculation
-    serves both blocks.
+    The parameter vector x covers all n atoms in block order: the
+    sites_cart (x, y, z of atom 0, then atom 1, ...; 3n entries, in
+    Angstrom) followed by the u_iso (n entries, in Angstrom squared).
+    gradients() has the same layout and is zero for unselected atoms.
+    update(x) applies the sites of all atoms and the u_iso of the
+    selected atoms. One structure-factor gradient calculation serves
+    both blocks.
+
+    Parameters
+    ----------
+    selection : flex.bool, optional
+      One flag per atom. None keeps the selection in force, which is
+      all atoms unless an earlier setter chose otherwise. Every selected
+      scatterer must have use_u_iso() set: cctbx's flags_set_grad_u_iso
+      rejects an anisotropic-only scatterer (CCTBX_ASSERT(f.use_u_iso())).
+      Unselected atoms may be anisotropic.
     """
     self._set_mode(sites_and_u_iso=True)
     def set_both(iselection):
