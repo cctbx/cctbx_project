@@ -224,7 +224,10 @@ class cablam_idealization(object):
             inside = True
           if atom.name.strip() == "CA" and atom.parent().parent().resid() == curresid:
             inside = False
-          if inside and atom.name.strip() in ["N", "CA", "C", "O"]:
+          # the H (or D) on N of the second residue belongs to the peptide
+          amide_h = (atom.name.strip() in ["H", "D"] and
+                     atom.parent().parent().resid() == curresid)
+          if (inside and atom.name.strip() in ["N", "CA", "C", "O"]) or amide_h:
             new_xyz = rotate_point_around_axis(
                 axis_point_1=a1.xyz,
                 axis_point_2=a2.xyz,
