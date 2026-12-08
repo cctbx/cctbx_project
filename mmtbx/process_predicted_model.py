@@ -232,7 +232,8 @@ master_phil_str = """
                 break_into_chunks_if_length_is, break it into chunks \
                 of length chunk_size with overlap of overlap_size for \
                 domain identification using split_model_by_compact_regions \
-                without a pae_matrix
+                without a pae_matrix. The chunk length is a number of \
+                residues present, not a span of residue numbers
        .short_caption = Chunk size
 
      overlap_size = 200
@@ -241,7 +242,8 @@ master_phil_str = """
                 break_into_chunks_if_length_is, break it into chunks \
                 of length chunk_size with overlap of overlap_size for \
                 domain identification using split_model_by_compact_regions \
-                without a pae_matrix
+                without a pae_matrix. The overlap is a number of \
+                residues present, not a span of residue numbers
        .short_caption = Overlap length
 
 
@@ -1113,6 +1115,8 @@ def split_model_into_compact_units_by_chunks(
    Function to sequentially run split_model_into_compact_units on
     chunks of a large model, breaking into overlapping chunks of size
     chunk_size, get domains from each, putting them together.
+   chunk_size and overlap_size count residues present in the model, not
+    residue numbers.
    The value of maximum_domains will apply only within a chunk.
    See split_model_into_compact_units for details
 
@@ -1356,7 +1360,8 @@ def get_residue_ranges_for_chunks(model = None,
      first_resno = None, last_resno = None,
      chunk_size = None, overlap_size = None):
   # Residues present, so that every chunk has residues and neighbouring
-  #  chunks share residues
+  #  chunks share residues. chunk_size and overlap_size count these
+  #  residues; first_resno and last_resno are not used.
   resno_list = get_residues_present_list(model)
 
   chunks = []
