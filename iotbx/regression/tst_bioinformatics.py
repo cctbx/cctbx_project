@@ -1475,6 +1475,60 @@ class test_alignment_parse(unittest.TestCase):
     self.assertEqual( ali.names, [ "a", "b" ], ali.names )
 
 
+  def testPirNoClosingStar(self):
+
+    # PIR records are read with and without the closing "*"
+    descriptions = [ "structureX:1abc:1:A:4:A::::", "sequence:target::::::::" ]
+    for ( end_1, end_2 ) in [
+      ( "*\n", "*\n" ), ( "\n", "\n" ), ( "*\n", "\n" ), ( "\n", "*\n" ),
+      ( "\n", "" ), ( "\n*\n\n", "\n" ),
+      ]:
+      text = ">P1;1abc\n%s\nAC\nGT%s>P1;target\n%s\nAC\n-T%s" % (
+        descriptions[0], end_1, descriptions[1], end_2 )
+      ali = bioinformatics.any_alignment_string( text )
+      self.assertTrue(
+        isinstance( ali, bioinformatics.pir_alignment ), repr( text ) )
+      self.assertEqual( ali.names, [ "1abc", "target" ], repr( text ) )
+      self.assertEqual( ali.types, [ "P1", "P1" ], repr( text ) )
+      self.assertEqual( ali.descriptions, descriptions, repr( text ) )
+      self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], repr( text ) )
+
+    # Text after the closing "*" is passed over, as before
+    for extra in [ "C; comment\n", "\nC; a comment\nof two lines\n" ]:
+      text = ">P1;a\nd1\nACGT*\n%s>P1;b\nd2 longer\nAC-T*\n%s" % (
+        extra, extra )
+      ali = bioinformatics.any_alignment_string( text )
+      self.assertTrue(
+        isinstance( ali, bioinformatics.pir_alignment ), repr( text ) )
+      self.assertEqual( ali.names, [ "a", "b" ], repr( text ) )
+      self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], repr( text ) )
+
+    # CRLF line ends and a blank after the name, with and without "*"
+    for star in [ "*", "" ]:
+      for text in [
+        ">P1;a\r\nd1\r\nACGT%s\r\n>P1;b\r\nd2 longer\r\nAC-T%s\r\n",
+        ">P1;a \nd1\nACGT%s\n>P1;b\nd2 longer\nAC-T%s\n",
+        ]:
+        text = text % ( star, star )
+        ali = bioinformatics.any_alignment_string( text )
+        self.assertEqual( ali.names, [ "a", "b" ], repr( text ) )
+        self.assertEqual( ali.descriptions, [ "d1", "d2 longer" ], repr( text ) )
+        self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], repr( text ) )
+
+    # A long run of blank lines inside a record is read in linear time
+    import time
+    text = ">P1;a\nd1\nAC%sGT\n>P1;b\nd2\nAC%s-T\n" % ( "\n" * 16000, "\n" * 16000 )
+    t0 = time.time()
+    ali = bioinformatics.any_alignment_string( text )
+    self.assertTrue( time.time() - t0 < 1, time.time() - t0 )
+    self.assertEqual( ali.alignments, [ "ACGT", "AC-T" ], ali.names )
+
+    # A "*" inside a sequence is kept, as before
+    ali = bioinformatics.any_alignment_string(
+      ">P1;a\nd1\nAC*GT*\n>P1;b\nd2\nAC*-T*\n" )
+    self.assertEqual( ali.alignments, [ "AC*GT", "AC*-T" ], ali.alignments )
+
+
   def testAli(self):
 
     ( ali, unknowns ) = bioinformatics.ali_alignment_parse( ali_ali1 )
