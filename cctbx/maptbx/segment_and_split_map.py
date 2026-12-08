@@ -4808,7 +4808,9 @@ def get_range(sites = None, unit_cell = None, map_data = None,
    boundary_tolerance = None, out = sys.stdout):
   """Create a box that can just hold all sites. A lower boundary within
    boundary_tolerance (measured along the cell edge) of the cell origin moves
-   to it; grid bounds stay within map_data."""
+   to it; a boundary near the far faces is not moved. Grid bounds are kept
+   within 0 to n-1 of map_data along each axis. Returns lower_bounds,
+   upper_bounds (grid units)."""
   a, b, c, al, bet, gam = unit_cell.parameters()
   # Positions along the cell edges (a*u, b*v, c*w for fractional u, v, w):
   #  equal to x, y, z in an orthogonal cell (up to rounding at exact grid
@@ -4835,7 +4837,7 @@ def get_range(sites = None, unit_cell = None, map_data = None,
   print(" LOW:  %7.1f    %7.1f     %7.1f " %(tuple([x_min, y_min, z_min])), file = out)
   print(" HIGH: %7.1f    %7.1f     %7.1f \n" %(tuple([x_max, y_max, z_max])), file = out)
 
-  # move to 0, 1 if near ends
+  # move the lower boundary to 0 if near the origin
   if x_min<= boundary_tolerance: x_min = 0.
   if y_min<= boundary_tolerance: y_min = 0.
   if z_min<= boundary_tolerance: z_min = 0.
