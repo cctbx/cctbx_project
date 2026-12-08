@@ -139,8 +139,8 @@ def exercise_waters():
     ag.altloc = "AB".replace(ag.altloc, "")
   for separation in (1.4, 2.3):
     pair = None
-    for u in acs._sphere():
-      for v in acs._sphere():
+    for u in acs.SPHERE:
+      for v in acs.SPHERE:
         s_a = og_a+2.8*u
         s_b = s_a+separation*v
         (r_a, d_a), (r_b, d_b) = nearest(s_a, "A"), nearest(s_b, "B")
