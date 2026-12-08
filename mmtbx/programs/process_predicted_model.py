@@ -47,7 +47,9 @@ Inputs: Model file (PDB, mmCIF)
     pae_file = None
       .type = path
       .help = Optional input json file with matrix of inter-residue estimated\
-               errors (pae file)
+               errors (pae file). If split_model_by_compact_regions is True \
+               and the file named here is missing or is not a file, the \
+               run stops.
       .short_caption = PAE file
 
     distance_model_file = None
@@ -424,7 +426,8 @@ Inputs: Model file (PDB, mmCIF)
     if self.params.input_files.pae_file and \
        self.params.process_predicted_model.split_model_by_compact_regions \
        and not os.path.isfile(self.params.input_files.pae_file):
-      # the PAE matrix would be used to split the model into domains
+      # With one chain the PAE matrix would be used to split the model into
+      # domains; with several chains a PAE file that exists stops the run too
       raise Sorry("The PAE file '%s' is missing or is not a file" %(
         self.params.input_files.pae_file))
 
