@@ -502,6 +502,7 @@ general_tests = [
   "$D/regression/fix_cablam/tst_single_outliers_surroundings.py",
   "$D/regression/fix_cablam/tst_one_resid_rotation.py",
   "$D/regression/fix_cablam/tst_insertion_codes.py",
+  "$D/regression/fix_cablam/tst_rotate_amide_h.py",
   # Tests involving scattering table
   "$D/regression/tst_scattering_type_registry.py",
   "$D/regression/tst_scattering_table.py",
