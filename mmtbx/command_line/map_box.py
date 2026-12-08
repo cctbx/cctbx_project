@@ -76,7 +76,9 @@ master_phil = libtbx.phil.parse("""
 
   write_mask_file = False
      .type = bool
-     .help = Write mask file. Requires setting mask_atoms
+     .help = Write mask file. Requires setting mask_atoms. The mask file \
+            is written only with ccp4 output_format, and has the same \
+            origin, grid, hand and external origin as the written map.
      .short_caption = Write mask file
 
   set_outside_to_mean_inside = False
@@ -90,7 +92,8 @@ master_phil = libtbx.phil.parse("""
     .short_caption = Resolution factor
   map_scale_factor = None
     .type = float
-    .help = Scale factor to apply to map
+    .help = Scale factor to apply to map. A value of 0 is not allowed \
+            (stops with an error). Leave unset for no scaling.
     .short_caption = Map scale factor
   scale_max = 99999
     .type = float
