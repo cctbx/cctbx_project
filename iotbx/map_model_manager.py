@@ -3986,6 +3986,8 @@ class map_model_manager(object):
       estimating overfitting from ratio of Rfree/Rwork.
       If match_overall_b is True, adjust average B of model to match fall-off
       of the Fourier coefficients representing the map
+      A model supplied with model = ... is copied and is not changed (the
+      default is the model of this manager, which is not changed either).
       Return group_args object with:
         map_rmse = fofc_info_inside.sd  # map rms error
         map_rmse_to_sd_ratio = ratio_error_to_input_map  # rmse / sd of map
