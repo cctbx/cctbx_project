@@ -1,9 +1,10 @@
 """reduce2: no H on a backbone amide N (with a preceding residue), a
-thymine/uracil N3, a sulfonamide N or an azolium N bound to a metal (A5; a
-primary sulfonamide keeps one H). Alkali and alkaline-earth metals do not
-count; other N-H next to a metal are kept and listed; His ring N are left to
-the Optimizer. Same machinery as thiols (tst_reduce2_metal_thiol.py): window,
-symmetry, occupancy coverage, supplied H kept.
+thymine/uracil N3, a sulfonamide N, an azolium N or a lactam N bound to a
+metal (A5; a primary sulfonamide keeps one H). Alkali and alkaline-earth
+metals do not count; other N-H next to a metal are kept and listed; His ring
+N are left to the Optimizer. Same machinery as thiols
+(tst_reduce2_metal_thiol.py): window, symmetry, occupancy coverage, supplied
+H kept.
 """
 from __future__ import absolute_import, division, print_function
 import os
@@ -451,8 +452,62 @@ HETATM    8 ZN    ZN A 301      21.297  17.122  20.024  1.00 20.00          ZN
 END
 """
 
+# Orotate and uracil at the coordinates of the dictionary, Zn 2.05 A from N1
+# on its N-H line
+pdb_oro = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  ORO A 201      21.107  19.986  20.235  1.00 20.00           N
+HETATM    2  C2  ORO A 201      21.290  20.006  18.883  1.00 20.00           C
+HETATM    3  O2  ORO A 201      22.384  20.004  18.354  1.00 20.00           O
+HETATM    4  N3  ORO A 201      20.117  20.030  18.171  1.00 20.00           N
+HETATM    5  C4  ORO A 201      18.824  20.034  18.679  1.00 20.00           C
+HETATM    6  O4  ORO A 201      17.870  20.055  17.919  1.00 20.00           O
+HETATM    7  C5  ORO A 201      18.755  20.010  20.119  1.00 20.00           C
+HETATM    8  C6  ORO A 201      19.891  19.987  20.843  1.00 20.00           C
+HETATM    9  C7  ORO A 201      19.931  19.961  22.378  1.00 20.00           C
+HETATM   10  O71 ORO A 201      18.835  19.957  22.948  1.00 20.00           O
+HETATM   11  O72 ORO A 201      21.074  19.946  22.865  1.00 20.00           O
+HETATM   12 ZN    ZN A 301      22.750  19.949  21.461  1.00 20.00          ZN
+END
+"""
+
+pdb_ura = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  URA A 201      20.637  20.006  18.813  1.00 20.00           N
+HETATM    2  C2  URA A 201      19.267  20.008  18.791  1.00 20.00           C
+HETATM    3  O2  URA A 201      18.620  20.015  17.765  1.00 20.00           O
+HETATM    4  N3  URA A 201      18.695  20.000  20.038  1.00 20.00           N
+HETATM    5  C4  URA A 201      19.340  19.994  21.269  1.00 20.00           C
+HETATM    6  O4  URA A 201      18.693  19.990  22.300  1.00 20.00           O
+HETATM    7  C5  URA A 201      20.781  19.994  21.175  1.00 20.00           C
+HETATM    8  C6  URA A 201      21.361  19.999  19.963  1.00 20.00           C
+HETATM    9 ZN    ZN A 301      21.607  20.009  17.007  1.00 20.00          ZN
+END
+"""
+
+# Uric acid at the coordinates of the dictionary, Zn 2.40 A from N9 on its
+# N-H line
+pdb_urc = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  URC A 201      20.732  19.997  18.017  1.00 20.00           N
+HETATM    2  C2  URC A 201      19.364  19.967  17.886  1.00 20.00           C
+HETATM    3  C6  URC A 201      21.511  20.023  19.178  1.00 20.00           C
+HETATM    4  N3  URC A 201      18.674  19.967  19.077  1.00 20.00           N
+HETATM    5  O11 URC A 201      18.805  19.942  16.810  1.00 20.00           O
+HETATM    6  C4  URC A 201      19.343  19.990  20.252  1.00 20.00           C
+HETATM    7  C5  URC A 201      20.698  20.015  20.341  1.00 20.00           C
+HETATM    8  N9  URC A 201      18.832  19.992  21.504  1.00 20.00           N
+HETATM    9  O13 URC A 201      22.727  20.048  19.124  1.00 20.00           O
+HETATM   10  N7  URC A 201      21.006  20.035  21.695  1.00 20.00           N
+HETATM   11  C8  URC A 201      19.868  20.019  22.439  1.00 20.00           C
+HETATM   12  O24 URC A 201      19.744  20.028  23.648  1.00 20.00           O
+HETATM   13 ZN    ZN A 301      16.508  19.957  22.102  1.00 20.00          ZN
+END
+"""
+
 NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
-  'sulfonamide or azolium N bound to a metal, taken as deprotonated')
+  'sulfonamide, azolium or lactam N bound to a metal, taken as '
+  'deprotonated')
 UNRESOLVED = 'N-H placed at metal sites with unresolved protonation'
 SUPPLIED = 'Supplied N-H at metal sites'
 REPORTED = 'N-H next to a metal, not changed'
@@ -524,12 +579,26 @@ def test_1xmk():
     assert REPORTED not in text, text
 
 def test_thymine_hg():
+  '''Thymine N3 on Hg loses H3, also on a symmetry copy of the Hg and with
+  the Hg 2.45 A away; with a Gd 2.40 A from O4 and 3.09 A from N3 it keeps
+  H3'''
   h, description, log = run('tst_reduce2_metal_nh_5gsk', pdb_5gsk)
   assert h_on(h, 3, 'N3') == [] and h_on(h, 6, 'N3') == []
   lines = section(description, NOT_PLACED)
   assert len(lines) == 2, lines
   assert lines[0].startswith('H3   DT A   3') and 'sym y,x,-z' in lines[0], lines
   assert lines[1].startswith('H3   DT A   6') and 'sym' not in lines[1], lines
+  # the Hg 2.45 A from N3 of DT 6
+  h, description, log = run('tst_reduce2_metal_nh_5gsk_245',
+    metal_at(pdb_5gsk, ' N3   DT A   6', 'HG  ', 2.45))
+  assert h_on(h, 6, 'N3') == [], h_on(h, 6, 'N3')
+  hg = [l for l in pdb_5gsk.splitlines(True) if l[12:16] == 'HG  ']
+  assert len(hg) == 1
+  gd = ('HETATM   41 GD    GD A 101      13.651   6.930   1.160  1.00 20.00'
+    '          GD\n')
+  h, description, log = run('tst_reduce2_metal_nh_5gsk_gd',
+    pdb_5gsk.replace(hg[0], gd))
+  assert h_on(h, 6, 'N3') == ['H3'], h_on(h, 6, 'N3')
 
 def test_alkaline_earth():
   for metal in ('MG', 'CA'):
@@ -555,8 +624,8 @@ def test_supplied_kept():
     lines = description.splitlines()
     title = [l for l in lines if l.startswith(SUPPLIED)]
     assert title == [SUPPLIED + ': kept as supplied; backbone amide N, '
-      'thymine/uracil N3, sulfonamide and azolium N bound to metals are '
-      'usually deprotonated'], lines
+      'thymine/uracil N3, sulfonamide, azolium and lactam N bound to metals '
+      'are usually deprotonated'], lines
     entries = section(description, title[0])
     assert entries[0].startswith('H   SER A 289  (N   SER A 289 - NI'), entries
     assert entries[1].startswith('H   HIS A 290  (N   HIS A 290 - NI'), entries
@@ -697,6 +766,32 @@ def test_azolium():
     lines = section(description, NOT_PLACED)
     assert len(lines) == 1 and lines[0].startswith(h_name + ' '), (name, lines)
 
+def test_lactam():
+  '''Orotate and uracil with a Zn on N1, a ring N-H next to a C=O, lose HN1
+  and keep HN3; orotate also with the Zn 2.40 A from N1, and uric acid N9,
+  with N7-H in the same five-membered ring, loses HN9 at 2.40 A; with a Gd
+  2.40 A from O4 and 2.74 A from N3 uracil loses HN3'''
+  for name, pdb_str in (('oro', pdb_oro), ('ura', pdb_ura)):
+    h, description, log = run(f'tst_reduce2_metal_nh_{name}', pdb_str)
+    assert h_on(h, 201, 'N1') == [] and h_on(h, 201, 'N3') == ['HN3'], (
+      name, h_on(h, 201, 'N1'), h_on(h, 201, 'N3'))
+    lines = section(description, NOT_PLACED)
+    assert len(lines) == 1 and lines[0].startswith('HN1 '), (name, lines)
+  h, description, log = run('tst_reduce2_metal_nh_oro_240',
+    metal_at(pdb_oro, ' N1  ORO A 201', 'ZN  ', 2.40))
+  assert h_on(h, 201, 'N1') == [], h_on(h, 201, 'N1')
+  h, description, log = run('tst_reduce2_metal_nh_urc', pdb_urc)
+  assert h_on(h, 201, 'N9') == [] and h_on(h, 201, 'N7') == ['HN7'], (
+    h_on(h, 201, 'N9'), h_on(h, 201, 'N7'))
+  zn = [l for l in pdb_ura.splitlines(True) if l[12:16] == 'ZN  ']
+  assert len(zn) == 1
+  gd = ('HETATM    9 GD    GD A 301      16.412  19.995  21.554  1.00 20.00'
+    '          GD\n')
+  h, description, log = run('tst_reduce2_metal_nh_ura_gd',
+    pdb_ura.replace(zn[0], gd))
+  assert h_on(h, 201, 'N3') == [] and h_on(h, 201, 'N1') == ['HN1'], (
+    h_on(h, 201, 'N3'), h_on(h, 201, 'N1'))
+
 def test_conformer_without_peptide_c():
   # Ser 289 H/A: Gly 288 C(A) and CA(A), an amide; H/B: no C of its
   # conformer bonded to N, kept and reported. His 290: Ser 289 C in A and B,
@@ -754,6 +849,7 @@ if __name__ == '__main__':
   test_ligand_n_kept()
   test_sulfonamide()
   test_azolium()
+  test_lactam()
   test_conformer_without_peptide_c()
   test_amino_acid_classification()
   test_peptide_without_o()
