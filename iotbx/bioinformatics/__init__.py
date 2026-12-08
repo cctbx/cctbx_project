@@ -1206,6 +1206,10 @@ def hhalign_alignment_parse(text):
 
 
 # Alignment parser instances that can be used as functions
+# PIR: ">P1;name" (blanks after the name are allowed), a description line,
+# then the sequence. Lines may end in "\n" or "\r\n". The closing "*" is
+# optional: a record with a "*" ends at its last "*" (text after it is passed
+# over), a record without one ends at the next ">" or the end of the text.
 pir_alignment_parse = sequential_alignment_parser(
   regex = re.compile(
     r"""
@@ -1220,6 +1224,9 @@ pir_alignment_parse = sequential_alignment_parser(
     ),
   type = pir_alignment
   )
+# FASTA: ">name description". The name ends at the first whitespace and the
+# description at the end of the header line ("\n" or "\r\n"); a header with
+# no description gives an empty description, not the first sequence line.
 fasta_alignment_parse = sequential_alignment_parser(
   regex = re.compile(
     r"""
