@@ -328,7 +328,14 @@ phaser_output:
   patterns:
     - "PHASER*"
     - "phaser*"
-    - "picard_*"  # phenix.voyager.picard selected solution, copied by the client
+    # phenix.voyager.picard selected solution, copied by the client as
+    # picard_<cycle>.<n>.pdb, both numbers and nothing else (a cycle
+    # number of one to three digits; not any model with picard in its
+    # name: a search model picard_search.pdb or picard_1.1_processed.pdb
+    # is not placed)
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*_MR_*.pdb"
   excludes:
     - "*predict*"  # predict_and_build paths contain 'phaser' but intermediate files aren't MR output
@@ -404,7 +411,9 @@ predicted:
     - "*processed*"
     - "*PHASER*"
     - "*phaser*"
-    - "*picard*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
     - "*CarryOn*"  # Intermediate directory
     - "*superposed_predicted_models*"  # These are intermediate alignment files, not search models
@@ -424,7 +433,9 @@ processed_predicted:
   excludes:
     - "*PHASER*"
     - "*phaser*"
-    - "*picard*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
   notes: "Ready for MR but NOT for refinement - still not positioned in unit cell"
 
@@ -459,7 +470,9 @@ unclassified_pdb:
     - "*rsr*"
     - "*real_space*"
     - "*phaser*"
-    - "*picard*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*autobuild*"
     - "*overall_best*"
     - "*dock*"

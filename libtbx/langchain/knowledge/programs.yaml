@@ -619,7 +619,7 @@ phenix.phaser:
       message: "obs_labels auto-fill for multi-array MTZ (non-blocking)"
 
 # Voyager molecular replacement (phasertng picard).  Offered only to clients
-# that declare the "voyager_mr" capability; agent/mr_routing.py keeps exactly
+# that declare the "voyager_mr" capability; agent/mr_routing.py keeps at most
 # one of phenix.phaser and phenix.voyager.picard in the valid programs.
 #
 # The client (phenix programs/ai_agent.py) prepares the inputs and reads the

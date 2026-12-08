@@ -99,6 +99,16 @@ def replaces_input_data(path, program=None, programs=None):
     return False
 
 
+def _is_picard_model_name(basename):
+    """True for picard's model as the client names it,
+    picard_<cycle>.<n>.pdb with both parts numbers
+    (knowledge/file_categories.yaml, phaser_output), not for any file
+    with picard in its name."""
+    import re
+    return re.match(r"picard_[0-9]+\.[0-9]+\.pdb$",
+                    str(basename).lower()) is not None
+
+
 def rewritten_data_of_model(data_path, model_path, program, programs=None):
     """
     True if a rewritten data file is the one written with a model.
@@ -937,7 +947,7 @@ class BestFilesTracker:
                 stage = "refined"
             elif 'rsr_' in basename or '_rsr' in basename or 'real_space_refined' in basename:
                 stage = "rsr_output"
-            elif 'phaser' in basename or 'picard' in basename:
+            elif 'phaser' in basename or _is_picard_model_name(basename):
                 stage = "phaser_output"
             elif 'autobuild' in basename or 'overall_best' in basename:
                 stage = "autobuild_output"
@@ -1433,7 +1443,7 @@ class BestFilesTracker:
                 return "autobuild_output"
             if 'placed' in basename or 'dock' in basename:
                 return "docked"
-            if 'phaser' in basename or 'picard' in basename:
+            if 'phaser' in basename or _is_picard_model_name(basename):
                 return "phaser_output"
             if basename.endswith('.cif') and 'refine' in basename:
                 return "model_cif"

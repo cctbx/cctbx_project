@@ -1333,7 +1333,10 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
             # and trip _pdb_is_small_molecule).
             _is_program_output = False
 
-            if 'phaser' in basename or 'picard' in basename:
+            # (picard's model as the client names it,
+            # picard_<cycle>.<n>.pdb: file_categories.yaml, phaser_output)
+            if 'phaser' in basename or re.match(
+                    r'picard_[0-9]+\.[0-9]+\.pdb$', basename):
                 files["phaser_output"].append(f)
                 _is_program_output = True
 

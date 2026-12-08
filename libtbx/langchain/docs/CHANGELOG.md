@@ -69,7 +69,8 @@ screens its own solutions.
   when the two wavelengths differ by more than
   `voyager_mr.wavelength_tolerance`.  A `picard_<cycle>_data.mtz` left
   by an earlier run with the same cycle number is moved aside before
-  picard runs.
+  picard runs; one that is the run's own data file stays, and is moved
+  aside only when picard writes its data file of that name.
 - The done flags of picard are set by the program that ran
   (`history_detection.program_markers`, `workflow_state._program_identity`),
   not by a command that names a file in a folder called after picard;
@@ -78,7 +79,8 @@ screens its own solutions.
 - When a picard cycle is removed (`session_tools.remove_last_cycles`),
   the R-free lock goes back to the file it replaced
   (`rfree_mtz_replaced` in the cycle record).
-- A program name in single quotes ('Phaser') is read as in double quotes.
+- A program name in single quotes ('Phaser') is read as in double quotes,
+  also in a rejection (`Do not use 'picard' or 'phaser'`).
   Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 

@@ -4826,8 +4826,17 @@ def extract_directives_simple(user_advice, log=None):
     ]
 
     # A negated rejection ("do not skip phaser") is no rejection.
+    # (a word in quotes or emphasis marks, 'phaser', "picard", **skip**,
+    # is read as without them, as agent/mr_routing.py reads it: first,
+    # so that a negated rejection is still seen)
+    try:
+        from libtbx.langchain.agent.mr_routing import strip_quotes
+    except ImportError:
+        from agent.mr_routing import strip_quotes
+    advice_skip = strip_quotes(advice_lower.replace(
+        u"\u2019", "'").replace(u"\u2018", "'"))
     advice_skip = re.sub(r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b",
-                         "use", advice_lower.replace(u"\u2019", "'"))
+                         "use", advice_skip)
     # Both MR programs rejected in one phrase: "do not use picard or phaser"
     _mr_names = re.sub(r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b",
                        "picard", advice_skip)

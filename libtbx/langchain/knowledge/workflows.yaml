@@ -86,7 +86,7 @@ xray:
             - has: model_for_mr
             - not_done: mr  # MR should only run once (Phaser or picard)
 
-        # Voyager MR.  Offered with Phaser; agent/mr_routing.py keeps exactly
+        # Voyager MR.  Offered with Phaser; agent/mr_routing.py keeps at most
         # one of the two (picard only for clients with the voyager_mr
         # capability, unless the user asked for Phaser).
         - program: phenix.voyager.picard

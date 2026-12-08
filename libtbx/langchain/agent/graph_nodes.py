@@ -1591,7 +1591,7 @@ def perceive(state):
             "abort_message": _cap_reason,
         }
 
-    # ── MR routing: exactly one of phenix.phaser / phenix.voyager.picard ──
+    # ── MR routing: at most one of phenix.phaser / phenix.voyager.picard ──
     # Runs after every step above that can add programs (workflow
     # selection, directives, explicit-program and plan-stage injection).
     try:

@@ -444,8 +444,10 @@ class AgentSession:
                     )
 
             # As when the cycle was recorded: rewritten data go with the
-            # model of the cycle, and an R-free lock saved before follows
-            self._adopt_rewritten_data(cycle, output_files)
+            # model of the cycle.  The R-free lock is not touched (it and
+            # the lock moves of the cycles are saved with the session),
+            # except for a last cycle saved without its result.
+            self._adopt_rewritten_data(cycle, output_files, replay=True)
 
             # Also evaluate supplemental files discovered by _find_missing_outputs.
             # These are companion outputs (e.g. map coefficients MTZ from refine)
@@ -1281,7 +1283,7 @@ class AgentSession:
         self.save()
         return True, f"R-free MTZ locked to {os.path.basename(path)} at cycle {cycle}"
 
-    def _adopt_rewritten_data(self, cycle, output_files):
+    def _adopt_rewritten_data(self, cycle, output_files, replay=False):
         """
         Take the data a program wrote in place of its input, with its model.
 
@@ -1306,6 +1308,11 @@ class AgentSession:
         Args:
             cycle: The cycle record (a note is added when a lock moves)
             output_files: The cycle's output files
+            replay: The best files are being rebuilt from saved cycles:
+                the lock and the cycle record stay as saved (the lock
+                moved, or not, when the cycle was recorded), except for
+                a last cycle saved without its result (the run was
+                interrupted before the result was recorded)
 
         Returns:
             bool: True if the best data or the lock changed
@@ -1368,10 +1375,16 @@ class AgentSession:
             keep_rfree_record=current is not None
             and named_in_command(current.path))
         locked = self.data.get("rfree_mtz")
-        # (a cycle record that already holds this lock move is being
-        # replayed: the lock and the record of the file it replaced stay)
-        if locked and locked != path and \
-                cycle.get("rfree_mtz_locked") != path:
+        # (in a rebuild from saved cycles the lock stays as saved, except
+        # for a last cycle saved without its result, whose files are
+        # found again after an interrupted run: its lock move was never
+        # made)
+        unfinished = bool(
+            replay and self.data.get("cycles") and
+            cycle is self.data["cycles"][-1] and
+            not cycle.get("result") and
+            cycle.get("rfree_mtz_locked") != path)
+        if locked and locked != path and (not replay or unfinished):
             self.data["rfree_mtz"] = path
             cycle["rfree_mtz_locked"] = path
             # (put back when this cycle is removed:

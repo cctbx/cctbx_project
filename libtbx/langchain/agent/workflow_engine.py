@@ -155,7 +155,8 @@ class WorkflowEngine:
             # mr_done: a model has been placed by MR, by either program.
             # Used for placement and retry control ("MR should only run
             # once").  phaser_done alone still means "Phaser ran", which
-            # some data-prerequisite checks need (picard writes no MTZ).
+            # some data-prerequisite checks need (picard writes no MTZ with
+            # phases or map coefficients).
             "picard_done": history_info.get("picard_done", False),
             "mr_done": bool(history_info.get("phaser_done", False)
                             or history_info.get("picard_done", False)),

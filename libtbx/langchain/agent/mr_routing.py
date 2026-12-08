@@ -229,6 +229,16 @@ _EITHER = re.compile(
   _PI + r"\s+(?:or|and/or|vs\.?|versus)\s+(?:the\s+)?" + _PH, re.I)
 
 
+def strip_quotes(advice):
+  """Quotes and emphasis marks around words removed: double quotes,
+  backquotes and asterisks, and single quotes at a word's edge (an
+  apostrophe inside a word stays)."""
+  advice = re.sub(u"[`*\"\u201c\u201d]+(?=\\w)|(?<=\\w)[`*\"\u201c\u201d]+",
+                  " ", advice)
+  return re.sub(r"(?<![A-Za-z0-9])'+(?=\w)|(?<=\w)'+(?![A-Za-z0-9])",
+                " ", advice)
+
+
 def _normalize_advice(advice):
   """Plain words: curly apostrophes made straight, quotes around words
   (double, or single at a word's edge; an apostrophe inside a word
@@ -243,12 +253,7 @@ def _normalize_advice(advice):
                   flags=re.I)
   advice = re.sub(r"(?<![A-Za-z0-9])_+(?=[A-Za-z0-9])|"
                   r"(?<=[A-Za-z0-9])_+(?![A-Za-z0-9])", " ", advice)
-  advice = re.sub(u"[`*\"\u201c\u201d]+(?=\\w)|(?<=\\w)[`*\"\u201c\u201d]+",
-                  " ", advice)
-  # (single quotes around a word; after the contractions above, so that
-  # "can't" is already spelled out)
-  advice = re.sub(r"(?<![A-Za-z0-9])'+(?=\w)|(?<=\w)'+(?![A-Za-z0-9])",
-                  " ", advice)
+  advice = strip_quotes(advice)
   for pattern, word in _QUALIFIED:
     advice = pattern.sub(word, advice)
   advice = _NEGATED_REJECTION.sub("use", advice)
