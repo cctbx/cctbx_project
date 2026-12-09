@@ -412,6 +412,77 @@ def exercise_water():
   protein = ~model.selection("water") & ~model.get_hd_selection()
   assert flex.max(d.select(protein)) > 0.01
 
+def water_pair_model(stretch_bond=False):
+  """The clean model in a P 1 box, its non-H atoms shaken by 0.03 A (no
+  violations, but not at the minimum of the restraints), plus two waters
+  (O only) 1.6 A from each other and 3 A or more from OE1 of Gln 5: a
+  clash that cannot be removed, as water O never move. stretch_bond: C of
+  Gly 1 is moved by 0.3 A in addition, a bond outlier that can be
+  removed."""
+  from scitbx import matrix
+  pdb_str_box = pdb_str.replace(pdb_str.splitlines()[0],
+    "CRYST1   60.000   60.000   60.000  90.00  90.00  90.00 P 1")
+  model = get_model(pdb_str_box, make_restraints=False)
+  sites_cart = model.get_sites_cart()
+  oe1 = matrix.col(sites_cart[
+    model.selection("resseq 5 and name OE1").iselection()[0]])
+  cd = matrix.col(sites_cart[
+    model.selection("resseq 5 and name CD").iselection()[0]])
+  d = (oe1 - cd).normalize()
+  lines = []
+  for resseq, site in [(201, oe1 + 3.0 * d), (202, oe1 + 4.6 * d)]:
+    lines.append("HETATM  %3d  O   HOH A %3d    %8.3f%8.3f%8.3f  1.00 20.00"
+      "           O" % (108 + len(lines), resseq, site[0], site[1], site[2]))
+  model = get_model(pdb_str_box.replace("END", "\n".join(lines) + "\nEND"))
+  random.seed(0)
+  flex.set_random_seed(0)
+  sites_cart = model.get_sites_cart()
+  shake = flex.vec3_double(flex.random_double(sites_cart.size() * 3) * 0.06
+    - 0.03)
+  free = ~model.selection("water") & ~model.get_hd_selection()
+  shake.set_selected(~free, (0, 0, 0))
+  model.set_sites_cart(sites_cart + shake)
+  if(stretch_bond):
+    move_atom(model, "C", 1, (0.30, 0.0, 0.0))
+  return model
+
+def exercise_unremovable():
+  """The only violation cannot be removed (a clash of two waters): the
+  non-H atoms do not move (the H are put on their riding positions)."""
+  model = water_pair_model()
+  sites_cart_start = model.get_sites_cart().deep_copy()
+  v = violations(model)
+  assert len(v.bonds) == 0 and len(v.clashes) == 1, (v.bonds, v.clashes)
+  r = model.regularize_geometry()
+  assert r.needed
+  assert r.n_violations_start == 1
+  assert r.n_violations_end == 1
+  assert r.mean_shift == 0 and r.max_shift == 0, (r.mean_shift, r.max_shift)
+  d = (model.get_sites_cart() - sites_cart_start).norms()
+  assert d.select(~model.get_hd_selection()).all_eq(0)
+
+def exercise_partly_removable():
+  """One violation can be removed (a stretched bond), one cannot (a clash
+  of two waters): the model of the first step without the bond outlier is
+  kept, not the one minimized further without reference restraints."""
+  model = water_pair_model(stretch_bond=True)
+  sites_cart_start = model.get_sites_cart().deep_copy()
+  v = violations(model)
+  assert len(v.bonds) > 0 and len(v.clashes) == 1, (v.bonds, v.clashes)
+  r = model.regularize_geometry()
+  assert r.needed
+  assert r.n_violations_end == 1
+  v = violations(model)
+  assert len(v.bonds) == 0 and len(v.clashes) == 1, (v.bonds, v.clashes)
+  not_h = ~model.get_hd_selection()
+  mean_shift, max_shift = shifts(model, sites_cart_start, not_h)
+  assert max_shift > 0.01, max_shift
+  # the residues far from the stretched bond stay close to where the shake
+  # put them (0.006 and 0.04 A; 0.06 and 0.32 A if minimized to the end)
+  far = residue_selection(model, [4, 5, 6, 7]) & not_h
+  mean_far, max_far = shifts(model, sites_cart_start, far)
+  assert mean_far < 0.02 and max_far < 0.1, (mean_far, max_far)
+
 def exercise_no_restraints():
   """A model without restraints is regularized, and left without them."""
   model = get_model(pdb_str, make_restraints=False)
@@ -480,6 +551,8 @@ if (__name__ == "__main__"):
   exercise_force()
   exercise_no_h()
   exercise_water()
+  exercise_unremovable()
+  exercise_partly_removable()
   exercise_no_restraints()
   exercise_metal_coordination()
   exercise_metal_coordination_untouched()
