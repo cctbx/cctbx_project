@@ -7020,7 +7020,8 @@ class place_hydrogens():
       unit_cell = self.model.crystal_symmetry().unit_cell()
     asu_bonds = set()
     for proxy in list(bond_proxies_simple) + list(asu):
-      if isinstance(proxy, ext.bond_asu_proxy) and proxy.i_seq != proxy.j_seq:
+      if (isinstance(proxy, ext.bond_asu_proxy) and
+          proxy.i_seq != proxy.j_seq):
         rt_mx = asu_mappings.get_rt_mx_ji(pair=proxy)
         if proxy.i_seq < proxy.j_seq:
           key = (proxy.i_seq, proxy.j_seq, str(rt_mx))

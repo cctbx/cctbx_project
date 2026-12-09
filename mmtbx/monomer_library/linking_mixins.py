@@ -251,8 +251,9 @@ def possible_cyclic_peptide(atom1,
 
 def own_mate_peptide_closure(atom1, atom2, sym_op):
   """
-  C and N of the same residue, the only one of its chain, across a symmetry
-  operation: a cyclic peptide with one residue in the asymmetric unit.
+  C and N of the same residue, the only amino acid of its chain, across a
+  symmetry operation: a cyclic peptide with one residue in the asymmetric
+  unit. Waters and ligands of the chain do not count.
 
   Parameters
   ----------
@@ -270,7 +271,12 @@ def own_mate_peptide_closure(atom1, atom2, sym_op):
   if names != [' C  ', ' N  ']: return False
   rg = atom1.parent().parent()
   if rg != atom2.parent().parent(): return False
-  return rg.parent().residue_groups_size() == 1
+  n_amino_acids = 0
+  for other in rg.parent().residue_groups():
+    if linking_utils.get_class(other.atom_groups()[0].resname) in [
+        "common_amino_acid", "modified_amino_acid", "d_amino_acid"]:
+      n_amino_acids += 1
+  return n_amino_acids == 1
 
 def check_for_peptide_links(atom1,
                             atom2,

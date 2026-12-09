@@ -285,15 +285,25 @@ def test_closure_with_own_mate():
     angle = (hn - n).angle(other - n, deg=True)
     assert abs(angle - 120) < 10, angle
 
+# The same with a water in the chain of the Gly (no TER)
+pdb_str_own_mate_water = pdb_str_own_mate.replace("END", """\
+HETATM    5  O   HOH A   2      10.000  10.000  10.000  1.00 20.00           O
+END""")
+
 def test_own_mate_peptide_bond_restraint():
+  for pdb in (pdb_str_own_mate, pdb_str_own_mate_water):
+    check_own_mate_peptide_bond_restraint(pdb)
+
+def check_own_mate_peptide_bond_restraint(pdb):
   # automatic linking makes the bond between N and C of the own mate, with
   # the peptide bond length: no nonbonded proxy between the two atoms, and
   # no violation for the regularization
   model = mmtbx.model.manager(
-    model_input=iotbx.pdb.input(source_info=None, lines=pdb_str_own_mate),
+    model_input=iotbx.pdb.input(source_info=None, lines=pdb),
     log=null_out())
   model.process(make_restraints=True)
-  i_seqs = {a.name.strip(): a.i_seq for a in model.get_hierarchy().atoms()}
+  i_seqs = {a.name.strip(): a.i_seq for a in model.get_hierarchy().atoms()
+            if a.parent().resname == "GLY"}
   i_n, i_c = i_seqs["N"], i_seqs["C"]
   grm = model.get_restraints_manager().geometry
   bonded = grm.shell_sym_tables[0][i_n]
@@ -307,6 +317,41 @@ def test_own_mate_peptide_bond_restraint():
   r = model.regularize_geometry()
   assert not r.needed, r
 
+# cyclo(Gly-Gly-Gly) on a 3-fold along c, one Gly in the asymmetric unit: the
+# operation of the bond seen from N is not its own inverse
+pdb_str_own_mate_3_fold = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00 120.00 P 3
+ATOM      1  N   GLY A   1       2.120   0.000   5.000  1.00 20.00           N
+ATOM      2  CA  GLY A   1       1.624   1.363   5.000  1.00 20.00           C
+ATOM      3  C   GLY A   1       0.368   2.088   5.000  1.00 20.00           C
+ATOM      4  O   GLY A   1       0.582   3.299   5.000  1.00 20.00           O
+END
+"""
+
+def test_closure_with_own_mate_3_fold():
+  # as test_closure_with_own_mate: ring kept, one amide H in the plane of the
+  # ring (z = 5), pointing away from the 3-fold, charge 0
+  from scitbx import matrix
+  prefix = "tst_reduce2_symmetry_link_6"
+  with open(prefix + ".pdb", "w") as f:
+    f.write(pdb_str_own_mate_3_fold)
+  log = StringIO()
+  run_program(program_class=qmready.Program, logger=log, args=[
+    prefix + ".pdb", "output.filename=" + prefix + "_out.pdb",
+    "output.description_file_name=" + prefix + ".txt", "overwrite=True"])
+  assert "Total charge: 0" in log.getvalue()
+  h = iotbx.pdb.input(file_name=prefix + "_out.pdb").construct_hierarchy()
+  gly = names(h, 1)
+  assert gly == sorted(["N", "CA", "C", "O", "H", "HA2", "HA3"]), gly
+  sites = {a.name.strip(): matrix.col(a.xyz) for a in h.atoms()}
+  n, ca, hn = sites["N"], sites["CA"], sites["H"]
+  assert abs((hn - n).length() - 1.02) < 0.03, (hn - n).length()
+  assert abs(hn[2] - 5) < 0.05, hn[2]
+  axis = matrix.col((0, 0, 5))
+  assert (hn - axis).length() > (n - axis).length() + 0.8
+  angle = (hn - n).angle(ca - n, deg=True)
+  assert abs(angle - 110) < 10, angle
+
 if __name__ == "__main__":
   test_add_terminal_oxt()
   test_add()
@@ -316,4 +361,5 @@ if __name__ == "__main__":
   test_own_ca_mate_is_no_bond()
   test_closure_with_own_mate()
   test_own_mate_peptide_bond_restraint()
+  test_closure_with_own_mate_3_fold()
   print("OK")
