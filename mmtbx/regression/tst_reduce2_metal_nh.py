@@ -715,7 +715,8 @@ def test_sulfonamide():
   keeps only that one, listed with the other N-H next to a metal; in altlocs
   A and B each conformer keeps HN1; with the Zn 2.38 A from N1 (as in 4G0C)
   it still loses HN1A, at 2.70 A it keeps both, and so with a Gd 2.40 A from
-  the sulfonyl O2 and 3.14 A from N1; 3QR NAZ keeps no H'''
+  the sulfonyl O2 and 3.14 A from N1, unless O2 has occupancy 0; 3QR NAZ
+  keeps no H'''
   h, description, log = run('tst_reduce2_metal_nh_6bcc', pdb_6bcc)
   assert h_on(h, 302, 'N1') == ['HN1'], h_on(h, 302, 'N1')
   assert section(description, NOT_PLACED) == ['HN1A EZL A 302  (N1  EZL A '
@@ -752,6 +753,12 @@ def test_sulfonamide():
   h, description, log = run('tst_reduce2_metal_nh_6bcc_gd',
     pdb_6bcc.replace(zn[0], gd))
   assert h_on(h, 302, 'N1') == ['HN1', 'HN1A'], h_on(h, 302, 'N1')
+  o2 = [l for l in pdb_6bcc.splitlines(True) if l[12:26] == ' O2  EZL A 302']
+  assert len(o2) == 1
+  h, description, log = run('tst_reduce2_metal_nh_6bcc_gd_o2',
+    pdb_6bcc.replace(zn[0], gd).replace(o2[0],
+      o2[0][:54] + '  0.00' + o2[0][60:]))
+  assert h_on(h, 302, 'N1') == ['HN1'], h_on(h, 302, 'N1')
   h, description, log = run('tst_reduce2_metal_nh_6gcy', pdb_6gcy)
   assert h_on(h, 302, 'NAZ') == [], h_on(h, 302, 'NAZ')
 
