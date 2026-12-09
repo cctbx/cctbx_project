@@ -183,6 +183,7 @@ class electron_distribution(dict):
     self.first_i_seqs=[]
     self.frozen_bonds=[]
     self._macrocycle_n=set() # ring N a metal-bound macrocycle keeps N-
+    self._ring_atoms=set() # atoms in a ring
     self._bonds_by_i_seq=None # get_bonds_containing_i_seq()
     if log is None:
       self.logger = sys.stdout
@@ -637,6 +638,11 @@ class electron_distribution(dict):
         print(self.properties.get_lone_pairs(atom1.element))
         print(self.properties.get_lone_pairs(atom2.element))
         print(self[lone_pair.i_seq], self[other.i_seq])
+      # a ring N with a double bond takes no second one
+      if (lone_pair.element.strip()=='N' and
+          lone_pair.i_seq in self._ring_atoms):
+        for bond in self.get_bonds_containing_i_seq(lone_pair.i_seq):
+          if self[bond]>1 and other.i_seq not in bond: return False
       if self[other.i_seq]>0:
         return True
       return False
@@ -818,34 +824,33 @@ class electron_distribution(dict):
     if (i_seq, j_seq) in self: return self[(i_seq, j_seq)]
     return self[(j_seq, i_seq)]
 
-  def _ring_nitrogen_takes_double_bond(self, cycle, verbose=False,
-                                       ring=True):
+  def _takes_double_bond(self, i_seq):
+    # An N of three sigma bonds and no double bond can take one and be N+.
+    # An imine N bound to a metal also has three bonds, but no lone pair.
+    if self.atoms[i_seq].element.strip()!='N' or self[i_seq]!=0:
+      return False
+    bonds = self.get_bonds_containing_i_seq(i_seq)
+    if len(bonds)!=3: return False
+    for bond in bonds:
+      if self[bond]>1: return False
+    return True
+
+  def _ring_nitrogen_takes_double_bond(self, cycle, verbose=False):
     # A ring left with one unpaired electron (imidazolium, pyridinium): a
     # ring N with three sigma bonds, frozen above as pyrrole-like with its
     # lone pair in the ring, takes a double bond instead and is N+. The
     # path from the unpaired electron to that N along the ring alternates
     # single, double, ..., single bonds; every bond on it changes order so
-    # that the double bonds move up to the N. With ring=False the bonds are
-    # those of a conjugated system and the N need not be in a ring
-    # (iminium). An N that already has a double bond does not take one: an
-    # imine N bound to a metal also has three bonds.
+    # that the double bonds move up to the N.
     neighbours = {}
     for i_seq, j_seq in cycle:
       neighbours.setdefault(i_seq, []).append(j_seq)
       neighbours.setdefault(j_seq, []).append(i_seq)
     unpaired = [i_seq for i_seq in neighbours if self[i_seq]==1]
     if len(unpaired)!=1: return False
-    def _takes_double_bond(i_seq):
-      if self.atoms[i_seq].element.strip()!='N' or self[i_seq]!=0:
-        return False
-      bonds = self.get_bonds_containing_i_seq(i_seq)
-      if len(bonds)!=3: return False
-      for bond in bonds:
-        if self[bond]>1: return False
-      return True
     # without an N to take the bond there is no path, and the search below
     # would visit every alternating path of the system
-    if not [i_seq for i_seq in neighbours if _takes_double_bond(i_seq)]:
+    if not [i_seq for i_seq in neighbours if self._takes_double_bond(i_seq)]:
       return False
     def _find_path(path):
       i_seq = path[-1]
@@ -856,8 +861,8 @@ class electron_distribution(dict):
         if j_seq in path: continue
         if self._bond_electrons(i_seq, j_seq)!=order: continue
         if single:
-          if (_takes_double_bond(j_seq) and
-              (self._is_bond_frozen(i_seq, j_seq) or not ring)):
+          if (self._takes_double_bond(j_seq) and
+              self._is_bond_frozen(i_seq, j_seq)):
             return path+[j_seq]
           if self[j_seq]!=0: continue
         rc = _find_path(path+[j_seq])
@@ -876,35 +881,111 @@ class electron_distribution(dict):
                                               ))
     return True
 
+  def _cation_matching(self, sub):
+    # The matching of a conjugated system (sub) with the N that can take a
+    # double bond and be N+: an N of three sigma bonds next to the system
+    # (iminium, pyridinium), and outside a ring an N between two N, which
+    # pairs a second time (azide). An atom with an electron pairs before
+    # anything else, so an N+ takes an electron that would be left. Then a
+    # double bond in a ring counts 4 and an N+ -3 (0 on an N with an O-): a
+    # system that pairs completely is two cations when that gives two more
+    # double bonds in rings, not one (the rings of paraquat are aromatic
+    # with an N+ in each, not with a double bond between them). Returns the
+    # matching when it has an N+.
+    import networkx as nx
+    nodes = {}
+    for node in sorted(sub.nodes):
+      nodes.setdefault(node[0], []).append(node)
+    i_seqs = set(nodes)
+    g = nx.Graph()
+    g.add_edges_from(sub.edges)
+    conjugating = set(i_seqs) # with the N that can take a double bond
+    oxides = set()
+    for i_seq in sorted(i_seqs):
+      bonds = self.get_bonds_containing_i_seq(i_seq)
+      between_n = [bond for bond in bonds
+                   if self.atoms[bond[0]].element.strip()=='N' and
+                      self.atoms[bond[1]].element.strip()=='N']
+      if (len(bonds)==2 and len(between_n)==2 and
+          i_seq not in self._ring_atoms):
+        for bond in bonds:
+          for j_seq in bond:
+            if j_seq==i_seq or j_seq not in i_seqs: continue
+            for node in nodes[j_seq]:
+              g.add_edge((i_seq, -1), node)
+      for bond in bonds:
+        for j_seq in bond:
+          if j_seq in i_seqs or not self._takes_double_bond(j_seq): continue
+          conjugating.add(j_seq)
+          for node in nodes[i_seq]:
+            g.add_edge((j_seq, -1), node)
+          for neighbour in self.get_bonds_containing_i_seq(j_seq):
+            for k_seq in neighbour:
+              if (self.atoms[k_seq].element.strip()=='O' and
+                  self[k_seq]==1 and
+                  len(self.get_bonds_containing_i_seq(k_seq))==1):
+                oxides.add(j_seq)
+    if g.number_of_nodes()==sub.number_of_nodes(): return None
+    rings = nx.Graph()
+    for i_seq in sorted(conjugating):
+      for bond in self.get_bonds_containing_i_seq(i_seq):
+        if bond[0] in conjugating and bond[1] in conjugating:
+          rings.add_edge(bond[0], bond[1])
+    chain = set()
+    for i_seq, j_seq in nx.bridges(rings):
+      chain.add((i_seq, j_seq))
+      chain.add((j_seq, i_seq))
+    big = 100*g.number_of_nodes()
+    for node_i, node_j, data in g.edges(data=True):
+      weight = 2*big
+      if node_i[1]==-1 or node_j[1]==-1:
+        weight = big
+        if node_i[0] not in oxides and node_j[0] not in oxides: weight -= 3
+      if (node_i[0], node_j[0]) not in chain: weight += 4
+      data['weight'] = weight
+    matching = nx.max_weight_matching(g)
+    for node_i, node_j in matching:
+      if node_i[1]==-1 or node_j[1]==-1: return matching
+    return None
+
   def _pair_free_electrons(self, verbose=False):
     # The double bonds of each conjugated system (atoms with an electron
     # left, joined by bonds) are a maximum matching of its atoms, C-C bonds
     # preferred. Four N of one macrocycle bound to one metal (porphyrin,
     # chlorin: one biconnected block holds all four) keep two N- when every
     # atom would pair: the bond graph alone does not tell that dianion from
-    # the neutral macrocycle. One electron left in a system goes to an N of
-    # three sigma bonds when a path of alternating bonds leads there.
+    # the neutral macrocycle. An N that can take a double bond is N+ where
+    # _cation_matching finds it.
     import networkx as nx
     from itertools import combinations
     bonds = [b for b in self.generate_bond_i_seqs() if b in self]
+    # a node is (i_seq, k), one for each electron the atom has left: the C
+    # in the middle of an allene pairs twice. A ring atom is one node: with
+    # two electrons it has lost an H.
     g = nx.Graph()
     for i_seq, j_seq in bonds:
       if self[i_seq]>0 and self[j_seq]>0:
         weight = 1
         if self._is_c_c_bond(i_seq, j_seq): weight = 2
-        g.add_edge(i_seq, j_seq, weight=weight)
+        n_i = self[i_seq]
+        if i_seq in self._ring_atoms: n_i = 1
+        n_j = self[j_seq]
+        if j_seq in self._ring_atoms: n_j = 1
+        for k in range(n_i):
+          for l in range(n_j):
+            g.add_edge((i_seq, k), (j_seq, l), weight=weight)
     for component in sorted(nx.connected_components(g), key=min):
       sub = g.subgraph(component)
       matching = nx.max_weight_matching(sub, maxcardinality=True)
+      done = False
       if 2*len(matching)==len(component):
         on_metal = {}
-        for i_seq in sorted(component):
-          if self.atoms[i_seq].element.strip()!='N': continue
-          for bond in self.get_bonds_containing_i_seq(i_seq):
+        for node in sorted(component):
+          if self.atoms[node[0]].element.strip()!='N': continue
+          for bond in self.get_bonds_containing_i_seq(node[0]):
             for j_seq in bond:
               if self.properties.is_metal(self.atoms[j_seq].element):
-                on_metal.setdefault(j_seq, []).append(i_seq)
-        done = False
+                on_metal.setdefault(j_seq, []).append(node)
         for metal, ring_n in sorted(on_metal.items()):
           if len(ring_n)!=4: continue
           in_one_block = False
@@ -917,20 +998,21 @@ class electron_distribution(dict):
             m = nx.max_weight_matching(h, maxcardinality=True)
             if 2*len(m)==len(component)-2:
               matching = m
-              self._macrocycle_n.update(pair)
+              self._macrocycle_n.update(node[0] for node in pair)
               done = True
               break
           if done: break
-      for i_seq, j_seq in sorted(matching):
+      # with two electrons left, one may belong to an O- (a phenolate is
+      # paired as C=O): the system is left to its rings
+      if not done and len(component)-2*len(matching)<=1:
+        with_cations = self._cation_matching(sub)
+        if with_cations is not None: matching = with_cations
+      for node_i, node_j in sorted(matching):
+        i_seq = node_i[0]
+        j_seq = node_j[0]
         self._add_electron_to_bond((i_seq, j_seq))
         if verbose: print('double: %s-%s' % (self.atoms[i_seq].quote(),
                                              self.atoms[j_seq].quote()))
-      left = [i_seq for i_seq in component if self[i_seq]>0]
-      if len(left)==1:
-        touching = [b for b in bonds
-                    if b[0] in component or b[1] in component]
-        self._ring_nitrogen_takes_double_bond(touching, verbose=verbose,
-                                              ring=False)
 
   def _resolve_ring(self, cycle, verbose=False):
     # A ring still left with an electron: a ring N takes it
@@ -991,6 +1073,7 @@ class electron_distribution(dict):
     for k, cb in enumerate(cycle_bases):
       for i_seq in cb:
         rings_of_atom.setdefault(i_seq, set()).add(k)
+    self._ring_atoms = set(rings_of_atom)
     ring_edges = [[] for cb in cycle_bases]
     for e in g.edges:
       for k in rings_of_atom.get(e[0], set()) & rings_of_atom.get(e[1], set()):

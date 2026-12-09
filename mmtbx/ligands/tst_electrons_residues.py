@@ -31,7 +31,15 @@ quaterpyridine on Cu(II) has no charged N (+2). A HIS without HD1 and
 HE2 is -1 on a ring N, +1 with a Zn on either ring N and +3 with a Zn on
 each. An electron left in a conjugated system goes to an N of three sigma
 bonds also outside a ring: AI0 (GeoStd), an iminium on a quinolinolate, is
-N07+ and O08-.
+N07+ and O08-. A system that pairs completely is two cations when its
+rings are aromatic that way: paraquat (KHJ) is N+ in each ring, and 4PO,
+a pyridine N-oxide with a nitrone, is N+ O- twice; two fused pyrazoles
+(4KA) stay neutral, and with two electrons left a system gets no second
+N+ (801, an amidinium with a phenolate, is 0). The azide of AZH, with
+an H on its end N, is N+ in the middle; the tetrazolate YIP keeps its
+electron on a ring N; two allenes joined by a single bond have no charged
+atom, while a ring C without its H (PHE without HZ) keeps the electron
+(KHJ, 4PO, 4KA, 801, AZH and YIP in GeoStd ideal coordinates).
 """
 from __future__ import absolute_import, division, print_function
 import random
@@ -654,6 +662,169 @@ HETATM   34  H15 AI0 A   1      12.668  13.095  17.301  1.00 20.00           H
 HETATM   35  O01 AI0 A   1      13.278  13.695  16.855  1.00 20.00           O
 """
 
+pdb_4po = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  4PO A   1      11.811  14.320  16.282  1.00 20.00           C
+HETATM    2  N1  4PO A   1      13.481  15.575  14.937  1.00 20.00           N
+HETATM    3  O1  4PO A   1      13.688  16.804  14.780  1.00 20.00           O
+HETATM    4  C2  4PO A   1      11.773  14.242  13.761  1.00 20.00           C
+HETATM    5  N2  4PO A   1      18.642  15.150  14.870  1.00 20.00           N
+HETATM    6  O2  4PO A   1      19.907  15.253  14.824  1.00 20.00           O
+HETATM    7  C3  4PO A   1      11.121  16.324  14.974  1.00 20.00           C
+HETATM    8  C4  4PO A   1      12.034  15.108  14.992  1.00 20.00           C
+HETATM    9  C5  4PO A   1      14.423  14.683  15.031  1.00 20.00           C
+HETATM   10  C6  4PO A   1      15.842  14.926  14.970  1.00 20.00           C
+HETATM   11  C7  4PO A   1      16.478  16.157  14.764  1.00 20.00           C
+HETATM   12  C8  4PO A   1      17.849  16.237  14.719  1.00 20.00           C
+HETATM   13  C9  4PO A   1      18.052  13.946  15.073  1.00 20.00           C
+HETATM   14  C10 4PO A   1      16.689  13.820  15.124  1.00 20.00           C
+HETATM   15  H1  4PO A   1      12.065  14.918  17.158  1.00 20.00           H
+HETATM   16  H1A 4PO A   1      10.758  14.049  16.354  1.00 20.00           H
+HETATM   17  H1B 4PO A   1      12.387  13.396  16.317  1.00 20.00           H
+HETATM   18  H2  4PO A   1      10.726  13.937  13.750  1.00 20.00           H
+HETATM   19  H2A 4PO A   1      11.971  14.796  12.842  1.00 20.00           H
+HETATM   20  H2B 4PO A   1      12.381  13.338  13.754  1.00 20.00           H
+HETATM   21  H3  4PO A   1      11.276  16.973  15.835  1.00 20.00           H
+HETATM   22  H3A 4PO A   1      11.229  16.916  14.067  1.00 20.00           H
+HETATM   23  H3B 4PO A   1      10.093  15.962  15.013  1.00 20.00           H
+HETATM   24  H5  4PO A   1      14.102  13.661  15.165  1.00 20.00           H
+HETATM   25  H7  4PO A   1      15.919  17.068  14.632  1.00 20.00           H
+HETATM   26  H8  4PO A   1      18.369  17.169  14.558  1.00 20.00           H
+HETATM   27  H9  4PO A   1      18.725  13.111  15.190  1.00 20.00           H
+HETATM   28  H10 4PO A   1      16.282  12.831  15.290  1.00 20.00           H
+"""
+
+pdb_4ka = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  4KA A   1      15.273  14.158  14.998  1.00 20.00           C
+HETATM    2  C2  4KA A   1      15.842  15.439  14.950  1.00 20.00           C
+HETATM    3  N3  4KA A   1      13.633  15.658  14.886  1.00 20.00           N
+HETATM    4  N4  4KA A   1      14.808  16.313  14.886  1.00 20.00           N
+HETATM    5  C5  4KA A   1      13.862  14.368  14.954  1.00 20.00           C
+HETATM    6  N6  4KA A   1      17.331  13.891  15.067  1.00 20.00           N
+HETATM    7  N7  4KA A   1      16.201  13.203  15.070  1.00 20.00           N
+HETATM    8  C8  4KA A   1      17.208  15.238  14.998  1.00 20.00           C
+HETATM    9  C9  4KA A   1      12.767  13.362  14.974  1.00 20.00           C
+HETATM   10  H1  4KA A   1      14.820  17.316  14.828  1.00 20.00           H
+HETATM   11  H2  4KA A   1      18.207  13.395  15.119  1.00 20.00           H
+HETATM   12  H3  4KA A   1      18.063  15.890  14.988  1.00 20.00           H
+HETATM   13  H4  4KA A   1      12.812  12.751  15.877  1.00 20.00           H
+HETATM   14  H5  4KA A   1      11.793  13.846  14.940  1.00 20.00           H
+HETATM   15  H6  4KA A   1      12.841  12.684  14.123  1.00 20.00           H
+"""
+
+pdb_801 = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  801 A   1      18.215  15.283  15.039  1.00 20.00           C
+HETATM    2  C2  801 A   1      18.027  13.896  15.191  1.00 20.00           C
+HETATM    3  C3  801 A   1      16.762  13.345  15.244  1.00 20.00           C
+HETATM    4  C4  801 A   1      15.687  14.217  15.131  1.00 20.00           C
+HETATM    5  C5  801 A   1      15.854  15.610  14.974  1.00 20.00           C
+HETATM    6  C6  801 A   1      17.130  16.152  14.931  1.00 20.00           C
+HETATM    7  C7  801 A   1      19.575  15.825  15.002  1.00 20.00           C
+HETATM    8  N1  801 A   1      19.816  17.008  15.520  1.00 20.00           N
+HETATM    9  N2  801 A   1      20.541  15.125  14.452  1.00 20.00           N
+HETATM   10  N3  801 A   1      14.344  14.038  15.135  1.00 20.00           N
+HETATM   11  N4  801 A   1      14.637  16.229  14.883  1.00 20.00           N
+HETATM   12  C8  801 A   1      13.748  15.266  14.985  1.00 20.00           C
+HETATM   13  C1' 801 A   1      12.300  15.349  14.960  1.00 20.00           C
+HETATM   14  N2' 801 A   1      11.689  14.164  15.086  1.00 20.00           N
+HETATM   15  C3' 801 A   1      10.378  14.086  15.081  1.00 20.00           C
+HETATM   16  C4' 801 A   1       9.579  15.231  14.944  1.00 20.00           C
+HETATM   17  C5' 801 A   1      10.175  16.456  14.813  1.00 20.00           C
+HETATM   18  C6' 801 A   1      11.607  16.606  14.814  1.00 20.00           C
+HETATM   19  O6' 801 A   1      12.166  17.720  14.699  1.00 20.00           O
+HETATM   20  HC2 801 A   1      18.882  13.243  15.303  1.00 20.00           H
+HETATM   21  HC3 801 A   1      16.625  12.280  15.375  1.00 20.00           H
+HETATM   22  HC6 801 A   1      17.263  17.217  14.788  1.00 20.00           H
+HETATM   23 HH11 801 A   1      19.116  17.482  16.066  1.00 20.00           H
+HETATM   24 HH12 801 A   1      20.725  17.441  15.469  1.00 20.00           H
+HETATM   25 HH21 801 A   1      21.501  15.432  14.466  1.00 20.00           H
+HETATM   26 HH22 801 A   1      20.338  14.286  13.934  1.00 20.00           H
+HETATM   27  HN3 801 A   1      13.830  13.176  15.232  1.00 20.00           H
+HETATM   28 HC3' 801 A   1       9.934  13.102  15.187  1.00 20.00           H
+HETATM   29 HC4' 801 A   1       8.499  15.137  14.941  1.00 20.00           H
+HETATM   30 HC5' 801 A   1       9.571  17.350  14.705  1.00 20.00           H
+"""
+
+pdb_azh = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  N   AZH A   1      12.492  16.028  15.514  1.00 20.00           N
+HETATM    2  CA  AZH A   1      13.240  14.994  14.824  1.00 20.00           C
+HETATM    3  CB  AZH A   1      14.469  14.457  15.582  1.00 20.00           C
+HETATM    4  CG  AZH A   1      15.472  15.502  16.029  1.00 20.00           C
+HETATM    5  ND  AZH A   1      15.961  16.258  14.846  1.00 20.00           N
+HETATM    6  NE  AZH A   1      17.040  16.312  14.449  1.00 20.00           N
+HETATM    7  NZ  AZH A   1      18.115  16.565  14.055  1.00 20.00           N
+HETATM    8  C   AZH A   1      12.335  13.769  14.543  1.00 20.00           C
+HETATM    9  O   AZH A   1      12.541  13.157  13.478  1.00 20.00           O
+HETATM   10  OX0 AZH A   1      11.514  13.481  15.436  1.00 20.00           O
+HETATM   11  H   AZH A   1      12.153  15.671  16.398  1.00 20.00           H
+HETATM   12  HN2 AZH A   1      13.060  16.843  15.707  1.00 20.00           H
+HETATM   13  HA  AZH A   1      13.577  15.405  13.867  1.00 20.00           H
+HETATM   14 HB1C AZH A   1      14.139  13.971  16.504  1.00 20.00           H
+HETATM   15 HB2C AZH A   1      14.982  13.699  14.987  1.00 20.00           H
+HETATM   16 HG1C AZH A   1      15.014  16.265  16.657  1.00 20.00           H
+HETATM   17 HG2C AZH A   1      16.327  15.071  16.546  1.00 20.00           H
+HETATM   18  HZ  AZH A   1      18.486  15.924  13.343  1.00 20.00           H
+"""
+
+pdb_yip = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C3  YIP A   1      16.772  13.664  15.055  1.00 20.00           C
+HETATM    2  C2  YIP A   1      18.102  14.035  15.045  1.00 20.00           C
+HETATM    3  C14 YIP A   1      18.497  15.366  15.039  1.00 20.00           C
+HETATM    4  C13 YIP A   1      17.507  16.334  15.050  1.00 20.00           C
+HETATM    5  C12 YIP A   1      16.159  15.999  15.068  1.00 20.00           C
+HETATM    6  C4  YIP A   1      15.787  14.656  15.069  1.00 20.00           C
+HETATM    7  O5  YIP A   1      14.517  14.217  15.083  1.00 20.00           O
+HETATM    8  C6  YIP A   1      13.458  15.172  15.039  1.00 20.00           C
+HETATM    9  C7  YIP A   1      12.177  14.425  15.012  1.00 20.00           C
+HETATM   10  N11 YIP A   1      11.570  14.017  13.905  1.00 20.00           N
+HETATM   11  N10 YIP A   1      10.495  13.381  14.329  1.00 20.00           N
+HETATM   12  N9  YIP A   1      10.456  13.404  15.630  1.00 20.00           N
+HETATM   13  N8  YIP A   1      11.501  14.059  16.095  1.00 20.00           N
+HETATM   14 CL1  YIP A   1      19.315  12.794  15.029  1.00 20.00          CL
+HETATM   15  H13 YIP A   1      17.787  17.380  15.044  1.00 20.00           H
+HETATM   16  H12 YIP A   1      15.425  16.791  15.075  1.00 20.00           H
+HETATM   17  H14 YIP A   1      19.544  15.635  15.027  1.00 20.00           H
+HETATM   18  H3  YIP A   1      16.483  12.620  15.056  1.00 20.00           H
+HETATM   19 H61C YIP A   1      13.497  15.824  15.916  1.00 20.00           H
+HETATM   20 H62C YIP A   1      13.549  15.795  14.144  1.00 20.00           H
+"""
+
+pdb_khj = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C14 KHJ A   1      19.954  15.010  15.098  1.00 20.00           C
+HETATM    2  N2  KHJ A   1      18.487  14.991  15.087  1.00 20.00           N
+HETATM    3  C12 KHJ A   1      17.828  16.104  14.740  1.00 20.00           C
+HETATM    4  C8  KHJ A   1      16.456  16.139  14.741  1.00 20.00           C
+HETATM    5  C4  KHJ A   1      15.740  15.001  15.101  1.00 20.00           C
+HETATM    6  C6  KHJ A   1      16.450  13.859  15.452  1.00 20.00           C
+HETATM    7  C10 KHJ A   1      17.825  13.884  15.439  1.00 20.00           C
+HETATM    8  C3  KHJ A   1      14.268  15.009  15.108  1.00 20.00           C
+HETATM    9  C5  KHJ A   1      13.545  13.896  14.689  1.00 20.00           C
+HETATM   10  C9  KHJ A   1      12.172  13.935  14.703  1.00 20.00           C
+HETATM   11  C7  KHJ A   1      13.564  16.130  15.534  1.00 20.00           C
+HETATM   12  C11 KHJ A   1      12.190  16.110  15.530  1.00 20.00           C
+HETATM   13  N1  KHJ A   1      11.521  15.028  15.118  1.00 20.00           N
+HETATM   14  C13 KHJ A   1      10.054  15.048  15.080  1.00 20.00           C
+HETATM   15  H1  KHJ A   1      20.293  15.634  15.921  1.00 20.00           H
+HETATM   16  H2  KHJ A   1      20.323  13.999  15.228  1.00 20.00           H
+HETATM   17  H3  KHJ A   1      20.312  15.411  14.155  1.00 20.00           H
+HETATM   18  H4  KHJ A   1      18.425  16.959  14.462  1.00 20.00           H
+HETATM   19  H5  KHJ A   1      15.964  17.052  14.438  1.00 20.00           H
+HETATM   20  H6  KHJ A   1      15.956  12.948  15.757  1.00 20.00           H
+HETATM   21  H7  KHJ A   1      18.415  13.023  15.712  1.00 20.00           H
+HETATM   22  H8  KHJ A   1      14.031  13.000  14.332  1.00 20.00           H
+HETATM   23  H9  KHJ A   1      11.571  13.099  14.379  1.00 20.00           H
+HETATM   24  H10 KHJ A   1      14.064  17.018  15.893  1.00 20.00           H
+HETATM   25  H11 KHJ A   1      11.605  16.955  15.858  1.00 20.00           H
+HETATM   26  H12 KHJ A   1       9.730  15.318  14.079  1.00 20.00           H
+HETATM   27  H13 KHJ A   1       9.677  14.065  15.341  1.00 20.00           H
+HETATM   28  H14 KHJ A   1       9.688  15.777  15.795  1.00 20.00           H
+"""
+
 pdb_hem = """\
 CRYST1  187.034  187.034  274.861  90.00  90.00  90.00 I 41 2 2
 HETATM    1  NB  HEM A 700      73.398  -9.744  16.450  1.00 14.45           N
@@ -891,6 +1062,73 @@ QPT CU   N1C  single   1.898 0.020
 QPT CU   N1D  single   3.128 0.020
 """
 
+pdb_bsl = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  BSL A   1      12.960  17.269  15.000  1.00 20.00           C
+HETATM    2  C2  BSL A   1      13.615  16.134  15.000  1.00 20.00           C
+HETATM    3  C3  BSL A   1      14.270  15.000  15.000  1.00 20.00           C
+HETATM    4  C4  BSL A   1      15.730  15.000  15.000  1.00 20.00           C
+HETATM    5  C5  BSL A   1      16.385  13.866  15.000  1.00 20.00           C
+HETATM    6  C6  BSL A   1      17.040  12.731  15.000  1.00 20.00           C
+HETATM    7  H11 BSL A   1      12.690  17.737  15.935  1.00 20.00           H
+HETATM    8  H12 BSL A   1      12.690  17.737  14.065  1.00 20.00           H
+HETATM    9  H3  BSL A   1      13.730  14.065  15.000  1.00 20.00           H
+HETATM   10  H4  BSL A   1      16.270  15.935  15.000  1.00 20.00           H
+HETATM   11  H61 BSL A   1      17.310  12.263  15.935  1.00 20.00           H
+HETATM   12  H62 BSL A   1      17.310  12.263  14.065  1.00 20.00           H
+"""
+
+cif_bsl = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+BSL BSL "hexa-1,2,4,5-tetraene" non-polymer 12 6 .
+
+data_comp_BSL
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+BSL C1   C  C2   0
+BSL C2   C  CSP  0
+BSL C3   C  C1   0
+BSL C4   C  C1   0
+BSL C5   C  CSP  0
+BSL C6   C  C2   0
+BSL H11  H  HCH2 0
+BSL H12  H  HCH2 0
+BSL H3   H  HCH1 0
+BSL H4   H  HCH1 0
+BSL H61  H  HCH2 0
+BSL H62  H  HCH2 0
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+BSL C1   C2   double   1.310 0.020
+BSL C2   C3   double   1.310 0.020
+BSL C3   C4   single   1.460 0.020
+BSL C4   C5   double   1.310 0.020
+BSL C5   C6   double   1.310 0.020
+BSL C1   H11  single   1.080 0.020
+BSL C1   H12  single   1.080 0.020
+BSL C3   H3   single   1.080 0.020
+BSL C4   H4   single   1.080 0.020
+BSL C6   H61  single   1.080 0.020
+BSL C6   H62  single   1.080 0.020
+"""
+
 def get_model(text, cif_text=None):
   inp = iotbx.pdb.input(lines=text.splitlines(), source_info=None)
   restraint_objects = None
@@ -1064,6 +1302,61 @@ def test_iminium():
   charged = sorted((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
   assert charged == [("N07", 1), ("O08", -1)], charged
 
+def test_two_cations():
+  """a system that pairs completely is still two cations when that makes
+  its rings aromatic: paraquat (KHJ, GeoStd) is N+ in each ring, not
+  neutral with a double bond between the rings; 4PO (GeoStd), a pyridine
+  N-oxide with a nitrone, is N+ O- twice. One more double bond in a ring
+  is not enough: 4KA (GeoStd), two fused pyrazoles, has no charged atom"""
+  for text, expected in (
+      (pdb_khj, [("N1", 1), ("N2", 1)]),
+      (pdb_4po, [("N1", 1), ("N2", 1), ("O1", -1), ("O2", -1)]),
+      (pdb_4ka, [])):
+    ed = electrons.run(model=get_model(text), return_formal_charges=True)
+    charged = sorted((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
+    assert charged == expected, charged
+  # two electrons left: 801 (GeoStd), an amidinium with a phenolate, is one
+  # N+ and one C- (the phenolate, paired as C=O), not two N+
+  ed = electrons.run(model=get_model(pdb_801), return_formal_charges=True)
+  charged = sorted((a.element.strip(), -e) for a, e in ed.get_charged_atoms())
+  assert charged == [("C", -1), ("N", 1)], charged
+
+def test_azide():
+  """three N in a row outside a ring, one electron on each (the azide of
+  AZH, GeoStd, with its H on the end N): the middle N takes both double
+  bonds and is N+"""
+  ed = electrons.run(model=get_model(pdb_azh), return_formal_charges=True)
+  charged = sorted((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
+  assert charged == [("NE", 1), ("OX0", -1)], charged
+
+def test_azolate():
+  """the electron left on a ring N stays there: a ring N next to it takes no
+  second double bond (YIP, GeoStd, a tetrazolate, is -1 on a ring N)"""
+  ed = electrons.run(model=get_model(pdb_yip), return_formal_charges=True)
+  charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
+  assert len(charged) == 1, charged
+  assert charged[0][0] in ("N8", "N9", "N10", "N11"), charged
+  assert charged[0][1] == -1, charged
+
+def test_allene():
+  """a C with two electrons left takes two double bonds outside a ring:
+  two allenes joined by a single bond (bonds from their own restraints)
+  have no charged atom. In a ring that C has lost its H and keeps the
+  electron: PHE without HZ is -1 on CZ"""
+  ed = electrons.run(model=get_model(pdb_bsl, cif_bsl),
+                     return_formal_charges=True)
+  charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
+  assert charged == [], charged
+  lines = []
+  for l in pdb_amino_acids.splitlines():
+    if l.startswith("CRYST1") or (l[17:20] == "PHE" and
+                                  l[12:16].strip() != "HZ"):
+      lines.append(l)
+  ed = electrons.run(model=get_model("\n".join(lines) + "\n"),
+                     return_formal_charges=True)
+  charged = sorted((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
+  assert charged == [("CZ", -1), ("N", 1), ("OXT", -1)], charged
+
 if __name__ == "__main__":
   test_amino_acids()
   test_nadp()
@@ -1073,4 +1366,8 @@ if __name__ == "__main__":
   test_metal_macrocycle()
   test_his_anion()
   test_iminium()
+  test_two_cations()
+  test_azide()
+  test_azolate()
+  test_allene()
   print("OK")
