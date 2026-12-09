@@ -21,7 +21,7 @@ jobs:
     uses: ./.github/workflows/build_and_test.yml
     with:
       unix: >-
-        [{"os": "ubuntu-latest", "nproc": 6, "name": "linux"},
-         {"os": "macos-latest", "nproc": 6, "name": "macos"}]
+        [{"os": "ubuntu-latest", "nproc": 6, "name": "linux_default"},
+         {"os": "macos-latest", "nproc": 6, "name": "macos_default"}]
       windows: >-
-        [{"os": "windows-latest", "nproc": 6, "name": "windows"}]
+        [{"os": "windows-latest", "nproc": 6, "name": "windows_default"}]
