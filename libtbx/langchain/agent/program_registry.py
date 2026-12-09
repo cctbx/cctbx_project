@@ -765,6 +765,17 @@ class ProgramRegistry:
                             "only defined flags allowed)"
                             % (key, program_name))
                         continue
+                    # A word the program does not take alone ("labels"
+                    # for phenix.refine; ambiguous_bare_parameters in
+                    # programs.yaml) is not passed on.
+                    _ambiguous = prog.get("ambiguous_bare_parameters")
+                    if isinstance(_ambiguous, (list, tuple)) and \
+                            str(key).lower() in [
+                                str(w).lower() for w in _ambiguous]:
+                        log("AMBIGUOUS: Skipping '%s' for %s (not a "
+                            "parameter the program takes alone)"
+                            % (key, program_name))
+                        continue
                     # Allow known short PHIL names (nproc, twin_law, etc.) that
                     # are not program-specific and don't need to be in strategy_flags.
                     if key in KNOWN_PHIL_SHORT_NAMES or '=' in key:

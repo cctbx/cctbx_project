@@ -2380,6 +2380,16 @@ def main():
                        "tst_obs_labels_auto_fill",
                        False, 0))
 
+    # --- phenix.refine never gets a bare "labels=" ---
+    try:
+        from tests.tst_refine_bare_labels import run_all_tests as run_refine_bare_labels_tests
+        success, elapsed = run_test_module(
+            "tst_refine_bare_labels", run_refine_bare_labels_tests, args.verbose)
+        results.append(("refine bare labels", "tst_refine_bare_labels", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_refine_bare_labels: {e}")
+        results.append(("refine bare labels", "tst_refine_bare_labels", False, 0))
+
     # --- R-free-flags-missing auto-recovery (force_retry) ---
     try:
         from tests.tst_rfree_flags_missing import run_all_tests as run_rfree_missing_tests

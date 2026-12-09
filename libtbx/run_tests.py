@@ -72,6 +72,7 @@ try:
     assert PromptTemplate is not None
     tst_list_base += [
       "$D/langchain/tests/tst_langchain_tools.py",
+      "$D/langchain/tests/tst_refine_bare_labels.py",
       "$D/langchain/tests/tst_v112_13_fixes.py",
       "$D/langchain/tests/tst_perceive_stop_checks.py",
       "$D/langchain/tests/tst_audit_fixes.py",

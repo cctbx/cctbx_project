@@ -1267,6 +1267,17 @@ phenix.refine:
   stop_directive_patterns:
     - 'refine'
 
+  # Words that phenix.refine does not take alone as a parameter:
+  # "labels=..." matches several of its parameters and stops it
+  # ("Sorry: Ambiguous parameter definition").  Such a bare setting is
+  # not added to a phenix.refine command from the advice text, not
+  # passed on from a strategy, and removed from a command like any
+  # other bare word that is not one of the program's settings (a value
+  # that looks like a file name is kept, as for those).  A dotted path
+  # (xray_data.labels=...) is not affected.
+  # agent/command_postprocessor.py (ambiguous_bare_parameters) reads this.
+  ambiguous_bare_parameters: [labels]
+
   inputs:
     required:
       model:

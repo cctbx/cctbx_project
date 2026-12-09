@@ -516,6 +516,29 @@ def _is_placeholder_value(val):
   return any(p in v for p in _PLACEHOLDER_PATTERNS)
 
 
+def ambiguous_bare_parameters(program_def):
+  """
+  The words a program does not take alone as a parameter.
+
+  Parameters
+  ----------
+  program_def : dict or None
+    The program's entry in programs.yaml.
+
+  Returns
+  -------
+  frozenset of str
+    ambiguous_bare_parameters of the entry, lower case
+    (phenix.refine: "labels"); empty when there is none.
+  """
+  if not isinstance(program_def, dict):
+    return frozenset()
+  words = program_def.get('ambiguous_bare_parameters')
+  if not isinstance(words, (list, tuple)):
+    return frozenset()
+  return frozenset(w.lower() for w in words if isinstance(w, str))
+
+
 def _load_prog_allowlist(program_name):
   """Load strategy_flags allowlist for a program.
 
@@ -597,6 +620,10 @@ def _load_prog_allowlist(program_name):
             allowlist.add(sfkey.lower())
         else:
           allowlist.add(sfkey.lower())
+      # A word the program does not take alone is never a valid bare
+      # parameter, also when it is the last word of a flag (refine's
+      # obs_labels writes xray_data.labels).
+      allowlist -= ambiguous_bare_parameters(prog_def)
       return allowlist, strategy_flags
   except Exception:
     pass
