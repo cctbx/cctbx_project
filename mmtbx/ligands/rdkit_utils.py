@@ -1004,7 +1004,8 @@ def read_chemical_component_filename(filename, xyz_label=None, verbose=False):
 # until a caller clears the dictionary (reduce2: at the start of a run)
 ccd_read_errors = {}
 
-def get_molecule_from_resname(resname):
+def get_molecule_from_resname(resname, out=None):
+  # out: stream for the message of an entry that cannot be read (None: stdout)
   import os
   from mmtbx.chemical_components import get_cif_filename
   filename = get_cif_filename(resname)
@@ -1013,7 +1014,7 @@ def get_molecule_from_resname(resname):
     molecule = read_chemical_component_filename(filename)
   except Exception as e:
     if resname not in ccd_read_errors:
-      print('Could not read CCD entry %s: %s' % (resname, e))
+      print('Could not read CCD entry %s: %s' % (resname, e), file=out)
     ccd_read_errors[resname] = str(e).strip()
     return None
   return molecule
