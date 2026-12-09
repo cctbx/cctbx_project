@@ -417,6 +417,8 @@ def _validate_programs(data):
         'fixes',                # Program-specific fix definitions (pdbtools)
         # MR routing (agent/mr_routing.py, phenix.voyager.picard)
         'routing_enabled',      # Rollback switch for routing MR to picard
+        'phaser_setting_aliases',  # Phaser setting names for picard's
+        'label_settings',       # Settings that are lists of column labels
         'advice_routing',       # Word windows of the advice reading
         'strict_strategy_flags',  # Only the listed strategy_flags reach it
     }

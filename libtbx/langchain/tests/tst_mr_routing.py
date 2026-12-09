@@ -871,6 +871,177 @@ def test_phaser_settings_follow_routing():
   assert_equal(mr_routing.picard_carries(), set(["obs_labels", "nproc"]))
 
 
+def test_labels_written_for_phaser_reach_picard():
+  """A live run (2026-12-09) with "Use the data labels IOBS,SIGIOBS" in
+  the advice: the directive extraction wrote the labels as "labels"
+  under phenix.phaser.  "labels" is a name for picard's obs_labels
+  (phaser_setting_aliases in programs.yaml): picard still runs and gets
+  the labels.  The directives and the texts are those of that run."""
+  raw = ("User instructions:\nSolve the structure by molecular "
+         "replacement with the beta and blip models. Use the data labels "
+         "IOBS,SIGIOBS.")
+  rewritten = (
+    "3. **Primary Goal**: Solve the structure by molecular replacement "
+    "using two search models, beta (\u03b2-lactamase) and blip (BLIP, the "
+    "\u03b2-lactamase inhibitor protein).\n"
+    "   - Place both components of the complex, for example with "
+    "phenix.phaser searching for beta and then blip.\n\n"
+    "5. **Program Parameters**:\n   labels=IOBS,SIGIOBS\n")
+  directives = {
+    "program_settings": {"phenix.phaser": {"labels": "IOBS,SIGIOBS"}},
+    "workflow_preferences": {"use_molecular_replacement": True},
+    "constraints": [
+      "Use data labels IOBS,SIGIOBS for the reflection data",
+      "Use both the beta and blip models as search models in molecular "
+      "replacement"]}
+  cap = {"client_capabilities": ["voyager_mr"], "raw_user_advice": raw}
+  state, valid = _run_pipeline(cap, user_advice=rewritten,
+                               directives=directives)
+  cmd = state["command"]
+  assert_true(cmd.startswith("phenix.voyager.picard "), cmd)
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS", cmd)
+  assert_in("beta_processed.pdb", cmd)
+  assert_in("blip_processed.pdb", cmd)
+  # a client that cannot run picard gets Phaser, as before
+  state, valid = _run_pipeline({"raw_user_advice": raw},
+                               user_advice=rewritten, directives=directives)
+  assert_true(state["command"].startswith("phenix.phaser "),
+              state["command"])
+  assert_not_in("phasertng", state["command"])
+  # the names
+  assert_equal(mr_routing.picard_setting_name("labels"), "obs_labels")
+  assert_equal(mr_routing.picard_setting_name("obs_labels"), "obs_labels")
+  assert_equal(mr_routing.picard_setting_name("component_copies"),
+               "component_copies")
+  assert_false(mr_routing.phaser_requested({"directives": directives}))
+  # with a setting picard does not take beside the labels: Phaser
+  both = {"program_settings": {PHASER: {"labels": "I,SIGI",
+                                        "component_copies": 2}}}
+  assert_true(mr_routing.phaser_requested({"directives": both}))
+  # the setting under picard's own name is kept ahead of the alias
+  f = mr_routing.phaser_settings_for_picard
+  assert_equal(f({"labels": "A,SIGA"}), {"obs_labels": "A,SIGA"})
+  for settings in ({"labels": "A,SIGA", "obs_labels": "B,SIGB"},
+                   {"obs_labels": "B,SIGB", "labels": "A,SIGA"}):
+    assert_equal(f(settings), {"obs_labels": "B,SIGB"})
+  assert_equal(f({"component_copies": 2, "nproc": 4}), {"nproc": 4})
+  assert_equal(f(None), {})
+  # labels written as a list are one argument; a value that is not
+  # labels is left out (picard then chooses the array itself)
+  assert_equal(f({"labels": ["IOBS", "SIGIOBS"]}),
+               {"obs_labels": "IOBS,SIGIOBS"})
+  assert_equal(f({"labels": " I,SIGI "}), {"obs_labels": "I,SIGI"})
+  # one argument whatever the spacing; labels as iotbx writes them
+  for value in ("IOBS, SIGIOBS", ["IOBS, SIGIOBS"], "IOBS SIGIOBS",
+                ["IOBS ", " SIGIOBS"], "IOBS,\nSIGIOBS", ["IOBS", "", "SIGIOBS"]):
+    assert_equal(f({"labels": value}), {"obs_labels": "IOBS,SIGIOBS"}, value)
+  assert_equal(f({"labels": "I-obs(+),SIGI-obs(+),I-obs(-),SIGI-obs(-)"}),
+               {"obs_labels": "I-obs(+),SIGI-obs(+),I-obs(-),SIGI-obs(-)"})
+  assert_equal(f({"labels": "F_meas_au,F_meas_sigma_au"}),
+               {"obs_labels": "F_meas_au,F_meas_sigma_au"})
+  # anything that is not labels is left out: no second argument, no
+  # quote reaches the command
+  for bad in ([], ["I", 3], [["I", "SIGI"]], {"a": 1}, 7, None, "", "  ",
+              ",", b"I,SIGI", "IOBS,SIGIOBS phaser.search_copies=2",
+              "IOBS,'SIGIOBS", 'I"OBS', "I;rm", "labels=I", "I,SIGI\\"):
+    assert_equal(f({"labels": bad}), {}, bad)
+  # the YAML check knows the two fields
+  from agent.yaml_tools import _validate_programs
+  from knowledge.yaml_loader import get_program
+  entry = get_program(PICARD)
+  assert_equal(entry["phaser_setting_aliases"], {"labels": "obs_labels"})
+  assert_equal(list(entry["label_settings"]), ["obs_labels"])
+  for level, message in _validate_programs({PICARD: entry}):
+    assert_not_in("phaser_setting_aliases", message)
+    assert_not_in("label_settings", message)
+  assert_equal(f({"labels": None, "obs_labels": "B,SIGB"}),
+               {"obs_labels": "B,SIGB"})
+  # also a value that is not a string: a user's null stays ahead of the
+  # other name and of a plan's value
+  assert_equal(f({"labels": "A,SIGA", "obs_labels": None}),
+               {"obs_labels": None})
+  assert_equal(f({"obs_labels": None, "nproc": None}),
+               {"obs_labels": None, "nproc": None})
+  from knowledge.plan_schema import merge_directives as _merge
+  merged, warnings = _merge(
+    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"},
+                          PICARD: {"obs_labels": "PLAN,SIGPLAN"}}},
+    {"program_settings": {PHASER: {"obs_labels": None}}})
+  state, valid = _run_pipeline(cap, directives=merged)
+  assert_not_in("PLAN,SIGPLAN", state["command"])
+  # a value under picard's own name is passed as it is, as before:
+  # custom labels select their array
+  for own in ("I[obs],SIGI[obs]", "I:1,SIGI:1", "I?,SIGI?", "FB,SIGFB"):
+    assert_equal(f({"obs_labels": own}), {"obs_labels": own})
+    assert_equal(f({"labels": "A,SIGA", "obs_labels": own}),
+                 {"obs_labels": own})
+    state, valid = _run_pipeline(cap, directives={"program_settings": {
+      PHASER: {"obs_labels": own}}})
+    assert_in("phasertng.labin.labels=%s " % own, state["command"] + " ")
+  # and through directive validation, which moves a picard setting to
+  # Phaser's
+  from agent.directive_extractor import validate_directives
+  d = validate_directives({"program_settings": {
+    PICARD: {"obs_labels": "I[obs],SIGI[obs]"}}})
+  state, valid = _run_pipeline(cap, directives=d)
+  assert_in("phasertng.labin.labels=I[obs],SIGI[obs] ",
+            state["command"] + " ")
+  # brackets and colons under the other name too
+  assert_equal(f({"labels": ["I[obs]", "SIGI[obs]"]}),
+               {"obs_labels": "I[obs],SIGI[obs]"})
+  assert_equal(f({"labels": "I:1, SIGI:1"}), {"obs_labels": "I:1,SIGI:1"})
+  listed = {"program_settings": {PHASER: {"labels": ["IOBS", "SIGIOBS"]}}}
+  state, valid = _run_pipeline(cap, directives=listed)
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS ", state["command"] + " ")
+  assert_not_in("[", state["command"])
+  spaced = {"program_settings": {PHASER: {"labels": "IOBS, SIGIOBS"}}}
+  state, valid = _run_pipeline(cap, directives=spaced)
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS ", state["command"] + " ")
+  assert_equal(state["command"].count("SIGIOBS"), 1)
+  state, valid = _run_pipeline(cap, directives={"program_settings": {
+    PHASER: {"labels": {"a": 1}}}})
+  assert_true(state["command"].startswith("phenix.voyager.picard "),
+              state["command"])
+  assert_not_in("labin", state["command"])
+  # the user's own picard setting is ahead of both
+  state, valid = _run_pipeline(cap, directives={"program_settings": {
+    PHASER: {"labels": "A,SIGA"}, PICARD: {"obs_labels": "C,SIGC"}}})
+  assert_in("phasertng.labin.labels=C,SIGC", state["command"])
+  assert_not_in("A,SIGA", state["command"])
+  # a plan stage's labels for picard give way to the user's "labels"
+  from knowledge.plan_schema import merge_directives
+  merged, warnings = merge_directives(
+    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"},
+                          PICARD: {"obs_labels": "PLAN,SIGPLAN"}}},
+    directives)
+  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
+               "IOBS,SIGIOBS")
+  state, valid = _run_pipeline(cap, directives=merged)
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS", state["command"])
+  assert_not_in("PLAN,SIGPLAN", state["command"])
+  # also when the plan has labels for Phaser only
+  merged, warnings = merge_directives(
+    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"}}},
+    directives)
+  state, valid = _run_pipeline(cap, directives=merged)
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS", state["command"])
+  assert_not_in("PLAN,SIGPLAN", state["command"])
+  # the plan's Phaser settings are merged as before
+  assert_equal(merged["program_settings"][PHASER],
+               {"obs_labels": "PLAN,SIGPLAN", "labels": "IOBS,SIGIOBS"})
+  # a plan's picard setting of any name the user gave for Phaser is
+  # removed, also one picard has no flag for (as before the alias)
+  merged, warnings = merge_directives(
+    {"program_settings": {PICARD: {"phasertng.threads.number": 2,
+                                   "sg_alternative": "all"}}},
+    {"program_settings": {PHASER: {"phasertng.threads.number": 8}}})
+  assert_equal(merged["program_settings"][PICARD], {"sg_alternative": "all"})
+  # no plan value for the labels: nothing is added for picard
+  merged, warnings = merge_directives(
+    {"program_settings": {PHASER: {"component_copies": 1}}}, directives)
+  assert_not_in(PICARD, merged["program_settings"])
+
+
 def test_after_program_satisfied_by_either_mr():
   """A directive "stop after MR" made for one MR program is satisfied by
   a successful run of the other (a session resumed with other routing)."""

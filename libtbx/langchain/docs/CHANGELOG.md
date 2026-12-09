@@ -159,9 +159,19 @@ No solution is a failed step.
   Phaser by name ("use phaser") runs Phaser with the model.
 - A plan stage's strategy is given to every program of the stage, so to
   Phaser and to picard.  A setting the user gave for Phaser now also
-  replaces the plan's picard setting of that name
-  (`plan_schema.merge_directives`): the plan's `obs_labels` no longer
-  win over the user's when picard runs in Phaser's place.
+  replaces the plan's setting for picard, also when the user's is
+  under another name for it (`labels`; `plan_schema.merge_directives`):
+  the plan's `obs_labels` no longer win over the user's when picard
+  runs in Phaser's place.
+- A Phaser setting named `labels` is read as picard's `obs_labels`
+  (`phaser_setting_aliases` in picard's programs.yaml entry,
+  `mr_routing.picard_setting_name`).  The directive extraction writes
+  the user's data labels under that name; they kept Phaser and reached
+  no MR command.  picard now runs and gets them as
+  `phasertng.labin.labels`, one argument: labels written as a list or
+  with spaces are joined by commas, and a value with anything that is
+  not a label (`label_settings` in the same entry) is left out.  A
+  value given as `obs_labels` is passed as it is, as before.
 - `mr` is one of picard's `user_advice_keywords`, as it is one of
   Phaser's: "test MR" with a refined model and a search model ran
   refinement.

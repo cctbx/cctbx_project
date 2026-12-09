@@ -766,6 +766,23 @@ phenix.voyager.picard:
       type: string
       hint: "Observation column labels for multi-array MTZ"
 
+  # Names under which a setting written for Phaser (directives
+  # program_settings["phenix.phaser"]) is one of picard's strategy_flags.
+  # The directive extraction writes the user's data labels as "labels".
+  # agent/mr_routing.py (picard_setting_name) reads this.
+  phaser_setting_aliases:
+    labels: obs_labels
+  # Settings whose value is a list of column labels, each with the
+  # pattern one label must match in full.  A value written for Phaser
+  # under another name (phaser_setting_aliases; a string of labels
+  # separated by commas or spaces, or a list of them) is passed to
+  # picard as the labels joined by commas, one argument (white space
+  # separates labels, as commas do); a value with anything else in it
+  # (a quote, an "=") is not passed.  A value under the setting's own
+  # name is passed as it is.
+  label_settings:
+    obs_labels: "[A-Za-z0-9_.()\\[\\]:+-]+"
+
   invariants:
     - name: auto_fill_obs_labels
       description: "Disambiguate multi-array MTZ, as for phenix.phaser: inject obs_labels only when inspect_mtz reports is_multi_array (non-blocking)."

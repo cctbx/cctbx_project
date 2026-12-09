@@ -1348,18 +1348,24 @@ class StructurePlan(object):
 
 # ── Merge directives helper ─────────────────────────
 
-def _drop_plan_picard_settings_the_user_gave_phaser(
-    merged_ps, user_ps):
+def _user_phaser_settings_ahead_for_picard(merged_ps, user_ps):
   """
-  Keep the user's Phaser settings ahead of a plan's picard settings.
+  Keep the user's Phaser settings ahead of a plan's settings for picard.
 
   A plan stage's strategy is given to every program of the stage, so an
   MR stage sets it for phenix.phaser and for phenix.voyager.picard.  The
   user's settings were made for Phaser and replace the plan's Phaser
-  settings only; picard reads its own settings before Phaser's
-  (command_builder._build_strategy), so the plan's value would win.
-  Each key the user set for Phaser and not for picard is removed from
-  the plan's picard settings: picard then takes the user's value.
+  settings of the same name only.  picard reads its own settings before
+  Phaser's, and a Phaser setting under picard's name before one under
+  another name (command_builder._build_strategy,
+  mr_routing.phaser_settings_for_picard), so the plan's value would win.
+
+  For each setting the user gave for Phaser and did not give for
+  picard: the plan's picard setting of the same name is removed (picard
+  then takes the user's Phaser setting, if it takes that setting); for
+  one picard takes under another name ("labels" for obs_labels), the
+  user's value is set for picard where the plan has a value for picard
+  or for Phaser.
 
   Parameters
   ----------
@@ -1370,19 +1376,32 @@ def _drop_plan_picard_settings_the_user_gave_phaser(
   """
   try:
     from libtbx.langchain.agent.mr_routing import PICARD, PHASER
+    from libtbx.langchain.agent.mr_routing import phaser_settings_for_picard
   except ImportError:
     from agent.mr_routing import PICARD, PHASER
+    from agent.mr_routing import phaser_settings_for_picard
   user_phaser = user_ps.get(PHASER)
-  plan_picard = merged_ps.get(PICARD)
-  if not isinstance(user_phaser, dict) or \
-      not isinstance(plan_picard, dict):
+  if not isinstance(user_phaser, dict):
     return
   user_picard = user_ps.get(PICARD)
   if not isinstance(user_picard, dict):
     user_picard = {}
+  plan_picard = merged_ps.get(PICARD)
+  if not isinstance(plan_picard, dict):
+    plan_picard = {}
+  merged_phaser = merged_ps.get(PHASER)
+  if not isinstance(merged_phaser, dict):
+    merged_phaser = {}
   for key in user_phaser:
     if key not in user_picard:
       plan_picard.pop(key, None)
+  for name, value in phaser_settings_for_picard(user_phaser).items():
+    if name in user_picard or name in user_phaser:
+      continue
+    if name in plan_picard or name in merged_phaser:
+      if not isinstance(merged_ps.get(PICARD), dict):
+        merged_ps[PICARD] = {}
+      merged_ps[PICARD][name] = value
 
 
 def merge_directives(plan_directives,
@@ -1470,7 +1489,7 @@ def merge_directives(plan_directives,
       merged["program_settings"][prog].update(
         settings
       )
-    _drop_plan_picard_settings_the_user_gave_phaser(
+    _user_phaser_settings_ahead_for_picard(
       merged["program_settings"], user_ps)
 
   # Pass through any other user directive keys

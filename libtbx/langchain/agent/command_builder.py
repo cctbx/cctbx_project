@@ -2244,12 +2244,16 @@ class CommandBuilder:
       for settings_key in settings_keys:
         settings = prog_settings.get(
           settings_key, {})
-        if settings_key == "phenix.phaser" and isinstance(settings, dict):
-          # only those picard has strategy flags for (the same set as
-          # mr_routing.picard_carries; any other keeps Phaser)
-          picard_flags = self._registry.get_strategy_flags(program) or {}
-          settings = dict((k, v) for k, v in settings.items()
-                          if k in picard_flags)
+        if program == "phenix.voyager.picard" and \
+            settings_key == "phenix.phaser" and isinstance(settings, dict):
+          # only those picard has strategy flags for, under picard's
+          # names (mr_routing.phaser_settings_for_picard: "labels" is
+          # obs_labels; any other setting keeps Phaser)
+          try:
+            from libtbx.langchain.agent import mr_routing as _mrr
+          except ImportError:
+            from agent import mr_routing as _mrr
+          settings = _mrr.phaser_settings_for_picard(settings)
         if isinstance(settings, dict):
           for key, value in settings.items():
             # Map common aliases

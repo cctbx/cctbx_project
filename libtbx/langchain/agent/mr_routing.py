@@ -19,7 +19,8 @@ When picard is eligible, Phaser is still used if the user asked for it
 (explicit_program, prefer_programs, or the word "phaser" in the advice),
 told the agent to skip picard, or gave a Phaser setting picard cannot
 take (directives program_settings["phenix.phaser"] with a key other than
-those in picard_carries(), picard's strategy_flags in programs.yaml).
+those in picard_carries(), picard's strategy_flags in programs.yaml, or
+a name for one of them, picard_setting_name()).
 Those settings are passed to picard (command_builder, directive
 program_settings).
 
@@ -92,6 +93,108 @@ def picard_carries():
   set of str
   """
   return program_flags(PICARD)
+
+
+def picard_setting_name(key):
+  """
+  The picard setting a Phaser setting stands for.
+
+  A setting written for Phaser (directives program_settings) may name
+  one of picard's settings differently: phaser_setting_aliases in
+  picard's programs.yaml entry ("labels" for obs_labels, as the
+  directive extraction writes the user's data labels).
+
+  Parameters
+  ----------
+  key : str
+    The name of a Phaser setting.
+
+  Returns
+  -------
+  str
+    The alias target, or key itself when it has none.
+  """
+  aliases = _program_entry(PICARD).get("phaser_setting_aliases") or {}
+  if not isinstance(aliases, dict):
+    return key
+  return aliases.get(key, key)
+
+
+def _labels_value(value, label_pattern):
+  """
+  A list of column labels as the text of one command-line argument.
+
+  Parameters
+  ----------
+  value : object
+    A string of labels separated by commas or white space
+    ("IOBS, SIGIOBS"), or a list or tuple of such strings
+    (["IOBS", "SIGIOBS"]).
+  label_pattern : str
+    Regular expression that one label must match in full
+    (label_settings in picard's programs.yaml entry).
+
+  Returns
+  -------
+  str or None
+    The labels joined by commas ("IOBS,SIGIOBS"); None when the value
+    is of another type, is empty, or has a piece that is not a label
+    (a quote, an "=", another argument).
+  """
+  if isinstance(value, str):
+    value = [value]
+  if not isinstance(value, (list, tuple)):
+    return None
+  labels = []
+  for piece in value:
+    if not isinstance(piece, str):
+      return None
+    labels.extend(piece.replace(",", " ").split())
+  if not labels:
+    return None
+  for label in labels:
+    if not re.fullmatch(label_pattern, label):
+      return None
+  return ",".join(labels)
+
+
+def phaser_settings_for_picard(settings):
+  """
+  The settings picard takes from those written for Phaser.
+
+  Parameters
+  ----------
+  settings : dict
+    directives program_settings["phenix.phaser"].
+
+  Returns
+  -------
+  dict
+    Keyed by picard's names (picard_setting_name), only those picard
+    carries (picard_carries).  A setting given under picard's own name
+    is kept ahead of one given under an alias.  A value under picard's
+    own name is passed as it is.  A value under an alias, for a setting
+    that is a list of column labels (label_settings in picard's
+    programs.yaml entry), is passed as _labels_value gives it; one that
+    cannot be read as labels is left out.
+  """
+  entry = _program_entry(PICARD)
+  flags = entry.get("strategy_flags") or {}
+  label_settings = entry.get("label_settings") or {}
+  out = {}
+  if not isinstance(settings, dict):
+    return out
+  for own_name in (False, True):
+    for key, value in settings.items():
+      name = picard_setting_name(key)
+      if name not in flags or (name == key) != own_name:
+        continue
+      if name != key and name in label_settings:
+        value = _labels_value(value, label_settings[name])
+        if value is None:
+          continue
+      out[name] = value
+  return out
 
 
 # "phaser" as a word, but not the names of the Voyager packages
@@ -400,7 +503,7 @@ def phaser_requested(info):
   if PICARD in skip and PHASER not in skip:
     return True
   carries = picard_carries()
-  if any(k not in carries
+  if any(picard_setting_name(k) not in carries
          for k in _phaser_settings(info.get("directives"))):
     return True
   return advice_choice(routing_advice(info)) == PHASER
