@@ -605,7 +605,7 @@ def perceive(state):
                 _ap, _mr_routing_info(state))
             # an MR that already succeeded satisfies the directive,
             # whichever program ran it (a session resumed with other
-            # routing; Codex J2 round 2, 10)
+            # routing)
             _mr = _mr_routing()
             if _ap in (_mr.PICARD, _mr.PHASER):
                 try:

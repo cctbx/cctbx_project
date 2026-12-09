@@ -25,7 +25,11 @@ approaches:
 **X-ray crystallography — molecular replacement (MR).**
 If you have diffraction data and a similar structure
 (a "search model"), the agent can place your model in
-the unit cell using Phaser, refine it, rebuild it, and
+the unit cell, by default using Voyager picard (Phaser
+with a client that cannot run picard, or when you ask for
+Phaser or give Phaser settings that picard does not take),
+refine it,
+rebuild it, and
 produce a nearly complete structure. If you don't have
 a search model but you have the protein sequence, the
 agent can predict a model using AlphaFold and then
@@ -1802,7 +1806,9 @@ Skip autobuild - I want to build the model manually.
 ```
 
 **Behavior:**
-- phenix.phaser removed from valid programs
+- phenix.phaser removed from valid programs. No molecular replacement
+  is run: phenix.voyager.picard is not offered in its place, because
+  experimental phasing without MR-SAD was asked for
 - phenix.autobuild removed from valid programs
 - Agent prefers phenix.autosol pathway
 - **Phase advancement:** Skipped programs are treated as "done" for workflow
@@ -1841,10 +1847,15 @@ atom_type=Fe, sites=4, wavelength=1.1158
 ```
 
 **Behavior:**
-- In `obtain_model` phase: phaser prioritized, autosol removed (phaser must run first)
-- After phaser: workflow enters `xray_mr_sad` state (experimental_phasing phase)
-- autosol runs with `partpdb_file=PHASER.1.pdb` (auto-filled from phaser output)
-- Workflow: xtriage → phaser → autosol (with partpdb_file) → STOP
+- In `obtain_model` phase: the MR program prioritized, autosol removed (MR must run first)
+- The MR program is by default phenix.voyager.picard; phenix.phaser with a
+  client that cannot run picard, or when Phaser is asked for. picard does
+  not take a refined, built or placed model as its search model: if that
+  is the only model, ask for Phaser ("use phaser")
+- After MR: workflow enters `xray_mr_sad` state (experimental_phasing phase)
+- autosol runs with `partpdb_file` auto-filled from the MR output
+  (`picard_<cycle>.1.pdb`, or `PHASER.1.pdb`)
+- Workflow: xtriage → picard or phaser → autosol (with partpdb_file) → STOP
 
 ### Implemented Features
 
@@ -1889,7 +1900,8 @@ The directive extractor recognizes these tutorial patterns and adds stop conditi
 | Pattern | Stop After |
 |---------|------------|
 | "run xtriage", "check for twinning", "analyze data quality" | phenix.xtriage |
-| "run phaser", "test MR", "try molecular replacement" | phenix.phaser |
+| "run phaser" | phenix.phaser |
+| "test MR", "try molecular replacement" | By default phenix.voyager.picard; phenix.phaser with a client that cannot run picard, with Phaser settings that picard does not take, or with picard routing turned off |
 | "run mtriage", "analyze map" | phenix.mtriage |
 | "run one refinement", "quick refinement test" | phenix.refine (1 cycle) |
 | "run polder", "polder map", "omit map" | phenix.polder |
