@@ -1348,6 +1348,43 @@ class StructurePlan(object):
 
 # ── Merge directives helper ─────────────────────────
 
+def _drop_plan_picard_settings_the_user_gave_phaser(
+    merged_ps, user_ps):
+  """
+  Keep the user's Phaser settings ahead of a plan's picard settings.
+
+  A plan stage's strategy is given to every program of the stage, so an
+  MR stage sets it for phenix.phaser and for phenix.voyager.picard.  The
+  user's settings were made for Phaser and replace the plan's Phaser
+  settings only; picard reads its own settings before Phaser's
+  (command_builder._build_strategy), so the plan's value would win.
+  Each key the user set for Phaser and not for picard is removed from
+  the plan's picard settings: picard then takes the user's value.
+
+  Parameters
+  ----------
+  merged_ps : dict
+    program_settings after the merge; changed in place.
+  user_ps : dict
+    The user's program_settings.
+  """
+  try:
+    from libtbx.langchain.agent.mr_routing import PICARD, PHASER
+  except ImportError:
+    from agent.mr_routing import PICARD, PHASER
+  user_phaser = user_ps.get(PHASER)
+  plan_picard = merged_ps.get(PICARD)
+  if not isinstance(user_phaser, dict) or \
+      not isinstance(plan_picard, dict):
+    return
+  user_picard = user_ps.get(PICARD)
+  if not isinstance(user_picard, dict):
+    user_picard = {}
+  for key in user_phaser:
+    if key not in user_picard:
+      plan_picard.pop(key, None)
+
+
 def merge_directives(plan_directives,
                      user_directives):
   """Merge plan-generated and user-extracted directives.
@@ -1433,6 +1470,8 @@ def merge_directives(plan_directives,
       merged["program_settings"][prog].update(
         settings
       )
+    _drop_plan_picard_settings_the_user_gave_phaser(
+      merged["program_settings"], user_ps)
 
   # Pass through any other user directive keys
   for key in ud:

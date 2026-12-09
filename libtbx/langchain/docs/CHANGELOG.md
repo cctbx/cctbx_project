@@ -146,7 +146,25 @@ No solution is a failed step.
 - After any successful MR (picard or Phaser), PERCEIVE removes both MR
   programs, also after an explicit-program or plan injection.
 - Skipping one MR program marks it done only if it is the routed one,
-  so skipping picard leaves Phaser available.
+  so skipping picard leaves Phaser available.  Skipping Phaser in a
+  request for experimental phasing without MR-SAD
+  (`use_experimental_phasing`, not `use_mr_sad`) skips MR for every
+  client unless picard is the explicit program or is preferred
+  (`mr_routing.phaser_skip_ends_mr`): "Use experimental phasing, not
+  molecular replacement" runs no MR.
+- Known limit: picard's model slot leaves out refined, built and placed
+  models (`input_priorities` in programs.yaml), which Phaser takes.
+  With a client that runs picard, MR-SAD or "test MR" given only such a
+  model builds no MR command, where Phaser ran before.  Asking for
+  Phaser by name ("use phaser") runs Phaser with the model.
+- A plan stage's strategy is given to every program of the stage, so to
+  Phaser and to picard.  A setting the user gave for Phaser now also
+  replaces the plan's picard setting of that name
+  (`plan_schema.merge_directives`): the plan's `obs_labels` no longer
+  win over the user's when picard runs in Phaser's place.
+- `mr` is one of picard's `user_advice_keywords`, as it is one of
+  Phaser's: "test MR" with a refined model and a search model ran
+  refinement.
 - Observation labels reach picard as `phasertng.labin.labels` (auto-fill
   on a multi-array MTZ prefers intensities).  `strict_strategy_flags`:
   copies, resolution and other short names are not passed; picard finds

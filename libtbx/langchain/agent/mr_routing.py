@@ -23,6 +23,9 @@ those in picard_carries(), picard's strategy_flags in programs.yaml).
 Those settings are passed to picard (command_builder, directive
 program_settings).
 
+A skip of Phaser in a request for experimental phasing without MR-SAD
+skips MR (phaser_skip_ends_mr).
+
 graph_nodes.py applies the gate after every step that can add programs
 (workflow selection, directive, explicit-program and plan-stage
 injection) and again when the command is built, so a resumed plan or an
@@ -401,6 +404,39 @@ def phaser_requested(info):
          for k in _phaser_settings(info.get("directives"))):
     return True
   return advice_choice(routing_advice(info)) == PHASER
+
+
+def phaser_skip_ends_mr(info):
+  """
+  Say whether a skip of Phaser is a skip of MR altogether.
+
+  True when both MR programs are skipped, and when Phaser is skipped in
+  a request for experimental phasing without MR-SAD
+  (workflow_preferences use_experimental_phasing and not use_mr_sad:
+  "experimental phasing, not molecular replacement"), unless picard is
+  the explicit program or is in prefer_programs.  Otherwise a skip of
+  Phaser leaves picard to a client that can run it.
+
+  Parameters
+  ----------
+  info : dict
+    Keys read: "explicit_program", "directives".
+
+  Returns
+  -------
+  bool
+  """
+  info = info or {}
+  prefer, skip = _program_lists(info.get("directives"))
+  if PHASER not in skip:
+    return False
+  if PICARD in skip:
+    return True
+  if info.get("explicit_program") == PICARD or PICARD in prefer:
+    return False
+  wf = (info.get("directives") or {}).get("workflow_preferences") or {}
+  return bool(wf.get("use_experimental_phasing")) and \
+    not wf.get("use_mr_sad")
 
 
 def mr_program(info):

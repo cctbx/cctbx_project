@@ -88,7 +88,7 @@ def test_voyager_words_do_not_mean_phaser():
 
 def test_phaser_asked_for_over_picard():
   """Phaser chosen in words that also name picard is a request for
-  Phaser; "don't use phaser" is not (Codex J2 round 5, 1)."""
+  Phaser; "don't use phaser" is not."""
   for advice in ("Use Phaser instead of picard",
                  "use phaser, not picard",
                  "Please run phaser rather than the voyager program",
@@ -424,7 +424,7 @@ def test_history_flags():
   assert_true(h.get("phaser_done"))
   assert_false(h.get("picard_done"))
   # a Phaser run on a picard model, or in a folder named picard, is a
-  # Phaser run (Codex J2 round 2, 11)
+  # Phaser run
   for cmd in ("phenix.phaser d.mtz picard_model.pdb",
               "phenix.phaser /work/picard/d.mtz /work/picard/m.pdb"):
     h = _analyze_history([entry(PHASER, cmd)])
@@ -584,7 +584,7 @@ def test_pipeline_no_second_mr_after_picard():
 
 def test_pipeline_no_second_mr_by_injection():
   """An explicit request for the other MR program after a successful MR
-  (Codex J2 review 6) is not offered."""
+  is not offered."""
   hist = [{"cycle_number": 2, "program": PHASER,
            "command": "phenix.phaser beta_blip.mtz beta_processed.pdb",
            "result": "SUCCESS: done"}]
@@ -598,9 +598,9 @@ def test_pipeline_no_second_mr_by_injection():
 
 
 def test_pipeline_skip_one_mr_program():
-  """Skipping picard routes to Phaser and does not end MR; skipping the
-  only MR program a client can run skips MR, as skipping phaser did
-  before (Codex J2 review 9)."""
+  """Skipping picard routes to Phaser and does not end MR; skipping
+  Phaser leaves picard to a capable client; skipping the only MR
+  program a client can run skips MR, as skipping phaser did before."""
   cap = {"client_capabilities": ["voyager_mr"]}
   skip_picard = {"workflow_preferences": {"skip_programs": [PICARD]}}
   state, valid = _run_pipeline(cap, directives=skip_picard)
@@ -613,6 +613,146 @@ def test_pipeline_skip_one_mr_program():
   state, valid = _run_pipeline({}, directives=skip_phaser)
   assert_not_in(PHASER, valid)
   assert_not_in(PICARD, valid)
+
+
+def test_experimental_phasing_skips_mr():
+  """The USER_GUIDE example "Use experimental phasing, not molecular
+  replacement" (use_experimental_phasing, Phaser and AutoBuild skipped):
+  no MR program for an old or a capable client, and the same program.
+  With picard preferred, or with MR-SAD, a capable client keeps picard."""
+  advice = ("Use experimental phasing, not molecular replacement.\n"
+            "Skip autobuild - I want to build the model manually.")
+  cap = {"client_capabilities": ["voyager_mr"]}
+  def prefs(**kw):
+    return {"workflow_preferences": dict(
+      {"use_experimental_phasing": True,
+       "skip_programs": ["phenix.autobuild", PHASER]}, **kw)}
+  commands = []
+  for si in ({}, cap):
+    state, valid = _run_pipeline(
+      dict(si, raw_user_advice=advice), user_advice=advice,
+      directives=prefs(), extra=("seq.fa",))
+    assert_not_in(PHASER, valid, si)
+    assert_not_in(PICARD, valid, si)
+    assert_false((state.get("command") or "").startswith(
+      ("phenix.phaser", "phenix.voyager.picard")), state.get("command"))
+    commands.append((state.get("command") or "").split()[:1])
+  assert_equal(commands[0], commands[1])
+  for dirs in (prefs(prefer_programs=[PICARD]), prefs(use_mr_sad=True)):
+    state, valid = _run_pipeline(cap, directives=dirs)
+    assert_in(PICARD, valid, dirs)
+  state, valid = _run_pipeline(dict(cap, explicit_program=PICARD),
+                               directives=prefs())
+  assert_in(PICARD, valid)
+
+
+def test_phaser_skip_ends_mr():
+  from agent.mr_routing import phaser_skip_ends_mr
+  def info(skip, explicit=None, **wf):
+    return {"explicit_program": explicit, "directives": {
+      "workflow_preferences": dict({"skip_programs": skip}, **wf)}}
+  assert_false(phaser_skip_ends_mr(None))
+  assert_false(phaser_skip_ends_mr(info([PICARD],
+                                        use_experimental_phasing=True)))
+  assert_false(phaser_skip_ends_mr(info([PHASER])))
+  assert_true(phaser_skip_ends_mr(info([PHASER, PICARD], PICARD)))
+  assert_true(phaser_skip_ends_mr(info([PHASER],
+                                       use_experimental_phasing=True)))
+  assert_false(phaser_skip_ends_mr(info(
+    [PHASER], use_experimental_phasing=True, use_mr_sad=True)))
+  assert_false(phaser_skip_ends_mr(info(
+    [PHASER], PICARD, use_experimental_phasing=True)))
+  assert_false(phaser_skip_ends_mr(info(
+    [PHASER], use_experimental_phasing=True, prefer_programs=[PICARD])))
+
+
+def test_model_picard_leaves_out_is_a_known_limit():
+  """Known limit (CHANGELOG): picard's model slot leaves out a refined,
+  built or placed model.  With only such a model, MR-SAD runs Phaser
+  for an old client and builds no MR command for a client that runs
+  picard; asking for Phaser by name runs Phaser for that client too."""
+  cap = {"client_capabilities": ["voyager_mr"]}
+  mr_sad = {"workflow_preferences": {"use_mr_sad": True,
+                                     "use_experimental_phasing": True}}
+  models = ("refine_001_001.pdb",)
+  state, valid = _run_pipeline({}, directives=mr_sad, models=models)
+  assert_true(state["command"].startswith("phenix.phaser "),
+              state.get("command"))
+  state, valid = _run_pipeline(cap, directives=mr_sad, models=models)
+  assert_false((state.get("command") or "").startswith(
+    ("phenix.phaser", "phenix.voyager.picard")), state.get("command"))
+  advice = "use phaser for molecular replacement"
+  state, valid = _run_pipeline(
+    dict(cap, raw_user_advice=advice), user_advice=advice,
+    directives=mr_sad, models=models)
+  assert_true(state["command"].startswith("phenix.phaser "),
+              state.get("command"))
+  assert_in("refine_001_001.pdb", state["command"])
+
+
+def test_user_phaser_setting_ahead_of_a_plan_picard_setting():
+  """A plan stage gives its strategy to every program of the stage, so
+  to Phaser and to picard.  The user's Phaser setting replaces both:
+  the picard command has the user's labels, as the Phaser command has
+  for an old client.  A setting the user gave for picard itself stays,
+  and plan settings the user did not give stay."""
+  from knowledge.plan_schema import merge_directives
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  def plan():
+    stage = {"obs_labels": "PLAN,SIGPLAN", "sg_alternative": "all"}
+    return {"program_settings": {PHASER: dict(stage),
+                                 PICARD: dict(stage)}}
+  user = {"program_settings": {PHASER: {"obs_labels": "USER,SIGUSER"}}}
+  merged, warnings = merge_directives(plan(), user)
+  ps = merged["program_settings"]
+  assert_equal(ps[PHASER]["obs_labels"], "USER,SIGUSER")
+  assert_not_in("obs_labels", ps[PICARD])
+  assert_equal(ps[PICARD]["sg_alternative"], "all")
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, "beta_blip.mtz"), _write(d, "beta_processed.pdb")]
+    for program, caps in ((PICARD, ["voyager_mr"]), (PHASER, [])):
+      context = CommandContext(
+        cycle_number=1, experiment_type="xray", resolution=3.0,
+        categorized_files=_categorize_files(files), directives=merged,
+        client_capabilities=caps, log=lambda msg: None)
+      command = CommandBuilder().build(program, list(files), context)
+      assert_in("USER,SIGUSER", command, (program, command))
+      assert_not_in("PLAN,SIGPLAN", command, (program, command))
+  finally:
+    shutil.rmtree(d)
+  # the user's own picard setting is kept, and so is the plan's when
+  # the user gave no Phaser setting of that name
+  user = {"program_settings": {
+    PHASER: {"obs_labels": "USER,SIGUSER"},
+    PICARD: {"obs_labels": "MINE,SIGMINE"}}}
+  merged, warnings = merge_directives(plan(), user)
+  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
+               "MINE,SIGMINE")
+  user = {"program_settings": {PHASER: {"copies": 2}}}
+  merged, warnings = merge_directives(plan(), user)
+  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
+               "PLAN,SIGPLAN")
+  # no plan settings for picard, or none from the user: nothing to do
+  merged, warnings = merge_directives(
+    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"}}},
+    {"program_settings": {PHASER: {"obs_labels": "USER,SIGUSER"}}})
+  assert_not_in(PICARD, merged["program_settings"])
+
+
+def test_picard_mr_advice_keyword():
+  """"MR" in the advice counts for picard as it does for Phaser: "test
+  MR" with a refined model and a search model runs MR, not refinement."""
+  cap = {"client_capabilities": ["voyager_mr"]}
+  dirs = {"stop_conditions": {"after_program": PHASER}}
+  for si, expected in (({}, "phenix.phaser "),
+                       (cap, "phenix.voyager.picard ")):
+    state, valid = _run_pipeline(
+      dict(si, raw_user_advice="test MR"), user_advice="test MR",
+      directives=dirs, models=("refine_001_001.pdb", "beta_processed.pdb"))
+    assert_true(state["command"].startswith(expected),
+                (si, state.get("command")))
 
 
 def test_pipeline_after_program_follows_routing():
@@ -652,10 +792,10 @@ def test_build_gate_on_a_named_program():
 
 def test_autobuild_map_file_after_mr():
   """After picard (no phased MTZ) AutoBuild gets no map_file; the
-  observed data must never be passed as map coefficients (Codex J2
-  review 8).  After Phaser it still gets PHASER.1.mtz as before; after
-  phenix.refine it gets the refinement map coefficients (it used to get
-  the refinement's data copy, which AutoBuild cannot read as a map)."""
+  observed data must never be passed as map coefficients.  After
+  Phaser it still gets PHASER.1.mtz as before; after phenix.refine it
+  gets the refinement map coefficients (it used to get the
+  refinement's data copy, which AutoBuild cannot read as a map)."""
   from agent import graph_nodes as gn
   saved = gn.USE_RULES_SELECTOR
   gn.set_rules_only_mode(True)
@@ -683,8 +823,7 @@ def test_autobuild_map_file_after_mr():
                  "cycle_number": 3, "directives": {},
                  "bad_inject_params": {}}
         state = gn.perceive(state)
-        # also when the LLM names the observed data as the map (Codex J2
-        # round 2, 3)
+        # also when the LLM names the observed data as the map
         for hint in ({}, {"map_coeffs": os.path.join(d, "beta_blip.mtz")}):
           st = dict(state)
           st["debug_log"] = []
@@ -710,7 +849,7 @@ def test_autobuild_map_file_after_mr():
 def test_phaser_settings_follow_routing():
   """A user's Phaser settings (directives program_settings) are passed to
   picard when picard takes them (labels, threads); any other Phaser
-  setting keeps Phaser (Codex J2 round 2, 4)."""
+  setting keeps Phaser."""
   cap = {"client_capabilities": ["voyager_mr"]}
   state, valid = _run_pipeline(cap, directives={"program_settings": {
     PHASER: {"obs_labels": "FB,SIGFB"}}})
@@ -734,8 +873,7 @@ def test_phaser_settings_follow_routing():
 
 def test_after_program_satisfied_by_either_mr():
   """A directive "stop after MR" made for one MR program is satisfied by
-  a successful run of the other (a session resumed with other routing;
-  Codex J2 round 2, 10)."""
+  a successful run of the other (a session resumed with other routing)."""
   cap = {"client_capabilities": ["voyager_mr"]}
   for done, ap in ((PHASER, PHASER), (PICARD, PHASER), (PHASER, PICARD)):
     hist = [{"cycle_number": 2, "program": done,
@@ -753,9 +891,9 @@ def test_after_program_satisfied_by_either_mr():
 
 
 def test_advice_wording_round8():
-  """Wordings from Codex J2 round 8: rejecting picard alone, preference
-  and replacement, quotes and emphasis, longer and following negation,
-  and negation of something else (findings 1 to 4)."""
+  """Advice wordings: rejecting picard alone, preference and
+  replacement, quotes and emphasis, longer and following negation, and
+  negation of something else."""
   from agent.mr_routing import advice_choice
   phaser = (
     "Avoid picard", "Do not use picard", "Skip Voyager", "MR without picard",
@@ -799,7 +937,7 @@ def test_advice_wording_round8():
 
 def test_skip_extraction_names():
   """Skip directives: Voyager package names are not Phaser, and a
-  negated rejection is no rejection (Codex J2 round 8, 4 and 6)."""
+  negated rejection is no rejection."""
   from agent.directive_extractor import extract_directives_simple
   for advice in ("Avoid phasertng.picard; use Phaser",
                  "Skip phasertng.picard, run Phaser",
@@ -816,7 +954,7 @@ def test_skip_extraction_names():
 
 
 def test_advice_wording_round9():
-  """Codex J2 round 9: negated preference, choose/select, "can't",
+  """Advice wordings: negated preference, choose/select, "can't",
   qualified rejection, "prefer X to Y", past use, _emphasis_."""
   from agent.mr_routing import advice_choice
   for advice in ("Don't switch from picard to Phaser",
@@ -849,7 +987,7 @@ def test_advice_wording_round9():
 
 
 def test_advice_wording_round10():
-  """Codex J2 round 10: a negation governs only what follows it; "with
+  """Advice wordings: a negation governs only what follows it; "with
   Phaser" and "using Phaser" choose it; rejecting both programs skips
   MR."""
   from agent.mr_routing import advice_choice
@@ -875,7 +1013,7 @@ def test_advice_wording_round10():
 
 
 def test_round11_negated_prefer_and_picard_directives():
-  """Codex J2 round 11: negated "prefer X over Y"; skipping both MR
+  """Advice wordings: negated "prefer X over Y"; skipping both MR
   programs by full names; picard program_settings, after_program and
   grounding now that phenix.voyager.picard is a valid directive name."""
   from agent.mr_routing import advice_choice

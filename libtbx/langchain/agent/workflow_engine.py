@@ -303,13 +303,15 @@ class WorkflowEngine:
                 # it is the one routing would run (mr_routing.mr_program;
                 # skipping picard routes to Phaser).  Otherwise its done
                 # flag is not set, so the other MR program stays offered.
+                # A skip of Phaser in a request for experimental phasing
+                # without MR-SAD skips MR (mr_routing.phaser_skip_ends_mr).
                 _mr_skip_ignored = set()
                 try:
                     try:
                         from libtbx.langchain.agent import mr_routing as _mrr
                     except ImportError:
                         from agent import mr_routing as _mrr
-                    _routed = _mrr.mr_program({
+                    _mr_info = {
                         "client_capabilities": (session_info or {}).get(
                             "client_capabilities") or [],
                         "explicit_program": (session_info or {}).get(
@@ -319,9 +321,12 @@ class WorkflowEngine:
                             "user_advice") or "",
                         "raw_user_advice": (session_info or {}).get(
                             "raw_user_advice") or "",
-                    })
+                    }
+                    _routed = _mrr.mr_program(_mr_info)
                     _mr_skip_ignored = set(
                         p for p in (_mrr.PHASER, _mrr.PICARD) if p != _routed)
+                    if _mrr.phaser_skip_ends_mr(_mr_info):
+                        _mr_skip_ignored.discard(_mrr.PHASER)
                 except Exception:
                     pass
                 for prog in skip_programs:
