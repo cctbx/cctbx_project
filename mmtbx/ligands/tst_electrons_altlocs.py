@@ -122,7 +122,8 @@ def test_side_chain_split():
       assert fc[("   5", name)] == 0, (altloc, name, fc)
 
 def test_one_conformer():
-  """alternative_location_id=X: the distribution of that conformer only"""
+  """alternative_location_id=X: the distribution of that conformer only,
+  which validate() passes"""
   model = get_model(pdb_str)
   for altloc in "AB":
     ed = electrons.electron_distribution(
@@ -134,6 +135,7 @@ def test_one_conformer():
     expected = sorted(a.i_seq for a in ed.hierarchy.atoms()
                       if a.parent().altloc.strip() in ("", altloc))
     assert present == expected, (altloc, len(present), len(expected))
+    assert ed.validate(raise_if_error=False) == {}, altloc
 
 def test_conformers_disagree():
   """H3 of ASP A 5 in altloc A only: NH3+ in A (-1), NH2 in B (-2);

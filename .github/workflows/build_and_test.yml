@@ -1,10 +1,11 @@
-# Runs the defaults for bootstrap.py on Linux, macOS and Windows and tests the
-# build. Called by quick.yml and pr.yml.
+# Builds with bootstrap.py on Linux, macOS and Windows, with the Python
+# version of each job, and tests the build. Called by quick.yml and pr.yml.
 #
 # Inputs:
 #   unix, windows: JSON lists of jobs, each {"os": <runner image label>,
-#     "python": "3.11" ... "3.14", "nproc": <processes for building and
-#     testing>}
+#     "python": <optional "3.11" ... "3.14"; without it, the default of
+#     bootstrap.py>, "nproc": <processes for building and testing>,
+#     "name": <optional job name, by default "Python <python> on <os>">}
 #   build_cache: start from the cached build directory and save the new one
 #   build_artifact: start from the build directory of an earlier run of the
 #     same pull request and save the new one as an artifact
@@ -14,11 +15,11 @@ on:
   workflow_call:
     inputs:
       unix:
-        description: JSON list of {"os", "python", "nproc"} for Linux and macOS
+        description: JSON list of the Linux and macOS jobs, as described above
         type: string
         required: true
       windows:
-        description: JSON list of {"os", "python", "nproc"} for Windows
+        description: JSON list of the Windows jobs, as described above
         type: string
         required: true
       build_cache:
@@ -114,7 +115,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.unix) }}
 
-    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    name: ${{ matrix.name || format('Python {0} on {1}', matrix.python || 'from bootstrap.py', matrix.os) }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHON_VERSION: ${{ matrix.python }}
@@ -144,15 +145,30 @@ jobs:
         shell: bash
         run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
+      # the Python version in the names of the build cache and the artifacts.
+      # Without one in the job, bootstrap.py uses its default, which can
+      # change with bootstrap.py, so its hash stands for the version.
+      - name: Python version for names
+        id: python
+        shell: bash
+        env:
+          BOOTSTRAP_HASH: ${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/bootstrap.py') }}
+        run: |
+          if [ -n "$PYTHON_VERSION" ]; then
+            echo "name=py$PYTHON_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=pydefault-${BOOTSTRAP_HASH:0:12}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup build cache
         if: inputs.build_cache
         id: build-cache
         uses: actions/cache@v5
         with:
           path: ./build
-          key: ${{ runner.os }}-build-${{ steps.image.outputs.id }}-py${{ matrix.python }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}-${{ github.sha }}
+          key: ${{ runner.os }}-build-${{ steps.image.outputs.id }}-${{ steps.python.outputs.name }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-build-${{ steps.image.outputs.id }}-py${{ matrix.python }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
+            ${{ runner.os }}-build-${{ steps.image.outputs.id }}-${{ steps.python.outputs.name }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
 
       # with build_artifact, start from the build directory of an earlier run
       # of this pull request, made on the same runner image with the same
@@ -164,7 +180,7 @@ jobs:
         env:
           ENVS_HASH: ${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
         run: |
-          name="build_${{ matrix.os }}_py${{ matrix.python }}_${{ steps.image.outputs.id }}_${ENVS_HASH:0:12}.tar.zst"
+          name="build_${{ matrix.os }}_${{ steps.python.outputs.name }}_${{ steps.image.outputs.id }}_${ENVS_HASH:0:12}.tar.zst"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       # only a run from the same head repository and branch, so that the build
@@ -307,14 +323,16 @@ jobs:
       - name: Check out matching branches
         uses: ./modules/cctbx_project/.github/actions/match_branches
 
-      # bootstrap.py takes the Python version without the dot, e.g. 311
+      # bootstrap.py takes the Python version without the dot, e.g. 311, and
+      # without one uses its default
       - name: Run bootstrap.py
         run: |
           set -xe
           pwd
           ln -s ./modules/cctbx_project/libtbx/auto_build/bootstrap.py .
           python ./modules/cctbx_project/libtbx/auto_build/bootstrap.py base build \
-            --python=${PYTHON_VERSION//./} --nproc=${{ matrix.nproc }}
+            ${PYTHON_VERSION:+--python=${PYTHON_VERSION//./}} \
+            --nproc=${{ matrix.nproc }}
           source ./build/setpaths.sh
           libtbx.configure \
             cma_es \
@@ -412,15 +430,15 @@ jobs:
         continue-on-error: true
         run: |
           set -xe
-          tar -Jcf tests_${{ matrix.os }}_py${{ matrix.python }}.tar.xz tests
+          tar -Jcf tests_${{ matrix.os }}_${{ steps.python.outputs.name }}.tar.xz tests
 
       - name: Upload test directory
         if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: tests_${{ matrix.os }}_py${{ matrix.python }}
-          path: tests_${{ matrix.os }}_py${{ matrix.python }}.tar.xz
+          name: tests_${{ matrix.os }}_${{ steps.python.outputs.name }}
+          path: tests_${{ matrix.os }}_${{ steps.python.outputs.name }}.tar.xz
           compression-level: 0
 
 # -----------------------------------------------------------------------------
@@ -431,7 +449,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.windows) }}
 
-    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    name: ${{ matrix.name || format('Python {0} on {1}', matrix.python || 'from bootstrap.py', matrix.os) }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHON_VERSION: ${{ matrix.python }}
@@ -463,15 +481,30 @@ jobs:
         shell: bash
         run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
+      # the Python version in the names of the build cache and the artifacts.
+      # Without one in the job, bootstrap.py uses its default, which can
+      # change with bootstrap.py, so its hash stands for the version.
+      - name: Python version for names
+        id: python
+        shell: bash
+        env:
+          BOOTSTRAP_HASH: ${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/bootstrap.py') }}
+        run: |
+          if [ -n "$PYTHON_VERSION" ]; then
+            echo "name=py$PYTHON_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=pydefault-${BOOTSTRAP_HASH:0:12}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup build cache
         if: inputs.build_cache
         id: build-cache
         uses: actions/cache@v5
         with:
           path: ./build
-          key: ${{ runner.os }}-build-${{ steps.image.outputs.id }}-py${{ matrix.python }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}-${{ github.sha }}
+          key: ${{ runner.os }}-build-${{ steps.image.outputs.id }}-${{ steps.python.outputs.name }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-build-${{ steps.image.outputs.id }}-py${{ matrix.python }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
+            ${{ runner.os }}-build-${{ steps.image.outputs.id }}-${{ steps.python.outputs.name }}-${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
 
       # with build_artifact, start from the build directory of an earlier run
       # of this pull request, made on the same runner image with the same
@@ -483,7 +516,7 @@ jobs:
         env:
           ENVS_HASH: ${{ hashFiles('./modules/cctbx_project/libtbx/auto_build/conda_envs') }}
         run: |
-          name="build_${{ matrix.os }}_py${{ matrix.python }}_${{ steps.image.outputs.id }}_${ENVS_HASH:0:12}.tar.zst"
+          name="build_${{ matrix.os }}_${{ steps.python.outputs.name }}_${{ steps.image.outputs.id }}_${ENVS_HASH:0:12}.tar.zst"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       # only a run from the same head repository and branch, so that the build
@@ -655,7 +688,8 @@ jobs:
       - name: Check out matching branches
         uses: ./modules/cctbx_project/.github/actions/match_branches
 
-      # bootstrap.py takes the Python version without the dot, e.g. 311
+      # bootstrap.py takes the Python version without the dot, e.g. 311, and
+      # without one uses its default
       - name: Run bootstrap.py
         shell: cmd
         run: |
@@ -667,7 +701,9 @@ jobs:
           )
           call %CONDA%\condabin\activate.bat base
           copy .\modules\cctbx_project\libtbx\auto_build\bootstrap.py .
-          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build --python=%PYTHON_VERSION:.=% --nproc=${{ matrix.nproc }}
+          set PYTHON_FLAG=
+          if not "%PYTHON_VERSION%"=="" set PYTHON_FLAG=--python=%PYTHON_VERSION:.=%
+          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build %PYTHON_FLAG% --nproc=${{ matrix.nproc }}
           if %errorlevel% neq 0 exit /b %errorlevel%
           call .\build\setpaths.bat
           call libtbx.configure ^
@@ -775,7 +811,7 @@ jobs:
         continue-on-error: true
         shell: cmd
         run: |
-          tar -zcf tests_${{ matrix.os }}_py${{ matrix.python }}.tar.gz tests
+          tar -zcf tests_${{ matrix.os }}_${{ steps.python.outputs.name }}.tar.gz tests
           if %errorlevel% neq 0 exit /b %errorlevel%
 
       - name: Upload test directory
@@ -783,6 +819,6 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: tests_${{ matrix.os }}_py${{ matrix.python }}
-          path: tests_${{ matrix.os }}_py${{ matrix.python }}.tar.gz
+          name: tests_${{ matrix.os }}_${{ steps.python.outputs.name }}
+          path: tests_${{ matrix.os }}_${{ steps.python.outputs.name }}.tar.gz
           compression-level: 0

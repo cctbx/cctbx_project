@@ -2529,8 +2529,12 @@ class map_manager(map_reader, write_ccp4_map):
      Also return boxes with cushion of box_cushion
      If get_unique_set_for_boxes is set, try to use map symmetry to identify
        duplicates and set ncs_object
-     If target_xyz_center_list is set, use these points as centers but try
-      to use standard box size.
+     If target_xyz_center_list is set, return one box around each of these
+      points instead of tiling the map. Each box has the standard box size
+      (cut to a map axis if longer) and is moved inside the map where
+      needed. Boxes that are the same are returned once.
+     If target_for_boxes is 1, the one box is all of the map that is present
+      and target_xyz_center_list is ignored.
     '''
     assert self.origin_is_zero()
     cushion_nx_ny_nz = tuple([int(0.5 + x * n) for x,n in

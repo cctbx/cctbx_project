@@ -1,5 +1,6 @@
-# Quick checks that run the defaults for bootstrap.py for linux, macOS and
-# Windows on pushes to master and other branches; pr.yml tests pull requests
+# Quick checks on Linux, macOS and Windows with the default Python of
+# bootstrap.py, on pushes to master and other branches; pr.yml tests pull
+# requests
 
 name: quick
 on: [push, workflow_dispatch]
@@ -20,7 +21,7 @@ jobs:
     uses: ./.github/workflows/build_and_test.yml
     with:
       unix: >-
-        [{"os": "ubuntu-latest", "python": "3.11", "nproc": 4},
-         {"os": "macos-latest", "python": "3.11", "nproc": 4}]
+        [{"os": "ubuntu-latest", "nproc": 6, "name": "linux_default"},
+         {"os": "macos-latest", "nproc": 6, "name": "macos_default"}]
       windows: >-
-        [{"os": "windows-latest", "python": "3.11", "nproc": 6}]
+        [{"os": "windows-latest", "nproc": 6, "name": "windows_default"}]

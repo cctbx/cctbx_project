@@ -88,6 +88,42 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
     os.path.basename(file_path), exclude_patterns)
 
 
+def _is_same_existing_file(path_1, path_2):
+  """Return True if both paths exist here and are one file (for example a
+  link and its target).  False when either is missing or cannot be read."""
+  try:
+    return os.path.samefile(path_1, path_2)
+  except (OSError, TypeError, ValueError):
+    return False
+
+
+def _is_recovery_file(file_path, recovery_file, recovery_file_is_available):
+  """Return True if file_path is the file a recovery was recorded for.
+
+  When the recorded path is itself one of the available files, only that
+  path, or another name for the same existing file (a link), is the file:
+  another available file with the same basename is a different file.
+  Otherwise (the recovery was recorded under another spelling of the
+  path, or a bare name) basenames are compared.
+
+  Args:
+    file_path: path of a candidate or selected file
+    recovery_file: key of an entry of recovery_strategies
+    recovery_file_is_available: whether recovery_file is one of the
+      available files
+
+  Returns:
+    bool
+  """
+  if file_path == recovery_file:
+    return True
+  if _is_same_existing_file(file_path, recovery_file):
+    return True
+  if recovery_file_is_available:
+    return False
+  return os.path.basename(file_path) == os.path.basename(recovery_file)
+
+
 # =============================================================================
 # COMMAND CONTEXT
 # =============================================================================
@@ -442,6 +478,10 @@ class CommandBuilder:
     self._prerequisite_reason = None
     # Basename lookup for _file_is_available() — populated at start of build()
     self._available_basenames = set()
+    self._available_paths = set()
+    # _recovery_file_is_available(): answers for one _available_paths set
+    self._recovery_available_for = None
+    self._recovery_available = {}
 
   def get_prerequisite(self):
     """
@@ -502,6 +542,7 @@ class CommandBuilder:
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
     self._available_basenames = {os.path.basename(f) for f in available_files if f}
+    self._available_paths = {f for f in available_files if f}
     # Also include best_files and rfree_mtz — these are client-validated
     # paths that may not appear verbatim in available_files.
     if context.best_files:
@@ -1419,6 +1460,28 @@ class CommandBuilder:
 
     return selected_files
 
+  def _recovery_file_is_available(self, recovery_file):
+    """Whether the file a recovery was recorded for is one of the
+    available files: listed as recorded, or under another name for the
+    same existing file (a link, whatever its name).  The labels then go
+    to that file only.
+
+    The answer is kept for the current set of available files, so the
+    files are compared once for each recovery; a recovery file that does
+    not exist here (for example on the client) is compared with none."""
+    if self._recovery_available_for is not self._available_paths:
+      self._recovery_available_for = self._available_paths
+      self._recovery_available = {}
+    if recovery_file not in self._recovery_available:
+      available = recovery_file in self._available_paths
+      if not available and os.path.exists(recovery_file):
+        for path in self._available_paths:
+          if _is_same_existing_file(path, recovery_file):
+            available = True
+            break
+      self._recovery_available[recovery_file] = available
+    return self._recovery_available[recovery_file]
+
   def _correct_file_path(self, filepath: Any, basename_to_path: Dict[str, str],
              available_files: List[str]) -> Optional[str]:
     """Correct/validate a file path from LLM."""
@@ -1435,14 +1498,28 @@ class CommandBuilder:
 
   def _correct_single_path(self, filepath: str, basename_to_path: Dict[str, str],
               available_files: List[str]) -> Optional[str]:
-    """Correct a single file path."""
+    """Correct a single file path.
+
+    A request that carries a folder and is one of the available files is
+    that file, returned as requested.  If it is not listed as given but an
+    available file with its basename is the same file (reached through a
+    link), that available file is returned.  A
+    bare file name, and any other path, is looked up by basename; of
+    several available files with that basename the last is returned.
+    """
     if not filepath:
       return None
     basename = os.path.basename(filepath)
+    if basename != filepath:
+      if filepath in available_files:
+        return filepath
+      real_path = os.path.realpath(filepath)
+      for candidate in available_files:
+        if (candidate and os.path.basename(candidate) == basename
+            and os.path.realpath(candidate) == real_path):
+          return candidate
     if basename in basename_to_path:
       return basename_to_path[basename]
-    if filepath in available_files:
-      return filepath
     return None
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
@@ -1534,7 +1611,9 @@ class CommandBuilder:
         recovery_base = os.path.basename(recovery_file)
         # Check if this recovery file is available and has the right extension
         for avail in available_files:
-          if (os.path.basename(avail) == recovery_base and
+          if (avail and _is_recovery_file(
+                avail, recovery_file,
+                self._recovery_file_is_available(recovery_file)) and
               any(avail.lower().endswith(ext) for ext in extensions)):
             # v119.H10/H12: honor exclude_patterns even for recovery files
             if not _file_passes_exclude_patterns(avail, _exclude_patterns):
@@ -2174,34 +2253,25 @@ class CommandBuilder:
     self._log(context,
          f"BUILD: Selected files: {files}")
 
-    # Build a robust set of identifiers for selected files
-    # Include raw paths, absolute paths, and basenames
-    selected_identifiers = set()
+    selected_paths = []
     for slot, value in files.items():
       if isinstance(value, str):
-        selected_identifiers.add(value)                       # Raw path
-        selected_identifiers.add(os.path.abspath(value))      # Absolute
-        selected_identifiers.add(os.path.basename(value))     # Basename
+        selected_paths.append(value)
       elif isinstance(value, list):
         for v in value:
           if isinstance(v, str):
-            selected_identifiers.add(v)
-            selected_identifiers.add(os.path.abspath(v))
-            selected_identifiers.add(os.path.basename(v))
-
-    self._log(context, f"BUILD: File identifiers: {selected_identifiers}")
+            selected_paths.append(v)
 
     # Check each recovery strategy
     for recovery_file, recovery in context.recovery_strategies.items():
-      # Robust matching: Check if ANY identifier matches
-      recovery_abs = os.path.abspath(recovery_file)
       recovery_base = os.path.basename(recovery_file)
 
-      file_match = (
-        recovery_file in selected_identifiers or
-        recovery_abs in selected_identifiers or
-        recovery_base in selected_identifiers
-      )
+      file_match = False
+      for selected_path in selected_paths:
+        if _is_recovery_file(
+            selected_path, recovery_file,
+            self._recovery_file_is_available(recovery_file)):
+          file_match = True
 
       self._log(context,
            f"BUILD: Checking {recovery_base}: match={file_match}")

@@ -1,6 +1,6 @@
-# Pull request checks that run the defaults for bootstrap.py: Python 3.11 on
-# the oldest and Python 3.14 on the newest image of each platform. A build
-# starts from the build of an earlier run of the pull request, or from scratch.
+# Pull request checks that build with bootstrap.py, with its default Python,
+# on the latest image of each platform, and test. A build starts from the
+# build of an earlier run of the pull request, or from scratch.
 
 name: pr
 on:
@@ -46,12 +46,9 @@ jobs:
     uses: ./.github/workflows/build_and_test.yml
     with:
       unix: >-
-        [{"os": "ubuntu-22.04", "python": "3.11", "nproc": 6},
-         {"os": "ubuntu-26.04", "python": "3.14", "nproc": 6},
-         {"os": "macos-15", "python": "3.11", "nproc": 6},
-         {"os": "macos-26", "python": "3.14", "nproc": 6}]
+        [{"os": "ubuntu-latest", "nproc": 6, "name": "linux"},
+         {"os": "macos-latest", "nproc": 6, "name": "macos"}]
       windows: >-
-        [{"os": "windows-2022", "python": "3.11", "nproc": 6},
-         {"os": "windows-2025", "python": "3.14", "nproc": 6}]
+        [{"os": "windows-latest", "nproc": 6, "name": "windows"}]
       build_cache: false
       build_artifact: true

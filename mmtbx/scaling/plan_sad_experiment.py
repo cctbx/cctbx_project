@@ -10,10 +10,12 @@ from six.moves import zip
 from six.moves import range
 
 def get_vol_per_residue(chain_type='PROTEIN'):
+  # Volumes as in segment_and_split_map and AutoSol: 110 Da x 1.23 per
+  #   amino acid, 330 Da x 1.15 per nucleotide
   if chain_type=='PROTEIN':
     vol_per_residue=135.3
   else:
-    vol_per_residue=495.
+    vol_per_residue=379.5
   return vol_per_residue
 
 def get_atoms_per_residue(chain_type='PROTEIN'):
@@ -367,8 +369,11 @@ def get_residues_and_ha(seq_file=None,atom_type=None,
     return n_aa,number_of_sites,number_of_s,solvent_fraction,ncs_copies
 
 def get_disorder_parameter(ideal_cc_anom=None):
-  if not ideal_cc_anom:
+  if ideal_cc_anom is None:
     return 0.  #
+  elif not (0 < ideal_cc_anom <= 1):
+    raise Sorry("ideal_cc_anom=%s: must be greater than 0 and at most 1" %(
+      ideal_cc_anom))
   else:
     # E=1+Q; ideal_cc_anom=1/sqrt(E) -> Q=1/ideal_cc_anom**2 - 1
     cc2=ideal_cc_anom**2
@@ -863,7 +868,6 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
     self.dmin_ranges=get_dmin_ranges(resolution=self.resolution) # changed 2014-12-26 to always get it
     self.table_rows = []
     self.representative_values = None
-    self.skipped_resolutions = []
     self.missed_target_resolutions = []
     self.input_i_over_sigma=i_over_sigma
     self.used_max_i_over_sigma=True
@@ -910,7 +914,8 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
       f_ratio=ratio_mean_f_to_rms_f(dmin,b_value_anomalous)
 
       nrefl=get_nrefl(i_obs=i_obs,
-         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction)
+         residues=residues,dmin=dmin,solvent_fraction=solvent_fraction,
+         chain_type=chain_type)
 
       # identify rms(sigF)/rms(F) necessary to get target_s_ano with this
       # many reflections, sites, atoms, f" value
@@ -946,9 +951,6 @@ class estimate_necessary_i_sigi(mmtbx.scaling.xtriage_analysis):
           f_ratio=f_ratio)
 
 
-      if local_i_over_sigma>=999:
-        self.skipped_resolutions.append(dmin)
-        continue  # hopeless
       if s_ano<0.95*target_s_ano:  # must not be able to get target s_ano
         self.missed_target_resolutions.append(dmin)
 
@@ -1135,21 +1137,20 @@ Normalized anomalous scattering:
     if self.missed_target_resolutions:
       self.missed_target_resolutions.sort()
       extra_note=""
-      if self.used_max_i_over_sigma:
-        extra_note="I/sigma shown is value of max_i_over_sigma."
-      elif not self.input_i_over_sigma:
-        extra_note="I/sigma shown achieves about %3.0f%% of \nmaximum anomalous signal." %(self.ratio_for_failure*100.)
+      if self.input_i_over_sigma:
+        tested="I/sigma of %g" %(self.input_i_over_sigma)
+      else:
+        tested="tested I/sigma"
+        if self.max_i_over_sigma:
+          tested+=" (up to %d )" %(int(self.max_i_over_sigma))
+        if self.used_max_i_over_sigma and self.max_i_over_sigma:
+          extra_note=" I/sigma shown is value of max_i_over_sigma."
+        else:
+          extra_note=" I/sigma shown achieves about %3.0f%% of \nmaximum anomalous signal." %(self.ratio_for_failure*100.)
       out.show_text("""
-Note: Target anomalous signal not achievable with tested I/sigma (up to %d )
-for resolutions of %5.2f A and lower. %s
-""" % (int(self.max_i_over_sigma),self.missed_target_resolutions[0],extra_note))
-
-    if self.skipped_resolutions:
-      self.skipped_resolutions.sort()
-      out.show_text("""
-Note: No plausible values of I/sigma found for  resolutions of %5.2f A
-and lower.
-""" % (self.skipped_resolutions[0]))
+Note: Target anomalous signal not achievable with %s
+for resolutions of %5.2f A and lower.%s
+""" % (tested,self.missed_target_resolutions[0],extra_note))
 
 
     out.show_text("""

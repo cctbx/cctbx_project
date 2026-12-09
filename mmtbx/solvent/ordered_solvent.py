@@ -942,6 +942,19 @@ def is_water_residue_group(residue_group):
     if(not is_water(ag)): return False
   return True
 
+def occupancy_of(atom_groups, letter):
+  """
+  Mean occupancy of the non-H atoms of the atom groups with this altloc,
+  None if there are none.
+  """
+  occ = flex.double()
+  for ag in atom_groups:
+    if(ag.altloc.strip() != letter): continue
+    for a in ag.atoms():
+      if(not a.element_is_hydrogen()): occ.append(a.occ)
+  if(occ.size() == 0): return None
+  return flex.mean(occ)
+
 def model_altlocs(model):
   """
   Altloc identifiers that water is allowed to have: those of non-water atoms
@@ -1137,14 +1150,6 @@ def assign_conformers(model, sites_cart, heights, params, d_min=None,
   def reject(k):
     keep[k] = False
     altlocs[k] = ""
-  def occupancy_of(atom_groups, letter):
-    occ = flex.double()
-    for ag in atom_groups:
-      if(ag.altloc.strip() != letter): continue
-      for a in ag.atoms():
-        if(not a.element_is_hydrogen()): occ.append(a.occ)
-    if(occ.size() == 0): return None
-    return flex.mean(occ)
   # Model atoms each site excludes / can interact with
   site_model_excl  = [[] for i in range(n_sites)] # atoms with altloc
   site_water_excl  = [[] for i in range(n_sites)] # blank water, can relabel
@@ -1452,12 +1457,7 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
         if(d <= params.dist_max and interaction_selection[aj.i_seq] and
            not aj.element_is_hydrogen()): votes += 1
       if(not ok): continue
-      occ = flex.double()
-      for ag in wrong[0][0].atom_groups():
-        if(ag.altloc.strip() != letter): continue
-        for a in ag.atoms():
-          if(not a.element_is_hydrogen()): occ.append(a.occ)
-      occ = flex.mean(occ) if occ.size() > 0 else None
+      occ = occupancy_of(wrong[0][0].atom_groups(), letter)
       if(occ is None):
         # residue with one altloc: what the atoms that have it leave
         rest = flex.double()
