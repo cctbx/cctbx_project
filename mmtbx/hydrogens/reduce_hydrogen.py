@@ -7005,7 +7005,35 @@ class place_hydrogens():
     metal = origin_ids['metal coordination']
     metal_partners = dict()
     all_proxies = []
+    # A bond of two atoms of the asymmetric unit across a symmetry operation
+    # can be listed from both atoms (cyclo(Gly-Gly) on a 2-fold: N with the
+    # mate of C, and C with the mate of N by the inverse operation). It is
+    # one bond of each atom: the second listing is left out.
+    # mate_sites: {i_seq: [(j_seq, site_cart)]}, the mates of other atoms an
+    # atom is bonded to (not a metal), for the geometry of the H kept on it.
+    mate_sites = dict()
+    unit_cell = None
+    asu_mappings = None
+    if len(asu) > 0:
+      asu_mappings = grm.geometry.pair_proxies(
+        sites_cart = self.model.get_sites_cart()).bond_proxies.asu_mappings()
+      unit_cell = self.model.crystal_symmetry().unit_cell()
+    asu_bonds = set()
     for proxy in list(bond_proxies_simple) + list(asu):
+      if isinstance(proxy, ext.bond_asu_proxy) and proxy.i_seq != proxy.j_seq:
+        rt_mx = asu_mappings.get_rt_mx_ji(pair=proxy)
+        if proxy.i_seq < proxy.j_seq:
+          key = (proxy.i_seq, proxy.j_seq, str(rt_mx))
+        else:
+          key = (proxy.j_seq, proxy.i_seq, str(rt_mx.inverse()))
+        if key in asu_bonds: continue
+        asu_bonds.add(key)
+        if not rt_mx.is_unit_mx() and proxy.origin_id != metal:
+          for k, l, op in ((proxy.i_seq, proxy.j_seq, rt_mx),
+                           (proxy.j_seq, proxy.i_seq, rt_mx.inverse())):
+            site = unit_cell.orthogonalize(
+              op * unit_cell.fractionalize(atoms[l].xyz))
+            mate_sites.setdefault(k, []).append((l, site))
       if proxy.origin_id == metal:
         if isinstance(proxy, ext.bond_simple_proxy): i, j = proxy.i_seqs
         else:                                        i, j = proxy.i_seq, proxy.j_seq
@@ -7148,6 +7176,11 @@ class place_hydrogens():
       fn_filtered = [item for item in first_neighbors if item not in sel_remove
                      and _altloc(item) in ('', _altloc(_i))
                      and item not in metal_partners.get(parent, ())]
+      # the sites of the neighbours, with the mates the parent is bonded to
+      fn_sites = [matrix.col(atoms[item].xyz) for item in fn_filtered]
+      for item, site in mate_sites.get(parent, []):
+        if _altloc(item) in ('', _altloc(_i)):
+          fn_sites.append(matrix.col(site))
       def _sibling(k):
         return fsc0[k][0] == parent and _altloc(k) == _altloc(_i)
       n_kept = sum(1 for k in remove_from_sel_remove if _sibling(k))
@@ -7158,10 +7191,10 @@ class place_hydrogens():
       # heavy neighbours, so the real C-C and C-S(link) directions are respected
       # (not eclipsed). The single-H branches below cannot handle this: they
       # would place both H at the same in-plane bisector site.
-      if n_kept == 2 and len(fn_filtered) == 2:
+      if n_kept == 2 and len(fn_sites) == 2:
         siblings = sorted(k for k in remove_from_sel_remove if _sibling(k))
-        u1 = (matrix.col(atoms[fn_filtered[0]].xyz) - coordp).normalize()
-        u2 = (matrix.col(atoms[fn_filtered[1]].xyz) - coordp).normalize()
+        u1 = (fn_sites[0] - coordp).normalize()
+        u2 = (fn_sites[1] - coordp).normalize()
         anti = -(u1 + u2).normalize()       # bisects H-C-H, points away from neighbours
         perp = (u1.cross(u2)).normalize()    # normal to the heavy-atom plane
         beta = math.radians(54.735)          # half of the tetrahedral angle 109.47
@@ -7187,19 +7220,19 @@ class place_hydrogens():
       # improve geometry of the single kept H
       # TODO make sure all atoms are in same conformer
       # TODO check that neighbor atoms are all non H
-      if len(fn_filtered) == 3:
+      if len(fn_sites) == 3:
         #print('tetrahedral geometry')
-        coord1 = matrix.col(atoms[fn_filtered[0]].xyz)
-        coord2 = matrix.col(atoms[fn_filtered[1]].xyz)
-        coord3 = matrix.col(atoms[fn_filtered[2]].xyz)
+        coord1 = fn_sites[0]
+        coord2 = fn_sites[1]
+        coord3 = fn_sites[2]
         orth = (coord2-coord1).cross(coord3-coord1).normalize()
         vol = orth.dot(coordp-coord1)
         if vol > 0: orth = -orth
         atoms[_i].xyz = coordp - orth*bond_lengths[_i]
-      if len(fn_filtered) == 2:
+      if len(fn_sites) == 2:
         #print('flat geometry')
-        coord1 = matrix.col(atoms[fn_filtered[0]].xyz)
-        coord2 = matrix.col(atoms[fn_filtered[1]].xyz)
+        coord1 = fn_sites[0]
+        coord2 = fn_sites[1]
         half = ((coord1 - coordp).normalize() + (coord2 - coordp).normalize())
         atoms[_i].xyz = coordp-half.normalize()*bond_lengths[_i]
 
