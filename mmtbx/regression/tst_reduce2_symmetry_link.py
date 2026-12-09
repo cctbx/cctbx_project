@@ -317,6 +317,26 @@ def check_own_mate_peptide_bond_restraint(pdb):
   r = model.regularize_geometry()
   assert not r.needed, r
 
+def test_own_mate_closure_distance():
+  # the closure is a peptide link like any other: made within the bond
+  # cutoff of amino acids only, also for a D-amino acid (D-Ala with the Gly
+  # coordinates, then moved 0.5 A along x: N is 2.1 A from the mate of C)
+  for shift, expected in ((0.0, True), (0.5, False)):
+    lines = []
+    for line in pdb_str_own_mate.splitlines():
+      if line.startswith("ATOM"):
+        line = "HETATM" + line[6:17] + "DAL" + line[20:30] + \
+          "%8.3f" % (float(line[30:38]) + shift) + line[38:]
+      lines.append(line)
+    model = mmtbx.model.manager(
+      model_input=iotbx.pdb.input(source_info=None, lines="\n".join(lines)),
+      log=null_out())
+    model.process(make_restraints=True)
+    i_seqs = {a.name.strip(): a.i_seq for a in model.get_hierarchy().atoms()}
+    grm = model.get_restraints_manager().geometry
+    bonded = i_seqs["C"] in grm.shell_sym_tables[0][i_seqs["N"]]
+    assert bonded == expected, (shift, bonded)
+
 # cyclo(Gly-Gly-Gly) on a 3-fold along c, one Gly in the asymmetric unit: the
 # operation of the bond seen from N is not its own inverse
 pdb_str_own_mate_3_fold = """\
@@ -361,5 +381,6 @@ if __name__ == "__main__":
   test_own_ca_mate_is_no_bond()
   test_closure_with_own_mate()
   test_own_mate_peptide_bond_restraint()
+  test_own_mate_closure_distance()
   test_closure_with_own_mate_3_fold()
   print("OK")

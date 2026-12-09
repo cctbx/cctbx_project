@@ -448,9 +448,13 @@ def water_pair_model(stretch_bond=False):
 
 def exercise_unremovable():
   """The only violation cannot be removed (a clash of two waters): the
-  non-H atoms do not move (the H are put on their riding positions)."""
+  non-H atoms do not move, and the H are put on their riding positions
+  (HA of Gln 5 starts 0.22 A off)."""
   model = water_pair_model()
+  move_atom(model, "HA", 5, (0.22, 0.0, 0.0))
   sites_cart_start = model.get_sites_cart().deep_copy()
+  reference = model.deep_copy()
+  reference.setup_riding_h_manager()
   v = violations(model)
   assert len(v.bonds) == 0 and len(v.clashes) == 1, (v.bonds, v.clashes)
   r = model.regularize_geometry()
@@ -460,6 +464,36 @@ def exercise_unremovable():
   assert r.mean_shift == 0 and r.max_shift == 0, (r.mean_shift, r.max_shift)
   d = (model.get_sites_cart() - sites_cart_start).norms()
   assert d.select(~model.get_hd_selection()).all_eq(0)
+  riding = sites_cart_start.deep_copy()
+  reference.get_riding_h_manager().idealize_riding_h_positions(
+    sites_cart=riding)
+  i_ha = model.selection("name HA and resseq 5").iselection()[0]
+  assert (riding - sites_cart_start).norms()[i_ha] > 0.15
+  d = (model.get_sites_cart() - riding).norms()
+  assert d.select(model.get_hd_selection()).all_lt(1.e-3), flex.max(d)
+
+def exercise_unremovable_made_smaller():
+  """A violation that cannot be removed within the shift budget but gets
+  smaller (O of Gly 1 pulled 1.6 A off along C-O, next to the clash of two
+  waters): the step with the smallest violations is kept, not the start."""
+  from scitbx import matrix
+  model = water_pair_model()
+  sites_cart = model.get_sites_cart()
+  i_o = model.selection("resseq 1 and name O").iselection()[0]
+  i_c = model.selection("resseq 1 and name C").iselection()[0]
+  o, c = matrix.col(sites_cart[i_o]), matrix.col(sites_cart[i_c])
+  sites_cart[i_o] = tuple(o + 1.6 * (o - c).normalize())
+  model.set_sites_cart(sites_cart)
+  v = violations(model)
+  assert len(v.bonds) == 1 and len(v.clashes) == 1, (v.bonds, v.clashes)
+  z_start = v.bonds[0][2]
+  r = model.regularize_geometry()
+  assert r.needed
+  assert r.n_violations_start == 2 and r.n_violations_end == 2, r
+  v = violations(model)
+  assert len(v.bonds) == 1 and len(v.clashes) == 1, (v.bonds, v.clashes)
+  assert v.bonds[0][2] < 0.6 * z_start, (v.bonds[0][2], z_start)
+  assert r.max_shift > 0.5, r.max_shift
 
 def exercise_partly_removable():
   """One violation can be removed (a stretched bond), one cannot (a clash
@@ -552,6 +586,7 @@ if (__name__ == "__main__"):
   exercise_no_h()
   exercise_water()
   exercise_unremovable()
+  exercise_unremovable_made_smaller()
   exercise_partly_removable()
   exercise_no_restraints()
   exercise_metal_coordination()

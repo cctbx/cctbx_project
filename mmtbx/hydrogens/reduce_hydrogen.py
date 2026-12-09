@@ -7569,6 +7569,10 @@ class place_hydrogens():
                            (proxy.j_seq, proxy.i_seq, rt_mx.inverse())):
             site = unit_cell.orthogonalize(
               op * unit_cell.fractionalize(atoms[l].xyz))
+            # an atom on a special position is its own mate: an ordinary
+            # neighbour
+            if (matrix.col(site) - matrix.col(atoms[l].xyz)).length() < 0.5:
+              continue
             mate_sites.setdefault(k, []).append((l, site))
       if proxy.origin_id == metal:
         if isinstance(proxy, ext.bond_simple_proxy): i, j = proxy.i_seqs

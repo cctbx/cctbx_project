@@ -837,11 +837,17 @@ class Optimizer(object):
     if asuProxies.size() > 0:
       asuMappings = model.get_restraints_manager().geometry.pair_proxies(
         ).bond_proxies.asu_mappings()
+      unitCell = model.crystal_symmetry().unit_cell()
+      sitesFrac = unitCell.fractionalize(model.get_sites_cart())
       for bp in asuProxies:
         if bp.origin_id == metalOriginID: continue
-        if not asuMappings.get_rt_mx_ji(pair = bp).is_unit_mx():
-          bondedToMate.add(bp.i_seq)
-          bondedToMate.add(bp.j_seq)
+        rt = asuMappings.get_rt_mx_ji(pair = bp)
+        if rt.is_unit_mx(): continue
+        # an atom on a special position is its own mate: an ordinary bond
+        siteFrac = sitesFrac[bp.j_seq]
+        if unitCell.distance(siteFrac, rt * siteFrac) < 0.5: continue
+        bondedToMate.add(bp.i_seq)
+        bondedToMate.add(bp.j_seq)
     rotatableHydrogens = flex.size_t()
     for p in h_parameterization:
       if p is not None:

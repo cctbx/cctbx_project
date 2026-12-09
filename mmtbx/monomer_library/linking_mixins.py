@@ -253,7 +253,8 @@ def own_mate_peptide_closure(atom1, atom2, sym_op):
   """
   C and N of the same residue, the only amino acid of its chain, across a
   symmetry operation: a cyclic peptide with one residue in the asymmetric
-  unit. Waters and ligands of the chain do not count.
+  unit. Waters and ligands of the chain do not count. The caller checks
+  the class of the residue and the distance.
 
   Parameters
   ----------
@@ -600,7 +601,14 @@ class linking_mixins(object):
       #   continue
       # don't link atoms in same residue group, except C and N of a
       # one-residue cyclic peptide closed across symmetry
-      own_mate_closure = own_mate_peptide_closure(atom1, atom2, sym_op)
+      # (as any peptide link: both of a class that links as a peptide, and
+      # not farther apart than amino_acid_bond_cutoff)
+      own_mate_closure = False
+      if (sym_op and link_residues and
+          distance <= amino_acid_bond_cutoff and
+          linking_utils.allow_cis_trans(atom_classes[i_seq],
+                                        atom_classes[j_seq])):
+        own_mate_closure = own_mate_peptide_closure(atom1, atom2, sym_op)
       if (atom1.parent().parent()==atom2.parent().parent() and
           not own_mate_closure): continue
       atom_group1 = atom1.parent()
