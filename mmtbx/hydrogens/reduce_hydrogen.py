@@ -2358,8 +2358,11 @@ class metal_nh_sites(metal_h_sites):
     Lactam N: in a ring of up to six atoms (its two heavy neighbours joined
     by a path of at most four bonds that avoids it), one of the two a
     C with an O that has no other heavy neighbour and no H, all in the
-    conformer of the H. In small-molecule structures 1 of 931 ring N next to
-    a C=O within ACID_METAL_WINDOW of a metal carries an H.
+    conformer of the H. The C and the O are in a double, aromatic or
+    delocalized bond of the dictionary (_unsaturated_atoms()): an ether O
+    whose other neighbour is missing from the model is no carbonyl O. In
+    small-molecule structures 1 of 931 ring N next to a C=O within
+    ACID_METAL_WINDOW of a metal carries an H.
 
     Parameters
     ----------
@@ -2387,8 +2390,14 @@ class metal_nh_sites(metal_h_sites):
         if _atom_element(atoms[k]) != 'O' or not _compatible(atoms[k], h):
           continue
         if any(_compatible(atoms[l], h) for l in h_on.get(k, [])): continue
-        if len(set(_residue_atom(atoms[l]) for l in heavy.get(k, []))) == 1:
-          return True
+        if len(set(_residue_atom(atoms[l]) for l in heavy.get(k, []))) != 1:
+          continue
+        unsaturated = True
+        for a in (atoms[j], atoms[k]):
+          if a.name.strip() not in _unsaturated_atoms(a.parent().resname,
+              self._mon_lib_srv, self._unsaturated):
+            unsaturated = False
+        if unsaturated: return True
     return False
 
   def is_azole_n(self, atoms, heavy, h_on, i_n, h):
