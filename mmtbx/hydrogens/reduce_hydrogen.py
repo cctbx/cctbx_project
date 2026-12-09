@@ -2263,8 +2263,8 @@ class metal_nh_sites(metal_h_sites):
 
   def _site_contacts(self, i_x, i_h, by_x):
     # past THIOL_METAL_WINDOW a metal does not count for the N when it lies
-    # within that window of an O on a heavy neighbour of the N (a carbonyl
-    # or sulfonyl O): it is bound to that O
+    # within that window of a populated O on a heavy neighbour of the N (a
+    # carbonyl or sulfonyl O): it is bound to that O
     contacts = metal_h_sites._site_contacts(self, i_x, i_h, by_x)
     if i_x not in self._acid_window_n: return contacts
     a = self.atoms
@@ -2276,7 +2276,8 @@ class metal_nh_sites(metal_h_sites):
       if c.distance > r_n + r_m + self.window[1]:
         for j in self._heavy.get(i_x, []):
           for k in self._heavy.get(j, []):
-            if (_atom_element(a[k]) == 'O' and _compatible(a[k], a[i_h]) and
+            if (_atom_element(a[k]) == 'O' and a[k].occ > 0 and
+                _compatible(a[k], a[i_h]) and
                 (c.image - matrix.col(a[k].xyz)).length() <=
                 r_o + r_m + self.window[1]):
               on_o = True
