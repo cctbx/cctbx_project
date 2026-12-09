@@ -30,7 +30,8 @@ the heme of 1NGK with Fe(III) is -1 (Fe+3, two N-, two COO-), while a
 quaterpyridine on Cu(II) has no charged N (+2). A HIS without HD1 and
 HE2 is -1 on a ring N, +1 with a Zn on either ring N and +3 with a Zn on
 each. An electron left in a conjugated system goes to an N of three sigma
-bonds also outside a ring: NYP (GeoStd), a vinyl iminium, is N8+.
+bonds also outside a ring: AI0 (GeoStd), an iminium on a quinolinolate, is
+N07+ and O08-.
 """
 from __future__ import absolute_import, division, print_function
 import random
@@ -614,38 +615,43 @@ HETATM   27  H12 6E8 A   1      16.196  12.793  14.997  1.00 20.00           H
 HETATM   28  C02 6E8 A   1      12.028  14.664  14.965  1.00 20.00           C
 """
 
-pdb_nyp = """\
+pdb_ai0 = """\
 CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
-HETATM    1  C8N NYP A   1      16.586  13.721  13.512  1.00 20.00           C
-HETATM    2  N8  NYP A   1      16.418  14.215  14.877  1.00 20.00           N
-HETATM    3  C9  NYP A   1      17.281  14.982  15.443  1.00 20.00           C
-HETATM    4  C10 NYP A   1      18.494  15.456  14.841  1.00 20.00           C
-HETATM    5  C11 NYP A   1      19.304  16.240  15.560  1.00 20.00           C
-HETATM    6  C7  NYP A   1      15.179  13.843  15.563  1.00 20.00           C
-HETATM    7  C1  NYP A   1      13.959  14.524  14.950  1.00 20.00           C
-HETATM    8  C2  NYP A   1      12.710  14.087  15.712  1.00 20.00           C
-HETATM    9  C3  NYP A   1      11.451  14.647  15.060  1.00 20.00           C
-HETATM   10  C4  NYP A   1      11.605  16.089  14.688  1.00 20.00           C
-HETATM   11  C5  NYP A   1      12.778  16.717  14.663  1.00 20.00           C
-HETATM   12  C6  NYP A   1      14.084  16.046  14.965  1.00 20.00           C
-HETATM   13 H8N1 NYP A   1      15.831  12.967  13.318  1.00 20.00           H
-HETATM   14 H8N2 NYP A   1      16.470  14.534  12.797  1.00 20.00           H
-HETATM   15 H8N3 NYP A   1      17.567  13.268  13.393  1.00 20.00           H
-HETATM   16  H9  NYP A   1      17.062  15.291  16.459  1.00 20.00           H
-HETATM   17  H10 NYP A   1      18.737  15.189  13.822  1.00 20.00           H
-HETATM   18  H11 NYP A   1      19.071  16.522  16.579  1.00 20.00           H
-HETATM   19 H111 NYP A   1      20.224  16.623  15.142  1.00 20.00           H
-HETATM   20 HC71 NYP A   1      15.088  12.758  15.501  1.00 20.00           H
-HETATM   21 HC72 NYP A   1      15.280  14.114  16.614  1.00 20.00           H
-HETATM   22  H1  NYP A   1      13.850  14.193  13.911  1.00 20.00           H
-HETATM   23  H2  NYP A   1      12.781  14.443  16.745  1.00 20.00           H
-HETATM   24  H21 NYP A   1      12.652  12.997  15.758  1.00 20.00           H
-HETATM   25  H3  NYP A   1      10.602  14.533  15.739  1.00 20.00           H
-HETATM   26  H31 NYP A   1      11.193  14.064  14.169  1.00 20.00           H
-HETATM   27  H4  NYP A   1      10.704  16.635  14.430  1.00 20.00           H
-HETATM   28  H5  NYP A   1      12.817  17.770  14.405  1.00 20.00           H
-HETATM   29  H6  NYP A   1      14.829  16.380  14.236  1.00 20.00           H
-HETATM   30  H61 NYP A   1      14.454  16.387  15.942  1.00 20.00           H
+HETATM    1  C10 AI0 A   1      19.224  14.573  14.335  1.00 20.00           C
+HETATM    2  C13 AI0 A   1      19.501  11.990  15.344  1.00 20.00           C
+HETATM    3  C15 AI0 A   1      19.710  14.368  15.623  1.00 20.00           C
+HETATM    4  C17 AI0 A   1      13.661  18.041  14.952  1.00 20.00           C
+HETATM    5  C20 AI0 A   1      10.797  16.390  16.637  1.00 20.00           C
+HETATM    6  C21 AI0 A   1      11.371  15.140  16.940  1.00 20.00           C
+HETATM    7  C02 AI0 A   1      12.670  14.861  16.595  1.00 20.00           C
+HETATM    8  C03 AI0 A   1      13.446  15.850  15.917  1.00 20.00           C
+HETATM    9  C05 AI0 A   1      15.448  16.448  14.953  1.00 20.00           C
+HETATM   10  C06 AI0 A   1      16.786  15.962  14.660  1.00 20.00           C
+HETATM   11  C09 AI0 A   1      19.059  15.960  13.802  1.00 20.00           C
+HETATM   12  C11 AI0 A   1      18.885  13.471  13.553  1.00 20.00           C
+HETATM   13  C12 AI0 A   1      19.020  12.185  14.055  1.00 20.00           C
+HETATM   14  C14 AI0 A   1      19.848  13.083  16.127  1.00 20.00           C
+HETATM   15  C16 AI0 A   1      14.947  17.732  14.615  1.00 20.00           C
+HETATM   16  C18 AI0 A   1      12.850  17.102  15.622  1.00 20.00           C
+HETATM   17  C19 AI0 A   1      11.513  17.361  15.991  1.00 20.00           C
+HETATM   18  N04 AI0 A   1      14.711  15.554  15.583  1.00 20.00           N
+HETATM   19  N07 AI0 A   1      17.730  16.598  14.036  1.00 20.00           N
+HETATM   20  O08 AI0 A   1      17.655  17.764  13.569  1.00 20.00           O
+HETATM   21  H1  AI0 A   1      19.609  10.986  15.736  1.00 20.00           H
+HETATM   22  H2  AI0 A   1      19.985  15.220  16.235  1.00 20.00           H
+HETATM   23  H3  AI0 A   1      13.252  19.014  14.706  1.00 20.00           H
+HETATM   24  H4  AI0 A   1       9.771  16.573  16.926  1.00 20.00           H
+HETATM   25  H5  AI0 A   1      10.775  14.393  17.453  1.00 20.00           H
+HETATM   26  H6  AI0 A   1      17.009  14.963  14.998  1.00 20.00           H
+HETATM   27  H8  AI0 A   1      19.198  15.990  12.721  1.00 20.00           H
+HETATM   28  H9  AI0 A   1      19.781  16.643  14.250  1.00 20.00           H
+HETATM   29  H10 AI0 A   1      18.513  13.621  12.547  1.00 20.00           H
+HETATM   30  H11 AI0 A   1      18.755  11.335  13.440  1.00 20.00           H
+HETATM   31  H12 AI0 A   1      20.229  12.935  17.129  1.00 20.00           H
+HETATM   32  H13 AI0 A   1      15.569  18.446  14.103  1.00 20.00           H
+HETATM   33  H14 AI0 A   1      11.071  18.321  15.759  1.00 20.00           H
+HETATM   34  H15 AI0 A   1      12.668  13.095  17.301  1.00 20.00           H
+HETATM   35  O01 AI0 A   1      13.278  13.695  16.855  1.00 20.00           O
 """
 
 pdb_hem = """\
@@ -1052,10 +1058,11 @@ def test_his_anion():
     assert ed.get_total_charge() == total, (zn, ed.get_total_charge())
 
 def test_iminium():
-  """the electron left on the vinyl C of NYP goes to its N: N8+"""
-  ed = electrons.run(model=get_model(pdb_nyp), return_formal_charges=True)
-  charged = [(a.name.strip(), -e) for a, e in ed.get_charged_atoms()]
-  assert charged == [("N8", 1)], charged
+  """the electron left on the imine C of AI0 goes to its N, which is not in
+  a ring: N07+ (and the O08- of the quinolinolate)"""
+  ed = electrons.run(model=get_model(pdb_ai0), return_formal_charges=True)
+  charged = sorted((a.name.strip(), -e) for a, e in ed.get_charged_atoms())
+  assert charged == [("N07", 1), ("O08", -1)], charged
 
 if __name__ == "__main__":
   test_amino_acids()

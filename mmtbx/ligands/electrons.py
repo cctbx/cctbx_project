@@ -800,16 +800,6 @@ class electron_distribution(dict):
           self._bonds_by_i_seq.setdefault(i, []).append(i_seqs)
     return list(self._bonds_by_i_seq.get(i_seq, []))
 
-  def get_cycle_charge(self, cycle):
-    tmp=set()
-    for c in cycle:
-      tmp.add(c[0])
-      tmp.add(c[1])
-    rc=0
-    for key in tmp:
-      rc-=self[key]
-    return rc
-
   def process_dangling_heavy_atoms(self, verbose=False):
     for key, electrons in self.items():
       bonds = self.get_bonds_containing_i_seq(key)
@@ -823,26 +813,6 @@ class electron_distribution(dict):
           if verbose: print('dangling: %s-%s\n' % (self.atoms[i_seq].quote(),
                                                    self.atoms[j_seq].quote(),
                                                   ))
-
-  def does_using_hyper_remove_electrons(self, cycle):
-    def _generate_ij(cycle):
-      for i_seq, j_seq in cycle:
-        yield i_seq, j_seq
-        yield j_seq, i_seq
-    if self.get_cycle_charge(cycle)!=-1: return
-    for i_seq, j_seq in _generate_ij(cycle):
-      if self[i_seq]==1:
-        bonds = self.get_bonds_containing_i_seq(i_seq)
-        for b_i_seq, b_j_seq in bonds:
-          if self._is_bond_frozen(b_i_seq, b_j_seq):
-            break
-          rc = self._can_denote_electron_to_covalent_bond(b_i_seq, b_j_seq)
-          if rc:
-            self._add_electron_to_bond((i_seq, j_seq))
-          if self.get_cycle_charge(cycle)==1:
-            break
-      if self.get_cycle_charge(cycle)==1:
-        break
 
   def _bond_electrons(self, i_seq, j_seq):
     if (i_seq, j_seq) in self: return self[(i_seq, j_seq)]
@@ -865,6 +835,18 @@ class electron_distribution(dict):
       neighbours.setdefault(j_seq, []).append(i_seq)
     unpaired = [i_seq for i_seq in neighbours if self[i_seq]==1]
     if len(unpaired)!=1: return False
+    def _takes_double_bond(i_seq):
+      if self.atoms[i_seq].element.strip()!='N' or self[i_seq]!=0:
+        return False
+      bonds = self.get_bonds_containing_i_seq(i_seq)
+      if len(bonds)!=3: return False
+      for bond in bonds:
+        if self[bond]>1: return False
+      return True
+    # without an N to take the bond there is no path, and the search below
+    # would visit every alternating path of the system
+    if not [i_seq for i_seq in neighbours if _takes_double_bond(i_seq)]:
+      return False
     def _find_path(path):
       i_seq = path[-1]
       single = len(path)%2==1
@@ -874,11 +856,8 @@ class electron_distribution(dict):
         if j_seq in path: continue
         if self._bond_electrons(i_seq, j_seq)!=order: continue
         if single:
-          bonds = self.get_bonds_containing_i_seq(j_seq)
-          if (self.atoms[j_seq].element.strip()=='N' and self[j_seq]==0 and
-              (self._is_bond_frozen(i_seq, j_seq) or not ring) and
-              len(bonds)==3 and
-              not [bond for bond in bonds if self[bond]>1]):
+          if (_takes_double_bond(j_seq) and
+              (self._is_bond_frozen(i_seq, j_seq) or not ring)):
             return path+[j_seq]
           if self[j_seq]!=0: continue
         rc = _find_path(path+[j_seq])
@@ -946,8 +925,7 @@ class electron_distribution(dict):
         self._add_electron_to_bond((i_seq, j_seq))
         if verbose: print('double: %s-%s' % (self.atoms[i_seq].quote(),
                                              self.atoms[j_seq].quote()))
-      left = [i_seq for i_seq in component
-              if self[i_seq]>0 and i_seq not in self._macrocycle_n]
+      left = [i_seq for i_seq in component if self[i_seq]>0]
       if len(left)==1:
         touching = [b for b in bonds
                     if b[0] in component or b[1] in component]
@@ -955,19 +933,17 @@ class electron_distribution(dict):
                                               ring=False)
 
   def _resolve_ring(self, cycle, verbose=False):
-    # A ring still left with an electron: the hypervalent step, then a ring
-    # N (_ring_nitrogen_takes_double_bond).
+    # A ring still left with an electron: a ring N takes it
+    # (_ring_nitrogen_takes_double_bond). The N- a metal-bound macrocycle
+    # keeps are not left over.
     atoms = set()
     for i_seq, j_seq in cycle:
       atoms.add(i_seq)
       atoms.add(j_seq)
-    def left():
-      return [i_seq for i_seq in atoms
-              if self[i_seq]>0 and i_seq not in self._macrocycle_n]
-    if not left(): return
-    self.does_using_hyper_remove_electrons(cycle)
-    if not left(): return
-    self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose)
+    left = [i_seq for i_seq in atoms
+            if self[i_seq]>0 and i_seq not in self._macrocycle_n]
+    if left:
+      self._ring_nitrogen_takes_double_bond(cycle, verbose=verbose)
 
   def form_bonds_using_networkx(self, verbose=False):
     import networkx as nx
@@ -1098,12 +1074,6 @@ class electron_distribution(dict):
       tmp = []
       for bond in list(cycle): tmp.append(bond[0])
       tmp.sort()
-      if tmp in done_cycles: continue
-      done_cycles.append(tmp)
-      self._resolve_ring(cycle, verbose=verbose)
-    # then the rings without a ring N of three sigma bonds
-    for cycle in ring_edges:
-      tmp = sorted(bond[0] for bond in cycle)
       if tmp in done_cycles: continue
       done_cycles.append(tmp)
       self._resolve_ring(cycle, verbose=verbose)
