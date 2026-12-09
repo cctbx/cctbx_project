@@ -461,7 +461,8 @@ def occupancy_selections_wrapper(
     as_flex_arrays                     = as_flex_arrays,
     constrain_correlated_3d_groups     = constrain_correlated_3d_groups,
     log                                = log)
-  if ungrouped:
+  # result is None if the model has no occupancies to refine
+  if(ungrouped and result is not None):
     result = [[v] for sub in result for v in sub]
   return result
 
