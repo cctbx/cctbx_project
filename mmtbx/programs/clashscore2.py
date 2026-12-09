@@ -77,7 +77,8 @@ Example:
     .type = bool
     .help = With do_flips=False, choose each His protonation (HD1, HE2 or \
             both) in its deposited orientation, as mmtbx.reduce2 does. \
-            False: H on both ring N. No effect with do_flips=True.
+            False restores the previous His placement, including metal \
+            coordination. No effect with do_flips=True.
 
   nuclear = False
     .type = bool

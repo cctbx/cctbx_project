@@ -934,8 +934,9 @@ def check_and_add_hydrogen(
       relaxes stop_for_unknowns for the re-process step, since a residue with no
       restraints necessarily leaves atoms with unknown energy types.
     optimize_his_protonation (bool): with do_flips=False, still choose each His
-      ring protonation in its deposited orientation instead of putting H on both
-      ring N. No effect when do_flips=True.
+      ring protonation in its deposited orientation. False keeps the previous
+      placement: H on both ring N, or a flip to bind a metal. No effect when
+      do_flips=True.
     metal_bound_amines_as_nh2 (bool): place an NH3+ bound to a metal as NH2, as
       reduce2 does by default.
     crystal_symmetry: the symmetry of the model's own cell, read before any
