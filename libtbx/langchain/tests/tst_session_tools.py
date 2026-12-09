@@ -245,7 +245,7 @@ def test_help_runs_without_libtbx():
     try:
         import io
         sys.meta_path.insert(0, blocker)
-        sys.argv = [script, "--help"]
+        sys.argv[:] = [script, "--help"]
         sys.stdout = io.StringIO()
         try:
             runpy.run_path(script, run_name="__main__")
