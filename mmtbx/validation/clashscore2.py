@@ -145,6 +145,21 @@ def _hierarchy_contains_waters(hierarchy):
       return True
   return False
 
+def restraint_objects_with_ccd(model):
+  """For a model that probe2 interprets: its restraint objects plus, for the
+  residues known only from the CCD, the dictionaries reduce2's placement
+  generates (and drops again from the model it returns). They are set on
+  model, which loses its restraints manager. Without RDKit there is no CCD
+  reader: the model's own objects. The reader's message goes to stderr:
+  stdout can be the JSON."""
+  from mmtbx.hydrogens import reduce_hydrogen
+  try:
+    reduce_hydrogen.add_ccd_restraint_objects(model,
+      ccd_message_out=sys.stderr)
+  except ImportError:
+    pass
+  return model.get_restraint_objects()
+
 class clashscore2(validation):
   __slots__ = validation.__slots__ + [
     "clashscore",
@@ -257,6 +272,7 @@ class clashscore2(validation):
       crystal_symmetry  = data_manager_model.crystal_symmetry(),
       restraint_objects = ro,
       log               = None)
+    ro = restraint_objects_with_ccd(data_manager_model)
     pdb_hierarchy = data_manager_model.get_hierarchy()
     n_models = len(pdb_hierarchy.models())
     use_segids = utils.use_segids_in_place_of_chainids(

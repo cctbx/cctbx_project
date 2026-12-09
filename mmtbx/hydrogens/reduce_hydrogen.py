@@ -361,11 +361,11 @@ def get_library_neutron_xh():
   '''Neutron X-H lengths of the monomer library (see _get_library_xh)'''
   return _get_library_xh()['neutron']
 
-def get_h_restraints(resname, strict=True):
+def get_h_restraints(resname, strict=True, ccd_message_out=None):
   from mmtbx.monomer_library import cif_types
   from mmtbx.chemical_components import get_cif_dictionary
   from mmtbx.ligands.rdkit_utils import get_molecule_from_resname
-  molecule = get_molecule_from_resname(resname)
+  molecule = get_molecule_from_resname(resname, out=ccd_message_out)
   if molecule is None: return None
   cc_cif = get_cif_dictionary(resname)
   cc = cc_cif['_chem_comp'][0]
@@ -980,7 +980,9 @@ def ccd_not_usable_text(status):
   if status.error: text += ': ' + status.error
   return text
 
-def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry=True):
+def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry=True,
+                  ccd_message_out=None):
+  # ccd_message_out: stream for the CCD reader's message (None: stdout)
   # if get_class(residue.resname) in ['common_rna_dna']:
   #   md = get_h_restraints(residue.resname)
   #   return md
@@ -997,7 +999,8 @@ def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry
   #     atom_names=residue.atoms().extract_name(),
   #     ad_hoc_single_atom_residues=True)
   if md is None:
-    md = get_h_restraints(residue.resname, strict=False)
+    md = get_h_restraints(residue.resname, strict=False,
+      ccd_message_out=ccd_message_out)
     if md is None:
       if raise_sorry:
         raise Sorry('Entity "%s" not found in CCD (or GeoStd). Please supply restraints.' % residue.resname)
@@ -1091,7 +1094,7 @@ def remove_auto_restraint_objects(model, auto_restraint_names):
     (name, obj) for name, obj in ro
     if name not in auto_restraint_names]
 
-def add_ccd_restraint_objects(model):
+def add_ccd_restraint_objects(model, ccd_message_out=None):
   '''
   For a model with H that is interpreted without placement (reduce2
   approach=optimize): one mon_lib_query() per residue name, as placement does
@@ -1102,6 +1105,7 @@ def add_ccd_restraint_objects(model):
   placement's no_H_placed_mlq), auto_restraint_names, auto_restraint_objects
   (the cif objects themselves, for place_hydrogens'
   generated_restraint_objects)).
+  ccd_message_out: stream for the CCD reader's message (None: stdout).
   '''
   mon_lib_srv = model.get_mon_lib_srv()
   load_restraint_objects_into_server(model, mon_lib_srv)
@@ -1113,7 +1117,7 @@ def add_ccd_restraint_objects(model):
     if ag.resname in seen: continue
     seen.add(ag.resname)
     mlq, cif_object = mon_lib_query(residue=ag, mon_lib_srv=mon_lib_srv,
-      raise_sorry=False)
+      raise_sorry=False, ccd_message_out=ccd_message_out)
     if mlq is None:
       no_restraints.add(ag.resname)
     elif cif_object:

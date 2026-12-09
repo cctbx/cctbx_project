@@ -273,6 +273,9 @@ def _drop_unbonded_for_probe(model_manager, probe2, processed=False,
   if not processed:
     # processed: restraints already made with probe2's parameters; leave the model as is.
     model_manager.get_hierarchy().atoms().reset_i_seq()
+    # CCD-only residues: reduce2's dictionaries, or kept H have no bonds
+    from mmtbx.validation.clashscore2 import restraint_objects_with_ccd
+    restraint_objects_with_ccd(model_manager)
     model_manager.process(make_restraints=True,
       pdb_interpretation_params=probe2.getPdbInterpretationParams(
         use_neutron_distances))
