@@ -505,6 +505,42 @@ HETATM   13 ZN    ZN A 301      16.508  19.957  22.102  1.00 20.00          ZN
 END
 """
 
+# 4X4 at the coordinates of the dictionary, Zn 2.05 A from N1 on its N-H
+# line; C6, next to N1, carries the methoxy O3-C28
+pdb_4x4 = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  N1  4X4 A 201      21.272  22.640  19.771  1.00 20.00           N
+HETATM    2  O1  4X4 A 201      23.706  16.654  17.617  1.00 20.00           O
+HETATM    3  C2  4X4 A 201      20.041  22.070  20.130  1.00 20.00           C
+HETATM    4  N2  4X4 A 201      17.992  22.065  21.147  1.00 20.00           N
+HETATM    5  O2  4X4 A 201      21.089  16.120  20.025  1.00 20.00           O
+HETATM    6  C3  4X4 A 201      19.111  22.901  20.928  1.00 20.00           C
+HETATM    7  N3  4X4 A 201      16.778  18.710  20.484  1.00 20.00           N
+HETATM    8  C4  4X4 A 201      19.412  24.188  21.309  1.00 20.00           C
+HETATM    9  N4  4X4 A 201      21.984  18.057  19.198  1.00 20.00           N
+HETATM   10  C5  4X4 A 201      20.659  24.715  20.920  1.00 20.00           C
+HETATM   11  C6  4X4 A 201      21.548  23.937  20.181  1.00 20.00           C
+HETATM   12  C7  4X4 A 201      19.504  20.816  19.881  1.00 20.00           C
+HETATM   13  C8  4X4 A 201      18.214  20.796  20.532  1.00 20.00           C
+HETATM   14  C10 4X4 A 201      16.775  22.119  21.800  1.00 20.00           C
+HETATM   15  C11 4X4 A 201      16.179  20.851  21.621  1.00 20.00           C
+HETATM   16  C12 4X4 A 201      17.077  20.013  20.824  1.00 20.00           C
+HETATM   17  C14 4X4 A 201      15.613  18.234  20.929  1.00 20.00           C
+HETATM   18  C15 4X4 A 201      14.674  18.989  21.714  1.00 20.00           C
+HETATM   19  C16 4X4 A 201      14.951  20.288  22.058  1.00 20.00           C
+HETATM   20  C17 4X4 A 201      20.097  19.686  19.129  1.00 20.00           C
+HETATM   21  C18 4X4 A 201      21.125  18.950  20.014  1.00 20.00           C
+HETATM   22  C20 4X4 A 201      21.880  16.688  19.260  1.00 20.00           C
+HETATM   23  C21 4X4 A 201      22.789  15.913  18.396  1.00 20.00           C
+HETATM   24  C22 4X4 A 201      22.963  14.567  18.175  1.00 20.00           C
+HETATM   25  C23 4X4 A 201      24.029  14.438  17.218  1.00 20.00           C
+HETATM   26  C24 4X4 A 201      24.448  15.709  16.913  1.00 20.00           C
+HETATM   27  C28 4X4 A 201      23.298  25.611  20.079  1.00 20.00           C
+HETATM   28  O3  4X4 A 201      22.795  24.276  19.747  1.00 20.00           O
+HETATM   29 ZN    ZN A 301      22.646  21.594  18.666  1.00 20.00          ZN
+END
+"""
+
 NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
   'sulfonamide, azolium or lactam N bound to a metal, taken as '
   'deprotonated')
@@ -770,7 +806,9 @@ def test_lactam():
   '''Orotate and uracil with a Zn on N1, a ring N-H next to a C=O, lose HN1
   and keep HN3; orotate also with the Zn 2.40 A from N1, and uric acid N9,
   with N7-H in the same five-membered ring, loses HN9 at 2.40 A; with a Gd
-  2.40 A from O4 and 2.74 A from N3 uracil loses HN3'''
+  2.40 A from O4 and 2.74 A from N3 uracil loses HN3; 4X4 N1, next to a C
+  with a methoxy O, keeps HN1 with a Zn 2.05 A from it, also without the
+  methyl C'''
   for name, pdb_str in (('oro', pdb_oro), ('ura', pdb_ura)):
     h, description, log = run(f'tst_reduce2_metal_nh_{name}', pdb_str)
     assert h_on(h, 201, 'N1') == [] and h_on(h, 201, 'N3') == ['HN3'], (
@@ -791,6 +829,12 @@ def test_lactam():
     pdb_ura.replace(zn[0], gd))
   assert h_on(h, 201, 'N3') == [] and h_on(h, 201, 'N1') == ['HN1'], (
     h_on(h, 201, 'N3'), h_on(h, 201, 'N1'))
+  c28 = [l for l in pdb_4x4.splitlines(True) if l[12:16] == ' C28']
+  assert len(c28) == 1
+  for name, pdb_str in (('4x4', pdb_4x4),
+                        ('4x4_no_c28', pdb_4x4.replace(c28[0], ''))):
+    h, description, log = run(f'tst_reduce2_metal_nh_{name}', pdb_str)
+    assert h_on(h, 201, 'N1') == ['HN1'], (name, h_on(h, 201, 'N1'))
 
 def test_conformer_without_peptide_c():
   # Ser 289 H/A: Gly 288 C(A) and CA(A), an amide; H/B: no C of its
