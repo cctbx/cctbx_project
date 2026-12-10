@@ -9,9 +9,11 @@
 #include <scitbx/boost_python/slice.h>
 #include <scitbx/boost_python/utils.h>
 #include <scitbx/boost_python/container_conversions.h>
+#include <scitbx/boost_python/sequence_iterator.h>
 #include <scitbx/array_family/boost_python/ref_from_array.h>
 #include <scitbx/misc/positive_getitem_index.h>
 #include <scitbx/error.h>
+#include <type_traits>
 #include <vector>
 
 #if defined(__sgi) && !defined(__GNUC__)
@@ -100,7 +102,8 @@ namespace scitbx { namespace stl { namespace boost_python {
     wrap(std::string const& python_name)
     {
       using namespace boost::python;
-      class_<w_t, boost::shared_ptr<w_t> >(python_name.c_str())
+      class_<w_t, boost::shared_ptr<w_t> > result(python_name.c_str());
+      result
         .def(init<w_t const&>())
         .def(init<std::size_t const&, optional<e_t const&> >())
         .def("size", &w_t::size)
@@ -117,6 +120,14 @@ namespace scitbx { namespace stl { namespace boost_python {
         .enable_pickling()
         .def("__getinitargs__", getinitargs)
       ;
+      // Where __getitem__ returns a reference a loop may modify the
+      // elements in place: those vectors keep the sequence protocol.
+      if (std::is_same<GetitemReturnValuePolicy,
+            boost::python::return_value_policy<
+              boost::python::copy_non_const_reference> >::value) {
+        result.def("__iter__",
+          scitbx::boost_python::sequence_iterator<w_t>::iter);
+      }
 
       scitbx::boost_python::container_conversions::from_python_sequence<
         w_t,
