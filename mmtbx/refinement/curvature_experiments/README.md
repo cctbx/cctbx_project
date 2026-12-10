@@ -4,12 +4,14 @@ Analysis scripts behind the study of second derivatives (curvatures) of
 the maximum-likelihood (ML) target for reciprocal-space refinement. They
 derive and check the curvature formulas, measure the resulting matrices
 and run refinement trials with curvature-based steps. They are research
-scripts, not tests: nothing here is registered in `run_tests.py`. Two
+scripts, not tests: nothing here is registered in `run_tests.py`. Three
 pieces that later stages or the document depend on have regression tests
 in `mmtbx/regression/`: the per-atom block calculator of
-`stage2/atom_blocks.py` (`tst_curvature_experiments_atom_blocks.py`) and
+`stage2/atom_blocks.py` (`tst_curvature_experiments_atom_blocks.py`),
 the data u-block assembly of `stage3/adp_occ.py`
-(`tst_curvature_experiments_adp_occ.py`).
+(`tst_curvature_experiments_adp_occ.py`) and the occupancy
+variables, bounds and group-sum constraints of `stage5/occ_groups.py`
+(`tst_curvature_experiments_occ_groups.py`).
 
 ## Running
 
@@ -102,3 +104,12 @@ likelihoods as a function of a single calculated structure factor.
 | `restrained_trials.py` | Restrained refinement of the four structures from shaken starts: today's L-BFGS-B against scaled L-BFGS, damped Gauss-Newton and servalcat's step, with Phenix's or servalcat's weight. `--smoke` runs one short macro-cycle; `--structures=`, `--variants=` and `--starts=` select a subset. | 40 s with `--smoke` on 1yjo; about 2 h for the full set |
 | `b_only_check.py` | Shows that the deposited model is not the minimum of the target, which is why the trials measure distances to a converged reference. | 45 s |
 | `gen_trials.py` | LaTeX table rows and a summary from `restrained_trials.py` json files given on the command line. | 5 s |
+
+**Stage 5: restrained joint refinement with occupancies.** Review item R1
+(`curvature_review_R1_plan.md` in the tree root). Experiments on the
+four structures of stage 4, with `restrained_trials.py` left untouched
+so that its stored results stay comparable.
+
+| Script | What it does | Time |
+|---|---|---|
+| `occ_groups.py` | Occupancy variables: waters and alternate-conformer groups from a hierarchy, the placement of atoms on shared variables, box bounds with the 1/s cap for atoms stored as general positions on symmetry elements, the augmented-Lagrangian group-sum terms with servalcat's multiplier update, the Euclidean projection onto box and sum, constrained stationarity measures, Phenix's elimination map as the cross-check, and perturbed starts. A module used by the stage 5 scripts; no output of its own. | - |
