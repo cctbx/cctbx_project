@@ -4,14 +4,16 @@ Analysis scripts behind the study of second derivatives (curvatures) of
 the maximum-likelihood (ML) target for reciprocal-space refinement. They
 derive and check the curvature formulas, measure the resulting matrices
 and run refinement trials with curvature-based steps. They are research
-scripts, not tests: nothing here is registered in `run_tests.py`. Three
+scripts, not tests: nothing here is registered in `run_tests.py`. Four
 pieces that later stages or the document depend on have regression tests
 in `mmtbx/regression/`: the per-atom block calculator of
 `stage2/atom_blocks.py` (`tst_curvature_experiments_atom_blocks.py`),
 the data u-block assembly of `stage3/adp_occ.py`
-(`tst_curvature_experiments_adp_occ.py`) and the occupancy
+(`tst_curvature_experiments_adp_occ.py`), the occupancy
 variables, bounds and group-sum constraints of `stage5/occ_groups.py`
-(`tst_curvature_experiments_occ_groups.py`).
+(`tst_curvature_experiments_occ_groups.py`) and the joint target and
+matrix assembly with occupancies of `stage5/joint_trials.py`
+(`tst_curvature_experiments_joint_trials.py`).
 
 ## Running
 
@@ -113,3 +115,4 @@ so that its stored results stay comparable.
 | Script | What it does | Time |
 |---|---|---|
 | `occ_groups.py` | Occupancy variables: waters and alternate-conformer groups from a hierarchy, the placement of atoms on shared variables, box bounds with the 1/s cap for atoms stored as general positions on symmetry elements, the augmented-Lagrangian group-sum terms with servalcat's multiplier update, the Euclidean projection onto box and sum, constrained stationarity measures, Phenix's elimination map as the cross-check, and perturbed starts. A module used by the stage 5 scripts; no output of its own. | - |
+| `joint_trials.py` | The restrained joint target of stage 4 over (sites, u_iso, q) with the occupancy variables and the augmented-Lagrangian terms, the data gradient from the target functor's packed gradient unpacked per scatterer by its flags, the Gauss-Newton matrices with the occupancy columns reduced by the placement, and the coupling levels of the sparse forms (q-q full/group/diag, x-q and u-q full/conformer/atom/none; the sparse forms are not positive semidefinite by construction). Step 2 of the R1 plan: the assembly and its regression; the trial driver follows. | - |
