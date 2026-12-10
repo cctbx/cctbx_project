@@ -15,8 +15,8 @@ jobs:
 #      prefix: xfel_psana_
   - template: ./conda-osx.yml
     parameters:
-      vmImage: [14]
-      xcode_version: [15, 4]
+      vmImage: [26]
+      xcode_version: [26, 6]
       modules: xfel_modules
       template: ./unix-conda-build.yml
       prefix: xfel_
