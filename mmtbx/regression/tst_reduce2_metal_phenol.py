@@ -9,6 +9,10 @@ or ester O (not an acid) or an N 3 or 4 bonds away loses it. Supplied H are
 kept with a note. Two O-H of one catechol on one Mg, Mn, Fe, Co, Ni, Cu, Zn or
 Cd: the H on the shorter bond goes and the other stays, listed as unresolved
 (a monoanion); a supplied H is the one that stays. On other metals both go.
+An Fe with a charge of 3+, or with two or more catechols on it, is taken as
+Fe(III) and both H go, unless it has a charge of 2+ or is residue FE2; on
+such an Fe the H of a catechol O past the window, up to 2.53 A from it,
+stays, listed as unresolved.
 Models: 8RK1 (FutA with Fe(III), neutron), Tyr 13, 143, 199 and 200 on Fe 401
 (1.93-2.19 A); none of the four OH carries D in the neutron model; the same
 with Zn or Mg in place of Fe. 4X1D, Tyr 426 and 517 on Yb 701 (2.37 and 2.40
@@ -17,8 +21,22 @@ Mn, Cd, Am or Mg in place of Zn, and with Am 2.45 A from O on the Zn-O line.
 1GOG (galactose oxidase), Tyr 272 on Cu 700 (1.91 A) and Tyr 495 outside the
 window (2.59 A). 4GHG
 (homoprotocatechuate 2,3-dioxygenase), the catechol DHY C 403 on Fe(II) C 401
-(O3 2.09 A, O4 2.19 A), the same with Mg and with Ti, with HO3 supplied,
-and with O3 and O4 each on its own Fe 2.05 A out on the C-O line. 2TRT (TetR),
+(residue FE2; O3 2.09 A, O4 2.19 A), the same with a charge of 3+ on the Fe
+as residue FE and as FE2, with the Fe in altlocs A and B of which one has a
+charge of 3+, with an Fe with a charge of 3+ and a Mn as altlocs A and B, as
+Mn with a charge of 3+, with Mg and with Ti, with HO3 supplied,
+and with O3 and O4 each on its own Fe 2.05 A out on the C-O line. 1L6M
+(siderocalin with fragments of ferric enterobactin), DBH A 201 (O3 1.81 A, O6
+2.32 A) and DBH A 202 (O3 1.89 A, O6 2.03 A) on Fe A 200, the same without
+the O6 of DBH A 201, with DBH A 201 at occupancy 0.3 and 0 and on an Fe of
+its own, and with the Fe as residue FE2 and with a charge of 2+; with DBH A
+201 moved until its O6 is 2.26, 2.50 and 2.56 A from the Fe or its O3 2.30 A
+(both O past the window, DBH A 202 in two conformers), in conformer A with
+DBH A 202 in A and B, alone on the Fe with a charge of 3+, without its O3,
+and on an Fe and a Zn in altlocs A and B. 5OD5 (CeuE with a synthetic
+bis-catechol), the two catechols of 95B C 404 on Fe C 401 (1.97-2.07 A). 3O6R
+(a chlorocatechol dioxygenase), pyrogallol PYG A 258 on Fe A 300 through O1
+(1.99 A) and O2 (1.87 A). 2TRT (TetR),
 tetracycline TAC A 222 chelating Mg 223 through O12 (enol, 1.84 A) and O11
 (2.04 A), and the same with the Mg 2.0 A from O12 on the C12-O12 line, out of
 reach of O11, with the Mg 2.05 A from O12 and the alcohol O1C, with the
@@ -196,6 +214,84 @@ HETATM11985  O1  DHY C 403       4.539  40.690  34.893  1.00 20.28           O
 HETATM11986  O2  DHY C 403       3.054  40.907  36.294  1.00 14.78           O
 HETATM11987  O3  DHY C 403       1.373  36.284  36.430  1.00 13.98           O
 HETATM11988  O4  DHY C 403       3.237  34.289  36.212  1.00 16.24           O
+END
+"""
+
+pdb_1l6m = """\
+CRYST1  115.078  115.078  115.221  90.00  90.00  90.00 P 41 21 2
+HETATM 4137 FE    FE A 200      28.127  77.110  63.045  1.00 53.13          FE
+HETATM 4143  O17 DBH A 201      31.109  76.408  66.218  1.00 74.11           O
+HETATM 4144  C21 DBH A 201      32.003  75.620  65.591  1.00 74.67           C
+HETATM 4145  O9  DBH A 201      33.018  75.248  66.196  1.00 74.46           O
+HETATM 4146  C18 DBH A 201      31.645  75.192  64.143  1.00 74.95           C
+HETATM 4147  C15 DBH A 201      32.482  74.204  63.433  1.00 74.42           C
+HETATM 4148  C12 DBH A 201      32.196  73.770  62.137  1.00 74.71           C
+HETATM 4149  C3  DBH A 201      30.514  75.689  63.415  1.00 75.57           C
+HETATM 4150  O3  DBH A 201      29.637  76.589  63.888  1.00 76.35           O
+HETATM 4151  C6  DBH A 201      30.233  75.212  62.049  1.00 74.93           C
+HETATM 4152  C9  DBH A 201      31.081  74.254  61.424  1.00 74.59           C
+HETATM 4153  O6  DBH A 201      29.139  75.742  61.461  1.00 75.26           O
+HETATM 4154  O17 DBH A 202      25.315  74.034  64.276  1.00 89.03           O
+HETATM 4155  C21 DBH A 202      24.686  74.666  65.333  1.00 87.35           C
+HETATM 4156  O9  DBH A 202      23.860  74.062  66.035  1.00 88.26           O
+HETATM 4157  C18 DBH A 202      25.111  76.126  65.569  1.00 86.19           C
+HETATM 4158  C15 DBH A 202      24.605  76.919  66.723  1.00 85.79           C
+HETATM 4159  C12 DBH A 202      24.978  78.233  66.949  1.00 85.33           C
+HETATM 4160  C3  DBH A 202      26.012  76.771  64.713  1.00 85.56           C
+HETATM 4161  O3  DBH A 202      26.573  76.203  63.620  1.00 84.59           O
+HETATM 4162  C6  DBH A 202      26.390  78.138  64.963  1.00 85.30           C
+HETATM 4163  C9  DBH A 202      25.877  78.865  66.081  1.00 85.32           C
+HETATM 4164  O6  DBH A 202      27.253  78.625  64.077  1.00 85.71           O
+END
+"""
+
+pdb_5od5 = """\
+CRYST1   56.692   62.759   68.195  87.38  76.90  79.27 P 1
+HETATM 6837 FE    FE C 401      32.286  31.893   6.980  1.00 28.70          FE
+HETATM 6840  N   95B C 404      29.872  31.909  10.886  1.00 32.46           N
+HETATM 6841  CA  95B C 404      30.072  31.461  12.270  1.00 36.86           C
+HETATM 6842  C   95B C 404      31.247  32.205  12.925  1.00 43.59           C
+HETATM 6843  CB  95B C 404      30.369  29.961  12.282  1.00 34.73           C
+HETATM 6844  OXT 95B C 404      32.206  32.518  12.159  1.00 43.44           O
+HETATM 6845  CAI 95B C 404      34.681  27.814   4.856  1.00 32.96           C
+HETATM 6846  CAJ 95B C 404      27.107  32.244   6.937  1.00 30.46           C
+HETATM 6847  CAK 95B C 404      34.323  29.149   4.629  1.00 32.40           C
+HETATM 6848  CAL 95B C 404      28.202  32.094   6.101  1.00 26.71           C
+HETATM 6849  CAM 95B C 404      34.409  27.209   6.052  1.00 31.03           C
+HETATM 6850  CAN 95B C 404      27.288  32.328   8.282  1.00 35.42           C
+HETATM 6851  CAO 95B C 404      31.722  28.012  11.400  1.00 36.57           C
+HETATM 6852  CAP 95B C 404      31.517  29.524  11.386  1.00 30.77           C
+HETATM 6853  CAQ 95B C 404      32.955  27.517  10.759  1.00 32.31           C
+HETATM 6854  CAV 95B C 404      33.468  27.213   8.375  1.00 32.34           C
+HETATM 6855  CAW 95B C 404      28.685  32.187  10.358  1.00 31.79           C
+HETATM 6856  CAX 95B C 404      33.718  29.877   5.632  1.00 34.46           C
+HETATM 6857  CAY 95B C 404      29.443  31.948   6.646  1.00 27.15           C
+HETATM 6858  CAZ 95B C 404      33.419  29.255   6.841  1.00 26.71           C
+HETATM 6859  CBA 95B C 404      29.627  32.026   8.016  1.00 26.20           C
+HETATM 6860  CBB 95B C 404      33.740  27.892   7.076  1.00 30.05           C
+HETATM 6861  CBC 95B C 404      28.565  32.261   8.864  1.00 29.35           C
+HETATM 6862  NAS 95B C 404      33.095  27.991   9.388  1.00 31.04           N
+HETATM 6863  OAB 95B C 404      33.566  25.971   8.505  1.00 34.38           O
+HETATM 6864  OAC 95B C 404      27.670  32.207  11.041  1.00 36.28           O
+HETATM 6865  OAE 95B C 404      33.413  31.211   5.499  1.00 34.25           O
+HETATM 6866  OAF 95B C 404      30.603  31.709   5.970  1.00 27.16           O
+HETATM 6867  OAG 95B C 404      32.743  30.009   7.718  1.00 24.79           O
+HETATM 6868  OAH 95B C 404      30.917  31.999   8.393  1.00 28.59           O
+END
+"""
+
+pdb_3o6r = """\
+CRYST1   89.650   89.650  312.310  90.00  90.00 120.00 P 63 2 2
+HETATM 4042 FE    FE A 300      22.884  59.186 300.360  1.00 53.06          FE
+HETATM 4117  C1  PYG A 258      24.177  59.862 298.087  1.00 58.46           C
+HETATM 4118  C2  PYG A 258      24.657  58.546 298.534  1.00 56.55           C
+HETATM 4119  C3  PYG A 258      25.819  57.997 297.793  1.00 56.44           C
+HETATM 4120  C4  PYG A 258      26.367  58.716 296.737  1.00 54.92           C
+HETATM 4121  C5  PYG A 258      25.851  59.949 296.359  1.00 52.70           C
+HETATM 4122  C6  PYG A 258      24.767  60.526 297.011  1.00 53.71           C
+HETATM 4123  O1  PYG A 258      23.098  60.369 298.768  1.00 64.69           O
+HETATM 4124  O2  PYG A 258      24.030  57.923 299.602  1.00 54.58           O
+HETATM 4125  O3  PYG A 258      26.352  56.795 298.166  1.00 60.18           O
 END
 """
 
@@ -500,6 +596,21 @@ def section(text, title):
     result.append(l.strip())
   return result
 
+def l6m(selection):
+  '''The lines of pdb_1l6m whose atom name, residue name, chain and residue
+  number (columns 13 to 26) end with selection'''
+  return ''.join(l for l in pdb_1l6m.splitlines(True)
+                 if l[12:26].endswith(selection))
+
+def edited(text, altloc=' ', occ='1.00', shift=(0., 0., 0.)):
+  '''PDB atom lines with another altloc and occupancy, moved by shift'''
+  result = ''
+  for l in text.splitlines(True):
+    xyz = [float(l[30 + 8 * i:38 + 8 * i]) + shift[i] for i in range(3)]
+    result += (l[:16] + altloc + l[17:30] + '%8.3f%8.3f%8.3f' % tuple(xyz)
+      + '  ' + occ + l[60:])
+  return result
+
 def phenol_h(hierarchy):
   '''The residue numbers of the Tyr that carry HH'''
   return sorted(a.parent().parent().resseq_as_int() for a in hierarchy.atoms()
@@ -654,6 +765,167 @@ def test_4ghg_catechol():
   assert len(lines) == 2, lines
   assert UNRESOLVED not in description, description
 
+def test_catechol_fe_charge():
+  '''The catechol of 4GHG with a charge on its metal: on residue FE with a
+  charge of 3+ both H go. HO4 stays, listed as unresolved, on FE2 and on Mn
+  with a charge of 3+, with the Fe in altlocs A and B of which one has a
+  charge of 3+, and with an Fe with a charge of 3+ and a Mn as altlocs A and
+  B, in either order'''
+  fe2 = [l for l in pdb_4ghg.splitlines(True) if l[17:20] == 'FE2']
+  assert len(fe2) == 1
+  def metal(resname, charge, altloc=' ', occ='1.00'):
+    line = (fe2[0][:16] + altloc + resname + fe2[0][20:56] + occ +
+      fe2[0][60:78] + charge + '\n')
+    if resname == ' MN':
+      # 0.1 A from the Fe
+      line = line.replace('FE', 'MN')
+      line = line[:30] + '%8.3f' % (float(line[30:38]) + 0.1) + line[38:]
+    return line
+  def model(metals, occ='1.00'):
+    # pdb_4ghg with the lines metals for its Fe, the catechol at occ
+    result = ''
+    for l in pdb_4ghg.replace(fe2[0], metals).splitlines(True):
+      if l[17:20] == 'DHY': l = l[:56] + occ + l[60:]
+      result += l
+    return result
+  for name, pdb_str, kept in (
+      ('fe_3', model(metal(' FE', '3+')), []),
+      ('fe2_3', model(metal('FE2', '3+')), ['HO4']),
+      ('mn_3', model(metal(' MN', '3+')), ['HO4']),
+      ('fe_3_none', model(metal(' FE', '3+', 'A', '0.50') +
+       metal(' FE', '', 'B', '0.50')), ['HO4']),
+      ('fe_none_3', model(metal(' FE', '', 'A', '0.50') +
+       metal(' FE', '3+', 'B', '0.50')), ['HO4']),
+      ('fe_3_mn', model(metal(' FE', '3+', 'A', '0.50') +
+       metal(' MN', '', 'B', '0.50'), '0.50'), ['HO4']),
+      ('mn_fe_3', model(metal(' MN', '', 'A', '0.50') +
+       metal(' FE', '3+', 'B', '0.50'), '0.50'), ['HO4'])):
+    h, description = run(f'tst_reduce2_metal_phenol_charge_{name}', pdb_str)
+    names = sorted(a.name.strip() for a in h.atoms()
+                   if a.name.strip() in ('HO3', 'HO4'))
+    assert names == kept, (name, names)
+    if kept:
+      lines = section(description, UNRESOLVED)
+      assert len(lines) == 1 and lines[0].startswith(
+        'HO4 DHY C 403: O4 and O3 of one catechol are both on'), (name, lines)
+    else:
+      assert UNRESOLVED not in description, (name, description)
+
+def test_two_catechols_on_fe():
+  '''Two catechols on one Fe make it Fe(III): in 1L6M, DBH A 202 (O3 1.89 A,
+  O6 2.03 A) on Fe A 200 loses HO3 and HO6 when DBH A 201 is on the Fe too
+  (O3 1.81 A; its O6, 2.32 A away, keeps HO6, listed as unresolved), also at
+  occupancy 0.3. DBH A 202 keeps HO6, listed as unresolved, with DBH A 201
+  without its O6 (a phenol), at occupancy 0 or on an Fe of its own, and
+  when the Fe is residue FE2 or has a charge of 2+. In 5OD5 the two
+  catechols of one residue, 95B C 404, lose their four H on Fe C 401. The
+  three O-H of the pyrogallol of 3O6R are one catechol: with O1 and O2 on
+  Fe A 300 it loses HO2 and keeps HO1, listed as unresolved'''
+  dbh_201, dbh_202, fe = l6m('DBH A 201'), l6m('DBH A 202'), l6m('FE A 200')
+  both = [(201, 'HO6'), (202, 'HO6')]
+  far = 'HO6 DBH A 201: O6 of a catechol is 2.32 A from'
+  pair = ' A 202: O6 and O3 of one catechol are both on'
+  for name, pdb_str, kept, note in (
+      ('two', pdb_1l6m, [(201, 'HO6')], far),
+      ('occ30', pdb_1l6m.replace(dbh_201, edited(dbh_201, occ='0.30')),
+       [(201, 'HO6')], far),
+      ('phenol', pdb_1l6m.replace(l6m('O6  DBH A 201'), ''), [(202, 'HO6')],
+       'HO6 DBH' + pair),
+      ('occ0', pdb_1l6m.replace(dbh_201, edited(dbh_201, occ='0.00')), both,
+       'HO6 DBH' + pair),
+      ('two_fe', pdb_1l6m.replace(dbh_201, edited(dbh_201 + fe[:22] + ' 300'
+       + fe[26:], shift=(0., 0., 25.))), both, 'HO6 DBH' + pair),
+      ('fe2', pdb_1l6m.replace(fe, fe[:17] + 'FE2' + fe[20:]), both,
+       'HO6 DBH' + pair),
+      ('fe_2', pdb_1l6m.replace(fe, fe[:78] + '2+\n'), both,
+       'HO6 DBH' + pair)):
+    h, description = run(f'tst_reduce2_metal_phenol_1l6m_{name}', pdb_str)
+    names = sorted((a.parent().parent().resseq_as_int(), a.name.strip())
+                   for a in h.atoms() if a.name.strip() in ('HO3', 'HO6'))
+    assert names == kept, (name, names)
+    lines = section(description, UNRESOLVED)
+    assert len(lines) == 1 and lines[0].startswith(note), (name, lines)
+  h, description = run('tst_reduce2_metal_phenol_5od5', pdb_5od5)
+  names = sorted(a.name.strip() for a in h.atoms()
+                 if a.name.strip() in ('H1', 'H2', 'H21', 'H22'))
+  assert names == [], names
+  assert UNRESOLVED not in description, description
+  h, description = run('tst_reduce2_metal_phenol_3o6r', pdb_3o6r)
+  names = sorted(a.name.strip() for a in h.atoms()
+                 if a.name.strip() in ('HO1', 'HO2', 'HO3'))
+  assert names == ['HO1', 'HO3'], names
+  lines = section(description, UNRESOLVED)
+  assert len(lines) == 1 and lines[0].startswith(
+    'HO1 PYG A 258: O1 and O2 of one catechol are both on'), lines
+
+def test_catechol_o_past_window():
+  '''A catechol O past the window, up to 2.53 A from an Fe taken as Fe(III),
+  keeps its H, listed as unresolved: in 1L6M HO6 of DBH A 201 with its O6
+  2.26 and 2.50 A from Fe A 200, and with DBH A 201 alone on the Fe with a
+  charge of 3+. No such line with the O6 at 2.56 A, on residue FE2, for a
+  lone phenol O (DBH A 201 without O3), for a copy of DBH A 201 on an Fe of
+  its own, with both O of DBH A 201 past the window beside DBH A 202 in two
+  conformers, on an Fe and a Zn in altlocs A and B, or for a supplied H.
+  Catechols are counted in one conformer: with DBH A 201 in A and DBH A 202
+  in A and B, HO6 of DBH A 201 is listed and DBH A 202 keeps HO6 in B'''
+  dbh_201, dbh_202, fe = l6m('DBH A 201'), l6m('DBH A 202'), l6m('FE A 200')
+  def xyz(line):
+    return matrix.col([float(line[30 + 8 * i:38 + 8 * i]) for i in range(3)])
+  def at(name, d):
+    # pdb_1l6m with DBH A 201 moved along the line from the Fe to its O
+    # name, until that O is d from the Fe
+    v = xyz(l6m(f'{name}  DBH A 201')) - xyz(fe)
+    return pdb_1l6m.replace(dbh_201,
+      edited(dbh_201, shift=v.normalize() * (d - v.length())))
+  fe_3 = fe[:78] + '3+\n'
+  dbh_202_ab = (edited(dbh_202, 'A', '0.50') +
+    edited(dbh_202, 'B', '0.50', (0.05, 0., 0.)))
+  both = [(201, 'HO6'), (202, 'HO6')]
+  far = 'HO6 DBH A 201: O6 of a catechol is %s A from'
+  pair = ' A 202: O6 and O3 of one catechol are both on'
+  for name, pdb_str, kept, notes in (
+      ('at226', at('O6', 2.26), [(201, 'HO6')], [far % '2.26']),
+      ('at250', at('O6', 2.50), [(201, 'HO6')], [far % '2.50']),
+      ('at256', at('O6', 2.56), [(201, 'HO6')], []),
+      ('fe2', at('O6', 2.26).replace(fe, fe[:17] + 'FE2' + fe[20:]), both,
+       ['HO6 DBH' + pair]),
+      ('fe_3', pdb_1l6m.replace(dbh_202, '').replace(fe, fe_3),
+       [(201, 'HO6')], [far % '2.32']),
+      ('phenol', pdb_1l6m.replace(l6m('O3  DBH A 201'), '').replace(fe, fe_3),
+       [(201, 'HO6')], []),
+      ('copy', pdb_1l6m.replace('END', edited(dbh_201.replace('A 201',
+       'A 301') + fe[:22] + ' 300' + fe[26:], shift=(0., 0., 25.)) + 'END'),
+       [(201, 'HO6'), (301, 'HO6')], [far % '2.32']),
+      ('conformers', at('O3', 2.30).replace(dbh_202, dbh_202_ab),
+       [(201, 'HO3'), (201, 'HO6'), (202, 'HO6'), (202, 'HO6')],
+       ['HO6ADBH' + pair, 'HO6BDBH' + pair]),
+      ('altlocs', pdb_1l6m.replace(dbh_201, edited(dbh_201, 'A', '0.50')
+       ).replace(dbh_202, dbh_202_ab), both,
+       ['HO6ADBH A 201: O6 of a catechol is 2.32 A from', 'HO6BDBH' + pair]),
+      ('fe_zn', pdb_1l6m.replace(fe, edited(fe, 'A', '0.50') + edited(
+       fe.replace('FE', 'ZN'), 'B', '0.50', (0.1, 0., 0.))).replace(dbh_201,
+       edited(dbh_201, occ='0.50')).replace(dbh_202, edited(dbh_202,
+       occ='0.50')), both, ['HO6 DBH' + pair])):
+    h, description = run(f'tst_reduce2_metal_phenol_far_{name}', pdb_str)
+    names = sorted((a.parent().parent().resseq_as_int(), a.name.strip())
+                   for a in h.atoms() if a.name.strip() in ('HO3', 'HO6'))
+    assert names == kept, (name, names)
+    lines = []
+    if UNRESOLVED in description:
+      lines = sorted(section(description, UNRESOLVED))
+    assert len(lines) == len(notes), (name, lines)
+    for line, note in zip(lines, notes):
+      assert line.startswith(note), (name, lines)
+  # every H supplied (built without the Fe): HO6 of DBH A 201 is not listed
+  run('tst_reduce2_metal_phenol_far_no_fe', pdb_1l6m.replace(fe, ''))
+  with open('tst_reduce2_metal_phenol_far_no_fe_out.pdb') as f:
+    out = f.read()
+  h, description = run('tst_reduce2_metal_phenol_far_supplied',
+    out.replace('HETATM', fe + 'HETATM', 1), ['approach=optimize'])
+  lines = [l for l in section(description, SUPPLIED) if l.startswith('HO')]
+  assert sorted(l[:13] for l in lines) == ['HO3 DBH A 201', 'HO3 DBH A 202',
+    'HO6 DBH A 202'], lines
+
 def test_2trt_tetracycline():
   '''Tetracycline chelating Mg through O12 (enol) and O11 loses HO2 on O12
   and keeps HO1 on O10, outside the window; with the Mg on O12 alone or on
@@ -760,6 +1032,9 @@ if __name__ == '__main__':
   test_1y93_hydroxamate()
   test_1gog_cu()
   test_4ghg_catechol()
+  test_catechol_fe_charge()
+  test_two_catechols_on_fe()
+  test_catechol_o_past_window()
   test_2trt_tetracycline()
   test_mg_salicylates()
   test_mg_chelate_partners()
