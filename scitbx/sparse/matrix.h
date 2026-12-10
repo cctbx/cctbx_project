@@ -486,21 +486,170 @@ public:
   }
 
   /// A^T W A where W is a diagonal matrix
+  /** With fewer than 20 columns, each element is the weighted dot product
+      of a pair of columns. Otherwise only products of non-zeroes are
+      formed, and the rows are taken in chunks:
+
+      1. the non-zeroes of a chunk of rows are copied into row-major arrays;
+      2. the chunk is split into runs of consecutive rows with the same
+         non-zero columns;
+      3. a run of one row adds w_k a_ki a_kj straight into the packed upper
+         triangle of the result; a longer run gathers the elements of the
+         triangle that its columns address into a dense packed block, adds
+         w_k a_ki a_kj there for each of its rows, and scatters the block
+         back.
+
+      Either way, each element of the result sums its terms (w_k a_ki) a_kj,
+      i <= j, in order of increasing row index k. The chunked path costs one
+      multiply-add per product of non-zeroes in a row. Its scratch memory is
+      the packed triangle of the result (n(n+1)/2 values), the row-major copy
+      of a chunk and the dense block of the widest run. The copy has room for
+      n_cols() (row, column) slots per row: 64k slots in all, or as many as
+      the matrix has non-zeroes if that is fewer but at least 4k, and never
+      less than one row.
+   */
   matrix
   this_transpose_times_diagonal_times_this(af::const_ref<value_type> const &w)
   const
   {
     SCITBX_ASSERT(w.size() == n_rows())(w.size())(n_rows());
     index_type n = n_cols();
+    symmetric_matrix_t packed_result
+      = this_transpose_times_diagonal_times_this_packed_u(w);
     matrix result(n, n);
+    value_type const *c_ij = packed_result.begin();
     for (index_type i=0; i<n; ++i) {
-      result(i, i) = weighted_dot(col(i), w, col(i));
+      result(i, i) = *c_ij++;
       for (index_type j=i+1; j<n; ++j) {
-        result(j,i) = result(i,j) = weighted_dot(col(i), w, col(j));
+        value_type c = *c_ij++;
+        result(i,j) = c;
+        result(j,i) = c;
       }
     }
     result.compact();
     return result;
+  }
+
+  /// The upper triangle of A^T W A, packed by rows, where W is a diagonal
+  /// matrix
+  /** Each element has the same value as in
+      this_transpose_times_diagonal_times_this(), without building the
+      sparse n x n result.
+   */
+  symmetric_matrix_t
+  this_transpose_times_diagonal_times_this_packed_u(
+    af::const_ref<value_type> const &w) const
+  {
+    SCITBX_ASSERT(w.size() == n_rows())(w.size())(n_rows());
+    index_type n = n_cols();
+    symmetric_matrix_t packed_result(af::packed_u_accessor(n), 0);
+    if (n < 20) {
+      value_type *c_ij = packed_result.begin();
+      for (index_type i=0; i<n; ++i) {
+        for (index_type j=i; j<n; ++j) {
+          *c_ij++ = weighted_dot(col(i), w, col(j));
+        }
+      }
+      return packed_result;
+    }
+    compact();
+    // Offset of row i in an upper triangle of an m x m matrix packed by
+    // rows, as af::packed_u_accessor computes it, in index_type
+    auto row_start = [](index_type i, index_type m) {
+      return i*m - i*(i + 1)/2;
+    };
+    std::vector<const_row_iterator> next_in_col;
+    next_in_col.reserve(n);
+    for (index_type j=0; j<n; ++j) next_in_col.push_back(col(j).begin());
+
+    // Bounding the chunk's slots keeps the copy in cache, and keeps it no
+    // larger than the matrix, so that small matrices allocate little
+    index_type slots = std::min<index_type>(
+      65536, std::max<index_type>(4096, non_zeroes()));
+    index_type chunk = std::max<index_type>(1, std::min<index_type>(
+      n_rows(), slots/n));
+    std::vector<index_type> row_nnz(chunk), row_cols(chunk*n);
+    std::vector<value_type> row_vals(chunk*n), run_block;
+
+    // Step 1: row r of the chunk has row_nnz[r] non-zeroes, whose columns
+    // and values are at row_cols and row_vals from r*n on
+    auto copy_rows_of_chunk = [&](index_type k0, index_type k1) {
+      std::fill(row_nnz.begin(), row_nnz.end(), 0);
+      for (index_type j=0; j<n; ++j) {
+        const_row_iterator &p = next_in_col[j];
+        const_row_iterator end = col(j).end();
+        for (; p != end && p.index() < k1; ++p) {
+          index_type r = p.index() - k0;
+          index_type slot = r*n + row_nnz[r]++;
+          row_cols[slot] = j;
+          row_vals[slot] = *p;
+        }
+      }
+    };
+
+    for (index_type k0=0; k0<n_rows(); k0+=chunk) {
+      index_type k1 = std::min(k0 + chunk, n_rows());
+      index_type chunk_rows = k1 - k0;
+      copy_rows_of_chunk(k0, k1);
+
+      // Step 2: rows [run_begin, run_end) of the chunk form a run
+      for (index_type run_begin=0, run_end; run_begin<chunk_rows;
+           run_begin=run_end)
+      {
+        index_type run_nnz = row_nnz[run_begin];
+        index_type const *run_cols = row_cols.data() + run_begin*n;
+        for (run_end=run_begin+1; run_end<chunk_rows; ++run_end) {
+          if (row_nnz[run_end] != run_nnz) break;
+          index_type const *cols = row_cols.data() + run_end*n;
+          if (!std::equal(run_cols, run_cols + run_nnz, cols)) break;
+        }
+
+        // Step 3
+        if (run_end == run_begin + 1) {
+          value_type w_k = w[k0 + run_begin];
+          value_type const *v = row_vals.data() + run_begin*n;
+          for (index_type a=0; a<run_nnz; ++a) {
+            value_type w_k_v_a = w_k*v[a];
+            value_type *result_row = packed_result.begin()
+                                   + row_start(run_cols[a], n);
+            for (index_type b=a; b<run_nnz; ++b) {
+              result_row[run_cols[b]] += w_k_v_a*v[b];
+            }
+          }
+          continue;
+        }
+        index_type block_size = run_nnz*(run_nnz + 1)/2;
+        if (run_block.size() < block_size) run_block.resize(block_size);
+        for (index_type a=0; a<run_nnz; ++a) {
+          value_type const *result_row = packed_result.begin()
+                                       + row_start(run_cols[a], n);
+          value_type *block_row = run_block.data() + row_start(a, run_nnz);
+          for (index_type b=a; b<run_nnz; ++b) {
+            block_row[b] = result_row[run_cols[b]];
+          }
+        }
+        for (index_type r=run_begin; r<run_end; ++r) {
+          value_type w_k = w[k0 + r];
+          value_type const *v = row_vals.data() + r*n;
+          for (index_type a=0; a<run_nnz; ++a) {
+            value_type w_k_v_a = w_k*v[a];
+            value_type *block_row = run_block.data() + row_start(a, run_nnz);
+            for (index_type b=a; b<run_nnz; ++b) block_row[b] += w_k_v_a*v[b];
+          }
+        }
+        for (index_type a=0; a<run_nnz; ++a) {
+          value_type *result_row = packed_result.begin()
+                                 + row_start(run_cols[a], n);
+          value_type const *block_row = run_block.data()
+                                      + row_start(a, run_nnz);
+          for (index_type b=a; b<run_nnz; ++b) {
+            result_row[run_cols[b]] = block_row[b];
+          }
+        }
+      }
+    }
+
+    return packed_result;
   }
 
   /// A W A^T where W is a diagonal matrix
