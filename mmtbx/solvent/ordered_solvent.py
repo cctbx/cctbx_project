@@ -330,7 +330,8 @@ def add_solvent_to_model_inplace(
       altlocs=None,
       occupancies=None,
       keep_resseq=False,
-      update_plain_pair_sym_table=True):
+      update_plain_pair_sym_table=True,
+      use_neutron_distances=None):
   """
   A series of very specialzied manipulations on the model to add new solvent
   without re-creating the new model.
@@ -342,7 +343,9 @@ def add_solvent_to_model_inplace(
   attribute conformer_indices (for atoms being added); if not given they
   follow from altlocs of the atoms. update_plain_pair_sym_table=False: the
   caller does it (it is expensive, and once is enough if several chains are
-  added one after another).
+  added one after another). use_neutron_distances: O-H distance of restraints
+  of new water with H. None: the scattering table of the model defines it
+  (0.98 for neutron and electron, 0.85 otherwise), True: 0.98, False: 0.85.
   """
   assert [sites, water_residue_groups].count(None)==1
   if chain_id is None: chain_id = "S"
@@ -495,9 +498,11 @@ def add_solvent_to_model_inplace(
   if model.get_restraints_manager() is not None:
     aproxies, bproxies = [], []
     get_class = iotbx.pdb.common_residue_names_get_class
-    sct = model.get_scattering_table()
-    if sct in ["neutron", "electron"]: target_bond = 0.98
-    else:                              target_bond = 0.85
+    if(use_neutron_distances is None):
+      sct = model.get_scattering_table()
+      use_neutron_distances = sct in ["neutron", "electron"]
+    if use_neutron_distances: target_bond = 0.98
+    else:                     target_bond = 0.85
     for m in model.get_hierarchy().models():
       # new atoms are at the end: in the last chain
       for c in m.chains()[-1:]:
@@ -1706,7 +1711,8 @@ _flag_names = ["sites_individual", "sites_torsion_angles", "sites_rigid_body",
   "adp_individual_iso", "adp_individual_aniso", "adp_group", "group_h",
   "adp_tls", "s_occupancies"]
 
-def readd_water_residue_groups(model, params, groups):
+def readd_water_residue_groups(model, params, groups,
+      use_neutron_distances=None):
   """
   Remove water residue groups from model and add them (possibly changed)
   at the end of the model, chain by chain. Scatterers, nonbonded types and
@@ -1721,6 +1727,9 @@ def readd_water_residue_groups(model, params, groups):
     residue_group: detached residue group to add, residue number set.
     sources: for each of its atoms, i_seq of the atom of model it is a copy
     of, or -(i_seq+1) for a new H atom of water with non-H atom i_seq.
+  use_neutron_distances : bool, optional
+    O-H distance of restraints of water with H, see
+    add_solvent_to_model_inplace.
 
   Refinement flags and TLS groups of atoms that existed stay as they were
   (water does not lose its occupancy group, TLS group, ADP type); new H is
@@ -1799,7 +1808,8 @@ def readd_water_residue_groups(model, params, groups):
       nonbonded_charges      = (charges if nb_charges is not None else None),
       solvent_xray_structure = sxrs,
       keep_resseq            = True,
-      update_plain_pair_sym_table = (i_chain == len(prepared)-1))
+      update_plain_pair_sym_table = (i_chain == len(prepared)-1),
+      use_neutron_distances  = use_neutron_distances)
     for k, src in enumerate(srcs):
       if(src >= 0): old_to_new[src] = n_before+k
   # Atoms that existed are reordered: flags go with them
@@ -1897,7 +1907,8 @@ def nearest_polymer_atoms(model, i_seqs, distance_cutoffs=(6., 12., 24.),
     todo = [i for i in todo if i not in result]
   return result
 
-def assign_water_chains(model, params=None, water_state=None, log=None):
+def assign_water_chains(model, params=None, water_state=None, log=None,
+      use_neutron_distances=None):
   """
   Move each water molecule to the symmetry copy that is nearest to a polymer
   chain and give it the ID of that chain. Water forms one chain object per
@@ -1913,6 +1924,9 @@ def assign_water_chains(model, params=None, water_state=None, log=None):
   water_state : water_state, optional
     Its keys are updated for water that changes chain ID or number.
   log : file, optional
+  use_neutron_distances : bool, optional
+    O-H distance of restraints of water with H, see
+    add_solvent_to_model_inplace.
 
   Returns
   -------
@@ -2039,7 +2053,8 @@ def assign_water_chains(model, params=None, water_state=None, log=None):
   model, water_old_to_new = readd_water_residue_groups(
     model  = model,
     params = params,
-    groups = groups)
+    groups = groups,
+    use_neutron_distances = use_neutron_distances)
   assert model.size() == n_old
   if(water_state is not None): water_state.update_keys(key_changes)
   if(log is not None):
@@ -2193,7 +2208,9 @@ class manager(object):
   Update of ordered water: remove water that does not fit, add new water at
   difference map peaks (in alternative conformations if model has them),
   refine occupancy and B of new water, add H, assign chains, restrain water
-  to its coordinating atom. Result: self.model.
+  to its coordinating atom. Result: self.model. use_neutron_distances: O-H
+  distance of water with H (positions of H built and restraints), see
+  add_solvent_to_model_inplace.
   """
   def __init__(self, fmodel,
                      fmodels,
@@ -2202,7 +2219,8 @@ class manager(object):
                      params = None,
                      find_peaks_params = None,
                      water_state = None,
-                     log = sys.stdout):
+                     log = sys.stdout,
+                     use_neutron_distances = None):
     adopt_init_args(self, locals())
     if(self.params is None): self.params = master_params().extract()
     # Copy: do not change caller's parameters
@@ -2395,7 +2413,8 @@ class manager(object):
       self.model, old_to_new = readd_water_residue_groups(
         model  = self.model,
         params = self.params,
-        groups = [(cid, hoh_residue_groups[cid]) for cid in chain_ids])
+        groups = [(cid, hoh_residue_groups[cid]) for cid in chain_ids],
+        use_neutron_distances = self.use_neutron_distances)
       # Water that got H is at the end of the model now
       n_changed = 0
       for cid in chain_ids:
@@ -2912,7 +2931,8 @@ class manager(object):
       model       = self.model,
       params      = self.params,
       water_state = self.water_state,
-      log         = self.log)
+      log         = self.log,
+      use_neutron_distances = self.use_neutron_distances)
     if(model is not self.model):
       # atoms are reordered: fmodel needs the new xray structure even if
       # coordinates happen to be in the same order
