@@ -342,6 +342,33 @@ def exercise_fix_water_altlocs():
     assert (r.n_relabelled, r.n_removed) == (n_relabelled, 0), (half,
       r.n_relabelled, r.n_removed)
     assert waters(m)[0].parent().altloc == ("" if n_relabelled == 0 else "B")
+  # water at the place of an atom of one conformer (closer than dist_min):
+  # it cannot be in that conformer, so copies that nearly coincide are not
+  # one atom for it and it gets the altloc of the conformer it fits
+  u = (OGB-OGA).normalize()
+  v = u.cross(matrix.col((0,0,1))).normalize()
+  o_c = OGB + u*0.5 - v*0.6
+  assert (o_c-OGB).length() < ordered_solvent.same_site_distance
+  three = ser_lines(altlocs=False)[:5] + [
+    atom_line(6, " OG ", OGA, altloc="A", occ=0.4),
+    atom_line(7, " OG ", OGB, altloc="B", occ=0.3),
+    atom_line(8, " OG ", o_c, altloc="C", occ=0.3)]
+  dist_min = ordered_solvent.master_params().extract().dist_min
+  w = OGA + u*0.22 + v*0.975
+  assert (w-OGA).length() < dist_min
+  assert (w-OGB).length() < 2.4 and (w-o_c).length() > 2.4
+  m, r = fix(three + [hoh(1, w)])
+  assert (r.n_relabelled, r.n_removed) == (1, 0), (r.n_relabelled, r.n_removed)
+  assert waters(m)[0].parent().altloc == "C"
+  assert approx_equal(waters(m)[0].occ, 0.3)
+  # not at the place of an atom: close to A and to B, and C is one atom
+  # with B, so no altloc is better than another
+  w = (OGA+OGB)*0.5 + matrix.col((0,0,1.9))
+  assert dist_min < (w-OGA).length() < 2.4 and dist_min < (w-OGB).length() < 2.4
+  assert (w-o_c).length() > 2.4
+  m, r = fix(three + [hoh(1, w)])
+  assert (r.n_relabelled, r.n_removed) == (0, 0), (r.n_relabelled, r.n_removed)
+  assert waters(m)[0].parent().altloc == ""
   # clashes with B of one residue and with A of another: removed
   u = (OGB-OGA).normalize()
   v = u.cross(matrix.col((0,0,1))).normalize()

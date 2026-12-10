@@ -1366,6 +1366,9 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
   each other than same_site_distance are one atom here: a water that is
   close to one of them is close to all of them, so that a short H-bond to
   an atom whose copies nearly coincide does not give the water an altloc.
+  This does not hold for a water that is at the place of an atom of the
+  residue (closer than dist_min): that is not an H-bond, and the water
+  cannot belong to that conformation whatever its other contacts are.
   Water that is being removed does not stand in the way of others. Water
   selected by fixed_water_selection is left as is.
 
@@ -1408,17 +1411,22 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
       if j != ai.i_seq]
     # per residue with alternative conformations: altlocs water clashes with
     clashing = {}
+    same_site = {} # altlocs of copies that nearly coincide with a clashing atom
+    overlapped = set() # residues water cannot be at the place of
     for aj, d in nbrs:
       agj = aj.parent()
       if(agj.altloc.strip() == "" or not clashes(aj, d)): continue
       rg = agj.parent()
       bad = clashing.setdefault(rg.memory_id(), (rg, set()))[1]
       bad.add(agj.altloc.strip())
+      if(d < params.dist_min): overlapped.add(rg.memory_id())
       for ag in rg.atom_groups():
-        if(ag.altloc.strip() == "" or ag.altloc.strip() in bad): continue
+        if(ag.altloc.strip() == ""): continue
         for a in ag.atoms():
           if(a.name == aj.name and a.distance(aj) < same_site_distance):
-            bad.add(ag.altloc.strip())
+            same_site.setdefault(rg.memory_id(), set()).add(ag.altloc.strip())
+    for key, (rg, bad) in clashing.items():
+      if(not key in overlapped): bad.update(same_site.get(key, set()))
     wrong = [] # (residue group, its altlocs water does not clash with)
     blocked = set() # altlocs water clashes with
     for rg, bad in clashing.values():
