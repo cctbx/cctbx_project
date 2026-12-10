@@ -517,9 +517,11 @@ def violations_size(violations, bond_z_max=6.0, clash_overlap_max=1.0):
   """
   Size of the violations of geometry_violations: the sum of the bond
   deviations in units of bond_z_max and of the clash overlaps in units of
-  clash_overlap_max. It tells apart two sets of the same number of
-  violations.
+  clash_overlap_max (as they are for a limit of 0). It tells apart two
+  sets of the same number of violations.
   """
+  if(bond_z_max <= 0): bond_z_max = 1.0
+  if(clash_overlap_max <= 0): clash_overlap_max = 1.0
   result = 0.0
   for i_seq, j_seq, z in violations.bonds:
     result += z / bond_z_max
@@ -571,7 +573,9 @@ class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
     start, or in an earlier minimization of the same model). None: not
     followed.
   violations_size_fewest : float, optional
-    violations_size of the coordinates with n_violations_fewest.
+    violations_size of the coordinates with n_violations_fewest. None with
+    n_violations_fewest given: not known, the first step with as many
+    violations is taken as smaller.
 
   Attributes
   ----------
@@ -605,6 +609,8 @@ class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
     self.sites_cart_start = sites_cart_start
     self.n_violations_fewest = n_violations_fewest
     self.violations_size_fewest = violations_size_fewest
+    if(n_violations_fewest is not None and violations_size_fewest is None):
+      self.violations_size_fewest = float("inf")
     self.sites_cart_fewest = None
     self.resolving = resolving
     self.shift_selection = shift_selection

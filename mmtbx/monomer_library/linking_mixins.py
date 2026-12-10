@@ -272,12 +272,12 @@ def own_mate_peptide_closure(atom1, atom2, sym_op):
   if names != [' C  ', ' N  ']: return False
   rg = atom1.parent().parent()
   if rg != atom2.parent().parent(): return False
-  n_amino_acids = 0
+  amino_acids = []
   for other in rg.parent().residue_groups():
     if linking_utils.get_class(other.atom_groups()[0].resname) in [
         "common_amino_acid", "modified_amino_acid", "d_amino_acid"]:
-      n_amino_acids += 1
-  return n_amino_acids == 1
+      amino_acids.append(other)
+  return len(amino_acids) == 1 and amino_acids[0] == rg
 
 def check_for_peptide_links(atom1,
                             atom2,
