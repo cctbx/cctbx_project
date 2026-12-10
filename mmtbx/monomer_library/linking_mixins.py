@@ -249,6 +249,36 @@ def possible_cyclic_peptide(atom1,
     elif verbose: print('chain id differs', chain1.id, chain2.id)
   return False
 
+def own_mate_peptide_closure(atom1, atom2, sym_op):
+  """
+  C and N of the same residue, the only amino acid of its chain, across a
+  symmetry operation: a cyclic peptide with one residue in the asymmetric
+  unit. Waters and ligands of the chain do not count. The caller checks
+  the class of the residue and the distance.
+
+  Parameters
+  ----------
+  atom1, atom2 : iotbx.pdb.hierarchy.atom
+  sym_op : object
+    Symmetry operation of the pair; false if there is none.
+
+  Returns
+  -------
+  bool
+  """
+  if not sym_op: return False
+  names = [atom1.name, atom2.name]
+  names.sort()
+  if names != [' C  ', ' N  ']: return False
+  rg = atom1.parent().parent()
+  if rg != atom2.parent().parent(): return False
+  amino_acids = []
+  for other in rg.parent().residue_groups():
+    if linking_utils.get_class(other.atom_groups()[0].resname) in [
+        "common_amino_acid", "modified_amino_acid", "d_amino_acid"]:
+      amino_acids.append(other)
+  return len(amino_acids) == 1 and amino_acids[0] == rg
+
 def check_for_peptide_links(atom1,
                             atom2,
                             classes1,
@@ -569,8 +599,18 @@ class linking_mixins(object):
       # if not atom1.is_in_same_conformer_as(atom2):
       #   assert 0
       #   continue
-      # don't link atoms in same residue group
-      if atom1.parent().parent()==atom2.parent().parent(): continue
+      # don't link atoms in same residue group, except C and N of a
+      # one-residue cyclic peptide closed across symmetry
+      # (as any peptide link: both of a class that links as a peptide, and
+      # not farther apart than amino_acid_bond_cutoff)
+      own_mate_closure = False
+      if (sym_op and link_residues and
+          distance <= amino_acid_bond_cutoff and
+          linking_utils.allow_cis_trans(atom_classes[i_seq],
+                                        atom_classes[j_seq])):
+        own_mate_closure = own_mate_peptide_closure(atom1, atom2, sym_op)
+      if (atom1.parent().parent()==atom2.parent().parent() and
+          not own_mate_closure): continue
       atom_group1 = atom1.parent()
       atom_group2 = atom2.parent()
       # dont't like atom groups in different altloc expect " "
@@ -599,7 +639,9 @@ Residue classes
         # special amino acid linking
         #  - cyclic
         #  - beta, delta ???
-        if possible_cyclic_peptide(atom1, atom2, atoms_in_first_last_rgs): # first & last peptide
+        # first & last peptide
+        if (own_mate_closure or
+            possible_cyclic_peptide(atom1, atom2, atoms_in_first_last_rgs)):
           if verbose: print('possible_cyclic_peptide')
           use_only_bond_cutoff = True
       if sym_op:
@@ -772,7 +814,9 @@ Residue classes
       #   if bond_simple_proxy.i_seqs in ij_seqs:
       #     link_found = True
       #     break
-      if link_found: continue
+      # (the atoms of one residue are bonded to each other: no such check
+      # for the closure of a residue with its own mate)
+      if link_found and not own_mate_closure: continue
       # check for any link between atom groups based on residue name, eg ASN-NAG
       # get predefined link
       link, swap, key = linking_utils.is_atom_group_pair_linked(

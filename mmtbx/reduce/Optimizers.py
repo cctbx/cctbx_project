@@ -828,10 +828,30 @@ class Optimizer(object):
 
     # Find the single-hydrogen rotators.
     # Dorothee provided this faster approach that uses the riding_h_manager.
+    # Not the H of an atom covalently bonded to a symmetry mate (the N of a
+    # peptide closed across symmetry): the parameterization does not see the
+    # mate, the H is no rotator and keeps the position placement gave it.
+    from cctbx.geometry_restraints.linking_class import linking_class
+    metalOriginID = linking_class()['metal coordination']
+    bondedToMate = set()
+    if asuProxies.size() > 0:
+      asuMappings = model.get_restraints_manager().geometry.pair_proxies(
+        ).bond_proxies.asu_mappings()
+      unitCell = model.crystal_symmetry().unit_cell()
+      sitesFrac = unitCell.fractionalize(model.get_sites_cart())
+      for bp in asuProxies:
+        if bp.origin_id == metalOriginID: continue
+        rt = asuMappings.get_rt_mx_ji(pair = bp)
+        if rt.is_unit_mx(): continue
+        # an atom on a special position is its own mate: an ordinary bond
+        siteFrac = sitesFrac[bp.j_seq]
+        if unitCell.distance(siteFrac, rt * siteFrac) < 0.5: continue
+        bondedToMate.add(bp.i_seq)
+        bondedToMate.add(bp.j_seq)
     rotatableHydrogens = flex.size_t()
     for p in h_parameterization:
       if p is not None:
-        if p.htype  == 'alg1b':
+        if p.htype  == 'alg1b' and p.a0 not in bondedToMate:
           rotatableHydrogens.append(p.ih)
 
     self._infoString += _ReportTiming(self._verbosity, "select rotatable hydrogens")
