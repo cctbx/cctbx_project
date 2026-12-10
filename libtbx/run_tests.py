@@ -106,6 +106,7 @@ try:
       "$D/langchain/tests/tst_pattern_manager.py",
       "$D/langchain/tests/tst_phaser_multimodel.py",
       "$D/langchain/tests/tst_program_registration.py",
+      "$D/langchain/tests/tst_rfree_facts_reach_builder.py",
       "$D/langchain/tests/tst_sanity_checker.py",
       "$D/langchain/tests/tst_session_checkpoint.py",
       "$D/langchain/tests/tst_session_directives.py",
