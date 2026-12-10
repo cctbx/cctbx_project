@@ -21,7 +21,8 @@ from mmtbx.process_predicted_model import split_model_into_compact_units, \
    get_b_values_from_plddt, get_rmsd_from_plddt, \
    process_predicted_model, master_phil_str, get_plddt_from_b, \
    convert_model_from_plddt_to_b, \
-   convert_model_from_b_to_plddt
+   convert_model_from_b_to_plddt, split_model_by_chainid, \
+   get_short_segments_in_selection
 
 from mmtbx.domains_from_pae import parse_pae_file
 master_phil = iotbx.phil.parse(master_phil_str)
@@ -449,6 +450,147 @@ def tst_08():
   else:
     raise AssertionError("no Sorry for an empty PAE matrix: %s" %(found))
 
+def model_with_insertion_codes(low_plddt_resids, high_plddt = 95.,
+    low_plddt = 50.):
+  """ A model with 11 complete residues numbered 5-9, 9A-9D, 10 and 11.
+  The B-value field holds pLDDT: low_plddt for the residues named in
+  low_plddt_resids, high_plddt for the others. """
+  dm = DataManager()
+  dm.set_overwrite(True)
+  m = dm.get_model(pae_model_file)
+  m = m.apply_selection_string("resseq 5:15")
+  ph = m.get_hierarchy()
+  resids = ["5", "6", "7", "8", "9", "9A", "9B", "9C", "9D", "10", "11"]
+  residue_groups = list(ph.residue_groups())
+  assert len(residue_groups) == len(resids)
+  for rg, resid in zip(residue_groups, resids):
+    if resid[-1].isalpha():
+      rg.resseq = "%4s" %(resid[:-1])
+      rg.icode = resid[-1]
+    else:
+      rg.resseq = "%4s" %(resid)
+    plddt = high_plddt
+    if resid in low_plddt_resids:
+      plddt = low_plddt
+    for at in rg.atoms():
+      at.set_b(plddt)
+  return m.as_map_model_manager().model_from_hierarchy(ph,
+    return_as_model = True)
+
+def resids_kept(low_plddt_resids, minimum_sequential_residues = 1):
+  """ Residues left by process_predicted_model with minimum_plddt = 90 """
+  m = model_with_insertion_codes(low_plddt_resids)
+  p = master_phil.extract()
+  p.process_predicted_model.minimum_plddt = 90
+  p.process_predicted_model.maximum_rmsd = None
+  p.process_predicted_model.split_model_by_compact_regions = False
+  p.process_predicted_model.minimum_sequential_residues = \
+    minimum_sequential_residues
+  from libtbx.utils import null_out
+  atom_names = {} # atom names of each residue of the input model
+  for rg in m.get_hierarchy().residue_groups():
+    atom_names[rg.resid().strip()] = [at.name for at in rg.atoms()]
+  model_info = process_predicted_model(m, p, log = null_out())
+  resids = []
+  for rg in model_info.model.get_hierarchy().residue_groups():
+    resid = rg.resid().strip()
+    # a residue that is kept has all its atoms
+    assert [at.name for at in rg.atoms()] == atom_names[resid], resid
+    assert len(atom_names[resid]) > 1
+    resids.append(resid)
+  return resids
+
+def tst_09():
+  """ Residues with insertion codes are kept or removed by their own
+  pLDDT, and count as residues of a segment. """
+  all_resids = ["5", "6", "7", "8", "9", "9A", "9B", "9C", "9D", "10", "11"]
+  # nothing low: all kept
+  assert resids_kept([]) == all_resids, resids_kept([])
+  # low residues with insertion codes are removed, their neighbours kept
+  found = resids_kept(["9A", "9B", "9C", "9D"])
+  assert found == ["5", "6", "7", "8", "9", "10", "11"], found
+  # a low residue is removed when one with the same number is kept
+  found = resids_kept(["9", "9B"])
+  assert found == ["5", "6", "7", "8", "9A", "9C", "9D", "10", "11"], found
+  # 9A-9D are four sequential residues: kept as a segment of four,
+  #  removed as too short if five are required (and nothing is left)
+  low = ["5", "6", "7", "8", "9", "10", "11"]
+  found = resids_kept(low, minimum_sequential_residues = 4)
+  assert found == ["9A", "9B", "9C", "9D"], found
+  # 9 and 9C are not neighbours when 9A and 9B between them are removed:
+  #  the short segment 8-9 is removed, the segment 9C-11 is kept
+  found = resids_kept(["5", "6", "7", "9A", "9B"],
+    minimum_sequential_residues = 3)
+  assert found == ["9C", "9D", "10", "11"], found
+  # 9 and 10 are not neighbours when 9A-9D between them are removed
+  found = resids_kept(["9A", "9B", "9C", "9D"],
+    minimum_sequential_residues = 3)
+  assert found == ["5", "6", "7", "8", "9"], found
+  from libtbx.utils import Sorry
+  try:
+    found = resids_kept(low, minimum_sequential_residues = 5)
+  except Sorry as e:
+    assert "No residues remaining" in str(e), str(e)
+  else:
+    raise AssertionError("segment of four kept: %s" %(found))
+
+def tst_10():
+  """ Marking the atoms of a domain with occupancy 1 in the full model
+  (mark_atoms_to_keep_with_occ_one) marks the residues of the domain
+  only, not others with the same number and an insertion code. """
+  full_model = model_with_insertion_codes([])
+  kept = ["5", "6", "7", "8", "9", "10", "11"] # as left by trimming
+  domain = full_model.apply_selection_string(
+    " or ".join(["resid %s" %(resid) for resid in kept]))
+  assert [rg.resid().strip()
+    for rg in domain.get_hierarchy().residue_groups()] == kept
+  model_list = split_model_by_chainid(domain, ["A"],
+    mark_atoms_to_keep_with_occ_one = True, full_model = full_model)
+  assert len(model_list) == 1
+  n_atoms = 0
+  for rg in model_list[0].get_hierarchy().residue_groups():
+    resid = rg.resid().strip()
+    expected = 0
+    if resid in kept:
+      expected = 1
+    for at in rg.atoms():
+      assert at.occ == expected, (resid, at.name, at.occ)
+      n_atoms += 1
+  assert n_atoms == full_model.get_hierarchy().atoms_size()
+
+def short_segments(chain_and_resid_list, minimum_sequential_residues = 2):
+  """ Text of the short segments in a CA-only hierarchy, all selected.
+  Each residue is (chain ID, residue number, insertion code). """
+  import iotbx.pdb
+  from scitbx.array_family import flex
+  lines = []
+  for i, (chain_id, resseq, icode) in enumerate(chain_and_resid_list):
+    lines.append(
+      "ATOM  %5d  CA  ALA %s%4d%s   %8.3f%8.3f%8.3f  1.00 20.00           C" %(
+      i + 1, chain_id, resseq, icode, 3.8 * i, 0, 0))
+  ph = iotbx.pdb.input(source_info = None,
+    lines = lines).construct_hierarchy()
+  sel, text = get_short_segments_in_selection(ph,
+    flex.bool(ph.atoms_size(), True), minimum_sequential_residues)
+  return sel.count(True), text
+
+def tst_11():
+  """ A segment ends where the residue numbers do not go on in the order
+  of the file, and at the end of a chain. """
+  # ascending in one chain: one segment of two, not short
+  assert short_segments([("A", 127, " "), ("A", 128, " ")]) == (0, "")
+  # descending: two segments of one
+  assert short_segments([("A", 128, " "), ("A", 127, " ")]) == (2,
+    "(chain 'A' and resid 128:128) or (chain 'A' and resid 127:127)")
+  # sequential numbers in two chains: two segments of one
+  assert short_segments([("A", 127, " "), ("B", 128, " ")]) == (2,
+    "(chain 'A' and resid 127:127) or (chain 'B' and resid 128:128)")
+  # a short segment is named with its insertion codes
+  found = short_segments([("A", 128, "A"), ("A", 128, "B"), ("A", 130, " ")],
+    minimum_sequential_residues = 3)
+  assert found == (3,
+    "(chain 'A' and resid 128A:128B) or (chain 'A' and resid 130:130)"), found
+
 if __name__ == "__main__":
 
   t0 = time.time()
@@ -460,5 +602,8 @@ if __name__ == "__main__":
   tst_06()
   tst_07()
   tst_08()
+  tst_09()
+  tst_10()
+  tst_11()
   print ("Time:", time.time()-t0)
   print ("OK")
