@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <scitbx/error.h>
 #include <cmath>
+#include <limits>
 
 #if defined(__i386__) \
  || defined(__x86_64__) \
@@ -334,10 +335,18 @@ namespace scitbx { namespace serialization { namespace base_256 {
       unsigned char* u_buf = reinterpret_cast<unsigned char*>(buf);
       unsigned char* u_buf0 = u_buf;
       *u_buf++ = 0;
-      if (value == 0) return reinterpret_cast<char*>(u_buf);
-      if (value < 0) {
+      if (std::signbit(value)) {
         *u_buf0 = 128;
         value = -value;
+      }
+      if (value == 0) return reinterpret_cast<char*>(u_buf);
+      if (std::isnan(value) || std::isinf(value)) {
+        // A single mantissa byte of 0 marks NaN (exponent 0) or inf
+        // (exponent 1); a finite value starts with a byte of 128 or more.
+        *u_buf++ = 0;
+        *u_buf0 += 2;
+        return base_256::to_string(
+          reinterpret_cast<char*>(u_buf), int(std::isinf(value)));
       }
       decomposition v(value);
       for(unsigned i=0;i<sizeof(double);i++) {
@@ -371,12 +380,20 @@ namespace scitbx { namespace serialization { namespace base_256 {
         int len = *u_end & 0x7FU;
 #endif
         if (len == 0) {
-          value = 0;
+          value = (*u_end == 0) ? T(0) : -T(0);
           end++;
           return;
         }
         const unsigned char*
           u_buf = reinterpret_cast<const unsigned char*>(buf);
+        if (len == 2 && u_buf[1] == 0) {
+          base_256::from_string<int> e_proxy(buf + len);
+          if (e_proxy.value == 0) value = std::numeric_limits<T>::quiet_NaN();
+          else                    value = std::numeric_limits<T>::infinity();
+          if (*u_buf > 128) value = -value;
+          end = e_proxy.end;
+          return;
+        }
         u_end += len-1;
         double vd = 0;
         for(;;) {
