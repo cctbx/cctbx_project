@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.4"
+version = "3.26.5"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -2418,8 +2418,9 @@ NOTES:
     def not_bridged(a):
       return a.i_seq not in bridged
     bridging = reduce_hydrogen.supplied_metal_h(bridges, lambda a: True)
-    phenols = reduce_hydrogen.supplied_metal_h(
-      reduce_hydrogen.phenol_metal_sites(self.model, cs), not_bridged)
+    phenol_sites = reduce_hydrogen.phenol_metal_sites(self.model, cs)
+    phenol_sites.prefer_kept(lambda site: True)
+    phenols = reduce_hydrogen.supplied_metal_h(phenol_sites, not_bridged)
     alcohols = reduce_hydrogen.supplied_metal_h(
       reduce_hydrogen.alkoxide_metal_sites(self.model, cs), not_bridged)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)

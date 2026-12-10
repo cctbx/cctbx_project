@@ -1305,8 +1305,9 @@ PHENOLATE_METAL_ELEMENTS = METAL_ELEMENTS & frozenset((
   'AM CM LA CE PR ND PM SM EU GD TB DY HO ER TM YB LU').split())
 
 # a catechol chelating one of these keeps one O-H (phenol_metal_sites): the
-# metals with a common +2 state here (an Fe(II) catechol is a monoanion); on
-# the others a chelated catechol is a dianion
+# metals with a common +2 state here (an Fe(II) catechol is usually a
+# monoanion); on the others a chelated catechol is a dianion, as on an Fe
+# that the model shows to be Fe(III) (phenol_metal_sites._fe3())
 CATECHOL_MONOANION_METALS = METAL_ELEMENTS & frozenset(
   'MG MN FE CO NI CU ZN CD'.split())
 
@@ -1329,7 +1330,9 @@ THIOL_METAL_WINDOW = (-0.55, 0.25)
 # (Harding 2006, Acta Cryst. D62, 678). Also for a phenol, enol or N-OH O
 # shared by two metals, which carries no H up to it in small-molecule
 # structures (a phenol O on one metal does, past THIOL_METAL_WINDOW), and
-# for sulfonamide N, lactam N and thymine/uracil N3 (metal_nh_sites)
+# for sulfonamide N, lactam N and thymine/uracil N3 (metal_nh_sites). The
+# H of a catechol O past THIOL_METAL_WINDOW but within it of an Fe taken as
+# Fe(III) is listed, not removed (phenol_metal_sites)
 ACID_METAL_WINDOW = (-0.55, 0.55)
 
 # alcohol O-metal window for ALKOXIDE_METAL_ELEMENTS: in small-molecule
@@ -1935,8 +1938,17 @@ class phenol_metal_sites(metal_h_sites):
   (their C bonded to each other) on one site of a metal of
   CATECHOL_MONOANION_METALS, the H on the shorter bond is covered and the
   other unresolved, unless only the H on the shorter bond stays anyway
-  (prefer_kept()): a catechol on Fe(II) or Mn(II) is a monoanion, on Fe(III)
-  or Ti(IV) a dianion.
+  (prefer_kept()): a catechol on Fe(II) or Mn(II) is usually a monoanion, on
+  Fe(III) or Ti(IV) a dianion. An Fe is taken as Fe(III), with both H covered
+  (_fe3()), when it has a charge of 3+ in each of its alternate conformations
+  or when two or more catechols are on it (each populated, with a covered
+  O-H, in one conformer of the H), unless it has a charge of 2+ or the
+  residue name FE2 in one of them (in 137 PDB entries with a catechol
+  chelating an Fe, no Fe of an Fe(II) enzyme has a second catechol). The H
+  of a catechol O past the window is unresolved when the O is within
+  ACID_METAL_WINDOW of a metal site with a covered O-H and every such site
+  is an Fe taken as Fe(III): it stays and is listed, unless it stays anyway
+  (prefer_kept()).
 
   Parameters
   ----------
@@ -1953,15 +1965,31 @@ class phenol_metal_sites(metal_h_sites):
     self._mon_lib_srv = model.get_mon_lib_srv()
     self._unsaturated = {}
     self._phenol_c = {}
+    self._phenol_o = {}
     self._heavy = {}
+    self._catechol_o = set()
+    self._far = {}
     metal_h_sites.__init__(self, model, crystal_symmetry)
     self._catechols()
 
+  def _window(self, i_x):
+    # a catechol O is also looked for past the window (_site_contacts())
+    if i_x in self._catechol_o: return ACID_METAL_WINDOW
+    return self.window
+
   def _site_contacts(self, i_x, i_h, by_x):
-    # Mg counts only for a phenol, enol or N-OH whose O chelates it
-    return [c for c in metal_h_sites._site_contacts(self, i_x, i_h, by_x)
-            if _atom_element(self.atoms[c.i_metal]) != 'MG' or
-            self._chelates(c, i_h)]
+    # Mg counts only for a phenol, enol or N-OH whose O chelates it. A
+    # geometric contact past the window (a catechol O, _window()) does not
+    # count; _catechols() gets it from _far
+    contacts = []
+    for c in metal_h_sites._site_contacts(self, i_x, i_h, by_x):
+      e = _atom_element(self.atoms[c.i_metal])
+      if (c.evidence == 'geometric' and c.distance >
+          _covalent_radius('O') + _covalent_radius(e) + self.window[1]):
+        self._far.setdefault(i_h, []).append(c)
+      elif e != 'MG' or self._chelates(c, i_h):
+        contacts.append(c)
+    return contacts
 
   def _chelates(self, c, i_h):
     # a chelate donor 3 or 4 bonds from the O of contact c (a 5- or
@@ -2010,9 +2038,68 @@ class phenol_metal_sites(metal_h_sites):
       a[i])[0]
     return self._in_multiple_bond(a[i_c]) and len(group) == 1
 
+  def _catechol_unit(self, i_o):
+    # the phenol O of the catechol of O i_o: their C are bonded (three O for
+    # a pyrogallol); i_o alone for a lone phenol
+    group, todo = set([i_o]), [i_o]
+    while todo:
+      c = self._phenol_c.get(todo.pop())
+      for i_c in self._heavy.get(c, []):
+        for j in self._phenol_o.get(i_c, []):
+          if j not in group:
+            group.add(j)
+            todo.append(j)
+    return frozenset(group)
+
+  def _on_site(self, contacts, site):
+    # whether one of contacts is on the metal site (its contacts: one per
+    # alternate conformation and image of the metal)
+    for c in contacts:
+      for d in site.contacts:
+        if (c.i_metal == d.i_metal and
+            (c.image - d.image).length() < METAL_SITE_IMAGE_DISTANCE):
+          return True
+    return False
+
+  def _count_catechols(self, covered, site, h):
+    # the number of populated catechols with a covered O-H on the metal
+    # site in one conformer of the H h (the largest, for an H in all)
+    a = self.atoms
+    by_altloc = {}
+    for u in covered:
+      if a[u.i_x].occ <= 0 or not _compatible(a[u.i_h], h): continue
+      if not self._on_site(u.contacts, site): continue
+      catechol = self._catechol_unit(u.i_x)
+      if len(catechol) > 1:
+        by_altloc.setdefault(a[u.i_h].parent().altloc, set()).add(catechol)
+    in_all = by_altloc.pop('', set())
+    result = len(in_all)
+    for catechols in by_altloc.values():
+      result = max(result, len(in_all | catechols))
+    return result
+
+  def _fe3(self, covered, site, h):
+    # whether the model shows the metal site to be Fe(III): the Fe has a
+    # charge of 3+ in each of its alternate conformations, or two or more
+    # catechols are on it; not where it has a charge of 2+ or the residue
+    # name FE2 in one of them
+    a = self.atoms
+    charged = True
+    for i in set(c.i_metal for c in site.contacts):
+      m = a[i]
+      if _atom_element(m) != 'FE': return False
+      if m.charge_as_int() == 2 or m.parent().resname.strip() == 'FE2':
+        return False
+      if m.charge_as_int() != 3: charged = False
+    return charged or self._count_catechols(covered, site, h) >= 2
+
   def _catechols(self):
     # two covered O-H of one catechol on one site of a metal of
-    # CATECHOL_MONOANION_METALS: the H on the longer bond becomes unresolved
+    # CATECHOL_MONOANION_METALS: the H on the longer bond becomes unresolved,
+    # unless every metal site the two O share is an Fe that _fe3() takes as
+    # Fe(III). The H of a catechol O past the window (_far) becomes
+    # unresolved when every metal site with a covered O-H that the O is on
+    # is such an Fe
     covered = [s for s in self.h_sites if s.verdict == self.covered]
     for s in covered:
       for t in covered:
@@ -2034,24 +2121,56 @@ class phenol_metal_sites(metal_h_sites):
         if (_atom_element(self.atoms[cs.i_metal]) not in
             CATECHOL_MONOANION_METALS):
           continue
+        fe3 = True
+        for site in s.sites:
+          if self._on_site(t.contacts, site) and not self._fe3(covered, site,
+              self.atoms[s.i_h]):
+            fe3 = False
+        if fe3: continue
         near, far = s, t
         if (ct.distance, t.i_x) < (cs.distance, s.i_x): near, far = t, s
         far.verdict, far.reason = 'unresolved', 'catechol'
         far.i_metal, far.partner, far.near = cs.i_metal, near.i_x, near
+    for f in self.h_sites:
+      if f.verdict != 'not counted': continue
+      h = self.atoms[f.i_h]
+      on, fe3 = [], True
+      for c in self._far.get(f.i_h, []):
+        if not _compatible(self.atoms[c.i_metal], h): continue
+        for u in covered:
+          for site in u.sites:
+            if not self._on_site([c], site): continue
+            on.append(c)
+            if not self._fe3(covered, site, h): fe3 = False
+      if on and fe3:
+        f.verdict, f.reason = 'unresolved', 'catechol O past the window'
+        f.i_metal, f.contacts = on[0].i_metal, [on[0]]
 
   def prefer_kept(self, kept):
     '''
     Of a catechol pair, an H that stays anyway is the one kept and the other
-    is covered (metal_h_sites.prefer_kept()).
+    is covered; an H on a catechol O past the window that stays anyway is
+    not counted (metal_h_sites.prefer_kept()).
     '''
     for far in [s for s in self.h_sites if s.reason == 'catechol']:
       if kept(far) or not kept(far.near): continue
       far.verdict, far.reason = self.covered, ''
+    for site in self.h_sites:
+      if site.reason == 'catechol O past the window' and kept(site):
+        site.verdict, site.reason, site.contacts = 'not counted', '', []
 
   def unresolved_message(self, site):
+    a = self.atoms
+    if site.reason == 'catechol O past the window':
+      h, c = a[site.i_h], site.contacts[0]
+      return ('%s: %s of a catechol is %.2f A from %s, too far to count as '
+        'bound; the Fe is taken as Fe(III), on which a catechol is a '
+        'dianion. %s was added using the default phenol state; review this '
+        'site.' % (
+        _atom_label(h), a[site.i_x].name.strip(), c.distance,
+        _atom_label(a[c.i_metal]), h.name.strip()))
     if site.reason != 'catechol':
       return metal_h_sites.unresolved_message(self, site)
-    a = self.atoms
     h, x, other = a[site.i_h], a[site.i_x], a[site.partner]
     return ('%s: %s and %s of one catechol are both on %s; %s, nearer, lost '
       'its H and %s was added: a monoanion, as on Fe(II), Mn(II) or Mg (on '
@@ -2076,7 +2195,9 @@ class phenol_metal_sites(metal_h_sites):
         if elements[i_x] == 'C':
           phenol = (self._in_multiple_bond(x) and
             not _oxoacid_centre(atoms, elements, heavy, h_on, i_x, i_o, h))
-          if phenol: self._phenol_c[i_o] = i_x
+          if phenol:
+            self._phenol_c[i_o] = i_x
+            self._phenol_o.setdefault(i_x, set()).add(i_o)
         elif elements[i_x] == 'N':
           phenol = self._in_multiple_bond(x)
           for j in heavy.get(i_x, []):
@@ -2086,6 +2207,8 @@ class phenol_metal_sites(metal_h_sites):
         if phenol:
           candidates.append((i_o, i_h, True))
     self._elements, self._heavy, self._h_on = elements, heavy, h_on
+    for i_o in self._phenol_c:
+      if len(self._catechol_unit(i_o)) > 1: self._catechol_o.add(i_o)
     return candidates
 
 class alkoxide_metal_sites(metal_h_sites):
