@@ -3537,6 +3537,32 @@ def exercise_pickle_single_buffered():
   assert a.focus() == b.focus()
   assert a.accessor() == b.accessor()
 
+def exercise_copy():
+  import copy
+  import struct
+  a = flex.double([-0.0, float("nan"), float("inf"), -float("inf"), 1, 2])
+  a.reshape(flex.grid(2, 3))
+  for b in [copy.copy(a), copy.deepcopy(a), pickle.loads(pickle.dumps(a))]:
+    assert b.id() != a.id()
+    assert b.accessor() == a.accessor()
+    assert struct.pack("6d", *b) == struct.pack("6d", *a)
+  a = flex.vec3_double([(float("nan"), -0.0, float("inf"))])
+  b = copy.deepcopy(a)
+  assert struct.pack("3d", *b[0]) == struct.pack("3d", *a[0])
+  class subclass(flex.int): pass
+  a = subclass([1, 2])
+  for b in [copy.copy(a), copy.deepcopy(a)]:
+    assert type(b) is subclass
+    assert list(b) == [1, 2]
+  a = flex.int([1, 2])
+  a.label = "x"
+  try: copy.deepcopy(a)
+  except RuntimeError as e:
+    assert str(e).startswith("Incomplete pickle support")
+  else: raise Exception_expected
+  assert list(copy.deepcopy(flex.tiny_size_t_2([(1, 2)]))) == [(1, 2)]
+  assert not hasattr(flex.std_string, "__deepcopy__")
+
 def exercise_pickle_double_buffered():
   a = flex.std_string()
   p = pickle.dumps(a)
@@ -3925,6 +3951,7 @@ def run(iterations):
     exercise_matrix_inversion_in_place()
     exercise_pickle_single_buffered()
     exercise_pickle_double_buffered()
+    exercise_copy()
     pickle_large_arrays(max_exp=2, verbose=0)
     exercise_py_object()
     exercise_condense_as_ranges()
