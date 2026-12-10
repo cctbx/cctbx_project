@@ -2423,6 +2423,7 @@ NOTES:
     alcohols = reduce_hydrogen.supplied_metal_h(
       reduce_hydrogen.alkoxide_metal_sites(self.model, cs), not_bridged)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)
+    nh.prefer_kept(lambda site: True)
     nh_supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True)
     self._supplied_metal_rows = (thiols + selenols + acids + bridging +
       phenols + alcohols + nh_supplied)
