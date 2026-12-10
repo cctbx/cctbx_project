@@ -78,6 +78,19 @@ steps:
       build
   displayName: Configure and Build
 
+# temporary: find out why Intel MPI fails to start in this container
+- script: |
+    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
+    conda activate psana_env
+    conda list | grep -iE "mpi|fabric"
+    df -h /dev/shm; nproc; grep -m1 "model name" /proc/cpuinfo; ip -o addr
+    I_MPI_DEBUG=30 FI_LOG_LEVEL=debug python -c "from mpi4py import MPI; print('plain ok')"
+    I_MPI_FABRICS=shm python -c "from mpi4py import MPI; print('shm ok')"
+    FI_PROVIDER=tcp python -c "from mpi4py import MPI; print('tcp ok')"
+  failOnStderr: false
+  displayName: MPI diagnostics
+  continueOnError: true
+
 # test
 - script: |
     source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
