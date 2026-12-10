@@ -58,6 +58,8 @@ tst_list_base = [
   "$D/tst_run_tests_parallel_timings.py",
   "$D/tst_t96_roster.py",
   "$D/tst_conda_dispatcher.py",
+  # needs no langchain_core, so it is not in the guarded list below
+  "$D/langchain/tests/tst_refine_bare_labels.py",
   "$D/tst_dispatcher_environment.py",
   "$D/auto_build/conda_build/tst_write_env_files.py",
   "$D/auto_build/conda_build/tst_create_custom_bin.py",
@@ -72,7 +74,6 @@ try:
     assert PromptTemplate is not None
     tst_list_base += [
       "$D/langchain/tests/tst_langchain_tools.py",
-      "$D/langchain/tests/tst_refine_bare_labels.py",
       "$D/langchain/tests/tst_v112_13_fixes.py",
       "$D/langchain/tests/tst_perceive_stop_checks.py",
       "$D/langchain/tests/tst_audit_fixes.py",

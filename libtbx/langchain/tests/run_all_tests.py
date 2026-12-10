@@ -2380,7 +2380,7 @@ def main():
                        "tst_obs_labels_auto_fill",
                        False, 0))
 
-    # --- phenix.refine never gets a bare "labels=" ---
+    # --- no bare "labels=" added to phenix.refine ---
     try:
         from tests.tst_refine_bare_labels import run_all_tests as run_refine_bare_labels_tests
         success, elapsed = run_test_module(

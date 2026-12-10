@@ -1,5 +1,5 @@
 """
-phenix.refine never gets a bare "labels=..." from the agent.
+No bare "labels=..." is added to phenix.refine from advice or a strategy.
 
 In a live run the user named the data labels.  The advice summary
 carried the line "labels=IOBS,SIGIOBS"; inject_user_params read the
@@ -101,6 +101,8 @@ def test_strategy_labels_are_not_passed_bare_to_refine():
             strategy = {key: value, "nproc": 2}
             command, logs = _build("phenix.refine", strategy)
             assert _label_words(command) == [], (key, value, command)
+            assert [line for line in logs
+                    if line.startswith("AMBIGUOUS:")], (key, logs)
             assert "refinement.main.nproc=2" in command.split(), command
             # the caller's dictionary is not changed
             assert strategy == {key: value, "nproc": 2}
@@ -157,10 +159,12 @@ def test_other_programs_as_before():
 
 
 def test_ambiguous_bare_parameters_reads_the_entry():
-    """A list of words, lower case; anything else gives none."""
+    """A list or tuple of words, lower case; a string or no entry: none."""
     f = cp.ambiguous_bare_parameters
     assert f({"ambiguous_bare_parameters": ["Labels", "x", 3]}) == \
         frozenset(["labels", "x"])
+    assert f({"ambiguous_bare_parameters": ("Labels",)}) == \
+        frozenset(["labels"])
     assert f({"ambiguous_bare_parameters": "labels"}) == frozenset()
     assert f({}) == frozenset()
     assert f(None) == frozenset()
