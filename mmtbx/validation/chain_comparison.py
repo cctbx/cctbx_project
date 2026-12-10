@@ -37,7 +37,10 @@ master_params = """
     unique_target_pdb_in = None
       .type = path
       .help = Target model identifying which element is selected with \
-           unique_query_only. NOTE: must be specified by keyword.
+           unique_query_only. With unique_query_only it is also used in \
+           the trials of test_unique_part_of_target_only, where the \
+           unique part of the target is the copy next to this model. \
+           NOTE: must be specified by keyword.
       .short_caption = Target model
       .style = file_type:pdb input_file
 
@@ -814,7 +817,15 @@ def run_test_unique_part_of_target_only(params=None,
        chain_type=None,
        target_length_from_matching_chains=None,
        distance_per_site=None,
-       min_similarity=None):
+       min_similarity=None,
+       target_unique_hierarchy=None):
+  """Run the trials of unique_part_of_target_only.
+
+  The trials are True and False, or only the value that is set. Returns
+  the result of the trial with the highest percentage close.
+  target_unique_hierarchy is the model read from unique_target_pdb_in, or
+  None; it is passed to each trial, where it selects the unique copies.
+  """
   if params.control.verbose:
     local_out=out
   else:
@@ -841,6 +852,7 @@ def run_test_unique_part_of_target_only(params=None,
 
       rv=run(params=local_params,out=local_out,
           ncs_obj=ncs_obj,
+          target_unique_hierarchy=target_unique_hierarchy,
           target_hierarchy=target_hierarchy,
           chain_hierarchy=chain_hierarchy,
           crystal_symmetry=crystal_symmetry,
@@ -1354,8 +1366,12 @@ def run(args=None,
   if params.input_files.test_unique_part_of_target_only or \
       (params.input_files.test_unique_part_of_target_only is None and
         params.input_files.ncs_file):
+    # The reference is kept for the trials only with unique_query_only, so
+    #  that trials without unique_query_only run as they did before
     return run_test_unique_part_of_target_only(params=params,out=out,
           ncs_obj=ncs_obj,
+          target_unique_hierarchy=(target_unique_hierarchy
+            if params.input_files.unique_query_only else None),
           target_hierarchy=target_hierarchy,
           chain_hierarchy=chain_hierarchy,
           crystal_symmetry=crystal_symmetry,

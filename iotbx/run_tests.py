@@ -43,6 +43,7 @@ tst_list_base = [
   "$D/regression/tst_map_model_manager_cleanup.py",
   "$D/regression/tst_map_model_manager_aniso_summary.py",
   "$D/regression/tst_map_model_manager_aniso_averaging.py",
+  "$D/regression/tst_map_model_manager_aniso_all_rejected.py",
   ["$D/regression/tst_map_model_manager_supplied_tls.py", "fast"],
   ["$D/regression/tst_map_model_manager_supplied_tls.py",
     "external_tls"],

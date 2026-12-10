@@ -289,6 +289,7 @@ general_tests = [
   "$D/regression/tst_regularize_from_pdb_cif.py",
   "$D/regression/tst_find_ncs.py",
   "$D/regression/tst_minimize_chain.py",
+  "$D/regression/tst_merge_models_residue_order.py",
   "$D/regression/tst_sequence_validation.py",
   "$D/regression/tst_model_vs_sequence.py",
   "$D/regression/tst_prune_model.py",
@@ -358,6 +359,7 @@ general_tests = [
   "$D/ringer/tst_emringer.py",
   "$D/ringer/tst_em_rscc.py",
   "$D/validation/regression/tst_zoom_selection.py",
+  "$D/validation/regression/tst_chain_comparison_reference.py",
   # validation/molprobity
   "$D/regression/tst_probe.py",
   "$D/regression/tst_probe2_name_cache.py",

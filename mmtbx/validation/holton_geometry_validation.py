@@ -585,7 +585,8 @@ def analyze_geometry_values(info, randomize = False):
       # leave NONBOND out because FULL_NONBOND has all
       dev_list.extend(flex.sqrt(values.select(values > 0)))
 
-    if info.overall_max_energy is not None:
+    if info.overall_max_energy is not None and \
+        result.worst_residual is not None: # None: no worst value in category
       energy = max(0, min(info.overall_max_energy, result.worst_residual))
     elif result.worst_residual is not None:
       energy = max(0, result.worst_residual)

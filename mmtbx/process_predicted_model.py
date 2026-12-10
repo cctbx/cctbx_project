@@ -1012,8 +1012,8 @@ def split_model_with_pae(
 
   # Make sure matrix matches
   if tuple(pae_matrix.shape) != (n, n):
-     raise Sorry("The pae matrix has a size of (%s,%s) " %(
-      tuple(pae_matrix.shape)) +
+     raise Sorry("The pae matrix has a size of %s " %(
+      str(tuple(pae_matrix.shape))) +
       "but the number of residues in the model is %s" %(n))
   first_resno = model.first_resseq_as_int()
 
