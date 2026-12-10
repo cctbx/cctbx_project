@@ -146,13 +146,13 @@ def _rfree_facts(session_info):
     """What the client found about R-free flags, for the command builder.
 
     mtz_rfree_map says for each reflection file the client could read
-    whether it has an R-free flag array; the entry of the file that is
-    refined decides whether the first refinement makes new flags
-    (command_builder._input_mtz_rfree_state).  It is passed on only
-    until a file with R-free flags is locked (rfree_mtz): from then on
-    the context is made as before.  input_mtz_has_rfree is not passed
-    on: it is about the original input files together, not about the
-    file that is refined.
+    whether it has an R-free flag array; the builder's rule for
+    generating flags by itself uses the entry of the file that is
+    refined (command_builder._input_mtz_rfree_state).  It is passed on
+    only until a file with R-free flags is locked (rfree_mtz): from
+    then on the context is made as before.  input_mtz_has_rfree is not
+    passed on: it is about the original data files the client
+    inspected, together, not about the file that is refined.
     """
     if session_info.get("rfree_mtz"):
         return {}

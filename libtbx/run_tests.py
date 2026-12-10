@@ -57,6 +57,8 @@ tst_list_base = [
   "$D/tst_run_tests_parallel_retry.py",
   "$D/tst_run_tests_parallel_timings.py",
   "$D/tst_t96_roster.py",
+  # needs no langchain_core, so it is not in the guarded list below
+  "$D/langchain/tests/tst_rfree_facts_reach_builder.py",
   "$D/tst_conda_dispatcher.py",
   "$D/tst_dispatcher_environment.py",
   "$D/auto_build/conda_build/tst_write_env_files.py",
@@ -106,7 +108,6 @@ try:
       "$D/langchain/tests/tst_pattern_manager.py",
       "$D/langchain/tests/tst_phaser_multimodel.py",
       "$D/langchain/tests/tst_program_registration.py",
-      "$D/langchain/tests/tst_rfree_facts_reach_builder.py",
       "$D/langchain/tests/tst_sanity_checker.py",
       "$D/langchain/tests/tst_session_checkpoint.py",
       "$D/langchain/tests/tst_session_directives.py",

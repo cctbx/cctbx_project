@@ -9,8 +9,8 @@ at the first refinement, told phenix.refine to generate R-free flags
 also when the data file has them: the user's test set was replaced by
 a new one.
 
-The entry of the file that is refined is used, for the first
-refinement only (while no file with R-free flags is locked).  Without
+The entry of the file that is refined is used while no file with
+R-free flags is locked (normally the first refinement).  Without
 an entry for that file the command is built as before, whatever is
 known about other files.  Once a file is locked the command is built
 as before.
@@ -148,6 +148,11 @@ def test_a_locked_file_decides_as_before():
 
 
 def run_all_tests():
+    try:
+        import yaml  # noqa: F401 (the agent's rules come from YAML)
+    except ImportError:
+        print("Skipping tst_rfree_facts_reach_builder: PyYAML not available")
+        return
     test_no_new_flags_when_the_data_file_has_them()
     test_flags_are_generated_when_the_file_has_none_or_is_not_known()
     test_a_locked_file_decides_as_before()
