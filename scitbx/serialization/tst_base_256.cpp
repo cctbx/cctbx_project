@@ -93,11 +93,36 @@ namespace {
   }
 
   template <typename T>
+  void
+  signed_zero_and_non_finite_exercise(T const& value)
+  {
+    for (int s = 1; s >= -1; s -= 2) {
+      T v = (s == 1) ? value : -value;
+      char buf[128];
+      char *end = serialization::base_256::to_string(buf, v);
+      serialization::base_256::from_string<T> proxy(buf);
+      SCITBX_ASSERT(proxy.end == end);
+      SCITBX_ASSERT(std::signbit(proxy.value) == std::signbit(v));
+      SCITBX_ASSERT(std::isnan(proxy.value) == std::isnan(v));
+      SCITBX_ASSERT(std::isnan(v) || proxy.value == v);
+    }
+  }
+
+  template <typename T>
   struct floating_point
   {
     static void
     exercise()
     {
+      signed_zero_and_non_finite_exercise(T(0));
+      signed_zero_and_non_finite_exercise(std::numeric_limits<T>::infinity());
+      signed_zero_and_non_finite_exercise(std::numeric_limits<T>::quiet_NaN());
+      // An all-zero mantissa of eight bytes, which x86 builds wrote for NaN
+      // and inf, reads as zero.
+      const char zero_mantissa[] = {9, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+      serialization::base_256::from_string<T> zero_proxy(zero_mantissa);
+      SCITBX_ASSERT(zero_proxy.value == 0);
+      SCITBX_ASSERT(zero_proxy.end == zero_mantissa + 10);
       floating_point_core_exercise(T(0));
       for(int i=1;i<10000;i++) {
         for (int s = 1; s >= -1; s -= 2) {
