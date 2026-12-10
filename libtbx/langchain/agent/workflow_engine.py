@@ -1908,11 +1908,12 @@ class WorkflowEngine:
           # Requested MR-SAD: AutoSol is the step asked for, so
           # this gate leaves it in. Only the step and use_mr_sad
           # decide here; the other conditions repeat what step
-          # detection already requires.
+          # detection already requires. The model may have been
+          # placed by Phaser or by picard (_mr_done).
           if (experiment_type == "xray"
               and step_name == "experimental_phasing"
               and context.get("use_mr_sad")
-              and context.get("phaser_done")
+              and _mr_done(context)
               and not context.get("autosol_done")
               and not context.get("autosol_attempted")):
             _destructive.discard("phenix.autosol")

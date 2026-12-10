@@ -1960,6 +1960,45 @@ def test_program_named_in_a_path_is_not_a_run_of_it():
   assert_equal(_program_identity(None, ""), "")
 
 
+def test_mr_sad_autosol_after_picard_and_confirmed_placement():
+  """With MR-SAD requested and the model placed by picard and confirmed
+  as placed, phenix.autosol is offered in the experimental_phasing step,
+  as it is after Phaser.  It is not offered without the request, before
+  an MR run, or after an AutoSol attempt."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  files = {
+    "data_mtz": ["observed.mtz"], "original_data_mtz": ["observed.mtz"],
+    "model": ["picard_2.1.pdb"], "phaser_output": ["picard_2.1.pdb"],
+    "sequence": ["target.seq"]}
+  # history flag of the MR run, requested, confirmed, attempted, expected
+  cases = [
+    ("picard_done", True, True, False, True),
+    ("picard_done", True, False, False, True),
+    ("phaser_done", True, True, False, True),
+    ("picard_done", False, True, False, False),
+    (None, True, True, False, False),
+    ("picard_done", True, True, True, False),
+  ]
+  for flag, requested, confirmed, attempted, expected in cases:
+    history = {"xtriage_done": True, "has_anomalous": True,
+               "autosol_attempted": attempted}
+    if flag:
+      history[flag] = True
+    result = engine.get_workflow_state(
+      "xray", files, history,
+      directives={"workflow_preferences": {"use_mr_sad": requested}},
+      session_info={"model_is_placed": confirmed}, files_local=False)
+    programs = result["valid_programs"]
+    assert_equal("phenix.autosol" in programs, expected,
+                 "case %s: valid programs %s, state %s" % (
+                   (flag, requested, confirmed, attempted), programs,
+                   result["state"]))
+    if confirmed:
+      assert_not_in("phenix.phaser", programs)
+      assert_not_in("phenix.voyager.picard", programs)
+
+
 def run_all_tests():
   run_tests_with_fail_fast()
 
