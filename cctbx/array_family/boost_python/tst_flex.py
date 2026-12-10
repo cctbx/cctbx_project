@@ -96,6 +96,7 @@ def exercise_flex_xray_scatterer():
   sg = sgtbx.space_group_info("P 2")
   a = flex.xray_scatterer()
   assert a.size() == 0
+  assert not hasattr(flex.xray_scatterer, "__iter__")
   a = flex.xray_scatterer((
     xray.scatterer("Si1", (0.1,0.2,0.3)),
     xray.scatterer("O1", (0.2,0.3,0.4), (1,2,3,-0.1,0.2,-0.3), 0.9),
