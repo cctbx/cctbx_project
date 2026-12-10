@@ -24,6 +24,7 @@
 #include <scitbx/array_family/boost_python/ref_flex_conversions.h>
 #include <scitbx/array_family/boost_python/passing_flex_by_reference.h>
 #include <scitbx/array_family/boost_python/selections_wrapper.h>
+#include <scitbx/boost_python/sequence_iterator.h>
 #include <scitbx/misc/positive_getitem_index.h>
 #include <type_traits>
 
@@ -64,108 +65,6 @@ namespace scitbx { namespace af { namespace boost_python {
   {
     static ElementType
     get() { return ElementType(); }
-  };
-
-  // Iterator over the elements of a flex array of the exact registered
-  // class, yielding a[0], a[1], ... while the index is less than len(a),
-  // read again at each step, as __getitem__ would.
-  template <typename ElementType>
-  struct flex_iterator
-  {
-    typedef versa<ElementType, flex_grid<> > f_t;
-
-    PyObject_HEAD
-    PyObject* sequence;
-    f_t* array;
-    Py_ssize_t index;
-
-    static PyObject*
-    make(PyObject* sequence, f_t& array)
-    {
-      flex_iterator* it = PyObject_New(flex_iterator, type());
-      if (it == 0) return 0;
-      Py_INCREF(sequence);
-      it->sequence = sequence;
-      it->array = &array;
-      it->index = 0;
-      return (PyObject*) it;
-    }
-
-    static void
-    dealloc(PyObject* self)
-    {
-      Py_XDECREF(((flex_iterator*) self)->sequence);
-      PyObject_Del(self);
-    }
-
-    static PyObject*
-    next(PyObject* self)
-    {
-      flex_iterator* it = (flex_iterator*) self;
-      if (it->sequence == 0) return 0;
-      try {
-        f_t const& a = *it->array;
-        if (!a.check_shared_size()) raise_shared_size_mismatch();
-        if (it->index >= Py_ssize_t(a.size())) {
-          Py_CLEAR(it->sequence);
-          return 0;
-        }
-        PyObject* result =
-          boost::python::incref(boost::python::object(a[it->index]).ptr());
-        it->index++;
-        return result;
-      }
-      catch (...) {
-        boost::python::handle_exception();
-        return 0;
-      }
-    }
-
-    // As for the builtin sequence iterator: iter(a) with the index as state.
-    static PyObject*
-    reduce(PyObject* self, PyObject*)
-    {
-      flex_iterator* it = (flex_iterator*) self;
-      PyObject* iter = PyDict_GetItemString(PyEval_GetBuiltins(), "iter");
-      if (it->sequence == 0) return Py_BuildValue("O(())", iter);
-      return Py_BuildValue("O(O)n", iter, it->sequence, it->index);
-    }
-
-    static PyObject*
-    setstate(PyObject* self, PyObject* state)
-    {
-      Py_ssize_t index = PyLong_AsSsize_t(state);
-      if (index == -1 && PyErr_Occurred()) return 0;
-      flex_iterator* it = (flex_iterator*) self;
-      if (it->sequence != 0) it->index = (index < 0 ? 0 : index);
-      Py_RETURN_NONE;
-    }
-
-    static PyTypeObject*
-    type()
-    {
-      static PyMethodDef methods[] = {
-        {"__reduce__", reduce, METH_NOARGS, 0},
-        {"__setstate__", setstate, METH_O, 0},
-        {0, 0, 0, 0}
-      };
-      static PyTypeObject type_object = { PyVarObject_HEAD_INIT(0, 0) };
-      static bool ready = false;
-      if (!ready) {
-        type_object.tp_name = "scitbx_array_family_flex_iterator";
-        type_object.tp_basicsize = sizeof(flex_iterator);
-        type_object.tp_flags = Py_TPFLAGS_DEFAULT;
-        type_object.tp_dealloc = dealloc;
-        type_object.tp_iter = PyObject_SelfIter;
-        type_object.tp_iternext = next;
-        type_object.tp_methods = methods;
-        if (PyType_Ready(&type_object) < 0) {
-          boost::python::throw_error_already_set();
-        }
-        ready = true;
-      }
-      return &type_object;
-    }
   };
 
   template <typename ElementType,
@@ -277,25 +176,6 @@ namespace scitbx { namespace af { namespace boost_python {
       if (!a.check_shared_size()) raise_shared_size_mismatch();
       std::size_t j = positive_getitem_index(i, a.size());
       return a[j];
-    }
-
-    // Python subclasses use the builtin sequence iterator over their own
-    // __getitem__.
-    static boost::python::object
-    iter(boost::python::object const& self)
-    {
-      using namespace boost::python;
-      PyObject* self_ptr = self.ptr();
-      PyObject* it;
-      if (   (PyObject*) Py_TYPE(self_ptr)
-          == (PyObject*) converter::registered<f_t>::converters
-               .get_class_object()) {
-        it = flex_iterator<e_t>::make(self_ptr, extract<f_t&>(self)());
-      }
-      else {
-        it = PySeqIter_New(self_ptr);
-      }
-      return object(boost::python::handle<>(it));
     }
 
     static f_t
@@ -1027,7 +907,8 @@ namespace scitbx { namespace af { namespace boost_python {
       if (std::is_same<GetitemReturnValuePolicy,
             boost::python::return_value_policy<
               boost::python::copy_non_const_reference> >::value) {
-        result.def("__iter__", iter);
+        result.def("__iter__",
+          scitbx::boost_python::sequence_iterator<f_t>::iter);
       }
       return result;
     }
