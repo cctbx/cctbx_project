@@ -160,6 +160,19 @@ class cablam_idealization(object):
     # This is slightly faster, but poorer code. We'll see if it is needed.
     a1 = self._get_ca_atom(chain, prevresid)
     a2 = self._get_ca_atom(chain, curresid)
+    # rotation about CA-CA cannot make a cis or twisted peptide trans, it
+    # only distorts it
+    from mmtbx.rotamer import get_omega_atoms
+    from mmtbx.validation import omegalyze
+    omega = omegalyze.get_omega(
+      get_omega_atoms(a1.parent().atoms(), a2.parent().atoms()))
+    if (omega is not None and
+        omegalyze.find_omega_type(omega) != omegalyze.OMEGALYZE_TRANS):
+      if self.params.verbose > 0:
+        print("Chain %s: peptide %s - %s is not trans (omega %.1f). Skipping."
+          % (chain.strip(), prevresid.strip(), curresid.strip(), omega),
+          file=self.log)
+      return
     if self.params.verbose > 1:
       print("*"*80, file=self.log)
       print("Atoms for rotation:", chain, prevresid, curresid, file=self.log)
@@ -224,7 +237,10 @@ class cablam_idealization(object):
             inside = True
           if atom.name.strip() == "CA" and atom.parent().parent().resid() == curresid:
             inside = False
-          if inside and atom.name.strip() in ["N", "CA", "C", "O"]:
+          # the H (or D) on N of the second residue belongs to the peptide
+          amide_h = (atom.name.strip() in ["H", "D"] and
+                     atom.parent().parent().resid() == curresid)
+          if (inside and atom.name.strip() in ["N", "CA", "C", "O"]) or amide_h:
             new_xyz = rotate_point_around_axis(
                 axis_point_1=a1.xyz,
                 axis_point_2=a2.xyz,

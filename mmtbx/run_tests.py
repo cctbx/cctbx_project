@@ -84,6 +84,7 @@ general_tests = [
   "$D/refinement/tst_fit_rotamers.py",
   "$D/regression/tst_process_predicted_model.py",
   "$D/regression/tst_process_predicted_model_cif.py",
+  "$D/regression/tst_mmtbx_small_fixes.py",
   "$D/regression/tst_domains_from_pae.py",
   "$D/regression/tst_domains_from_pae_cif.py",
   ["$D/refinement/tst_anomalous_scatterer_groups.py", "P3"],
@@ -288,6 +289,7 @@ general_tests = [
   "$D/regression/tst_regularize_from_pdb_cif.py",
   "$D/regression/tst_find_ncs.py",
   "$D/regression/tst_minimize_chain.py",
+  "$D/regression/tst_merge_models_residue_order.py",
   "$D/regression/tst_sequence_validation.py",
   "$D/regression/tst_model_vs_sequence.py",
   "$D/regression/tst_prune_model.py",
@@ -337,6 +339,7 @@ general_tests = [
   #
   "$D/regression/tst_validation_summary.py",
   "$D/regression/tst_maps_misc.py",
+  "$D/regression/tst_map_box.py",
   "$D/regression/tst_anomalous_substructure.py",
   #
   "$D/regression/tst_fmodel_no_cryst1.py",
@@ -356,6 +359,7 @@ general_tests = [
   "$D/ringer/tst_emringer.py",
   "$D/ringer/tst_em_rscc.py",
   "$D/validation/regression/tst_zoom_selection.py",
+  "$D/validation/regression/tst_chain_comparison_reference.py",
   # validation/molprobity
   "$D/regression/tst_probe.py",
   "$D/regression/tst_probe2_name_cache.py",
@@ -502,6 +506,8 @@ general_tests = [
   "$D/regression/fix_cablam/tst_single_outliers_surroundings.py",
   "$D/regression/fix_cablam/tst_one_resid_rotation.py",
   "$D/regression/fix_cablam/tst_insertion_codes.py",
+  "$D/regression/fix_cablam/tst_rotate_amide_h.py",
+  "$D/regression/fix_cablam/tst_cis_twisted_peptide.py",
   # Tests involving scattering table
   "$D/regression/tst_scattering_type_registry.py",
   "$D/regression/tst_scattering_table.py",
@@ -621,6 +627,9 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_metal_neutral_nh2.py",
   "$D/regression/tst_reduce2_metal_acid.py",
   "$D/regression/tst_reduce2_input_copy.py",
+  "$D/regression/tst_reduce2_metal_phenol.py",
+  "$D/regression/tst_reduce2_metal_alkoxide.py",
+  "$D/regression/tst_reduce2_metal_bridging.py",
   "$D/regression/tst_altloc_chain_break.py",
   "$D/regression/ncs/tst_geometry_minimization_ncs_constraints.py",
   "$D/regression/tst_clashes.py",

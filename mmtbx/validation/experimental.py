@@ -353,6 +353,10 @@ def merging_and_model_statistics(
   i_obs, f_model = i_obs.common_sets(other=f_model)
   i_obs, work_sel = i_obs.common_sets(other=work_sel)
   i_obs, free_sel = i_obs.common_sets(other=free_sel)
+  # i_obs is now limited to the reflections present in all arrays, but
+  # f_obs and f_model were matched before the later arrays limited it
+  f_obs = f_obs.common_set(other=i_obs)
+  f_model = f_model.common_set(other=i_obs)
   i_calc = abs(f_model).f_as_f_sq()
   d_max, d_min = i_calc.d_max_min()
   model_arrays = merging_statistics.model_based_arrays(

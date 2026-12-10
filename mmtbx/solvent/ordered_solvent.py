@@ -942,6 +942,19 @@ def is_water_residue_group(residue_group):
     if(not is_water(ag)): return False
   return True
 
+def occupancy_of(atom_groups, letter):
+  """
+  Mean occupancy of the non-H atoms of the atom groups with this altloc,
+  None if there are none.
+  """
+  occ = flex.double()
+  for ag in atom_groups:
+    if(ag.altloc.strip() != letter): continue
+    for a in ag.atoms():
+      if(not a.element_is_hydrogen()): occ.append(a.occ)
+  if(occ.size() == 0): return None
+  return flex.mean(occ)
+
 def model_altlocs(model):
   """
   Altloc identifiers that water is allowed to have: those of non-water atoms
@@ -1137,14 +1150,6 @@ def assign_conformers(model, sites_cart, heights, params, d_min=None,
   def reject(k):
     keep[k] = False
     altlocs[k] = ""
-  def occupancy_of(atom_groups, letter):
-    occ = flex.double()
-    for ag in atom_groups:
-      if(ag.altloc.strip() != letter): continue
-      for a in ag.atoms():
-        if(not a.element_is_hydrogen()): occ.append(a.occ)
-    if(occ.size() == 0): return None
-    return flex.mean(occ)
   # Model atoms each site excludes / can interact with
   site_model_excl  = [[] for i in range(n_sites)] # atoms with altloc
   site_water_excl  = [[] for i in range(n_sites)] # blank water, can relabel
@@ -1361,6 +1366,9 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
   each other than same_site_distance are one atom here: a water that is
   close to one of them is close to all of them, so that a short H-bond to
   an atom whose copies nearly coincide does not give the water an altloc.
+  This does not hold for a water that is at the place of an atom of the
+  residue (closer than dist_min): that is not an H-bond, and the water
+  cannot belong to that conformation whatever its other contacts are.
   Water that is being removed does not stand in the way of others. Water
   selected by fixed_water_selection is left as is.
 
@@ -1403,17 +1411,22 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
       if j != ai.i_seq]
     # per residue with alternative conformations: altlocs water clashes with
     clashing = {}
+    same_site = {} # altlocs of copies that nearly coincide with a clashing atom
+    overlapped = set() # residues water cannot be at the place of
     for aj, d in nbrs:
       agj = aj.parent()
       if(agj.altloc.strip() == "" or not clashes(aj, d)): continue
       rg = agj.parent()
       bad = clashing.setdefault(rg.memory_id(), (rg, set()))[1]
       bad.add(agj.altloc.strip())
+      if(d < params.dist_min): overlapped.add(rg.memory_id())
       for ag in rg.atom_groups():
-        if(ag.altloc.strip() == "" or ag.altloc.strip() in bad): continue
+        if(ag.altloc.strip() == ""): continue
         for a in ag.atoms():
           if(a.name == aj.name and a.distance(aj) < same_site_distance):
-            bad.add(ag.altloc.strip())
+            same_site.setdefault(rg.memory_id(), set()).add(ag.altloc.strip())
+    for key, (rg, bad) in clashing.items():
+      if(not key in overlapped): bad.update(same_site.get(key, set()))
     wrong = [] # (residue group, its altlocs water does not clash with)
     blocked = set() # altlocs water clashes with
     for rg, bad in clashing.values():
@@ -1452,12 +1465,7 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
         if(d <= params.dist_max and interaction_selection[aj.i_seq] and
            not aj.element_is_hydrogen()): votes += 1
       if(not ok): continue
-      occ = flex.double()
-      for ag in wrong[0][0].atom_groups():
-        if(ag.altloc.strip() != letter): continue
-        for a in ag.atoms():
-          if(not a.element_is_hydrogen()): occ.append(a.occ)
-      occ = flex.mean(occ) if occ.size() > 0 else None
+      occ = occupancy_of(wrong[0][0].atom_groups(), letter)
       if(occ is None):
         # residue with one altloc: what the atoms that have it leave
         rest = flex.double()

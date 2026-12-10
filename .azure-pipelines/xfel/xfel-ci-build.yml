@@ -6,13 +6,13 @@ jobs:
       modules: xfel_modules
       template: ./unix-conda-build.yml
       prefix: xfel_
-  - template: ./conda-linux.yml
-    parameters:
-      distribution: cctbx/rockylinux
-      version: [8]
-      modules: xfel_modules
-      template: ./unix-psana-build.yml
-      prefix: xfel_psana_
+#  - template: ./conda-linux.yml
+#    parameters:
+#      distribution: cctbx/rockylinux
+#      version: [8]
+#      modules: xfel_modules
+#      template: ./unix-psana-build.yml
+#      prefix: xfel_psana_
   - template: ./conda-osx.yml
     parameters:
       vmImage: [14]

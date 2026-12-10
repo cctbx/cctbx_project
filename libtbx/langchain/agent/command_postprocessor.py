@@ -333,18 +333,18 @@ def _space_groups_agree(directive_sg_str, data_sg):
 
     directive_sg_str: the raw directive value (e.g. "P 32 2 1").
     data_sg: a cctbx space_group object from the data file (or None).
-    Compares by space-group NUMBER (setting-independent).  On any failure
-    (cannot parse the directive symbol, no data sg) returns True — cannot
-    prove conflict, so do not block injection.
+    Compares the symmetry operations of the two groups as given, with no
+    change of basis: two settings of one space group (P 2 21 21 and
+    P 21 21 2) do not agree; spellings of one setting do.
+    If the directive cannot be parsed or file symmetry is missing, allows
+    the directive through this check.
     """
   if data_sg is None:
     return True
   try:
     from cctbx import sgtbx
-    d_type = sgtbx.space_group_info(symbol=str(directive_sg_str).strip())
-    d_number = d_type.type().number()
-    f_number = sgtbx.space_group_info(group=data_sg).type().number()
-    return d_number == f_number
+    directive = sgtbx.space_group_info(symbol=str(directive_sg_str).strip())
+    return directive.group() == data_sg
   except Exception:
     return True
 

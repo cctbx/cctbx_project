@@ -4,6 +4,53 @@ from mmtbx.command_line import plan_sad_experiment
 from libtbx.test_utils import approx_equal, Exception_expected
 from libtbx.utils import null_out, Sorry
 
+def exercise_large_i_over_sigma():
+  # An I/sigma of 999 or more, given or from max_i_over_sigma, gives predictions
+  base_args = [
+    "resolution=2.2",
+    "atom_type=Se",
+    "residues=300",
+    "wavelength=0.9794",
+    "include_weak_anomalous_scattering=False",
+    "sites=12",
+  ]
+  for extra_args in (["i_over_sigma=999"], ["i_over_sigma=1000"],
+      ["max_i_over_sigma=2000", "min_cc_ano=0.99"]):
+    result = plan_sad_experiment.run(args=base_args+extra_args, out=null_out())
+    assert len(result.table_rows) == len(result.dmin_ranges) > 0, extra_args
+
+def exercise_missed_target_note():
+  # The note on a missed target names a given I/sigma, and works without
+  # max_i_over_sigma
+  from six.moves import cStringIO as StringIO
+  base_args = [
+    "resolution=2.2",
+    "atom_type=Se",
+    "residues=300",
+    "wavelength=0.9794",
+    "include_weak_anomalous_scattering=False",
+    ]
+  for extra_args, expected in (
+      (["sites=12", "i_over_sigma=2"],
+        "not achievable with I/sigma of 2\nfor resolutions of  2.20 A and lower.\n"),
+      (["sites=12", "i_over_sigma=2", "max_i_over_sigma=None"],
+        "not achievable with I/sigma of 2\n"),
+      (["sites=1", "max_i_over_sigma=None"],
+        "not achievable with tested I/sigma\nfor resolutions of  5.00 A and"
+        " lower. I/sigma shown achieves about  95% of \nmaximum anomalous"
+        " signal.\n"),
+      (["sites=12"],
+        "not achievable with tested I/sigma (up to 100 )\nfor resolutions of"
+        "  2.20 A and lower. I/sigma shown is value of max_i_over_sigma.\n"),
+      ):
+    out = StringIO()
+    result = plan_sad_experiment.run(args=base_args + extra_args, out=out)
+    assert result.missed_target_resolutions, extra_args
+    text = out.getvalue()
+    assert text.find(expected) > -1, (extra_args, text)
+    if "i_over_sigma=2" in extra_args:
+      assert text.find("shown is value of max_i_over_sigma") < 0, extra_args
+
 def exercise():
   # Generic SeMet protein (actually Rv0577)
   args = [
@@ -69,6 +116,49 @@ FVNQHLCGSHLVEALYLVCGERGFFYTPKA
   else :
     raise Exception_expected
 
+def exercise_nucleic_acid_nrefl():
+  # Without data, the number of reflections uses the volume of the chain type
+  from mmtbx.scaling.plan_sad_experiment import get_nrefl
+  nrefl = {}
+  for chain_type in ("PROTEIN", "RNA", "DNA"):
+    result = plan_sad_experiment.run(args=[
+      "chain_type=%s" % chain_type,
+      "residues=200",
+      "solvent_fraction=0.5",
+      "atom_type=Se",
+      "wavelength=0.979",
+      "sites=5",
+      "resolution=2.5",
+      "fixed_resolution=True",
+      "i_over_sigma=10",
+      ], out=null_out())
+    assert approx_equal(result.representative_nrefl(),
+      get_nrefl(residues=200, dmin=2.5, solvent_fraction=0.5,
+        chain_type=chain_type)), chain_type
+    nrefl[chain_type] = result.representative_nrefl()
+  # 379.5 A**3 per nucleotide, 135.3 A**3 per amino acid
+  for chain_type in ("RNA", "DNA"):
+    ratio = nrefl[chain_type] / nrefl["PROTEIN"]
+    assert approx_equal(ratio, 379.5 / 135.3), (chain_type, ratio)
+
+def exercise_ideal_cc_anom_range():
+  # ideal_cc_anom outside (0, 1] gives a Sorry; None and 1 mean no disorder
+  from mmtbx.scaling.plan_sad_experiment import get_disorder_parameter
+  for ideal_cc_anom in (0, -0.5, 1.01):
+    try:
+      get_disorder_parameter(ideal_cc_anom=ideal_cc_anom)
+    except Sorry as e:
+      assert str(e).find("must be greater than 0 and at most 1") > -1, str(e)
+    else:
+      raise Exception_expected
+  for ideal_cc_anom, expected in ((None, 0), (1, 0), (0.05, 399)):
+    value = get_disorder_parameter(ideal_cc_anom=ideal_cc_anom)
+    assert approx_equal(value, expected), (ideal_cc_anom, value)
+
 if (__name__ == "__main__"):
+  exercise_large_i_over_sigma()
+  exercise_missed_target_note()
   exercise()
+  exercise_nucleic_acid_nrefl()
+  exercise_ideal_cc_anom_range()
   print("OK")

@@ -1083,14 +1083,20 @@ class map_model_manager(object):
 
   def write_map(self, file_name,
        map_id='map_manager'):
-    '''Write out map defined by map_id (default is 'map_manager')'''
+    '''Write out map defined by map_id (default is 'map_manager').
+       With half maps only, 'map_manager' is their average (not stored).'''
 
-    if not self._map_dict.get(map_id):
-      self._print ("No map to write out with id='%s'" %(map_id))
-    elif not file_name:
+    if not file_name:
       self._print ("Need file name to write map")
+      return
+    map_manager = self._map_dict.get(map_id)
+    if (not map_manager) and map_id == 'map_manager':
+      # average of the half maps (None unless both are present), not stored
+      map_manager = self._average_of_half_maps()
+    if not map_manager:
+      self._print ("No map to write out with id='%s'" %(map_id))
     else:
-      self._map_dict.get(map_id).write_map(file_name = file_name)
+      map_manager.write_map(file_name = file_name)
 
   def write_model(self,
      file_name,
@@ -1471,7 +1477,8 @@ class map_model_manager(object):
      extract_box = False):
     '''
        Box all maps around the density in map_id map (default is map_manager)
-       shift origin of maps, model
+       shift origin of maps, model.  map_id must be a map in this manager
+       (None means map_manager).
 
        If extract_box=True:  Creates new object with deep_copies.
        Otherwise: replaces existing map_managers and shifts model in place
@@ -1510,6 +1517,11 @@ class map_model_manager(object):
 
     map_info=self._get_map_info()
     assert map_info.map_id is not None
+    if map_id is not None and map_id != map_info.map_id:
+      # Box around the density in map_id and apply that box to the others
+      assert map_id in self._map_dict, "No map with id '%s'" %(map_id)
+      map_info = group_args(map_id = map_id, other_map_id_list = sorted(
+        [id for id in self._map_dict.keys() if id != map_id]))
     model_info=self._get_model_info()
     model = self._model_dict[model_info.model_id]
     if extract_box and model: # make sure everything is deep_copy
@@ -1537,12 +1549,16 @@ class map_model_manager(object):
     # Now apply boxing to other maps and models and then insert them into
     #  either this map_model_manager object, replacing what is there (extract_box=False)
     #  or create and return a new map_model_manager object (extract_box=True)
-    return self._finish_boxing(box = box, model_info = model_info,
+    boxed = self._finish_boxing(box = box, model_info = model_info,
       map_info = map_info,
       soft_mask_radius = soft_mask_radius,
       soft_mask_around_edges = soft_mask_around_edges,
       boundary_to_smoothing_ratio = boundary_to_smoothing_ratio,
       extract_box = extract_box)
+    if extract_box:  # map_manager first: get_any_map_manager() returns it
+      boxed._map_dict = dict(sorted(boxed._map_dict.items(),
+        key = lambda item: item[0] != 'map_manager'))
+    return boxed
 
   def extract_all_maps_around_mask(self,
      box_cushion = 5.,
@@ -3970,6 +3986,8 @@ class map_model_manager(object):
       estimating overfitting from ratio of Rfree/Rwork.
       If match_overall_b is True, adjust average B of model to match fall-off
       of the Fourier coefficients representing the map
+      A model supplied with model = ... is copied and is not changed (the
+      default is the model of this manager, which is not changed either).
       Return group_args object with:
         map_rmse = fofc_info_inside.sd  # map rms error
         map_rmse_to_sd_ratio = ratio_error_to_input_map  # rmse / sd of map
@@ -3986,6 +4004,8 @@ class map_model_manager(object):
 
     if model is None:
       model = mmm.model()
+    else:
+      model = model.deep_copy()
 
     if d_min is None:
       d_min = mmm.resolution()
@@ -4389,7 +4409,7 @@ class map_model_manager(object):
       local_kw = self._update_kw_with_map_info(local_kw, previous_kw = kw,
         text = 'overall')
 
-      method( **local_kw)  # run overall sharpening
+      self._run_sharpening_stage(method, local_kw)  # overall sharpening
 
       # Now our new maps to be sharpened are in local_kw['map_id_scaled_list']
 
@@ -4415,7 +4435,7 @@ class map_model_manager(object):
         text = 'final_overall', have_previous_scaled_data = True,
         map_id_scaled_list = final_map_id_scaled_list)
 
-      method( **local_kw) # Run overall sharpening
+      self._run_sharpening_stage(method, local_kw)  # final overall
 
       print("Scaled maps are '%s' "%(
         str(local_kw['map_id_scaled_list'])), file = self.log)
@@ -4433,6 +4453,22 @@ class map_model_manager(object):
 
       print ("\n",79*"=","\nDone with local and overall sharpening\n",79*"=",
            file = self.log)
+
+  def _run_sharpening_stage(self, method, kw):
+    """Run one stage of sharpening (method(**kw)).  Where the stage makes
+    no new map (for example, anisotropic scaling with every direction
+    rejected), use its starting map unchanged, so the next stage has one"""
+    maps_before = dict((id, self.map_dict().get(id))
+       for id in kw['map_id_scaled_list'])
+    method(**kw)
+    for id, new_id in zip(kw['map_id_to_be_scaled_list'],
+        kw['map_id_scaled_list']):
+      mm = self.map_dict().get(new_id)
+      if mm is maps_before[new_id]:  # none made (None) or not new
+        print("No sharpened map '%s' made: using '%s' unchanged" %(
+          new_id, id), file = self.log)
+        self.add_map_manager_by_id(map_id = new_id,
+          map_manager = self.get_map_manager_by_id(id).deep_copy())
 
   def set_map_id_lists(self,kw):
     """Set values of keywords for maps"""
@@ -4679,7 +4715,17 @@ class map_model_manager(object):
     ):
     '''
      Scale map_id with scale factors identified from map_id vs model
-     Changes the working map_manager unless map_id_scaled is set.
+     The scaled map is stored as map_id + '_scaled' unless
+     map_id_scaled_list is set.
+
+     No scaled map is made if scaling fails, for example if
+     anisotropic_sharpen is set and every direction is rejected (CC of map
+     and model map at low resolution below minimum_low_res_cc in each).
+     The log then has a line "Unable to scale dataset...", the maps
+     already present are left unchanged, and get_map_manager_by_id() for
+     an output id with no earlier map returns None.  With
+     overall_sharpen_before_and_after_local, an overall stage that makes
+     no map passes its starting map on unchanged.
 
      Supplied TLS (tlso_group_info, used in local anisotropic sharpening)
       uses the model model_id for group masks and model points
@@ -4856,6 +4902,9 @@ class map_model_manager(object):
     # Now get scaling from comparison of working_map_id_to_be_scaled and
     #   map_id_model_map, and
     #  apply the scaling to  unmasked_map_id_list
+    # Copy back only the scaled maps this run makes, not maps already there
+    maps_before = dict((id, working_mmm.map_dict().get(id))
+       for id in kw['map_id_scaled_list'])
     if get_tls_info_only:
       return working_mmm._sharpen_map(**kw)
     else:
@@ -4872,13 +4921,12 @@ class map_model_manager(object):
           map_manager = working_mmm.get_map_manager_by_id(map_id_model_map),
           map_id = map_id_model_map)
     for id in kw['map_id_scaled_list']:
-      if working_mmm.get_map_manager_by_id(id):
+      mm = working_mmm.map_dict().get(id)
+      if mm and (mm is not maps_before[id]):
         print("Copying map '%s' in map_manager '%s' to '%s'" %(
           id,working_mmm.name,self.name),
           file = self.log)
-        self.add_map_manager_by_id(
-          map_manager = working_mmm.get_map_manager_by_id(id),
-          map_id = id)
+        self.add_map_manager_by_id(map_manager = mm, map_id = id)
         cc = self.map_model_cc(map_id=id,
            model_id=model_id)
         print ("Map-model CC after sharpening: %.3f " %(cc), file = self.log)
@@ -5621,7 +5669,10 @@ class map_model_manager(object):
       b_iso = None,
       ):
 
-    """Apply scale factors in shells of resolution"""
+    """Apply scale factors in shells of resolution.  Returns the scaled
+    map as a map_manager, or None (with a line "Unable to scale dataset..."
+    in the log) if there are no scale factors: none overall, or
+    none in any direction because every direction was rejected"""
     f_array_info = get_map_coeffs_as_fp_phi(map_coeffs, n_bins = n_bins,
         d_min = d_min)
 
@@ -5630,8 +5681,15 @@ class map_model_manager(object):
          ].target_scale_factors
     if not target_scale_factors and (
         (not scaling_group_info) or not (scaling_group_info.scaling_info_list)
-         or len(scaling_group_info.scaling_info_list)==1):
-      print("Unable to scale dataset",file = self.log)
+         or len(scaling_group_info.scaling_info_list)==1 or
+         not [si for si in scaling_group_info.scaling_info_list
+           if si.target_scale_factors]):  # no direction has scale factors
+      if scaling_group_info and scaling_group_info.scaling_info_list and \
+          len(scaling_group_info.scaling_info_list) > 1:
+        print("Unable to scale dataset: every direction was rejected "+
+          "(for example, a low CC with the model map)",file = self.log)
+      else:
+        print("Unable to scale dataset",file = self.log)
       return None
 
     if aniso_b_cart: # first apply aniso_b_cart to the whole array

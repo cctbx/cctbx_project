@@ -799,7 +799,8 @@ def run(
 
     # Create composite of this chain
 
-    # Note residue values. We are going to pick each residue from one of
+    # Note residue values of the first model, in the order of the chain (the
+    # order of the CC values). We are going to pick each residue from one of
     # the models
     for model in ph.models():
       for chain in model.chains():
@@ -807,7 +808,7 @@ def run(
         residue_list=[]
         for rg in chain.residue_groups():
           residue_list.append(rg.resseq)
-    residue_list.sort()
+      break
     assert len(best_model.source_list)==len(residue_list)
     from mmtbx.secondary_structure.find_ss_from_ca import remove_ter_or_break
     for i in range(len(residue_list)):

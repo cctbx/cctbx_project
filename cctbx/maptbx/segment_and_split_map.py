@@ -27,6 +27,8 @@ master_phil = iotbx.phil.parse("""
        .type = path
        .short_caption = Sequence file
        .help = Sequence file (unique chains only,  \
+               a chain present more than once in the unique part \
+               listed that many times, \
                1-letter code, chains separated by \
                blank line or greater-than sign.)  \
                Can have chains that are DNA/RNA/protein and\
@@ -453,8 +455,10 @@ master_phil = iotbx.phil.parse("""
      magnification = None
        .type = float
        .short_caption = Magnification
-       .help = Magnification to apply to input map.  Input map grid will be \
-                scaled by magnification factor before anything else is done.
+       .help = Magnification to apply to input map.  The cell of the input \
+                map is scaled by the magnification factor after any \
+                sharpening and before everything else. The sharpened map \
+                file is written without it.
 
      b_iso = None
        .type = float
@@ -4329,9 +4333,15 @@ def get_c_star_list(f_array = None,
   c_star_list.sort()
   return c_star_list
 
-def get_params_from_args(args):
+def get_params_from_args(args, out = sys.stdout):
   """Get a params object from a list of args for map_file, seq_file, pdb_file
-  and ncs_file and any other args"""
+  and ncs_file and any other args. Arguments the parser leaves unused are
+  ignored and noted in out, for example a name = value whose name is not
+  a parameter, a word that is not a readable file, or a value that
+  cannot be read, such as an empty value or one over several lines. A
+  value that can be read but is not allowed for a known parameter, such as
+  resolution = abc, stops with an error. A name inside a parameter file
+  that is not a parameter is ignored without a note."""
   command_line = iotbx.phil.process_command_line_with_files(
     map_file_def = "input_files.map_file",
     seq_file_def = "input_files.seq_file",
@@ -4339,6 +4349,8 @@ def get_params_from_args(args):
     ncs_file_def = "input_files.ncs_file",
     args = args,
     master_phil = master_phil)
+  for arg in command_line.unused_args:
+    print("NOTE: argument not recognised and ignored: %s" %(arg), file = out)
 
   return command_line.work.extract()
 
@@ -4806,16 +4818,23 @@ def get_closest_sites(
 
 def get_range(sites = None, unit_cell = None, map_data = None,
    boundary_tolerance = None, out = sys.stdout):
-  """Create a box that can just hold all sites. Move boundaries just inside
-   unit cell in all directions (boundary_tolerance)"""
+  """Create a box that can just hold all sites. A lower boundary within
+   boundary_tolerance (measured along the cell edge) of the cell origin moves
+   to it; a boundary near the far faces is not moved. Grid bounds are kept
+   within 0 to n-1 of map_data along each axis. Returns lower_bounds,
+   upper_bounds (grid units)."""
+  a, b, c, al, bet, gam = unit_cell.parameters()
+  # Positions along the cell edges (a*u, b*v, c*w for fractional u, v, w):
+  #  equal to x, y, z in an orthogonal cell (up to rounding at exact grid
+  #  half-points), and correct in any cell
   x_values = flex.double()
   y_values = flex.double()
   z_values = flex.double()
   for site_cart in sites:
-    (x, y, z) = tuple(site_cart)
-    x_values.append(x)
-    y_values.append(y)
-    z_values.append(z)
+    (u, v, w) = unit_cell.fractionalize(tuple(site_cart))
+    x_values.append(a * u)
+    y_values.append(b * v)
+    z_values.append(c * w)
   x_min_max_mean = x_values.min_max_mean()
   x_min = x_min_max_mean.min
   x_max = x_min_max_mean.max
@@ -4830,14 +4849,10 @@ def get_range(sites = None, unit_cell = None, map_data = None,
   print(" LOW:  %7.1f    %7.1f     %7.1f " %(tuple([x_min, y_min, z_min])), file = out)
   print(" HIGH: %7.1f    %7.1f     %7.1f \n" %(tuple([x_max, y_max, z_max])), file = out)
 
-  # move to 0, 1 if near ends
+  # move the lower boundary to 0 if near the origin
   if x_min<= boundary_tolerance: x_min = 0.
   if y_min<= boundary_tolerance: y_min = 0.
   if z_min<= boundary_tolerance: z_min = 0.
-  a, b, c, al, bet, gam = unit_cell.parameters()
-  if x_min>= a-boundary_tolerance: x_min = a
-  if y_min>= b-boundary_tolerance: y_min = b
-  if z_min>= c-boundary_tolerance: z_min = c
   print("\nAdjusted range for box:", file = out)
   print("            X        Y        Z", file = out)
   print(" LOW:  %7.1f    %7.1f     %7.1f " %(tuple([x_min, y_min, z_min])), file = out)
@@ -4845,12 +4860,12 @@ def get_range(sites = None, unit_cell = None, map_data = None,
 
   nx, ny, nz = map_data.all()
   # convert to grid units
-  i_min = max(0, min(nx, int(0.5+nx*x_min/a)))
-  j_min = max(0, min(ny, int(0.5+ny*y_min/b)))
-  k_min = max(0, min(nz, int(0.5+nz*z_min/c)))
-  i_max = max(0, min(nx, int(0.5+nx*x_max/a)))
-  j_max = max(0, min(ny, int(0.5+ny*y_max/b)))
-  k_max = max(0, min(nz, int(0.5+nz*z_max/c)))
+  i_min = max(0, min(nx-1, int(0.5+nx*x_min/a)))
+  j_min = max(0, min(ny-1, int(0.5+ny*y_min/b)))
+  k_min = max(0, min(nz-1, int(0.5+nz*z_min/c)))
+  i_max = max(0, min(nx-1, int(0.5+nx*x_max/a)))
+  j_max = max(0, min(ny-1, int(0.5+ny*y_max/b)))
+  k_max = max(0, min(nz-1, int(0.5+nz*z_max/c)))
   lower_bounds = [i_min, j_min, k_min]
   upper_bounds = [i_max, j_max, k_max]
 
@@ -4864,7 +4879,28 @@ def get_range(sites = None, unit_cell = None, map_data = None,
 def get_bounds_for_au_box(params,
      box = None, out = sys.stdout):
 
-  """Try to get bounds for a box that include one au"""
+  """Try to get grid bounds of a box holding one asymmetric unit.
+
+  The box is a guess, built around sites chosen at random in the density.
+
+  Parameters
+  ----------
+  params : libtbx.phil.scope_extract
+    segment_and_split_map parameters (resolution, n_au_box, random_points).
+  box : group_args
+    The density-selected box: map_box, gridding_first, shift_cart,
+    box_crystal_symmetry and ncs_object.
+  out : file-like
+    Log.
+
+  Returns
+  -------
+  lower_bounds, upper_bounds : list of int or None
+    Grid points of the map the box was cut from (with its origin at
+    (0, 0, 0)); None if no au box is found.
+  sites_cart : scitbx.array_family.flex.vec3_double or None
+    Cartesian sites of one au, in the frame of that map.
+  """
 
   if not box.ncs_object or box.ncs_object.max_operators()<2:
     return None, None, None
@@ -4956,6 +4992,11 @@ def get_bounds_for_au_box(params,
      boundary_tolerance = params.crystal_info.resolution,
      unit_cell = box_crystal_symmetry.unit_cell(),
      out = out)
+  # These are grid points of the density-selected box; the caller cuts the
+  #  original map with them, so move them by the grid point of the original
+  #  map where that box starts
+  lower_bounds = [i + i0 for i, i0 in zip(lower_bounds, box.gridding_first)]
+  upper_bounds = [i + i0 for i, i0 in zip(upper_bounds, box.gridding_first)]
   return lower_bounds, upper_bounds, unique_closest_sites+coordinate_offset
 
 def get_low_res_map_data(sites_cart = None,
@@ -5058,8 +5099,29 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     return_params_only = None,
     out = sys.stdout):
 
-  """Get parameters from args for auto_sharpening"""
-  params = get_params_from_args(args)
+  """Get parameters from args for auto_sharpening
+
+  Reads the map if map_data is not given, then sharpens and magnifies it
+  as the parameters ask.
+
+  Full cell written with the sharpened and magnified maps: from the map
+  file; with a map file and crystal_symmetry, the cell of crystal_symmetry
+  scaled to the full grid of the file, with the space group of
+  crystal_symmetry for a full map (a NOTE in out if the file has another)
+  and the space group of the file for a box cut from a larger cell;
+  with map_data, crystal_symmetry itself. Sorry if that cell does not fit
+  the space group. The magnified map of a map file gets the space group
+  of the file.
+
+  Returns
+  -------
+  tuple
+    params, map_data, half_map_data_list, pdb_hierarchy, tracking_data and
+    the shifted ncs object. With sharpen_only the return is right after
+    sharpening and the last value is None. With return_params_only, params
+    alone.
+  """
+  params = get_params_from_args(args, out = out)
 
   # Set params specifically if coming in from call
   if sequence is not None:
@@ -5244,16 +5306,42 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   elif params.input_files.map_file:
     ccp4_map = iotbx.mrcfile.map_reader(
     file_name = params.input_files.map_file)
+    full_crystal_symmetry = ccp4_map.unit_cell_crystal_symmetry()
     if not crystal_symmetry:
       crystal_symmetry = ccp4_map.crystal_symmetry() # 2018-07-18
-      tracking_data.set_full_crystal_symmetry(
-         ccp4_map.unit_cell_crystal_symmetry())
-      tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
+    else:
+      # crystal_symmetry is that of the map in the file. Cell: scaled to the
+      #  full grid. Space group: for a full map, that of crystal_symmetry
+      #  (as for map_data); for a box cut from a larger cell, that of the file
+      cell = list(crystal_symmetry.unit_cell().parameters())
+      for i in range(3):
+        cell[i] *= ccp4_map.unit_cell_grid[i] / ccp4_map.data.all()[i]
+      space_group = full_crystal_symmetry.space_group()
+      is_full_map = (tuple(ccp4_map.data.all()) ==
+        tuple(ccp4_map.unit_cell_grid))
+      if is_full_map and crystal_symmetry.space_group() is not None and \
+          crystal_symmetry.space_group() != space_group:
+        print("NOTE: space group %s of crystal_symmetry used instead of "
+          "%s of %s" %(crystal_symmetry.space_group_info(),
+          full_crystal_symmetry.space_group_info(),
+          params.input_files.map_file), file = out)
+        space_group = crystal_symmetry.space_group()
+      try:
+        full_crystal_symmetry = crystal.symmetry(tuple(cell),
+          space_group = space_group)
+      except AssertionError:
+        raise Sorry("Full cell %s from crystal_symmetry does not fit the "
+          "space group %s (map file %s)" %(str(cell),
+          space_group.info(), params.input_files.map_file))
+    tracking_data.set_full_crystal_symmetry(full_crystal_symmetry)
+    tracking_data.set_full_unit_cell_grid(ccp4_map.unit_cell_grid)
     map_data = ccp4_map.data.as_double()
   else:
     raise Sorry("Need ccp4 map")
   if not crystal_symmetry:
     raise Sorry("Need crystal_symmetry")
+  if tracking_data.full_crystal_symmetry is None:  # not read from a map file
+    tracking_data.set_full_crystal_symmetry(crystal_symmetry)
 
   if params.input_files.half_map_file:
     if len(params.input_files.half_map_file) !=  2:
@@ -5352,7 +5440,8 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       params.map_modification.resolution_dependent_b = None
       if params.control.sharpen_only:
         print("Stopping after sharpening", file = out)
-        return
+        return params, map_data, half_map_data_list, pdb_hierarchy, \
+          tracking_data, None
 
   # check on size right away
   if params.control.memory_check:
@@ -5411,7 +5500,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
         crystal.symmetry(tuple(cell), ccp4_map.space_group_number))
     print("New original (full unit cell): "+\
         "  (%7.4f, %7.4f, %7.4f, %7.4f, %7.4f, %7.4f)" %(
-      tracking_data.full_crystal_symmetry.unit_cell.parameters()), file = out)
+      tracking_data.full_crystal_symmetry.unit_cell().parameters()), file = out)
 
     if params.output_files.magnification_map_file:
       file_name = os.path.join(params.output_files.output_directory,
@@ -5424,7 +5513,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       #  NOTE: original unit cell and grid
       write_ccp4_map(tracking_data.full_crystal_symmetry,
         file_name, map_data,
-        output_unit_cell_grid = tracking_data.original_unit_cell_grid, )
+        output_unit_cell_grid = tracking_data.full_unit_cell_grid, )
       params.input_files.map_file = file_name
     else:
       raise Sorry("Need a file name to write out magnification_map_file")
@@ -6350,7 +6439,13 @@ def get_solvent_content_from_seq_file(params,
     out = sys.stdout):
 
   """Estimate solvent content from map volume, sequence or sequence file,
-    and ncs_copies"""
+    and ncs_copies.
+  Chains with identical sequences are copies. The unique set holds each
+  distinct sequence its number of copies divided by the greatest common
+  divisor of all the numbers of copies (4 A + 6 B: divisor 2, unique set
+  2 A + 3 B). The residues counted are the unique set times ncs_copies,
+  or times the divisor when ncs_copies is 1.
+  Returns solvent fraction, residues in the unique set, residues counted"""
   if params and not overall_chain_type:
      overall_chain_type = params.crystal_info.chain_type
 
@@ -6362,13 +6457,23 @@ def get_solvent_content_from_seq_file(params,
     sequence = open(seq_file).read()
   from iotbx.bioinformatics import get_sequences
   sequences = get_sequences(text = sequence)
-  # get unique part of these sequences
-
-  from mmtbx.validation.chain_comparison import \
-       extract_unique_part_of_sequences as eups
+  # Unique part of these sequences: chains with identical sequences are
+  #  copies. The sequences are base_copies copies of a unique set holding
+  #  copies_in_unique[seq] of each sequence, where base_copies is the
+  #  greatest common divisor of the numbers of copies (0 if no chains)
+  from functools import reduce
+  from math import gcd
   print("Unique part of sequences:", file = out)
-  copies_in_unique, base_copies, unique_sequence_dict = eups(sequences,
-     out = out)
+  copies_found = {}
+  for seq in sequences:
+    if seq:
+      copies_found[seq] = copies_found.get(seq, 0) + 1
+  print("Numbers of copies of sequences: %s" %(
+     sorted(set(copies_found.values()))), file = out)
+  base_copies = reduce(gcd, copies_found.values(), 0)
+  copies_in_unique = {}
+  for seq in copies_found.keys():
+    copies_in_unique[seq] = copies_found[seq]//base_copies
   all_unique_sequence = []
   for seq in copies_in_unique.keys():
     print("Copies: %s  base copies: %s  Sequence: %s" %(
@@ -6390,8 +6495,8 @@ def get_solvent_content_from_seq_file(params,
     volume, nres, chain_type = get_volume_of_seq(seq,
       chain_type = overall_chain_type, out = out)
     if volume is None: continue
-    volume_of_chains+= volume
-    n_residues+= nres
+    volume_of_chains+= volume * copies_in_unique[seq]
+    n_residues+= nres * copies_in_unique[seq]
     if not chain_type in chain_types_considered:
       chain_types_considered.append(chain_type)
   chain_types_considered.sort()
@@ -9013,7 +9118,7 @@ def mask_from_sites_and_map(
       sites_cart = sites_cart,
       site_radii = flex.double(sites_cart.size(), radius))
   map_data_1d = map_data.as_1d()
-  mask = (map_data_1d == 0 and map_data_1d == 1)  # 1D bool array all False
+  mask = flex.bool(map_data_1d.size(), False)
   mask.set_selected(sel, True)  # mark points around sites
   mask.reshape(map_data.accessor())
   if overall_mask:
@@ -9317,7 +9422,7 @@ def score_map(map_data = None,
 
   if sharpening_info_obj.sharpening_target == 'kurtosis':
     sharpening_info_obj.score = sharpening_info_obj.kurtosis
-  if sharpening_info_obj.sharpening_target == 'adjusted_path_length':
+  elif sharpening_info_obj.sharpening_target == 'adjusted_path_length':
     sharpening_info_obj.score = sharpening_info_obj.adjusted_path_length
   else:
     sharpening_info_obj.score = sharpening_info_obj.adjusted_sa
@@ -9697,7 +9802,7 @@ def set_up_si(var_dict = None, crystal_symmetry = None,
          args.append("%s = %s" %(param, " ".join(xx)))
        else:
          args.append("%s = %s" %(param, x))
-    local_params = get_params_from_args(args)
+    local_params = get_params_from_args(args, out = out)
 
     # Set solvent content from molecular_mass if present
     if molecular_mass and not solvent_fraction:
@@ -10381,6 +10486,9 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
   Represent parts to sharpen as boxes with lower, uppper bounds.
   Return: upper_bounds_list, lower_bounds_list,
      centers_cart_ncs_list, centers_cart, all_cart
+  The files of the segmentation are written in
+  <si.output_directory>/segmented_maps (in segmented_maps itself if that
+  is si.output_directory) and its log goes to out.
   """
   print(80*"-", file = out)
   print("Getting segmented map to ID locations for sharpening", file = out)
@@ -10404,11 +10512,24 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
         'density_select = False', ]
     if si.is_crystal:
       args.append("is_crystal = True")
+    # The files of this segmentation go to <output_directory>/segmented_maps,
+    #  so that regions done in one working directory do not share them.
+    #  segmented_maps is itself the default output_directory, which callers
+    #  that give none get from set_up_si; then the files stay there, however
+    #  the default is spelled (segmented_maps/, ./segmented_maps). The path
+    #  is quoted so that PHIL keeps it as it is (runs of spaces, ;, #).
+    default_directory = "segmented_maps"
+    if os.path.abspath(si.output_directory) != os.path.abspath(
+        default_directory):
+      from libtbx.str_utils import show_string
+      args.append('output_directory = %s' %show_string(
+        os.path.join(si.output_directory, default_directory)))
     ncs_group_obj, remainder_ncs_group_obj, tracking_data = run(
      args,
      map_data = map.deep_copy(),
      ncs_obj = ncs_obj,
-     crystal_symmetry = si.crystal_symmetry)
+     crystal_symmetry = si.crystal_symmetry,
+     out = out)
 
   if si.output_weight_map_pickle_file:
     from libtbx import easy_pickle
@@ -10481,11 +10602,13 @@ def get_target_boxes(si = None, ncs_obj = None, map = None,
   sharpening_centers_file = os.path.join(
       si.output_directory, "sharpening_centers.pdb")
   write_atoms(file_name = sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = centers_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = centers_cart,
+    out = out)
   ncs_sharpening_centers_file = os.path.join(
       si.output_directory, "ncs_sharpening_centers.pdb")
   write_atoms(file_name = ncs_sharpening_centers_file, # PDB OK
-    crystal_symmetry = si.crystal_symmetry, sites = all_cart)
+    crystal_symmetry = si.crystal_symmetry, sites = all_cart,
+    out = out)
 
   print("\nSharpening centers (matching shifted_map_file).\n\n "+\
       "Written to: \n%s \n%s\n"%(

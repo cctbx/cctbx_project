@@ -19,7 +19,7 @@ import os
 import time
 from datetime import datetime
 from libtbx.program_template import ProgramTemplate
-from libtbx import group_args, phil
+from libtbx import group_args, phil, Auto
 from libtbx.str_utils import make_sub_header
 from libtbx.utils import Sorry, Abort, null_out, peak_memory_usage, human_readable_size
 import mmtbx
@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.0"
+version = "3.26.3"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -1489,16 +1489,23 @@ NOTES:
     if reduce_add_h_obj.residues_unknown_atoms:
       self._unknown_atoms_note = '\n' + reduce_add_h_obj.unknown_atoms_text(
         verbose=self.params.verbosity > 2) + '\n'
-    # its report of thiols, acids and N-H at metals, of NH2 kept against
-    # IUPAC, of nucleic-acid ends and the full list of H not placed (last: it
-    # points to the others), for the description
+    # its report of thiols, acids, bridging O-H, phenols, alcohols and N-H at
+    # metals, of NH2 kept against IUPAC, of nucleic-acid ends and the full
+    # list of H not placed (last: it points to the others), for the
+    # description
     self._metal_thiol_note = ''
     self._supplied_metal_rows = (reduce_add_h_obj.thiol_h_supplied_kept +
       reduce_add_h_obj.selenol_h_supplied_kept +
       reduce_add_h_obj.acid_h_supplied_kept +
+      reduce_add_h_obj.bridging_h_supplied_kept +
+      reduce_add_h_obj.phenol_h_supplied_kept +
+      reduce_add_h_obj.alkoxide_h_supplied_kept +
       reduce_add_h_obj.metal_nh_supplied_kept)
     for text in (reduce_add_h_obj.metal_thiol_text(),
                  reduce_add_h_obj.metal_acid_text(),
+                 reduce_add_h_obj.metal_bridging_text(),
+                 reduce_add_h_obj.metal_phenol_text(),
+                 reduce_add_h_obj.metal_alkoxide_text(),
                  reduce_add_h_obj.metal_nh_text(),
                  reduce_add_h_obj.metal_amine_text(),
                  reduce_add_h_obj.chain_start_kept_text(),
@@ -2390,9 +2397,10 @@ NOTES:
 # ------------------------------------------------------------------------------
 
   def _SuppliedMetalHText(self):
-    # approach=optimize keeps every input H: the H on thiols, selenols, acids
-    # and N bound to metals, and the other N-H next to a metal, as placement
-    # lists them (nothing is deleted here).
+    # approach=optimize keeps every input H: the H on thiols, selenols, acids,
+    # bridging O-H, phenols, alcohols and N bound to metals, and the other N-H
+    # next to a metal, as placement lists them (nothing is deleted here; an H
+    # at a bridge is listed there only).
     # :return: The description-file text ('' if none); also in the log.
     cs = reduce_hydrogen.contact_symmetry(self._output_cs)
     thiols = reduce_hydrogen.supplied_metal_h(
@@ -2403,9 +2411,22 @@ NOTES:
         reduce_hydrogen.selenol_metal_sites(self.model, cs), lambda a: True)
     acids = reduce_hydrogen.supplied_metal_h(
       reduce_hydrogen.acid_metal_sites(self.model, cs), lambda a: True)
+    bridges = reduce_hydrogen.bridging_metal_sites(self.model, cs)
+    bridged = set()
+    for site in bridges.h_sites:
+      if site.verdict != 'not counted': bridged.add(site.i_h)
+    def not_bridged(a):
+      return a.i_seq not in bridged
+    bridging = reduce_hydrogen.supplied_metal_h(bridges, lambda a: True)
+    phenols = reduce_hydrogen.supplied_metal_h(
+      reduce_hydrogen.phenol_metal_sites(self.model, cs), not_bridged)
+    alcohols = reduce_hydrogen.supplied_metal_h(
+      reduce_hydrogen.alkoxide_metal_sites(self.model, cs), not_bridged)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)
+    nh.prefer_kept(lambda site: True)
     nh_supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True)
-    self._supplied_metal_rows = thiols + selenols + acids + nh_supplied
+    self._supplied_metal_rows = (thiols + selenols + acids + bridging +
+      phenols + alcohols + nh_supplied)
     result = ''
     for text in (
         reduce_hydrogen.metal_thiol_text(supplied = thiols,
@@ -2413,6 +2434,12 @@ NOTES:
         reduce_hydrogen.metal_selenol_text(supplied = selenols,
           hint = self._RebuildHint()),
         reduce_hydrogen.metal_acid_text(supplied = acids,
+          hint = self._RebuildHint()),
+        reduce_hydrogen.metal_bridging_text(supplied = bridging,
+          hint = self._RebuildHint()),
+        reduce_hydrogen.metal_phenol_text(supplied = phenols,
+          hint = self._RebuildHint()),
+        reduce_hydrogen.metal_alkoxide_text(supplied = alcohols,
           hint = self._RebuildHint()),
         reduce_hydrogen.metal_nh_text(supplied = nh_supplied,
           reported = reduce_hydrogen.reported_metal_h(nh),
@@ -3153,6 +3180,12 @@ NOTES:
 
   def validate(self):
     p = self.params
+    # an explicit Auto (the default up to 3.25) or None is False: Auto is true
+    # in a condition
+    if p.keep_existing_H in (None, Auto):
+      p.keep_existing_H = False
+    if p.reconcile_his_charges in (None, Auto):
+      p.reconcile_his_charges = False
     # phil turns an explicit neutron_option=none into None
     if p.neutron_option is None:
       p.neutron_option = 'none'

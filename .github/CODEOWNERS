@@ -146,8 +146,6 @@
 /mmtbx/building/loop_idealization.py            @olegsobolev
 /mmtbx/building/loop_closure/                   @olegsobolev
 /mmtbx/regression/tst_loop_closure.py           @olegsobolev
-/mmtbx/refinement/geometry_minimization.py      @olegsobolev
-/mmtbx/refinement/minimization_monitor.py       @olegsobolev
 
 # Parallelity restraints, map connectivity, GRM modifications
 /cctbx/geometry_restraints/parallelity*         @olegsobolev

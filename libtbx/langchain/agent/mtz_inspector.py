@@ -184,6 +184,14 @@ def _classify_array(arr):
     if _is_rfree_labels(labels):
         return ("rfree", labels[0])
 
+    # A column labelled just FREE is the R-free label when iotbx scores it
+    # as a flag array.
+    if len(labels) == 1 and labels[0].lower() == "free":
+        from iotbx.reflection_file_utils import get_r_free_flags_scores
+        scores = get_r_free_flags_scores([arr], test_flag_value=None)
+        if scores.scores[0] > 0:
+            return ("rfree", labels[0])
+
     # Determine anomalous flag
     try:
         anom = bool(arr.anomalous_flag())
@@ -224,7 +232,9 @@ def _classify_array(arr):
 # positives here are mild — an unrelated array with "free" in its
 # label gets misclassified — but that's a rare case and doesn't
 # affect the obs_labels injection path (R-free injection is not
-# part of H16; rfree_label is for future use).
+# part of H16; command_builder.py reads rfree_label as "this file
+# has free flags").  A column labelled just FREE matches no token;
+# _classify_array accepts it when iotbx scores it as a flag array.
 _RFREE_TOKENS = ("rfree", "r-free", "r_free", "freer", "free_r")
 
 
