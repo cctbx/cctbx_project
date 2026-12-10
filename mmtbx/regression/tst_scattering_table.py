@@ -253,6 +253,37 @@ def tst004():
         "table %s d_min %s: scattering factors changed by pickling" % (
           table, d_min)
 
+def tst005():
+  """
+  Test that a model with no scattering table can be processed after
+  copy.deepcopy or pickling.
+
+  The copy has the default table, not an empty name, before and after
+  process().
+
+  Returns
+  -------
+  None
+
+  Raises
+  ------
+  AssertionError
+      If the copy does not have the default table.
+  """
+  import copy
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
+  model = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
+  copies = [("copy.deepcopy", copy.deepcopy(model)),
+    ("pickle", pickle.loads(pickle.dumps(model, -1)))]
+  for label, copied in copies:
+    assert (copied.get_scattering_table() == "n_gaussian"), \
+      "%s, before process(): got %s" % (
+        label, repr(copied.get_scattering_table()))
+    copied.process(make_restraints=True)
+    assert (copied.get_scattering_table() == "n_gaussian"), \
+      "%s, after process(): got %s" % (
+        label, repr(copied.get_scattering_table()))
+
 # ------------------------------------------------------------------------------
 
 if(__name__ == "__main__"):
@@ -266,6 +297,8 @@ if(__name__ == "__main__"):
   - `tst002()`: Ensure consistency after xrs.select()
   - `tst003()`: illustrate toy example
   - `tst004()`: Ensure consistency after pickling a model
+  - `tst005()`: Ensure a copied or pickled model with no table can be
+     processed
 
   Returns
   -------
@@ -277,4 +310,5 @@ if(__name__ == "__main__"):
   tst002()
   tst003() # toy example
   tst004()
+  tst005()
   print("OK. Time: %8.3f"%(time.time()-t0))

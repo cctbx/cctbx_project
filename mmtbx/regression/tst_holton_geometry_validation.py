@@ -217,8 +217,35 @@ def compare_tables(a,b):
         xx2 = 0
       assert abs(xx1 - xx2) < 0.02, (xx1, xx2, x1,x2)
 
+def exercise_overall_max_energy():
+  """
+  Runs with overall_max_energy set complete. FULL_NONBOND, which has no
+  worst value, adds nothing for a worst value; a cap of 1 lowers the total
+  energy and a cap above every value leaves the scores as they are.
+  """
+  from libtbx.utils import null_out
+  filename = 'tst_holton_geometry_validation_max_energy.pdb'
+  with open(filename, 'w') as f:
+    print(pdb_str, file = f)
+  results = []
+  for args in ([], ['overall_max_energy=1000'], ['overall_max_energy=1']):
+    results.append(run_program(
+      program_class=holton_geometry_validation.Program,
+      args = [filename] + args, logger = null_out()))
+  uncapped, high_cap, capped = results
+  assert high_cap.result_table == uncapped.result_table, (
+    high_cap.result_table, uncapped.result_table)
+  assert high_cap.sum_energy == uncapped.sum_energy, (
+    high_cap.sum_energy, uncapped.sum_energy)
+  assert capped.sum_energy < uncapped.sum_energy, (
+    capped.sum_energy, uncapped.sum_energy)
+  full_nonbond = capped.geometry_results['full_nonbonded']
+  assert full_nonbond.worst_residual is None, full_nonbond.worst_residual
+  assert full_nonbond.energy == 0, full_nonbond.energy
+
 if (__name__ == "__main__"):
   t0 = time.time()
   run()
+  exercise_overall_max_energy()
   print("Time: %6.3f"%(time.time()-t0))
   print("OK")

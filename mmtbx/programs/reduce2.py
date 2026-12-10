@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.2"
+version = "3.26.3"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -2423,6 +2423,7 @@ NOTES:
     alcohols = reduce_hydrogen.supplied_metal_h(
       reduce_hydrogen.alkoxide_metal_sites(self.model, cs), not_bridged)
     nh = reduce_hydrogen.metal_nh_sites(self.model, cs)
+    nh.prefer_kept(lambda site: True)
     nh_supplied = reduce_hydrogen.supplied_metal_h(nh, lambda a: True)
     self._supplied_metal_rows = (thiols + selenols + acids + bridging +
       phenols + alcohols + nh_supplied)
