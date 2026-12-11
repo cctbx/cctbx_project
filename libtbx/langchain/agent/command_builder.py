@@ -598,6 +598,125 @@ class CommandBuilder:
       **kwargs
     }
 
+  def _keep_rewritten_data_with_model(self, program, files, context):
+    """
+        Give the model in use the data file that was written with it.
+
+        The session keeps, as its best data, the data a program wrote in
+        place of its input together with its model (picard's
+        picard_<cycle>_data.mtz: an output marked replaces_input_data
+        with a model_pattern in knowledge/programs.yaml;
+        AgentSession._adopt_rewritten_data).  When the model chosen for
+        this command is the session's best model and the session's best
+        data are the file written with it, a data slot that holds
+        another file of a category the best data are in gets that
+        file: the choice of a file within one category otherwise goes by
+        position or by name, which does not keep the two together.
+
+        Left as chosen: a slot marked holds_map_coefficients in
+        programs.yaml (map_correlations: its data_mtz slot takes map
+        coefficients under any name), a file of no category of the best
+        data, a file the user named
+        (file_preferences, whichever way it was selected), a file from a
+        category the program ranks ahead of the one the best data are
+        in (AutoBuild's phased data), and a slot the best data are
+        excluded from, by the program or by the user.  An R-free lock is
+        applied after this.
+
+        Args:
+            program: The program the command is for
+            files: The selected files, {slot: path}; changed in place
+            context: The CommandContext
+
+        Returns:
+            bool: True if a slot was changed
+        """
+    try:
+      from libtbx.langchain.agent.best_files_tracker import \
+        rewritten_data_of_model
+    except ImportError:
+      from agent.best_files_tracker import rewritten_data_of_model
+    model = files.get("model")
+    best = context.best_files or {}
+    best_model = self._best_path(best.get("model"))
+    best_data = self._best_path(best.get("data_mtz"))
+    if not (model and best_model and best_data) or \
+        isinstance(model, (list, tuple)):
+      return False
+    if os.path.abspath(str(model)) != os.path.abspath(str(best_model)):
+      return False
+    if not rewritten_data_of_model(best_data, best_model):
+      return False
+    if not self._file_is_available(best_data):
+      return False
+    best_abs = os.path.abspath(str(best_data))
+    categorized = context.categorized_files or {}
+
+    def rank(path, categories):
+      # position of the first category of the slot that holds the file
+      path_abs = os.path.abspath(str(path))
+      for position, category in enumerate(categories):
+        if path_abs in [os.path.abspath(str(f))
+                        for f in categorized.get(category) or []]:
+          return position
+      return None
+
+    def held_in(path):
+      # the categories that hold the file
+      path_abs = os.path.abspath(str(path))
+      return set(category for category, listed in categorized.items()
+                 if path_abs in [os.path.abspath(str(f))
+                                 for f in listed or []])
+    # the user's choices (file names, as file_preferences are compared)
+    preferences = context.file_preferences() or {}
+    named = set(os.path.basename(str(v)).lower()
+                for k, v in preferences.items()
+                if k != "exclude" and isinstance(v, str) and v)
+    if os.path.basename(str(best_data)).lower() in set(
+        os.path.basename(str(e)).lower()
+        for e in context.excluded_files() or []):
+      return False
+    categories_of_best = held_in(best_data)
+    inputs = (self._registry.get_program(program) or {}).get("inputs") or {}
+
+    def slot_definition(slot):
+      return ((inputs.get("required") or {}).get(slot)
+              or (inputs.get("optional") or {}).get(slot) or {})
+    changed = False
+    for slot in ("data_mtz", "hkl_file", "data"):
+      chosen = files.get(slot)
+      if not chosen or isinstance(chosen, (list, tuple)):
+        continue
+      if os.path.abspath(str(chosen)) == best_abs:
+        continue
+      if (self._selection_details.get(slot) or {}).get("reason") == \
+          "file_preference" or \
+          os.path.basename(str(chosen)).lower() in named:
+        continue
+      if slot_definition(slot).get("holds_map_coefficients"):
+        continue
+      if not (categories_of_best & held_in(chosen)):
+        continue
+      priorities = self._registry.get_input_priorities(program, slot) or {}
+      categories = priorities.get("categories") or []
+      if rank(best_data, priorities.get("exclude_categories") or []) \
+          is not None:
+        continue
+      if categories:
+        rank_best = rank(best_data, categories)
+        rank_chosen = rank(chosen, categories)
+        if rank_best is None or (
+            rank_chosen is not None and rank_chosen < rank_best):
+          continue
+      files[slot] = best_data
+      self._record_selection(slot, best_data, "rewritten_data_with_model")
+      self._log(context,
+        "BUILD: %s -> %s, the data written with the model (was %s)" % (
+          slot, os.path.basename(str(best_data)),
+          os.path.basename(str(chosen))))
+      changed = True
+    return changed
+
   def build(self, program: str, available_files: List[str],
        context: CommandContext) -> Optional[str]:
     """
@@ -663,6 +782,9 @@ class CommandBuilder:
     if files is None:
       self._log(context, "BUILD: Failed to select required files")
       return None
+
+    # 1.4 Data a program wrote with the model stay with the model
+    self._keep_rewritten_data_with_model(program, files, context)
 
     # 1.5 R-free lock reconciliation (v120.3; v120.4 widened to undetermined).
     # If an R-free MTZ is locked and available but the data slot holds a file that

@@ -3563,6 +3563,218 @@ def test_picard_setting_ahead_of_a_phaser_setting_in_the_builder():
     shutil.rmtree(d)
 
 
+def test_command_after_picard_has_the_data_written_with_its_model():
+  """The command for picard's model has the data file picard wrote with
+  it whatever the name of the user's data file (one named
+  <name>_data.mtz is in the same category and comes first in it), for
+  files chosen by the rules and by the builder, with no R-free lock (a
+  lock is applied after the rule); the rule leaves other choices
+  alone."""
+  from agent import graph_nodes as gn
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  REFINE = "phenix.refine"
+
+  def names(command):
+    return [os.path.basename(w) for w in shlex.split(command or "")
+            if w.endswith((".pdb", ".mtz"))]
+  d = tempfile.mkdtemp()
+  saved = gn.USE_RULES_SELECTOR
+  try:
+    for native in ("native_data.mtz", "native.mtz"):
+      sub = os.path.join(d, native.replace(".", "_"))
+      os.mkdir(sub)
+      files = [_write(sub, n) for n in (
+        native, "beta.pdb", "picard_2.1.pdb", "picard_2_data.mtz")]
+      path = dict((os.path.basename(f), f) for f in files)
+      best = {"model": path["picard_2.1.pdb"],
+              "data_mtz": path["picard_2_data.mtz"]}
+      # the whole path of a request: PERCEIVE, PLAN (rules), BUILD
+      gn.set_rules_only_mode(True)
+      history = [
+        {"cycle_number": 1, "program": "phenix.xtriage",
+         "command": "phenix.xtriage " + native, "result": "SUCCESS: done"},
+        {"cycle_number": 2, "program": PICARD,
+         "command": "phenix.voyager.picard %s beta.pdb" % native,
+         "result": "SUCCESS: done",
+         "output_files": [path["picard_2.1.pdb"],
+                          path["picard_2_data.mtz"]]}]
+      state = {
+        "log_text": "", "history": history, "available_files": files,
+        "guidelines": "", "user_advice": "", "session_resolution": 3.0,
+        "session_info": dict(CAPABLE, experiment_type="xray",
+                             client_protocol_version=10, best_files=best),
+        "abort_on_red_flags": False, "abort_on_warnings": False,
+        "cycle_number": 3, "directives": {}, "bad_inject_params": {}}
+      state = gn.build(gn.plan(gn.perceive(state)))
+      assert_true((state.get("command") or "").startswith(REFINE + " "),
+                  state.get("command"))
+      assert_equal(names(state["command"]),
+                   ["picard_2.1.pdb", "picard_2_data.mtz"], native)
+      gn.set_rules_only_mode(saved)
+
+      def command_for(program, chosen, best_files=best, directives=None,
+                      extra=()):
+        every = list(files) + list(extra)
+        context = CommandContext(
+          cycle_number=3, experiment_type="xray", resolution=3.0,
+          categorized_files=_categorize_files(every),
+          best_files=best_files, llm_files=chosen,
+          directives=directives or {},
+          client_capabilities=["voyager_mr"], log=lambda msg: None)
+        return CommandBuilder().build(program, every, context)
+      crossed = {"model": path["picard_2.1.pdb"], "data_mtz": path[native]}
+      # files named for the command (the rules' choice arrives so)
+      assert_equal(names(command_for(REFINE, dict(crossed))),
+                   ["picard_2.1.pdb", "picard_2_data.mtz"], native)
+      assert_equal(names(command_for("phenix.model_vs_data", dict(crossed))),
+                   ["picard_2.1.pdb", "picard_2_data.mtz"], native)
+      # not the session's pair: the choice stands
+      for other_best in (
+          {}, {"model": path["picard_2.1.pdb"]},
+          {"model": path["picard_2.1.pdb"], "data_mtz": path[native]},
+          {"model": path["beta.pdb"],
+           "data_mtz": path["picard_2_data.mtz"]}):
+        assert_equal(
+          names(command_for("phenix.model_vs_data", dict(crossed),
+                            best_files=other_best)),
+          ["picard_2.1.pdb", native], other_best)
+      # another model with the user's data: the choice stands
+      assert_equal(
+        names(command_for("phenix.model_vs_data",
+                          {"model": path["beta.pdb"],
+                           "data_mtz": path[native]})),
+        ["beta.pdb", native], native)
+      # a data file the user named stays, selected by the preference or
+      # already named for the command; so does the choice when the user
+      # excluded the file picard wrote
+      # (given as a name, as a path, in other case)
+      for chosen in ({"model": path["picard_2.1.pdb"]}, dict(crossed)):
+        for given in (native, path[native]):
+          assert_equal(
+            names(command_for(
+              "phenix.model_vs_data", chosen,
+              directives={"file_preferences": {"data_mtz": given}})),
+            ["picard_2.1.pdb", native], given)
+      assert_equal(
+        names(command_for(
+          "phenix.model_vs_data", dict(crossed),
+          directives={"file_preferences": {"data_mtz": native.upper()}})),
+        ["picard_2.1.pdb", native], "a name in other case")
+      mixed = _write(sub, "Other_data.mtz")
+      assert_equal(
+        names(command_for(
+          "phenix.model_vs_data",
+          {"model": path["picard_2.1.pdb"], "data_mtz": mixed},
+          directives={"file_preferences": {"data_mtz": "Other_data.mtz"}},
+          extra=[mixed])),
+        ["picard_2.1.pdb", "Other_data.mtz"], "a file name with capitals")
+      for given in ("picard_2_data.mtz", path["picard_2_data.mtz"],
+                    "PICARD_2_data.mtz"):
+        assert_equal(
+          names(command_for(
+            "phenix.model_vs_data", dict(crossed),
+            directives={"file_preferences": {"exclude": [given]}})),
+          ["picard_2.1.pdb", native], given)
+      # picard wrote no data file (the best data are the user's): a
+      # second data file named for the command stays
+      second = _write(sub, "second_data.mtz")
+      assert_equal(
+        names(command_for(
+          "phenix.model_vs_data",
+          {"model": path["picard_2.1.pdb"], "data_mtz": second},
+          best_files={"model": path["picard_2.1.pdb"],
+                      "data_mtz": path[native]}, extra=[second])),
+        ["picard_2.1.pdb", "second_data.mtz"], native)
+      # map coefficients in a slot named data_mtz stay, whatever their
+      # name (weighted.mtz is read as a data file by its name)
+      for name in ("refine_010_001.mtz", "weighted.mtz"):
+        coeffs = _write(sub, name)
+        command = command_for(
+          "phenix.map_correlations",
+          {"model": path["picard_2.1.pdb"], "data_mtz": coeffs},
+          extra=[coeffs])
+        assert_in("map_coeffs_1=", command)
+        assert_equal(names(command.replace("=", " ")),
+                     ["picard_2.1.pdb", name], command)
+  finally:
+    gn.set_rules_only_mode(saved)
+    shutil.rmtree(d)
+
+
+def test_rewritten_data_rule_keeps_a_file_of_a_category_ranked_ahead():
+  """The data written with the model do not take the place of a file
+  from a category the program ranks ahead of theirs (AutoBuild takes
+  phased data before observed data), or fill a slot they are excluded
+  from; a file of the same or a later category is replaced."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  builder = CommandBuilder()
+  model, data = "/w/picard_2.1.pdb", "/w/picard_2_data.mtz"
+  ranks = {"categories": ["phased_data_mtz", "original_data_mtz",
+                          "data_mtz"]}
+
+  class registry(object):
+    def __init__(self, priorities):
+      self.priorities = priorities
+
+    def get_input_priorities(self, program, slot):
+      return self.priorities
+
+    def get_program(self, program):
+      return {}
+
+  def chosen_after(chosen, categorized, priorities=ranks, best_data=data,
+                   reason="llm"):
+    builder._registry = registry(priorities)
+    builder._available_basenames = set(
+      os.path.basename(f) for f in (model, data, chosen))
+    builder._selection_details = {}
+    builder._record_selection("data_mtz", chosen, reason)
+    files = {"model": model, "data_mtz": chosen}
+    context = CommandContext(
+      best_files={"model": model, "data_mtz": best_data},
+      categorized_files=categorized, log=lambda msg: None)
+    changed = builder._keep_rewritten_data_with_model(
+      "phenix.autobuild", files, context)
+    assert_equal(changed, files["data_mtz"] != chosen)
+    if changed:
+      assert_equal(builder._selection_details["data_mtz"]["reason"],
+                   "rewritten_data_with_model")
+    return files["data_mtz"]
+  saved = builder._registry
+  try:
+    phased = "/w/phased.mtz"
+    assert_equal(chosen_after(phased, {
+      "phased_data_mtz": [phased], "original_data_mtz": [data],
+      "data_mtz": [phased, data]}), phased, "phased data stay")
+    native = "/w/native_data.mtz"
+    both = {"original_data_mtz": [native, data], "data_mtz": [native, data]}
+    assert_equal(chosen_after(native, both), data, "same category")
+    assert_equal(chosen_after(native, {
+      "original_data_mtz": [data], "data_mtz": [native, data]}), data,
+      "a later category")
+    assert_equal(chosen_after(native, {}), native,
+                 "the data written with the model are in no category")
+    assert_equal(chosen_after(native, both, priorities={}), data,
+                 "a slot without categories")
+    assert_equal(chosen_after(native, both, priorities=dict(
+      ranks, exclude_categories=["original_data_mtz"])), native,
+      "excluded from the slot")
+    assert_equal(chosen_after(native, both, reason="file_preference"),
+                 native, "named by the user")
+    coeffs = "/w/refine_010_001.mtz"
+    assert_equal(chosen_after(coeffs, dict(
+      both, map_coeffs_mtz=[coeffs]), priorities={}), coeffs,
+      "a file of no category of the data written with the model")
+    assert_equal(chosen_after(native, both, best_data="/w/other.mtz"),
+                 native, "best data not written with the model")
+    assert_equal(chosen_after(native, both,
+                              best_data="/other/picard_2_data.mtz"),
+                 native, "a file of that name in another folder")
+  finally:
+    builder._registry = saved
+
+
 def run_all_tests():
   run_tests_with_fail_fast()
 

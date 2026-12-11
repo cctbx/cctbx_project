@@ -122,7 +122,8 @@ def is_picard_model_name(basename):
                     str(basename).lower()) is not None
 
 
-def rewritten_data_of_model(data_path, model_path, program, programs=None):
+def rewritten_data_of_model(data_path, model_path, program=None,
+                            programs=None):
     """
     True if a rewritten data file is the one written with a model.
 
@@ -137,8 +138,9 @@ def rewritten_data_of_model(data_path, model_path, program, programs=None):
     Parameters
     ----------
     data_path, model_path : str
-    program : str
-        The program of knowledge/programs.yaml that wrote them.
+    program : str, optional
+        The program of knowledge/programs.yaml that wrote them (default:
+        any program with such an output entry).
     programs : dict, optional
         Program definitions (default: knowledge/programs.yaml).
 
@@ -165,13 +167,17 @@ def rewritten_data_of_model(data_path, model_path, program, programs=None):
     if os.path.dirname(os.path.abspath(str(data_path))) != \
             os.path.dirname(os.path.abspath(str(model_path))):
         return False
-    definition = (programs or {}).get(program)
-    outputs = definition.get("outputs") if isinstance(definition, dict) \
-        else None
-    files = outputs.get("files") if isinstance(outputs, dict) else None
+    files = []
+    for name_of_program, definition in (programs or {}).items():
+        if program is not None and name_of_program != program:
+            continue
+        outputs = definition.get("outputs") if isinstance(definition, dict) \
+            else None
+        if isinstance(outputs, dict):
+            files.extend(outputs.get("files") or [])
     data_name = os.path.basename(str(data_path)).lower()
     model_name = os.path.basename(str(model_path)).lower()
-    for entry in files or []:
+    for entry in files:
         if not (isinstance(entry, dict) and entry.get("replaces_input_data")
                 and entry.get("pattern") and entry.get("model_pattern")):
             continue

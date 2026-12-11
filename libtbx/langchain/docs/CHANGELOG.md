@@ -101,12 +101,21 @@ screens its own solutions.
   file on its own score) gives picard's model no score for its name, as
   on master: with one it took picard's model with the data of an
   earlier refinement.  The file is still read there as an MR output.
-- Known limit (older order of the rule-based file choice): when the
-  user's own data file is named `<name>_data.mtz`, has no R-free flags,
-  and picard has written its data file, the next refinement gets
-  picard's model with the user's file, not the file picard wrote; the
-  two differ when picard chose another space group.  Other names of the
-  data file, and data with R-free flags, get picard's file.
+- The command for picard's model has the data file picard wrote with it
+  (`command_builder._keep_rewritten_data_with_model`): when the model
+  chosen for a command is the session's best model and the session's
+  best data are the file written with it, a data slot holding another
+  file of a category picard's file is in gets that file.  Before, a user's data file named
+  `<name>_data.mtz` (same category as picard's file, and first in it)
+  went with picard's model in the next refinement; the two differ when
+  picard chose another space group.  Left as chosen: the
+  map-coefficient slot of map_correlations (`holds_map_coefficients` in
+  `programs.yaml`), a file of no category of picard's file, a data file the user named, a file of a category the
+  program ranks ahead (AutoBuild's phased data), a slot picard's file is
+  excluded from by the program or by the user.  The rule uses
+  the session's best files; a request without them is as before.
+  An R-free lock is applied after the rule, as before: a locked flag
+  file still takes the place of data without confirmed flags.
 - A program name in single quotes ('Phaser') is read as in double quotes,
   also in a rejection (`Do not use 'picard' or 'phaser'`).
   Once the next release's product key is required, every client can run

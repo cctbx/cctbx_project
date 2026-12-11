@@ -432,6 +432,7 @@ def _validate_programs(data):
         # Command builder fields
         'auto_fill',              # False to skip automatic fuzzy-match filling
         'require_best_files_only',  # Only use best_files for this input (no fallback)
+        'holds_map_coefficients',  # the slot takes map coefficients, not observed data
     }
 
     # Valid fields for output definitions

@@ -2405,6 +2405,10 @@ phenix.map_correlations:
         extensions: [.mtz]
         description: "Map coefficients 1 (MTZ format)"
         flag: "input_files.map_coeffs_1="
+        # The slot holds map coefficients, not observed data: data a
+        # program wrote with a model (picard's) are not put in it
+        # (command_builder._keep_rewritten_data_with_model).
+        holds_map_coefficients: true
       map_coeffs_2:
         extensions: [.mtz]
         description: "Map coefficients 2 for map-map CC"
