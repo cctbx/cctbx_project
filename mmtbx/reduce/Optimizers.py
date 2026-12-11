@@ -498,6 +498,9 @@ def _SymmetryCopyBonds(originals, copies, neighborLists, crossBonds, unitCell):
         originalBonds.append((p, c))
   return copyNeighbors, originalBonds
 
+# the public name (mmtbx.programs.probe2 takes symmetry copies as targets)
+SymmetryCopyBonds = _SymmetryCopyBonds
+
 # vertices visited by the cut searches of one count: ~1 s of Python
 _CLIQUE_WORK_MAX_STEPS = 5000000
 # _CliqueSearchWork() gave up: its cut searches alone passed _CLIQUE_WORK_MAX_STEPS
