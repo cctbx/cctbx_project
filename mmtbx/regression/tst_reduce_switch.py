@@ -9,7 +9,7 @@ See docs/superpowers/plans/2026-06-03-reduce2-switch.md.
 from __future__ import absolute_import, division, print_function
 from mmtbx import hydrogens as reduce_switch
 from iotbx.data_manager import DataManager
-from libtbx.utils import null_out
+from libtbx.utils import null_out, Sorry
 from mmtbx.rotamer import nqh
 from libtbx import group_args
 
@@ -362,6 +362,92 @@ def test_rsr_per_cycle_clashscore_keeps_h_reduce2():
   finally:
     reduce_switch.USE_OLD_REDUCE = saved
   print("test_rsr_per_cycle_clashscore_keeps_h_reduce2 OK")
+
+def _clash_reduce2(model, **kwds):
+  """Under reduce2: clashscore of model.geometry_statistics(**kwds) and the
+  number of times H were placed for it. Unless use_hydrogens=True, the other
+  statistics must be those of the model without H."""
+  saved = reduce_switch.USE_OLD_REDUCE
+  orig = reduce_switch.hierarchy_with_hydrogens
+  calls = []
+  def counted(*args, **kw):
+    calls.append(1)
+    return orig(*args, **kw)
+  try:
+    reduce_switch.USE_OLD_REDUCE = False
+    reduce_switch.hierarchy_with_hydrogens = counted
+    gs = model.geometry_statistics(**kwds)
+    assert kwds.get("use_hydrogens") or not gs.model.has_hd(), gs.bond().n
+    score = gs.clash().score
+  finally:
+    reduce_switch.hierarchy_with_hydrogens = orig
+    reduce_switch.USE_OLD_REDUCE = saved
+  return score, len(calls)
+
+def test_clash_stripped_h_scores_own_h_reduce2():
+  """Under reduce2, geometry_statistics() of a model with all its H and an
+  X-ray table (default use_hydrogens=None removes H for the other statistics)
+  gives the clashscore of the model's own H, as use_hydrogens=True does, and
+  does not place H again: refinement asks for it for every trial weight. H are
+  still placed with an explicit use_hydrogens=False, for a model that lacks an
+  H, and if the model cannot be interpreted again (no error then). One H of
+  the model is put into a clash, to tell it from a placed one."""
+  hmodel = reduce_switch.place_and_optimize_hydrogens(
+    model=model_from_str(pdb_str), log=null_out())
+  hmodel.process(make_restraints=True)
+  sites_cart = hmodel.get_sites_cart()
+  i_h = hmodel.selection("resname ALA and name HA").iselection()[0]
+  i_o = hmodel.selection("resname GLY and name O").iselection()[0]
+  x, y, z = sites_cart[i_o]
+  sites_cart[i_h] = (x, y+1.5, z)
+  hmodel.set_sites_cart(sites_cart)
+  own = _clash_reduce2(hmodel, use_hydrogens=True)[0]
+  score, n = _clash_reduce2(hmodel)
+  assert n == 0, "H placed again %d time(s)" % n
+  assert abs(score - own) < 1.e-6, (score, own)
+  placed, n = _clash_reduce2(hmodel, use_hydrogens=False)
+  assert n == 1 and abs(placed - own) > 1, (n, placed, own)
+  partial = hmodel.select(~hmodel.selection("resname SER and name HA"))
+  score, n = _clash_reduce2(partial)
+  assert n == 1 and abs(score - placed) < 1.e-6, (n, score, placed)
+  def cannot_interpret():
+    raise Sorry("model cannot be interpreted")
+  hmodel.has_all_hydrogens = cannot_interpret
+  score, n = _clash_reduce2(hmodel)
+  assert n == 1 and abs(score - placed) < 1.e-6, (n, score, placed)
+  print("test_clash_stripped_h_scores_own_h_reduce2 OK")
+
+def test_clash_h_bond_lengths_and_table_reduce2():
+  """Under reduce2 the model's own H are scored only if their bond lengths are
+  those of the scattering table: neutron lengths with the neutron table (riding
+  H). With neutron lengths and an X-ray table, or X-ray lengths and the neutron
+  table, H are placed, as before."""
+  hmodel = reduce_switch.place_and_optimize_hydrogens(
+    model=model_from_str(pdb_str), nuclear=True, log=null_out())
+  hmodel.process(make_restraints=True)
+  neutron_lengths = hmodel.has_hd_at_neutron_distances()
+  assert neutron_lengths is True, neutron_lengths
+  n = _clash_reduce2(hmodel)[1]
+  assert n == 1, "neutron lengths, X-ray table: H placed %d time(s)" % n
+  params = hmodel.get_default_pdb_interpretation_params()
+  params.pdb_interpretation.use_neutron_distances = True
+  hmodel.process(pdb_interpretation_params=params, make_restraints=True)
+  hmodel.setup_scattering_dictionaries(scattering_table="neutron")
+  hmodel.setup_riding_h_manager()
+  neutron_lengths = hmodel.has_hd_at_neutron_distances()
+  assert neutron_lengths is True, neutron_lengths
+  n = _clash_reduce2(hmodel)[1]
+  assert n == 0, "neutron lengths, neutron table: H placed %d time(s)" % n
+  hmodel = reduce_switch.place_and_optimize_hydrogens(
+    model=model_from_str(pdb_str), log=null_out())
+  hmodel.process(make_restraints=True)
+  hmodel.setup_scattering_dictionaries(scattering_table="neutron")
+  hmodel.setup_riding_h_manager()
+  neutron_lengths = hmodel.has_hd_at_neutron_distances()
+  assert neutron_lengths is False, neutron_lengths
+  n = _clash_reduce2(hmodel)[1]
+  assert n == 1, "X-ray lengths, neutron table: H placed %d time(s)" % n
+  print("test_clash_h_bond_lengths_and_table_reduce2 OK")
 
 def test_molprobity_validation_adds_h_reduce2():
   """Standalone comprehensive validation (mmtbx.validation.molprobity.molprobity)
@@ -771,6 +857,8 @@ if __name__ == "__main__":
   test_flip_nqh_applies_reduce2_flip()
   test_flip_nqh_use_ncs_without_groups_reduce2()
   test_rsr_per_cycle_clashscore_keeps_h_reduce2()
+  test_clash_stripped_h_scores_own_h_reduce2()
+  test_clash_h_bond_lengths_and_table_reduce2()
   test_molprobity_validation_adds_h_reduce2()
   test_reduce2_flips_applies_wholesale()
   test_his_protonation_without_flips()
