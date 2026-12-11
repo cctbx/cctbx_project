@@ -282,6 +282,25 @@ def exercise_hydrogens():
   assert m.missing_atoms_by_residue(include_hydrogens=True) == {
     " CYS A   2 ": ["HG"], " CYS A  14 ": ["HG"]}
 
+def exercise_has_all_hydrogens():
+  """
+  has_all_hydrogens() is False if a residue that has all its non-H atoms lacks
+  an H; a residue lacking non-H atoms is not judged.
+  """
+  # SG-SG bonded CYS without HG, water without H
+  m = get_model(cys_his_cys_h)
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # one H missing
+  m = get_model(remove(cys_his_cys_h, "HIS", ["HA"]))
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # side chain truncated after CB: the residue is not checked
+  m = get_model(remove(cys_his_cys_h, "HIS",
+    ["CG", "ND1", "CD2", "CE1", "NE2", "HD1", "HD2", "HE1", "HE2"]))
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+
 def exercise_current_hierarchy_used():
   m = get_model(tripeptide)
   m.process(make_restraints=True)
@@ -498,6 +517,7 @@ def run():
   exercise_plain_residue_in_altloc_chain()
   exercise_complete_altlocs()
   exercise_hydrogens()
+  exercise_has_all_hydrogens()
   exercise_current_hierarchy_used()
   exercise_get_missing_atoms_not_stale()
   exercise_cache()
