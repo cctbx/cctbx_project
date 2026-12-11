@@ -161,6 +161,22 @@ def tst_3():
                                  log=sys.stdout)
   compare_XH_bond_length_to_ideal(model = model)
 
+def tst_4():
+  '''
+  has_hd_at_neutron_distances() follows the X-H bond lengths of the model, not
+  the restraint targets; it is None without restraints.
+  '''
+  pdb_inp = iotbx.pdb.input(lines=pdb_str1.split("\n"), source_info=None)
+  model = mmtbx.model.manager(model_input = pdb_inp, log = null_out())
+  assert model.has_hd_at_neutron_distances() is None
+  # as given: about neutron lengths, while the restraint targets are X-ray ones
+  model.process(make_restraints=True)
+  result = model.has_hd_at_neutron_distances()
+  assert result is True, result
+  model.set_hydrogen_bond_length(use_neutron_distances=False, log=null_out())
+  result = model.has_hd_at_neutron_distances()
+  assert result is False, result
+
 #-------------------------------------------------------------------------------
 pdb_str1 = """
 CRYST1   17.692   14.832   14.146  90.00  90.00  90.00 P 1
@@ -398,4 +414,5 @@ if (__name__ == "__main__"):
   tst_1()
   tst_2()
   tst_3()
+  tst_4()
   print("OK. Time: %8.3f"%(time.time()-t0))

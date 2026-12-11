@@ -25,6 +25,14 @@ class geometry(object):
                fast_clash=False,
                condensed_probe=False,
                use_hydrogens=True):
+    """
+    use_hydrogens=False: statistics of the model without its H. Its hierarchy
+    with H is kept as hierarchy_with_h, which clash() scores under reduce2.
+    """
+    self.hierarchy_with_h = None
+    if(not use_hydrogens and model.has_hd()):
+      self.hierarchy_with_h = model.get_hierarchy()
+      model = model.select(~model.get_hd_selection(), exclude_flags=True)
     self.model = model
     self.pdb_hierarchy = model.get_hierarchy()
     self.fast_clash = fast_clash
@@ -45,16 +53,9 @@ class geometry(object):
       self.pdb_hierarchy = pdb_hierarchy
     if(geometry_restraints_manager is not None):
       self.restraints_source = geometry_restraints_manager.get_source()
-      sites_cart = self.pdb_hierarchy.atoms().extract_xyz()
-      working_geometry_restraints_manager = geometry_restraints_manager
-      if(not self.use_hydrogens):
-        asc = self.pdb_hierarchy.atom_selection_cache()
-        sel = asc.selection("not (element H or element D)")
-        sites_cart = sites_cart.select(sel)
-        working_geometry_restraints_manager = geometry_restraints_manager.select(sel)
       self.from_restraints = \
-        working_geometry_restraints_manager.energies_sites(
-          sites_cart        = sites_cart,
+        geometry_restraints_manager.energies_sites(
+          sites_cart        = self.pdb_hierarchy.atoms().extract_xyz(),
           compute_gradients = False)
       assert approx_equal(
         self.from_restraints.target,
@@ -198,12 +199,15 @@ class geometry(object):
     pdb_hierarchy = self.pdb_hierarchy
     if not hydrogens.use_old_reduce() and self.cached_clash is None:
       # reduce2 regime: clashscore() itself must not add H (it would use
-      # reduce1). With H present -> score on the existing H; with no H -> score
-      # on a temporary copy with H added by reduce2 (the model is not changed).
+      # reduce1). With H present (or removed by the constructor) -> score on
+      # the model's H; with no H -> score on a temporary copy with H added by
+      # reduce2 (the model is not changed).
       elements = pdb_hierarchy.atoms().extract_element()
       has_h = (elements.count('H') + elements.count(' H') +
                elements.count('D') + elements.count(' D')) > 0
-      if not has_h:
+      if self.hierarchy_with_h is not None:
+        pdb_hierarchy = self.hierarchy_with_h # the model's own H
+      elif not has_h:
         try:
           pdb_hierarchy = hydrogens.hierarchy_with_hydrogens(
             pdb_hierarchy      = pdb_hierarchy,
