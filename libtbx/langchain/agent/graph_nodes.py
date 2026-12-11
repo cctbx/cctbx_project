@@ -3875,10 +3875,10 @@ def _build_with_new_builder(state):
         llm_files=corrected_files if corrected_files else None,
         llm_strategy=strategy if strategy else None,
         recovery_strategies=recovery_strategies,
+        **_rfree_facts(session_info),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
-        **_rfree_facts(session_info)
     )
 
     # Build command
@@ -4452,9 +4452,9 @@ def _fallback_with_new_builder(state):
         history=state.get("history", []),
         llm_files=None,  # No LLM hints
         llm_strategy=None,  # No LLM hints
+        **_rfree_facts(session_info),
         directives=state.get("directives", {}),
         log=_fallback_log,
-        **_rfree_facts(session_info)
     )
 
     builder = CommandBuilder()
