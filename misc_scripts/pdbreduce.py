@@ -7,24 +7,9 @@ import os
 from libtbx import easy_mp
 import traceback
 from libtbx import easy_run
+from pdb_mirror import get_model_files_dict
 
 cif_files = os.getenv('PDB_MIRROR_MMCIF')
-
-def get_model_files_dict(path):
-  ifn = open("/".join([path,"INDEX"]),"r")
-  result = {}
-  for l in ifn.readlines():
-    l = l.strip()
-    file_name = "/".join([path,l])
-    #assert os.path.isfile(file_name) # Terribly runtime expensive
-    code = l[-11:-7]
-    #
-    #
-    #if code != "13mj": continue # XXX DEBUGGING
-    #
-    #
-    result[code] = file_name
-  return result
 
 def fetch_sorry(fn, code, cmd):
   sorry = None
