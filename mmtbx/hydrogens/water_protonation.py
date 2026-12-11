@@ -106,7 +106,6 @@ def count_environment_hydrogens(hier):
 
 def _hd_flags(ag):
   """``(atoms array, per-atom H/D flags)`` for one atom_group."""
-  # Callers index this array: an af_shared_atom has no __iter__.
   ats = ag.atoms()
   e = ats.extract_element(strip=True)
   return ats, (e == "H") | (e == "D")
@@ -1275,7 +1274,6 @@ class _WaterHydrogenPlacer:
     for ri, (wi, slots, _fixed) in enumerate(self.records):
       own = [slot for _, slot, _ in slots]
       pts = self.placed_xyz.select(flex.size_t(own))
-      # tuple() of a vec3_double would iterate it through IndexError.
       own_fixed = tuple(self.placed_coords[slot] for slot in own)
       if not self._clear(wi, pts, self.w_nbr_slots[wi],
                          own_fixed=own_fixed).ok.all_eq(True):

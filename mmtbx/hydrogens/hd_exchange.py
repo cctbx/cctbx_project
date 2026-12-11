@@ -263,10 +263,9 @@ def _water_o(ag):
     if other.altloc.strip() == "" and _is_water(other):
       groups.append(other)
   for group in groups:
-    atoms = group.atoms()
-    for k in range(atoms.size()):
-      if atoms[k].element.strip().upper() == "O":
-        return atoms[k]
+    for atom in group.atoms():
+      if atom.element.strip().upper() == "O":
+        return atom
   return None
 
 def add_water_h_parents(parent_table, hierarchy, oh_length):
@@ -292,10 +291,8 @@ def add_water_h_parents(parent_table, hierarchy, oh_length):
       Number of entries added.
   """
   parts = _residue_parts(hierarchy)
-  atoms = hierarchy.atoms()
   n_added = 0
-  for k in range(atoms.size()):
-    atom = atoms[k]
+  for atom in hierarchy.atoms():
     ag = atom.parent()
     if not _is_hd(atom) or not _is_water(ag): continue
     key = atom_key(atom, parts[ag.memory_id()])
@@ -328,10 +325,7 @@ def _distance(a, b):
   return (matrix.col(a.xyz) - matrix.col(b.xyz)).length()
 
 def _hd_only(ag):
-  # by index: af_shared_atom has no __iter__ (each loop would end in a C++
-  # IndexError)
-  atoms = ag.atoms()
-  return all(_is_hd(atoms[k]) for k in range(atoms.size()))
+  return all(_is_hd(atom) for atom in ag.atoms())
 
 def find_hd_candidates(hierarchy, parent_table, provenance=None, model=None):
   """Every H/D as a candidate pair, a single or unresolved, plus same-name H/D
@@ -398,9 +392,8 @@ def find_hd_candidates(hierarchy, parent_table, provenance=None, model=None):
     k = ag.memory_id()
     if k not in ag_names:
       counts = {}
-      ag_atoms = ag.atoms()
-      for j in range(ag_atoms.size()):
-        n = ag_atoms[j].name
+      for ag_atom in ag.atoms():
+        n = ag_atom.name
         counts[n] = counts.get(n, 0) + 1
       ag_names[k] = counts
     return ag_names[k].get(name, 0)
@@ -531,9 +524,7 @@ def find_hd_candidates(hierarchy, parent_table, provenance=None, model=None):
         if not (other_ag.altloc == ag.altloc or other_ag.altloc == "" or
                 ag.altloc == ""):
           continue
-        other_atoms = other_ag.atoms()
-        for k in range(other_atoms.size()):
-          other = other_atoms[k]
+        for other in other_ag.atoms():
           j = index[other.memory_id()]
           if (j != i and j in info and info[j][1].status == "ok" and
               other.element.strip().upper() != element and
