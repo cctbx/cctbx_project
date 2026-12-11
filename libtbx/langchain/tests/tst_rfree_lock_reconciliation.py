@@ -70,6 +70,11 @@ RMAP = {"beta_blip_P3221.mtz": False, "refine_001_data.mtz": True,
         "other_flagged.mtz": True}
 
 
+def _abs(path):
+  """The path as the builder writes it in a warning"""
+  return os.path.abspath(path)
+
+
 class _Ctx(object):
   """Minimal stand-in for CommandContext for the probe-level tests."""
   def __init__(self, **kw):
@@ -284,7 +289,8 @@ def test_build_f2_keeps_the_first_flag_file():
               "refine should use the locked flag MTZ, got: %s" % cmd)
   assert_false("other_flagged.mtz" in cmd,
                "a second flag file must not replace the first, got: %s" % cmd)
-  warnings = [m for m in logs if "WARNING" in m and OFLAG in m and LOCK in m]
+  warnings = [m for m in logs if "WARNING" in m and _abs(OFLAG) in m
+              and _abs(LOCK) in m]
   assert_equal(len(warnings), 1,
                "one warning naming both files expected; logs=%r" % logs)
   assert_false("r_free_flags.generate=True" in cmd,
@@ -359,7 +365,8 @@ def test_build_f2_list_in_the_slot():
                 "the other file must not be used, got: %s" % cmd)
     assert_equal(cmd.count("refine_001_data.mtz"), 1,
                  "the locked file once expected, got: %s" % cmd)
-    assert_equal(len([m for m in logs if "WARNING" in m and OFLAG in m]), 1,
+    assert_equal(len([m for m in logs if "WARNING" in m
+                      and _abs(OFLAG) in m]), 1,
                  "one warning expected; logs=%r" % logs)
   # a flagless and a flagged file: the warning names both
   cmd, logs = _build_with_files(CB, CC,
@@ -368,8 +375,8 @@ def test_build_f2_list_in_the_slot():
   assert_true(cmd, "no command was built; logs=%r" % logs)
   assert_true("other_flagged.mtz" not in cmd and "beta_blip" not in cmd
               and cmd.count("refine_001_data.mtz") == 1, "got: %s" % cmd)
-  assert_equal(len([m for m in logs if "WARNING" in m and OFLAG in m
-                    and BETA in m and LOCK in m]), 1,
+  assert_equal(len([m for m in logs if "WARNING" in m and _abs(OFLAG) in m
+                    and _abs(BETA) in m and _abs(LOCK) in m]), 1,
                "one warning naming all three expected; logs=%r" % logs)
   cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": [LOCK]},
                                 {"beta_blip_P3221.mtz": False},
@@ -399,8 +406,8 @@ def test_build_f1_lock_in_another_alias_does_not_decide():
               "generate expected for the flagless data file, got: %s" % cmd)
   # the log says that the locked file is not available and which file is
   # used, and does not say that nothing is locked
-  assert_equal(len([m for m in logs if "WARNING" in m and LOCK in m
-                    and BETA in m and "is not available" in m]), 1,
+  assert_equal(len([m for m in logs if "WARNING" in m and _abs(LOCK) in m
+                    and _abs(BETA) in m and "is not available" in m]), 1,
                "one warning on the lock expected; logs=%r" % logs)
   assert_true(any("will generate" in m
                   and "the locked rfree_mtz is not the data file" in m
@@ -426,7 +433,7 @@ def test_build_f2_labels_of_the_replaced_file_are_dropped():
     assert_true("refine_001_data.mtz" in cmd and "FNEW" not in cmd,
                 "%s: got: %s" % (key, cmd))
     assert_equal(len([m for m in logs if "WARNING" in m and "FNEW" in m
-                      and OFLAG in m and LOCK in m
+                      and _abs(OFLAG) in m and _abs(LOCK) in m
                       and "could not be read" in m]), 1,
                  "%s: one warning on the label expected; logs=%r" % (key, logs))
   cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": LOCK},
@@ -492,7 +499,8 @@ def test_build_f2_labels_of_the_replaced_file_are_dropped():
 
 def test_build_f2_labels_that_the_locked_file_has_are_kept():
   """When the locked file can be read, a label that it has is kept (given as
-  the main label or as the pair), and one that it does not have is dropped
+  the main label, the pair or a part of a label), and one that it does not
+  have is dropped
   with a warning that says so."""
   CB, CC = _load_builder()
   if CB is None:
@@ -511,7 +519,7 @@ def test_build_f2_labels_that_the_locked_file_has_are_kept():
   inspector.inspect_mtz = inspect_lock
   try:
     for value, kept in (("FOLD", True), ("FOLD,SIGFOLD", True),
-                        ("FNEW", False)):
+                        ("FOL", True), ("fold", True), ("FNEW", False)):
       cmd, logs = _build_with_files(CB, CC,
                                     {"model": model, "data_mtz": OFLAG},
                                     RMAP, strategy={"obs_labels": value})
@@ -523,6 +531,52 @@ def test_build_f2_labels_that_the_locked_file_has_are_kept():
                    0 if kept else 1, "%s: logs=%r" % (value, logs))
     assert_true(inspected and set(inspected) == set([LOCK]),
                 "the locked file is the one inspected: %r" % inspected)
+    # a part of a label that fits two arrays of the locked file selects
+    # none: dropped, with the warning
+    def inspect_lock_2(path):
+      return {"merged_amplitudes": ["FOLD1,SIGFOLD1", "FOLD2,SIGFOLD2"],
+              "merged_intensities": [], "rfree_label": "FreeR_flag",
+              "is_multi_array": True}
+    inspector.inspect_mtz = inspect_lock_2
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": OFLAG},
+                                  RMAP, strategy={"obs_labels": "FOL"})
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_equal(len([m for m in logs if "WARNING" in m and
+                      "obs_labels=FOL not used" in m]), 1, "logs=%r" % logs)
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": OFLAG},
+                                  RMAP, strategy={"obs_labels": "FOLD2"})
+    assert_true(cmd and "FOLD2" in cmd, "got: %s" % cmd)
+    # a column name of one array is kept although it is a part of a
+    # label of another array
+    def inspect_lock_3(path):
+      return {"merged_amplitudes": ["FOBS2,SIGFOBS2", "FOBS,SIGFOBS"],
+              "merged_intensities": [], "rfree_label": "FreeR_flag",
+              "is_multi_array": True}
+    inspector.inspect_mtz = inspect_lock_3
+    for value in ("SIGFOBS", "FOBS", "fobs,sigfobs"):
+      cmd, logs = _build_with_files(CB, CC,
+                                    {"model": model, "data_mtz": OFLAG},
+                                    RMAP, strategy={"obs_labels": value})
+      assert_true(cmd and value in cmd, "%s: got: %s" % (value, cmd))
+      assert_false(any("WARNING" in m and "obs_labels" in m for m in logs),
+                   "%s: logs=%r" % (value, logs))
+    # a label as written selects before one that fits only without
+    # regard to case
+    def inspect_lock_4(path):
+      return {"merged_amplitudes": ["FOBS1,SIGFOBS1", "fobs2,sigfobs2"],
+              "merged_intensities": [], "rfree_label": "FreeR_flag",
+              "is_multi_array": True}
+    inspector.inspect_mtz = inspect_lock_4
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": BETA},
+                                  RMAP, strategy={"obs_labels": "fobs"})
+    assert_true(cmd and "fobs" in cmd, "got: %s" % cmd)
+    assert_false(any("[OBS_LABELS] injected" in m or
+                     ("WARNING" in m and "obs_labels" in m) for m in logs),
+                 "logs=%r" % logs)
+    inspector.inspect_mtz = inspect_lock
     # a flagless file replaced, the locked file readable: a label that the
     # locked file does not have is dropped here too
     cmd, logs = _build_with_files(CB, CC,

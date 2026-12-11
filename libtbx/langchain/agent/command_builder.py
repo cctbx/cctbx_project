@@ -2447,7 +2447,10 @@ class CommandBuilder:
     The locked file is inspected (None if it cannot be read here, as on
     the server); that inspection is used for the rest of the build
     (self._lock_inspection; the context is not changed).  A label that the
-    inspection lists is kept.  One that it does not list is removed, with
+    inspection lists for one array (matched as the programs match a
+    label: a column name before a part of the label string, as written
+    before without regard to case) is kept.  One that it does not list
+    is removed, with
     a warning, and the program chooses the data array (a recovery for the
     locked file, applied after this, can still set its label; the
     automatic obs_labels fill is then left out if the program's label
@@ -2486,12 +2489,11 @@ class CommandBuilder:
     # context goes on being used for the automatic fill, as before
     self._lock_inspection = inspection
     self._lock_inspection_in_use = bool(inspection) or drop_if_not_read
-    known = set()
+    arrays = set()  # the label strings of the data arrays
     for value in (inspection or {}).values():
       if isinstance(value, list):
         for labels in value:
-          known.add(str(labels))
-          known.add(str(labels).split(",")[0])
+          arrays.add(str(labels))
     keys = ["obs_labels"]
     label_config = self._get_data_label_parameters().get(program)
     if label_config and label_config.get("parameter"):
@@ -2500,7 +2502,22 @@ class CommandBuilder:
       if key not in strategy:
         continue
       value = str(strategy[key]).strip().strip("'\"")
-      if value in known:
+      # kept: a label that selects one array of the locked file by the
+      # rule of iotbx.reflection_file_utils.label_table (scores: 0 not in
+      # the label string; 1 in it when case is not regarded; 2 in it as
+      # written; 3 also a column name).  The highest score must belong to
+      # one array; what fits two arrays alike selects none.
+      scores = []
+      for labels in arrays:
+        if not value or value.lower() not in labels.lower():
+          scores.append(0)
+        elif value not in labels:
+          scores.append(1)
+        elif value in labels.split(","):
+          scores.append(3)
+        else:
+          scores.append(2)
+      if scores and max(scores) > 0 and scores.count(max(scores)) == 1:
         continue
       if not inspection and not drop_if_not_read:
         self._log(context,
