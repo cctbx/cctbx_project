@@ -209,6 +209,7 @@ general_tests = [
   "$D/hydrogens/tst_add_hydrogen_23.py",
   "$D/hydrogens/tst_add_hydrogen_24.py",
   "$D/hydrogens/tst_hd_exchange.py",
+  "$D/hydrogens/tst_protonation_states.py",
   #"$D/hydrogens/tst_add_hydrogen_time.py",
   "$D/hydrogens/tst_validate_H.py",
   "$D/hydrogens/tst_connectivity.py",
