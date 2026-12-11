@@ -79,14 +79,20 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
     }
 
     /// Add the equation \f$ A_{i.} x = b_i \f$ with the given weight
+    /** a_row must not share storage with the normal matrix or the right
+        hand side of this object.
+     */
     void add_equation(scalar_t b_i,
                       af::const_ref<scalar_t> const &a_row,
                       scalar_t w)
     {
+      int const n = n_parameters();
       scalar_t *p = normal_matrix_.begin();
-      for (int i=0; i<n_parameters(); ++i)  {
-        right_hand_side_[i] += w * a_row[i] * b_i;
-        for (int j=i; j<n_parameters(); ++j) *p++ += w * a_row[i] * a_row[j];
+      scalar_t *rhs = right_hand_side_.begin();
+      for (int i=0; i<n; ++i)  {
+        scalar_t const w_a_i = w * a_row[i];
+        rhs[i] += w_a_i * b_i;
+        for (int j=i; j<n; ++j) *p++ += w_a_i * a_row[j];
       }
     }
 
