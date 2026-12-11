@@ -89,6 +89,25 @@ def test_water_at_split_residue():
   assert "HOH A 10 overlaps OG SER A 5 (residue altlocs ABC)" in r.manual[1], \
     r.manual
 
+def test_two_waters_at_split_residue():
+  # two waters that overlap OG B and each other: OG B leaves A for either of
+  # them, but they cannot both be A; the second takes the first label free
+  # at its site (not A: the other water, not B: OG B)
+  h, cs = hierarchy(ser.splitlines() + [water(9, 10, 6.6, 2.5, 3.6, 0.4),
+                                        water(10, 11, 6.6, 2.5, 2.4, 0.3)])
+  r = water_altlocs.run(h, cs)
+  assert r.labelled == [("HOH A 10", "A"), ("HOH A 11", "C")], r.labelled
+  assert r.manual == [], r.manual
+  # a second run changes nothing
+  assert water_altlocs.run(h, cs).n_labelled == 0
+  # a water on OG B and a water of higher occupancy that overlaps only the
+  # first: the first keeps A (OG B leaves nothing else), the second is B
+  h, cs = hierarchy(ser.splitlines() + [water(9, 10, 6.6, 2.5, 3.6, 0.3),
+                                        water(10, 11, 6.6, 0.6, 3.6, 0.5)])
+  r = water_altlocs.run(h, cs)
+  assert r.labelled == [("HOH A 10", "A"), ("HOH A 11", "B")], r.labelled
+  assert r.manual == [], r.manual
+
 def test_water_and_ligand():
   # a chloride at 0.6 and a water at 0.4 on overlapping sites: the ligand
   # takes A, the water B; a water on a blank partial protein atom is
@@ -128,6 +147,7 @@ if __name__ == "__main__":
   test_full_occupancy_untouched()
   test_symmetry_mate()
   test_water_at_split_residue()
+  test_two_waters_at_split_residue()
   test_water_and_ligand()
   test_water_at_metal()
   test_water_on_special_position()
