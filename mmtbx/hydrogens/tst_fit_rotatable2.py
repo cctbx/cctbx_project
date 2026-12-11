@@ -236,11 +236,45 @@ def exercise_mask_params_restored():
     fresh.f_masks()[0].data() - fmodel.f_masks()[0].data()))
   assert d < 1.e-6, d
 
+def exercise_reflections_kept():
+  """
+  fmodel keeps the set of reflections the caller gave it (here with five
+  amplitudes that outlier rejection removes), and the fit is not disturbed
+  by them: the TYR HH rotated by 120 degrees is fitted back.
+  """
+  model = get_model(pdb_str)
+  true = model.get_sites_cart().deep_copy()
+  rotated = rotated_tyr_hh(model, 120)
+  hh = i_seq(model, "TYR", "HH")
+  fmodel = get_fmodel(model, rotated)
+  model.set_sites_cart(rotated)
+  data = fmodel.f_obs().data().deep_copy()
+  for i in range(5):
+    data[10*i] = flex.max(data)*20
+  f_obs = fmodel.f_obs().customized_copy(data = data)
+  def with_outliers():
+    return mmtbx.f_model.manager(f_obs=f_obs,
+      r_free_flags=fmodel.r_free_flags(),
+      xray_structure=fmodel.xray_structure.deep_copy_scatterers())
+  # outlier rejection does remove them
+  rejecting = with_outliers()
+  rejecting.update_all_scales()
+  n_kept, n_all = rejecting.f_obs().data().size(), f_obs.data().size()
+  assert n_kept < n_all, (n_kept, n_all)
+  fm = with_outliers()
+  mmtbx.hydrogens.fit_rotatable2(model=model, fmodel=fm, reset_h=False)
+  assert fm.f_obs().indices().size() == n_all, (
+    fm.f_obs().indices().size(), n_all)
+  assert fm.f_obs().indices().all_eq(f_obs.indices())
+  d = dist(model.get_sites_cart()[hh], true[hh])
+  assert d < 0.15, d
+
 def run():
   exercise_one_map()
   exercise_recovers_rotation()
   exercise_no_rotatable()
   exercise_mask_params_restored()
+  exercise_reflections_kept()
 
 if(__name__ == "__main__"):
   run()
