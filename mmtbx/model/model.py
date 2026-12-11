@@ -2819,6 +2819,25 @@ class manager(object):
     return len(self.missing_atoms_by_residue(
       include_hydrogens = include_hydrogens)) == 0
 
+  def has_all_hydrogens(self):
+    """Tell whether the residues that have all their non-hydrogen atoms
+    have all their hydrogen atoms too.
+
+    Hydrogen atoms are required as in
+    missing_atoms_by_residue(include_hydrogens=True). A residue lacking
+    non-hydrogen atoms is not checked, whichever hydrogen atoms it has.
+
+    Returns
+    -------
+    bool
+      False if a residue with all its non-hydrogen atoms lacks a hydrogen
+      atom. True also if there is no residue to check.
+    """
+    heavy = self.missing_atoms_by_residue()
+    for key in self.missing_atoms_by_residue(include_hydrogens = True):
+      if(key not in heavy): return False
+    return True
+
   def _get_rsm(self):
     """
     Restraints scale manager, created at first use. Available for a model with
