@@ -9,8 +9,11 @@ lock EXISTED, producing a flagless command with no generate -> hard abort.
 
   F2  reconciles a confirmed-flagless data slot back to the locked flag MTZ
       (runs in build() right after file selection).  Preserves R-free continuity.
-  F1  bases the strip/add-generate decision on the ACTUALLY-SELECTED file
-      (via mtz_rfree_map), falling back to the lock only when undetermined.
+      A data slot with another file for which the probe returns True goes back
+      to the locked file as well, with a warning: the first flag file is kept.
+  F1  bases the strip/add-generate decision on the ACTUALLY-SELECTED file:
+      the locked file itself is flagged; otherwise the probe (mtz_rfree_map)
+      decides, falling back to the existence of a lock when undetermined.
       Safety valve: if F2 could not reconcile (lock unavailable), a flagless
       file still gets generate=True instead of aborting.
 
@@ -133,7 +136,7 @@ def _load_builder():
 
 
 def _build_refine(CommandBuilder, CommandContext, *, rfree_mtz,
-                  available, pref_data, rmap):
+                  available, pref_data, rmap, input_mtz_has_rfree=None):
   """Build a phenix.refine command and capture the builder log.
 
   NOTE: directives live at STATE level — CommandContext.from_state reads
@@ -147,6 +150,7 @@ def _build_refine(CommandBuilder, CommandContext, *, rfree_mtz,
       "experiment_type": "xray",
       "rfree_mtz": rfree_mtz,
       "mtz_rfree_map": rmap,
+      "input_mtz_has_rfree": input_mtz_has_rfree,
     },
     "directives": {"file_preferences": {"data_mtz": os.path.basename(pref_data)}},
   }
@@ -189,9 +193,10 @@ def test_build_f2_reconciles_flagless_to_lock():
 def test_build_first_refine_generates_flags():
   """F1 add branch: a first refinement of flagless data with NO lock gets
   xray_data.r_free_flags.generate=True (the emitted PHIL form of the internal
-  generate_rfree_flags strategy key).  (The 'lock unavailable' safety-valve path is not
-  reachable via build() because _file_is_available injects rfree_mtz's basename,
-  so it is verified at the logic level by the test_probe_* checks instead.)"""
+  generate_rfree_flags strategy key).  (The 'lock unavailable' path is not
+  reachable via build() because _file_is_available injects rfree_mtz's basename;
+  test_build_f1_lock_in_another_alias_does_not_decide reaches it by replacing
+  _file_is_available.)"""
   CB, CC = _load_builder()
   if CB is None:
     return
@@ -265,25 +270,332 @@ def test_build_f2_reconciles_undetermined_to_lock():
                "the unverifiable scalepack input must not be the refine data: %s" % cmd)
 
 
-def test_build_f2_keeps_a_different_flagged_file():
-  """A DIFFERENT file that probes True (confirmed flagged) is NOT overridden — the
-  widened gate keeps genuinely flagged alternatives."""
+def test_build_f2_keeps_the_first_flag_file():
+  """A DIFFERENT file that probes True (recorded as having R-free flags) does
+  not replace the locked one: the first R-free flag file is kept, so the test
+  set does not change, and the log has one warning that names both files."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  cmd, logs = _build_refine(CB, CC, rfree_mtz=LOCK,
+                            available=[OFLAG, LOCK], pref_data=OFLAG, rmap=RMAP)
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("refine_001_data.mtz" in cmd,
+              "refine should use the locked flag MTZ, got: %s" % cmd)
+  assert_false("other_flagged.mtz" in cmd,
+               "a second flag file must not replace the first, got: %s" % cmd)
+  warnings = [m for m in logs if "WARNING" in m and OFLAG in m and LOCK in m]
+  assert_equal(len(warnings), 1,
+               "one warning naming both files expected; logs=%r" % logs)
+  assert_false("r_free_flags.generate=True" in cmd,
+               "must not make a new test set, got: %s" % cmd)
+
+
+def test_build_f2_locked_file_is_never_regenerated():
+  """The locked file put in the data slot is taken as flagged also when the
+  per-file map does not list it and the original input is recorded as flagless:
+  no new test set is generated on it."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  rmap = {"other_flagged.mtz": True, "beta_blip_P3221.mtz": False}
+  for pref in (OFLAG, BETA):
+    cmd, logs = _build_refine(CB, CC, rfree_mtz=LOCK,
+                              available=[pref, LOCK], pref_data=pref, rmap=rmap,
+                              input_mtz_has_rfree=False)
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_true("refine_001_data.mtz" in cmd,
+                "refine should use the locked flag MTZ, got: %s" % cmd)
+    assert_false("r_free_flags.generate=True" in cmd,
+                 "must not make a new test set on the locked file, got: %s"
+                 % cmd)
+
+
+def _build_with_files(CommandBuilder, CommandContext, files, rmap,
+                      input_mtz_has_rfree=None, lock_available=True,
+                      strategy=None, inspection=None, recovery=None):
+  """Run build() with _select_files replaced so that the slots hold exactly
+  `files` (the way to put a list or two aliases in the slots).
+  lock_available=False: the builder is told that the locked file is not
+  available.  strategy: settings as the LLM gives them.  inspection: the
+  MTZ inspection in the context (of the file first selected).  recovery:
+  the recovery_strategies of the session."""
+  builder = CommandBuilder()
+  builder._select_files = lambda program, available, context: dict(files)
+  if not lock_available:
+    builder._file_is_available = lambda path: path != LOCK
+  state = {"session_info": {"experiment_type": "xray", "rfree_mtz": LOCK,
+                            "mtz_rfree_map": rmap,
+                            "input_mtz_has_rfree": input_mtz_has_rfree}}
+  if strategy:
+    state["strategy"] = dict(strategy)
+  if recovery:
+    state["session_info"]["recovery_strategies"] = dict(recovery)
+  ctx = CommandContext.from_state(state)
+  logs = []
+  ctx.log = logs.append
+  inspection = inspection or {"marker": "of the file first selected"}
+  ctx.mtz_inspection = dict(inspection)
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  cmd = builder.build("phenix.refine", [OFLAG, BETA, LOCK, model], ctx)
+  assert_equal(ctx.mtz_inspection, inspection,
+               "the inspection in the context was changed")
+  return cmd, logs
+
+
+def test_build_f2_list_in_the_slot():
+  """A list in the data slot: other files are replaced by the locked one alone,
+  with the warning (one file or two), and the locked file in a list gets no
+  new test set."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  for selected in ([OFLAG], [OFLAG, OFLAG], [LOCK, OFLAG]):
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": selected}, RMAP)
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_true("other_flagged.mtz" not in cmd,
+                "the other file must not be used, got: %s" % cmd)
+    assert_equal(cmd.count("refine_001_data.mtz"), 1,
+                 "the locked file once expected, got: %s" % cmd)
+    assert_equal(len([m for m in logs if "WARNING" in m and OFLAG in m]), 1,
+                 "one warning expected; logs=%r" % logs)
+  # a flagless and a flagged file: the warning names both
+  cmd, logs = _build_with_files(CB, CC,
+                                {"model": model, "data_mtz": [BETA, OFLAG]},
+                                RMAP)
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("other_flagged.mtz" not in cmd and "beta_blip" not in cmd
+              and cmd.count("refine_001_data.mtz") == 1, "got: %s" % cmd)
+  assert_equal(len([m for m in logs if "WARNING" in m and OFLAG in m
+                    and BETA in m and LOCK in m]), 1,
+               "one warning naming all three expected; logs=%r" % logs)
+  cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": [LOCK]},
+                                {"beta_blip_P3221.mtz": False},
+                                input_mtz_has_rfree=False)
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_false("r_free_flags.generate=True" in cmd,
+               "no new test set on the locked file in a list, got: %s" % cmd)
+  assert_false(any("WARNING" in m and "locked R-free" in m for m in logs),
+               "no warning expected for the locked file; logs=%r" % logs)
+
+
+def test_build_f1_lock_in_another_alias_does_not_decide():
+  """The generate decision looks at the data slot the probe reads: with the
+  locked file not available (so nothing is reconciled), a flagless file in
+  data_mtz gets a test set generated although hkl_file names the locked
+  file."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  cmd, logs = _build_with_files(
+    CB, CC, {"model": model, "data_mtz": BETA, "hkl_file": LOCK},
+    {"beta_blip_P3221.mtz": False}, lock_available=False)
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("beta_blip_P3221.mtz" in cmd, "got: %s" % cmd)
+  assert_true("r_free_flags.generate=True" in cmd,
+              "generate expected for the flagless data file, got: %s" % cmd)
+  # the log says that the locked file is not available and which file is
+  # used, and does not say that nothing is locked
+  assert_equal(len([m for m in logs if "WARNING" in m and LOCK in m
+                    and BETA in m and "is not available" in m]), 1,
+               "one warning on the lock expected; logs=%r" % logs)
+  assert_true(any("will generate" in m
+                  and "the locked rfree_mtz is not the data file" in m
+                  for m in logs), "logs=%r" % logs)
+  assert_false(any("no rfree_mtz locked," in m for m in logs),
+               "logs=%r" % logs)
+
+
+def test_build_f2_labels_of_the_replaced_file_are_dropped():
+  """Observation labels in the strategy were set for the file that the locked
+  file replaces: they are not passed to phenix.refine (the locked file cannot
+  be read here, so its labels are not known), and a warning names the label
+  and the files.  Control: with the locked file selected in the first place,
+  the label is passed on and there is no warning."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  for key in ("obs_labels", "miller_array.labels.name"):
+    cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": OFLAG},
+                                  RMAP, strategy={key: "FNEW"})
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_true("refine_001_data.mtz" in cmd and "FNEW" not in cmd,
+                "%s: got: %s" % (key, cmd))
+    assert_equal(len([m for m in logs if "WARNING" in m and "FNEW" in m
+                      and OFLAG in m and LOCK in m
+                      and "could not be read" in m]), 1,
+                 "%s: one warning on the label expected; logs=%r" % (key, logs))
+  cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": LOCK},
+                                RMAP, strategy={"obs_labels": "FNEW"})
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("FNEW" in cmd, "control: label expected, got: %s" % cmd)
+  assert_false(any("WARNING" in m and "FNEW" in m for m in logs),
+               "control: no warning expected; logs=%r" % logs)
+  # The locked file is the data file already and only a second entry or
+  # another slot is dropped: the label is its own and stays, no warning on it
+  for files in ({"model": model, "data_mtz": [LOCK, OFLAG]},
+                {"model": model, "data_mtz": LOCK, "hkl_file": OFLAG}):
+    cmd, logs = _build_with_files(CB, CC, files, RMAP,
+                                  strategy={"obs_labels": "FNEW"})
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_true("FNEW" in cmd and "other_flagged.mtz" not in cmd,
+                "%r: got: %s" % (files, cmd))
+    assert_false(any("WARNING" in m and "FNEW" in m for m in logs),
+                 "%r: no warning on the label expected; logs=%r"
+                 % (files, logs))
+  # A flagless file was replaced by the locked file before this change too,
+  # and the label stayed: it still stays when the locked file cannot be read
+  # (one warning says that it was not checked)
+  cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": BETA},
+                                RMAP, strategy={"obs_labels": "FNEW"})
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("refine_001_data.mtz" in cmd and "FNEW" in cmd
+              and "beta_blip" not in cmd, "got: %s" % cmd)
+  assert_equal(len([m for m in logs if "WARNING" in m and "FNEW" in m
+                    and "kept, not checked" in m]), 1, "logs=%r" % logs)
+  # the same with a flagged file in another slot, which is dropped: the
+  # data file was the flagless one, so the label stays
+  cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": BETA,
+                                         "hkl_file": OFLAG},
+                                RMAP, strategy={"obs_labels": "FNEW"})
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("FNEW" in cmd and "other_flagged.mtz" not in cmd,
+              "got: %s" % cmd)
+  # and the automatic choice of labels still uses the inspection in the
+  # context after a flagless file (as before); after a flagged file, which
+  # that inspection describes, it is not used
+  MULTI = {"merged_amplitudes": ["FA,SIGFA"],
+           "merged_intensities": ["IA,SIGIA"],
+           "rfree_label": "FreeR_flag", "is_multi_array": True}
+  for selected, filled in ((BETA, True), (OFLAG, False)):
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": selected},
+                                  RMAP, inspection=MULTI)
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_equal(len([m for m in logs if "[OBS_LABELS] injected" in m]),
+                 1 if filled else 0, "%s: logs=%r" % (selected, logs))
+  # with a recovery label for the locked file there is no automatic choice
+  # (the lock not readable, a flagless file replaced), and obs_labels goes
+  cmd, logs = _build_with_files(
+    CB, CC, {"model": model, "data_mtz": BETA}, RMAP,
+    strategy={"obs_labels": "FA"}, inspection=MULTI,
+    recovery={LOCK: {"selected_label": "IA"}})
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("IA" in cmd and "FA" not in cmd, "got: %s" % cmd)
+  assert_false(any("[OBS_LABELS] injected" in m for m in logs),
+               "logs=%r" % logs)
+
+
+def test_build_f2_labels_that_the_locked_file_has_are_kept():
+  """When the locked file can be read, a label that it has is kept (given as
+  the main label or as the pair), and one that it does not have is dropped
+  with a warning that says so."""
   CB, CC = _load_builder()
   if CB is None:
     return
   try:
-    cmd, logs = _build_refine(CB, CC, rfree_mtz=LOCK,
-                              available=[OFLAG, LOCK], pref_data=OFLAG, rmap=RMAP)
-  except Exception as exc:
-    print("    SKIP (build raised: %s)" % exc)
+    import libtbx.langchain.agent.mtz_inspector as inspector
+  except ImportError:
+    import agent.mtz_inspector as inspector
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  inspected = []
+  def inspect_lock(path):
+    inspected.append(path)
+    return {"merged_amplitudes": ["FOLD,SIGFOLD"], "merged_intensities": [],
+            "rfree_label": "FreeR_flag", "is_multi_array": False}
+  original = inspector.inspect_mtz
+  inspector.inspect_mtz = inspect_lock
+  try:
+    for value, kept in (("FOLD", True), ("FOLD,SIGFOLD", True),
+                        ("FNEW", False)):
+      cmd, logs = _build_with_files(CB, CC,
+                                    {"model": model, "data_mtz": OFLAG},
+                                    RMAP, strategy={"obs_labels": value})
+      assert_true(cmd, "no command was built; logs=%r" % logs)
+      assert_equal(value in cmd, kept, "%s: got: %s" % (value, cmd))
+      assert_equal(len([m for m in logs if "WARNING" in m and
+                        "obs_labels=%s not used" % value in m and
+                        "the label is not in that file" in m]),
+                   0 if kept else 1, "%s: logs=%r" % (value, logs))
+    assert_true(inspected and set(inspected) == set([LOCK]),
+                "the locked file is the one inspected: %r" % inspected)
+    # a flagless file replaced, the locked file readable: a label that the
+    # locked file does not have is dropped here too
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": BETA},
+                                  RMAP, strategy={"obs_labels": "FNEW"})
+    assert_true(cmd and "FNEW" not in cmd, "got: %s" % cmd)
+    # The locked file has two data arrays and the file first selected one:
+    # the automatic choice is made from the locked file; it is not made
+    # when the label parameter of the program is set
+    def inspect_lock(path):
+      return {"merged_amplitudes": ["FOLD,SIGFOLD"],
+              "merged_intensities": ["IOLD,SIGIOLD"],
+              "rfree_label": "FreeR_flag", "is_multi_array": True}
+    inspector.inspect_mtz = inspect_lock
+    single = {"merged_amplitudes": ["FNEW,SIGFNEW"],
+              "merged_intensities": [], "is_multi_array": False}
+    name = "miller_array.labels.name"
+    for strategy, filled in ((None, True), ({name: "IOLD,SIGIOLD"}, False)):
+      cmd, logs = _build_with_files(CB, CC,
+                                    {"model": model, "data_mtz": BETA},
+                                    RMAP, strategy=strategy,
+                                    inspection=single)
+      assert_true(cmd, "no command was built; logs=%r" % logs)
+      assert_equal(len([m for m in logs if "[OBS_LABELS] injected" in m]),
+                   1 if filled else 0, "%r: logs=%r" % (strategy, logs))
+      if strategy:
+        assert_true("IOLD,SIGIOLD" in cmd and "FOLD" not in cmd,
+                    "got: %s" % cmd)
+    # obs_labels that the locked file has is kept, but not beside the label
+    # of a recovery for the locked file: that label alone is in the command
+    # (given as its selected label or as a raw flag)
+    for selected in (OFLAG, BETA):
+      for recovery in ({"selected_label": "IOLD"},
+                       {"flags": {name: "IOLD"}}):
+        cmd, logs = _build_with_files(
+          CB, CC, {"model": model, "data_mtz": selected}, RMAP,
+          strategy={"obs_labels": "FOLD"}, inspection=single,
+          recovery={LOCK: recovery})
+        assert_true(cmd, "no command was built; logs=%r" % logs)
+        assert_true("IOLD" in cmd and "FOLD" not in cmd,
+                    "%s %r: got: %s" % (selected, recovery, cmd))
+        assert_equal(len([m for m in logs if "WARNING" in m and
+                          "obs_labels=FOLD not used: the recovery label"
+                          in m]), 1, "%s: logs=%r" % (selected, logs))
+      # the other way round: the label parameter kept, obs_labels from
+      # the recovery
+      cmd, logs = _build_with_files(
+        CB, CC, {"model": model, "data_mtz": selected}, RMAP,
+        strategy={name: "FOLD"}, inspection=single,
+        recovery={LOCK: {"flags": {"obs_labels": "IOLD"}}})
+      assert_true(cmd, "no command was built; logs=%r" % logs)
+      assert_true("IOLD" in cmd and "FOLD" not in cmd,
+                  "%s: got: %s" % (selected, cmd))
+      assert_equal(len([m for m in logs if "WARNING" in m and
+                        "%s=FOLD not used: the recovery label" % name
+                        in m]), 1, "%s: logs=%r" % (selected, logs))
+  finally:
+    inspector.inspect_mtz = original
+
+
+def test_build_f2_no_lock_keeps_the_flagged_preference():
+  """Control: with no locked R-free MTZ, a flagged preference is the data file
+  and there is no warning."""
+  CB, CC = _load_builder()
+  if CB is None:
     return
-  if not cmd:
-    print("    SKIP (build returned None — align harness with tst_command_builder)")
-    return
-  assert_false(any("reconciled" in m for m in logs),
-               "a confirmed-flagged file must NOT be reconciled; logs=%r" % logs)
+  cmd, logs = _build_refine(CB, CC, rfree_mtz=None,
+                            available=[OFLAG, LOCK], pref_data=OFLAG, rmap=RMAP)
+  assert_true(cmd, "no command was built; logs=%r" % logs)
   assert_true("other_flagged.mtz" in cmd,
-              "the flagged preference should be kept, got: %s" % cmd)
+              "the flagged preference should be the data file, got: %s" % cmd)
+  assert_false(any("WARNING" in m and "R-free" in m for m in logs),
+               "no R-free warning expected without a lock; logs=%r" % logs)
 
 
 def test_build_f2_same_file_as_lock_is_noop():
