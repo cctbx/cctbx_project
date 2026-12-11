@@ -12,12 +12,21 @@
 # against masks built here with their smallest eigenvalues recorded, the
 # rank of the q block for coincident and separated conformers, and the
 # constraint block and penalties left intact by the data-coupling
-# ablations.
+# ablations. Step 3 (section 9 of the plan): the principal-block partition
+# on the fixture against a mask built here, the snapshot and restoration
+# of the target, the block calculators, shift limits and the joint origin
+# projector, the inner and outer measures, an inner augmented-Lagrangian
+# step that stays sum-infeasible followed by the separate final repair,
+# the reference solve (converged, and budget-limited nonconverged) with
+# its cache and provenance, the saved starts, and one cell of each
+# schedule and solver run on the fixture with a small budget.
 import math
+import os
 import random
 import numpy as np
 import iotbx.pdb
 import mmtbx.model
+import mmtbx.refinement.adp_refinement
 import mmtbx.refinement.targets
 from cctbx.array_family import flex
 from libtbx.utils import null_out, format_cpu_times
@@ -27,6 +36,7 @@ from mmtbx.regression.tst_curvature_experiments_occ_groups import (
 from mmtbx.refinement.curvature_experiments.stage2 import atom_blocks as AB
 from mmtbx.refinement.curvature_experiments.stage5 import occ_groups as OG
 from mmtbx.refinement.curvature_experiments.stage5 import joint_trials as JT
+from mmtbx.refinement.curvature_experiments.stage5 import joint_solvers as JS
 
 EIGHT_PI_SQ = 8 * math.pi ** 2
 WX, W_ADP = 3.0, 0.7          # arbitrary, distinct from 1 and from each other
@@ -36,18 +46,41 @@ Q_ATOMS = [2, 3, 5, 6, 7, 8, 9, 10, 11, 12]
 LAM = np.array([0.3, -0.2])
 MU = np.array([5.0, 8.0])
 
-def fixture(target_name="ml"):
+def regularise_geometry(model, xrs):
+  """Ideal geometry (cctbx's geometry minimiser) before the data are
+  simulated, so that the restraints and the data agree and the target's
+  minimum is well posed; the fixture PDB as written is strained (its
+  geometry term is 290 against a weighted data term of 1.5 at the start,
+  and the target's minimum lies behind nonbonded walls that a Gauss-Newton
+  matrix does not see until a step crosses them)."""
+  import cctbx.geometry_restraints.lbfgs
+  sites = xrs.sites_cart().deep_copy()
+  cctbx.geometry_restraints.lbfgs.lbfgs(
+    sites_cart=sites,
+    geometry_restraints_manager=model.get_restraints_manager().geometry)
+  xrs.set_sites_cart(sites)
+  model.set_sites_cart(sites_cart=sites)
+
+def fixture(target_name="ml", shake=True, regularise=False):
   """Model with restraints from the fixture PDB and simulated amplitudes
   from it; the structure is then shaken (sites 0.2 A mean, B +-10 A^2,
-  seeded) so that no gradient vanishes. Returns (model, fmodel); the
-  fmodel's xray_structure is the model's."""
+  seeded) so that no gradient vanishes, unless shake is False (the
+  "deposited" state of the reference solve). With regularise the
+  geometry is idealised before the data are simulated (the step-3
+  convergence cases). Returns (model, fmodel); the fmodel's
+  xray_structure is the model's."""
   flex.set_random_seed(0); random.seed(0)
   model = mmtbx.model.manager(
     model_input=iotbx.pdb.input(source_info=None, lines=PDB), log=null_out())
   model.process(make_restraints=True)
   xrs = model.get_xray_structure()
+  if regularise:
+    regularise_geometry(model, xrs)
   fmodel = fmodel_from(xrs, target_name=target_name)
   assert fmodel.xray_structure is xrs
+  if not shake:
+    fmodel.update_all_scales(remove_outliers=False, log=null_out())
+    return model, fmodel
   xrs.shake_sites_in_place(mean_distance=0.2)
   b = np.array(xrs.extract_u_iso_or_u_equiv()) * EIGHT_PI_SQ
   b += (np.array(flex.random_double(len(b))) * 2 - 1) * 10.0
@@ -128,6 +161,122 @@ def exercise_unpacking(fmodel, var):
   assert_close(gq, gq_ref * qmask, eps=1.e-10)
 
 # ---------------------------------------------------------------- target
+
+def exercise_frozen_pairs(model, fmodel, var):
+  """The restraint pair lists are the production lists at construction
+  and are held for the life of a target, whatever the trials in between;
+  the normalisation is the production one."""
+  rm = model.get_restraints_manager(); grm = rm.geometry
+  xrs = fmodel.xray_structure
+  default = mmtbx.refinement.adp_refinement.\
+    adp_restraints_master_params.extract().iso
+  al = OG.augmented_lagrangian(var.group_vars, var.n_vars, mu=np.ones(2))
+  # the production geometry term at these coordinates: cctbx's default
+  # buffer, the list rebuilt here
+  grm.nonbonded_buffer = JT.NONBONDED_BUFFER
+  grm.effective_nonbonded_buffer = -1.0
+  grm.pair_proxies(sites_cart=xrs.sites_cart())
+  e0 = rm.energies_sites(sites_cart=xrs.sites_cart(), compute_gradients=True)
+  count0, target0 = e0.number_of_restraints, e0.target
+  # a manager left with a larger buffer must not change the objective
+  grm.nonbonded_buffer = 3.0
+  calc = JT.target(model, fmodel, WX, W_ADP, var, al)
+  assert grm.nonbonded_buffer == JT.NONBONDED_BUFFER
+  assert calc.n_restraints == count0, (calc.n_restraints, count0)
+  assert_close(calc.t_geom, target0, eps=1.e-12)
+  assert grm.effective_nonbonded_buffer >= JT.NO_REBUILD
+  assert calc.adp_params.sphere_radius == JT.FROZEN_SPHERE
+  def adp(params):
+    return rm.energies_adp_iso(xray_structure=xrs, parameters=params,
+                               use_u_local_only=False, use_hd=False,
+                               compute_gradients=True)
+  e_frozen, e_live = adp(calc.adp_params), adp(default)
+  assert e_frozen.number_of_restraints == e_live.number_of_restraints
+  assert_close(e_frozen.target, e_live.target, eps=1.e-12)
+  assert_close(np.array(e_frozen.gradients), np.array(e_live.gradients),
+               eps=1.e-12)
+  # the reviewer's history probe: the same y evaluated before and after a
+  # rejected excursion beyond the buffer gives the same target, gradient
+  # and matrices; no rebuild happens, the excursion is counted
+  n_rebuilds = grm.n_updates_pair_proxies
+  mb = JT.matrices(calc, log=null_out())
+  snap = calc.snapshot()
+  x0 = np.array(calc.x)
+  y = x0.copy(); y[0] += 0.2
+  calc.update(flex.double(y))
+  t_y = calc.target(); g_y = np.array(calc.gradients())
+  m_y = mb.build(need_full=False)
+  calc.restore(snap)
+  z = x0.copy(); z[0] += 2.1
+  calc.update(flex.double(z))
+  assert calc.beyond_coverage == 1, calc.beyond_coverage
+  assert_close(calc.max_displacement(), 2.1, eps=1.e-9)
+  calc.restore(snap)
+  calc.update(flex.double(y))
+  assert calc.target() == t_y, (calc.target(), t_y)
+  assert_close(np.array(calc.gradients()), g_y, eps=0.0)
+  m = mb.build(need_full=False)
+  for key in ("Hg", "Hq", "Ha"):
+    assert_close(m[key], m_y[key], eps=1.e-12)
+  assert grm.n_updates_pair_proxies == n_rebuilds
+  assert adp(calc.adp_params).number_of_restraints == \
+    e_frozen.number_of_restraints
+  calc.restore(snap)
+  # a new target rebuilds at the current sites
+  JT.target(model, fmodel, WX, W_ADP, var, al)
+  assert grm.n_updates_pair_proxies == n_rebuilds + 1
+
+
+TWO_WATERS = """CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+HETATM    1  O   HOH A   1      10.000  10.000  10.000  1.00 20.00           O
+HETATM    2  O   HOH A   2      20.000  10.000  10.000  1.00 30.00           O
+END
+"""
+
+
+def exercise_coverage():
+  """The reviewer's two-water example: the 1 A list buffer is a margin on
+  the pair distance, so two atoms each moving 0.7 A towards each other
+  close 1.4 A and clash where the held list has no pair; the coverage
+  radius of 0.5 A per atom flags the evaluation, the 1 A rule would not."""
+  model = mmtbx.model.manager(
+    model_input=iotbx.pdb.input(source_info=None, lines=TWO_WATERS),
+    log=null_out())
+  model.process(make_restraints=True)
+  xrs = model.get_xray_structure()
+  grm = model.get_restraints_manager().geometry
+  cutoff = grm.nonbonded_params.find_max_vdw_distance(
+    nonbonded_types=grm.nonbonded_types)
+  xrs.set_sites_cart(flex.vec3_double([(10.0, 10.0, 10.0),
+                                       (10.0 + cutoff + 1.2, 10.0, 10.0)]))
+  fmodel = fmodel_from(xrs)
+  var = JT.occupancy_variables(model)
+  al = OG.augmented_lagrangian(var.group_vars, var.n_vars, mu=np.zeros(0))
+  calc = JT.target(model, fmodel, WX, W_ADP, var, al)
+  assert grm.pair_proxies().nonbonded_proxies.n_total() == 0
+  n = var.n_atoms
+  x = np.array(calc.x)
+  x[0] += 0.7; x[3] -= 0.7                 # towards each other, 0.7 A each
+  calc.update(flex.double(x))
+  assert_close(calc.max_displacement(), 0.7, eps=1.e-9)
+  assert JT.COVERAGE < calc.max_displacement() <= JT.NONBONDED_BUFFER
+  assert calc.beyond_coverage == 1, calc.beyond_coverage
+  # the held list misses the contact that a rebuild at these sites finds
+  held = grm.energies_sites(sites_cart=xrs.sites_cart(),
+                            compute_gradients=False)
+  assert grm.pair_proxies().nonbonded_proxies.n_total() == 0
+  assert held.nonbonded_residual_sum == 0.0
+  grm.effective_nonbonded_buffer = -1.0
+  fresh = grm.energies_sites(sites_cart=xrs.sites_cart(),
+                             compute_gradients=False)
+  assert grm.pair_proxies().nonbonded_proxies.n_total() == 1
+  assert fresh.nonbonded_residual_sum > 0.1, fresh.nonbonded_residual_sum
+  print("two waters %.2f A apart moved 0.7 A each: distance %.2f under the "
+        "cutoff %.2f, nonbonded residual %.3f after a rebuild, 0 with the "
+        "held list; flagged beyond the coverage radius %.1f A" % (
+          cutoff + 1.2, cutoff - 0.2, cutoff, fresh.nonbonded_residual_sum,
+          JT.COVERAGE))
+
 
 def exercise_target(model, fmodel, var):
   """The assembled target and gradient against their pieces computed
@@ -423,18 +572,463 @@ def exercise_rank(fmodel):
     else:
       assert ratio > 1.e-3, ratio
 
+# ---------------------------------------------------------------- step 3
+
+def exercise_partition(mats, var):
+  sets = JT.partition_sets(var)
+  expected = set([(frozenset([0]), frozenset()), (frozenset([1]), frozenset()),
+                  (frozenset([4]), frozenset()),
+                  (frozenset([2, 3]), frozenset([2, 3])),
+                  (frozenset([5, 6, 7, 8, 9, 10]), frozenset([4, 5, 6])),
+                  (frozenset([11]), frozenset([0])),
+                  (frozenset([12]), frozenset([1]))])
+  got = set((frozenset(a), frozenset(v)) for a, v in sets)
+  assert got == expected, got
+  atoms = [a for a, v in sets]; vs = [v for a, v in sets]
+  assert sorted(sum(atoms, [])) == list(range(13))
+  assert sorted(sum(vs, [])) == list(range(7))
+  n = var.n_atoms; nv = var.n_vars
+  # the mask: block-diagonal over the sets in every block of (x | u | q)
+  idx = []
+  for a, v in sets:
+    rows = []
+    for i in a:
+      rows += [3 * i, 3 * i + 1, 3 * i + 2, 3 * n + i]
+    rows += [4 * n + k for k in v]
+    idx.append(rows)
+  mask = np.zeros((4 * n + nv, 4 * n + nv))
+  for rows in idx:
+    mask[np.ix_(rows, rows)] = 1
+  D_full = JT.data_matrix(mats, var, full=True)
+  P = JT.partition_matrix(mats, var)
+  assert_close(P, D_full * mask, eps=1.e-12)
+  w = np.linalg.eigvalsh(P)
+  assert w[0] > -1.e-10 * w[-1], w
+  print("partition on the fixture: smallest eigenvalue %.3e (largest %.3e); "
+        "full data matrix %.3e" % (w[0], w[-1], np.linalg.eigvalsh(D_full)[0]))
+  assert_close(JT.data_form(mats, var, "partition"), P, eps=0.0)
+  assert_close(JT.data_form(mats, var, "blocks/group/atom"),
+               JT.data_matrix(mats, var, full=False, qq="group", xq="atom",
+                              uq="atom"), eps=0.0)
+  assert_close(JT.data_form(mats, var, "full"), D_full, eps=0.0)
+  Hal = np.zeros((nv, nv)); Hal[2:4, 2:4] = 5.0; Hal[4:7, 4:7] = 8.0
+  A = JT.joint_from_data(mats, WX, W_ADP, Hal, var, D_full)
+  assert_close(A, JT.joint_matrix(mats, WX, W_ADP, Hal, var, full=True),
+               eps=1.e-12)
+  assert_close(A[4 * n:, 4 * n:] - WX * D_full[4 * n:, 4 * n:], Hal,
+               eps=1.e-12)
+  names = JT.form_names()
+  assert "partition" in names and "full" in names
+  assert "blocks/group/atom" in names and "blocks/diag/none" in names
+  for name in names:
+    JT.data_form(mats, var, name)
+
+
+def exercise_snapshot(calc):
+  n = calc.n
+  x0 = np.array(calc.x); t0 = calc.target(); g0 = np.array(calc.gradients())
+  pieces0 = (calc.t_data, calc.t_geom, calc.t_adp, calc.t_al, calc.t_phys)
+  f0 = np.array(calc.fmodel.f_calc().data())
+  mb = JT.matrices(calc, log=null_out())
+  Hq0 = mb.build(need_full=False)["Hq"]
+  n_eval = calc.n_eval
+  snap = calc.snapshot()
+  x1 = x0.copy(); x1[:3 * n] += 0.05; x1[3 * n:4 * n] *= 1.1
+  x1[4 * n:] = np.clip(x1[4 * n:] - 0.1, 0.01, 1.0)
+  calc.update(flex.double(x1))
+  assert calc.target() != t0
+  assert np.abs(np.array(calc.fmodel.f_calc().data()) - f0).max() > 1.e-6
+  calc.restore(snap)
+  assert calc.n_eval == n_eval + 1
+  assert calc.target() == t0
+  assert_close(np.array(calc.gradients()), g0, eps=0.0)
+  assert_close(np.array(calc.x), x0, eps=0.0)
+  assert (calc.t_data, calc.t_geom, calc.t_adp, calc.t_al, calc.t_phys) == \
+    pieces0
+  xrs = calc.fmodel.xray_structure
+  # sites_cart round-trips through fractional coordinates
+  assert_close(np.array(xrs.sites_cart()).ravel(), x0[:3 * n], eps=1.e-12)
+  assert_close(np.array(xrs.extract_u_iso_or_u_equiv()), x0[3 * n:4 * n],
+               eps=1.e-12)
+  assert_close(calc.q(), x0[4 * n:], eps=0.0)
+  assert_close(np.array(calc.fmodel.f_calc().data()), f0, eps=0.0)
+  # the restored fmodel state carries the phases: the matrices agree
+  assert_close(mb.build(need_full=False)["Hq"], Hq0, eps=1.e-12)
+  # and a fresh evaluation reproduces the restored values
+  calc.update(calc.x)
+  assert_close(calc.target(), t0, eps=1.e-12)
+  assert_close(np.array(calc.gradients()), g0, eps=1.e-12)
+
+
+def exercise_blocks(calc, var):
+  n = var.n_atoms; nv = var.n_vars
+  limits = JT.shift_limits(n, nv)
+  assert limits.shape == (4 * n + nv,)
+  assert_close(limits[:3 * n], np.full(3 * n, 1.0), eps=0.0)
+  assert_close(limits[3 * n:4 * n], np.full(n, 30.0 / EIGHT_PI_SQ), eps=1.e-15)
+  assert_close(limits[4 * n:], np.full(nv, 0.5), eps=0.0)
+  xrs = calc.fmodel.xray_structure
+  proj = JT.joint_shift_projector(xrs, nv)
+  v = np.concatenate([np.tile([1.0, 0.0, 0.0], n), np.ones(n), np.ones(nv)])
+  pv = proj(v)
+  assert np.abs(pv[:3 * n]).max() < 1.e-12, pv     # P1: three shifts
+  assert_close(pv[3 * n:], v[3 * n:], eps=0.0)
+  rng = np.random.RandomState(3)
+  w = rng.normal(size=4 * n + nv)
+  assert_close(proj(proj(w)), proj(w), eps=1.e-12)
+  for block, (lo, hi) in (("x", (0, 3 * n)), ("u", (3 * n, 4 * n)),
+                          ("q", (4 * n, 4 * n + nv)), ("xu", (0, 4 * n)),
+                          ("xuq", (0, 4 * n + nv))):
+    assert JT.block_indices(block, n, nv) == list(range(lo, hi)), block
+  assert JT.SCHEDULES == {"joint": ["xuq"], "xu_then_q": ["xu", "q"],
+                          "sequential": ["x", "u", "q"]}
+  # the block calculator over q
+  idx = JT.block_indices("q", n, nv)
+  bc = JT.block_calculator(calc, idx)
+  assert_close(np.array(bc.x), calc.q(), eps=0.0)
+  assert_close(np.array(bc.lower_bound), var.lower, eps=0.0)
+  assert_close(np.array(bc.upper_bound), var.upper, eps=0.0)
+  assert bc.target() == calc.target()
+  assert_close(np.array(bc.gradients()), np.array(calc.gradients())[idx],
+               eps=0.0)
+  sites0 = np.array(xrs.sites_cart()); snap = bc.snapshot()
+  q1 = np.clip(calc.q() - 0.05, 0.01, 1.0)
+  bc.update(flex.double(q1))
+  assert_close(calc.q(), q1, eps=0.0)
+  assert_close(np.array(xrs.sites_cart()), sites0, eps=1.e-12)
+  assert bc.target() == calc.target()
+  bc.restore(snap)
+  assert_close(np.array(bc.x), np.array(snap_q(snap, n, nv)), eps=0.0)
+  # the block projector removes the translations from an x block and is
+  # the identity on q
+  px = JT.block_projector(proj, JT.block_indices("x", n, nv), 4 * n + nv)
+  assert np.abs(px(np.tile([0.0, 1.0, 0.0], n))).max() < 1.e-12
+  pq = JT.block_projector(proj, idx, 4 * n + nv)
+  assert_close(pq(np.ones(nv)), np.ones(nv), eps=0.0)
+  # measures
+  inner = JT.inner_measures(calc)
+  assert set(inner) == set(["x", "u", "q"]) and all(
+    v >= 0 for v in inner.values()), inner
+  outer = JT.outer_measures(calc)
+  assert set(outer) == set(["residual_max", "q_stationarity", "x_measure",
+                            "u_measure"]), outer
+  assert_close(outer["x_measure"], inner["x"], eps=0.0)
+  assert_close(outer["u_measure"], inner["u"], eps=0.0)
+  assert outer["residual_max"] < 1.e-12, outer
+  # L-BFGS-B on a block through the adapter: the budget is exact and the
+  # calculator is left consistent with its x
+  n0 = calc.n_eval
+  res = JT.lbfgsb_block(calc, "x", 1)
+  assert calc.n_eval == n0 + 1, (calc.n_eval, n0)
+  assert res["stop"] == "budget" and res["error"] is None, res
+  t = calc.target(); g = np.array(calc.gradients())
+  calc.update(calc.x.deep_copy())
+  assert_close(calc.target(), t, eps=1.e-12)
+  assert_close(np.array(calc.gradients()), g, eps=1.e-10)
+
+
+def snap_q(snap, n, nv):
+  return np.array(snap["x"])[4 * n:]
+
+
+def exercise_repair(model, fmodel, var):
+  al = OG.augmented_lagrangian(var.group_vars, var.n_vars, mu=np.ones(2))
+  calc = JT.target(model, fmodel, WX, W_ADP, var, al)
+  n = var.n_atoms; nv = var.n_vars
+  rng = np.random.RandomState(5)
+  q_inf = OG.perturb_infeasible(calc.q(), var.group_vars, var.lower,
+                                var.upper, 0.1, 0.9, rng)
+  idx = JT.block_indices("q", n, nv)
+  bc = JT.block_calculator(calc, idx)
+  bc.update(flex.double(q_inf))
+  assert_close(OG.group_sums(calc.q(), var.group_vars), [0.9, 0.9],
+               eps=1.e-10)
+  mb = JT.matrices(calc, log=null_out())
+  def build():
+    mats = mb.build(need_full=False)
+    A = JT.joint_from_data(mats, WX, W_ADP, al.hessian(calc.q()), var,
+                           JT.data_form(mats, var, "blocks/group/atom"))
+    return A[np.ix_(idx, idx)]
+  diag = JS.diagnostics()
+  res = JS.damped_cycles(bc, build, JT.shift_limits(n, nv)[idx],
+                         JT.block_projector(JT.joint_shift_projector(
+                           fmodel.xray_structure, nv), idx, 4 * n + nv),
+                         {}, diag, 3, 30)
+  assert res["status"] in ("converged", "budget"), res
+  assert any(row["accepted"] for row in diag.rows), diag.rows
+  # the inner steps stay inside the box and need not restore the sums
+  q = calc.q()
+  assert np.all(q >= var.lower - 1.e-12) and np.all(q <= var.upper + 1.e-12)
+  c = np.abs(al.residuals(q)).max()
+  assert c > 1.e-3, c
+  rep = JT.final_repair(calc)
+  assert_close(OG.group_sums(calc.q(), var.group_vars), [1.0, 1.0],
+               eps=1.e-10)
+  assert rep["before"]["residual_max"] > 1.e-3
+  assert rep["after"]["residual_max"] < 1.e-10
+  for key in ("t_phys", "residual_max", "q_stationarity"):
+    assert key in rep["before"] and key in rep["after"], rep
+  assert rep["correction"] > 1.e-3, rep
+  assert_close(rep["after"]["t_phys"], calc.t_phys, eps=0.0)
+  t = calc.target()
+  calc.update(calc.x)
+  assert_close(calc.target(), t, eps=1.e-12)
+  print("inner step from sums 0.9: residual %.3e before, %.1e after the "
+        "repair; correction %.3e" % (c, rep["after"]["residual_max"],
+                                      rep["correction"]))
+
+
+def exercise_reference():
+  model, fmodel = fixture(shake=False, regularise=True)
+  var = JT.occupancy_variables(model)
+  e = model.get_restraints_manager().energies_sites(
+    sites_cart=fmodel.xray_structure.sites_cart(), compute_gradients=False)
+  print("regularised fixture: geometry term %.3e, r_work %.4f" % (
+    e.target, fmodel.r_work()))
+  ref = JT.reference_solve(model, fmodel, var, log=null_out(),
+                           max_macro_cycles=20)
+  assert ref["status"] == "converged", ref["status"]
+  assert 1 <= ref["macro_cycles"] <= 20, ref["macro_cycles"]
+  assert ref["history"][-1]["within_coverage"] is True, ref["history"][-1]
+  before, after = ref["measures_before"], ref["measures_after"]
+  print("reference measures before the repair %s, after %s, correction %.1e"
+        % ({k: "%.1e" % v for k, v in before.items()},
+           {k: "%.1e" % v for k, v in after.items()}, ref["correction"]))
+  assert before["residual_max"] < JT.FEASIBILITY_TOL, before
+  assert before["q_stationarity"] < JT.OUTER_TOL, before
+  assert before["x_measure"] < JT.INNER_TOL and \
+    before["u_measure"] < JT.INNER_TOL, before
+  # the repair's correction is below the feasibility tolerance and leaves
+  # the measures within theirs
+  assert after["residual_max"] < 1.e-10, after
+  assert ref["correction"] < JT.FEASIBILITY_TOL, ref["correction"]
+  assert after["q_stationarity"] < JT.OUTER_TOL, after
+  assert after["x_measure"] < JT.INNER_TOL and \
+    after["u_measure"] < JT.INNER_TOL, after
+  for key in ("sites", "b", "q", "r_work", "r_free", "lam", "mu", "n_eval"):
+    assert key in ref, key
+  assert len(ref["sites"]) == 13 and len(ref["q"]) == 7
+  assert_close(OG.group_sums(np.array(ref["q"]), var.group_vars), [1.0, 1.0],
+               eps=1.e-10)
+  print("reference on the fixture: %d macro-cycles, %d evaluations, r_work "
+        "%.4f, measures before repair x %.1e u %.1e q %.1e c %.1e" % (
+          ref["macro_cycles"], ref["n_eval"], ref["r_work"],
+          before["x_measure"], before["u_measure"], before["q_stationarity"],
+          before["residual_max"]))
+  # a budget-limited solve from the shaken start reports nonconverged
+  model2, fmodel2 = fixture()
+  var2 = JT.occupancy_variables(model2)
+  limited = JT.reference_solve(model2, fmodel2, var2, log=null_out(),
+                               max_macro_cycles=1, lbfgs_iterations=2)
+  assert limited["status"] == "nonconverged", limited["status"]
+  assert limited["macro_cycles"] == 1
+  assert "measures_before" in limited and "measures_after" in limited
+  assert limited["reason"] is not None and ref["reason"] is None
+  # the status needs the measures before and after the repair
+  good = dict(residual_max=0.0, q_stationarity=0.0, x_measure=0.0,
+              u_measure=0.0)
+  bad_q = dict(good, q_stationarity=10 * JT.OUTER_TOL)
+  bad_c = dict(good, residual_max=10 * JT.FEASIBILITY_TOL)
+  assert JT.reference_status(good, good) == ("converged", None)
+  assert JT.reference_status(good, bad_q)[0] == "nonconverged"
+  assert JT.reference_status(bad_c, good)[0] == "nonconverged"
+  assert JT.reference_status(good, bad_q)[1] != \
+    JT.reference_status(bad_c, good)[1]
+  # cache with provenance
+  prov = JT.provenance(fmodel, var)
+  for key in ("n_atoms", "members", "group_vars", "lower", "upper", "units",
+              "n_reflections", "n_free", "free_hash", "target_name",
+              "settings"):
+    assert key in prov, key
+  # the pair policy is part of the provenance
+  for key in ("pair_policy", "nonbonded_buffer", "coverage",
+              "frozen_sphere"):
+    assert key in prov["settings"], key
+  sphere = JT.FROZEN_SPHERE
+  JT.FROZEN_SPHERE = 4.0
+  prov_other = JT.provenance(fmodel, var)
+  JT.FROZEN_SPHERE = sphere
+  assert prov_other != prov
+  path = "joint_trials_ref_test.json"
+  if os.path.exists(path): os.remove(path)
+  JT.save_cached(path, "fixture", ref, prov)
+  loaded = JT.load_cached(path, "fixture", prov)
+  assert loaded is not None
+  assert_close(np.array(loaded["q"]), np.array(ref["q"]), eps=0.0)
+  assert loaded["status"] == "converged"
+  prov2 = dict(prov); prov2["members"] = [[11], [12]]
+  assert JT.load_cached(path, "fixture", prov2) is None
+  assert JT.load_cached(path, "other", prov) is None
+  os.remove(path)
+  return ref
+
+
+def exercise_starts(ref):
+  model, fmodel = fixture(shake=False, regularise=True)
+  var = JT.occupancy_variables(model)
+  xrs = fmodel.xray_structure
+  sites0 = np.array(xrs.sites_cart())
+  b0 = np.array(xrs.extract_u_iso_or_u_equiv()) * EIGHT_PI_SQ
+  q0 = OG.reduce_values(np.array(xrs.scatterers().extract_occupancies()),
+                        var.members)
+  r0 = fmodel.r_work()
+  starts = JT.make_starts(model, fmodel, var, seeds=[0, 1],
+                          infeasible_sums=(0.9, 1.1))
+  assert len(starts) == 4, len(starts)
+  families = [(st["seed"], st["family"]) for st in starts]
+  assert families == [(0, "feasible"), (1, "feasible"), (0, "infeasible_0.9"),
+                      (0, "infeasible_1.1")], families
+  for st in starts:
+    sites = np.array(st["sites"]); b = np.array(st["b"]); q = np.array(st["q"])
+    assert sites.shape == (13, 3) and b.shape == (13,) and q.shape == (7,)
+    d = np.sqrt(np.mean(np.sum((sites - sites0) ** 2, axis=1)))
+    assert 0.15 < d < 0.6, d
+    assert np.abs(b - b0).max() > 1.0
+    assert np.all(q >= var.lower - 1.e-12) and np.all(q <= var.upper + 1.e-12)
+    sums = OG.group_sums(q, var.group_vars)
+    if st["family"] == "feasible":
+      assert_close(sums, [1.0, 1.0], eps=1.e-10)
+    else:
+      assert_close(sums, [st["sum"]] * 2, eps=1.e-10)
+    assert np.abs(q - q0).max() > 0.01
+  # the structure is back at the deposited state
+  assert_close(np.array(xrs.sites_cart()), sites0, eps=1.e-12)
+  assert_close(np.array(xrs.extract_u_iso_or_u_equiv()) * EIGHT_PI_SQ, b0,
+               eps=1.e-12)
+  assert abs(fmodel.r_work() - r0) < 1.e-3, (fmodel.r_work(), r0)
+  # the two feasible starts differ
+  assert np.abs(np.array(starts[0]["q"]) - np.array(starts[1]["q"])).max() > \
+    0.01
+  prov = JT.provenance(fmodel, var)
+  for key in ("shake_sites", "shake_b", "infeasible_seed", "q_shake"):
+    assert key in prov["settings"], key
+  path = "joint_trials_starts_test.json"
+  if os.path.exists(path): os.remove(path)
+  JT.save_cached(path, "fixture", starts, prov)
+  loaded = JT.load_cached(path, "fixture", prov)
+  assert loaded is not None and len(loaded) == 4
+  assert_close(np.array(loaded[2]["q"]), np.array(starts[2]["q"]), eps=0.0)
+  os.remove(path)
+  # the cache is read by (seed, family): a request for other families or
+  # seeds generates what is missing and reuses what is there
+  three = JT.make_starts(model, fmodel, var, seeds=[0, 1, 2])
+  JT.save_cached(path, "fixture", three, prov)
+  sel = JT.starts_for(model, fmodel, var, [0], (0.9, 1.1), path, "fixture",
+                      prov)
+  assert [(st["seed"], st["family"]) for st in sel] == [
+    (0, "feasible"), (0, "infeasible_0.9"), (0, "infeasible_1.1")], sel
+  assert_close(np.array(sel[0]["q"]), np.array(three[0]["q"]), eps=0.0)
+  assert len(JT.load_cached(path, "fixture", prov)) == 5
+  sel = JT.starts_for(model, fmodel, var, [2, 1], (), path, "fixture", prov)
+  assert [(st["seed"], st["family"]) for st in sel] == [
+    (2, "feasible"), (1, "feasible")], sel
+  assert_close(np.array(sel[0]["q"]), np.array(three[2]["q"]), eps=0.0)
+  assert len(JT.load_cached(path, "fixture", prov)) == 5
+  os.remove(path)
+  # restoring a start sets the structure and refreshes the scales
+  JT.restore_start(model, fmodel, var, starts[0])
+  assert_close(np.array(xrs.sites_cart()), np.array(starts[0]["sites"]),
+               eps=1.e-12)
+  assert_close(np.array(xrs.extract_u_iso_or_u_equiv()) * EIGHT_PI_SQ,
+               np.array(starts[0]["b"]), eps=1.e-9)
+  assert_close(OG.reduce_values(
+    np.array(xrs.scatterers().extract_occupancies()), var.members),
+    np.array(starts[0]["q"]), eps=1.e-12)
+  assert fmodel.r_work() != r0
+  # metrics against the reference on known inputs
+  m = JT.q_metrics(np.array(ref["q"]), np.array(ref["q"]), var)
+  assert m["q_rms_water"] == 0.0 and m["q_rms_conf"] == 0.0, m
+  q = np.array(ref["q"]).copy(); q[0] = var.lower[0]; q[2] = var.upper[2]
+  m = JT.q_metrics(q, np.array(ref["q"]), var)
+  assert m["n_at_lower"] == 1 and m["n_at_upper"] == 1, m
+  assert m["q_rms_water"] > 0 and m["q_rms_conf"] > 0, m
+  assert_close(JT.qb_correlation(np.array([0.1, 0.2, 0.3]),
+                                 np.array([1.0, 2.0, 3.0])), 1.0, eps=1.e-12)
+  assert JT.qb_correlation(np.zeros(3), np.array([1.0, 2.0, 3.0])) == 0.0
+  return model, fmodel, var, starts
+
+
+def exercise_cells(model, fmodel, var, starts, ref):
+  cells = [dict(schedule="xu_then_q", solver="lbfgsb", form=None),
+           dict(schedule="joint", solver="newton", form="partition"),
+           dict(schedule="sequential", solver="serval",
+                form="blocks/group/atom")]
+  for cell in cells:
+    res = JT.run_cell(model, fmodel, var, cell, starts[0], ref, budget=60,
+                      log=null_out(), macro_cycles=1, cycles=2,
+                      lbfgs_iterations=5)
+    assert res["cell"] == cell and res["seed"] == 0
+    assert res["family"] == "feasible"
+    assert len(res["mc_rows"]) == 1 and len(res["blocks"]) == len(
+      JT.SCHEDULES[cell["schedule"]]), res["blocks"]
+    for blk in res["blocks"]:
+      assert blk["status"] in ("converged", "budget", "failed", "degenerate",
+                               "lbfgsb"), blk
+    assert res["n_eval"] > 0
+    row = res["mc_rows"][0]
+    for key in ("r_work", "r_free", "rmsd", "err_b", "q_rms_water",
+                "q_rms_conf", "n_at_lower", "n_at_upper", "qb_corr",
+                "residual_max", "wx", "w_adp"):
+      assert key in row, key
+    assert res["outer_before"]["residual_max"] >= 0
+    assert res["outer_after"]["residual_max"] < 1.e-10, res["outer_after"]
+    q = np.array(res["final_q"])
+    assert np.all(q >= var.lower - 1.e-12) and np.all(q <= var.upper + 1.e-12)
+    assert "counts" in res["diagnostics"]
+    assert res["reference_valid"] is True
+    assert res["reference_status"] == "converged"
+    # the matrix work is reported: the penalty's build plus the solver's
+    counts = res["diagnostics"]["counts"]
+    if cell["solver"] == "lbfgsb":
+      assert counts["matrix"] == 0 and row["n_matrix"] == 1, (counts, row)
+    else:
+      assert counts["matrix"] > 0, counts
+      assert row["n_matrix"] == counts["matrix"] + 1, (row["n_matrix"], counts)
+      assert counts["solve_time"] > 0, counts
+    assert row["matrix_time"] > 0 and row["solve_time"] >= 0, row
+    assert isinstance(row["pair_beyond_coverage"], int)
+    assert row["pair_beyond_coverage"] >= 0
+    print("cell %s/%s/%s on the fixture: %d evaluations, blocks %s, r_work "
+          "%.4f -> %.4f, %d evaluations beyond the coverage radius" % (
+            cell["schedule"], cell["solver"], cell["form"], res["n_eval"],
+            " ".join(b["status"] for b in res["blocks"]),
+            res["start"]["r_work"], row["r_work"],
+            row["pair_beyond_coverage"]))
+  # a reference that is not converged is not used for the error metrics
+  bad_ref = dict(ref); bad_ref["status"] = "nonconverged"
+  res = JT.run_cell(model, fmodel, var, cells[0], starts[0], bad_ref,
+                    budget=20, log=null_out(), macro_cycles=1, cycles=1,
+                    lbfgs_iterations=2)
+  assert res["reference_valid"] is False
+  assert res["reference_status"] == "nonconverged"
+  row = res["mc_rows"][0]
+  for key in ("rmsd", "rmsd_c", "err_b", "q_rms_water", "q_rms_conf"):
+    assert row[key] is None and res["start"][key] is None, key
+  assert all(r["rmsd"] is None for r in res["rows"])
+  assert row["r_work"] > 0 and row["residual_max"] >= 0
+
+
 def run():
   model, fmodel = fixture()
   var = exercise_variables(model)
   exercise_unpacking(fmodel, var)
+  exercise_frozen_pairs(model, fmodel, var)
+  exercise_coverage()
   exercise_target(model, fmodel, var)
   exercise_finite_differences(model, fmodel, var, eps=1.e-5)
   calc, mats, G = exercise_matrices(model, fmodel, var)
   exercise_forms(calc, mats, var, G)
   exercise_rank(fmodel)
+  exercise_partition(mats, var)
+  exercise_snapshot(calc)
+  exercise_blocks(calc, var)
+  exercise_repair(model, fmodel, var)
   model, fmodel = fixture(target_name="ls_wunit_k1")
   exercise_finite_differences(model, fmodel, JT.occupancy_variables(model),
                               eps=1.e-7)
+  ref = exercise_reference()
+  model, fmodel, var, starts = exercise_starts(ref)
+  exercise_cells(model, fmodel, var, starts, ref)
   print(format_cpu_times())
   print("OK")
 

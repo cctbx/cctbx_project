@@ -3,7 +3,9 @@
 # results stay comparable) extended by the occupancy variables of
 # occ_groups.py, and the Gauss-Newton matrices in (sites_cart, u_iso, q).
 # Review item R1, experiment E3 (curvature_review_R1_plan.md, section 3;
-# step 2 of section 9: assembly and its checks, no trial driver yet).
+# steps 2 and 3 of section 9: the assembly and its checks, then the
+# safeguarded solvers of joint_solvers.py, the schedules, the reference
+# solution, the saved starts and the metrics; step 4 runs them).
 #
 # Target: wx * data + geometry + w_adp * ADP restraint + augmented
 # Lagrangian of the complete group sums (occ_groups.augmented_lagrangian,
@@ -41,24 +43,107 @@
 # acting along the sum, does not remove), so a solver must regularise
 # them before a solve that needs a positive definite matrix. The
 # regression tst_curvature_experiments_joint_trials.py records the
-# smallest eigenvalue of each form.
+# smallest eigenvalue of each form; the reviewer's spectra on the four
+# structures (curvature_checks/review_e3_step2/) show several forms
+# indefinite on 3jqh and 1d56.
+#
+# Step 3 (trials): the positive semidefinite comparator `partition`, the
+# block-diagonal partition of the full data matrix over the variable
+# sets of partition_sets (one per constraint group with the sites, u and
+# conformer variables of its atoms, one per water with its (x, u, q),
+# one per other atom), the restraint and constraint matrices added
+# unpartitioned; the solvers of joint_solvers.py (L-BFGS-B on the box,
+# damped Gauss-Newton by Cholesky attempts, the safeguarded
+# servalcat-style step) on the blocks of a schedule (joint x-u-q; joint
+# x-u then q; sequential x, u, q) through block_calculator, with the
+# shift limits of section 3.3 and the origin-shift projector extended by
+# zero occupancy components; one evaluation budget per cell over all
+# blocks, rejected trials included. Two stopping rules, never
+# interchanged: the inner one (joint_solvers.inner_measure of the
+# augmented gradient, lambda and mu fixed) and the outer one
+# (outer_measures: group feasibility, constrained stationarity of the
+# physical occupancy gradient, box-projected site and u measures).
+# Inner trials are box-only and keep the full augmented term; the final
+# repair (final_repair, occ_groups.project) is a separate step reported
+# before and after. The restraint pair lists are those of production at
+# construction and are held for the life of a target object, one
+# macro-cycle (freeze_restraint_pairs): cctbx rebuilds the nonbonded list
+# and the plain pair table of the ADP restraint when the atoms have moved
+# more than its 1 A buffer, and the isotropic ADP restraint filters the
+# table by the live distance against its 5 A sphere, so a pair on that
+# boundary enters or leaves with an infinitesimal move and the evaluated
+# target jumps (2.4e-5 on 1yjo near the stationary point of the supplied
+# gradient, where the minimiser pins the structure against such a
+# boundary). At construction the lists are rebuilt with cctbx's default
+# buffer, so the restraint count that normalises the geometry term is the
+# production one, and rebuilds are then disabled, so no trial, accepted or
+# rejected, can change the objective within the macro-cycle; the ADP
+# distance filter is switched off, so its pairs are the table with live
+# weights. The lists are complete while every atom is within half the
+# buffer of the construction sites (two atoms may close twice the per-atom
+# move); an evaluation beyond that coverage radius may miss a new contact
+# and is counted (target.beyond_coverage). The target is continuous within the
+# macro-cycle, as servalcat's per-cycle pair list makes it; the omitted
+# coordinate gradient of the ADP restraint (R2) remains. The reference
+# solution (reference_solve) and the
+# starts (make_starts) are cached with a provenance record that a load
+# checks (save_cached/load_cached). run_cell runs one cell; main runs the
+# default cells of section 3.4 on the four structures (step 4).
+import hashlib
+import json
+import math
+import os
 import sys
+import time
 import numpy as np
 import mmtbx.refinement.adp_refinement
+import mmtbx.refinement.refinement_flags
 import mmtbx.refinement.targets
 from cctbx import adptbx
 from cctbx.array_family import flex
+from libtbx.utils import null_out
 from mmtbx.refinement.curvature_experiments.stage2 import atom_blocks as AB
 from mmtbx.refinement.curvature_experiments.stage3 import adp_occ as ADP
 from mmtbx.refinement.curvature_experiments.stage4 import (
   restrained_trials as RT)
+from mmtbx.refinement.curvature_experiments.stage4 import small_set as S
 from mmtbx.refinement.curvature_experiments.stage5 import occ_groups as OG
+from mmtbx.refinement.curvature_experiments.stage5 import joint_solvers as JS
 
 EIGHT_PI_SQ = RT.EIGHT_PI_SQ
 MAX_XYZ_SHIFT = RT.MAX_XYZ_SHIFT
 B_MIN, B_MAX = RT.B_MIN, RT.B_MAX
 Q_LEVELS = ("full", "group", "diag")
 COUPLING_LEVELS = ("full", "conformer", "atom", "none")
+CLIP_X = RT.SERVAL_CLIP_X           # A per coordinate, per trial
+CLIP_U = RT.SERVAL_CLIP_U           # 30 A^2 as u_iso
+CLIP_Q = 0.5                        # per occupancy variable
+INNER_TOL = JS.INNER_TOL            # inner rule, target units
+OUTER_TOL = 1.e-4                   # constrained stationarity of q
+FEASIBILITY_TOL = 1.e-6             # |sum q - 1| before the repair: the
+                                    # repair's correction must leave the
+                                    # stationarity measures within tolerance
+KAPPA = 10.0                        # mu_0 = kappa tr(K_gg) / m_g
+Q_SHAKE = 0.2                       # occupancy perturbation of a start
+MACRO_CYCLES = RT.MACRO_CYCLES
+CYCLES = RT.NEWTON_ITERATIONS
+LBFGS_ITERATIONS = RT.LBFGS_ITERATIONS
+REF_MACRO_CYCLES_MAX = 30
+REF_POLISH_CYCLES = 60              # full-matrix Newton cycles per macro-cycle
+INFEASIBLE_SEED = 0                 # the shake of the infeasible starts
+NONBONDED_BUFFER = 1.0              # cctbx's default: the production list
+COVERAGE = NONBONDED_BUFFER / 2     # per-atom move the held lists cover
+NO_REBUILD = 1.e6                   # effective buffer that disables rebuilds
+FROZEN_SPHERE = 1.e3                # the frozen table is the ADP sphere
+REFERENCE_KEYS = ("rmsd", "rmsd_c", "err_b", "rmsd_mc", "rmsd_sc",
+                  "rmsd_wat", "err_b_mc", "err_b_sc", "err_b_wat",
+                  "q_rms_water", "q_rms_conf")   # metrics against the reference
+BUDGET_PER_MACRO_CYCLE = 90         # evaluations, all blocks together
+SCHEDULES = {"joint": ["xuq"], "xu_then_q": ["xu", "q"],
+             "sequential": ["x", "u", "q"]}
+SOLVERS = ("lbfgsb", "newton", "serval")
+PIECES = ("t_data", "t_geom", "t_adp", "t_al", "t_phys", "t",
+          "n_restraints", "n_adp_restraints")
 
 
 # ------------------------------------------------------------- variables
@@ -182,7 +267,11 @@ class target(object):
   The ADP restraint is evaluated at the current sites but only its u
   gradient is added, as servalcat does (see the header). The constraint
   term is the augmented Lagrangian passed in, whose multipliers and
-  penalties the caller holds fixed during an inner minimisation.
+  penalties the caller holds fixed during an inner minimisation. The
+  restraint pair lists are frozen at construction (freeze_restraint_pairs;
+  the header), so the target is continuous for the object's life; an
+  evaluation with an atom more than COVERAGE from the construction sites
+  may miss a new contact and is counted in beyond_coverage.
 
   Parameters
   ----------
@@ -208,6 +297,13 @@ class target(object):
     The target without the constraint term.
   n_eval : int
     The number of evaluations.
+  trace : restrained_trials.trace or None
+    When set, every evaluation is counted and recorded there.
+  g_al : numpy.ndarray
+    The augmented-Lagrangian gradient at the current x, length n_vars.
+  beyond_coverage : int
+    Evaluations with an atom more than COVERAGE from the sites the pair
+    lists were built at.
   """
 
   def __init__(self, model, fmodel, wx, w_adp, var, al):
@@ -217,6 +313,14 @@ class target(object):
     self.rm = model.get_restraints_manager()
     self.adp_params = mmtbx.refinement.adp_refinement.\
       adp_restraints_master_params.extract().iso
+    # the pair lists of this macro-cycle: the plain pair table is the ADP
+    # sphere at the current sites, and the live distance filter is off
+    assert self.rm.geometry.plain_pairs_radius == self.adp_params.sphere_radius
+    freeze_restraint_pairs(self.rm.geometry, fmodel.xray_structure)
+    self.adp_params.sphere_radius = FROZEN_SPHERE
+    self.pair_generation = self.rm.geometry.n_updates_pair_proxies
+    self.freeze_sites = np.array(fmodel.xray_structure.sites_cart())
+    self.beyond_coverage = 0
     self.n = var.n_atoms
     # alpha, beta frozen for the inner minimisation (same fmodel state)
     self.alpha_beta = fmodel.alpha_beta()
@@ -237,6 +341,7 @@ class target(object):
     self.n_restraints = None
     self.n_adp_restraints = None
     self.n_eval = 0
+    self.trace = None
     self.update(flex.double(x))
 
   def update(self, x):
@@ -279,12 +384,19 @@ class target(object):
     self.t_adp = ea.target
     g[3 * n:4 * n] += self.w_adp * np.array(ea.gradients)
     self.n_adp_restraints = ea.number_of_restraints
+    assert self.rm.geometry.n_updates_pair_proxies == self.pair_generation
+    if self.max_displacement() > COVERAGE:
+      self.beyond_coverage += 1
     self.t_al = self.al.value(q)
-    g[4 * n:] += self.al.gradient(q)
+    self.g_al = self.al.gradient(q)
+    g[4 * n:] += self.g_al
     self.t_phys = self.wx * self.t_data + self.t_geom + self.w_adp * self.t_adp
     self.t = self.t_phys + self.t_al
     self.g = flex.double(g)
     self.n_eval += 1
+    if self.trace is not None:
+      self.trace.n_eval += 1
+      self.trace.record(target=self.t)
 
   def target(self):
     """The augmented target at the current x.
@@ -340,6 +452,101 @@ class target(object):
       var.members.
     """
     return np.array(self.x)[4 * self.n:]
+
+  def max_displacement(self):
+    """The largest distance of an atom from the sites the pair lists were
+    built at; the lists are complete while it is at most COVERAGE.
+
+    Returns
+    -------
+    float
+      In A.
+    """
+    moved = np.array(self.fmodel.xray_structure.sites_cart()) - \
+      self.freeze_sites
+    return float(np.sqrt((moved * moved).sum(axis=1)).max())
+
+  def physical_gradient(self):
+    """The gradient of the physical target (the augmented-Lagrangian
+    gradient removed from the q block).
+
+    Returns
+    -------
+    numpy.ndarray
+      Length 4 n_atoms + n_vars, in the order of x.
+    """
+    g = np.array(self.g)
+    g[4 * self.n:] -= self.g_al
+    return g
+
+  def snapshot(self):
+    """The state to return to when a trial is rejected.
+
+    Returns
+    -------
+    dict
+      x, g : flex.double copies; f_calc : the fmodel's f_calc array
+      (copy), so that the restored fmodel carries the phases of x; g_al :
+      numpy.ndarray; the pieces of PIECES.
+    """
+    snap = dict(x=self.x.deep_copy(), g=self.g.deep_copy(),
+                f_calc=self.fmodel.f_calc().deep_copy(),
+                g_al=self.g_al.copy())
+    for name in PIECES:
+      snap[name] = getattr(self, name)
+    return snap
+
+  def restore(self, snap):
+    """Return to a snapshot without an evaluation: the scatterers take the
+    snapshot's x, the fmodel its f_calc, and the target, gradient and
+    pieces are copied back.
+
+    Parameters
+    ----------
+    snap : dict
+      snapshot() output.
+    """
+    self.x = snap["x"].deep_copy()
+    xa = np.array(self.x)
+    n = self.n
+    xrs = self.fmodel.xray_structure
+    xrs.set_sites_cart(flex.vec3_double(flex.double(xa[:3 * n])))
+    xrs.set_u_iso(values=flex.double(xa[3 * n:4 * n]))
+    occ = np.array(xrs.scatterers().extract_occupancies())
+    xrs.set_occupancies(
+      flex.double(OG.expand(xa[4 * n:], self.var.members, occ)))
+    self.fmodel.update(f_calc=snap["f_calc"])
+    self.g = snap["g"].deep_copy()
+    self.g_al = snap["g_al"].copy()
+    for name in PIECES:
+      setattr(self, name, snap[name])
+
+
+def freeze_restraint_pairs(grm, xrs):
+  """Rebuild the geometry manager's pair lists at the current sites with
+  cctbx's default buffer and hold them until the next call.
+
+  cctbx rebuilds the nonbonded proxies and the plain pair table (the
+  isotropic ADP restraint's pairs) when the atoms have moved more than
+  the manager's effective buffer since the last rebuild. The rebuild here
+  uses NONBONDED_BUFFER, cctbx's default, so the lists and the restraint
+  count that normalises the geometry term are the production ones at
+  these sites; the effective buffer is then set to NO_REBUILD, so no
+  later evaluation rebuilds them, whatever the move. The buffer is a
+  margin on the pair distance, so the lists are complete while every atom
+  is within half of it (COVERAGE) of these sites. The ADP
+  restraint's own distance filter is switched off by the caller
+  (FROZEN_SPHERE), so its pairs are the table.
+
+  Parameters
+  ----------
+  grm : cctbx.geometry_restraints.manager.manager
+  xrs : cctbx.xray.structure
+  """
+  grm.nonbonded_buffer = NONBONDED_BUFFER
+  grm.effective_nonbonded_buffer = -1.0
+  grm.pair_proxies(sites_cart=xrs.sites_cart())
+  grm.effective_nonbonded_buffer = NO_REBUILD
 
 
 # -------------------------------------------------------------- matrices
@@ -420,7 +627,8 @@ class matrices(object):
     self.checked = False
 
   def build(self, need_full):
-    """Assemble the matrices.
+    """Assemble the matrices. When the target carries a trace, the build
+    is counted and timed there (n_matrix, matrix_time).
 
     Parameters
     ----------
@@ -439,6 +647,7 @@ class matrices(object):
       entries only, an atom with its own unit-occupancy column, placed
       at its variable; sum_err: the structure-factor consistency error.
     """
+    t0 = time.time()
     c = self.calc; var = c.var
     xrs = c.fmodel.xray_structure
     n = c.n; uc = xrs.unit_cell()
@@ -488,7 +697,9 @@ class matrices(object):
       g_ref = np.array(e.gradients.as_double())
       rel_g = np.linalg.norm(gg - g_ref) / np.linalg.norm(g_ref)
       ga_ref = np.array(ea.gradients)
-      rel_a = np.linalg.norm(ga / N_a - ga_ref) / np.linalg.norm(ga_ref)
+      rel_a = np.linalg.norm(ga / N_a - ga_ref)
+      if np.linalg.norm(ga_ref) > 0:      # zero when all B are equal
+        rel_a /= np.linalg.norm(ga_ref)
       print("    check: geometry gradient (assembled/cctbx) rel. diff %.1e, "
             "N_r %d; ADP restraint gradient rel. diff %.1e, pairs %d, cctbx "
             "count %d; sum_j F_j vs k_model F_calc rel. %.1e" % (
@@ -496,6 +707,9 @@ class matrices(object):
       assert rel_g < 1e-6, rel_g
       assert err < 1e-3, err
       self.checked = True
+    if c.trace is not None:
+      c.trace.n_matrix += 1
+      c.trace.matrix_time += time.time() - t0
     return out
 
 
@@ -633,9 +847,1421 @@ def joint_matrix(mats, wx, w_adp, Hal, var, full, qq="full", xq="full",
   -------
   numpy.ndarray, shape (4 n_atoms + n_vars,) squared, symmetric
   """
+  return joint_from_data(mats, wx, w_adp, Hal, var,
+                         data_matrix(mats, var, full, qq, xq, uq))
+
+
+def joint_from_data(mats, wx, w_adp, Hal, var, D):
+  """Restraints + wx * D + w_adp * ADP restraint pairs + constraint
+  Hessian for a data matrix D of any form, in block order (sites | u | q).
+
+  Parameters
+  ----------
+  mats : dict
+    matrices.build output.
+  wx, w_adp : float
+  Hal : numpy.ndarray, shape (n_vars, n_vars)
+  var : occupancy_variables
+  D : numpy.ndarray
+    The unweighted data matrix, shape (4 n_atoms + n_vars,) squared; not
+    modified.
+
+  Returns
+  -------
+  numpy.ndarray, the shape of D
+  """
   n = var.n_atoms
-  A = wx * data_matrix(mats, var, full, qq, xq, uq)
+  A = wx * D
   A[:3 * n, :3 * n] += mats["Hg"]
   A[3 * n:4 * n, 3 * n:4 * n] += w_adp * mats["Ha"]
   A[4 * n:, 4 * n:] += Hal
   return A
+
+
+# ------------------------------------------------------------ partition
+
+def partition_sets(var):
+  """The variable sets of the principal-block partition.
+
+  One set per constraint group (the atoms of all its conformers with the
+  group's variables), one per water (the atom with its variable), one
+  per remaining atom (no variable). Every atom and every variable is in
+  exactly one set.
+
+  Parameters
+  ----------
+  var : occupancy_variables
+
+  Returns
+  -------
+  list of (list of int, list of int)
+    (atoms, variables) per set.
+  """
+  sets = []
+  in_group = set()
+  for grp in var.group_vars:
+    atoms = []
+    for v in grp:
+      in_group.add(v)
+      for i in var.members[v]:
+        if i not in atoms:
+          atoms.append(i)
+    sets.append((sorted(atoms), list(grp)))
+  for v, atoms in enumerate(var.members):
+    if v not in in_group:
+      sets.append((list(atoms), [v]))
+  assigned = set()
+  for atoms, vs in sets:
+    assigned.update(atoms)
+  for i in range(var.n_atoms):
+    if i not in assigned:
+      sets.append(([i], []))
+  return sets
+
+
+def partition_indices(sets, n):
+  """The index sets in (sites | u | q) of partition_sets' output.
+
+  Parameters
+  ----------
+  sets : list of (list of int, list of int)
+  n : int
+    The number of atoms.
+
+  Returns
+  -------
+  list of list of int
+  """
+  out = []
+  for atoms, vs in sets:
+    rows = []
+    for i in atoms:
+      rows += [3 * i, 3 * i + 1, 3 * i + 2, 3 * n + i]
+    rows += [4 * n + k for k in vs]
+    out.append(rows)
+  return out
+
+
+def partition_matrix(mats, var):
+  """The block-diagonal partition of the full data Gauss-Newton matrix
+  over partition_sets: a direct sum of principal submatrices, positive
+  semidefinite by construction, with the x-q and u-q coupling kept inside
+  each group and each water. It can remain singular, but it need not keep
+  the null directions of the full matrix that cancel across the blocks.
+  The restraint and constraint matrices are added unpartitioned by
+  joint_from_data.
+
+  Parameters
+  ----------
+  mats : dict
+    matrices.build output with the full x-u parts.
+  var : occupancy_variables
+
+  Returns
+  -------
+  numpy.ndarray, shape (4 n_atoms + n_vars,) squared
+  """
+  D = data_matrix(mats, var, full=True)
+  return JS.apply_partition(
+    D, partition_indices(partition_sets(var), var.n_atoms))
+
+
+def form_names():
+  """The names data_form accepts.
+
+  Returns
+  -------
+  list of str
+    "full", "partition" and "<xu>/<qq>/<mixed>" with xu in full | blocks,
+    qq in Q_LEVELS and mixed (both x-q and u-q) in COUPLING_LEVELS.
+  """
+  names = ["full", "partition"]
+  for xu in ("full", "blocks"):
+    for qq in Q_LEVELS:
+      for mixed in COUPLING_LEVELS:
+        names.append("%s/%s/%s" % (xu, qq, mixed))
+  return names
+
+
+def form_needs_full(name):
+  """Whether a form needs the full x-u data matrices of matrices.build.
+
+  Parameters
+  ----------
+  name : str
+
+  Returns
+  -------
+  bool
+  """
+  return name in ("full", "partition") or name.startswith("full/")
+
+
+def data_form(mats, var, name):
+  """The unweighted data matrix of a named form.
+
+  Parameters
+  ----------
+  mats : dict
+    matrices.build output (with the full x-u parts when form_needs_full).
+  var : occupancy_variables
+  name : str
+    See form_names.
+
+  Returns
+  -------
+  numpy.ndarray, shape (4 n_atoms + n_vars,) squared
+  """
+  if name == "full":
+    return data_matrix(mats, var, full=True)
+  if name == "partition":
+    return partition_matrix(mats, var)
+  xu, qq, mixed = name.split("/")
+  assert xu in ("full", "blocks"), name
+  return data_matrix(mats, var, full=(xu == "full"), qq=qq, xq=mixed,
+                     uq=mixed)
+
+
+# ---------------------------------------------------- shifts and blocks
+
+def shift_limits(n, n_vars):
+  """The largest shift per variable in one trial (section 3.3 of the
+  plan), also the characteristic shift of the inner measure.
+
+  Parameters
+  ----------
+  n, n_vars : int
+
+  Returns
+  -------
+  numpy.ndarray, length 4 n + n_vars
+    CLIP_X per coordinate, CLIP_U per u_iso, CLIP_Q per variable.
+  """
+  return np.concatenate([np.full(3 * n, CLIP_X), np.full(n, CLIP_U),
+                         np.full(n_vars, CLIP_Q)])
+
+
+def joint_shift_projector(xrs, n_vars):
+  """Stage 4's origin-shift projector on (sites | u) extended by zero
+  occupancy components: the allowed origin shifts act on the coordinate
+  block only.
+
+  Parameters
+  ----------
+  xrs : cctbx.xray.structure
+  n_vars : int
+
+  Returns
+  -------
+  callable
+    On vectors of length 4 n_atoms + n_vars.
+  """
+  p4 = RT.shift_projector(xrs, joint=True)
+  n4 = 4 * xrs.scatterers().size()
+  def proj(v):
+    out = np.array(v, dtype=float)
+    out[:n4] = p4(out[:n4])
+    return out
+  return proj
+
+
+def block_projector(proj, indices, size):
+  """The projector restricted to a block: the block vector is embedded
+  with zeros elsewhere, projected and read back.
+
+  Parameters
+  ----------
+  proj : callable
+    joint_shift_projector output.
+  indices : sequence of int
+  size : int
+    4 n_atoms + n_vars.
+
+  Returns
+  -------
+  callable
+  """
+  idx = np.array(indices, dtype=int)
+  def p(v):
+    full = np.zeros(size)
+    full[idx] = v
+    return proj(full)[idx]
+  return p
+
+
+def block_indices(block, n, n_vars):
+  """The indices of a schedule block in (sites | u | q).
+
+  Parameters
+  ----------
+  block : str
+    "x", "u", "q", "xu" or "xuq".
+  n, n_vars : int
+
+  Returns
+  -------
+  list of int
+  """
+  ranges = dict(x=(0, 3 * n), u=(3 * n, 4 * n),
+                q=(4 * n, 4 * n + n_vars), xu=(0, 4 * n),
+                xuq=(0, 4 * n + n_vars))
+  lo, hi = ranges[block]
+  return list(range(lo, hi))
+
+
+class block_calculator(object):
+  """A target restricted to a subset of its variables, the others held
+  at their current values: the calculator a schedule block hands to a
+  solver. Evaluations go to the inner target and its trace.
+
+  Parameters
+  ----------
+  inner : target
+  indices : sequence of int
+    The block's variables in the inner x.
+
+  Attributes
+  ----------
+  x, lower_bound, upper_bound : flex.double
+    The block's values and box.
+  bound_flags : flex.int
+  """
+
+  def __init__(self, inner, indices):
+    self.inner = inner
+    self.idx = np.array(indices, dtype=int)
+    self.lower_bound = flex.double(np.array(inner.lower_bound)[self.idx])
+    self.upper_bound = flex.double(np.array(inner.upper_bound)[self.idx])
+    self.bound_flags = flex.int(len(self.idx), 2)
+    self.x = flex.double(np.array(inner.x)[self.idx])
+
+  def update(self, x):
+    """Set the block and evaluate the inner target.
+
+    Parameters
+    ----------
+    x : flex.double
+    """
+    self.x = x
+    full = np.array(self.inner.x)
+    full[self.idx] = np.array(x)
+    self.inner.update(flex.double(full))
+
+  def target(self):
+    """The inner target.
+
+    Returns
+    -------
+    float
+    """
+    return self.inner.target()
+
+  def gradients(self):
+    """The inner gradient on the block.
+
+    Returns
+    -------
+    flex.double
+    """
+    return flex.double(np.array(self.inner.gradients())[self.idx])
+
+  def snapshot(self):
+    """The inner target's snapshot.
+
+    Returns
+    -------
+    dict
+      target.snapshot() output.
+    """
+    return self.inner.snapshot()
+
+  def restore(self, snap):
+    """Restore the inner target and re-read the block.
+
+    Parameters
+    ----------
+    snap : dict
+    """
+    self.inner.restore(snap)
+    self.x = flex.double(np.array(self.inner.x)[self.idx])
+
+
+# -------------------------------------------------------------- measures
+
+def inner_measures(calc):
+  """The inner stopping measure per block of the augmented gradient.
+
+  Parameters
+  ----------
+  calc : target
+
+  Returns
+  -------
+  dict
+    "x", "u", "q" : float (joint_solvers.inner_measure).
+  """
+  n, nv = calc.n, calc.var.n_vars
+  x = np.array(calc.x); g = np.array(calc.gradients())
+  lo = np.array(calc.lower_bound); up = np.array(calc.upper_bound)
+  limits = shift_limits(n, nv)
+  out = {}
+  for block in ("x", "u", "q"):
+    idx = block_indices(block, n, nv)
+    out[block] = JS.inner_measure(x[idx], g[idx], lo[idx], up[idx],
+                                  limits[idx])
+  return out
+
+
+def outer_measures(calc):
+  """The outer measures at the current point: group feasibility and the
+  constrained stationarity of the physical occupancy gradient, with the
+  box-projected site and u measures of the physical objective.
+
+  Parameters
+  ----------
+  calc : target
+
+  Returns
+  -------
+  dict
+    residual_max, q_stationarity, x_measure, u_measure : float.
+  """
+  n, nv = calc.n, calc.var.n_vars
+  g = calc.physical_gradient()
+  x = np.array(calc.x)
+  lo = np.array(calc.lower_bound); up = np.array(calc.upper_bound)
+  limits = shift_limits(n, nv)
+  out = {}
+  for block, key in (("x", "x_measure"), ("u", "u_measure")):
+    idx = block_indices(block, n, nv)
+    out[key] = JS.inner_measure(x[idx], g[idx], lo[idx], up[idx],
+                                limits[idx])
+  q = JS.outer_measure(calc.q(), g[4 * n:], calc.al, calc.var.lower,
+                       calc.var.upper)
+  out["residual_max"] = q["residual_max"]
+  out["q_stationarity"] = q["stationarity"]
+  return out
+
+
+def outer_converged(m):
+  """Whether the outer measures pass the stated tolerances.
+
+  Parameters
+  ----------
+  m : dict
+    outer_measures output.
+
+  Returns
+  -------
+  bool
+  """
+  return (m["residual_max"] < FEASIBILITY_TOL and
+          m["q_stationarity"] < OUTER_TOL and
+          m["x_measure"] < INNER_TOL and m["u_measure"] < INNER_TOL)
+
+
+def final_repair(calc):
+  """The final projection of the occupancy variables onto box and group
+  sums (occ_groups.project), a separate step after the inner solves:
+  the target and the outer measures are recomputed and reported next to
+  the pre-repair values, so that the repair conceals no unconverged run.
+
+  Parameters
+  ----------
+  calc : target
+
+  Returns
+  -------
+  dict
+    before, after : dict, outer_measures plus t_phys and t;
+    correction : float, the largest change of a variable; taus : list of
+    float, the shift per group.
+  """
+  before = outer_measures(calc)
+  before["t_phys"] = calc.t_phys; before["t"] = calc.t
+  q = calc.q()
+  q_new, info = OG.project(q, calc.var.group_vars, calc.var.lower,
+                           calc.var.upper)
+  x = np.array(calc.x)
+  x[4 * calc.n:] = q_new
+  calc.update(flex.double(x))
+  after = outer_measures(calc)
+  after["t_phys"] = calc.t_phys; after["t"] = calc.t
+  return dict(before=before, after=after,
+              correction=float(np.abs(q_new - q).max()) if len(q) else 0.0,
+              taus=[float(i["tau"]) for i in info])
+
+
+def ensure_refinement_flags(model):
+  """Phenix's weight rule reads the model's refinement flags; stage 4's
+  setup sets them and a bare model (the regression fixture) has none.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  """
+  if model.refinement_flags is None:
+    rf = mmtbx.refinement.refinement_flags.manager(
+      individual_sites=True, individual_adp=True,
+      sites_individual=flex.bool(model.size(), True),
+      adp_individual_iso=flex.bool(model.size(), True))
+    model.set_refinement_flags(flags=rf)
+
+
+def initial_target(model, fmodel, var, wx, w_adp, log, kappa=KAPPA,
+                   trace=None):
+  """The target at the common start with the augmented Lagrangian's
+  penalties set from it: mu_0 = kappa tr(K_gg) / m_g with K = wx P^T H P
+  of the full reduced q block (occ_groups.initial_mu), lambda = 0.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  wx, w_adp : float
+  log : file-like
+  kappa : float
+  trace : restrained_trials.trace or None
+    Set on the target before anything is evaluated or built, so that the
+    penalty's matrix build and the first evaluations are counted.
+
+  Returns
+  -------
+  al : occ_groups.augmented_lagrangian
+  calc : target
+  """
+  n_g = len(var.group_vars)
+  al = OG.augmented_lagrangian(var.group_vars, var.n_vars, mu=np.ones(n_g))
+  calc = target(model, fmodel, wx, w_adp, var, al)
+  calc.trace = trace
+  if trace is not None:
+    trace.n_eval += 1
+    trace.record(target=calc.t)
+  if n_g:
+    mats = matrices(calc, log).build(need_full=False)
+    al.mu = OG.initial_mu(wx * mats["Hq"], var.group_vars, kappa)
+    calc.update(calc.x)
+  return al, calc
+
+
+# ------------------------------------------------------ caches and starts
+
+def provenance(fmodel, var, settings=None):
+  """What a cached reference or start must match to be used.
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  settings : dict or None
+    Added to the stored settings.
+
+  Returns
+  -------
+  dict
+    n_atoms, members, group_vars, lower, upper, units, n_reflections,
+    n_free, free_hash (sha1 of the free flags), target_name, settings
+    (the objective's and solvers' constants).
+  """
+  flags = fmodel.r_free_flags().data()
+  digest = hashlib.sha1(np.array(flags, dtype=np.uint8).tobytes()).hexdigest()
+  prov = dict(
+    n_atoms=var.n_atoms, members=[list(m) for m in var.members],
+    group_vars=[list(g) for g in var.group_vars],
+    lower=[float(v) for v in var.lower], upper=[float(v) for v in var.upper],
+    units="sites_cart A; B A^2 stored, u_iso internal; q",
+    n_reflections=fmodel.f_obs().size(), n_free=flags.count(True),
+    free_hash=digest, target_name=fmodel.target_name,
+    settings=dict(q_min=OG.Q_MIN, q_max=OG.Q_MAX, kappa=KAPPA,
+                  inner_tol=INNER_TOL, outer_tol=OUTER_TOL,
+                  feasibility_tol=FEASIBILITY_TOL, max_xyz_shift=MAX_XYZ_SHIFT,
+                  b_min=B_MIN, b_max=B_MAX, clip_x=CLIP_X,
+                  clip_u_b=CLIP_U * EIGHT_PI_SQ, clip_q=CLIP_Q,
+                  q_shake=Q_SHAKE, shake_sites=RT.SHAKE_SITES,
+                  shake_b=RT.SHAKE_B, infeasible_seed=INFEASIBLE_SEED,
+                  pair_policy="lists rebuilt at construction with cctbx's "
+                  "default buffer and held; ADP pairs the plain pair table "
+                  "with live weights", nonbonded_buffer=NONBONDED_BUFFER,
+                  coverage=COVERAGE, frozen_sphere=FROZEN_SPHERE))
+  if settings:
+    prov["settings"].update(settings)
+  return prov
+
+
+def _json_default(obj):
+  """json.dump's conversion of numpy scalars and arrays."""
+  if isinstance(obj, np.ndarray):
+    return obj.tolist()
+  if isinstance(obj, np.integer):
+    return int(obj)
+  if isinstance(obj, np.bool_):
+    return bool(obj)
+  return float(obj)
+
+
+def save_cached(path, key, entry, prov):
+  """Store an entry under a key with its provenance.
+
+  Parameters
+  ----------
+  path : str
+    A JSON file holding a dict of key -> {provenance, entry}; created
+    or updated.
+  key : str
+  entry : JSON-serialisable
+  prov : dict
+    provenance output.
+  """
+  cache = {}
+  if os.path.exists(path):
+    with open(path) as f:
+      cache = json.load(f)
+  cache[key] = dict(provenance=prov, entry=entry)
+  with open(path, "w") as f:
+    json.dump(cache, f, default=_json_default)
+
+
+def load_cached(path, key, prov):
+  """The entry stored under a key, if its provenance matches.
+
+  Parameters
+  ----------
+  path, key : str
+  prov : dict
+
+  Returns
+  -------
+  The entry, or None when the file, the key or the provenance does not
+  match.
+  """
+  if not os.path.exists(path):
+    return None
+  with open(path) as f:
+    cache = json.load(f)
+  if key not in cache:
+    return None
+  if cache[key]["provenance"] != json.loads(json.dumps(prov,
+                                                      default=_json_default)):
+    return None
+  return cache[key]["entry"]
+
+
+def set_structure(model, fmodel, var, sites, u, q):
+  """Set sites_cart (A), u_iso (A^2) and the occupancy variables, update
+  f_calc, f_mask and all scales: the common initialisation of every
+  restored start.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  sites : array-like, shape (n_atoms, 3)
+  u : array-like, length n_atoms
+  q : array-like, length n_vars
+  """
+  xrs = fmodel.xray_structure
+  xrs.set_sites_cart(flex.vec3_double(
+    flex.double(np.asarray(sites, dtype=float).ravel())))
+  xrs.set_u_iso(values=flex.double(np.asarray(u, dtype=float)))
+  occ = np.array(xrs.scatterers().extract_occupancies())
+  xrs.set_occupancies(flex.double(OG.expand(np.asarray(q, dtype=float),
+                                            var.members, occ)))
+  RT.sync_model(model, fmodel)
+  fmodel.update_xray_structure(update_f_calc=True, update_f_mask=True)
+  fmodel.update_all_scales(remove_outliers=False, log=null_out())
+
+
+def current_state(fmodel, var):
+  """The current structure as lists.
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+
+  Returns
+  -------
+  dict
+    sites : list of [x, y, z] in A per atom; b : list of B in A^2 per
+    atom; q : list of the occupancy variables.
+  """
+  xrs = fmodel.xray_structure
+  q = OG.reduce_values(np.array(xrs.scatterers().extract_occupancies()),
+                       var.members)
+  return dict(sites=np.array(xrs.sites_cart()).tolist(),
+              b=(np.array(xrs.extract_u_iso_or_u_equiv()) *
+                 EIGHT_PI_SQ).tolist(),
+              q=q.tolist())
+
+
+def restore_start(model, fmodel, var, start):
+  """Put the structure at a saved start and run the common scale
+  initialisation.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  start : dict
+    sites, b, q as make_starts saves them.
+  """
+  set_structure(model, fmodel, var, start["sites"],
+                np.array(start["b"]) / EIGHT_PI_SQ, start["q"])
+
+
+def make_starts(model, fmodel, var, seeds, infeasible_sums=(),
+                infeasible_seed=INFEASIBLE_SEED):
+  """The saved starts from the current (deposited) structure: the stage-4
+  shake of sites and B plus a feasible occupancy perturbation
+  (occ_groups.perturb_feasible, amount Q_SHAKE) per seed, and one
+  infeasible start per requested group sum (perturb_infeasible) with the
+  shake of infeasible_seed. The structure is returned to its state.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  seeds : sequence of int
+  infeasible_sums : sequence of float
+    Group sums of the infeasible family (3jqh in the plan); needs groups.
+  infeasible_seed : int
+
+  Returns
+  -------
+  list of dict
+    seed, family ("feasible" or "infeasible_<sum>"), sum, sites, b, q.
+  """
+  dep = current_state(fmodel, var)
+  q0 = np.array(dep["q"])
+  starts = []
+  def shaken(seed):
+    RT.shake_in_place(model, fmodel, seed)
+    return np.random.RandomState(seed)
+  def back():
+    set_structure(model, fmodel, var, dep["sites"],
+                  np.array(dep["b"]) / EIGHT_PI_SQ, dep["q"])
+  for seed in seeds:
+    rng = shaken(seed)
+    q = OG.perturb_feasible(q0, var.group_vars, var.lower, var.upper,
+                            Q_SHAKE, rng)
+    st = current_state(fmodel, var)
+    st.update(seed=seed, family="feasible", sum=1.0, q=q.tolist())
+    starts.append(st)
+    back()
+  for total in infeasible_sums:
+    assert var.group_vars, "the infeasible family needs constraint groups"
+    rng = shaken(infeasible_seed)
+    q = OG.perturb_infeasible(q0, var.group_vars, var.lower, var.upper,
+                              Q_SHAKE, total, rng)
+    st = current_state(fmodel, var)
+    st.update(seed=infeasible_seed, family="infeasible_%g" % total,
+              sum=total, q=q.tolist())
+    starts.append(st)
+    back()
+  return starts
+
+
+def starts_for(model, fmodel, var, seeds, infeasible_sums, path, key, prov):
+  """The requested starts from the cache, identified by (seed, family);
+  the missing ones are generated and added to the cache.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  seeds : sequence of int
+    The feasible starts wanted.
+  infeasible_sums : sequence of float
+    The infeasible starts wanted (seed INFEASIBLE_SEED).
+  path, key : str
+    The cache file and the structure's key in it.
+  prov : dict
+    provenance output; a cache that does not match it is not used.
+
+  Returns
+  -------
+  list of dict
+    make_starts entries in the requested order: the feasible start of
+    each seed, then the infeasible start of each sum.
+  """
+  cached = load_cached(path, key, prov)
+  if cached is None:
+    cached = []
+  wanted = [(seed, "feasible") for seed in seeds]
+  wanted += [(INFEASIBLE_SEED, "infeasible_%g" % total)
+             for total in infeasible_sums]
+  have = {}
+  for st in cached:
+    have[(st["seed"], st["family"])] = st
+  missing_seeds = [seed for seed in seeds if (seed, "feasible") not in have]
+  missing_sums = [total for total in infeasible_sums
+                  if (INFEASIBLE_SEED, "infeasible_%g" % total) not in have]
+  if missing_seeds or missing_sums:
+    new = make_starts(model, fmodel, var, missing_seeds, missing_sums)
+    cached = cached + new
+    save_cached(path, key, cached, prov)
+    for st in new:
+      have[(st["seed"], st["family"])] = st
+  return [have[k] for k in wanted]
+
+
+# --------------------------------------------------------------- metrics
+
+def q_metrics(q, q_ref, var, tol=1.e-8):
+  """Occupancy metrics against the reference.
+
+  Parameters
+  ----------
+  q, q_ref : numpy.ndarray, length n_vars
+  var : occupancy_variables
+  tol : float
+    A variable within tol of a bound counts as on it.
+
+  Returns
+  -------
+  dict
+    q_rms_water, q_rms_conf : float, RMS differences from the reference
+    over the water and the conformer variables (zero when there are
+    none); n_at_lower, n_at_upper : int, the bound activity;
+    residual_max : float, the largest |sum q - 1| over the groups.
+  """
+  conf = []
+  for grp in var.group_vars:
+    conf += list(grp)
+  water = [v for v in range(var.n_vars) if v not in conf]
+  d = np.asarray(q, dtype=float) - np.asarray(q_ref, dtype=float)
+  sums = OG.group_sums(q, var.group_vars)
+  return dict(
+    q_rms_water=RT.rms(d[water]) if water else 0.0,
+    q_rms_conf=RT.rms(d[conf]) if conf else 0.0,
+    n_at_lower=int(np.sum(q <= var.lower + tol)),
+    n_at_upper=int(np.sum(q >= var.upper - tol)),
+    residual_max=float(np.abs(sums - 1.0).max()) if len(sums) else 0.0)
+
+
+def qb_correlation(dq, db):
+  """Pearson correlation of the occupancy and B shifts over the atoms
+  carrying a variable; zero when either has no variance.
+
+  Parameters
+  ----------
+  dq, db : numpy.ndarray, same length
+
+  Returns
+  -------
+  float
+  """
+  dq = np.asarray(dq, dtype=float) - np.mean(dq)
+  db = np.asarray(db, dtype=float) - np.mean(db)
+  nq = math.sqrt(float(dq @ dq)); nb = math.sqrt(float(db @ db))
+  if nq == 0.0 or nb == 0.0:
+    return 0.0
+  return float(dq @ db) / (nq * nb)
+
+
+# ------------------------------------------------------------- reference
+
+def lbfgsb_block(calc, block, budget, factr=None):
+  """L-BFGS-B on one block of the target within an evaluation budget;
+  converged means the inner measure of the block afterwards, never the
+  line search's stop.
+
+  Parameters
+  ----------
+  calc : target
+  block : str
+    See block_indices.
+  budget : int
+    joint_solvers.run_lbfgsb's evaluation budget.
+  factr : float or None
+    joint_solvers.run_lbfgsb's stopping parameter.
+
+  Returns
+  -------
+  dict
+    block; status "lbfgsb" (the solver); stop, task, error, n_calls :
+    run_lbfgsb's status, task string, error and evaluations; measure :
+    float; converged : bool.
+  """
+  n, nv = calc.n, calc.var.n_vars
+  idx = block_indices(block, n, nv)
+  bc = block_calculator(calc, idx)
+  res = JS.run_lbfgsb(bc, budget, factr=factr)
+  m = JS.inner_measure(np.array(bc.x), np.array(bc.gradients()),
+                       np.array(bc.lower_bound), np.array(bc.upper_bound),
+                       shift_limits(n, nv)[idx])
+  return dict(block=block, status="lbfgsb", stop=res["status"],
+              task=res["task"], error=res["error"], n_calls=res["n_calls"],
+              measure=m, converged=bool(m < INNER_TOL))
+
+
+def reference_status(before, after):
+  """The reference's status from the outer measures before and after the
+  final repair: converged only when both pass outer_converged.
+
+  Parameters
+  ----------
+  before, after : dict
+    outer_measures output.
+
+  Returns
+  -------
+  status : str
+    "converged" or "nonconverged".
+  reason : str or None
+    Which test failed.
+  """
+  if not outer_converged(before):
+    return "nonconverged", "measures before the repair outside tolerance"
+  if not outer_converged(after):
+    return "nonconverged", "measures after the repair outside tolerance"
+  return "converged", None
+
+
+def reference_solve(model, fmodel, var, log,
+                    max_macro_cycles=REF_MACRO_CYCLES_MAX,
+                    lbfgs_iterations=LBFGS_ITERATIONS,
+                    polish_cycles=REF_POLISH_CYCLES, kappa=KAPPA):
+  """The reference solution: from the current model, with Phenix's
+  weights estimated once there and held fixed (the estimate is
+  randomised and the objective must not move between macro-cycles),
+  macro-cycles of the baseline's L-BFGS-B passes over the x, u and q
+  blocks of the augmented target, each followed, while the outer test
+  fails, by a polish of joint damped Gauss-Newton cycles with the full
+  matrix (the x-u-q coupling that the block passes crawl along); the
+  multiplier update of occ_groups, the scales and alpha, beta between
+  the macro-cycles; until the outer measures pass at a point within
+  COVERAGE of the sites the macro-cycle's pair lists were built at (so
+  that the objective tested is the production one there), then
+  the final repair with the measures repeated. Not ground truth: a
+  stationary point of the fixed objective, certified by the gradient
+  tests, not by the matrix.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  log : file-like
+  max_macro_cycles : int
+    The budget; a solve that reaches it is reported nonconverged.
+  lbfgs_iterations : int
+    Per block and macro-cycle.
+  polish_cycles : int
+    Damped Gauss-Newton cycles per macro-cycle; zero for the block passes
+    alone.
+  kappa : float
+
+  Returns
+  -------
+  dict
+    status "converged" | "nonconverged" (reference_status: the measures
+    before and after the repair); reason : str or None; macro_cycles,
+    n_eval : int; wx, wxu : the fixed weights; history : one dict per
+    macro-cycle (n_eval, r_work, the outer measures, the polish status,
+    pair_beyond_coverage, within_coverage);
+    polish_counts : joint_solvers.diagnostics counts; measures_before,
+    measures_after : outer_measures plus t_phys and t, before and after
+    the repair; correction : float; sites, b (A^2), q, lam, mu : lists;
+    r_work, r_free : float.
+  """
+  ensure_refinement_flags(model)
+  xrs = fmodel.xray_structure
+  n, nv = var.n_atoms, var.n_vars
+  al = None
+  c_prev = np.zeros(len(var.group_vars))
+  n_eval = 0; n_mc = 0
+  wx, wxu = RT.phenix_weights(model, fmodel)
+  w_adp = wx / wxu
+  state = {}; diag = JS.diagnostics(); history = []
+  proj = joint_shift_projector(xrs, nv); limits = shift_limits(n, nv)
+  for mc in range(max_macro_cycles):
+    n_mc = mc + 1
+    if al is None:
+      al, calc = initial_target(model, fmodel, var, wx, w_adp, log, kappa)
+    else:
+      calc = target(model, fmodel, wx, w_adp, var, al)
+    for block in ("x", "u", "q"):
+      lbfgsb_block(calc, block, lbfgs_iterations)
+    m = outer_measures(calc)
+    polish = None
+    if polish_cycles and not outer_converged(m):
+      mb = matrices(calc, log)
+      def build():
+        mats = mb.build(need_full=True)
+        return joint_from_data(mats, wx, w_adp, al.hessian(calc.q()), var,
+                               data_form(mats, var, "full"))
+      polish = JS.damped_cycles(calc, build, limits, proj, state, diag,
+                                polish_cycles, 10 ** 9)
+      m = outer_measures(calc)
+    n_eval += calc.n_eval
+    within = calc.max_displacement() <= COVERAGE
+    row = dict(mc=n_mc, n_eval=n_eval, r_work=fmodel.r_work(),
+               polish=None if polish is None else polish["status"],
+               pair_beyond_coverage=calc.beyond_coverage,
+               within_coverage=within)
+    row.update(m)
+    history.append(row)
+    print("  reference mc %d: n_eval %d r_work %.4f x %.1e u %.1e q %.1e "
+          "c %.1e%s%s" % (n_mc, n_eval, fmodel.r_work(), m["x_measure"],
+                          m["u_measure"], m["q_stationarity"],
+                          m["residual_max"], "" if polish is None else
+                          " polish %s (%d accepted)" % (
+                            polish["status"], polish["n_accepted"]),
+                          "" if within else "; moved beyond the coverage"),
+          file=log)
+    if outer_converged(m) and within:
+      break
+    if mc + 1 < max_macro_cycles:
+      c_prev = al.update(calc.q(), c_prev)
+      RT.sync_model(model, fmodel)
+      fmodel.update_all_scales(remove_outliers=False, log=null_out())
+  repair = final_repair(calc)
+  n_eval += 1
+  RT.sync_model(model, fmodel)
+  status, reason = reference_status(repair["before"], repair["after"])
+  if status == "converged" and not history[-1]["within_coverage"]:
+    status, reason = "nonconverged", ("budget of %d macro-cycles: the point "
+                                      "moved beyond the coverage radius" %
+                                      max_macro_cycles)
+  elif status != "converged" and not outer_converged(repair["before"]):
+    reason = "budget of %d macro-cycles: %s" % (max_macro_cycles, reason)
+  out = dict(status=status, reason=reason, macro_cycles=n_mc, n_eval=n_eval,
+             wx=wx, wxu=wxu, history=history, polish_counts=diag.counts,
+             measures_before=repair["before"], measures_after=repair["after"],
+             correction=repair["correction"], r_work=fmodel.r_work(),
+             r_free=fmodel.r_free(), lam=al.lam.tolist(), mu=al.mu.tolist())
+  out.update(current_state(fmodel, var))
+  return out
+
+
+def reference(name, pdb, mtz, log, path):
+  """The cached reference of a structure, computed when the cache has no
+  entry whose provenance matches.
+
+  Parameters
+  ----------
+  name, pdb, mtz : str
+    A small_set.CASES entry.
+  log : file-like
+  path : str
+    The cache file.
+
+  Returns
+  -------
+  ref : dict
+    reference_solve output. A nonconverged entry is returned with its
+    status and reported; run_cell then records the status and leaves the
+    metrics against the reference out.
+  prov : dict
+  """
+  model, fmodel = RT.setup(name, pdb, mtz)
+  var = occupancy_variables(model)
+  prov = provenance(fmodel, var, dict(
+    pdb=pdb, mtz=mtz, lbfgs_iterations=LBFGS_ITERATIONS,
+    ref_polish_cycles=REF_POLISH_CYCLES,
+    ref_macro_cycles_max=REF_MACRO_CYCLES_MAX))
+  ref = load_cached(path, name, prov)
+  if ref is None:
+    print("  %s: computing the reference" % name, file=log)
+    ref = reference_solve(model, fmodel, var, log)
+    save_cached(path, name, ref, prov)
+  if ref["status"] != "converged":
+    print("  %s: the reference is NOT converged (%d macro-cycles; %s): the "
+          "cells run without the metrics against the reference" % (
+            name, ref["macro_cycles"], ref["reason"]), file=log)
+  return ref, prov
+
+
+def blank_reference_metrics(row):
+  """Remove the metrics against the reference from a trace row (a
+  reference that is not converged must not be compared with).
+
+  Parameters
+  ----------
+  row : dict
+    A trace row or macro-cycle row; its REFERENCE_KEYS are set to None.
+  """
+  for key in REFERENCE_KEYS:
+    if key in row:
+      row[key] = None
+
+
+def _fmt(value, spec):
+  """A number or "-" for None."""
+  return "-" if value is None else spec % value
+
+
+# ------------------------------------------------------------------ cells
+
+def solver_for(cell, block):
+  """The solver of a block: cell["solver"] is one name for every block
+  or a dict block -> name.
+
+  Parameters
+  ----------
+  cell : dict
+  block : str
+
+  Returns
+  -------
+  str
+  """
+  solver = cell["solver"]
+  if isinstance(solver, dict):
+    return solver[block]
+  return solver
+
+
+def run_cell(model, fmodel, var, cell, start, ref, budget, log,
+             macro_cycles=MACRO_CYCLES, cycles=CYCLES,
+             lbfgs_iterations=LBFGS_ITERATIONS, kappa=KAPPA,
+             fixed_weights=True):
+  """One cell of the comparison from one saved start.
+
+  Per macro-cycle: the weights (the reference's, so that every cell
+  minimises the reference's objective; or Phenix's rule re-estimated per
+  macro-cycle for an adaptive run with the matched policy), the target
+  (the penalties set at the common start, the multipliers updated by
+  occ_groups between macro-cycles, the scales and alpha, beta
+  re-estimated), then the blocks of the schedule, each solved on a
+  block_calculator by the cell's solver within the remaining budget;
+  after the last macro-cycle the outer measures, the final repair and
+  the measures again. Every evaluation, rejected trials included, counts
+  against the one budget.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  cell : dict
+    schedule (SCHEDULES key), solver (SOLVERS name or dict per block),
+    form (form_names entry; None for L-BFGS-B only).
+  start : dict
+    make_starts entry.
+  ref : dict
+    reference output. Only a converged reference is compared with: for
+    any other status the metrics against it (REFERENCE_KEYS) are None in
+    every row and the result carries reference_status and
+    reference_valid.
+  budget : int
+    Evaluations for the whole cell.
+  log : file-like
+  macro_cycles, cycles, lbfgs_iterations : int
+  kappa : float
+  fixed_weights : bool
+    The reference's wx, wxu throughout (default), or Phenix's rule per
+    macro-cycle.
+
+  Returns
+  -------
+  dict
+    cell, seed, family, start (the trace row at the start), mc_rows (the
+    stage-4 macro-cycle rows plus q_metrics and qb_corr), blocks (one
+    status dict per block and macro-cycle), n_eval, outer_before,
+    outer_after, repair (correction, taus), final_sites, final_b,
+    final_q, lam, mu, diagnostics (counts, rows), state (nu, gamma),
+    reference_status, reference_valid; the macro-cycle rows carry
+    n_matrix and matrix_time (every build of the cell, the penalty's
+    included, from the trace) and solve_time, n_matrix_solver (the
+    solvers' diagnostics), all cumulative over the cell.
+  """
+  ensure_refinement_flags(model)
+  restore_start(model, fmodel, var, start)
+  xrs = fmodel.xray_structure
+  n, nv = var.n_atoms, var.n_vars
+  valid = ref["status"] == "converged"
+  truth = ref if valid else start
+  ref_q = np.array(truth["q"])
+  tr = RT.trace(fmodel, np.array(truth["sites"]), np.array(truth["b"]),
+                S.atom_classes(model))
+  start_row = tr.record()
+  start_row.update(q_metrics(np.array(start["q"]), ref_q, var))
+  if not valid:
+    blank_reference_metrics(start_row)
+  tr.step = "run"
+  q_start = np.array(start["q"]); b_start = np.array(start["b"])
+  proj = joint_shift_projector(xrs, nv)
+  limits = shift_limits(n, nv)
+  state = {}; diag = JS.diagnostics()
+  blocks = []; mc_rows = []
+  al = None; c_prev = np.zeros(len(var.group_vars))
+  outer = None; repair = None
+  for mc in range(macro_cycles):
+    tr.mc = mc + 1
+    if fixed_weights:
+      wx, wxu = ref["wx"], ref["wxu"]
+    else:
+      wx, wxu = RT.phenix_weights(model, fmodel)
+    w_adp = wx / wxu
+    if al is None:
+      al, calc = initial_target(model, fmodel, var, wx, w_adp, log, kappa,
+                                trace=tr)
+    else:
+      calc = target(model, fmodel, wx, w_adp, var, al)
+      calc.trace = tr
+      tr.n_eval += 1
+      tr.record(target=calc.t)
+    mb = matrices(calc, log)
+    for block in SCHEDULES[cell["schedule"]]:
+      remaining = budget - tr.n_eval
+      if remaining <= 0:
+        blocks.append(dict(mc=mc + 1, block=block, status="budget",
+                           n_eval=0))
+        break
+      tr.step = block
+      solver = solver_for(cell, block)
+      if solver == "lbfgsb":
+        res = lbfgsb_block(calc, block, min(lbfgs_iterations, remaining))
+      else:
+        idx = block_indices(block, n, nv)
+        bc = block_calculator(calc, idx)
+        form = cell["form"]
+        def build():
+          mats = mb.build(need_full=form_needs_full(form))
+          A = joint_from_data(mats, wx, w_adp, al.hessian(calc.q()), var,
+                              data_form(mats, var, form))
+          return A[np.ix_(idx, idx)]
+        fn = JS.damped_cycles if solver == "newton" else JS.cg_cycles
+        res = fn(bc, build, limits[idx],
+                 block_projector(proj, idx, 4 * n + nv), state, diag, cycles,
+                 remaining)
+        res.update(block=block)
+      res.update(mc=mc + 1, solver=solver)
+      blocks.append(res)
+    outer = outer_measures(calc)
+    if mc + 1 == macro_cycles:
+      repair = final_repair(calc)
+    else:
+      c_prev = al.update(calc.q(), c_prev)
+    RT.sync_model(model, fmodel)
+    fmodel.update_all_scales(remove_outliers=False, log=null_out())
+    row = tr.record_macro_cycle(model, wx, wxu, w_adp)
+    q = calc.q()
+    row.update(q_metrics(q, ref_q, var))
+    b = np.array(xrs.extract_u_iso_or_u_equiv()) * EIGHT_PI_SQ
+    dq_atoms = var.P @ (q - q_start)
+    row["qb_corr"] = qb_correlation(dq_atoms[var.q_atoms],
+                                    (b - b_start)[var.q_atoms])
+    row["lam"] = al.lam.tolist(); row["mu"] = al.mu.tolist()
+    row["solve_time"] = diag.counts["solve_time"]
+    row["n_matrix_solver"] = diag.counts["matrix"]
+    row["pair_beyond_coverage"] = calc.beyond_coverage
+    if not valid:
+      blank_reference_metrics(row)
+    mc_rows.append(row)
+    print("    mc %d: n_eval %d r_work %.4f r_free %.4f rmsd %s err_B %s "
+          "q_rms wat %s conf %s c %.1e matrices %d blocks %s" % (
+            mc + 1, tr.n_eval, row["r_work"], row["r_free"],
+            _fmt(row["rmsd"], "%.3f"), _fmt(row["err_b"], "%.2f"),
+            _fmt(row["q_rms_water"], "%.3f"), _fmt(row["q_rms_conf"], "%.3f"),
+            row["residual_max"], row["n_matrix"], " ".join(
+              "%s:%s" % (bl["block"], bl["status"]) for bl in blocks
+              if bl["mc"] == mc + 1)), file=log)
+  if not valid:
+    for r in tr.rows:
+      blank_reference_metrics(r)
+  out = dict(cell=cell, seed=start["seed"], family=start["family"],
+             start=start_row, mc_rows=mc_rows, blocks=blocks,
+             n_eval=tr.n_eval, outer_before=outer,
+             outer_after=repair["after"],
+             repair=dict(correction=repair["correction"],
+                         taus=repair["taus"]),
+             lam=al.lam.tolist(), mu=al.mu.tolist(),
+             diagnostics=dict(counts=diag.counts, rows=diag.rows),
+             state=dict(state), rows=tr.rows,
+             reference_status=ref["status"], reference_valid=valid)
+  final = current_state(fmodel, var)
+  out.update(final_sites=final["sites"], final_b=final["b"],
+             final_q=final["q"])
+  return out
+
+
+DEFAULT_CELLS = [
+  # solvers on the q block after a joint x-u servalcat-style step
+  "xu_then_q:serval+lbfgsb:blocks/group/atom",
+  "xu_then_q:serval+newton:blocks/group/atom",
+  "xu_then_q:serval+serval:blocks/group/atom",
+  # schedules, damped Gauss-Newton on the partition
+  "joint:newton:partition",
+  "xu_then_q:newton:partition",
+  "sequential:newton:partition",
+  # couplings, joint damped Gauss-Newton
+  "joint:newton:full",
+  "joint:newton:blocks/group/atom",
+  "joint:newton:blocks/group/full",
+  "joint:newton:blocks/group/none",
+  "joint:newton:blocks/diag/none",
+  "joint:newton:full/group/atom",
+  # today's path with a q step
+  "sequential:lbfgsb:-",
+]
+
+
+def parse_cell(text):
+  """A cell from "<schedule>:<solver>:<form>", the solver one name or
+  names joined by "+" in the order of the schedule's blocks, the form
+  "-" for none.
+
+  Parameters
+  ----------
+  text : str
+
+  Returns
+  -------
+  dict
+    run_cell's cell.
+  """
+  schedule, solver, form = text.split(":")
+  assert schedule in SCHEDULES, schedule
+  names = solver.split("+")
+  for name in names:
+    assert name in SOLVERS, name
+  if len(names) > 1:
+    blocks = SCHEDULES[schedule]
+    assert len(names) == len(blocks), (names, blocks)
+    solver = dict(zip(blocks, names))
+  else:
+    solver = names[0]
+  return dict(schedule=schedule, solver=solver,
+              form=None if form == "-" else form)
+
+
+def summary(results, log):
+  """The final values per structure, cell and family, mean over the
+  starts; a metric against the reference is "-" where the reference was
+  not converged.
+
+  Parameters
+  ----------
+  results : list of dict
+    run_cell outputs with name and cell_name added, or the failure
+    records of main.
+  log : file-like
+  """
+  print("=" * 78, file=log)
+  print("%-6s %-42s %-14s %6s %6s %6s %6s %6s %6s %7s %6s" % (
+    "", "cell", "family", "r_work", "r_free", "rmsd", "err_B", "q_wat",
+    "q_conf", "c_max", "n_eval"), file=log)
+  keys = []
+  for r in results:
+    key = (r["name"], r["cell_name"], r.get("family", "-"))
+    if key not in keys:
+      keys.append(key)
+  for name, cell_name, family in keys:
+    sel = [r for r in results
+           if (r["name"], r["cell_name"], r.get("family", "-")) ==
+           (name, cell_name, family) and "mc_rows" in r]
+    failed = [r for r in results if (r["name"], r["cell_name"]) == (
+      name, cell_name) and "failed" in r]
+    if failed:
+      print("%-6s %-42s %d run(s) failed" % (name, cell_name, len(failed)),
+            file=log)
+    if not sel:
+      continue
+    last = [r["mc_rows"][-1] for r in sel]
+    def col(key, spec):
+      values = [l[key] for l in last]
+      if any(v is None for v in values):
+        return "-".rjust(len(spec % 0.0))
+      return spec % np.mean(values)
+    print("%-6s %-42s %-14s %s %s %s %s %s %s %s %6.0f" % (
+      name, cell_name, family, col("r_work", "%6.4f"),
+      col("r_free", "%6.4f"), col("rmsd_c", "%6.3f"), col("err_b", "%6.2f"),
+      col("q_rms_water", "%6.3f"), col("q_rms_conf", "%6.3f"),
+      col("residual_max", "%7.1e"), np.mean([r["n_eval"] for r in sel])),
+      file=log)
+
+
+def main(argv):
+  """Run the cells on the four structures (step 4 of the plan).
+
+  Parameters
+  ----------
+  argv : list of str
+    Options: --structures=1yjo,1akg --cells=<cell>;<cell> (parse_cell)
+    --starts=N --infeasible (adds the 0.9 and 1.1 family where there are
+    groups) --budget=N (per macro-cycle) --macro-cycles=N --cycles=N
+    --smoke --out=DIR. Writes joint_trials.out, joint_trials.json and
+    the caches joint_trials_ref.json, joint_trials_starts.json in DIR.
+  """
+  smoke = "--smoke" in argv
+  structures = list(S.CASES)
+  cells = list(DEFAULT_CELLS)
+  n_starts = 1 if smoke else RT.N_STARTS
+  infeasible = "--infeasible" in argv
+  budget_mc = BUDGET_PER_MACRO_CYCLE
+  macro_cycles = 1 if smoke else MACRO_CYCLES
+  cycles = 2 if smoke else CYCLES
+  out_dir = "."
+  for a in argv:
+    if a.startswith("--structures="):
+      want = a.split("=", 1)[1].split(",")
+      structures = [c for c in S.CASES if c[0] in want]
+    if a.startswith("--cells="):
+      cells = a.split("=", 1)[1].split(";")
+    if a.startswith("--starts="):
+      n_starts = int(a.split("=", 1)[1])
+    if a.startswith("--budget="):
+      budget_mc = int(a.split("=", 1)[1])
+    if a.startswith("--macro-cycles="):
+      macro_cycles = int(a.split("=", 1)[1])
+    if a.startswith("--cycles="):
+      cycles = int(a.split("=", 1)[1])
+    if a.startswith("--out="):
+      out_dir = a.split("=", 1)[1]
+  if not os.path.isdir(out_dir):
+    os.makedirs(out_dir)
+  tag = "_smoke" if smoke else ""
+  log = RT.Tee(os.path.join(out_dir, "joint_trials%s.out" % tag))
+  log_file = log.f
+  log("joint trials with occupancies: structures %s; cells %s; %d start(s)"
+      "%s; budget %d evaluations per macro-cycle, %d macro-cycle(s), %d "
+      "cycles" % (",".join(c[0] for c in structures), "; ".join(cells),
+                   n_starts, " + infeasible" if infeasible else "",
+                   budget_mc, macro_cycles, cycles))
+  ref_path = os.path.join(out_dir, "joint_trials_ref.json")
+  starts_path = os.path.join(out_dir, "joint_trials_starts.json")
+  results = []
+  for name, pdb, mtz in structures:
+    log("#" * 78)
+    ref, prov = reference(name, pdb, mtz, log_file, ref_path)
+    log("  %s reference: %s after %d macro-cycles, r_work %.4f r_free %.4f"
+        % (name, ref["status"], ref["macro_cycles"], ref["r_work"],
+           ref["r_free"]))
+    model, fmodel = RT.setup(name, pdb, mtz)
+    var = occupancy_variables(model)
+    sums = (0.9, 1.1) if (infeasible and var.group_vars) else ()
+    starts = starts_for(model, fmodel, var, list(range(n_starts)), sums,
+                        starts_path, name, prov)
+    for start in starts:
+      for text in cells:
+        cell = parse_cell(text)
+        log("  %s %s start %d %s" % (name, text, start["seed"],
+                                     start["family"]))
+        try:
+          res = run_cell(model, fmodel, var, cell, start, ref,
+                         budget_mc * macro_cycles, log_file,
+                         macro_cycles=macro_cycles, cycles=cycles)
+          res.update(name=name, cell_name=text)
+          results.append(res)
+        except RuntimeError as e:
+          # a step that broke the model (the restraints manager refuses
+          # bonds beyond 50 A); recorded, the batch goes on
+          log("  FAILED: %s" % str(e).splitlines()[0])
+          results.append(dict(name=name, cell_name=text, seed=start["seed"],
+                              family=start["family"], failed=str(e)))
+        with open(os.path.join(out_dir, "joint_trials%s.json" % tag),
+                  "w") as f:
+          json.dump(results, f, default=_json_default)
+  summary(results, log_file)
+
+
+if __name__ == "__main__":
+  main(sys.argv[1:])

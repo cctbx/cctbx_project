@@ -56,6 +56,7 @@ general_tests = [
   "$D/regression/tst_curvature_experiments_adp_occ.py",
   "$D/regression/tst_curvature_experiments_occ_groups.py",
   "$D/regression/tst_curvature_experiments_joint_trials.py",
+  "$D/regression/tst_curvature_experiments_joint_solvers.py",
   #
   "$D/regression/tst_angle.py",
   "$D/regression/tst_holton_geometry_validation.py",
