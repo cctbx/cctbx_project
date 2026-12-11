@@ -170,9 +170,9 @@ namespace cctbx { namespace maptbx {
     MapFloatType f_000, f_100, f_010, f_110, f_001, f_101, f_011, f_111;
     MapFloatType f_m100, f_0m10, f_00m1;
     MapFloatType f_200, f_020, f_002;
-    for(int s0=-1;s0<3;s0++) { int i0 = (corner.i_grid[0] + s0) % grid_n[0];
-    for(int s1=-1;s1<3;s1++) { int i1 = (corner.i_grid[1] + s1) % grid_n[1];
-    for(int s2=-1;s2<3;s2++) { int i2 = (corner.i_grid[2] + s2) % grid_n[2];
+    for(int s0=-1;s0<3;s0++) { int i0 = (corner.i_grid[0] + grid_n[0] + s0) % grid_n[0];
+    for(int s1=-1;s1<3;s1++) { int i1 = (corner.i_grid[1] + grid_n[1] + s1) % grid_n[1];
+    for(int s2=-1;s2<3;s2++) { int i2 = (corner.i_grid[2] + grid_n[2] + s2) % grid_n[2];
       MapFloatType map_value = map(i0,i1,i2);
       if(s0==0&&s1==0&&s2==0) f_000 = map_value;
       if(s0==1&&s1==0&&s2==0) f_100 = map_value;
@@ -409,11 +409,11 @@ namespace cctbx { namespace maptbx {
     get_corner<index_t, SiteFloatType> corner(grid_n, x_frac);
     MapFloatType f[4][4][4];
     for (int i = -1; i < 3; i++) {
-      iv_t u = (corner.i_grid[0] + i) % grid_n[0];
+      iv_t u = (corner.i_grid[0] + grid_n[0] + i) % grid_n[0];
       for (int j = -1; j < 3; j++) {
-        iv_t v = (corner.i_grid[1] + j) % grid_n[1];
+        iv_t v = (corner.i_grid[1] + grid_n[1] + j) % grid_n[1];
         for (int k = -1; k < 3; k++) {
-          iv_t w = (corner.i_grid[2] + k) % grid_n[2];
+          iv_t w = (corner.i_grid[2] + grid_n[2] + k) % grid_n[2];
           f[i+1][j+1][k+1] = map(u,v,w);
         }
       }
@@ -463,20 +463,16 @@ namespace cctbx { namespace maptbx {
     af::tiny<MapFloatType, 4> p(0.0);
     af::tiny<SiteFloatType, 3> xn;
     for (unsigned k = 0; k < 3; k++) {
-      if (x_frac[k] < 0) {
-        xn[k] = fmod((1.+x_frac[k])*static_cast<SiteFloatType>(grid_n[k]), 1.0);
-      } else {
-        xn[k] = fmod(x_frac[k]*static_cast<SiteFloatType>(grid_n[k]), 1.0);
-      }
+      xn[k] = corner.weights_[k][1];
     }
     for (int i = -1; i < 3; i++) {
-      iv_t u = (corner.i_grid[0] + i) % grid_n[0];
+      iv_t u = (corner.i_grid[0] + grid_n[0] + i) % grid_n[0];
       af::tiny<MapFloatType, 4> pp(0.0);
       for (int j = -1; j < 3; j++) {
-        iv_t v = (corner.i_grid[1] + j) % grid_n[1];
+        iv_t v = (corner.i_grid[1] + grid_n[1] + j) % grid_n[1];
         af::tiny<MapFloatType, 4> ppp(0.0);
         for (int k = -1; k < 3; k++) {
-          iv_t w = (corner.i_grid[2] + k) % grid_n[2];
+          iv_t w = (corner.i_grid[2] + grid_n[2] + k) % grid_n[2];
           ppp[k+1] = map(u,v,w);
         }
         pp[j+1] = interpolate_at_point(ppp, xn[2]);
@@ -504,20 +500,16 @@ namespace cctbx { namespace maptbx {
     af::tiny<MapFloatType, 4> p(0.0);
     af::tiny<SiteFloatType, 3> xn;
     for (unsigned k = 0; k < 3; k++) {
-      if (x_frac[k] < 0) {
-        xn[k] = fmod((1.+x_frac[k])*static_cast<SiteFloatType>(grid_n[k]), 1.0);
-      } else {
-        xn[k] = fmod(x_frac[k]*static_cast<SiteFloatType>(grid_n[k]), 1.0);
-      }
+      xn[k] = corner.weights_[k][1];
     }
     for (int i = -1; i < 3; i++) {
-      iv_t u = (corner.i_grid[0] + i) % grid_n[0];
+      iv_t u = (corner.i_grid[0] + grid_n[0] + i) % grid_n[0];
       af::tiny<MapFloatType, 4> pp(0.0);
       for (int j = -1; j < 3; j++) {
-        iv_t v = (corner.i_grid[1] + j) % grid_n[1];
+        iv_t v = (corner.i_grid[1] + grid_n[1] + j) % grid_n[1];
         af::tiny<MapFloatType, 4> ppp(0.0);
         for (int k = -1; k < 3; k++) {
-          iv_t w = (corner.i_grid[2] + k) % grid_n[2];
+          iv_t w = (corner.i_grid[2] + grid_n[2] + k) % grid_n[2];
           ppp[k+1] = map(u,v,w);
         }
         pp[j+1] = interpolate_at_point(ppp, xn[2]);
