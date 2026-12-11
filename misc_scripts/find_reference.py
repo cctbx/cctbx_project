@@ -4,59 +4,16 @@ Utility script to process bulk (model,data) pairs
 
 from __future__ import absolute_import, division, print_function
 import os, sys
-from scitbx.array_family import flex
 from libtbx import easy_mp
-from collections import OrderedDict
 import iotbx.cif
 import traceback
 import os
 from iotbx import reflection_file_reader
 from libtbx import easy_run
+from pdb_mirror import get_model_files_dict, get_mtz_dict
 
 cif_files = os.getenv('PDB_MIRROR_MMCIF')
 pdbmtz = os.getenv('PDBMTZ')
-
-def get_model_files_dict(path):
-  ifn = open("/".join([path,"INDEX"]),"r")
-  result = {}
-  for l in ifn.readlines():
-    l = l.strip()
-    file_name = "/".join([path,l])
-    #assert os.path.isfile(file_name) # Terribly runtime expensive
-    code = l[-11:-7]
-    result[code] = file_name
-  return result
-
-def get_mtz_dict(path):
-  result     = OrderedDict()
-  codes      = flex.std_string()
-  file_names = flex.std_string()
-  sizes      = flex.double()
-  cntr = 0
-  for l in os.listdir(path):
-    l = l.strip()
-    if not l.endswith(".mtz"): continue
-    cntr += 1
-    code = l[:-4]
-    #
-    # FOR DEBUGGING
-    #
-    #if code != "6a1o": continue
-    #if code != "6a1q": continue
-    #if(cntr==10): break
-    #
-    file_name = "/".join([path,l])
-    #assert os.path.isfile(file_name) # Terribly runtime expensive
-    codes.append(code)
-    file_names.append(file_name)
-    sizes.append(os.path.getsize(file_name))
-  sel = flex.sort_permutation(sizes)
-  codes      = codes     .select(sel)
-  file_names = file_names.select(sel)
-  sizes      = sizes     .select(sel)
-  for c,f,s in zip(codes, file_names, sizes):
-    result[c] = [f,s]
-  return result
 
 def run_one(args):
   cif, hkl, code = args
