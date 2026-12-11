@@ -745,8 +745,9 @@ def run(
         working_model.show_summary(out=out)
       sorted_working_model_list.append(
         [working_model.get_score(),working_model])
-    sorted_working_model_list.sort()
-    sorted_working_model_list.reverse()
+    # sort on the score only: models with equal scores cannot be compared
+    sorted_working_model_list = sorted(sorted_working_model_list,
+       key = lambda wm: wm[0], reverse = True)
     sorted_working_model_list=\
        sorted_working_model_list[:max_keep]
     working_model_list=[]
