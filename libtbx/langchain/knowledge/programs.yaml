@@ -1273,8 +1273,8 @@ phenix.refine:
   # not added to a phenix.refine command from the advice text, not
   # passed on from a strategy, and removed from a command like any
   # other bare word that is not one of the program's settings (a value
-  # that looks like a file name is kept, as for those).  A dotted path
-  # (xray_data.labels=...) is not affected.
+  # that looks like a file name is kept, as for those).  A dotted name
+  # (xray_data.labels=...) is not such a word.
   # agent/command_postprocessor.py (ambiguous_bare_parameters) reads this.
   ambiguous_bare_parameters: [labels]
 

@@ -9,6 +9,7 @@ parameter definition: labels = IOBS").  A strategy key "labels" was
 passed to phenix.refine in the same bare form.
 """
 
+import copy
 import os
 import shutil
 import sys
@@ -57,7 +58,11 @@ def test_advice_labels_are_not_added_bare_to_refine():
 
 
 def test_bare_labels_are_removed_from_a_refine_command():
-    """Dotted paths and file names are kept, as on master."""
+    """Dotted paths and the file names tried here are kept, as on master.
+
+    (A file argument with a directory, the word and an extension the
+    clean-up does not know, work/labels=options.phil, is cut at the word.)
+    """
     for bare in ("labels=IOBS", "labels=IOBS,SIGIOBS", 'labels="IOBS"',
                  "LABELS=IOBS"):
         assert cp.sanitize_command(
@@ -101,8 +106,12 @@ def test_strategy_labels_are_not_passed_bare_to_refine():
             strategy = {key: value, "nproc": 2}
             command, logs = _build("phenix.refine", strategy)
             assert _label_words(command) == [], (key, value, command)
-            assert [line for line in logs
-                    if line.startswith("AMBIGUOUS:")], (key, logs)
+            noted = [line for line in logs
+                     if line.startswith("AMBIGUOUS:")]
+            # one line, naming the key as given and the program
+            assert len(noted) == 1, (key, logs)
+            assert "'%s'" % key in noted[0], noted
+            assert "phenix.refine" in noted[0], noted
             assert "refinement.main.nproc=2" in command.split(), command
             # the caller's dictionary is not changed
             assert strategy == {key: value, "nproc": 2}
@@ -118,6 +127,29 @@ def test_strategy_labels_are_not_passed_bare_to_refine():
     # the other short names are passed on as before
     command, logs = _build("phenix.refine", {"job_title": "test"})
     assert "job_title=test" in command.split(), command
+
+
+def test_the_registry_reads_the_entry_as_the_postprocessor_does():
+    """A tuple, and a word in capitals, in the entry count as well."""
+    registry = ProgramRegistry()
+    entry = copy.deepcopy(registry.get_program("phenix.refine"))
+    entry["ambiguous_bare_parameters"] = ("Labels",)
+    registry.get_program = lambda name: entry
+    folder = tempfile.mkdtemp()
+    try:
+        files = {"model": os.path.join(folder, "PHASER.1.pdb"),
+                 "data_mtz": os.path.join(folder, "data.mtz")}
+        for path in files.values():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("x\n")
+        logs = []
+        command = registry.build_command(
+            "phenix.refine", files, strategy={"labels": "IOBS"},
+            log=logs.append)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    assert _label_words(command) == [], command
+    assert [line for line in logs if line.startswith("AMBIGUOUS:")], logs
 
 
 def test_other_programs_as_before():
@@ -156,11 +188,20 @@ def test_other_programs_as_before():
         for name, entry in programs.items()
         if isinstance(entry, dict) and "ambiguous_bare_parameters" in entry)
     assert having == {"phenix.refine": ["labels"]}, having
+    # the YAML checker knows the field
+    from agent import yaml_tools
+    issues = yaml_tools.validate_yaml_structure(programs, path)
+    assert not [message for level, message in issues
+                if "ambiguous_bare_parameters" in message], issues
 
 
 def test_ambiguous_bare_parameters_reads_the_entry():
     """A list or tuple of words, lower case; a string or no entry: none."""
     f = cp.ambiguous_bare_parameters
+    # not a set the caller could change
+    for entry in ({"ambiguous_bare_parameters": ["labels"]},
+                  {"ambiguous_bare_parameters": "labels"}, {}, None):
+        assert isinstance(f(entry), frozenset), entry
     assert f({"ambiguous_bare_parameters": ["Labels", "x", 3]}) == \
         frozenset(["labels", "x"])
     assert f({"ambiguous_bare_parameters": ("Labels",)}) == \
@@ -177,6 +218,7 @@ def run_all_tests():
     test_advice_labels_are_not_added_bare_to_refine()
     test_bare_labels_are_removed_from_a_refine_command()
     test_strategy_labels_are_not_passed_bare_to_refine()
+    test_the_registry_reads_the_entry_as_the_postprocessor_does()
     test_other_programs_as_before()
     test_ambiguous_bare_parameters_reads_the_entry()
 
