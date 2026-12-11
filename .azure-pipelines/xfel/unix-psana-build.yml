@@ -78,33 +78,6 @@ steps:
       build
   displayName: Configure and Build
 
-# temporary: find out why Intel MPI fails to start in this container
-- script: |
-    source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
-    conda activate psana_env
-    conda list | grep -iE "mpi|fabric|ucx"
-    rpm -qa | grep -iE "ucx|rdma|ibverbs"
-    echo "=== plain python, before setpaths.sh"
-    python -c "from mpi4py import MPI; print('plain python ok')"
-    cd $(Pipeline.Workspace)
-    source ./build/setpaths.sh
-    echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-    echo "=== plain python, after setpaths.sh"
-    python -c "from mpi4py import MPI; print('python after setpaths ok')"
-    echo "=== libtbx.python with debug output"
-    I_MPI_DEBUG=30 FI_LOG_LEVEL=debug libtbx.python -c "from mpi4py import MPI; print('libtbx.python ok')"
-    echo "=== libtbx.python with I_MPI_FABRICS=shm"
-    I_MPI_FABRICS=shm libtbx.python -c "from mpi4py import MPI; print('libtbx.python shm ok')"
-    echo "=== libtbx.python with FI_PROVIDER=tcp"
-    FI_PROVIDER=tcp libtbx.python -c "from mpi4py import MPI; print('libtbx.python tcp ok')"
-    echo "=== libtbx.python with FI_PROVIDER=shm"
-    FI_PROVIDER=shm libtbx.python -c "from mpi4py import MPI; print('libtbx.python fi shm ok')"
-    echo "=== libraries loaded by libtbx.python"
-    libtbx.python -c "import ctypes, os; ctypes.CDLL('libucp.so.0'); print([l.split()[-1] for l in open('/proc/self/maps') if 'ucx' in l or 'libuc' in l or 'rdma' in l or 'ibverbs' in l or 'libnl' in l][::4])"
-  failOnStderr: false
-  displayName: MPI diagnostics
-  continueOnError: true
-
 # test
 - script: |
     source $(Pipeline.Workspace)/miniforge/etc/profile.d/conda.sh
