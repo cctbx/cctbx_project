@@ -3917,7 +3917,9 @@ class build_all_chain_proxies(linking_mixins):
           ncs_phil_groups             = None,
           hierarchy                   = self.pdb_hierarchy.deep_copy(),
           params                      = ncs_params.ncs_search,
-          log                         = null_out())
+          log                         = null_out(),
+          # only iselections and operators of the groups are used here
+          update_str_selections       = False)
       nrgl = ncs_obj.get_ncs_restraints_group_list()
       f_nrgl = nrgl.filter_ncs_restraints_group_list(self.pdb_hierarchy, ncs_obj)
       # print("Found NCS")

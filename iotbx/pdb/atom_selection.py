@@ -975,6 +975,8 @@ def selection_string_from_selection(pdb_h,
   """
   if isinstance(selection,flex.bool): selection = selection.iselection(True)
   if selection.size() == 0: raise Sorry('Empty atom selection')
+  # A new way for this function to raise has to be added to
+  # selection_string_from_selection_can_fail().
   # pdb_hierarchy_inp is a hierarchy
   selection_set = set(selection)
   sel_list = []
@@ -1158,6 +1160,42 @@ def selection_string_from_selection(pdb_h,
   if sel_str == '':
     sel_str = "not all"
   return sel_str
+
+def selection_string_from_selection_can_fail(selections, chains_info):
+  """
+  Tell if selection_string_from_selection() can raise.
+
+  It raises Sorry for an empty selection, and IndexError if the first or
+  last residue of a chain has no atoms in chains_info. For a residue
+  whose atoms there do not have consecutive i_seqs it raises IndexError
+  or not, depending on the selection. get_chains_info() leaves out an
+  atom whose name an earlier atom group of the residue group has
+  already, so the i_seqs of a residue have a gap if an atom with a new
+  name follows such an atom.
+
+  Parameters
+  ----------
+  selections : list of flex.size_t
+      Selections to be converted.
+  chains_info : dict
+      As for selection_string_from_selection().
+
+  Returns
+  -------
+  bool
+      True if a selection is empty or a residue in chains_info has no
+      atoms or a gap in its i_seqs: a call with one of the selections
+      may then raise. False if none can.
+  """
+  for selection in selections:
+    if selection.size() == 0:
+      return True
+  for chain_info in chains_info.values():
+    for i_seqs in chain_info.atom_selection:
+      n = i_seqs.size()
+      if n == 0 or flex.max(i_seqs) - flex.min(i_seqs) >= n:
+        return True
+  return False
 
 def get_atom_str(atom_str):
   if atom_str is not None and len(atom_str) > 0:
