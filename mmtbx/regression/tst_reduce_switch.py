@@ -377,7 +377,8 @@ def _clash_reduce2(model, **kwds):
     reduce_switch.USE_OLD_REDUCE = False
     reduce_switch.hierarchy_with_hydrogens = counted
     gs = model.geometry_statistics(**kwds)
-    assert kwds.get("use_hydrogens") or not gs.model.has_hd(), gs.bond().n
+    assert kwds.get("use_hydrogens") or not gs.model.has_hd(), \
+      "statistics model still has H"
     score = gs.clash().score
   finally:
     reduce_switch.hierarchy_with_hydrogens = orig

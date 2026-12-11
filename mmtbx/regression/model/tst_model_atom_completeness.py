@@ -285,8 +285,9 @@ def exercise_hydrogens():
 
 def exercise_has_all_hydrogens():
   """
-  has_all_hydrogens() is False if a residue that has all its non-H atoms lacks
-  an H; a residue lacking non-H atoms is not judged.
+  has_all_hydrogens() is False if a residue lacks an H that can be placed: in
+  a residue lacking non-H atoms these are the H of the atoms that are there
+  with all their non-H neighbours.
   """
   # SG-SG bonded CYS without HG, water without H
   m = get_model(cys_his_cys_h)
@@ -296,11 +297,17 @@ def exercise_has_all_hydrogens():
   m = get_model(remove(cys_his_cys_h, "HIS", ["HA"]))
   assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
     include_hydrogens=True)
-  # side chain truncated after CB: the residue is not checked
-  m = get_model(remove(cys_his_cys_h, "HIS",
-    ["CG", "ND1", "CD2", "CE1", "NE2", "HD1", "HD2", "HE1", "HE2"]))
-  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
-    include_hydrogens=True)
+  # side chain truncated after CB: its H, and those of CB, cannot be placed
+  side_chain = ["CG", "ND1", "CD2", "CE1", "NE2", "HD1", "HD2", "HE1", "HE2"]
+  for cb_h in [[], ["HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + cb_h))
+    assert m.has_all_hydrogens(), (cb_h, m.missing_atoms_by_residue(
+      include_hydrogens=True))
+  # but H of N and of CA can: without them, or without any H, it is False
+  for more in [["H"], ["HA"], ["H", "HA", "HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + more))
+    assert not m.has_all_hydrogens(), (more, m.missing_atoms_by_residue(
+      include_hydrogens=True))
 
 def exercise_has_all_hydrogens_kept():
   """
