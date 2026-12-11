@@ -161,10 +161,7 @@ def get_siiu(pdb_hierarchy=None, crystal_symmetry=None,
     assert 0 <= i_seq < pair_sym_table.size(), "selection index is %s" % i_seq
     for j_seq, rt_mx_ji_list in pair_sym_table[i_seq].items():
       by_key = None
-      # stl_vector_rt_mx has no __iter__, so a for-in loop falls back to the
-      # __getitem__ protocol and costs one C++ exception per vector.
-      for i_op in range(len(rt_mx_ji_list)):
-        rt_mx_ji = rt_mx_ji_list[i_op]
+      for rt_mx_ji in rt_mx_ji_list:
         # Site j's own symmetry operators are recorded as the identity, so
         # this drops them as well.
         if (rt_mx_ji.is_unit_mx()): continue
@@ -218,8 +215,8 @@ def get_siiu(pdb_hierarchy=None, crystal_symmetry=None,
       if (not in_range):
         for i_seq, rt_mx_ij_list in pair_sym_table[j_seq].items():
           if (i_seq not in selected): continue
-          for i_op in range(len(rt_mx_ij_list)):
-            if (rt_mx_ij_list[i_op].is_unit_mx()):
+          for rt_mx_ij in rt_mx_ij_list:
+            if (rt_mx_ij.is_unit_mx()):
               in_range = True
               break
           if (in_range): break

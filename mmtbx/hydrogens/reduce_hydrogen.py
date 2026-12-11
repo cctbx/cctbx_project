@@ -4111,11 +4111,7 @@ def name_prochiral_h(hierarchy, mon_lib_srv, kinds=(2, 3), handedness=True):
             groups += [(3, g) for g in
                         _h_references(resname, mon_lib_srv, cache, 3, 1)]
           if not groups: continue
-          # by index: a Python loop over a flex array ends in a C++ exception,
-          # 60-200 us per residue
-          r_atoms = r.atoms()
-          names = r_atoms.extract_name()
-          atoms = dict((names[i].strip(), r_atoms[i]) for i in range(len(names)))
+          atoms = dict((a.name.strip(), a) for a in r.atoms())
           for n_h, (p, hv, hs, sites) in groups:
             if not all(n in atoms for n in (p,)+hv+hs): continue
             # first source wins. Keyed on the parent and its H atoms: a shared
@@ -7647,10 +7643,7 @@ class place_hydrogens():
             #print list(ag.atoms().extract_name())
             if exclude_water:
               if(get_class(name=ag.resname) == "common_water"): continue
-            # by index: a Python loop over a flex array ends in a C++ exception,
-            # 60-200 us per atom group
-            names = ag.atoms().extract_name()
-            names = [names[i] for i in range(len(names))]
+            names = list(ag.atoms().extract_name())
             actual = [n.strip().upper() for n in names]
             if single_altloc:
               actual += [a.name.strip().upper()

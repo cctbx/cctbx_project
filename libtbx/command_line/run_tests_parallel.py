@@ -245,8 +245,6 @@ def _select_chunk_of_lists(tests, parallel_tests, n_chunks, chunk, timings):
 def run(args,
    return_list_of_tests=None,
    python_keyword_text="",
-   max_tests=None,
-   start_test=None,
    tests_to_skip=None,
    tests_to_run=None,
    expected_failures_from_phenix_regression=[],
@@ -266,10 +264,6 @@ def run(args,
   python_keyword_text : str, optional
       Extra arguments prepended to each ``libtbx.python`` command
       (e.g. coverage-runner flags).
-  max_tests : int, optional
-      Truncate the resolved list to the first ``max_tests`` entries.
-  start_test : int, optional
-      Skip the first ``start_test`` entries before running.
   tests_to_skip : list of str, optional
       Substring filters; matching tests are dropped.
   tests_to_run : list of str, optional
@@ -448,12 +442,6 @@ def run(args,
       else:
         seen.add(t)
   assert len(duplicates) == 0, "Duplicate tests found.\n%s" % list(duplicates)
-  if start_test:
-    all_tests=all_tests[start_test:]
-    print ("Starting with test # %s " %(start_test))
-  if max_tests:
-    all_tests=all_tests[:max_tests]
-    print("Running only %s tests" %(max_tests))
 
   n_tests_before_chunking = len(all_tests)
   chunk_line = None
