@@ -226,6 +226,30 @@ def _missing_atoms_excused_by_links(residue_name, classification, expected,
     result.update(more)
   return result
 
+def _missing_hydrogens_that_can_be_placed(residue_name, missing_heavy,
+                                          missing_hydrogens, mon_lib_srv):
+  """
+  Of the H atoms that a residue lacking non-H atoms (missing_heavy) is
+  missing, those that can still be placed, as reduce2 places them: the atom
+  they are bonded to is there, and so are the non-H atoms bonded to it. An H
+  that the residue definition has no bond for counts too.
+  """
+  bonded = {}
+  comp = mon_lib_srv.get_comp_comp_id_direct(residue_name)
+  if(comp is not None):
+    for b in comp.bond_list:
+      bonded.setdefault(b.atom_id_1, set()).add(b.atom_id_2)
+      bonded.setdefault(b.atom_id_2, set()).add(b.atom_id_1)
+  missing_heavy = set(missing_heavy)
+  result = []
+  for name in missing_hydrogens:
+    can_be_placed = True
+    for parent in bonded.get(name, []):
+      if(parent in missing_heavy or bonded[parent] & missing_heavy):
+        can_be_placed = False
+    if(can_be_placed): result.append(name)
+  return result
+
 def _missing_atoms_records(acp, mon_lib_srv=None, link_bond_counts=None):
   """
   Missing atoms per residue (conformer) from processed model: one record per
@@ -2834,28 +2858,48 @@ class manager(object):
       include_hydrogens = include_hydrogens)) == 0
 
   def has_all_hydrogens(self):
-    """Tell whether the residues that have all their non-hydrogen atoms
-    have all their hydrogen atoms too.
+    """Tell whether the model has every hydrogen atom that can be placed.
 
     Hydrogen atoms are required as in
-    missing_atoms_by_residue(include_hydrogens=True). A residue lacking
-    non-hydrogen atoms is not checked, whichever hydrogen atoms it has.
+    missing_atoms_by_residue(include_hydrogens=True). In a residue lacking
+    non-hydrogen atoms, only those of the atoms that are there with all
+    their non-hydrogen neighbours are required (H and HA of a side chain
+    truncated after CB, not HB2 and HB3).
     Water does not matter, so the answer is kept, also by models made with
     select(), until atoms other than those of water are added or removed.
 
     Returns
     -------
     bool
-      False if a residue with all its non-hydrogen atoms lacks a hydrogen
-      atom. True also if there is no residue to check.
+      False if a residue lacks such a hydrogen atom. True also if there is
+      nothing to check (only water, or residues the monomer library does
+      not have).
+
+    Raises
+    ------
+    Sorry
+      If the model has to be interpreted again and cannot be, see
+      missing_atoms_by_residue().
     """
     fingerprint = _hierarchy_fingerprint(self.get_hierarchy(), water=False)
     if(self._has_all_hydrogens is None or
        self._has_all_hydrogens[0] != fingerprint):
       heavy = self.missing_atoms_by_residue()
+      missing = self.missing_atoms_by_residue(include_hydrogens = True)
+      residue_names = {}
+      for record in self._get_missing_atoms_records():
+        residue_names[record.key] = record.resname
       result = True
-      for key in self.missing_atoms_by_residue(include_hydrogens = True):
-        if(key not in heavy): result = False
+      for key, names in missing.items():
+        missing_heavy = heavy.get(key, [])
+        missing_hydrogens = [n for n in names if n not in missing_heavy]
+        if(len(missing_heavy) > 0):
+          missing_hydrogens = _missing_hydrogens_that_can_be_placed(
+            residue_name      = residue_names[key],
+            missing_heavy     = missing_heavy,
+            missing_hydrogens = missing_hydrogens,
+            mon_lib_srv       = self.get_mon_lib_srv())
+        if(len(missing_hydrogens) > 0): result = False
       self._has_all_hydrogens = (fingerprint, result)
     return self._has_all_hydrogens[1]
 
@@ -5676,9 +5720,10 @@ class manager(object):
     evaluated now, its parts in parallel; otherwise when it is asked for.
     use_hydrogens=None: H are left out if they ride or the scattering table
     is for X-rays or electrons. Under reduce2 the clashscore is then that of
-    the model's H if has_all_hydrogens() and their bond lengths are those of
-    the table (neutron or not); otherwise, and with use_hydrogens=False, H
-    are placed for it.
+    the model's H if has_all_hydrogens() and their bond lengths are neutron
+    ones with the neutron table, X-ray ones with any other table (the
+    electron one too); otherwise, and with use_hydrogens=False, H are placed
+    for it.
     """
     scattering_table = \
         self.get_xray_structure().scattering_type_registry().last_table()
