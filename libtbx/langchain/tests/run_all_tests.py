@@ -2359,6 +2359,16 @@ def main():
                        "tst_reasoning_command_divergence",
                        False, 0))
 
+    # --- no bare "labels=" added to phenix.refine ---
+    try:
+        from tests.tst_refine_bare_labels import run_all_tests as run_refine_bare_labels_tests
+        success, elapsed = run_test_module(
+            "tst_refine_bare_labels", run_refine_bare_labels_tests, args.verbose)
+        results.append(("refine bare labels", "tst_refine_bare_labels", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_refine_bare_labels: {e}")
+        results.append(("refine bare labels", "tst_refine_bare_labels", False, 0))
+
     # --- obs_labels auto-fill for multi-array MTZ (v119.H16) ---
     # H16: cctbx-based MTZ inspection + per-program label-selection
     # policy + auto_fill_obs_labels invariant.  Targets 88 TIER-1
@@ -2379,16 +2389,6 @@ def main():
         results.append(("obs_labels auto-fill (H16)",
                        "tst_obs_labels_auto_fill",
                        False, 0))
-
-    # --- no bare "labels=" added to phenix.refine ---
-    try:
-        from tests.tst_refine_bare_labels import run_all_tests as run_refine_bare_labels_tests
-        success, elapsed = run_test_module(
-            "tst_refine_bare_labels", run_refine_bare_labels_tests, args.verbose)
-        results.append(("refine bare labels", "tst_refine_bare_labels", success, elapsed))
-    except ImportError as e:
-        print(f"\u26a0\ufe0f  Could not import tst_refine_bare_labels: {e}")
-        results.append(("refine bare labels", "tst_refine_bare_labels", False, 0))
 
     # --- R-free-flags-missing auto-recovery (force_retry) ---
     try:
