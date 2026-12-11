@@ -5652,6 +5652,11 @@ class manager(object):
     """
     nproc > 1: validation (clashscore, Ramachandran plot, rotamers, ...) is
     evaluated now, its parts in parallel; otherwise when it is asked for.
+    use_hydrogens=None: H are left out if they ride or the scattering table
+    is for X-rays or electrons. Under reduce2 the clashscore is then that of
+    the model's H if has_all_hydrogens() and their bond lengths are those of
+    the table (neutron or not); otherwise, and with use_hydrogens=False, H
+    are placed for it.
     """
     scattering_table = \
         self.get_xray_structure().scattering_type_registry().last_table()
@@ -5679,15 +5684,25 @@ class manager(object):
     if(use_hydrogens==False and has_hd):
       not_hd_sel = ~hd_selection
       m = m.select(not_hd_sel)
+    h_in_statistics = True
     if(use_hydrogens is None and has_hd):
       if(self.riding_h_manager is not None or
          scattering_table in ["n_gaussian","wk1995", "it1992", "electron"]):
-        not_hd_sel = ~hd_selection
-        m = m.select(not_hd_sel, exclude_flags=True)
+        own_hd = (not mmtbx.hydrogens.use_old_reduce() and
+          self.has_hd_at_neutron_distances() == self.is_neutron())
+        if(own_hd):
+          try: own_hd = self.has_all_hydrogens()
+          except Sorry: own_hd = False # model cannot be interpreted again
+        if(own_hd):
+          h_in_statistics = False # removed there, kept for the clashscore
+        else:
+          not_hd_sel = ~hd_selection
+          m = m.select(not_hd_sel, exclude_flags=True)
     result = mmtbx.model.statistics.geometry(
       model           = m,
       fast_clash      = fast_clash,
-      condensed_probe = condensed_probe)
+      condensed_probe = condensed_probe,
+      use_hydrogens   = h_in_statistics)
     result.compute_in_parallel(nproc = nproc)
     return result
 
