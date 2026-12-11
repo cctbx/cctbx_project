@@ -147,6 +147,68 @@ class CommonUnitCellKey(object):
     return [ll.count(ll[0]) == len(ll) for ll in line_lists] # true if all same
 
 
+CELL_PARAMETERS = ('a', 'b', 'c', 'alpha', 'beta', 'gamma')
+
+def iqr_outliers(data, iqr_ratio = 1.5):
+  ''' Flags, as a flex.bool, the values of the flex.double data lying more than
+      iqr_ratio interquartile ranges outside its quartiles. None flags nothing. '''
+  eps = 1e-6
+  outliers = flex.bool(len(data), False)
+  if iqr_ratio is None or len(data) == 0:
+    return outliers
+  from scitbx.math import five_number_summary
+  min_x, q1_x, med_x, q3_x, max_x = five_number_summary(data)
+  iqr_x = q3_x - q1_x
+  cut_x = iqr_ratio * iqr_x
+  outliers.set_selected(data > q3_x + cut_x + eps, True)
+  outliers.set_selected(data < q1_x - cut_x - eps, True)
+  return outliers
+
+def accepted_cells(info, iqr_ratio = None, ranges = None):
+  ''' Which cells of info, a list of dictionaries each describing one cell (see
+      PopUpCharts.plot_uc_histogram), pass the outlier rejection, as a
+      flex.bool. The Unit Cell tab leaves the others out of the histograms, and
+      zooms the cluster plot in on the ones that pass.
+      @param iqr_ratio Inter-quartile range multiplier: a cell is dropped when
+      any of its six parameters is an outlier among that parameter's values.
+      None for no such rejection.
+      @param ranges Limits to keep cells within: six (low, high) pairs in the
+      order of CELL_PARAMETERS, where either limit may be None to leave that
+      side open. None for no limits. Applied before the IQR rejection, so the
+      quartiles are those of the cells within the ranges. '''
+  accepted = flex.bool(len(info), True)
+  if len(info) == 0 or (iqr_ratio is None and ranges is None):
+    return accepted
+  data = [flex.double([i[name] for i in info]) for name in CELL_PARAMETERS]
+  if ranges is not None:
+    assert len(ranges) == len(CELL_PARAMETERS)
+    for d, (low, high) in zip(data, ranges):
+      if low is not None:
+        accepted &= d >= low
+      if high is not None:
+        accepted &= d <= high
+  if iqr_ratio is not None:
+    data = [d.select(accepted) for d in data]
+    inliers = flex.bool(len(data[0]), True)
+    for d in data:
+      inliers &= ~iqr_outliers(d, iqr_ratio)
+    accepted.set_selected(accepted.iselection(), inliers)
+  return accepted
+
+def select_cells(info, iqr_ratio = None, ranges = None):
+  ''' The cells of info that pass the outlier rejection, see accepted_cells. '''
+  if len(info) == 0 or (iqr_ratio is None and ranges is None):
+    return info
+  return [i for i, keep in zip(info, accepted_cells(info, iqr_ratio, ranges)) if keep]
+
+def zoom_limits(values, low = None, high = None, margin = 0.05):
+  ''' Axis limits that show the values with a margin of that fraction of their
+      span either side, except that a low or high given is used as it stands. '''
+  span = values.max() - values.min()
+  pad = margin * span if span > 0 else 0.5
+  return (low if low is not None else values.min() - pad,
+          high if high is not None else values.max() + pad)
+
 class PopUpCharts(object):
   ''' Class to generate chargs and graphs that will appear in separate
   windows when user requests them, e.g. unit cell histogram chart '''
@@ -158,19 +220,7 @@ class PopUpCharts(object):
     self.figure = figure
 
   def reject_outliers(self, data, iqr_ratio = 1.5):
-    eps = 1e-6
-    outliers = flex.bool(len(data), False)
-    if iqr_ratio is None:
-      return outliers
-    from scitbx.math import five_number_summary
-    min_x, q1_x, med_x, q3_x, max_x = five_number_summary(data)
-    #print "Five number summary: min %.1f, q1 %.1f, med %.1f, q3 %.1f, max %.1f"%(min_x, q1_x, med_x, q3_x, max_x)
-    iqr_x = q3_x - q1_x
-    cut_x = iqr_ratio * iqr_x
-    outliers.set_selected(data > q3_x + cut_x + eps, True)
-    outliers.set_selected(data < q1_x - cut_x - eps, True)
-    #print "Rejecting", outliers.count(True), "out of", len(outliers)
-    return outliers
+    return iqr_outliers(data, iqr_ratio)
 
   @staticmethod
   def hist_range(data, lim):
@@ -435,19 +485,23 @@ class PopUpCharts(object):
     ax.set_ylabel(BB)
     ax.set_zlabel(CC)
 
-def plot_cluster_volumes(subplot, plots, cells, outliers=True):
+def plot_cluster_volumes(subplot, plots, cells, outliers=True, zoom=None):
   ''' Histogram of unit cell volume, one filled step per cluster in the
       cluster's color, for the cells the uc_metrics plot manager (plots) was
       fit on, given as (a, b, c, alpha, beta, gamma) tuples in the order they
       were handed to it. Cells the clustering left unassigned are never drawn;
       they widen the range to show where the clusters sit among all the cells
-      unless outliers is False, when the clusters alone set it. '''
+      unless outliers is False, when the clusters alone set it. zoom, a boolean
+      array with one entry per cell, narrows the range to the cells it marks. '''
   from cctbx import uctbx
   assert len(cells) == len(plots.Lab), 'one label per cell'
   volumes = np.array([uctbx.unit_cell(cell).volume() / 1000. for cell in cells]) # nm^3
   components = np.array([plots.pop.reverse_lookup[label] for label in plots.Lab])
   assigned = components >= 0
-  ranged = volumes if outliers or not assigned.any() else volumes[assigned]
+  ranging = np.ones(len(cells), dtype=bool) if outliers or not assigned.any() else assigned
+  if zoom is not None and (ranging & zoom).any():
+    ranging = ranging & zoom
+  ranged = volumes[ranging]
   bins = max(10, len(cells) // 100)
   for j in range(len(plots.pop.fit_components)):
     subplot.hist(volumes[components == j], bins=bins, range=(ranged.min(), ranged.max()),
@@ -457,7 +511,8 @@ def plot_cluster_volumes(subplot, plots, cells, outliers=True):
   subplot.set_ylabel('Cells')
   subplot.legend(loc='upper right')
 
-def plot_unit_cell_clustering(figure, plots, cells, all_pairs=False, side_plot='probability', outliers=True):
+def plot_unit_cell_clustering(figure, plots, cells, all_pairs=False, side_plot='probability', outliers=True,
+                              zoom=None, ranges=None):
   ''' Draw a unit cell clustering made by the uc_metrics plot manager (plots)
       into the figure: the pairwise projections of the feature vector, the
       cluster report along the bottom, and beside them either the probability
@@ -466,26 +521,49 @@ def plot_unit_cell_clustering(figure, plots, cells, all_pairs=False, side_plot='
       plot_cluster_volumes). Two features give one projection, three the
       three projections in the plot manager's own arrangement, more than
       three either the first three that way or, with all_pairs, a corner plot
-      of every pair. Returns how many features are shown. '''
+      of every pair. Returns how many features are shown.
+
+      The clustering is of all the cells; zoom and ranges only choose what part
+      of it to look at. zoom is a boolean array with one entry per cell (see
+      accepted_cells): the projections are zoomed in on the cells it marks,
+      and the volume histogram's range narrowed to them. ranges, six (low,
+      high) pairs in the order of CELL_PARAMETERS with None for an open side,
+      are axis limits to use as they stand in place of the marked cells'
+      extent. Neither is applied if zoom marks no cell. '''
   features = plots.FV.features_
   n = len(features)
   assert n >= 2, 'need at least two features to plot'
+  if zoom is not None:
+    zoom = np.asarray(zoom, dtype=bool)
+    assert len(zoom) == len(plots.FV.fv_), 'one zoom flag per cell'
+    if not zoom.any():
+      zoom = None
+  limits = {}
+  if zoom is not None:
+    for k, feature in enumerate(features):
+      low, high = ranges[CELL_PARAMETERS.index(feature)] if ranges is not None else (None, None)
+      limits[k] = zoom_limits(np.asarray(plots.FV.fv_)[zoom, k], low, high)
+  def project(ax, subplot):
+    plots.plot_2D_features(ax=ax, plt=subplot)
+    if limits:
+      subplot.set_xlim(limits[ax[0]])
+      subplot.set_ylim(limits[ax[1]])
   def side(cell):
     if side_plot == 'volume':
-      plot_cluster_volumes(figure.add_subplot(cell), plots, cells, outliers=outliers)
+      plot_cluster_volumes(figure.add_subplot(cell), plots, cells, outliers=outliers, zoom=zoom)
     else:
       plots.qq(figure.add_subplot(cell))
   if n == 2:
     gsp = GridSpec(1, 2, figure=figure, bottom=0.18)
-    plots.plot_2D_features(ax=(0, 1), plt=figure.add_subplot(gsp[0]))
+    project((0, 1), figure.add_subplot(gsp[0]))
     inner = gsp[1].subgridspec(3, 3, **plots.QQ_INNER)
     side(inner[1, 1])
     shown = 2
   elif n == 3 or not all_pairs:
     gsp = GridSpec(2, 2, figure=figure, bottom=0.18)
-    subplot1 = figure.add_subplot(gsp[0]);                  plots.plot_2D_features(ax=(0, 1), plt=subplot1)
-    subplot2 = figure.add_subplot(gsp[1], sharey=subplot1); plots.plot_2D_features(ax=(2, 1), plt=subplot2)
-    subplot3 = figure.add_subplot(gsp[2], sharex=subplot1); plots.plot_2D_features(ax=(0, 2), plt=subplot3)
+    subplot1 = figure.add_subplot(gsp[0]);                  project((0, 1), subplot1)
+    subplot2 = figure.add_subplot(gsp[1], sharey=subplot1); project((2, 1), subplot2)
+    subplot3 = figure.add_subplot(gsp[2], sharex=subplot1); project((0, 2), subplot3)
     subplot3.invert_yaxis()
     inner = gsp[3].subgridspec(3, 3, **plots.QQ_INNER)
     side(inner[1, 1])
@@ -498,7 +576,7 @@ def plot_unit_cell_clustering(figure, plots, cells, all_pairs=False, side_plot='
     for i in range(1, n):
       for j in range(i):
         subplot = figure.add_subplot(gsp[i - 1, j], sharex=columns.get(j), sharey=rows.get(i))
-        plots.plot_2D_features(ax=(j, i), plt=subplot)
+        project((j, i), subplot)
         subplot.label_outer()
         columns.setdefault(j, subplot)
         rows.setdefault(i, subplot)

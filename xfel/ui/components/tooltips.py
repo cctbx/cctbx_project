@@ -213,6 +213,15 @@ tooltips = {
   'uc_side_plot': 'What to draw beside the projections: a probability plot of each '
                   'cluster\'s Mahalanobis distances against a normal distribution, '
                   'or a histogram of unit cell volume colored by cluster.',
+  'uc_outlier_options': 'Which unit cells count as outliers: by interquartile range, '
+                        'or those outside ranges you give. The histograms leave them '
+                        'out. The cluster plot still clusters on every cell, then '
+                        'zooms in on the rest.',
+  'uc_outlier_iqr_ratio': 'How many interquartile ranges beyond the quartiles a cell '
+                          'parameter may lie before the cell is an outlier. A cell is '
+                          'an outlier if any of its six parameters is an outlier.',
+  'uc_outlier_hide_unclustered': 'In the cluster plot, do not draw the cells that were '
+                                 'not assigned to any cluster. They are still clustered on.',
   # MergingStatsTab, detector drift page
   'drift_origin': 'Detector origin to plot per chunk: the first experiment\'s, the '
                   'reflection-weighted average, the whole distribution as a heatmap, or '
@@ -244,6 +253,11 @@ tooltips = {
                          'accepted (essentially a sigma cutoff for the multivariate Gaussian). '
                          'Default is 4.0.',
   # Dataset stage checkboxes and radio groups
+  'dataset_import_data': 'Add the output of a dataset in another project to this merge. '
+                         'Its folders are copied into this stage\'s parameters as '
+                         'input.path entries, once: nothing is checked, and later '
+                         'changes to the other project are not followed. Remove '
+                         'them again with Edit PHIL.',
   'enable_chk': 'Include this stage in the dataset processing pipeline. Uncheck to skip '
                 'the stage without losing its configured settings.',
   'chk_pre_split': 'Chunk the processing results locally for better chunk sizes or on the '
