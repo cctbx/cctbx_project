@@ -90,6 +90,11 @@ steps:
     chmod +x $(Pipeline.Workspace)/modules/xfel_regression/merging_test_data/xfel_merge.sh
     chmod +x $(Pipeline.Workspace)/modules/xfel_regression/merging_test_data/merge_thermo.csh
     export SIT_ROOT=/reg/g/psdm
+    # Dispatchers clear LD_LIBRARY_PATH unless this is set (see
+    # libtbx/dispatcher_env.py). Some MPI libraries depend on the entries
+    # that "conda activate" put there: Intel MPI 2021.13 finds libfabric
+    # that way and MPI_Init fails without it.
+    export CCTBX_CONDA_USE_ENVIRONMENT_VARIABLES=1
     libtbx.run_tests_parallel module=xfel_regression nproc=4
   failOnStderr: false
   displayName: Test
