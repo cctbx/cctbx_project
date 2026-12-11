@@ -16,6 +16,7 @@ from collections import OrderedDict, namedtuple
 from libtbx import group_args
 
 ARG_H = ("HE", "HH11", "HH12", "HH21", "HH22")
+ACID_H = {"ASP": ("HD1", "HD2"), "GLU": ("HE1", "HE2")}
 
 # the heavy atoms that carry the hydrogens looked at: a side chain cut
 # short before them (no NZ) has no state to read
@@ -62,7 +63,9 @@ def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
   atoms that carry them). A Cys's state depends on its sulphur:
   ``bonded`` (in a disulphide, or to a covalent ligand) or bound to a
   ``metal``, it has no HG. Not usable for QM: a His with neither ring H,
-  a Lys with one H or none on NZ, an Arg missing more than one of its H.
+  a Lys with one H or none on NZ, an Arg missing more than one of its H;
+  and, errors in the model, an Asp or Glu with an H on both O, a Cys
+  with HG and its S bonded.
   """
   if heavy is not None and not set(CARRIERS.get(resname, ())) <= set(heavy):
     return None
@@ -73,12 +76,13 @@ def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
     if d or e:                                       # either is usual
       return state("His " + ("HD1" if d else "HE2"), False, True)
     return state("His, no HD1 or HE2", True, False)
-  if resname == "ASP":
-    on = [n for n in ("HD1", "HD2") if n in h]
-    return state("Asp neutral (%s)" % on[0], True, True) if on else None
-  if resname == "GLU":
-    on = [n for n in ("HE1", "HE2") if n in h]
-    return state("Glu neutral (%s)" % on[0], True, True) if on else None
+  if resname in ACID_H:
+    on = [n for n in ACID_H[resname] if n in h]
+    if len(on) == 2:
+      return state("%s, %s and %s (an error)" % (resname.title(), on[0],
+                                                 on[1]), True, False)
+    return state("%s neutral (%s)" % (resname.title(), on[0]), True,
+                 True) if on else None
   if resname == "LYS":
     n = sum(1 for x in ("HZ1", "HZ2", "HZ3") if x in h)
     if n == 3:
@@ -99,7 +103,7 @@ def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
   if resname == "CYS":
     hg = "HG" in h
     if bonded:
-      return state("Cys SH with its S bonded", True, True) if hg else None
+      return state("Cys SH with its S bonded", True, False) if hg else None
     if metal:
       return state("Cys SH at a metal", True, True) if hg else \
         state("Cys thiolate at a metal", False, True)
@@ -113,7 +117,7 @@ def n_end_state(resname, h, at_break=False):
   chain break after it) on a ``resname`` with the hydrogens ``h``. A
   chain's own end is usual as NH3+ (Pro: NH2+); either side of a break is
   always flagged, so what it holds can be seen. Not usable for QM: an N
-  with a single H (Pro: none).
+  with a single H (Pro: none), and a Pro N with three (an error).
   """
   on_n = set(("H1", "H2", "H3")) & set(h)
   pro = resname == "PRO"
@@ -121,7 +125,9 @@ def n_end_state(resname, h, at_break=False):
     on_n.add("H1")     # H, H2, H3: phenix adds H2 and H3 to a start's H;
                        # and a Pro's only H is on its N, whatever its name
   n = len(on_n)
-  if n == 3 or n == 2 and pro:
+  if n == 3 and pro:
+    what, usual, qm_ok = "three H on a Pro N (an error)", False, False
+  elif n == 3 or n == 2 and pro:
     what, usual, qm_ok = ("NH2+" if pro else "NH3+"), True, True
   elif n == 2:
     what, usual, qm_ok = "NH2 (neutral)", False, True

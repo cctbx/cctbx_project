@@ -179,6 +179,11 @@ def exercise_side_chains():
   assert side_chain_state("ASP", {"HB2", "HB3"}) is None
   assert side_chain_state("ASP", {"HD2"}) == ("Asp neutral (HD2)", True, True)
   assert side_chain_state("GLU", {"HE2"}) == ("Glu neutral (HE2)", True, True)
+  # an H on both of its O: an error in the model
+  assert side_chain_state("ASP", {"HD1", "HD2"}) == (
+    "Asp, HD1 and HD2 (an error)", True, False)
+  assert side_chain_state("GLU", {"HE1", "HE2"}) == (
+    "Glu, HE1 and HE2 (an error)", True, False)
   assert side_chain_state("LYS", {"HZ1", "HZ2", "HZ3"}) is None
   assert side_chain_state("LYS", {"HZ1", "HZ2"}) == ("Lys neutral (NH2)",
                                                      True, True)
@@ -199,7 +204,7 @@ def exercise_side_chains():
   assert side_chain_state("CYS", set()) == ("Cys thiolate (no HG)", True, True)
   assert side_chain_state("CYS", set(), bonded=True) is None
   assert side_chain_state("CYS", {"HG"}, bonded=True) == (
-    "Cys SH with its S bonded", True, True)
+    "Cys SH with its S bonded", True, False)     # an S with three bonds
   assert side_chain_state("CYS", set(), metal=True) == (
     "Cys thiolate at a metal", False, True)
   assert side_chain_state("CYS", {"HG"}, metal=True) == (
@@ -242,6 +247,10 @@ def exercise_chain_ends():
     "Break, C side: COH (HC)", True, True)
   # a Pro start's one H, whatever its name
   assert n_end_state("PRO", {"H"}) == ("N-terminus: NH (neutral)", True, True)
+  # a Pro N cannot carry three H
+  for h in ({"H1", "H2", "H3"}, {"H", "H2", "H3"}):
+    assert n_end_state("PRO", h) == (
+      "N-terminus: three H on a Pro N (an error)", True, False)
   # each state names its fields
   st = c_end_state({"C", "O", "OXT"}, set())
   assert (st.text, st.unusual, st.qm_ok) == ("C-terminus: COO-", False, True)
@@ -444,6 +453,19 @@ def exercise_the_run_down():
   assert bad < out.index("Break, C side: no OXT") < flagged
   assert bad < out.index("N-terminus: one H (peptide H)") < flagged
   assert flagged < out.index("His+ (HD1, HE2)") < usual
+  # the residues line up after the longest state
+  from collections import OrderedDict
+  from libtbx import group_args
+  from mmtbx.hydrogens.protonation_states import state
+  log = StringIO()
+  next_gen_residue_typing.print_protonation_states(group_args(
+    has_h=True, not_read=OrderedDict(), states=OrderedDict([
+      ("A 1 GLY", [state("Break, C side: OXT and HC (an error)", True,
+                         False)]),
+      ("A 2 ALA", [state("N-terminus: NH3+", False, True)])])), log)
+  lines = [l for l in log.getvalue().splitlines() if "~>" in l]
+  assert len(lines) == 2 and len(set(l.index("~>") for l in lines)) == 1, (
+    log.getvalue())
   # without His ring H, placed_h_only=True leaves His out, and says so
   with open(file_name, "w") as f:
     f.write("\n".join(l for l in fragment_str.splitlines()

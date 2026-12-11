@@ -109,8 +109,9 @@ def print_protonation_states(s, out):
     print('\n    No hydrogens on the amino acids', file=out)
   elif not groups:
     print('\n    Nothing to report', file=out)
+  width = max([32] + [len(text) for text in groups])   # residues in line
   for title in ('Not usable for QM', 'Flagged', 'Usual'):
-    lines = ['    %3d %-32s ~> %s' % (len(keys), text, print_list(keys))
+    lines = ['    %3d %-*s ~> %s' % (len(keys), width, text, print_list(keys))
              for text, (group, keys) in groups.items() if group == title]
     if lines:
       print('\n    %s' % title, file=out)
