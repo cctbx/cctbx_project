@@ -3959,6 +3959,9 @@ _ACTION_TABLE = {
             # semantic of the `solve` action.  See run_39_openai
             # batch analysis (1029B-sad and similar datasets).
             "molecular replacement", "phaser", "mr ",
+            # picard by name ("stop after picard"): the action is MR, and
+            # MR routing (agent/mr_routing.py) chooses the program
+            "picard", "voyager",
         ],
     },
     "phase": {

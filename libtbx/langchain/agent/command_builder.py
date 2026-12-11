@@ -66,10 +66,11 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # the file PASSES (i.e., is NOT rejected).  Call-site reads more
 # naturally as `if not _file_passes_exclude_patterns(f, excl): continue`.
 
-# A file path that every later step reads whole and without quotes: word
-# characters, ".", "-", folder separators and a drive colon (the graph's
-# validation and the client read the files a command names as runs of
-# these characters).
+# The characters of a file path that later steps can read without
+# quotes: word characters, ".", "-", folder separators and a drive colon
+# (the graph's validation and the client read the files a command names
+# as runs of these characters).  Whether a path of these characters is
+# read whole is checked separately (read_whole_from_command).
 _PLAIN_FILE_PATH = re.compile(r"^[\w./\\:-]+$")
 
 # The file names the graph's validation (graph_nodes.validate) finds in a
@@ -881,20 +882,46 @@ class CommandBuilder:
     """Log a message through context."""
     context._log(msg)
 
-  def _outside_listed_categories(self, path, priorities, categorized_files):
+  def _outside_listed_categories(self, path, priorities, categorized_files,
+                                 client_capabilities=None):
     """True when the slot accepts only its listed categories
     (input_priorities only_listed_categories: true) and path is in none
     of them.  Applied to LLM and recovery choices, which otherwise pass
     with any extension-compatible file (e.g. observed data as AutoBuild's
-    map_file)."""
+    map_file).  When the slot names a capability
+    (only_listed_with_capability), this holds only for a client that
+    declared it: for any other client the choice passes as before.
+    A path with a folder is compared with a listed file that has one as
+    the same file (real path); a bare name is compared by name."""
     if not priorities or not priorities.get("only_listed_categories"):
       return False
+    needed = priorities.get("only_listed_with_capability")
+    if needed and needed not in capability_list(client_capabilities):
+      return False
+    return not self._in_categories(path, priorities.get("categories", []),
+                                   categorized_files)
+
+  @staticmethod
+  def _in_categories(path, categories, categorized_files):
+    """True when path is one of the files of the categories named.  A path
+    with a folder is compared with a listed file that has one as the same
+    file (real path); a bare name, on either side, is compared by name."""
     base = os.path.basename(path)
-    for cat in priorities.get("categories", []):
-      for f in (categorized_files or {}).get(cat, []):
-        if f == path or os.path.basename(f) == base:
-          return False
-    return True
+    real = os.path.realpath(path) if os.path.dirname(path) else None
+    for cat in categories:
+      files = (categorized_files or {}).get(cat, [])
+      if not isinstance(files, (list, tuple)):
+        continue
+      for f in files:
+        if f == path:
+          return True
+        if real and os.path.dirname(f):
+          # two files of one name in different folders are not one file
+          if os.path.realpath(f) == real:
+            return True
+        elif os.path.basename(f) == base:
+          return True
+    return False
 
   def _should_exclude(self, path, exclude_categories, desired_categories,
             categorized_files):
@@ -1204,7 +1231,8 @@ class CommandBuilder:
               continue  # Skip this file, let auto-fill find the right one
           if isinstance(corrected_str, str) and \
               self._outside_listed_categories(corrected_str, priorities,
-                                              context.categorized_files):
+                                              context.categorized_files,
+                                              context.client_capabilities):
             self._log(context,
               "BUILD: LLM file rejected (not in %s): %s=%s" % (
                 priorities.get("categories"), canonical_slot,
@@ -1875,7 +1903,8 @@ class CommandBuilder:
                   recovery_base)
               continue
             if self._outside_listed_categories(avail, priorities,
-                                               context.categorized_files):
+                                               context.categorized_files,
+                                               context.client_capabilities):
               self._log(context, "BUILD: Recovery file rejected (not in %s): %s" %
                   (priorities.get("categories"), recovery_base))
               continue
@@ -2032,6 +2061,21 @@ class CommandBuilder:
           if not excluded and not _file_passes_exclude_patterns(best_path, _exclude_patterns):
             self._log(context, "BUILD: best_%s fallback rejected (matches exclude_patterns): %s" %
                 (best_category, os.path.basename(best_path)))
+            excluded = True
+          # a slot that takes only its listed categories: a best file that
+          # is known as something else (it is in a category, none of them
+          # listed) is not the fallback (e.g. observed data as AutoBuild's
+          # map_file); one in no category is, as before
+          if not excluded and \
+              self._in_categories(
+                best_path, list(context.categorized_files or {}),
+                context.categorized_files) and \
+              self._outside_listed_categories(best_path, priorities,
+                                              context.categorized_files,
+                                              context.client_capabilities):
+            self._log(context, "BUILD: best_%s fallback rejected (not in "
+                "%s): %s" % (best_category, priorities.get("categories"),
+                             os.path.basename(best_path)))
             excluded = True
           if not excluded:
             self._log(context, "BUILD: Using best_%s as fallback for %s "

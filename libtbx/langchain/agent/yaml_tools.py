@@ -481,6 +481,7 @@ def _validate_programs(data):
         'fallback_categories',   # Fallback categories if primary ones have no match
         'skip_rfree_lock',       # Skip R-free MTZ locking for this input (autosol)
         'only_listed_categories',  # Only files in the listed categories
+        'only_listed_with_capability',  # ... for clients declaring this
         'collect_all_categories',  # Multiple slot: pass every file in these
     }
 

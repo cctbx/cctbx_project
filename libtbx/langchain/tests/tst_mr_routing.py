@@ -12,8 +12,10 @@ dummy files, so they need no LLM and no data.
 Run with: libtbx.python tests/tst_mr_routing.py
 """
 
+import contextlib
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -315,7 +317,8 @@ def _build_plain_named(program, llm_files, names=_PLAIN_FILES,
       llm_strategy=None, recovery_strategies=None, directives={},
       log=lambda m: None, files_local=True)
     cmd = CommandBuilder().build(program, files, ctx)
-    return " ".join(os.path.basename(w) for w in (cmd or "").split())
+    return " ".join(os.path.basename(w)
+                    for w in shlex.split(cmd or ""))
   finally:
     shutil.rmtree(d)
 
@@ -500,6 +503,23 @@ def _write(d, name):
   with open(path, "w", encoding="utf-8") as f:
     f.write(_ATOMS if name.endswith(".pdb") else "x\n")
   return path
+
+
+@contextlib.contextmanager
+def _relative_folder():
+  """For a fixture whose files the agent must read whole from a command
+  (it leaves a path with a space or a "+" out of a file list): work in a
+  new temporary folder and give "" as the fixture's folder, so that the
+  files have relative paths, whatever the temporary folder's own name.
+  The working folder is put back and the folder removed at the end."""
+  top = tempfile.mkdtemp()
+  saved = os.getcwd()
+  os.chdir(top)
+  try:
+    yield ""
+  finally:
+    os.chdir(saved)
+    shutil.rmtree(top)
 
 
 def _run_pipeline(session_info, user_advice="", history=None, extra=(),
@@ -743,7 +763,9 @@ def test_user_phaser_setting_ahead_of_a_plan_picard_setting():
 
 def test_picard_mr_advice_keyword():
   """"MR" in the advice counts for picard as it does for Phaser: "test
-  MR" with a refined model and a search model runs MR, not refinement."""
+  MR" with a refined model and a search model runs MR, not refinement.
+  So do picard's other advice words for a client that runs picard; with
+  none of them the refinement goes on."""
   cap = {"client_capabilities": ["voyager_mr"]}
   dirs = {"stop_conditions": {"after_program": PHASER}}
   for si, expected in (({}, "phenix.phaser "),
@@ -753,6 +775,18 @@ def test_picard_mr_advice_keyword():
       directives=dirs, models=("refine_001_001.pdb", "beta_processed.pdb"))
     assert_true(state["command"].startswith(expected),
                 (si, state.get("command")))
+  for advice, expected in (
+      ("run molecular replacement", "phenix.voyager.picard "),
+      ("use Voyager", "phenix.voyager.picard "),
+      ("run picard", "phenix.voyager.picard "),
+      ("try this search model", "phenix.voyager.picard "),
+      ("continue", "phenix.refine ")):
+    state, valid = _run_pipeline(
+      dict(cap, raw_user_advice=advice), user_advice=advice,
+      directives=dirs, models=("refine_001_001.pdb", "beta_processed.pdb"))
+    assert_equal(valid, [PICARD, "phenix.refine"], advice)
+    assert_true(state["command"].startswith(expected),
+                (advice, state.get("command")))
 
 
 def test_pipeline_after_program_follows_routing():
@@ -840,8 +874,171 @@ def test_autobuild_map_file_after_mr():
             assert_in("map_file=%s" % os.path.join(d, expect_map), cmd)
           else:
             assert_not_in("map_file=", cmd)
+        # A map file the LLM names under a name of no map category: a
+        # client that does not run picard gets it, as before; a client
+        # that does, does not.
+        named = _write(d, "experimental.mtz")
+        for capabilities, passed in (([], True), (["voyager_mr"], False)):
+          st = dict(state)
+          st["available_files"] = files + [named]
+          st["session_info"] = dict(state["session_info"],
+                                    client_capabilities=capabilities)
+          st = gn.perceive(st)
+          st["debug_log"] = []
+          st["intent"] = {"program": "phenix.autobuild", "strategy": {},
+                          "files": {"map_coeffs": named}}
+          st["workflow_state"] = dict(st["workflow_state"],
+                                      valid_programs=["phenix.autobuild"])
+          st = gn.build(st)
+          cmd = st.get("command") or ""
+          assert_true(cmd.startswith("phenix.autobuild "), cmd)
+          assert_equal(("map_file=%s" % named) in cmd.split(), passed,
+                       (prog, capabilities, cmd))
       finally:
         shutil.rmtree(d)
+  finally:
+    gn.set_rules_only_mode(saved)
+
+
+def test_autobuild_map_named_from_the_original_data():
+  """A refinement's copy of its data (category original_data_mtz) that
+  the LLM names as AutoBuild's map: a client that does not run picard
+  gets it as map_file, as before; a client that runs picard does not.
+  With no file named and only observed data present, neither client
+  gets a map_file."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in (
+      "beta_blip.mtz", "beta_processed.pdb", "seq.fa", "picard_2.1.pdb",
+      "refine_003_001.pdb", "refine_003_001_data.mtz")]
+    named = files[-1]
+    for capabilities, mr, passed in (([], PHASER, True),
+                                     (["voyager_mr"], PICARD, False)):
+      hist = [{"cycle_number": 2, "program": mr,
+               "command": "%s beta_blip.mtz beta_processed.pdb" % mr,
+               "result": "SUCCESS: done"},
+              {"cycle_number": 3, "program": "phenix.refine",
+               "command": "phenix.refine picard_2.1.pdb beta_blip.mtz",
+               "result": "SUCCESS: done"}]
+      state = {"log_text": "", "history": hist, "available_files": files,
+               "guidelines": "", "user_advice": "",
+               "session_resolution": 3.0,
+               "session_info": {"experiment_type": "xray",
+                                "client_capabilities": capabilities},
+               "abort_on_red_flags": False, "abort_on_warnings": False,
+               "cycle_number": 4, "directives": {},
+               "bad_inject_params": {}}
+      state = gn.perceive(state)
+      categories = state["workflow_state"]["categorized_files"]
+      assert_in(named, categories["original_data_mtz"])
+      for category in ("map_coeffs_mtz", "phased_data_mtz"):
+        assert_equal(categories.get(category) or [], [], category)
+      for hint in ({}, {"map_coeffs": named}):
+        st = dict(state)
+        st["debug_log"] = []
+        st["intent"] = {"program": "phenix.autobuild", "strategy": {},
+                        "files": dict(hint)}
+        st["workflow_state"] = dict(state["workflow_state"],
+                                    valid_programs=["phenix.autobuild"])
+        st = gn.build(st)
+        cmd = st.get("command") or ""
+        case = "%s %s: %s" % (capabilities, sorted(hint), cmd)
+        assert_true(cmd.startswith("phenix.autobuild "), case)
+        if hint and passed:
+          assert_in("map_file=%s" % named, shlex.split(cmd), case)
+        else:
+          assert_not_in("map_file=", cmd, case)
+  finally:
+    shutil.rmtree(d)
+    gn.set_rules_only_mode(saved)
+
+
+def test_autobuild_best_map_fallback():
+  """AutoBuild's map when no file is in a map category and the client
+  supplies a best map_coeffs file (PERCEIVE, BUILD, VALIDATE).  A
+  refinement's copy of its data (category original_data_mtz) is not
+  passed as map_file to a client that runs picard, under any name of
+  that file (its path through "./", its absolute path, a path through
+  a link to its folder, its bare name); a client that does not run
+  picard gets it as given, as before.  A best file that is in no
+  category is still the fallback for a client that runs picard, also
+  one in another folder that has the name of the copy."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  listed = ("denmod_map_coeffs", "predict_build_map_coeffs",
+            "refine_map_coeffs", "map_coeffs_mtz", "phased_data_mtz")
+  name = "refine_003_001_data.mtz"
+  try:
+    with _relative_folder() as top:
+      d = os.path.join(top, "run")
+      for folder in (d, "elsewhere"):
+        os.makedirs(folder)
+      files = [_write(d, n) for n in (
+        "beta_blip.mtz", "beta_processed.pdb", "seq.fa", "picard_2.1.pdb",
+        "refine_003_001.pdb", name, "other.mtz")]
+      copy, other = files[-2:]
+      # a file of the copy's name in another folder, in no category
+      twin = _write("elsewhere", name)
+      # names of the copy: (the bare name is compared by name)
+      aliases = [copy, os.path.join(".", copy), os.path.abspath(copy), name]
+      try:
+        os.symlink(d, "link")
+        aliases.append(os.path.join("link", name))
+      except (OSError, NotImplementedError, AttributeError):
+        pass
+      cases = [(best, False) for best in aliases]
+      # in no category: used (other.mtz is taken out of the categories)
+      cases += [(other, True), (twin, True), (os.path.abspath(twin), True)]
+      for best, to_capable in cases:
+        for capabilities, mr, passed in (
+            (["voyager_mr"], PICARD, to_capable), ([], PHASER, True)):
+          hist = [{"cycle_number": 2, "program": mr,
+                   "command": "%s beta_blip.mtz beta_processed.pdb" % mr,
+                   "result": "SUCCESS: done"},
+                  {"cycle_number": 3, "program": "phenix.refine",
+                   "command": "phenix.refine picard_2.1.pdb beta_blip.mtz",
+                   "result": "SUCCESS: done"}]
+          state = {
+            "log_text": "", "history": hist, "available_files": files,
+            "guidelines": "", "user_advice": "",
+            "session_resolution": 3.0,
+            "session_info": {"experiment_type": "xray",
+                             "client_protocol_version": 10,
+                             "client_capabilities": capabilities,
+                             "best_files": {"map_coeffs": best}},
+            "abort_on_red_flags": False, "abort_on_warnings": False,
+            "cycle_number": 4, "directives": {}, "bad_inject_params": {}}
+          state = gn.perceive(state)
+          categories = state["workflow_state"]["categorized_files"]
+          assert_in(copy, categories["original_data_mtz"])
+          for category in listed:
+            assert_equal(categories.get(category) or [], [], category)
+          if best == other:
+            # (PERCEIVE puts every .mtz file it is given in a category)
+            categories = dict(
+              (k, [f for f in v if f != best] if isinstance(v, list)
+               else v) for k, v in categories.items())
+          if to_capable:
+            assert_equal([k for k, v in categories.items()
+                          if isinstance(v, list) and best in v], [])
+          state["intent"] = {"program": "phenix.autobuild",
+                             "strategy": {}, "files": {}}
+          state["workflow_state"] = dict(
+            state["workflow_state"], categorized_files=categories,
+            valid_programs=["phenix.autobuild"])
+          state = gn.validate(gn.build(state))
+          cmd = state.get("command") or ""
+          case = "%s %s: %s" % (capabilities, best, cmd)
+          assert_true(cmd.startswith("phenix.autobuild "), case)
+          assert_equal(state.get("validation_error"), None, case)
+          if passed:
+            assert_in("map_file=%s" % best, shlex.split(cmd), case)
+          else:
+            assert_not_in("map_file=", cmd, case)
   finally:
     gn.set_rules_only_mode(saved)
 
@@ -1181,6 +1378,34 @@ def test_advice_wording_round10():
     state, valid = _run_pipeline(CAPABLE, user_advice=advice, directives=d)
     assert_not_in(PHASER, valid, advice)
     assert_not_in(PICARD, valid, advice)
+
+
+def test_skip_phrases_of_the_other_programs():
+  """The reading of a rejection (a negated one is none; a name in quotes
+  or emphasis marks is read as without them) is the same for every
+  program of the skip list, not only for the two MR programs."""
+  from agent.directive_extractor import extract_directives_simple
+
+  def skipped(advice):
+    d = extract_directives_simple(advice)
+    return sorted((d.get("workflow_preferences") or {})
+                  .get("skip_programs") or [])
+  # a negated rejection is no rejection
+  for advice in ("Do not skip AutoBuild", "don't skip xtriage",
+                 "never skip the refinement", "not avoid autobuild"):
+    assert_equal(skipped(advice), [], advice)
+  assert_equal(skipped("skip xtriage but do not skip autobuild"),
+               ["phenix.xtriage"])
+  assert_equal(skipped("do not avoid ligandfit; skip molprobity"),
+               ["phenix.molprobity"])
+  # a name in quotes or emphasis marks
+  assert_equal(skipped('Avoid "mtriage"'), ["phenix.mtriage"])
+  assert_equal(skipped("avoid 'autobuild'"), ["phenix.autobuild"])
+  assert_equal(skipped("skip **xtriage**"), ["phenix.xtriage"])
+  # plain rejections, as before
+  assert_equal(skipped("skip autobuild"), ["phenix.autobuild"])
+  assert_equal(skipped("don't run autobuild"), ["phenix.autobuild"])
+  assert_equal(skipped("no ligandfit"), ["phenix.ligandfit"])
 
 
 def test_round11_negated_prefer_and_picard_directives():
@@ -1958,13 +2183,27 @@ def test_program_named_in_a_path_is_not_a_run_of_it():
   assert_equal(_program_identity("Phenix.Refine", "/a b/x.py 1"),
                "phenix.refine a", "the file name of the first word")
   assert_equal(_program_identity(None, ""), "")
+  # the same through the reading of a session's history
+  from agent.workflow_state import _analyze_history
+
+  def done(program, command):
+    info = _analyze_history([{"program": program, "command": command,
+                              "result": "SUCCESS: done"}])
+    return sorted(k for k in ("picard_done", "phaser_done") if info.get(k))
+  assert_equal(done(PICARD, "phenix.voyager.picard d.mtz m.pdb"),
+               ["picard_done"])
+  assert_equal(done("phenix.xtriage", "phenix.xtriage "
+                    "/w/sub_02_voyager.picard/data.mtz"), [])
+  assert_equal(done(PHASER, "phenix.phaser /w/sub_02_voyager.picard/d.mtz "
+                    "m.pdb"), ["phaser_done"], "history, picard's folder")
 
 
 def test_mr_sad_autosol_after_picard_and_confirmed_placement():
   """With MR-SAD requested and the model placed by picard and confirmed
   as placed, phenix.autosol is offered in the experimental_phasing step,
-  as it is after Phaser.  It is not offered without the request, before
-  an MR run, or after an AutoSol attempt."""
+  as it is after Phaser.  It is not offered without the request or
+  before an MR run, and not when the context supplied has
+  autosol_attempted=True."""
   from agent.workflow_engine import WorkflowEngine
   engine = WorkflowEngine()
   files = {
@@ -1997,6 +2236,1090 @@ def test_mr_sad_autosol_after_picard_and_confirmed_placement():
     if confirmed:
       assert_not_in("phenix.phaser", programs)
       assert_not_in("phenix.voyager.picard", programs)
+
+
+def test_autobuild_recovery_map_capability_gate():
+  """A file chosen by error recovery that is in none of AutoBuild's map
+  categories is not passed as map_file to a client that runs picard; any
+  other client gets it, as before."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in ("beta_blip.mtz", "picard_2.1.pdb",
+                                    "seq.fa", "experimental.mtz")]
+    named = files[-1]
+    cats = _categorize_files(files)
+    for capabilities, passed in ((None, True), ([], True),
+                                 (["voyager_mr"], False)):
+      ctx = CommandContext(
+        cycle_number=3, experiment_type="xray", resolution=3.0,
+        best_files={}, rfree_mtz=None, categorized_files=cats,
+        workflow_state="xray_has_model", history=[], llm_files=None,
+        llm_strategy=None,
+        recovery_strategies={named: {"flags": {}, "reason": "labels"}},
+        directives={}, log=lambda m: None, files_local=True,
+        client_capabilities=capabilities)
+      cmd = CommandBuilder().build("phenix.autobuild", files, ctx) or ""
+      assert_true(cmd.startswith("phenix.autobuild "), cmd)
+      # (the recovery file is used where its category allows: the data)
+      assert_in("data=%s" % named, shlex.split(cmd), str(capabilities))
+      assert_equal(("map_file=%s" % named) in shlex.split(cmd), passed,
+                   "%s: %s" % (capabilities, cmd))
+      if not passed:
+        assert_not_in("map_file=", cmd, str(capabilities))
+  finally:
+    shutil.rmtree(d)
+
+
+def test_mr_sad_after_picard_retains_search_models():
+  """MR-SAD after a finished picard run: phenix.autosol is offered also
+  when the search models are still among the files, as after Phaser."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  search = ["beta_processed.pdb"]
+  files = {
+    "data_mtz": ["observed.mtz"], "original_data_mtz": ["observed.mtz"],
+    "model": ["picard_2.1.pdb"] + search,
+    "phaser_output": ["picard_2.1.pdb"], "search_model": search,
+    "processed_predicted": search, "sequence": ["target.seq"]}
+  directives = {"workflow_preferences": {"use_mr_sad": True}}
+  for flag in ("picard_done", "phaser_done"):
+    history = {"xtriage_done": True, "has_anomalous": True,
+               "autosol_attempted": False, flag: True}
+    context = engine.build_context(files, dict(history),
+                                   directives=directives)
+    assert_true(context.get("has_search_model"), flag)
+    result = engine.get_workflow_state(
+      "xray", files, history, directives=directives,
+      session_info={"model_is_placed": True}, files_local=False)
+    assert_in("phenix.autosol", result["valid_programs"],
+              "%s: state %s" % (flag, result["state"]))
+
+
+def test_high_rfree_after_picard_and_autobuild():
+  """An R-free of 0.50 after picard, AutoBuild and one refinement leads
+  back to obtaining a model, as after Phaser; a lower R-free, or no MR
+  run, leaves the session in refinement."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  search = ["beta_processed.pdb"]
+  files = {
+    "data_mtz": ["observed.mtz"], "original_data_mtz": ["observed.mtz"],
+    "model": ["refine_004_001.pdb", "overall_best.pdb",
+              "picard_2.1.pdb"] + search,
+    "refined": ["refine_004_001.pdb"],
+    "autobuild_output": ["overall_best.pdb"],
+    "phaser_output": ["picard_2.1.pdb"], "search_model": search,
+    "processed_predicted": search, "sequence": ["target.seq"]}
+  # history flag of the MR run, R-free, back to obtaining a model
+  for flag, r_free, expected in (("picard_done", 0.50, True),
+                                 ("phaser_done", 0.50, True),
+                                 ("picard_done", 0.30, False),
+                                 (None, 0.50, False)):
+    history = {"xtriage_done": True, "autobuild_done": True,
+               "refine_done": True, "refine_count": 1, "r_free": r_free}
+    if flag:
+      history[flag] = True
+    result = engine.get_workflow_state(
+      "xray", files, history, analysis={"r_free": r_free},
+      session_info={}, files_local=False)
+    case = "case %s: state %s, programs %s, reason %s" % (
+      (flag, r_free), result["state"], result["valid_programs"],
+      result["reason"])
+    assert_equal("solution likely wrong" in result["reason"], expected,
+                 case)
+    assert_equal(result["state"] == "xray_refined", not expected, case)
+    assert_equal("phenix.refine" in result["valid_programs"],
+                 not expected, case)
+
+
+def test_picard_obs_label_fallback_order():
+  """picard's observations when the MTZ has no merged intensities: the
+  merged amplitudes, ahead of anomalous intensities; anomalous
+  intensities when they are all there is."""
+  from agent.mtz_inspector import select_obs_labels_for
+  anomalous = "I(+),SIGI(+),I(-),SIGI(-)"
+  info = {"merged_intensities": [], "merged_amplitudes": ["FP,SIGFP"],
+          "anomalous_intensities": [anomalous]}
+  assert_equal(select_obs_labels_for(PICARD, info), "FP,SIGFP")
+  assert_equal(select_obs_labels_for(
+    PICARD, {"anomalous_intensities": [anomalous]}), anomalous)
+  assert_equal(select_obs_labels_for(
+    PICARD, dict(info, merged_intensities=["IMEAN,SIGIMEAN"])),
+    "IMEAN,SIGIMEAN")
+
+
+def test_build_routing_keeps_intent_through_validate():
+  """When BUILD routes an intent naming Phaser to picard for a client
+  that runs picard, the intent names picard too, so that VALIDATE
+  accepts the command (only picard is valid in that state)."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in ("beta_blip.mtz", "beta_processed.pdb")]
+    state = {"log_text": "", "available_files": files, "guidelines": "",
+             "user_advice": "", "session_resolution": 3.0,
+             "history": [{"cycle_number": 1, "program": "phenix.xtriage",
+                          "command": "phenix.xtriage beta_blip.mtz",
+                          "result": "SUCCESS: done"}],
+             "session_info": dict(CAPABLE, experiment_type="xray",
+                                  client_protocol_version=10),
+             "abort_on_red_flags": False, "abort_on_warnings": False,
+             "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
+    state = gn.perceive(state)
+    assert_equal(state["workflow_state"]["valid_programs"], [PICARD])
+    state["intent"] = {"program": PHASER, "strategy": {}, "files": {}}
+    state = gn.build(state)
+    assert_true(state["command"].startswith("phenix.voyager.picard "),
+                state.get("command"))
+    state = gn.validate(state)
+    assert_equal(state.get("validation_error"), None)
+    assert_equal(state["intent"].get("program"), PICARD)
+  finally:
+    shutil.rmtree(d)
+    gn.set_rules_only_mode(saved)
+
+
+def test_perceive_refreshes_stale_picard_best_model():
+  """PERCEIVE finds the best files again when the best model it is given
+  is picard's and a refined model is among the files; a best model that
+  is no MR output is left as given."""
+  from agent import graph_nodes as gn
+  # the tracker PERCEIVE uses leaves out files in a temporary folder
+  # (a path with /tmp), where this test's files are on Linux
+  try:
+    from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+  except ImportError:
+    from agent.best_files_tracker import BestFilesTracker
+  saved = BestFilesTracker._is_intermediate_file
+  BestFilesTracker._is_intermediate_file = lambda self, path: False
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in (
+      "beta_blip.mtz", "beta_processed.pdb", "picard_1.1.pdb",
+      "refine_001_001.pdb", "refine_001_001.mtz")]
+    p = dict((os.path.basename(f), f) for f in files)
+    history = [
+      {"cycle_number": 1, "program": "phenix.xtriage",
+       "command": "phenix.xtriage beta_blip.mtz"},
+      {"cycle_number": 2, "program": PICARD,
+       "command": "phenix.voyager.picard beta_blip.mtz beta_processed.pdb"},
+      {"cycle_number": 3, "program": "phenix.refine",
+       "command": "phenix.refine beta_blip.mtz picard_1.1.pdb"}]
+    history = [dict(h, result="SUCCESS: done") for h in history]
+    for given, expected in (("picard_1.1.pdb", "refine_001_001.pdb"),
+                            ("beta_processed.pdb", "beta_processed.pdb")):
+      state = {"log_text": "", "history": history,
+               "available_files": files, "guidelines": "",
+               "user_advice": "", "session_resolution": 3.0,
+               "session_info": dict(
+                 CAPABLE, experiment_type="xray",
+                 client_protocol_version=10,
+                 best_files={"model": p[given],
+                             "data_mtz": p["beta_blip.mtz"]}),
+               "abort_on_red_flags": False, "abort_on_warnings": False,
+               "cycle_number": 4, "directives": {}, "bad_inject_params": {}}
+      state = gn.perceive(state)
+      assert_equal(state["session_info"]["best_files"].get("model"),
+                   p[expected], given)
+  finally:
+    shutil.rmtree(d)
+    BestFilesTracker._is_intermediate_file = saved
+
+
+def test_rewritten_data_preserves_flags_for_relative_input():
+  """A picard command that names its data by a relative name (read from
+  the folder of the run, not from the current directory): the data
+  picard writes keep the R-free record of that input file, and the note
+  on the lock says they are the same data."""
+  from agent import session as session_module
+  from agent.session import AgentSession
+  session_tracker = session_module.BestFilesTracker
+  saved = session_tracker._is_intermediate_file
+  session_tracker._is_intermediate_file = lambda self, path: False
+  d = tempfile.mkdtemp()
+  try:
+    p = dict((n, _write(d, n)) for n in (
+      "native.mtz", "beta.pdb", "picard_1.1.pdb", "picard_1_data.mtz"))
+    session = AgentSession(session_dir=d)
+    session.data["original_files"] = [p["native.mtz"], p["beta.pdb"]]
+    session.best_files.evaluate_file(
+      p["native.mtz"], cycle=0, metrics={"has_rfree_flags": True},
+      stage="original_data_mtz")
+    session.set_rfree_mtz(p["native.mtz"], 0)
+    session.start_cycle(1)
+    session.record_decision(
+      1, program=PICARD, command="%s native.mtz beta.pdb" % PICARD)
+    session.record_result(1, "SUCCESS: done", output_files=[
+      p["picard_1.1.pdb"], p["picard_1_data.mtz"]])
+    best = session.best_files.best["data_mtz"]
+    assert_equal(best.path, p["picard_1_data.mtz"])
+    assert_true(best.metrics.get("has_rfree_flags"),
+                "the R-free record of native.mtz is kept")
+    assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+    assert_in("same data and flags",
+              session.data["cycles"][-1].get("rfree_mtz_note", ""))
+  finally:
+    shutil.rmtree(d)
+    session_tracker._is_intermediate_file = saved
+
+
+def test_mr_advice_wont_and_bare_phaser():
+  """The words "I won't use picard" (straight or curly apostrophe) and
+  the one word "Phaser" ask for Phaser."""
+  from agent.mr_routing import advice_choice
+  for advice in ("I won't use picard", u"I won’t use picard",
+                 "Phaser", "phaser"):
+    assert_equal(advice_choice(advice), PHASER, advice)
+  assert_equal(advice_choice("I won't use phaser"), PICARD)
+
+
+def test_merge_by_path_deduplicates_later_aliases():
+  """Two later names of one file (two spellings of its path, or the file
+  and a link to it) add one entry, the first of them; a file already in
+  the first list adds none."""
+  from agent.command_builder import _merge_by_path
+  d = tempfile.mkdtemp()
+  try:
+    a, b, c = [_write(d, n) for n in ("a.seq", "b.seq", "c.seq")]
+    spelled = os.path.join(d, ".", "b.seq")
+    assert_equal(_merge_by_path([a], [b, spelled, c]), [a, b, c])
+    assert_equal(_merge_by_path([a], [spelled, b, a]), [a, spelled])
+    link = os.path.join(d, "link.seq")
+    try:
+      os.symlink(b, link)
+    except (OSError, NotImplementedError, AttributeError):
+      link = None
+    if link:
+      assert_equal(_merge_by_path([a], [link, b, c]), [a, link, c])
+      assert_equal(_merge_by_path([link], [b, c]), [link, c])
+  finally:
+    shutil.rmtree(d)
+
+
+def test_autobuild_map_gate_same_name_in_two_folders():
+  """Two files of one name in two folders, one with phases and one
+  without: for a client that runs picard, choosing the one without (by
+  error recovery or by the LLM) does not make it AutoBuild's map_file on
+  the strength of the other's category; the one with phases is passed
+  when chosen, under any name of that file (a path through "./" or
+  through a link).  A bare name is still compared by name."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  d = tempfile.mkdtemp()
+  try:
+    for sub in ("a", "b"):
+      os.makedirs(os.path.join(d, sub))
+    plain = _write(d, os.path.join("a", "phases.mtz"))
+    phased = _write(d, os.path.join("b", "phases.mtz"))
+    model, seq = [_write(d, n) for n in ("picard_2.1.pdb", "seq.fa")]
+    files = [plain, phased, model, seq]
+    # (plain is in no category that AutoBuild's map slot excludes by
+    # name, so the LLM's choice reaches the check of listed categories)
+    cats = {"data_mtz": [plain],
+            "phased_data_mtz": [phased], "model": [model],
+            "phaser_output": [model], "sequence": [seq]}
+
+    def build(recovery=None, llm=None, categorized=cats, files=files):
+      ctx = CommandContext(
+        cycle_number=3, experiment_type="xray", resolution=3.0,
+        best_files={}, rfree_mtz=None, categorized_files=categorized,
+        workflow_state="xray_has_model", history=[],
+        llm_files={"map_coeffs": llm} if llm else None,
+        llm_strategy=None,
+        recovery_strategies={recovery: {"flags": {}}} if recovery
+        else None,
+        directives={}, log=lambda m: None, files_local=True,
+        client_capabilities=["voyager_mr"])
+      cmd = CommandBuilder().build("phenix.autobuild", files, ctx) or ""
+      assert_true(cmd.startswith("phenix.autobuild "), cmd)
+      return shlex.split(cmd)
+    for route in ("recovery", "llm"):
+      words = build(**{route: plain})
+      assert_not_in("map_file=%s" % plain, words, route)
+      words = build(**{route: phased})
+      assert_in("map_file=%s" % phased, words, route)
+    # other names of the file with phases: through "./", through a link
+    # to its folder, and a link to the file itself
+    aliases = [os.path.join(d, ".", "b", "phases.mtz")]
+    try:
+      os.symlink(os.path.join(d, "b"), os.path.join(d, "link"))
+      os.symlink(phased, os.path.join(d, "alias.mtz"))
+      aliases += [os.path.join(d, "link", "phases.mtz"),
+                  os.path.join(d, "alias.mtz")]
+    except (OSError, NotImplementedError, AttributeError):
+      pass
+    for alias in aliases:
+      for route in ("recovery", "llm"):
+        words = build(files=[plain, alias, model, seq], **{route: alias})
+        assert_in("map_file=%s" % alias, words,
+                  "%s %s" % (route, alias[len(d):]))
+    # a category that lists the bare name (files not on this machine)
+    # accepts a chosen path of that name, as before
+    words = build(recovery=plain,
+                  categorized=dict(cats, phased_data_mtz=["phases.mtz"]))
+    assert_in("map_file=%s" % plain, words)
+    # and a bare name chosen is found in a category that lists a path
+    slot = {"categories": ["phased_data_mtz"],
+            "only_listed_categories": True}
+    outside = CommandBuilder()._outside_listed_categories
+    assert_false(outside("phases.mtz", slot, cats))
+    assert_true(outside("other.mtz", slot, cats))
+    assert_true(outside(plain, slot, cats))
+    assert_false(outside(phased, slot, cats))
+  finally:
+    shutil.rmtree(d)
+
+
+def test_mr_advice_filler_word_and_preference_destinations():
+  """The word "legacy" may stand between a negation and the
+  program: "Do not use legacy picard" asks for Phaser.  A preference
+  needs both programs: Phaser named before "over", and "replace picard
+  with" or "switch from picard to" something that is not Phaser, are no
+  request for Phaser (a client that runs picard gets picard)."""
+  from agent.mr_routing import advice_choice
+  assert_equal(advice_choice("Do not use legacy picard"), PHASER)
+  assert_equal(mr_routing.mr_program(
+    dict(CAPABLE, user_advice="Do not use legacy picard")), PHASER)
+  for advice in ("We used Phaser over the years; now use picard",
+                 "Replace picard with a newer version of picard",
+                 "Switch from picard to a newer version of picard"):
+    assert_equal(advice_choice(advice), None, advice)
+    assert_equal(mr_routing.mr_program(dict(CAPABLE, user_advice=advice)),
+                 PICARD, advice)
+
+
+def test_pipeline_mr_priority_with_predict_and_build():
+  """With a search model and a sequence, both the MR program and
+  phenix.predict_and_build are offered.  A request for MR-SAD puts the
+  MR program first (picard as well as Phaser: the model is placed
+  first); a plain preference for molecular replacement, or none, leaves
+  phenix.predict_and_build first."""
+  mr_sad = {"workflow_preferences": {"use_mr_sad": True}}
+  plain_mr = {"workflow_preferences": {"use_molecular_replacement": True}}
+  pab = "phenix.predict_and_build"
+  for session_info, program in ((CAPABLE, PICARD), ({}, PHASER)):
+    for directives, expected in ((mr_sad, [program, pab]),
+                                 (plain_mr, [pab, program]),
+                                 ({}, [pab, program])):
+      state, valid = _run_pipeline(
+        session_info, models=("search.pdb",), extra=("target.seq",),
+        directives=directives)
+      assert_equal(valid, expected, "%s %s" % (program, directives))
+
+
+def test_picard_models_of_two_and_three_digit_cycles():
+  """picard's model of a cycle with a two- or three-digit number
+  (picard_12.1.pdb, picard_123.1.pdb) is MR output like that of a
+  one-digit cycle: a session that starts with such a model goes on to
+  refinement, with no check of its placement."""
+  from agent.workflow_state import _categorize_files
+  names = ("picard_3.1.pdb", "picard_12.1.pdb", "picard_123.1.pdb")
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in names]
+    categories = _categorize_files(files)
+    placed = categories.get("phaser_output", [])
+    for f in files:
+      assert_in(f, placed)
+      # (a placed model is not one of the models of no known kind,
+      # which picard takes as search models)
+      assert_not_in(f, categories.get("unclassified_pdb", []))
+  finally:
+    shutil.rmtree(d)
+  for name in names:
+    state, valid = _run_pipeline(CAPABLE, models=(name,))
+    assert_equal(valid, ["phenix.refine"], name)
+    assert_true(state["command"].startswith("phenix.refine "),
+                "%s: %s" % (name, state.get("command")))
+    assert_in(name, state["command"])
+
+
+def test_stop_after_picard_directive():
+  """The words "Stop after picard" or "Run picard then stop" are a stop
+  after MR: the MR program of the client runs first (picard, or Phaser
+  for a client without picard), and after its success the session
+  stops."""
+  from agent.directive_extractor import extract_directives_simple
+  for advice in ("Stop after picard", "Run picard then stop",
+                 "Stop after Voyager"):
+    stop = extract_directives_simple(advice).get("stop_conditions", {})
+    assert_equal(stop.get("after_program"), PHASER, advice)
+    assert_true(stop.get("stop_after_requested"), advice)
+  advice = "Stop after picard"
+  for info, program, written in (
+      (CAPABLE, PICARD, ("picard_2.1.pdb",)),
+      ({}, PHASER, ("PHASER.1.pdb", "PHASER.1.mtz"))):
+    state, valid = _run_pipeline(
+      dict(info), user_advice=advice,
+      directives=extract_directives_simple(advice))
+    assert_true(state["command"].startswith(program + " "),
+                state.get("command"))
+    assert_false(state.get("stop"), program)
+    history = [{"cycle_number": 2, "program": program,
+                "command": "%s beta_blip.mtz beta_processed.pdb "
+                           "blip_processed.pdb" % program,
+                "result": "SUCCESS: done"}]
+    state, valid = _run_pipeline(
+      dict(info), user_advice=advice, history=history, extra=written,
+      directives=extract_directives_simple(advice))
+    assert_equal(valid, ["STOP"], program)
+    assert_true(state.get("stop") is True, program)
+
+
+def test_pipeline_plain_mr_before_processing_predicted_model():
+  """With a predicted model and no sequence, a preference for molecular
+  replacement puts the MR program (picard as well as Phaser) ahead of
+  phenix.process_predicted_model; without the preference the processing
+  comes first in the list.  With or without it the program chosen by
+  the rules is the MR program: picard for a client that runs it, Phaser
+  for any other."""
+  process = "phenix.process_predicted_model"
+  plain_mr = {"workflow_preferences": {"use_molecular_replacement": True}}
+  for info, program in ((CAPABLE, PICARD), ({}, PHASER)):
+    for directives, expected in ((plain_mr, [program, process]),
+                                 ({}, [process, program])):
+      state, valid = _run_pipeline(dict(info), models=("beta_predicted.pdb",),
+                                   directives=directives)
+      assert_equal(valid, expected, "%s %s" % (program, directives))
+      assert_equal(state["intent"].get("program"), program,
+                   str(directives))
+      assert_true(state["command"].startswith(program + " "),
+                  "%s: %s" % (directives, state.get("command")))
+
+
+def test_mr_result_gap_stop_words():
+  """A phrase that crosses one of the words that end the gap between a
+  verb's object and an MR name ("Refine the model after Phaser
+  placement") names a later MR step: the MR words are kept and the
+  constraint still asks for MR.  Without such a word the phrase names an
+  existing result."""
+  from agent import placement_checker as pc
+  for word in ("after", "following", "once", "when", "before", "until",
+               "then", "by", "with", "using", "from", "and"):
+    text = "Refine the model %s Phaser placement" % word
+    assert_equal(pc.remove_existing_mr_results(text), text.lower(), word)
+    assert_true(pc.constraints_ask_for_mr([text]), word)
+  text = "Refine the best Phaser placement"
+  assert_not_in("phaser", pc.remove_existing_mr_results(text))
+  assert_false(pc.constraints_ask_for_mr([text]))
+
+
+def test_picard_command_all_sequence_files():
+  """Every sequence file present reaches picard's command (the client
+  merges them into one file)."""
+  sequences = ("beta.seq", "blip.seq", "chain_a.seq", "chain_b.seq")
+  cmd = _build_plain_named(
+    PICARD, None,
+    names=("beta_blip.mtz", "beta.pdb", "blip.pdb") + sequences)
+  words = cmd.split()
+  assert_equal(words[0], "phenix.voyager.picard")
+  assert_equal(sorted(w for w in words if w.endswith(".seq")),
+               sorted(sequences))
+
+
+def test_picard_recovered_label():
+  """A label chosen by error recovery for the data file reaches picard
+  under picard's own parameter name; a recovery recorded for another
+  program only does not."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in ("multi.mtz", "beta.pdb")]
+    cats = _categorize_files(files)
+    for scope, expected in (([], True), ([PICARD], True),
+                            ([PHASER], False)):
+      ctx = CommandContext(
+        cycle_number=2, experiment_type="xray", resolution=3.0,
+        best_files={}, rfree_mtz=None, categorized_files=cats,
+        workflow_state="xray_analyzed", history=[], llm_files=None,
+        llm_strategy=None, recovery_strategies={files[0]: {
+          "flags": {}, "program_scope": scope, "selected_label": "I2",
+          "selected_label_pair": "I2,SIGI2"}},
+        directives={}, log=lambda m: None, files_local=True,
+        client_capabilities=["voyager_mr"])
+      cmd = CommandBuilder().build(PICARD, files, ctx) or ""
+      assert_true(cmd.startswith("phenix.voyager.picard "), cmd)
+      assert_equal("phasertng.labin.labels=I2" in cmd.split(), expected,
+                   "%s: %s" % (scope, cmd))
+      assert_not_in("hklin", cmd)
+  finally:
+    shutil.rmtree(d)
+
+
+def test_registry_list_slots_appended_input():
+  """ProgramRegistry.build_command with list_slots: an input named there
+  gets each file of its list, also when the input has no place in the
+  command template and is appended with its flag (AutoSol's partial
+  model); not named there, it gets the first file only."""
+  from agent.program_registry import ProgramRegistry
+  r = ProgramRegistry()
+  files = {"data_mtz": "d.mtz", "sequence": "s.fa",
+           "partial_model": ["a.pdb", "b.pdb"]}
+  for list_slots, expected in (
+      (set(["partial_model"]), ["partpdb_file=a.pdb", "partpdb_file=b.pdb"]),
+      (None, ["partpdb_file=a.pdb"])):
+    cmd = r.build_command("phenix.autosol", dict(files), {},
+                          list_slots=list_slots)
+    assert_equal([w for w in cmd.split() if w.startswith("partpdb_file=")],
+                 expected, cmd)
+
+
+def test_from_state_passes_client_capabilities():
+  """CommandContext.from_state gives the builder the client's
+  capabilities from session_info: a client that merges sequence files
+  gets both sequence files for AutoBuild, any other client one."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  with _relative_folder() as d:
+    files = [_write(d, n) for n in ("beta_blip.mtz", "picard_2.1.pdb",
+                                    "a.seq", "b.seq")]
+    cats = _categorize_files(files)
+    for info, n_seq in (({"client_capabilities": ["merge_sequence_files"]},
+                         2),
+                        ({"client_capabilities": []}, 1), ({}, 1)):
+      state = {"cycle_number": 3, "history": [], "directives": {},
+               "session_resolution": 3.0,
+               "session_info": dict(info, experiment_type="xray"),
+               "workflow_state": {"categorized_files": cats,
+                                  "state": "xray_has_model",
+                                  "experiment_type": "xray"}}
+      ctx = CommandContext.from_state(state)
+      cmd = CommandBuilder().build("phenix.autobuild", files, ctx) or ""
+      assert_true(cmd.startswith("phenix.autobuild "), cmd)
+      assert_equal(len([w for w in shlex.split(cmd)
+                        if w.startswith("seq_file=")]), n_seq,
+                   "%s: %s" % (info, cmd))
+
+
+def test_gui_picard_folder_of_the_cycle_is_used():
+  """When the stored paths of a picard cycle no longer exist and two
+  job folders hold a file of the same name (sub_01_voyager.picard and
+  sub_02_voyager.picard), the files of cycle 2 are found in the folder
+  numbered 2."""
+  from agent.session import AgentSession
+  d = tempfile.mkdtemp()
+  try:
+    session = AgentSession(session_dir=d)
+    paths = {}
+    for name in ("sub_01_voyager.picard", "sub_02_voyager.picard"):
+      os.makedirs(os.path.join(d, name))
+      paths[name] = os.path.join(d, name, "picard_2.1.pdb")
+      with open(paths[name], "w", encoding="utf-8") as f:
+        f.write(_ATOMS + "REMARK written in %s\n" % name)
+    cycle = {"cycle_number": 2, "program": PICARD,
+             "result": "SUCCESS: done",
+             "output_files": ["/gone/sub_02_voyager.picard/picard_2.1.pdb"]}
+    session.data["cycles"] = [cycle]
+    expected = paths["sub_02_voyager.picard"]
+    assert_equal(session._discover_cycle_outputs(cycle), [expected])
+    found = [f for f in session.get_available_files()
+             if os.path.basename(f) == "picard_2.1.pdb"]
+    assert_equal(found, [expected])
+    with open(found[0], encoding="utf-8") as f:
+      assert_in("REMARK written in sub_02_voyager.picard", f.read())
+  finally:
+    shutil.rmtree(d)
+
+
+def test_generated_plans_keep_picard_in_the_mr_stage():
+  """The MR stage of the generated plans mr_refine and mr_sad names
+  picard with Phaser: with the stage's directives a client that runs
+  picard still gets picard (a stage naming Phaser alone would be a
+  request for Phaser), any other client Phaser."""
+  from agent.plan_generator import generate_plan, plan_to_directives
+  from knowledge.plan_schema import merge_directives
+  for template, advice, names in (
+      ("mr_refine", "Solve by MR and refine", ("data.mtz", "model.pdb")),
+      ("mr_sad", "Solve by MR-SAD", ("data.mtz", "model.pdb", "seq.fa"))):
+    plan = generate_plan(
+      available_files=["/data/" + n for n in names], user_advice=advice)
+    assert_equal(plan.template_id, template)
+    while plan.current_stage().id != "molecular_replacement":
+      plan.advance()
+    directives, warnings = merge_directives(plan_to_directives(plan), {})
+    prefer = directives["workflow_preferences"]["prefer_programs"]
+    assert_in(PICARD, prefer, template)
+    assert_in(PHASER, prefer, template)
+    for info, program in ((CAPABLE, PICARD), ({}, PHASER)):
+      state, valid = _run_pipeline(dict(info), directives=dict(directives))
+      assert_equal(valid, [program], template)
+      assert_true(state["command"].startswith(program + " "),
+                  "%s: %s" % (template, state.get("command")))
+
+
+def test_picard_tfz_of_the_last_selected_solution():
+  """A picard log with two solution blocks: the z-score of the last
+  selected solution is the tfz, and picard's LLG, R-factor and space
+  group are those of the last block too.  With that tfz the plan's MR
+  stage goes on (with the first one's value, below the gate, the plan
+  would stop)."""
+  from knowledge.metric_patterns import extract_metrics_for_program
+  from agent.plan_generator import generate_plan
+  from agent.gate_evaluator import GateEvaluator
+  from agent import thinking_agent as ta
+  first = _PICARD_LOG
+  for last_value, first_value in (
+      ("zscore=12.50", "zscore=1.50"), ("LLG = 612", "LLG = -20"),
+      ("R-factor = 41.83/", "R-factor = 60.00/"),
+      ("sg = P3221", "sg = P3121")):
+    assert_equal(first.count(last_value), 1, last_value)
+    first = first.replace(last_value, first_value)
+  log = first + _PICARD_LOG
+  assert_equal(log.count("PICARD SELECTED SOLUTION"), 2)
+  metrics = extract_metrics_for_program(log, PICARD)
+  assert_equal(metrics.get("tfz"), 12.5)
+  assert_equal(metrics.get("picard_llg"), 612.0)
+  assert_equal(metrics.get("picard_r_factor"), 41.83)
+  assert_equal(metrics.get("space_group"), "P3221")
+  # (the first block alone gives its own values)
+  alone = extract_metrics_for_program(first, PICARD)
+  assert_equal((alone.get("tfz"), alone.get("picard_llg"),
+                alone.get("picard_r_factor"), alone.get("space_group")),
+               (1.5, -20.0, 60.0, "P3121"))
+  if ta.StructureModel is None or ta.ValidationHistory is None:
+    return
+
+  def gate(analysis):
+    plan = generate_plan(
+      available_files=["/data/data.mtz", "/data/model.pdb"],
+      user_advice="Solve by MR and refine")
+    while plan.current_stage().id != "molecular_replacement":
+      plan.advance()
+    plan.mark_stage_started(2)
+    history = [{"cycle_number": 1, "program": "phenix.xtriage",
+                "analysis": {}},
+               {"cycle_number": 2, "program": PICARD,
+                "analysis": dict(analysis)}]
+    sm, vh = ta._update_structure_model(
+      {"cycle_number": 3, "history": history}, None, {}, "phenix.refine",
+      {})
+    plan.record_stage_cycle(program_name=PICARD, structure_model=sm,
+                            cycle_number=2)
+    return GateEvaluator().evaluate(plan, sm, vh, 3).action
+  assert_equal(gate(metrics), "advance")
+  assert_equal(gate(dict(metrics, tfz=1.5)), "stop")
+
+
+def test_not_done_mr_requirement_with_picard_alone():
+  """A requirement "not_done: mr" is not met once either MR program has
+  run, also for a context that has only the flag of picard."""
+  from agent.workflow_engine import WorkflowEngine
+  check = WorkflowEngine()._check_requirements
+  block = {"requires": [{"not_done": "mr"}]}
+  for context, expected in (({"picard_done": True}, False),
+                            ({"phaser_done": True}, False),
+                            ({"mr_done": True}, False),
+                            ({"refine_done": True}, True), ({}, True)):
+    assert_equal(check(block, context), expected, str(context))
+
+
+def test_picard_summary_is_an_mr_summary():
+  """The program of a log summary that names picard is read as the MR
+  program ("phaser" there), like a summary that names Phaser."""
+  from analysis.state_extractor import _detect_program_from_summary
+  for summary, expected in (
+      ("PICARD SELECTED SOLUTION: zscore=12.50 poses=2", "phaser"),
+      ("Phaser found one solution", "phaser"),
+      ("No program is named here", "unknown")):
+    assert_equal(_detect_program_from_summary(summary), expected, summary)
+
+
+def test_excluded_full_path_is_left_out_of_a_file_list():
+  """A file the user excludes by a path with its folder (directives
+  file_preferences exclude) is left out of the files collected for an
+  input that takes several: AutoBuild's sequence files and picard's
+  search models.  The command without it passes VALIDATE."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  xtriage = {"cycle_number": 1, "program": "phenix.xtriage",
+             "command": "phenix.xtriage data.mtz",
+             "result": "SUCCESS: done"}
+  picard = {"cycle_number": 2, "program": PICARD,
+            "command": "phenix.voyager.picard data.mtz beta_processed.pdb",
+            "result": "SUCCESS: done"}
+  try:
+    with _relative_folder() as d:
+      for program, history, names, listed in (
+          ("phenix.autobuild", [xtriage, picard],
+           ("data.mtz", "beta_processed.pdb", "picard_2.1.pdb", "a.seq",
+            "b.seq"), ("a.seq", "b.seq")),
+          (PICARD, [xtriage],
+           ("data.mtz", "beta_processed.pdb", "blip_processed.pdb"),
+           ("beta_processed.pdb", "blip_processed.pdb"))):
+        sub = os.path.join(d, "case_%d" % len(history))
+        os.makedirs(sub)
+        files = [_write(sub, n) for n in names]
+        for excluded in (None,) + listed:
+          directives = {}
+          if excluded:
+            directives = {"file_preferences": {
+              "exclude": [os.path.join(sub, excluded)]}}
+          state = {
+            "log_text": "", "history": history, "available_files": files,
+            "guidelines": "", "user_advice": "", "session_resolution": 3.0,
+            "session_info": {
+              "experiment_type": "xray", "client_protocol_version": 10,
+              "client_capabilities": ["voyager_mr", "merge_sequence_files"]},
+            "abort_on_red_flags": False, "abort_on_warnings": False,
+            "cycle_number": len(history) + 1, "directives": directives,
+            "bad_inject_params": {}}
+          state = gn.perceive(state)
+          assert_in(program, state["workflow_state"]["valid_programs"])
+          state["intent"] = {"program": program, "strategy": {}, "files": {}}
+          state = gn.validate(gn.build(state))
+          case = "%s without %s: %s" % (program, excluded,
+                                        state.get("command"))
+          assert_equal(state.get("validation_error"), None, case)
+          words = [w.split("=")[-1]
+                   for w in shlex.split(state["command"])]
+          assert_equal(sorted(os.path.basename(w) for w in words
+                              if os.path.basename(w) in listed),
+                       sorted(n for n in listed if n != excluded), case)
+  finally:
+    gn.set_rules_only_mode(saved)
+
+
+def _predicted_input_session(d, names):
+  """A session in folder d with the files named, whose inputs are
+  native.mtz (locked for its R-free flags) and a predicted model
+  (a search model: there is no model in use yet)."""
+  from agent.session import AgentSession
+  paths = dict((n, _write(d, n)) for n in
+               ("native.mtz", "beta_predicted.pdb") + tuple(names))
+  session = AgentSession(session_dir=d)
+  session.data["original_files"] = [paths["native.mtz"],
+                                    paths["beta_predicted.pdb"]]
+  session.best_files.evaluate_file(
+    paths["native.mtz"], cycle=0, metrics={"has_rfree_flags": True},
+    stage="original_data_mtz")
+  session.best_files.evaluate_file(
+    paths["beta_predicted.pdb"], cycle=0, metrics=None, stage=None)
+  session.set_rfree_mtz(paths["native.mtz"], 0)
+  assert_equal(session.best_files.best.get("model"), None)
+  return session, paths
+
+
+def _start_picard_cycle(session, paths, number):
+  session.start_cycle(number)
+  session.record_decision(number, program=PICARD, command="%s %s %s" % (
+    PICARD, paths["native.mtz"], paths["beta_predicted.pdb"]))
+
+
+def test_picard_model_output_pattern_and_recording():
+  """picard's output patterns in programs.yaml name its model
+  (picard_<cycle>.<n>.pdb) and its data file.  The files of a folder
+  that the output patterns of all programs match (what the client's
+  scan of the folder finds) then hold picard's model, and recording the
+  cycle with them makes that model the model in use, with the data
+  written with it and the R-free lock on those data."""
+  import fnmatch
+  from knowledge.yaml_loader import get_all_output_file_patterns
+  from knowledge.yaml_loader import get_program_outputs
+  from agent import session as session_module
+  own = [f.get("pattern") for f in get_program_outputs(PICARD)["files"]]
+  every = get_all_output_file_patterns()
+  for name in ("picard_2.1.pdb", "picard_12.1.pdb", "picard_123.1.pdb",
+               "picard_2_data.mtz"):
+    for patterns in (own, every):
+      assert_true([p for p in patterns if fnmatch.fnmatch(name, p)], name)
+  for name in ("native.mtz", "beta_predicted.pdb"):
+    assert_false([p for p in every if fnmatch.fnmatch(name, p)], name)
+  # (the tracker leaves out a file whose path has one of its
+  # intermediate patterns, as a temporary folder's path can, e.g. /tmp:
+  # that rule is switched off here)
+  tracker = session_module.BestFilesTracker
+  saved = tracker._is_intermediate_file
+  tracker._is_intermediate_file = lambda self, path: False
+  d = tempfile.mkdtemp()
+  try:
+    session, p = _predicted_input_session(
+      d, ("picard_2.1.pdb", "picard_2_data.mtz"))
+    _start_picard_cycle(session, p, 2)
+    scanned = sorted(
+      path for path in p.values() if [
+        pattern for pattern in every
+        if fnmatch.fnmatch(os.path.basename(path), pattern)])
+    session.record_result(
+      2, "SUCCESS: Command completed without errors\n"
+      "PICARD SELECTED SOLUTION: zscore=12.50 poses=2 space_group=P3221 "
+      "model=picard_2.1.pdb", output_files=scanned)
+    assert_in(p["picard_2.1.pdb"],
+              session.data["cycles"][-1].get("output_files", []))
+    best = session.get_best_files_dict()
+    assert_equal(best.get("model"), p["picard_2.1.pdb"])
+    assert_equal(best.get("data_mtz"), p["picard_2_data.mtz"])
+    assert_equal(session.get_rfree_mtz(), p["picard_2_data.mtz"])
+  finally:
+    shutil.rmtree(d)
+    tracker._is_intermediate_file = saved
+
+
+def test_rewritten_data_without_its_model_change_nothing():
+  """picard's data file without the model written with it leaves the
+  data in use and the R-free lock as they were: when a run was
+  interrupted before the model was copied (found again on a restart),
+  and when a cycle's files hold its model next to the data file of
+  another cycle only."""
+  from agent import session as session_module
+  from agent.session import AgentSession
+  tracker = session_module.BestFilesTracker
+  saved = tracker._is_intermediate_file
+  tracker._is_intermediate_file = lambda self, path: False
+  try:
+    # interrupted: the data file is there, no model is in use
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _predicted_input_session(d, ("picard_1_data.mtz",))
+      _start_picard_cycle(session, p, 1)
+      session.data["cycles"][-1]["output_files"] = [p["picard_1_data.mtz"]]
+      session.save()
+      again = AgentSession(session_dir=d)
+      again._rebuild_best_files_from_cycles()
+      assert_equal(again.best_files.best.get("model"), None)
+      assert_equal(again.get_best_files_dict().get("data_mtz"),
+                   p["native.mtz"])
+      assert_equal(again.get_rfree_mtz(), p["native.mtz"])
+    finally:
+      shutil.rmtree(d)
+    # the model of cycle 2 with the data file of cycle 1 only
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _predicted_input_session(
+        d, ("picard_1_data.mtz", "picard_2.1.pdb"))
+      _start_picard_cycle(session, p, 2)
+      session.record_result(2, "SUCCESS: done", output_files=[
+        p["picard_2.1.pdb"], p["picard_1_data.mtz"]])
+      assert_equal(session.data["cycles"][-1].get("result"),
+                   "SUCCESS: done")
+      best = session.get_best_files_dict()
+      assert_equal(best.get("model"), p["picard_2.1.pdb"])
+      assert_equal(best.get("data_mtz"), p["native.mtz"])
+      assert_equal(session.get_rfree_mtz(), p["native.mtz"])
+    finally:
+      shutil.rmtree(d)
+  finally:
+    tracker._is_intermediate_file = saved
+
+
+def test_thinking_after_picard():
+  """A picard run is a step the thinking agent looks at, as a Phaser run
+  is: after it the assessment is made, and an assessment to stop stops
+  the session.  After a step it does not look at, no assessment is
+  asked for.  (The reply of the LLM is supplied here.)"""
+  from agent import thinking_agent as ta
+  assert_true(ta.should_think({"history": [{"program": PICARD}]}))
+  assert_true(ta.should_think({"history": [{"program": PHASER}]}))
+  assert_false(ta.should_think(
+    {"history": [{"program": "phenix.molprobity"}]}))
+  asked = []
+
+  def reply(state, system_msg, user_msg):
+    asked.append(1)
+    return json.dumps({"analysis": "The MR solution is wrong.",
+                       "confidence": "high", "action": "stop",
+                       "guidance": ""})
+  saved = ta._call_thinking_llm
+  ta._call_thinking_llm = reply
+  try:
+    for program, stops in ((PICARD, True), ("phenix.molprobity", False)):
+      del asked[:]
+      state = {
+        "thinking_level": "basic", "log_text": "", "log_analysis": {},
+        "history": [{"program": program, "status": "OK"}],
+        "session_info": {"experiment_type": "xray"},
+        "workflow_state": {"state": "xray_has_model"}, "cycle_number": 3,
+        "user_advice": "", "strategy_memory": {}, "provider": "google",
+        "debug_log": [], "stop": False, "stop_reason": None,
+        "expert_assessment": {}}
+      result = ta.run_think_node(state)
+      assert_equal(len(asked), 1 if stops else 0, program)
+      assert_equal(bool(result.get("stop")), stops, program)
+      assert_equal(result.get("command"), "STOP" if stops else None,
+                   program)
+  finally:
+    ta._call_thinking_llm = saved
+
+
+def _picard_build_and_validate(names):
+  """BUILD and VALIDATE of a picard command for a client that runs
+  picard, after xtriage, on files of these names (in this order), with
+  no file chosen by the LLM and no best files.  Returns the file names
+  of the command's words; the command must pass VALIDATE."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  d = tempfile.mkdtemp()
+  try:
+    files = [_write(d, n) for n in names]
+    state = {
+      "log_text": "", "available_files": files, "guidelines": "",
+      "user_advice": "", "session_resolution": 3.0,
+      "history": [{"cycle_number": 1, "program": "phenix.xtriage",
+                   "command": "phenix.xtriage native.mtz",
+                   "result": "SUCCESS: done"}],
+      "session_info": dict(CAPABLE, experiment_type="xray",
+                           client_protocol_version=10),
+      "abort_on_red_flags": False, "abort_on_warnings": False,
+      "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
+    state = gn.perceive(state)
+    state["intent"] = {"program": PICARD, "strategy": {}, "files": {}}
+    state["workflow_state"] = dict(state["workflow_state"],
+                                   valid_programs=[PICARD])
+    state = gn.validate(gn.build(state))
+    assert_equal(state.get("validation_error"), None, str(names))
+    return [os.path.basename(w) for w in shlex.split(state["command"])]
+  finally:
+    shutil.rmtree(d)
+    gn.set_rules_only_mode(saved)
+
+
+def test_picard_search_model_order():
+  """The order of picard's search models when they are named plainly and
+  nothing else chooses among them: the model the builder selects for
+  the slot first, then the others in the order of the files (the client
+  keeps the first of equally ranked alternatives, so the order
+  counts)."""
+  for names, expected in (
+      (("beta.pdb", "blip.pdb"), ["blip.pdb", "beta.pdb"]),
+      (("blip.pdb", "beta.pdb"), ["blip.pdb", "beta.pdb"]),
+      (("beta.pdb", "blip.pdb", "alt_a.pdb", "alt_b.pdb"),
+       ["blip.pdb", "beta.pdb", "alt_a.pdb", "alt_b.pdb"]),
+      (("alt_b.pdb", "alt_a.pdb", "blip.pdb", "beta.pdb"),
+       ["blip.pdb", "alt_b.pdb", "alt_a.pdb", "beta.pdb"])):
+    words = _picard_build_and_validate(("native.mtz",) + names)
+    assert_equal(words[:2], ["phenix.voyager.picard", "native.mtz"])
+    assert_equal([w for w in words if w.endswith(".pdb")], expected,
+                 str(names))
+
+
+def test_picard_data_is_the_observed_data():
+  """picard's data argument is the observed data, not an MTZ file of map
+  coefficients left by an earlier step, whatever the order of the
+  files (no data file is locked or chosen by the LLM here)."""
+  for others in (("refine_015_001.mtz",), ("PHASER.1.mtz",),
+                 ("map_coeffs_20.mtz",),
+                 ("refine_015_001.mtz", "PHASER.1.mtz",
+                  "map_coeffs_20.mtz")):
+    for names in (("native.mtz", "beta.pdb") + others,
+                  others + ("native.mtz", "beta.pdb")):
+      words = _picard_build_and_validate(names)
+      assert_equal(words[:3],
+                   ["phenix.voyager.picard", "native.mtz", "beta.pdb"],
+                   str(names))
+      assert_equal([w for w in words if w.endswith(".mtz")],
+                   ["native.mtz"], str(names))
+
+
+def test_rewritten_data_earlier_cycle_and_unmatched_quote():
+  """picard's data file is taken only with a model chosen in the same
+  cycle: for a model chosen in an earlier cycle nothing changes.  A
+  recorded command with an unmatched quote is still read word by word,
+  so the data file it names keeps its R-free record."""
+  from agent import session as session_module
+  tracker = session_module.BestFilesTracker
+  saved = tracker._is_intermediate_file
+  tracker._is_intermediate_file = lambda self, path: False
+  try:
+    d = tempfile.mkdtemp()
+    try:
+      session, p = _predicted_input_session(
+        d, ("picard_1.1.pdb", "picard_1_data.mtz"))
+      session.best_files.evaluate_file(
+        p["picard_1.1.pdb"], cycle=1, metrics=None, stage="phaser_output")
+      assert_equal(session.best_files.best["model"].path,
+                   p["picard_1.1.pdb"])
+      pair = [p["picard_1.1.pdb"], p["picard_1_data.mtz"]]
+      cycle = {"cycle_number": 2, "program": PICARD,
+               "command": "%s %s %s" % (PICARD, p["native.mtz"],
+                                        p["beta_predicted.pdb"])}
+      assert_equal(session._adopt_rewritten_data(cycle, pair), False)
+      assert_equal(session.get_best_files_dict().get("data_mtz"),
+                   p["native.mtz"])
+      assert_equal(session.get_rfree_mtz(), p["native.mtz"])
+      # (the same call for the cycle of the model takes the data)
+      assert_equal(session._adopt_rewritten_data(
+        dict(cycle, cycle_number=1), pair), True)
+      assert_equal(session.get_best_files_dict().get("data_mtz"),
+                   p["picard_1_data.mtz"])
+    finally:
+      shutil.rmtree(d)
+    # (relative paths: the words of this command are split at
+    # white space, and the folder's own name must not count)
+    with _relative_folder() as d:
+      session, p = _predicted_input_session(
+        d, ("picard_1.1.pdb", "picard_1_data.mtz"))
+      session.start_cycle(1)
+      session.record_decision(
+        1, program=PICARD, command="%s %s %s title='unfinished" % (
+          PICARD, p["native.mtz"], p["beta_predicted.pdb"]))
+      session.record_result(1, "SUCCESS: done", output_files=[
+        p["picard_1.1.pdb"], p["picard_1_data.mtz"]])
+      best = session.best_files.best["data_mtz"]
+      assert_equal(best.path, p["picard_1_data.mtz"])
+      assert_true(best.metrics.get("has_rfree_flags"),
+                  "the R-free record of native.mtz is kept")
+      assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+      assert_in("same data and flags",
+                session.data["cycles"][-1].get("rfree_mtz_note", ""))
+  finally:
+    tracker._is_intermediate_file = saved
+
+
+def test_workflow_helpers_after_picard_and_without_models():
+  """Three helpers of the workflow engine called directly.  After picard,
+  as after Phaser, phenix.autosol keeps its place ahead of
+  phenix.predict_and_build with a weak anomalous signal (before MR it is
+  moved behind), and AutoSol's prerequisite for MR-SAD is met.  The MR
+  step without a model offers no MR program."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  autosol, pab = "phenix.autosol", "phenix.predict_and_build"
+  for done, expected in (({"picard_done": True}, [autosol, pab]),
+                         ({"phaser_done": True}, [autosol, pab]),
+                         ({}, [pab, autosol])):
+    result = engine._apply_directives(
+      [autosol, pab], {"workflow_preferences": {}}, "obtain_model",
+      dict(done, anomalous_measurability=0.01))
+    assert_equal(result, expected, str(done))
+  for done, expected in (({"picard_done": True}, True),
+                         ({"phaser_done": True}, True), ({}, False)):
+    context = dict(done, xtriage_done=True, use_mr_sad=True)
+    assert_equal(engine._check_program_prerequisites(
+      autosol, context, "experimental_phasing"), expected, str(done))
+  step = {"step": "molecular_replacement"}
+  base = {"has_data_mtz": True, "xtriage_done": True}
+  assert_equal(engine.get_valid_programs("xray", step, dict(base)),
+               ["STOP"])
+  assert_equal(engine.get_valid_programs(
+    "xray", step, dict(base, has_model_for_mr=True)), [PHASER, PICARD])
+
+
+def test_picard_registry_entries():
+  """What the readers of programs.yaml give for picard: an X-ray
+  program; the stop-directive words picard and voyager; its output
+  metrics; and its space group as text through the registry's and the
+  YAML loader's readers of a log."""
+  from agent.program_registry import ProgramRegistry
+  from agent import directive_extractor
+  from knowledge import yaml_loader
+  registry = ProgramRegistry()
+  assert_in(PICARD, registry.get_programs_for_experiment("xray"))
+  assert_in(PICARD, yaml_loader.get_programs_for_experiment("xray"))
+  assert_not_in(PICARD, registry.get_programs_for_experiment("cryoem"))
+  stops = directive_extractor._get_stop_directive_patterns()
+  for word in ("picard", "voyager"):
+    assert_in((word, PICARD), stops)
+  assert_equal(registry.get_output_metrics(PICARD),
+               ["tfz", "picard_llg", "picard_r_factor"])
+  assert_equal(yaml_loader.extract_metric_from_log(
+    _PICARD_LOG, "space_group", PICARD), "P3221")
+  assert_equal(registry.extract_metrics_from_log(
+    _PICARD_LOG, PICARD).get("space_group"), "P3221")
 
 
 def run_all_tests():

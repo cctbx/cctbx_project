@@ -322,11 +322,11 @@ def test_context_mr_then_refine_constraints():
     ctx = _build_context(available_files=one,
                          user_advice="Refine the model", directives=asks)
     assert ctx["model_is_placed"] is False, constraint
-  # (a client without the picard rules: "mr" between spaces only, and
-  # an MR result already obtained is no request)
+  # (a client without the picard rules: "mr" between spaces only)
   assert not constraints_ask_for_mr(["Run MR, then refine"], False,
                                     rebuild_words=False)
   assert constraints_ask_for_mr(["Run mr then refine"], False)
+  # with the picard rules an MR result already obtained is no request
   assert not constraints_ask_for_mr(["Refine the MR solution."],
                                     rebuild_words=False)
   # the workflow engine uses the same test

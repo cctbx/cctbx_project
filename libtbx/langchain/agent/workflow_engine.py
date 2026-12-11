@@ -304,7 +304,8 @@ class WorkflowEngine:
                 # skipping picard routes to Phaser).  Otherwise its done
                 # flag is not set, so the other MR program stays offered.
                 # A skip of Phaser in a request for experimental phasing
-                # without MR-SAD skips MR (mr_routing.phaser_skip_ends_mr).
+                # without MR-SAD skips MR, unless picard is the explicit
+                # program or preferred (mr_routing.phaser_skip_ends_mr).
                 _mr_skip_ignored = set()
                 try:
                     try:

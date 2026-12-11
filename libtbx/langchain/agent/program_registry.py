@@ -322,6 +322,9 @@ class ProgramRegistry:
                 # recovery names one (command_builder)
                 "only_listed_categories": bool(
                     slot_priorities.get("only_listed_categories", False)),
+                # ... and only for a client that declared this capability
+                "only_listed_with_capability": slot_priorities.get(
+                    "only_listed_with_capability"),
                 # multiple slot: every file in these categories is passed,
                 # after the one chosen as usual (command_builder)
                 "collect_all_categories": list(

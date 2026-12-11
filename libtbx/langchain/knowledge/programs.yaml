@@ -907,9 +907,10 @@ phenix.autobuild:
       # back to any .mtz, and after picard (which writes no phased MTZ)
       # the observed data went in as map_file.
       categories: [denmod_map_coeffs, predict_build_map_coeffs, refine_map_coeffs, map_coeffs_mtz, phased_data_mtz]
-      exclude_categories: [original_data_mtz]
-      # also for a file the LLM or an error recovery names
+      # also for a file the LLM or an error recovery names, for a client
+      # that runs picard (any other client: such a file passes as before)
       only_listed_categories: true
+      only_listed_with_capability: voyager_mr
 
   outputs:
     files:

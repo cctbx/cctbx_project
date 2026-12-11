@@ -21,11 +21,12 @@ told the agent to skip picard, or gave a Phaser setting picard cannot
 take (directives program_settings["phenix.phaser"] with a key other than
 those in picard_carries(), picard's strategy_flags in programs.yaml, or
 a name for one of them, picard_setting_name()).
-Those settings are passed to picard (command_builder, directive
-program_settings).
+The Phaser settings picard can take are passed to picard
+(command_builder, directive program_settings).
 
 A skip of Phaser in a request for experimental phasing without MR-SAD
-skips MR (phaser_skip_ends_mr).
+skips MR, unless picard is the explicit program or is in prefer_programs
+(phaser_skip_ends_mr).
 
 graph_nodes.py applies the gate after every step that can add programs
 (workflow selection, directive, explicit-program and plan-stage

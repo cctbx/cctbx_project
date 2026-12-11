@@ -195,7 +195,14 @@ No solution is a failed step.
 - A "stop after MR" directive is satisfied by either MR program's
   successful run (a session resumed with other routing).
 - AutoBuild's `map_file`: `only_listed_categories` also applies to a
-  file the LLM or an error recovery names.
+  file the LLM or an error recovery names, for a client that declares
+  `voyager_mr` (`only_listed_with_capability`); for any other client
+  such a file is passed as before.  For such a client the slot's
+  best-file fallback likewise leaves out a best file that is in a
+  category, none of them listed.  Known limit: for a client that
+  declares it, a map file named by the LLM is passed only when its name,
+  or (where the file can be read) its phase columns, put it in one of
+  the slot's categories.
 - Model selection: a model is dropped only when the kept models cover
   enough of each of its chains (`region_coverage`, default 90 %; overlap
   is not enough).
@@ -288,8 +295,9 @@ are the values above.  The word lists of the advice reading
   model arguments of other programs, phenix.phaser included, are as
   before.  The client pairs X_processed.pdb with X.pdb and keeps only
   the processed one (`voyager_mr.processed_model_suffix`).  A plain model
-  .cif is categorised only as "cif" and still reaches no MR program (as
-  before, Phaser included).
+  .cif is categorised only as "cif" and is still not chosen for an MR
+  program by category (as before, Phaser included); one named for
+  picard's model slot by the LLM is passed (Phaser takes .pdb only).
 - Live run 4 placed both chains, then gave phenix.autobuild beta.seq
   only: AutoBuild reads one sequence file, and the structure had one file
   for each chain.  AutoBuild's sequence input now has
