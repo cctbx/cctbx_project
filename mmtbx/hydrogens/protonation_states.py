@@ -1,9 +1,10 @@
 """
 Protonation states read from the hydrogens a model has: the side chains
 whose state matters (His, Asp, Glu, Lys, Arg, Tyr, Cys), the ends of the
-chains, and both sides of every chain break. Each gives (text, unusual):
-what the residue has, and whether that is worth a look (for instance a
-His with both HD1 and HE2, or a chain start with only its peptide H).
+chains, and both sides of every chain break. Each gives a state: what
+the residue has, whether that is worth a look (for instance a His with
+both HD1 and HE2), and whether it can go to QM as it is (its valence
+complete: not a chain start with only its peptide H, say).
 
 phenix.development.the_run_down prints them, and Phenix's Bird's-eye view
 draws them. Nothing here places or moves a hydrogen.
@@ -47,99 +48,116 @@ residue_info = namedtuple("residue_info",
                           "key resname heavy h n_linked c_linked")
 
 
+# a residue's protonation state: what it has (``text``), whether that is
+# worth a look (``unusual``), and whether its valence is complete, so that
+# it can go to QM as it is (``qm_ok``)
+state = namedtuple("state", "text unusual qm_ok")
+
+
 def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
   """
-  (text, unusual) for the side chain of a ``resname`` with the hydrogens
-  ``h`` (names), or None: nothing to say (its usual state at pH 7, a
-  residue type not looked at, or ``heavy``, its heavy atoms' names, short
-  of the atoms that carry them). A Cys's state depends on its sulphur:
+  The state of the side chain of a ``resname`` with the hydrogens ``h``
+  (names), or None: nothing to say (its usual state at pH 7, a residue
+  type not looked at, or ``heavy``, its heavy atoms' names, short of the
+  atoms that carry them). A Cys's state depends on its sulphur:
   ``bonded`` (in a disulphide, or to a covalent ligand) or bound to a
-  ``metal``, it has no HG.
+  ``metal``, it has no HG. Not usable for QM: a His with neither ring H,
+  a Lys with one H or none on NZ, an Arg missing more than one of its H.
   """
   if heavy is not None and not set(CARRIERS.get(resname, ())) <= set(heavy):
     return None
   if resname == "HIS":
     d, e = "HD1" in h, "HE2" in h
     if d and e:
-      return "His+ (HD1, HE2)", True
-    if d or e:
-      return "His " + ("HD1" if d else "HE2"), False   # either is usual
-    return "His, no HD1 or HE2", True
+      return state("His+ (HD1, HE2)", True, True)
+    if d or e:                                       # either is usual
+      return state("His " + ("HD1" if d else "HE2"), False, True)
+    return state("His, no HD1 or HE2", True, False)
   if resname == "ASP":
     on = [n for n in ("HD1", "HD2") if n in h]
-    return ("Asp neutral (%s)" % on[0], True) if on else None
+    return state("Asp neutral (%s)" % on[0], True, True) if on else None
   if resname == "GLU":
     on = [n for n in ("HE1", "HE2") if n in h]
-    return ("Glu neutral (%s)" % on[0], True) if on else None
+    return state("Glu neutral (%s)" % on[0], True, True) if on else None
   if resname == "LYS":
     n = sum(1 for x in ("HZ1", "HZ2", "HZ3") if x in h)
     if n == 3:
       return None
     if n == 2:
-      return "Lys neutral (NH2)", True
-    return "Lys, no H on NZ" if n == 0 else "Lys, one H on NZ", True
+      return state("Lys neutral (NH2)", True, True)
+    return state("Lys, no H on NZ" if n == 0 else "Lys, one H on NZ", True,
+                 False)
   if resname == "ARG":
     missing = [n for n in ARG_H if n not in h]
     if not missing:
       return None
     if len(missing) == 1:
-      return "Arg neutral (no %s)" % missing[0], True
-    return "Arg, no " + ", ".join(missing), True
+      return state("Arg neutral (no %s)" % missing[0], True, True)
+    return state("Arg, no " + ", ".join(missing), True, False)
   if resname == "TYR":
-    return None if "HH" in h else ("Tyr phenolate (no HH)", True)
+    return None if "HH" in h else state("Tyr phenolate (no HH)", True, True)
   if resname == "CYS":
     hg = "HG" in h
     if bonded:
-      return ("Cys SH with its S bonded", True) if hg else None
+      return state("Cys SH with its S bonded", True, True) if hg else None
     if metal:
-      return ("Cys SH at a metal", True) if hg else \
-        ("Cys thiolate at a metal", False)
-    return None if hg else ("Cys thiolate (no HG)", True)
+      return state("Cys SH at a metal", True, True) if hg else \
+        state("Cys thiolate at a metal", False, True)
+    return None if hg else state("Cys thiolate (no HG)", True, True)
   return None
 
 
 def n_end_state(resname, h, at_break=False):
   """
-  (text, unusual) for the amino end of a chain (or, ``at_break``, the
-  side of a chain break after it) on a ``resname`` with the hydrogens
-  ``h``. A chain's own end is usual as NH3+ (Pro: NH2+); either side of a
-  break is always flagged, so what it holds can be seen.
+  The state of the amino end of a chain (or, ``at_break``, the side of a
+  chain break after it) on a ``resname`` with the hydrogens ``h``. A
+  chain's own end is usual as NH3+ (Pro: NH2+); either side of a break is
+  always flagged, so what it holds can be seen. Not usable for QM: an N
+  with a single H (Pro: none).
   """
   on_n = set(("H1", "H2", "H3")) & set(h)
-  if on_n and "H" in h and "H1" not in h:
-    on_n.add("H1")     # H, H2, H3: phenix adds H2 and H3 to a start's H
-  n = len(on_n)
   pro = resname == "PRO"
+  if "H" in h and "H1" not in h and (on_n or pro):
+    on_n.add("H1")     # H, H2, H3: phenix adds H2 and H3 to a start's H;
+                       # and a Pro's only H is on its N, whatever its name
+  n = len(on_n)
   if n == 3 or n == 2 and pro:
-    what, usual = ("NH2+" if pro else "NH3+"), True
+    what, usual, qm_ok = ("NH2+" if pro else "NH3+"), True, True
   elif n == 2:
-    what, usual = "NH2 (neutral)", False
+    what, usual, qm_ok = "NH2 (neutral)", False, True
   elif n == 1 and pro:
-    what, usual = "NH (neutral)", False
+    what, usual, qm_ok = "NH (neutral)", False, True
   elif n == 1:
-    what, usual = "one of H1, H2, H3", False
+    what, usual, qm_ok = "one of H1, H2, H3", False, False
   elif "H" in h:
-    what, usual = "one H (peptide H)", False
+    what, usual, qm_ok = "one H (peptide H)", False, False
   else:
-    what, usual = "no H", False
+    what, usual, qm_ok = "no H", False, False
   where = "Break, N side" if at_break else "N-terminus"
-  return "%s: %s" % (where, what), at_break or not usual
+  return state("%s: %s" % (where, what), at_break or not usual, qm_ok)
 
 
 def c_end_state(heavy, h, at_break=False):
   """
-  (text, unusual) for the carboxyl end of a chain (or, ``at_break``, the
-  side of a chain break before it) with the heavy atoms ``heavy`` and the
-  hydrogens ``h`` (names). A chain's own end is usual as COO-; either side
-  of a break is always flagged.
+  The state of the carboxyl end of a chain (or, ``at_break``, the side of
+  a chain break before it) with the heavy atoms ``heavy`` and the
+  hydrogens ``h`` (names). A chain's own end is usual as COO-, or as
+  Phenix's small neutral cap, an H named HC on the C in place of OXT
+  (COH); either side of a break is always flagged. Not usable for QM: a C
+  with neither OXT nor HC, or with both.
   """
-  if "OXT" in heavy:
-    what, usual = ("COOH (neutral)", False) if "HXT" in h else \
-      ("COO-", True)
+  oxt, hc = "OXT" in heavy, "HC" in h
+  if oxt and hc:
+    what, usual, qm_ok = "OXT and HC (an error)", False, False
+  elif oxt:
+    what, usual, qm_ok = ("COOH (neutral)", False, True) if "HXT" in h \
+      else ("COO-", True, True)
+  elif hc:
+    what, usual, qm_ok = "COH (HC)", True, True
   else:
-    what, usual = "no OXT", False
+    what, usual, qm_ok = "no OXT", False, False
   where = "Break, C side" if at_break else "C-terminus"
-  return "%s: %s" % (where, what), at_break or not usual
+  return state("%s: %s" % (where, what), at_break or not usual, qm_ok)
 
 
 def is_amino_acid(heavy):
@@ -166,8 +184,8 @@ def assign_states(chains, bonded=(), metal=(), placed_h_only=False):
 
   Returns group_args with
     has_h: whether any amino acid has a hydrogen (if not, nothing is read);
-    states: {key: [(text, unusual), ...]}, in chain order, for each amino
-      acid with something to say;
+    states: {key: [state, ...]}, in chain order, for each amino acid
+      with something to say;
     not_read: {kind: n}: with placed_h_only, the number of residues of a
       kind that would have been flagged but were not read.
   """
@@ -193,7 +211,7 @@ def assign_states(chains, bonded=(), metal=(), placed_h_only=False):
   def read(kind, part):
     if not placed_h_only or kind not in PLACED or kind in placed:
       return part
-    if part is not None and part[1]:
+    if part is not None and part.unusual:
       result.not_read[kind] = result.not_read.get(kind, 0) + 1
     return None
   for r, n_end, n_break, c_end, c_break in rows:

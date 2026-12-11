@@ -171,69 +171,87 @@ ATOM   3427 HD22 ASN A 245       6.877  19.636  34.518  1.00 10.00           H
 
 
 def exercise_side_chains():
-  assert side_chain_state("HIS", {"HD1", "HE2"}) == ("His+ (HD1, HE2)", True)
-  assert side_chain_state("HIS", {"HD1"}) == ("His HD1", False)
-  assert side_chain_state("HIS", {"HE2"}) == ("His HE2", False)
-  assert side_chain_state("HIS", set()) == ("His, no HD1 or HE2", True)
+  assert side_chain_state("HIS", {"HD1", "HE2"}) == ("His+ (HD1, HE2)", True,
+                                                      True)
+  assert side_chain_state("HIS", {"HD1"}) == ("His HD1", False, True)
+  assert side_chain_state("HIS", {"HE2"}) == ("His HE2", False, True)
+  assert side_chain_state("HIS", set()) == ("His, no HD1 or HE2", True, False)
   assert side_chain_state("ASP", {"HB2", "HB3"}) is None
-  assert side_chain_state("ASP", {"HD2"}) == ("Asp neutral (HD2)", True)
-  assert side_chain_state("GLU", {"HE2"}) == ("Glu neutral (HE2)", True)
+  assert side_chain_state("ASP", {"HD2"}) == ("Asp neutral (HD2)", True, True)
+  assert side_chain_state("GLU", {"HE2"}) == ("Glu neutral (HE2)", True, True)
   assert side_chain_state("LYS", {"HZ1", "HZ2", "HZ3"}) is None
   assert side_chain_state("LYS", {"HZ1", "HZ2"}) == ("Lys neutral (NH2)",
-                                                     True)
-  assert side_chain_state("LYS", {"HZ1"}) == ("Lys, one H on NZ", True)
-  assert side_chain_state("LYS", set()) == ("Lys, no H on NZ", True)
+                                                     True, True)
+  assert side_chain_state("LYS", {"HZ1"}) == ("Lys, one H on NZ", True, False)
+  assert side_chain_state("LYS", set()) == ("Lys, no H on NZ", True, False)
   arg = {"HE", "HH11", "HH12", "HH21", "HH22"}
   assert side_chain_state("ARG", arg) is None
   assert side_chain_state("ARG", arg - {"HH12"}) == (
-    "Arg neutral (no HH12)", True)
+    "Arg neutral (no HH12)", True, True)
   assert side_chain_state("ARG", {"HE"}) == (
-    "Arg, no HH11, HH12, HH21, HH22", True)
+    "Arg, no HH11, HH12, HH21, HH22", True, False)
   assert side_chain_state("TYR", {"HH"}) is None
-  assert side_chain_state("TYR", {"HD1"}) == ("Tyr phenolate (no HH)", True)
+  assert side_chain_state("TYR", {"HD1"}) == ("Tyr phenolate (no HH)", True,
+                                               True)
   assert side_chain_state("SER", set()) is None
   # a Cys by what its sulphur does
   assert side_chain_state("CYS", {"HG"}) is None
-  assert side_chain_state("CYS", set()) == ("Cys thiolate (no HG)", True)
+  assert side_chain_state("CYS", set()) == ("Cys thiolate (no HG)", True, True)
   assert side_chain_state("CYS", set(), bonded=True) is None
   assert side_chain_state("CYS", {"HG"}, bonded=True) == (
-    "Cys SH with its S bonded", True)
+    "Cys SH with its S bonded", True, True)
   assert side_chain_state("CYS", set(), metal=True) == (
-    "Cys thiolate at a metal", False)
+    "Cys thiolate at a metal", False, True)
   assert side_chain_state("CYS", {"HG"}, metal=True) == (
-    "Cys SH at a metal", True)
+    "Cys SH at a metal", True, True)
   # a side chain cut short before the atom that carries the H says nothing
   short = {"N", "CA", "C", "O", "CB", "CG"}
   assert side_chain_state("LYS", set(), heavy=short) is None
   assert side_chain_state("HIS", set(), heavy=short) is None
   assert side_chain_state("CYS", set(), heavy={"N", "CA", "C", "CB"}) is None
   assert side_chain_state("LYS", set(), heavy=short | {"CD", "CE", "NZ"}) \
-    == ("Lys, no H on NZ", True)
+    == ("Lys, no H on NZ", True, False)
 
 
 def exercise_chain_ends():
-  assert n_end_state("GLY", {"H1", "H2", "H3"}) == ("N-terminus: NH3+", False)
+  assert n_end_state("GLY", {"H1", "H2", "H3"}) == ("N-terminus: NH3+", False,
+                                                    True)
   assert n_end_state("GLY", {"H1", "H2"}) == (
-    "N-terminus: NH2 (neutral)", True)
+    "N-terminus: NH2 (neutral)", True, True)
   # H for H1, as phenix adds H2 and H3 to a chain start's H
-  assert n_end_state("GLY", {"H", "H2", "H3"}) == ("N-terminus: NH3+", False)
+  assert n_end_state("GLY", {"H", "H2", "H3"}) == ("N-terminus: NH3+", False,
+                                                   True)
   assert n_end_state("GLY", {"H1"}) == (
-    "N-terminus: one of H1, H2, H3", True)
-  assert n_end_state("GLY", {"H"}) == ("N-terminus: one H (peptide H)", True)
-  assert n_end_state("GLY", set()) == ("N-terminus: no H", True)
-  assert n_end_state("PRO", {"H2", "H3"}) == ("N-terminus: NH2+", False)
-  assert n_end_state("PRO", {"H2"}) == ("N-terminus: NH (neutral)", True)
-  assert c_end_state({"C", "O", "OXT"}, set()) == ("C-terminus: COO-", False)
+    "N-terminus: one of H1, H2, H3", True, False)
+  assert n_end_state("GLY", {"H"}) == ("N-terminus: one H (peptide H)", True,
+                                       False)
+  assert n_end_state("GLY", set()) == ("N-terminus: no H", True, False)
+  assert n_end_state("PRO", {"H2", "H3"}) == ("N-terminus: NH2+", False, True)
+  assert n_end_state("PRO", {"H2"}) == ("N-terminus: NH (neutral)", True, True)
+  assert c_end_state({"C", "O", "OXT"}, set()) == ("C-terminus: COO-", False,
+                                                   True)
   assert c_end_state({"C", "O", "OXT"}, {"HXT"}) == (
-    "C-terminus: COOH (neutral)", True)
-  assert c_end_state({"C", "O"}, set()) == ("C-terminus: no OXT", True)
+    "C-terminus: COOH (neutral)", True, True)
+  assert c_end_state({"C", "O"}, set()) == ("C-terminus: no OXT", True, False)
+  # Phenix's small neutral cap: HC on the C in place of OXT
+  assert c_end_state({"C", "O"}, {"HC"}) == ("C-terminus: COH (HC)", False,
+                                             True)
+  assert c_end_state({"C", "O", "OXT"}, {"HC"}) == (
+    "C-terminus: OXT and HC (an error)", True, False)
+  assert c_end_state({"C", "O"}, {"HC"}, at_break=True) == (
+    "Break, C side: COH (HC)", True, True)
+  # a Pro start's one H, whatever its name
+  assert n_end_state("PRO", {"H"}) == ("N-terminus: NH (neutral)", True, True)
+  # each state names its fields
+  st = c_end_state({"C", "O", "OXT"}, set())
+  assert (st.text, st.unusual, st.qm_ok) == ("C-terminus: COO-", False, True)
   # either side of a break is flagged whatever it holds
   assert n_end_state("THR", {"H"}, at_break=True) == (
-    "Break, N side: one H (peptide H)", True)
+    "Break, N side: one H (peptide H)", True, False)
   assert n_end_state("THR", {"H1", "H2", "H3"}, at_break=True) == (
-    "Break, N side: NH3+", True)
+    "Break, N side: NH3+", True, True)
   assert c_end_state({"C", "O"}, set(), at_break=True) == (
-    "Break, C side: no OXT", True)
+    "Break, C side: no OXT", True, False)
 
 
 AA = {"N", "CA", "C", "O", "CB"}
@@ -250,9 +268,11 @@ def exercise_assign_states():
   s = assign_states([chain])
   assert s.has_h
   assert s.states == {
-    "A HIS 2": [("His HE2", False), ("Break, C side: no OXT", True)],
-    "A HIS 3": [("Break, N side: one H (peptide H)", True),
-                ("His, no HD1 or HE2", True), ("C-terminus: COO-", False)]}
+    "A HIS 2": [("His HE2", False, True),
+                ("Break, C side: no OXT", True, False)],
+    "A HIS 3": [("Break, N side: one H (peptide H)", True, False),
+                ("His, no HD1 or HE2", True, False),
+                ("C-terminus: COO-", False, True)]}
   assert s.not_read == {}
   # read only where the model places them: no His has HD1 or HE2 here
   # once His 2 loses HE2, so His is not read (and is counted as such);
@@ -260,12 +280,12 @@ def exercise_assign_states():
   chain[1] = chain[1]._replace(h={"H"})
   s = assign_states([chain], placed_h_only=True)
   assert s.states == {
-    "A HIS 2": [("Break, C side: no OXT", True)],
-    "A HIS 3": [("Break, N side: one H (peptide H)", True),
-                ("C-terminus: COO-", False)]}
+    "A HIS 2": [("Break, C side: no OXT", True, False)],
+    "A HIS 3": [("Break, N side: one H (peptide H)", True, False),
+                ("C-terminus: COO-", False, True)]}
   assert s.not_read == {"HIS": 2}
   s = assign_states([chain])
-  assert s.states["A HIS 2"][0] == ("His, no HD1 or HE2", True)
+  assert s.states["A HIS 2"][0] == ("His, no HD1 or HE2", True, False)
   assert s.not_read == {}
   # a chain start with no H on N, where no chain start has any: not read,
   # though the N side of a break has its peptide H
@@ -274,12 +294,12 @@ def exercise_assign_states():
            r("B ALA 9", "ALA", AA | {"OXT"}, {"H", "HA"}, False, False)]
   s = assign_states([start], placed_h_only=True)
   assert s.states == {
-    "B ALA 6": [("Break, C side: no OXT", True)],
-    "B ALA 9": [("Break, N side: one H (peptide H)", True),
-                ("C-terminus: COO-", False)]}
+    "B ALA 6": [("Break, C side: no OXT", True, False)],
+    "B ALA 9": [("Break, N side: one H (peptide H)", True, False),
+                ("C-terminus: COO-", False, True)]}
   assert s.not_read == {"N-terminus": 1}
   assert assign_states([start]).states["B THR 5"] == [
-    ("N-terminus: no H", True)]
+    ("N-terminus: no H", True, False)]
   # no hydrogens on the amino acids: nothing to read
   bare = [r("C ALA 1", "ALA", AA, set(), False, False)]
   s = assign_states([bare])
@@ -309,28 +329,29 @@ def exercise_from_hierarchy():
   s = from_hierarchy(h)
   assert s.has_h and s.not_read == {}
   assert s.states == {
-    "A 16 ILE": [("N-terminus: one H (peptide H)", True)],
-    "A 17 VAL": [("Break, C side: no OXT", True)],
-    "A 40 HIS": [("Break, N side: one H (peptide H)", True),
-                 ("His+ (HD1, HE2)", True)],
-    "A 42 CYS": [("Break, C side: no OXT", True)],      # in a disulphide
-    "A 57 HIS": [("Break, N side: one H (peptide H)", True),
-                 ("His+ (HD1, HE2)", True)],
-    "A 59 TYR": [("Break, C side: no OXT", True)],      # has HH
-    "A 245 ASN": [("Break, N side: one H (peptide H)", True),
-                  ("C-terminus: COO-", False)]}, s.states
+    "A 16 ILE": [("N-terminus: one H (peptide H)", True, False)],
+    "A 17 VAL": [("Break, C side: no OXT", True, False)],
+    "A 40 HIS": [("Break, N side: one H (peptide H)", True, False),
+                 ("His+ (HD1, HE2)", True, True)],
+    "A 42 CYS": [("Break, C side: no OXT", True, False)],   # in a disulphide
+    "A 57 HIS": [("Break, N side: one H (peptide H)", True, False),
+                 ("His+ (HD1, HE2)", True, True)],
+    "A 59 TYR": [("Break, C side: no OXT", True, False)],      # has HH
+    "A 245 ASN": [("Break, N side: one H (peptide H)", True, False),
+                  ("C-terminus: COO-", False, True)]}, s.states
   # as a riding-H refinement leaves it: no His ring H, no Tyr HH
   for atom in list(h.atoms()):
     if (atom.parent().resname, atom.name.strip()) in (
         ("HIS", "HD1"), ("HIS", "HE2"), ("TYR", "HH")):
       atom.parent().remove_atom(atom)
   s = from_hierarchy(h)
-  assert s.states["A 40 HIS"][1] == ("His, no HD1 or HE2", True)
-  assert s.states["A 59 TYR"] == [("Tyr phenolate (no HH)", True),
-                                  ("Break, C side: no OXT", True)]
+  assert s.states["A 40 HIS"][1] == ("His, no HD1 or HE2", True, False)
+  assert s.states["A 59 TYR"] == [("Tyr phenolate (no HH)", True, True),
+                                  ("Break, C side: no OXT", True, False)]
   s = from_hierarchy(h, placed_h_only=True)
-  assert s.states["A 40 HIS"] == [("Break, N side: one H (peptide H)", True)]
-  assert s.states["A 59 TYR"] == [("Break, C side: no OXT", True)]
+  assert s.states["A 40 HIS"] == [
+    ("Break, N side: one H (peptide H)", True, False)]
+  assert s.states["A 59 TYR"] == [("Break, C side: no OXT", True, False)]
   assert s.not_read == {"HIS": 2, "TYR": 1}
   # Cys 42 and Cys 58 in a disulphide; their keys as a caller names them
   h = iotbx.pdb.input(source_info=None, lines=fragment_str
@@ -343,8 +364,8 @@ def exercise_from_hierarchy():
   for rg in chain.residue_groups():
     if rg.resseq_as_int() == 58:
       chain.remove_residue_group(rg)
-  assert states_of(h)["A 42 CYS"] == [("Cys thiolate (no HG)", True),
-                                      ("Break, C side: no OXT", True)]
+  assert states_of(h)["A 42 CYS"] == [("Cys thiolate (no HG)", True, True),
+                                      ("Break, C side: no OXT", True, False)]
   atom = dict((a.name.strip(), a) for a in h.atoms()
               if a.parent().resname == "CYS")
   sg = atom["SG"].xyz
@@ -352,13 +373,13 @@ def exercise_from_hierarchy():
   o = atom["O"].xyz
   add_residue(h, "B", [atom_line("HETATM", "NA", " NA", "B", 1,
                                  (o[0] + 2.4, o[1], o[2]), "NA")])
-  assert states_of(h)["A 42 CYS"][0] == ("Cys thiolate (no HG)", True)
+  assert states_of(h)["A 42 CYS"][0] == ("Cys thiolate (no HG)", True, True)
   add_residue(h, "C", [atom_line("HETATM", "ZN", " ZN", "C", 1,
                                  (sg[0] + 2.3, sg[1], sg[2]), "ZN")])
   assert approx_equal(atom["SG"].distance(list(h.atoms())[-1]), 2.3,
                       eps=0.01)
-  assert states_of(h)["A 42 CYS"] == [("Cys thiolate at a metal", False),
-                                      ("Break, C side: no OXT", True)]
+  assert states_of(h)["A 42 CYS"] == [("Cys thiolate at a metal", False, True),
+                                      ("Break, C side: no OXT", True, False)]
   # a metal inside a ligand (a haem's Fe) is a metal too
   h = iotbx.pdb.input(source_info=None, lines=fragment_str
                       ).construct_hierarchy()
@@ -371,7 +392,8 @@ def exercise_from_hierarchy():
               "FE"),
     atom_line("HETATM", "NA", "HEM", "B", 1, (sg[0] + 4.3, sg[1], sg[2]),
               "N")])
-  assert states_of(h)["A 42 CYS"][0] == ("Cys thiolate at a metal", False)
+  assert states_of(h)["A 42 CYS"][0] == ("Cys thiolate at a metal", False,
+                                         True)
   # ends are found by distance, across chains: an NH2 cap written after a
   # TER takes Tyr 59's C end; a free Gly given as HETATM after Asn 245
   # (no TER) is a ligand, so Asn 245 still ends the chain
@@ -395,8 +417,8 @@ def exercise_from_hierarchy():
   s = states_of(h)
   assert "A 59 TYR" not in s, s["A 59 TYR"]
   assert "A 300 GLY" not in s
-  assert s["A 245 ASN"] == [("Break, N side: one H (peptide H)", True),
-                            ("C-terminus: COO-", False)]
+  assert s["A 245 ASN"] == [("Break, N side: one H (peptide H)", True, False),
+                            ("C-terminus: COO-", False, True)]
 
 
 def exercise_the_run_down():
@@ -412,10 +434,16 @@ def exercise_the_run_down():
   out = log.getvalue()
   assert "Protonation states" in out, out
   s = results["protonation_states"]
-  assert s.states["A 40 HIS"][1] == ("His+ (HD1, HE2)", True)
+  assert s.states["A 40 HIS"][1] == ("His+ (HD1, HE2)", True, True)
   assert "His+ (HD1, HE2)" in out and "A 40 HIS, A 57 HIS" in out, out
   assert "C-terminus: COO-" in out and "A 245 ASN" in out, out
   assert "Not read" not in out
+  # the states not usable for QM come first, then the other flagged ones
+  bad, flagged, usual = (out.index(x) for x in (
+    "Not usable for QM", "Flagged", "Usual"))
+  assert bad < out.index("Break, C side: no OXT") < flagged
+  assert bad < out.index("N-terminus: one H (peptide H)") < flagged
+  assert flagged < out.index("His+ (HD1, HE2)") < usual
   # without His ring H, placed_h_only=True leaves His out, and says so
   with open(file_name, "w") as f:
     f.write("\n".join(l for l in fragment_str.splitlines()

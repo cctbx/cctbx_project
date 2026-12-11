@@ -21,7 +21,8 @@ display_peptide_types = True
   .type = bool
   .help = Show the protonation states read from the hydrogens: the side \
           chains whose state matters (His, Asp, Glu, Lys, Arg, Tyr, Cys), \
-          the chain ends and both sides of every chain break
+          the chain ends and both sides of every chain break. Those whose \
+          valence is incomplete (not usable for QM as they are) come first
 placed_h_only = False
   .type = bool
   .help = Protonation states: read a residue type (or the chain starts) \
@@ -98,18 +99,19 @@ def print_protonation_states(s, out):
   print('='*80, file=out)
   print('\n  Protonation states (read from the hydrogens in the model)',
         file=out)
-  groups = OrderedDict()
+  groups = OrderedDict()    # text -> (group, [residues])
   for key, parts in s.states.items():
-    for text, unusual in parts:
-      groups.setdefault(text, [unusual, []])[1].append(key)
+    for part in parts:
+      group = ('Not usable for QM' if not part.qm_ok else
+               'Flagged' if part.unusual else 'Usual')
+      groups.setdefault(part.text, (group, []))[1].append(key)
   if not s.has_h:
     print('\n    No hydrogens on the amino acids', file=out)
   elif not groups:
     print('\n    Nothing to report', file=out)
-  for flagged, title in ((True, 'Flagged'), (False, 'Usual')):
+  for title in ('Not usable for QM', 'Flagged', 'Usual'):
     lines = ['    %3d %-32s ~> %s' % (len(keys), text, print_list(keys))
-             for text, (unusual, keys) in groups.items()
-             if unusual == flagged]
+             for text, (group, keys) in groups.items() if group == title]
     if lines:
       print('\n    %s' % title, file=out)
       print('\n'.join(lines), file=out)
