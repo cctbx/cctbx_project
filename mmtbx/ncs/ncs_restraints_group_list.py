@@ -81,10 +81,6 @@ class NCS_restraint_group(object):
       result &= sc == oc
     return result
 
-  def setup_selection_set(self):
-    self.set_master_iselection = set(self.master_iselection)
-    self.list_master_iselection = list(self.master_iselection)
-
   def get_iselections_list(self):
     """
     Returns all iselections in the group in one list
@@ -250,8 +246,18 @@ class class_ncs_restraints_group_list(list):
     return result
 
   def setup_sets(self):
+    """
+    Make copy_lookup, which get_copy_iseqs() and the expand_with_ncs() of
+    the proxy registries use. To be called again after a change of the
+    selections. With copy_lookup the list cannot be pickled or passed to
+    copy.deepcopy(); its deep_copy() works and leaves copy_lookup out.
+    """
+    from cctbx.geometry_restraints import ncs_copy_lookup
+    self.copy_lookup = ncs_copy_lookup()
     for g in self:
-      g.setup_selection_set()
+      self.copy_lookup.add_group(master_iselection=g.master_iselection)
+      for c in g.copies:
+        self.copy_lookup.add_copy(copy_iselection=c.iselection)
 
   def get_copy_iseqs(self, iseqs):
     """get iseqs from copies for proxy. E.g. for bond:
@@ -261,26 +267,13 @@ class class_ncs_restraints_group_list(list):
         iseqs (iterable): iseqs of original proxy
 
     Returns:
-        [[3,4], [5,6], [7,8]]
+        [[3,4], [5,6], [7,8]]: one list per copy of the master that has
+        iseqs[0]; [] if no master has it.
+
+    Needs setup_sets() first. AssertionError if a master has iseqs[0] and
+    not all the others.
     """
-    result = []
-    # self.setup_sets()
-    # print("iseqs in get_copy_iseqs:", iseqs)
-    for gr in self:
-      if iseqs[0] in gr.set_master_iselection:
-        # check the rest are in:
-        for iseq in iseqs[1:]:
-          assert iseq in gr.set_master_iselection, "%d, %s" % (iseq, gr.set_master_iselection)
-        # now iterate over input iseqs and populate the result
-        for i in range(gr.get_number_of_copies()):
-          result.append([])
-        for in_iseq in iseqs:
-          # find the index:
-          iseq_idex = gr.list_master_iselection.index(in_iseq)
-          for i, c in enumerate(gr.copies):
-            result[i].append(c.iselection[iseq_idex])
-        return result
-    return result
+    return self.copy_lookup.copy_i_seqs(iseqs)
 
   def get_n_groups(self):
     return len(self)

@@ -77,6 +77,49 @@ class proxy_registry_base(object):
     self.source_labels = None
     self.source_n_expected_atoms = None
 
+  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
+    """
+    Add the proxies of the NCS copies.
+
+    For a registry of the proxies of the NCS masters and of the atoms in
+    no NCS group: give the proxies their i_seqs in the whole model and
+    add the proxies of the NCS copies, with their source labels and
+    numbers of expected atoms. The parallelity registry has its own
+    method.
+
+    The table is not a valid index afterwards. The entries present
+    before keep their keys, which are i_seqs in the old numbering. Each
+    copy gets an entry whose value is the number of proxies before the
+    call; it replaces an old entry with the same key.
+
+    After an error the registry is not usable: it is changed in part.
+
+    Parameters
+    ----------
+    nrgl : mmtbx.ncs.ncs_restraints_group_list.class_ncs_restraints_group_list
+        The NCS groups, after their setup_sets().
+    masters_and_rest_iselection : flex.size_t
+        The i_seqs in the whole model of the atoms the proxies refer to.
+
+    Raises
+    ------
+    AssertionError
+        If the first atom of a proxy is in an NCS master and another of
+        its atoms is not in that master.
+    IndexError
+        If an i_seq of a proxy is outside masters_and_rest_iselection, a
+        copy selection is shorter than its master, or the bond table is
+        too short for an atom of a copy.
+    """
+    i_sources = expand_proxies_with_ncs(
+      proxies=self.proxies,
+      table=self.table,
+      masters_and_rest_iselection=masters_and_rest_iselection,
+      copy_lookup=nrgl.copy_lookup)
+    self.source_labels.extend(self.source_labels.select(i_sources))
+    self.source_n_expected_atoms.extend(
+      self.source_n_expected_atoms.select(i_sources))
+
   def append_custom_proxy(self, proxy):
     assert self.table is None
     self.proxies.append(proxy)
@@ -120,45 +163,6 @@ class bond_simple_proxy_registry(proxy_registry_base):
       proxies=shared_bond_simple_proxy(),
       strict_conflict_handling=strict_conflict_handling)
     self.n_seq = n_seq
-
-  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
-    # print("original proxies:", [p.i_seqs for p in self.proxies])
-    # nrgl._show(brief=False)
-    additional_proxies = []
-    for i in range(len(self.proxies)):
-      p = self.proxies[i]
-      new_current_proxy_iseqs = (masters_and_rest_iselection[p.i_seqs[0]],
-                                 masters_and_rest_iselection[p.i_seqs[1]])
-      new_master_p = bond_simple_proxy(
-          i_seqs = new_current_proxy_iseqs,
-          distance_ideal=p.distance_ideal,
-          weight=p.weight,
-          slack=p.slack,
-          limit=p.limit,
-          top_out=p.top_out,
-          origin_id=p.origin_id).sort_i_seqs()
-      self.proxies[i] = new_master_p
-      all_new_iseqs = nrgl.get_copy_iseqs(new_current_proxy_iseqs)
-      # print('  i, p.i_seqs', i, p.i_seqs)
-      # print('  all_new_iseqs', all_new_iseqs)
-      if all_new_iseqs is not None:
-        for new_iseqs in all_new_iseqs:
-          new_proxy = bond_simple_proxy(
-              i_seqs=new_iseqs,
-              distance_ideal=p.distance_ideal,
-              weight=p.weight,
-              slack=p.slack,
-              limit=p.limit,
-              top_out=p.top_out,
-              origin_id=p.origin_id).sort_i_seqs()
-          # marking table
-          self.table[new_iseqs[0]][new_iseqs[1]] = self.proxies.size()
-          # ~ self._append_proxy
-          additional_proxies.append(new_proxy)
-          self.source_labels.append(self.source_labels[i])
-          self.source_n_expected_atoms.append(self.source_n_expected_atoms[i])
-    self.proxies.extend(additional_proxies)
-
 
   def initialize_table(self):
     proxy_registry_base.initialize_table(self)
@@ -223,32 +227,6 @@ class angle_proxy_registry(proxy_registry_base):
     proxy_registry_base.__init__(self,
       proxies=shared_angle_proxy(),
       strict_conflict_handling=strict_conflict_handling)
-
-  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
-    additional_proxies = []
-    # n_proxies = len(self.proxies)
-    for i in range(len(self.proxies)):
-      p = self.proxies[i]
-      new_current_proxy_iseqs = [ masters_and_rest_iselection[iseq] for iseq in p.i_seqs]
-      new_master_p = angle_proxy(
-            i_seqs=new_current_proxy_iseqs,
-            proxy=p).sort_i_seqs()
-      self.proxies[i] = new_master_p
-      all_new_iseqs = nrgl.get_copy_iseqs(new_current_proxy_iseqs)
-      if all_new_iseqs is not None:
-        for new_iseqs in all_new_iseqs:
-          new_proxy = angle_proxy(
-              i_seqs=new_iseqs,
-              proxy=p).sort_i_seqs()
-          # marking table
-          tab_i_seq_1 = self.table.setdefault(new_proxy.i_seqs[1], {})
-          tab_i_seq_1[(new_proxy.i_seqs[0], new_proxy.i_seqs[2])] = self.proxies.size()
-          # ~ self._append_proxy
-          additional_proxies.append(new_proxy)
-          # self.proxies.append(new_proxy)
-          self.source_labels.append(self.source_labels[i])
-          self.source_n_expected_atoms.append(self.source_n_expected_atoms[i])
-    self.proxies.extend(additional_proxies)
 
   def add_if_not_duplicated(self, proxy, tolerance=1.e-6):
     assert len(proxy.i_seqs) == 3
@@ -315,31 +293,6 @@ class dihedral_proxy_registry(proxy_registry_base):
     proxy_registry_base.__init__(self,
       proxies=shared_dihedral_proxy(),
       strict_conflict_handling=strict_conflict_handling)
-
-  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
-    additional_proxies = []
-    for i in range(len(self.proxies)):
-      p = self.proxies[i]
-      new_current_proxy_iseqs = [ masters_and_rest_iselection[iseq] for iseq in p.i_seqs]
-      new_master_p = dihedral_proxy(
-            i_seqs=new_current_proxy_iseqs,
-            proxy=p).sort_i_seqs()
-      self.proxies[i] = new_master_p
-      all_new_iseqs = nrgl.get_copy_iseqs(new_current_proxy_iseqs)
-      if all_new_iseqs is not None:
-        for new_iseqs in all_new_iseqs:
-          new_proxy = dihedral_proxy(
-              i_seqs=new_iseqs,
-              proxy=p).sort_i_seqs()
-          # marking table
-          tab_i_seq_0 = self.table.setdefault(new_proxy.i_seqs[0], {})
-          tab_i_seq_0[(new_proxy.i_seqs[1], new_proxy.i_seqs[2], new_proxy.i_seqs[3])] = self.proxies.size()
-          # ~ self._append_proxy
-          additional_proxies.append(new_proxy)
-          # self.proxies.append(new_proxy)
-          self.source_labels.append(self.source_labels[i])
-          self.source_n_expected_atoms.append(self.source_n_expected_atoms[i])
-    self.proxies.extend(additional_proxies)
 
   def add_if_not_duplicated(self, proxy, tolerance=1.e-6):
     assert len(proxy.i_seqs) == 4
@@ -420,31 +373,6 @@ class chirality_proxy_registry(proxy_registry_base):
       proxies=shared_chirality_proxy(),
       strict_conflict_handling=strict_conflict_handling)
 
-  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
-    additional_proxies = []
-    for i in range(len(self.proxies)):
-      p = self.proxies[i]
-      new_current_proxy_iseqs = [ masters_and_rest_iselection[iseq] for iseq in p.i_seqs]
-      new_master_p = chirality_proxy(
-            i_seqs=new_current_proxy_iseqs,
-            proxy=p).sort_i_seqs()
-      self.proxies[i] = new_master_p
-      all_new_iseqs = nrgl.get_copy_iseqs(new_current_proxy_iseqs)
-      if all_new_iseqs is not None:
-        for new_iseqs in all_new_iseqs:
-          new_proxy = chirality_proxy(
-              i_seqs=new_iseqs,
-              proxy=p).sort_i_seqs()
-          # marking table
-          tab_i_seq_0 = self.table.setdefault(new_proxy.i_seqs[0], {})
-          tab_i_seq_0[(new_proxy.i_seqs[1], new_proxy.i_seqs[2], new_proxy.i_seqs[3])] = self.proxies.size()
-          # ~ self._append_proxy
-          additional_proxies.append(new_proxy)
-          # self.proxies.append(new_proxy)
-          self.source_labels.append(self.source_labels[i])
-          self.source_n_expected_atoms.append(self.source_n_expected_atoms[i])
-    self.proxies.extend(additional_proxies)
-
   def add_if_not_duplicated(self, proxy, tolerance=1.e-6):
     proxy = proxy.sort_i_seqs()
     tab_i_seq_0 = self.table.setdefault(proxy.i_seqs[0], {})
@@ -499,31 +427,6 @@ class planarity_proxy_registry(proxy_registry_base):
     proxy_registry_base.__init__(self,
       proxies=shared_planarity_proxy(),
       strict_conflict_handling=strict_conflict_handling)
-
-  def expand_with_ncs(self, nrgl, masters_and_rest_iselection):
-    additional_proxies = []
-    for i in range(len(self.proxies)):
-      p = self.proxies[i]
-      new_current_proxy_iseqs = [ masters_and_rest_iselection[iseq] for iseq in p.i_seqs]
-      new_master_p = planarity_proxy(
-            i_seqs=new_current_proxy_iseqs,
-            proxy=p).sort_i_seqs()
-      self.proxies[i] = new_master_p
-      all_new_iseqs = nrgl.get_copy_iseqs(new_current_proxy_iseqs)
-      if all_new_iseqs is not None:
-        for new_iseqs in all_new_iseqs:
-          new_proxy = planarity_proxy(
-              i_seqs=new_iseqs,
-              proxy=p).sort_i_seqs()
-          # marking table
-          tab_i_seq_0 = self.table.setdefault(new_proxy.i_seqs[0], {})
-          tab_i_seq_0[(new_proxy.i_seqs[1:])] = self.proxies.size()
-          # ~ self._append_proxy
-          additional_proxies.append(new_proxy)
-          # self.proxies.append(new_proxy)
-          self.source_labels.append(self.source_labels[i])
-          self.source_n_expected_atoms.append(self.source_n_expected_atoms[i])
-    self.proxies.extend(additional_proxies)
 
   def add_if_not_duplicated(self, proxy, tolerance=1.e-6):
     assert proxy.i_seqs.size() > 2
