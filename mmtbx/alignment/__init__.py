@@ -139,9 +139,7 @@ class align(ext.align):
       print(file=out)
 
   def show_matrices(self, out=None):
-    for label, data in [("D", self.D),
-                        ("I", self.I),
-                        ("M", self.M),
+    for label, data in [("M", self.M),
                         ("E", self.E)]:
       self.show_matrix(data=data, label=label)
     return self
@@ -155,11 +153,7 @@ class align(ext.align):
       return (self.m,self.n)
 
     elif self.style=="local":
-      (best,ii,jj) = (self.M[0,0],0,0)
-      for i in range(self.m+1):
-        for j in range(self.n+1):
-          if self.M[i,j]>best: (best,ii,jj) = (self.M[i,j],i,j)
-      return (ii,jj)
+      return (self.best_i,self.best_j)
 
     else: # NO_END_GAPS, search edges of matrix
       (best,ii,jj) = (self.M[0,0],0,0)
@@ -178,26 +172,30 @@ class align(ext.align):
     #   trace back to entry where score=0 (also use 0 in max)
     # if NO_END_GAPS: like global but initialize rows to 0,
     #   truncate terminal gaps, do NOT take max of each matrix entry with 0
-    (M,D,I,E) = (self.M,self.D,self.I,self.E)
+    (M,E) = (self.M,self.E)
     (m,n) = (self.m,self.n)
 
     match_codes = []
     mcap = match_codes.append
     (i,j) = self.endpt()
+    # linear indices: a flex grid indexed by a tuple is much slower
+    n1 = n+1
     if self.style=="global":
       while i>0 and j>0:
-        if E[i,j]==-1: mcap('i'); j -= 1
-        elif E[i,j]==1: mcap('d'); i -= 1
-        elif E[i,j]==0: mcap('m'); i -= 1; j -= 1
+        e = E[i*n1+j]
+        if e==-1: mcap('i'); j -= 1
+        elif e==1: mcap('d'); i -= 1
+        elif e==0: mcap('m'); i -= 1; j -= 1
       while i>0: mcap('d'); i -= 1
       while j>0: mcap('i'); j -= 1
       F,G = list(range(len(self.seq_a))), list(range(len(self.seq_b)))
     else:
       (p,q) = (i,j)
-      while M[i,j]>0:
-        if E[i,j]==-1: mcap('i'); j -= 1
-        elif E[i,j]==1: mcap('d'); i -= 1
-        elif E[i,j]==0: mcap('m'); i -= 1; j -= 1
+      while M[i*n1+j]>0:
+        e = E[i*n1+j]
+        if e==-1: mcap('i'); j -= 1
+        elif e==1: mcap('d'); i -= 1
+        elif e==0: mcap('m'); i -= 1; j -= 1
       F,G = list(range(i,p+1)),list(range(j,q+1)) # sub-sequences
     match_codes.reverse()
     match_codes = "".join(match_codes)

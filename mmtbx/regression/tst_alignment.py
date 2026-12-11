@@ -191,6 +191,34 @@ def exercise_2():
 
   print("OK") # necessary for auto_build checking
 
+def exercise_local_first_pair():
+  # a local alignment may start at the first residue of seq_a
+  for style in ["local", "no_end_gaps"]:
+    alignment = align("AGSLK", "AGSLK", style=style,
+      gap_opening_penalty=13, gap_extension_penalty=2,
+      similarity_function="blosum50").extract_alignment()
+    assert alignment.match_codes == "mmmmm", (style, alignment.match_codes)
+    assert alignment.a == "AGSLK"
+
+def exercise_costs_not_whole():
+  # fractional gap costs take the float fill
+  a = align("ABCD", "AD", style="global",
+    gap_opening_penalty=0.5, gap_extension_penalty=0.25)
+  assert a.extract_alignment().match_codes == "mddm"
+  assert a.score() == 0.5, a.score()
+  # whole costs whose sums pass 2^24 take the float fill too, int would overflow
+  a = align("A", "A"*2100, style="global",
+    gap_opening_penalty=0, gap_extension_penalty=1048000)
+  assert a.score() < -2e9, a.score()
+
+def exercise_overhang_not_charged():
+  # no_end_gaps charges nothing for the residues of seq_b before the first pair
+  a = align("GSLKV", "MAGSLKV", style="no_end_gaps",
+    gap_opening_penalty=13, gap_extension_penalty=2,
+    similarity_function="blosum50")
+  assert a.extract_alignment().match_codes == "mmmmm"
+  assert a.score() == 29, a.score()
+
 def exercise_similarity_scores():
   from scitbx.array_family import flex
   for m in [dayhoff_mdm78_similarity_scores, blosum50_similarity_scores]:
@@ -254,6 +282,9 @@ def exercise():
   exercise_align()
   exercise_exact_mismatch_selection()
   exercise_2()
+  exercise_local_first_pair()
+  exercise_costs_not_whole()
+  exercise_overhang_not_charged()
   exercise_similarity_scores()
   exercise_ext
   sys.stdout.flush()

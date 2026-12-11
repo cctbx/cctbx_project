@@ -1,4 +1,5 @@
 #include <scitbx/array_family/boost_python/flex_fwd.h>
+#include <scitbx/array_family/boost_python/c_grid_flex_conversions.h>
 
 #include <boost/python/module.hpp>
 #include <boost/python/class.hpp>
@@ -64,9 +65,9 @@ namespace {
           arg("gap_extension_penalty")=1,
           arg("similarity_function")="identity")))
         .add_property("M", make_getter(&w_t::M, rbv()))
-        .add_property("D", make_getter(&w_t::D, rbv()))
-        .add_property("I", make_getter(&w_t::I, rbv()))
         .add_property("E", make_getter(&w_t::E, rbv()))
+        .def_readonly("best_i", &w_t::best_i)
+        .def_readonly("best_j", &w_t::best_j)
       ;
     }
   };
@@ -74,6 +75,8 @@ namespace {
 
   void init_module()
   {
+    scitbx::af::boost_python::c_grid_flex_conversions<
+      boost::int8_t, af::c_grid<2> >();
     pairwise_global_wrappers::wrap();
     align_global_wrappers::wrap();
   }
