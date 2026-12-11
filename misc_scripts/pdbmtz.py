@@ -21,20 +21,10 @@ import iotbx.pdb
 import os
 from libtbx.test_utils import approx_equal
 from mmtbx import map_tools
+from pdb_mirror import get_model_files_dict
 
 cif_files = os.getenv('PDB_MIRROR_MMCIF')
 hkl_files = os.getenv('PDB_MIRROR_STRUCTURE_FACTORS')
-
-def get_model_files_dict(path):
-  ifn = open("/".join([path,"INDEX"]),"r")
-  result = {}
-  for l in ifn.readlines():
-    l = l.strip()
-    file_name = "/".join([path,l])
-    #assert os.path.isfile(file_name) # Terribly runtime expensive
-    code = l[-11:-7]
-    result[code] = file_name
-  return result
 
 def get_map(fmodel, map_type):
   mc = map_tools.electron_density_map(
