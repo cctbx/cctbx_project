@@ -4106,6 +4106,21 @@ class manager(object):
       self.set_xray_structure(xray_structure = xrs)
       self.unset_restraints_manager()
 
+  def has_hd_at_neutron_distances(self):
+    """Tell whether bonds to H and D atoms have neutron (nuclear) lengths.
+
+    The median length of these bonds, about 0.97 Angstrom at X-ray
+    (electron-cloud) lengths and 1.09 at neutron ones, is compared with 1.
+
+    Returns
+    -------
+    bool or None
+      None if the model has no restraints or no bonds to H or D atoms.
+    """
+    table = self.xh_connectivity_table()
+    if(table is None or len(table) == 0): return None
+    return flex.median(flex.double([row[4] for row in table])) > 1
+
   def set_hydrogen_bond_length(self,
                                use_neutron_distances = True,
                                show                  = False,
