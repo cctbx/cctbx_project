@@ -108,20 +108,33 @@ def find_common_water_resseq_max(pdb_hierarchy):
             break
   return result
 
-def _hierarchy_fingerprint(hierarchy):
+def _hierarchy_fingerprint(hierarchy, water=True):
   """
   Cheap fingerprint of hierarchy content (not coordinates): changes if atoms
   are added, removed, renamed, reordered, or residues/conformers change.
+  water=False: water is left out, so adding or removing it changes nothing.
   """
-  items = [str(hierarchy.atoms_size()), "".join(hierarchy.atoms().extract_name())]
+  get_class = iotbx.pdb.common_residue_names_get_class
+  names = hierarchy.atoms().extract_name()
+  selected = flex.bool(names.size(), True)
+  items = []
+  i_seq = 0
   for model in hierarchy.models():
     items.append(model.id)
     for chain in model.chains():
-      items.append(chain.id)
+      chain_items = [chain.id]
       for rg in chain.residue_groups():
         for ag in rg.atom_groups():
-          items.append("%s%s%s%s%d" % (
-            rg.resseq, rg.icode, ag.altloc, ag.resname, ag.atoms_size()))
+          n_atoms = ag.atoms_size()
+          if(not water and get_class(name=ag.resname) == "common_water"):
+            for i in range(i_seq, i_seq+n_atoms): selected[i] = False
+          else:
+            chain_items.append("%s%s%s%s%d" % (
+              rg.resseq, rg.icode, ag.altloc, ag.resname, n_atoms))
+          i_seq += n_atoms
+      if(water or len(chain_items) > 1): items.extend(chain_items)
+  names = names.select(selected)
+  items = [str(names.size()), "".join(names)] + items
   return hashlib.sha1("|".join(items).encode()).hexdigest()
 
 def _link_bond_counts(geometry, atoms):
@@ -763,6 +776,7 @@ class manager(object):
     self._missing_atoms_records = None # see _get_missing_atoms_records()
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
+    self._has_all_hydrogens = None # see has_all_hydrogens()
 
     # These are new
     self.xray_scattering_dict = None    # 2020: leave only one: self._scattering_dict
@@ -2826,6 +2840,8 @@ class manager(object):
     Hydrogen atoms are required as in
     missing_atoms_by_residue(include_hydrogens=True). A residue lacking
     non-hydrogen atoms is not checked, whichever hydrogen atoms it has.
+    Water does not matter, so the answer is kept, also by models made with
+    select(), until atoms other than those of water are added or removed.
 
     Returns
     -------
@@ -2833,10 +2849,15 @@ class manager(object):
       False if a residue with all its non-hydrogen atoms lacks a hydrogen
       atom. True also if there is no residue to check.
     """
-    heavy = self.missing_atoms_by_residue()
-    for key in self.missing_atoms_by_residue(include_hydrogens = True):
-      if(key not in heavy): return False
-    return True
+    fingerprint = _hierarchy_fingerprint(self.get_hierarchy(), water=False)
+    if(self._has_all_hydrogens is None or
+       self._has_all_hydrogens[0] != fingerprint):
+      heavy = self.missing_atoms_by_residue()
+      result = True
+      for key in self.missing_atoms_by_residue(include_hydrogens = True):
+        if(key not in heavy): result = False
+      self._has_all_hydrogens = (fingerprint, result)
+    return self._has_all_hydrogens[1]
 
   def _get_rsm(self):
     """
@@ -5068,6 +5089,7 @@ class manager(object):
     new._mon_lib_srv = self._mon_lib_srv
     new._ener_lib = self._ener_lib
     new._original_model_format = self._original_model_format
+    new._has_all_hydrogens = self._has_all_hydrogens # checked when used
     if self._ss_annotation is not None:
       new_ss_annotation = self._ss_annotation.deep_copy()
       if not selection.all_eq(True):
