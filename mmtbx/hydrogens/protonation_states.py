@@ -50,9 +50,24 @@ residue_info = namedtuple("residue_info",
 
 
 # a residue's protonation state: what it has (``text``), whether that is
-# worth a look (``unusual``), and whether its valence is complete, so that
-# it can go to QM as it is (``qm_ok``)
-state = namedtuple("state", "text unusual qm_ok")
+# worth a look (``unusual``), whether its valence is complete, so that it
+# can go to QM as it is (``qm_ok``), and the heavy atoms it is about, the
+# ones that carry its H or should (``atoms``, names)
+state = namedtuple("state", "text unusual qm_ok atoms")
+
+# the heavy atom each hydrogen looked at is on
+H_ON = {"HD1": "ND1", "HE2": "NE2", "HE": "NE", "HH11": "NH1", "HH12": "NH1",
+        "HH21": "NH2", "HH22": "NH2"}
+ACID_ON = {"HD1": "OD1", "HD2": "OD2", "HE1": "OE1", "HE2": "OE2"}
+
+
+def _on(names, table=H_ON):
+  """The heavy atoms hydrogens ``names`` are on, each once, in order."""
+  out = []
+  for n in names:
+    if table[n] not in out:
+      out.append(table[n])
+  return tuple(out)
 
 
 def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
@@ -71,43 +86,50 @@ def side_chain_state(resname, h, bonded=False, metal=False, heavy=None):
     return None
   if resname == "HIS":
     d, e = "HD1" in h, "HE2" in h
+    ring = ("ND1", "NE2")
     if d and e:
-      return state("His+ (HD1, HE2)", True, True)
+      return state("His+ (HD1, HE2)", True, True, ring)
     if d or e:                                       # either is usual
-      return state("His " + ("HD1" if d else "HE2"), False, True)
-    return state("His, no HD1 or HE2", True, False)
+      on = "HD1" if d else "HE2"
+      return state("His " + on, False, True, _on([on]))
+    return state("His, no HD1 or HE2", True, False, ring)
   if resname in ACID_H:
     on = [n for n in ACID_H[resname] if n in h]
     if len(on) == 2:
       return state("%s, %s and %s (an error)" % (resname.title(), on[0],
-                                                 on[1]), True, False)
+                                                 on[1]), True, False,
+                   _on(on, ACID_ON))
     return state("%s neutral (%s)" % (resname.title(), on[0]), True,
-                 True) if on else None
+                 True, _on(on, ACID_ON)) if on else None
   if resname == "LYS":
     n = sum(1 for x in ("HZ1", "HZ2", "HZ3") if x in h)
     if n == 3:
       return None
     if n == 2:
-      return state("Lys neutral (NH2)", True, True)
+      return state("Lys neutral (NH2)", True, True, ("NZ",))
     return state("Lys, no H on NZ" if n == 0 else "Lys, one H on NZ", True,
-                 False)
+                 False, ("NZ",))
   if resname == "ARG":
     missing = [n for n in ARG_H if n not in h]
     if not missing:
       return None
     if len(missing) == 1:
-      return state("Arg neutral (no %s)" % missing[0], True, True)
-    return state("Arg, no " + ", ".join(missing), True, False)
+      return state("Arg neutral (no %s)" % missing[0], True, True,
+                   _on(missing))
+    return state("Arg, no " + ", ".join(missing), True, False, _on(missing))
   if resname == "TYR":
-    return None if "HH" in h else state("Tyr phenolate (no HH)", True, True)
+    return None if "HH" in h else state("Tyr phenolate (no HH)", True, True,
+                                        ("OH",))
   if resname == "CYS":
     hg = "HG" in h
+    sg = ("SG",)
     if bonded:
-      return state("Cys SH with its S bonded", True, False) if hg else None
+      return state("Cys SH with its S bonded", True, False, sg) if hg \
+        else None
     if metal:
-      return state("Cys SH at a metal", True, True) if hg else \
-        state("Cys thiolate at a metal", False, True)
-    return None if hg else state("Cys thiolate (no HG)", True, True)
+      return state("Cys SH at a metal", True, True, sg) if hg else \
+        state("Cys thiolate at a metal", False, True, sg)
+    return None if hg else state("Cys thiolate (no HG)", True, True, sg)
   return None
 
 
@@ -140,7 +162,8 @@ def n_end_state(resname, h, at_break=False):
   else:
     what, usual, qm_ok = "no H", False, False
   where = "Break, N side" if at_break else "N-terminus"
-  return state("%s: %s" % (where, what), at_break or not usual, qm_ok)
+  return state("%s: %s" % (where, what), at_break or not usual, qm_ok,
+               ("N",))
 
 
 def c_end_state(heavy, h, at_break=False):
@@ -163,7 +186,8 @@ def c_end_state(heavy, h, at_break=False):
   else:
     what, usual, qm_ok = "no OXT", False, False
   where = "Break, C side" if at_break else "C-terminus"
-  return state("%s: %s" % (where, what), at_break or not usual, qm_ok)
+  return state("%s: %s" % (where, what), at_break or not usual, qm_ok,
+               ("C", "O", "OXT") if oxt else ("C", "O"))
 
 
 def is_amino_acid(heavy):

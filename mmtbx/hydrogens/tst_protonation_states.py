@@ -10,9 +10,31 @@ from six.moves import cStringIO as StringIO
 
 import iotbx.pdb
 from libtbx.test_utils import approx_equal
+from mmtbx.hydrogens import protonation_states
 from mmtbx.hydrogens.protonation_states import (
-  assign_states, c_end_state, from_hierarchy, n_end_state, residue_info,
-  side_chain_state, sulphur_contacts)
+  assign_states, from_hierarchy, residue_info, sulphur_contacts)
+
+
+def three(s):
+  """A state's text, unusual and qm_ok (exercise_atoms checks its atoms);
+  None for None."""
+  return None if s is None else tuple(s[:3])
+
+
+def three_each(states):
+  return dict((k, [three(s) for s in v]) for k, v in states.items())
+
+
+def side_chain_state(*args, **kw):
+  return three(protonation_states.side_chain_state(*args, **kw))
+
+
+def n_end_state(*args, **kw):
+  return three(protonation_states.n_end_state(*args, **kw))
+
+
+def c_end_state(*args, **kw):
+  return three(protonation_states.c_end_state(*args, **kw))
 
 # Nine residues of trypsin (1UTN, hydrogens by reduce2 with its default
 # n_terminal_charge=residue_one, so Ile 16 has only H): Ile 16-Val 17,
@@ -252,7 +274,7 @@ def exercise_chain_ends():
     assert n_end_state("PRO", h) == (
       "N-terminus: three H on a Pro N (an error)", True, False)
   # each state names its fields
-  st = c_end_state({"C", "O", "OXT"}, set())
+  st = protonation_states.c_end_state({"C", "O", "OXT"}, set())
   assert (st.text, st.unusual, st.qm_ok) == ("C-terminus: COO-", False, True)
   # either side of a break is flagged whatever it holds
   assert n_end_state("THR", {"H"}, at_break=True) == (
@@ -276,7 +298,7 @@ def exercise_assign_states():
     r("A HIS 3", "HIS", AA | {"ND1", "NE2", "OXT"}, {"H"}, False, False)]
   s = assign_states([chain])
   assert s.has_h
-  assert s.states == {
+  assert three_each(s.states) == {
     "A HIS 2": [("His HE2", False, True),
                 ("Break, C side: no OXT", True, False)],
     "A HIS 3": [("Break, N side: one H (peptide H)", True, False),
@@ -288,13 +310,13 @@ def exercise_assign_states():
   # the break is still told
   chain[1] = chain[1]._replace(h={"H"})
   s = assign_states([chain], placed_h_only=True)
-  assert s.states == {
+  assert three_each(s.states) == {
     "A HIS 2": [("Break, C side: no OXT", True, False)],
     "A HIS 3": [("Break, N side: one H (peptide H)", True, False),
                 ("C-terminus: COO-", False, True)]}
   assert s.not_read == {"HIS": 2}
   s = assign_states([chain])
-  assert s.states["A HIS 2"][0] == ("His, no HD1 or HE2", True, False)
+  assert three(s.states["A HIS 2"][0]) == ("His, no HD1 or HE2", True, False)
   assert s.not_read == {}
   # a chain start with no H on N, where no chain start has any: not read,
   # though the N side of a break has its peptide H
@@ -302,12 +324,12 @@ def exercise_assign_states():
            r("B ALA 6", "ALA", AA, {"H", "HA"}, True, False),
            r("B ALA 9", "ALA", AA | {"OXT"}, {"H", "HA"}, False, False)]
   s = assign_states([start], placed_h_only=True)
-  assert s.states == {
+  assert three_each(s.states) == {
     "B ALA 6": [("Break, C side: no OXT", True, False)],
     "B ALA 9": [("Break, N side: one H (peptide H)", True, False),
                 ("C-terminus: COO-", False, True)]}
   assert s.not_read == {"N-terminus": 1}
-  assert assign_states([start]).states["B THR 5"] == [
+  assert three_each(assign_states([start]).states)["B THR 5"] == [
     ("N-terminus: no H", True, False)]
   # no hydrogens on the amino acids: nothing to read
   bare = [r("C ALA 1", "ALA", AA, set(), False, False)]
@@ -329,7 +351,7 @@ def atom_line(record, name, resname, chain_id, resseq, xyz, element):
 
 
 def states_of(hierarchy, **kw):
-  return from_hierarchy(hierarchy, **kw).states
+  return three_each(from_hierarchy(hierarchy, **kw).states)
 
 
 def exercise_from_hierarchy():
@@ -337,30 +359,33 @@ def exercise_from_hierarchy():
                       ).construct_hierarchy()
   s = from_hierarchy(h)
   assert s.has_h and s.not_read == {}
+  n_side = ("Break, N side: one H (peptide H)", True, False, ("N",))
+  c_side = ("Break, C side: no OXT", True, False, ("C", "O"))
+  his = ("His+ (HD1, HE2)", True, True, ("ND1", "NE2"))
   assert s.states == {
-    "A 16 ILE": [("N-terminus: one H (peptide H)", True, False)],
-    "A 17 VAL": [("Break, C side: no OXT", True, False)],
-    "A 40 HIS": [("Break, N side: one H (peptide H)", True, False),
-                 ("His+ (HD1, HE2)", True, True)],
-    "A 42 CYS": [("Break, C side: no OXT", True, False)],   # in a disulphide
-    "A 57 HIS": [("Break, N side: one H (peptide H)", True, False),
-                 ("His+ (HD1, HE2)", True, True)],
-    "A 59 TYR": [("Break, C side: no OXT", True, False)],      # has HH
-    "A 245 ASN": [("Break, N side: one H (peptide H)", True, False),
-                  ("C-terminus: COO-", False, True)]}, s.states
+    "A 16 ILE": [("N-terminus: one H (peptide H)", True, False, ("N",))],
+    "A 17 VAL": [c_side],
+    "A 40 HIS": [n_side, his],
+    "A 42 CYS": [c_side],                          # in a disulphide
+    "A 57 HIS": [n_side, his],
+    "A 59 TYR": [c_side],                          # has HH
+    "A 245 ASN": [n_side, ("C-terminus: COO-", False, True,
+                           ("C", "O", "OXT"))]}, s.states
   # as a riding-H refinement leaves it: no His ring H, no Tyr HH
   for atom in list(h.atoms()):
     if (atom.parent().resname, atom.name.strip()) in (
         ("HIS", "HD1"), ("HIS", "HE2"), ("TYR", "HH")):
       atom.parent().remove_atom(atom)
   s = from_hierarchy(h)
-  assert s.states["A 40 HIS"][1] == ("His, no HD1 or HE2", True, False)
-  assert s.states["A 59 TYR"] == [("Tyr phenolate (no HH)", True, True),
+  states = three_each(s.states)
+  assert states["A 40 HIS"][1] == ("His, no HD1 or HE2", True, False)
+  assert states["A 59 TYR"] == [("Tyr phenolate (no HH)", True, True),
                                   ("Break, C side: no OXT", True, False)]
   s = from_hierarchy(h, placed_h_only=True)
-  assert s.states["A 40 HIS"] == [
+  states = three_each(s.states)
+  assert states["A 40 HIS"] == [
     ("Break, N side: one H (peptide H)", True, False)]
-  assert s.states["A 59 TYR"] == [("Break, C side: no OXT", True, False)]
+  assert states["A 59 TYR"] == [("Break, C side: no OXT", True, False)]
   assert s.not_read == {"HIS": 2, "TYR": 1}
   # Cys 42 and Cys 58 in a disulphide; their keys as a caller names them
   h = iotbx.pdb.input(source_info=None, lines=fragment_str
@@ -443,7 +468,7 @@ def exercise_the_run_down():
   out = log.getvalue()
   assert "Protonation states" in out, out
   s = results["protonation_states"]
-  assert s.states["A 40 HIS"][1] == ("His+ (HD1, HE2)", True, True)
+  assert three(s.states["A 40 HIS"][1]) == ("His+ (HD1, HE2)", True, True)
   assert "His+ (HD1, HE2)" in out and "A 40 HIS, A 57 HIS" in out, out
   assert "C-terminus: COO-" in out and "A 245 ASN" in out, out
   assert "Not read" not in out
@@ -461,8 +486,8 @@ def exercise_the_run_down():
   next_gen_residue_typing.print_protonation_states(group_args(
     has_h=True, not_read=OrderedDict(), states=OrderedDict([
       ("A 1 GLY", [state("Break, C side: OXT and HC (an error)", True,
-                         False)]),
-      ("A 2 ALA", [state("N-terminus: NH3+", False, True)])])), log)
+                         False, ("C", "O", "OXT"))]),
+      ("A 2 ALA", [state("N-terminus: NH3+", False, True, ("N",))])])), log)
   lines = [l for l in log.getvalue().splitlines() if "~>" in l]
   assert len(lines) == 2 and len(set(l.index("~>") for l in lines)) == 1, (
     log.getvalue())
@@ -483,9 +508,39 @@ def exercise_the_run_down():
   os.remove(file_name)
 
 
+def exercise_atoms():
+  # the heavy atoms a state is about: where its H are, or should be
+  side = protonation_states.side_chain_state
+  assert side("HIS", {"HD1"}).atoms == ("ND1",)
+  assert side("HIS", {"HE2"}).atoms == ("NE2",)
+  assert side("HIS", {"HD1", "HE2"}).atoms == ("ND1", "NE2")
+  assert side("HIS", set()).atoms == ("ND1", "NE2")
+  assert side("ASP", {"HD2"}).atoms == ("OD2",)
+  assert side("ASP", {"HD1", "HD2"}).atoms == ("OD1", "OD2")
+  assert side("GLU", {"HE1"}).atoms == ("OE1",)
+  assert side("GLU", {"HE2"}).atoms == ("OE2",)      # not His's NE2
+  assert side("ASP", {"HD1"}).atoms == ("OD1",)      # not His's ND1
+  assert side("LYS", {"HZ1"}).atoms == ("NZ",)
+  assert side("LYS", {"HZ1", "HZ2"}).atoms == ("NZ",)
+  assert side("ARG", {"HE", "HH12", "HH21", "HH22"}).atoms == ("NH1",)
+  assert side("ARG", {"HH11", "HH12"}).atoms == ("NE", "NH2")
+  assert side("TYR", set()).atoms == ("OH",)
+  assert side("CYS", set()).atoms == ("SG",)
+  assert side("CYS", {"HG"}, bonded=True).atoms == ("SG",)
+  assert side("CYS", set(), metal=True).atoms == ("SG",)
+  n_end = protonation_states.n_end_state
+  assert n_end("ALA", {"H"}).atoms == ("N",)
+  assert n_end("PRO", {"H2", "H3"}, at_break=True).atoms == ("N",)
+  c_end = protonation_states.c_end_state
+  assert c_end({"C", "O"}, set()).atoms == ("C", "O")
+  assert c_end({"C", "O", "OXT"}, {"HXT"}).atoms == ("C", "O", "OXT")
+  assert c_end({"C", "O"}, {"HC"}, at_break=True).atoms == ("C", "O")
+
+
 def run():
   exercise_side_chains()
   exercise_chain_ends()
+  exercise_atoms()
   exercise_assign_states()
   exercise_from_hierarchy()
   exercise_the_run_down()
