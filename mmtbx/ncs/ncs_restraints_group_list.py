@@ -349,23 +349,25 @@ class class_ncs_restraints_group_list(list):
     model idealization), the chain can get a big gap in place where NCS ends.
     This leads to undesired artefacts in refinement.
     """
-    def whole_chain_in_ncs(whole_h, master_iselection):
-      m_c_id = whole_h.atoms()[master_iselection[0]].parent().parent().parent().id
-      atoms_in_chain = 0
+    def whole_chain_in_ncs(iselection):
+      c_id = whole_atoms[iselection[0]].parent().parent().parent().id
+      return n_atoms_in_chains.get(c_id, 0) <= iselection.size()
+    if len(self) > 0:
+      # Made once: with a million atoms each takes milliseconds, and there
+      # can be hundreds of copies. Not made without groups: ncs_obj may
+      # have no usable hierarchy then.
+      whole_atoms = whole_h.atoms()
+      n_atoms_in_chains = {}
       for chain in ncs_obj.truncated_hierarchy.only_model().chains():
-        if chain.id == m_c_id:
-          atoms_in_chain += chain.atoms_size()
-      if atoms_in_chain <= master_iselection.size():
-        return True
-      else:
-        return False
+        n_atoms_in_chains[chain.id] = \
+          n_atoms_in_chains.get(chain.id, 0) + chain.atoms_size()
     n_gr_to_remove = []
     for i, ncs_gr in enumerate(self):
-      if not whole_chain_in_ncs(whole_h, ncs_gr.master_iselection):
+      if not whole_chain_in_ncs(ncs_gr.master_iselection):
         n_gr_to_remove.append(i)
         continue
       for c in ncs_gr.copies:
-        if not whole_chain_in_ncs(whole_h, c.iselection):
+        if not whole_chain_in_ncs(c.iselection):
           n_gr_to_remove.append(i)
           break
     result = self.deep_copy()
