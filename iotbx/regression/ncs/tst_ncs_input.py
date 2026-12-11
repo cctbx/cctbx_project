@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 from libtbx.test_utils import approx_equal, show_diff
+from libtbx.test_utils import Exception_expected
 import iotbx.ncs as ncs
 import iotbx.pdb
 import sys, os
@@ -1955,6 +1956,110 @@ ncs_group {
   selection = (chain 'F' and (resid 125 through 127 or resid 129 through 130))
 }""")
 
+def exercise_25():
+  """
+  update_str_selections=False: the groups are those of the default search,
+  only without the selection strings.
+  """
+  p = ncs.input.get_default_params()
+  p.ncs_search.residue_match_radius=5
+  groups = []
+  for update_str_selections in [True, False]:
+    ncs_inp = ncs.input(
+        hierarchy=iotbx.pdb.input(
+          source_info=None, lines=pdb_str_24).construct_hierarchy(),
+        params=p.ncs_search,
+        update_str_selections=update_str_selections)
+    groups.append(ncs_inp.get_ncs_restraints_group_list())
+  with_str, without_str = groups
+  assert len(with_str) == len(without_str) == 1
+  g, g0 = with_str[0], without_str[0]
+  assert g.master_str_selection is not None
+  assert g0.master_str_selection is None
+  assert list(g.master_iselection) == list(g0.master_iselection)
+  assert len(g.copies) == len(g0.copies) == 1
+  c, c0 = g.copies[0], g0.copies[0]
+  assert c.str_selection is not None
+  assert c0.str_selection is None
+  assert list(c.iselection) == list(c0.iselection)
+  assert c.r.elems == c0.r.elems
+  assert c.t.elems == c0.t.elems
+  assert c.rmsd == c0.rmsd
+  # the shortcut for identical chains sets its strings in either case
+  p.ncs_search.try_shortcuts = True
+  ncs_inp = ncs.input(
+      hierarchy=iotbx.pdb.input(
+        source_info=None, lines=pdb_str_1).construct_hierarchy(),
+      params=p.ncs_search,
+      update_str_selections=False)
+  g, = ncs_inp.get_ncs_restraints_group_list()
+  assert g.master_str_selection == "chain 'A'"
+  assert [c.str_selection for c in g.copies] == ["chain 'B'", "chain 'C'"]
+
+cif_str_26 = """\
+data_test
+loop_
+  _atom_site.group_PDB
+  _atom_site.id
+  _atom_site.label_atom_id
+  _atom_site.label_alt_id
+  _atom_site.label_comp_id
+  _atom_site.auth_asym_id
+  _atom_site.auth_seq_id
+  _atom_site.pdbx_PDB_ins_code
+  _atom_site.Cartn_x
+  _atom_site.Cartn_y
+  _atom_site.Cartn_z
+  _atom_site.occupancy
+  _atom_site.B_iso_or_equiv
+  _atom_site.type_symbol
+  _atom_site.pdbx_formal_charge
+  _atom_site.label_asym_id
+  _atom_site.label_entity_id
+  _atom_site.label_seq_id
+  _atom_site.pdbx_PDB_model_num
+  ATOM 1 N . GLY A 34 ? 125.208 211.886 175.417 1.0 0.0 N ? A ? 1 1
+  ATOM 2 CA . GLY A 34 ? 125.035 211.123 174.168 1.0 0.0 C ? A ? 1 1
+  ATOM 3 C . GLY A 34 ? 126.386 210.806 173.507 1.0 0.0 C ? A ? 1 1
+  ATOM 4 O . GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 5 O A GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 6 OXT A GLY A 34 ? 128.504 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 7 N . GLY B 34 ? 251.532 143.432 175.422 1.0 0.0 N ? B ? 1 1
+  ATOM 8 CA . GLY B 34 ? 252.120 143.948 174.173 1.0 0.0 C ? B ? 1 1
+  ATOM 9 C . GLY B 34 ? 251.212 144.998 173.512 1.0 0.0 C ? B ? 1 1
+  ATOM 10 O . GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 11 O A GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 12 OXT A GLY B 34 ? 251.186 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 13 N . GLY C 34 ? 189.583 273.076 175.423 1.0 0.0 N ? C ? 1 1
+  ATOM 14 CA . GLY C 34 ? 188.804 273.006 174.173 1.0 0.0 C ? C ? 1 1
+  ATOM 15 C . GLY C 34 ? 188.920 271.622 173.510 1.0 0.0 C ? C ? 1 1
+  ATOM 16 O . GLY C 34 ? 189.986 271.004 173.508 1.0 0.0 O ? C ? 1 1
+  ATOM 17 O A GLY C 34 ? 189.986 271.004 173.508 1.0 0.0 O ? C ? 1 1
+  ATOM 18 OXT A GLY C 34 ? 191.186 271.004 173.508 1.0 0.0 O ? C ? 1 1
+"""
+
+def exercise_26():
+  """
+  update_str_selections=False does not hide an error of the selection
+  strings. Here the altloc atom group of a residue repeats an atom name
+  of its blank-altloc group (O) and then has an atom with a new name
+  (OXT). chains_info leaves out the repeated atom, and the gap in the
+  i_seqs makes selection_string_from_selection() raise IndexError for a
+  selection that has OXT and is not the whole chain. Files of both
+  formats can have a residue with such a gap.
+  """
+  for update_str_selections in [True, False]:
+    h = iotbx.pdb.input(
+      source_info=None, lines=cif_str_26.splitlines()).construct_hierarchy()
+    rg = h.only_model().chains()[0].residue_groups()[0]
+    assert [(ag.altloc, list(ag.atoms().extract_name()))
+            for ag in rg.atom_groups()] == [
+      ("", [" N  ", " CA ", " C  ", " O  "]), ("A", [" O  ", " OXT"])]
+    try:
+      ncs.input(hierarchy=h, update_str_selections=update_str_selections)
+    except IndexError as e: assert str(e) == "Index out of range."
+    else: raise Exception_expected
+
 def clean_temp_files(file_list):
   """ delete files in the file_list """
   for fn in file_list:
@@ -1984,4 +2089,6 @@ if (__name__ == "__main__"):
   # exercise_23() # Not grouping chains anymore. Test is left to illustrate
   # failure of update_chain_ids_search_order in this example
   exercise_24()
+  exercise_25()
+  exercise_26()
   print("OK")
