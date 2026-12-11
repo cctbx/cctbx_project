@@ -505,6 +505,55 @@ List of CYS excluded from plausible disulfide bonds:
     assert_lines_in_text(log_ncs, "Number of disulfides: simple=3, symmetry=0")
     assert not show_diff(geom_ncs, geom_no_ncs)
 
+def exercise_05():
+  """An exact NCS copy that is not the whole of its chain. Restraints are
+  then not copied, and all chains get their own. Two cases: chain B is
+  chain A and one more residue; chain B is a copy of chain A, and a
+  second chain with id A follows it."""
+  from mmtbx.regression import model_1yjp
+  from cctbx import crystal
+  from scitbx import matrix
+  for case in ["longer copy", "second chain A"]:
+    h = iotbx.pdb.input(
+      source_info=None, lines=model_1yjp).construct_hierarchy()
+    h = h.select(h.atom_selection_cache().selection("protein"))
+    model = h.only_model()
+    chain_a = model.chains()[0]
+    chain_b = chain_a.detached_copy()
+    chain_b.id = "B"
+    chain_b.atoms().set_xyz(
+      chain_b.atoms().extract_xyz() + matrix.col((30, 0, 0)))
+    model.append_chain(chain_b)
+    if case == "longer copy":
+      chain_a.remove_residue_group(chain_a.residue_groups()[-1])
+    else:
+      chain_a2 = iotbx.pdb.hierarchy.chain(id="A")
+      rg = chain_a.residue_groups()[0].detached_copy()
+      rg.resseq = 101
+      chain_a2.append_residue_group(rg)
+      chain_a2.atoms().set_xyz(
+        chain_a2.atoms().extract_xyz() + matrix.col((0, 30, 0)))
+      model.append_chain(chain_a2)
+    h.atoms().reset_serial()
+    lines = h.as_pdb_string(crystal_symmetry=crystal.symmetry(
+      (100, 100, 100, 90, 90, 90), "P1"))
+    geom_ncs, log_ncs = get_geometry_stats(lines, True)
+    geom_no_ncs, log_no_ncs = get_geometry_stats(lines, False)
+    assert log_ncs.find("Restraints were copied for chains") < 0, case
+    assert not show_diff(geom_ncs, geom_no_ncs)
+
+def exercise_06():
+  "A model of water only in two chains: the NCS search has no atoms."
+  lines = """\
+CRYST1  100.000  100.000  100.000  90.00  90.00  90.00 P 1
+HETATM    1  O   HOH A   1      10.000  10.000  10.000  1.00 20.00           O
+HETATM    2  O   HOH B   2      20.000  20.000  20.000  1.00 20.00           O
+"""
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=lines)
+  m = mmtbx.model.manager(model_input=pdb_inp, log=StringIO())
+  m.process(make_restraints=True)
+  assert m.get_restraints_manager() is not None
+
 if(__name__ == "__main__"):
   if libtbx.env.find_in_repositories(relative_path="chem_data") is None:
     print("Skipping exercise_01(): chem_data directory not available")
@@ -513,4 +562,6 @@ if(__name__ == "__main__"):
     exercise_02()
     exercise_03()
     exercise_04()
+    exercise_05()
+    exercise_06()
     print('OK')
