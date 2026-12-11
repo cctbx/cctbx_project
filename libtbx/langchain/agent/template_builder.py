@@ -518,7 +518,10 @@ class TemplateBuilder(object):
             score += 40
         if "real_space_refined" in basename or "rsr_" in basename:
             score += 40
-        if "phaser" in basename or is_picard_model_name(basename):
+        # (picard's model has no such term: this selector takes each
+        # file on its own score, and picard's model belongs with the
+        # data picard wrote)
+        if "phaser" in basename:
             score += 30
 
         # Prefer higher cycle numbers (for iterative refinement outputs)

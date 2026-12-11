@@ -18,7 +18,6 @@ import re
 import os
 
 # Centralized pattern utilities
-from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
 from libtbx.langchain.agent.pattern_manager import (
     patterns,
     extract_cycle_number,
@@ -1367,7 +1366,10 @@ def perceive(state):
         if current_best_model:
             current_best_basename = os.path.basename(current_best_model).lower()
             # Check if best model is a phaser/early-stage model
-            if 'phaser' in current_best_basename or is_picard_model_name(current_best_basename) or 'mr_' in current_best_basename:
+            # (not picard's: its model goes with the data picard wrote,
+            # which a choice of the best files by name would not keep
+            # together; the best files the session gives then stand)
+            if 'phaser' in current_best_basename or 'mr_' in current_best_basename:
                 # Check if we have refined models in available_files
                 for f in available_files:
                     basename = os.path.basename(f).lower()

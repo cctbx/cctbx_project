@@ -83,7 +83,30 @@ screens its own solutions.
   (`exclude_program_markers`).
 - When a picard cycle is removed (`session_tools.remove_last_cycles`),
   the R-free lock goes back to the file it replaced
-  (`rfree_mtz_replaced` in the cycle record).
+  (`rfree_mtz_replaced` in the cycle record).  When a later cycle is
+  removed and the picard cycle stays, the best files saved by the
+  removal (`session_tools.rebuild_best_files`) keep picard's data with
+  picard's model when both are among the recorded output files of the
+  picard cycle.  Known limit, as before: that rebuild does not look on
+  disk for output files that were not recorded (a run interrupted before
+  its result was saved), which a session load does; the next load, at
+  the start of the next run, sets the best files right.
+- PERCEIVE's choice of the best files again by name (made when the best
+  model given is a Phaser output and a refined model is among the
+  files) is not made for a picard model: the best files the session
+  gives stand.  (For a picard model it replaced the model, and the data
+  picard wrote, by an earlier refined model among the files and the
+  original data.)
+- The older file selector of `template_builder.py` (deprecated; each
+  file on its own score) gives picard's model no score for its name, as
+  on master: with one it took picard's model with the data of an
+  earlier refinement.  The file is still read there as an MR output.
+- Known limit (older order of the rule-based file choice): when the
+  user's own data file is named `<name>_data.mtz`, has no R-free flags,
+  and picard has written its data file, the next refinement gets
+  picard's model with the user's file, not the file picard wrote; the
+  two differ when picard chose another space group.  Other names of the
+  data file, and data with R-free flags, get picard's file.
 - A program name in single quotes ('Phaser') is read as in double quotes,
   also in a rejection (`Do not use 'picard' or 'phaser'`).
   Once the next release's product key is required, every client can run
@@ -179,10 +202,11 @@ No solution is a failed step.
   on a multi-array MTZ prefers intensities).  `strict_strategy_flags`:
   copies, resolution and other short names are not passed; picard finds
   the copies itself.
-- AutoBuild's `map_file` is filled only from map coefficients or phased
-  data.  After picard (no phased MTZ) it is left out; after
-  phenix.refine it is now the map-coefficient file instead of the
-  refinement's data copy.
+- AutoBuild's `map_file` is filled, by the automatic choice, only from
+  map coefficients or phased data (for a file named by the LLM or by an
+  error recovery, see the `map_file` entry below).  After picard (no
+  phased MTZ) it is left out; after phenix.refine it is now the
+  map-coefficient file instead of the refinement's data copy.
 
 ### Further fixes (review round 3)
 

@@ -156,7 +156,11 @@ class AgentSession:
             # R-free MTZ tracking (X-ray only)
             # Once R-free flags are generated, we must use the same MTZ for all refinements
             "rfree_mtz": None,  # Path to the locked R-free MTZ
-            "rfree_mtz_locked_at_cycle": None,  # Cycle when it was locked
+            # Cycle when the flags were first locked.  A later move of the
+            # lock to data a program rewrote (_adopt_rewritten_data) does
+            # not change it: that move is in the record of its cycle
+            # (rfree_mtz_locked, rfree_mtz_replaced, rfree_mtz_note).
+            "rfree_mtz_locked_at_cycle": None,
             "rfree_resolution": None,  # Resolution at which R-free flags were generated (if limited)
             # User directives extracted from project_advice
             "directives": {},  # Structured directives from user advice
@@ -1402,6 +1406,26 @@ class AgentSession:
                 os.path.basename(locked), os.path.basename(path), reason)
             changed = True
         return changed
+
+    @classmethod
+    def adopt_rewritten_data_in(cls, data, best_files, cycle, output_files):
+        """
+        _adopt_rewritten_data for a rebuild of the best files from saved
+        session data without a session object (session_tools).
+
+        Args:
+            data: The saved session data (dict)
+            best_files: The BestFilesTracker being rebuilt
+            cycle: The cycle record
+            output_files: The cycle's output files
+
+        Returns:
+            bool: True if the best data or the lock changed
+        """
+        view = cls.__new__(cls)
+        view.data = data
+        view.best_files = best_files
+        return view._adopt_rewritten_data(cycle, output_files, replay=True)
 
     def is_rfree_mtz_locked(self):
         """Check if an R-free MTZ has been locked."""
