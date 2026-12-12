@@ -134,7 +134,8 @@ def run_qm_cmd(cmd,
   t0=time.time()
   if verbose: print('run_qm_cmd',cmd,log_filename)
   if redirect_output:
-    cmd += ' >& %s' % log_filename
+    # not '>&', which dash (/bin/sh on Debian and Ubuntu) rejects
+    cmd += ' > %s 2>&1' % log_filename
 
   print('  Starting : %s' % cmd, file=log)
   rc = easy_run.go(cmd)
