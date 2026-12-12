@@ -2390,6 +2390,22 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_rfree_flags_missing: {e}")
         results.append(("rfree flags missing recovery", "tst_rfree_flags_missing", False, 0))
 
+    # --- The client's R-free facts reach the builder (graph BUILD, fallback) ---
+    try:
+        from tests.tst_rfree_facts_reach_builder import (
+            run_all_tests as run_rfree_facts_tests)
+        success, elapsed = run_test_module(
+            "tst_rfree_facts_reach_builder",
+            run_rfree_facts_tests, args.verbose)
+        results.append(("R-free facts reach the builder",
+                       "tst_rfree_facts_reach_builder",
+                       success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_rfree_facts_reach_builder: {e}")
+        results.append(("R-free facts reach the builder",
+                       "tst_rfree_facts_reach_builder",
+                       False, 0))
+
     # --- classify_mtz_type _001 suffix fix (bare *_001.mtz is data, not map) ---
     try:
         from tests.tst_classify_mtz_type_001 import run_all_tests as run_classify_001_tests

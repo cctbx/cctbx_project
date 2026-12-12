@@ -59,6 +59,8 @@ tst_list_base = [
   "$D/tst_t96_roster.py",
   "$D/tst_conda_dispatcher.py",
   "$D/tst_dispatcher_environment.py",
+  # needs no langchain_core, so it is not in the guarded list below
+  "$D/langchain/tests/tst_rfree_facts_reach_builder.py",
   "$D/auto_build/conda_build/tst_write_env_files.py",
   "$D/auto_build/conda_build/tst_create_custom_bin.py",
   "$D/auto_build/tst_install_conda.py",
