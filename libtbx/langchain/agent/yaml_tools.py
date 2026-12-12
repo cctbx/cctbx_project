@@ -406,6 +406,7 @@ def _validate_programs(data):
         'gui_app_id',           # wxGUI2 app_id for project History (fallback)
         'gui_app_id_cryoem',    # Cryo-EM variant app_id (if different from gui_app_id)
         'stop_directive_patterns',  # Regex patterns for stop-condition parsing
+        'ambiguous_bare_parameters',  # Words ambiguous without a scope
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs

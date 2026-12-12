@@ -1766,6 +1766,7 @@ phenix.new_program:
 | `gui_app_id` | wxGUI2 app_id for project History (fallback when PHIL unavailable) |
 | `gui_app_id_cryoem` | Cryo-EM variant app_id if the program uses a different GUI window |
 | `stop_directive_patterns` | Regex patterns for matching user stop-condition directives |
+| `ambiguous_bare_parameters` | Words that are ambiguous for the program without a scope (phenix.refine: `labels`); a bare `word=value` is not added to its commands from advice or a strategy, and is removed from them unless the value looks like a file name |
 | `log_parsing:` | Patterns used by log_parsers.py AND session.py for metric extraction |
 | `log_parsing.*.display_name` | Used in session summary display |
 | `log_parsing.*.summary_format` | Format string for summary display |
