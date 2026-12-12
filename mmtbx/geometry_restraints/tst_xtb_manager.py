@@ -156,7 +156,8 @@ def exercise_input_generation():
 
 
 # A stand-in for xtb: reports its stack limits and library path, writes to
-# stderr and fails
+# stderr, writes xtb's last line if asked ("normal"), and exits with the code
+# it is given
 STAND_IN = """\
 import os, sys
 try:
@@ -167,37 +168,64 @@ except ImportError:  # Windows
 for name in ('DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH'):
   print(name, os.environ.get(name, ''))
 sys.stderr.write('to stderr\\n')
-sys.exit(3)
+if 'normal' in sys.argv:
+  print('normal termination of xtb')
+sys.exit(int(sys.argv[1]))
 """
+
+
+def run_stand_in(preamble, *args):
+  """run_cmd with the stand-in for xtb: (the Sorry's text or None, the log's
+  lines, what run_cmd printed)"""
+  from six.moves import cStringIO as StringIO
+  m = make_manager(WATER_PDB, [0, 1, 1], preamble)
+  m.get_cmd = lambda **kw: '"%s" stand_in.py %s' % (
+    sys.executable, ' '.join(args))
+  out = StringIO()
+  try:
+    m.run_cmd(log=out)
+    message = None
+  except Sorry as e:
+    message = str(e)
+  with open(m.get_log_filename()) as f:
+    return message, f.read().splitlines(), out.getvalue()
 
 
 def exercise_run_cmd():
   """No xtb needed: run_cmd runs a stand-in for it. xtb needs a big
-  main-thread stack, so the soft stack limit is raised to the hard one; its
-  stderr goes to the log too; a failed run's message gives its exit status."""
-  m = make_manager(WATER_PDB, [0, 1, 1], 'tst_xtb_cmd')
+  main-thread stack, so the soft stack limit is raised to the hard one and
+  written to the log; stderr goes to the log too; a run with a non-zero exit
+  status fails, giving the status, whatever the log says."""
   with open('stand_in.py', 'w') as f:
     f.write(STAND_IN)
-  m.get_cmd = lambda **kw: '"%s" stand_in.py' % sys.executable
-  try:
-    m.run_cmd()
-  except Sorry as e:
-    message = str(e)
-  else:
-    raise AssertionError('a failed run must raise Sorry')
+  message, lines, out = run_stand_in('tst_xtb_cmd', '3')
   assert 'exit status 3' in message, message
-  with open(m.get_log_filename()) as f:
-    lines = f.read().splitlines()
   assert 'to stderr' in lines, lines
   if sys.platform != 'win32':
     soft, hard = [l.split()[1:] for l in lines if l.startswith('stack ')][0]
     assert soft == hard, (soft, hard)    # macOS: 8 MB of 64 by default
+    # the log says what the stack limit is (ulimit -s: KB)
+    kb = [l for l in lines if l.startswith('Stack limit (ulimit -s, KB): ')]
+    assert len(kb) == 1, lines
+    kb = kb[0].split()[-1]
+    import resource
+    assert (int(soft) == resource.RLIM_INFINITY if kb == 'unlimited'
+            else int(kb) * 1024 == int(soft)), (kb, soft)
+    # and what run_cmd prints says the limit is raised
+    assert 'ulimit -S -s "$(ulimit -H -s)"' in out, out
   if sys.platform == 'darwin':           # the library path still reaches xtb
     seen = dict(l.split(' ', 1) for l in lines if l.startswith('DYLD_'))
     name = [n for n in ('DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH')
             if n in os.environ]
     if name:
       assert seen[name[0]] == os.environ[name[0]], (name, seen)
+  # xtb that writes its last line, then crashes, has still failed
+  message, lines, out = run_stand_in('tst_xtb_cmd_crash', '3', 'normal')
+  assert 'normal termination of xtb' in lines, lines
+  assert message is not None and 'exit status 3' in message, message
+  # and one that ends well has not
+  message, lines, out = run_stand_in('tst_xtb_cmd_ok', '0', 'normal')
+  assert message is None, message
   print('  run_cmd OK')
 
 
