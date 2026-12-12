@@ -860,7 +860,9 @@ class around_mask(with_bounds):
 
     # Increase range of bounds by box_cushion
     cs = map_manager.crystal_symmetry()
-    cushion = flex.double(cs.unit_cell().fractionalize((box_cushion, )*3))
+    # cushion as a fraction of each axis (perpendicular width; skew cells)
+    cushion = flex.double([box_cushion * r for r in
+       cs.unit_cell().reciprocal_parameters()[:3]])
     all_orig = map_manager.map_data().all()
     self.gridding_first = [max(0, ifloor(gf-c*n)) for c, gf, n in zip(
        cushion, self.gridding_first, all_orig)]
@@ -1003,7 +1005,9 @@ class around_density(with_bounds):
     frac_min = (x_min, y_min, z_min)
     frac_max = (x_max, y_max, z_max)
     cs = map_manager.crystal_symmetry()
-    cushion = flex.double(cs.unit_cell().fractionalize((box_cushion, )*3))
+    # cushion as a fraction of each axis (perpendicular width; skew cells)
+    cushion = flex.double([box_cushion * r for r in
+       cs.unit_cell().reciprocal_parameters()[:3]])
     all_orig = map_data.all()
     self.gridding_first = [max(0, ifloor((f-c)*n)) for c, f, n in zip(
        cushion, frac_min, all_orig)]
@@ -1569,8 +1573,9 @@ def get_bounds_around_model(
     sites_cart = model.get_sites_cart()
     sites_frac = uc.fractionalize(sites_cart)
     map_data = map_manager.map_data()
-    # convert box_cushion into fractional vector
-    cushion_frac = flex.double(uc.fractionalize((box_cushion, )*3))
+    # convert box_cushion into a fraction of each axis (perpendicular width)
+    cushion_frac = flex.double([box_cushion * r for r in
+       uc.reciprocal_parameters()[:3]])
     # find fractional corners
     frac_min = sites_frac.min()
     frac_max = sites_frac.max()
@@ -1581,9 +1586,9 @@ def get_bounds_around_model(
 
     lower_bounds = [ifloor(f*n) for f, n in zip(frac_min, all_orig)]
     upper_bounds = [ iceil(f*n) for f, n in zip(frac_max, all_orig)]
-    n = all_orig[-1]
     if stay_inside_current_map:
-      lower_bounds = [ min(n-1,max (0,lb)) for lb in lower_bounds]
+      lower_bounds = [ min(n-1,max (0,lb)) for lb,n in zip(
+         lower_bounds,all_orig)]
       upper_bounds = [ min (ub, n-1) for ub,n in zip(upper_bounds,all_orig)]
     return group_args(
       lower_bounds = lower_bounds,
