@@ -12,6 +12,8 @@ from six.moves import cStringIO as StringIO
 from scitbx import matrix
 from scitbx.array_family import flex
 from mmtbx.hydrogens import capping
+from mmtbx.regression.formal_charges_utils import pdb_cys_symmetry
+from mmtbx.regression.formal_charges_utils import pdb_act_special
 from mmtbx.hydrogens import tst_capping as fixtures
 
 def test_origin_id():
@@ -434,26 +436,6 @@ def test_find_with_bond_table_equals_without():
   assert list(a.selection) == list(b.selection)
   assert ([(x.i_seq, x.parent_i_seq, x.coordination) for x in a.records] ==
           [(x.i_seq, x.parent_i_seq, x.coordination) for x in b.records])
-
-# CYS at the 2-fold axis of P2, its SG 2.04 A from its own symmetry copy,
-# and acetate with its C on the 3-fold axis of I 41 3 2
-pdb_cys_symmetry = """\
-CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
-ATOM      1  N   CYS A   1       2.855   6.761  -1.701  1.00 20.00           N
-ATOM      2  CA  CYS A   1       3.344   6.394  -0.365  1.00 20.00           C
-ATOM      3  C   CYS A   1       4.851   6.394  -0.367  1.00 20.00           C
-ATOM      4  O   CYS A   1       5.454   6.129  -1.378  1.00 20.00           O
-ATOM      5  CB  CYS A   1       2.834   5.000   0.000  1.00 20.00           C
-ATOM      6  SG  CYS A   1       1.020   5.000   0.000  1.00 20.00           S
-ATOM      7  OXT CYS A   1       5.523   6.689   0.758  1.00 20.00           O
-"""
-pdb_act_special = """\
-CRYST1   62.350   62.350   62.350  90.00  90.00  90.00 I 41 3 2
-HETATM    1  C   ACT A   1       0.000   0.000   0.000  1.00 20.00           C
-HETATM    2  O   ACT A   1      -0.610   1.056   0.000  1.00 20.00           O
-HETATM    3  OXT ACT A   1      -0.610  -1.056   0.000  1.00 20.00           O
-HETATM    4  CH3 ACT A   1       1.507   0.000   0.000  1.00 20.00           C
-"""
 
 def test_bond_table_covalent_and_caps():
   """

@@ -15,6 +15,8 @@ from mmtbx.regression.formal_charges_utils import ccd_residue_with_h, charges
 from mmtbx.regression.formal_charges_utils import i_seq_of, assert_sorry
 from mmtbx.regression.formal_charges_utils import pdb_ala_ala_ala, pdb_unl
 from mmtbx.regression.formal_charges_utils import pdb_cys_zn
+from mmtbx.regression.formal_charges_utils import pdb_cys_symmetry
+from mmtbx.regression.formal_charges_utils import pdb_act_special
 from mmtbx.regression.formal_charges_utils import chemical_components_present
 
 # ASP side chain in A and B, HD2 only in A
@@ -334,40 +336,6 @@ def test_unbonded_hydrogens():
   model = get_model(pdb_d8u.replace("D8U", "UNL"), stop_for_unknowns=False)
   assert_sorry(lambda: formal_charges.run(model),
                "H without a bonded heavy atom")
-
-
-# CYS at the 2-fold axis of P2: SG 2.04 A from its own symmetry copy
-pdb_cys_symmetry = """\
-CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
-ATOM      1  N   CYS A   1       2.855   6.761  -1.701  1.00 20.00           N
-ATOM      2  CA  CYS A   1       3.344   6.394  -0.365  1.00 20.00           C
-ATOM      3  C   CYS A   1       4.851   6.394  -0.367  1.00 20.00           C
-ATOM      4  O   CYS A   1       5.454   6.129  -1.378  1.00 20.00           O
-ATOM      5  CB  CYS A   1       2.834   5.000   0.000  1.00 20.00           C
-ATOM      6  SG  CYS A   1       1.020   5.000   0.000  1.00 20.00           S
-ATOM      7  OXT CYS A   1       5.523   6.689   0.758  1.00 20.00           O
-ATOM      8  H   CYS A   1       3.213   6.068  -2.341  1.00 20.00           H
-ATOM      9  H2  CYS A   1       1.852   6.647  -1.683  1.00 20.00           H
-ATOM     10  HA  CYS A   1       2.981   7.117   0.365  1.00 20.00           H
-ATOM     11  HB2 CYS A   1       3.197   4.277  -0.731  1.00 20.00           H
-ATOM     12  HB3 CYS A   1       3.198   4.729   0.991  1.00 20.00           H
-ATOM     13  HG  CYS A   1       0.786   3.720   0.336  1.00 20.00           H
-ATOM     14  HXT CYS A   1       6.489   6.688   0.757  1.00 20.00           H
-"""
-
-
-# acetate with its C on the 3-fold axis of I 41 3 2: its bonds to C are
-# ASU proxies
-pdb_act_special = """\
-CRYST1   62.350   62.350   62.350  90.00  90.00  90.00 I 41 3 2
-HETATM    1  C   ACT A   1       0.000   0.000   0.000  1.00 20.00           C
-HETATM    2  O   ACT A   1      -0.610   1.056   0.000  1.00 20.00           O
-HETATM    3  OXT ACT A   1      -0.610  -1.056   0.000  1.00 20.00           O
-HETATM    4  CH3 ACT A   1       1.507   0.000   0.000  1.00 20.00           C
-HETATM    5  H1  ACT A   1       1.871   0.000   1.028  1.00 20.00           H
-HETATM    6  H2  ACT A   1       1.871  -0.890  -0.514  1.00 20.00           H
-HETATM    7  H3  ACT A   1       1.871   0.890  -0.514  1.00 20.00           H
-"""
 
 
 def test_consensus_ties():

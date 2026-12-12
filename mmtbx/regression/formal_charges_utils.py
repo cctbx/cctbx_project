@@ -1,6 +1,6 @@
 """
-Fixtures and helpers shared by tst_formal_charges,
-tst_formal_charges_run and tst_formal_charges_templates.
+Fixtures and helpers shared by tst_formal_charges, tst_formal_charges_run,
+tst_formal_charges_templates and mmtbx/hydrogens/tst_capping_h.
 """
 import os
 import iotbx.cif
@@ -72,6 +72,40 @@ ATOM      5  OXT CYS A  48      20.269  22.234  19.764  1.00104.36           O
 ATOM      6  CB  CYS A  48      19.174  19.605  19.004  1.00105.79           C
 ATOM      7  SG  CYS A  48      18.302  19.694  20.580  1.00101.00           S
 HETATM    8  ZN   ZN A 102      17.687  17.434  21.052  1.00 98.67          ZN
+"""
+
+
+# CYS at the 2-fold axis of P2: SG 2.04 A from its own symmetry copy
+pdb_cys_symmetry = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
+ATOM      1  N   CYS A   1       2.855   6.761  -1.701  1.00 20.00           N
+ATOM      2  CA  CYS A   1       3.344   6.394  -0.365  1.00 20.00           C
+ATOM      3  C   CYS A   1       4.851   6.394  -0.367  1.00 20.00           C
+ATOM      4  O   CYS A   1       5.454   6.129  -1.378  1.00 20.00           O
+ATOM      5  CB  CYS A   1       2.834   5.000   0.000  1.00 20.00           C
+ATOM      6  SG  CYS A   1       1.020   5.000   0.000  1.00 20.00           S
+ATOM      7  OXT CYS A   1       5.523   6.689   0.758  1.00 20.00           O
+ATOM      8  H   CYS A   1       3.213   6.068  -2.341  1.00 20.00           H
+ATOM      9  H2  CYS A   1       1.852   6.647  -1.683  1.00 20.00           H
+ATOM     10  HA  CYS A   1       2.981   7.117   0.365  1.00 20.00           H
+ATOM     11  HB2 CYS A   1       3.197   4.277  -0.731  1.00 20.00           H
+ATOM     12  HB3 CYS A   1       3.198   4.729   0.991  1.00 20.00           H
+ATOM     13  HG  CYS A   1       0.786   3.720   0.336  1.00 20.00           H
+ATOM     14  HXT CYS A   1       6.489   6.688   0.757  1.00 20.00           H
+"""
+
+
+# acetate with its C on the 3-fold axis of I 41 3 2: its bonds to C are
+# ASU proxies
+pdb_act_special = """\
+CRYST1   62.350   62.350   62.350  90.00  90.00  90.00 I 41 3 2
+HETATM    1  C   ACT A   1       0.000   0.000   0.000  1.00 20.00           C
+HETATM    2  O   ACT A   1      -0.610   1.056   0.000  1.00 20.00           O
+HETATM    3  OXT ACT A   1      -0.610  -1.056   0.000  1.00 20.00           O
+HETATM    4  CH3 ACT A   1       1.507   0.000   0.000  1.00 20.00           C
+HETATM    5  H1  ACT A   1       1.871   0.000   1.028  1.00 20.00           H
+HETATM    6  H2  ACT A   1       1.871  -0.890  -0.514  1.00 20.00           H
+HETATM    7  H3  ACT A   1       1.871   0.890  -0.514  1.00 20.00           H
 """
 
 
