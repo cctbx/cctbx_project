@@ -46,6 +46,8 @@ collisions.
 """
 from __future__ import absolute_import, division, print_function
 import os
+import shlex
+import sys
 import time
 from itertools import groupby
 
@@ -362,12 +364,28 @@ class xtb_manager(base_qm_manager.base_qm_manager):
     cmd = self.get_cmd(gradients_only=getattr(self, '_gradients_only', False),
                        hessian=hessian)
     log_filename = self.get_log_filename()
-    full_cmd = f'{cmd} >& {log_filename}'
+    full_cmd = f'{cmd} > {log_filename} 2>&1'
     print(f'  Starting : {full_cmd}', file=log)
+    if sys.platform != 'win32':
+      # xTB also needs a big main-thread stack ("ulimit -s"), else it can
+      # segfault on a large cluster. Python can't raise it on macOS (setrlimit
+      # refuses); a shell can, up to the hard limit (64 MB on macOS). easy_run
+      # puts "DYLD...=... exec " before the command on macOS, so the ulimit goes
+      # in a shell of its own, which sets the library path again (macOS drops
+      # DYLD_* when /bin/sh starts) and execs xtb. The log starts with the limit
+      # xtb gets, as the ulimit can't go past the hard limit.
+      raise_stack = 'ulimit -S -s "$(ulimit -H -s)"'
+      print(f'             (in /bin/sh, after {raise_stack})', file=log)
+      dyld = easy_run.macos_dyld() + ' ' if sys.platform == 'darwin' else ''
+      full_cmd = '/bin/sh -c ' + shlex.quote(
+        f'{raise_stack} 2>/dev/null; '
+        f'echo "Stack limit (ulimit -s, KB): $(ulimit -S -s)"'
+        f' > {log_filename}; '
+        f'{dyld}exec {cmd} >> {log_filename} 2>&1')
     saved = {k: os.environ.get(k) for k in self._omp_env()}
     os.environ.update(self._omp_env())
     try:
-      easy_run.go(full_cmd)
+      result = easy_run.go(full_cmd)
     finally:
       for k, v in saved.items():
         if v is None:
@@ -376,14 +394,19 @@ class xtb_manager(base_qm_manager.base_qm_manager):
           os.environ[k] = v
     if not os.path.exists(log_filename):
       raise Sorry(f'xtb did not appear to write log file : {log_filename}')
-    self._check_log(log_filename, log=log)
+    self._check_log(log_filename, log=log, return_code=result.return_code)
     self.times.append(time.time() - t0)
 
-  def _check_log(self, log_filename, log=None):
+  def _check_log(self, log_filename, log=None, return_code=None):
     lines = self.get_lines(filename=log_filename)
     for marker in self.error_lines:
       if marker in lines:
         raise Sorry(f'xtb error in {log_filename}:\n  {marker}')
+    # A run that wrote its last line can still crash after it (-11: a
+    # segfault; the log starts with the stack limit xtb had).
+    if return_code:
+      raise Sorry(f'xtb did not terminate normally (exit status '
+                  f'{return_code}). Check {log_filename}')
     # 'abnormal termination of xtb' contains 'normal termination of xtb' as a
     # substring, so it's caught by error_lines above before this success test.
     if 'normal termination of xtb' not in lines:
