@@ -951,6 +951,24 @@ def get_analyzer() -> ErrorAnalyzer:
     return _analyzer_instance
 
 
+def detect_error_type(log_text: str) -> Optional[str]:
+    """
+    The recoverable error that a program's result text shows.
+
+    Parameters
+    ----------
+    log_text : str
+      The result or error text of a program that failed.
+
+    Returns
+    -------
+    str or None
+      The error's key in knowledge/recoverable_errors.yaml (the first
+      whose detection pattern matches), or None.
+    """
+    return get_analyzer()._detect_error_type(log_text)
+
+
 def analyze_error(log_text: str, program: str,
                   context: Dict[str, Any], session) -> Optional[ErrorRecovery]:
     """

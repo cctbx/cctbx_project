@@ -80,7 +80,7 @@ def test_min_supported_at_least_one():
     print("  PASS")
 
 
-def test_current_protocol_version_is_9():
+def test_current_protocol_version_is_11():
     """v121 bumped CURRENT to 9.
 
     Change-detector: this documents the current protocol version as a
@@ -92,14 +92,18 @@ def test_current_protocol_version_is_9():
     log_program / log_cycle fields -- the dispatching client naming the
     program that produced log_content, rather than the server matching
     markers against the log text.
-    If a future phase bumps to 10 or higher, update this test (or
+    Then to 11 without a new field: from 11 the client's R-free facts
+    say that phenix.refine accepts the file's flags
+    (RFREE_FACTS_CHECKED_FROM_VERSION); 10 is left to another change.
+    If a future phase bumps to 12 or higher, update this test (or
     remove it).
     """
-    print("Test: current_protocol_version_is_9")
-    assert contract.CURRENT_PROTOCOL_VERSION == 9, (
-        "v121 set CURRENT_PROTOCOL_VERSION to 9; "
-        "current value is %d. If this is intentional (e.g. v10 added), "
+    print("Test: current_protocol_version_is_11")
+    assert contract.CURRENT_PROTOCOL_VERSION == 11, (
+        "CURRENT_PROTOCOL_VERSION was set to 11; "
+        "current value is %d. If this is intentional (e.g. v12 added), "
         "update this test." % contract.CURRENT_PROTOCOL_VERSION)
+    assert contract.RFREE_FACTS_CHECKED_FROM_VERSION == 11
     print("  PASS")
 
 

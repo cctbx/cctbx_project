@@ -2591,7 +2591,9 @@ class CommandBuilder:
     #   2. First refine succeeds, second refine gets generate=True
     #      (AF_POMGNT2) → rfree_mtz is locked after cycle 1, skipped
     # When rfree_mtz is NOT set, this is either the first refinement
-    # or all previous refinements failed — generate=True is correct.
+    # or all previous refinements failed — generate=True is correct,
+    # unless the selected data file is known to have flags (see the
+    # decision below).
     #
     # v118.F2: removed `context.experiment_type == "xray"` guard.
     # phenix.refine is intrinsically an xray-only program; no cryoem
@@ -2651,7 +2653,23 @@ class CommandBuilder:
       else:
         _why = "selected data MTZ confirmed/assumed flagless"
 
-      if rfree_state is True:
+      # The user's own request for a new test set (a directive's setting
+      # for phenix.refine) is kept while no file is locked, as it was
+      # before the per-file map reached this decision.
+      _asked = False
+      if not context.rfree_mtz and isinstance(context.directives, dict):
+        # the program's own settings come before "default", as above
+        for _name in ("phenix.refine", "default"):
+          _settings = (context.directives.get("program_settings") or {}
+                       ).get(_name)
+          if isinstance(_settings, dict) and \
+              "generate_rfree_flags" in _settings:
+            # the spellings PHIL reads as true
+            _asked = str(_settings["generate_rfree_flags"]).strip(
+                ).lower() in ("true", "yes", "on", "1")
+            break
+
+      if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
         if strategy.get("generate_rfree_flags"):
@@ -2660,8 +2678,9 @@ class CommandBuilder:
               "BUILD: Stripped generate_rfree_flags (%s)" % _why)
       else:
         # rfree_state is False (confirmed no flags) OR None (undetermined, and
-        # nothing locked): this is a first refinement that needs a test set, so
-        # generate.  Add the flag if the LLM/hints didn't.
+        # nothing locked), or the user asked for new flags: this is a first
+        # refinement that needs a test set, so generate.  Add the flag if the
+        # LLM/hints didn't.
         if "generate_rfree_flags" not in strategy:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"

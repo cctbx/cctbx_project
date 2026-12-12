@@ -7,6 +7,9 @@ labels with deterministic cctbx-derived selection.  Two components:
    ``iotbx.reflection_file_reader`` and returns a structured dict
    describing its column structure (which arrays are intensities vs.
    amplitudes, which are anomalous, what the R-free column is).
+   The R-free column is a column named like R-free flags that the
+   routine phenix.refine reads data and flags with accepts
+   (``_flags_refine_accepts``).
 
 2. ``select_obs_labels_for(program, mtz_info)`` — applies a
    per-program preference policy (refine prefers intensities, phaser
@@ -54,6 +57,15 @@ def inspect_mtz(mtz_path):
           "rfree_label":           "FreeR_flag",
           "is_multi_array":        True,
         }
+
+    ``rfree_label`` is the label of a column that is named like R-free
+    flags (``_classify_array``) and that phenix.refine uses as the
+    flags for this file's data.  It is None when there is no such
+    column, and when phenix.refine would not accept it (one value only,
+    flags missing for some of the reflections, two arrays that suit
+    equally) or would take another column: see
+    ``_flags_refine_accepts``.  So "this file has flags" means that
+    phenix.refine runs on it with these flags, without generating any.
 
     Each of the four data-category fields holds a list of comma-joined
     label strings.  Each string is in the form PHENIX expects after
@@ -121,6 +133,7 @@ def inspect_mtz(mtz_path):
         "rfree_label": None,
         "is_multi_array": False,
     }
+    named_like_flags = []
 
     for arr in arrays:
         try:
@@ -131,11 +144,9 @@ def inspect_mtz(mtz_path):
             continue
         category, labels_str = entry
         if category == "rfree":
-            # Take the FIRST r-free we encounter; multiple r-free
-            # columns are rare and one is enough for the typical
-            # use case.
-            if result["rfree_label"] is None:
-                result["rfree_label"] = labels_str
+            # A column named like R-free flags is not a data array.
+            # Whether it can be used as flags is decided below.
+            named_like_flags.append(labels_str)
             continue
         result[category].append(labels_str)
 
@@ -150,7 +161,94 @@ def inspect_mtz(mtz_path):
     )
     result["is_multi_array"] = data_array_count > 1
 
+    if named_like_flags:
+        accepted = _flags_refine_accepts(rfile, arrays, result)
+        if accepted in named_like_flags:
+            result["rfree_label"] = accepted
+
     return result
+
+
+def _flags_refine_accepts(rfile, arrays, mtz_info):
+    """
+    The R-free flags of a reflection file that phenix.refine would use.
+
+    phenix.refine reads its data and flags with iotbx.extract_xtal_data
+    (through the DataManager's get_fmodel).  The same routine is run
+    here with its default parameters, for each data array of the file
+    that phenix.refine may be run on (its own choice, and each array
+    named by its labels), so the answer holds whichever of them a
+    command selects.  Flags that only a
+    setting of the user makes usable (a label, a test flag
+    value, the suitability test switched off) are not counted, and
+    neither is the check against the R-free record of a model.
+
+    Parameters
+    ----------
+    rfile : iotbx.reflection_file_reader.any_reflection_file
+      The file, already read.
+    arrays : list of cctbx.miller.array
+      Its arrays (as_miller_arrays, not merged).
+    mtz_info : dict
+      The data categories found by inspect_mtz (the data arrays that
+      can be named by their labels).
+
+    Returns
+    -------
+    str or None
+      The labels of the flags (joined by commas), or None when
+      phenix.refine would stop or would need to generate flags with one
+      of the data arrays.  Never raises.
+    """
+    try:
+        from iotbx import extract_xtal_data, reflection_file_utils
+        from libtbx.utils import Sorry
+        from six.moves import cStringIO as StringIO
+        if not arrays:
+            return None
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=arrays[0].crystal_symmetry(),
+            force_symmetry=True,
+            reflection_files=[rfile],
+            err=StringIO())
+        # phenix.refine may be run on any of the file's data arrays: on
+        # its own choice (no labels), or on labels given by the agent or
+        # the user.  The flags count only when they are accepted with
+        # each of these, and are the same column each time.
+        choices = [None]
+        if has_ambiguous_arrays(mtz_info):
+            for category in ("merged_intensities", "merged_amplitudes",
+                             "anomalous_intensities",
+                             "anomalous_amplitudes"):
+                choices.extend(mtz_info.get(category) or [])
+        accepted = set()
+        for labels in choices:
+            params = extract_xtal_data.data_and_flags_master_params(
+                ).extract()
+            if labels:
+                params.labels = [labels]
+            try:
+                data = extract_xtal_data.run(
+                    reflection_file_server=server,
+                    parameters=params,
+                    keep_going=False,
+                    extract_r_free_flags=True,
+                    extract_experimental_phases=False).result()
+            except Sorry:
+                return None
+            if data.err or data.r_free_flags is None:
+                return None
+            # (flags that leave no reflection to refine against, or none
+            # to test with, stop phenix.refine later)
+            test = data.r_free_flags.data()
+            if test.count(True) == 0 or test.count(False) == 0:
+                return None
+            accepted.add(data.r_free_flags.info().label_string())
+        if len(accepted) == 1:
+            return accepted.pop()
+    except Exception:
+        pass
+    return None
 
 
 def _classify_array(arr):
@@ -182,12 +280,16 @@ def _classify_array(arr):
     # detection, since R-free is an integer flag array not an
     # "observation" array).
     if _is_rfree_labels(labels):
-        return ("rfree", labels[0])
+        # (every label: flags of anomalous data have two)
+        return ("rfree", labels_str)
 
     # A column labelled just FREE is the R-free label when iotbx scores it
     # as a flag array.
     if len(labels) == 1 and labels[0].lower() == "free":
-        from iotbx.reflection_file_utils import get_r_free_flags_scores
+        try:
+            from iotbx.reflection_file_utils import get_r_free_flags_scores
+        except ImportError:
+            return None
         scores = get_r_free_flags_scores([arr], test_flag_value=None)
         if scores.scores[0] > 0:
             return ("rfree", labels[0])

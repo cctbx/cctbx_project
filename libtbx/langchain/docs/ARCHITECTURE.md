@@ -6974,9 +6974,13 @@ lock exists:
 
 The last rule (v120.1) restores the robust pre-fix first-refinement default:
 when nothing is locked and we cannot prove flags exist, generate.  We **strip
-only on positive evidence**, which is what prevents the overwrite; we never omit
-generate on an unlocked refine, which is what keeps the MR workflow running even
-if the LLM forgets the flag.  BUILD log lines: `BUILD: Stripped
+only on positive evidence**, which is what prevents the overwrite; without that
+evidence we never omit generate on an unlocked refine, which is what keeps the MR
+workflow running even if the LLM forgets the flag.  Two cases generate in spite
+of a true entry while nothing is locked: the user's own `generate_rfree_flags`
+setting in the directives (for phenix.refine, else under `default`), and a
+session in which phenix.refine has stopped with `rfree_flags_missing` or has
+failed in a way `recoverable_errors.yaml` does not know (see Plumbing below).  BUILD log lines: `BUILD: Stripped
 generate_rfree_flags (…)` on the strip path, and `BUILD: First refinement - will
 generate R-free flags (…)` on the generate path.
 
@@ -6985,8 +6989,26 @@ generate R-free flags (…)` on the generate path.
 map-back), each with an explicit `is not None` guard so a confirmed-`False`
 scalar and an empty map are not dropped.  The live build path
 (`graph_nodes._build_with_new_builder`, `USE_NEW_COMMAND_BUILDER=True`)
-constructs `CommandContext` directly and passes both fields into all three of its
-`CommandContext(...)` constructors.  `mtz_rfree_map` and `input_mtz_has_rfree` are
+constructs `CommandContext` directly.  Its BUILD and fallback constructors (not
+the one for a prerequisite program) get `mtz_rfree_map` from
+`graph_nodes._rfree_map_for_builder`, which passes it only while no `rfree_mtz`
+is locked (after that the lock decides, as the rules above say for an
+undetermined file), the client's protocol version is at least
+`contract.RFREE_FACTS_CHECKED_FROM_VERSION`, and no phenix.refine run of the
+session has stopped with `rfree_flags_missing` or with a failure that
+`recoverable_errors.yaml` does not know (after that the map is not relied on
+and flags are generated, as before the map was used).  From that version a true entry means that
+the file has a column named like flags and that
+the routine phenix.refine reads data and flags with
+(`iotbx.extract_xtal_data`, run by `mtz_inspector._flags_refine_accepts` with
+default parameters, for each data array of the file) accepts that
+column as the file's flags; an older client reports a column that is named like flags, which
+phenix.refine may not accept (one value only, flags missing for some
+reflections, two arrays), so its map is not used and it gets the command it
+got before.  `input_mtz_has_rfree` is not passed: it is about the original
+inputs together, not about the file that is refined.  A user's
+`generate_rfree_flags` setting in the directives is kept while nothing is
+locked.  `mtz_rfree_map` and `input_mtz_has_rfree` are
 registered in `contract.py` (protocol v8).  Because the decision depends on no
 filesystem state, LocalAgent and RemoteAgent produce identical commands by
 construction.

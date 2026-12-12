@@ -141,6 +141,78 @@ def set_rules_only_mode(enabled=True):
 
 builder = TemplateBuilder()
 
+
+def _rfree_map_for_builder(session_info, history, available_files=None):
+    """The client's per-file R-free map, when the builder is to use it.
+
+    mtz_rfree_map says for each MTZ file the client could read whether
+    it has R-free flags.  The builder uses the entry of the file that is
+    refined to decide whether phenix.refine is told to generate flags
+    (command_builder._input_mtz_rfree_state).
+
+    None is returned, so the command is built as without the map,
+    - when a file with R-free flags is locked (rfree_mtz): the lock
+      decides;
+    - when the client is older than
+      contract.RFREE_FACTS_CHECKED_FROM_VERSION: its entries say that a
+      column is named like flags, not that phenix.refine accepts it, and
+      a run that completes with generated flags must not stop on such a
+      column;
+    - when a phenix.refine run of this session stopped because it found
+      no R-free flags (rfree_flags_missing in recoverable_errors.yaml),
+      or failed in a way that recoverable_errors.yaml does not know: the
+      entries are not relied on after that and flags are generated, as
+      before the map was used.  (A failure that is known there, of
+      another kind, has its own remedy and does not cost the flags.)
+
+    An entry is left out when two different available files have its
+    name (the map is by file base name, and says nothing on which of
+    them the client read).
+
+    Parameters
+    ----------
+    session_info : dict
+      The client's session_info.
+    history : list of dict
+      The session's history entries.
+    available_files : list of str
+      The session's files.
+
+    Returns
+    -------
+    dict or None
+      The map {file base name: bool or None}, or None.
+    """
+    if session_info.get("rfree_mtz"):
+        return None
+    from libtbx.langchain.agent.contract import (
+        RFREE_FACTS_CHECKED_FROM_VERSION)
+    try:
+        client_version = int(session_info.get("client_protocol_version", 1))
+    except (TypeError, ValueError):
+        client_version = 1
+    if client_version < RFREE_FACTS_CHECKED_FROM_VERSION:
+        return None
+    from libtbx.langchain.agent.error_analyzer import detect_error_type
+    from libtbx.langchain.agent.workflow_state import _is_failed_result
+    for entry in history or []:
+        if not isinstance(entry, dict) or \
+                entry.get("program") != "phenix.refine":
+            continue
+        result = str(entry.get("result") or "")
+        if _is_failed_result(result) and detect_error_type(result) in (
+                "rfree_flags_missing", None):
+            return None
+    rfree_map = session_info.get("mtz_rfree_map")
+    if not isinstance(rfree_map, dict):
+        return rfree_map
+    paths = {}
+    for path in available_files or []:
+        path = os.path.normpath(str(path))
+        paths.setdefault(os.path.basename(path), set()).add(path)
+    return dict((name, value) for name, value in rfree_map.items()
+                if len(paths.get(name, ())) < 2)
+
 # Global LLM instance - initialized on first use
 _llm = None
 _llm_provider = None
@@ -3858,6 +3930,9 @@ def _build_with_new_builder(state):
         llm_files=corrected_files if corrected_files else None,
         llm_strategy=strategy if strategy else None,
         recovery_strategies=recovery_strategies,
+        mtz_rfree_map=_rfree_map_for_builder(
+            session_info, state.get("history", []),
+            state.get("available_files", [])),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
@@ -4434,6 +4509,9 @@ def _fallback_with_new_builder(state):
         history=state.get("history", []),
         llm_files=None,  # No LLM hints
         llm_strategy=None,  # No LLM hints
+        mtz_rfree_map=_rfree_map_for_builder(
+            session_info, state.get("history", []),
+            state.get("available_files", [])),
         directives=state.get("directives", {}),
         log=_fallback_log,
     )

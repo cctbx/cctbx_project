@@ -47,8 +47,19 @@ HOW TO ADD A NEW RESPONSE FIELD
 # v120: bumped 5 -> 6 for plan_current_unrun_lead_program (Option 2a), then
 # 6 -> 7 for input_mtz_has_rfree (client-extracted R-free presence), then
 # 7 -> 8 for mtz_rfree_map (per-file R-free map, v120.2 parity fix).
-CURRENT_PROTOCOL_VERSION = 9
+# 9 -> 11: no new field.  From 11 the client's R-free facts
+# (mtz_rfree_map, input_mtz_has_rfree) say that phenix.refine accepts the
+# file's flags (mtz_inspector._flags_refine_accepts); older clients say
+# that a column is named like flags.  (10 is left to a change that was
+# open at the same time: a client of version 10 reports flags by name,
+# and its map is not used.  Whichever is merged second keeps 11 here.)
+CURRENT_PROTOCOL_VERSION = 11
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
+
+# The first client version whose R-free facts are checked with the routine
+# phenix.refine uses (see above).  The graph gives mtz_rfree_map to the
+# command builder only for such a client.
+RFREE_FACTS_CHECKED_FROM_VERSION = 11
 
 
 # =========================================================================
