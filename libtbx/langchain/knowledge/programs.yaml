@@ -1271,10 +1271,11 @@ phenix.refine:
   # "labels=..." matches several of its parameters and stops it
   # ("Sorry: Ambiguous parameter definition").  Such a bare setting is
   # not added to a phenix.refine command from the advice text, not
-  # passed on from a strategy, and removed from a command like any
-  # other bare word that is not one of the program's settings (a value
-  # that looks like a file name is kept, as for those).  A dotted name
-  # (xray_data.labels=...) is not such a word.
+  # passed on from a strategy, and removed from a command, also when
+  # the value is a file name followed by array labels
+  # (labels=/work/data.mtz:IOBS).  Another value that looks like a file
+  # name is kept (labels=data.mtz), as for any bare word.  A dotted
+  # name (xray_data.labels=...) is not such a word.
   # Read by ambiguous_bare_parameters in agent/command_postprocessor.py,
   # which agent/program_registry.py calls too.
   ambiguous_bare_parameters: [labels]

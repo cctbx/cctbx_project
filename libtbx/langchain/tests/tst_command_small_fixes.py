@@ -139,6 +139,15 @@ def test_advice_labels_are_not_added_bare_to_refine():
                    "labels=None", "labels=data.mtz"):
         assert cp.inject_user_params(
             REFINE, advice, "phenix.refine") == REFINE, advice
+    # the log gives the reason for the word, and the earlier reason
+    # for a word that is just not one of refine's settings
+    logs = []
+    cp.inject_user_params(
+        REFINE, "labels=IOBS foo_bar=3", "phenix.refine", log=logs.append)
+    skipped = [line for line in logs if "skipped" in line]
+    assert len(skipped) == 1, logs
+    assert "labels (bare, ambiguous without a scope)" in skipped[0], skipped
+    assert "foo_bar (bare, not in strategy_flags)" in skipped[0], skipped
     # a dotted name in the advice is added, also when the command came
     # with a bare labels=, which is removed
     command = cp.postprocess_command(
@@ -154,20 +163,73 @@ def test_advice_labels_are_not_added_bare_to_refine():
 
 def test_bare_labels_are_removed_from_a_refine_command():
     """Dotted names, and file names that hold the word, are kept."""
+    # refine stops on the bare word, also when the value is a file
+    # name followed by labels (the form refine prints in its own error)
     for bare in ("labels=IOBS", "labels=IOBS,SIGIOBS", 'labels="IOBS"',
-                 "LABELS=IOBS"):
+                 "LABELS=IOBS", "labels=/work/data.mtz:IOBS",
+                 "labels=/work/data.mtz:IOBS,SIGIOBS",
+                 'labels="/work/data.mtz:IOBS"', "labels=data.mtz:IOBS",
+                 "labels=C:/work/data.mtz:IOBS",
+                 "Labels=/work/data.mtz:IOBS"):
+        logs = []
         assert cp.sanitize_command(
-            REFINE + " " + bare + " nproc=2", "phenix.refine") == \
-            REFINE + " nproc=2", bare
+            REFINE + " " + bare + " nproc=2", "phenix.refine",
+            log=logs.append) == REFINE + " nproc=2", bare
+        # one log line, with the reason
+        assert len(logs) == 1 and "ambiguous without a scope" in logs[0] \
+            and "not in strategy_flags" not in logs[0], (bare, logs)
+    # a whole argument, also after a quoted value with an apostrophe
+    assert cp.sanitize_command(
+        REFINE + ' refinement.output.job_title="input\'s title" '
+        'labels=/work/data.mtz:IOBS', "phenix.refine") == \
+        REFINE + ' refinement.output.job_title="input\'s title"'
+    spans = cp._argument_spans
+    assert spans('a "b c" d\\ e \'f g\'') == \
+        set([(0, 1), (2, 7), (8, 12), (13, 18)])
+    assert spans('a "b') == set() and spans("a 'b") == set()
+    assert spans('a b\\') == set() and spans("") == set()
+    # another bare word that is not a setting: the earlier reason, and
+    # its file-like value is kept as before
+    logs = []
+    assert cp.sanitize_command(
+        REFINE + " foo=1 foo=/work/a.mtz", "phenix.refine",
+        log=logs.append) == REFINE + " foo=/work/a.mtz"
+    assert len(logs) == 1 and "not in strategy_flags" in logs[0], logs
+    # a program without the field keeps a file-like value as before
+    command = "phenix.autobuild m.pdb d.mtz labels=/work/data.mtz:IOBS"
+    assert cp.sanitize_command(command, "phenix.autobuild") == command
     for kept in ('xray_data.labels="IOBS,SIGIOBS"',
                  "miller_array.labels.name=IOBS,SIGIOBS",
                  "refinement.input.xray_data.labels=IOBS"):
         command = REFINE + " " + kept + " nproc=2"
         assert cp.sanitize_command(command, "phenix.refine") == command, kept
-    # a file whose name has the word, and a value that is a file name
+    # a file whose name has the word, and an argument that can be the
+    # name of a file: as before this change
     for command in ("phenix.refine /data/labels=model.pdb data.mtz",
                     "phenix.refine work/labels=options.phil data.mtz",
-                    REFINE + " labels=data.mtz"):
+                    REFINE + " labels=data.mtz",
+                    "phenix.refine labels=model.pdb data.mtz",
+                    REFINE + " labels=/work/data.mtz",
+                    "phenix.refine labels=work/model data.mtz",
+                    "phenix.refine labels=work/model.pdb~ data.mtz",
+                    "phenix.refine labels=C:/data/model.pdb data.mtz",
+                    "phenix.refine labels=C:\\data\\x.mtz model.pdb",
+                    REFINE + " labels=I/SIGI",
+                    'phenix.refine "labels=work/my model.pdb" data.mtz',
+                    # as part of another argument the form is left
+                    # as it is
+                    REFINE + ' "labels=/work/data.mtz:IOBS"',
+                    REFINE + ' "refinement.output.job_title=Use '
+                    'labels=a/b.mtz:IOBS"',
+                    REFINE + " job_title='Use labels=a/b.mtz:IOBS'",
+                    REFINE + " refinement.output.job_title=Use\\ "
+                    "labels=a/b.mtz:IOBS",
+                    REFINE + ' refinement.output.job_title="a \\" '
+                    'labels=a/b.mtz:IOBS"',
+                    # a no-break space does not end an argument
+                    REFINE + " refinement.output.job_title=Use\u00a0"
+                    "labels=a/b.mtz:IOBS",
+                    'phenix.refine "my labels=data.mtz" model.pdb'):
         assert cp.sanitize_command(command, "phenix.refine") == command
     allow, flags = cp._load_prog_allowlist("phenix.refine")
     assert "labels" not in allow
@@ -283,11 +345,6 @@ def test_ambiguous_bare_parameters_reads_the_entry():
 
 
 def run_all_tests():
-    try:
-        import yaml  # noqa: F401 (the agent's rules come from YAML)
-    except ImportError:
-        print("Skipping tst_command_small_fixes: PyYAML not available")
-        return
     test_a_file_path_with_an_equals_sign_is_kept()
     test_settings_that_start_an_argument_are_cleaned()
     test_advice_labels_are_not_added_bare_to_refine()
