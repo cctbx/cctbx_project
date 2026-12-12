@@ -822,9 +822,9 @@ def test_restraint_files():
   assert r.total == -1 and len(r.charged) == 1 and r.charged[0][1] == -1, \
     (r.total, r.charged)
   heavy = [a for a in model.get_hierarchy().atoms() if a.element.strip() != "H"]
-  template, mapping = formal_charges_templates.template_library(
+  template = formal_charges_templates.template_library(
     model.get_mon_lib_srv()).get("ACT", tuple(a.name for a in heavy),
-    tuple(a.element.strip() for a in heavy))
+    tuple(a.element.strip() for a in heavy))[0]
   assert template.key == ("restraint file", "ACT"), template.key
   assert sum(template.charges.values()) == -1, template.charges
   cif = cif_act.replace("type_energy\n",

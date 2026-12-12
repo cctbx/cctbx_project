@@ -101,7 +101,8 @@ class residue_template(object):
   leaving_h : dict
     {name: number of its H that leave on polymerisation where the atom
     itself stays} (the CCD's pdbx_leaving_atom_flag: the H2 of an N, the
-    HO3' of a nucleotide, not the HXT of OXT; 0 from a restraint file).
+    HO3' of a nucleotide, not the HXT of OXT; from a restraint file only
+    those of _polymer_leaving, the HO3' of a nucleotide).
   leaving : set
     Names of the heavy atoms that leave on polymerisation (OXT, OP3; those
     of _polymer_leaving also where the entry does not flag them).

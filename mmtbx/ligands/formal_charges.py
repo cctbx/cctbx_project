@@ -268,7 +268,6 @@ def conformer_selections(hierarchy, bonded, extra_sigma=None):
   atoms = hierarchy.atoms()
   n = atoms.size()
   xyz = atoms.extract_xyz()
-  names = list(atoms.extract_name())
   is_h = [atom.element_is_hydrogen() for atom in atoms]
   residues = _residues(hierarchy, bonded)
   altloc_of = [""] * n
