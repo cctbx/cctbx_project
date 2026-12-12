@@ -168,6 +168,9 @@ class rec(object):
   def __getitem__(self, i):
     return self.elems[i]
 
+  def __iter__(self):
+    return iter(self.elems)
+
   def as_float(self):
     return rec([float(e) for e in self.elems], self.n)
 
@@ -1382,6 +1385,10 @@ def exercise_1():
   a = rec(list(range(1,7)), (3,2))
   assert len(a) == 6
   assert a[1] == 2
+  assert type(iter(a)) is type(iter(a.elems))
+  assert list(a) == list(range(1,7))
+  x, y, z = col((4,5,6))
+  assert (x, y, z) == (4,5,6)
   assert (a*3).mathematica_form() == "{{3, 6}, {9, 12}, {15, 18}}"
   assert (-2*a).mathematica_form() == "{{-2, -4}, {-6, -8}, {-10, -12}}"
   for seq in [(2,-3), [2,-3]]:
