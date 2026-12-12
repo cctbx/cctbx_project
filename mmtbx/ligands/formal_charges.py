@@ -75,6 +75,8 @@ default_metal_charges = {
   "AL": 3,
   }
 
+# H elements in the entries of CCD and restraint files (a hierarchy atom:
+# atom.element_is_hydrogen())
 hydrogen_elements = ("H", "D")
 
 # elements whose atom, bonded to nothing, is an ion of a charge to be given
@@ -267,8 +269,7 @@ def conformer_selections(hierarchy, bonded, extra_sigma=None):
   n = atoms.size()
   xyz = atoms.extract_xyz()
   names = list(atoms.extract_name())
-  is_h = [e.strip().upper() in hydrogen_elements
-          for e in atoms.extract_element()]
+  is_h = [atom.element_is_hydrogen() for atom in atoms]
   residues = _residues(hierarchy, bonded)
   altloc_of = [""] * n
   for key, groups in residues:
@@ -358,7 +359,7 @@ class _model_context(object):
     self.names = list(self.atoms.extract_name())
     self.occupancies = list(self.atoms.extract_occ())
     self.elements = [e.strip().upper() for e in self.atoms.extract_element()]
-    self.is_h = [e in hydrogen_elements for e in self.elements]
+    self.is_h = [atom.element_is_hydrogen() for atom in self.atoms]
     self.is_metal = [e in metals for e in self.elements]
     self.symmetry_bonds = {}
     self.neighbours = capping.bond_table(model, covalent_only=True,
