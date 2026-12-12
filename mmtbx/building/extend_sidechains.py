@@ -179,6 +179,8 @@ def extend_protein_model(
     3) Not terminii aware.
     4) Not aware of v2.3 vs v3.2 atom names e.g. HB1,HB2 vs HB2,HB3.
     5) Skips altlocs.
+  If selection (flex.bool, one value per atom) is given, only residues with
+  all of their atoms selected are rebuilt.
   """
   from mmtbx.monomer_library import idealized_aa
   from mmtbx.rotamer import rotamer_eval
@@ -194,6 +196,7 @@ def extend_protein_model(
       for residue in residue_group.atom_groups():
         i_seqs = residue.atoms().extract_i_seq()
         residue_sel = selection.select(i_seqs)
+        if(not residue_sel.all_eq(True)): continue # not (fully) selected
         if not residue.resname.lower() in ideal_dict: continue
         missing_atoms = rotamer_eval.eval_residue_completeness(
           residue          = residue,
