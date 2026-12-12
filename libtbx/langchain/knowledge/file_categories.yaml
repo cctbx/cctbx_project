@@ -103,6 +103,18 @@ sequence:
   description: "Protein/nucleic acid sequence files"
   extensions: [".fa", ".fasta", ".seq", ".dat"]
   notes: "Required for AlphaFold prediction and some phasing methods"
+  # Read by the client (phenix programs/ai_agent.py, _track_output_files):
+  # a file with these extensions that a program wrote is not added to the
+  # files available for later steps.  phenix.predict_and_build writes one
+  # sequence file per chain and an edited copy, and none of them is a
+  # sequence input.  The user's own files, and files that a cycle records
+  # as its output, are not affected.
+  program_written_files_are_not_inputs: true
+  # ...except these (file name patterns): files a program writes for later
+  # steps.  phenix.map_sharpening writes the sequence of its model, which
+  # phenix.resolve_cryo_em then needs.
+  program_written_inputs:
+    - "seq_from_model.fa"
 
 map:
   description: "Electron density or cryo-EM map files"
@@ -308,12 +320,22 @@ rsr_output:
   notes: "Output from phenix.real_space_refine - highest quality cryo-EM model"
 
 phaser_output:
-  description: "Models from molecular replacement (Phaser)"
+  # Name kept for compatibility: every reader of this category (and saved
+  # sessions) uses it.  It holds the output of either MR program.
+  description: "Models from molecular replacement (Phaser or Voyager picard)"
   parent_category: model
   extensions: [".pdb"]
   patterns:
     - "PHASER*"
     - "phaser*"
+    # phenix.voyager.picard selected solution, copied by the client as
+    # picard_<cycle>.<n>.pdb, both numbers and nothing else (a cycle
+    # number of one to three digits; not any model with picard in its
+    # name: a search model picard_search.pdb or picard_1.1_processed.pdb
+    # is not placed)
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*_MR_*.pdb"
   excludes:
     - "*predict*"  # predict_and_build paths contain 'phaser' but intermediate files aren't MR output
@@ -389,6 +411,9 @@ predicted:
     - "*processed*"
     - "*PHASER*"
     - "*phaser*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
     - "*CarryOn*"  # Intermediate directory
     - "*superposed_predicted_models*"  # These are intermediate alignment files, not search models
@@ -408,6 +433,9 @@ processed_predicted:
   excludes:
     - "*PHASER*"
     - "*phaser*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
   notes: "Ready for MR but NOT for refinement - still not positioned in unit cell"
 
@@ -442,6 +470,9 @@ unclassified_pdb:
     - "*rsr*"
     - "*real_space*"
     - "*phaser*"
+    - "picard_[0-9].[0-9].pdb"
+    - "picard_[0-9][0-9].[0-9].pdb"
+    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*autobuild*"
     - "*overall_best*"
     - "*dock*"

@@ -1388,12 +1388,14 @@ def _update_structure_model_inner(
         "experiment_type"
       ] = exp_type
 
-  # --- Update from phaser (if in history) ---
-  # Same pattern: only on first encounter.
+  # --- Update from MR (phaser or picard, if in history) ---
+  # Same pattern: only on first encounter.  Picard's "tfz" is the z-score
+  # of its selected solution; its LLG is on another scale and has the key
+  # picard_llg, so it is not read as "llg".
   if sm.data_characteristics.get("mr_tfz") is None:
     for entry in history:
       prog = entry.get("program", "")
-      if "phaser" not in prog:
+      if "phaser" not in prog and "picard" not in prog:
         continue
       la = entry.get("analysis") or entry.get(
         "log_analysis", {}

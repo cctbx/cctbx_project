@@ -17,8 +17,13 @@ The actual workflow logic is defined in:
 from __future__ import absolute_import, division, print_function
 import os
 import re
+import shlex
 import fnmatch
 import logging
+try:
+    from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
+except ImportError:
+    from agent.best_files_tracker import is_picard_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -1333,7 +1338,9 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
             # and trip _pdb_is_small_molecule).
             _is_program_output = False
 
-            if 'phaser' in basename or basename.startswith('phaser'):
+            # (picard's model as the client names it,
+            # picard_<cycle>.<n>.pdb: file_categories.yaml, phaser_output)
+            if 'phaser' in basename or is_picard_model_name(basename):
                 files["phaser_output"].append(f)
                 _is_program_output = True
 
@@ -1980,7 +1987,7 @@ def _is_failed_result(result):
 _DONE_TRACKING_CACHE = None
 
 # Allowed count_field values — rejects typos at load time
-ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count"}
+ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count", "picard_count"}
 
 
 def _load_done_tracking_configs():
@@ -1993,6 +2000,9 @@ def _load_done_tracking_configs():
       - markers: list of strings to match in combined text (OR logic,
                  substring matching)
       - exclude_markers: list of strings that reject a match (checked FIRST)
+      - program_markers, exclude_program_markers: as markers and
+        exclude_markers, but looked for only in the name of the program
+        that ran (_program_identity), not in the file names of the command
       - alt_markers: optional list of alternate marker strings
       - alt_requires: optional list of strings that must ALL be present
                       alongside alt_markers (AND logic)
@@ -2041,6 +2051,9 @@ def _load_done_tracking_configs():
                 "count_field": count_field,
                 "markers": detection.get("markers", []),
                 "exclude_markers": detection.get("exclude_markers", []),
+                "program_markers": detection.get("program_markers", []),
+                "exclude_program_markers": detection.get(
+                    "exclude_program_markers", []),
                 "alt_markers": detection.get("alt_markers", []),
                 "alt_requires": detection.get("alt_requires", []),
                 "success_flag": detection.get("success_flag"),
@@ -2053,7 +2066,36 @@ def _load_done_tracking_configs():
     return configs
 
 
-def _set_done_flags(info, combined, result):
+def _program_identity(program, command):
+    """
+    The name of the program a history entry ran, without its arguments.
+
+    Args:
+        program: The entry's program name (may be empty)
+        command: The entry's command line
+
+    Returns:
+        str: lowercase program name and the file name of the command's
+        first word (a file or folder named after a program, anywhere in
+        the command's arguments, is not part of it)
+    """
+    command = (command or "").strip().replace("\\", "/")
+    # the first word as a shell reads it: all or part of it can be
+    # quoted ("tool dir/phenix.refine", "bin"/phenix.refine)
+    first = ""
+    if command:
+        try:
+            lexer = shlex.shlex(command, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            first = lexer.get_token() or ""
+        except ValueError:  # a quote that is not closed
+            first = command.split()[0]
+    first = os.path.basename(first)
+    return ("%s %s" % (program or "", first)).strip().lower()
+
+
+def _set_done_flags(info, combined, result, identity=None):
     """Set done flags from YAML history_detection for all strategies.
 
     Handles: set_flag, run_once, and count strategies.
@@ -2064,7 +2106,12 @@ def _set_done_flags(info, combined, result):
         info: The info dict being built by _analyze_history
         combined: Lowercase string of program + command
         result: Result string from history entry
+        identity: The program that ran (_program_identity), for
+            program_markers and exclude_program_markers; None reads
+            them in combined, as markers and exclude_markers
     """
+    if identity is None:
+        identity = combined
     if _is_failed_result(result):
         return  # All strategies require success
 
@@ -2078,9 +2125,13 @@ def _set_done_flags(info, combined, result):
         # Exclude markers take precedence — checked FIRST
         if any(m in combined for m in config["exclude_markers"]):
             continue
+        if any(m in identity
+               for m in config.get("exclude_program_markers") or []):
+            continue
 
         # Check primary markers (OR logic, substring matching)
-        matched = any(m in combined for m in config["markers"])
+        matched = any(m in combined for m in config["markers"]) or any(
+            m in identity for m in config.get("program_markers") or [])
 
         # Check alt_markers with alt_requires (AND logic)
         if not matched and config["alt_markers"] and config["alt_requires"]:
@@ -2271,7 +2322,8 @@ def _analyze_history(history):
 
         # Handles: set_flag, run_once, and count strategies.
         # Covers all programs with history_detection in programs.yaml.
-        _set_done_flags(info, combined, result)
+        _set_done_flags(info, combined, result,
+                        identity=_program_identity(prog, cmd))
 
         # The ONE remaining Python-only case: predict_and_build cascade.
         # When predict runs fully, it sets predict_full_done.

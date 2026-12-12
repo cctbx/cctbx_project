@@ -3519,7 +3519,7 @@ This applies to every kind of change:
 
 | Change type | Safe? | Why |
 |-------------|-------|-----|
-| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge; client never reads it |
+| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge. The client reads one thing from its own copy: which output files replace the input data (`replaces_input_data`, `model_pattern`), when it records a cycle; a change there reaches a user with the client's next update |
 | `workflows.yaml` — reorder steps, change conditions | **Yes** | Server-side workflow; client never reads it |
 | `command_builder.py` — change file selection, dedup logic | **Yes** | Runs on server only; client receives the final command string |
 | `graph_nodes.py` — change planning, validation, guards | **Yes** | Runs on server only |
@@ -3635,7 +3635,7 @@ Defined in `agent/contract.py`:
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `CURRENT_PROTOCOL_VERSION` | `9` | What the latest client sends |
+| `CURRENT_PROTOCOL_VERSION` | `10` | What the latest client sends |
 | `MIN_SUPPORTED_PROTOCOL_VERSION` | `1` | Oldest client the server accepts |
 
 The client imports `CURRENT_PROTOCOL_VERSION` from contract.py via `_get_protocol_version()` in `ai_agent.py`, so bumping the constant updates the value the client *reports* automatically.

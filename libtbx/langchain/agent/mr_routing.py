@@ -1,0 +1,643 @@
+"""
+Molecular-replacement routing: Voyager picard or Phaser.
+
+The agent's MR program is phenix.voyager.picard for clients that can run
+it, and phenix.phaser otherwise.  Both programs stay registered in
+programs.yaml (RULE 4) and both appear in the workflow program lists; the
+functions here remove whichever of the two must not run, so at most one
+MR program is offered.
+
+Picard is eligible only when all of these hold:
+
+- routing_enabled() is True: routing_enabled in picard's entry in
+  knowledge/programs.yaml (the rollback switch);
+- the client declared the "voyager_mr" capability
+  (session_info["client_capabilities"], protocol v10).  Old clients send
+  nothing and keep Phaser, exactly as before.
+
+When picard is eligible, Phaser is still used if the user asked for it
+(explicit_program, prefer_programs, or the word "phaser" in the advice),
+told the agent to skip picard, or gave a Phaser setting picard cannot
+take (directives program_settings["phenix.phaser"] with a key other than
+those in picard_carries(), picard's strategy_flags in programs.yaml, or
+a name for one of them, picard_setting_name()).
+The Phaser settings picard can take are passed to picard
+(command_builder, directive program_settings).
+
+A skip of Phaser in a request for experimental phasing without MR-SAD
+skips MR, unless picard is the explicit program or is in prefer_programs
+(phaser_skip_ends_mr).
+
+graph_nodes.py applies the gate after every step that can add programs
+(workflow selection, directive, explicit-program and plan-stage
+injection) and again when the command is built, so a resumed plan or an
+LLM choice cannot reach a client that cannot run picard.
+"""
+
+import re
+
+PICARD = "phenix.voyager.picard"
+PHASER = "phenix.phaser"
+VOYAGER_MR_CAPABILITY = "voyager_mr"
+
+
+def _program_entry(name):
+  try:
+    from libtbx.langchain.knowledge.yaml_loader import get_program
+  except ImportError:
+    from knowledge.yaml_loader import get_program
+  return get_program(name) or {}
+
+
+def program_flags(name):
+  """
+  Strategy flags of a program in knowledge/programs.yaml.
+
+  Parameters
+  ----------
+  name : str
+    Program name.
+
+  Returns
+  -------
+  set of str
+    The names of its strategy_flags (empty if it has none).
+  """
+  return set((_program_entry(name).get("strategy_flags") or {}).keys())
+
+
+def routing_enabled():
+  """
+  The rollback switch: routing_enabled in picard's programs.yaml entry.
+
+  False (or missing) routes every client to Phaser; picard's
+  registration, its file category and its readers stay, so sessions that
+  already ran picard still load and continue.
+
+  Returns
+  -------
+  bool
+  """
+  return bool(_program_entry(PICARD).get("routing_enabled", False))
+
+
+def picard_carries():
+  """
+  Phaser settings (directives program_settings) that picard takes.
+
+  These are picard's strategy_flags in programs.yaml: any other Phaser
+  setting keeps Phaser, so choosing picard drops no setting that Phaser
+  would have taken.
+
+  Returns
+  -------
+  set of str
+  """
+  return program_flags(PICARD)
+
+
+def picard_setting_name(key):
+  """
+  The picard setting a Phaser setting stands for.
+
+  A setting written for Phaser (directives program_settings) may name
+  one of picard's settings differently: phaser_setting_aliases in
+  picard's programs.yaml entry ("labels" for obs_labels, as the
+  directive extraction writes the user's data labels).
+
+  Parameters
+  ----------
+  key : str
+    The name of a Phaser setting.
+
+  Returns
+  -------
+  str
+    The alias target, or key itself when it has none.
+  """
+  aliases = _program_entry(PICARD).get("phaser_setting_aliases") or {}
+  if not isinstance(aliases, dict):
+    return key
+  return aliases.get(key, key)
+
+
+def _labels_value(value, label_pattern):
+  """
+  A list of column labels as the text of one command-line argument.
+
+  Parameters
+  ----------
+  value : object
+    A string of labels separated by commas or white space
+    ("IOBS, SIGIOBS"), or a list or tuple of such strings
+    (["IOBS", "SIGIOBS"]).
+  label_pattern : str
+    Regular expression that one label must match in full
+    (label_settings in picard's programs.yaml entry).
+
+  Returns
+  -------
+  str or None
+    The labels joined by commas ("IOBS,SIGIOBS"); None when the value
+    is of another type, is empty, or has a piece that is not a label
+    (a quote, an "=", another argument).
+  """
+  if isinstance(value, str):
+    value = [value]
+  if not isinstance(value, (list, tuple)):
+    return None
+  labels = []
+  for piece in value:
+    if not isinstance(piece, str):
+      return None
+    labels.extend(piece.replace(",", " ").split())
+  if not labels:
+    return None
+  for label in labels:
+    if not re.fullmatch(label_pattern, label):
+      return None
+  return ",".join(labels)
+
+
+def phaser_settings_for_picard(settings):
+  """
+  The settings picard takes from those written for Phaser.
+
+  Parameters
+  ----------
+  settings : dict
+    directives program_settings["phenix.phaser"].
+
+  Returns
+  -------
+  dict
+    Keyed by picard's names (picard_setting_name), only those picard
+    carries (picard_carries).  A setting given under picard's own name
+    is kept ahead of one given under an alias.  A value under picard's
+    own name is passed as it is.  A value under an alias, for a setting
+    that is a list of column labels (label_settings in picard's
+    programs.yaml entry), is passed as _labels_value gives it; one that
+    cannot be read as labels is left out.
+  """
+  entry = _program_entry(PICARD)
+  flags = entry.get("strategy_flags") or {}
+  label_settings = entry.get("label_settings") or {}
+  out = {}
+  if not isinstance(settings, dict):
+    return out
+  for own_name in (False, True):
+    for key, value in settings.items():
+      name = picard_setting_name(key)
+      if name not in flags or (name == key) != own_name:
+        continue
+      if name != key and name in label_settings:
+        value = _labels_value(value, label_settings[name])
+        if value is None:
+          continue
+      out[name] = value
+  return out
+
+
+# "phaser" as a word, but not the names of the Voyager packages
+# (phaser_voyager, phaser-voyager, phasertng).
+_PHASER_WORD = re.compile(r"\bphaser\b(?![-_.]?(?:voyager|tng))", re.I)
+_PICARD_WORD = re.compile(r"\b(?:picard|voyager)\b", re.I)
+
+# Names of the two programs, as plain words (see _QUALIFIED).
+_PH = r"\bphaser\b(?![-_.]?(?:voyager|tng))"
+_PI = r"\b(?:picard|voyager)\b"
+# Words that may stand between a word against a program and the program:
+# "not the new fast picard implementation", "don't use the old Phaser
+# program".  Other words ("do not change Phaser settings", "without
+# restarting Phaser") mean that something else is negated.
+_FILLER = r"(?:use|using|run|running|try|trying|the|a|an|old|new|fast|" \
+          r"slow|default|standard|classic|original|legacy|plain|current|" \
+          r"usual|program|method|tool|this|that|any|choose|choosing|select|" \
+          r"selecting|pick|picking|prefer|preferring)"
+# A word against a program, then the program within a few filler words of
+# the same clause (negation_window_words in programs.yaml): "instead of
+# picard", "not picard", "rather than the voyager program", "don't use
+# phaser", "I don't want to use Phaser".
+# The words between are separated by spaces only (no punctuation), so in
+# "avoid picard; use phaser" the "avoid" reaches picard only.  "no" counts
+# only directly before the program ("no picard", not "no problem with
+# Phaser").  "phaser or picard" has no such word, and stays neutral.
+def _against(window):
+  return r"(?:\b(?:instead\s+of|rather\s+than|in\s+place\s+of|not|" \
+         r"avoid|avoiding|without|skip|skipping|never|refrain\s+from|" \
+         r"(?:don'?t|do\s+not|does\s+not|doesn'?t)(?:\s+want(?:\s+to)?)?)" \
+         r"(?:\s+" + _FILLER + r"){0,%d}?\s+|\bno\s+)" % window
+
+# A negation after the program: "Phaser must not be used", "picard is
+# not wanted".
+_AFTER = r"(?:\s+(?:must|should|shall|can|could|may|will|would)\s+not\s+" \
+         r"be\s+used|\s+is\s+not\s+(?:wanted|allowed|to\s+be\s+used))"
+# A negated rejection is no rejection: "do not skip Phaser", "never avoid
+# picard".
+_NEGATED_REJECTION = re.compile(
+  r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b", re.I)
+# Full program names read as the plain word, so that "instead of
+# phenix.voyager.picard" is one program name after "instead of".
+_QUALIFIED = ((re.compile(r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b",
+                          re.I), "picard"),
+              (re.compile(r"\bphenix\.phaser\b(?![-_.]?(?:voyager|tng))",
+                          re.I), "phaser"))
+
+
+def _prefers(first, second, window):
+  """One program chosen over the other, in one clause: "prefer phaser over
+  picard", "phaser in place of picard", "replace picard with phaser",
+  "switch from picard to phaser".  window: the most filler words between
+  the first program and "over"."""
+  return re.compile(
+    first + r"(?:\s+" + _FILLER + r"){0,%d}?\s+(?:over|in\s+place\s+of)\s+"
+    % window +
+    r"(?:the\s+)?" + second +
+    r"|\breplace\s+(?:the\s+)?" + second + r"\s+(?:with|by)\s+(?:the\s+)?"
+    + first +
+    r"|\bswitch\s+from\s+(?:the\s+)?" + second + r"\s+to\s+(?:the\s+)?"
+    + first +
+    r"|\bprefer(?:s|red)?\s+(?:the\s+)?" + first + r"\s+to\s+(?:the\s+)?"
+    + second, re.I)
+
+
+# A negation that governs what follows it: "do not switch ...", "I do not
+# want to use ...".  It must end the text before the match, apart from
+# filler words, so "do not use picard and switch from picard to phaser"
+# is not a negated switch.
+_GOVERNING_NEGATION = re.compile(
+  r"\b(?:not|never|no|without)(?:\s+want(?:\s+to)?)?(?:\s+" + _FILLER +
+  r")*\s*$", re.I)
+
+
+def _negated_match(m, advice):
+  return bool(_GOVERNING_NEGATION.search(advice[:m.start()]))
+
+
+def _unnegated(pattern, advice):
+  """True when pattern matches and no negation governs the match
+  ("don't switch from picard to phaser" is negated)."""
+  return any(not _negated_match(m, advice) for m in pattern.finditer(advice))
+
+
+def _negated(pattern, advice):
+  return any(_negated_match(m, advice) for m in pattern.finditer(advice))
+
+
+
+def advice_windows():
+  """
+  Word windows for reading the advice, from advice_routing in picard's
+  programs.yaml entry.
+
+  Returns
+  -------
+  (int, int)
+    negation_window_words: the most filler words between a word against
+    a program and the program ("not the new fast picard": 3);
+    preference_window_words: the most filler words between the first
+    program and "over" ("phaser program over picard": 1).  A missing
+    value is 0 (adjacent words only).
+  """
+  r = _program_entry(PICARD).get("advice_routing") or {}
+  return (int(r.get("negation_window_words") or 0),
+          int(r.get("preference_window_words") or 0))
+
+
+_PATTERNS = {}
+
+
+def _patterns():
+  """The advice patterns for the current word windows (built once per
+  pair of window sizes)."""
+  key = advice_windows()
+  if key not in _PATTERNS:
+    negation, preference = key
+    against = _against(negation)
+    _PATTERNS[key] = {
+      "against_picard": re.compile(against + _PI + "|" + _PI + _AFTER, re.I),
+      "against_phaser": re.compile(against + _PH + "|" + _PH + _AFTER, re.I),
+      "prefer_phaser": _prefers(_PH, _PI, preference),
+      "prefer_picard": _prefers(_PI, _PH, preference),
+    }
+  return _PATTERNS[key]
+
+
+# A program chosen by a verb: "use phaser", "please run the phaser
+# program", "solve it with phaser".  "phaser or picard" leaves the choice open.
+_CHOSEN_PHASER = re.compile(
+  r"\b(?:use|run|try|choose|pick|select|want|with|using)\s+(?:the\s+)?" +
+  _PH, re.I)
+_CHOSEN_PICARD = re.compile(
+  r"\b(?:use|run|try|choose|pick|select|want|with|using)\s+(?:the\s+)?" +
+  _PI, re.I)
+_EITHER = re.compile(
+  _PH + r"\s+(?:or|and/or|vs\.?|versus)\s+(?:the\s+)?" + _PI + "|" +
+  _PI + r"\s+(?:or|and/or|vs\.?|versus)\s+(?:the\s+)?" + _PH, re.I)
+
+
+def strip_quotes(advice):
+  """
+  Remove quotes and emphasis marks around words.
+
+  Double quotes, backquotes and asterisks next to a word are removed,
+  and single quotes at a word's edge (an apostrophe inside a word
+  stays).  Each is replaced by a space.
+
+  Parameters
+  ----------
+  advice : str
+    Advice text, with straight apostrophes.
+
+  Returns
+  -------
+  str
+  """
+  advice = re.sub(u"[`*\"\u201c\u201d]+(?=\\w)|(?<=\\w)[`*\"\u201c\u201d]+",
+                  " ", advice)
+  return re.sub(r"(?<![A-Za-z0-9])'+(?=\w)|(?<=\w)'+(?![A-Za-z0-9])",
+                " ", advice)
+
+
+def _normalize_advice(advice):
+  """Plain words: curly apostrophes made straight, quotes around words
+  (double, or single at a word's edge; an apostrophe inside a word
+  stays) and emphasis marks removed, contractions spelled out ("can't" -> "can not"), "used to use X" read
+  as past, full program names shortened."""
+  advice = advice.replace(u"\u2019", "'").replace(u"\u2018", "'")
+  advice = re.sub(r"\bcan'?t\b|\bcannot\b", "can not", advice, flags=re.I)
+  advice = re.sub(r"\bwon'?t\b", "will not", advice, flags=re.I)
+  advice = re.sub(r"\b(do|does|did|must|should|could|would|is|are)n'?t\b",
+                  r"\1 not", advice, flags=re.I)
+  advice = re.sub(r"\bused\s+to\s+(?:use|run|try)\b", "used", advice,
+                  flags=re.I)
+  advice = re.sub(r"(?<![A-Za-z0-9])_+(?=[A-Za-z0-9])|"
+                  r"(?<=[A-Za-z0-9])_+(?![A-Za-z0-9])", " ", advice)
+  advice = strip_quotes(advice)
+  for pattern, word in _QUALIFIED:
+    advice = pattern.sub(word, advice)
+  advice = _NEGATED_REJECTION.sub("use", advice)
+  return re.sub(r"[ \t]+", " ", advice)
+
+
+def advice_choice(advice):
+  """
+  Read which MR program the user's words ask for.
+
+  Parameters
+  ----------
+  advice : str
+    The user's advice text.
+
+  Returns
+  -------
+  str or None
+    PHASER, PICARD, or None when the words leave the choice open.
+  """
+  if not isinstance(advice, str) or not advice.strip():
+    return None
+  advice = _normalize_advice(advice)
+  pat = _patterns()
+  if _unnegated(pat["prefer_picard"], advice):
+    return PICARD           # "prefer picard over phaser"
+  if _unnegated(pat["prefer_phaser"], advice):
+    return PHASER           # "replace picard with phaser"
+  if _negated(pat["prefer_phaser"], advice):
+    return PICARD           # "don't switch from picard to phaser"
+  if _negated(pat["prefer_picard"], advice):
+    return PHASER
+  if pat["against_phaser"].search(advice):
+    return PICARD           # "don't use phaser"
+  if pat["against_picard"].search(advice):
+    return PHASER           # "avoid picard", "phaser instead of picard"
+  if not _PHASER_WORD.search(advice):
+    return None
+  if _EITHER.search(advice):
+    return None             # "phaser or picard"
+  if not _PICARD_WORD.search(advice):
+    return PHASER           # "use phaser"
+  if _CHOSEN_PHASER.search(advice) and not _CHOSEN_PICARD.search(advice):
+    return PHASER           # "use phaser. picard failed before"
+  return None
+
+
+def client_supports_picard(session_info):
+  """
+  Say whether the client declared the voyager_mr capability.
+
+  Parameters
+  ----------
+  session_info : dict or None
+    The request's session_info; reads "client_capabilities".
+
+  Returns
+  -------
+  bool
+  """
+  if not session_info:
+    return False
+  caps = session_info.get("client_capabilities") or []
+  try:
+    return VOYAGER_MR_CAPABILITY in caps
+  except TypeError:
+    return False
+
+
+def _program_lists(directives):
+  """Return (prefer_programs, skip_programs) from directives."""
+  wf = (directives or {}).get("workflow_preferences") or {}
+  if not isinstance(wf, dict):
+    return [], []
+  return list(wf.get("prefer_programs") or []), \
+    list(wf.get("skip_programs") or [])
+
+
+def _phaser_settings(directives):
+  ps = (directives or {}).get("program_settings") or {}
+  if not isinstance(ps, dict):
+    return {}
+  s = ps.get(PHASER) or {}
+  return s if isinstance(s, dict) else {}
+
+
+def routing_advice(info):
+  """
+  The advice text the MR program choice is read from.
+
+  The user's own words ("raw_user_advice", protocol v10) when the client
+  sent them; otherwise the advice as rewritten by the LLM
+  ("user_advice").  The rewrite may name phenix.phaser only as an
+  example, which is not a request for it.
+
+  Parameters
+  ----------
+  info : dict
+
+  Returns
+  -------
+  str
+  """
+  info = info or {}
+  return info.get("raw_user_advice") or info.get("user_advice") or ""
+
+
+def phaser_requested(info):
+  """
+  Say whether the user asked for Phaser rather than picard.
+
+  Parameters
+  ----------
+  info : dict
+    Keys read: "explicit_program", "directives", "raw_user_advice",
+    "user_advice" (see routing_advice).
+
+  Returns
+  -------
+  bool
+  """
+  info = info or {}
+  if info.get("explicit_program") == PHASER:
+    return True
+  prefer, skip = _program_lists(info.get("directives"))
+  if PHASER in prefer and PICARD not in prefer:
+    return True
+  if PICARD in skip and PHASER not in skip:
+    return True
+  carries = picard_carries()
+  if any(picard_setting_name(k) not in carries
+         for k in _phaser_settings(info.get("directives"))):
+    return True
+  return advice_choice(routing_advice(info)) == PHASER
+
+
+def phaser_skip_ends_mr(info):
+  """
+  Say whether a skip of Phaser is a skip of MR altogether.
+
+  True when both MR programs are skipped, and when Phaser is skipped in
+  a request for experimental phasing without MR-SAD
+  (workflow_preferences use_experimental_phasing and not use_mr_sad:
+  "experimental phasing, not molecular replacement"), unless picard is
+  the explicit program or is in prefer_programs.  Otherwise a skip of
+  Phaser leaves picard to a client that can run it.
+
+  Parameters
+  ----------
+  info : dict
+    Keys read: "explicit_program", "directives".
+
+  Returns
+  -------
+  bool
+  """
+  info = info or {}
+  prefer, skip = _program_lists(info.get("directives"))
+  if PHASER not in skip:
+    return False
+  if PICARD in skip:
+    return True
+  if info.get("explicit_program") == PICARD or PICARD in prefer:
+    return False
+  wf = (info.get("directives") or {}).get("workflow_preferences") or {}
+  return bool(wf.get("use_experimental_phasing")) and \
+    not wf.get("use_mr_sad")
+
+
+def mr_program(info):
+  """
+  Return the MR program for this request.
+
+  Parameters
+  ----------
+  info : dict
+    Keys read: "client_capabilities", "explicit_program", "directives",
+    "raw_user_advice", "user_advice".
+
+  Returns
+  -------
+  str
+    PICARD or PHASER.
+  """
+  if not routing_enabled():
+    return PHASER
+  if not client_supports_picard(info):
+    return PHASER
+  if phaser_requested(info):
+    return PHASER
+  return PICARD
+
+
+def _reason(info):
+  if not routing_enabled():
+    return "picard routing is off"
+  if not client_supports_picard(info):
+    return "client lacks the %s capability" % VOYAGER_MR_CAPABILITY
+  if phaser_requested(info):
+    return "user asked for Phaser"
+  return "client supports picard"
+
+
+def gate_mr_programs(programs, info):
+  """
+  Keep at most one of picard and Phaser in a list of programs.
+
+  A list with neither is returned as it is.
+
+  The order of the list is kept: the removed program's place is taken by
+  the kept one unless that is already in the list.
+
+  Parameters
+  ----------
+  programs : list of str
+  info : dict
+    As for mr_program.
+
+  Returns
+  -------
+  tuple
+    (programs, note): the new list, and one line for the debug log, or
+    None when nothing changed.
+  """
+  if not programs:
+    return programs, None
+  keep = mr_program(info)
+  if keep == PICARD:
+    drop = PHASER
+  else:
+    drop = PICARD
+  if drop not in programs:
+    return programs, None
+  result = []
+  for p in programs:
+    if p == drop:
+      if keep not in programs and keep not in result:
+        result.append(keep)
+    elif not (p == keep and keep in result):
+      result.append(p)
+  note = "MR routing: %s replaced by %s (%s)" % (drop, keep, _reason(info))
+  return result, note
+
+
+def gate_program(program, info):
+  """
+  Map one chosen program through the gate.
+
+  Parameters
+  ----------
+  program : str
+  info : dict
+    As for mr_program.
+
+  Returns
+  -------
+  tuple
+    (program, note): the program to run, and one line for the debug log,
+    or None when it is unchanged.
+  """
+  if program not in (PICARD, PHASER):
+    return program, None
+  keep = mr_program(info)
+  if program == keep:
+    return program, None
+  return keep, "MR routing: %s replaced by %s (%s)" % (
+    program, keep, _reason(info))

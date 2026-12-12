@@ -192,16 +192,20 @@ def test_has_ambiguous_arrays_gating():
 
 
 def test_policy_table_covers_intended_programs():
-    """The policy table should contain exactly the 2 programs targeted
-    by H16: refine, phaser.  Regression guard against accidental
-    policy additions/removals.
+    """The policy table should contain exactly 3 programs: the 2
+    targeted by H16 (refine, phaser) and voyager.picard.  Regression
+    guard against accidental policy additions/removals.
 
     autosol and autobuild are deliberately EXCLUDED — both have
     program-specific label conventions outside the agent's current
     comma-pair handling.  Adding them risks malformed PHIL.  If
     they're added, the test must be updated in lockstep with verified
-    format support."""
-    expected = {"refine", "phaser"}
+    format support.
+
+    voyager.picard (v122) was added after checking its format on real
+    picard: phasertng.labin.labels=FB,SIGFB read FB from a two-array
+    MTZ, and without it picard read the first array."""
+    expected = {"refine", "phaser", "voyager.picard"}
     actual = set(_PROGRAM_PREFERENCES.keys())
     assert actual == expected, (
         "Policy table programs mismatch.\n"
@@ -769,7 +773,8 @@ def test_command_context_mtz_inspection_at_end_of_fields():
     # (c) Only the documented v120/v120.2 fields may follow, in order.
     #     A new/undocumented field or a reordering trips this.  When adding
     #     a CommandContext field, append it here in lockstep.
-    _expected_tail = ["input_mtz_has_rfree", "mtz_rfree_map"]
+    _expected_tail = ["input_mtz_has_rfree", "mtz_rfree_map",
+                      "client_capabilities"]
     assert field_names[_i + 1:] == _expected_tail, (
         "Unexpected CommandContext field(s) after mtz_inspection.\n"
         "  Expected tail: %r\n"

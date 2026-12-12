@@ -678,6 +678,9 @@ def test_gui_app_id_coverage():
         "phenix.autobuild_denmod",
         "phenix.model_vs_data",
         "phenix.holton_geometry_validation",
+        # No wxGUI2 window; the agent GUI uses its "AIAgent" fallback
+        # (programs/ai_agent.py get_app_id_for_program).
+        "phenix.voyager.picard",
     }
 
     missing = []
@@ -1144,7 +1147,7 @@ def test_count_field_validation():
             errors.append(f"{name}: count_field={cf!r} not in ALLOWED_COUNT_FIELDS")
 
         hd = tracking.get("history_detection", {})
-        if not hd.get("markers"):
+        if not (hd.get("markers") or hd.get("program_markers")):
             errors.append(f"{name}: strategy='count' but no history_detection markers")
 
     assert not errors, (

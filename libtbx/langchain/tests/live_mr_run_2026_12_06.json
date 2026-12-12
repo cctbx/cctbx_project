@@ -1,0 +1,16 @@
+{
+ "_comment": "Live agent run 2026-12-06 (beta-blip, anthropic, run 2): the user's advice, the LLM's rewrite of it and the directives extracted, as saved in agent_session.json.  Used by tst_mr_routing and tst_plan_generator.",
+ "raw_advice": "User instructions:\nSolve the structure by molecular replacement with the beta and blip models.",
+ "processed_advice": "1. **Input Files Found**: None. No filenames are given in the text and no files are loaded yet. The text refers to a \"beta\" model and a \"blip\" model, which are probably coordinate files such as `beta.pdb` and `blip.pdb`, but their exact names are not stated. A reflection data file (for example, an .mtz) will also be needed but is not named.\n\n2. **Experiment Type**: MR (X-ray molecular replacement). This is inferred from \"Solve the structure by molecular replacement.\"\n\n3. **Primary Goal**: Solve the structure by molecular replacement, using the beta model and the blip model as two search components. This is probably a beta-lactamase\u2013BLIP (\u03b2-lactamase inhibitor protein) complex.\n   - Place both components in the asymmetric unit, for example with phenix.phaser.\n   - Then continue with the usual follow-up steps after placement: refinement and, if needed, model rebuilding.\n\n4. **Key Parameters**:\n   - Wavelength: Not mentioned\n   - Resolution limit: Not mentioned\n   - Number of expected sites: Not applicable (MR)\n   - Heavy atom type: Not applicable\n   - Space group: Not mentioned (take it from the reflection data)\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Use two search models in MR: the beta model and the blip model.\n   - Search for both components to place the complex. Unless the data suggest otherwise, assume one copy of each per asymmetric unit.\n   - Identify the beta and blip model files and the reflection data file among the available inputs. Sequence files, if present, can help with composition and solvent content estimation.\n   - Check the MR solution quality before proceeding: TFZ should be above 8, LLG should be clearly positive, and there should be no packing clashes.\n\n7. **Stop Condition**: None",
+ "directives": {
+  "workflow_preferences": {
+   "use_molecular_replacement": true
+  },
+  "constraints": [
+   "Use two search models in molecular replacement: the beta model and the blip model",
+   "Place both components (one copy of each) in the asymmetric unit unless the data suggest otherwise"
+  ],
+  "intent": "task",
+  "stop_conditions": {}
+ }
+}

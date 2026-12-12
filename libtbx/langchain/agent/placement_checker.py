@@ -290,3 +290,212 @@ def check_cryoem_cell_mismatch(pdb_path, map_path):
         return True
 
     return False
+
+
+# =============================================================================
+# Directive constraints that ask for MR first
+# =============================================================================
+
+# Words in a directive constraint that mean the model still has to be placed
+# by molecular replacement (Phaser or Voyager picard) before any refinement
+# the same constraints mention.
+MR_FIRST_CONSTRAINT_WORDS = (
+    "molecular replacement", "molecular_replacement", "phaser", " mr ",
+    "picard", "voyager", "autobuild", "place the model",
+)
+
+# Those of MR_FIRST_CONSTRAINT_WORDS that name a rebuilding program, not
+# MR.  The workflow engine has always read them as "not placed yet" when
+# it infers placement from a constraint; the readers added with picard
+# (plan_generator, the advice check of workflow_engine) do not: "Run
+# AutoBuild after refinement" asks for no MR.
+MR_FIRST_REBUILD_WORDS = ("autobuild",)
+
+
+# Words that name an MR program without asking for a new MR run.  Advice
+# heuristics in workflow_engine and plan_generator add these to their own
+# MR keyword lists, so "Run picard, then refine" is not read as refinement
+# of a placed model.
+MR_PROGRAM_WORDS = ("picard", "voyager")
+
+
+def reads_picard_advice(session_info):
+    """
+    Say whether advice and constraints are read with the picard rules.
+
+    The rules added with Voyager picard (picard and voyager as MR words,
+    phrases naming an MR result already obtained) apply to a client that
+    declared the voyager_mr capability.  For any other client the
+    workflow engine reads advice as it did before.  (Directive extraction
+    does not know the client and uses the picard rules for every client.)
+
+    Parameters
+    ----------
+    session_info : dict or None
+        The request's session_info; reads "client_capabilities".
+
+    Returns
+    -------
+    bool
+    """
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing.client_supports_picard(session_info)
+
+
+def mr_program_words(picard_rules=True):
+    """
+    The MR program words that count for a client.
+
+    Parameters
+    ----------
+    picard_rules : bool
+        False (see reads_picard_advice): the picard rules are off.
+
+    Returns
+    -------
+    tuple of str
+        MR_PROGRAM_WORDS, or () when the picard rules are off.
+    """
+    return MR_PROGRAM_WORDS if picard_rules else ()
+
+# Verbs that act on the result of an MR run already done.  A phrase naming
+# an MR result counts as an existing result only right after one of these
+# ("Refine the molecular replacement solution", "fit ATP into the Voyager
+# MR solution"); "Find the molecular replacement solution" or "after the
+# model is placed by Phaser" still ask for MR.
+MR_RESULT_VERBS = ("refine", "re-refine", "improve", "validate", "rebuild",
+                   "polish", "into")
+
+# Words that end the gap between the verb's object and the MR name: a
+# phrase that crosses one ("Refine the model after MR placement") names a
+# later MR step, not an existing result.
+MR_RESULT_GAP_STOP_WORDS = ("after", "following", "once", "when", "before",
+                            "until", "then", "by", "with", "using", "from",
+                            "and")
+
+_MR_NAME = r"(?:molecular[ _]replacement|mr|phaser|picard|voyager)"
+_GAP_WORD = (r"(?:(?!(?:" + "|".join(re.escape(w)
+             for w in MR_RESULT_GAP_STOP_WORDS) + r")\b)[\w-]+\s+)")
+_DETERMINER = r"(?:the|this|that|my|our|your|existing|current)"
+
+_EXISTING_RESULT_PATTERNS = {}
+
+
+def _advice_routing():
+    """advice_routing of picard's programs.yaml entry ({} if missing)."""
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing._program_entry(mr_routing.PICARD).get(
+        "advice_routing") or {}
+
+
+def mr_existing_result_patterns():
+    """
+    Patterns for phrases that name the result of an MR run already done.
+
+    Group 1 of each is the verb, which is kept; the rest is removed before
+    MR words are looked for.  The most words between the determiner and
+    the MR name ("the current high quality Phaser solution": 3), and
+    between the determiner and "model placed by ..." (2), are
+    existing_result_window_words and placed_model_window_words of
+    advice_routing in picard's programs.yaml entry (a missing value is 0).
+
+    Returns
+    -------
+    tuple of str
+        Regular expressions for lower-case text.
+    """
+    r = _advice_routing()
+    key = (int(r.get("existing_result_window_words") or 0),
+           int(r.get("placed_model_window_words") or 0))
+    if key not in _EXISTING_RESULT_PATTERNS:
+        verbs = r"\b(" + "|".join(
+            re.escape(v) for v in MR_RESULT_VERBS) + r")\s+"
+        _EXISTING_RESULT_PATTERNS[key] = (
+            verbs + _DETERMINER + r"\s+" + _GAP_WORD + "{0,%d}?" % key[0]
+            + _MR_NAME
+            + r"(?:\s+mr)?\s+(?:solutions?|results?|models?|placements?)\b",
+            verbs + _DETERMINER + r"\s+" + _GAP_WORD + "{0,%d}?" % key[1]
+            + r"models?\s+(?:already\s+)?"
+            r"(?:placed|solved|found|obtained)\s+(?:by|with|using)\s+"
+            + _MR_NAME + r"\b",
+        )
+    return _EXISTING_RESULT_PATTERNS[key]
+
+
+def remove_existing_mr_results(text, picard_rules=True):
+    """
+    Remove phrases that name the result of an MR run already done.
+
+    Parameters
+    ----------
+    text : str
+        Advice or constraint text, any case.
+    picard_rules : bool
+        False (see reads_picard_advice): nothing is removed.
+
+    Returns
+    -------
+    str
+        Lower-case text with each match of mr_existing_result_patterns()
+        replaced by its verb.  Other MR words are kept, so "Check the MR
+        solution, after molecular replacement" or "Find the molecular
+        replacement solution" still ask for MR.
+    """
+    t = (text or "").lower()
+    if not picard_rules:
+        return t
+    for pattern in mr_existing_result_patterns():
+        t = re.sub(pattern, lambda m: m.group(1) + " ", t)
+    return t
+
+
+def constraints_ask_for_mr(constraints, picard_rules=True,
+                           rebuild_words=True):
+    """
+    Say whether directive constraints ask for molecular replacement.
+
+    A constraint such as "After molecular replacement, refine the placed
+    model" mentions refinement as a later step: the model is not placed
+    yet.  A constraint that only names an MR result already obtained
+    ("Refine the molecular replacement solution") does not ask for MR.
+    Used by workflow_engine._has_placed_model and plan_generator before
+    refinement words in the constraints are read as placement.
+
+    Parameters
+    ----------
+    constraints : list of str
+        The "constraints" of the directives (other items are ignored).
+    picard_rules : bool
+        False (see reads_picard_advice): MR results are not removed, the
+        words of MR_PROGRAM_WORDS do not count, and "mr" counts only
+        between spaces (as before picard).
+    rebuild_words : bool
+        False: the words of MR_FIRST_REBUILD_WORDS (autobuild) do not
+        count.
+
+    Returns
+    -------
+    bool
+        True if any constraint, after remove_existing_mr_results, contains
+        a word of MR_FIRST_CONSTRAINT_WORDS (case-insensitive) that counts,
+        or, with picard_rules, "mr" as a word of its own.
+    """
+    for c in constraints or []:
+        if not isinstance(c, str):
+            continue
+        c_lower = remove_existing_mr_results(c, picard_rules)
+        if any(w in c_lower for w in MR_FIRST_CONSTRAINT_WORDS
+               if (picard_rules or w not in MR_PROGRAM_WORDS)
+               and (rebuild_words or w not in MR_FIRST_REBUILD_WORDS)):
+            return True
+        # (with the picard rules, MR as a word of its own also counts
+        # next to punctuation or at an end: "Run MR, then refine")
+        if picard_rules and re.search(r"\bmr\b", c_lower):
+            return True
+    return False

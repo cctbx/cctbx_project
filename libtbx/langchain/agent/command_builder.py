@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -64,6 +65,77 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # patterns (i.e., should be rejected).  This helper returns True if
 # the file PASSES (i.e., is NOT rejected).  Call-site reads more
 # naturally as `if not _file_passes_exclude_patterns(f, excl): continue`.
+
+# The characters of a file path that later steps can read without
+# quotes: word characters, ".", "-", folder separators and a drive colon
+# (the graph's validation and the client read the files a command names
+# as runs of these characters).  Whether a path of these characters is
+# read whole is checked separately (read_whole_from_command).
+_PLAIN_FILE_PATH = re.compile(r"^[\w./\\:-]+$")
+
+# The file names the graph's validation (graph_nodes.validate) finds in a
+# command: it looks each one up, by its base name, among the client's files.
+_VALIDATED_FILE_NAME = re.compile(
+  r"[\w\-\.\/]+\.(?:pdb|mtz|fa|fasta|seq|cif|mrc|ccp4|map)\b", re.IGNORECASE)
+
+
+def read_whole_from_command(path):
+  """
+  Say whether a file path is read from a command as that one file.
+
+  Parameters
+  ----------
+  path : str
+    A file path, as the client gave it.
+
+  Returns
+  -------
+  bool
+    True if every later step reads the path whole: it is a plain path
+    (_PLAIN_FILE_PATH), and each file name the graph's validation finds
+    in it has the file's own base name.  (On the server "/in/chain:b.seq"
+    and "/in/chain\\b.seq" are plain, but validation finds "b.seq" in
+    them, which is not one of the client's files.)
+  """
+  if not _PLAIN_FILE_PATH.match(path):
+    return False
+  name = os.path.basename(path)
+  return all(os.path.basename(found) == name
+             for found in _VALIDATED_FILE_NAME.findall(path))
+
+
+def capability_list(value):
+  """
+  The client's capability names.
+
+  Parameters
+  ----------
+  value : object
+    The client_capabilities field of session_info, as received.
+
+  Returns
+  -------
+  list of str
+    The names ([] for anything that is not a list or tuple: an old
+    client sends none).
+  """
+  if not isinstance(value, (list, tuple)):
+    return []
+  return [v for v in value if isinstance(v, str)]
+
+
+def _merge_by_path(first, more):
+  """first, then each file of more not already there (compared by real
+  path)."""
+  out = list(first)
+  seen = set(os.path.realpath(f) for f in out)
+  for f in more:
+    r = os.path.realpath(f)
+    if r not in seen:
+      out.append(f)
+      seen.add(r)
+  return out
+
 
 def _file_passes_exclude_patterns(file_path, exclude_patterns):
   """Return True if file_path is NOT rejected by exclude_patterns.
@@ -226,6 +298,11 @@ class CommandContext:
     """Return list of basenames/paths explicitly excluded by the user."""
     return self.file_preferences().get("exclude", [])
 
+  # Capability names the client declared (session_info, protocol v10).
+  # A slot with multiple_with_capability gets every file only for a client
+  # that declared that capability.
+  client_capabilities: Optional[List[str]] = None
+
   @classmethod
   def from_state(cls, state: dict) -> 'CommandContext':
     """
@@ -311,6 +388,8 @@ class CommandContext:
       directives=state.get("directives", {}),
       model_hetatm_residues=session_info.get("model_hetatm_residues"),
       files_local=state.get("files_local", True),
+      client_capabilities=capability_list(
+        session_info.get("client_capabilities", [])),
       mtz_inspection=mtz_inspection,
       # v120: client-extracted R-free presence for the input data MTZ (tri-state).
       # Same plumbing pattern as model_hetatm_residues / unplaced_model_cell.
@@ -519,6 +598,125 @@ class CommandBuilder:
       **kwargs
     }
 
+  def _keep_rewritten_data_with_model(self, program, files, context):
+    """
+        Give the model in use the data file that was written with it.
+
+        The session keeps, as its best data, the data a program wrote in
+        place of its input together with its model (picard's
+        picard_<cycle>_data.mtz: an output marked replaces_input_data
+        with a model_pattern in knowledge/programs.yaml;
+        AgentSession._adopt_rewritten_data).  When the model chosen for
+        this command is the session's best model and the session's best
+        data are the file written with it, a data slot that holds
+        another file of a category the best data are in gets that
+        file: the choice of a file within one category otherwise goes by
+        position or by name, which does not keep the two together.
+
+        Left as chosen: a slot marked holds_map_coefficients in
+        programs.yaml (map_correlations: its data_mtz slot takes map
+        coefficients under any name), a file of no category of the best
+        data, a file the user named
+        (file_preferences, whichever way it was selected), a file from a
+        category the program ranks ahead of the one the best data are
+        in (AutoBuild's phased data), and a slot the best data are
+        excluded from, by the program or by the user.  An R-free lock is
+        applied after this.
+
+        Args:
+            program: The program the command is for
+            files: The selected files, {slot: path}; changed in place
+            context: The CommandContext
+
+        Returns:
+            bool: True if a slot was changed
+        """
+    try:
+      from libtbx.langchain.agent.best_files_tracker import \
+        rewritten_data_of_model
+    except ImportError:
+      from agent.best_files_tracker import rewritten_data_of_model
+    model = files.get("model")
+    best = context.best_files or {}
+    best_model = self._best_path(best.get("model"))
+    best_data = self._best_path(best.get("data_mtz"))
+    if not (model and best_model and best_data) or \
+        isinstance(model, (list, tuple)):
+      return False
+    if os.path.abspath(str(model)) != os.path.abspath(str(best_model)):
+      return False
+    if not rewritten_data_of_model(best_data, best_model):
+      return False
+    if not self._file_is_available(best_data):
+      return False
+    best_abs = os.path.abspath(str(best_data))
+    categorized = context.categorized_files or {}
+
+    def rank(path, categories):
+      # position of the first category of the slot that holds the file
+      path_abs = os.path.abspath(str(path))
+      for position, category in enumerate(categories):
+        if path_abs in [os.path.abspath(str(f))
+                        for f in categorized.get(category) or []]:
+          return position
+      return None
+
+    def held_in(path):
+      # the categories that hold the file
+      path_abs = os.path.abspath(str(path))
+      return set(category for category, listed in categorized.items()
+                 if path_abs in [os.path.abspath(str(f))
+                                 for f in listed or []])
+    # the user's choices (file names, as file_preferences are compared)
+    preferences = context.file_preferences() or {}
+    named = set(os.path.basename(str(v)).lower()
+                for k, v in preferences.items()
+                if k != "exclude" and isinstance(v, str) and v)
+    if os.path.basename(str(best_data)).lower() in set(
+        os.path.basename(str(e)).lower()
+        for e in context.excluded_files() or []):
+      return False
+    categories_of_best = held_in(best_data)
+    inputs = (self._registry.get_program(program) or {}).get("inputs") or {}
+
+    def slot_definition(slot):
+      return ((inputs.get("required") or {}).get(slot)
+              or (inputs.get("optional") or {}).get(slot) or {})
+    changed = False
+    for slot in ("data_mtz", "hkl_file", "data"):
+      chosen = files.get(slot)
+      if not chosen or isinstance(chosen, (list, tuple)):
+        continue
+      if os.path.abspath(str(chosen)) == best_abs:
+        continue
+      if (self._selection_details.get(slot) or {}).get("reason") == \
+          "file_preference" or \
+          os.path.basename(str(chosen)).lower() in named:
+        continue
+      if slot_definition(slot).get("holds_map_coefficients"):
+        continue
+      if not (categories_of_best & held_in(chosen)):
+        continue
+      priorities = self._registry.get_input_priorities(program, slot) or {}
+      categories = priorities.get("categories") or []
+      if rank(best_data, priorities.get("exclude_categories") or []) \
+          is not None:
+        continue
+      if categories:
+        rank_best = rank(best_data, categories)
+        rank_chosen = rank(chosen, categories)
+        if rank_best is None or (
+            rank_chosen is not None and rank_chosen < rank_best):
+          continue
+      files[slot] = best_data
+      self._record_selection(slot, best_data, "rewritten_data_with_model")
+      self._log(context,
+        "BUILD: %s -> %s, the data written with the model (was %s)" % (
+          slot, os.path.basename(str(best_data)),
+          os.path.basename(str(chosen))))
+      changed = True
+    return changed
+
   def build(self, program: str, available_files: List[str],
        context: CommandContext) -> Optional[str]:
     """
@@ -538,6 +736,8 @@ class CommandBuilder:
     self._selection_details = {}
     self._prerequisite_program = None
     self._prerequisite_reason = None
+    self._list_slots = set()
+    self.left_out_notes = []
 
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
@@ -582,6 +782,9 @@ class CommandBuilder:
     if files is None:
       self._log(context, "BUILD: Failed to select required files")
       return None
+
+    # 1.4 Data a program wrote with the model stay with the model
+    self._keep_rewritten_data_with_model(program, files, context)
 
     # 1.5 R-free lock reconciliation (v120.3; v120.4 widened to undetermined).
     # If an R-free MTZ is locked and available but the data slot holds a file that
@@ -673,6 +876,11 @@ class CommandBuilder:
         else:
           self._log(context, "BUILD: BLOCKED - %s (not in strategy or context)" % msg)
           return None
+
+    # A slot with multiple_with_capability takes every file it accepts
+    # when the client declared that capability (AutoBuild's sequence: the
+    # client merges the files into one).
+    self._expand_capability_slots(program, files, context)
 
     # Build file provenance dict from _selection_details
     file_sources = {}
@@ -795,6 +1003,47 @@ class CommandBuilder:
   def _log(self, context: CommandContext, msg: str):
     """Log a message through context."""
     context._log(msg)
+
+  def _outside_listed_categories(self, path, priorities, categorized_files,
+                                 client_capabilities=None):
+    """True when the slot accepts only its listed categories
+    (input_priorities only_listed_categories: true) and path is in none
+    of them.  Applied to LLM and recovery choices, which otherwise pass
+    with any extension-compatible file (e.g. observed data as AutoBuild's
+    map_file).  When the slot names a capability
+    (only_listed_with_capability), this holds only for a client that
+    declared it: for any other client the choice passes as before.
+    A path with a folder is compared with a listed file that has one as
+    the same file (real path); a bare name is compared by name."""
+    if not priorities or not priorities.get("only_listed_categories"):
+      return False
+    needed = priorities.get("only_listed_with_capability")
+    if needed and needed not in capability_list(client_capabilities):
+      return False
+    return not self._in_categories(path, priorities.get("categories", []),
+                                   categorized_files)
+
+  @staticmethod
+  def _in_categories(path, categories, categorized_files):
+    """True when path is one of the files of the categories named.  A path
+    with a folder is compared with a listed file that has one as the same
+    file (real path); a bare name, on either side, is compared by name."""
+    base = os.path.basename(path)
+    real = os.path.realpath(path) if os.path.dirname(path) else None
+    for cat in categories:
+      files = (categorized_files or {}).get(cat, [])
+      if not isinstance(files, (list, tuple)):
+        continue
+      for f in files:
+        if f == path:
+          return True
+        if real and os.path.dirname(f):
+          # two files of one name in different folders are not one file
+          if os.path.realpath(f) == real:
+            return True
+        elif os.path.basename(f) == base:
+          return True
+    return False
 
   def _should_exclude(self, path, exclude_categories, desired_categories,
             categorized_files):
@@ -1102,6 +1351,15 @@ class CommandBuilder:
                 break
             if excluded:
               continue  # Skip this file, let auto-fill find the right one
+          if isinstance(corrected_str, str) and \
+              self._outside_listed_categories(corrected_str, priorities,
+                                              context.categorized_files,
+                                              context.client_capabilities):
+            self._log(context,
+              "BUILD: LLM file rejected (not in %s): %s=%s" % (
+                priorities.get("categories"), canonical_slot,
+                os.path.basename(corrected_str)))
+            continue  # Skip this file, let auto-fill find the right one
 
           # Universal safety check: reject any file in intermediate categories
           # These are NEVER valid inputs regardless of program
@@ -1359,8 +1617,12 @@ class CommandBuilder:
         available_files, context, basename_to_path)
       if not isinstance(all_found, list):
         continue  # single file or None — nothing to supplement
-      if len(all_found) <= len(existing_list):
-        continue  # no extra files available
+      collects_all = self._registry.get_input_priorities(
+        program, input_name).get("collect_all_categories")
+      if len(all_found) <= len(existing_list) and not collects_all:
+        continue  # no extra files available (a slot that collects every
+                  # file is merged by path below: the LLM may name two
+                  # alternatives of one component and leave another out)
       # Merge: add files not already selected.
       # Use os.path.realpath to handle symlinks robustly.
       existing_real = set(os.path.realpath(f) for f in existing_list)
@@ -1375,6 +1637,13 @@ class CommandBuilder:
         self._log(context,
           "BUILD: Supplemented %s with %d file(s): %s"
           % (input_name, len(added), ", ".join(added)))
+      if collects_all:
+        # (a file named by the LLM is held to the same rule as one
+        # collected here)
+        plain = self._plain_paths_only(
+          program, input_name, existing_list, context)
+        if len(plain) < len(existing_list):
+          selected_files[input_name] = plain
 
     # POST-SELECTION VALIDATION: Remove redundant half_map if full_map is present
     # Programs like map_to_model only need half-maps when no full map is available.
@@ -1526,6 +1795,192 @@ class CommandBuilder:
               available_files: List[str], context: CommandContext,
               basename_to_path: Dict[str, str]) -> Optional[str]:
     """
+        Find the file(s) for an input slot.
+
+        The file chosen as usual (_find_one_file_for_slot).  For a multiple
+        slot whose input_priorities list collect_all_categories (picard's
+        search models), every other eligible file in those categories
+        follows it.
+        """
+    result = self._find_one_file_for_slot(
+      program, input_name, input_def, available_files, context,
+      basename_to_path)
+    if not input_def.get("multiple"):
+      return result
+    priorities = self._registry.get_input_priorities(program, input_name)
+    collect = priorities.get("collect_all_categories") or []
+    if not collect:
+      return result
+    chosen = [] if result is None else (
+      list(result) if isinstance(result, list) else [result])
+    # the exclusions hold for the file chosen as usual too
+    excluded = self._excluded_files(priorities, context)
+    chosen = [f for f in chosen if f not in excluded]
+    more = self._eligible_files(input_def, priorities, collect, context)
+    keep = self._plain_paths_only(
+      program, input_name, _merge_by_path(chosen, more), context)
+    chosen = [f for f in chosen if f in keep]
+    more = [f for f in more if f in keep]
+    merged = _merge_by_path(chosen, more)
+    if len(merged) > len(chosen):
+      self._log(context, "BUILD: %s: %d file(s) from %s" % (
+        input_name, len(merged), collect))
+      self._record_selection(input_name, merged, "collect_all_categories")
+    return merged or None
+
+  def _plain_paths_only(self, program, input_name, files, context):
+    """
+        Of several files for one slot, those whose path a command line
+        carries whole (read_whole_from_command), as in
+        _expand_capability_slots: another is read in pieces by the graph's
+        validation or by the client.  Each file left out is named to the
+        user once (self.left_out_notes).  When no file has a plain path
+        the files are returned as they are.
+
+        Parameters
+        ----------
+        program : str
+        input_name : str
+            The slot.
+        files : list of str
+        context : CommandContext
+
+        Returns
+        -------
+        list of str
+        """
+    plain = [f for f in files if read_whole_from_command(f)]
+    if not plain:
+      return list(files)
+    for f in files:
+      if f in plain:
+        continue
+      note = (
+        "%s is not given to %s as %s: a command line does not "
+        "carry its path whole (a space, a quote, a \"+\" or "
+        "another such character in the file or folder name). "
+        "Rename it to have it used." % (
+          os.path.basename(f), program, input_name))
+      if note not in self.left_out_notes:
+        self.left_out_notes.append(note)
+        self._log(context, "BUILD: %s left out of %s (path not plain)"
+                  % (os.path.basename(f), input_name))
+    return plain
+
+  def _expand_capability_slots(self, program, files, context):
+    """
+        Give every eligible file to the slots whose multiple_with_capability
+        names a capability the client declared.
+
+        The slot is chosen as a single file like any other; here, last
+        before the command is written, the other files of its categories
+        (its input_priorities categories, or the category named like the
+        slot) are added after the chosen one.  Files are compared by real
+        path.  A client without the capability, or a slot with one
+        eligible file, is left with the single file chosen.
+
+        The slots given a list are recorded in self._list_slots, which
+        tells the registry to write those lists out in full; for any other
+        client, and for a list the LLM gave, the slot keeps one file.
+
+        Parameters
+        ----------
+        program : str
+        files : dict
+            Slot name -> selected file; changed in place (the slot's
+            value becomes a list when files are added).
+        context : CommandContext
+        """
+    self._list_slots = set()
+    # (left_out_notes is emptied when a build starts: the choice of
+    # files, before this step, adds to it too)
+    capabilities = capability_list(context.client_capabilities)
+    if not files:
+      return
+    prog_def = self._registry.get_program(program) or {}
+    inputs = prog_def.get("inputs", {}) or {}
+    for group in ("required", "optional"):
+      for slot, input_def in (inputs.get(group) or {}).items():
+        needed = (input_def or {}).get("multiple_with_capability")
+        if not needed:
+          continue
+        chosen = files.get(slot)
+        if isinstance(chosen, (list, tuple)):
+          # the LLM named several files: the first is the one used for
+          # any client, as before
+          chosen = chosen[0] if chosen else None
+          files[slot] = chosen
+        if not chosen or needed not in capabilities:
+          continue
+        priorities = self._registry.get_input_priorities(program, slot)
+        categories = priorities.get("categories") or [
+          self.SLOT_TO_BEST_CATEGORY.get(slot, slot)]
+        # (only a file with a plain path is added: a path with a space, a
+        # quote, a "+" or, on the server, a ":" or a "\\", in the name or
+        # in a folder, is read in pieces by the graph's validation or by
+        # the client)
+        eligible = self._eligible_files(
+          input_def, priorities, categories, context)
+        merged = _merge_by_path([chosen], [
+          f for f in eligible if read_whole_from_command(f)])
+        # a file left out is named to the user (self.left_out_notes; the
+        # graph adds them to the warnings the client prints)
+        for f in _merge_by_path([chosen], eligible)[1:]:
+          if not read_whole_from_command(f):
+            self.left_out_notes.append(
+              "%s is not given to %s as %s: a command line does not "
+              "carry its path whole (a space, a quote, a \"+\" or "
+              "another such character in the file or folder name). "
+              "Rename it to have it used." % (
+                os.path.basename(f), program, slot))
+            self._log(context, "BUILD: %s left out of %s (path not plain)"
+                      % (os.path.basename(f), slot))
+        if len(merged) > 1:
+          files[slot] = merged
+          self._list_slots.add(slot)
+          self._log(context,
+            "BUILD: %s takes %d files (client capability %s): %s" % (
+              slot, len(merged), needed,
+              ", ".join(os.path.basename(f) for f in merged)))
+
+  def _excluded_files(self, priorities, context):
+    """Every file in the slot's exclude_categories."""
+    excluded = set()
+    for cat in priorities.get("exclude_categories", []):
+      excluded.update(context.categorized_files.get(cat, []))
+    return excluded
+
+  def _eligible_files(self, input_def, priorities, categories, context):
+    """
+        Every file in the given categories that the slot accepts: the right
+        extension, not matching its exclude_patterns, in none of its
+        exclude_categories (here membership of a listed category does not
+        override an exclusion: beta_modified.pdb is both unclassified_pdb
+        and refined, and a placed model is not a search model) and not
+        excluded by the user.
+        """
+    extensions = input_def.get("extensions", [])
+    exclude_patterns = input_def.get("exclude_patterns", [])
+    excluded = self._excluded_files(priorities, context)
+    user_excl = (context.excluded_files()
+                 if callable(getattr(context, 'excluded_files', None)) else [])
+    user_excl = set(os.path.basename(e).lower() for e in (user_excl or []))
+    found = []
+    for cat in categories:
+      for f in context.categorized_files.get(cat, []):
+        if (f not in found
+            and any(f.lower().endswith(ext) for ext in extensions)
+            and _file_passes_exclude_patterns(f, exclude_patterns)
+            and f not in excluded
+            and os.path.basename(f).lower() not in user_excl):
+          found.append(f)
+    return found
+
+  def _find_one_file_for_slot(self, program: str, input_name: str,
+              input_def: dict, available_files: List[str],
+              context: CommandContext,
+              basename_to_path: Dict[str, str]) -> Optional[str]:
+    """
         Find the best file for an input slot.
 
         Priority:
@@ -1619,6 +2074,12 @@ class CommandBuilder:
             if not _file_passes_exclude_patterns(avail, _exclude_patterns):
               self._log(context, "BUILD: Recovery file rejected (matches exclude_patterns): %s" %
                   recovery_base)
+              continue
+            if self._outside_listed_categories(avail, priorities,
+                                               context.categorized_files,
+                                               context.client_capabilities):
+              self._log(context, "BUILD: Recovery file rejected (not in %s): %s" %
+                  (priorities.get("categories"), recovery_base))
               continue
             self._log(context, "BUILD: Using file with recovery strategy for %s: %s" %
                 (input_name, recovery_base))
@@ -1773,6 +2234,21 @@ class CommandBuilder:
           if not excluded and not _file_passes_exclude_patterns(best_path, _exclude_patterns):
             self._log(context, "BUILD: best_%s fallback rejected (matches exclude_patterns): %s" %
                 (best_category, os.path.basename(best_path)))
+            excluded = True
+          # a slot that takes only its listed categories: a best file that
+          # is known as something else (it is in a category, none of them
+          # listed) is not the fallback (e.g. observed data as AutoBuild's
+          # map_file); one in no category is, as before
+          if not excluded and \
+              self._in_categories(
+                best_path, list(context.categorized_files or {}),
+                context.categorized_files) and \
+              self._outside_listed_categories(best_path, priorities,
+                                              context.categorized_files,
+                                              context.client_capabilities):
+            self._log(context, "BUILD: best_%s fallback rejected (not in "
+                "%s): %s" % (best_category, priorities.get("categories"),
+                             os.path.basename(best_path)))
             excluded = True
           if not excluded:
             self._log(context, "BUILD: Using best_%s as fallback for %s "
@@ -1976,10 +2452,25 @@ class CommandBuilder:
       # "macro_cycles" map to the same key)
       directive_keys_set = set()
 
-      # Program-specific settings first, then default
-      for settings_key in [program, "default"]:
+      # Program-specific settings first, then default.  For picard, the
+      # Phaser settings it can take come next: routing replaced Phaser
+      # by picard, and the user's settings were made for Phaser.
+      settings_keys = [program, "default"]
+      if program == "phenix.voyager.picard":
+        settings_keys = [program, "phenix.phaser", "default"]
+      for settings_key in settings_keys:
         settings = prog_settings.get(
           settings_key, {})
+        if program == "phenix.voyager.picard" and \
+            settings_key == "phenix.phaser" and isinstance(settings, dict):
+          # only those picard has strategy flags for, under picard's
+          # names (mr_routing.phaser_settings_for_picard: "labels" is
+          # obs_labels; any other setting keeps Phaser)
+          try:
+            from libtbx.langchain.agent import mr_routing as _mrr
+          except ImportError:
+            from agent import mr_routing as _mrr
+          settings = _mrr.phaser_settings_for_picard(settings)
         if isinstance(settings, dict):
           for key, value in settings.items():
             # Map common aliases
@@ -2879,7 +3370,8 @@ class CommandBuilder:
         program, files, strategy,
         log=log_fn,
         file_sources=file_sources,
-        strategy_sources=strategy_sources)
+        strategy_sources=strategy_sources,
+        list_slots=getattr(self, "_list_slots", None))
     except Exception as e:
       return None
 

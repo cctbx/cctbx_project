@@ -452,17 +452,19 @@ def test_has_placed_model_wants_mr_guard_exists():
     _engine_path = os.path.join(_ROOT, "agent", "workflow_engine.py")
     with open(_engine_path, encoding='utf-8') as _f:
         src = _f.read()
-    # _mr_keywords is defined just before _wants_mr_first; search from there
-    idx = src.find("_mr_keywords")
+    # The MR test is shared with plan_generator
+    # (placement_checker.constraints_ask_for_mr); placement_keywords are
+    # read only when it says the constraints do not ask for MR.
+    idx = src.find("if not constraints_ask_for_mr(")
     assert idx >= 0, \
-        "Bug E fix: _mr_keywords not found in workflow_engine.py"
+        "Bug E fix: constraints_ask_for_mr guard not found in workflow_engine.py"
     block = src[idx:idx+1000]
-    assert "_wants_mr_first" in block, \
-        "Bug E fix: _wants_mr_first must follow _mr_keywords"
-    assert "molecular replacement" in block or "phaser" in block, \
-        "Bug E fix: MR keywords must include 'molecular replacement' or 'phaser'"
     assert "placement_keywords" in block, \
-        "Bug E fix: placement_keywords check must be conditional on not _wants_mr_first"
+        "Bug E fix: placement_keywords check must be conditional on not constraints_ask_for_mr"
+    from agent.placement_checker import MR_FIRST_CONSTRAINT_WORDS
+    assert "molecular replacement" in MR_FIRST_CONSTRAINT_WORDS and \
+        "phaser" in MR_FIRST_CONSTRAINT_WORDS, \
+        "Bug E fix: MR words must include 'molecular replacement' and 'phaser'"
     print("  PASS: test_has_placed_model_wants_mr_guard_exists")
 
 
@@ -473,8 +475,8 @@ def test_has_placed_model_placement_keywords_still_conditional():
         src = _f.read()
     assert "placement_keywords" in src, \
         "placement_keywords logic must still exist"
-    assert "not _wants_mr_first" in src, \
-        "placement_keywords must only run when not _wants_mr_first"
+    assert "if not constraints_ask_for_mr(" in src, \
+        "placement_keywords must only run when not constraints_ask_for_mr"
     print("  PASS: test_has_placed_model_placement_keywords_still_conditional")
 
 
@@ -496,8 +498,9 @@ def test_hopeless_rfree_routes_to_obtain_model():
         "Bug F fix must route to obtain_model step"
     assert "0.45" in block, \
         "Bug F fix must use 0.45 as the hopeless R-free threshold"
-    assert "phaser_done" in block, \
-        "Bug F fix must check phaser_done"
+    # MR done: phaser_done, or _mr_done(context) (Phaser or picard).
+    assert "phaser_done" in block or "_mr_done(" in block, \
+        "Bug F fix must check that MR has run"
     assert "refine_count" in block, \
         "Bug F fix must check refine_count"
     print("  PASS: test_hopeless_rfree_routes_to_obtain_model")

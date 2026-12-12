@@ -265,11 +265,25 @@ def remove_last_cycles(data, n, session_dir=None):
         print("Nothing to remove (n=%d)" % n)
         return data, 0
 
+    removed_cycles = data.get("cycles", [])[-n:] if n < original_count \
+        else list(data.get("cycles", []))
     if n >= original_count:
         print("Removing all %d cycles" % original_count)
         data["cycles"] = []
     else:
         data["cycles"] = data["cycles"][:-n]
+
+    # An R-free lock that a removed cycle moved to the data it wrote
+    # (AgentSession._adopt_rewritten_data) goes back to the file it
+    # replaced, last cycle first.
+    for cycle in reversed(removed_cycles):
+        if not isinstance(cycle, dict):
+            continue
+        replaced = cycle.get("rfree_mtz_replaced")
+        if replaced and data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
+            data["rfree_mtz"] = replaced
+            print("R-free MTZ lock put back on %s"
+                  % os.path.basename(replaced))
 
     # Renumber remaining cycles
     for i, cycle in enumerate(data["cycles"]):
@@ -413,13 +427,22 @@ def rebuild_best_files(data):
     implementation is in Session._rebuild_best_files_from_cycles().
     """
     try:
-        from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+        from libtbx.langchain.agent.best_files_tracker import (
+            BestFilesTracker, is_picard_model_name)
     except ImportError:
         try:
-            from agent.best_files_tracker import BestFilesTracker
+            from agent.best_files_tracker import (
+                BestFilesTracker, is_picard_model_name)
         except ImportError:
             print("Warning: Could not import BestFilesTracker, skipping best_files rebuild")
             return
+    try:
+        from libtbx.langchain.agent.session import AgentSession
+    except ImportError:
+        try:
+            from agent.session import AgentSession
+        except ImportError:
+            AgentSession = None
 
     # Create a fresh tracker
     tracker = BestFilesTracker()
@@ -431,7 +454,7 @@ def rebuild_best_files(data):
             return "refined"
         elif "real_space_refine" in program_lower:
             return "rsr_output"
-        elif "phaser" in program_lower:
+        elif "phaser" in program_lower or "picard" in program_lower:
             return "phaser_output"
         elif "process_predicted_model" in program_lower:
             return "processed_predicted"
@@ -504,7 +527,7 @@ def rebuild_best_files(data):
                     # Only apply program stage if file basename matches expected output
                     if stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                    elif stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"
@@ -528,6 +551,19 @@ def rebuild_best_files(data):
                 if updated:
                     print(f"    -> Updated best: {os.path.basename(f)} (stage={file_stage})")
 
+        # As when the cycle was recorded: data a program wrote in place
+        # of its input (picard's picard_<cycle>_data.mtz), among the
+        # recorded output files of the cycle, go with the model of the
+        # cycle.  The R-free lock stays as saved (but for a last cycle
+        # saved without its result, as when a session is loaded).  (A
+        # session load also looks on disk for output files that were not
+        # recorded; this simplified rebuild does not.)
+        if AgentSession is not None and AgentSession.adopt_rewritten_data_in(
+                data, tracker, cycle,
+                [f for f in output_files if f and os.path.exists(f)]):
+            print("    -> Best data: the data written with the model of "
+                  "this cycle")
+
     # Update the session data with the rebuilt tracker
     data["best_files"] = tracker.to_dict()
     data["best_files_history"] = [h.to_dict() for h in tracker.get_history()]
@@ -547,7 +583,7 @@ def _program_to_stage(program):
 
     if "refine" in program_lower:
         return "refined"
-    elif "phaser" in program_lower:
+    elif "phaser" in program_lower or "picard" in program_lower:
         return "phaser_output"
     elif "predict_and_build" in program_lower:
         return "predicted"

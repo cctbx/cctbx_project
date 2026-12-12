@@ -282,6 +282,13 @@ _PROGRAM_PREFERENCES = {
         "merged_amplitudes",
         "merged_intensities",
     ],
+    # phasertng prefers intensities.  "voyager.picard" has no
+    # underscore, so it is its own root name.
+    "voyager.picard": [
+        "merged_intensities",
+        "merged_amplitudes",
+        "anomalous_intensities",
+    ],
     # NOTE: autosol and autobuild are intentionally NOT in this
     # policy table.  Both programs use label-specification formats
     # that the agent's comma-pair convention doesn't cover (e.g.

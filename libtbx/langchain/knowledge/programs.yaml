@@ -351,6 +351,8 @@ phenix.predict_and_build:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "input_files.seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       data_mtz:
         extensions: [.mtz, .sca, .hkl, .sdf]
@@ -502,7 +504,13 @@ phenix.phaser:
     count_field: "phaser_count"
     history_detection:
       markers: ['phaser']
+      # picard: a picard command may name Phaser files (PHASER.1.pdb as a
+      # search model); it must not set phaser_done.  Only a picard program
+      # that ran is excluded (its name as the program, not in a file or
+      # folder name of the command), so a Phaser run on picard_model.pdb
+      # or in a folder named after picard still counts.
       exclude_markers: ['real_space']
+      exclude_program_markers: ['voyager.picard', 'phasertng.picard']
 
   gui_app_id: "AutoMR"
   stop_directive_patterns:
@@ -610,6 +618,216 @@ phenix.phaser:
         auto_fill_obs_labels: true
       message: "obs_labels auto-fill for multi-array MTZ (non-blocking)"
 
+# Voyager molecular replacement (phasertng picard).  Offered only to clients
+# that declare the "voyager_mr" capability; agent/mr_routing.py keeps at most
+# one of phenix.phaser and phenix.voyager.picard in the valid programs.
+#
+# The client (phenix programs/ai_agent.py) prepares the inputs and reads the
+# result, because picard differs from Phaser in ways the server cannot see:
+#   - it reads only the first sequence file: the client merges all sequence
+#     files into one;
+#   - it exits 0 even when it fails ("Exit Code: <n> : <message>" in the
+#     log): the client decides success from the log and the database;
+#   - its result is <database>/best.1.coordinates.pdb: the client copies it
+#     to picard_<cycle>.1.pdb and appends one summary line
+#     "PICARD SELECTED SOLUTION: ..." read by log_parsing below;
+#   - it may choose another space group: the client then also writes
+#     picard_<cycle>_data.mtz with the data in that space group.
+phenix.voyager.picard:
+  description: "Molecular replacement with Voyager (phasertng picard): places one or more search models, finds copies, tNCS and space group"
+  category: model_building
+  experiment_types: [xray]
+  multi_ensemble: true  # all search models are passed; picard chooses
+  # Rollback switch for MR routing (agent/mr_routing.py): false routes every
+  # client to phenix.phaser.  picard stays registered, so sessions that
+  # already ran it still load and continue.
+  routing_enabled: true
+  # How agent/mr_routing.py reads a choice between Phaser and picard in the
+  # user's advice: the most filler words ("the new fast", "use the") that
+  # may stand between a word against a program and the program
+  # ("not the new fast picard"), and between the first program and "over"
+  # ("phaser program over picard").  And how agent/placement_checker.py
+  # reads a phrase that names an MR result already there: the most words
+  # between "the" and the MR name ("the current high quality Phaser
+  # solution"), and between "the" and "model placed by ..." ("the best
+  # search model placed by Phaser").
+  advice_routing:
+    negation_window_words: 3
+    preference_window_words: 2
+    existing_result_window_words: 3
+    placed_model_window_words: 2
+  log_detection:
+    markers: ["phenix.voyager.picard", "phasertng.picard", "PICARD SELECTED SOLUTION"]
+  done_tracking:
+    flag: "picard_done"
+    strategy: "count"
+    count_field: "picard_count"
+    history_detection:
+      # looked for in the name of the program that ran only: a later
+      # command naming a file in a folder called after picard (the
+      # folder of a picard job) is not a picard run
+      program_markers: ['voyager.picard', 'phasertng.picard']
+
+  # "molecular replacement" maps to phenix.phaser (its entry above);
+  # agent/mr_routing.py maps an MR after_program to the routed program.
+  stop_directive_patterns:
+    - 'picard'
+    - 'voyager'
+
+  inputs:
+    required:
+      data_mtz:
+        extensions: [.mtz, .sca, .hkl, .sdf]
+        flag: ""
+        description: "Reflection data with Fobs for MR"
+      model:
+        extensions: [.pdb, .cif]
+        flag: ""
+        multiple: true
+    optional:
+      sequence:
+        extensions: [.fa, .fasta, .seq, .dat]
+        flag: ""
+        multiple: true  # the client merges them into one file
+
+  input_priorities:
+    model:
+      categories: [search_model]
+      prefer_subcategories: [processed_predicted, pdb_template, predicted]
+      fallback_categories: [model]
+      # Models already placed by an earlier cycle are not search models
+      # (an MR retry after a wrong placement must not search with it).
+      exclude_categories: [ligand, ligand_pdb, ligand_cif, ligand_fit_output,
+                           refined, rsr_output, phaser_output,
+                           autobuild_output, docked, with_ligand,
+                           predict_and_build_output]
+      # Every search model in these categories is passed, after the file
+      # chosen as usual; the client's picard support chooses one model per
+      # component (phenix_ai/picard_support.py).
+      collect_all_categories: [search_model, unclassified_pdb]
+    data_mtz:
+      categories: [data_mtz]
+
+  outputs:
+    files:
+      - pattern: "picard_*.pdb"
+        type: model
+      - pattern: "picard_*_data.mtz"
+        type: data_mtz
+        description: "Data for picard's model: in the space group it chose, or of the crystal it used (written only when the input file does not fit the model)"
+        # The model belongs to this file.  When the model of a picard
+        # cycle becomes the model in use, later steps take this file in
+        # place of the data file chosen before, even one that is locked
+        # for its R-free flags (session._adopt_rewritten_data).
+        replaces_input_data: true
+        # The models written with picard_<cycle>_data.mtz ({tag} is the
+        # text the "*" of the pattern matched).
+        model_pattern: "picard_{tag}.*.pdb"
+    metrics:
+      - tfz
+      - picard_llg
+      - picard_r_factor
+
+  command: "phenix.voyager.picard {data_mtz} {model} {sequence}"
+
+  defaults:
+    # No per-atom refinement inside picard.  Its xref step refines every
+    # atom (xyz, B, occupancy) against the reflections outside a test set
+    # it picks itself (none when the data have no free flags; with CCP4
+    # flags 0-19, the smallest groups).  That set need not be the free
+    # set of the agent's later phenix.refine runs, whose R-free would
+    # then be biased.  The step itself must still run: picard exports only
+    # solutions found in xref folders (phasertng run/runTREE.py,
+    # rfactor_from_walk), so use_xref=False gives no best.1 at all.
+    # macrocycle=off runs it with no atom refined (beta-blip, 2026-12-06:
+    # exported, LLG 611.5 and R 41.83 %, the same as before the step).
+    # The step still refines sigma-A against its test set, which does
+    # not change the model.
+    phasertng.macxref.macrocycle: "off"
+
+  # Only the flags below reach picard.  It accepts no phenix-style short
+  # names: copies (ncopies, component_copies) are found by picard itself
+  # from the composition, and a resolution limit is not passed (phaser's
+  # entry passes none either).
+  strict_strategy_flags: true
+
+  strategy_flags:
+    nproc:
+      flag: "phasertng.threads.number={value}"
+      type: int
+      hint: "Number of threads (default: 3)."
+    # phasertng splits the value at commas and selects the array whose
+    # first column matches one of them, so "IMEAN,SIGIMEAN" and "IMEAN"
+    # both work (phasertng run/runIMTZ.cc, io/MtzHandler.cc).  Without it,
+    # phasertng chooses among the arrays of a multi-array MTZ itself (of
+    # several merged intensity arrays, the last one).
+    obs_labels:
+      flag: "phasertng.labin.labels={value}"
+      type: string
+      hint: "Observation column labels for multi-array MTZ"
+
+  # Names under which a setting written for Phaser (directives
+  # program_settings["phenix.phaser"]) is one of picard's strategy_flags.
+  # The directive extraction writes the user's data labels as "labels".
+  # agent/mr_routing.py (picard_setting_name) reads this.
+  phaser_setting_aliases:
+    labels: obs_labels
+  # Settings whose value is a list of column labels, each with the
+  # pattern one label must match in full.  A value written for Phaser
+  # under another name (phaser_setting_aliases; a string of labels
+  # separated by commas or spaces, or a list of them) is passed to
+  # picard as the labels joined by commas, one argument (white space
+  # separates labels, as commas do); a value with anything else in it
+  # (a quote, an "=") is not passed.  A value under the setting's own
+  # name is passed as it is.
+  label_settings:
+    obs_labels: "[A-Za-z0-9_.()\\[\\]:+-]+"
+
+  invariants:
+    - name: auto_fill_obs_labels
+      description: "Disambiguate multi-array MTZ, as for phenix.phaser: inject obs_labels only when inspect_mtz reports is_multi_array (non-blocking)."
+      fix:
+        auto_fill_obs_labels: true
+      message: "obs_labels auto-fill for multi-array MTZ (non-blocking)"
+
+  user_advice_keywords:
+    - "molecular replacement"
+    - "voyager"
+    - "picard"
+    - "mr"
+    - "search model"
+
+  log_parsing:
+    # Only the selected solution counts.  picard prints many intermediate
+    # TFZ and LLG values (LOOP INFO lines) for rejected poses; never parse
+    # those.  The zscore of the selected solution is reported as "tfz" so
+    # the MR gates in plan_templates.yaml (tfz > 8 solved, < 5 failed)
+    # apply to picard unchanged.
+    tfz:
+      pattern: 'PICARD SELECTED SOLUTION:.*\bzscore=(-?[0-9.]+)'
+      type: float
+      extract: last
+      display_name: "TFZ (picard zscore)"
+      summary_format: "TFZ: {value:.1f}"
+    picard_llg:
+      # picard's LLG can be negative for a correct solution: not the
+      # Phaser "llg" metric and not used in any gate.
+      pattern: 'Best Solution:\s+R-factor\s*=\s*[0-9.]+/[0-9.]+\s+LLG\s*=\s*(-?[0-9]+)'
+      type: float
+      extract: last
+      display_name: "LLG (picard)"
+      summary_format: "LLG: {value:.0f}"
+    picard_r_factor:
+      pattern: 'Best Solution:\s+R-factor\s*=\s*([0-9.]+)/'
+      type: float
+      extract: last
+      display_name: "R-factor (picard, %)"
+      summary_format: "R: {value:.1f}%"
+    space_group:
+      pattern: 'Best Solution:.*\bsg\s*=\s*(\S+)'
+      type: string
+      extract: last
+      display_name: "Space Group"
 
 phenix.autobuild:
   description: "Iterative model building and refinement"
@@ -661,6 +879,11 @@ phenix.autobuild:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # AutoBuild reads one sequence file.  A client that declares this
+        # capability merges several seq_file= arguments into one file, so
+        # every sequence file is passed to it (a complex with one file per
+        # chain); any other client gets one file, as before.
+        multiple_with_capability: merge_sequence_files
     optional:
       model:
         extensions: [.pdb]
@@ -679,6 +902,15 @@ phenix.autobuild:
       exclude_categories: [predicted, ligand, ligand_pdb]
     data_mtz:
       categories: [phased_data_mtz, original_data_mtz, data_mtz]  # Prefer phased data
+    map_coeffs:
+      # Only files that carry phases.  Without this entry the slot fell
+      # back to any .mtz, and after picard (which writes no phased MTZ)
+      # the observed data went in as map_file.
+      categories: [denmod_map_coeffs, predict_build_map_coeffs, refine_map_coeffs, map_coeffs_mtz, phased_data_mtz]
+      # also for a file the LLM or an error recovery names, for a client
+      # that runs picard (any other client: such a file passes as before)
+      only_listed_categories: true
+      only_listed_with_capability: voyager_mr
 
   outputs:
     files:
@@ -779,6 +1011,8 @@ phenix.autobuild_denmod:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       model:
         extensions: [.pdb]
@@ -842,6 +1076,8 @@ phenix.autosol:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       partial_model:
         extensions: [.pdb]
@@ -1080,6 +1316,8 @@ phenix.map_to_model:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
     optional:
       half_map:
         extensions: [.mrc, .ccp4, .map]
@@ -1813,6 +2051,8 @@ phenix.resolve_cryo_em:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
         description: "Sequence file required to define protein mass for masking"
     optional:
       ncs_spec:
@@ -1899,6 +2139,8 @@ phenix.map_sharpening:
       sequence:
         extensions: [.fa, .fasta, .seq, .dat]
         flag: "seq_file="
+        # One sequence file is read: see phenix.autobuild
+        multiple_with_capability: merge_sequence_files
 
   input_priorities:
     full_map:
@@ -2163,6 +2405,10 @@ phenix.map_correlations:
         extensions: [.mtz]
         description: "Map coefficients 1 (MTZ format)"
         flag: "input_files.map_coeffs_1="
+        # The slot holds map coefficients, not observed data: data a
+        # program wrote with a model (picard's) are not put in it
+        # (command_builder._keep_rewritten_data_with_model).
+        holds_map_coefficients: true
       map_coeffs_2:
         extensions: [.mtz]
         description: "Map coefficients 2 for map-map CC"

@@ -30,9 +30,11 @@ except Exception:
     PromptTemplate = None  # Will be mocked if needed
 
 try:
-    from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+    from libtbx.langchain.agent.best_files_tracker import (
+        BestFilesTracker, is_picard_model_name)
 except Exception:
-    from agent.best_files_tracker import BestFilesTracker
+    from agent.best_files_tracker import (
+        BestFilesTracker, is_picard_model_name)
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +156,11 @@ class AgentSession:
             # R-free MTZ tracking (X-ray only)
             # Once R-free flags are generated, we must use the same MTZ for all refinements
             "rfree_mtz": None,  # Path to the locked R-free MTZ
-            "rfree_mtz_locked_at_cycle": None,  # Cycle when it was locked
+            # Cycle when the flags were first locked.  A later move of the
+            # lock to data a program rewrote (_adopt_rewritten_data) does
+            # not change it: that move is in the record of its cycle
+            # (rfree_mtz_locked, rfree_mtz_replaced, rfree_mtz_note).
+            "rfree_mtz_locked_at_cycle": None,
             "rfree_resolution": None,  # Resolution at which R-free flags were generated (if limited)
             # User directives extracted from project_advice
             "directives": {},  # Structured directives from user advice
@@ -270,13 +276,19 @@ class AgentSession:
             # Only scan for successful cycles with a known program
             if (cycle_num > 0 and program
                     and "FAILED" not in result.upper()):
-                shortname = program.replace("phenix.", "").replace(".", "_")
+                # (the GUI names the folder with the program name as it
+                # is, dots included: sub_02_voyager.picard)
+                shortnames = [program.replace("phenix.", "").replace(".", "_")]
+                if program.replace("phenix.", "") not in shortnames:
+                    shortnames.append(program.replace("phenix.", ""))
 
                 # Try 1: Exact cycle-number-based pattern
-                dir_pattern = os.path.join(
-                    session_dir, "sub_%02d_%s*" % (cycle_num, shortname))
-                matched_dirs = [d for d in glob.glob(dir_pattern)
-                                if os.path.isdir(d)]
+                matched_dirs = []
+                for shortname in shortnames:
+                    dir_pattern = os.path.join(
+                        session_dir, "sub_%02d_%s*" % (cycle_num, shortname))
+                    matched_dirs.extend(d for d in glob.glob(dir_pattern)
+                                        if os.path.isdir(d))
 
                 # Try 2: If exact match fails, scan ALL sub_*_{program}*
                 # directories.  This handles the common case where session
@@ -284,11 +296,13 @@ class AgentSession:
                 # an agent restart (e.g., session says cycle 2 but GUI
                 # created sub_04_pdbtools).
                 if not matched_dirs:
-                    broad_pattern = os.path.join(
-                        session_dir, "sub_*_%s*" % shortname)
-                    matched_dirs = sorted(
-                        [d for d in glob.glob(broad_pattern)
-                         if os.path.isdir(d)])
+                    for shortname in shortnames:
+                        broad_pattern = os.path.join(
+                            session_dir, "sub_*_%s*" % shortname)
+                        matched_dirs.extend(
+                            d for d in glob.glob(broad_pattern)
+                            if os.path.isdir(d))
+                    matched_dirs = sorted(matched_dirs)
 
                 for output_dir in matched_dirs:
                     for ext in ("*.mtz", "*.pdb", "*.cif",
@@ -408,7 +422,7 @@ class AgentSession:
                         # Only apply program stage if file basename matches expected output
                         if stage == "refined" and 'refine' in basename:
                             file_stage = "refined"
-                        elif stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                        elif stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
                             file_stage = "phaser_output"
                         elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                             file_stage = "predicted"
@@ -434,6 +448,12 @@ class AgentSession:
                         metrics=file_metrics,
                         stage=file_stage
                     )
+
+            # As when the cycle was recorded: rewritten data go with the
+            # model of the cycle.  The R-free lock is not touched (it and
+            # the lock moves of the cycles are saved with the session),
+            # except for a last cycle saved without its result.
+            self._adopt_rewritten_data(cycle, output_files, replay=True)
 
             # Also evaluate supplemental files discovered by _find_missing_outputs.
             # These are companion outputs (e.g. map coefficients MTZ from refine)
@@ -1269,6 +1289,144 @@ class AgentSession:
         self.save()
         return True, f"R-free MTZ locked to {os.path.basename(path)} at cycle {cycle}"
 
+    def _adopt_rewritten_data(self, cycle, output_files, replay=False):
+        """
+        Take the data a program wrote in place of its input, with its model.
+
+        Applies to a cycle of a program with an output marked
+        replaces_input_data in programs.yaml (picard writes
+        picard_<cycle>_data.mtz, the data in the space group it chose),
+        when such a file is among the cycle's output files and a model
+        among them, chosen as best in this cycle, is the best model and
+        the file is the one written with that model
+        (best_files_tracker.rewritten_data_of_model).  The file then becomes the best
+        data_mtz and an R-free lock moves to it, so that the next step
+        gets the model with the data it belongs to.  When the model of
+        the cycle is not the best model nothing changes.
+
+        The R-free record of the replaced data file is kept only when the
+        cycle's command names that file (the rewritten file then holds
+        its reflections and flags).  Files are compared by resolved path,
+        not by name: a model or data file of the same name in another
+        folder is another file.  Called when a cycle is recorded and
+        when the best files are rebuilt from the saved cycles.
+
+        Args:
+            cycle: The cycle record (a note is added when a lock moves)
+            output_files: The cycle's output files
+            replay: The best files are being rebuilt from saved cycles:
+                the lock and the cycle record stay as saved (the lock
+                moved, or not, when the cycle was recorded), except for
+                a last cycle saved without its result (the run was
+                interrupted before the result was recorded)
+
+        Returns:
+            bool: True if the best data or the lock changed
+        """
+        try:
+            from libtbx.langchain.agent.best_files_tracker import (
+                replaces_input_data, rewritten_data_of_model)
+        except ImportError:
+            from agent.best_files_tracker import (
+                replaces_input_data, rewritten_data_of_model)
+        program = cycle.get("program") or ""
+        files = [f for f in (output_files or []) if f]
+        rewritten = [f for f in files
+                     if replaces_input_data(f, program=program)]
+        if not rewritten:
+            return False
+
+        def resolved(file_path, base=None):
+            # (one file under any of its names: links and relative paths)
+            if base and not os.path.isabs(file_path):
+                file_path = os.path.join(base, file_path)
+            return os.path.realpath(os.path.abspath(file_path))
+        # the best model must be among the cycle's files and chosen in
+        # this cycle, and the data file must be the one written with that
+        # model (the cycle's files can list older files of the folder,
+        # earlier models and data of the same program among them)
+        model = self.best_files.best.get("model")
+        if model is None or not model.path or resolved(model.path) not in \
+                set(resolved(f) for f in files):
+            return False
+        if model.cycle != cycle.get("cycle_number", 0):
+            return False
+        rewritten = [f for f in rewritten if rewritten_data_of_model(
+            resolved(f), resolved(model.path), program)]
+        if not rewritten:
+            return False
+        path = rewritten[-1]
+        # the files the command names: each argument, and the value of
+        # each key=value argument, read from the working directory and
+        # from the folder of the rewritten file
+        command = cycle.get("command") or ""
+        try:
+            import shlex
+            words = shlex.split(command)
+        except ValueError:
+            words = command.split()
+        named = set()
+        for word in words:
+            for value in (word, word.partition("=")[2]):
+                if value:
+                    named.add(resolved(value))
+                    named.add(resolved(value, os.path.dirname(
+                        os.path.abspath(path))))
+
+        def named_in_command(data_path):
+            return bool(data_path) and resolved(data_path) in named
+        current = self.best_files.best.get("data_mtz")
+        changed = self.best_files.adopt_rewritten_data(
+            path, cycle.get("cycle_number", 0),
+            keep_rfree_record=current is not None
+            and named_in_command(current.path))
+        locked = self.data.get("rfree_mtz")
+        # (in a rebuild from saved cycles the lock stays as saved, except
+        # for a last cycle saved without its result, whose files are
+        # found again after an interrupted run: its lock move was never
+        # made)
+        unfinished = bool(
+            replay and self.data.get("cycles") and
+            cycle is self.data["cycles"][-1] and
+            not cycle.get("result") and
+            cycle.get("rfree_mtz_locked") != path)
+        if locked and locked != path and (not replay or unfinished):
+            self.data["rfree_mtz"] = path
+            cycle["rfree_mtz_locked"] = path
+            # (put back when this cycle is removed:
+            # session_tools.remove_last_cycles)
+            cycle["rfree_mtz_replaced"] = locked
+            if named_in_command(locked):
+                reason = "the same data and flags, in the space group of " \
+                         "the model of this cycle"
+            else:
+                reason = "the model of this cycle belongs to the data of " \
+                         "its command, not to %s" % os.path.basename(locked)
+            cycle["rfree_mtz_note"] = "R-free MTZ moved from %s to %s: %s" % (
+                os.path.basename(locked), os.path.basename(path), reason)
+            changed = True
+        return changed
+
+    @classmethod
+    def adopt_rewritten_data_in(cls, data, best_files, cycle, output_files):
+        """
+        _adopt_rewritten_data for a rebuild of the best files from saved
+        session data without a session object (session_tools).
+
+        Args:
+            data: The saved session data (dict)
+            best_files: The BestFilesTracker being rebuilt
+            cycle: The cycle record
+            output_files: The cycle's output files
+
+        Returns:
+            bool: True if the best data or the lock changed
+        """
+        view = cls.__new__(cls)
+        view.data = data
+        view.best_files = best_files
+        return view._adopt_rewritten_data(cycle, output_files, replay=True)
+
     def is_rfree_mtz_locked(self):
         """Check if an R-free MTZ has been locked."""
         return self.data.get("rfree_mtz") is not None
@@ -1968,7 +2126,7 @@ class AgentSession:
 
                     if model_stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif model_stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
+                    elif model_stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif model_stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"
@@ -2009,6 +2167,11 @@ class AgentSession:
                     category = self.best_files._classify_category(f)
                     if category:
                         cycle.setdefault("best_file_updates", []).append(category)
+
+            # Data the program wrote in place of its input (picard's data
+            # in the space group it chose) go with the model of the cycle
+            if self._adopt_rewritten_data(cycle, output_files):
+                cycle.setdefault("best_file_updates", []).append("data_mtz")
 
             # Discover and evaluate supplemental output files that the client
             # may not have tracked.  Same logic as _rebuild_best_files_from_cycles
@@ -2104,7 +2267,7 @@ class AgentSession:
             return "processed_predicted"
         if "predict_and_build" in program_lower:
             return "predicted"
-        if "phaser" in program_lower:
+        if "phaser" in program_lower or "picard" in program_lower:
             return "phaser_output"
         if "ligandfit" in program_lower:
             return "ligand_fit_output"
@@ -4165,7 +4328,7 @@ FINAL REPORT:"""
                     "description": "Best model from automated building",
                     "priority": True
                 }
-            elif "phaser" in basename_lower:
+            elif "phaser" in basename_lower or is_picard_model_name(basename_lower):
                 return {
                     "name": basename,
                     "type": "model",
