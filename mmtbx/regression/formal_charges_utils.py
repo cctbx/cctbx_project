@@ -1,6 +1,6 @@
 """
-Fixtures and helpers shared by tst_formal_charges and
-tst_formal_charges_templates.
+Fixtures and helpers shared by tst_formal_charges,
+tst_formal_charges_run and tst_formal_charges_templates.
 """
 import os
 import iotbx.cif
@@ -58,6 +58,20 @@ CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
 HETATM    1  C1  UNL A   1      20.000  20.000  20.000  1.00 20.00           C
 HETATM    2  C2  UNL A   1      21.530  20.000  20.000  1.00 20.00           C
 HETATM    3  C3  UNL A   1      22.103  21.419  20.000  1.00 20.00           C
+"""
+
+
+# CYS SG 2.4 A from a ZN, no H
+pdb_cys_zn = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+ATOM      1  N   CYS A  48      21.448  18.823  19.531  1.00 99.72           N
+ATOM      2  CA  CYS A  48      20.658  19.965  19.081  1.00106.82           C
+ATOM      3  C   CYS A  48      20.863  21.161  20.006  1.00104.36           C
+ATOM      4  O   CYS A  48      21.602  21.086  20.984  1.00104.56           O
+ATOM      5  OXT CYS A  48      20.269  22.234  19.764  1.00104.36           O
+ATOM      6  CB  CYS A  48      19.174  19.605  19.004  1.00105.79           C
+ATOM      7  SG  CYS A  48      18.302  19.694  20.580  1.00101.00           S
+HETATM    8  ZN   ZN A 102      17.687  17.434  21.052  1.00 98.67          ZN
 """
 
 

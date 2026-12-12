@@ -354,6 +354,7 @@ general_tests = [
   "$D/ligands/tst_ready_set_utils.py",
   "$D/regression/tst_electrons_bond_index.py",
   "$D/regression/tst_formal_charges.py",
+  "$D/regression/tst_formal_charges_run.py",
   "$D/regression/tst_formal_charges_templates.py",
   "$D/regression/tst_mtz2map.py",
   # ringer
