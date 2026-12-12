@@ -6114,7 +6114,27 @@ generate decision consistent with the locked R-free MTZ:
   slot is reset to the locked MTZ (logged `BUILD: reconciled … locked R-free MTZ`).
   "Not confirmed flagged" = `_input_mtz_rfree_state` returns `False` (flagless)
   **or** `None` (unverifiable — e.g. a raw scalepack input, which `inspect_mtz`
-  cannot read).  A flagged file (`True`) is never overridden, and an `abspath`
+  cannot read).  A different file for which the probe returns `True` is reset to
+  the locked MTZ as well, with a warning in the log that names both files: the
+  first R-free flag file is kept, so the test set does not change.  (A list in
+  the slot that holds another file becomes a list with the locked file alone.)
+  When the file the observations are read from has changed, observation
+  labels in the strategy (`obs_labels`, or the label parameter of the
+  program) were set for the file that was replaced
+  (`_drop_labels_of_replaced_data`): the locked file is inspected, a label it
+  has is kept, and one it does not have is removed with a warning.  If the
+  locked file cannot be read (on the server), the labels are removed only
+  when the replaced file was recorded as flagged or the slot held a list;
+  after a flagless or unverified file they stay, as before, with a warning.
+  The inspection of the locked file is used for the automatic `obs_labels`
+  fill of that build (not when the locked file could not be read after a
+  flagless or unverified file: the inspection in the context is then used,
+  as before), and the fill is left out when the program's label parameter
+  is set; the context is not changed.  No other setting is changed.
+  A lock that is not available is not used; a warning says so when another
+  file is the data file.  The generate
+  decision that follows takes the locked file in the data slot as flagged
+  whatever the per-file map says.  An `abspath`
   guard (checked first) skips the slot when it already *is* the lock.  v120.3
   reconciled only `False`; **v120.4** widened the trigger to `is not True` so an
   undetermined input (scalepack `p9.sca`, p9-sad AIAgent_95) reconciles too.
