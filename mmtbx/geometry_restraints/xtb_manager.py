@@ -379,7 +379,8 @@ class xtb_manager(base_qm_manager.base_qm_manager):
       dyld = easy_run.macos_dyld() + ' ' if sys.platform == 'darwin' else ''
       full_cmd = '/bin/sh -c ' + shlex.quote(
         f'{raise_stack} 2>/dev/null; '
-        f'echo "Stack limit (ulimit -s, KB): $(ulimit -S -s)" > {log_filename}; '
+        f'echo "Stack limit (ulimit -s, KB): $(ulimit -S -s)"'
+        f' > {log_filename}; '
         f'{dyld}exec {cmd} >> {log_filename} 2>&1')
     saved = {k: os.environ.get(k) for k in self._omp_env()}
     os.environ.update(self._omp_env())
