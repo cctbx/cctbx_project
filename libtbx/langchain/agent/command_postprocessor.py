@@ -530,11 +530,16 @@ def ambiguous_bare_parameters(program_def):
   -------
   frozenset of str
     ambiguous_bare_parameters of the entry, lower case
-    (phenix.refine: "labels"); empty when there is none.
+    (phenix.refine: "labels"); empty when there is none.  The entry
+    is a list of words (yaml_tools reports any other form); here a
+    single word written without the list is taken as that word, and
+    anything else that is not a word is passed over.
   """
   if not isinstance(program_def, dict):
     return frozenset()
   words = program_def.get('ambiguous_bare_parameters')
+  if isinstance(words, str):
+    words = (words,)
   if not isinstance(words, (list, tuple)):
     return frozenset()
   return frozenset(w.lower() for w in words if isinstance(w, str))
@@ -547,15 +552,17 @@ def _load_prog_allowlist(program_name):
   on the command line for *program_name*.  The set contains:
 
   - Universal keys (nproc, etc.)
-  - The **PHIL leaf** of each strategy_flags entry, except the
-    program's ``ambiguous_bare_parameters`` (phenix.refine:
-    ``labels``)
+  - The **PHIL leaf** of each strategy_flags entry
   - The strategy key itself ONLY when it matches the PHIL
     leaf.  When a strategy key is an *alias* that maps to
     a different PHIL name (e.g. ``wavelength`` ->
     ``autosol.lambda``), the bare alias is NOT added.
     The strategy system translates aliases internally;
     the bare form should never appear on the command line.
+
+  The program's ``ambiguous_bare_parameters`` (phenix.refine:
+  ``labels``) are then taken out of the set, whatever their source
+  (a universal key, a PHIL leaf or a strategy key).
 
   Returns:
     tuple: (allowlist_set_or_None, strategy_flags_dict)
@@ -645,8 +652,10 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
 
     A key=value is looked at only where the key starts an argument
     (after white space, a quote or leading dashes).  A "word=" inside
-    an argument, as in the file path work/foo=options.phil, is left
-    alone.  (The probe-only programs of rule 3 split the command into
+    an unquoted argument, as in the file path work/foo=options.phil,
+    is left alone.  In a quoted path a "word=" that follows a space
+    ("my dir/my opt=a.phil") is still taken as a setting and the path
+    is cut.  (The probe-only programs of rule 3 split the command into
     words themselves, and still drop or cut such a path.)
 
     Args:

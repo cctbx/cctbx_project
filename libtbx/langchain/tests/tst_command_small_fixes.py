@@ -60,6 +60,12 @@ def test_a_file_path_with_an_equals_sign_is_kept():
         cleaned = cp.sanitize_command(command, "phenix.refine")
         assert cleaned == "phenix.refine model.pdb work/a= data.mtz", \
             (command, cleaned)
+    # a "word=" glued to other text without a quote is part of that
+    # argument and is kept (master cut it off: "d.mtz,")
+    for command in ("phenix.refine m.pdb d.mtz,foo=1",
+                    "phenix.refine m.pdb d.mtz:foo=1 nproc=2"):
+        cleaned = cp.sanitize_command(command, "phenix.refine")
+        assert cleaned == command, (command, cleaned)
 
 
 def test_settings_that_start_an_argument_are_cleaned():
@@ -90,13 +96,17 @@ def test_settings_that_start_an_argument_are_cleaned():
              "phenix.refine m.pdb d.mtz xray_data.high_resolution=2.5")):
         cleaned = cp.sanitize_command(command, "phenix.refine")
         assert cleaned == expected, (command, cleaned)
-    # with dashes the setting is found (the dashes are not part of it)
-    for command in ("phenix.refine m.pdb d.mtz --foo=bar nproc=2",
-                    "phenix.refine m.pdb d.mtz -foo=bar nproc=2",
-                    "phenix.refine m.pdb d.mtz --space_group=determination"):
+    # with dashes the setting is found (the dashes are not part of it
+    # and stay, as on master)
+    for command, expected in (
+            ("phenix.refine m.pdb d.mtz --foo=bar nproc=2",
+             "phenix.refine m.pdb d.mtz -- nproc=2"),
+            ("phenix.refine m.pdb d.mtz -foo=bar nproc=2",
+             "phenix.refine m.pdb d.mtz - nproc=2"),
+            ("phenix.refine m.pdb d.mtz --space_group=determination",
+             "phenix.refine m.pdb d.mtz --")):
         cleaned = cp.sanitize_command(command, "phenix.refine")
-        assert "foo" not in cleaned and "space_group" not in cleaned, \
-            (command, cleaned)
+        assert cleaned == expected, (command, cleaned)
 
 
 # ---- 2. a bare labels= for phenix.refine ------------------------------
@@ -242,10 +252,19 @@ def test_other_programs_as_before():
     issues = yaml_tools.validate_yaml_structure(programs, path)
     assert not [message for level, message in issues
                 if "ambiguous_bare_parameters" in message], issues
+    # ... and says so when the entry is not a list of words
+    for wrong in ("labels", ["labels", 3], {"labels": True}):
+        issues = yaml_tools._validate_programs(
+            {"programs": {"phenix.refine": {
+                "description": "x", "ambiguous_bare_parameters": wrong}}})
+        assert [message for level, message in issues
+                if level == "error"
+                and "ambiguous_bare_parameters must be a list" in message], \
+            (wrong, issues)
 
 
 def test_ambiguous_bare_parameters_reads_the_entry():
-    """A list of words, lower case; anything else, or no entry: none."""
+    """A list of words, lower case; one word alone counts; no entry: none."""
     f = cp.ambiguous_bare_parameters
     # not a set the caller could change
     for entry in ({"ambiguous_bare_parameters": ["labels"]},
@@ -253,7 +272,9 @@ def test_ambiguous_bare_parameters_reads_the_entry():
         assert isinstance(f(entry), frozenset), entry
     assert f({"ambiguous_bare_parameters": ["Labels", "x", 3]}) == \
         frozenset(["labels", "x"])
-    assert f({"ambiguous_bare_parameters": "labels"}) == frozenset()
+    assert f({"ambiguous_bare_parameters": {"labels": True}}) == frozenset()
+    # a word written without the list keeps the fix on
+    assert f({"ambiguous_bare_parameters": "Labels"}) == frozenset(["labels"])
     assert f({}) == frozenset()
     assert f(None) == frozenset()
     from knowledge.yaml_loader import get_program

@@ -604,6 +604,13 @@ def _validate_programs(data):
                         issues.append(('warning', "Keyword in '%s' should be a string, got %s" % (
                             prog_name, type(kw).__name__)))
 
+        # Validate ambiguous_bare_parameters: a list of words
+        words = prog_def.get('ambiguous_bare_parameters')
+        if words is not None and not (
+                isinstance(words, list)
+                and all(isinstance(w, str) for w in words)):
+            issues.append(('error', "Program '%s' ambiguous_bare_parameters must be a list of words" % prog_name))
+
         # Check command template
         command = prog_def.get('command', {})
         if command and isinstance(command, dict):
