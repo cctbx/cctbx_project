@@ -1,5 +1,6 @@
 """
-Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
+Small fixes in cctbx.maptbx.segment_and_split_map and in
+cctbx.maptbx.refine_sharpening, which it calls, one test function per
 fix. Each function fails without its fix. Files are written in the current
 folder, under names that start with tst_ssm_small_, and in ./segmented_maps
 only when that is absent (it is then removed); output of an earlier run is
@@ -489,10 +490,32 @@ def tst_magnification_map():
     m_out.data.as_double().as_1d() - m_in.data.as_double().as_1d()))
   assert difference < 1.e-6, "density changed by up to %s" % difference
 
+def tst_resolution_dependent_target_model():
+  """Resolution-dependent sharpening (refine_sharpening.run, as called from
+  segment_and_split_map) with residual_target = model, which has no route,
+  stops with a Sorry that names the targets that can be used."""
+  from libtbx.utils import Sorry, null_out
+  import cctbx.maptbx.segment_and_split_map as ssm
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  params = ssm.master_phil.extract()
+  params.map_modification.residual_target = "model"
+  params.crystal_info.resolution = 3.
+  info = ssm.sharpening_info()
+  info.update_with_params(params = params, solvent_fraction = 0.5)
+  try:
+    refine_sharpening(map_coeffs = None, sharpening_info_obj = info,
+      out = null_out())
+  except Sorry as e:
+    message = str(e)
+  else:
+    message = None
+  assert message is not None and "kurtosis" in message and \
+    "adjusted_sa" in message, message
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
-  tst_magnification_map]
+  tst_magnification_map, tst_resolution_dependent_target_model]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

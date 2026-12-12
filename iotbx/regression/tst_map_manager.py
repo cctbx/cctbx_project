@@ -589,6 +589,57 @@ def test_new_gridding_of_full_map_not_p1():
     assert not mm.is_full_size()
     assert not mm.wrapping()
 
+def test_binary_filter_wrapping():
+  """binary_filter takes the neighbours periodically for a wrapping map, so
+  a slab through the periodic boundary is kept; for a map that does not
+  wrap the outermost layer of grid points is set to zero."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  n = (6, 6, 6)
+  cs = crystal.symmetry((6, 6, 6, 90, 90, 90), "P1")
+  slab = flex.double(flex.grid(n), 0.)
+  for i in (5, 0, 1):  # three planes, across the boundary at i = 0
+    for j in range(n[1]):
+      for k in range(n[2]):
+        slab[i, j, k] = 1.
+  points = [(i, j, k) for i in range(n[0]) for j in range(n[1])
+    for k in range(n[2])]
+  for wrapping in (True, False):
+    mm = map_manager(map_data = slab.deep_copy(), unit_cell_grid = n,
+      unit_cell_crystal_symmetry = cs, wrapping = wrapping)
+    assert mm.wrapping() == wrapping
+    mm.binary_filter(threshold = 0.5)
+    result = mm.map_data()
+    if wrapping:  # periodic: at least 18 of 27 neighbours are 1 in the slab
+      expected = [p for p in points if p[0] in (5, 0, 1)]
+    else:  # border zero; inside, only plane i = 1 has 18 of 27
+      expected = [p for p in points if p[0] == 1 and
+        1 <= p[1] <= n[1] - 2 and 1 <= p[2] <= n[2] - 2]
+    found = [p for p in points if result[p] == 1.]
+    assert found == expected, "wrapping %s: %d points are 1, expected %d" % (
+      wrapping, len(found), len(expected))
+    assert flex.sum(result.as_1d()) == len(expected), wrapping
+  # a non-cubic map with values varying along every axis, against the
+  # mean over the 27 periodic neighbours worked out point by point
+  import random
+  random.seed(17)
+  n = (5, 6, 7)
+  cs = crystal.symmetry((5, 6, 7, 90, 90, 90), "P1")
+  values = flex.double(flex.grid(n), 0.)
+  for p in [(i, j, k) for i in range(n[0]) for j in range(n[1])
+      for k in range(n[2])]:
+    values[p] = random.random()
+  mm = map_manager(map_data = values.deep_copy(), unit_cell_grid = n,
+    unit_cell_crystal_symmetry = cs, wrapping = True)
+  mm.binary_filter(threshold = 0.5)
+  result = mm.map_data()
+  for i in range(n[0]):
+    for j in range(n[1]):
+      for k in range(n[2]):
+        mean = sum(values[(i+a) % n[0], (j+b) % n[1], (k+c) % n[2]]
+          for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1))/27.
+        assert result[i, j, k] == (1. if mean >= 0.5 else 0.), (i, j, k)
+
 if (__name__  ==  '__main__'):
   test_01()
   test_add_shifted_model_to_unshifted_map()
@@ -596,4 +647,5 @@ if (__name__  ==  '__main__'):
   test_03()
   test_gridding_as_list()
   test_new_gridding_of_full_map_not_p1()
+  test_binary_filter_wrapping()
   print ("OK")

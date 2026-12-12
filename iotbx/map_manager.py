@@ -1377,7 +1377,9 @@ class map_manager(map_reader, write_ccp4_map):
   def binary_filter(self, threshold = 0.5):
     '''
       Apply a binary filter to the map (value at pixel i,j,k=1 if average
-      of all 27 pixels within 1 of this one is > threshold, otherwise 0)
+      of all 27 pixels within 1 of this one is >= threshold, otherwise 0)
+      If wrapping is True the neighbours are taken periodically; otherwise
+      the outermost layer of grid points is set to zero.
       Changes and overwrites contents of this map_manager.
     '''
 
@@ -1386,7 +1388,15 @@ class map_manager(map_reader, write_ccp4_map):
     map_data=self.map_data()
 
     from cctbx.maptbx import binary_filter
-    bf=binary_filter(map_data,threshold).result()
+    if self.wrapping():
+      # pad one periodic layer, filter, and cut the padding off again
+      from cctbx import maptbx
+      n = map_data.all()
+      padded = maptbx.copy(map_data, (-1, -1, -1), n).shift_origin()
+      bf = binary_filter(padded, threshold).result()
+      bf = maptbx.copy(bf, (1, 1, 1), n).shift_origin()
+    else:
+      bf=binary_filter(map_data,threshold).result()
     self.set_map_data(map_data = bf)  # replace map data
 
   def randomize(self,

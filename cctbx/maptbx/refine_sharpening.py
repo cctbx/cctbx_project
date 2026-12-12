@@ -2718,60 +2718,6 @@ def get_sharpened_map(ma=None,phases=None,b=None,resolution=None,
   map_data=calculate_map(map_coeffs=new_map_coeffs,n_real=n_real)
   return map_data
 
-def calculate_match(target_sthol2=None,target_scale_factors=None,b=None,resolution=None,d_min_ratio=None,rmsd=None,fraction_complete=None):
-  """Calculate residual between target_scale_factors and those calculated
-   using effective b values sthol2_1 2 and 3"""
-
-  if fraction_complete is None:
-    pass # XXX not implemented for fraction_complete
-
-  if rmsd is None:
-    rmsd=resolution/3.
-    print("Setting rmsd to %5.1f A based on resolution of %5.1f A" %(
-       rmsd,resolution), file=out)
-
-  if rmsd is None:
-    b_eff=None
-  else:
-    b_eff=8*3.14159*rmsd**2
-
-  d_min=d_min_ratio*resolution
-  sthol2_2=0.25/resolution**2
-  sthol2_1=sthol2_2*0.5
-  sthol2_3=0.25/d_min**2
-  b0=0.0
-  b1=b[0]
-  b2=b[1]
-  b3=b[2]
-  b3_use=b3+b2
-
-  resid=0.
-  import math
-  value_list=flex.double()
-  scale_factor_list=flex.double()
-
-  for sthol2,scale_factor in zip(target_sthol2,target_scale_factors):
-    if sthol2 > sthol2_2:
-      value=b2+(sthol2-sthol2_2)*(b3_use-b2)/(sthol2_3-sthol2_2)
-    elif sthol2 > sthol2_1:
-      value=b1+(sthol2-sthol2_1)*(b2-b1)/(sthol2_2-sthol2_1)
-    else:
-      value=b0+(sthol2-0.)*(b1-b0)/(sthol2_1-0.)
-
-    value=math.exp(value)
-    if b_eff is not None:
-      value=value*math.exp(-sthol2*b_eff)
-    value_list.append(value)
-    scale_factor_list.append(scale_factor)
-  mean_value=value_list.min_max_mean().mean
-  mean_scale_factor=scale_factor_list.min_max_mean().mean
-  ratio=mean_scale_factor/mean_value
-  value_list=value_list*ratio
-  delta_list=value_list-scale_factor_list
-  delta_sq_list=delta_list*delta_list
-  resid=delta_sq_list.min_max_mean().mean
-  return resid
-
 def calculate_adjusted_sa(ma,phases,b,
     resolution=None,
     d_min_ratio=None,
@@ -2960,17 +2906,8 @@ class refinery:
         fraction_occupied=self.fraction_occupied,
         wrapping=self.wrapping,n_real=self.n_real)
 
-    elif self.residual_target=='model':
-      resid=calculate_match(target_sthol2=self.target_sthol2,
-        target_scale_factors=self.target_scale_factors,
-        b=b,
-        resolution=self.resolution,
-        d_min_ratio=self.d_min_ratio,
-        emsd=self.rmsd,
-        fraction_complete=self.complete)
-
     else:
-      raise Sorry("residual_target must be kurtosis or adjusted_sa or match_target")
+      raise Sorry("residual_target must be kurtosis or adjusted_sa")
 
     # put in restraint so b[1] is not bigger than b[0]
     if b[1]>b[0]:  resid+=(b[1]-b[0])*restraint_weight
