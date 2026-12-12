@@ -1054,9 +1054,10 @@ def test_autobuild_every_sequence_file_with_capability():
                 if (slot_def or {}).get("multiple_with_capability"):
                     declared.append((name, slot,
                                      slot_def["multiple_with_capability"]))
-    assert sorted(declared) == [
-        (name, "sequence", "merge_sequence_files")
-        for name in sorted(_ONE_SEQUENCE_FILE_PROGRAMS)], declared
+    # (another program or slot may declare a capability too)
+    for name in sorted(_ONE_SEQUENCE_FILE_PROGRAMS):
+        assert (name, "sequence", "merge_sequence_files") in declared, \
+            (name, declared)
     print("  PASSED")
 
 

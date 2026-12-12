@@ -1637,6 +1637,13 @@ class CommandBuilder:
         self._log(context,
           "BUILD: Supplemented %s with %d file(s): %s"
           % (input_name, len(added), ", ".join(added)))
+      if collects_all:
+        # (a file named by the LLM is held to the same rule as one
+        # collected here)
+        plain = self._plain_paths_only(
+          program, input_name, existing_list, context)
+        if len(plain) < len(existing_list):
+          selected_files[input_name] = plain
 
     # POST-SELECTION VALIDATION: Remove redundant half_map if full_map is present
     # Programs like map_to_model only need half-maps when no full map is available.
@@ -1810,12 +1817,55 @@ class CommandBuilder:
     excluded = self._excluded_files(priorities, context)
     chosen = [f for f in chosen if f not in excluded]
     more = self._eligible_files(input_def, priorities, collect, context)
+    keep = self._plain_paths_only(
+      program, input_name, _merge_by_path(chosen, more), context)
+    chosen = [f for f in chosen if f in keep]
+    more = [f for f in more if f in keep]
     merged = _merge_by_path(chosen, more)
     if len(merged) > len(chosen):
       self._log(context, "BUILD: %s: %d file(s) from %s" % (
         input_name, len(merged), collect))
       self._record_selection(input_name, merged, "collect_all_categories")
     return merged or None
+
+  def _plain_paths_only(self, program, input_name, files, context):
+    """
+        Of several files for one slot, those whose path a command line
+        carries whole (read_whole_from_command), as in
+        _expand_capability_slots: another is read in pieces by the graph's
+        validation or by the client.  Each file left out is named to the
+        user once (self.left_out_notes).  When no file has a plain path
+        the files are returned as they are.
+
+        Parameters
+        ----------
+        program : str
+        input_name : str
+            The slot.
+        files : list of str
+        context : CommandContext
+
+        Returns
+        -------
+        list of str
+        """
+    plain = [f for f in files if read_whole_from_command(f)]
+    if not plain:
+      return list(files)
+    for f in files:
+      if f in plain:
+        continue
+      note = (
+        "%s is not given to %s as %s: a command line does not "
+        "carry its path whole (a space, a quote, a \"+\" or "
+        "another such character in the file or folder name). "
+        "Rename it to have it used." % (
+          os.path.basename(f), program, input_name))
+      if note not in self.left_out_notes:
+        self.left_out_notes.append(note)
+        self._log(context, "BUILD: %s left out of %s (path not plain)"
+                  % (os.path.basename(f), input_name))
+    return plain
 
   def _expand_capability_slots(self, program, files, context):
     """
@@ -1842,7 +1892,8 @@ class CommandBuilder:
         context : CommandContext
         """
     self._list_slots = set()
-    self.left_out_notes = []
+    # (left_out_notes is emptied when a build starts: the choice of
+    # files, before this step, adds to it too)
     capabilities = capability_list(context.client_capabilities)
     if not files:
       return

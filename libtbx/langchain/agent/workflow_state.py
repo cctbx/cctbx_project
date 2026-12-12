@@ -17,6 +17,7 @@ The actual workflow logic is defined in:
 from __future__ import absolute_import, division, print_function
 import os
 import re
+import shlex
 import fnmatch
 import logging
 try:
@@ -2078,8 +2079,19 @@ def _program_identity(program, command):
         first word (a file or folder named after a program, anywhere in
         the command's arguments, is not part of it)
     """
-    words = (command or "").split()
-    first = os.path.basename(words[0].replace("\\", "/")) if words else ""
+    command = (command or "").strip().replace("\\", "/")
+    # the first word as a shell reads it: all or part of it can be
+    # quoted ("tool dir/phenix.refine", "bin"/phenix.refine)
+    first = ""
+    if command:
+        try:
+            lexer = shlex.shlex(command, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            first = lexer.get_token() or ""
+        except ValueError:  # a quote that is not closed
+            first = command.split()[0]
+    first = os.path.basename(first)
     return ("%s %s" % (program or "", first)).strip().lower()
 
 

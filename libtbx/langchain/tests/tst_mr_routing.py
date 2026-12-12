@@ -2196,6 +2196,18 @@ def test_program_named_in_a_path_is_not_a_run_of_it():
   assert_equal(_program_identity("Phenix.Refine", "/a b/x.py 1"),
                "phenix.refine a", "the file name of the first word")
   assert_equal(_program_identity(None, ""), "")
+  # a quoted first word (a folder with a space)
+  for quote in ('"', "'"):
+    command = "%stool dir/phenix.voyager.picard%s d.mtz m.pdb" % (quote, quote)
+    assert_equal(_program_identity("", command), "phenix.voyager.picard")
+    assert_equal(flags("", command), picard, command)
+    command = "%sbin%s/phenix.voyager.picard d.mtz m.pdb" % (quote, quote)
+    assert_equal(flags("", command), picard, command)
+  assert_equal(_program_identity("", '"unclosed dir/x.py 1'), '"unclosed')
+  assert_equal(_program_identity("", "phenix.refine a.pdb 'b"),
+               "phenix.refine", "a quote not closed after the first word")
+  assert_equal(_program_identity("", "C:\\bin\\phenix.refine a.pdb"),
+               "phenix.refine")
   # the same through the reading of a session's history
   from agent.workflow_state import _analyze_history
 
@@ -3171,11 +3183,13 @@ def test_thinking_after_picard():
     ta._call_thinking_llm = saved
 
 
-def _picard_build_and_validate(names):
+def _picard_build_and_validate(names, llm_models=(), warnings=None):
   """BUILD and VALIDATE of a picard command for a client that runs
   picard, after xtriage, on files of these names (in this order), with
-  no file chosen by the LLM and no best files.  Returns the file names
-  of the command's words; the command must pass VALIDATE."""
+  no best files and no file chosen by the LLM, or the models named
+  llm_models chosen by it.  Returns the file names of the command's
+  words; the command must pass VALIDATE.  The warnings of the response
+  are added to the list warnings, if given."""
   from agent import graph_nodes as gn
   saved = gn.USE_RULES_SELECTOR
   gn.set_rules_only_mode(True)
@@ -3193,11 +3207,16 @@ def _picard_build_and_validate(names):
       "abort_on_red_flags": False, "abort_on_warnings": False,
       "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
     state = gn.perceive(state)
-    state["intent"] = {"program": PICARD, "strategy": {}, "files": {}}
+    chosen = [f for f in files if os.path.basename(f) in llm_models]
+    state["intent"] = {"program": PICARD, "strategy": {}, "files": (
+      {"model": chosen if len(chosen) > 1 else chosen[0]}
+      if chosen else {})}
     state["workflow_state"] = dict(state["workflow_state"],
                                    valid_programs=[PICARD])
     state = gn.validate(gn.build(state))
     assert_equal(state.get("validation_error"), None, str(names))
+    if warnings is not None:
+      warnings.extend(state.get("warnings") or [])
     return [os.path.basename(w) for w in shlex.split(state["command"])]
   finally:
     shutil.rmtree(d)
@@ -3221,6 +3240,26 @@ def test_picard_search_model_order():
     assert_equal(words[:2], ["phenix.voyager.picard", "native.mtz"])
     assert_equal([w for w in words if w.endswith(".pdb")], expected,
                  str(names))
+
+
+def test_picard_search_model_with_a_name_not_plain_is_left_out():
+  """A further search model whose path a command line does not carry
+  whole (a space, a "+", a quote) is not added to picard's models: the
+  command is valid without it."""
+  for odd in ("component B_processed.pdb", "component+B_processed.pdb",
+              "O'Brien_processed.pdb"):
+    # (also when the LLM names it, alone or with a plain one; the user
+    # is told once)
+    for llm_models in ((), (odd,), (odd, "beta.pdb")):
+      warnings = []
+      words = _picard_build_and_validate(
+        ("native.mtz", "blip.pdb", "beta.pdb", odd),
+        llm_models=llm_models, warnings=warnings)
+      assert_equal(sorted(w for w in words if w.endswith(".pdb")),
+                   ["beta.pdb", "blip.pdb"], (odd, llm_models))
+      assert_equal(len([w for w in warnings if odd in w
+                        and "is not given to" in w]), 1,
+                   (odd, llm_models, warnings))
 
 
 def test_picard_data_is_the_observed_data():

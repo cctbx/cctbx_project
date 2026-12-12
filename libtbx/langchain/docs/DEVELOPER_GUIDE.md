@@ -3519,7 +3519,7 @@ This applies to every kind of change:
 
 | Change type | Safe? | Why |
 |-------------|-------|-----|
-| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge; client never reads it |
+| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge. The client reads one thing from its own copy: which output files replace the input data (`replaces_input_data`, `model_pattern`), when it records a cycle; a change there reaches a user with the client's next update |
 | `workflows.yaml` — reorder steps, change conditions | **Yes** | Server-side workflow; client never reads it |
 | `command_builder.py` — change file selection, dedup logic | **Yes** | Runs on server only; client receives the final command string |
 | `graph_nodes.py` — change planning, validation, guards | **Yes** | Runs on server only |
