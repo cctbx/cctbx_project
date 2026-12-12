@@ -392,9 +392,6 @@ def process_predicted_model(
   p = params.process_predicted_model
   set_defaults(p, pae_matrix = pae_matrix, log = log)
 
-  # initialize variable
-  selection_for_b_factor_filtering_no_chain_id = None
-
   # Determine if input plddt is fractional and get b values
 
   b_value_field = model.get_hierarchy().atoms().extract_b()
@@ -468,25 +465,16 @@ def process_predicted_model(
     sel1 = asc1.selection('(name ca or name P) and (%s) ' %selection_string)
     if p.continuous_chain:  # trim ends only
        restore_true_except_at_ends(sel1)
-    ca_ph = ph.select(sel1)
-    selection_string_2 = get_selection_for_short_segments(ca_ph,None)
 
-    # Apply this selection to full hierarchy
-    asc1 = ph.atom_selection_cache()
-    sel = asc1.selection(selection_string_2)
-    working_ph = ph.select(sel).deep_copy() # XXX for double selection
+    # Take all the atoms of each residue that has its CA/P atom selected
+    sel = get_selection_for_whole_residues(ph, sel1)
 
     if p.minimum_sequential_residues:  #
       # Remove any very short segments
-      asc1 = working_ph.atom_selection_cache()
-      sel1 = asc1.selection('name ca or name P')
-      ca_ph = working_ph.select(sel1)
-      selection_to_remove = get_selection_for_short_segments(ca_ph,
+      sel2, selection_to_remove = get_short_segments_in_selection(ph, sel,
          p.minimum_sequential_residues)
       if selection_to_remove:
         print("Removing short segments: %s" %(selection_to_remove), file = log)
-        asc1 = ph.atom_selection_cache() # original ph
-        sel2 = asc1.selection(selection_to_remove)
         sel = ~ (~sel | sel2)
 
     new_ph = ph.select(sel).deep_copy()
@@ -497,10 +485,6 @@ def process_predicted_model(
      get_selection_string_from_model
     selection_for_b_factor_filtering = get_selection_string_from_model(
       hierarchy = new_ph)
-    if mark_atoms_to_keep_with_occ_one:
-      selection_for_b_factor_filtering_no_chain_id = \
-        get_selection_string_from_model(
-      hierarchy = new_ph, skip_chain_id = True)
     print("\nSelection string for B-factor filtering: %s" %(
       selection_for_b_factor_filtering), file = log)
     keep_all = False
@@ -512,8 +496,6 @@ def process_predicted_model(
            p.b_value_field_is))
       elif p.keep_all_if_no_residues_obtained:
         keep_all = True
-        # every residue is kept: the filtering selection (empty) is not used
-        selection_for_b_factor_filtering_no_chain_id = None
         print("Keeping everything as no residues obtained after filtering",
            file = log)
       else:
@@ -581,8 +563,6 @@ def process_predicted_model(
       model_list = split_model_by_chainid(new_model, chainid_list,
         mark_atoms_to_keep_with_occ_one = mark_atoms_to_keep_with_occ_one,
         full_model = full_model_with_new_b_values,
-        selection_for_b_factor_filtering_no_chain_id =
-          selection_for_b_factor_filtering_no_chain_id
        )
   else:
     model_list = []
@@ -689,6 +669,38 @@ def get_vrms_list(p, model_list, log = sys.stdout):
     vrms_list.append(vrms)
   return vrms_list
 
+def get_selection_for_whole_residues(ph, atom_selection):
+  """
+  Selection of all the atoms of every residue that has at least one atom
+  in atom_selection. Residues are taken one by one (not as ranges of
+  residue numbers), so that residues with insertion codes are selected
+  only if they have an atom in atom_selection themselves.
+
+  Parameters
+  ----------
+  ph : iotbx.pdb.hierarchy.root
+    The hierarchy.
+  atom_selection : scitbx.array_family.flex.bool
+    One value for each atom of ph, in the order of ph.atoms().
+
+  Returns
+  -------
+  scitbx.array_family.flex.bool
+    One value for each atom of ph.
+  """
+  values = []
+  i_start = 0
+  for rg in ph.residue_groups():
+    n_atoms = rg.atoms_size()
+    selected = False
+    for i in range(i_start, i_start + n_atoms):
+      if atom_selection[i]:
+        selected = True
+    values.extend([selected] * n_atoms)
+    i_start += n_atoms
+  assert i_start == atom_selection.size()
+  return flex.bool(values)
+
 def get_selection_for_short_segments(ph, minimum_sequential_residues):
   chain_dict = {}
   for model in ph.models():
@@ -710,6 +722,65 @@ def get_selection_for_short_segments(ph, minimum_sequential_residues):
   selection_string = " or ".join(selections)
   return selection_string
 
+def get_short_segments_in_selection(ph, selection,
+    minimum_sequential_residues):
+  """
+  Find the segments of selected residues that are shorter than
+  minimum_sequential_residues. A segment is a run of selected residues
+  that follow each other in a chain of ph: each has a residue number one
+  more than the residue before it, or the same number (another insertion
+  code). A residue that is not selected ends a segment.
+
+  Parameters
+  ----------
+  ph : iotbx.pdb.hierarchy.root
+    The hierarchy.
+  selection : scitbx.array_family.flex.bool
+    One value for each atom of ph, with whole residues selected.
+  minimum_sequential_residues : int
+    Segments with fewer residues than this are found.
+
+  Returns
+  -------
+  scitbx.array_family.flex.bool
+    Selection of the atoms of the short segments.
+  str
+    The short segments as text, for the log (empty if there are none).
+  """
+  values = [False] * selection.size()
+  texts = []
+  i_start = 0
+  for model in ph.models():
+    for chain in model.chains():
+      segments = [] # each: list of (residue group, first atom, atom count)
+      previous_rg = None # previous residue, if it is selected
+      for rg in chain.residue_groups():
+        n_atoms = rg.atoms_size()
+        if selection[i_start]:
+          continues = False
+          if previous_rg is not None:
+            difference = rg.resseq_as_int() - previous_rg.resseq_as_int()
+            if difference == 1 or difference == 0:
+              continues = True
+          if continues:
+            segments[-1].append((rg, i_start, n_atoms))
+          else:
+            segments.append([(rg, i_start, n_atoms)])
+          previous_rg = rg
+        else:
+          previous_rg = None
+        i_start += n_atoms
+      for segment in segments:
+        if len(segment) < minimum_sequential_residues:
+          for rg, i_first, n_atoms in segment:
+            for i in range(i_first, i_first + n_atoms):
+              values[i] = True
+          texts.append("(chain '%s' and resid %s:%s)" %(
+            chain.id, segment[0][0].resid().strip(),
+            segment[-1][0].resid().strip()))
+  assert i_start == selection.size()
+  return flex.bool(values), " or ".join(texts)
+
 
 
 
@@ -721,6 +792,10 @@ def split_model_by_chainid(m, chainid_list,
    Split a model into pieces based on chainid
    Optionally write out everything for each model, using
       occupancy=0 to mark everything that is not select3ed
+   Residues of full_model are matched to those of a piece by residue
+      number and insertion code.
+   selection_for_b_factor_filtering_no_chain_id is not used (the residues
+      of m are those kept by filtering); it is accepted for existing callers.
   """
   split_model_list = []
   for chainid in chainid_list:
@@ -733,23 +808,19 @@ def split_model_by_chainid(m, chainid_list,
     else:  # for Voyager, mark unused with zero occupancies
       # Start with full model
       m1a = m.select(sel)
-      from mmtbx.secondary_structure.find_ss_from_ca import \
-         get_selection_string_from_model
-      selection_for_working = get_selection_string_from_model(model = m1a,
-        skip_chain_id = True)
-      if selection_for_b_factor_filtering_no_chain_id is None:
-        # no filtering selection (filtering off, or everything kept after
-        #  it kept nothing): every atom of this domain is marked
-        full_selection = selection_for_working
-      else:
-        full_selection = "(%s) and (%s)" %(
-          selection_for_b_factor_filtering_no_chain_id,
-           selection_for_working)
+      # The residues of this domain, by number and insertion code (the
+      #  chain ID in m is the domain, so it is not used). They are residues
+      #  that were kept by any filtering, as m is the filtered model.
+      resids_in_domain = set()
+      for rg in m1a.get_hierarchy().residue_groups():
+        resids_in_domain.add(rg.resid())
 
       m1 = full_model.deep_copy()
       ph1 = m1.get_hierarchy()
-      asc1 = ph1.atom_selection_cache()
-      sel1 = asc1.selection(full_selection)
+      values = []
+      for rg in ph1.residue_groups():
+        values.extend([rg.resid() in resids_in_domain] * rg.atoms_size())
+      sel1 = flex.bool(values)
 
       atoms = ph1.atoms()
       occupancies = atoms.extract_occ()
