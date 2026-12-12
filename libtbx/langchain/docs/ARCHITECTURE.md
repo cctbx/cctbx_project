@@ -180,7 +180,7 @@ for file scanning (`_record_command_result`, `_track_output_files`) while keepin
 
 #### command_postprocessor.py
 Server-safe command transforms called by the BUILD node (new in v112.66):
-- `sanitize_command()` — Rules A–D: strip placeholders, blacklisted params, hallucinated cross-program params, bare unscoped params. Rule B2 (v112.72): validates `space_group=` values and strips non-space-group words. Rule B3 (v120): strips an LLM-authored `unit_cell=`/`space_group=` that conflicts with the reflection file's own crystal symmetry.
+- `sanitize_command()` — Rules A–D: strip placeholders, blacklisted params, hallucinated cross-program params, bare unscoped params. Rule B2 (v112.72): validates `space_group=` values and strips non-space-group words. Rule B3 (v120): strips an LLM-authored `unit_cell=`/`space_group=` that conflicts with the reflection file's own crystal symmetry. A key=value is examined only where the key starts an argument, so a file path such as `work/foo=options.phil` is kept whole (not for the probe-only programs, which are cleaned word by word).
 - `inject_user_params()` — append user key=value params missing from command (scope-matched for dotted keys, strategy_flags-validated for bare keys)
 - `inject_crystal_symmetry()` — append unit_cell/space_group from directives (validates with `_is_valid_space_group()`; v120: skips injecting a directive cell/space group that conflicts with the reflection file's crystal symmetry)
 - `inject_program_defaults()` — append defaults from programs.yaml if missing (safety net)

@@ -2380,6 +2380,16 @@ def main():
                        "tst_obs_labels_auto_fill",
                        False, 0))
 
+    # --- Small command faults (file path with "=", bare labels for refine) ---
+    try:
+        from tests.tst_command_small_fixes import run_all_tests as run_command_small_fixes_tests
+        success, elapsed = run_test_module(
+            "tst_command_small_fixes", run_command_small_fixes_tests, args.verbose)
+        results.append(("command small fixes", "tst_command_small_fixes", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_command_small_fixes: {e}")
+        results.append(("command small fixes", "tst_command_small_fixes", False, 0))
+
     # --- R-free-flags-missing auto-recovery (force_retry) ---
     try:
         from tests.tst_rfree_flags_missing import run_all_tests as run_rfree_missing_tests

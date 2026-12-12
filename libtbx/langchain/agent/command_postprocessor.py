@@ -613,6 +613,12 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
       3. All key=value tokens from probe-only programs
       4. Hallucinated cross-program params (strategy_flags allowlist)
 
+    A key=value is looked at only where the key starts an argument
+    (after white space, a quote or leading dashes).  A "word=" inside
+    an argument, as in the file path work/foo=options.phil, is left
+    alone.  (The probe-only programs of rule 3 split the command into
+    words themselves, and still drop or cut such a path.)
+
     Args:
         command:           Raw command string from the LLM
         program_name:      Program name (derived from command if not supplied)
@@ -712,11 +718,18 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
       _sani_data_uc, _sani_data_sg = _read_data_cell_and_sg(_refl, log=log)
 
   # ── 3. Generic sanitization loop ──────────────────────────────────
+  # A setting's name starts an argument: it follows white space, a quote
+  # or one or two dashes that do (--name=value), or starts the command.
+  # A name= inside a word is not a setting (the file argument
+  # work/foo=options.phil was cut to work/).
+  _KEY_START = r'(?:(?<![^\s"\'])|(?<=[\s"\']-)|(?<=[\s"\']--))'
   _ALL_KV_RE = re.compile(
-    r'\s*([\w.]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s]+)'
+    r'\s*' + _KEY_START +
+    r'([\w.]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s]+)'
   )
   _SG_NOT_WORD_RE = re.compile(
-    r'\s*[\w.]*(?:space_group|unit_cell)[\w.]*\s*=\s*Not\s+\w+',
+    r'\s*' + _KEY_START +
+    r'[\w.]*(?:space_group|unit_cell)[\w.]*\s*=\s*Not\s+\w+',
     re.IGNORECASE
   )
 
