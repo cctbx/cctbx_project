@@ -7,6 +7,9 @@ Two tiers:
     torsion modes, plus the option-parsing helpers and (when xtb is found) the
     assembled command line.
 
+  * exercise_run_cmd -- no xtb binary needed. run_cmd runs a stand-in for
+    xtb, to check the stack limit, the log and the exit status it reports.
+
   * exercise_run -- needs a working xtb (located via xtb_manager.get_exe(), i.e.
     the build's bin dir or $PHENIX_XTB). Runs a tiny constrained optimisation, a
     single-point gradient and a torsion-constrained optimisation, and checks the
@@ -15,11 +18,13 @@ Two tiers:
 from __future__ import absolute_import, division, print_function
 import os
 import shutil
+import sys
 import tempfile
 
 import iotbx.pdb
 from cctbx import geometry_restraints
 from libtbx.test_utils import approx_equal
+from libtbx.utils import Sorry
 
 from mmtbx.geometry_restraints import xtb_manager
 
@@ -150,6 +155,52 @@ def exercise_input_generation():
   print('  input generation OK')
 
 
+# A stand-in for xtb: reports its stack limits and library path, writes to
+# stderr and fails
+STAND_IN = """\
+import os, sys
+try:
+  import resource
+  print('stack', *resource.getrlimit(resource.RLIMIT_STACK))
+except ImportError:  # Windows
+  pass
+for name in ('DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH'):
+  print(name, os.environ.get(name, ''))
+sys.stderr.write('to stderr\\n')
+sys.exit(3)
+"""
+
+
+def exercise_run_cmd():
+  """No xtb needed: run_cmd runs a stand-in for it. xtb needs a big
+  main-thread stack, so the soft stack limit is raised to the hard one; its
+  stderr goes to the log too; a failed run's message gives its exit status."""
+  m = make_manager(WATER_PDB, [0, 1, 1], 'tst_xtb_cmd')
+  with open('stand_in.py', 'w') as f:
+    f.write(STAND_IN)
+  m.get_cmd = lambda **kw: '"%s" stand_in.py' % sys.executable
+  try:
+    m.run_cmd()
+  except Sorry as e:
+    message = str(e)
+  else:
+    raise AssertionError('a failed run must raise Sorry')
+  assert 'exit status 3' in message, message
+  with open(m.get_log_filename()) as f:
+    lines = f.read().splitlines()
+  assert 'to stderr' in lines, lines
+  if sys.platform != 'win32':
+    soft, hard = [l.split()[1:] for l in lines if l.startswith('stack ')][0]
+    assert soft == hard, (soft, hard)    # macOS: 8 MB of 64 by default
+  if sys.platform == 'darwin':           # the library path still reaches xtb
+    seen = dict(l.split(' ', 1) for l in lines if l.startswith('DYLD_'))
+    name = [n for n in ('DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH')
+            if n in os.environ]
+    if name:
+      assert seen[name[0]] == os.environ[name[0]], (name, seen)
+  print('  run_cmd OK')
+
+
 def exercise_run():
   """Needs a working xtb. Runs tiny calculations and checks the parsers."""
   # --- constrained optimisation (donor O frozen, both H free) ---
@@ -205,6 +256,14 @@ def exercise_run():
 
 def run():
   exercise_input_generation()
+  cwd = os.getcwd()
+  tmp = tempfile.mkdtemp(prefix='tst_xtb_cmd_')
+  os.chdir(tmp)
+  try:
+    exercise_run_cmd()
+  finally:
+    os.chdir(cwd)
+    shutil.rmtree(tmp, ignore_errors=True)
   if xtb_manager.get_exe():
     cwd = os.getcwd()
     tmp = tempfile.mkdtemp(prefix='tst_xtb_')
