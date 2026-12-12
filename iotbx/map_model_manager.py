@@ -8159,7 +8159,7 @@ class map_model_manager(object):
 
     w1.as_1d().set_selected(ss_neg, 0.5) # just average if overlap
     w2 = 1 - w1
-    map_data = (w1 * just_below_dmin) + (w2 * just_above_dmin)
+    map_data = (w1 * just_above_dmin) + (w2 * just_below_dmin)
 
     if smooth_at_end:
       # Finally, smooth the local resolution map

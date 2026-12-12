@@ -1639,7 +1639,9 @@ class extract_box_around_model_and_map(object):
     self.crystal_symmetry = soo.crystal_symmetry
     self.shift_cart = soo.shift_cart
     xray_structure_selected = soo.xray_structure.deep_copy_scatterers()
-    cushion = flex.double(cs.unit_cell().fractionalize((box_cushion,)*3))
+    # cushion as a fraction of each axis (perpendicular width; skew cells)
+    cushion = flex.double([box_cushion * r for r in
+      cs.unit_cell().reciprocal_parameters()[:3]])
 
     self.pdb_outside_box_msg=""
     frac_min = xray_structure_selected.sites_frac().min()
