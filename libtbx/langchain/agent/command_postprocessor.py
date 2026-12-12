@@ -510,10 +510,136 @@ def _value_is_filepath(val):
   return ext in _FILE_EXTS
 
 
+def _value_is_file_and_labels(val):
+  """Return True if *val* is a file name followed by array labels.
+
+  Parameters
+  ----------
+  val : str
+    The right-hand side of a key=value argument.
+
+  Returns
+  -------
+  bool
+    True for the form in which phenix.refine lists the arrays of a
+    data file, <file>.<extension>:<labels> (/work/data.mtz:IOBS,
+    data.mtz:IOBS,SIGIOBS); False for a file name (data.mtz,
+    /work/model.pdb, C:\\data\\x.mtz) and for labels alone.
+  """
+  v = val.strip().strip('"').strip("'")
+  return re.search(r'\.[A-Za-z0-9_]+:[^/\\:]+$', v) is not None
+
+
+def _argument_spans(text):
+  """Where the arguments of a command line start and end.
+
+  The line is divided as a shell divides it: at a space, tab or
+  line end that is not inside single or double quotes and not after
+  a backslash.
+
+  Parameters
+  ----------
+  text : str
+    A command line.
+
+  Returns
+  -------
+  set of (int, int)
+    (start, end) of each argument in *text*, quotes included; empty
+    when a quote is not closed or the line ends in a backslash.
+  """
+  spans = set()
+  start = None
+  quote = None
+  i = 0
+  n = len(text)
+  while i < n:
+    c = text[i]
+    if quote:
+      if c == quote:
+        quote = None
+      elif c == '\\' and quote == '"':
+        i += 1
+    elif c in ' \t\r\n':
+      if start is not None:
+        spans.add((start, i))
+        start = None
+    else:
+      if start is None:
+        start = i
+      if c in '"\'':
+        quote = c
+      elif c == '\\':
+        i += 1
+    i += 1
+  if quote or i > n:
+    return set()
+  if start is not None:
+    spans.add((start, n))
+  return spans
+
+
 def _is_placeholder_value(val):
   """Return True if val is a known extraction-failure placeholder."""
   v = val.strip().strip('"').strip("'").lower()
   return any(p in v for p in _PLACEHOLDER_PATTERNS)
+
+
+def ambiguous_bare_parameters(program_def):
+  """
+  The words that are ambiguous for a program when given without a
+  scope (bare ``name=value``).
+
+  Parameters
+  ----------
+  program_def : dict or None
+    The program's entry in programs.yaml.
+
+  Returns
+  -------
+  frozenset of str
+    ambiguous_bare_parameters of the entry, lower case
+    (phenix.refine: "labels"); empty when there is none.  The entry
+    is a list of words (yaml_tools reports any other form); here a
+    single word written without the list is taken as that word, and
+    anything else that is not a word is passed over.
+  """
+  if not isinstance(program_def, dict):
+    return frozenset()
+  words = program_def.get('ambiguous_bare_parameters')
+  if isinstance(words, str):
+    words = (words,)
+  if not isinstance(words, (list, tuple)):
+    return frozenset()
+  return frozenset(w.lower() for w in words if isinstance(w, str))
+
+
+def _ambiguous_words(program_name):
+  """The ambiguous_bare_parameters of a program, by its name.
+
+  Parameters
+  ----------
+  program_name : str or None
+    The program, e.g. "phenix.refine".
+
+  Returns
+  -------
+  frozenset of str
+    As ambiguous_bare_parameters; empty when the program is not
+    known or its entry cannot be read.
+  """
+  if not program_name:
+    return frozenset()
+  try:
+    try:
+      from libtbx.langchain.knowledge.yaml_loader \
+        import get_program as _get_prog
+    except ImportError:
+      from knowledge.yaml_loader \
+        import get_program as _get_prog
+    return ambiguous_bare_parameters(_get_prog(program_name))
+  except Exception:
+    return frozenset()
 
 
 def _load_prog_allowlist(program_name):
@@ -530,6 +656,11 @@ def _load_prog_allowlist(program_name):
     ``autosol.lambda``), the bare alias is NOT added.
     The strategy system translates aliases internally;
     the bare form should never appear on the command line.
+
+  The program's ``ambiguous_bare_parameters`` (phenix.refine:
+  ``labels``) are then taken out of the set, whatever their source
+  (a universal key, a literal key of the command template, a PHIL
+  leaf or a strategy key).
 
   Returns:
     tuple: (allowlist_set_or_None, strategy_flags_dict)
@@ -597,6 +728,10 @@ def _load_prog_allowlist(program_name):
             allowlist.add(sfkey.lower())
         else:
           allowlist.add(sfkey.lower())
+      # A word that is ambiguous without a scope is never a valid bare
+      # parameter, also when it is the last word of a flag (refine's
+      # obs_labels writes xray_data.labels).
+      allowlist -= ambiguous_bare_parameters(prog_def)
       return allowlist, strategy_flags
   except Exception:
     pass
@@ -612,6 +747,15 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
       2. Parameters blacklisted by session (bad_inject_params)
       3. All key=value tokens from probe-only programs
       4. Hallucinated cross-program params (strategy_flags allowlist)
+
+    A key=value is looked at only where the key starts an argument
+    (after white space, a quote or leading dashes).  A "word=" inside
+    an argument, quoted or not, as in the file path
+    work/foo=options.phil, is left alone.  Inside quotes a "word="
+    right after a space or an apostrophe ("my dir/my opt=a.phil") is
+    still taken as a setting and the path is cut.  (The probe-only
+    programs of rule 3 split the command into words themselves, and
+    still drop or cut such a path.)
 
     Args:
         command:           Raw command string from the LLM
@@ -694,6 +838,7 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
 
   # ── 2. Load strategy_flags allowlist ───────────────────────────────
   prog_allowlist, strategy_flags = _load_prog_allowlist(program_name)
+  ambiguous_words = _ambiguous_words(program_name)
 
   # ── 2b. Data-consistency pre-read (v120.x) ─────────────────────────
   # If the command already carries a unit_cell= / space_group= that the LLM
@@ -712,11 +857,18 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
       _sani_data_uc, _sani_data_sg = _read_data_cell_and_sg(_refl, log=log)
 
   # ── 3. Generic sanitization loop ──────────────────────────────────
+  # A setting's name starts an argument: it follows white space, a quote
+  # or one or two dashes that do (--name=value), or starts the command.
+  # A name= inside a word is not a setting (the file argument
+  # work/foo=options.phil was cut to work/).
+  _KEY_START = r'(?:(?<![^\s"\'])|(?<=[\s"\']-)|(?<=[\s"\']--))'
   _ALL_KV_RE = re.compile(
-    r'\s*([\w.]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s]+)'
+    r'\s*' + _KEY_START +
+    r'([\w.]+)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s]+)'
   )
   _SG_NOT_WORD_RE = re.compile(
-    r'\s*[\w.]*(?:space_group|unit_cell)[\w.]*\s*=\s*Not\s+\w+',
+    r'\s*' + _KEY_START +
+    r'[\w.]*(?:space_group|unit_cell)[\w.]*\s*=\s*Not\s+\w+',
     re.IGNORECASE
   )
 
@@ -814,10 +966,28 @@ def sanitize_command(command, program_name=None, bad_inject_params=None,
       # (containing dots, e.g. xray_data.r_free_flags.generate)
       # are kept — they go through PHIL validation downstream.
       # File-path values (model=/path/to/file.pdb) are also kept.
+      # A word that is ambiguous without a scope is removed as well
+      # when its value is a file name followed by array labels
+      # (labels=/work/data.mtz:IOBS): that is a setting, not the
+      # name of a file, and the program stops on the bare word.
+      # This holds only where word=value is a whole argument of
+      # the command; as part of another argument (a quoted
+      # argument, the text of another setting's value) the form is
+      # left as it is.
       if (not _strip and prog_allowlist is not None and
           len(strategy_flags) > 0 and '.' not in key_full):
         bare = key_full.lower()
-        if bare not in prog_allowlist and not _value_is_filepath(val):
+        if bare in ambiguous_words and (
+            not _value_is_filepath(val) or (
+              _value_is_file_and_labels(val)
+              and (m.start(1), m.start() + len(token.rstrip()))
+              in _argument_spans(sanitized))):
+          _strip = True
+          if log:
+            log("  [sanitize_command] removed bare param %r from "
+              "%s (ambiguous without a scope)"
+              % (token.strip(), program_name))
+        elif bare not in prog_allowlist and not _value_is_filepath(val):
           _strip = True
           if log:
             log("  [sanitize_command] removed bare param %r from "
@@ -936,6 +1106,7 @@ def inject_user_params(command, user_advice, program_name='',
   # inject_user_params re-adds params that sanitize_command (Rule D)
   # just stripped — e.g. d_min=2.5 or elements=Se.
   prog_allowlist, _sf = _load_prog_allowlist(program_name)
+  ambiguous_words = _ambiguous_words(program_name)
 
   # Build alias map: strategy-flag key → PHIL flag leaf in the command.
   # E.g., autosol's strategy_flags maps wavelength → autosol.lambda={value},
@@ -977,6 +1148,9 @@ def inject_user_params(command, user_advice, program_name='',
       # Bare (undotted) key: only inject if in strategy_flags allowlist
       # (mirrors Rule D in sanitize_command)
       if prog_allowlist is not None and len(_sf) > 0:
+        if key.lower() in ambiguous_words:
+          skipped.append('%s (bare, ambiguous without a scope)' % key)
+          continue
         if key.lower() not in prog_allowlist:
           skipped.append('%s (bare, not in strategy_flags)' % key)
           continue

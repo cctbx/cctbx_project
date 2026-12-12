@@ -31,6 +31,8 @@ import os
 import re
 
 # Import YAML loader
+from libtbx.langchain.agent.command_postprocessor import (
+    ambiguous_bare_parameters)
 from libtbx.langchain.knowledge.yaml_loader import (
     get_program,
     get_all_programs,
@@ -763,6 +765,16 @@ class ProgramRegistry:
                         log("STRICT: Skipping '%s' for %s "
                             "(strict_strategy_flags=true, "
                             "only defined flags allowed)"
+                            % (key, program_name))
+                        continue
+                    # A word that is ambiguous without a scope ("labels"
+                    # for phenix.refine; ambiguous_bare_parameters in
+                    # programs.yaml) is not passed on.  Post-processing
+                    # would remove it too; here it is logged and never
+                    # written, also for a caller that does not post-process.
+                    if str(key).lower() in ambiguous_bare_parameters(prog):
+                        log("AMBIGUOUS: Skipping '%s' for %s (ambiguous "
+                            "without a scope)"
                             % (key, program_name))
                         continue
                     # Allow known short PHIL names (nproc, twin_law, etc.) that

@@ -406,6 +406,7 @@ def _validate_programs(data):
         'gui_app_id',           # wxGUI2 app_id for project History (fallback)
         'gui_app_id_cryoem',    # Cryo-EM variant app_id (if different from gui_app_id)
         'stop_directive_patterns',  # Regex patterns for stop-condition parsing
+        'ambiguous_bare_parameters',  # Words ambiguous without a scope
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs
@@ -602,6 +603,13 @@ def _validate_programs(data):
                     if not isinstance(kw, str):
                         issues.append(('warning', "Keyword in '%s' should be a string, got %s" % (
                             prog_name, type(kw).__name__)))
+
+        # Validate ambiguous_bare_parameters: a list of words
+        words = prog_def.get('ambiguous_bare_parameters')
+        if words is not None and not (
+                isinstance(words, list)
+                and all(isinstance(w, str) for w in words)):
+            issues.append(('error', "Program '%s' ambiguous_bare_parameters must be a list of words" % prog_name))
 
         # Check command template
         command = prog_def.get('command', {})
