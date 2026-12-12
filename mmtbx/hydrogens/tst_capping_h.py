@@ -12,6 +12,8 @@ from six.moves import cStringIO as StringIO
 from scitbx import matrix
 from scitbx.array_family import flex
 from mmtbx.hydrogens import capping
+from mmtbx.regression.formal_charges_utils import pdb_cys_symmetry
+from mmtbx.regression.formal_charges_utils import pdb_act_special
 from mmtbx.hydrogens import tst_capping as fixtures
 
 def test_origin_id():
@@ -435,6 +437,111 @@ def test_find_with_bond_table_equals_without():
   assert ([(x.i_seq, x.parent_i_seq, x.coordination) for x in a.records] ==
           [(x.i_seq, x.parent_i_seq, x.coordination) for x in b.records])
 
+def test_bond_table_covalent_and_caps():
+  """
+  bond_table(covalent_only=True) keeps cap bonds, an edit at 1.43 A and
+  an acetate C-O on a special position, and drops an edit at 2.9 A, H
+  bond restraints (secondary structure, solvent network) and SG-SG bonds
+  to a symmetry copy (one CYS or two), which it counts in symmetry_bonds,
+  not bond edits to a symmetry copy that are an H bond or a metal bond;
+  without covalent_only the H bonds and SG-SG bonds are in. An atom of an
+  element without a covalent radius is at bonding distance at any
+  distance.
+  """
+  from cctbx import geometry_restraints
+  from cctbx.geometry_restraints.linking_class import linking_class
+  m, result = processed(fixtures.pdb_arg)
+  bonds, angles = cap_proxies(m)
+  assert len(bonds) == 1
+  table = capping.bond_table(m, covalent_only=True)
+  i, j = bonds[0].i_seqs
+  assert j in table[i] and i in table[j], table
+  names = dict(((a.parent().parent().resseq.strip(), a.name.strip()),
+                a.i_seq) for a in m.get_hierarchy().atoms())
+  o, og = names[('3', 'O')], names[('4', 'OG')]
+  for origin in ('hydrogen bonds', 'solvent network'):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=2.9, weight=1,
+      origin_id=linking_class().get_origin_id(origin))
+    m.get_restraints_manager().geometry.add_new_hbond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert og not in table[o], (origin, table[o])
+    assert og in capping.bond_table(m)[o], origin
+  for distance, bonded in ((2.9, False), (1.43, True)):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=distance, weight=1,
+      origin_id=linking_class().get_origin_id('edits'))
+    m.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert (og in table[o]) == bonded, (distance, table[o])
+  lines = pdb_cys_symmetry.splitlines()
+  two_cys = [lines[0]]
+  for chain, d in (("A", 2), ("B", -2)):
+    for l in lines[1:]:
+      two_cys.append(l[:21] + chain + l[22:30] + "%8.3f" % (float(l[30:38]) + d)
+                     + l[38:46] + "%8.3f" % (float(l[46:54]) + d) + l[54:])
+  two_cys = "\n".join(two_cys) + "\n"
+  for text, (a, b), bonded, copies in (
+      (pdb_cys_symmetry, ("ASG", "ASG"), False, ["ASG"]),
+      (two_cys, ("ASG", "BSG"), False, ["ASG", "BSG"]),
+      (pdb_act_special, ("AC", "AO"), True, [])):
+    m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+      lines=text.splitlines(), source_info=None), log=null_out())
+    m.process(make_restraints=True)
+    names = dict((atom.parent().parent().parent().id + atom.name.strip(),
+                  atom.i_seq) for atom in m.get_hierarchy().atoms())
+    i, j = names[a], names[b]
+    symmetry_bonds = {}
+    table = capping.bond_table(m, covalent_only=True,
+                               symmetry_bonds=symmetry_bonds)
+    assert (j in table.get(i, set())) == bonded, (text[:40], table.get(i))
+    assert symmetry_bonds == dict((names[n], 1) for n in copies), \
+      (text[:40], symmetry_bonds)
+    assert j in capping.bond_table(m)[i], text[:40]
+  from iotbx import phil
+  text = ("CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1\n"
+    "HETATM    1  O   HOH A   1       1.000   5.000   5.000  1.00 20.00"
+    "           O\n"
+    "HETATM    2  O   HOH A   2      28.100   5.000   5.000  1.00 20.00"
+    "           O\n"
+    "HETATM    3 ZN    ZN B   3     -26.950   5.000   5.000  1.00 20.00"
+    "          ZN\n")
+  edits = """geometry_restraints.edits {
+    bond {
+      atom_selection_1 = resseq 2
+      atom_selection_2 = resseq 1
+      symmetry_operation = x+1,y,z
+      distance_ideal = 2.9
+      sigma = 0.1
+    }
+    bond {
+      atom_selection_1 = resseq 3
+      atom_selection_2 = resseq 1
+      symmetry_operation = x-1,y,z
+      distance_ideal = 2.05
+      sigma = 0.05
+    }
+  }"""
+  params = mmtbx.model.manager.get_default_pdb_interpretation_scope().fetch(
+    phil.parse(edits)).extract()
+  m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+    lines=text.splitlines(), source_info=None), log=null_out())
+  m.process(make_restraints=True, pdb_interpretation_params=params)
+  symmetry_bonds = {}
+  capping.bond_table(m, covalent_only=True, symmetry_bonds=symmetry_bonds)
+  assert symmetry_bonds == {}, symmetry_bonds
+  atoms = iotbx.pdb.input(lines=pdb_act_special.replace(
+    "           C", "           X").splitlines(),
+    source_info=None).construct_hierarchy().atoms()
+  names = [atom.name.strip() for atom in atoms]
+  o, oxt = names.index("O"), names.index("OXT")
+  assert capping._at_bonding_distance(atoms, names.index("C"), o, 99.)
+  assert not capping._at_bonding_distance(atoms, o, oxt, 99.)
+
 def test_process_capped_model():
   m, result = processed(fixtures.pdb_arg)      # default stop_for_unknowns
   bonds, angles = cap_proxies(m)
@@ -745,6 +852,7 @@ def run():
   test_star_alias_not_a_cap()
   test_hook_acts_on_unattached_only()
   test_find_with_bond_table_equals_without()
+  test_bond_table_covalent_and_caps()
   test_process_capped_model()
   test_process_lys_angles()
   test_process_two_caps_on_one_parent()
