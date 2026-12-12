@@ -1448,6 +1448,20 @@ def _residue_atom(atom):
   # one atom whatever its altloc copy: (residue_group, name)
   return (atom.parent().parent().memory_id(), atom.name)
 
+def _alkoxide_metal_link(proxy, elements, misc):
+  '''
+  Whether a bond proxy is an automatic link (origin misc, "Misc. bond") of an
+  O to a metal of ALKOXIDE_METAL_ELEMENTS. pdb_interpretation labels the bond
+  so, not as metal coordination, when the metal sits in a residue of several
+  atoms (vanadate, FeMo-co) or in a one-atom residue with altlocs, or is a
+  Ti, Zr or Hf ion; the H on that O is left to the metal rules.
+  '''
+  if proxy.origin_id != misc: return False
+  if isinstance(proxy, ext.bond_simple_proxy): i, j = proxy.i_seqs
+  else: i, j = proxy.i_seq, proxy.j_seq
+  pair = set(elements[k].strip().upper() for k in (i, j))
+  return 'O' in pair and bool(pair & ALKOXIDE_METAL_ELEMENTS)
+
 def _one_heavy_neighbour(atoms, heavy, i_x, h):
   '''
   The non-metal heavy neighbour of atom i_x in the conformer of H h if there
@@ -5896,6 +5910,9 @@ class place_hydrogens():
     Heavy neighbours are counted by residue group and atom name: a blank O
     bonded to the same atom in two conformers (TYR OH shared, CZ A/B) is a
     hydroxyl, not an ether, and keeps one H per conformer.
+    A metal neighbour by metal coordination, or by an automatic link of an O
+    to Ti, Zr, Hf, V, Mo or W (_alkoxide_metal_link()), does not count: such
+    an O is left to the metal rules.
     '''
     grm = self.model.get_restraints_manager().geometry
     bps, asu = grm.get_all_bond_proxies(
@@ -5903,12 +5920,15 @@ class place_hydrogens():
     atoms = self.model.get_hierarchy().atoms()
     elements = atoms.extract_element()
     is_h = lambda i: elements[i].strip() in ('H', 'D')
-    # metal coordination is not an ester bond (A4: O-H on a metal keeps its H)
+    # metal coordination is not an ester bond (A4: O-H on a metal keeps its
+    # H), nor is an automatic link of an O to Ti, Zr, Hf, V, Mo or W
     metal = linking_class().get_origin_id('metal coordination')
+    misc = linking_class().get_origin_id('Misc. bond')
     # one pass over the bonds, keeping only what O, S and P carry
     h_on, heavy_on = {}, {}
     for proxy in list(bps) + list(asu):
       if proxy.origin_id == metal: continue
+      if _alkoxide_metal_link(proxy, elements, misc): continue
       if   isinstance(proxy, ext.bond_simple_proxy): i,j = proxy.i_seqs
       elif isinstance(proxy, ext.bond_asu_proxy):    i,j = proxy.i_seq, proxy.j_seq
       else: continue
@@ -7936,6 +7956,9 @@ class place_hydrogens():
     An exception are HD1 and HE2 of HIS. The mover functionality in reduce will
     take care of those.
 
+    Metal coordination, and an automatic link of an O to Ti, Zr, Hf, V, Mo or
+    W (_alkoxide_metal_link()), are left to the metal rules.
+
     TODO: Could restraints manager have a list of links with relevant information?
           Then we don't have to loop through all proxies here.
     """
@@ -7952,8 +7975,13 @@ class place_hydrogens():
     # Metal coordination is decided elsewhere (A4): thiols and selenols by
     # exclude_H_on_metal_thiolates(), acids by exclude_H_on_metal_acids(),
     # other H on metal-bound atoms stay. It neither marks a link nor counts
-    # as a bond here.
+    # as a bond here, and neither does an automatic link of an O to Ti, Zr,
+    # Hf, V, Mo or W (_alkoxide_metal_link()).
     metal = origin_ids['metal coordination']
+    misc = origin_ids['Misc. bond']
+    def is_metal(proxy):
+      return (proxy.origin_id == metal or
+              _alkoxide_metal_link(proxy, elements, misc))
     metal_partners = dict()
     all_proxies = []
     # A bond of two atoms of the asymmetric unit across a symmetry operation
@@ -7980,7 +8008,7 @@ class place_hydrogens():
           key = (proxy.j_seq, proxy.i_seq, str(rt_mx.inverse()))
         if key in asu_bonds: continue
         asu_bonds.add(key)
-        if not rt_mx.is_unit_mx() and proxy.origin_id != metal:
+        if not rt_mx.is_unit_mx() and not is_metal(proxy):
           for k, l, op in ((proxy.i_seq, proxy.j_seq, rt_mx),
                            (proxy.j_seq, proxy.i_seq, rt_mx.inverse())):
             site = unit_cell.orthogonalize(
@@ -7990,7 +8018,7 @@ class place_hydrogens():
             if (matrix.col(site) - matrix.col(atoms[l].xyz)).length() < 0.5:
               continue
             mate_sites.setdefault(k, []).append((l, site))
-      if proxy.origin_id == metal:
+      if is_metal(proxy):
         if isinstance(proxy, ext.bond_simple_proxy): i, j = proxy.i_seqs
         else:                                        i, j = proxy.i_seq, proxy.j_seq
         metal_partners.setdefault(i, set()).add(j)
