@@ -372,11 +372,15 @@ class xtb_manager(base_qm_manager.base_qm_manager):
       # refuses); a shell can, up to the hard limit (64 MB on macOS). easy_run
       # puts "DYLD...=... exec " before the command on macOS, so the ulimit goes
       # in a shell of its own, which sets the library path again (macOS drops
-      # DYLD_* when /bin/sh starts) and execs xtb.
+      # DYLD_* when /bin/sh starts) and execs xtb. The log starts with the limit
+      # xtb gets, as the ulimit can't go past the hard limit.
+      raise_stack = 'ulimit -S -s "$(ulimit -H -s)"'
+      print(f'             (in /bin/sh, after {raise_stack})', file=log)
       dyld = easy_run.macos_dyld() + ' ' if sys.platform == 'darwin' else ''
       full_cmd = '/bin/sh -c ' + shlex.quote(
-        'ulimit -S -s "$(ulimit -H -s)" 2>/dev/null; ' + dyld + 'exec '
-        + full_cmd)
+        f'{raise_stack} 2>/dev/null; '
+        f'echo "Stack limit (ulimit -s, KB): $(ulimit -S -s)" > {log_filename}; '
+        f'{dyld}exec {cmd} >> {log_filename} 2>&1')
     saved = {k: os.environ.get(k) for k in self._omp_env()}
     os.environ.update(self._omp_env())
     try:
@@ -397,11 +401,15 @@ class xtb_manager(base_qm_manager.base_qm_manager):
     for marker in self.error_lines:
       if marker in lines:
         raise Sorry(f'xtb error in {log_filename}:\n  {marker}')
+    # A run that wrote its last line can still crash after it (-11: a
+    # segfault; the log starts with the stack limit xtb had).
+    if return_code:
+      raise Sorry(f'xtb did not terminate normally (exit status '
+                  f'{return_code}). Check {log_filename}')
     # 'abnormal termination of xtb' contains 'normal termination of xtb' as a
     # substring, so it's caught by error_lines above before this success test.
     if 'normal termination of xtb' not in lines:
-      status = f' (exit status {return_code})' if return_code else ''
-      raise Sorry(f'xtb does not seem to have terminated normally{status}. '
+      raise Sorry(f'xtb does not seem to have terminated normally. '
                   f'Check {log_filename}')
 
   def run_hessian(self, sites_cart=None, hessian_atoms=None, partial=True, log=None):
