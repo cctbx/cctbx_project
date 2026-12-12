@@ -301,6 +301,21 @@ def test_resonance_bound():
     formal_charges_templates._resonance_steps = steps
 
 
+def test_search_bound():
+  """A template-free search past _unit_search_steps stops, naming its
+  units (TYR without HH, one step); the consensus then takes the
+  templates (-1)."""
+  model = get_model(ccd_residue("TYR", ("HH",)))
+  steps = formal_charges._unit_search_steps
+  formal_charges._unit_search_steps = 1
+  try:
+    assert_sorry(lambda: formal_charges.run(model, method="template_free"),
+                 "TYR A 1 CG", "search too large")
+    assert charges(model).total == -1
+  finally:
+    formal_charges._unit_search_steps = steps
+
+
 def test_open_valences():
   """By default an atom that lacks a bond its template has keeps its charge,
   the bond counted as one to an atom the model lacks and listed in
@@ -1273,6 +1288,7 @@ if __name__ == "__main__":
   else:
     test_protonation_states()
     test_resonance_bound()
+    test_search_bound()
     test_open_valences()
     test_complete_model()
     test_carbonyl()
