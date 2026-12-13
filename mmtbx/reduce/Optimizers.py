@@ -3259,12 +3259,30 @@ class Optimizer(object):
         # Skip Hydrogens that are not bound to an atom that only has a single other
         # atom bound to it -- we will handle those in other cases.
         neighbor = bondedNeighborLists[a][0]
-        if len(bondedNeighborLists[neighbor]) == 2:
+        # A metal of another residue bonded to the neighbor (an automatic link,
+        # as to the metal of a vanadate or of FeMo-co, or a metal coordination,
+        # as of a Zn or an Fe-S cluster to a Cys that keeps its HG at a metal of
+        # lower occupancy) is left out of the neighbor's bonded list for this
+        # rotator: the Hydrogen still rotates, and the metal is avoided like one
+        # close to the neighbor. A metal of the neighbor's own residue (As(OH)3)
+        # stays in the list.
+        moverNeighborLists = bondedNeighborLists
+        residue = neighbor.parent().parent().memory_id()
+        metalPartners = [b for b in bondedNeighborLists[neighbor]
+          if b.element.strip().upper() in reduce_hydrogen.METAL_ELEMENTS and
+          b.parent().parent().memory_id() != residue]
+        if metalPartners:
+          moverNeighborLists = dict(bondedNeighborLists)
+          moverNeighborLists[neighbor] = [
+            b for b in bondedNeighborLists[neighbor] if b not in metalPartners]
+        if len(moverNeighborLists[neighbor]) == 2:
 
           # Get the list of atoms that are bonded in a chain to the hydrogen. They
           # cannot be either hydrogen-bond acceptors nor touches/clashes with this atom.
-          # By bond count only, as the Optimizer's exclusions: the H rotates.
-          bonded = Helpers.getAtomsWithinNBondsAtAnyDistance(a, bondedNeighborLists,
+          # By bond count only (the H rotates), in the lists without the metal
+          # partners; the Optimizer's exclusions keep them, so the metal and its
+          # other ligands are not scored against the H.
+          bonded = Helpers.getAtomsWithinNBondsAtAnyDistance(a, moverNeighborLists,
                                                 self._extraAtomInfo, self._bondedNeighborDepth, 3)
 
           # Construct a list of nearby atoms that are potential acceptors and potential touches.
@@ -3339,7 +3357,7 @@ class Optimizer(object):
             self._blankHydrogenMetals[a.i_seq] = nearbyMetals
 
           oldXYZ = a.xyz
-          self._movers.append(Movers.MoverSingleHydrogenRotator(a, bondedNeighborLists, self._extraAtomInfo,
+          self._movers.append(Movers.MoverSingleHydrogenRotator(a, moverNeighborLists, self._extraAtomInfo,
                                                                 hParameters, potentialAcceptors,
                                                                 potentialTouches, nearbyMetals = nearbyMetals,
                                                                 preferenceMagnitude = self._preferenceMagnitude))

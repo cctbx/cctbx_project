@@ -9,7 +9,8 @@ note; O-H on a metal keeps its H.
 Models: 1BRF (Fe(Cys)4, no proxy), excerpts of 1IU5 (neutron Fe(Cys)4),
 1R27 (MGD dithiolene on Mo), 7PRG (fucose OH on Ca), 3CP5 (heme His), 5DKA
 (Zn(Cys)4, mcl proxies), the Zn-Cys model of tst_add_hydrogen_1 and cases
-built from it, and qrefine's Cu capping model (Cu 0.40 on SG 1.00).
+built from it, qrefine's Cu capping model (Cu 0.40 on SG 1.00) and 7YL8
+(SF4 A 101 at Fe occupancy 0.88-0.93 and its four Cys).
 A selenol bound to a metal is a selenolate by the same rule: 1AA6 Sec A 140
 on Mo (Se-Mo 2.54 A).
 """
@@ -851,6 +852,45 @@ m_1aa6_sec_far = m_1aa6_sec.replace(
 m_1aa6_sec_far_375 = m_1aa6_sec.replace(
   '81.460  36.208  27.915', '80.506  36.733  27.391')
 
+# 7YL8: SF4 A 101 (Fe occupancy 0.88-0.93) and its four Cys (SG 1.00)
+m_7yl8_sf4 = """\
+CRYST1   70.430   37.910   33.010  90.00 105.96  90.00 C 1 2 1
+ATOM    212  N   CYS A  11      46.204  27.630   0.586  1.00 19.43           N
+ATOM    213  CA  CYS A  11      46.899  28.371  -0.458  1.00 18.52           C
+ATOM    214  C   CYS A  11      46.891  29.859  -0.143  1.00 22.77           C
+ATOM    215  O   CYS A  11      45.855  30.408   0.235  1.00 23.86           O
+ATOM    216  CB  CYS A  11      46.221  28.083  -1.801  1.00 18.29           C
+ATOM    217  SG  CYS A  11      46.809  29.079  -3.193  1.00 20.34           S
+ATOM    254  N   CYS A  14      50.338  32.827  -3.969  1.00 26.04           N
+ATOM    255  CA  CYS A  14      51.682  33.350  -4.191  1.00 28.50           C
+ATOM    256  C   CYS A  14      52.131  33.341  -5.646  1.00 34.23           C
+ATOM    257  O   CYS A  14      53.109  34.022  -5.965  1.00 31.68           O
+ATOM    258  CB  CYS A  14      52.691  32.575  -3.348  1.00 26.69           C
+ATOM    259  SG  CYS A  14      53.159  30.979  -3.983  1.00 23.51           S
+ATOM    284  N   CYS A  17      53.278  28.222  -8.343  1.00 20.19           N
+ATOM    285  CA  CYS A  17      53.040  26.919  -8.966  1.00 20.95           C
+ATOM    286  C   CYS A  17      52.661  27.043 -10.430  1.00 20.88           C
+ATOM    287  O   CYS A  17      53.021  26.179 -11.237  1.00 20.52           O
+ATOM    288  CB  CYS A  17      51.975  26.164  -8.188  1.00 16.84           C
+ATOM    289  SG  CYS A  17      50.438  27.038  -7.920  1.00 18.60           S
+ATOM    994  N   CYS A  61      56.011  24.956  -3.145  1.00 17.83           N
+ATOM    995  CA  CYS A  61      54.869  25.647  -2.573  1.00 18.23           C
+ATOM    996  C   CYS A  61      55.195  26.024  -1.125  1.00 18.22           C
+ATOM    997  O   CYS A  61      55.474  25.136  -0.326  1.00 19.78           O
+ATOM    998  CB  CYS A  61      53.652  24.741  -2.626  1.00 17.87           C
+ATOM    999  SG  CYS A  61      52.209  25.436  -1.762  1.00 18.53           S
+TER
+HETATM 1375  S1  SF4 A 101      49.678  29.699  -5.347  1.00 19.44           S
+HETATM 1376  S2  SF4 A 101      52.521  27.619  -4.828  0.94 16.93           S
+HETATM 1377  S3  SF4 A 101      50.555  28.777  -2.052  0.91 18.00           S
+HETATM 1378  S4  SF4 A 101      49.293  26.315  -4.236  0.94 16.83           S
+HETATM 1379 FE1  SF4 A 101      51.158  26.908  -3.179  0.90 17.06          FE
+HETATM 1380 FE2  SF4 A 101      48.981  28.449  -3.584  0.93 17.82          FE
+HETATM 1381 FE3  SF4 A 101      50.440  27.558  -5.708  0.89 16.99          FE
+HETATM 1382 FE4  SF4 A 101      51.473  29.469  -3.998  0.88 19.34          FE
+END
+"""
+
 def run(model_text, prefix, extra_args=(), program_class=reduce2.Program):
   fn_in = prefix + ".pdb"
   fn_out = prefix + "_out.pdb"
@@ -1023,7 +1063,8 @@ def test_occupancy_and_altlocs():
   '''constructed from the Zn-Cys model; per case the expected HG sites and
   report. On HEAD the HG sites of c2, c2b, c3 and c4b are the same (mcl
   proxies, valence count per conformer), but there is no report; c3b, c4,
-  c5 and occupancy 0 lose their HG there'''
+  c5 and occupancy 0 lose their HG there. An HG kept at an unresolved site
+  is turned at least 2.0 A from each Zn'''
   cases = [
     # blank SG; O split A/B 0.5; Zn in A 0.5: HG/A covered, HG/B no metal
     (m_c2_sharedSG, 'c2', [('A', False), ('B', True)], 1, 0),
@@ -1050,6 +1091,14 @@ def test_occupancy_and_altlocs():
       assert has(out, 'HG', '48', altloc) == present, (name, altloc, out)
     assert len(section(desc, NOT_PLACED)) == n_not_placed, (name, desc)
     assert len(section(desc, UNRESOLVED)) == n_unresolved, (name, desc)
+    if n_unresolved > 0:
+      hierarchy = iotbx.pdb.input(source_info=None, lines=out
+        ).construct_hierarchy()
+      zn = [a for a in hierarchy.atoms() if a.element.strip().upper() == 'ZN']
+      for a in hierarchy.atoms():
+        if a.name.strip() == 'HG':
+          for z in zn:
+            assert a.distance(z) >= 2.0, (name, a.distance(z))
   desc = descs['c4']
   assert ('SG occupancy 1.00 exceeds coordinating ZN occupancy 0.60. '
     'Protonation may differ between bound and unbound populations. HG was '
@@ -1062,6 +1111,21 @@ def test_cu_capping():
   assert has(out, 'HG', '78')
   listed = section(desc, UNRESOLVED)
   assert len(listed) == 1 and 'CU occupancy 0.40' in listed[0], listed
+
+def test_7yl8_sf4_partial():
+  '''7YL8 SF4 A 101, whose Fe (occupancy 0.88-0.93) are below their Cys:
+  the four HG are kept and listed as unresolved, each turned at least 2.0 A
+  from every Fe'''
+  out, desc = run(m_7yl8_sf4, 'tst_reduce2_metal_thiol_7yl8', ['approach=add'])
+  listed = section(desc, UNRESOLVED)
+  assert len(listed) == 4, desc
+  hierarchy = iotbx.pdb.input(source_info=None, lines=out).construct_hierarchy()
+  fe = [a for a in hierarchy.atoms() if a.element.strip().upper() == 'FE']
+  hg = [a for a in hierarchy.atoms() if a.name.strip() == 'HG']
+  assert len(fe) == 4 and len(hg) == 4, (len(fe), len(hg))
+  for a in hg:
+    for f in fe:
+      assert a.distance(f) >= 2.0, (a.parent().parent().resseq, a.distance(f))
 
 def test_cell_boundary():
   '''the same S-Zn contact inside the model and across a cell face (asu
@@ -1353,6 +1417,7 @@ if __name__ == "__main__":
   test_linked_as()
   test_occupancy_and_altlocs()
   test_cu_capping()
+  test_7yl8_sf4_partial()
   test_cell_boundary()
   test_thiol_two_residues()
   test_metal_site_images()

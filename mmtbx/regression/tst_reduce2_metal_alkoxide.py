@@ -2,14 +2,20 @@
 O has one heavy neighbour, a C in no double, triple, aromatic or delocalized
 bond, bound to one of these metals within the alcohol window (up to 0.15 A
 short of the summed covalent radii) is taken as an alkoxide, and reduce2 does
-not build its H. Farther out the alcohol is neutral and keeps its H.
+not build its H. Farther out the alcohol is neutral and keeps its H, which
+the Optimizer turns at least 2.0 A from the metal when the O is bonded to a
+metal of another residue; an O-H on a metal of its own residue rotates as
+any O-H.
 Models: 1DMR (DMSO reductase), Ser 147 and Mo 784 (OG 1.90 A), and the same
 with V or Zn in place of Mo; 1QGU (nitrogenase MoFe protein), homocitrate
 C 501 and FeMo-co C 503 (O7-Mo1 2.35 A); 1N2C (nitrogenase complex),
 homocitrate C 494 and FeMo-co C 496 (O7-Mo1 2.17 A, O7 the nearest atom of
-the homocitrate); 2D1G, Ser A 175 and the V of vanadate A 801 (OG 2.24 A),
+the homocitrate); 4WES (MoFe protein), homocitrate C 601 and FeMo-co C 602
+(O7-Mo1 2.17 A); 2D1G, Ser A 175 and the V of vanadate A 801 (OG 2.24 A),
 as a V ion and as the vanadate, and the vanadate moved to OG 1.95 A and as
-AlF4; 1H2F, His A 10 and the trivanadate A 1209 (NE2 1.77 A from V1).
+AlF4; 1H2F, His A 10 and the trivanadate A 1209 (NE2 1.77 A from V1);
+1P0Z, citrate B 1636 and molybdate B 1635 (OHB 2.07 A from the Mo); 1J9B,
+arsenite A 403 (As(OH)3) and the residues within 4 A of it.
 """
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
@@ -99,6 +105,43 @@ HETATM24262 MO1  CFM C 496     -15.264  60.377  38.829  1.00 23.96          MO
 END
 """
 
+pdb_4wes = """\
+CRYST1   72.701  170.581   87.540  90.00  91.63  90.00 P 1 21 1
+HETATM15513  C1  HCA C 601      17.973  13.282  -2.045  1.00  9.96           C
+HETATM15514  C2  HCA C 601      18.306  13.814  -0.677  1.00  8.45           C
+HETATM15515  C3  HCA C 601      17.603  13.143   0.497  1.00  8.16           C
+HETATM15516  C4  HCA C 601      16.132  13.570   0.678  1.00  8.29           C
+HETATM15517  C5  HCA C 601      15.596  13.047   2.007  1.00  8.83           C
+HETATM15518  C6  HCA C 601      14.134  12.925   2.217  1.00  8.44           C
+HETATM15519  C7  HCA C 601      18.343  13.470   1.777  1.00  8.04           C
+HETATM15520  O1  HCA C 601      18.122  14.026  -3.042  1.00 10.96           O
+HETATM15521  O2  HCA C 601      17.570  12.108  -2.135  1.00 11.01           O
+HETATM15522  O3  HCA C 601      13.415  12.485   1.283  1.00  9.51           O
+HETATM15523  O4  HCA C 601      13.693  13.183   3.362  1.00  9.15           O
+HETATM15524  O5  HCA C 601      18.497  14.662   2.105  1.00  8.36           O
+HETATM15525  O6  HCA C 601      18.718  12.509   2.505  1.00  8.49           O
+HETATM15526  O7  HCA C 601      17.622  11.715   0.309  1.00  8.78           O
+HETATM15527  CX  ICS C 602      21.625   8.324   1.139  1.00 10.07           C
+HETATM15528  S1A ICS C 602      22.389   5.546  -0.492  1.00 10.08           S
+HETATM15529  S1B ICS C 602      18.514   8.642   0.170  1.00  9.25           S
+HETATM15530  S2A ICS C 602      24.724   8.272  -0.071  1.00  9.91           S
+HETATM15531  S2B ICS C 602      21.527   9.012  -2.116  1.00  9.39           S
+HETATM15532  S3A ICS C 602      19.888   5.809   2.486  1.00  9.91           S
+HETATM15533  S3B ICS C 602      20.792  11.485   0.580  1.00  8.95           S
+HETATM15534  S4A ICS C 602      23.732   6.453   2.893  1.00 10.29           S
+HETATM15535  S4B ICS C 602      19.776   9.519   3.532  1.00  9.24           S
+HETATM15536  S5A ICS C 602      23.452  10.338   3.044  1.00  9.81           S
+HETATM15537 FE1  ICS C 602      24.273   6.192   0.666  1.00  9.98          FE
+HETATM15538 FE2  ICS C 602      22.556   7.812  -0.568  1.00  9.26          FE
+HETATM15539 FE3  ICS C 602      23.498   8.465   1.846  1.00  9.39          FE
+HETATM15540 FE4  ICS C 602      21.835   6.408   1.570  1.00  9.50          FE
+HETATM15541 FE5  ICS C 602      19.822   7.987   1.892  1.00  9.07          FE
+HETATM15542 FE6  ICS C 602      20.573   9.407  -0.192  1.00  8.91          FE
+HETATM15543 FE7  ICS C 602      21.458  10.028   2.162  1.00  8.94          FE
+HETATM15544 MO1  ICS C 602      18.888  10.495   1.586  1.00  8.55          MO
+END
+"""
+
 vo4_2d1g = """\
 HETATM 7543  O1  VO4 A 801      35.514  31.628  -0.119  1.00 16.41           O
 HETATM 7544  O2  VO4 A 801      37.896  32.839  -1.212  1.00 15.25           O
@@ -164,12 +207,85 @@ HETATM 1766  V3  VA3 A1209      59.166 -30.397  -8.507  1.00 39.35           V
 END
 """
 
+pdb_1p0z = """\
+CRYST1   61.613   84.333   97.710 112.83 107.36  93.74 P 1
+HETATM10510  CA  FLC B1636      15.483  -5.103  29.493  1.00 19.74           C
+HETATM10511  CB  FLC B1636      15.836  -4.887  31.042  1.00 18.61           C
+HETATM10512  OB1 FLC B1636      17.552  -3.149  30.737  1.00 19.04           O
+HETATM10513  OB2 FLC B1636      16.080  -2.863  32.354  1.00 23.47           O
+HETATM10514  CG  FLC B1636      16.671  -6.162  31.548  1.00 19.25           C
+HETATM10515  OG1 FLC B1636      16.438  -5.434  33.812  1.00 18.81           O
+HETATM10516  OG2 FLC B1636      17.945  -6.983  33.333  1.00 19.63           O
+HETATM10517  CAC FLC B1636      14.383  -4.143  28.931  1.00 18.93           C
+HETATM10518  CBC FLC B1636      16.559  -3.502  31.390  1.00 18.86           C
+HETATM10519  CGC FLC B1636      17.058  -6.182  33.025  1.00 21.51           C
+HETATM10520  OA1 FLC B1636      14.571  -2.942  28.895  1.00 20.82           O
+HETATM10521  OA2 FLC B1636      13.354  -4.691  28.597  1.00 19.27           O
+HETATM10522  OHB FLC B1636      14.652  -4.981  31.791  1.00 19.43           O
+HETATM10555  OM1 OMO B1635      13.275  -2.860  33.334  1.00 20.24           O
+HETATM10556  OM2 OMO B1635      15.501  -3.221  35.009  1.00 21.51           O
+HETATM10557  OR1 OMO B1635      13.807  -5.299  34.335  1.00 18.40           O
+HETATM10558 MO   OMO B1635      14.669  -4.078  33.657  1.00 19.97          MO
+END
+"""
+
+pdb_1j9b = """\
+CRYST1   86.613   86.613  116.672  90.00  90.00 120.00 P 61 2 2
+ATOM      1  N   ARG A  60      12.825  60.670  57.251  1.00 14.08           N
+ATOM      2  CA  ARG A  60      12.882  60.344  58.657  1.00 14.24           C
+ATOM      3  C   ARG A  60      12.006  61.275  59.441  1.00 13.56           C
+ATOM      4  O   ARG A  60      12.144  62.507  59.325  1.00 14.59           O
+ATOM      5  CB  ARG A  60      14.319  60.401  59.143  1.00 16.38           C
+ATOM      6  CG  ARG A  60      14.608  59.793  60.471  1.00 22.79           C
+ATOM      7  CD  ARG A  60      16.062  59.978  60.837  1.00 24.34           C
+ATOM      8  NE  ARG A  60      16.230  60.109  62.280  1.00 24.07           N
+ATOM      9  CZ  ARG A  60      17.396  60.385  62.869  1.00 24.52           C
+ATOM     10  NH1 ARG A  60      18.454  60.515  62.042  1.00 32.59           N
+ATOM     11  NH2 ARG A  60      17.497  60.515  64.194  1.00 29.94           N
+ATOM     12  N   ARG A  94      17.945  56.013  57.199  1.00 11.94           N
+ATOM     13  CA  ARG A  94      19.224  55.331  57.215  1.00 11.82           C
+ATOM     14  C   ARG A  94      19.161  53.934  57.776  1.00 10.27           C
+ATOM     15  O   ARG A  94      18.244  53.662  58.565  1.00 13.24           O
+ATOM     16  CB  ARG A  94      20.192  56.154  58.077  1.00 15.22           C
+ATOM     17  CG  ARG A  94      20.004  56.133  59.575  1.00 14.44           C
+ATOM     18  CD  ARG A  94      18.816  56.946  59.962  1.00 16.90           C
+ATOM     19  NE  ARG A  94      18.779  57.150  61.400  1.00 17.94           N
+ATOM     20  CZ  ARG A  94      17.704  56.954  62.150  1.00 22.74           C
+ATOM     21  NH1 ARG A  94      16.512  56.538  61.761  1.00 24.04           N
+ATOM     22  NH2 ARG A  94      17.913  57.238  63.458  1.00 23.68           N
+ATOM     23  N   ARG A 107      16.012  49.021  56.556  1.00 10.73           N
+ATOM     24  CA  ARG A 107      15.175  49.138  57.759  1.00 10.61           C
+ATOM     25  C   ARG A 107      14.100  48.086  57.643  1.00 11.92           C
+ATOM     26  O   ARG A 107      13.213  48.223  56.795  1.00 13.46           O
+ATOM     27  CB  ARG A 107      14.611  50.534  57.884  1.00 12.44           C
+ATOM     28  CG  ARG A 107      15.663  51.611  58.021  1.00 12.09           C
+ATOM     29  CD  ARG A 107      15.086  52.985  58.319  1.00 13.01           C
+ATOM     30  NE  ARG A 107      14.459  53.030  59.625  1.00 13.70           N
+ATOM     31  CZ  ARG A 107      15.162  53.210  60.740  1.00 12.75           C
+ATOM     32  NH1 ARG A 107      16.475  53.377  60.775  1.00 13.97           N
+ATOM     33  NH2 ARG A 107      14.453  53.219  61.852  1.00 16.89           N
+TER
+HETATM   34  O1  TAS A 402      18.019  51.777  66.001  1.00 14.16           O
+HETATM   35  O2  TAS A 402      19.514  53.166  68.148  1.00 21.34           O
+HETATM   36  O3  TAS A 402      17.406  54.670  66.715  1.00 41.66           O
+HETATM   37 AS   TAS A 402      17.868  53.017  67.324  1.00 24.51          AS
+HETATM   38  O1  TAS A 403      14.691  54.944  64.880  1.00 43.10           O
+HETATM   39  O2  TAS A 403      15.728  57.776  65.196  1.00 40.02           O
+HETATM   40  O3  TAS A 403      14.231  56.980  62.664  1.00 47.75           O
+HETATM   41 AS   TAS A 403      14.437  56.707  64.458  1.00 48.03          AS
+HETATM   42  O   HOH A1081      12.390  55.832  60.997  1.00 24.49           O
+HETATM   43  O   HOH A1222      12.104  58.362  62.485  1.00 41.83           O
+HETATM   44  O   HOH A1233      13.630  59.658  63.907  1.00 54.09           O
+HETATM   45  O   HOH A1242      14.734  54.659  67.299  1.00 56.63           O
+END
+"""
+
 NOT_PLACED = ('Alcohol H not placed: the O is bound to Ti, Zr, Hf, V, Mo or '
   'W, taken as alkoxide')
 
 def run(prefix, pdb_str, args=()):
-  '''reduce2 on a model string; returns the names of the H of its model and
-  the text of the description file'''
+  '''reduce2 on a model string; returns the names of the H of its model, the
+  text of the description file and the hierarchy of the model'''
   fn = f'{prefix}_in.pdb'
   txt = f'{prefix}.txt'
   with open(fn, 'w') as f:
@@ -179,17 +295,26 @@ def run(prefix, pdb_str, args=()):
           f'output.description_file_name={txt}', '--overwrite'] + list(args))
   with open(txt) as f:
     description = f.read()
+  hierarchy = result.model.get_hierarchy()
   names = set()
-  for a in result.model.get_hierarchy().atoms():
+  for a in hierarchy.atoms():
     if a.element_is_hydrogen():
       names.add(a.name.strip())
-  return names, description
+  return names, description, hierarchy
+
+def atoms_by_name(hierarchy):
+  '''{atom name: atom} of a hierarchy (for models with unique names)'''
+  atoms = {}
+  for a in hierarchy.atoms():
+    atoms[a.name.strip()] = a
+  return atoms
 
 def test_1dmr_mo_ser():
   '''Ser 147 on Mo loses HG and is listed, and so with V in place of Mo;
   with Zn it keeps HG. An HG supplied on Mo is kept and listed, with
   approach=optimize and with keep_existing_H=True'''
-  names, description = run('tst_reduce2_metal_alkoxide_mo', pdb_1dmr)
+  names, description, hierarchy = run('tst_reduce2_metal_alkoxide_mo',
+    pdb_1dmr)
   assert 'HG' not in names, sorted(names)
   lines = description.splitlines()
   assert NOT_PLACED in lines, description
@@ -198,13 +323,14 @@ def test_1dmr_mo_ser():
   pdb_v = pdb_1dmr.replace('MO   6MO A 784', ' V     V A 784').replace(
     '          MO\n', '           V\n')
   assert '6MO' not in pdb_v
-  names, description = run('tst_reduce2_metal_alkoxide_v', pdb_v)
+  names, description, hierarchy = run('tst_reduce2_metal_alkoxide_v', pdb_v)
   assert 'HG' not in names, sorted(names)
   assert NOT_PLACED in description.splitlines(), description
   pdb_zn = pdb_1dmr.replace('MO   6MO A 784', 'ZN    ZN A 784').replace(
     '          MO\n', '          ZN\n')
   assert '6MO' not in pdb_zn
-  names, description = run('tst_reduce2_metal_alkoxide_zn', pdb_zn)
+  names, description, hierarchy = run('tst_reduce2_metal_alkoxide_zn',
+    pdb_zn)
   assert 'HG' in names, sorted(names)
   assert NOT_PLACED not in description, description
   with open('tst_reduce2_metal_alkoxide_zn_out.pdb') as f:
@@ -212,8 +338,8 @@ def test_1dmr_mo_ser():
       '          ZN\n', '          MO\n')
   assert '6MO A 784' in supplied
   for args in (['approach=optimize'], ['keep_existing_H=True']):
-    names, description = run('tst_reduce2_metal_alkoxide_supplied',
-      supplied, args)
+    names, description, hierarchy = run(
+      'tst_reduce2_metal_alkoxide_supplied', supplied, args)
     assert 'HG' in names, (args, sorted(names))
     lines = description.splitlines()
     title = [l for l in lines if l.startswith('Supplied alcohol H at metal')]
@@ -222,20 +348,25 @@ def test_1dmr_mo_ser():
       '  SER A 147 - MO   6MO A 784 1.90 A (geometric))'), (args, description)
 
 def test_femoco_homocitrate():
-  '''Homocitrate O7 on Mo1 of FeMo-co (2.35 A in 1QGU, 2.17 A in 1N2C, where
-  O7 is the atom of the homocitrate nearest to the Mo; outside the alcohol
-  window) keeps HO7'''
-  for name, pdb_str in (('1qgu', pdb_1qgu), ('1n2c', pdb_1n2c)):
-    names, description = run(f'tst_reduce2_metal_alkoxide_hca_{name}',
-      pdb_str)
+  '''Homocitrate O7 on Mo1 of FeMo-co (2.35 A in 1QGU, 2.17 A in 1N2C and
+  4WES, where O7 is the atom of the homocitrate nearest to the Mo; outside
+  the alcohol window) keeps HO7, turned off the Mo, at least 2.0 A from it'''
+  for name, pdb_str in (('1qgu', pdb_1qgu), ('1n2c', pdb_1n2c),
+                        ('4wes', pdb_4wes)):
+    prefix = f'tst_reduce2_metal_alkoxide_hca_{name}'
+    names, description, hierarchy = run(prefix, pdb_str)
     assert 'HO7' in names, (name, sorted(names))
     assert NOT_PLACED not in description, (name, description)
+    atoms = atoms_by_name(hierarchy)
+    d = atoms['HO7'].distance(atoms['MO1'])
+    assert d >= 2.0, (name, d)
 
 def test_2d1g_ser_on_v_and_al():
-  '''Ser 175 2.24 A from V, outside the alcohol window, keeps HG, whether
-  the V is an ion or the vanadate of the entry. Inside the window (the
-  vanadate moved to OG 1.95 A) HG goes, listed; the AlF4 bond is a link and
-  HG goes, not listed as an alkoxide'''
+  '''Ser 175 2.24 A from V, outside the alcohol window, keeps HG, at least
+  2.0 A from the V, whether the V is an ion or the vanadate of the entry
+  (bonded to OG). Inside the window (the vanadate moved to OG 1.95 A) HG
+  goes, listed; the AlF4 bond is a link and HG goes, not listed as an
+  alkoxide'''
   v_ion = [l for l in pdb_2d1g.splitlines(True) if 'V A 801' in l]
   assert len(v_ion) == 1, v_ion
   for name, metal, kept, listed in (
@@ -243,17 +374,49 @@ def test_2d1g_ser_on_v_and_al():
       ('vo4', vo4_2d1g, True, False),
       ('vo4_195', vo4_2d1g_195, False, True),
       ('alf', alf_2d1g, False, False)):
-    names, description = run(f'tst_reduce2_metal_alkoxide_2d1g_{name}',
+    prefix = f'tst_reduce2_metal_alkoxide_2d1g_{name}'
+    names, description, hierarchy = run(prefix,
       pdb_2d1g.replace(v_ion[0], metal))
     assert ('HG' in names) == kept, (name, sorted(names))
     assert (NOT_PLACED in description) == listed, (name, description)
+    if kept:
+      atoms = atoms_by_name(hierarchy)
+      d = atoms['HG'].distance(atoms['V'])
+      assert d >= 2.0, (name, d)
+
+def test_rotation_at_bonded_metal():
+  '''Citrate OHB (1P0Z), 2.07 A from the Mo of molybdate and outside the
+  alcohol window, keeps HOB, turned at least 2.0 A from the Mo. The H of
+  arsenite A 403 (1J9B), on O bonded to its own As, rotate: none is within
+  1.8 A of an H of another residue'''
+  prefix = 'tst_reduce2_metal_alkoxide_1p0z'
+  names, description, hierarchy = run(prefix, pdb_1p0z)
+  assert 'HOB' in names, sorted(names)
+  atoms = atoms_by_name(hierarchy)
+  d = atoms['HOB'].distance(atoms['MO'])
+  assert d >= 2.0, d
+  prefix = 'tst_reduce2_metal_alkoxide_1j9b'
+  names, description, hierarchy = run(prefix, pdb_1j9b)
+  arsenite = []
+  others = []
+  for a in hierarchy.atoms():
+    if not a.element_is_hydrogen():
+      continue
+    if a.parent().parent().resseq.strip() == '403':
+      arsenite.append(a)
+    else:
+      others.append(a)
+  assert len(arsenite) == 3, [a.name for a in arsenite]
+  for h in arsenite:
+    d = min(h.distance(o) for o in others)
+    assert d >= 1.8, (h.name, d)
 
 def test_1h2f_his_on_vanadate():
   '''Only an O is left to the metal rules: His A 10, its NE2 1.77 A from V1
   of the trivanadate (an automatic link), loses HE2 to the link rule
   (approach=place)'''
-  names, description = run('tst_reduce2_metal_alkoxide_1h2f', pdb_1h2f,
-    ['approach=place'])
+  names, description, hierarchy = run('tst_reduce2_metal_alkoxide_1h2f',
+    pdb_1h2f, ['approach=place'])
   assert 'HE2' not in names, sorted(names)
   assert '  HIS A 10: HE2 on NE2 (Misc. bond)' in description, description
 
@@ -261,5 +424,6 @@ if __name__ == '__main__':
   test_1dmr_mo_ser()
   test_femoco_homocitrate()
   test_2d1g_ser_on_v_and_al()
+  test_rotation_at_bonded_metal()
   test_1h2f_his_on_vanadate()
   print('OK')
