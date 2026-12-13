@@ -2710,6 +2710,9 @@ class Optimizer(object):
         kind = 'HisFlip'
       stateSet = False
       try:
+        hisMetals = []
+        if place is not None:
+          hisMetals = self._HisMetals(a)
         for b in inQuery:
           self._spatialQuery.remove(b)
         try:
@@ -2717,7 +2720,8 @@ class Optimizer(object):
             m = Movers.MoverAmideFlip(a, "CA", passNeighborLists, self._nonFlipPreference)
           else:
             m = Movers.MoverHisFlip(a, passNeighborLists, self._extraAtomInfo,
-              self._nonFlipPreference)
+              self._nonFlipPreference, nearbyMetals = hisMetals,
+              preferenceMagnitude = self._preferenceMagnitude)
         finally:
           for b in inQuery:
             self._spatialQuery.add(b)
@@ -2835,6 +2839,20 @@ class Optimizer(object):
 
   ##################################################################################
   # Placement
+
+  def _HisMetals(self, ne2):
+    """The metals of this pass that a ring H of a His Mover built on ne2 can come
+    within Movers.MetalRepulsionDistance of (in every state the ring H lie within
+    3.3 A of NE2), symmetry copies included, none below minOccupancy.
+    :return: list of atoms.
+    """
+    metals = []
+    reach = Movers.MetalRepulsionDistance + 3.3
+    for n in self._spatialQuery.neighbors(ne2.xyz, 0.0, reach):
+      if (n.element.strip().upper() in reduce_hydrogen.METAL_ELEMENTS and
+          n.occ >= self._minOccupancy):
+        metals.append(n)
+    return metals
 
   def _RingNitrogenIon(self, nitro, nitroPos):
     """The positive ion at the ionic-bond distance from a His ring Nitrogen at
@@ -3064,7 +3082,9 @@ class Optimizer(object):
           # ion, then we remove the Hydrogen(s) and lock the Histidine at that orientation
           # rather than inserting the Mover into the list of those to be optimized.
           # @todo Consider checking both configurations to see if either one has two bonds.
-          hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference)
+          hisMetals = self._HisMetals(a)
+          hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference,
+            nearbyMetals = hisMetals, preferenceMagnitude = self._preferenceMagnitude)
 
           # Find the four positions to check for Nitrogen ionic bonds
           # The two atoms are NE2 (0th atom with its Hydrogen at atom 1) and
@@ -3191,7 +3211,8 @@ class Optimizer(object):
               else:
                 enabledFlips = 1
               hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference,
-                enabledFlips, s.fixedUp)
+                enabledFlips, s.fixedUp, nearbyMetals = hisMetals,
+                preferenceMagnitude = self._preferenceMagnitude)
               self._movers.append(hist)
               hisStateAcceptors.update(_HisAcceptorsInAnyState(hist))
               self._infoString += _VerboseCheck(self._verbosity, 1,"Added MoverHisPlace "+str(len(self._movers))+" to "+resNameAndID+"\n")
@@ -3208,7 +3229,8 @@ class Optimizer(object):
           elif self._chooseHis:
             # Flips off: the unflipped states only (HD1, HE2 or both), no fix-up.
             place = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo,
-              self._nonFlipPreference, 1)
+              self._nonFlipPreference, 1, nearbyMetals = hisMetals,
+              preferenceMagnitude = self._preferenceMagnitude)
             self._movers.append(place)
             hisStateAcceptors.update(_HisAcceptorsInAnyState(place))
             self._infoString += _VerboseCheck(self._verbosity, 1,"Added MoverHisPlace "+str(len(self._movers))+" to "+resNameAndID+"\n")
