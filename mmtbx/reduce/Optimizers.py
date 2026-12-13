@@ -945,12 +945,13 @@ class Optimizer(object):
 
     ################################################################################
     # Release what only the search used: the OptimizerC with its dot cache, the Movers
-    # (and the dictionaries and lists keyed by them), the interaction graph, the
-    # excluded atoms, the dot scorer and the spatial query. The getters return the
-    # strings and lists filled in above. Kept, they stay alive while the caller
-    # finalizes and writes the model (4wsc: ~400 MB).
+    # (and the dictionaries and lists keyed by them), the metals carried across passes,
+    # the interaction graph, the excluded atoms, the dot scorer and the spatial query.
+    # The getters return the strings and lists filled in above. Kept, they stay alive
+    # while the caller finalizes and writes the model (4wsc: ~400 MB).
     self._optimizerOf = {}
     self._movers = []
+    self._blankHydrogenMetals = {}
     self._envMovers = set()
     self._envISeqs = set()
     self._moverInfo = {}

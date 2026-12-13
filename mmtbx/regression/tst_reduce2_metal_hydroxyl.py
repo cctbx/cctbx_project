@@ -476,10 +476,16 @@ def test_4dvo_sorbitol():
   from Ni 403 without the rule), also with the residues and waters within 5 A
   of O2, whose contacts pull it towards Ni 403 (1.74 A without the rule); the
   same with a water in altlocs A and B 16 A away, where the metals without
-  altloc count once in the second pass'''
+  altloc count once in the second pass; and HO2 at least 2.0 A from each Ni
+  at preference_magnitude=0, where only the coarse orientations avoid the
+  metals'''
   h = run('tst_reduce2_metal_hydroxyl_4dvo', pdb_4dvo)
   d = metal_distance(h, 'SOR', 'HO1', NI_401)
   assert d >= 2.0, d
+  ds = [metal_distance(h, 'SOR', 'HO2', ni) for ni in (NI_401, NI_403)]
+  assert min(ds) >= 2.0, ds
+  h = run('tst_reduce2_metal_hydroxyl_4dvo_pm0', pdb_4dvo,
+    ['preference_magnitude=0'])
   ds = [metal_distance(h, 'SOR', 'HO2', ni) for ni in (NI_401, NI_403)]
   assert min(ds) >= 2.0, ds
   h = run('tst_reduce2_metal_hydroxyl_4dvo_site', pdb_4dvo_site)
@@ -534,8 +540,8 @@ def test_4qdw_arabinose():
 
 def test_3kcl_glucose():
   '''The repulsion ends at Movers.MetalRepulsionDistance: HO3 of glucose A
-  401, which donates to water 1001 2.9 A from Cd 392, is placed within 0.3 A
-  of the deposited DO3 (1.74 A from it without the rule)'''
+  401 is placed within 0.3 A of the deposited DO3 (1.74 A from it without the
+  rule), which is 2.95 A from Cd 392 and donates to water 1001'''
   h = run('tst_reduce2_metal_hydroxyl_3kcl', pdb_3kcl)
   d = (h_xyz(h, 'GLC', 'HO3') - matrix.col(DO3_3KCL)).length()
   assert d < 0.3, d
