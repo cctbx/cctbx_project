@@ -50,6 +50,7 @@ tst_list_base = [
   "$D/tst_python_code_parsing.py",
   "$D/tst_representation.py",
   "$D/tst_find_unused_imports.py",
+  "$D/tst_remove_unused_imports.py",
   "$D/tst_program_template.py",
   "$D/tst_version.py",
   '$D/tst_easy_mp_multicore.py',
