@@ -87,6 +87,7 @@ try:
       "$D/langchain/tests/tst_api_schema.py",
       "$D/langchain/tests/tst_best_files_tracker.py",
       "$D/langchain/tests/tst_command_builder.py",
+      "$D/langchain/tests/tst_command_small_fixes.py",
       "$D/langchain/tests/tst_decision_flow.py",
       "$D/langchain/tests/tst_directive_extractor.py",
       "$D/langchain/tests/tst_directive_validator.py",
