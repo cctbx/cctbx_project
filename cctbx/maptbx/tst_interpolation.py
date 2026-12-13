@@ -108,8 +108,67 @@ def exercise(f,gx,gy,gz,function_type, eps = 1.e-6):
         assert approx_equal(it, 0.0, 1.e-4)
     assert cntr==1
 
+def get_all_interpolated(map_data, site_frac):
+  step = [0.1,0.2,0.3]
+  # map_sum_at_sites_frac uses the other overload of tricubic_interpolation
+  result = [
+    map_data.tricubic_interpolation(site_frac),
+    maptbx.map_sum_at_sites_frac(
+      map_data=map_data, sites_frac=flex.vec3_double([site_frac]))]
+  result.extend(
+    map_data.quadratic_interpolation_with_gradients(site_frac, step))
+  result.extend(
+    map_data.tricubic_interpolation_with_gradients(site_frac, step))
+  return result
+
+def exercise_unit_cell_translations():
+  """
+  A map is periodic: moving a site by whole unit cells, in particular to
+  fractional coordinates below -1, must not change interpolated values and
+  gradients.
+  """
+  flex.set_random_seed(0)
+  n = (20,24,30)
+  map_data = flex.random_double(n[0]*n[1]*n[2])
+  map_data.reshape(flex.grid(n))
+  site_frac = (0.123, 0.456, 0.789)
+  expected = get_all_interpolated(map_data, site_frac)
+  for shift in [(1,0,0), (-1,0,0), (3,3,3), (-2,0,0), (0,-2,0), (0,0,-3),
+                (-5,-5,-5), (-2,4,-7)]:
+    shifted = [site_frac[i]+shift[i] for i in range(3)]
+    result = get_all_interpolated(map_data, shifted)
+    assert approx_equal(result, expected), shift
+
+def exercise_first_grid_cell():
+  """
+  Interpolation at a site between grid points 0 and 1 uses grid point -1,
+  which is the last grid point of the map. Shifting the map and the site
+  together by whole grid steps must not change interpolated values and
+  gradients. Gridding is not a power of two along any axis.
+  """
+  flex.set_random_seed(0)
+  n = (20,24,30)
+  shift = 5
+  map_data = flex.random_double(n[0]*n[1]*n[2])
+  map_data.reshape(flex.grid(n))
+  map_shifted = flex.double(flex.grid(n), 0)
+  for i in range(n[0]):
+    for j in range(n[1]):
+      for k in range(n[2]):
+        map_shifted[i,j,k] = map_data[
+          (i+shift)%n[0], (j+shift)%n[1], (k+shift)%n[2]]
+  for site_frac in [(0.123, 0.456, 0.789), (0.01, 0.456, 0.789),
+                    (0.123, 0.01, 0.789), (0.123, 0.456, 0.01),
+                    (0.001, 0.002, 0.003)]:
+    shifted = [site_frac[i]+float(shift)/n[i] for i in range(3)]
+    result = get_all_interpolated(map_shifted, site_frac)
+    expected = get_all_interpolated(map_data, shifted)
+    assert approx_equal(result, expected), site_frac
+
 if (__name__ == "__main__"):
   t0 = time.time()
+  exercise_unit_cell_translations()
+  exercise_first_grid_cell()
   fgs = [
   ("L", "3*(x-5)**1-2*(y-5)**1+6*(z-5)**1", "3*(x-5)**0","-2*(y-5)**0", "6*(z-5)**0"),
   ("Q", "3*(x-5)**2-2*(y-5)**2+6*(z-5)**2", "6*(x-5)**1","-4*(y-5)**1","12*(z-5)**1"),

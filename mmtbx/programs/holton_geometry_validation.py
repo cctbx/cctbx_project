@@ -280,6 +280,7 @@ Example:
      softPnna_params = self.params.softPnna_params,
      include_random = self.params.include_random,
      n_random = self.params.n_random,
+     random_seed = self.params.random_seed,
       log =self.logger)
 
   def get_results(self):

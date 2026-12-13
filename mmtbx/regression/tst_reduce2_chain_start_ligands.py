@@ -1,7 +1,7 @@
 """
 A57: chain-start placement builds NH3 only at standard amino acids and at other
 residues with an outgoing peptide bond in every complete conformer. Standalone
-residues keep their dictionary H under every n_terminal_charge, qmready
+residues keep their dictionary H under every n_terminal_charge, phenix.qmready
 included; residues without a next residue, whose conformers disagree, or
 with a conformer lacking C or the next N are ambiguous and keep them too; a
 residue whose N is not bonded to CA in its dictionary (beta-amino acids) is
@@ -12,7 +12,7 @@ from __future__ import absolute_import, division, print_function
 import iotbx.pdb
 from iotbx.cli_parser import run_program
 from six.moves import cStringIO as StringIO
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 from mmtbx.regression import tst_reduce2_free_form_h as ff
 from mmtbx.regression import tst_reduce2_not_placed as tnp
 
@@ -96,8 +96,8 @@ def h_on_n(o, resname, altloc=None):
 def qm_charge(pdb_str, prefix):
   fn = prefix + '.pdb'
   with open(fn, 'w') as f: f.write(pdb_str)
-  r = run_program(program_class=reduce2.Program, logger=StringIO(),
-    args=[fn, 'qmready=True', 'output.filename=%s_h.pdb' % prefix,
+  r = run_program(program_class=qmready.Program, logger=StringIO(),
+    args=[fn, 'output.filename=%s_h.pdb' % prefix,
           'output.description_file_name=%s_h.txt' % prefix,
           'output.overwrite=True'])
   return r.total_charge, open('%s_h.txt' % prefix).read()
@@ -106,7 +106,7 @@ START = ('first_in_chain', 'all_chain_starts')
 
 def test_sam_sah_standalone():
   # alone in their chain, at 406 and as residue 1: both dictionary H on N under
-  # every setting, listed as standalone; qmready: the neutral NH2's charge
+  # every setting, listed as standalone; phenix.qmready: the neutral NH2's charge
   for pdb_str, resname, charge in ((ff.pdb_sam, 'SAM', 0),
                                    (ff.pdb_sah, 'SAH', -1)):
     for resseq in ('406', '  1'):

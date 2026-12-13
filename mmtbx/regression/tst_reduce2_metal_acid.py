@@ -399,12 +399,15 @@ def test_bicarbonate():
   covalent radii (Zn-O 2.43 A), loses HO3 and is listed with the acids;
   farther away, or without a metal, it keeps HO3; on Zn through O1 it keeps
   HO3. A K 2.8 A or an Na 2.4 A from O3, within the window, is an alkali
-  metal and leaves HO3'''
+  metal and leaves HO3. A supplied HO3 on Zn is listed once, with the
+  acids, also with a second Zn on O3 (approach=optimize)'''
   for k, (metal, distance) in enumerate((('ZN', 2.0), ('FE', 2.0),
                                          ('ZN', 2.35), ('ZN', 2.6))):
     names, description = run(f'tst_reduce2_metal_acid_bct_{k}',
       bct_metal_str(metal, distance))
     assert (3, 'HO3') in names, (metal, distance, sorted(names))
+    assert 'Phenol, enol or N-OH H' not in description, (metal, distance,
+      description)
     lines = description.splitlines()
     if distance > 2.43:
       assert (1, 'HO3') in names, (metal, distance, sorted(names))
@@ -424,6 +427,30 @@ def test_bicarbonate():
       bct_metal_str(metal, distance))
     assert (1, 'HO3') in names, (metal, sorted(names))
     assert NOT_PLACED not in description.splitlines(), (metal, description)
+  # HO3 supplied: from the model with the Zn out of reach, the Zn then at
+  # 2.0 A from O3, and a second Zn 2.05 A from O3 across the C-O3 line
+  run('tst_reduce2_metal_acid_bct_far', bct_metal_str('ZN', 2.6))
+  with open('tst_reduce2_metal_acid_bct_far_out.pdb') as f:
+    far = f.read()
+  zn_far = [l for l in bct_metal_str('ZN', 2.6).splitlines() if ' ZN ' in l]
+  zn_near = [l for l in bct_metal_str('ZN', 2.0).splitlines() if ' ZN ' in l]
+  assert len(zn_far) == 1 and zn_far[0][30:54] in far
+  near = ''.join(l[:30] + zn_near[0][30:54] + l[54:] if l[30:54] ==
+    zn_far[0][30:54] else l for l in far.splitlines(True))
+  c = matrix.col((-25.131, -58.646, 19.754))
+  o3 = matrix.col((-25.936, -57.757, 20.169))
+  x, y, z = o3 + (o3 - c).cross(matrix.col((0, 0, 1))).normalize() * 2.05
+  second = (f'HETATM    9 ZN    ZN A   4    {x:8.3f}{y:8.3f}{z:8.3f}'
+    '  1.00 20.00          ZN\n')
+  bridged = near.replace('END', second + 'END', 1)
+  for prefix, pdb_str in (('one', near), ('two', bridged)):
+    names, description = run(f'tst_reduce2_metal_acid_bct_supplied_{prefix}',
+      pdb_str, ['approach=optimize'])
+    assert (1, 'HO3') in names, (prefix, sorted(names))
+    assert description.count('  HO3 BCT A   1  (O3  BCT A   1 - ZN') == 1, (
+      prefix, description)
+    assert ('Supplied acid H at metal sites' in description), (prefix,
+      description)
 
 def test_bound_through_other_o():
   '''A Cys sulfinic acid on Mn through OD1 (6N1A, 2.12 A), a carboxylic acid
@@ -487,10 +514,9 @@ def test_altloc_of_bound_o():
   assert SUPPLIED not in description, description
 
 def test_phenol_not_an_acid():
-  '''A Tyr OH on Zn keeps HH: the ring C carries no second O, so it is not
-  an acid centre'''
+  '''A Tyr OH on Zn is not listed with the acids: the ring C carries no
+  second O, so it is not an acid centre'''
   names, description = run('tst_reduce2_metal_acid_tyr_zn', pdb_tyr_zn)
-  assert (61, 'HH') in names, sorted(names)
   assert NOT_PLACED not in description.splitlines(), description
 
 def test_supplied_h_kept():

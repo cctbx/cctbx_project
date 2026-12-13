@@ -1340,6 +1340,32 @@ def test_direct_read_sequence_gaps_fall_back():
     shutil.rmtree(tmp)
   print('test_direct_read_sequence_gaps_fall_back OK')
 
+def test_read_model_names_missing_cif_column():
+  '''An mmCIF model without _atom_site.occupancy is rejected with a Sorry
+  that names the missing column, not with the generic any_file message.'''
+  from iotbx.file_io import read_file
+  from libtbx.utils import Sorry
+  import iotbx.cif
+  import tempfile, shutil
+  cif_model = iotbx.cif.reader(
+    input_string=_combined_cif_parts()['model']).model()
+  del cif_model[list(cif_model.keys())[0]]['_atom_site.occupancy']
+  tmp = tempfile.mkdtemp()
+  try:
+    p = os.path.join(tmp, 'no_occupancy.cif')
+    with open(p, 'w') as f:
+      f.write(str(cif_model))
+    message = None
+    try:
+      read_file(p, file_type='model')
+    except Sorry as e:
+      message = str(e)
+    assert message is not None, 'expected Sorry'
+    assert '_atom_site.occupancy is missing' in message, message
+  finally:
+    shutil.rmtree(tmp)
+  print('test_read_model_names_missing_cif_column OK')
+
 def test_any_file_fallback_engages():
   '''When a direct reader fails, read_file falls back to any_file (the
   deprecation-window safety net): the object is still correct and
@@ -1382,6 +1408,7 @@ if __name__ == '__main__':
   test_direct_read_phil_malformed_falls_back()
   test_direct_read_model()
   test_direct_read_model_wrong_type_falls_back()
+  test_read_model_names_missing_cif_column()
   test_direct_read_real_map()
   test_direct_read_real_map_wrong_type_falls_back()
   test_direct_read_reflections()

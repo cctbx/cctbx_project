@@ -1,5 +1,5 @@
 """The second half of tst_reduce2_protonation (supplied H, neutron options,
-qmready charge), in its own file to keep each test under a minute.
+phenix.qmready charge), in its own file to keep each test under a minute.
 """
 from __future__ import absolute_import, division, print_function
 from mmtbx.regression.tst_reduce2_protonation import (

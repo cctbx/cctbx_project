@@ -2,8 +2,8 @@
 All-atom contact analysis.
 This is a rewrite of the original clashscore.  This version uses mmtbx.reduce and
 mmtbx.probe to generate the contact information rather than stand-alone programs.
-It take the same parameters as the original clashscore (except for time_limit)
-and it also takes mmtbx.probe parameters.
+It take the same parameters as the original clashscore (except for time_limit).
+It accepts mmtbx.probe parameters for existing scripts, but does not use them.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -36,6 +36,7 @@ Options:
   verbose=True              verbose text output
   b_factor_cutoff=40        B factor cutoff for clash analysis
   do_flips=False            Do flips when adding Hs, overides keep_hydrogens
+  optimize_his_protonation=True  Choose His protonation when not flipping
   ignore_missing_restraints=False  Continue if restraints for a residue are missing
 
 Example:
@@ -71,6 +72,13 @@ Example:
   do_flips = False
     .type = bool
     .help = '''Do flips when adding Hsi, overides keep_hydrogens=True'''
+
+  optimize_his_protonation = True
+    .type = bool
+    .help = With do_flips=False, choose each His protonation (HD1, HE2 or \
+            both) in its deposited orientation, as mmtbx.reduce2 does. \
+            False restores the previous His placement, including metal \
+            coordination. No effect with do_flips=True.
 
   nuclear = False
     .type = bool
@@ -133,7 +141,8 @@ Example:
       b_factor_cutoff=self.params.b_factor_cutoff,
       do_flips=self.params.do_flips,
       save_probe_output=self.params.save_probe_output,
-      ignore_missing_restraints=self.params.ignore_missing_restraints)
+      ignore_missing_restraints=self.params.ignore_missing_restraints,
+      optimize_his_protonation=self.params.optimize_his_protonation)
     if self.params.json:
       print(self.results.as_JSON(self.info_json))
     elif self.params.verbose:

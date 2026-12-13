@@ -8,7 +8,7 @@ from libtbx.utils import null_out, Sorry
 from libtbx.test_utils import approx_equal, Exception_expected
 from iotbx.cli_parser import CCTBXParser, run_program
 from iotbx.data_manager import DataManager
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 
 # Water 4 has two H turned away from its acceptor (Ala 1 O), water 5 one H.
 pdb_str = """\
@@ -53,29 +53,32 @@ two_fold_h_str = two_fold_str.replace("END", (
   "HETATM    2  H1  HOH W   1       0.757   5.586   0.000  1.00 10.00"
   "           H\nEND"))
 
-def run_reduce2(prefix, extra_args=(), model_str=pdb_str):
-  """Run reduce2 on model_str; returns the output hierarchy and description."""
+def run_reduce2(prefix, extra_args=(), model_str=pdb_str,
+                program_class=reduce2.Program):
+  """Run reduce2 (or program_class) on model_str; returns the output
+  hierarchy and description."""
   fn_in, fn_out = prefix + ".pdb", prefix + "_out.pdb"
   with open(fn_in, "w") as f:
     f.write(model_str)
   if os.path.exists(fn_out): os.remove(fn_out)
-  run_program(program_class=reduce2.Program, logger=null_out(),
+  run_program(program_class=program_class, logger=null_out(),
     args=[fn_in, "output.filename=" + fn_out, "overwrite=True",
           "output.description_file=" + prefix + ".txt"] + list(extra_args))
   with open(prefix + ".txt") as f:
     description = f.read()
   return iotbx.pdb.input(fn_out).construct_hierarchy(), description
 
-def validate(args):
-  """Program.validate() of reduce2 on pdb_str with args, without a run."""
-  dm = DataManager(reduce2.Program.datatypes)
+def validate(args, program_class=reduce2.Program):
+  """Program.validate() of reduce2 (or program_class) on pdb_str with args,
+  without a run."""
+  dm = DataManager(program_class.datatypes)
   dm.process_model_str("tst_reduce2_water_h_settings.pdb", pdb_str)
-  master = CCTBXParser(program_class=reduce2.Program,
+  master = CCTBXParser(program_class=program_class,
     logger=null_out()).master_phil
   working, unused = master.fetch(source=iotbx.phil.parse("\n".join(args)),
     track_unused_definitions=True)
   assert not unused, [u.path for u in unused]
-  reduce2.Program(dm, working.extract(), logger=null_out()).validate()
+  program_class(dm, working.extract(), logger=null_out()).validate()
 
 def water_h(hierarchy):
   """Water H coordinates by (resseq, atom name)."""
@@ -238,8 +241,8 @@ def exercise_stats():
   is 0.80 A from that of water 8's equivalent one cell along x, a contact
   listed only with symmetry. With basin.rounds=2 on pdb_str, whose waters
   do not clash, the description reports basin-hopping as skipped. With
-  qmready=True, which regularizes the geometry after the placement, the
-  title says the contacts are as placed.
+  phenix.qmready, which regularizes the geometry after the placement, the
+  contacts are listed all the same.
   """
   water_6 = (
     "HETATM   27  O   HOH A   6      12.729  -2.058  14.000  1.00 20.00"
@@ -260,9 +263,9 @@ def exercise_stats():
     ["add_h_to_water=True", "water_hydrogens.basin.rounds=2"])
   assert skipped in description, description
   _, description = run_reduce2("tst_reduce2_water_h_settings_stats_qm",
-    ["qmready=True", "water_hydrogens.existing_h=complete"],
-    model_str=model_str)
-  assert "H-H contacts between waters, as placed:\n" in description, \
+    ["water_hydrogens.existing_h=complete"], model_str=model_str,
+    program_class=qmready.Program)
+  assert "H-H contacts between waters:\n" in description, \
     description
   _, description = run_reduce2("tst_reduce2_water_h_settings_stats_off",
     args + ["water_hydrogens.stats=False"], model_str=model_str)
@@ -304,15 +307,15 @@ def exercise_stats():
 
 def exercise_settings_accepted():
   """
-  validate() accepts the settings where they can take effect: qmready=True
+  validate() accepts the settings where they can take effect: phenix.qmready
   (approach=add) with a water_hydrogens setting and with existing_h=keep,
   and approach=optimize with add_h_to_water=True and existing_h=complete.
   """
-  for args in (["qmready=True", "water_hydrogens.basin.rounds=2"],
-               ["qmready=True", "water_hydrogens.existing_h=keep"],
-               ["approach=optimize", "add_h_to_water=True",
-                "water_hydrogens.existing_h=complete"]):
-    validate(args)
+  for args in (["water_hydrogens.basin.rounds=2"],
+               ["water_hydrogens.existing_h=keep"]):
+    validate(args, qmready.Program)
+  validate(["approach=optimize", "add_h_to_water=True",
+            "water_hydrogens.existing_h=complete"])
 
 def exercise_settings_without_water_h():
   """
@@ -320,7 +323,7 @@ def exercise_settings_without_water_h():
   approach=add and approach=optimize without add_h_to_water=True, and with
   approach=remove. So is existing_h=keep or complete when approach=add or
   place drops the input H (keep_existing_H=False); the message names the
-  settings that keep them for that approach.
+  setting that keeps them.
   """
   for args, text in (
       (["water_hydrogens.basin.rounds=2"],
@@ -330,8 +333,7 @@ def exercise_settings_without_water_h():
       (["approach=remove", "water_hydrogens.basin.rounds=2"],
        "water_hydrogens cannot be used with approach=remove"),
       (["add_h_to_water=True", "water_hydrogens.existing_h=complete"],
-       "existing_h=complete needs the input H kept: keep_existing_H=True or "
-       "qmready=True."),
+       "existing_h=complete needs the input H kept: keep_existing_H=True."),
       (["approach=place", "add_h_to_water=True",
         "water_hydrogens.existing_h=keep"],
        "existing_h=keep needs the input H kept: keep_existing_H=True.")):

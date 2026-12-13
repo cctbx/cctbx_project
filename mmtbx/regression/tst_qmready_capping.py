@@ -1,7 +1,7 @@
-"""reduce2 with qmready=True: every non-H atom whose valence is unsatisfied
+"""phenix.qmready: every non-H atom whose valence is unsatisfied
 because a bonded non-H atom is missing gets as many H as the missing bonds
 need, as the very last step (mmtbx/hydrogens/capping.py; capping=Auto, the
-default, is True with qmready=True, and capping=False stops on such a model
+default, is True, and capping=False stops on such a model
 instead). The capped model is written without being interpreted again.
 """
 from __future__ import absolute_import, division, print_function
@@ -9,7 +9,7 @@ import os
 import iotbx.pdb
 from libtbx.utils import null_out, Sorry
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 
 # LYS A 1 truncated at CD (no CE, NZ; phenix_regression
 # ala_lys_arg_ser_tyr_neutron_hd.pdb), a chain break, ASP A 5 - GLY A 6
@@ -298,8 +298,17 @@ def run(model_text, prefix, extra_args=(), fn_out=None, in_suffix=".pdb"):
   if fn_out is not None and os.path.exists(fn_out): os.remove(fn_out)
   args = [fn_in, "overwrite=True"]
   if fn_out is not None: args.append("output.filename=" + fn_out)
-  return run_program(program_class=reduce2.Program, logger=null_out(),
+  return run_program(program_class=qmready.Program, logger=null_out(),
     args=args + list(extra_args))
+
+def run_reduce2(model_text, prefix, fn_out):
+  """plain reduce2 (add), for the steps that need its output"""
+  fn_in = prefix + ".pdb"
+  with open(fn_in, "w") as f:
+    f.write(model_text)
+  if os.path.exists(fn_out): os.remove(fn_out)
+  return run_program(program_class=reduce2.Program, logger=null_out(),
+    args=[fn_in, "overwrite=True", "output.filename=" + fn_out])
 
 def check_sorry(model_text, prefix, extra_args, *words):
   fn_out = prefix + "_out.pdb"
@@ -330,12 +339,12 @@ def check_capped(hierarchy):
   assert "OXT" in names["6"], names["6"]
 
 def test_add():
-  prefix = "tst_reduce2_capping_1"
+  prefix = "tst_qmready_capping_1"
   fn_out = prefix + "H_charge%d.pdb" % expected_charge
   fn_txt = prefix + "H_charge%d.txt" % expected_charge
   for fn in (fn_out, fn_txt):
     if os.path.exists(fn): os.remove(fn)
-  r = run(pdb_lys_asp_gly, prefix, ["qmready=True", "capping=True"])
+  r = run(pdb_lys_asp_gly, prefix, ["capping=True"])
   assert r.total_charge == expected_charge, r.total_charge
   assert os.path.isfile(fn_out), fn_out
   assert os.path.isfile(fn_txt), fn_txt
@@ -353,37 +362,27 @@ def test_add():
   assert "Capped 1 atoms in 1 residues with 3 H" in description, description
 
 def test_cif_output():
-  prefix = "tst_reduce2_capping_2"
+  prefix = "tst_qmready_capping_2"
   fn_out = prefix + "_out.cif"
-  r = run(pdb_lys_asp_gly, prefix, ["qmready=True", "capping=True"],
+  r = run(pdb_lys_asp_gly, prefix, ["capping=True"],
     fn_out=fn_out)
   assert r.total_charge == expected_charge, r.total_charge
   assert os.path.isfile(fn_out), fn_out
   check_capped(iotbx.pdb.input(fn_out).construct_hierarchy())
 
-def test_requires_qmready():
-  message = check_sorry(pdb_lys_asp_gly, "tst_reduce2_capping_3",
-    ["capping=True"])
-  assert message == "capping=True requires qmready=True.", message
-
 def test_remove():
-  check_sorry(pdb_lys_asp_gly, "tst_reduce2_capping_4",
-    ["capping=True", "qmready=True", "approach=remove"], "capping", "remove")
-
-def test_guess_flag_alone():
-  check_sorry(pdb_lys_asp_gly, "tst_reduce2_capping_5",
-    ["capping_guess_for_unknowns=True"], "capping_guess_for_unknowns",
-    "capping=True")
+  check_sorry(pdb_lys_asp_gly, "tst_qmready_capping_4",
+    ["capping=True", "approach=remove"], "capping", "remove")
 
 def test_clash():
   # THR without CG2: CB has CA and OG1, its two caps have fixed directions;
   # a CL ion where CG2 was is 0.4 A from one of them. The geometry
-  # regularization of qmready, before the caps, moves the ion off CB, so
+  # regularization of phenix.qmready, before the caps, moves the ion off CB, so
   # the cap goes on (the Sorry of a cap that clashes: tst_capping.py).
   from scitbx import matrix
-  prefix = "tst_reduce2_capping_6"
+  prefix = "tst_qmready_capping_6"
   fn_out = prefix + "_out.pdb"
-  run(pdb_thr_cl, prefix, ["qmready=True", "capping=True"], fn_out=fn_out)
+  run(pdb_thr_cl, prefix, ["capping=True"], fn_out=fn_out)
   atoms = iotbx.pdb.input(file_name=fn_out).atoms()
   cl = [a for a in atoms if a.element.strip() == "CL"]
   caps = [a for a in atoms if a.name.strip() == "HCG2"]
@@ -413,9 +412,9 @@ def test_water_h_at_cap():
   # its H again with the cap in place and is listed (was a Sorry, 4zm7 GLU
   # 94 without CD next to HOH 339); the O and the cap do not move.
   from scitbx import matrix
-  prefix = "tst_reduce2_capping_18"
+  prefix = "tst_qmready_capping_18"
   fn_out = prefix + "_out.pdb"
-  run(pdb_thr_water, prefix, ["qmready=True",
+  run(pdb_thr_water, prefix, [
     "water_hydrogens.existing_h=keep"], fn_out=fn_out)
   # the hierarchy must stay alive for the atoms to keep their parents
   hierarchy = iotbx.pdb.input(file_name=fn_out).construct_hierarchy()
@@ -439,13 +438,13 @@ def test_water_h_at_cap():
 def test_unknown_residue():
   # capping_guess_for_unknowns=Auto guesses with capping: only an explicit
   # False stops on a residue without a dictionary
-  check_sorry(pdb_asp_gly_unl, "tst_reduce2_capping_7",
-    ["qmready=True", "capping_guess_for_unknowns=False"],
+  check_sorry(pdb_asp_gly_unl, "tst_qmready_capping_7",
+    ["capping_guess_for_unknowns=False"],
     "capping=True: no dictionary for", "UNL B 1",
     "capping_guess_for_unknowns=True")
-  for prefix, extra in (("tst_reduce2_capping_8", ["qmready=True",
-      "capping=True", "capping_guess_for_unknowns=True"]),
-      ("tst_reduce2_capping_8b", ["qmready=True"])):
+  for prefix, extra in (("tst_qmready_capping_8", ["capping=True",
+      "capping_guess_for_unknowns=True"]),
+      ("tst_qmready_capping_8b", [])):
     check_unknown_guessed(prefix, extra)
 
 def check_unknown_guessed(prefix, extra):
@@ -471,17 +470,16 @@ def check_unknown_guessed(prefix, extra):
   assert "open-shell cap on" not in description, description
 
 def test_capping_false_stops():
-  # qmready=True capping=False: the hard stop on a model that misses non-H
-  # atoms
-  check_sorry(pdb_lys_asp_gly, "tst_reduce2_capping_9", ["qmready=True",
-    "capping=False"], "Model must be atom-complete for qmready=true",
+  # capping=False: the hard stop on a model that misses non-H atoms
+  check_sorry(pdb_lys_asp_gly, "tst_qmready_capping_9", [
+    "capping=False"], "Model must be atom-complete for phenix.qmready",
     "capping=False", "capping=Auto")
 
 def test_qmready_caps_by_default():
-  # qmready=True alone (capping=Auto) is qmready=True capping=True
-  prefix = "tst_reduce2_capping_9b"
+  # capping=Auto (the default) is capping=True
+  prefix = "tst_qmready_capping_9b"
   fn_out = prefix + "_out.pdb"
-  r = run(pdb_lys_asp_gly, prefix, ["qmready=True"], fn_out=fn_out)
+  r = run(pdb_lys_asp_gly, prefix, [], fn_out=fn_out)
   assert r.total_charge == expected_charge, r.total_charge
   check_capped(iotbx.pdb.input(fn_out).construct_hierarchy())
   check_capped(r.model.get_hierarchy())
@@ -493,28 +491,28 @@ def test_qmready_caps_by_default():
   log = StringIO()
   with open(prefix + ".pdb", "w") as f:
     f.write(pdb_lys_asp_gly)
-  run_program(program_class=reduce2.Program, logger=log, args=[
-    prefix + ".pdb", "overwrite=True", "qmready=True",
+  run_program(program_class=qmready.Program, logger=log, args=[
+    prefix + ".pdb", "overwrite=True",
     "output.filename=" + fn_out])
-  assert "qmready=True: capping set to True" in log.getvalue()
+  assert "phenix.qmready: capping set to True" in log.getvalue()
 
 def test_internal_gap():
   # the Sorry of cap_dangling_atoms() reaches the user, nothing is written
-  check_sorry(pdb_tyr_no_ce1, "tst_reduce2_capping_10",
-    ["qmready=True", "capping=True"], "Cannot cap chain A TYR 5",
+  check_sorry(pdb_tyr_no_ce1, "tst_qmready_capping_10",
+    ["capping=True"], "Cannot cap chain A TYR 5",
     "atom CE1 is missing", "CD1 and CZ", "Rebuild the missing atom")
 
 def test_optimize():
-  # approach=optimize needs H: those of a plain add run (no qmready, no
-  # capping), then qmready=True capping=True approach=optimize caps the
+  # approach=optimize needs H: those of a plain add run (no phenix.qmready, no
+  # capping), then phenix.qmready capping=True approach=optimize caps the
   # truncated LYS CD
-  prefix = "tst_reduce2_capping_11"
+  prefix = "tst_qmready_capping_11"
   fn_h = prefix + "_h.pdb"
-  run(pdb_lys_asp_gly, prefix, fn_out=fn_h)
+  run_reduce2(pdb_lys_asp_gly, prefix, fn_out=fn_h)
   with open(fn_h) as f:
     with_h = f.read()
   fn_out = prefix + "_opt.pdb"
-  r = run(with_h, prefix + "_in", ["qmready=True", "capping=True",
+  r = run(with_h, prefix + "_in", ["capping=True",
     "approach=optimize"], fn_out=fn_out)
   assert os.path.isfile(fn_out), fn_out
   # the charge is only calculated by approach=add
@@ -541,13 +539,13 @@ def description_of(prefix, charge):
 
 def test_na_termini():
   """
-  Nucleic-acid chain ends are not dangling with qmready: reduce2 places
+  Nucleic-acid chain ends are not dangling with phenix.qmready: reduce2 places
   HO5' on the 5'-OH end and HO3' on the 3' end (the polymer dictionaries
   have neither), so capping adds nothing and the charge is the two
   phosphates, -2. Plain reduce2 places them too (add and place).
   """
-  prefix = "tst_reduce2_capping_na1"
-  r = run(pdb_dna3, prefix, ["qmready=True", "capping=True"])
+  prefix = "tst_qmready_capping_na1"
+  r = run(pdb_dna3, prefix, ["capping=True"])
   h = r.model.get_hierarchy()
   assert "HO5'" in h_names_of(h, 1), h_names_of(h, 1)
   assert "HO3'" in h_names_of(h, 3), h_names_of(h, 3)
@@ -555,13 +553,13 @@ def test_na_termini():
   assert "HO5'" not in h_names_of(h, 2) and "HO5'" not in h_names_of(h, 3)
   assert r.total_charge == -2, r.total_charge
   assert "Capped 0 atoms" in description_of(prefix, -2)
-  # qmready alone places them too
-  r = run(pdb_dna3, prefix + "_q", ["qmready=True"])
+  # capping=Auto places them too
+  r = run(pdb_dna3, prefix + "_q", [])
   h = r.model.get_hierarchy()
   assert "HO5'" in h_names_of(h, 1) and "HO3'" in h_names_of(h, 3)
   assert r.total_charge == -2, r.total_charge
   # plain reduce2 places them too
-  r = run(pdb_dna3, prefix + "_plain", [])
+  r = run_reduce2(pdb_dna3, prefix + "_plain", prefix + "_plain_out.pdb")
   h = r.model.get_hierarchy()
   assert "HO5'" in h_names_of(h, 1) and "HO3'" in h_names_of(h, 3)
 
@@ -573,8 +571,8 @@ def test_rna():
   dictionary name of the absent O3', so a cap may not take it) and no
   reduce2 HO3'.
   """
-  prefix = "tst_reduce2_capping_rna"
-  r = run(pdb_rna3, prefix, ["qmready=True", "capping=True"])
+  prefix = "tst_qmready_capping_rna"
+  r = run(pdb_rna3, prefix, ["capping=True"])
   h = r.model.get_hierarchy()
   assert "HO5'" in h_names_of(h, 2), h_names_of(h, 2)
   assert "HO3'" in h_names_of(h, 4), h_names_of(h, 4)
@@ -586,7 +584,7 @@ def test_rna():
   text = "\n".join(l for l in pdb_rna3.splitlines()
     if not (l.startswith("ATOM") and l[22:26].strip() == "3"
             and l[12:16].strip() in base)) + "\n"
-  r = run(text, prefix + "_base", ["qmready=True", "capping=True"])
+  r = run(text, prefix + "_base", ["capping=True"])
   h = r.model.get_hierarchy()
   assert "HN9" in h_names_of(h, 3), h_names_of(h, 3)
   assert r.total_charge == -2, r.total_charge
@@ -595,7 +593,7 @@ def test_rna():
   text = "\n".join(l for l in pdb_rna3.splitlines()
     if not (l.startswith("ATOM") and l[22:26].strip() == "4"
             and l[12:16].strip() == "O3'")) + "\n"
-  r = run(text, prefix + "_o3", ["qmready=True", "capping=True"])
+  r = run(text, prefix + "_o3", ["capping=True"])
   h = r.model.get_hierarchy()
   assert h_names_of(h, 4).count("HC1") == 1, h_names_of(h, 4)
   assert "HO3'" not in h_names_of(h, 4), h_names_of(h, 4)
@@ -606,12 +604,12 @@ def test_dna_base_removed():
   DNA: base of DG 2 removed -> C1' +1 H (HN9); the chain ends still get
   their hydroxyl H; charge -2.
   """
-  prefix = "tst_reduce2_capping_dna_base"
+  prefix = "tst_qmready_capping_dna_base"
   base = ["N9", "C8", "N7", "C5", "C6", "O6", "N1", "C2", "N2", "N3", "C4"]
   text = "\n".join(l for l in pdb_dna3.splitlines()
     if not (l.startswith("ATOM") and l[22:26].strip() == "2"
             and l[12:16].strip() in base)) + "\n"
-  r = run(text, prefix, ["qmready=True", "capping=True"])
+  r = run(text, prefix, ["capping=True"])
   h = r.model.get_hierarchy()
   assert "HN9" in h_names_of(h, 2), h_names_of(h, 2)
   assert "HO5'" in h_names_of(h, 1) and "HO3'" in h_names_of(h, 3)
@@ -639,30 +637,30 @@ def test_na_termini_altloc():
   gets HO3' (looked up across the conformer), once per conformer at most;
   a 5'-OH end split the same way gets HO5'.
   """
-  prefix = "tst_reduce2_capping_na_alt"
+  prefix = "tst_qmready_capping_na_alt"
   base = ["N1", "C2", "O2", "N3", "C4", "N4", "C5", "C6"]
   text = split_base(pdb_dna3, 3, base)
-  r = run(text, prefix, ["qmready=True", "capping=True"])
+  r = run(text, prefix, ["capping=True"])
   h = r.model.get_hierarchy()
   names = h_names_of(h, 3)
   assert names.count("HO3'") >= 1, names
   assert names.count("HO3'") <= 2, names
   assert "Capped 0 atoms" in description_of(prefix, r.total_charge)
   text = split_base(pdb_dna3, 1, base)
-  r = run(text, prefix + "_5p", ["qmready=True"])
+  r = run(text, prefix + "_5p", [])
   names = h_names_of(r.model.get_hierarchy(), 1)
   assert 1 <= names.count("HO5'") <= 2, names
 
 def test_5p_phosphate_keeps_charge():
   """
-  qmready on the RNA trimer with its deposited 5' phosphate (P, OP1, OP2,
-  no OP3): qmready adds OP3 (model.add_terminal_op3; a P with three O
+  phenix.qmready on the RNA trimer with its deposited 5' phosphate (P, OP1, OP2,
+  no OP3): phenix.qmready adds OP3 (model.add_terminal_op3; a P with three O
   cannot be capped with H), so nothing is capped; no HO5' (the residue has
   P), no HOP2/HOP3 (protonation is reduce2's), HO3' on the 3' end. The 5'
   phosphate counts -2 with the two phosphodiesters: -4.
   """
-  prefix = "tst_reduce2_capping_5p"
-  r = run(pdb_rna3_5p, prefix, ["qmready=True"], fn_out=prefix + "_out.pdb")
+  prefix = "tst_qmready_capping_5p"
+  r = run(pdb_rna3_5p, prefix, [], fn_out=prefix + "_out.pdb")
   h = r.model.get_hierarchy()
   names_2 = [a.name.strip() for a in h.atoms()
              if a.parent().parent().resseq.strip() == "2"]
@@ -678,26 +676,24 @@ def test_5p_phosphate_keeps_charge():
 def test_phosphorus_refused():
   """
   A P missing an oxygen is never capped (a P-H is a phosphonate): a P whose
-  O5' is gone at a backbone break (qmready adds OP3 only to a 5' phosphate
+  O5' is gone at a backbone break (phenix.qmready adds OP3 only to a 5' phosphate
   with O5', OP1 and OP2) stops with a Sorry naming the atom and the remedy,
   with the default capping=Auto and with capping=True, and no file is
   written.
   """
-  prefix = "tst_reduce2_capping_p"
+  prefix = "tst_qmready_capping_p"
   text = "\n".join(l for l in pdb_dna3.splitlines()
     if not (l.startswith("ATOM") and l[22:26].strip() == "2"
             and l[12:16].strip() in ("O5'", "C5'"))) + "\n"
-  check_sorry(text, prefix + "_break", ["qmready=True"],
+  check_sorry(text, prefix + "_break", [],
     "Cannot cap", "DG A 2 P", "O5'", "phosphonate")
-  check_sorry(text, prefix + "_break2", ["qmready=True", "capping=True"],
+  check_sorry(text, prefix + "_break2", ["capping=True"],
     "Cannot cap", "DG A 2 P", "O5'", "phosphonate")
 
 if __name__ == "__main__":
   test_add()
   test_cif_output()
-  test_requires_qmready()
   test_remove()
-  test_guess_flag_alone()
   test_clash()
   test_water_h_at_cap()
   test_unknown_residue()

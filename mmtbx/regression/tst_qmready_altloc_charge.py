@@ -1,10 +1,10 @@
-"""The total charge reduce2 qmready=True reports for a model with alternate
+"""The total charge phenix.qmready reports for a model with alternate
 conformations (mmtbx.ligands.electrons, which counts each conformer, altloc
 blank + X, on its own and reports the charge they agree on). Counted on the
 whole model the bonds of the shared atoms to both conformers made the DNA
 trimer below, -2, come out as -9 and the protein fragment, -1, as -4. The
 charge is measured on the finished model, all H placed and the dangling
-atoms capped (qmready=True capping=True).
+atoms capped (capping=True).
 """
 from __future__ import absolute_import, division, print_function
 import os
@@ -12,7 +12,7 @@ import mmtbx.model
 from iotbx.cli_parser import run_program
 from libtbx.utils import null_out
 from mmtbx.ligands import electrons
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 
 # 1BNA A 1-3: a 5'-OH end, two phosphates, a 3' end; charge -2
 pdb_dna3 = """\
@@ -126,8 +126,8 @@ def run(text, prefix):
     f.write(text)
   out = prefix + "_out.pdb"
   if os.path.exists(out): os.remove(out)
-  return run_program(program_class=reduce2.Program, logger=null_out(),
-    args=[fn, "qmready=True", "capping=True", "overwrite=True",
+  return run_program(program_class=qmready.Program, logger=null_out(),
+    args=[fn, "capping=True", "overwrite=True",
           "output.filename=" + out])
 
 def conformer_charge(model, altloc):
@@ -141,9 +141,9 @@ def conformer_charge(model, altloc):
 def test_dna_split_base():
   """The base of DC A 3 in altlocs A and B; capping adds nothing, so the
   finished model can be interpreted again and each conformer alone gives
-  electrons the right charge, -2, as reduce2 reports."""
+  electrons the right charge, -2, as phenix.qmready reports."""
   base = ["N1", "C2", "O2", "N3", "C4", "N4", "C5", "C6"]
-  r = run(split(pdb_dna3, 3, base), "tst_reduce2_altloc_charge_dna")
+  r = run(split(pdb_dna3, 3, base), "tst_qmready_altloc_charge_dna")
   model = mmtbx.model.manager(
     model_input      = None,
     pdb_hierarchy    = r.model.get_hierarchy(),
@@ -151,7 +151,7 @@ def test_dna_split_base():
     log              = null_out())
   for altloc in ("A", "B"):
     assert conformer_charge(model, altloc) == -2, altloc
-  print("DNA trimer, base of DC A 3 split: reduce2 total charge",
+  print("DNA trimer, base of DC A 3 split: phenix.qmready total charge",
         r.total_charge, "expected -2")
   assert r.total_charge == -2, r.total_charge
 
@@ -159,8 +159,8 @@ def test_protein_split_side_chain():
   """The side chain of ASP A 5 in altlocs A and B next to a truncated,
   capped LYS; -1."""
   r = run(split(pdb_lys_asp_gly, 5, ["CB", "CG", "OD1", "OD2"]),
-          "tst_reduce2_altloc_charge_protein")
-  print("LYS-ASP-GLY, side chain of ASP A 5 split: reduce2 total charge",
+          "tst_qmready_altloc_charge_protein")
+  print("LYS-ASP-GLY, side chain of ASP A 5 split: phenix.qmready total charge",
         r.total_charge, "expected -1")
   assert r.total_charge == -1, r.total_charge
 

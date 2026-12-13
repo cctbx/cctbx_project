@@ -635,6 +635,27 @@ def tst_02(args,prefix=None):
   print("RMSD from TARGET for FULL-model refinement: %8.2f " %(rmsd))
   return rmsd
 
+def tst_03():
+  """get_pdb_inp returns the same CRYST1 line and model whether the model
+  comes as text or as an input object (the object gave UnboundLocalError)."""
+  from mmtbx.building.minimize_chain import get_pdb_inp
+  crystal_symmetry = iotbx.pdb.input(source_info = None,
+    lines = pdb_str_poor_full).crystal_symmetry()
+  assert crystal_symmetry.unit_cell() is not None
+  from_text = get_pdb_inp(crystal_symmetry = crystal_symmetry,
+    pdb_string = pdb_str_poor_full)
+  from_object = get_pdb_inp(crystal_symmetry = crystal_symmetry,
+    pdb_inp = iotbx.pdb.input(source_info = None, lines = pdb_str_poor_full))
+  assert from_text[1].startswith("CRYST1"), from_text[1]
+  assert from_object[1] == from_text[1], (from_object[1], from_text[1])
+  assert from_text[2] == pdb_str_poor_full
+  n_atoms = from_text[0].construct_hierarchy().atoms().size()
+  assert n_atoms > 0
+  for model_text in (from_object[2], ):
+    assert iotbx.pdb.input(source_info = None, lines = model_text
+      ).construct_hierarchy().atoms().size() == n_atoms
+  assert from_object[0].construct_hierarchy().atoms().size() == n_atoms
+
 if (__name__ == "__main__"):
   t0=time.time()
 
@@ -651,6 +672,7 @@ if (__name__ == "__main__"):
       print("RERUNNING WITH MMCIF")
       print(80*"-")
 
+    tst_03()
     print("\nRunning merge_models alone")
     t0a=time.time()
     rmsd=tst_01()

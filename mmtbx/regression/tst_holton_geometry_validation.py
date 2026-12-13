@@ -217,8 +217,117 @@ def compare_tables(a,b):
         xx2 = 0
       assert abs(xx1 - xx2) < 0.02, (xx1, xx2, x1,x2)
 
+def exercise_overall_max_energy():
+  """
+  Runs with overall_max_energy set complete. FULL_NONBOND, which has no
+  worst value, adds nothing for a worst value; a cap of 1 lowers the total
+  energy and a cap above every value leaves the scores as they are.
+  """
+  from libtbx.utils import null_out
+  filename = 'tst_holton_geometry_validation_max_energy.pdb'
+  with open(filename, 'w') as f:
+    print(pdb_str, file = f)
+  results = []
+  for args in ([], ['overall_max_energy=1000'], ['overall_max_energy=1']):
+    results.append(run_program(
+      program_class=holton_geometry_validation.Program,
+      args = [filename] + args, logger = null_out()))
+  uncapped, high_cap, capped = results
+  assert high_cap.result_table == uncapped.result_table, (
+    high_cap.result_table, uncapped.result_table)
+  assert high_cap.sum_energy == uncapped.sum_energy, (
+    high_cap.sum_energy, uncapped.sum_energy)
+  assert capped.sum_energy < uncapped.sum_energy, (
+    capped.sum_energy, uncapped.sum_energy)
+  full_nonbond = capped.geometry_results['full_nonbonded']
+  assert full_nonbond.worst_residual is None, full_nonbond.worst_residual
+  assert full_nonbond.energy == 0, full_nonbond.energy
+
+class recording_poisson(object):
+  """Stands in for scipy.stats.poisson: notes the random_state of each
+  call of rvs and passes the call on."""
+  def __init__(self, poisson):
+    self.poisson = poisson
+    self.random_states = []
+  def rvs(self, *args, **kw):
+    self.random_states.append(kw.get('random_state'))
+    return self.poisson.rvs(*args, **kw)
+
+def exercise_random_seed():
+  """
+  The number of random clashes in each cycle comes from scipy. Two runs
+  with random_seed=1 give scipy the same seeds, which are not all the
+  same number, and give the same expected total energy and standard deviation,
+  whatever the state of the numpy generator. A run with random_seed=2
+  gives scipy other seeds. The seeds come from a generator of the run.
+  """
+  import numpy
+  from libtbx.utils import null_out
+  from mmtbx.validation import holton_geometry_validation as validation
+  filename = 'tst_holton_geometry_validation_random_seed.pdb'
+  with open(filename, 'w') as f:
+    print(pdb_str, file = f)
+  results = []
+  random_states = []
+  scipy_poisson = validation.poisson
+  try:
+    for random_seed, numpy_seed in ((1, 1), (1, 2), (2, 1)):
+      numpy.random.seed(numpy_seed)
+      validation.poisson = recording_poisson(scipy_poisson)
+      results.append(run_program(
+        program_class=holton_geometry_validation.Program,
+        args = [filename, 'random_seed=%d' %(random_seed)],
+        logger = null_out()))
+      random_states.append(validation.poisson.random_states)
+  finally:
+    validation.poisson = scipy_poisson
+  assert len(random_states[0]) > 1, random_states[0]
+  assert None not in random_states[0], random_states[0]
+  assert len(set(random_states[0])) > 1, random_states[0]
+  assert random_states[1] == random_states[0], (
+    random_states[1], random_states[0])
+  assert random_states[2] != random_states[0], (
+    random_states[2], random_states[0])
+  assert results[0].sum_random_energy is not None
+  assert results[0].sum_random_energy == results[1].sum_random_energy, (
+    results[0].sum_random_energy, results[1].sum_random_energy)
+  assert results[0].random_energy_sd == results[1].random_energy_sd, (
+    results[0].random_energy_sd, results[1].random_energy_sd)
+  # the seeds come from a generator of the run, not from the random module
+  import random
+  assert isinstance(results[0].clash_seed_generator, random.Random), (
+    results[0].clash_seed_generator)
+
+def exercise_random_clash_seed_source():
+  """
+  randomize_clash takes the seed for scipy from the generator kept for
+  that: one call with a model without atoms (so no clash is made) advances
+  that generator and leaves the state of Python's random module as it was.
+  """
+  import random
+  from libtbx import group_args
+  from scitbx.array_family import flex
+  from mmtbx.validation import holton_geometry_validation as validation
+  info = group_args(
+    model = group_args(get_sites_cart = flex.vec3_double),
+    clash_seed_generator = random.Random(1),
+    clashscore_ideal_dist = 3.,
+    lj_dist_that_yields_zero = 6.,
+    round_numbers = True)
+  result = group_args(value_list = None)
+  random.seed(1)
+  state = random.getstate()
+  generator_state = info.clash_seed_generator.getstate()
+  validation.randomize_clash(info, result)
+  assert result.value_list == [], result.value_list
+  assert random.getstate() == state
+  assert info.clash_seed_generator.getstate() != generator_state
+
 if (__name__ == "__main__"):
   t0 = time.time()
   run()
+  exercise_overall_max_energy()
+  exercise_random_seed()
+  exercise_random_clash_seed_source()
   print("Time: %6.3f"%(time.time()-t0))
   print("OK")

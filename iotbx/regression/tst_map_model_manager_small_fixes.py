@@ -1,0 +1,227 @@
+"""
+Small fixes in iotbx.map_model_manager, one test function per fix.
+
+half_maps  write_map with the default map_id ('map_manager') writes the
+  average of the half maps when only half maps were supplied, without the
+  full map being requested first. The average is not stored, so a later
+  write reflects changes to the half maps, and write_map without a file
+  name does nothing.
+  A manager made from two 8^3 half maps (random values, different in each)
+  has no full map. write_map(None) calculates no average and stores no full
+  map. write_map('full.ccp4') writes (half 1 + half 2) / 2 and stores no
+  full map; write_map for another missing map_id writes nothing. After the
+  second half map is replaced, a second write_map writes the new average.
+  The half maps are not changed by writing. With one half map left, nothing
+  is written.
+box_map_id  extract_all_maps_around_density and
+  box_all_maps_around_density_and_shift_origin with map_id naming a map
+  other than map_manager box around the density of that map and apply the
+  same box to every map.
+  A 32^3 P1 map_manager has a 5^3 block of value 10 at grid points 4-8
+  (sum 1250) and a map 'reference' a 5^3 block of value 20 at 21-25 (sum
+  2500). Boxing around 'reference', extracted or in place, keeps all of its
+  block (sum 2500); map_manager has the same box (size and origin shift),
+  which leaves out its own block (sum 0), and is still the map that
+  get_any_map_manager() returns. map_id=None boxes around map_manager
+  (sum 1250 kept). An unknown map_id is an error.
+map_rmse_model  get_map_rmse with a model supplied by the caller works on a
+  copy. The B values of the supplied model are unchanged, and a model in
+  another frame than the map (the model before boxing, given to the boxed
+  manager) keeps its coordinates and its shift.
+Each function can be run alone:
+  libtbx.python tst_map_model_manager_small_fixes.py box_map_id
+"""
+import os, random, sys
+from io import StringIO
+from scitbx.array_family import flex
+
+def _symmetry():
+  from cctbx import crystal
+  return crystal.symmetry(unit_cell = (16, 16, 16, 90, 90, 90),
+    space_group_symbol = "P1")
+
+def _random_data(seed):
+  rnd = random.Random(seed)
+  data = flex.double([rnd.random() for i in range(512)])
+  data.reshape(flex.grid(8, 8, 8))
+  return data
+
+def _half_map(seed):
+  from iotbx.map_manager import map_manager
+  return map_manager(map_data = _random_data(seed), unit_cell_grid = (8, 8, 8),
+    unit_cell_crystal_symmetry = _symmetry(), wrapping = False)
+
+def _write_and_compare(mmm, file_name, expected):
+  from iotbx.map_manager import map_manager
+  if os.path.isfile(file_name):
+    os.remove(file_name)
+  mmm.write_map(file_name)
+  assert os.path.isfile(file_name), "no file written"
+  written = map_manager(file_name).map_data().as_1d()
+  diff = flex.max(flex.abs(written - expected.as_1d()))
+  print("half_maps: wrote %s, max difference from average %.2e" % (
+    file_name, diff))
+  assert diff < 1.e-5, diff
+
+def exercise_half_maps():
+  """Default write_map with half maps only writes their current average."""
+  from iotbx.map_model_manager import map_model_manager
+  h1, h2 = _half_map(1), _half_map(2)
+  d1, d2 = h1.map_data().deep_copy(), h2.map_data().deep_copy()
+  mmm = map_model_manager(map_manager_1 = h1, map_manager_2 = h2)
+  mmm.set_log(StringIO())
+  assert mmm.map_dict().get("map_manager") is None, "full map at start"
+  calls = []  # no file name: no average calculated, nothing stored
+  average = mmm._average_of_half_maps
+  mmm._average_of_half_maps = lambda: calls.append(1) or average()
+  mmm.write_map(None)
+  del mmm._average_of_half_maps
+  assert not calls, "half-map average calculated without a file name"
+  assert mmm.map_dict().get("map_manager") is None, "average stored"
+  other = "tst_write_map_half_maps_other.ccp4"  # another id: no average
+  if os.path.isfile(other):
+    os.remove(other)
+  mmm.write_map(other, map_id = "map_manager_3")
+  assert not os.path.isfile(other), "average written for another map_id"
+  _write_and_compare(mmm, "tst_write_map_half_maps_full.ccp4", (d1 + d2) * 0.5)
+  assert mmm.map_dict().get("map_manager") is None, "average stored"
+  assert flex.max(flex.abs(mmm.map_dict()["map_manager_1"].map_data() - d1)
+    ) == 0, "half map 1 changed"
+  assert flex.max(flex.abs(mmm.map_dict()["map_manager_2"].map_data() - d2)
+    ) == 0, "half map 2 changed"
+  d3 = _random_data(3)  # replace the second half map
+  mmm.map_dict()["map_manager_2"].set_map_data(map_data = d3.deep_copy())
+  _write_and_compare(mmm, "tst_write_map_half_maps_full_2.ccp4",
+    (d1 + d3) * 0.5)
+  # With one half map left there is no full map to write
+  mmm.remove_map_manager_by_id("map_manager_2")
+  one_half = "tst_write_map_half_maps_one_half.ccp4"
+  if os.path.isfile(one_half):
+    os.remove(one_half)
+  mmm.write_map(one_half)
+  assert not os.path.isfile(one_half), "full map written from one half map"
+
+def _box_manager(extra_ids = ()):
+  from cctbx import crystal
+  from iotbx.map_manager import map_manager
+  from iotbx.map_model_manager import map_model_manager
+  cs = crystal.symmetry(unit_cell = (32, 32, 32, 90, 90, 90),
+    space_group_symbol = "P1")
+  def make_map(start, value):
+    data = flex.double(flex.grid(32, 32, 32), 0)
+    for i in range(start, start + 5):
+      for j in range(start, start + 5):
+        for k in range(start, start + 5):
+          data[i, j, k] = value
+    return map_manager(map_data = data, unit_cell_grid = (32, 32, 32),
+      unit_cell_crystal_symmetry = cs, wrapping = False)
+  mmm = map_model_manager(map_manager = make_map(4, 10),
+    extra_map_manager_list = [make_map(21, 20)] + [
+      make_map(12, 5) for id in extra_ids],
+    extra_map_manager_id_list = ["reference"] + list(extra_ids))
+  mmm.set_log(StringIO())
+  return mmm
+
+def _check_box(test, boxed):
+  ref = boxed.get_map_manager_by_id("reference")
+  mm = boxed.map_manager()
+  ref_sum = flex.sum(ref.map_data().as_1d())
+  mm_sum = flex.sum(mm.map_data().as_1d())
+  print("box_map_id %s: reference sum %s, map_manager sum %s, box %s" % (
+    test, ref_sum, mm_sum, ref.map_data().all()))
+  assert ref_sum == 2500, (test, "reference density lost", ref_sum)
+  assert mm_sum == 0, (test, "not boxed around the reference", mm_sum)
+  assert ref.map_data().all() == mm.map_data().all(), (test, "box sizes")
+  assert ref.shift_cart() == mm.shift_cart(), (test, "origin shifts")
+  assert boxed.get_any_map_manager() is mm, (test,
+    "map_manager is not the first map")
+
+def exercise_box_map_id():
+  """Boxing around density uses the map named by map_id."""
+  kw = dict(box_cushion = 0, threshold = 0.05, get_half_height_width = False,
+    soft_mask_around_edges = False)
+  _check_box("extract", _box_manager().extract_all_maps_around_density(
+    map_id = "reference", **kw))
+  masked = _box_manager().extract_all_maps_around_density(
+    map_id = "reference", box_cushion = 0, soft_mask_around_edges = True)
+  assert masked.get_any_map_manager() is masked.map_manager(), (
+    "soft mask: map_manager is not the first map")
+  assert "mask" in masked.map_id_list(), "soft mask: mask map lost"
+  mmm = _box_manager()
+  mmm.box_all_maps_around_density_and_shift_origin(map_id = "reference",
+    **kw)
+  _check_box("in_place", mmm)
+  # A map whose id sorts before 'map_manager': every map is boxed alike
+  #  and map_manager is still the first map
+  for test in ("extract", "in_place"):
+    mmm = _box_manager(extra_ids = ("aaa", "zzz"))
+    if test == "extract":
+      boxed = mmm.extract_all_maps_around_density(map_id = "reference", **kw)
+    else:
+      mmm.box_all_maps_around_density_and_shift_origin(map_id = "reference",
+        **kw)
+      boxed = mmm
+    _check_box("%s with aaa, zzz" %(test), boxed)
+    ids = list(boxed.map_id_list())
+    print("box_map_id %s: map ids %s" %(test, ids))
+    assert ids == ["map_manager", "reference", "aaa", "zzz"], ids
+    for id in ("aaa", "zzz"):
+      other = boxed.get_map_manager_by_id(id)
+      assert flex.sum(other.map_data().as_1d()) == 0, (test, id)
+      assert other.map_data().all() == boxed.map_manager().map_data().all()
+      assert other.shift_cart() == boxed.map_manager().shift_cart(), (test, id)
+  default = _box_manager().extract_all_maps_around_density(map_id = None,
+    **kw)
+  assert flex.sum(default.map_manager().map_data().as_1d()) == 1250, (
+    "map_id=None: not boxed around map_manager")
+  try:
+    _box_manager().extract_all_maps_around_density(map_id = "unknown", **kw)
+  except AssertionError as e:
+    assert str(e) == "No map with id 'unknown'", str(e)
+  else:
+    raise AssertionError("no error for an unknown map_id")
+
+def exercise_map_rmse_model():
+  """get_map_rmse with a model supplied by the caller leaves that model
+  unchanged: its B values, and for a model in another frame than the map
+  its coordinates and shift."""
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx.utils import null_out
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(d_min = 3, n_residues = 20)
+  expected = mmm.get_map_rmse()
+  supplied = mmm.model().deep_copy()
+  supplied.set_b_iso(flex.double(supplied.get_sites_cart().size(), 80.))
+  b_before = list(supplied.get_b_iso())
+  mmm.get_map_rmse(model = supplied)
+  b_change = max(abs(a - b) for a, b in zip(supplied.get_b_iso(), b_before))
+  assert b_change == 0, "B values of the supplied model changed by up to %s" % (
+    b_change)
+  own = mmm.get_map_rmse(model = mmm.model())
+  assert abs(own.map_rmse - expected.map_rmse) < 1.e-6, (
+    "map_rmse with the manager's model supplied", own.map_rmse,
+    "expected", expected.map_rmse)
+  # a model in the frame before boxing, given to the boxed manager
+  unboxed = mmm.model().deep_copy()
+  sites_before = unboxed.get_sites_cart().deep_copy()
+  shift_before = unboxed.shift_cart()
+  boxed = mmm.extract_all_maps_around_model()
+  boxed.set_log(null_out())
+  boxed.get_map_rmse(model = unboxed)
+  moved = flex.max((unboxed.get_sites_cart() - sites_before).norms())
+  assert moved == 0, (
+    "coordinates of the supplied model moved by up to %.3f A" % moved)
+  assert unboxed.shift_cart() == shift_before, (
+    "shift of the supplied model", unboxed.shift_cart(), "was", shift_before)
+
+def run(args):
+  """Run the named test functions (half_maps, box_map_id, map_rmse_model);
+  all if none."""
+  tests = {"half_maps": exercise_half_maps, "box_map_id": exercise_box_map_id,
+    "map_rmse_model": exercise_map_rmse_model}
+  for name in (args or sorted(tests)):
+    tests[name]()
+
+if __name__ == "__main__":
+  run(sys.argv[1:])
+  print("OK")

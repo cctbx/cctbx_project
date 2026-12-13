@@ -1826,6 +1826,17 @@ class WorkflowEngine:
             "phenix.autosol",
             "phenix.predict_and_build",
           }
+          # Requested MR-SAD: AutoSol is the step asked for, so
+          # this gate leaves it in. Only the step and use_mr_sad
+          # decide here; the other conditions repeat what step
+          # detection already requires.
+          if (experiment_type == "xray"
+              and step_name == "experimental_phasing"
+              and context.get("use_mr_sad")
+              and context.get("phaser_done")
+              and not context.get("autosol_done")
+              and not context.get("autosol_attempted")):
+            _destructive.discard("phenix.autosol")
           _before = len(valid)
           valid = [
             p for p in valid

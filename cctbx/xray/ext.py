@@ -10,6 +10,16 @@ import sys
 @bp.inject_into(scattering_type_registry)
 class _():
 
+  # The compiled __getinitargs__ keeps the scattering factors but not the
+  # name of their table; these methods keep the name. Its key is not
+  # "last_table": code without this __setstate__ puts the state in the
+  # instance __dict__, where that key would hide the last_table() method.
+  def __getstate__(self):
+    return {"table_name": self.last_table()}
+
+  def __setstate__(self, state):
+    self.set_last_table(state["table_name"])
+
   def type_count_dict(self):
     result = {}
     unique_counts = list(self.unique_counts)

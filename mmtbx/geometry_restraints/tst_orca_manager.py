@@ -3,11 +3,14 @@
 No ORCA binary is needed: every exercise checks the input string the manager
 generates (optimisation keyword, %pal parallel line, %geom Tol overrides, the
 NumFreq Hessian input) or the assembled command line. The one exercise that
-drives get_hessian() stubs out run_cmd so ORCA is never launched.
+drives get_hessian() stubs out run_cmd so ORCA is never launched, and the one
+that drives run_cmd runs a stand-in for ORCA.
 """
 from __future__ import absolute_import, division, print_function
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 
 import iotbx.pdb
@@ -201,7 +204,52 @@ def exercise_hessian():
   print('  hessian OK')
 
 
+# A stand-in for ORCA: writes its last line to stdout, and to stderr
+STAND_IN = """\
+import sys
+sys.stderr.write('to stderr\\n')
+print('ORCA TERMINATED NORMALLY')
+"""
+
+
+def exercise_run_cmd_redirect():
+  """run_cmd sends ORCA's stdout and stderr to the log in a way any POSIX sh
+  takes: dash, /bin/sh on Debian and Ubuntu, rejects ">&" ("Bad fd
+  number"), so ORCA never ran there."""
+  from six.moves import cStringIO as StringIO
+  cwd = os.getcwd()
+  tmp = tempfile.mkdtemp(prefix='tst_orca_cmd_')
+  os.chdir(tmp)
+  try:
+    with open('stand_in.py', 'w') as f:
+      f.write(STAND_IN)
+    m = make_manager('tst_orca_cmd')
+    m.get_cmd = lambda *args, **kwds: '"%s" stand_in.py' % sys.executable
+    out = StringIO()
+    m.run_cmd(log=out)
+    log_filename = 'orca_tst_orca_cmd.log'
+    with open(log_filename) as f:
+      lines = f.read().splitlines()
+    assert lines == ['to stderr', 'ORCA TERMINATED NORMALLY'], lines
+    # the same command, in dash, where there is one
+    started = [l for l in out.getvalue().splitlines() if 'Starting :' in l]
+    cmd = started[0].split('Starting :', 1)[1].strip()
+    if os.path.exists('/bin/dash'):
+      os.remove(log_filename)
+      p = subprocess.Popen(['/bin/dash', '-c', cmd], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+      said = p.communicate()[0].decode(errors='replace')
+      assert p.returncode == 0, (cmd, said)
+      with open(log_filename) as f:
+        assert f.read().splitlines() == lines
+  finally:
+    os.chdir(cwd)
+    shutil.rmtree(tmp, ignore_errors=True)
+  print('  run_cmd redirect OK')
+
+
 def run():
+  exercise_run_cmd_redirect()
   exercise_parallel_and_optimisation()
   exercise_geom_convergence()
   exercise_get_cmd()

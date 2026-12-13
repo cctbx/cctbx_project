@@ -1,6 +1,7 @@
 from __future__ import absolute_import, division, print_function
 from mmtbx.monomer_library import pdb_interpretation
 from mmtbx.refinement.occupancies import occupancy_selections
+from mmtbx.refinement.occupancies import occupancy_selections_wrapper
 from iotbx.cli_parser import run_program
 from mmtbx.programs import fmodel
 import mmtbx.model
@@ -1298,6 +1299,24 @@ HETATM 2948  O  3HOH A 262      10.541 -14.555   0.658  0.00 35.13           O
   assert [[0]] in res, res
   assert [[1]] in res, res
 
+def exercise_ungrouped_nothing_to_refine(verbose):
+  # Regression test for a crash in occupancy_selections_wrapper when
+  # ungrouped=True and the model has no occupancies to refine (all atoms at
+  # full occupancy, no alternative conformations): occupancy_selections returns
+  # None, which was iterated over -> TypeError.
+  if (verbose): log = sys.stdout
+  else: log = StringIO()
+  pdb_str = """\
+CRYST1   28.950   56.540   27.550  90.00  96.38  90.00 P 1 21 1
+HETATM 2882  O   HOH A 201      28.399  -6.151  12.844  1.00  6.90           O
+HETATM 2883  O   HOH A 202      16.216 -11.974   5.495  1.00  8.93           O
+"""
+  model = get_model_str(pdb_str, log)
+  res = occupancy_selections_wrapper(
+    model     = model,
+    ungrouped = True)
+  assert res is None, res
+
 def run():
   verbose = "--verbose" in sys.argv[1:]
   exercise_00(verbose=verbose)
@@ -1332,6 +1351,7 @@ def run():
   exercise_30(verbose=verbose)
   exercise_regroup_3d(verbose=verbose)
   exercise_zero_occ_altloc_water(verbose=verbose)
+  exercise_ungrouped_nothing_to_refine(verbose=verbose)
   print(format_cpu_times())
 
 if (__name__ == "__main__"):

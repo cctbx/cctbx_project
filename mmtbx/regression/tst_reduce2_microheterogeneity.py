@@ -1,8 +1,8 @@
 """H placement at a microheterogeneity site where an atom without altloc is
 shared by residues of different names: 1ejg Pro A 22 / Ser B, C 22 with one
 blank N, labelled PRO. No non-H atom is added, removed, moved or relabelled
-(qmready=True gives every conformer its own N instead,
-tst_reduce2_altloc_completion.py).
+(phenix.qmready gives every conformer its own N instead,
+tst_qmready_altloc_completion.py).
 
 - The H of Pro go into its altloc A group. As read from a PDB file the Pro is
   a residue group of its own (blank N, A), and its H went into the blank

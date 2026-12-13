@@ -4,7 +4,8 @@ Map between the nuclear and the X-ray positions of H and D atoms.
 With the X-ray (n_gaussian, wk1995, it1992, ...) scattering table the
 electron density of H is centered on the electron cloud, which sits closer to
 the parent atom than the nucleus. The mapper moves every H or D bonded to one
-heavy atom along its bond to either the X-ray or the nuclear ideal length.
+heavy atom along its bond to either the X-ray or the nuclear ideal length,
+except those the caller excludes.
 """
 import copy
 from cctbx.array_family import flex
@@ -20,6 +21,12 @@ class mapper(object):
     Processed model with restraints. Not modified.
   scattering_table : str, optional
     Scattering table; the model's own one when None.
+  exclude : flex.bool, optional
+    Selection of atoms that are never mapped, one flag per atom of the
+    model: shrink and expand leave the selected H/D where they are and
+    gradients passes their gradients unchanged. Meant for an H shared
+    between two atoms, which has no single parent to be moved towards.
+    Selected atoms that would not be mapped anyway are ignored.
 
   Attributes
   ----------
@@ -27,13 +34,16 @@ class mapper(object):
     True for the neutron and electron tables: nothing is mapped.
   i_h, i_x : flex.size_t
     Indices of the mapped H/D and of their parent atoms, i_h increasing.
+  i_h_excluded, i_x_excluded : flex.size_t
+    Indices of the H/D left unmapped because of exclude and of their parent
+    atoms in the restraints, i_h_excluded increasing.
   d_xray, d_nuclear : flex.double
     Ideal X-ray and nuclear X-H lengths, one per mapped H.
   n_atoms : int
     Number of atoms in the model.
   """
 
-  def __init__(self, model, scattering_table=None):
+  def __init__(self, model, scattering_table=None, exclude=None):
     if scattering_table is None:
       scattering_table = model.get_scattering_table()
     if scattering_table is None:
@@ -42,8 +52,12 @@ class mapper(object):
     self.n_atoms = model.size()
     self.i_h = flex.size_t()
     self.i_x = flex.size_t()
+    self.i_h_excluded = flex.size_t()
+    self.i_x_excluded = flex.size_t()
     self.d_xray = flex.double()
     self.d_nuclear = flex.double()
+    if exclude is not None:
+      assert exclude.size() == self.n_atoms
     if self.is_identity:
       return
     pip = model.get_current_pdb_interpretation_params()
@@ -67,6 +81,10 @@ class mapper(object):
       assert nuclear[i_h][0] == xray[i_h][0], (
         "H i_seq %d: parent i_seq %d (nuclear) and %d (X-ray) differ" % (
           i_h, nuclear[i_h][0], xray[i_h][0]))
+      if exclude is not None and exclude[i_h]:
+        self.i_h_excluded.append(i_h)
+        self.i_x_excluded.append(nuclear[i_h][0])
+        continue
       self.i_h.append(i_h)
       self.i_x.append(nuclear[i_h][0])
       self.d_xray.append(xray[i_h][1])

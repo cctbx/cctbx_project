@@ -1755,6 +1755,66 @@ def test_predict_and_build_blocked_after_full_completion():
     print("  PASSED")
 
 
+def test_mr_sad_autosol_after_confirmed_placement():
+    """With MR-SAD requested, Phaser done and the model confirmed as placed,
+    the placement gate no longer removes phenix.autosol in the
+    experimental_phasing step. AutoSol is still not offered without the
+    request, before Phaser has run, after an AutoSol attempt, and in
+    another step."""
+    print("Test: mr_sad_autosol_after_confirmed_placement")
+    try:
+        from libtbx.langchain.agent.workflow_engine import WorkflowEngine
+    except ImportError:
+        from agent.workflow_engine import WorkflowEngine
+    engine = WorkflowEngine()
+    files = {
+        "data_mtz": ["observed.mtz"], "original_data_mtz": ["observed.mtz"],
+        "model": ["PHASER.1.pdb"], "phaser_output": ["PHASER.1.pdb"],
+        "phased_data_mtz": ["PHASER.1.mtz"], "sequence": ["target.seq"]}
+    # requested, confirmed, phaser_done, autosol_attempted, autosol expected
+    cases = [
+        (True, True, True, False, True),
+        (True, False, True, False, True),
+        (False, True, True, False, False),
+        (True, True, False, False, False),
+        (True, True, True, True, False),
+    ]
+    for requested, confirmed, phaser_done, attempted, expected in cases:
+        directives = {"workflow_preferences": {"use_mr_sad": requested}}
+        history = {"xtriage_done": True, "phaser_done": phaser_done,
+                   "has_anomalous": True, "autosol_attempted": attempted}
+        result = engine.get_workflow_state(
+            "xray", files, history, directives=directives,
+            session_info={"model_is_placed": confirmed}, files_local=False)
+        programs = result["valid_programs"]
+        case = (requested, confirmed, phaser_done, attempted)
+        assert ("phenix.autosol" in programs) == expected, \
+            "case %s: autosol expected %s, valid programs %s, state %s" % (
+                case, expected, programs, result["state"])
+        if confirmed:
+            assert "phenix.phaser" not in programs, \
+                "case %s: phaser offered for a placed model: %s" % (
+                    case, programs)
+            assert "phenix.predict_and_build" not in programs, \
+                "case %s: predict_and_build offered for a placed model: %s" % (
+                    case, programs)
+    # another step than experimental_phasing: the gate still removes autosol
+    result = engine.get_workflow_state(
+        "xray",
+        {"search_model": ["search.pdb"], "sequence": ["target.seq"],
+         "refined": ["refine_001.pdb"],
+         "autosol_output": ["overall_best.pdb"]},
+        {"phaser_done": True, "predict_done": True, "has_anomalous": True},
+        directives={"workflow_preferences": {"use_mr_sad": True}},
+        session_info={"model_is_placed": True}, files_local=False)
+    assert result["state"] != "xray_mr_sad", \
+        "expected a state other than xray_mr_sad, got %s" % result["state"]
+    assert "phenix.autosol" not in result["valid_programs"], \
+        "autosol offered outside experimental_phasing: %s in state %s" % (
+            result["valid_programs"], result["state"])
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast

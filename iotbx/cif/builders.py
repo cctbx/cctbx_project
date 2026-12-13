@@ -35,6 +35,8 @@ class cif_model_builder(object):
       block_name = data_block_heading
     else:
       block_name = data_block_heading[data_block_heading.find('_')+1:]
+    if block_name == '':
+      raise CifBuilderError("data block without a name (a bare data_ line)")
     self._model[block_name] = self._current_block
 
   def add_loop(self, header, columns):

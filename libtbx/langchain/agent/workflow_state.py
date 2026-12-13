@@ -1588,6 +1588,73 @@ def _has_phase_columns_cached(filepath):
     return result
 
 
+def _mtz_without_phase_columns(filepath):
+    """Return True if filepath is a readable MTZ with no phase columns.
+
+    True only when iotbx reads the file as MTZ and none of its columns has
+    type 'P' (phase) or 'A' (Hendrickson-Lattman coefficient).  False for
+    every other case: a file with such a column, a file that is not here
+    (for example on the client), not an MTZ file, iotbx not available.
+
+    The answer is kept in _PHASE_COLUMN_CACHE under
+    (absolute path, mtime, "without").
+
+    Never raises.
+    """
+    try:
+        abs_path = os.path.abspath(filepath)
+        mtime = os.path.getmtime(abs_path)
+    except (OSError, TypeError):
+        return False
+    key = (abs_path, mtime, "without")
+    if key in _PHASE_COLUMN_CACHE:
+        return _PHASE_COLUMN_CACHE[key]
+    try:
+        from iotbx import mtz
+        result = True
+        for column in mtz.object(abs_path).columns():
+            if column.type() in ('P', 'A'):
+                result = False
+    except Exception:
+        result = False
+    _PHASE_COLUMN_CACHE[key] = result
+    return result
+
+
+def _mtz_without_observations(filepath):
+    """Return True if filepath is a readable MTZ with no observations.
+
+    True only when iotbx reads the file as MTZ and none of its columns has
+    type 'F', 'G' (amplitudes), 'J' or 'K' (intensities): for example a
+    file with R-free flags only.  False for every other case: a file with
+    such a column, a file that is not here (for example on the client),
+    not an MTZ file, iotbx not available.
+
+    The answer is kept in _PHASE_COLUMN_CACHE under
+    (absolute path, mtime, "no_observations").
+
+    Never raises.
+    """
+    try:
+        abs_path = os.path.abspath(filepath)
+        mtime = os.path.getmtime(abs_path)
+    except (OSError, TypeError):
+        return False
+    key = (abs_path, mtime, "no_observations")
+    if key in _PHASE_COLUMN_CACHE:
+        return _PHASE_COLUMN_CACHE[key]
+    try:
+        from iotbx import mtz
+        result = True
+        for column in mtz.object(abs_path).columns():
+            if column.type() in ('F', 'G', 'J', 'K'):
+                result = False
+    except Exception:
+        result = False
+    _PHASE_COLUMN_CACHE[key] = result
+    return result
+
+
 # ── Tier 2: ASCII header heuristic for .hkl/.sca files (v115.08) ──
 # When iotbx cannot resolve column types (e.g. .hkl files without a
 # .def file), fall back to scanning the first 100 lines for known
@@ -1653,6 +1720,13 @@ def _resolve_phased_promotions(files):
     if "phased_data_mtz" not in files:
         files["phased_data_mtz"] = []
 
+    # A file placed in phased_data_mtz by its name (*phases*, *solve*, ...)
+    # that is a readable MTZ without any phase or HL column is not phased
+    # data: it stays in data_mtz only.
+    files["phased_data_mtz"] = [
+        f for f in files["phased_data_mtz"]
+        if not _mtz_without_phase_columns(f)]
+
     to_promote = []
     for f in files.get("data_mtz", []):
         # Tier 1: iotbx content check (cached)
@@ -1672,11 +1746,15 @@ def _resolve_phased_promotions(files):
     # remove the only data file, those programs can't find data.
     # When a separate scale/data file exists (like rab3a_scale.hkl),
     # removal is correct — it prevents ambiguous file selection.
+    # A readable MTZ without observations (for example R-free flags
+    # only) is not another data file for this purpose.
     _non_promoted_data = [
         f for f in files.get("data_mtz", [])
         if f not in to_promote
     ]
-    _can_remove = len(_non_promoted_data) > 0
+    _can_remove = len([
+        f for f in _non_promoted_data
+        if not _mtz_without_observations(f)]) > 0
 
     for f in to_promote:
         if f not in files["phased_data_mtz"]:
@@ -1713,7 +1791,8 @@ def _resolve_phased_promotions(files):
             f for f in files.get("data_mtz", [])
             if f not in _phased_set
         ]
-        if len(_data_after_removal) > 0:
+        if len([f for f in _data_after_removal
+                if not _mtz_without_observations(f)]) > 0:
             _before = len(files.get("data_mtz", []))
             files["data_mtz"] = _data_after_removal
             _removed = _before - len(files["data_mtz"])

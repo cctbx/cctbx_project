@@ -111,6 +111,8 @@ def holton_geometry_validation(dm = None,
 
   import random
   random.seed(info.random_seed)
+  # its own generator for the seeds that scipy gets in randomize_clash
+  info.clash_seed_generator = random.Random(info.random_seed)
 
   # Read in model and get sequence
   get_model(info)
@@ -585,7 +587,8 @@ def analyze_geometry_values(info, randomize = False):
       # leave NONBOND out because FULL_NONBOND has all
       dev_list.extend(flex.sqrt(values.select(values > 0)))
 
-    if info.overall_max_energy is not None:
+    if info.overall_max_energy is not None and \
+        result.worst_residual is not None: # None: no worst value in category
       energy = max(0, min(info.overall_max_energy, result.worst_residual))
     elif result.worst_residual is not None:
       energy = max(0, result.worst_residual)
@@ -660,8 +663,11 @@ def randomize_result(info, result):
 
 def randomize_clash(info, result, max_ratio_of_tries = 10):
   # Get random number of clashes with probability of 0.001 per site
+  # scipy takes its random numbers from numpy, which random_seed does not
+  # set: give it a seed that follows from random_seed
   r = flex.double(
-     poisson.rvs(0.001, size=info.model.get_sites_cart().size()))
+     poisson.rvs(0.001, size=info.model.get_sites_cart().size(),
+       random_state = info.clash_seed_generator.getrandbits(32)))
   sel =  (r > 0)
   nn = sel.count(True)
   result.value_list = []

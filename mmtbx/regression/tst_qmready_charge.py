@@ -1,4 +1,4 @@
-"""reduce2 with qmready=True calculates the total charge (as qr.finalise does
+"""phenix.qmready calculates the total charge (as qr.finalise does
 with calculate_charge=True) and appends it to the default output file name:
 model.pdb -> modelH_charge-2.pdb.
 """
@@ -6,7 +6,7 @@ from __future__ import absolute_import, division, print_function
 import os
 from libtbx.utils import null_out, Sorry
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 
 # Asp-Glu: Asp -1, Glu -1, N-terminal NH3+ +1, C-terminal COO- -1 -> -2
 # 1ywf A 128-129, centred in the box
@@ -133,63 +133,56 @@ def run(model_text, prefix, expected_files, in_suffix=".pdb", extra_args=()):
     f.write(model_text)
   for fn in expected_files:
     if os.path.exists(fn): os.remove(fn)
-  results = run_program(program_class=reduce2.Program, logger=null_out(),
+  results = run_program(program_class=qmready.Program, logger=null_out(),
     args=[fn_in, "overwrite=True"] + list(extra_args))
   for fn in expected_files:
     assert os.path.isfile(fn), fn
   return results
 
 def test_qmready_negative_charge():
-  prefix = "tst_reduce2_qmready_charge_1"
+  prefix = "tst_qmready_charge_1"
   r = run(pdb_str_neg, prefix,
     expected_files=[prefix+"H_charge-2.pdb", prefix+"H_charge-2.txt"],
-    extra_args=["qmready=True"])
+    extra_args=[])
   assert r.total_charge == -2, r.total_charge
 
 def test_qmready_positive_charge():
   # Same format as qr.finalise: no '+' sign
-  prefix = "tst_reduce2_qmready_charge_2"
+  prefix = "tst_qmready_charge_2"
   r = run(pdb_str_pos, prefix,
     expected_files=[prefix+"H_charge1.pdb", prefix+"H_charge1.txt"],
-    extra_args=["qmready=True"])
+    extra_args=[])
   assert r.total_charge == 1, r.total_charge
 
 def test_qmready_cif():
   # mmCIF in -> mmCIF out, default name with charge
   import iotbx.pdb
-  prefix = "tst_reduce2_qmready_charge_3"
+  prefix = "tst_qmready_charge_3"
   inp = iotbx.pdb.input(lines=pdb_str_neg.split("\n"), source_info=None)
   cif_str = inp.construct_hierarchy().as_mmcif_string(
     crystal_symmetry=inp.crystal_symmetry())
   r = run(cif_str, prefix,
     expected_files=[prefix+"H_charge-2.cif", prefix+"H_charge-2.txt"],
-    in_suffix=".cif", extra_args=["qmready=True"])
+    in_suffix=".cif", extra_args=[])
   assert r.total_charge == -2, r.total_charge
 
 def test_qmready_explicit_filename():
-  prefix = "tst_reduce2_qmready_charge_4"
+  prefix = "tst_qmready_charge_4"
   fn_out = prefix + "_custom.pdb"
   r = run(pdb_str_neg, prefix, expected_files=[fn_out],
-    extra_args=["qmready=True", "output.filename="+fn_out])
+    extra_args=["output.filename="+fn_out])
   assert r.total_charge == -2, r.total_charge
   assert not os.path.exists(prefix + "_custom_charge-2.pdb")
-
-def test_no_qmready_no_charge():
-  prefix = "tst_reduce2_qmready_charge_5"
-  r = run(pdb_str_neg, prefix,
-    expected_files=[prefix+"H.pdb", prefix+"H.txt"])
-  assert r.total_charge is None, r.total_charge
-  assert not os.path.exists(prefix+"H_charge-2.pdb")
 
 def test_qmready_chain_breaks():
   # NH3 at each fragment start and OXT at each fragment end, not only at the
   # first and last residue of the chain
   import iotbx.pdb
-  prefix = "tst_reduce2_qmready_charge_6"
+  prefix = "tst_qmready_charge_6"
   fn_out = prefix+"H_charge-1.pdb"
   r = run(pdb_str_frag, prefix,
     expected_files=[fn_out, prefix+"H_charge-1.txt"],
-    extra_args=["qmready=True"])
+    extra_args=[])
   assert r.total_charge == -1, r.total_charge
   nh3, oxt = [], []
   for rg in iotbx.pdb.input(fn_out).construct_hierarchy().residue_groups():
@@ -204,12 +197,12 @@ def test_qmready_chain_breaks():
 def test_qmready_no_cryst1():
   # OXT added to a model without symmetry: reduce2 crashed boxing it
   import iotbx.pdb
-  prefix = "tst_reduce2_qmready_charge_7"
+  prefix = "tst_qmready_charge_7"
   fn_out = prefix+"H_charge-2.pdb"
   pdb_str = "".join(l + "\n" for l in pdb_str_neg.splitlines()
     if not l.startswith("CRYST1"))
   r = run(pdb_str, prefix, expected_files=[fn_out, prefix+"H_charge-2.txt"],
-    extra_args=["qmready=True"])
+    extra_args=[])
   assert r.total_charge == -2, r.total_charge
   inp = iotbx.pdb.input(fn_out)
   assert inp.crystal_symmetry() is None
@@ -257,11 +250,11 @@ def test_qmready_ccd_only_ligand():
   # of atoms with unknown nonbonded energy type symbols". 1yjp is neutral
   # (NH3+, COO-); BGM: 0, all 13 CCD H incl. HOP2/HOP3; 6EM: +1 on N4
   for i, code, n_h, charge in ((8, "BGM", 13, 0), (9, "6EM", 17, 1)):
-    prefix = "tst_reduce2_qmready_charge_%d" % i
+    prefix = "tst_qmready_charge_%d" % i
     model_text = pdb_1yjp_with_ccd_ligand(code)
     r = run(model_text, prefix, expected_files=[
       prefix + "H_charge%d.pdb" % charge, prefix + "H_charge%d.txt" % charge],
-      extra_args=["qmready=True"])
+      extra_args=[])
     assert r.total_charge == charge, (code, r.total_charge)
     h = [a for a in r.model.get_hierarchy().atoms()
          if a.parent().resname.strip() == code and a.element_is_hydrogen()]
@@ -270,13 +263,13 @@ def test_qmready_ccd_only_ligand():
 def test_qmready_metal_without_charge():
   # Mn has no default charge: the Sorry names the ion and says where the
   # charge goes in the model (not electrons.py's PHIL parameter, which
-  # reduce2 does not have); with the charge in columns 79-80 it is used
+  # phenix.qmready does not have); with the charge in columns 79-80 it is used
   # (Asp-Glu -2, Mn 2+ -> 0).
   mn = "HETATM   17 MN    MN B   1       3.000   3.000   3.000  1.00 20.00          MN%s\n"
-  prefix = "tst_reduce2_qmready_charge_9"
+  prefix = "tst_qmready_charge_9"
   try:
     run(pdb_str_neg.replace("END\n", mn % "  " + "END\n"), prefix,
-      expected_files=[], extra_args=["qmready=True"])
+      expected_files=[], extra_args=[])
   except Sorry as e:
     for word in ["MN", "B   1", "columns 79-80", "pdbx_formal_charge",
                  "Zn 2+"]:
@@ -284,10 +277,10 @@ def test_qmready_metal_without_charge():
     assert "specific_atom_charges" not in str(e), str(e)
   else:
     raise AssertionError("no Sorry for a metal without a charge")
-  prefix = "tst_reduce2_qmready_charge_10"
+  prefix = "tst_qmready_charge_10"
   r = run(pdb_str_neg.replace("END\n", mn % "2+" + "END\n"), prefix,
     expected_files=[prefix+"H_charge0.pdb", prefix+"H_charge0.txt"],
-    extra_args=["qmready=True"])
+    extra_args=[])
   assert r.total_charge == 0, r.total_charge
 
 def test_qmready_chain_start_water_of_other_conformer():
@@ -307,10 +300,10 @@ def test_qmready_chain_start_water_of_other_conformer():
   text.append("HETATM   99  O  BHOH S   1       8.080   7.432   8.699  0.50"
     " 20.00           O")
   text.append("END")
-  prefix = "tst_reduce2_qmready_charge_11"
+  prefix = "tst_qmready_charge_11"
   fn_out = prefix + "_out.pdb"
   run("\n".join(text) + "\n", prefix, expected_files=[fn_out],
-    extra_args=["qmready=True", "output.filename=" + fn_out])
+    extra_args=["output.filename=" + fn_out])
   h = iotbx.pdb.input(file_name=fn_out).construct_hierarchy()
   rg = h.models()[0].chains()[0].residue_groups()[0]
   ags = rg.atom_groups()
@@ -325,7 +318,6 @@ if __name__ == "__main__":
   test_qmready_positive_charge()
   test_qmready_cif()
   test_qmready_explicit_filename()
-  test_no_qmready_no_charge()
   test_qmready_chain_breaks()
   test_qmready_no_cryst1()
   test_qmready_ccd_only_ligand()

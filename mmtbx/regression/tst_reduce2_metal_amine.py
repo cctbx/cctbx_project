@@ -3,10 +3,11 @@ amine that the dictionary makes NH3+ (Lys NZ, an N-terminal NH3) and that
 coordinates a metal of AMINE_METAL_ELEMENTS (Mg included: 1MNZ Tris) is
 placed as NH2, the two H oriented with the metal in place of the H not
 placed; the classifier, metal-bound chain starts, geometry checks, symmetry
-images, hd_and_h, the qmready charge and the option off. Supplied H and
+images, hd_and_h, the phenix.qmready charge and the option off. Supplied H and
 reruns: tst_reduce2_metal_amine_supplied.py.
 """
 from __future__ import absolute_import, division, print_function
+from mmtbx.programs import qmready
 from mmtbx.regression.reduce2_metal_amine_utils import *
 from mmtbx.regression.reduce2_metal_amine_utils import shared, shared_text
 
@@ -517,7 +518,7 @@ def test_qmready_charge():
   charges = []
   for args in ([OFF], [ON]):
     h, description, log, r = run('tst_reduce2_metal_amine_qm', pdb,
-      ['qmready=True'] + args, result=True)
+      args, result=True, program_class=qmready.Program)
     charges.append(r.total_charge)
   assert charges[1] == charges[0] - 1, charges
 

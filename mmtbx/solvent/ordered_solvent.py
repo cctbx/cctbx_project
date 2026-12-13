@@ -330,7 +330,8 @@ def add_solvent_to_model_inplace(
       altlocs=None,
       occupancies=None,
       keep_resseq=False,
-      update_plain_pair_sym_table=True):
+      update_plain_pair_sym_table=True,
+      use_neutron_distances=None):
   """
   A series of very specialzied manipulations on the model to add new solvent
   without re-creating the new model.
@@ -342,7 +343,9 @@ def add_solvent_to_model_inplace(
   attribute conformer_indices (for atoms being added); if not given they
   follow from altlocs of the atoms. update_plain_pair_sym_table=False: the
   caller does it (it is expensive, and once is enough if several chains are
-  added one after another).
+  added one after another). use_neutron_distances: O-H distance of restraints
+  of new water with H. None: the scattering table of the model defines it
+  (0.98 for neutron and electron, 0.85 otherwise), True: 0.98, False: 0.85.
   """
   assert [sites, water_residue_groups].count(None)==1
   if chain_id is None: chain_id = "S"
@@ -495,9 +498,11 @@ def add_solvent_to_model_inplace(
   if model.get_restraints_manager() is not None:
     aproxies, bproxies = [], []
     get_class = iotbx.pdb.common_residue_names_get_class
-    sct = model.get_scattering_table()
-    if sct in ["neutron", "electron"]: target_bond = 0.98
-    else:                              target_bond = 0.85
+    if(use_neutron_distances is None):
+      sct = model.get_scattering_table()
+      use_neutron_distances = sct in ["neutron", "electron"]
+    if use_neutron_distances: target_bond = 0.98
+    else:                     target_bond = 0.85
     for m in model.get_hierarchy().models():
       # new atoms are at the end: in the last chain
       for c in m.chains()[-1:]:
@@ -942,6 +947,19 @@ def is_water_residue_group(residue_group):
     if(not is_water(ag)): return False
   return True
 
+def occupancy_of(atom_groups, letter):
+  """
+  Mean occupancy of the non-H atoms of the atom groups with this altloc,
+  None if there are none.
+  """
+  occ = flex.double()
+  for ag in atom_groups:
+    if(ag.altloc.strip() != letter): continue
+    for a in ag.atoms():
+      if(not a.element_is_hydrogen()): occ.append(a.occ)
+  if(occ.size() == 0): return None
+  return flex.mean(occ)
+
 def model_altlocs(model):
   """
   Altloc identifiers that water is allowed to have: those of non-water atoms
@@ -1020,7 +1038,7 @@ class exclusion_distances(object):
 
   def max(self):
     return max(self.alt, self.dist_min, self.dist_min_h_nonpolar,
-      self.dist_min_h_polar, 1.8 + clash_radii["O"] - clash_overlap)
+      self.dist_min_h_polar)
 
   def __call__(self, atom):
     if(atom.element_is_hydrogen()):
@@ -1032,11 +1050,8 @@ class exclusion_distances(object):
       return self.dist_min_h_nonpolar
     if(water_altlocs.is_metal(atom)): return self.dist_min
     ag = atom.parent()
-    if(is_water(ag)): return self.alt
-    if(ag.altloc.strip() != ""):
-      # present together with this conformation only if not clashing with it
-      return max(self.alt, clash_distance(atom))
-    if(atom.occ < 1.): return self.alt
+    if(is_water(ag) or ag.altloc.strip() != "" or atom.occ < 1.):
+      return self.alt
     return self.dist_min
 
 def exclusion_distance(atom, params):
@@ -1140,14 +1155,6 @@ def assign_conformers(model, sites_cart, heights, params, d_min=None,
   def reject(k):
     keep[k] = False
     altlocs[k] = ""
-  def occupancy_of(atom_groups, letter):
-    occ = flex.double()
-    for ag in atom_groups:
-      if(ag.altloc.strip() != letter): continue
-      for a in ag.atoms():
-        if(not a.element_is_hydrogen()): occ.append(a.occ)
-    if(occ.size() == 0): return None
-    return flex.mean(occ)
   # Model atoms each site excludes / can interact with
   site_model_excl  = [[] for i in range(n_sites)] # atoms with altloc
   site_water_excl  = [[] for i in range(n_sites)] # blank water, can relabel
@@ -1188,12 +1195,20 @@ def assign_conformers(model, sites_cart, heights, params, d_min=None,
       if(j in relabel): r.add(relabel[j])
     return r
   def choose(k, excluded):
-    candidates = [l for l in letters if l not in excluded]
-    if(len(candidates) == 0): return None, None
     rgs = {}
     for j in site_model_excl[k]:
       rg = atoms[j].parent().parent()
       rgs[rg.memory_id()] = rg
+    # a conformation that a residue the site excludes does not have is not
+    # an alternative to the excluded one
+    candidates = [l for l in letters if l not in excluded]
+    # (a residue with one altloc is an alternative to something else)
+    for rg in rgs.values():
+      if(is_water(rg.atom_groups()[0])): continue
+      present = set([ag.altloc.strip() for ag in rg.atom_groups()])
+      if(len(present - set([""])) < 2): continue
+      candidates = [l for l in candidates if l in present]
+    if(len(candidates) == 0): return None, None
     def residue_occupancy(l):
       r = None
       for rg in rgs.values():
@@ -1324,6 +1339,11 @@ def set_altloc(model, atom_group, altloc, index_by_altloc=None):
 clash_radii = {"C": 1.7, "N": 1.55, "O": 1.4, "S": 1.8}
 clash_overlap = 0.4
 
+# Copies of an atom in alternative conformations closer than this are one
+# atom for water next to it, same as two water sites closer than 1 A are one
+# anisotropic water (min_water_separation)
+same_site_distance = 1.0
+
 def clash_distance(atom):
   """
   Water O closer than this to a non-H atom overlaps with it by clash_overlap
@@ -1337,16 +1357,25 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
   Check altlocs of water against atoms in alternative conformations and
   correct those that are wrong.
 
-  A water that clashes (see clash_distance) with a non-water, non-H atom in
-  alternative conformation that it is present together with (water without
-  altloc, or with the altloc of that atom) cannot belong to this
-  conformation. It gets the altloc of a conformation it does not clash with:
-  preferably one that has atoms it can H-bond with, else the most populated
-  one of the residue it clashed with. Its occupancy is made not larger than
-  that of the conformation. If there is no such altloc the water is removed.
-  Clashes with atoms without altloc are not a matter of altlocs and are left
-  to distance_filter_selection. Water selected by fixed_water_selection is
-  left as is.
+  A water that clashes (see clash_distance) with non-water, non-H atoms of
+  some but not all alternative conformations of a residue, and is present
+  together with one of those it clashes with (water without altloc, or with
+  the altloc of that atom), cannot belong to this conformation. It gets the
+  altloc of a conformation it does not clash with, which all residues in
+  question have: preferably one that has atoms it can H-bond with, else the
+  most populated one of the residue it clashed with. Its occupancy is made
+  not larger than that of the conformation. If there is no such altloc the
+  water is removed. A water that is close to all conformations of a residue
+  is not a matter of altlocs, same as a water close to atoms without altloc:
+  these are left to distance_filter_selection. Copies of an atom closer to
+  each other than same_site_distance are one atom here: a water that is
+  close to one of them is close to all of them, so that a short H-bond to
+  an atom whose copies nearly coincide does not give the water an altloc.
+  This does not hold for a water that is at the place of an atom of the
+  residue (closer than dist_min): that is not an H-bond, and the water
+  cannot belong to that conformation whatever its other contacts are.
+  Water that is being removed does not stand in the way of others. Water
+  selected by fixed_water_selection is left as is.
 
   Returns group_args: selection (flex.bool, atoms that stay), n_relabelled,
   n_removed.
@@ -1376,48 +1405,86 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
     if(is_water(agj) or aj.element_is_hydrogen()): return False
     if(water_altlocs.is_metal(aj)): return False
     return d < clash_distance(aj)
-  for agi in only_model.atom_groups():
-    if(not is_water(agi)): continue
-    ai = None
-    for a in agi.atoms():
-      if(not a.element_is_hydrogen()): ai = a
-    if(ai is None or fixed_water_selection[ai.i_seq]): continue
-    i = ai.i_seq
+  def choose(agi, ai, ignore):
+    """
+    None: altloc of the water is fine. Else list of (votes, occupancy or 0,
+    altloc, occupancy or None) of altlocs it can get, empty if there is none.
+    Water with non-H atom in ignore does not count.
+    """
     altloc_i = agi.altloc.strip()
-    nbrs = [(atoms[j], d) for j, d in neighbors.get(i, []) if j != i]
-    wrong = [aj for aj, d in nbrs if clashes(aj, d) and
-      aj.parent().altloc.strip() != "" and
-      can_coexist(altloc_i, aj.parent().altloc.strip())]
-    if(len(wrong) == 0): continue
+    nbrs = [(atoms[j], d) for j, d in neighbors.get(ai.i_seq, [])
+      if j != ai.i_seq]
+    # per residue with alternative conformations: altlocs water clashes with
+    clashing = {}
+    same_site = {} # altlocs of copies that nearly coincide with a clashing atom
+    overlapped = set() # residues water cannot be at the place of
+    for aj, d in nbrs:
+      agj = aj.parent()
+      if(agj.altloc.strip() == "" or not clashes(aj, d)): continue
+      rg = agj.parent()
+      bad = clashing.setdefault(rg.memory_id(), (rg, set()))[1]
+      bad.add(agj.altloc.strip())
+      if(d < params.dist_min): overlapped.add(rg.memory_id())
+      for ag in rg.atom_groups():
+        if(ag.altloc.strip() == ""): continue
+        for a in ag.atoms():
+          if(a.name == aj.name and a.distance(aj) < same_site_distance):
+            same_site.setdefault(rg.memory_id(), set()).add(ag.altloc.strip())
+    for key, (rg, bad) in clashing.items():
+      if(not key in overlapped): bad.update(same_site.get(key, set()))
+    wrong = [] # (residue group, its altlocs water does not clash with)
+    blocked = set() # altlocs water clashes with
+    for rg, bad in clashing.values():
+      present = set([ag.altloc.strip() for ag in rg.atom_groups()])
+      # a residue with one altloc is an alternative to something else
+      if(len(present - set([""])) < 2): present = set(letters)
+      free = present - bad - set([""])
+      if(len(free) == 0): continue # close to all conformations
+      blocked.update(bad)
+      if(len([l for l in bad if can_coexist(altloc_i, l)]) == 0): continue
+      wrong.append((rg, free))
+    if(len(wrong) == 0): return None
     siblings = set([ag.altloc.strip() for ag in agi.parent().atom_groups()
       if ag.memory_id() != agi.memory_id()])
     candidates = []
     for letter in letters:
       if(letter == altloc_i or letter in siblings): continue
+      if(letter in blocked): continue
+      if(len([1 for rg, free in wrong if letter not in free]) > 0): continue
       ok, votes = True, 0
       for aj, d in nbrs:
         agj = aj.parent()
         if(agj.altloc.strip() != letter): continue
-        if(clashes(aj, d) or (is_water(agj) and not aj.element_is_hydrogen()
-           and d < excl.alt) or (aj.element_is_hydrogen() and d < excl(aj))):
-          ok = False
-          break
+        if(is_water(agj) and not aj.element_is_hydrogen()):
+          if(aj.i_seq in ignore): continue
+          if(d < excl.alt):
+            ok = False
+            break
+        elif(aj.element_is_hydrogen()):
+          if(is_water(agj)):
+            o = [a.i_seq for a in agj.atoms() if not a.element_is_hydrogen()]
+            if(len(o) > 0 and o[0] in ignore): continue
+          if(d < excl(aj)):
+            ok = False
+            break
         if(d <= params.dist_max and interaction_selection[aj.i_seq] and
            not aj.element_is_hydrogen()): votes += 1
       if(not ok): continue
-      occ = flex.double()
-      for ag in wrong[0].parent().parent().atom_groups():
-        if(ag.altloc.strip() != letter): continue
-        for a in ag.atoms():
-          if(not a.element_is_hydrogen()): occ.append(a.occ)
-      occ = flex.mean(occ) if occ.size() > 0 else None
+      occ = occupancy_of(wrong[0][0].atom_groups(), letter)
+      if(occ is None):
+        # residue with one altloc: what the atoms that have it leave
+        rest = flex.double()
+        for ag in wrong[0][0].atom_groups():
+          if ag.altloc.strip() == "": continue
+          for a in ag.atoms():
+            if not a.element_is_hydrogen(): rest.append(a.occ)
+        if(rest.size() > 0 and 0 < flex.mean(rest) < 1):
+          occ = 1 - flex.mean(rest)
       candidates.append((votes, occ if occ is not None else 0., letter, occ))
-    if(len(candidates) == 0):
-      selection.set_selected(agi.atoms().extract_i_seq(), False)
-      result.n_removed += 1
-      continue
     candidates.sort(key = lambda c: (-c[0], -c[1], c[2]))
-    votes, _, letter, occ = candidates[0]
+    return candidates
+  def relabel(agi, candidate):
+    letter, occ = candidate[2:]
     set_altloc(model=model, atom_group=agi, altloc=letter,
       index_by_altloc=index_by_altloc)
     if(occ is not None):
@@ -1426,6 +1493,32 @@ def fix_water_altlocs(model, params=None, fixed_water_selection=None):
           a.occ = occ
           scatterers[a.i_seq].occupancy = occ
     result.n_relabelled += 1
+  doomed = [] # (atom group, non-H atom) of water with no altloc to take
+  for agi in only_model.atom_groups():
+    if(not is_water(agi)): continue
+    ai = None
+    for a in agi.atoms():
+      if(not a.element_is_hydrogen()): ai = a
+    if(ai is None or fixed_water_selection[ai.i_seq]): continue
+    candidates = choose(agi, ai, ignore=set())
+    if(candidates is None): continue
+    if(len(candidates) == 0): doomed.append((agi, ai))
+    else: relabel(agi, candidates[0])
+  # Water that is going to be removed must not block an altloc for another
+  while True:
+    ignore = set([ai.i_seq for agi, ai in doomed])
+    rescued = None
+    for k, (agi, ai) in enumerate(doomed):
+      candidates = choose(agi, ai, ignore=ignore-set([ai.i_seq]))
+      if(len(candidates) == 0): continue
+      relabel(agi, candidates[0])
+      rescued = k
+      break
+    if(rescued is None): break
+    del doomed[rescued]
+  for agi, ai in doomed:
+    selection.set_selected(agi.atoms().extract_i_seq(), False)
+    result.n_removed += 1
   if(result.n_relabelled > 0): model._update_atom_selection_cache()
   return result
 
@@ -1444,9 +1537,11 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
       position or its occupancy is not above 0.5 (then the copy is its
       alternative);
     - has no interacting atom (N, O, S, metals; not H) at distance up to
-      dist_max. An atom in another alternative conformation counts: water
-      is added next to such atoms (assign_conformers), its label is
-      book-keeping and not a statement about its partners.
+      dist_max and not closer than its exclusion distance. An atom in
+      another alternative conformation counts: water is added next to such
+      atoms (assign_conformers), its label is book-keeping and not a
+      statement about its partners. An alternative position of the water
+      itself (closer than the exclusion distance) is not a partner.
   Distances shorter than the exclusion distance by less than
   filter_distance_tolerance are accepted: water is added using exclusion
   distances as they are, and refinement moves it by a few hundredths of an
@@ -1514,13 +1609,13 @@ def distance_filter_selection(model, params=None, fixed_water_selection=None,
     for agi, ai in water_o:
       i = ai.i_seq
       if(i in removed or fixed_water_selection[i]): continue
-      altloc_i = agi.altloc.strip()
       found = False
       for j, d in neighbors[i]:
         if(d > dist_max or j in removed): continue
         if(not interaction_selection[j]): continue
         aj = atoms[j]
         if(aj.element_is_hydrogen()): continue
+        if(d < excl(aj)-tol): continue
         found = True
         break
       if(not found): removed.add(i)
@@ -1616,7 +1711,8 @@ _flag_names = ["sites_individual", "sites_torsion_angles", "sites_rigid_body",
   "adp_individual_iso", "adp_individual_aniso", "adp_group", "group_h",
   "adp_tls", "s_occupancies"]
 
-def readd_water_residue_groups(model, params, groups):
+def readd_water_residue_groups(model, params, groups,
+      use_neutron_distances=None):
   """
   Remove water residue groups from model and add them (possibly changed)
   at the end of the model, chain by chain. Scatterers, nonbonded types and
@@ -1631,6 +1727,9 @@ def readd_water_residue_groups(model, params, groups):
     residue_group: detached residue group to add, residue number set.
     sources: for each of its atoms, i_seq of the atom of model it is a copy
     of, or -(i_seq+1) for a new H atom of water with non-H atom i_seq.
+  use_neutron_distances : bool, optional
+    O-H distance of restraints of water with H, see
+    add_solvent_to_model_inplace.
 
   Refinement flags and TLS groups of atoms that existed stay as they were
   (water does not lose its occupancy group, TLS group, ADP type); new H is
@@ -1709,7 +1808,8 @@ def readd_water_residue_groups(model, params, groups):
       nonbonded_charges      = (charges if nb_charges is not None else None),
       solvent_xray_structure = sxrs,
       keep_resseq            = True,
-      update_plain_pair_sym_table = (i_chain == len(prepared)-1))
+      update_plain_pair_sym_table = (i_chain == len(prepared)-1),
+      use_neutron_distances  = use_neutron_distances)
     for k, src in enumerate(srcs):
       if(src >= 0): old_to_new[src] = n_before+k
   # Atoms that existed are reordered: flags go with them
@@ -1807,7 +1907,8 @@ def nearest_polymer_atoms(model, i_seqs, distance_cutoffs=(6., 12., 24.),
     todo = [i for i in todo if i not in result]
   return result
 
-def assign_water_chains(model, params=None, water_state=None, log=None):
+def assign_water_chains(model, params=None, water_state=None, log=None,
+      use_neutron_distances=None):
   """
   Move each water molecule to the symmetry copy that is nearest to a polymer
   chain and give it the ID of that chain. Water forms one chain object per
@@ -1823,6 +1924,9 @@ def assign_water_chains(model, params=None, water_state=None, log=None):
   water_state : water_state, optional
     Its keys are updated for water that changes chain ID or number.
   log : file, optional
+  use_neutron_distances : bool, optional
+    O-H distance of restraints of water with H, see
+    add_solvent_to_model_inplace.
 
   Returns
   -------
@@ -1949,7 +2053,8 @@ def assign_water_chains(model, params=None, water_state=None, log=None):
   model, water_old_to_new = readd_water_residue_groups(
     model  = model,
     params = params,
-    groups = groups)
+    groups = groups,
+    use_neutron_distances = use_neutron_distances)
   assert model.size() == n_old
   if(water_state is not None): water_state.update_keys(key_changes)
   if(log is not None):
@@ -2103,7 +2208,9 @@ class manager(object):
   Update of ordered water: remove water that does not fit, add new water at
   difference map peaks (in alternative conformations if model has them),
   refine occupancy and B of new water, add H, assign chains, restrain water
-  to its coordinating atom. Result: self.model.
+  to its coordinating atom. Result: self.model. use_neutron_distances: O-H
+  distance of water with H (positions of H built and restraints), see
+  add_solvent_to_model_inplace.
   """
   def __init__(self, fmodel,
                      fmodels,
@@ -2112,7 +2219,8 @@ class manager(object):
                      params = None,
                      find_peaks_params = None,
                      water_state = None,
-                     log = sys.stdout):
+                     log = sys.stdout,
+                     use_neutron_distances = None):
     adopt_init_args(self, locals())
     if(self.params is None): self.params = master_params().extract()
     # Copy: do not change caller's parameters
@@ -2305,7 +2413,8 @@ class manager(object):
       self.model, old_to_new = readd_water_residue_groups(
         model  = self.model,
         params = self.params,
-        groups = [(cid, hoh_residue_groups[cid]) for cid in chain_ids])
+        groups = [(cid, hoh_residue_groups[cid]) for cid in chain_ids],
+        use_neutron_distances = self.use_neutron_distances)
       # Water that got H is at the end of the model now
       n_changed = 0
       for cid in chain_ids:
@@ -2822,7 +2931,8 @@ class manager(object):
       model       = self.model,
       params      = self.params,
       water_state = self.water_state,
-      log         = self.log)
+      log         = self.log,
+      use_neutron_distances = self.use_neutron_distances)
     if(model is not self.model):
       # atoms are reordered: fmodel needs the new xray structure even if
       # coordinates happen to be in the same order

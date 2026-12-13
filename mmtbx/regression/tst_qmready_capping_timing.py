@@ -1,4 +1,4 @@
-"""Manual timing script (not part of run_tests.py) for reduce2 capping.
+"""Manual timing script (not part of run_tests.py) for phenix.qmready capping.
 
 Performance target: on a ribosome-sized model, detection + capping together
 (capping.find_dangling_atoms + capping.cap_dangling_atoms) must take less
@@ -6,12 +6,12 @@ than one restraint build (model.process(make_restraints=True)).
 
 Usage, from an empty scratch directory (the model is downloaded there).
 Step (d) dominates the runtime (hours on a ribosome); pass skip_d to omit it:
-  libtbx.python tst_reduce2_capping_timing.py [PDB_CODE] [skip_d]   (default 4ybb)
+  libtbx.python tst_qmready_capping_timing.py [PDB_CODE] [skip_d]   (default 4ybb)
 
 Measures, in seconds: (a) model.manager + process(make_restraints=True),
 (b) find_dangling_atoms, (c) cap_dangling_atoms on a second, identically
 built model (its find_dangling_atoms is not timed), (d) a full
-reduce2 qmready=True capping=True output.write_files=False run. Prints PASS
+phenix.qmready capping=True output.write_files=False run. Prints PASS
 if (b)+(c) < (a), else SLOW; FAIL if (c) raised.
 
 Result (2026-10-23, Intel Core i9-9880H 2.3 GHz, macOS, 4ybb, 295060 atoms;
@@ -36,7 +36,7 @@ from iotbx.pdb.fetch import fetch_and_write
 from iotbx.cli_parser import run_program
 from libtbx.utils import null_out, Sorry
 from mmtbx.hydrogens import capping
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 
 def get_file(code):
   name = "%s.cif" % code.lower()
@@ -85,16 +85,16 @@ def run(code, skip_d=False):
 
   t = time.time()
   if skip_d:
-    print("(d) reduce2 run skipped")
+    print("(d) phenix.qmready run skipped")
   else:
     try:
-      run_program(program_class=reduce2.Program, args=[path, "qmready=True",
+      run_program(program_class=qmready.Program, args=[path,
         "capping=True", "output.write_files=False", "overwrite=True"],
         logger=null_out())
-      print("(d) reduce2 qmready=True capping=True: %.2f s" % (
+      print("(d) phenix.qmready capping=True: %.2f s" % (
         time.time() - t))
     except Sorry as e:
-      print("(d) reduce2 not completed (Sorry after %.2f s): %s" % (
+      print("(d) phenix.qmready not completed (Sorry after %.2f s): %s" % (
         time.time() - t, e))
 
   if c_failed:
