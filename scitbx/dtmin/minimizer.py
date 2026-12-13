@@ -214,6 +214,7 @@ class Minimizer(object):
     h_inverse_approximation = flex.double(refine_object.nmp**2)
     h_inverse_approximation.resize(flex.grid(refine_object.nmp,refine_object.nmp))
     min_dx_over_esd = 0.1
+    minimum_distance = 1.E-05
     f = 0.
 
     if self.write_testing:
@@ -235,7 +236,7 @@ class Minimizer(object):
       g                        = f_g_h[1]
       h                        = f_g_h[2].deep_copy() # does this need to be a deep copy ???
       is_hessian_diagonal      = f_g_h[3]
-      queue_new_hessian = f_g_h[0]
+      queue_new_hessian        = f_g_h[4]
 
       if self.write_testing:
         self.log_ellipsis_end(TESTING)
@@ -254,10 +255,13 @@ class Minimizer(object):
       #Set up to repeat perturbed Newton step if insufficient progress
       hii_rms = self.hessian_diag_rms(h)
       filtered_last = 0
+      filtered_first = 0
+      h_inverse_first = None
       f = starting_f
       previous_x = x
       ntry = 0
-      while ntry < 3 and (starting_f-f < required_decrease) and (filtered_last < refine_object.nmp):
+      full_step = False # a retry would only shorten a step taken in full
+      while ntry < 3 and (starting_f-f < required_decrease) and (filtered_last < refine_object.nmp) and not full_step:
         if is_hessian_diagonal:
           for i in range(refine_object.nmp):
             h_inverse_approximation[i,i] = 1/(h[i,i]+ntry*hii_rms)
@@ -269,6 +273,9 @@ class Minimizer(object):
               min_to_filter = min(filtered_last+1, refine_object.nmp-1)
           filtered = 0
           (h_inverse_approximation, filtered) = RealSymmetricPseudoInverse(h, filtered, min_to_filter)
+          if ntry == 0:
+            filtered_first = filtered
+            h_inverse_first = h_inverse_approximation
 
           if self.write_testing:
             if filtered:
@@ -288,8 +295,12 @@ class Minimizer(object):
         # by (minimum shift/esd) * esd, using inverse Hessian to estimate covariance matrix
         required_shift = self.required_shift(min_dx_over_esd, p, h_inverse_approximation)
 
-        (f, too_small_shift) = self.line_search(refine_object,x,f,g,p,1.,required_decrease,required_shift,too_small_shift)
+        (f, too_small_shift, line_search_distance) = self.line_search(refine_object,x,starting_f,g,p,1.,required_decrease,required_shift,too_small_shift)
+        if line_search_distance >= 1.:
+          full_step = True
         ntry += 1
+      if filtered_last > filtered_first: # a filtered direction would stay frozen in the bfgs updates
+        h_inverse_approximation = h_inverse_first
       previous_h_inverse_approximation = h_inverse_approximation
     else:
       ncyc_since_hessian_calc += 1
@@ -301,8 +312,8 @@ class Minimizer(object):
       (f, g) = refine_object.reparameterized_target_gradient()
 
       if flex.double(g).all_eq(0):  #convert g to a flex.double to get the all_eq method
-        calc_new_hessian      = False
         queue_new_hessian = False
+        zero_gradient = True
         return (f, ncyc_since_hessian_calc, queue_new_hessian, too_small_shift, zero_gradient, x, g, previous_h_inverse_approximation)
 
       dx = flex.double(x) - flex.double(previous_x)
@@ -315,8 +326,7 @@ class Minimizer(object):
       if dx_dot_dg <= 0:
         if self.write_testing:
           self.log_tab(1,TESTING,"BFGS: dx_dot_dg <= 0: restarting with new Hessian")
-        queue_new_hessian = True
-        return (f, ncyc_since_hessian_calc, queue_new_hessian, too_small_shift, zero_gradient, x, g, previous_h_inverse_approximation)
+        return self.bfgs(refine_object, True, ncyc_since_hessian_calc, required_decrease, previous_x, previous_g, previous_h_inverse_approximation)
       assert(dg_dot_Hdg)
       # BFGS update of the approximation to the inverse hessian
       # see Numerical Recipes in Fortran, Second Ed. p. 420
@@ -339,11 +349,16 @@ class Minimizer(object):
         self.log_vector(TESTING,"BFGS: Search Vector, p",p,self.parameter_names_)
         self.log_blank(TESTING)
 
+      # a parameter held at a bound can stall the line search far from the minimum
+      for d in refine_object.maximum_distance(x,p)[1]:
+        if d >= 0. and d < minimum_distance:
+          queue_new_hessian = True
+
       # Figure out how far linesearch has to go to shift at least one parameter
       # by minimum shift/esd, using inverse Hessian to estimate covariance matrix
       required_shift = self.required_shift(min_dx_over_esd, p, h_inverse_approximation)
 
-      (f, too_small_shift) = self.line_search(refine_object,x,f,g,p,1,required_decrease,required_shift,too_small_shift)
+      (f, too_small_shift, _) = self.line_search(refine_object,x,f,g,p,1,required_decrease,required_shift,too_small_shift)
 
       # Check for positive grad
       if p.dot(g) >= 0.:
@@ -422,7 +437,7 @@ class Minimizer(object):
     # by minimum shift/esd, using inverse Hessian to estimate covariance matrix
     required_shift = self.required_shift(min_dx_over_esd, p, h_inv)
 
-    (f, too_small_shift) = self.line_search(refine_object,x,f,g,p,1.,required_decrease,required_shift,too_small_shift)
+    (f, too_small_shift, _) = self.line_search(refine_object,x,f,g,p,1.,required_decrease,required_shift,too_small_shift)
     if self.write_testing:
       self.log_tab_printf(1,TESTING,"Newton Function %10.6f\n", f)
     return (f, too_small_shift)
@@ -447,8 +462,9 @@ class Minimizer(object):
       if self.write_testing:
         self.log_tab(1,TESTING,"Grad of target in search direction >= 0: grad = " +str(grad))
       too_small_shift = True
+      refine_object.set_reparameterized_parameters(oldx) # a retry may start away from oldx
       #report
-      return (f, too_small_shift)
+      return (f, too_small_shift, ZERO)
 
     if self.write_testing:
       self.log_tab(1,TESTING,"Determining Stepsize")
@@ -468,8 +484,9 @@ class Minimizer(object):
         if self.write_testing:
           self.log_tab(1,TESTING,"All parameters have hit a bound -- end search")
         too_small_shift = True
+        refine_object.set_reparameterized_parameters(oldx)
         #report
-        return (f, too_small_shift)
+        return (f, too_small_shift, ZERO)
 
     # Get largeShifts for damping in shift_parameters
     macrocycle_large_shifts = refine_object.reparameterized_large_shifts()
@@ -492,7 +509,7 @@ class Minimizer(object):
       if dk < required_shift:
         too_small_shift = True
       #report
-      return (fk, too_small_shift)
+      return (fk, too_small_shift, dk)
 
     dlo = ZERO
     flo = f
@@ -506,9 +523,8 @@ class Minimizer(object):
           too_small_shift = True
           if self.write_testing:
             self.log_tab(1,TESTING,"line_search: Shift too small")
-          f = fk
           #report
-          return (f, too_small_shift)
+          return (f, too_small_shift, ZERO)
 
         fhi = fk
         dhi = dk
@@ -527,7 +543,7 @@ class Minimizer(object):
         if dk < required_shift:
           too_small_shift = True
         #report
-        return (fk, too_small_shift)
+        return (fk, too_small_shift, dk)
 
     else: # First step goes down.
       if dk >= max_dist: # First step already hit ultimate bound
@@ -546,7 +562,7 @@ class Minimizer(object):
           if dhi < required_shift:
             too_small_shift = True
           #report
-          return (fhi, too_small_shift)
+          return (fhi, too_small_shift, dhi)
 
       if (flo > fk) and (fk >= fhi):  # Still not coming up at second step
         while (fk >= fhi) and (dhi < max_dist):
@@ -568,7 +584,7 @@ class Minimizer(object):
             if dhi < required_shift:
               too_small_shift = True
             #report
-            return (fhi, too_small_shift)
+            return (fhi, too_small_shift, dhi)
 
         if (dhi >= max_dist) and (fk >= fhi):
           # Reached boundary without defining bracket.
@@ -583,7 +599,7 @@ class Minimizer(object):
             if dhi < required_shift:
               too_small_shift = True
             #report
-            return (fhi, too_small_shift)
+            return (fhi, too_small_shift, dhi)
       if dk >= WOLFEFRAC and fk < f+WOLFEC1*dk*grad:
         if self.write_testing:
           self.log_tab(1,TESTING,"Satisfied Wolfe condition for bigger than initial step")
@@ -594,7 +610,7 @@ class Minimizer(object):
         if dk < required_shift:
           too_small_shift = True
         #report
-        return (fk, too_small_shift)
+        return (fk, too_small_shift, dk)
 
     ################### End of Bracketing ###########################
 
@@ -704,6 +720,7 @@ class Minimizer(object):
 
     if f < fmid: # shouldn't happen, but catch possibility that function didn't improve
       refine_object.set_reparameterized_parameters(oldx)
+      dmid = ZERO
     else:
       self.shift_parameters(refine_object,dmid,x,oldx,p,dist,macrocycle_large_shifts) # Make sure best shift has been applied.
       f = fmid
@@ -719,7 +736,7 @@ class Minimizer(object):
     if dmid < required_shift:
       too_small_shift = True
     #report
-    return (f, too_small_shift)
+    return (f, too_small_shift, dmid)
 
   def shift_score(self, refine_object, a, x, oldx, p, dist, macrocycle_large_shifts, bcount = True):
     self.shift_parameters(refine_object,a,x,oldx,p,dist,macrocycle_large_shifts)
