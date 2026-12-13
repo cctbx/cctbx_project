@@ -75,6 +75,7 @@ def holton_geometry_validation(dm = None,
      minimum_nonbond_score_to_be_included_in_average = 0,
      include_full_nonbond_score = True,
      keep_hydrogens = True, # keep the hydrogens (but add any nec riding H)
+     keep_input_h = False, # clashes: H as in the input, not placed anew
      ignore_cis_peptides = False,
      ignore_h_except_in_nonbond = True,
      ignore_arg_h_nonbond = True,
@@ -161,10 +162,15 @@ def add_clashscore_results(info):
   info.geometry_results[clashscore_result.name] = clashscore_result
 
   from mmtbx.validation.clashscore import clashscore
+  # keep_input_h: the model as read. The H of info.model are not those of
+  # the input any more: get_model() made them ideal.
+  hierarchy = info.model.get_hierarchy()
+  if info.keep_input_h:
+    hierarchy = info.input_hierarchy
   clashes = clashscore(
-      info.model.get_hierarchy(),
+      hierarchy,
       fast = False,
-      keep_hydrogens=False, # redo them here even if supplied
+      keep_hydrogens=info.keep_input_h, # False: redo them even if supplied
       time_limit=120,
       save_modified_hierarchy=False,
       verbose=False,
@@ -1039,6 +1045,8 @@ def get_model(info):
     info.model.add_crystal_symmetry_if_necessary()
     if info.model.has_hd():
       info.model.get_hierarchy().remove_hd(reset_i_seq=True)
+  if info.keep_input_h: # before the H are made ideal below
+    info.input_hierarchy = info.model.get_hierarchy().deep_copy()
   info.model.set_stop_for_unknowns(False)
   # Allow polymer to cross special positions if necessary
   p = info.model.get_current_pdb_interpretation_params()

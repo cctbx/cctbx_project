@@ -83,6 +83,17 @@ Example:
       .short_caption = Keep hydrogens
       .help = If set, keep input hydrogens, but add any necessary riding H.
 
+    keep_input_h = False
+      .type = bool
+      .short_caption = Keep input H for clashes
+      .help = If set, clashes are found with the H atoms of the input model \
+              at their input positions, for example refined ones. A model \
+              without H gets them added. A model with H on only some of \
+              its atoms gets no more, so it has fewer clashes than it \
+              should. No effect with keep_hydrogens=False. Otherwise (if \
+              False) the H are removed and placed anew before clashes are \
+              found.
+
     ignore_cis_peptides = False
       .type = bool
       .short_caption = Ignore cis peptides
@@ -263,6 +274,7 @@ Example:
         self.params.minimum_nonbond_score_to_be_included_in_average,
      include_full_nonbond_score = self.params.include_full_nonbond_score,
      keep_hydrogens = self.params.keep_hydrogens,
+     keep_input_h = self.params.keep_input_h,
      ignore_cis_peptides = self.params.ignore_cis_peptides,
      ignore_h_except_in_nonbond = self.params.ignore_h_except_in_nonbond,
      ignore_arg_h_nonbond = self.params.ignore_arg_h_nonbond,
