@@ -2836,6 +2836,39 @@ class Optimizer(object):
   ##################################################################################
   # Placement
 
+  def _RingNitrogenIon(self, nitro, nitroPos):
+    """The positive ion at the ionic-bond distance from a His ring Nitrogen at
+    nitroPos (the two van der Waals radii, from 0.55 A less to 0.25 A more).
+    :return: the ion, or None.
+    """
+    myRad = self._extraAtomInfo.getMappingFor(nitro).vdwRadius
+    minDist = myRad
+    maxDist = 0.25 + myRad + self._maximumVDWRadius
+    for n in self._spatialQuery.neighbors(nitroPos, minDist, maxDist):
+      if n.element_is_positive_ion():
+        dist = (Helpers.rvec3(nitroPos) - Helpers.rvec3(n.xyz)).length()
+        expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
+        if dist >= (expected - 0.55) and dist <= (expected + 0.25):
+          return n
+    return None
+
+  def _LockRingNitrogen(self, nitro, nitroPos, hydro, resNameAndID, deleteAtoms):
+    """The ion lock-down of one His ring Nitrogen: with an ion bound to it at
+    nitroPos (_RingNitrogenIon()), the Nitrogen becomes an acceptor and its
+    Hydrogen hydro goes into deleteAtoms.
+    :return: the ion, or None.
+    """
+    n = self._RingNitrogenIon(nitro, nitroPos)
+    if n is not None:
+      self._infoString += _VerboseCheck(self._verbosity, 1,'Not adding Hydrogen to '+
+        resNameAndID+nitro.name+' and marking as an acceptor '+
+        '(ionic bond to '+n.name.strip()+')\n')
+      extra = self._extraAtomInfo.getMappingFor(nitro)
+      extra.isAcceptor = True
+      self._extraAtomInfo.setMappingFor(nitro, extra)
+      deleteAtoms.append(hydro)
+    return n
+
   def _PlaceMovers(self, atoms, rotatableHydrogenIDs, bondedNeighborLists, hParameters,
                     addFlipMovers, alt):
     """Produce a list of Movers for atoms in a pdb.hierarchy.conformer that has added Hydrogens.
@@ -3024,6 +3057,7 @@ class Optimizer(object):
       # @todo Is there a more general way than looking for specific names?
       elif aName == 'NE2' and resName == 'HIS':
         hisNE2 = a    # a is reused below
+        hist = None
         try:
           # Get a potential Mover and test both of its Nitrogens in the original and flipped
           # locations.  If one or both of them are near enough to be ionically bound to an
@@ -3111,29 +3145,10 @@ class Optimizer(object):
             # NOTE that we must check the position of the atom in its coarse configuration rather
             # than its FixUp configuration because that is the location that we use to determine if
             # we have an ionic bond.
-            def _modifyIfNeeded(nitro, coarseNitroPos, hydro):
-              # Helper function to check and change things for one of the Nitrogens.
-              result = ""
-              myRad = self._extraAtomInfo.getMappingFor(nitro).vdwRadius
-              minDist = myRad
-              maxDist = 0.25 + myRad + self._maximumVDWRadius
-              neighbors = self._spatialQuery.neighbors(coarseNitroPos, minDist, maxDist)
-              for n in neighbors:
-                if n.element_is_positive_ion():
-                  dist = (Helpers.rvec3(coarseNitroPos) - Helpers.rvec3(n.xyz)).length()
-                  expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
-                  if dist >= (expected - 0.55) and dist <= (expected + 0.25):
-                    result += _VerboseCheck(self._verbosity, 1,'Not adding Hydrogen to '+resNameAndID+nitro.name+' and marking as an acceptor '+
-                      '(ionic bond to '+n.name.strip()+')\n')
-                    extra = self._extraAtomInfo.getMappingFor(nitro)
-                    extra.isAcceptor = True
-                    self._extraAtomInfo.setMappingFor(nitro, extra)
-                    deleteAtoms.append(hydro)
-                    break
-              return result
-
-            self._infoString += _modifyIfNeeded(fixUp.atoms[0], coarsePositions[0], fixUp.atoms[1])
-            self._infoString += _modifyIfNeeded(fixUp.atoms[4], coarsePositions[4], fixUp.atoms[5])
+            self._LockRingNitrogen(fixUp.atoms[0], coarsePositions[0], fixUp.atoms[1],
+              resNameAndID, deleteAtoms)
+            self._LockRingNitrogen(fixUp.atoms[4], coarsePositions[4], fixUp.atoms[5],
+              resNameAndID, deleteAtoms)
 
             self._infoString += _VerboseCheck(self._verbosity, 1,"Set MoverHisFlip on "+resNameAndID+" to state "+str(bondedConfig)+"\n")
             # 'a' was reused by the loop above
@@ -3146,7 +3161,7 @@ class Optimizer(object):
             # Flipping the ring could break that bond, so do not add a flip Mover.
             # Hydrogen placement puts a Hydrogen on both ring Nitrogens, so remove
             # the one on each bonded Nitrogen and mark that Nitrogen as an acceptor
-            # (as the ion lock-down does in _modifyIfNeeded); otherwise the Hydrogen
+            # (as the ion lock-down does in _LockRingNitrogen); otherwise the Hydrogen
             # is left dangling on an atom that is already bonded to its partner.
             self._infoString += _VerboseCheck(self._verbosity, 1,"Did not add MoverHisFlip to "+resNameAndID+
               " (bond outside standard ring connectivity)\n")
@@ -3201,7 +3216,30 @@ class Optimizer(object):
             self._flipCandidates.append((alt, a, place, ionOnlyFlipped))
         except Exception as e:
           self._infoString += _VerboseCheck(self._verbosity, 0,"Did not add MoverHisFlip to "+resNameAndID+": "+str(e)+"\n")
-          if self._reconcileHisCharges:
+          # No Mover could be built (a ring atom in a link, say): the ion lock-down still
+          # removes the Hydrogen of a ring Nitrogen bound to an ion, in the modelled
+          # orientation, if the other ring Nitrogen keeps an H, is bound to an ion of
+          # its own or has a bond outside the ring (a crosslink); otherwise the His
+          # keeps its one ring H.
+          lockedIon = None
+          if hist is None:
+            letter, partial, ring = _HisRing(hisNE2, bondedNeighborLists)
+            if 'ND1' in ring:
+              ions = {}
+              for n in ('NE2', 'ND1'):
+                ions[n] = self._RingNitrogenIon(ring[n], ring[n].xyz)
+              for n, h, other, otherH in (('NE2', 'HE2', 'ND1', 'HD1'),
+                                          ('ND1', 'HD1', 'NE2', 'HE2')):
+                if ions[n] is None or h not in ring:
+                  continue
+                heavy = [x for x in bondedNeighborLists[ring[other]]
+                  if not x.element_is_hydrogen()]
+                if otherH in ring or ions[other] is not None or len(heavy) > 2:
+                  lockedIon = self._LockRingNitrogen(ring[n], ring[n].xyz, ring[h],
+                    resNameAndID, deleteAtoms)
+          if lockedIon is not None:
+            self._hisNoMover[(alt, hisNE2.i_seq)] = 'ion lock (' + lockedIon.name.strip() + ')'
+          elif self._reconcileHisCharges:
             why = 'failed: ' + str(e)
             try:
               nd1 = [x for x in hisNE2.parent().atoms() if x.name.strip() == 'ND1'] or \
