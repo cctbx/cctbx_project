@@ -2016,16 +2016,16 @@ def Test():
   try:
     # The atoms of the pair test above: the Hydrogen turns around the Z axis on a circle at
     # z = 1, starting at -X. A rotation by d degrees puts it at an azimuth of 180 +/- d.
-    # With oxygen True, the neighbor is an O and the Hydrogen a conjugated O-H, which
+    # With conjugated True, the neighbor is an O and the Hydrogen a conjugated O-H, which
     # prefers the plane of the partner's neighbors.
-    def pairRotator(potentialAcceptors, nearbyMetals, oxygen = False, preferenceMagnitude = 1.0):
+    def pairRotator(potentialAcceptors, nearbyMetals, conjugated = False, preferenceMagnitude = 1.0):
       h = pdb.hierarchy.atom()
       h.element = "H"
       h.name = "H"
       h.xyz = [ 1.0, 1.0, 1.0 ]
       n = pdb.hierarchy.atom()
       n.name = "C"
-      if oxygen:
+      if conjugated:
         n.element = "O"
         n.name = "O"
       n.xyz = [ 0.0, 0.0, 0.0 ]
@@ -2090,6 +2090,16 @@ def Test():
       elif p != 0:
         return "Movers.Test() MoverSingleHydrogenRotator metal: penalty beyond the repulsion distance"
 
+    # An acceptor 1.0 A from the neighbor adds orientations 15 and 30 degrees to either
+    # side of it; with the acceptor beside the metal, those within the floor are not
+    # tried either.
+    acc = pdb.hierarchy.atom()
+    acc.xyz = [ 0.6 * math.cos(70 * math.pi / 180), 0.6 * math.sin(70 * math.pi / 180), 0.8 ]
+    mover = pairRotator([acc], metals)
+    for pos in mover.CoarsePositions().positions:
+      if metalDistance(pos[0], metals) < MetalFloorDistance - 1e-6:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: near-acceptor orientation within the floor"
+
     # The same with a preferenceMagnitude of 4, which the Optimizer multiplies the
     # preference by: the preference is a quarter.
     mover = pairRotator([], metals, preferenceMagnitude = 4.0)
@@ -2110,15 +2120,15 @@ def Test():
       if d < MetalFloorDistance and -1.0 * mover._preferenceFunction(degrees) > -999:
         return "Movers.Test() MoverSingleHydrogenRotator metal: floor rewarded at a negative preferenceMagnitude"
 
-    # The same metal at occupancy 0.5 without altloc repels half as much; in an altloc,
-    # fully.
-    metals[0].occ = 0.5
+    # The same metal at occupancy 0.3 without altloc repels in proportion to its
+    # occupancy; in an altloc, fully.
+    metals[0].occ = 0.3
     mover = pairRotator([], metals)
     for degrees in range(0, 360, 5):
       d = metalDistance(mover._posesFor([degrees])[0][0], metals)
       if MetalFloorDistance <= d < MetalRepulsionDistance:
         p = mover._preferenceFunction(degrees)
-        if abs(p + 0.5 * MetalRepulsionWeight * (MetalRepulsionDistance - d)) > 1e-6:
+        if abs(p + 0.3 * MetalRepulsionWeight * (MetalRepulsionDistance - d)) > 1e-6:
           return "Movers.Test() MoverSingleHydrogenRotator metal: occupancy not applied "+str(p)
     ag = pdb.hierarchy.atom_group(altloc = "A")
     ag.append_atom(metals[0])
@@ -2135,8 +2145,8 @@ def Test():
     # the one without metals plus the repulsion, divided by the preferred-orientation
     # scale that the Optimizer multiplies it by.
     metals = [ atomAt([ 2.5, 0.0, 1.0 ]) ]
-    plain = pairRotator([], [], oxygen = True)
-    mover = pairRotator([], metals, oxygen = True)
+    plain = pairRotator([], [], conjugated = True)
+    mover = pairRotator([], metals, conjugated = True)
     scale = mover._preferredOrientationScale
     if plain._preferenceFunction is None or scale != ConjugatedHydrogenPreferenceScale:
       return "Movers.Test() MoverSingleHydrogenRotator metal: test O-H not conjugated"
@@ -2151,7 +2161,7 @@ def Test():
 
     # At a large preferenceMagnitude the floor still outweighs the in-plane preference:
     # every orientation within the floor is less preferred than every one outside it.
-    mover = pairRotator([], metals, oxygen = True, preferenceMagnitude = 9999.0)
+    mover = pairRotator([], metals, conjugated = True, preferenceMagnitude = 9999.0)
     inside = []
     outside = []
     for degrees in range(0, 360, 5):
