@@ -743,7 +743,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             log("DIRECTIVES: Parsed sections: %s" % list(directives.keys()))
 
         # Validate and clean directives
-        directives = validate_directives(directives, log)
+        # (the user's own text, raw_advice, is read before user_advice)
+        directives = validate_directives(
+            directives, log, user_advice=user_advice,
+            raw_advice=raw_advice)
 
         # v116.19a (Option A): narrow grounding guardrail — drop
         # LLM-fabricated after_program / prefer_programs in two cases:
@@ -2790,7 +2793,103 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
             del prog_settings[prog]
 
 
-def validate_directives(directives, log=None):
+# Wordings by which a text gives a number as the resolution (group 1 is
+# the number).  Used by extract_directives_simple and, through
+# _resolution_mentions_in_text, by validate_directives.
+_RESOLUTION_TEXT_PATTERNS = (
+    r'resolution\s*[=:]\s*([0-9.]+)',
+    # "resolution 3.0", "resolution of 3.0", "resolution is 3.0",
+    # "resolution to 3.0"
+    r'resolution\s+(?:(?:of|is|to)\s+)?([0-9.]+)',
+    r'resolution\s+limit\s*[=:]?\s*([0-9.]+)',
+    r'([0-9.]+)\s*(?:angstrom|Å|A)\s*resolution',
+)
+# A number that follows the word "wavelength" (group 1 is the number).
+_WAVELENGTH_TEXT_PATTERN = r'wavelength\s*(?:[=:]|of|is)?\s*([0-9.]+)'
+# An exponent right after a number ("e1" in "0.98e1"), and the start of
+# a number with exponent right before one ("2.5e" before the 1 of "2.5e1").
+_EXPONENT_AFTER_NUMBER_RE = re.compile(r'[eE][+-]?[0-9]+')
+_NUMBER_START_BEFORE_RE = re.compile(r'[0-9.][eE][+-]?$')
+# "a", "an" or "any" right before a mention ("do not use a resolution of").
+_ARTICLE_BEFORE_RE = re.compile(r'\b(?:a|an|any)\s+$')
+# Verbs that, after a negator, reject the resolution named next
+# ("do not set resolution to 0.98", "never apply a resolution of 0.98").
+_RESOLUTION_REJECTING_VERBS = (
+    "use", "set", "apply", "take", "cut", "truncate", "limit", "choose",
+    "pick", "want", "need")
+_RESOLUTION_REJECTED_BEFORE_RE = re.compile(
+    r"(?:\bnot|\bcannot|n't|\bnever|\bno|\bwithout)\s+"
+    r"(?:%s)\s+(?:(?:a|an|any|the)\s+)?$"
+    % "|".join(_RESOLUTION_REJECTING_VERBS))
+
+
+def _whole_number_text(text, match):
+    """Return the number of match (its group 1) with an exponent that
+    follows it directly ("0.98e1" for the 0.98 of "resolution=0.98e1"),
+    or None if group 1 is the exponent of a number that starts before it
+    (the 1 of "2.5e1 A resolution").
+    """
+    if _NUMBER_START_BEFORE_RE.search(text[:match.start(1)]):
+        return None
+    exponent = _EXPONENT_AFTER_NUMBER_RE.match(text, match.end(1))
+    if exponent:
+        return match.group(1) + exponent.group(0)
+    return match.group(1)
+
+
+def _wavelength_number_starts(text):
+    """Return the positions in text of the numbers that follow the word
+    "wavelength" (a set of int; each match of _WAVELENGTH_TEXT_PATTERN)."""
+    return set(
+        m.start(1) for m in re.finditer(
+            _WAVELENGTH_TEXT_PATTERN, text, re.IGNORECASE))
+
+
+def _resolution_mentions_in_text(text):
+    """Return the numbers that text gives as a resolution and the ones it
+    rejects as a resolution (two lists of float: given, rejected).
+
+    A number is a mention if it matches one of _RESOLUTION_TEXT_PATTERNS
+    and is not the number that follows the word "wavelength" (as 0.98 in
+    "wavelength=0.98 A resolution cutoff").  It is rejected if the words
+    before the match reject it (as 0.98 in "do not use resolution 0.98",
+    "do not use a resolution of 0.98" and "do not set resolution to
+    0.98"), and given otherwise.  A number with an exponent is read
+    whole ("resolution=0.98e1" gives 9.8).
+    """
+    given = []
+    rejected = []
+    if not text or not isinstance(text, str):
+        return given, rejected
+    wavelength_starts = _wavelength_number_starts(text)
+    text_lower = text.lower()
+    for pattern in _RESOLUTION_TEXT_PATTERNS:
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if m.start(1) in wavelength_starts:
+                continue
+            number = _whole_number_text(text, m)
+            if number is None:
+                continue
+            try:
+                # rstrip: the number can end a sentence ("resolution 0.98.")
+                value = float(number.rstrip("."))
+            except ValueError:
+                continue
+            # (the words before an article are the ones that can reject)
+            before = text_lower[:m.start()]
+            article = _ARTICLE_BEFORE_RE.search(before)
+            mention_start = article.start() if article else m.start()
+            if (_is_rejected(text_lower, mention_start) or
+                    _RESOLUTION_REJECTED_BEFORE_RE.search(before)):
+                rejected.append(value)
+            else:
+                given.append(value)
+    return given, rejected
+
+
+def validate_directives(directives, log=None, user_advice=None,
+                        resolution_wavelength_tolerance=0.01,
+                        raw_advice=None):
     """
     Validate and clean extracted directives.
 
@@ -2799,6 +2898,18 @@ def validate_directives(directives, log=None):
     Args:
         directives: Raw extracted directives dict
         log: Optional logging function
+        user_advice: Optional text the directives were extracted from.
+            A resolution equal to a wavelength in the directives is
+            kept if this text gives that value as the resolution, and
+            removed otherwise (also when no text is given).
+            Read only if raw_advice says nothing about a resolution.
+        resolution_wavelength_tolerance: two values (resolution and
+            wavelength, or resolution and a resolution in the text)
+            closer than this are taken as equal.
+        raw_advice: Optional text as the user wrote it (user_advice can
+            be a processed form of it).  If it gives or rejects a
+            resolution, it alone decides which values the text gives
+            as the resolution.
 
     Returns:
         dict: Validated directives
@@ -2944,8 +3055,15 @@ def validate_directives(directives, log=None):
 
         # --- Sanity check: resolution vs wavelength confusion ---
         # X-ray wavelengths (0.5-2.5 Å) can be confused with resolution.
+        # A resolution equal to a wavelength in the directives is removed
+        # unless the user's text gives that value as the resolution.
         # Collect all wavelength values across all programs first.
         if "program_settings" in validated:
+            text_resolutions, raw_rejected = _resolution_mentions_in_text(
+                raw_advice)
+            if not (text_resolutions or raw_rejected):
+                text_resolutions = _resolution_mentions_in_text(
+                    user_advice)[0]
             all_wavelengths = set()
             for prog, settings in validated["program_settings"].items():
                 wl = settings.get("wavelength")
@@ -2957,18 +3075,25 @@ def validate_directives(directives, log=None):
                 if res is not None:
                     remove = False
                     reason = ""
+                    # A resolution is a positive number
+                    if res <= 0:
+                        _log("DIRECTIVES: Removing resolution=%.4f from %s "
+                             "(not a positive number)" % (res, prog))
+                        del settings["resolution"]
+                        continue
                     # Check if resolution matches any wavelength
                     for wl in all_wavelengths:
-                        if abs(res - wl) < 0.01:
+                        if abs(res - wl) < resolution_wavelength_tolerance:
                             remove = True
                             reason = ("matches wavelength=%.4f" % wl)
                             break
-                    # Resolution < 1.2 Å is almost certainly a wavelength
-                    # (very few structures resolve below 1.2 Å)
-                    if not remove and res < 1.2:
-                        remove = True
-                        reason = ("%.4f Å is in X-ray wavelength range, "
-                                  "not a plausible resolution" % res)
+                    # The user's own statement of the resolution is kept
+                    if remove:
+                        for text_res in text_resolutions:
+                            if (abs(res - text_res) <
+                                    resolution_wavelength_tolerance):
+                                remove = False
+                                break
                     if remove:
                         _log("DIRECTIVES: Removing resolution=%.4f from %s "
                              "(%s)" % (res, prog, reason))
@@ -4022,7 +4147,8 @@ def _detect_actions(advice_lower):
     first to avoid partial matches ("predict and build" before
     "predict" and "build").  Single-word keywords use word-boundary
     matching to avoid false positives ("solve" inside "resolve").
-    Negated actions ("don't build", "skip refinement") are excluded.
+    Negated actions ("don't build", "skip refinement") are excluded;
+    for _MR_ACTION what counts as negated is decided by _is_rejected.
 
     Compound rule: if both "predict" and "build" are detected
     separately, they merge into a single "predict_build" action.
@@ -4039,7 +4165,32 @@ def _detect_actions(advice_lower):
 
     # Find first non-negated occurrence of each action
     found = {}  # action → position
+    # the MR keywords are read as below only in a text that rejects an
+    # MR mention; otherwise as before the change
+    mr_rejected = _mr_mention_rejected(advice_lower)
     for kw, action in _all_kw:
+        if action == _MR_ACTION and mr_rejected:
+            # MR: a rejected occurrence ("skip MR", as _is_rejected
+            # reads it) is passed over and a later one counts; the
+            # action is placed at the earliest accepted occurrence of
+            # any of its keywords; a keyword starts a word ("mr " is
+            # not read inside "nmr "), "mr " counts where _MR_KEYWORD_END
+            # allows ("mr,", "mr!", "mr" at the end of the text; not in
+            # a file name such as "mr.mtz"), and
+            # the words of "molecular replacement" may be apart by any
+            # white space
+            if kw.endswith(" "):
+                pattern = (r'\b' + re.escape(kw.strip()) +
+                           _MR_KEYWORD_END)
+            elif " " not in kw and "-" not in kw:
+                pattern = r'\b' + re.escape(kw) + r'\b'
+            else:
+                pattern = r'\b' + r'\s+'.join(
+                    re.escape(word) for word in kw.split())
+            m = _first_accepted_match(pattern, advice_lower)
+            if m and m.start() < found.get(action, len(advice_lower)):
+                found[action] = m.start()
+            continue
         if action in found:
             continue
         if " " not in kw and "-" not in kw:
@@ -4073,6 +4224,128 @@ def _detect_actions(advice_lower):
         found.pop("build", None)
 
     return sorted(found.items(), key=lambda x: x[1])
+
+
+# ── Rejected programs ────────────────────────────────────────────
+# Read for molecular replacement only: the action and the program for
+# which a rejected mention is passed over.
+_MR_ACTION = "solve"
+_MR_PROGRAM = "phenix.phaser"
+# What may follow a keyword written with a trailing space ("mr "):
+# anything but a letter, digit, underscore, ' - or /, and no "." that
+# is followed by one of the first four (a file name), so "mr!", "mr?",
+# "mr,", "mr." and "mr" at the end of the text count, and "mr's",
+# "mr-sad", "mr/sad" and "mr.mtz" do not.
+_MR_KEYWORD_END = r"(?![\w'/-]|\.\w)"
+# "mr" as a word (the one rule for "mr" in a text that rejects an MR
+# mention: _detect_actions, the tutorial patterns, _mr_name_at)
+_MR_WORD = re.compile(r"\bmr" + _MR_KEYWORD_END, re.IGNORECASE)
+
+# Words that are read as rejecting the program or step named right
+# after them: "skip MR", "without phaser", "no MR", "do not run MR",
+# "do not use the phaser".  Other wordings
+# ("MR is not needed", "phaser should not be run") are not read.
+_REJECTION_BEFORE = re.compile(
+    r"\b(?:skip(?:ping)?|without|avoid|omit|no|not|never|don'?t)\s+"
+    r"(?:(?:run(?:ning)?|use|do)\s+)?"
+    r"(?:the\s+)?$")
+
+# A negated rejection rejects nothing: "do not skip MR", "never skip
+# MR", "we are not skipping MR", "don't omit MR", "do not avoid MR",
+# "no need to skip MR", "not without MR", "cannot skip MR" (and,
+# through "not" and "n't": "can't", "must not", "shouldn't"); one of
+# the adverbs of the second line may stand between ("don't ever skip
+# MR"), then one of the verbs of the third line with "to" ("don't
+# want to skip MR").  Also "not to skip MR" ("try not to skip MR"),
+# "no skipping MR", "avoid skipping MR", "without skipping
+# refinement" and the suggestion "why not run MR".
+_REJECTION_CANCELLED = re.compile(
+    r"(?:(?:\bnot|n'?t|\bnever|\bcannot|\bno\s+need\s+to)\s+"
+    r"(?:(?:ever|just|simply|really|actually|also|even|accidentally)\s+)?"
+    r"(?:(?:want|wish|need|have|like|mean|intend|try)\s+to\s+)?"
+    r"(?:skip(?:ping)?|avoid|omit|without)|\bno\s+skipping|"
+    r"\bnot\s+to\s+(?:skip|avoid|omit)|"
+    r"\b(?:avoid|without)\s+skipping)\s+"
+    r"(?:(?:run(?:ning)?|use|do)\s+)?"
+    r"(?:the\s+)?$"
+    r"|\bwhy\s+not\s+(?:run|use|do)\s+(?:the\s+)?$")
+
+
+# A qualified name ("phenix.phaser") is read from the start of the
+# whole name: the qualifier is taken off the words before the name.
+_QUALIFIER_BEFORE = re.compile(r"\bphenix\.$")
+
+
+def _is_rejected(advice_lower, position):
+    """True if the words before position are read as rejecting the
+    program or step named there (the wordings of _REJECTION_BEFORE,
+    unless negated as in _REJECTION_CANCELLED).  It is asked at the
+    program name, here, in the tutorial patterns and in
+    intent_classifier (is_rejected); for "phenix.phaser" the same at
+    "phenix." and at "phaser".
+    """
+    before = _QUALIFIER_BEFORE.sub("", advice_lower[:position])
+    if not _REJECTION_BEFORE.search(before):
+        return False
+    return not _REJECTION_CANCELLED.search(before)
+
+
+def _first_accepted_match(pattern, advice_lower):
+    """First match of pattern in advice_lower that is not rejected
+    (_is_rejected at its start); None if there is none.  A later match
+    may start inside an earlier, rejected one."""
+    compiled = re.compile(pattern, re.IGNORECASE)
+    m = compiled.search(advice_lower)
+    while m and _is_rejected(advice_lower, m.start()):
+        m = compiled.search(advice_lower, m.start() + 1)
+    return m
+
+
+# The names of molecular replacement looked at for a rejected mention
+# (the aliases of _MR_PROGRAM in intent_classifier._PROGRAM_ALIASES).
+_MR_NAMES = (r"phaser", r"molecular\s+replacement\b", r"\bMR\b")
+
+
+def _mr_name_at(advice_lower, position):
+    """False for an "mr" at position that is not the word MR
+    (_MR_WORD: "MR-SAD", "MR's", "mr.mtz", "my_mr.mtz"); True for any
+    other name.  In a text that rejects an MR mention every reader of
+    the MR names uses this rule; intent_classifier calls it too."""
+    return (advice_lower[position:position + 2].lower() != "mr" or
+            _MR_WORD.match(advice_lower, position) is not None)
+
+
+def _mr_mention_rejected(advice_lower):
+    """True if a name of _MR_NAMES in advice_lower is rejected
+    (_is_rejected at the name: "skip MR", "do not run phaser"); an
+    "mr" that is not the word MR (_mr_name_at: "skip MR-SAD") is no
+    name.  intent_classifier calls this function too."""
+    return any(
+        _mr_name_at(advice_lower, hit.start()) and
+        _is_rejected(advice_lower, hit.start())
+        for name in _MR_NAMES
+        for hit in re.finditer(name, advice_lower, re.IGNORECASE))
+
+
+def _first_accepted_mention(pattern, advice_lower):
+    """First match of pattern in advice_lower whose program name
+    (group 1) is not rejected (_is_rejected at the name) and is a name
+    (_mr_name_at: not an "mr" inside a word or a file name such as
+    "MR-SAD", "mr.mtz" or "my_mr.mtz"); None if there is none.  For a
+    match with a name passed over the other names after the same verb
+    are tried, then later matches."""
+    compiled = re.compile(pattern, re.IGNORECASE)
+    text = advice_lower
+    m = compiled.search(text)
+    while m and (
+            _is_rejected(advice_lower, m.start(1)) or
+            not _mr_name_at(advice_lower, m.start(1))):
+        # the name passed over is blanked out and the search repeated
+        # from the same verb
+        text = (text[:m.start(1)] + " " * (m.end(1) - m.start(1)) +
+                text[m.end(1):])
+        m = compiled.search(text, m.start())
+    return m
 
 
 # ── Stop-after detection ──────────────────────────────────────────
@@ -4522,39 +4795,37 @@ def extract_directives_simple(user_advice, log=None):
     advice_lower = user_advice.lower()
 
     # Extract resolution
-    res_patterns = [
-        r'resolution\s*[=:]\s*([0-9.]+)',
-        r'resolution\s+(?:of\s+)?([0-9.]+)',  # "resolution 3.0" or "resolution of 3.0"
-        r'resolution\s+limit\s*[=:]?\s*([0-9.]+)',
-        r'([0-9.]+)\s*(?:angstrom|Å|A)\s*resolution',
-    ]
+    res_patterns = _RESOLUTION_TEXT_PATTERNS
     # Note: removed overly broad patterns like "to X Å" and "X Å" standalone
     # which match wavelengths and other Angstrom values
 
-    # Also extract wavelength so we can check for confusion
-    wavelength = None
-    wl_match = re.search(r'wavelength\s*[=:]\s*([0-9.]+)', user_advice, re.IGNORECASE)
-    if wl_match:
-        try:
-            wavelength = float(wl_match.group(1))
-        except ValueError:
-            pass
+    # Also find each wavelength's number so that it is not taken as the
+    # resolution ("wavelength=0.98 A resolution cutoff")
+    wavelength_starts = _wavelength_number_starts(user_advice)
 
+    # The first acceptable number is taken: wordings in the order of
+    # res_patterns, and for each wording its matches in text order.
+    resolution_found = False
     for pattern in res_patterns:
-        match = re.search(pattern, user_advice, re.IGNORECASE)
-        if match:
+        for match in re.finditer(pattern, user_advice, re.IGNORECASE):
+            number = _whole_number_text(user_advice, match)
+            if number is None:
+                continue
             try:
-                res = float(match.group(1))
-                if 1.0 <= res <= 20:
-                    # Skip if it matches the wavelength (likely confused)
-                    if wavelength and abs(res - wavelength) < 0.01:
+                res = float(number)
+                if 0 < res <= 20:
+                    # Skip a number that is a wavelength's own
+                    if match.start(1) in wavelength_starts:
                         continue
                     if "program_settings" not in directives:
                         directives["program_settings"] = {}
                     directives["program_settings"]["default"] = {"resolution": res}
+                    resolution_found = True
                     break
             except ValueError:
                 pass
+        if resolution_found:
+            break
 
     # Check for anisotropic
     if "anisotropic" in advice_lower:
@@ -4857,8 +5128,8 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:check|look)\s+for\s+twin', 'phenix.xtriage'),
         (r'analyze.*(?:data\s+quality|reflection)', 'phenix.xtriage'),
         # Phaser/MR testing
-        (r'(?:run|try|test).*(?:phaser|molecular\s+replacement|MR)', 'phenix.phaser'),
-        (r'(?:test|check).*MR\s+solution', 'phenix.phaser'),
+        (r'(?:run|try|test).*(phaser|molecular\s+replacement|MR)', 'phenix.phaser'),
+        (r'(?:test|check).*(MR)\s+solution', 'phenix.phaser'),
         # Mtriage analysis
         (r'(?:run|check).*mtriage', 'phenix.mtriage'),
         (r'analyze.*map\s+quality', 'phenix.mtriage'),
@@ -4906,9 +5177,18 @@ def extract_directives_simple(user_advice, log=None):
             == "tutorial"))
 
     if _allow_patterns:
+        # (an MR pattern is read as below only in a text that rejects
+        # an MR mention; otherwise as before the change)
+        mr_rejected = _mr_mention_rejected(advice_lower)
         for pattern, program in tutorial_patterns:
-            if re.search(pattern, advice_lower,
-                         re.IGNORECASE):
+            if program == _MR_PROGRAM and mr_rejected:
+                # not a match whose program name is rejected ("do
+                # not run phaser")
+                matched = _first_accepted_mention(pattern, advice_lower)
+            else:
+                matched = re.search(pattern, advice_lower,
+                                    re.IGNORECASE)
+            if matched:
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 if "after_program" not in directives.get(
@@ -5059,7 +5339,8 @@ def extract_directives_simple(user_advice, log=None):
     # legitimately sets that key via _resolve_after_program when the
     # advice has multiple actions + stop intent, and pre-H14.1
     # validate_directives would have stripped it.
-    directives = validate_directives(directives, log)
+    directives = validate_directives(directives, log,
+                                     user_advice=user_advice)
 
     return directives
 
@@ -5161,7 +5442,13 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
             break
 
     # --- space group ---
-    m = re.search(r'space[_ ]?group\s*[=:]?\s*([A-Za-z][A-Za-z0-9 _\-]{1,20})',
+    m = re.search(r'space[_ ]?group\s*[=:]?\s*(?:(?:is|of)\s+)?'
+                  # '/' only between a digit and one to three of the
+                  # letters abcdemn (P21/c, P4/mmm, P121/m1); a '/' after a
+                  # blank, or before a word with other letters or more than
+                  # three letters, ends the symbol
+                  r'([A-Za-z](?:[A-Za-z0-9 _\-]'
+                  r'|(?<=[0-9])/(?=[abcdemn]{1,3}(?![A-Za-z]))){1,20})',
                   user_advice, re.IGNORECASE)
     if m:
         sg = m.group(1).strip().rstrip('.,;')

@@ -1140,6 +1140,7 @@ class WorkflowEngine:
         if (context.get("phaser_done") and
             (context.get("has_anomalous") or context.get("use_mr_sad")) and
             not context.get("autosol_done") and
+            not self._placement_gate_removes_autosol(context) and
             not context.get("autosol_attempted")):
             return self._make_step_result(steps, "experimental_phasing",
                 "Model placed by phaser, anomalous data detected - MR-SAD with autosol")
@@ -1405,6 +1406,20 @@ class WorkflowEngine:
             "goal": step_def.get("goal", ""),
             "reason": reason,
         }
+
+    def _placement_gate_removes_autosol(self, context):
+        """Check if the model-is-placed gate will remove phenix.autosol.
+
+        After molecular replacement the gate in get_valid_programs removes
+        phenix.autosol when the placement of the model is confirmed and
+        MR-SAD was not requested (use_mr_sad).  Step detection then does
+        not choose the experimental_phasing step, which would be left
+        with no program, and continues the normal workflow after
+        molecular replacement (refinement, or validation after a
+        refinement).
+        """
+        return bool(context.get("model_is_placed_confirmed") and
+                    not context.get("use_mr_sad"))
 
     def _needs_validation(self, context, experiment_type):
         """Check if validation is needed before stopping."""

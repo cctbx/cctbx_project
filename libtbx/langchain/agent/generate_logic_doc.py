@@ -43,56 +43,28 @@ def load_command_templates():
 
 
 def extract_workflow_states():
-    """Extract workflow states and transitions from workflow_state.py."""
-    path = os.path.join(SCRIPT_DIR, "workflow_state.py")
+    """Read the workflow steps and their programs from workflows.yaml."""
+    import yaml
+    path = os.path.join(os.path.dirname(SCRIPT_DIR), "knowledge", "workflows.yaml")
     with open(path, encoding='utf-8') as f:
-        content = f.read()
+        workflows = yaml.safe_load(f)
 
     states = []
-
-    # Find all state returns in _detect_xray_state
-    xray_match = re.search(
-        r'def _detect_xray_state\(.*?\):(.*?)(?=\ndef |\Z)',
-        content,
-        re.DOTALL
-    )
-    if xray_match:
-        xray_code = xray_match.group(1)
-        # Extract state definitions
-        state_patterns = re.findall(
-            r'"state":\s*"([^"]+)".*?"valid_programs":\s*\[([^\]]+)\].*?"reason":\s*"([^"]+)"',
-            xray_code,
-            re.DOTALL
-        )
-        for state, programs, reason in state_patterns:
-            progs = [p.strip().strip('"\'') for p in programs.split(',')]
+    for workflow_type in ("xray", "cryoem"):
+        steps = workflows.get(workflow_type, {}).get("steps", {})
+        for step_name, step in steps.items():
+            progs = []
+            for entry in step.get("programs") or []:
+                # an entry is a program name, or a dict that names the program
+                if isinstance(entry, dict):
+                    progs.append(entry.get("program"))
+                else:
+                    progs.append(entry)
             states.append({
-                "name": state,
-                "type": "xray",
+                "name": step_name,
+                "type": workflow_type,
                 "valid_programs": progs,
-                "reason": reason.split(',')[0]  # First part of reason
-            })
-
-    # Find all state returns in _detect_cryoem_state
-    cryoem_match = re.search(
-        r'def _detect_cryoem_state\(.*?\):(.*?)(?=\ndef |\Z)',
-        content,
-        re.DOTALL
-    )
-    if cryoem_match:
-        cryoem_code = cryoem_match.group(1)
-        state_patterns = re.findall(
-            r'"state":\s*"([^"]+)".*?"valid_programs":\s*\[([^\]]+)\].*?"reason":\s*"([^"]+)"',
-            cryoem_code,
-            re.DOTALL
-        )
-        for state, programs, reason in state_patterns:
-            progs = [p.strip().strip('"\'') for p in programs.split(',')]
-            states.append({
-                "name": state,
-                "type": "cryoem",
-                "valid_programs": progs,
-                "reason": reason.split(',')[0]
+                "reason": step.get("description", ""),
             })
 
     return states

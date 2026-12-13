@@ -120,6 +120,13 @@ try:
       "$D/langchain/tests/tst_workflow_state.py",
       "$D/langchain/tests/tst_yaml_config.py",
       "$D/langchain/tests/tst_yaml_tools.py",
+      "$D/langchain/tests/tst_data_file_kinds.py",
+      "$D/langchain/tests/tst_directive_resolution_wavelength.py",
+      "$D/langchain/tests/tst_docs_index_rebuild_keeps_old.py",
+      "$D/langchain/tests/tst_mr_sad_not_requested_goes_to_refine.py",
+      "$D/langchain/tests/tst_skip_program_negation.py",
+      "$D/langchain/tests/tst_validation_cleared_by_later_model.py",
+      "$D/langchain/tests/tst_validation_inspector_peaks_rscc.py",
      ]
 
 except ImportError as e:

@@ -226,6 +226,60 @@ _PIPELINE_INDICATORS = [
     r"\bmodel\s+building\b",
 ]
 
+# ================================================================
+# Rejected programs ("skip MR", "do not run phaser")
+# ================================================================
+
+# The program for which a rejected mention is passed over ("skip MR"
+# is not a task); for the other programs a mention is read as before.
+_MR_PROGRAM = "phenix.phaser"
+
+def is_rejected(text_lower, position):
+    """True if the words before position are read as rejecting what
+    starts there (the rule is directive_extractor._is_rejected, which
+    _detect_actions there uses too).
+
+    Args:
+        text_lower: lowercased advice text.
+        position: index in text_lower where a program name or step
+            name starts.
+
+    "skip mr", "do not run phaser", "without mr": True for the
+    position of the program name.  "run phaser", "do not skip mr":
+    False.
+    """
+    try:
+        from libtbx.langchain.agent.directive_extractor import _is_rejected
+    except ImportError:
+        from agent.directive_extractor import _is_rejected
+    return _is_rejected(text_lower, position)
+
+
+def _mr_name_at(text_lower, position):
+    """False for an "mr" at position that is not the word MR ("MR-SAD",
+    "MR's", "mr.mtz"; the rule is directive_extractor._mr_name_at)."""
+    try:
+        from libtbx.langchain.agent.directive_extractor import (
+            _mr_name_at as name_at)
+    except ImportError:
+        from agent.directive_extractor import _mr_name_at as name_at
+    return name_at(text_lower, position)
+
+
+def _first_not_rejected(pattern, text_lower):
+    """First match of pattern in text_lower that is not rejected and
+    is a name (_mr_name_at: not "MR" in "MR-SAD").
+
+    Returns the match object, or None.
+    """
+    compiled = re.compile(pattern, re.IGNORECASE)
+    m = compiled.search(text_lower)
+    while m and (is_rejected(text_lower, m.start()) or
+                 not _mr_name_at(text_lower, m.start())):
+        m = compiled.search(text_lower, m.start() + 1)
+    return m
+
+
 def classify_intent(user_advice):
     """Classify user advice into an intent category.
 
@@ -387,28 +441,60 @@ def _detect_task(advice_lower):
     2. Trigger + phenix.X: "run phenix.map_sharpening"
     3. Direct alias: "sharpen the map", "auto_sharpen"
        (short imperative commands without a trigger prefix)
+
+    A request for _MR_PROGRAM that is rejected by the words before
+    it ("do not run phaser", "skip MR"; see is_rejected) is passed
+    over.
     """
-    # Path 1: trigger prefix + program alias
+    # Path 1: trigger prefix + program alias (as before: the first
+    # match of each trigger, in order; the first that names a program
+    # decides)
+    program = None
     for trigger in _TASK_TRIGGERS:
         m = re.search(trigger, advice_lower)
-        if not m:
-            continue
-        rest = advice_lower[m.end():]
-        # 1a: Check program aliases
-        for program, aliases in _PROGRAM_ALIASES.items():
-            for alias in aliases:
-                if re.match(alias, rest, re.IGNORECASE):
-                    return program
-        # 1b: Check "phenix.X" directly after trigger
-        pm = re.match(r"phenix\.(\w+)", rest)
-        if pm:
-            from agent.directive_extractor import (
-                _fix_program_name)
-            fixed = _fix_program_name(pm.group(0))
-            if fixed:
-                return fixed
+        if m:
+            program = _program_after_trigger(advice_lower[m.end():])
+            if program:
+                break
+    # A rejected MR request ("do not run MR") is not the task; if it
+    # was picked, or nothing was picked while the text rejects an MR
+    # mention ("skip MR; run it later; ...") and path 2 as before
+    # gives no other program, a later accepted MR request is looked
+    # for (and no other program)
+    if program == _MR_PROGRAM:
+        # the program name starts where the trigger ends; only in a text
+        # that rejects an MR mention: a rejected request, or an "mr"
+        # that is not the word MR ("check MR-SAD results"), is no
+        # request (otherwise as before the change: "do not run MR-SAD"
+        # keeps phaser)
+        look_further = (
+            _mr_mention_rejected(advice_lower) and
+            (is_rejected(advice_lower, m.end()) or
+             not _mr_name_at(advice_lower, m.end())))
+    else:
+        look_further = (
+            program is None and
+            _mr_mention_rejected(advice_lower) and
+            _program_by_alias(advice_lower, read_rejection=False)
+            in (None, _MR_PROGRAM))
+    if look_further:
+        program = (_MR_PROGRAM if _accepted_mr_request(advice_lower)
+                   else None)
+    if program:
+        return program
 
     # Path 2: direct alias match (no trigger prefix)
+    return _program_by_alias(advice_lower, read_rejection=True)
+
+
+def _program_by_alias(advice_lower, read_rejection):
+    """Path 2 of _detect_task: the first program with an alias in
+    advice_lower, None if there is none.  With read_rejection, in a
+    text that rejects an MR mention, a rejected name of _MR_PROGRAM and
+    an "mr" that is not the word MR are passed over
+    (_first_not_rejected); otherwise the result is the one of before
+    the change."""
+    mr_rejected = read_rejection and _mr_mention_rejected(advice_lower)
     # Only for short advice (under 80 chars) that
     # doesn't contain solve/structure language.
     if (len(advice_lower) < 80
@@ -416,10 +502,60 @@ def _detect_task(advice_lower):
             and "solve" not in advice_lower):
         for program, aliases in _PROGRAM_ALIASES.items():
             for alias in aliases:
-                if re.search(alias, advice_lower,
-                             re.IGNORECASE):
+                if mr_rejected and program == _MR_PROGRAM:
+                    hit = _first_not_rejected(alias, advice_lower)
+                else:
+                    hit = re.search(alias, advice_lower, re.IGNORECASE)
+                if hit:
                     return program
+    return None
 
+
+def _mr_mention_rejected(advice_lower):
+    """True if a name of _MR_PROGRAM in advice_lower is rejected
+    ("skip MR", "do not run phaser"; the rule is
+    directive_extractor._mr_mention_rejected, which _detect_actions and
+    the tutorial patterns there use too)."""
+    try:
+        from libtbx.langchain.agent.directive_extractor import (
+            _mr_mention_rejected as mention_rejected)
+    except ImportError:
+        from agent.directive_extractor import (
+            _mr_mention_rejected as mention_rejected)
+    return mention_rejected(advice_lower)
+
+
+def _accepted_mr_request(advice_lower):
+    """True if a trigger in advice_lower is followed by a name of
+    _MR_PROGRAM ("run MR", "do phaser") that is not rejected and is a
+    name (_mr_name_at: not "check MR-SAD")."""
+    return any(
+        _program_after_trigger(advice_lower[m.end():]) == _MR_PROGRAM
+        and not is_rejected(advice_lower, m.end())
+        and _mr_name_at(advice_lower, m.end())
+        for trigger in _TASK_TRIGGERS
+        for m in re.finditer(trigger, advice_lower))
+
+
+def _program_after_trigger(rest):
+    """Program named at the start of rest (the text after a trigger),
+    by _PROGRAM_ALIASES or as "phenix.X"; None if there is none."""
+    # 1a: Check program aliases
+    for program, aliases in _PROGRAM_ALIASES.items():
+        for alias in aliases:
+            if re.match(alias, rest, re.IGNORECASE):
+                return program
+    # 1b: Check "phenix.X" directly after trigger
+    pm = re.match(r"phenix\.(\w+)", rest)
+    if pm:
+        try:
+            from libtbx.langchain.agent.directive_extractor import (
+                _fix_program_name)
+        except ImportError:
+            from agent.directive_extractor import _fix_program_name
+        fixed = _fix_program_name(pm.group(0))
+        if fixed:
+            return fixed
     return None
 
 

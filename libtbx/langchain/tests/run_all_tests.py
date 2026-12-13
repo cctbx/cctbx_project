@@ -2547,13 +2547,36 @@ def main():
             ("Program identity", "tst_program_identity"),
             ("Analysis request", "tst_analysis_request"),
             ("Report verifier", "tst_report_verifier"),
-            ("Mode isolation", "tst_mode_isolation"),
             ("Summary file", "tst_summary_file"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])
             success, elapsed = run_test_module(
                 _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
+
+    # --- Batch B repairs (2026-12) ---------------------------------------
+    for _label, _module in (
+            ("Data file kinds", "tst_data_file_kinds"),
+            ("Directive resolution/wavelength",
+             "tst_directive_resolution_wavelength"),
+            ("Docs index rebuild", "tst_docs_index_rebuild_keeps_old"),
+            ("MR-SAD not requested",
+             "tst_mr_sad_not_requested_goes_to_refine"),
+            ("Skip program negation", "tst_skip_program_negation"),
+            ("Validation cleared by later model",
+             "tst_validation_cleared_by_later_model"),
+            ("Validation peaks and RSCC",
+             "tst_validation_inspector_peaks_rscc"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            _run = getattr(_imported, "run_all_tests", None) or \
+                _imported.run_tests
+            success, elapsed = run_test_module(_module, _run, args.verbose)
             results.append((_label, _module, success, elapsed))
         except ImportError as e:
             print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))

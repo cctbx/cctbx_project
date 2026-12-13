@@ -971,6 +971,51 @@ def test_extract_crystal_symmetry_simple_both():
     assert_equal(default["unit_cell"], "50 60 70 90 90 90")
 
 
+def _space_group_from_text(advice):
+    """Space group that the rules-only extraction gives for the advice."""
+    directives = extract_directives_simple(advice)
+    return directives.get("program_settings", {}).get(
+        "default", {}).get("space_group")
+
+
+def test_extract_directives_simple_space_group_with_glide():
+    """These symbols with '/' are kept as written (P21/c is not cut to P21);
+    in these texts a '/' before other words ends the symbol, as before."""
+    from cctbx import sgtbx
+    for advice, expected, number in (
+            ("refine in space group P21/c", "P21/c", 14),
+            ("space group: C2/c", "C2/c", 15),
+            ("space_group=C 2/c", "C 2/c", 15),
+            ("space group P 1 21/c 1, refine", "P 1 21/c 1", 14),
+            ("space group I 41/a", "I 41/a", 88),
+            ("space group P1 / resolution 2 A", "P1", 1),
+            ("space group P1 /resolution 2 A", "P1", 1),
+            ("space group P1 /data to 2 A", "P1", 1),
+            ("space group P1 /add hydrogens", "P1", 1),
+            ("space group P1/data to 2 A", "P1", 1),
+            ("space group P4/mmm", "P4/mmm", 123),
+            ("space group C2/m", "C2/m", 12),
+            ("space group P 42/n", "P 42/n", 86),
+            ("space group P121/m1", "P121/m1", 11)):
+        sg = _space_group_from_text(advice)
+        assert_equal(sg, expected, "space group from %r" % advice)
+        got_number = sgtbx.space_group_info(sg).type().number()
+        assert_equal(got_number, number,
+                     "space group number of %r from %r" % (sg, advice))
+
+
+def test_extract_directives_simple_space_group_after_is():
+    """'the space group is X' gives X (for these wordings)."""
+    for advice, expected in (
+            ("the space group is P 21 21 21", "P 21 21 21"),
+            ("The space group is P4/mmm.", "P4/mmm"),
+            ("space group of P212121", "P212121"),
+            # a symbol that starts with I is not taken for the word 'is'
+            ("space group I 2 2 2", "I 2 2 2")):
+        sg = _space_group_from_text(advice)
+        assert_equal(sg, expected, "space group from %r" % advice)
+
+
 def test_extract_directives_simple_unit_cell_end_to_end():
     """
     extract_directives_simple must capture a unit cell from the kind of

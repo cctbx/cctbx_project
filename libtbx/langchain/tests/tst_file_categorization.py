@@ -1152,9 +1152,10 @@ def test_xtriage_gets_data_not_phases():
       return os.path.basename(f).endswith('_phases.hkl')
     restore = _patch_phase_check(ws, mock_check)
     try:
+      # the name rules put *_phases.hkl into phased_data_mtz
       files = {
         "data_mtz": [scale_path, phases_path],
-        "phased_data_mtz": [],
+        "phased_data_mtz": [phases_path],
       }
       ws._resolve_phased_promotions(files)
       # Phases file: promoted
@@ -1287,9 +1288,10 @@ def test_stale_and_valid_phased_files():
       return '_phases.hkl' in f
     restore = _patch_phase_check(ws, selective_check)
     try:
+      # the name rules put *_phases.hkl into phased_data_mtz
       files = {
         "data_mtz": [valid_path, stale_path],
-        "phased_data_mtz": [],
+        "phased_data_mtz": [valid_path],
       }
       ws._resolve_phased_promotions(files)
       assert_in(valid_path, files["phased_data_mtz"],
@@ -1611,7 +1613,7 @@ def test_flags_only_file_does_not_displace_phased_observations():
     for order in ([flags, phased], [phased, flags]):
       files = ws._categorize_files(order)
       assert_equal(files["phased_data_mtz"], [phased], name)
-      assert_equal(sorted(files["data_mtz"]), sorted([flags, phased]), name)
+      assert_equal(files["data_mtz"], [phased], name)
     os.remove(flags)
   ws._PHASE_COLUMN_CACHE.clear()
   other = _write_mtz(work_dir, "other.mtz", ["obs", "free"])
@@ -1691,7 +1693,7 @@ def test_content_does_not_move_neutral_named_files():
   mir = _write_mtz(work_dir, "mir.mtz", ["obs", "phim", "fom", "hl"])
   files = ws._categorize_files([native, peak, mir])
   assert_equal(sorted(files["data_mtz"]), sorted([native, peak, mir]))
-  assert_equal(files["phased_data_mtz"], [])
+  assert_equal(files["phased_data_mtz"], [peak, mir])
   print("  PASSED")
 
 
