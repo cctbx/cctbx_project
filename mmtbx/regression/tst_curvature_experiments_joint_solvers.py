@@ -388,6 +388,18 @@ def exercise_lbfgsb():
   m = JS.inner_measure(np.array(calc.x), np.array(calc.gradients()),
                        np.zeros(2), np.ones(2), np.ones(2))
   assert m < 1.e-4, m
+  # with shift limits the run stops where the matrix solvers stop, at an
+  # inner measure below the tolerance at the best point evaluated, and
+  # reports that stop; the budget still binds first
+  calc = quadratic(H, b, [0.9, 0.1], np.zeros(2), np.ones(2))
+  res = JS.run_lbfgsb(calc, 50, limits=np.ones(2), tol=1.e-4)
+  assert res["status"] == "converged" and res["error"] is None, res
+  m = JS.inner_measure(np.array(calc.x), np.array(calc.gradients()),
+                       np.zeros(2), np.ones(2), np.ones(2))
+  assert m < 1.e-4, m
+  calc = quadratic(H, b, [0.9, 0.1], np.zeros(2), np.ones(2))
+  res = JS.run_lbfgsb(calc, 1, limits=np.ones(2), tol=1.e-4)
+  assert res["status"] == "budget" and res["n_calls"] == 1, res
   # the budget is a hard limit on the evaluations, checked before each one
   # (a failing line search would otherwise take about twenty)
   for budget in (0, 1, 2):

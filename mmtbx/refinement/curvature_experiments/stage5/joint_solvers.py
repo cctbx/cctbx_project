@@ -772,10 +772,13 @@ def cg_cycles(calc, build, limits, proj, state, diag, n_cycles, budget,
               measure=measure)
 
 
-def run_lbfgsb(calc, budget, factr=None, pgtol=None):
+def run_lbfgsb(calc, budget, factr=None, pgtol=None, limits=None,
+               tol=INNER_TOL):
   """L-BFGS-B on the calculator's box (scitbx.lbfgsb.run's loop, from
   the calculator's current evaluation), with a hard evaluation budget
-  and the core's termination reported instead of assumed.
+  and the core's termination reported instead of assumed. With shift
+  limits the run also stops where the matrix solvers stop: at a new best
+  point whose inner measure is below tol.
 
   The budget is checked before every evaluation the core requests, so a
   line search cannot overrun it. On every exit (the core's termination,
@@ -795,11 +798,17 @@ def run_lbfgsb(calc, budget, factr=None, pgtol=None):
     The core's stopping parameters (relative reduction of f in units of
     the machine precision; projected gradient); None for its defaults,
     1e7 and 1e-5.
+  limits : numpy.ndarray or None
+    inner_measure's shift limits, one per variable; None for the core's
+    stop alone.
+  tol : float
+    The inner tolerance, with limits.
 
   Returns
   -------
   dict
     status : "terminated" (the core stopped; task says how) | "budget" |
+    "converged" (the inner measure at the best point below tol) |
     "error"; task : str, the core's final task string; error : str or
     None; n_calls : int, the evaluations made.
   """
@@ -821,6 +830,11 @@ def run_lbfgsb(calc, budget, factr=None, pgtol=None):
         n_calls += 1
         if f < best_f:
           best_f = f; best = calc.snapshot()
+          if limits is not None and inner_measure(
+              np.array(x), np.array(g), np.array(calc.lower_bound),
+              np.array(calc.upper_bound), limits) < tol:
+            status = "converged"
+            break
         continue
       if core.is_terminated():
         break

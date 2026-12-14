@@ -101,7 +101,7 @@ import mmtbx.refinement.refinement_flags
 import mmtbx.refinement.targets
 from cctbx import adptbx
 from cctbx.array_family import flex
-from libtbx.utils import null_out
+from libtbx.utils import null_out, Sorry
 from mmtbx.refinement.curvature_experiments.stage2 import atom_blocks as AB
 from mmtbx.refinement.curvature_experiments.stage3 import adp_occ as ADP
 from mmtbx.refinement.curvature_experiments.stage4 import (
@@ -120,9 +120,10 @@ CLIP_U = RT.SERVAL_CLIP_U           # 30 A^2 as u_iso
 CLIP_Q = 0.5                        # per occupancy variable
 INNER_TOL = JS.INNER_TOL            # inner rule, target units
 OUTER_TOL = 1.e-4                   # constrained stationarity of q
-FEASIBILITY_TOL = 1.e-6             # |sum q - 1| before the repair: the
-                                    # repair's correction must leave the
-                                    # stationarity measures within tolerance
+FEASIBILITY_TOL = 1.e-4             # |sum q - 1| before the repair; the
+                                    # measures are tested again after it
+REFERENCE_RULE = "outer measures within tolerance before the repair and " \
+                 "after a trial repair, within the coverage radius"
 KAPPA = 10.0                        # mu_0 = kappa tr(K_gg) / m_g
 Q_SHAKE = 0.2                       # occupancy perturbation of a start
 MACRO_CYCLES = RT.MACRO_CYCLES
@@ -138,9 +139,12 @@ FROZEN_SPHERE = 1.e3                # the frozen table is the ADP sphere
 REFERENCE_KEYS = ("rmsd", "rmsd_c", "err_b", "rmsd_mc", "rmsd_sc",
                   "rmsd_wat", "err_b_mc", "err_b_sc", "err_b_wat",
                   "q_rms_water", "q_rms_conf")   # metrics against the reference
-BUDGET_PER_MACRO_CYCLE = 90         # evaluations, all blocks together
+BUDGET_PER_CELL = 270               # evaluations pooled over the cell
+INIT_EVALS = 2                      # a cell's initialisation: the target at
+                                    # the start and its re-evaluation with
+                                    # the penalties set
 SCHEDULES = {"joint": ["xuq"], "xu_then_q": ["xu", "q"],
-             "sequential": ["x", "u", "q"]}
+             "sequential": ["x", "u", "q"], "xu": ["xu"], "q": ["q"]}
 SOLVERS = ("lbfgsb", "newton", "serval")
 PIECES = ("t_data", "t_geom", "t_adp", "t_al", "t_phys", "t",
           "n_restraints", "n_adp_restraints")
@@ -1309,10 +1313,11 @@ def ensure_refinement_flags(model):
 
 
 def initial_target(model, fmodel, var, wx, w_adp, log, kappa=KAPPA,
-                   trace=None):
+                   trace=None, multipliers=None):
   """The target at the common start with the augmented Lagrangian's
   penalties set from it: mu_0 = kappa tr(K_gg) / m_g with K = wx P^T H P
-  of the full reduced q block (occ_groups.initial_mu), lambda = 0.
+  of the full reduced q block (occ_groups.initial_mu), lambda = 0; or
+  with the multipliers of a checkpoint.
 
   Parameters
   ----------
@@ -1325,6 +1330,8 @@ def initial_target(model, fmodel, var, wx, w_adp, log, kappa=KAPPA,
   trace : restrained_trials.trace or None
     Set on the target before anything is evaluated or built, so that the
     penalty's matrix build and the first evaluations are counted.
+  multipliers : (lam, mu) or None
+    Given (a checkpoint's), used instead of computing mu_0.
 
   Returns
   -------
@@ -1338,7 +1345,11 @@ def initial_target(model, fmodel, var, wx, w_adp, log, kappa=KAPPA,
   if trace is not None:
     trace.n_eval += 1
     trace.record(target=calc.t)
-  if n_g:
+  if multipliers is not None:
+    al.lam = np.array(multipliers[0], dtype=float)
+    al.mu = np.array(multipliers[1], dtype=float)
+    calc.update(calc.x)
+  elif n_g:
     mats = matrices(calc, log).build(need_full=False)
     al.mu = OG.initial_mu(wx * mats["Hq"], var.group_vars, kappa)
     calc.update(calc.x)
@@ -1383,7 +1394,8 @@ def provenance(fmodel, var, settings=None):
                   pair_policy="lists rebuilt at construction with cctbx's "
                   "default buffer and held; ADP pairs the plain pair table "
                   "with live weights", nonbonded_buffer=NONBONDED_BUFFER,
-                  coverage=COVERAGE, frozen_sphere=FROZEN_SPHERE))
+                  coverage=COVERAGE, frozen_sphere=FROZEN_SPHERE,
+                  reference_rule=REFERENCE_RULE))
   if settings:
     prov["settings"].update(settings)
   return prov
@@ -1666,10 +1678,11 @@ def qb_correlation(dq, db):
 
 # ------------------------------------------------------------- reference
 
-def lbfgsb_block(calc, block, budget, factr=None):
+def lbfgsb_block(calc, block, budget, factr=None, tol=None):
   """L-BFGS-B on one block of the target within an evaluation budget;
   converged means the inner measure of the block afterwards, never the
-  line search's stop.
+  line search's stop. With tol the run also stops at a new best point
+  whose inner measure is below it, the stop the matrix solvers use.
 
   Parameters
   ----------
@@ -1680,6 +1693,11 @@ def lbfgsb_block(calc, block, budget, factr=None):
     joint_solvers.run_lbfgsb's evaluation budget.
   factr : float or None
     joint_solvers.run_lbfgsb's stopping parameter.
+  tol : float or None
+    The inner tolerance to stop at; the core's own stops (the relative
+    reduction of the target, its projected gradient) are then moved to
+    the noise floor so that the measure decides. None for the core's
+    rule alone.
 
   Returns
   -------
@@ -1691,10 +1709,15 @@ def lbfgsb_block(calc, block, budget, factr=None):
   n, nv = calc.n, calc.var.n_vars
   idx = block_indices(block, n, nv)
   bc = block_calculator(calc, idx)
-  res = JS.run_lbfgsb(bc, budget, factr=factr)
+  limits = shift_limits(n, nv)[idx]
+  if tol is None:
+    res = JS.run_lbfgsb(bc, budget, factr=factr)
+  else:
+    res = JS.run_lbfgsb(bc, budget, factr=10.0 if factr is None else factr,
+                        pgtol=0.0, limits=limits, tol=tol)
   m = JS.inner_measure(np.array(bc.x), np.array(bc.gradients()),
                        np.array(bc.lower_bound), np.array(bc.upper_bound),
-                       shift_limits(n, nv)[idx])
+                       limits)
   return dict(block=block, status="lbfgsb", stop=res["status"],
               task=res["task"], error=res["error"], n_calls=res["n_calls"],
               measure=m, converged=bool(m < INNER_TOL))
@@ -1737,10 +1760,12 @@ def reference_solve(model, fmodel, var, log,
   multiplier update of occ_groups, the scales and alpha, beta between
   the macro-cycles; until the outer measures pass at a point within
   COVERAGE of the sites the macro-cycle's pair lists were built at (so
-  that the objective tested is the production one there), then
-  the final repair with the measures repeated. Not ground truth: a
-  stationary point of the fixed objective, certified by the gradient
-  tests, not by the matrix.
+  that the objective tested is the production one there) and pass again
+  after a trial repair, which is then the final repair (REFERENCE_RULE);
+  a macro-cycle whose repair moves the measures outside tolerance is
+  undone and followed by another. Not ground truth: a stationary point of
+  the fixed objective, certified by the gradient tests, not by the
+  matrix.
 
   Parameters
   ----------
@@ -1764,7 +1789,8 @@ def reference_solve(model, fmodel, var, log,
     before and after the repair); reason : str or None; macro_cycles,
     n_eval : int; wx, wxu : the fixed weights; history : one dict per
     macro-cycle (n_eval, r_work, the outer measures, the polish status,
-    pair_beyond_coverage, within_coverage);
+    pair_beyond_coverage, within_coverage, repair_ok: None when no repair
+    was tried, else whether the repaired measures passed);
     polish_counts : joint_solvers.diagnostics counts; measures_before,
     measures_after : outer_measures plus t_phys and t, before and after
     the repair; correction : float; sites, b (A^2), q, lam, mu : lists;
@@ -1780,6 +1806,7 @@ def reference_solve(model, fmodel, var, log,
   w_adp = wx / wxu
   state = {}; diag = JS.diagnostics(); history = []
   proj = joint_shift_projector(xrs, nv); limits = shift_limits(n, nv)
+  repair = None
   for mc in range(max_macro_cycles):
     n_mc = mc + 1
     if al is None:
@@ -1801,28 +1828,41 @@ def reference_solve(model, fmodel, var, log,
       m = outer_measures(calc)
     n_eval += calc.n_eval
     within = calc.max_displacement() <= COVERAGE
+    repair_ok = None
+    if outer_converged(m) and within:
+      snap = calc.snapshot()
+      repair = final_repair(calc)
+      n_eval += 1
+      repair_ok = outer_converged(repair["after"])
+      if not repair_ok:
+        calc.restore(snap)
+        repair = None
     row = dict(mc=n_mc, n_eval=n_eval, r_work=fmodel.r_work(),
                polish=None if polish is None else polish["status"],
                pair_beyond_coverage=calc.beyond_coverage,
-               within_coverage=within)
+               within_coverage=within, repair_ok=repair_ok)
     row.update(m)
     history.append(row)
     print("  reference mc %d: n_eval %d r_work %.4f x %.1e u %.1e q %.1e "
-          "c %.1e%s%s" % (n_mc, n_eval, fmodel.r_work(), m["x_measure"],
-                          m["u_measure"], m["q_stationarity"],
-                          m["residual_max"], "" if polish is None else
-                          " polish %s (%d accepted)" % (
-                            polish["status"], polish["n_accepted"]),
-                          "" if within else "; moved beyond the coverage"),
-          file=log)
-    if outer_converged(m) and within:
+          "c %.1e%s%s%s" % (n_mc, n_eval, fmodel.r_work(), m["x_measure"],
+                            m["u_measure"], m["q_stationarity"],
+                            m["residual_max"], "" if polish is None else
+                            " polish %s (%d accepted)" % (
+                              polish["status"], polish["n_accepted"]),
+                            "" if within else "; moved beyond the coverage",
+                            "" if repair_ok is None else
+                            "; repair %s" % ("kept" if repair_ok else
+                                             "undone, outside tolerance")),
+          file=log, flush=True)
+    if repair_ok:
       break
     if mc + 1 < max_macro_cycles:
       c_prev = al.update(calc.q(), c_prev)
       RT.sync_model(model, fmodel)
       fmodel.update_all_scales(remove_outliers=False, log=null_out())
-  repair = final_repair(calc)
-  n_eval += 1
+  if repair is None:
+    repair = final_repair(calc)
+    n_eval += 1
   RT.sync_model(model, fmodel)
   status, reason = reference_status(repair["before"], repair["after"])
   if status == "converged" and not history[-1]["within_coverage"]:
@@ -1840,7 +1880,32 @@ def reference_solve(model, fmodel, var, log,
   return out
 
 
-def reference(name, pdb, mtz, log, path):
+def reference_provenance(fmodel, var, pdb, mtz,
+                         max_macro_cycles=REF_MACRO_CYCLES_MAX):
+  """The provenance of a reference: the structure's with the files and
+  the reference protocol's budgets (ref_macro_cycles_max is the budget
+  actually given to reference_solve, so a cached entry is reused only
+  under the same budget).
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+  var : occupancy_variables
+  pdb, mtz : str
+  max_macro_cycles : int
+
+  Returns
+  -------
+  dict
+  """
+  return provenance(fmodel, var, dict(
+    pdb=pdb, mtz=mtz, lbfgs_iterations=LBFGS_ITERATIONS,
+    ref_polish_cycles=REF_POLISH_CYCLES,
+    ref_macro_cycles_max=max_macro_cycles))
+
+
+def reference(name, pdb, mtz, log, path,
+              max_macro_cycles=REF_MACRO_CYCLES_MAX):
   """The cached reference of a structure, computed when the cache has no
   entry whose provenance matches.
 
@@ -1851,6 +1916,8 @@ def reference(name, pdb, mtz, log, path):
   log : file-like
   path : str
     The cache file.
+  max_macro_cycles : int
+    The macro-cycle budget of reference_solve, part of the provenance.
 
   Returns
   -------
@@ -1862,19 +1929,17 @@ def reference(name, pdb, mtz, log, path):
   """
   model, fmodel = RT.setup(name, pdb, mtz)
   var = occupancy_variables(model)
-  prov = provenance(fmodel, var, dict(
-    pdb=pdb, mtz=mtz, lbfgs_iterations=LBFGS_ITERATIONS,
-    ref_polish_cycles=REF_POLISH_CYCLES,
-    ref_macro_cycles_max=REF_MACRO_CYCLES_MAX))
+  prov = reference_provenance(fmodel, var, pdb, mtz, max_macro_cycles)
   ref = load_cached(path, name, prov)
   if ref is None:
-    print("  %s: computing the reference" % name, file=log)
-    ref = reference_solve(model, fmodel, var, log)
+    print("  %s: computing the reference" % name, file=log, flush=True)
+    ref = reference_solve(model, fmodel, var, log,
+                          max_macro_cycles=max_macro_cycles)
     save_cached(path, name, ref, prov)
   if ref["status"] != "converged":
     print("  %s: the reference is NOT converged (%d macro-cycles; %s): the "
           "cells run without the metrics against the reference" % (
-            name, ref["macro_cycles"], ref["reason"]), file=log)
+            name, ref["macro_cycles"], ref["reason"]), file=log, flush=True)
   return ref, prov
 
 
@@ -1918,10 +1983,44 @@ def solver_for(cell, block):
   return solver
 
 
+def run_protocol(budget, macro_cycles=MACRO_CYCLES, cycles=CYCLES,
+                 lbfgs_iterations=LBFGS_ITERATIONS, kappa=KAPPA,
+                 fixed_weights=True, repair=True, until_converged=False,
+                 lbfgs_tol=None, init=None):
+  """The protocol record of a run: run_cell's arguments, with its
+  defaults. Written into every completed run's result by run_cell and
+  into a caught failure's record by main, so that a failed run is
+  distinguished from another job's run of the same start and cell under
+  another protocol or setup policy.
+
+  Parameters
+  ----------
+  budget : int
+  macro_cycles, cycles, lbfgs_iterations : int
+  kappa : float
+  fixed_weights, repair, until_converged : bool
+  lbfgs_tol : float or None
+  init : str or None
+    As run_cell.
+
+  Returns
+  -------
+  dict
+    budget, macro_cycles, cycles, lbfgs_iterations, kappa,
+    fixed_weights, repair, until_converged, lbfgs_tol, init.
+  """
+  return dict(budget=budget, macro_cycles=macro_cycles, cycles=cycles,
+              lbfgs_iterations=lbfgs_iterations, kappa=kappa,
+              fixed_weights=fixed_weights, repair=repair,
+              until_converged=until_converged, lbfgs_tol=lbfgs_tol,
+              init=init)
+
+
 def run_cell(model, fmodel, var, cell, start, ref, budget, log,
              macro_cycles=MACRO_CYCLES, cycles=CYCLES,
              lbfgs_iterations=LBFGS_ITERATIONS, kappa=KAPPA,
-             fixed_weights=True):
+             fixed_weights=True, repair=True, until_converged=False,
+             lbfgs_tol=None, init=None):
   """One cell of the comparison from one saved start.
 
   Per macro-cycle: the weights (the reference's, so that every cell
@@ -1933,7 +2032,16 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
   block_calculator by the cell's solver within the remaining budget;
   after the last macro-cycle the outer measures, the final repair and
   the measures again. Every evaluation, rejected trials included, counts
-  against the one budget.
+  against the one budget. The run ends after macro_cycles macro-cycles
+  or when the pool cannot fund another macro-cycle's target; with
+  until_converged it ends earlier under the reference's rule
+  (REFERENCE_RULE: outer_converged within the coverage radius before a
+  trial repair and again after it, a trial repair that fails undone and
+  its evaluation counted), so that macro_cycles and budget censor the
+  run. A trial repair that fails when the run stops in that macro-cycle
+  is kept as the final repair (the same projection of the same state)
+  instead of being undone and recomputed, so that no branch spends more
+  than the final repair's one evaluation beyond the pool.
 
   Parameters
   ----------
@@ -1944,34 +2052,61 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
     schedule (SCHEDULES key), solver (SOLVERS name or dict per block),
     form (form_names entry; None for L-BFGS-B only).
   start : dict
-    make_starts entry.
+    make_starts entry, or a checkpoint (checkpoint_from), whose
+    multipliers are then used instead of computing mu_0.
   ref : dict
     reference output. Only a converged reference is compared with: for
     any other status the metrics against it (REFERENCE_KEYS) are None in
     every row and the result carries reference_status and
     reference_valid.
   budget : int
-    Evaluations for the whole cell.
+    Evaluations pooled over the whole cell (every macro-cycle and block,
+    the initialisation included, which needs INIT_EVALS: a smaller
+    budget is a ValueError; the final repair's evaluation is reported in
+    n_eval but not budgeted).
   log : file-like
   macro_cycles, cycles, lbfgs_iterations : int
   kappa : float
   fixed_weights : bool
     The reference's wx, wxu throughout (default), or Phenix's rule per
     macro-cycle.
+  repair : bool
+    Apply the final repair after the last macro-cycle (default); False
+    for a prefix whose state becomes a checkpoint.
+  until_converged : bool
+    Stop under the reference's rule (above); macro_cycles is then the
+    limit.
+  lbfgs_tol : float or None
+    lbfgsb_block's tol: the L-BFGS-B blocks also stop at this inner
+    measure, the matrix solvers' stop; None for the core's rule alone.
+  init : str or None
+    How the caller set model and fmodel up, recorded in the protocol:
+    main gives "fresh" (a fresh RT.setup per run, so that the fit at the
+    start depends on the start alone); None for a caller's own instances.
 
   Returns
   -------
   dict
-    cell, seed, family, start (the trace row at the start), mc_rows (the
-    stage-4 macro-cycle rows plus q_metrics and qb_corr), blocks (one
-    status dict per block and macro-cycle), n_eval, outer_before,
-    outer_after, repair (correction, taus), final_sites, final_b,
-    final_q, lam, mu, diagnostics (counts, rows), state (nu, gamma),
-    reference_status, reference_valid; the macro-cycle rows carry
-    n_matrix and matrix_time (every build of the cell, the penalty's
-    included, from the trace) and solve_time, n_matrix_solver (the
-    solvers' diagnostics), all cumulative over the cell.
+    cell, seed, family, protocol (run_protocol of the arguments), stop
+    ("macro_cycles" | "budget" |
+    "converged": what ended the run), start (the trace row at the
+    start), mc_rows (the stage-4 macro-cycle rows plus q_metrics,
+    qb_corr, within_coverage and repair_ok: None when no trial repair
+    was made in that macro-cycle), blocks (one status dict per block and
+    macro-cycle), n_eval, outer_before (the measures before the repair
+    with t_phys and t there), q_before_repair, outer_after, repair
+    (correction, taus), final_sites, final_b, final_q, lam, mu,
+    diagnostics (counts, rows), state (nu, gamma), reference_status,
+    reference_valid; outer_after and repair only when repair was applied
+    (repair is None otherwise); the macro-cycle rows carry n_matrix and
+    matrix_time (every build of the cell, the penalty's included, from
+    the trace) and solve_time, n_matrix_solver (the solvers'
+    diagnostics), all cumulative over the cell, and pair_beyond_coverage
+    of that macro-cycle's target alone.
   """
+  if budget < INIT_EVALS:
+    raise ValueError("budget %d: the initialisation alone needs %d "
+                     "evaluations" % (budget, INIT_EVALS))
   ensure_refinement_flags(model)
   restore_start(model, fmodel, var, start)
   xrs = fmodel.xray_structure
@@ -1992,7 +2127,8 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
   state = {}; diag = JS.diagnostics()
   blocks = []; mc_rows = []
   al = None; c_prev = np.zeros(len(var.group_vars))
-  outer = None; repair = None
+  outer = None; repaired = None; stop = None; q_before = None
+  multipliers = (start["lam"], start["mu"]) if "lam" in start else None
   for mc in range(macro_cycles):
     tr.mc = mc + 1
     if fixed_weights:
@@ -2002,7 +2138,7 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
     w_adp = wx / wxu
     if al is None:
       al, calc = initial_target(model, fmodel, var, wx, w_adp, log, kappa,
-                                trace=tr)
+                                trace=tr, multipliers=multipliers)
     else:
       calc = target(model, fmodel, wx, w_adp, var, al)
       calc.trace = tr
@@ -2018,7 +2154,8 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
       tr.step = block
       solver = solver_for(cell, block)
       if solver == "lbfgsb":
-        res = lbfgsb_block(calc, block, min(lbfgs_iterations, remaining))
+        res = lbfgsb_block(calc, block, min(lbfgs_iterations, remaining),
+                           tol=lbfgs_tol)
       else:
         idx = block_indices(block, n, nv)
         bc = block_calculator(calc, idx)
@@ -2036,10 +2173,32 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
       res.update(mc=mc + 1, solver=solver)
       blocks.append(res)
     outer = outer_measures(calc)
-    if mc + 1 == macro_cycles:
-      repair = final_repair(calc)
-    else:
+    outer["t_phys"] = calc.t_phys; outer["t"] = calc.t
+    q_before = calc.q()
+    within = calc.max_displacement() <= COVERAGE
+    repair_ok = None
+    if until_converged and outer_converged(outer) and within:
+      snap = calc.snapshot()
+      repaired = final_repair(calc)
+      repair_ok = outer_converged(repaired["after"])
+    if repair_ok:
+      stop = "converged"
+    elif mc + 1 == macro_cycles:
+      stop = "macro_cycles"
+    elif tr.n_eval >= budget:
+      stop = "budget"
+    if repaired is not None and not repair_ok and (stop is None or
+                                                   not repair):
+      # a failed trial repair is undone when the run goes on or no final
+      # repair is wanted; when the run stops here it stays as the final
+      # repair, the same projection of the same state, so that no second
+      # evaluation is spent beyond the pool
+      calc.restore(snap)
+      repaired = None
+    if stop is None:
       c_prev = al.update(calc.q(), c_prev)
+    elif repair and repaired is None:
+      repaired = final_repair(calc)
     RT.sync_model(model, fmodel)
     fmodel.update_all_scales(remove_outliers=False, log=null_out())
     row = tr.record_macro_cycle(model, wx, wxu, w_adp)
@@ -2053,6 +2212,7 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
     row["solve_time"] = diag.counts["solve_time"]
     row["n_matrix_solver"] = diag.counts["matrix"]
     row["pair_beyond_coverage"] = calc.beyond_coverage
+    row["within_coverage"] = within; row["repair_ok"] = repair_ok
     if not valid:
       blank_reference_metrics(row)
     mc_rows.append(row)
@@ -2063,24 +2223,92 @@ def run_cell(model, fmodel, var, cell, start, ref, budget, log,
             _fmt(row["q_rms_water"], "%.3f"), _fmt(row["q_rms_conf"], "%.3f"),
             row["residual_max"], row["n_matrix"], " ".join(
               "%s:%s" % (bl["block"], bl["status"]) for bl in blocks
-              if bl["mc"] == mc + 1)), file=log)
+              if bl["mc"] == mc + 1)), file=log, flush=True)
+    if stop is not None:
+      break
   if not valid:
     for r in tr.rows:
       blank_reference_metrics(r)
+  protocol = run_protocol(budget, macro_cycles=macro_cycles, cycles=cycles,
+                          lbfgs_iterations=lbfgs_iterations, kappa=kappa,
+                          fixed_weights=fixed_weights, repair=repair,
+                          until_converged=until_converged,
+                          lbfgs_tol=lbfgs_tol, init=init)
   out = dict(cell=cell, seed=start["seed"], family=start["family"],
+             protocol=protocol, stop=stop,
              start=start_row, mc_rows=mc_rows, blocks=blocks,
              n_eval=tr.n_eval, outer_before=outer,
-             outer_after=repair["after"],
-             repair=dict(correction=repair["correction"],
-                         taus=repair["taus"]),
+             q_before_repair=q_before.tolist(), repair=None,
              lam=al.lam.tolist(), mu=al.mu.tolist(),
              diagnostics=dict(counts=diag.counts, rows=diag.rows),
              state=dict(state), rows=tr.rows,
              reference_status=ref["status"], reference_valid=valid)
+  if repaired is not None:
+    out["outer_after"] = repaired["after"]
+    out["repair"] = dict(correction=repaired["correction"],
+                         taus=repaired["taus"])
   final = current_state(fmodel, var)
   out.update(final_sites=final["sites"], final_b=final["b"],
              final_q=final["q"])
   return out
+
+
+def checkpoint_from(res, start):
+  """The state after a prefix cell as a start for the isolated q-solver
+  comparison: every q solver is restored to it and gets the same q-only
+  budget, so the comparison is on one fixed q subproblem.
+
+  Parameters
+  ----------
+  res : dict
+    run_cell output of the prefix (schedule "xu", repair False).
+  start : dict
+    The start the prefix ran from (seed, sum).
+
+  Returns
+  -------
+  dict
+    A start with family "checkpoint", the prefix's final sites, b and q,
+    its multipliers lam, mu and the prefix cell.
+  """
+  return dict(seed=start["seed"], family="checkpoint", sum=start["sum"],
+              sites=res["final_sites"], b=res["final_b"], q=res["final_q"],
+              lam=res["lam"], mu=res["mu"], prefix=res["cell"])
+
+
+def saved_prefix(records, name, cell_name, start):
+  """The saved prefix run of one start among loaded result records, so
+  that the q solvers of a later job start from the checkpoint the
+  earlier job saved, not from a rerun of the prefix.
+
+  Parameters
+  ----------
+  records : list of dict
+    Result records (main's output files), name and cell_name included.
+  name : str
+    The structure.
+  cell_name : str
+    The prefix's cell name.
+  start : dict
+    The start (seed, family).
+
+  Returns
+  -------
+  dict
+    The record.
+
+  Raises
+  ------
+  Sorry
+    When there is none: no solver is compared from another checkpoint.
+  """
+  for r in records:
+    if (r.get("name") == name and r.get("cell_name") == cell_name and
+        r.get("seed") == start["seed"] and
+        r.get("family") == start["family"] and "mc_rows" in r):
+      return r
+  raise Sorry("no saved prefix %s for %s start %d %s" % (
+    cell_name, name, start["seed"], start["family"]))
 
 
 DEFAULT_CELLS = [
@@ -2133,50 +2361,133 @@ def parse_cell(text):
               form=None if form == "-" else form)
 
 
-def summary(results, log):
-  """The final values per structure, cell and family, mean over the
-  starts; a metric against the reference is "-" where the reference was
-  not converged.
+METRICS = ("r_work", "r_free", "rmsd_c", "err_b", "q_rms_water",
+           "q_rms_conf", "residual_max")
+FAILED_BLOCK = ("failed", "stalled", "factorisation", "breakdown",
+                "degenerate")
+
+
+def stats(values):
+  """mean, min and max of a list, or None when it is empty or has a None
+  (a metric against a reference that is not converged).
+
+  Parameters
+  ----------
+  values : list
+
+  Returns
+  -------
+  dict or None
+  """
+  values = list(values)
+  if not values or any(v is None for v in values):
+    return None
+  return dict(mean=float(np.mean(values)), min=float(min(values)),
+              max=float(max(values)))
+
+
+def aggregate(results):
+  """One row per structure, cell and start family: the paired runs'
+  mean and range of every metric, the failure counts and the solver
+  diagnostics. Coordinate, B and q differences are deviations from the
+  numerical reference, not errors against a known truth.
 
   Parameters
   ----------
   results : list of dict
     run_cell outputs with name and cell_name added, or the failure
     records of main.
-  log : file-like
+
+  Returns
+  -------
+  list of dict
+    name, cell, family, n (completed runs), failed, seeds; for every
+    METRICS entry (from the last macro-cycle row, which is recorded after
+    the final repair) and for n_eval, matrix_time, solve_time,
+    pair_beyond_coverage (summed over the macro-cycles of a run),
+    repair_correction, residual_before and q_stationarity_before (the
+    outer measures before the repair) a stats dict or None;
+    stalled_or_failed_blocks : int; reference_valid : bool or None.
   """
-  print("=" * 78, file=log)
-  print("%-6s %-42s %-14s %6s %6s %6s %6s %6s %6s %7s %6s" % (
-    "", "cell", "family", "r_work", "r_free", "rmsd", "err_B", "q_wat",
-    "q_conf", "c_max", "n_eval"), file=log)
   keys = []
   for r in results:
     key = (r["name"], r["cell_name"], r.get("family", "-"))
     if key not in keys:
       keys.append(key)
-  for name, cell_name, family in keys:
-    sel = [r for r in results
-           if (r["name"], r["cell_name"], r.get("family", "-")) ==
-           (name, cell_name, family) and "mc_rows" in r]
-    failed = [r for r in results if (r["name"], r["cell_name"]) == (
-      name, cell_name) and "failed" in r]
-    if failed:
-      print("%-6s %-42s %d run(s) failed" % (name, cell_name, len(failed)),
-            file=log)
-    if not sel:
+  rows = []
+  for key in keys:
+    same = [r for r in results
+            if (r["name"], r["cell_name"], r.get("family", "-")) == key]
+    runs = [r for r in same if "mc_rows" in r]
+    last = [r["mc_rows"][-1] for r in runs]
+    row = dict(name=key[0], cell=key[1], family=key[2], n=len(runs),
+               failed=len([r for r in same if "failed" in r]),
+               seeds=[r["seed"] for r in runs])
+    for m in METRICS:
+      row[m] = stats([l[m] for l in last])
+    row["n_eval"] = stats([r["n_eval"] for r in runs])
+    for m in ("matrix_time", "solve_time"):
+      row[m] = stats([l[m] for l in last])
+    coverage = []
+    for r in runs:
+      coverage.append(sum(m["pair_beyond_coverage"] for m in r["mc_rows"]))
+    row["pair_beyond_coverage"] = stats(coverage)
+    row["repair_correction"] = stats(
+      [r["repair"]["correction"] for r in runs if r["repair"] is not None])
+    row["residual_before"] = stats(
+      [r["outer_before"]["residual_max"] for r in runs])
+    row["q_stationarity_before"] = stats(
+      [r["outer_before"]["q_stationarity"] for r in runs])
+    n_bad = 0
+    for r in runs:
+      for b in r["blocks"]:
+        if b["status"] in FAILED_BLOCK:
+          n_bad += 1
+    row["stalled_or_failed_blocks"] = n_bad
+    row["reference_valid"] = (all(r["reference_valid"] for r in runs)
+                              if runs else None)
+    rows.append(row)
+  return rows
+
+
+def summary(results, log):
+  """The aggregate as a table: mean and range over the paired starts,
+  failures, evaluations and the coverage count. Deviations from the
+  numerical reference, "-" where it was not converged.
+
+  Parameters
+  ----------
+  results : list of dict
+    As aggregate.
+  log : file-like
+  """
+  def rng(st, spec):
+    if st is None:
+      return "-"
+    return (spec + " [" + spec + ", " + spec + "]") % (
+      st["mean"], st["min"], st["max"])
+  print("=" * 78, file=log)
+  print("final values after the last macro-cycle: mean [min, max] over the "
+        "starts; rmsd, dB and dq are deviations from the numerical "
+        "reference, not errors against a known truth", file=log)
+  for row in aggregate(results):
+    print("%s %s %s: %d run(s), %d failed, %d stalled or failed blocks" % (
+      row["name"], row["cell"], row["family"], row["n"], row["failed"],
+      row["stalled_or_failed_blocks"]), file=log)
+    if not row["n"]:
       continue
-    last = [r["mc_rows"][-1] for r in sel]
-    def col(key, spec):
-      values = [l[key] for l in last]
-      if any(v is None for v in values):
-        return "-".rjust(len(spec % 0.0))
-      return spec % np.mean(values)
-    print("%-6s %-42s %-14s %s %s %s %s %s %s %s %6.0f" % (
-      name, cell_name, family, col("r_work", "%6.4f"),
-      col("r_free", "%6.4f"), col("rmsd_c", "%6.3f"), col("err_b", "%6.2f"),
-      col("q_rms_water", "%6.3f"), col("q_rms_conf", "%6.3f"),
-      col("residual_max", "%7.1e"), np.mean([r["n_eval"] for r in sel])),
+    print("    r_work %s  r_free %s" % (rng(row["r_work"], "%.4f"),
+                                       rng(row["r_free"], "%.4f")), file=log)
+    print("    rmsd %s A  dB %s A^2  dq water %s  dq conformer %s" % (
+      rng(row["rmsd_c"], "%.3f"), rng(row["err_b"], "%.2f"),
+      rng(row["q_rms_water"], "%.3f"), rng(row["q_rms_conf"], "%.3f")),
       file=log)
+    print("    n_eval %s  matrix %s s  beyond coverage %s  c before repair "
+          "%s  q stationarity %s" % (
+            rng(row["n_eval"], "%.0f"), rng(row["matrix_time"], "%.1f"),
+            rng(row["pair_beyond_coverage"], "%.0f"),
+            rng(row["residual_before"], "%.1e"),
+            rng(row["q_stationarity_before"], "%.1e")), file=log)
 
 
 def main(argv):
@@ -2186,80 +2497,189 @@ def main(argv):
   ----------
   argv : list of str
     Options: --structures=1yjo,1akg --cells=<cell>;<cell> (parse_cell)
-    --starts=N --infeasible (adds the 0.9 and 1.1 family where there are
-    groups) --budget=N (per macro-cycle) --macro-cycles=N --cycles=N
-    --smoke --out=DIR. Writes joint_trials.out, joint_trials.json and
-    the caches joint_trials_ref.json, joint_trials_starts.json in DIR.
+    --starts=N or --seeds=0,2 --infeasible (adds the 0.9 and 1.1 family
+    where there are groups) --budget=N (evaluations pooled over a cell)
+    --macro-cycles=N --cycles=N --smoke --out=DIR --tag=NAME (a suffix
+    of the result files, so that jobs sharing the caches in DIR do not
+    overwrite each other); the isolated q-solver comparison:
+    --q-solvers=lbfgsb,newton,serval --q-prefix=<solver>:<form> (the
+    common x-u prefix, default serval:blocks/group/atom)
+    --q-prefix-budget=N --q-budget=N --q-checkpoints=FILE,FILE (the
+    q solvers start from the prefix records saved in these result files
+    instead of rerunning the prefix); --ref-macro-cycles=N the
+    macro-cycle budget of the reference (default REF_MACRO_CYCLES_MAX,
+    part of its cache provenance); --until-converged (every cell runs
+    under the reference's rule until it passes or its macro-cycle or
+    evaluation limit censors it) --kappa=K (the penalty scale)
+    --lbfgs-iterations=N (per block and macro-cycle) --lbfgs-tol=T (the
+    L-BFGS-B blocks also stop at this inner measure). Writes joint_trials.out,
+    joint_trials.json, joint_trials_summary.json and the caches
+    joint_trials_ref.json, joint_trials_starts.json in DIR. Every run (a
+    cell, a prefix or a q solver from a checkpoint) is set up in a fresh
+    model and fmodel (protocol init "fresh"), so that the fit at its
+    start depends on the start alone and not on what the job ran before;
+    a run that a RuntimeError ends (a step that broke the model) leaves
+    a record with the error and the same protocol as a completed run.
+    The weights are the reference's; scales, multipliers and pair lists
+    are re-estimated per macro-cycle, so a multi-macro-cycle cell
+    compares refinement policies, not one fixed objective.
   """
   smoke = "--smoke" in argv
   structures = list(S.CASES)
   cells = list(DEFAULT_CELLS)
-  n_starts = 1 if smoke else RT.N_STARTS
+  seeds = list(range(1 if smoke else RT.N_STARTS))
+  tag = "_smoke" if smoke else ""
   infeasible = "--infeasible" in argv
-  budget_mc = BUDGET_PER_MACRO_CYCLE
+  budget = BUDGET_PER_CELL // (1 if not smoke else MACRO_CYCLES)
   macro_cycles = 1 if smoke else MACRO_CYCLES
   cycles = 2 if smoke else CYCLES
+  q_solvers = []
+  q_prefix = "serval:blocks/group/atom"
+  q_prefix_budget = 60; q_budget = 30
+  q_checkpoints = []
+  ref_macro_cycles = REF_MACRO_CYCLES_MAX
+  until_converged = "--until-converged" in argv
+  kappa = KAPPA
+  lbfgs_iterations = LBFGS_ITERATIONS
+  lbfgs_tol = None
   out_dir = "."
   for a in argv:
     if a.startswith("--structures="):
       want = a.split("=", 1)[1].split(",")
       structures = [c for c in S.CASES if c[0] in want]
     if a.startswith("--cells="):
-      cells = a.split("=", 1)[1].split(";")
+      cells = [c for c in a.split("=", 1)[1].split(";") if c]
     if a.startswith("--starts="):
-      n_starts = int(a.split("=", 1)[1])
+      seeds = list(range(int(a.split("=", 1)[1])))
+    if a.startswith("--seeds="):
+      seeds = [int(v) for v in a.split("=", 1)[1].split(",")]
+    if a.startswith("--tag="):
+      tag = "_" + a.split("=", 1)[1]
     if a.startswith("--budget="):
-      budget_mc = int(a.split("=", 1)[1])
+      budget = int(a.split("=", 1)[1])
     if a.startswith("--macro-cycles="):
       macro_cycles = int(a.split("=", 1)[1])
     if a.startswith("--cycles="):
       cycles = int(a.split("=", 1)[1])
+    if a.startswith("--q-solvers="):
+      q_solvers = a.split("=", 1)[1].split(",")
+    if a.startswith("--q-prefix="):
+      q_prefix = a.split("=", 1)[1]
+    if a.startswith("--q-prefix-budget="):
+      q_prefix_budget = int(a.split("=", 1)[1])
+    if a.startswith("--q-budget="):
+      q_budget = int(a.split("=", 1)[1])
+    if a.startswith("--q-checkpoints="):
+      q_checkpoints = a.split("=", 1)[1].split(",")
+    if a.startswith("--ref-macro-cycles="):
+      ref_macro_cycles = int(a.split("=", 1)[1])
+    if a.startswith("--kappa="):
+      kappa = float(a.split("=", 1)[1])
+    if a.startswith("--lbfgs-iterations="):
+      lbfgs_iterations = int(a.split("=", 1)[1])
+    if a.startswith("--lbfgs-tol="):
+      lbfgs_tol = float(a.split("=", 1)[1])
     if a.startswith("--out="):
       out_dir = a.split("=", 1)[1]
   if not os.path.isdir(out_dir):
     os.makedirs(out_dir)
-  tag = "_smoke" if smoke else ""
   log = RT.Tee(os.path.join(out_dir, "joint_trials%s.out" % tag))
   log_file = log.f
-  log("joint trials with occupancies: structures %s; cells %s; %d start(s)"
-      "%s; budget %d evaluations per macro-cycle, %d macro-cycle(s), %d "
-      "cycles" % (",".join(c[0] for c in structures), "; ".join(cells),
-                   n_starts, " + infeasible" if infeasible else "",
-                   budget_mc, macro_cycles, cycles))
+  log("joint trials with occupancies: structures %s; cells %s; q solvers %s "
+      "from the prefix %s (budgets %d and %d%s); seeds %s%s; budget %d "
+      "evaluations pooled per cell, %d macro-cycle(s)%s, %d cycles, %d "
+      "L-BFGS-B iterations per block%s, kappa %g; a fresh model and fmodel "
+      "per run; the weights are the reference's, scales, multipliers and "
+      "pair lists are re-estimated per macro-cycle" % (
+        ",".join(c[0] for c in structures), "; ".join(cells),
+        ",".join(q_solvers) or "none", q_prefix, q_prefix_budget, q_budget,
+        "; checkpoints saved in %s" % ",".join(q_checkpoints)
+        if q_checkpoints else "",
+        ",".join(str(v) for v in seeds),
+        " + infeasible" if infeasible else "", budget, macro_cycles,
+        " at most, to the outer criterion" if until_converged else "",
+        cycles, lbfgs_iterations,
+        "" if lbfgs_tol is None else " stopping at %g" % lbfgs_tol, kappa))
+  saved_prefixes = []
+  for path in q_checkpoints:
+    with open(path) as f:
+      saved_prefixes.extend(json.load(f))
   ref_path = os.path.join(out_dir, "joint_trials_ref.json")
   starts_path = os.path.join(out_dir, "joint_trials_starts.json")
   results = []
-  for name, pdb, mtz in structures:
+  def save():
+    with open(os.path.join(out_dir, "joint_trials%s.json" % tag), "w") as f:
+      json.dump(results, f, default=_json_default)
+    with open(os.path.join(out_dir, "joint_trials_summary%s.json" % tag),
+              "w") as f:
+      json.dump(aggregate(results), f, default=_json_default)
+  def attempt(case, text, cell, start, cell_budget, **kw):
+    name, pdb, mtz = case
+    log("  %s %s start %d %s" % (name, text, start["seed"], start["family"]))
+    options = dict(macro_cycles=macro_cycles, cycles=cycles,
+                   lbfgs_iterations=lbfgs_iterations, kappa=kappa,
+                   until_converged=until_converged, lbfgs_tol=lbfgs_tol,
+                   init="fresh")
+    options.update(kw)
+    # a fresh model and fmodel per run: the scale, bulk-solvent and alpha,
+    # beta fit at a restored start (and F_obs, which update_all_scales
+    # rescales when the scale is more than 10 % off) depend on where a
+    # shared fmodel was before; here they depend on the start alone
+    model, fmodel = RT.setup(name, pdb, mtz)
+    var = occupancy_variables(model)
+    if reference_provenance(fmodel, var, pdb, mtz, ref_macro_cycles) != prov:
+      raise Sorry("%s: the fresh setup of a run does not match the cached "
+                  "provenance" % name)
+    try:
+      res = run_cell(model, fmodel, var, cell, start, ref, cell_budget,
+                     log_file, **options)
+      res.update(name=name, cell_name=text)
+    except RuntimeError as e:
+      # a step that broke the model (the restraints manager refuses bonds
+      # beyond 50 A); recorded, the batch goes on
+      log("  FAILED: %s" % str(e).splitlines()[0])
+      res = dict(name=name, cell_name=text, seed=start["seed"],
+                 family=start["family"], failed=str(e),
+                 protocol=run_protocol(cell_budget, **options))
+    results.append(res)
+    save()
+    return res
+  for case in structures:
+    name, pdb, mtz = case
     log("#" * 78)
-    ref, prov = reference(name, pdb, mtz, log_file, ref_path)
+    ref, prov = reference(name, pdb, mtz, log_file, ref_path,
+                          max_macro_cycles=ref_macro_cycles)
     log("  %s reference: %s after %d macro-cycles, r_work %.4f r_free %.4f"
         % (name, ref["status"], ref["macro_cycles"], ref["r_work"],
            ref["r_free"]))
     model, fmodel = RT.setup(name, pdb, mtz)
     var = occupancy_variables(model)
     sums = (0.9, 1.1) if (infeasible and var.group_vars) else ()
-    starts = starts_for(model, fmodel, var, list(range(n_starts)), sums,
-                        starts_path, name, prov)
+    starts = starts_for(model, fmodel, var, seeds, sums, starts_path, name,
+                        prov)
     for start in starts:
       for text in cells:
-        cell = parse_cell(text)
-        log("  %s %s start %d %s" % (name, text, start["seed"],
-                                     start["family"]))
-        try:
-          res = run_cell(model, fmodel, var, cell, start, ref,
-                         budget_mc * macro_cycles, log_file,
-                         macro_cycles=macro_cycles, cycles=cycles)
-          res.update(name=name, cell_name=text)
-          results.append(res)
-        except RuntimeError as e:
-          # a step that broke the model (the restraints manager refuses
-          # bonds beyond 50 A); recorded, the batch goes on
-          log("  FAILED: %s" % str(e).splitlines()[0])
-          results.append(dict(name=name, cell_name=text, seed=start["seed"],
-                              family=start["family"], failed=str(e)))
-        with open(os.path.join(out_dir, "joint_trials%s.json" % tag),
-                  "w") as f:
-          json.dump(results, f, default=_json_default)
+        attempt(case, text, parse_cell(text), start, budget)
+      if q_solvers:
+        prefix_solver, prefix_form = q_prefix.split(":")
+        prefix = dict(schedule="xu", solver=prefix_solver, form=prefix_form)
+        prefix_name = "xu:%s (prefix)" % q_prefix
+        if q_checkpoints:
+          res = saved_prefix(saved_prefixes, name, prefix_name, start)
+          log("  %s %s start %d %s: saved, %d evaluations" % (
+            name, prefix_name, start["seed"], start["family"],
+            res["n_eval"]))
+        else:
+          res = attempt(case, prefix_name, prefix, start, q_prefix_budget,
+                        macro_cycles=1, repair=False, until_converged=False)
+          if "failed" in res:
+            continue
+        checkpoint = checkpoint_from(res, start)
+        for solver in q_solvers:
+          cell = dict(schedule="q", solver=solver, form=prefix_form)
+          attempt(case, "q:%s:%s@%s" % (solver, prefix_form, q_prefix), cell,
+                  checkpoint, q_budget, macro_cycles=1,
+                  until_converged=False)
   summary(results, log_file)
 
 

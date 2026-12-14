@@ -19,7 +19,22 @@
 # step that stays sum-infeasible followed by the separate final repair,
 # the reference solve (converged, and budget-limited nonconverged) with
 # its cache and provenance, the saved starts, and one cell of each
-# schedule and solver run on the fixture with a small budget.
+# schedule and solver run on the fixture with a small budget. Step 4: the
+# pooled budget (too small for the initialisation, exhausted between
+# macro-cycles, the final repair's allowance), the run to the outer
+# criterion with its trial repair and censoring, the penalty scale and the
+# L-BFGS-B stopping tolerance in the run's protocol, the pre-repair
+# occupancies and target, and the coverage count summed over the
+# macro-cycles in the aggregate; the final repair's evaluation as the one
+# beyond the pool in every branch of the reference's rule (a failed trial
+# repair kept as the final repair when the run stops there), and the
+# initialisation of a run in a fresh model and fmodel independent of what
+# ran before in other instances, with the setup policy in the protocol;
+# and main's records (the driver run on the fixture with its setup,
+# reference, starts and one failing cell stubbed): a fresh setup per
+# attempt, the protocol in a caught failure's record as in a completed
+# run's.
+import json
 import math
 import os
 import random
@@ -681,7 +696,8 @@ def exercise_blocks(calc, var):
                           ("xuq", (0, 4 * n + nv))):
     assert JT.block_indices(block, n, nv) == list(range(lo, hi)), block
   assert JT.SCHEDULES == {"joint": ["xuq"], "xu_then_q": ["xu", "q"],
-                          "sequential": ["x", "u", "q"]}
+                          "sequential": ["x", "u", "q"], "xu": ["xu"],
+                          "q": ["q"]}
   # the block calculator over q
   idx = JT.block_indices("q", n, nv)
   bc = JT.block_calculator(calc, idx)
@@ -725,6 +741,11 @@ def exercise_blocks(calc, var):
   calc.update(calc.x.deep_copy())
   assert_close(calc.target(), t, eps=1.e-12)
   assert_close(np.array(calc.gradients()), g, eps=1.e-10)
+  # with a tolerance the block stops at the inner measure the matrix
+  # solvers stop at, and says so, instead of at the core's own rule
+  res = JT.lbfgsb_block(calc, "u", 200, tol=JT.INNER_TOL)
+  assert res["stop"] == "converged" and res["converged"], res
+  assert res["measure"] < JT.INNER_TOL, res
 
 
 def snap_q(snap, n, nv):
@@ -790,6 +811,8 @@ def exercise_reference():
   assert ref["status"] == "converged", ref["status"]
   assert 1 <= ref["macro_cycles"] <= 20, ref["macro_cycles"]
   assert ref["history"][-1]["within_coverage"] is True, ref["history"][-1]
+  assert ref["history"][-1]["repair_ok"] is True, ref["history"][-1]
+  assert all(r["repair_ok"] in (None, False) for r in ref["history"][:-1])
   before, after = ref["measures_before"], ref["measures_after"]
   print("reference measures before the repair %s, after %s, correction %.1e"
         % ({k: "%.1e" % v for k, v in before.items()},
@@ -824,6 +847,15 @@ def exercise_reference():
   assert limited["macro_cycles"] == 1
   assert "measures_before" in limited and "measures_after" in limited
   assert limited["reason"] is not None and ref["reason"] is None
+  assert limited["history"][-1]["repair_ok"] is None
+  # the reference's macro-cycle budget is part of its cache provenance
+  prov_full = JT.reference_provenance(fmodel, var, "a.pdb", "a.mtz")
+  prov_short = JT.reference_provenance(fmodel, var, "a.pdb", "a.mtz",
+                                       max_macro_cycles=1)
+  assert prov_full["settings"]["ref_macro_cycles_max"] == \
+    JT.REF_MACRO_CYCLES_MAX
+  assert prov_short["settings"]["ref_macro_cycles_max"] == 1
+  assert prov_full != prov_short
   # the status needs the measures before and after the repair
   good = dict(residual_max=0.0, q_stationarity=0.0, x_measure=0.0,
               u_measure=0.0)
@@ -965,13 +997,35 @@ def exercise_cells(model, fmodel, var, starts, ref):
       assert blk["status"] in ("converged", "budget", "failed", "degenerate",
                                "lbfgsb"), blk
     assert res["n_eval"] > 0
+    # the pool bounds every evaluation but the final repair's; the run
+    # says what ended it and under which protocol
+    assert res["n_eval"] <= 60 + 1, res["n_eval"]
+    assert res["stop"] == "macro_cycles", res["stop"]
+    assert res["protocol"]["budget"] == 60 and \
+      res["protocol"]["macro_cycles"] == 1 and \
+      res["protocol"]["cycles"] == 2 and \
+      res["protocol"]["lbfgs_iterations"] == 5 and \
+      res["protocol"]["kappa"] == JT.KAPPA and \
+      res["protocol"]["until_converged"] is False and \
+      res["protocol"]["lbfgs_tol"] is None and \
+      res["protocol"]["init"] is None, res["protocol"]
     row = res["mc_rows"][0]
     for key in ("r_work", "r_free", "rmsd", "err_b", "q_rms_water",
                 "q_rms_conf", "n_at_lower", "n_at_upper", "qb_corr",
                 "residual_max", "wx", "w_adp"):
       assert key in row, key
+    assert row["within_coverage"] in (True, False), row
+    assert row["repair_ok"] is None, row
     assert res["outer_before"]["residual_max"] >= 0
+    # the state before the repair is kept: the measures with the target
+    # values and the occupancies, so that solvers can be compared there
+    for key in ("t_phys", "t", "x_measure", "u_measure", "q_stationarity"):
+      assert key in res["outer_before"], key
+    assert len(res["q_before_repair"]) == var.n_vars
     assert res["outer_after"]["residual_max"] < 1.e-10, res["outer_after"]
+    if res["repair"]["correction"] > 0:
+      assert np.abs(np.array(res["q_before_repair"]) -
+                    np.array(res["final_q"])).max() > 0
     q = np.array(res["final_q"])
     assert np.all(q >= var.lower - 1.e-12) and np.all(q <= var.upper + 1.e-12)
     assert "counts" in res["diagnostics"]
@@ -994,6 +1048,150 @@ def exercise_cells(model, fmodel, var, starts, ref):
             " ".join(b["status"] for b in res["blocks"]),
             res["start"]["r_work"], row["r_work"],
             row["pair_beyond_coverage"]))
+  # the pooled budget: too small for the initialisation (the target at the
+  # start and its re-evaluation with the penalties set) is refused
+  newton = dict(schedule="joint", solver="newton", form="partition")
+  try:
+    JT.run_cell(model, fmodel, var, newton, starts[0], ref,
+                budget=JT.INIT_EVALS - 1, log=null_out())
+  except ValueError as e:
+    assert "initialisation" in str(e), e
+  else:
+    raise AssertionError("a budget below the initialisation was accepted")
+  # exactly the initialisation: no block runs, the run ends on the budget
+  # after one macro-cycle of three, and the final repair's evaluation is
+  # the one allowed beyond the pool
+  res = JT.run_cell(model, fmodel, var, newton, starts[0], ref,
+                    budget=JT.INIT_EVALS, log=null_out(), macro_cycles=3,
+                    cycles=2)
+  assert res["stop"] == "budget", res["stop"]
+  assert len(res["mc_rows"]) == 1 and len(res["blocks"]) == 1, res["blocks"]
+  assert res["blocks"][0]["status"] == "budget" and \
+    res["blocks"][0]["n_eval"] == 0, res["blocks"]
+  assert res["n_eval"] == JT.INIT_EVALS + 1, res["n_eval"]
+  assert res["repair"] is not None and "outer_after" in res
+  # exhausted between macro-cycles: the next macro-cycle's target is not
+  # built on an empty pool
+  budget = JT.INIT_EVALS + 2
+  res = JT.run_cell(model, fmodel, var, newton, starts[0], ref,
+                    budget=budget, log=null_out(), macro_cycles=3, cycles=1)
+  assert res["stop"] == "budget", res["stop"]
+  assert len(res["mc_rows"]) < 3, len(res["mc_rows"])
+  assert res["n_eval"] <= budget + 1, (res["n_eval"], budget)
+  assert res["mc_rows"][-1]["n_eval"] == res["n_eval"]
+  assert res["repair"] is not None and "outer_after" in res
+  print("budget %d: %d macro-cycle(s), %d evaluations, blocks %s" % (
+    budget, len(res["mc_rows"]), res["n_eval"],
+    " ".join(b["status"] for b in res["blocks"])))
+  # the run to the outer criterion: the reference's rule (the measures
+  # within tolerance within the coverage radius, a trial repair kept only
+  # when they still pass) ends a run from the reference's own state with
+  # its multipliers at once, while the macro-cycle limit censors a run
+  # from the shaken start (whose group sums the multiplier updates bring
+  # within 1e-4 only over many macro-cycles: mu grows only while |c| is
+  # at least 0.01)
+  full = dict(schedule="joint", solver="newton", form="full")
+  at_ref = dict(starts[0], sites=ref["sites"], b=ref["b"], q=ref["q"],
+                lam=ref["lam"], mu=ref["mu"])
+  res = JT.run_cell(model, fmodel, var, full, at_ref, ref, budget=600,
+                    log=null_out(), macro_cycles=12, cycles=40,
+                    until_converged=True)
+  assert res["stop"] == "converged", (res["stop"], res["outer_before"])
+  assert res["protocol"]["until_converged"] is True
+  assert JT.outer_converged(res["outer_before"]), res["outer_before"]
+  assert JT.outer_converged(res["outer_after"]), res["outer_after"]
+  last = res["mc_rows"][-1]
+  assert last["repair_ok"] is True and last["within_coverage"] is True, last
+  assert all(r["repair_ok"] in (None, False) for r in res["mc_rows"][:-1])
+  assert len(res["mc_rows"]) < 12 and res["n_eval"] <= 600 + 1
+  print("to the outer criterion from the reference state: %d macro-cycle(s), "
+        "%d evaluations" % (len(res["mc_rows"]), res["n_eval"]))
+  res = JT.run_cell(model, fmodel, var, full, starts[0], ref, budget=600,
+                    log=null_out(), macro_cycles=2, cycles=40,
+                    until_converged=True)
+  assert res["stop"] == "macro_cycles", res["stop"]
+  assert len(res["mc_rows"]) == 2
+  assert all(r["repair_ok"] in (None, False) for r in res["mc_rows"])
+  assert res["repair"] is not None and "outer_after" in res
+  print("censored at 2 macro-cycles from the shaken start: measures %s" % (
+    {k: "%.1e" % v for k, v in res["outer_before"].items()}))
+  # the penalty scale is in the protocol and sets mu_0 in proportion
+  res10 = JT.run_cell(model, fmodel, var, newton, starts[0], ref, budget=20,
+                      log=null_out(), macro_cycles=1, cycles=1)
+  res1 = JT.run_cell(model, fmodel, var, newton, starts[0], ref, budget=20,
+                     log=null_out(), macro_cycles=1, cycles=1, kappa=1.0)
+  assert res1["protocol"]["kappa"] == 1.0 and \
+    res10["protocol"]["kappa"] == JT.KAPPA
+  assert_close(np.array(res1["mc_rows"][0]["mu"]),
+               0.1 * np.array(res10["mc_rows"][0]["mu"]), eps=1.e-10)
+  # the L-BFGS-B stopping tolerance is in the protocol and reaches the
+  # blocks
+  res = JT.run_cell(model, fmodel, var, cells[0], starts[0], ref, budget=60,
+                    log=null_out(), macro_cycles=1, lbfgs_iterations=5,
+                    lbfgs_tol=JT.INNER_TOL)
+  assert res["protocol"]["lbfgs_tol"] == JT.INNER_TOL
+  assert all(b["stop"] in ("converged", "budget", "terminated")
+             for b in res["blocks"]), res["blocks"]
+  # how the caller set the model and fmodel up is in the protocol too
+  # (main: a fresh setup per run)
+  res = JT.run_cell(model, fmodel, var, newton, starts[0], ref, budget=20,
+                    log=null_out(), macro_cycles=1, cycles=1, init="fresh")
+  assert res["protocol"]["init"] == "fresh", res["protocol"]
+  # the coverage count of a run is the sum over its macro-cycles, not the
+  # last macro-cycle's count
+  two = dict(res, mc_rows=[dict(res["mc_rows"][0], pair_beyond_coverage=5),
+                           dict(res["mc_rows"][0], pair_beyond_coverage=0)],
+             name="fixture", cell_name="x")
+  agg = JT.aggregate([two])[0]
+  assert agg["pair_beyond_coverage"]["mean"] == 5, agg["pair_beyond_coverage"]
+  # the isolated q-solver comparison: one x-u prefix, its state saved as a
+  # checkpoint, every q solver restored to it with the same q-only budget
+  prefix = dict(schedule="xu", solver="serval", form="blocks/group/atom")
+  res = JT.run_cell(model, fmodel, var, prefix, starts[0], ref, budget=30,
+                    log=null_out(), macro_cycles=1, cycles=2, repair=False)
+  assert res["repair"] is None and "outer_after" not in res
+  checkpoint = JT.checkpoint_from(res, starts[0])
+  assert checkpoint["family"] == "checkpoint" and checkpoint["seed"] == 0
+  assert_close(np.array(checkpoint["q"]), np.array(starts[0]["q"]), eps=0.0)
+  assert np.abs(np.array(checkpoint["sites"]) -
+                np.array(starts[0]["sites"])).max() > 1.e-6
+  assert "lam" in checkpoint and "mu" in checkpoint
+  q_results = []
+  for solver in ("lbfgsb", "newton"):
+    cell = dict(schedule="q", solver=solver, form="blocks/group/atom")
+    r = JT.run_cell(model, fmodel, var, cell, checkpoint, ref, budget=12,
+                    log=null_out(), macro_cycles=1, cycles=3,
+                    lbfgs_iterations=8)
+    assert r["family"] == "checkpoint" and len(r["blocks"]) == 1
+    assert r["blocks"][0]["block"] == "q"
+    assert r["n_eval"] <= 12, r["n_eval"]
+    q_results.append(r)
+  # the same checkpoint state for both: same starting target and penalties
+  assert_close(q_results[0]["start"]["r_work"], q_results[1]["start"]["r_work"],
+               eps=1.e-12)
+  assert q_results[0]["mu"] == q_results[1]["mu"]
+  assert_close(np.array(q_results[0]["final_sites"]),
+               np.array(q_results[1]["final_sites"]), eps=1.e-12)
+  # the paired summary: one row per structure, cell and family with the
+  # mean, the range and the failure count
+  rows = JT.aggregate([dict(r, name="fixture", cell_name="q:%s" % r["cell"][
+    "solver"]) for r in q_results] + [dict(name="fixture", cell_name="q:lbfgsb",
+                                           seed=1, family="checkpoint",
+                                           failed="broken")])
+  by = dict(((r["name"], r["cell"], r["family"]), r) for r in rows)
+  row = by[("fixture", "q:lbfgsb", "checkpoint")]
+  assert row["n"] == 1 and row["failed"] == 1, row
+  assert row["r_free"]["min"] == row["r_free"]["max"] == row["r_free"]["mean"]
+  for key in ("rmsd_c", "err_b", "q_rms_water", "q_rms_conf", "n_eval",
+              "matrix_time", "pair_beyond_coverage", "residual_max",
+              "stalled_or_failed_blocks"):
+    assert key in row, key
+  # the feasibility before the repair is the run's outer measure, not the
+  # last macro-cycle row's value, which is recorded after the repair
+  run_q = [r for r in q_results if r["cell"]["solver"] == "lbfgsb"][0]
+  assert row["residual_before"]["mean"] == \
+    run_q["outer_before"]["residual_max"], row
+  assert by[("fixture", "q:newton", "checkpoint")]["failed"] == 0
   # a reference that is not converged is not used for the error metrics
   bad_ref = dict(ref); bad_ref["status"] = "nonconverged"
   res = JT.run_cell(model, fmodel, var, cells[0], starts[0], bad_ref,
@@ -1006,6 +1204,207 @@ def exercise_cells(model, fmodel, var, starts, ref):
     assert row[key] is None and res["start"][key] is None, key
   assert all(r["rmsd"] is None for r in res["rows"])
   assert row["r_work"] > 0 and row["residual_max"] >= 0
+  agg = JT.aggregate([dict(res, name="fixture", cell_name="x")])[0]
+  assert agg["rmsd_c"] is None and agg["r_free"]["mean"] > 0, agg
+
+
+def exercise_repair_accounting(model, fmodel, var, starts, ref):
+  """The one evaluation allowed beyond the pool is the final repair's in
+  every branch of the reference's rule: a trial repair that passes is the
+  final repair; one that fails when the run stops in that macro-cycle is
+  kept as the final repair (the same projection of the same state), not
+  undone and recomputed; one that fails while the run goes on, or when no
+  final repair is wanted, is undone. The kept state is reported
+  consistently: final_q is the projection of q_before_repair, the repair
+  record and outer_after belong to it, and a failed check never reads
+  "converged"."""
+  newton = dict(schedule="joint", solver="newton", form="partition")
+  # the runs with blocks start at the reference's state: a trial repair
+  # is made only within the coverage radius, which the steps from the
+  # shaken start leave on this fixture
+  at_ref = dict(starts[0], sites=ref["sites"], b=ref["b"], q=ref["q"],
+                lam=ref["lam"], mu=ref["mu"])
+  def projection(res):
+    return OG.project(np.array(res["q_before_repair"]), var.group_vars,
+                      var.lower, var.upper)[0]
+  def evaluations(res):
+    return JT.INIT_EVALS + sum(b["n_eval"] for b in res["blocks"])
+  # the measures are forced to pass: a restored state passes them only
+  # under the objective it was certified for, which the refit at the end
+  # of its macro-cycle has changed (on the fixture by 1e-2 in the x
+  # measure), and a state whose measures pass before the projection and
+  # fail after it is rarer still
+  real_measures, real_repair = JT.outer_measures, JT.final_repair
+  def passing(calc):
+    return dict(residual_max=0., q_stationarity=0., x_measure=0.,
+                u_measure=0.)
+  def failing(calc):
+    out = real_repair(calc)
+    out["after"]["q_stationarity"] = 1.
+    return out
+  JT.outer_measures = passing
+  try:
+    # the pool spent and the trial repair passes: it is the exempt
+    # evaluation and the run converges
+    res = JT.run_cell(model, fmodel, var, newton, starts[0], ref,
+                      budget=JT.INIT_EVALS, log=null_out(), macro_cycles=3,
+                      cycles=1, until_converged=True)
+    assert res["stop"] == "converged", res["stop"]
+    assert res["n_eval"] == evaluations(res) + 1 == JT.INIT_EVALS + 1, \
+      res["n_eval"]
+    assert res["mc_rows"][-1]["repair_ok"] is True
+    assert "outer_after" in res and res["repair"] is not None
+    assert_close(np.array(res["final_q"]), projection(res), eps=1.e-12)
+    JT.final_repair = failing
+    # the pool spent: the failed trial repair is the final repair, one
+    # evaluation beyond the pool, and the run is not "converged"
+    res = JT.run_cell(model, fmodel, var, newton, starts[0], ref,
+                      budget=JT.INIT_EVALS, log=null_out(), macro_cycles=3,
+                      cycles=1, until_converged=True)
+    assert res["stop"] == "budget", res["stop"]
+    assert res["n_eval"] == JT.INIT_EVALS + 1, res["n_eval"]
+    assert res["mc_rows"][-1]["repair_ok"] is False, res["mc_rows"][-1]
+    assert res["repair"] is not None
+    assert res["outer_after"]["q_stationarity"] == 1., res["outer_after"]
+    assert_close(np.array(res["final_q"]), projection(res), eps=1.e-12)
+    # the macro-cycle limit reached: the same
+    res = JT.run_cell(model, fmodel, var, newton, at_ref, ref, budget=40,
+                      log=null_out(), macro_cycles=1, cycles=2,
+                      until_converged=True)
+    assert res["stop"] == "macro_cycles", res["stop"]
+    assert res["n_eval"] == evaluations(res) + 1, (res["n_eval"],
+                                                   res["blocks"])
+    assert res["mc_rows"][-1]["repair_ok"] is False
+    assert res["repair"] is not None and "outer_after" in res
+    assert_close(np.array(res["final_q"]), projection(res), eps=1.e-12)
+    # no final repair wanted: the failed trial repair is undone, its
+    # evaluation counted
+    res = JT.run_cell(model, fmodel, var, newton, at_ref, ref, budget=40,
+                      log=null_out(), macro_cycles=1, cycles=2,
+                      until_converged=True, repair=False)
+    assert res["stop"] == "macro_cycles", res["stop"]
+    assert res["n_eval"] == evaluations(res) + 1, (res["n_eval"],
+                                                   res["blocks"])
+    assert res["repair"] is None and "outer_after" not in res
+    assert res["mc_rows"][-1]["repair_ok"] is False
+    assert_close(np.array(res["final_q"]), np.array(res["q_before_repair"]),
+                 eps=0.0)
+    # the run goes on after a failed trial repair (undone, counted) and
+    # stops at the second macro-cycle, whose failed trial repair is the
+    # final repair: the second macro-cycle's target and two repairs
+    res = JT.run_cell(model, fmodel, var, newton, at_ref, ref, budget=40,
+                      log=null_out(), macro_cycles=2, cycles=1,
+                      until_converged=True)
+    assert res["stop"] == "macro_cycles" and len(res["mc_rows"]) == 2
+    assert all(r["repair_ok"] is False for r in res["mc_rows"])
+    assert res["n_eval"] == evaluations(res) + 3, (res["n_eval"],
+                                                   res["blocks"])
+    assert_close(np.array(res["final_q"]), projection(res), eps=1.e-12)
+  finally:
+    JT.outer_measures = real_measures; JT.final_repair = real_repair
+  print("repair accounting: the final repair is the one evaluation beyond "
+        "the pool in every branch")
+
+
+def exercise_fresh_initialisation(starts, ref):
+  """A run's initialisation in a fresh model and fmodel (the target and
+  its gradient at the start, the target change for a perturbation, mu_0,
+  the fitted scales, alpha, beta and F_obs) does not depend on what ran
+  before in other instances, whichever cell that was: main sets every
+  attempt up afresh for that reason, since the fit at a restored start in
+  a shared fmodel depends on where the fmodel was before."""
+  def initialisation(start):
+    model, fmodel = fixture(shake=False, regularise=True)
+    var = JT.occupancy_variables(model)
+    JT.ensure_refinement_flags(model)
+    JT.restore_start(model, fmodel, var, start)
+    al, calc = JT.initial_target(model, fmodel, var, ref["wx"],
+                                 ref["wx"] / ref["wxu"], null_out())
+    x = np.array(calc.x); t = calc.t; g = np.array(calc.g)
+    y = x.copy()
+    y[0] += 0.01; y[3 * var.n_atoms] += 0.001; y[4 * var.n_atoms] -= 0.01
+    calc.update(flex.double(y))
+    alpha, beta = fmodel.alpha_beta()
+    return dict(t=t, g=g, dt=calc.t - t, mu=np.array(al.mu),
+                k_iso=np.array(fmodel.k_isotropic()),
+                k_mask=np.array(fmodel.k_masks()[0]),
+                alpha=np.array(alpha.data()), beta=np.array(beta.data()),
+                f_obs=np.array(fmodel.f_obs().data()))
+  first = initialisation(starts[0])
+  assert first["g"].size == 4 * len(starts[0]["b"]) + len(starts[0]["q"])
+  for cell in (dict(schedule="joint", solver="newton", form="partition"),
+               dict(schedule="xu_then_q", solver="lbfgsb", form=None)):
+    model, fmodel = fixture(shake=False, regularise=True)
+    var = JT.occupancy_variables(model)
+    JT.run_cell(model, fmodel, var, cell, starts[1], ref, budget=20,
+                log=null_out(), macro_cycles=1, cycles=2, lbfgs_iterations=5)
+    again = initialisation(starts[0])
+    for key in first:
+      assert_close(np.asarray(again[key]), np.asarray(first[key]),
+                   eps=1.e-12)
+  print("fresh initialisation: target %.6f, mu_0 %s, the same after either "
+        "cell in another instance" % (
+          first["t"], ["%.3f" % v for v in first["mu"]]))
+
+
+def exercise_main_records(ref, starts):
+  """main sets every attempt up afresh and records the protocol of a
+  caught failure as it records a completed run's, so that a failed run
+  under one setup policy is never merged with an older job's record of
+  the same start and cell. The driver runs on the fixture: its structure
+  setup, reference and starts are stubbed, and run_cell fails on one of
+  the two cells."""
+  stubbed = dict(cases=JT.S.CASES, setup=JT.RT.setup, reference=JT.reference,
+                 starts_for=JT.starts_for, run_cell=JT.run_cell)
+  calls = []
+  def setup(name, pdb, mtz):
+    calls.append(name)
+    return fixture(shake=False, regularise=True)
+  model0, fmodel0 = fixture(shake=False, regularise=True)
+  var0 = JT.occupancy_variables(model0)
+  def reference(name, pdb, mtz, log, path, max_macro_cycles):
+    return ref, JT.reference_provenance(fmodel0, var0, pdb, mtz,
+                                        max_macro_cycles)
+  def starts_for(model, fmodel, var, seeds, sums, path, name, prov):
+    return [starts[0]]
+  def run_cell(model, fmodel, var, cell, start, ref, budget, log, **kw):
+    if cell["form"] == "full":
+      raise RuntimeError("controlled failed run")
+    return stubbed["run_cell"](model, fmodel, var, cell, start, ref, budget,
+                               log, **kw)
+  out = "joint_trials_main_test"
+  JT.S.CASES = [("fixture", "fixture.pdb", "fixture.mtz")]
+  JT.RT.setup = setup; JT.reference = reference
+  JT.starts_for = starts_for; JT.run_cell = run_cell
+  try:
+    JT.main(["--structures=fixture",
+             "--cells=joint:newton:full;joint:newton:partition",
+             "--budget=20", "--macro-cycles=1", "--cycles=1",
+             "--lbfgs-iterations=2", "--tag=records", "--out=" + out])
+  finally:
+    JT.S.CASES = stubbed["cases"]; JT.RT.setup = stubbed["setup"]
+    JT.reference = stubbed["reference"]; JT.starts_for = stubbed["starts_for"]
+    JT.run_cell = stubbed["run_cell"]
+  with open(os.path.join(out, "joint_trials_records.json")) as f:
+    records = json.load(f)
+  assert len(records) == 2, [r["cell_name"] for r in records]
+  failed, done = records
+  assert "failed" in failed and "mc_rows" in done, records
+  assert failed["failed"] == "controlled failed run"
+  expected = JT.run_protocol(20, macro_cycles=1, cycles=1,
+                             lbfgs_iterations=2, init="fresh")
+  assert failed["protocol"] == expected, failed["protocol"]
+  assert done["protocol"] == expected, done["protocol"]
+  assert expected["init"] == "fresh" and expected["repair"] is True and \
+    expected["fixed_weights"] is True and expected["kappa"] == JT.KAPPA
+  # one setup for the structure's starts, then one per attempt
+  assert calls == ["fixture"] * 3, calls
+  rows = JT.aggregate(records)
+  by = dict(((r["cell"], r["family"]), r) for r in rows)
+  assert by[("joint:newton:full", "feasible")]["failed"] == 1
+  assert by[("joint:newton:partition", "feasible")]["n"] == 1
+  print("main on the fixture: %d records, a fresh setup per attempt, the "
+        "protocol in the failure record" % len(records))
 
 
 def run():
@@ -1029,6 +1428,9 @@ def run():
   ref = exercise_reference()
   model, fmodel, var, starts = exercise_starts(ref)
   exercise_cells(model, fmodel, var, starts, ref)
+  exercise_repair_accounting(model, fmodel, var, starts, ref)
+  exercise_fresh_initialisation(starts, ref)
+  exercise_main_records(ref, starts)
   print(format_cpu_times())
   print("OK")
 
