@@ -7,6 +7,7 @@ from iotbx.pdb.fetch import fetch, get_link
 from libtbx.test_utils import assert_lines_in_text
 from mmtbx.command_line.fetch_pdb import custom_args_proc
 from mmtbx.programs.fetch import Program
+from urllib.error import URLError
 import sys, os
 
 def exercise_1():
@@ -291,15 +292,19 @@ if (__name__ == "__main__"):
       print("OK but exception.")
       exception_occured = True
     if not exception_occured and r.ok and len(r.text) > 100:
-      exercise_1()
-      exercise_2()
-      exercise_3()
-      exercise_4()
-      exercise_5()
-      exercise_6()
-      exercise_7()
-      exercise_8()
-      print("OK")
+      try:
+        exercise_1()
+        exercise_2()
+        exercise_3()
+        exercise_4()
+        exercise_5()
+        exercise_6()
+        exercise_7()
+        exercise_8()
+        print("OK")
+      except URLError as e:
+        # the check above passed, then a download server failed
+        print("OK but skipped: %s: %s" % (type(e).__name__, e))
     else:
       print("OK but skipped.")
   print(format_cpu_times())
