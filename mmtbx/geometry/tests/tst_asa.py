@@ -575,6 +575,30 @@ class TestAccessibleSurfaceArea(unittest.TestCase):
       )
 
 
+  def test_is_overlapping_sphere_beyond_cube(self):
+
+    ( x, y, z ) = ATOMS.extract_xyz()[0]
+    myradius = 4 # two radii are longer than the 7 A cube of the indexer
+
+    calc = asa.const_radius_calculator(
+      coordinate_adaptor = asa.coordinate_adaptor( array = [ ( x, y, z ) ] ),
+      radius = myradius,
+      probe = PROBE,
+      )
+
+    for ( factor, overlap ) in [ ( 1.9, True ), ( 2.1, False ) ]:
+      diff = factor * myradius
+
+      for centre in [
+        ( x + diff, y, z ), ( x, y + diff, z ), ( x, y, z + diff ),
+        ( x - diff, y, z ), ( x, y - diff, z ), ( x, y, z - diff ),
+        ]:
+        self.assertEqual(
+          calc.is_overlapping_sphere( centre = centre, radius = myradius ),
+          overlap
+          )
+
+
   def test_asa_const_radius_calculator(self):
 
     myatoms = ATOMS[:2]

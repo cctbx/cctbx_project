@@ -198,6 +198,57 @@ Hash< Object, Vector, Discrete >::approx_within_sphere(
 }
 
 template< typename Object, typename Vector, typename Discrete >
+template< typename Predicate >
+bool
+Hash< Object, Vector, Discrete >::any_within_sphere(
+  const vector_type& centre,
+  const distance_type& radius,
+  const Predicate& predicate
+  ) const
+{
+  const voxel_type voxel = voxelizer_( centre );
+  const voxel_type margin = voxelizer_( voxelizer_.base() + vector_type( radius, radius, radius ) );
+  const discrete_type voxel_x = boost::fusion::at_c<0>( voxel );
+  const discrete_type voxel_y = boost::fusion::at_c<1>( voxel );
+  const discrete_type voxel_z = boost::fusion::at_c<2>( voxel );
+  // the centre lies anywhere in its voxel, so one voxel more is needed even with margin 0
+  const discrete_type extra = std::max( margin_, discrete_type( 1 ) );
+  const discrete_type margin_x = boost::fusion::at_c<0>( margin ) + extra;
+  const discrete_type margin_y = boost::fusion::at_c<1>( margin ) + extra;
+  const discrete_type margin_z = boost::fusion::at_c<2>( margin ) + extra;
+
+  for ( discrete_type x = voxel_x - margin_x; x <= voxel_x + margin_x; ++x )
+  {
+    for ( discrete_type y = voxel_y - margin_y; y <= voxel_y + margin_y; ++y )
+    {
+      for ( discrete_type z = voxel_z - margin_z; z <= voxel_z + margin_z; ++z )
+      {
+        typename storage_type::const_iterator it = objects_.find( voxel_type( x, y, z ) );
+
+        if ( it == objects_.end() )
+        {
+          continue;
+        }
+
+        for (
+          typename bucket_type::const_iterator oit = it->second.begin();
+          oit != it->second.end();
+          ++oit
+          )
+        {
+          if ( predicate( *oit ) )
+          {
+            return true;
+          }
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+template< typename Object, typename Vector, typename Discrete >
 size_t
 Hash< Object, Vector, Discrete >::size() const
 {

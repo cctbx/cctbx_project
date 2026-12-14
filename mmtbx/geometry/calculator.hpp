@@ -12,6 +12,7 @@
 #include <boost/type_traits/remove_reference.hpp>
 #include <boost/type_traits/remove_const.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace mmtbx
@@ -138,6 +139,7 @@ private:
   radius_access_type const radius_accessor_;
 
   radius_type probe_;
+  radius_type max_radius_;
   sampling_type sampling_;
   indexer_type indexer_;
 
@@ -153,6 +155,7 @@ public:
     : coordinate_accessor_( coords ),
       radius_accessor_( radii ),
       probe_( probe ),
+      max_radius_( 0 ),
       sampling_( sampling_point_count ),
       indexer_(
         typename indexer_type::voxelizer_type(
@@ -170,6 +173,7 @@ public:
       if ( 0 < radius_accessor_[ index ] )
       {
         indexer_.add( index, coordinate_accessor_[ index ] );
+        max_radius_ = std::max( max_radius_, radius_type( radius_accessor_[ index ] ) );
       }
     }
   }
@@ -245,40 +249,11 @@ public:
 
   bool is_overlapping_sphere(coordinate_type const& centre, radius_type const& radius) const
   {
-    namespace mxg = mmtbx::geometry;
-
-    typedef typename indexer_type::range_type close_objects_range_type;
-    typedef typename boost::range_iterator< close_objects_range_type >::type
-      close_objects_range_iterator;
-    close_objects_range_type cor( indexer_.approx_within_sphere( centre, radius ) );
-
-    size_type o_index;
-    coordinate_type o_centre;
-    radius_type o_radius;
-
-    for (
-      close_objects_range_iterator it = boost::begin( cor );
-      it != boost::end( cor );
-      ++it
-      )
-    {
-      o_index = *it;
-      o_radius = radius_accessor_[ o_index ];
-
-      if ( o_radius < 0 )
-      {
-        continue;
-      }
-
-      o_centre = coordinate_accessor_[ o_index ];
-
-      if ( overlap_between_spheres( centre, radius, o_centre, o_radius ) )
-      {
-        return true;
-      }
-    }
-
-    return false;
+    return indexer_.any_within_sphere(
+      centre,
+      radius + max_radius_, // to the furthest centre that can overlap
+      OverlapPredicate( *this, centre, radius )
+      );
   }
 
 private:
@@ -292,6 +267,33 @@ private:
     radius_type sum_radii = left_r + right_r;
     return ( left_c - right_c ).length_sq() < sum_radii * sum_radii;
   }
+
+  class OverlapPredicate
+  {
+  private:
+    SimpleCalculator const& calculator_;
+    coordinate_type const& centre_;
+    radius_type const& radius_;
+
+  public:
+    OverlapPredicate(
+      SimpleCalculator const& calculator,
+      coordinate_type const& centre,
+      radius_type const& radius
+      )
+    : calculator_( calculator ), centre_( centre ), radius_( radius )
+    {};
+
+    bool operator ()(size_type const& index) const
+    {
+      return calculator_.overlap_between_spheres(
+        centre_,
+        radius_,
+        calculator_.coordinate_accessor_[ index ],
+        calculator_.radius_accessor_[ index ]
+        );
+    }
+  };
 };
 
 template< typename XyzAccess, typename RadiusType = double, typename Discrete = int >

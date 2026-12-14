@@ -2,6 +2,8 @@
 #define MMTBX_GEOMETRY_INDEXING_H
 
 #include <mmtbx/geometry/flattening.hpp>
+
+#include <algorithm>
 #include <scitbx/math/cartesian_product_fixed_size.hpp>
 
 #include <boost/iterator/counting_iterator.hpp>
@@ -157,6 +159,13 @@ public:
   inline range_type approx_within_sphere(
     const vector_type& centre,
     const distance_type& radius
+    ) const;
+  // true at the first object that satisfies the predicate, no range is stored
+  template< typename Predicate >
+  inline bool any_within_sphere(
+    const vector_type& centre,
+    const distance_type& radius,
+    const Predicate& predicate
     ) const;
   inline size_t size() const;
   inline size_t cubes() const;
