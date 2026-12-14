@@ -1043,6 +1043,11 @@ def test_autobuild_every_sequence_file_with_capability():
         directives={"file_preferences": {"exclude": ["blip.seq"]}})
     assert cmd.count("seq_file=") == 1 and "blip.seq" not in cmd, cmd
 
+    # a sequence file the user chose is the one used: no other is added
+    cmd = _autobuild_command(merge,
+        directives={"file_preferences": {"sequence": "blip.seq"}})
+    assert cmd.count("seq_file=") == 1 and "seq_file=blip.seq" in cmd, cmd
+
     # the programs that read one sequence file are declared this way
     from knowledge.yaml_loader import load_programs
     declared = []

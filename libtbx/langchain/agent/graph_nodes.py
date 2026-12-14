@@ -4371,8 +4371,12 @@ def validate(state):
     # We replace quote chars with spaces to avoid fusing adjacent tokens.
     command_for_validation = command_for_validation.replace("'", " ").replace('"', " ")
 
-    file_pattern = r'[\w\-\.\/]+\.(?:pdb|mtz|fa|fasta|seq|cif|mrc|ccp4|map)\b'
-    referenced_files = re.findall(file_pattern, command_for_validation, re.IGNORECASE)
+    # (the pattern command_builder.read_whole_from_command reads a path by)
+    try:
+        from libtbx.langchain.agent.command_builder import VALIDATED_FILE_NAME
+    except ImportError:
+        from agent.command_builder import VALIDATED_FILE_NAME
+    referenced_files = VALIDATED_FILE_NAME.findall(command_for_validation)
 
     missing = []
     for f in referenced_files:

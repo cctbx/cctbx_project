@@ -256,7 +256,7 @@ SESSION_INFO_FIELDS = [
     # name phenix.phaser as an example ("for example with phenix.phaser"),
     # which is not the user's choice.  Default "": no advice of the
     # user's.  For a client that declares voyager_mr nothing else is read;
-    # for any other client the rewritten advice (user_advice) is read.
+    # for any other client the MR program is Phaser and no advice is read.
     ("raw_user_advice",        "",    10,
      "The user's advice before preprocessing (str); \"\" if not sent"),
 ]

@@ -32,7 +32,7 @@ client gets Phaser and one sequence file, as before.
   describes a tutorial's method, often written for Phaser, and is not a
   choice.  For a client that declares `voyager_mr` nothing else is read
   (no advice of the user's leaves the choice open); for any other client
-  the rewritten advice is read as before.  Known limit: the LLM's
+  the MR program is Phaser and no advice is read.  Known limit: the LLM's
   directive extraction reads a README too, and a Phaser it puts in
   `prefer_programs` from a README's account of the method is still
   honoured.
@@ -196,10 +196,12 @@ and GUI runs alike):
 
 No solution is a failed step.
 
-### Further fixes (review round 2)
+### MR done state, skips and settings
 
 - After any successful MR (picard or Phaser), PERCEIVE removes both MR
-  programs, also after an explicit-program or plan injection.
+  programs, also after an explicit-program or plan injection, for a
+  client that declares `voyager_mr`; for any other client the done
+  state is handled as before.
 - Skipping one MR program marks it done only if it is the routed one,
   so skipping picard leaves Phaser available.  Skipping Phaser in a
   request for experimental phasing without MR-SAD
@@ -240,7 +242,7 @@ No solution is a failed step.
   phased MTZ) it is left out; after phenix.refine it is now the
   map-coefficient file instead of the refinement's data copy.
 
-### Further fixes (review round 3)
+### Phaser results, settings and model selection
 
 - A Phaser run whose files or folder are named "picard" counts as
   Phaser again (Phaser's history exclusion names only picard's program).
@@ -264,7 +266,7 @@ No solution is a failed step.
   is not enough).
 - The same space group with another cell (another setting) is refused.
 
-### Further fixes (review rounds 4 to 8)
+### Reading the user's MR choice
 
 - The user's MR choice is read by one function, `mr_routing.advice_choice`
   (Phaser, picard or open): preference and replacement wording, rejection
@@ -283,6 +285,49 @@ No solution is a failed step.
 - The client reads an explicit Phaser request with the same
   `advice_choice` (a rejected phenix.phaser is not a request).
 
+### Choice between the MR programs: plans, advice and chosen files
+
+- `prefer_programs` that names both MR programs is no choice between
+  them.  A plan's MR stage lists both, and the client merges the list
+  into the directives in expert mode; the user's request for Phaser (in
+  words, or as a Phaser setting picard does not take) is still read.
+- Picard named in the advice ("run picard at 2.5 A", "picard, please")
+  keeps picard, as an explicit or preferred picard does: a setting it
+  does not take is left out of its command.  `advice_choice` returns
+  picard for a choosing word before its name.
+- Phaser named as the MR program without a verb is a request for it:
+  "I prefer phaser", "MR: phaser", "phaser for MR", "molecular
+  replacement (Phaser)", "Phaser, please".  "Phaser is too slow for
+  MR", "we preferred Phaser before" and a sentence about an earlier run
+  ("the previous molecular replacement (Phaser) failed") stay mentions.
+- A sequence file the user chose (`file_preferences`) is the one used:
+  the `merge_sequence_files` expansion adds no other file to it.
+- Two versions of the same sequence are not added up
+  (`leave_out_repeated_sequences`, True, in the client).  For the seven
+  programs above, a sequence file is not used when another of the files
+  holds every sequence in it at least as often: of a file with every
+  chain and a file with one copy of each unique chain the fuller file
+  is used, in either order, and of two files with the same sequences
+  the first.  A file that adds a sequence or a copy is used whole; no
+  file's text is changed.  In picard's sequence file, which the client
+  writes record by record, each sequence is written as many times as
+  the one file with the most copies of it holds it.  Two files with the
+  same one sequence count as one copy.
+- "Do not skip AutoBuild" is no request to stop after AutoBuild.  When
+  the intent classification (rules-only and LLM paths) finds a single
+  task in advice that has a negated rejection, the task is kept only if
+  the advice asks for a stop or the advice without the negated
+  rejection names the same task; the stop patterns of the rules-only
+  path read the advice without it.  Before, the single-task rule gave
+  `after_program` once the phrase was no longer read as a skip.  "Just
+  run AutoBuild; do not skip AutoBuild" and "do not skip refinement and
+  then stop" keep their stop.  Advice that is no single task as written
+  is read as before.
+- `client_supports_picard` reads `client_capabilities` only as a list,
+  as `command_builder.capability_list` does.
+- The file-name pattern of the graph's validation is defined once
+  (`command_builder.VALIDATED_FILE_NAME`).
+
 ### Parameters
 
 The thresholds and switches named below are parameters; the defaults
@@ -291,8 +336,10 @@ are the values above.  The word lists of the advice reading
 `MR_FIRST_CONSTRAINT_WORDS`, `MR_PROGRAM_WORDS`) are module constants.
 
 - Agent server (`programs.yaml`, `phenix.voyager.picard`):
-  `routing_enabled`, `advice_routing.negation_window_words` (3) and
-  `advice_routing.preference_window_words` (2).
+  `routing_enabled`, `advice_routing.negation_window_words` (3),
+  `advice_routing.preference_window_words` (2),
+  `advice_routing.existing_result_window_words` (3) and
+  `advice_routing.placed_model_window_words` (2).
 - Client (`ai_analysis.voyager_mr` in `phenix.ai_agent`): model
   selection limits, alignment style, model ranking, minimum chain
   length, the Exit Code 66 retry, cell tolerances, and the word window
@@ -302,7 +349,7 @@ are the values above.  The word lists of the advice reading
   is then tried too), cell tolerances, picard's own refinement (off), and
   the STOPWIZARD check interval.
 
-### Fixed after the live test
+### Advice reading, picard's models and sequence files
 
 - `plan_generator` read "refine" in any directive constraint as a placed
   model, so "After molecular replacement, refine the placed model"
@@ -368,7 +415,11 @@ are the values above.  The word lists of the advice reading
   instead (phenix `phenix_ai/sequence_merge.py`; a file other than the
   first is added only if its extension is .fa, .fasta or .seq and it
   reads as sequences: any .dat file is in the "sequence" category, so a
-  later .dat file is left out and the client's notes name it).  A client without the capability gets the
+  later .dat file is left out and the client's notes name it).  Two
+  exceptions, described under "Choice between the MR programs: plans,
+  advice and chosen files": a sequence file the user chose is given
+  alone, and a file whose sequences another of the files holds is not
+  used.  A client without the capability gets the
   one file it got before, also when the LLM names several.  The registry
   writes such a list in full only for the slots the builder names
   (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes

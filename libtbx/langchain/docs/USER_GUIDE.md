@@ -1901,7 +1901,7 @@ The directive extractor recognizes these tutorial patterns and adds stop conditi
 |---------|------------|
 | "run xtriage", "check for twinning", "analyze data quality" | phenix.xtriage |
 | "run phaser" | phenix.phaser |
-| "test MR", "try molecular replacement" | By default phenix.voyager.picard; phenix.phaser with a client that cannot run picard, with Phaser settings that picard does not take, or with picard routing turned off |
+| "test MR", "try molecular replacement" | By default phenix.voyager.picard; phenix.phaser when the user asks for Phaser, with a client that cannot run picard, with Phaser settings that picard does not take, or with picard routing turned off |
 | "stop after picard", "run phenix.voyager.picard and stop" | The MR program, chosen as for "test MR" (phenix.voyager.picard unless Phaser is asked for or picard cannot run); "run picard" alone adds no stop condition |
 | "run mtriage", "analyze map" | phenix.mtriage |
 | "run one refinement", "quick refinement test" | phenix.refine (1 cycle) |

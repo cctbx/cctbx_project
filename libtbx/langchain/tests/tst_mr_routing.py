@@ -1279,10 +1279,10 @@ def test_advice_rejection_preference_and_quotes():
     "Refrain from using Phaser", "I don't want to use Phaser",
     "Phaser must not be used", "Prefer picard over Phaser",
     "Replace Phaser with picard",
-    "Solve the structure using picard, not phenix.phaser")
+    "Solve the structure using picard, not phenix.phaser",
+    "use picard")
   neutral = ("solve with phaser or picard", "use phaser_voyager",
-             "phasertng please", "", "run molecular replacement",
-             "use picard")
+             "phasertng please", "", "run molecular replacement")
   for advice in phaser:
     assert_equal(advice_choice(advice), PHASER, advice)
   for advice in picard:
@@ -1483,9 +1483,10 @@ def test_routing_reads_the_users_own_advice():
   info = dict(CAPABLE, user_advice=_REWRITTEN_ADVICE)
   assert_equal(mr_routing.routing_advice(info), "")
   assert_equal(mr_routing.mr_program(info), PICARD)
-  # a client without the capability: the rewrite, as before (Phaser in
-  # any case)
-  assert_equal(mr_routing.routing_advice({"user_advice": "x"}), "x")
+  # a client without the capability gets Phaser, and no advice is read
+  assert_equal(mr_routing.routing_advice({"user_advice": "x"}), "")
+  assert_equal(mr_routing.mr_program({"user_advice": "avoid phaser"}),
+               PHASER)
   # the field crosses the client/server boundary and defaults to ""
   from agent import contract
   assert_equal(contract.normalize_session_info({})["raw_user_advice"], "")
@@ -2644,7 +2645,7 @@ def test_mr_advice_filler_word_and_preference_destinations():
   for advice in ("We used Phaser over the years; now use picard",
                  "Replace picard with a newer version of picard",
                  "Switch from picard to a newer version of picard"):
-    assert_equal(advice_choice(advice), None, advice)
+    assert_true(advice_choice(advice) != PHASER, advice)
     assert_equal(mr_routing.mr_program(dict(CAPABLE, raw_user_advice=advice)),
                  PICARD, advice)
 
@@ -3978,6 +3979,157 @@ def test_mr_done_removal_only_for_a_client_that_runs_picard():
   assert_not_in(PICARD, valid)
   log = state.get("debug_log") or []
   assert_true(any(l.startswith(removed) for l in log), log)
+
+
+def test_a_plan_naming_both_mr_programs_is_no_choice():
+  """prefer_programs with both MR programs (a plan's MR stage, merged
+  into the directives in expert mode) is no choice between them: the
+  user's request for Phaser, in words or as a Phaser setting, still
+  gets Phaser, with the setting in the command."""
+  from agent.plan_generator import generate_plan, plan_to_directives
+  from knowledge.plan_schema import merge_directives
+  plan = generate_plan(
+    available_files=["/data/data.mtz", "/data/model.pdb"],
+    user_advice="Solve by MR and refine",
+    client_capabilities=["voyager_mr"])
+  while plan.current_stage().id != "molecular_replacement":
+    plan.advance()
+  advice = "Use phaser for molecular replacement, then refine"
+  for user, raw in (({}, advice),
+                    ({"program_settings": {PHASER: {"component_copies": 2}}}, "")):
+    merged, warnings = merge_directives(plan_to_directives(plan),
+                                        dict(user))
+    prefer = merged["workflow_preferences"]["prefer_programs"]
+    assert_in(PICARD, prefer)
+    assert_in(PHASER, prefer)
+    info = dict(CAPABLE, directives=merged, raw_user_advice=raw)
+    assert_equal(mr_routing.mr_program(info), PHASER, str(user))
+    state, valid = _run_pipeline(dict(CAPABLE, raw_user_advice=raw),
+                                 user_advice=raw, directives=merged)
+    assert_true(state["command"].startswith("phenix.phaser "),
+                state["command"])
+    if user:
+      assert_in("phaser.search_copies=2", state["command"])
+  # with no request for Phaser the plan's list leaves picard
+  merged, warnings = merge_directives(plan_to_directives(plan), {})
+  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=merged)),
+               PICARD)
+  # Phaser skipped for experimental phasing: both names in the list do
+  # not keep MR
+  both = {"workflow_preferences": {
+    "prefer_programs": [PHASER, PICARD], "skip_programs": [PHASER],
+    "use_experimental_phasing": True}}
+  assert_true(mr_routing.phaser_skip_ends_mr(dict(CAPABLE,
+                                                  directives=both)))
+
+
+def test_picard_named_in_the_advice_keeps_its_setting():
+  """Picard named only in the advice, with a setting it does not take:
+  picard runs without the setting (the setting, moved under
+  phenix.phaser by validate_directives, is no request for Phaser)."""
+  from agent.directive_extractor import validate_directives
+  from agent.mr_routing import advice_choice
+  for advice in ("Run picard at 2.5 A resolution", "I prefer picard",
+                 "use picard. phaser failed before",
+                 "Picard, please, at 2.5 A resolution", "MR: picard",
+                 "Picard, please, at 2.5 A resolution; Phaser failed last "
+                 "time"):
+    assert_equal(advice_choice(advice), PICARD, advice)
+  assert_equal(advice_choice("Phaser, please; picard failed last time"),
+               PHASER)
+  # a past preference is no choice now
+  for advice in ("We preferred picard before. Use Phaser this time.",
+                 "Use Phaser this time; picard was preferred before"):
+    assert_equal(advice_choice(advice), PHASER, advice)
+  d = validate_directives({"program_settings": {PICARD: {"resolution": 2.5}}})
+  assert_equal(d["program_settings"], {PHASER: {"resolution": 2.5}})
+  info = dict(CAPABLE, directives=d,
+              raw_user_advice="Run picard at 2.5 A resolution")
+  assert_equal(mr_routing.mr_program(info), PICARD)
+  # no word for picard: the setting still asks for Phaser
+  assert_equal(mr_routing.mr_program(dict(
+    CAPABLE, directives=d, raw_user_advice="Solve at 2.5 A")), PHASER)
+
+
+def test_phaser_named_as_the_mr_program():
+  """Phaser named as the MR program, without a choosing verb, is a
+  request for Phaser; a mention is not."""
+  from agent.mr_routing import advice_choice
+  for advice in ("I prefer phaser", "Phaser, please", "MR: phaser",
+                 "phaser for MR", "Phaser MR then refine",
+                 "Solve the structure with molecular replacement (Phaser), "
+                 "then refine", "molecular replacement - phenix.phaser"):
+    assert_equal(advice_choice(advice), PHASER, advice)
+    assert_equal(mr_routing.mr_program(dict(
+      CAPABLE, raw_user_advice=advice)), PHASER, advice)
+  for advice in ("phaser is too slow for MR",
+                 "Phaser MR failed last time, so use a faster method",
+                 "The previous molecular replacement (Phaser) failed; use "
+                 "a faster method.",
+                 "Previous MR: Phaser failed last time; use a faster method",
+                 "We used to prefer Phaser, but it was too slow; try the "
+                 "faster method.",
+                 "Molecular replacement (Phaser, resolution 2.5 A) failed; "
+                 "try the faster method.",
+                 "Molecular replacement (Phaser) has already been "
+                 "attempted; try the faster method.",
+                 "Molecular replacement (Phaser) completed without a "
+                 "solution; try the faster method.",
+                 "We preferred phaser before",
+                 "Phaser is too slow, so use the faster method",
+                 "MR with phaser_voyager", "MR: phaser or picard"):
+    assert_equal(mr_routing.mr_program(dict(
+      CAPABLE, raw_user_advice=advice)), PICARD, advice)
+
+
+def test_capability_is_read_from_a_list():
+  """client_capabilities that is not a list declares nothing (a string
+  that holds the name, a number)."""
+  for caps in ("voyager_mr", "no_voyager_mr", 3, None, {"voyager_mr": 1}):
+    assert_true(not mr_routing.client_supports_picard(
+      {"client_capabilities": caps}), str(caps))
+  for caps in (["voyager_mr"], ("merge_sequence_files", "voyager_mr")):
+    assert_true(mr_routing.client_supports_picard(
+      {"client_capabilities": caps}), str(caps))
+
+
+def test_do_not_skip_is_no_stop_and_picard_name_is_known():
+  """ "do not skip AutoBuild" neither skips AutoBuild nor ends the run
+  after it; "stop after autobuild" still does.  The word "picard" from
+  an LLM directive is the program's name."""
+  from agent.directive_extractor import extract_directives_simple
+  from agent.directive_extractor import _fix_program_name
+  for advice in ("do not skip AutoBuild", "Do not skip phaser",
+                 "never avoid the autobuild step",
+                 'do not skip "AutoBuild"', "do not **skip** AutoBuild",
+                 "do not skip map sharpening",
+                 "do not skip AutoBuild; do not stop early",
+                 "Run AutoBuild, then do not skip refinement",
+                 "Use AutoBuild; do not skip refinement",
+                 "Do not skip the initial checks; use AutoBuild and "
+                 "continue until the model converges."):
+    d = extract_directives_simple(advice)
+    assert_not_in("after_program", d.get("stop_conditions") or {}, advice)
+    assert_not_in("stop_after_requested", d.get("stop_conditions") or {},
+                  advice)
+    assert_equal((d.get("workflow_preferences") or {}).get(
+      "skip_programs") or [], [], advice)
+  # a stop or a single task asked for in other words stays
+  for advice, program in (
+      ("do not skip autobuild, stop after autobuild", "phenix.autobuild"),
+      ("just run AutoBuild; do not skip AutoBuild", "phenix.autobuild"),
+      ("Do not skip refinement and then stop", "phenix.refine"),
+      ("Do not skip refinement; it is the last step.", "phenix.refine"),
+      ("Do not skip refinement; do nothing else.", "phenix.refine")):
+    d = extract_directives_simple(advice)
+    assert_equal(d["stop_conditions"].get("after_program"), program, advice)
+  # the same reading in the step both extraction paths share
+  from agent.directive_extractor import _without_negated_rejections
+  assert_equal(_without_negated_rejections("Run AutoBuild").strip(),
+               "Run AutoBuild")
+  assert_not_in("autobuild", _without_negated_rejections(
+    "never avoid the 'AutoBuild' step").lower())
+  assert_equal(_fix_program_name("picard"), PICARD)
 
 
 def run_all_tests():

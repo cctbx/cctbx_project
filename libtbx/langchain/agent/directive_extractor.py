@@ -659,7 +659,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = classify_intent(user_advice)
+        intent_result = _classify_advice_intent(
+            classify_intent, user_advice)
         if intent_result:
             log("DIRECTIVES: Intent classified as '%s' "
                 "(%s)" % (intent_result.get("intent"),
@@ -3565,6 +3566,78 @@ def _fix_skip_after_program_conflict(directives, log):
     return directives
 
 
+def _without_negated_rejections(advice):
+    """The advice without its negated rejections ("do not skip", "never
+    avoid") and the program each names: such words ask that a program is
+    not left out, and name no step to stop after ("do not skip the
+    AutoBuild step" leaves nothing).  Quotes and emphasis marks around
+    words are read as absent, as the skip rules read them ("do not
+    **skip** AutoBuild").  Advice without a negated rejection is
+    returned as it is."""
+    try:
+        from libtbx.langchain.agent.mr_routing import strip_quotes
+        from libtbx.langchain.agent.mr_routing import NEGATED_REJECTION
+    except ImportError:
+        from agent.mr_routing import strip_quotes, NEGATED_REJECTION
+    text = strip_quotes(advice.replace(
+        u"\u2019", "'").replace(u"\u2018", "'"))
+    if not NEGATED_REJECTION.search(text):
+        return advice
+    return re.sub(NEGATED_REJECTION.pattern +
+                  r"(?:\s+(?:the|a|an|this|that))?(?:\s+[\w.]+"
+                  r"(?:\s+[\w.]+(?=\s*(?:$|[.,;:!?)])))?)?",
+                  " ", text, flags=re.I)
+
+
+def _classify_advice_intent(classify_intent, user_advice):
+    """
+    Classify the advice; a program named only in a negated rejection is
+    no single task to stop after.
+
+    The advice is classified as it is.  Only if that gives a single
+    task, and the advice has a negated rejection ("do not skip
+    AutoBuild"), is the reading looked at again:
+
+    - the advice asks for a stop or limits the run
+      (_is_stop_after_requested, _IMPERATIVE_STOP_MARKERS: "do not
+      skip refinement and then stop", "... it is the last step",
+      "... do nothing else"): the task is kept;
+    - the advice without the negated rejections names the same task
+      ("just run AutoBuild; do not skip AutoBuild"): kept;
+    - it names another task ("use AutoBuild; do not skip refinement"):
+      the two are steps of one request, and no single task is returned
+      (None);
+    - it names none ("do not skip AutoBuild"): that reading is returned.
+
+    Advice that is no single task as it is written stays so.
+
+    Parameters
+    ----------
+    classify_intent : callable
+        intent_classifier.classify_intent.
+    user_advice : str
+
+    Returns
+    -------
+    dict or None
+        As classify_intent returns.
+    """
+    result = classify_intent(user_advice)
+    if not result or result.get("intent") != "task":
+        return result
+    stripped = _without_negated_rejections(user_advice)
+    lowered = user_advice.lower()
+    if stripped == user_advice or _is_stop_after_requested(user_advice) \
+            or any(marker in lowered for marker in _IMPERATIVE_STOP_MARKERS):
+        return result
+    bare = classify_intent(stripped)
+    if bare and bare.get("intent") == "task":
+        if bare.get("task_program") == result.get("task_program"):
+            return result
+        return None
+    return bare
+
+
 def _fix_program_name(name):
     """
     Try to fix common variations in program names.
@@ -4571,7 +4644,8 @@ def extract_directives_simple(user_advice, log=None):
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = classify_intent(user_advice)
+        intent_result = _classify_advice_intent(
+            classify_intent, user_advice)
     except Exception:
         pass  # intent_classifier not available
 
@@ -4978,6 +5052,10 @@ def extract_directives_simple(user_advice, log=None):
         (r'ligand\s*fitting', 'phenix.ligandfit'),
     ]
 
+    # (a program named only in a negated rejection, "do not skip map
+    # sharpening", is no step to stop after)
+    _advice_for_stop = _without_negated_rejections(advice_lower)
+
     # Density modification patterns - need to determine experiment type
     denmod_patterns = [
         r'density\s+modif',
@@ -4994,7 +5072,7 @@ def extract_directives_simple(user_advice, log=None):
 
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
-            if re.search(pattern, advice_lower,
+            if re.search(pattern, _advice_for_stop,
                          re.IGNORECASE):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -5020,7 +5098,7 @@ def extract_directives_simple(user_advice, log=None):
     # Handle density modification separately
     if _allow_patterns and "after_program" not in directives.get("stop_conditions", {}):
         for pattern in denmod_patterns:
-            if re.search(pattern, advice_lower, re.IGNORECASE):
+            if re.search(pattern, _advice_for_stop, re.IGNORECASE):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 # Determine program based on experiment type

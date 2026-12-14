@@ -9,8 +9,6 @@ plain_tmpdir makes the fixture folder where neither happens, or says
 that no such folder was found.
 """
 
-from __future__ import absolute_import, division, print_function
-
 import io
 import os
 import tempfile

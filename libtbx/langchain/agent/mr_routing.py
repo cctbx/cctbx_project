@@ -16,15 +16,18 @@ Picard is eligible only when all of these hold:
   nothing and keep Phaser, exactly as before.
 
 When picard is eligible, Phaser is still used if the user asked for it
-(explicit_program, prefer_programs, or advice that chooses Phaser: a
-choosing word before the name, or the name alone; a mention such as
-"Phaser is too slow" chooses nothing, advice_choice), told the agent to
+(explicit_program, prefer_programs without picard, or advice that chooses
+Phaser: a choosing word before the name, the name next to "MR" or
+"molecular replacement", or the name alone; a mention such as "Phaser is
+too slow" chooses nothing, advice_choice), told the agent to
 skip picard, or gave a Phaser setting picard cannot take (directives
 program_settings["phenix.phaser"] with a key other than those in
 picard_carries(), picard's strategy_flags in programs.yaml, or a name for
 one of them, picard_setting_name()), unless the user named picard
-(explicit_program or prefer_programs): then picard runs without that
-setting.  The advice read is the user's own (routing_advice).
+(explicit_program, prefer_programs or the advice): then picard runs
+without that setting.  prefer_programs that names both MR programs (a
+plan's MR stage does) is no choice between them.  The advice read is the
+user's own (routing_advice).
 The Phaser settings picard can take are passed to picard
 (command_builder, directive program_settings).
 
@@ -328,13 +331,56 @@ def _patterns():
 
 
 # A program chosen by a verb: "use phaser", "please run the phaser
-# program", "solve it with phaser".  "phaser or picard" leaves the choice open.
-_CHOSEN_PHASER = re.compile(
-  r"\b(?:use|run|try|choose|pick|select|want|with|using)\s+(?:the\s+)?" +
-  _PH, re.I)
-_CHOSEN_PICARD = re.compile(
-  r"\b(?:use|run|try|choose|pick|select|want|with|using)\s+(?:the\s+)?" +
-  _PI, re.I)
+# program", "solve it with phaser", "I prefer phaser" (not "we preferred
+# phaser before").  "phaser or picard" leaves the choice open.
+_CHOOSING = r"\b(?:use|run|try|choose|pick|select|want|with|using|" \
+            r"prefers?)\s+(?:the\s+)?"
+_CHOSEN_PHASER = re.compile(_CHOOSING + _PH, re.I)
+_CHOSEN_PICARD = re.compile(_CHOOSING + _PI, re.I)
+# A program named as the MR program, when the other is not named: "MR:
+# phaser", "molecular replacement (Phaser)", "phaser for MR", "Phaser MR
+# then refine", "Phaser, please".  After "phaser MR" the clause ends or
+# goes on to the next step: "Phaser MR failed last time" and "phaser is
+# too slow for MR" stay mentions.
+_MR = r"(?:\bMR\b|\bmolecular[\s-]+replacement\b)"
+_CLAUSE_END = r"(?=\s*(?:$|[.,;:)]|then\b|and\b|first\b|please\b))"
+# Words that make a sentence an account of an earlier run, not a
+# request: "the previous molecular replacement (Phaser) failed".
+_PAST_SENTENCE = re.compile(
+  r"\b(?:previous(?:ly)?|earlier|prior|last\s+time|before|already|"
+  r"failed|fails|attempted|tried|did\s+not|was|were|has\s+been|"
+  r"have\s+been|had|used\s+to)\b", re.I)
+_SENTENCE_END = re.compile(r"\.(?!\d)|[;!?\n]")   # (not the "." of 2.5)
+
+
+def _named_as_mr(name):
+  return re.compile(
+    # ("MR (Phaser), then refine"; not "MR (Phaser) completed without
+    # a solution": the name ends its clause)
+    _MR + r"\s*[:(=-]\s*(?:the\s+)?" + name +
+    r"(?=\s*\)?\s*(?:$|[.,;:]|then\b|and\b|first\b|please\b))" +
+    "|" + name + r"\s+(?:for\s+)?(?:the\s+)?" + _MR + _CLAUSE_END +
+    "|" + name + r"\s*,?\s*please\b", re.I)
+
+
+_PHASER_AS_MR = _named_as_mr(_PH)
+_PICARD_AS_MR = _named_as_mr(_PI)
+
+
+def _asked_for(pattern, advice):
+  """True when pattern matches in a sentence that has no word of
+  _PAST_SENTENCE (a sentence ends at ".", ";", "!", "?" or a line end,
+  not at the "." of a number; the "." of a full program name has been
+  taken out by _normalize_advice)."""
+  ends = [e.start() for e in _SENTENCE_END.finditer(advice)]
+  for m in pattern.finditer(advice):
+    start = max([e + 1 for e in ends if e < m.start()] or [0])
+    end = min([e for e in ends if e >= m.end()] or [len(advice)])
+    if not _PAST_SENTENCE.search(advice[start:end]):
+      return True
+  return False
+
+
 # Advice that is the program's name alone: "Phaser", "phenix.phaser."
 _ONLY_PHASER = re.compile(r"\W*" + _PH + r"\W*$", re.I)
 _EITHER = re.compile(
@@ -375,8 +421,8 @@ def _normalize_advice(advice):
   advice = re.sub(r"\bwon'?t\b", "will not", advice, flags=re.I)
   advice = re.sub(r"\b(do|does|did|must|should|could|would|is|are)n'?t\b",
                   r"\1 not", advice, flags=re.I)
-  advice = re.sub(r"\bused\s+to\s+(?:use|run|try)\b", "used", advice,
-                  flags=re.I)
+  advice = re.sub(r"\bused\s+to\s+(?:use|run|try|prefer)\b", "used",
+                  advice, flags=re.I)
   advice = re.sub(r"(?<![A-Za-z0-9])_+(?=[A-Za-z0-9])|"
                   r"(?<=[A-Za-z0-9])_+(?![A-Za-z0-9])", " ", advice)
   advice = strip_quotes(advice)
@@ -416,16 +462,24 @@ def advice_choice(advice):
     return PICARD           # "don't use phaser"
   if pat["against_picard"].search(advice):
     return PHASER           # "avoid picard", "phaser instead of picard"
+  # a program chosen by a verb, or named as the MR program in a
+  # sentence that is no account of an earlier run
+  phaser = bool(_CHOSEN_PHASER.search(advice)) or \
+    _asked_for(_PHASER_AS_MR, advice)
+  picard = bool(_CHOSEN_PICARD.search(advice)) or \
+    _asked_for(_PICARD_AS_MR, advice)
   if not _PHASER_WORD.search(advice):
-    return None
+    return PICARD if picard else None   # "run picard at 2.5 A"
   if _EITHER.search(advice):
     return None             # "phaser or picard"
   if not _PICARD_WORD.search(advice):
-    if _CHOSEN_PHASER.search(advice) or _ONLY_PHASER.match(advice):
-      return PHASER         # "use phaser", or the one word "Phaser"
+    if phaser or _ONLY_PHASER.match(advice):
+      return PHASER         # "use phaser", "MR: phaser", the word "Phaser"
     return None             # "phaser is too slow": a mention only
-  if _CHOSEN_PHASER.search(advice) and not _CHOSEN_PICARD.search(advice):
+  if phaser and not picard:
     return PHASER           # "use phaser. picard failed before"
+  if picard and not phaser:
+    return PICARD           # "picard, please; phaser failed last time"
   return None
 
 
@@ -444,11 +498,12 @@ def client_supports_picard(session_info):
   """
   if not session_info:
     return False
-  caps = session_info.get("client_capabilities") or []
-  try:
-    return VOYAGER_MR_CAPABILITY in caps
-  except TypeError:
+  caps = session_info.get("client_capabilities")
+  # (a list of names, as command_builder.capability_list reads it: a
+  # string that holds the name is not a declaration)
+  if not isinstance(caps, (list, tuple)):
     return False
+  return VOYAGER_MR_CAPABILITY in caps
 
 
 def _program_lists(directives):
@@ -474,11 +529,11 @@ def routing_advice(info):
 
   The user's own words ("raw_user_advice", protocol v10).  A client
   that declares the voyager_mr capability sends them whenever the user
-  gave advice (not a README, which describes a tutorial's method), so
-  for it nothing else is read.  For any other client, the advice as
-  rewritten by the LLM ("user_advice") when it sent no words of the
-  user's; the rewrite may name phenix.phaser only as an example, which
-  is not a request for it.
+  gave advice (not a README, which describes a tutorial's method).
+  Nothing else is read: the advice as rewritten by the LLM
+  ("user_advice") may name phenix.phaser only as an example, which is
+  not a request for it.  (For a client without the capability the MR
+  program is Phaser, and no advice is read.)
 
   Parameters
   ----------
@@ -488,10 +543,7 @@ def routing_advice(info):
   -------
   str
   """
-  info = info or {}
-  if client_supports_picard(info):
-    return info.get("raw_user_advice") or ""
-  return info.get("raw_user_advice") or info.get("user_advice") or ""
+  return (info or {}).get("raw_user_advice") or ""
 
 
 def phaser_requested(info):
@@ -501,8 +553,8 @@ def phaser_requested(info):
   Parameters
   ----------
   info : dict
-    Keys read: "explicit_program", "directives", "raw_user_advice",
-    "user_advice" (see routing_advice).
+    Keys read: "explicit_program", "directives", "raw_user_advice"
+    (see routing_advice).
 
   Returns
   -------
@@ -519,16 +571,23 @@ def phaser_requested(info):
     return True
   if PICARD in skip and PHASER not in skip:
     return True
-  # A user who names picard (above, or in prefer_programs) keeps it:
-  # settings it does not take are left out of its command
+  # A user who names picard (above, in prefer_programs, or in the advice)
+  # keeps it: settings it does not take are left out of its command
   # (strict_strategy_flags), not read as a request for Phaser.
-  if PICARD in prefer:
+  # prefer_programs with both MR programs is no choice between them (a
+  # plan's MR stage lists both).
+  if PICARD in prefer and PHASER not in prefer:
     return False
+  choice = advice_choice(routing_advice(info))
+  if choice == PICARD:
+    return False
+  if choice == PHASER:
+    return True
   carries = picard_carries()
   if any(picard_setting_name(k) not in carries
          for k in _phaser_settings(info.get("directives"))):
     return True
-  return advice_choice(routing_advice(info)) == PHASER
+  return False
 
 
 def phaser_skip_ends_mr(info):
@@ -539,7 +598,7 @@ def phaser_skip_ends_mr(info):
   a request for experimental phasing without MR-SAD
   (workflow_preferences use_experimental_phasing and not use_mr_sad:
   "experimental phasing, not molecular replacement"), unless picard is
-  the explicit program or is in prefer_programs.  Otherwise a skip of
+  the explicit program or is in prefer_programs without Phaser.  Otherwise a skip of
   Phaser leaves picard to a client that can run it.
 
   Parameters
@@ -557,7 +616,8 @@ def phaser_skip_ends_mr(info):
     return False
   if PICARD in skip:
     return True
-  if info.get("explicit_program") == PICARD or PICARD in prefer:
+  if info.get("explicit_program") == PICARD or (
+      PICARD in prefer and PHASER not in prefer):
     return False
   wf = (info.get("directives") or {}).get("workflow_preferences") or {}
   return bool(wf.get("use_experimental_phasing")) and \
@@ -572,7 +632,7 @@ def mr_program(info):
   ----------
   info : dict
     Keys read: "client_capabilities", "explicit_program", "directives",
-    "raw_user_advice", "user_advice".
+    "raw_user_advice".
 
   Returns
   -------

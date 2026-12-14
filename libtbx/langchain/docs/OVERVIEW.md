@@ -1208,7 +1208,7 @@ xray:
         - program: phenix.phaser
           conditions:
             - has: search_model
-            - not_done: phaser  # MR should only run once
+            - not_done: mr  # MR should only run once
         - program: phenix.autosol
           conditions:
             - has: sequence

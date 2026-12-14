@@ -75,7 +75,8 @@ _PLAIN_FILE_PATH = re.compile(r"^[\w./\\:-]+$")
 
 # The file names the graph's validation (graph_nodes.validate) finds in a
 # command: it looks each one up, by its base name, among the client's files.
-_VALIDATED_FILE_NAME = re.compile(
+# (One pattern, used here and by that validation.)
+VALIDATED_FILE_NAME = re.compile(
   r"[\w\-\.\/]+\.(?:pdb|mtz|fa|fasta|seq|cif|mrc|ccp4|map)\b", re.IGNORECASE)
 
 
@@ -101,7 +102,7 @@ def read_whole_from_command(path):
     return False
   name = os.path.basename(path)
   return all(os.path.basename(found) == name
-             for found in _VALIDATED_FILE_NAME.findall(path))
+             for found in VALIDATED_FILE_NAME.findall(path))
 
 
 def capability_list(value):
@@ -1894,7 +1895,8 @@ class CommandBuilder:
         (its input_priorities categories, or the category named like the
         slot) are added after the chosen one.  Files are compared by real
         path.  A client without the capability, or a slot with one
-        eligible file, is left with the single file chosen.
+        eligible file, or a slot whose file the user chose
+        (file_preferences), is left with the single file chosen.
 
         The slots given a list are recorded in self._list_slots, which
         tells the registry to write those lists out in full; for any other
@@ -1929,6 +1931,8 @@ class CommandBuilder:
           files[slot] = chosen
         if not chosen or needed not in capabilities:
           continue
+        if self._user_chose_file_for(slot, [chosen], context):
+          continue  # the user chose the file (file_preferences): no others
         priorities = self._registry.get_input_priorities(program, slot)
         categories = priorities.get("categories") or [
           self.SLOT_TO_BEST_CATEGORY.get(slot, slot)]
