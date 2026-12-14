@@ -633,8 +633,8 @@ class CommandBuilder:
     # is found to have them and removed if it is found not to; if it cannot
     # be read they are removed only after a flagged file or a list
     # (_drop_labels_of_replaced_data, below).
-    # A lock that is not available is not used (as before); a warning says so
-    # when another file is the data file.
+    # The lock counts as available whenever it is set: build() registers
+    # its name above.  The test of that below is a guard only.
     # Runs BEFORE _apply_invariants so the generate decision (F1, below) sees the
     # reconciled file.  You never lose R-free flags; you refine against the
     # locked dataset instead of the one selected (the data slot and the
@@ -666,20 +666,6 @@ class CommandBuilder:
     _data_file_selected = _data_file(files)
     _data_slot_selected = ([_s for _s in ("data_mtz", "hkl_file", "data")
                             if files.get(_s)] or [None])[0]
-    if (program == "phenix.refine" and context.rfree_mtz
-            and not self._file_is_available(context.rfree_mtz)):
-      _lock_abs = os.path.abspath(str(context.rfree_mtz))
-      for _slot in ("data_mtz", "hkl_file", "data"):
-        _sel = files.get(_slot)
-        if not isinstance(_sel, (list, tuple)):
-          _sel = [_sel]
-        _others = [os.path.abspath(str(f)) for f in _sel
-                   if f and os.path.abspath(str(f)) != _lock_abs]
-        if _others:
-          self._log(context,
-              "BUILD: WARNING - the locked R-free flag file, %s, is not "
-              "available: %s used for %s, so the test set may change"
-              % (_lock_abs, ", ".join(_others), _slot))
     if (program == "phenix.refine" and context.rfree_mtz
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
@@ -2877,8 +2863,8 @@ class CommandBuilder:
       # whether a lock merely exists.  The old "lock short-circuits the probe"
       # optimization stripped generate for a flagless file selected OVER the lock
       # (file_preference overriding the lock — beta_blip AIAgent_55 refine_003).
-      # In the live refine path F2 (above) reconciles such a not-confirmed-flagged
-      # slot (flagless or unverified) back to the flagged lock before we get here,
+      # In the live refine path F2 (above) puts the locked file in the slot in
+      # place of any other file before we get here,
       # so this normally sees the flag file and strips.  F1 is the per-file-correct
       # decision and defense-in-depth: for any path where a flagless file still
       # reaches the slot it ADDS generate instead of aborting.  mtz_rfree_map makes

@@ -7,15 +7,16 @@ data slot to the original FLAGLESS MTZ, overriding the locked (flag-carrying)
 R-free MTZ.  The generate decision then stripped generate=True purely because a
 lock EXISTED, producing a flagless command with no generate -> hard abort.
 
-  F2  reconciles a confirmed-flagless data slot back to the locked flag MTZ
+  F2  puts the locked flag MTZ in the data slot in place of any other file
       (runs in build() right after file selection).  Preserves R-free continuity.
-      A data slot with another file for which the probe returns True goes back
-      to the locked file as well, with a warning: the first flag file is kept.
+      For a file for which the probe returns True there is a warning: the
+      first flag file is kept.
   F1  bases the strip/add-generate decision on the ACTUALLY-SELECTED file:
       the locked file itself is flagged; otherwise the probe (mtz_rfree_map)
       decides, falling back to the existence of a lock when undetermined.
-      Safety valve: if F2 could not reconcile (lock unavailable), a flagless
-      file still gets generate=True instead of aborting.
+      Safety valve: if a flagless file still reaches the data slot (build()
+      does not let that happen now), it gets generate=True instead of
+      aborting.
 
 Two layers:
   * test_probe_*  - bind _input_mtz_rfree_state from source; run anywhere.
@@ -240,7 +241,7 @@ def test_build_invariant_no_flagless_without_generate():
 
 
 # ---------------------------------------------------------------------
-# v120.4: widened gate (is not True) — undetermined slot reconciles too
+# v120.4: an undetermined slot reconciles too
 # ---------------------------------------------------------------------
 
 def test_probe_scalepack_is_none():
@@ -315,6 +316,21 @@ def test_build_f2_locked_file_is_never_regenerated():
     assert_false("r_free_flags.generate=True" in cmd,
                  "must not make a new test set on the locked file, got: %s"
                  % cmd)
+  # a request for new flags under the key generate_rfree_flags is taken
+  # out when the locked file is the data file, selected or put there
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  for selected in (LOCK, OFLAG, BETA):
+    cmd, logs = _build_with_files(CB, CC,
+                                  {"model": model, "data_mtz": selected},
+                                  rmap, input_mtz_has_rfree=False,
+                                  strategy={"generate_rfree_flags": True})
+    assert_true(cmd and "refine_001_data.mtz" in cmd,
+                "%s: got: %s; logs=%r" % (selected, cmd, logs))
+    assert_false("generate" in cmd, "%s: got: %s" % (selected, cmd))
+    assert_equal(len([m for m in logs
+                      if "Stripped generate_rfree_flags" in m
+                      and "refine_001_data.mtz" in m]), 1,
+                 "%s: logs=%r" % (selected, logs))
 
 
 def _build_with_files(CommandBuilder, CommandContext, files, rmap,
@@ -390,9 +406,9 @@ def test_build_f2_list_in_the_slot():
 
 def test_build_f1_lock_in_another_alias_does_not_decide():
   """The generate decision looks at the data slot the probe reads: with the
-  locked file not available (so nothing is reconciled), a flagless file in
-  data_mtz gets a test set generated although hkl_file names the locked
-  file."""
+  builder told that the locked file is not available (which build() does
+  not let happen; so nothing is reconciled), a flagless file in data_mtz
+  gets a test set generated although hkl_file names the locked file."""
   CB, CC = _load_builder()
   if CB is None:
     return
@@ -404,11 +420,7 @@ def test_build_f1_lock_in_another_alias_does_not_decide():
   assert_true("beta_blip_P3221.mtz" in cmd, "got: %s" % cmd)
   assert_true("r_free_flags.generate=True" in cmd,
               "generate expected for the flagless data file, got: %s" % cmd)
-  # the log says that the locked file is not available and which file is
-  # used, and does not say that nothing is locked
-  assert_equal(len([m for m in logs if "WARNING" in m and _abs(LOCK) in m
-                    and _abs(BETA) in m and "is not available" in m]), 1,
-               "one warning on the lock expected; logs=%r" % logs)
+  # the log does not say that nothing is locked
   assert_true(any("will generate" in m
                   and "the locked rfree_mtz is not the data file" in m
                   for m in logs), "logs=%r" % logs)
@@ -423,11 +435,10 @@ OTHER_LABEL_KEYS = ("labels", "xray_data.labels",
 
 def test_data_label_keys():
   """Which strategy keys select a data array by its label."""
-  try:
-    from agent.command_builder import _is_data_label_key
-  except Exception as exc:
-    print("    SKIP (command_builder unavailable: %s)" % exc)
+  CB, CC = _load_builder()
+  if CB is None:
     return
+  from agent.command_builder import _is_data_label_key
   for key in ("obs_labels", "miller_array.labels.name", "labels",
               "Labels", " xray_data.labels ", "labels.name",
               "refinement.input.xray_data.labels") + OTHER_LABEL_KEYS:
@@ -615,11 +626,11 @@ def test_build_f2_labels_that_the_locked_file_has_are_kept():
     # The locked file has two data arrays and the file first selected one:
     # the automatic choice is made from the locked file; it is not made
     # when the label parameter of the program is set
-    def inspect_lock(path):
+    def inspect_lock_5(path):
       return {"merged_amplitudes": ["FOLD,SIGFOLD"],
               "merged_intensities": ["IOLD,SIGIOLD"],
               "rfree_label": "FreeR_flag", "is_multi_array": True}
-    inspector.inspect_mtz = inspect_lock
+    inspector.inspect_mtz = inspect_lock_5
     single = {"merged_amplitudes": ["FNEW,SIGFNEW"],
               "merged_intensities": [], "is_multi_array": False}
     name = "miller_array.labels.name"
@@ -664,10 +675,10 @@ def test_build_f2_labels_that_the_locked_file_has_are_kept():
                         in m]), 1, "%s: logs=%r" % (selected, logs))
     # the other label settings are checked in the same way: one that the
     # locked file has is kept, one that it does not have is dropped
-    def inspect_lock_4(path):
+    def inspect_lock_6(path):
       return {"merged_amplitudes": ["FOLD,SIGFOLD"], "merged_intensities": [],
               "rfree_label": "FreeR_flag", "is_multi_array": False}
-    inspector.inspect_mtz = inspect_lock_4
+    inspector.inspect_mtz = inspect_lock_6
     for key in OTHER_LABEL_KEYS:
       for value, kept in (("FOLD", True), ("FNEW", False)):
         cmd, logs = _build_with_files(CB, CC,
