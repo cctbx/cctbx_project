@@ -895,6 +895,381 @@ def test_autosol_partpdb_file_in_command():
         shutil.rmtree(temp_dir)
 
 
+def _same_name_models(name):
+    """Two folders under the current directory, each with a model.pdb."""
+    import shutil
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_" + name)
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    models = []
+    for sub in ("run_a", "run_b"):
+        os.makedirs(os.path.join(work_dir, sub))
+        model = os.path.join(work_dir, sub, "model.pdb")
+        with open(model, 'w', encoding='utf-8') as fh:
+            fh.write("test " + sub)
+        models.append(model)
+    return work_dir, models[0], models[1]
+
+
+def _molprobity_command(requested, available_files, **kw):
+    context = CommandContext(
+        cycle_number=3, experiment_type="xray",
+        categorized_files={"model": list(available_files)}, **kw)
+    return CommandBuilder().build(
+        "phenix.molprobity", available_files, context)
+
+
+def test_requested_path_wins_over_same_basename():
+    """
+    A model requested by its full path is used even when another available
+    file has the same basename (the basename lookup returned the last one).
+    """
+    print("test_requested_path_wins_over_same_basename:", end=" ")
+    work_dir, model_a, model_b = _same_name_models("same_name")
+    for available_files in ([model_a, model_b], [model_b, model_a]):
+        for requested in (model_a, model_b):
+            other = model_b if requested == model_a else model_a
+            result = _molprobity_command(
+                requested, available_files, llm_files={"model": requested})
+            assert result is not None, "Command generation failed"
+            assert requested in result and other not in result, \
+                "Asked for %s, got: %s" % (requested, result)
+            result = _molprobity_command(
+                requested, available_files,
+                directives={"file_preferences": {"model": requested}})
+            assert result is not None, "Command generation failed"
+            assert requested in result and other not in result, \
+                "Preferred %s, got: %s" % (requested, result)
+    # empty entries in the list of available files are passed over
+    assert CommandBuilder()._correct_file_path(
+        model_a, {"model.pdb": model_b}, [None, "", model_a]) == model_a
+    print("  PASSED")
+
+
+def test_requested_path_through_link_wins_over_same_basename():
+    """The same file named through a linked folder is still that file."""
+    print("test_requested_path_through_link_wins_over_same_basename:", end=" ")
+    if os.name == "nt":
+        print("  SKIPPED (no links)")
+        return
+    work_dir, model_a, model_b = _same_name_models("link")
+    os.symlink(os.path.dirname(model_a), os.path.join(work_dir, "link_a"))
+    requested = os.path.join(work_dir, "link_a", "model.pdb")
+    result = _molprobity_command(
+        requested, [model_a, model_b], llm_files={"model": requested})
+    assert result is not None, "Command generation failed"
+    assert model_a in result and model_b not in result, \
+        "Asked for %s, got: %s" % (requested, result)
+    print("  PASSED")
+
+
+def test_bare_basename_still_resolves():
+    """
+    A bare file name, or a path that is not available, is still resolved by
+    basename, to the last available file of that name when there are two.
+    """
+    print("test_bare_basename_still_resolves:", end=" ")
+    work_dir, model_a, model_b = _same_name_models("bare")
+    builder = CommandBuilder()
+    for requested in ("model.pdb", os.path.join("/not/there", "model.pdb")):
+        for available_files, expected in (
+                ([model_a, model_b], model_b), ([model_a], model_a)):
+            basename_to_path = {
+                os.path.basename(f): f for f in available_files}
+            found = builder._correct_file_path(
+                requested, basename_to_path, available_files)
+            assert found == expected, (requested, found, expected)
+            result = _molprobity_command(
+                requested, available_files, llm_files={"model": requested})
+            assert result is not None and expected in result, result
+    assert builder._correct_file_path(
+        "other.pdb", {"model.pdb": model_a}, [model_a]) is None
+    # a bare name is not taken to mean the copy in the current folder
+    here = os.path.join(os.getcwd(), "model.pdb")
+    with open(here, 'w', encoding='utf-8') as fh:
+        fh.write("test here")
+    try:
+        found = builder._correct_file_path(
+            "model.pdb", {"model.pdb": model_b}, [here, model_b])
+        assert found == model_b, found
+        found = builder._correct_file_path(
+            here, {"model.pdb": model_b}, [here, model_b])
+        assert found == here, found
+    finally:
+        os.remove(here)
+    print("  PASSED")
+
+
+def _label_recovery(label):
+    return {'flags': {'scaling.input.xray_data.obs_labels': label},
+            'program_scope': [], 'reason': 'test',
+            'selected_label': label, 'selected_label_pair': label}
+
+
+def test_recovery_labels_not_given_to_same_basename_file():
+    """
+    Labels recorded for one file are not applied to a different file that
+    has the same basename, and that other file is not preferred as input.
+    """
+    print("test_recovery_labels_not_given_to_same_basename_file:", end=" ")
+    builder = CommandBuilder()
+    recorded = os.path.join(os.sep, "project", "run_a", "data.mtz")
+    other = os.path.join(os.sep, "project", "run_b", "data.mtz")
+    ctx = CommandContext(recovery_strategies={recorded: _label_recovery("I(+)")})
+    builder._available_paths = {recorded, other}
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': other}, {}, ctx)
+    assert result == {}, "labels of %s given to %s: %s" % (
+        recorded, other, result)
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': recorded}, {}, ctx)
+    assert result == {'scaling.input.xray_data.obs_labels': 'I(+)'}, result
+    result = builder._apply_recovery_strategies(
+        'phenix.xtriage', {'data_mtz': [other, recorded]}, {}, ctx)
+    assert result == {'scaling.input.xray_data.obs_labels': 'I(+)'}, result
+    builder = CommandBuilder()
+    # input selection: the recorded file, whatever the order
+    for available_files in ([other, recorded], [recorded, other]):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert recorded in command and other not in command, command
+        assert 'obs_labels="I(+)"' in command or \
+            "obs_labels=I(+)" in command, command
+    print("  PASSED")
+
+
+def test_recovery_labels_follow_the_file_through_a_link():
+    """
+    The requested file is listed after a link to it with the same basename:
+    the command names the file as requested and carries its labels.  A
+    selected link to the recorded file gets the labels too; a different
+    file with that basename does not.
+    """
+    print("test_recovery_labels_follow_the_file_through_a_link:", end=" ")
+    if os.name == "nt":
+        print("  SKIPPED (no links)")
+        return
+    import shutil
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_alias")
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    paths = {}
+    for sub in ("original", "different"):
+        os.makedirs(os.path.join(work_dir, sub))
+        paths[sub] = os.path.join(work_dir, sub, "data.mtz")
+        with open(paths[sub], 'w', encoding='utf-8') as fh:
+            fh.write("test " + sub)
+    os.symlink(os.path.join(work_dir, "original"),
+               os.path.join(work_dir, "alias"))
+    original, different = paths["original"], paths["different"]
+    alias = os.path.join(work_dir, "alias", "data.mtz")
+    labels = {'scaling.input.xray_data.obs_labels': 'FP'}
+    for available_files in ([alias, original], [original, alias],
+                            [alias, original, different]):
+        builder = CommandBuilder()
+        found = builder._correct_file_path(
+            original, {os.path.basename(f): f for f in available_files},
+            available_files)
+        assert found == original, (available_files, found)
+        ctx = CommandContext(
+            experiment_type="xray",
+            categorized_files={"data_mtz": list(available_files)},
+            llm_files={"data_mtz": original},
+            recovery_strategies={original: _label_recovery("FP")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert original in command.split(), command
+        assert "obs_labels=FP" in command or \
+            'obs_labels="FP"' in command, command
+    # the recorded path is not listed, a link to it and a different file
+    # with its basename are: the link is used, in either order, and a
+    # selected different file does not get the labels
+    for available_files in ([different, alias], [alias, different]):
+        builder = CommandBuilder()
+        ctx = CommandContext(
+            experiment_type="xray",
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={original: _label_recovery("FP")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert alias in command.split() and different not in command, command
+        assert "obs_labels=FP" in command or \
+            'obs_labels="FP"' in command, command
+        ctx = CommandContext(
+            recovery_strategies={original: _label_recovery("FP")})
+        for selected, expected in ((alias, labels), (different, {})):
+            result = builder._apply_recovery_strategies(
+                'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+            assert result == expected, (available_files, selected, result)
+    # the same with a link that has another file name
+    renamed = os.path.join(work_dir, "different", "renamed.mtz")
+    os.symlink(original, renamed)
+    for available_files in ([different, renamed], [renamed, different]):
+        builder = CommandBuilder()
+        ctx = CommandContext(
+            experiment_type="xray",
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={original: _label_recovery("FP")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert renamed in command.split() and \
+            different not in command.split(), command
+        assert "obs_labels=FP" in command or \
+            'obs_labels="FP"' in command, command
+        ctx = CommandContext(
+            recovery_strategies={original: _label_recovery("FP")})
+        for selected, expected in ((renamed, labels), (different, {})):
+            result = builder._apply_recovery_strategies(
+                'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+            assert result == expected, (available_files, selected, result)
+    builder = CommandBuilder()
+    builder._available_paths = {alias, original, different}
+    ctx = CommandContext(recovery_strategies={original: _label_recovery("FP")})
+    for selected, expected in (
+            (original, labels), (alias, labels), (different, {})):
+        result = builder._apply_recovery_strategies(
+            'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+        assert result == expected, (selected, result)
+    print("  PASSED")
+
+
+def test_recovery_file_identity_is_checked_once():
+    """Whether a recovery's file is among the available files is worked
+    out once for a set of available files: the number of file comparisons
+    in a build grows with the number of files, not with its square."""
+    print("test_recovery_file_identity_is_checked_once:", end=" ")
+    import shutil
+    import agent.command_builder as cb
+    work_dir = os.path.join(os.getcwd(), "tst_command_builder_scan")
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir)
+    os.makedirs(work_dir)
+    available_files = []
+    for i in range(40):
+        path = os.path.join(work_dir, "data_%d.mtz" % i)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write("test %d" % i)
+        available_files.append(path)
+    recorded_here = os.path.join(work_dir, "recorded.mtz")
+    with open(recorded_here, 'w', encoding='utf-8') as fh:
+        fh.write("recorded")
+    calls = []
+    real = cb._is_same_existing_file
+    def counted(path_1, path_2):
+        calls.append(1)
+        return real(path_1, path_2)
+    cb._is_same_existing_file = counted
+    try:
+        for recorded in (os.path.join(os.sep, "not", "here", "old.mtz"),
+                         recorded_here):
+            del calls[:]
+            ctx = CommandContext(
+                experiment_type="xray", files_local=False,
+                categorized_files={"data_mtz": list(available_files)},
+                recovery_strategies={recorded: _label_recovery("FP")})
+            command = CommandBuilder().build(
+                "phenix.xtriage", available_files, ctx)
+            assert command is not None, "Command generation failed"
+            assert "obs_labels" not in command, command
+            # (each file is compared directly as a candidate, and once
+            # more when the recorded file exists here; 40 * 40 before)
+            assert len(calls) <= 4 * len(available_files), (
+                recorded, len(calls))
+    finally:
+        cb._is_same_existing_file = real
+    print("  PASSED")
+
+
+def test_recovery_recorded_under_another_spelling_still_applies():
+    """
+    The recorded path is not among the available files (the same file under
+    another absolute spelling, as through a link or a mount): the labels go
+    to the available file with that basename, as before.
+    """
+    print("test_recovery_recorded_under_another_spelling_still_applies:",
+          end=" ")
+    recorded = os.path.join(os.sep, "net", "filer", "project", "data.mtz")
+    available = os.path.join(os.sep, "home", "project", "data.mtz")
+    unrelated = os.path.join(os.sep, "home", "project", "native.mtz")
+    for available_files in ([available], [unrelated, available],
+                            [available, unrelated]):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = CommandBuilder().build(
+            "phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert available in command and unrelated not in command, command
+        assert "obs_labels=I(+)" in command or \
+            'obs_labels="I(+)"' in command, command
+    print("  PASSED")
+
+
+def test_recovery_recorded_with_a_bare_name_still_applies():
+    """A recovery recorded under a bare or relative file name is matched
+    by basename as before."""
+    print("test_recovery_recorded_with_a_bare_name_still_applies:", end=" ")
+    builder = CommandBuilder()
+    selected = os.path.join(os.sep, "project", "run_b", "data.mtz")
+    for recorded in ("data.mtz", os.path.join("run_b", "data.mtz")):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": [selected]},
+            recovery_strategies={recorded: _label_recovery("FP")})
+        result = builder._apply_recovery_strategies(
+            'phenix.xtriage', {'data_mtz': selected}, {}, ctx)
+        assert result == {'scaling.input.xray_data.obs_labels': 'FP'}, result
+        command = builder.build("phenix.xtriage", [selected], ctx)
+        assert command is not None and "obs_labels" in command, command
+    print("  PASSED")
+
+
+def test_retry_after_ambiguous_labels_in_two_files():
+    """
+    From the error text to the retry command: the labels chosen for the
+    retry and the file given to it belong together.
+    """
+    print("test_retry_after_ambiguous_labels_in_two_files:", end=" ")
+    from agent.error_analyzer import ErrorAnalyzer
+    native = os.path.join(os.sep, "project", "native.mtz")
+    peak = os.path.join(os.sep, "project", "peak.mtz")
+    log = "\n".join([
+        "Sorry: Multiple equally suitable arrays of observed xray data found.",
+        "", "Possible choices:",
+        "  %s:FP,SIGFP" % native,
+        "  %s:I(+),SIGI(+),I(-),SIGI(-)" % peak,
+        "", "Please use scaling.input.xray_data.obs_labels",
+        "to specify an unambiguous substring of the target label.", ""])
+    expected = {"anomalous": (peak, "I(+)", native),
+                "": (native, "FP", peak)}
+    for advice in expected:
+        recovery = ErrorAnalyzer().analyze(
+            log, "phenix.xtriage", {"project_advice": advice}, None)
+        assert recovery is not None
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": [native, peak]},
+            recovery_strategies={recovery.affected_file: {
+                'flags': recovery.flags, 'program_scope': [],
+                'reason': recovery.reason,
+                'selected_label': recovery.selected_label,
+                'selected_label_pair': recovery.selected_label_pair}})
+        command = CommandBuilder().build(
+            "phenix.xtriage", [native, peak], ctx)
+        assert command is not None, "Command generation failed"
+        data_file, label, other_file = expected[advice]
+        assert recovery.selected_label == label, recovery.selected_label
+        assert data_file in command and other_file not in command, command
+        assert ('obs_labels=%s' % label in command or
+                'obs_labels="%s"' % label in command), command
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast

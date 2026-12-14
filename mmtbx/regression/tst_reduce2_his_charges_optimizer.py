@@ -19,13 +19,14 @@ import iotbx.pdb
 import mmtbx.model
 from libtbx.utils import Sorry, Abort
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 from mmtbx.reduce import Optimizers, HisCharges
 
 LOG = [None]   # the last run's log
 
-def run(pdb, prefix, *extra):
-  """reduce2 on pdb with extra arguments. Returns (output ATOM records without
+def run(pdb, prefix, *extra, **kw):
+  """reduce2 (program_class=qmready.Program: phenix.qmready) on pdb with extra
+  arguments. Returns (output ATOM records without
   serials, description, the Optimizers made); the log in LOG[0]."""
   fn_in, fn_out, fn_desc = prefix + ".pdb", prefix + "_out.pdb", prefix + "_out.txt"
   with open(fn_in, "w") as f:
@@ -40,7 +41,8 @@ def run(pdb, prefix, *extra):
   Optimizers.Optimizer.__init__ = init
   try:
     LOG[0] = StringIO()
-    run_program(program_class=reduce2.Program, logger=LOG[0], args=[fn_in,
+    run_program(program_class=kw.get('program_class', reduce2.Program),
+      logger=LOG[0], args=[fn_in,
       "output.filename=" + fn_out, "output.description_file_name=" + fn_desc,
       "overwrite=True"] + list(extra))
   finally:
@@ -454,10 +456,11 @@ def test_fallback_deadline():
 
 def test_report_errors():
   """An error in the His report (Optimizer._HisReport, reduce2's _HisChargesText)
-  after the model is final: qmready (Auto) on the 1exr fixture writes the same
+  after the model is final: phenix.qmready on the 1exr fixture writes the same
   model and total charge as without the error, with a warning and a one-line
   section; strict mode re-raises."""
-  ok, desc_ok, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_w", "qmready=True")
+  ok, desc_ok, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_w",
+    program_class=qmready.Program)
   assert "Total charge: 0" in LOG[0].getvalue()
   for tag, owner, name, warning, line in (
       ('o', Optimizers.Optimizer, '_HisReport', "Warning: His charges: the report could not be written: "
@@ -465,7 +468,8 @@ def test_report_errors():
       ('r', reduce2.Program, '_HisChargesText', "Warning: His charges: the description section could not "
         "be written: RuntimeError: injected", STATE_HEADER + ": could not be written: RuntimeError: injected")):
     with patched(failing_call(owner, name, 1, RuntimeError('injected'), after=False)):
-      atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_w" + tag, "qmready=True")
+      atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_w" + tag,
+        program_class=qmready.Program)
     assert atoms == ok, (tag, removed(ok, atoms))
     assert "Total charge: 0" in LOG[0].getvalue(), tag
     assert warning in LOG[0].getvalue(), (tag, LOG[0].getvalue())
@@ -475,7 +479,8 @@ def test_report_errors():
     with patched(failing_call(owner, name, 1, RuntimeError('injected'), after=False)):
       with Optimizers.his_charges_strict():
         try:
-          run(pdb_1exr, "tst_reduce2_his_charges_opt_ws" + tag, "qmready=True")
+          run(pdb_1exr, "tst_reduce2_his_charges_opt_ws" + tag,
+              program_class=qmready.Program)
         except RuntimeError as e:
           assert str(e) == 'injected', e
         else:
@@ -808,14 +813,16 @@ def program_stub(his):
   p.model = M()
   p._hisCharges = his
   p.params = P()
-  p.params.qmready, p.params.reconcile_his_charges, p.params.his_conformers = True, True, 'charge'
-  for n in ('_HisChargesText', '_HisChargesHeader', '_HisChargesHint', '_WithHisChargesHint', '_HisFixedKeys',
-      '_HisWithDifferentRingH'):
+  p._output_model = p.model
+  p.params.reconcile_his_charges, p.params.his_conformers = True, 'charge'
+  for n in ('_HisChargesText', '_HisChargesHeader', '_HisFixedKeys'):
     setattr(p, n, getattr(reduce2.Program, n).__get__(p))
+  for n in ('_HisChargesHint', '_WithHisChargesHint', '_HisWithDifferentRingH'):
+    setattr(p, n, getattr(qmready.Program, n).__get__(p))
   return p
 
 def test_hint_and_report():
-  """The qmready hint and the report: classified from the structure (category,
+  """The phenix.qmready hint and the report: classified from the structure (category,
   outcome code), never from the text; read from final, not free; attached only to
   the conformer-charge Sorry."""
   def his(code, detail, *cases):
@@ -931,7 +938,7 @@ def test_zn_full_occupancy():
 
 def test_metal_kept():
   """A Zn at NE2 of conformer B only: B loses HE2, the His keeps A +1, B 0 with
-  the reason; no rerun. qmready then stops with the hint. A Zn at conformer B's
+  the reason; no rerun. phenix.qmready then stops with the hint. A Zn at conformer B's
   ND1 is labelled metal-bound ND1 (flag on only; here both conformers end at 0,
   so the label is checked where it is recorded)."""
   pdb = with_zn('B')
@@ -944,11 +951,12 @@ def test_metal_kept():
   assert c['category'] == 'metal', c
   assert on == off, removed(off, on)
   try:
-    run(pdb, "tst_reduce2_his_charges_opt_8q", ON, "qmready=True")
+    run(pdb, "tst_reduce2_his_charges_opt_8q", ON,
+      program_class=qmready.Program)
   except Sorry as e:
     assert "His A 107: conformer charges differ (B metal-bound NE2 without H (ZN); expected)" in str(e), e
   else:
-    raise AssertionError("qmready ran with different conformer charges")
+    raise AssertionError("phenix.qmready ran with different conformer charges")
   pdb = with_zn('B', 'ND1')
   seen = []
   orig = Optimizers.Optimizer._HisRecordPass
@@ -986,7 +994,7 @@ def test_multi_model():
     assert "  model %d reconciled; first run " % n in desc, desc
 
 def test_qmready():
-  """qmready on the 1exr fixture: stops with the conformer-charge Sorry (a plain
+  """phenix.qmready on the 1exr fixture: stops with the conformer-charge Sorry (a plain
   Sorry marked conformer_charge_mismatch, which the hint is attached to) with the
   flag off, runs (total charge 0) with it on. get_total_charge() itself raises a
   plain Sorry, as every other caller sees it."""
@@ -1001,28 +1009,30 @@ def test_qmready():
       raise
   try:
     with patched((electrons.electron_distribution, 'get_total_charge', total)):
-      run(pdb_1exr, "tst_reduce2_his_charges_opt_10", "qmready=True", "reconcile_his_charges=False")
+      run(pdb_1exr, "tst_reduce2_his_charges_opt_10",
+        "reconcile_his_charges=False", program_class=qmready.Program)
   except Sorry as e:
     assert type(e) is Sorry and e.conformer_charge_mismatch, type(e)
     assert "different total charges (A: 1, B: 0)" in str(e), e
   else:
-    raise AssertionError("qmready ran without reconciliation")
+    raise AssertionError("phenix.qmready ran without reconciliation")
   assert len(seen) == 1 and type(seen[0]) is Sorry and seen[0].conformer_charge_mismatch, seen
-  on, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_10on", ON, "qmready=True")
+  on, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_10on", ON,
+    program_class=qmready.Program)
   assert only(made)['code'] == HisCharges.RECONCILED
 
 def run_command(pdb, prefix, *extra):
-  """mmtbx.reduce2 in a subprocess: (return code, stderr lines)."""
+  """phenix.qmready in a subprocess: (return code, stderr lines)."""
   from libtbx import easy_run
   with open(prefix + ".pdb", "w") as f:
     f.write(pdb)
-  r = easy_run.fully_buffered(" ".join(["mmtbx.reduce2", prefix + ".pdb",
+  r = easy_run.fully_buffered(" ".join(["phenix.qmready", prefix + ".pdb",
     "output.filename=%s_out.pdb" % prefix, "overwrite=True"] + list(extra)))
   return r.return_code, [l for l in r.stderr_lines if l.strip()]
 
 def test_qmready_stderr():
-  """What the user sees when qmready stops on conformer charges: flag off
-  (explicit False; Auto is on with qmready), master's text (one Sorry: message,
+  """What the user sees when phenix.qmready stops on conformer charges: flag off
+  (explicit False; on by default with phenix.qmready), master's text (one Sorry: message,
   no class name, no traceback, exit 1) and the hint to turn it on; flag on with
   a kept His (Zn at conformer B's NE2), the same message followed by the hint,
   no "During handling"."""
@@ -1032,24 +1042,25 @@ def test_qmready_stderr():
   rows = "Residues whose charge differs between the conformers: A 107 (A: 1, B: 0)"
   hint = "His A 107: conformer charges differ (B metal-bound NE2 without H (ZN); expected)"
   turn_on = ("His A 107: conformer charges differ; reconcile_his_charges=True (the default with "
-    "qmready=True) gives a His one charge where the scores allow it")
+    "phenix.qmready) gives a His one charge where the scores allow it")
   for pdb, prefix, extra, want in (
       (pdb_1exr, "tst_reduce2_his_charges_opt_12", ("reconcile_his_charges=False",), [first % (1, 0), rows, turn_on]),
       (with_zn('B'), "tst_reduce2_his_charges_opt_12on", (ON,), [first % (3, 2), rows, hint])):
-    rc, err = run_command(pdb, prefix, "qmready=True", *extra)
+    rc, err = run_command(pdb, prefix, *extra)
     assert rc == 1, (rc, err)
     assert err == want, err
 
 def test_auto():
-  """reconcile_his_charges=Auto (the default): on with qmready, off otherwise.
-  1exr fixture: Auto with qmready reconciles (total charge 0, no stop); Auto
-  without qmready writes what explicit False writes; explicit False with
-  qmready stops with the hint to turn it on; explicit True without qmready
+  """reconcile_his_charges: on by default with phenix.qmready, off by default in
+  reduce2. 1exr fixture: phenix.qmready with the default reconciles (total charge 0,
+  no stop); the reduce2 default writes what explicit False writes; explicit False
+  with phenix.qmready stops with the hint to turn it on; explicit True in reduce2
   reconciles."""
-  on, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_a1", "qmready=True")
+  on, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_a1",
+    program_class=qmready.Program)
   assert [o._reconcileHisCharges for o in made] == [True], made
   assert only(made)['code'] == HisCharges.RECONCILED
-  assert "qmready=True: reconcile_his_charges set to True" in LOG[0].getvalue()
+  assert "phenix.qmready: reconcile_his_charges set to True" in LOG[0].getvalue()
   assert "Total charge: 0" in LOG[0].getvalue()
   auto, desc_auto, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_a2")
   assert [(o._reconcileHisCharges, o.getHisCharges()) for o in made] == [(False, [])], made
@@ -1060,12 +1071,13 @@ def test_auto():
     if not l.startswith("reduce2 v.") and "Time to " not in l]
   assert mask(desc_auto) == mask(desc_off)
   try:
-    run(pdb_1exr, "tst_reduce2_his_charges_opt_a4", "qmready=True", "reconcile_his_charges=False")
+    run(pdb_1exr, "tst_reduce2_his_charges_opt_a4", "reconcile_his_charges=False",
+      program_class=qmready.Program)
   except Sorry as e:
     assert str(e).splitlines()[-1] == ("His A 107: conformer charges differ; reconcile_his_charges=True "
-      "(the default with qmready=True) gives a His one charge where the scores allow it"), e
+      "(the default with phenix.qmready) gives a His one charge where the scores allow it"), e
   else:
-    raise AssertionError("qmready with reconcile_his_charges=False ran")
+    raise AssertionError("phenix.qmready with reconcile_his_charges=False ran")
   on, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_a5", ON)
   assert [o._reconcileHisCharges for o in made] == [True], made
   assert only(made)['code'] == HisCharges.RECONCILED
@@ -1149,7 +1161,7 @@ def counted(owner, name):
   return (owner, name, f), calls
 
 def test_state_mode():
-  """his_conformers=state without qmready on the 1exr fixture (free A HD1+HE2, B
+  """his_conformers=state without phenix.qmready on the 1exr fixture (free A HD1+HE2, B
   HD1): both conformers HD1, the records hold state labels, the description has
   the one-state header and line; a rerun is checked by state and charge."""
   entry, calls = counted(HisCharges, 'new_mismatches_states')
@@ -1208,23 +1220,25 @@ def test_state_rerun_cost():
     "rerun 3.00); the conformers' own states were A HD1+HE2, B HD1"), c
 
 def test_charge_mode_qmready():
-  """his_conformers=charge with qmready keeps the cost limit: with BUDGET lowered
-  to 0.30 the 1exr fixture's His (cost 0.39 to 0) is kept and qmready stops; the
+  """his_conformers=charge with phenix.qmready keeps the cost limit: with BUDGET lowered
+  to 0.30 the 1exr fixture's His (cost 0.39 to 0) is kept and phenix.qmready stops; the
   same limit in state mode is a warning only."""
   with patched((HisCharges, 'BUDGET', 0.3)):
     try:
-      run(pdb_1exr, "tst_reduce2_his_charges_opt_s4", "qmready=True", "his_conformers=charge")
+      run(pdb_1exr, "tst_reduce2_his_charges_opt_s4", "his_conformers=charge",
+        program_class=qmready.Program)
     except Sorry as e:
       assert "kept: cost to 0 is 0.39 > 0.30" in str(e), e
     else:
       raise AssertionError("charge mode ran past the cost limit")
-    atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_s4s", "qmready=True")
+    atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_s4s",
+      program_class=qmready.Program)
     assert ring_h(atoms, 'A', '107') == [('HD1', 'A'), ('HD1', 'B')], ring_h(atoms, 'A', '107')
     assert "Warning: His A 107: one state for all conformers (HD1) costs 0.78" in LOG[0].getvalue()
 
 def test_charge_mode_default():
-  """Without qmready Auto is charge: explicit reconciliation writes what
-  his_conformers=charge writes, with charges in the records."""
+  """reduce2's default his_conformers is charge: explicit reconciliation writes
+  what his_conformers=charge writes, with charges in the records."""
   auto, desc_auto, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_s5", ON)
   assert [o._reconcileHisStates for o in made] == [False], made
   assert case(only(made), '107')['final'] == {'A': 0, 'B': 0}, only(made)
@@ -1235,13 +1249,14 @@ def test_charge_mode_default():
   assert auto == charge
 
 def test_qmready_state():
-  """qmready with the defaults on the 1exr fixture: one state, both conformers HD1,
-  total charge 0, the resolved value logged; his_conformers=Auto or None typed is the same."""
-  for i, extra in enumerate(((), ("his_conformers=Auto",), ("his_conformers=None",))):
-    atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_s6%d" % i, "qmready=True", *extra)
+  """phenix.qmready with the defaults on the 1exr fixture: one state, both conformers HD1,
+  total charge 0, the resolved value logged; his_conformers=None typed is the same."""
+  for i, extra in enumerate(((), ("his_conformers=None",))):
+    atoms, desc, made = run(pdb_1exr, "tst_reduce2_his_charges_opt_s6%d" % i, *extra,
+      program_class=qmready.Program)
     assert ring_h(atoms, 'A', '107') == [('HD1', 'A'), ('HD1', 'B')], (extra, ring_h(atoms, 'A', '107'))
     log = LOG[0].getvalue()
-    assert "Total charge: 0" in log and "qmready=True: his_conformers set to state" in log, (extra, log)
+    assert "Total charge: 0" in log and "phenix.qmready: his_conformers set to state" in log, (extra, log)
     assert case(only(made), '107')['final'] == {'A': 'HD1', 'B': 'HD1'}, extra
 
 pdb_1exr = """\

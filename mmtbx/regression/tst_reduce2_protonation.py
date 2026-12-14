@@ -10,6 +10,7 @@
   -x-1/2,-y+2,z-1/2 (P 21 21 21).
 - his_zn: the same His with a Zn 2.05 A from NE2 in the asymmetric unit;
   his_zn_altlocs puts the His in conformer A and the Zn in conformer B.
+- glu_zn: frag with a Zn 2.0 A from OE2 of Glu 143.
 - frag_his_split: frag with His 56 split, A complete, B truncated after CG
   (or complete).
 - frag_two_his: frag with a copy of His 56 (His 256) in empty space.
@@ -27,7 +28,7 @@ import mmtbx.model
 from libtbx.utils import Sorry, null_out
 from iotbx.cli_parser import run_program
 from scitbx import matrix
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 from mmtbx.hydrogens import reduce_hydrogen
 from mmtbx.regression.tst_reduce2_blank_parent_split import pdb_glycan
 
@@ -202,6 +203,17 @@ def his_zn_str():
     "          ZN" % tuple(zn))
   return "\n".join(lines + ["END", ""])
 
+def glu_zn_str(distance=2.0, o="OE2"):
+  # frag with a Zn distance A from O o (OE1 or OE2) of Glu 143, on the line
+  # from CD through it
+  lines = [l for l in frag_str.splitlines() if not l.startswith("END")]
+  xyz = dict((l[12:16].strip(), matrix.col((float(l[30:38]), float(l[38:46]),
+    float(l[46:54])))) for l in lines if l[17:26] == "GLU A 143")
+  zn = xyz[o] + (xyz[o] - xyz["CD"]).normalize() * distance
+  lines.append("HETATM 9001 ZN    ZN A 397    %8.3f%8.3f%8.3f  1.00  9.61"
+    "          ZN" % tuple(zn))
+  return "\n".join(lines + ["END", ""])
+
 def his_zn_altlocs_str():
   # his_zn with the His (all atoms) in conformer A, the Zn in conformer B
   out = []
@@ -270,15 +282,16 @@ def eff(prefix, entries):
     % e for e in entries))
   return name
 
-def run(prefix, pdb_text, entries=(), extra_args=()):
-  """reduce2 on pdb_text with the protonation entries; returns (output
-  model text, description, log)."""
+def run(prefix, pdb_text, entries=(), extra_args=(),
+        program_class=reduce2.Program):
+  """reduce2 (or program_class) on pdb_text with the protonation entries;
+  returns (output model text, description, log)."""
   write(prefix + ".pdb", pdb_text)
   args = [prefix + ".pdb", "output.filename=" + prefix + "_out.pdb",
     "output.description_file_name=" + prefix + ".txt", "overwrite=True"]
   if entries: args.append(eff(prefix, entries))
   log = StringIO()
-  run_program(program_class=reduce2.Program, logger=log,
+  run_program(program_class=program_class, logger=log,
     args=args + list(extra_args))
   with open(prefix + "_out.pdb") as f:
     model_text = f.read()
@@ -520,6 +533,51 @@ def test_his_next_to_symmetry_mate_metal():
   # control: defaults, the lock leaves HD1
   out0, desc0, _ = run("tst_reduce2_protonation_7", his_cd_str)
   assert [n for n in h_names(out0, 354) if n in ("HD1", "HE2")] == ["HD1"]
+
+def test_acid_next_to_zn():
+  '''The state is kept with a Zn at OE2, where the automatic rule takes the H
+  of an acid O on a metal away, and the conflict is listed; with its H
+  supplied as well, only the conflict is listed. A Zn 2.35 A from OE2 (in
+  the acid window), and a Zn at OE1, are conflicts too; a Zn at occupancy 0
+  is not, nor a K 2.8 A from OE2.'''
+  conflict = ("  GLU A 143: protonated on OE2, as set; OE2 2.00 A from ZN A"
+    " 397\n")
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn", glu_zn_str(),
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert conflict in desc, desc
+  assert "Acid H not placed" not in desc, desc
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_supplied", out,
+    [("resseq 143", "protonated")], ["keep_existing_H=True"])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert desc.count(conflict) == 1, desc
+  assert "Supplied acid H" not in desc, desc
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_far", glu_zn_str(2.35),
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert ("  GLU A 143: protonated on OE2, as set; OE2 2.35 A from ZN A 397\n"
+    ) in desc, desc
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_oe1",
+    glu_zn_str(o="OE1"), [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert ("  GLU A 143: protonated on OE2, as set; OE1 2.00 A from ZN A 397\n"
+    ) in desc, desc
+  assert "Acid H not placed" not in desc, desc
+  zn = glu_zn_str()
+  assert zn.count("  1.00  9.61          ZN") == 1
+  out, desc, _ = run("tst_reduce2_protonation_glu_zn_occ0",
+    zn.replace("  1.00  9.61          ZN", "  0.00  9.61          ZN"),
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert "as set; OE2" not in desc, desc
+  k = glu_zn_str(2.8).replace("HETATM 9001 ZN    ZN A 397",
+    "HETATM 9001  K     K A 397").replace("  1.00  9.61          ZN",
+    "  1.00  9.61           K")
+  assert " K     K A 397" in k and "ZN" not in k.split("A 397")[1]
+  out, desc, _ = run("tst_reduce2_protonation_glu_k", k,
+    [("resseq 143", "protonated")])
+  assert "HE2" in h_names(out, 143), h_names(out, 143)
+  assert "as set; OE2" not in desc, desc
 
 def test_acid_chi_beyond_90():
   # protonated Asp/Glu named against IUPAC: the H is on the input's
@@ -814,12 +872,13 @@ def h_names_all(text, resseq):
     and a.element.strip() in ("H", "D")))
 
 def test_qmready_charge():
-  # The qmready total charge follows the states: +1 per protonated acid,
+  # The phenix.qmready total charge follows the states: +1 per protonated acid,
   # -1 for a His with one ring H instead of both, -1 per deprotonated
   # Cys or Tyr. His 56 is set to both ring H in the reference runs (by
   # default it chooses one).
   def charge(prefix, entries):
-    _, _, log = run(prefix, frag_str, entries, ["qmready=True"])
+    _, _, log = run(prefix, frag_str, entries,
+      program_class=qmready.Program)
     lines = [l for l in log.splitlines() if l.startswith("Total charge:")]
     assert len(lines) == 1, lines
     return int(lines[0].split()[-1])
@@ -842,6 +901,7 @@ if __name__ == "__main__":
   test_presence_per_conformer()
   test_his_with_glycan_link_split()
   test_his_next_to_symmetry_mate_metal()
+  test_acid_next_to_zn()
   test_acid_chi_beyond_90()
   test_sorry()
   print("OK")

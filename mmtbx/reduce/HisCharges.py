@@ -2,9 +2,9 @@
 written-state check, as pure functions over plain records (no Optimizer object).
 
 A His whose conformers end the Optimizer passes with different ring protonation
-(charge +1 with HD1 and HE2, 0 with one of them) is a qmready error unless there
-is a reason for it (a metal, a protonation set by the user, an ion at the
-flipped ring). The caller (the
+(charge +1 with HD1 and HE2, 0 with one of them) is a phenix.qmready error
+unless there is a reason for it (a metal, a protonation set by the user, an
+ion at the flipped ring). The caller (the
 Optimizer) records each pass's His states and scores, calls decide()
 per His, reruns the passes with the reconciled states fixed, and accepts or
 releases them with trial() and plan(). check_written() checks the result.

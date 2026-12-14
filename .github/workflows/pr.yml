@@ -1,0 +1,27 @@
+# Pull request checks that build with bootstrap.py, with its default Python,
+# on the latest image of each platform, and test. A build starts from the
+# build of an earlier run of the pull request, or from scratch.
+
+name: pr
+on:
+  pull_request:
+    # closing a pull request starts a run only to cancel the one in progress
+    types: [opened, synchronize, reopened, closed]
+
+# a new push to a pull request, or its closing, cancels its run in progress
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_test:
+    if: github.event.action != 'closed'
+    uses: ./.github/workflows/build_and_test.yml
+    with:
+      unix: >-
+        [{"os": "ubuntu-latest", "nproc": 6, "name": "linux"},
+         {"os": "macos-latest", "nproc": 6, "name": "macos"}]
+      windows: >-
+        [{"os": "windows-latest", "nproc": 6, "name": "windows"}]
+      build_cache: false
+      build_artifact: true

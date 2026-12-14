@@ -40,6 +40,13 @@ def test_01(method = 'model_sharpen',
     map_manager_2 = mm.deep_copy(),
     ncs_object = ncs,
     wrapping = False)
+  if method == 'half_map_sharpen':
+    # Two different half maps: independent noise, mainly beyond 4 A.  Added
+    #   before the first use of map_manager(), which is then their average
+    for map_id, seed in (('map_manager_1', 171), ('map_manager_2', 373)):
+      mmm.get_map_manager_by_id(map_id).randomize(random_seed = seed,
+        d_min = 3, high_resolution_fourier_noise_fraction = 10,
+        low_resolution_noise_cutoff = 4)
   mmm.add_map_manager_by_id(
      map_id='external_map',map_manager=mmm.map_manager().deep_copy())
   if method == 'local_resolution_map':
@@ -84,20 +91,29 @@ def test_01(method = 'model_sharpen',
       assert 'map_manager_scaled' in mmm.map_id_list()
       return mmm.map_model_cc(map_id = 'map_manager_scaled')
 
-    clear_sharpened_map()
-    sharpen_method(anisotropic_sharpen = False, n_bins=10)
-    assert sharpened_map_model_cc() > 0.9
-    clear_sharpened_map()
-    sharpen_method(anisotropic_sharpen = False, n_bins=10,
+    def check_sharpening(**kw):
+      clear_sharpened_map()
+      sharpen_method(**kw)
+      cc = sharpened_map_model_cc()
+      if method != 'half_map_sharpen':
+        assert cc > 0.9, (kw, cc)
+        return
+      assert cc > 0.8, (kw, cc)
+      if kw.get('local_sharpen'):
+        return  # local runs use the FSC code the global runs check
+      # Control: one map as both halves (half-map FSC 1 at all resolutions)
+      #   does not see the noise and agrees less well with the model
+      clear_sharpened_map()
+      sharpen_method(map_id_1 = 'map_manager', map_id_2 = 'map_manager', **kw)
+      cc_control = sharpened_map_model_cc()
+      assert cc > cc_control + 0.01, (kw, cc, cc_control)
+
+    check_sharpening(anisotropic_sharpen = False, n_bins=10)
+    check_sharpening(anisotropic_sharpen = False, n_bins=10,
        local_sharpen = True)
-    assert sharpened_map_model_cc() > 0.9
-    clear_sharpened_map()
-    sharpen_method(anisotropic_sharpen = True, n_bins=10)
-    assert sharpened_map_model_cc() > 0.9
-    clear_sharpened_map()
-    sharpen_method(anisotropic_sharpen = True, n_bins=10,
+    check_sharpening(anisotropic_sharpen = True, n_bins=10)
+    check_sharpening(anisotropic_sharpen = True, n_bins=10,
        local_sharpen = True, n_boxes = 1)
-    assert sharpened_map_model_cc() > 0.9
 
 
 def test_02():

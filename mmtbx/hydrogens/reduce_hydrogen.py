@@ -361,11 +361,11 @@ def get_library_neutron_xh():
   '''Neutron X-H lengths of the monomer library (see _get_library_xh)'''
   return _get_library_xh()['neutron']
 
-def get_h_restraints(resname, strict=True):
+def get_h_restraints(resname, strict=True, ccd_message_out=None):
   from mmtbx.monomer_library import cif_types
   from mmtbx.chemical_components import get_cif_dictionary
   from mmtbx.ligands.rdkit_utils import get_molecule_from_resname
-  molecule = get_molecule_from_resname(resname)
+  molecule = get_molecule_from_resname(resname, out=ccd_message_out)
   if molecule is None: return None
   cc_cif = get_cif_dictionary(resname)
   cc = cc_cif['_chem_comp'][0]
@@ -980,7 +980,9 @@ def ccd_not_usable_text(status):
   if status.error: text += ': ' + status.error
   return text
 
-def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry=True):
+def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry=True,
+                  ccd_message_out=None):
+  # ccd_message_out: stream for the CCD reader's message (None: stdout)
   # if get_class(residue.resname) in ['common_rna_dna']:
   #   md = get_h_restraints(residue.resname)
   #   return md
@@ -997,7 +999,8 @@ def mon_lib_query(residue, mon_lib_srv, construct_h_restraints=True, raise_sorry
   #     atom_names=residue.atoms().extract_name(),
   #     ad_hoc_single_atom_residues=True)
   if md is None:
-    md = get_h_restraints(residue.resname, strict=False)
+    md = get_h_restraints(residue.resname, strict=False,
+      ccd_message_out=ccd_message_out)
     if md is None:
       if raise_sorry:
         raise Sorry('Entity "%s" not found in CCD (or GeoStd). Please supply restraints.' % residue.resname)
@@ -1091,7 +1094,7 @@ def remove_auto_restraint_objects(model, auto_restraint_names):
     (name, obj) for name, obj in ro
     if name not in auto_restraint_names]
 
-def add_ccd_restraint_objects(model):
+def add_ccd_restraint_objects(model, ccd_message_out=None):
   '''
   For a model with H that is interpreted without placement (reduce2
   approach=optimize): one mon_lib_query() per residue name, as placement does
@@ -1102,6 +1105,7 @@ def add_ccd_restraint_objects(model):
   placement's no_H_placed_mlq), auto_restraint_names, auto_restraint_objects
   (the cif objects themselves, for place_hydrogens'
   generated_restraint_objects)).
+  ccd_message_out: stream for the CCD reader's message (None: stdout).
   '''
   mon_lib_srv = model.get_mon_lib_srv()
   load_restraint_objects_into_server(model, mon_lib_srv)
@@ -1113,7 +1117,7 @@ def add_ccd_restraint_objects(model):
     if ag.resname in seen: continue
     seen.add(ag.resname)
     mlq, cif_object = mon_lib_query(residue=ag, mon_lib_srv=mon_lib_srv,
-      raise_sorry=False)
+      raise_sorry=False, ccd_message_out=ccd_message_out)
     if mlq is None:
       no_restraints.add(ag.resname)
     elif cif_object:
@@ -1271,7 +1275,8 @@ def get_output_crystal_symmetry(model):
 
 # ==============================================================================
 # H on atoms bound to metals: thiols and selenols (A4), backbone amide N and
-# T/U N3 (A5)
+# T/U N3 (A5), primary amines, acids, phenols (also enols and N-OH),
+# alcohols, O-H bridging two metals, sulfonamide N, azolium N, lactam N
 
 # The metals, and As and Sb, which bind Cys thiolate as As(III) and Sb(III).
 # Membership makes an atom a coordination candidate only.
@@ -1282,6 +1287,39 @@ METAL_ELEMENTS = chemical_elements.metals_upper_set() | frozenset(('AS', 'SB'))
 NH_METAL_ELEMENTS = METAL_ELEMENTS - frozenset(
   'LI NA K RB CS FR BE MG CA SR BA RA AS SB'.split())
 
+# primary amines next to these (NH3+ has no lone pair, so a bound amine is
+# NH2): NH_METAL_ELEMENTS and Mg. Alkali metals and Ca-Ra hardly ever bind
+# amine N, and their windows reach N-H...O hydrogen-bond distances; no amine
+# on Be is known (A5)
+AMINE_METAL_ELEMENTS = NH_METAL_ELEMENTS | frozenset(('MG',))
+
+# acid O-H next to these: METAL_ELEMENTS but the alkali metals, whose
+# contacts are ionic and leave the H of an acid (KH2PO4)
+ACID_METAL_ELEMENTS = METAL_ELEMENTS - frozenset('LI NA K RB CS FR'.split())
+
+# phenols (also enols and N-OH) bound to these lose their H: Al, Sc, Ti, V,
+# Cr, Fe, Ga, Y, Zr, In, Hf, Bi, the lanthanides and Th, U, Pu, Am and Cm,
+# and Mn, Co, Ni, Cu, Zn, Cd, Mo and W, on which a phenol or hydroxamate O
+# bonded inside the window is deprotonated in small-molecule structures (Pm,
+# Am and Cm by analogy, without data); not the alkali and alkaline-earth
+# metals (Mg only for a chelate: phenol_metal_sites), nor Bk and Cf, whose
+# cctbx covalent radii (0.84, 0.76 A) put no O in reach
+PHENOLATE_METAL_ELEMENTS = METAL_ELEMENTS & frozenset((
+  'AL SC TI V CR MN FE CO NI CU ZN GA Y ZR MO CD IN HF W BI TH U PU '
+  'AM CM LA CE PR ND PM SM EU GD TB DY HO ER TM YB LU').split())
+
+# a catechol chelating one of these keeps one O-H (phenol_metal_sites): the
+# metals with a common +2 state here (an Fe(II) catechol is usually a
+# monoanion); on the others a chelated catechol is a dianion, as on an Fe
+# that the model shows to be Fe(III) (phenol_metal_sites._fe3())
+CATECHOL_MONOANION_METALS = METAL_ELEMENTS & frozenset(
+  'MG MN FE CO NI CU ZN CD'.split())
+
+# alcohols bound to these (within ALKOXIDE_METAL_WINDOW) lose their H:
+# Ti(IV), Zr(IV), Hf(IV), V(IV/V) and Mo and W (IV-VI)
+ALKOXIDE_METAL_ELEMENTS = METAL_ELEMENTS & frozenset(
+  'TI ZR HF V MO W'.split())
+
 # images of one metal atom closer than this are one metal site
 METAL_SITE_IMAGE_DISTANCE = 2.0
 
@@ -1291,13 +1329,44 @@ METAL_SITE_IMAGE_DISTANCE = 2.0
 # formate dehydrogenases 2.41-2.59 A
 THIOL_METAL_WINDOW = (-0.55, 0.25)
 
+# acid O-metal window: it covers the first shell of carboxylate O on metals
+# in X-ray entries at 1.5 A or better, bidentate carboxylates included
+# (Harding 2006, Acta Cryst. D62, 678). Also for a phenol, enol or N-OH O
+# shared by two metals, which carries no H up to it in small-molecule
+# structures (a phenol O on one metal does, past THIOL_METAL_WINDOW), and
+# for sulfonamide N, lactam N and thymine/uracil N3 (metal_nh_sites). The
+# H of a catechol O past THIOL_METAL_WINDOW but within it of an Fe taken as
+# Fe(III) is listed, not removed (phenol_metal_sites)
+ACID_METAL_WINDOW = (-0.55, 0.55)
+
+# alcohol O-metal window for ALKOXIDE_METAL_ELEMENTS: in small-molecule
+# structures it holds 1026 of 1051 alkoxides on one of these metals (Mo 37
+# of 47) and 8 of 95 bonded neutral alcohols (Ti 2.05 and 2.08, V 2.02, Zr
+# 2.20 A, and one entry with four H misplaced at 1.80 A on V); a shorter
+# window misses more alkoxides than it spares alcohols. Homocitrate on the
+# Mo of FeMo-co (2.16-2.18 A) lies beyond it
+ALKOXIDE_METAL_WINDOW = (-0.55, -0.15)
+
 THIOL_H_SUPPLIED_NOTE = ('kept as supplied; thiols bound to metals are usually '
   'deprotonated')
 SELENOL_H_SUPPLIED_NOTE = ('kept as supplied; selenols bound to metals are '
   'usually deprotonated')
 
-METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N and '
-  'thymine/uracil N3 bound to metals are usually deprotonated')
+ACID_H_SUPPLIED_NOTE = ('kept as supplied; acids bound to metals are '
+  'deprotonated')
+
+PHENOL_H_SUPPLIED_NOTE = ('kept as supplied; phenols, enols and N-OH bound to '
+  'metals are usually deprotonated')
+
+ALKOXIDE_H_SUPPLIED_NOTE = ('kept as supplied; alcohols bound to Ti, Zr, Hf, '
+  'V, Mo or W are usually deprotonated')
+
+BRIDGING_H_SUPPLIED_NOTE = ('kept as supplied; O-H bridging two metals are '
+  'usually deprotonated')
+
+METAL_NH_SUPPLIED_NOTE = ('kept as supplied; backbone amide N, '
+  'thymine/uracil N3, sulfonamide, azolium and lactam N bound to metals are '
+  'usually deprotonated')
 
 # thymine/uracil residues whose N3 carries H3
 THYMINE_URACIL = frozenset(('DT', 'T', 'U', 'DU'))
@@ -1375,22 +1444,35 @@ def _compatible(a, b):
   alt_a, alt_b = a.parent().altloc, b.parent().altloc
   return alt_a == '' or alt_b == '' or alt_a == alt_b
 
+def _residue_atom(atom):
+  # one atom whatever its altloc copy: (residue_group, name)
+  return (atom.parent().parent().memory_id(), atom.name)
+
+def _one_heavy_neighbour(atoms, heavy, i_x, h):
+  '''
+  The non-metal heavy neighbour of atom i_x in the conformer of H h if there
+  is exactly one (counted by residue and atom name), else None.
+  '''
+  nb = [j for j in heavy.get(i_x, []) if _compatible(atoms[j], h)]
+  names = set(_residue_atom(atoms[j]) for j in nb)
+  if len(names) != 1: return None
+  return nb[0]
+
 def metal_contact_pairs(sites, elements, parents, metals, crystal_symmetry,
-                        model_index=None):
+                        model_index=None, window=THIOL_METAL_WINDOW):
   """
   The geometric X-metal contacts of metal_h_sites, also used before the
   model is processed (place_n_terminal_propeller()), so both agree: pairs
   (i_x, i_m, rt) of a parent i_x and a metal i_m (indices into sites and
-  elements) within THIOL_METAL_WINDOW of the summed cctbx covalent radii,
-  across crystal_symmetry (None: no symmetry, rt the identity), in the same
-  MODEL (model_index; None: all in one).
+  elements) within window of the summed cctbx covalent radii, across
+  crystal_symmetry (None: no symmetry, rt the identity), in the same MODEL
+  (model_index; None: all in one).
   """
   result = []
   if not parents or not metals: return result
   subset = list(parents) + list(metals)
   max_cut = max(_covalent_radius(elements[i]) for i in parents) + \
-    max(_covalent_radius(elements[i]) for i in metals) + \
-    THIOL_METAL_WINDOW[1]
+    max(_covalent_radius(elements[i]) for i in metals) + window[1]
   xyz = flex.vec3_double([sites[i] for i in subset])
   n_parents = len(parents)
   for x, y, rt, d in crystal.pairs_within(xyz, max_cut, crystal_symmetry,
@@ -1400,7 +1482,7 @@ def metal_contact_pairs(sites, elements, parents, metals, crystal_symmetry,
     if (model_index is not None and
         model_index[i_x] != model_index[i_m]): continue
     r = _covalent_radius(elements[i_x]) + _covalent_radius(elements[i_m])
-    if not (r + THIOL_METAL_WINDOW[0] <= d <= r + THIOL_METAL_WINDOW[1]):
+    if not (r + window[0] <= d <= r + window[1]):
       continue
     result.append((i_x, i_m, rt))
   return result
@@ -1414,36 +1496,77 @@ class metal_h_sites(object):
   gives contacts only (reported). Heavy neighbours come from the bond
   restraints, not counting metals or metal-coordination proxies.
   Contacts: bond proxies with origin "metal coordination" (simple and asu), and
-  atoms of self.metals within THIOL_METAL_WINDOW of the summed cctbx
-  covalent radii; same MODEL; across crystal_symmetry (None: no symmetry).
-  Verdict per H site, from the metals of a compatible conformer (blank or the
-  same altloc) with occupancy > 0. One metal site is a connected component of
-  the images of one metal atom (one name in one residue_group), with an edge
-  between two images closer than METAL_SITE_IMAGE_DISTANCE, whatever the
-  symmetry operator; its coverage is the sum of the occupancies of its
-  distinct altlocs (an altloc counted once), and the largest coverage is
-  compared with the population the H site represents: X's occupancy if
-  the H is blank or X is in the H's altloc; for a blank X and an H in
-  altloc X, the occupancy of the heavy atoms of conformer X.
+  atoms of self.metals within the window of X (_window(), self.window unless
+  a subclass sets one per atom) of the summed cctbx covalent radii; same
+  MODEL; across crystal_symmetry (None: no symmetry).
+  Verdict per H site, from the contacts _site_contacts() selects (those of
+  the atoms _contact_atoms() gives: X unless a subclass adds others), with
+  the metals of a compatible conformer (blank or the same altloc) with
+  occupancy > 0. One metal site is a connected component of the images of
+  one metal atom (one name in one residue_group), with an edge between two
+  images closer than METAL_SITE_IMAGE_DISTANCE, whatever the symmetry
+  operator; its coverage is the sum of the occupancies of its distinct
+  altlocs (an altloc counted once), and the coverage that _coverage()
+  selects (the largest) is compared with the population the H site
+  represents: X's occupancy if the H is blank or X is in the H's altloc; for
+  a blank X and an H in altloc X, the occupancy of the heavy atoms of
+  conformer X.
     self.covered coverage >= population (1.e-6)
     unresolved   coverage < population; the H's group has no heavy atoms
                  (metal_nh_sites: and no heavy neighbour of X in its altloc);
                  the heavy atoms of conformer X differ in occupancy
-    not counted  no such metal (incompatible altloc, occupancy 0)
+    not counted  no such metal (incompatible altloc, occupancy 0), or
+                 _coverage() selects none
 
   contacts: group_args(i_x, i_metal, sym_op, image, distance, evidence)
   h_sites:  group_args(i_h, i_x, verdict, reason, population, coverage,
-                       i_metal (of the largest site), contacts, proxy,
+                       i_metal (of the site _coverage() selects),
+                       contacts, proxy,
                        sites: group_args(key, contacts, occ by altloc))
   reported: group_args(i_h, i_x, contacts) of the candidates not judged,
-            with counted contacts
+            with counted contacts, and of the sites prefer_kept() moves here
   '''
   metals = METAL_ELEMENTS
+  window = THIOL_METAL_WINDOW
   covered = None
   state = None
 
   def _candidates(self, atoms, elements, heavy, h_on):
     raise NotImplementedError
+
+  def _contact_atoms(self, i_x, i_h):
+    # the atoms whose metal contacts are found for the H site i_h on i_x
+    return [i_x]
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    # the contacts (by_x: by atom) that decide the H site i_h on atom i_x
+    contacts = []
+    for j in self._contact_atoms(i_x, i_h):
+      contacts += by_x.get(j, [])
+    return contacts
+
+  def _window(self, i_x):
+    # the contact window of the H-carrying atom i_x
+    return self.window
+
+  def prefer_kept(self, kept):
+    '''
+    Let the verdicts agree with the H that stay anyway; a subclass may move
+    its verdicts or move a site to reported, none by default.
+
+    Parameters
+    ----------
+    kept : callable
+      kept(site) is True when the H of site (one of h_sites or of reported)
+      stays whatever its verdict, as a supplied H does.
+    '''
+    return
+
+  def _coverage(self, sites):
+    # (coverage, i_metal) that decides the verdict, from the metal sites of
+    # an H site: the largest site; None: not counted
+    return max((sum(site.occ.values()), min(c.i_metal for c in site.contacts))
+               for site in sites)
 
   def __init__(self, model, crystal_symmetry=None):
     self.contacts = []
@@ -1479,7 +1602,10 @@ class metal_h_sites(object):
       add(p.i_seq, p.j_seq, p.origin_id, asu_mappings.get_rt_mx_ji(pair=p))
     candidates = self._candidates(atoms, elements, heavy, h_on)
     if not candidates: return
-    parents = sorted(set(i_x for i_x, i_h, judged in candidates))
+    parents = set()
+    for i_x, i_h, judged in candidates:
+      parents.update(self._contact_atoms(i_x, i_h))
+    parents = sorted(parents)
     # contacts: proxies, then geometric; one per metal image
     working_cs = model.crystal_symmetry()
     by_x = {}
@@ -1502,9 +1628,14 @@ class metal_h_sites(object):
         record(i_x, i_m, rt, working_cs, 'metal coordination proxy')
     metals = [i for i, e in enumerate(elements) if e in self.metals
               and _covalent_radius(e) is not None]
-    for i_x, i_m, rt in metal_contact_pairs([a.xyz for a in atoms], elements,
-        parents, metals, crystal_symmetry, model_index):
-      record(i_x, i_m, rt, crystal_symmetry, 'geometric')
+    by_window = {}
+    for i_x in parents:
+      by_window.setdefault(self._window(i_x), []).append(i_x)
+    for window in sorted(by_window):
+      for i_x, i_m, rt in metal_contact_pairs([a.xyz for a in atoms],
+          elements, by_window[window], metals, crystal_symmetry, model_index,
+          window=window):
+        record(i_x, i_m, rt, crystal_symmetry, 'geometric')
     # verdicts
     for i_x, i_h, judged in candidates:
       h_atom, x_atom = atoms[i_h], atoms[i_x]
@@ -1524,11 +1655,16 @@ class metal_h_sites(object):
         else:
           population = occ[0]
       sites, counted, reasons = [], [], []
-      for c in by_x.get(i_x, []):
+      for c in self._site_contacts(i_x, i_h, by_x):
         m = atoms[c.i_metal]
         if not _compatible(m, h_atom):
           reasons.append('%s: altloc %s, H in %s' % (_atom_label(m),
             m.parent().altloc, alt))
+          continue
+        if not _compatible(m, atoms[c.i_x]):
+          reasons.append('%s: altloc %s, %s in %s' % (_atom_label(m),
+            m.parent().altloc, atoms[c.i_x].name.strip(),
+            atoms[c.i_x].parent().altloc))
           continue
         if m.occ <= 0:
           reasons.append('%s: occupancy 0' % _atom_label(m))
@@ -1565,12 +1701,13 @@ class metal_h_sites(object):
           site.occ[atoms[c.i_metal].parent().altloc] = atoms[c.i_metal].occ
         sites.append(site)
       proxy = any(c.evidence != 'geometric' for c in counted)
-      i_metal = None
-      if not counted:
+      i_metal, best = None, None
+      if counted:
+        best = self._coverage(sites)
+      if best is None:
         verdict, coverage, reason = 'not counted', 0., '; '.join(reasons)
       else:
-        coverage, i_metal = max((sum(site.occ.values()),
-          min(c.i_metal for c in site.contacts)) for site in sites)
+        coverage, i_metal = best
         if population is None:
           verdict, reason = 'unresolved', why
         elif coverage >= population - 1.e-6:
@@ -1624,10 +1761,8 @@ class thiol_metal_sites(metal_h_sites):
     for i_s, hs in h_on.items():
       if elements[i_s] != self.element: continue
       for i_h in hs:
-        nb = set((atoms[j].parent().parent().memory_id(), atoms[j].name)
-                 for j in heavy.get(i_s, [])
-                 if _compatible(atoms[j], atoms[i_h]))
-        if len(nb) == 1: candidates.append((i_s, i_h, True))
+        if _one_heavy_neighbour(atoms, heavy, i_s, atoms[i_h]) is not None:
+          candidates.append((i_s, i_h, True))
     return candidates
 
 class selenol_metal_sites(thiol_metal_sites):
@@ -1647,6 +1782,558 @@ def has_selenium(hierarchy):
   '''
   return any(_atom_element(a) == 'SE' for a in hierarchy.atoms())
 
+def _oxoacid_centre(atoms, elements, heavy, h_on, i_x, i_o, h):
+  '''
+  Whether atom i_x, the heavy neighbour of O i_o that carries H h, is the
+  centre of an acid group: a C, P or S bonded to another O that has no other
+  heavy neighbour and no H, in the conformer of h. A C must have three
+  neighbours (H counted). As is in METAL_ELEMENTS, so not a centre.
+  '''
+  if elements[i_x] not in ('C', 'P', 'S'): return False
+  nb = {}
+  for j in heavy.get(i_x, []) + h_on.get(i_x, []):
+    if _compatible(atoms[j], h): nb[_residue_atom(atoms[j])] = j
+  if elements[i_x] == 'C' and len(nb) != 3:
+    return False
+  for j in nb.values():
+    if elements[j] != 'O': continue
+    if _residue_atom(atoms[j]) == _residue_atom(atoms[i_o]): continue
+    others = set(_residue_atom(atoms[l]) for l in heavy.get(j, [])
+                 if _compatible(atoms[l], h))
+    hs = [l for l in h_on.get(j, []) if _compatible(atoms[l], h)]
+    if len(others) == 1 and not hs:
+      return True
+  return False
+
+def _acid_group_o(atoms, elements, heavy, h_on, i_x, i_o, h):
+  '''
+  The O of the acid group at centre i_x, in the conformer of H h on O i_o:
+  (group, with_h), the O bonded to i_x and to no other heavy atom, i_o
+  first, and those of them that carry an H.
+  '''
+  group, with_h = [i_o], [i_o]
+  for j in heavy.get(i_x, []):
+    if elements[j] != 'O' or not _compatible(atoms[j], h): continue
+    if _residue_atom(atoms[j]) == _residue_atom(atoms[i_o]): continue
+    others = set(_residue_atom(atoms[l]) for l in heavy.get(j, [])
+                 if _compatible(atoms[l], h))
+    if len(others) != 1: continue
+    group.append(j)
+    if [l for l in h_on.get(j, []) if _compatible(atoms[l], h)]:
+      with_h.append(j)
+  return group, with_h
+
+class acid_metal_sites(metal_h_sites):
+  '''
+  Acids bound to metals.
+
+  An O carrying H whose one non-metal heavy neighbour is an acid centre
+  (_oxoacid_centre(): carboxylic and carbonic acids, and the oxoacids of P
+  and S with a P=O or S=O) in the bond restraints of the H site's conformer.
+  Covered: deprotonated. Metals: ACID_METAL_ELEMENTS, within
+  ACID_METAL_WINDOW.
+  Contacts and verdicts as in metal_h_sites, from the O of the group
+  (_acid_group_o()); neutral: every O of the group but one carries an H.
+    S oxoacid             every H of the group goes (pKa below 2)
+    neutral C or P acid   the H of every bound O-H goes, and each metal on
+                          an O without H takes one H: that of the O-H
+                          nearest it, an O-H with a metal first (first pKa
+                          below 5)
+    C or P acid anion     the H of a bound O only (bicarbonate, a phosphate
+                          monoanion: pKa 6 to 10)
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The processed model.
+  crystal_symmetry : cctbx.crystal.symmetry, optional
+    The symmetry of the contacts; None: no symmetry.
+  '''
+  covered = 'deprotonated'
+  state = 'acid'
+  window = ACID_METAL_WINDOW
+  metals = ACID_METAL_ELEMENTS
+
+  def _candidates(self, atoms, elements, heavy, h_on):
+    candidates = []
+    # the O whose contacts are found, and the O-H of a neutral C or P acid
+    # group, by H site
+    self._group_o, self._neutral_oh = {}, {}
+    for i_o, hs in h_on.items():
+      if elements[i_o] != 'O': continue
+      for i_h in hs:
+        i_x = _one_heavy_neighbour(atoms, heavy, i_o, atoms[i_h])
+        if i_x is None or not _oxoacid_centre(atoms, elements, heavy, h_on,
+            i_x, i_o, atoms[i_h]):
+          continue
+        candidates.append((i_o, i_h, True))
+        group, with_h = _acid_group_o(atoms, elements, heavy, h_on, i_x, i_o,
+          atoms[i_h])
+        n_o = len(set(_residue_atom(atoms[j]) for j in group))
+        n_oh = len(set(_residue_atom(atoms[j]) for j in with_h))
+        if elements[i_x] != 'S' and n_oh == n_o - 1:
+          self._neutral_oh[(i_o, i_h)] = with_h
+        elif elements[i_x] != 'S':
+          group = [i_o]
+        self._group_o[(i_o, i_h)] = group
+    return candidates
+
+  def _contact_atoms(self, i_x, i_h):
+    return self._group_o[(i_x, i_h)]
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    with_h = self._neutral_oh.get((i_x, i_h))
+    if with_h is None:
+      return metal_h_sites._site_contacts(self, i_x, i_h, by_x)
+    # only the metals that count for this H: its conformer and that of the
+    # O, occupancy > 0
+    h = self.atoms[i_h]
+    counted = {}
+    for j in self._group_o[(i_x, i_h)]:
+      counted[j] = [c for c in by_x.get(j, [])
+        if _compatible(self.atoms[c.i_metal], h)
+        and _compatible(self.atoms[c.i_metal], self.atoms[j])
+        and self.atoms[c.i_metal].occ > 0]
+    bare = []
+    for j in self._group_o[(i_x, i_h)]:
+      if j not in with_h: bare += counted[j]
+    own = by_x.get(i_x, [])
+    if not bare: return own
+    # each metal on an O without H takes one H: that of the O-H nearest it,
+    # an O-H with a metal first; a tie goes to the first O in atom order,
+    # the same for every H of the group
+    takers = [j for j in with_h if counted[j]]
+    if not takers: takers = with_h
+    taken = []
+    for c in bare:
+      nearest, shortest = None, None
+      for j in takers:
+        d = (c.image - matrix.col(self.atoms[j].xyz)).length()
+        if shortest is None or (d, j) < (shortest, nearest):
+          nearest, shortest = j, d
+      if nearest == i_x: taken.append(c)
+    return own + taken
+
+  def unresolved_message(self, site):
+    # an H decided through another O of its group names that contact
+    text = metal_h_sites.unresolved_message(self, site)
+    other = [self.contact_text(c) for c in site.contacts
+             if c.i_metal == site.i_metal and c.i_x != site.i_x]
+    if not other: return text
+    return f"{text} Contact on another O of the group: {'; '.join(other)}."
+
+class phenol_metal_sites(metal_h_sites):
+  '''
+  Phenols bound to metals.
+
+  Phenol: an O with exactly one non-metal heavy neighbour (counted by
+  residue and atom name) in the bond restraints of the H site's conformer,
+  carrying that H: a C in a double, triple, aromatic or delocalized bond
+  (_unsaturated_atoms(); also enols; acids are left to acid_metal_sites), or
+  an N in such a bond or bonded to such an atom (hydroxamic acids, N-hydroxy
+  heterocycles). Covered: phenolate. Metals: PHENOLATE_METAL_ELEMENTS, and Mg
+  for a phenol, enol or N-OH whose O chelates it with a keto, enol, phenol,
+  amide or ester O (not an acid) or an N 3 or 4 bonds away, with occupancy
+  > 0 and in a conformer of the O, its H and the Mg, a 5- or 6-membered
+  chelate ring (in small-molecule structures a phenol or enol O
+  chelating Mg with a keto, enol, phenol or N partner carries no H; amide and
+  ester O count alike, as carbonyl donors).
+  Contacts and verdicts as in metal_h_sites; for two O-H of one catechol
+  (their C bonded to each other) on one site of a metal of
+  CATECHOL_MONOANION_METALS, the H on the shorter bond is covered and the
+  other unresolved, unless only the H on the shorter bond stays anyway
+  (prefer_kept()): a catechol on Fe(II) or Mn(II) is usually a monoanion, on
+  Fe(III) or Ti(IV) a dianion. An Fe is taken as Fe(III), with both H covered
+  (_fe3()), when it has a charge of 3+ in each of its alternate conformations
+  or when two or more catechols are on it (each populated, with a covered
+  O-H, in one conformer of the H), unless it has a charge of 2+ or the
+  residue name FE2 in one of them (in 137 PDB entries with a catechol
+  chelating an Fe, no Fe of an Fe(II) enzyme has a second catechol). The H
+  of a catechol O past the window is unresolved when the O is within
+  ACID_METAL_WINDOW of a metal site with a covered O-H and every such site
+  is an Fe taken as Fe(III): it stays and is listed, unless it stays anyway
+  (prefer_kept()).
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The processed model.
+  crystal_symmetry : cctbx.crystal.symmetry, optional
+    The symmetry of the contacts; None: no symmetry.
+  '''
+  metals = PHENOLATE_METAL_ELEMENTS | frozenset(('MG',))
+  covered = 'phenolate'
+  state = 'phenol'
+
+  def __init__(self, model, crystal_symmetry=None):
+    self._mon_lib_srv = model.get_mon_lib_srv()
+    self._unsaturated = {}
+    self._phenol_c = {}
+    self._phenol_o = {}
+    self._heavy = {}
+    self._catechol_o = set()
+    self._far = {}
+    metal_h_sites.__init__(self, model, crystal_symmetry)
+    self._catechols()
+
+  def _window(self, i_x):
+    # a catechol O is also looked for past the window (_site_contacts())
+    if i_x in self._catechol_o: return ACID_METAL_WINDOW
+    return self.window
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    # Mg counts only for a phenol, enol or N-OH whose O chelates it. A
+    # geometric contact past the window (a catechol O, _window()) does not
+    # count; _catechols() gets it from _far
+    contacts = []
+    for c in metal_h_sites._site_contacts(self, i_x, i_h, by_x):
+      e = _atom_element(self.atoms[c.i_metal])
+      if (c.evidence == 'geometric' and c.distance >
+          _covalent_radius('O') + _covalent_radius(e) + self.window[1]):
+        self._far.setdefault(i_h, []).append(c)
+      elif e != 'MG' or self._chelates(c, i_h):
+        contacts.append(c)
+    return contacts
+
+  def _chelates(self, c, i_h):
+    # a chelate donor 3 or 4 bonds from the O of contact c (a 5- or
+    # 6-membered chelate ring), with occupancy > 0 and in a conformer of the
+    # O, the H i_h and the metal, lies within the window of its metal image
+    a = self.atoms
+    x, h, m = a[c.i_x], a[i_h], a[c.i_metal]
+    r_metal = _covalent_radius(_atom_element(m))
+    for i_p, n in self._bonds_from(c.i_x, 4).items():
+      p = a[i_p]
+      if (n < 3 or p.occ <= 0 or not _compatible(p, x) or
+          not _compatible(p, h) or not _compatible(p, m) or
+          not self._chelate_donor(i_p)):
+        continue
+      r = r_metal + _covalent_radius(_atom_element(p))
+      if (r + self.window[0] <= (matrix.col(p.xyz) - c.image).length() <=
+          r + self.window[1]):
+        return True
+    return False
+
+  def _bonds_from(self, i0, depth):
+    # {i_seq: bonds} of the heavy atoms up to depth bonds from atom i0
+    result = {i0: 0}
+    frontier = [i0]
+    for n in range(1, depth + 1):
+      found = []
+      for i in frontier:
+        for j in self._heavy.get(i, []):
+          if j not in result:
+            result[j] = n
+            found.append(j)
+      frontier = found
+    return result
+
+  def _chelate_donor(self, i):
+    # an N, or an O whose one heavy neighbour is a C in a multiple bond with
+    # no other O of an acid group, protonated or not (keto, enol, phenol,
+    # amide, ester; not an acid)
+    a = self.atoms
+    e = _atom_element(a[i])
+    if e == 'N': return True
+    if e != 'O': return False
+    i_c = _one_heavy_neighbour(a, self._heavy, i, a[i])
+    if i_c is None or _atom_element(a[i_c]) != 'C': return False
+    group = _acid_group_o(a, self._elements, self._heavy, self._h_on, i_c, i,
+      a[i])[0]
+    return self._in_multiple_bond(a[i_c]) and len(group) == 1
+
+  def _catechol_unit(self, i_o):
+    # the phenol O of the catechol of O i_o: their C are bonded (three O for
+    # a pyrogallol); i_o alone for a lone phenol
+    group, todo = set([i_o]), [i_o]
+    while todo:
+      c = self._phenol_c.get(todo.pop())
+      for i_c in self._heavy.get(c, []):
+        for j in self._phenol_o.get(i_c, []):
+          if j not in group:
+            group.add(j)
+            todo.append(j)
+    return frozenset(group)
+
+  def _on_site(self, contacts, site):
+    # whether one of contacts is on the metal site (its contacts: one per
+    # alternate conformation and image of the metal)
+    for c in contacts:
+      for d in site.contacts:
+        if (c.i_metal == d.i_metal and
+            (c.image - d.image).length() < METAL_SITE_IMAGE_DISTANCE):
+          return True
+    return False
+
+  def _count_catechols(self, covered, site, h):
+    # the number of populated catechols with a covered O-H on the metal
+    # site in one conformer of the H h (the largest, for an H in all)
+    a = self.atoms
+    by_altloc = {}
+    for u in covered:
+      if a[u.i_x].occ <= 0 or not _compatible(a[u.i_h], h): continue
+      if not self._on_site(u.contacts, site): continue
+      catechol = self._catechol_unit(u.i_x)
+      if len(catechol) > 1:
+        by_altloc.setdefault(a[u.i_h].parent().altloc, set()).add(catechol)
+    in_all = by_altloc.pop('', set())
+    result = len(in_all)
+    for catechols in by_altloc.values():
+      result = max(result, len(in_all | catechols))
+    return result
+
+  def _fe3(self, covered, site, h):
+    # whether the model shows the metal site to be Fe(III): the Fe has a
+    # charge of 3+ in each of its alternate conformations, or two or more
+    # catechols are on it; not where it has a charge of 2+ or the residue
+    # name FE2 in one of them
+    a = self.atoms
+    charged = True
+    for i in set(c.i_metal for c in site.contacts):
+      m = a[i]
+      if _atom_element(m) != 'FE': return False
+      if m.charge_as_int() == 2 or m.parent().resname.strip() == 'FE2':
+        return False
+      if m.charge_as_int() != 3: charged = False
+    return charged or self._count_catechols(covered, site, h) >= 2
+
+  def _catechols(self):
+    # two covered O-H of one catechol on one site of a metal of
+    # CATECHOL_MONOANION_METALS: the H on the longer bond becomes unresolved,
+    # unless every metal site the two O share is an Fe that _fe3() takes as
+    # Fe(III). The H of a catechol O past the window (_far) becomes
+    # unresolved when every metal site with a covered O-H that the O is on
+    # is such an Fe
+    covered = [s for s in self.h_sites if s.verdict == self.covered]
+    for s in covered:
+      for t in covered:
+        if t is s or s.verdict != self.covered or t.verdict != self.covered:
+          continue
+        c_s = self._phenol_c.get(s.i_x)
+        if c_s is None or self._phenol_c.get(t.i_x) not in self._heavy.get(
+            c_s, []):
+          continue
+        if not _compatible(self.atoms[s.i_h], self.atoms[t.i_h]): continue
+        shared = None
+        for cs in s.contacts:
+          for ct in t.contacts:
+            if (shared is None and cs.i_metal == ct.i_metal and
+                (cs.image - ct.image).length() < METAL_SITE_IMAGE_DISTANCE):
+              shared = (cs, ct)
+        if shared is None: continue
+        cs, ct = shared
+        if (_atom_element(self.atoms[cs.i_metal]) not in
+            CATECHOL_MONOANION_METALS):
+          continue
+        fe3 = True
+        for site in s.sites:
+          if self._on_site(t.contacts, site) and not self._fe3(covered, site,
+              self.atoms[s.i_h]):
+            fe3 = False
+        if fe3: continue
+        near, far = s, t
+        if (ct.distance, t.i_x) < (cs.distance, s.i_x): near, far = t, s
+        far.verdict, far.reason = 'unresolved', 'catechol'
+        far.i_metal, far.partner, far.near = cs.i_metal, near.i_x, near
+    for f in self.h_sites:
+      if f.verdict != 'not counted': continue
+      h = self.atoms[f.i_h]
+      on, fe3 = [], True
+      for c in self._far.get(f.i_h, []):
+        if not _compatible(self.atoms[c.i_metal], h): continue
+        for u in covered:
+          for site in u.sites:
+            if not self._on_site([c], site): continue
+            on.append(c)
+            if not self._fe3(covered, site, h): fe3 = False
+      if on and fe3:
+        f.verdict, f.reason = 'unresolved', 'catechol O past the window'
+        f.i_metal, f.contacts = on[0].i_metal, [on[0]]
+
+  def prefer_kept(self, kept):
+    '''
+    Of a catechol pair, an H that stays anyway is the one kept and the other
+    is covered; an H on a catechol O past the window that stays anyway is
+    not counted (metal_h_sites.prefer_kept()).
+    '''
+    for far in [s for s in self.h_sites if s.reason == 'catechol']:
+      if kept(far) or not kept(far.near): continue
+      far.verdict, far.reason = self.covered, ''
+    for site in self.h_sites:
+      if site.reason == 'catechol O past the window' and kept(site):
+        site.verdict, site.reason, site.contacts = 'not counted', '', []
+
+  def unresolved_message(self, site):
+    a = self.atoms
+    if site.reason == 'catechol O past the window':
+      h, c = a[site.i_h], site.contacts[0]
+      return ('%s: %s of a catechol is %.2f A from %s, too far to count as '
+        'bound; the Fe is taken as Fe(III), on which a catechol is a '
+        'dianion. %s was added using the default phenol state; review this '
+        'site.' % (
+        _atom_label(h), a[site.i_x].name.strip(), c.distance,
+        _atom_label(a[c.i_metal]), h.name.strip()))
+    if site.reason != 'catechol':
+      return metal_h_sites.unresolved_message(self, site)
+    h, x, other = a[site.i_h], a[site.i_x], a[site.partner]
+    return ('%s: %s and %s of one catechol are both on %s; %s, nearer, lost '
+      'its H and %s was added: a monoanion, as on Fe(II), Mn(II) or Mg (on '
+      'Fe(III) a dianion); review this site.' % (_atom_label(h),
+      x.name.strip(), other.name.strip(), _atom_label(a[site.i_metal]),
+      other.name.strip(), h.name.strip()))
+
+  def _in_multiple_bond(self, a):
+    return a.name.strip() in _unsaturated_atoms(a.parent().resname,
+      self._mon_lib_srv, self._unsaturated)
+
+  def _candidates(self, atoms, elements, heavy, h_on):
+    candidates = []
+    for i_o, hs in h_on.items():
+      if elements[i_o] != 'O': continue
+      for i_h in hs:
+        h = atoms[i_h]
+        i_x = _one_heavy_neighbour(atoms, heavy, i_o, h)
+        if i_x is None: continue
+        x = atoms[i_x]
+        phenol = False
+        if elements[i_x] == 'C':
+          phenol = (self._in_multiple_bond(x) and
+            not _oxoacid_centre(atoms, elements, heavy, h_on, i_x, i_o, h))
+          if phenol:
+            self._phenol_c[i_o] = i_x
+            self._phenol_o.setdefault(i_x, set()).add(i_o)
+        elif elements[i_x] == 'N':
+          phenol = self._in_multiple_bond(x)
+          for j in heavy.get(i_x, []):
+            if (j != i_o and _compatible(atoms[j], h) and
+                self._in_multiple_bond(atoms[j])):
+              phenol = True
+        if phenol:
+          candidates.append((i_o, i_h, True))
+    self._elements, self._heavy, self._h_on = elements, heavy, h_on
+    for i_o in self._phenol_c:
+      if len(self._catechol_unit(i_o)) > 1: self._catechol_o.add(i_o)
+    return candidates
+
+class alkoxide_metal_sites(metal_h_sites):
+  '''
+  Alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+  Alcohol: an O with exactly one non-metal heavy neighbour (counted by
+  residue and atom name), a C in no double, triple, aromatic or delocalized
+  bond (_unsaturated_atoms()), in the bond restraints of the H site's
+  conformer, carrying that H. Covered: alkoxide. Metals:
+  ALKOXIDE_METAL_ELEMENTS, within ALKOXIDE_METAL_WINDOW. Contacts and verdicts
+  as in metal_h_sites.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The processed model.
+  crystal_symmetry : cctbx.crystal.symmetry, optional
+    The symmetry of the contacts; None: no symmetry.
+  '''
+  metals = ALKOXIDE_METAL_ELEMENTS
+  window = ALKOXIDE_METAL_WINDOW
+  covered = 'alkoxide'
+  state = 'alcohol'
+
+  def __init__(self, model, crystal_symmetry=None):
+    self._mon_lib_srv = model.get_mon_lib_srv()
+    self._unsaturated = {}
+    metal_h_sites.__init__(self, model, crystal_symmetry)
+
+  def _candidates(self, atoms, elements, heavy, h_on):
+    candidates = []
+    for i_o, hs in h_on.items():
+      if elements[i_o] != 'O': continue
+      for i_h in hs:
+        i_c = _one_heavy_neighbour(atoms, heavy, i_o, atoms[i_h])
+        if i_c is None or elements[i_c] != 'C': continue
+        c = atoms[i_c]
+        if c.name.strip() not in _unsaturated_atoms(c.parent().resname,
+            self._mon_lib_srv, self._unsaturated):
+          candidates.append((i_o, i_h, True))
+    return candidates
+
+class bridging_metal_sites(metal_h_sites):
+  '''
+  O-H bridging two metals.
+
+  An O with exactly one non-metal heavy neighbour (counted by residue and
+  atom name), an N or a C that is no acid centre (_oxoacid_centre()), in the
+  bond restraints of the H site's conformer, carrying that H (alcohols,
+  phenols, N-OH). Two metal sites must coexist (one has a blank altloc, or
+  they share one); a pair covers its less covered site, counted over the
+  conformers of the other (blank: all), the verdict is from the best pair,
+  and an O with no such pair is not counted. Covered: deprotonated.
+  Metals: AMINE_METAL_ELEMENTS (NH_METAL_ELEMENTS and Mg: two Mg share the
+  enolate O of HIV integrase inhibitors), Mg not for an alcohol (C in no
+  multiple bond, _unsaturated_atoms()); never Ca or the alkali metals.
+  Window: ACID_METAL_WINDOW for a phenol, enol or N-OH, THIOL_METAL_WINDOW
+  for an alcohol. Contacts and verdicts as in metal_h_sites.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The processed model.
+  crystal_symmetry : cctbx.crystal.symmetry, optional
+    The symmetry of the contacts; None: no symmetry.
+  '''
+  metals = AMINE_METAL_ELEMENTS
+  covered = 'deprotonated'
+  state = 'hydroxyl'
+
+  def __init__(self, model, crystal_symmetry=None):
+    self._mon_lib_srv = model.get_mon_lib_srv()
+    self._unsaturated = {}
+    # the O of alcohols among the candidates
+    self._alcohol_o = set()
+    metal_h_sites.__init__(self, model, crystal_symmetry)
+
+  def _candidates(self, atoms, elements, heavy, h_on):
+    candidates = []
+    for i_o, hs in h_on.items():
+      if elements[i_o] != 'O': continue
+      for i_h in hs:
+        h = atoms[i_h]
+        i_x = _one_heavy_neighbour(atoms, heavy, i_o, h)
+        if i_x is None: continue
+        if elements[i_x] == 'N' or (elements[i_x] == 'C' and
+            not _oxoacid_centre(atoms, elements, heavy, h_on, i_x, i_o, h)):
+          candidates.append((i_o, i_h, True))
+          x = atoms[i_x]
+          if elements[i_x] == 'C' and x.name.strip() not in _unsaturated_atoms(
+              x.parent().resname, self._mon_lib_srv, self._unsaturated):
+            self._alcohol_o.add(i_o)
+    return candidates
+
+  def _window(self, i_x):
+    if i_x in self._alcohol_o: return THIOL_METAL_WINDOW
+    return ACID_METAL_WINDOW
+
+  def _coverage(self, sites):
+    # Mg counts for a phenol, enol or N-OH, not for an alcohol; each site of
+    # a pair counts its occupancy in the conformers of the other
+    if sites[0].contacts[0].i_x in self._alcohol_o:
+      sites = [s for s in sites
+               if _atom_element(self.atoms[s.contacts[0].i_metal]) != 'MG']
+    best = None
+    for k, s in enumerate(sites):
+      for t in sites[:k]:
+        if not ('' in s.occ or '' in t.occ or set(s.occ) & set(t.occ)):
+          continue
+        pair = None
+        for u, v in ((s, t), (t, s)):
+          occ = sum(o for alt, o in u.occ.items()
+                    if alt == '' or '' in v.occ or alt in v.occ)
+          entry = (occ, min(c.i_metal for c in u.contacts))
+          if pair is None or entry < pair:
+            pair = entry
+        if best is None or pair > best:
+          best = pair
+    return best
+
 def residue_is_amino_acid(resname, mon_lib_srv):
   '''
   The residue-name classes (common or modified amino acid); for other names
@@ -1663,9 +2350,20 @@ def residue_is_amino_acid(resname, mon_lib_srv):
 
 class metal_nh_sites(metal_h_sites):
   '''
-  N-H bound to metals (A5): backbone amide N with a preceding residue and
-  thymine/uracil N3 are judged (covered: deprotonated); other N with H, not
-  His ring N, are reported only. Metals: NH_METAL_ELEMENTS. Each H is
+  N-H bound to metals (A5): backbone amide N with a preceding residue,
+  thymine/uracil N3, sulfonamide N, azolium N and lactam N are judged
+  (covered: deprotonated). Deprotonation takes one H per conformer, the last
+  in atom order or, when that one stays anyway, another of that N
+  (prefer_kept()), and only off an N that carries all its H (three less its
+  heavy neighbours): a primary sulfonamide keeps one (R-SO2-NH-), and an N
+  that already lost its H is reported only. The N-H of an azole that another
+  N of its ring could carry (is_azole_n()) is unresolved: the other
+  tautomer, or an anion. Other N with H, not His ring N, are reported only.
+  Metals: NH_METAL_ELEMENTS; sulfonamide N, lactam N and thymine/uracil N3
+  count within ACID_METAL_WINDOW (in small-molecule structures 1 of 528
+  sulfonamide N and 1 of 931 ring N next to a C=O that close to a metal
+  carry all their H), but past THIOL_METAL_WINDOW not a metal within that
+  window of an O on a neighbour of the N: it is bound to the O. Each H is
   classified with the heavy neighbours of its own conformer.
   '''
   metals = NH_METAL_ELEMENTS
@@ -1675,7 +2373,54 @@ class metal_nh_sites(metal_h_sites):
   def __init__(self, model, crystal_symmetry=None):
     self._mon_lib_srv = model.get_mon_lib_srv()
     self._amino_acid = {}
+    self._unsaturated = {}
+    self._positive = {}
+    # the N that count within ACID_METAL_WINDOW
+    self._acid_window_n = set()
+    # the H of the candidates of class 'azole'
+    self._azole_h = set()
     metal_h_sites.__init__(self, model, crystal_symmetry)
+    for site in self.h_sites:
+      if site.i_h in self._azole_h and site.verdict == self.covered:
+        site.verdict, site.reason = 'unresolved', 'tautomer'
+
+  def _window(self, i_x):
+    if i_x in self._acid_window_n: return ACID_METAL_WINDOW
+    return self.window
+
+  def _site_contacts(self, i_x, i_h, by_x):
+    # past THIOL_METAL_WINDOW a metal does not count for the N when it lies
+    # within that window of a populated O on a heavy neighbour of the N (a
+    # carbonyl or sulfonyl O): it is bound to that O
+    contacts = metal_h_sites._site_contacts(self, i_x, i_h, by_x)
+    if i_x not in self._acid_window_n: return contacts
+    a = self.atoms
+    r_n, r_o = _covalent_radius('N'), _covalent_radius('O')
+    result = []
+    for c in contacts:
+      r_m = _covalent_radius(_atom_element(a[c.i_metal]))
+      on_o = False
+      if c.distance > r_n + r_m + self.window[1]:
+        for j in self._heavy.get(i_x, []):
+          for k in self._heavy.get(j, []):
+            if (_atom_element(a[k]) == 'O' and a[k].occ > 0 and
+                _compatible(a[k], a[i_h]) and
+                (c.image - matrix.col(a[k].xyz)).length() <=
+                r_o + r_m + self.window[1]):
+              on_o = True
+      if not on_o: result.append(c)
+    return result
+
+  def unresolved_message(self, site):
+    if site.reason != 'tautomer':
+      return metal_h_sites.unresolved_message(self, site)
+    a = self.atoms
+    h, x = a[site.i_h], a[site.i_x]
+    return ('%s: %s is bound to %s and carries the only N-H of its ring; the '
+      'H belongs on another N of the ring (the other tautomer), or the ring '
+      'is an anion. %s was added using the default %s state; review this '
+      'site.' % (_atom_label(h), x.name.strip(), _atom_label(a[site.i_metal]),
+      h.name.strip(), self.state))
 
   def is_amino_acid(self, resname):
     # residue_is_amino_acid(), cached per name
@@ -1691,13 +2436,170 @@ class metal_nh_sites(metal_h_sites):
     return [atoms[j].occ for j in heavy.get(i_x, [])
             if atoms[j].parent().altloc == alt]
 
-  def n_class(self, atoms, heavy, i_n, i_h):
+  def is_azolium_n(self, atoms, heavy, h_on, i_n, h):
     '''
-    The class of the N-H site (N i_n, H i_h): 'amide' (a peptide bond: N and
-    the other residue amino acids, N bonded to the CA of its own residue and
-    to the atom C of the other; no observed O needed), 'N3' (thymine/uracil
-    N3), 'his' (His ring N, left to the Optimizer) or 'other'. Neighbours:
-    only those compatible with the H's conformer.
+    Tell whether an N that carries H is an azolium N.
+
+    Azolium N: in a double, triple, aromatic or delocalized bond
+    (_unsaturated_atoms()), with two heavy neighbours joined by a path of at
+    most four bonds that avoids it (a ring of up to six atoms), all in the
+    conformer of the H; the ring has an N, this one included, with a positive
+    formal charge in the restraint dictionary (_positive_atoms()), or it is
+    five-membered and another of its N carries H.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+      The atoms of the model.
+    heavy : dict
+      The non-metal heavy neighbours (bond restraints) of each atom, i_seq to
+      list of i_seq.
+    h_on : dict
+      The H on each atom, i_seq to list of i_seq.
+    i_n : int
+      The i_seq of the N.
+    h : iotbx.pdb.hierarchy.atom
+      An H on the N; only atoms in its conformer count.
+
+    Returns
+    -------
+    bool
+    '''
+    n = atoms[i_n]
+    if n.name.strip() not in _unsaturated_atoms(n.parent().resname,
+        self._mon_lib_srv, self._unsaturated): return False
+    for ring in self._rings(atoms, heavy, i_n, h):
+      for k in [i_n] + ring:
+        if _atom_element(atoms[k]) != 'N': continue
+        if atoms[k].name.strip() in _positive_atoms(
+            atoms[k].parent().resname, self._mon_lib_srv, self._positive):
+          return True
+        if k == i_n or len(ring) != 4: continue
+        for l in h_on.get(k, []):
+          if _compatible(atoms[l], h): return True
+    return False
+
+  def is_lactam_n(self, atoms, heavy, h_on, i_n, h):
+    '''
+    Tell whether an N that carries H is a lactam or imide N.
+
+    Lactam N: in a ring of up to six atoms (its two heavy neighbours joined
+    by a path of at most four bonds that avoids it), one of the two a
+    C with an O that has no other heavy neighbour and no H, all in the
+    conformer of the H. The C and the O are in a double, aromatic or
+    delocalized bond of the dictionary (_unsaturated_atoms()): an ether O
+    whose other neighbour is missing from the model is no carbonyl O. In
+    small-molecule structures 1 of 931 ring N next to a C=O within
+    ACID_METAL_WINDOW of a metal carries an H.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+      The atoms of the model.
+    heavy : dict
+      The non-metal heavy neighbours (bond restraints) of each atom, i_seq to
+      list of i_seq.
+    h_on : dict
+      The H on each atom, i_seq to list of i_seq.
+    i_n : int
+      The i_seq of the N.
+    h : iotbx.pdb.hierarchy.atom
+      An H on the N; only atoms in its conformer count.
+
+    Returns
+    -------
+    bool
+    '''
+    if not self._rings(atoms, heavy, i_n, h): return False
+    for j in heavy.get(i_n, []):
+      if _atom_element(atoms[j]) != 'C' or not _compatible(atoms[j], h):
+        continue
+      for k in heavy.get(j, []):
+        if _atom_element(atoms[k]) != 'O' or not _compatible(atoms[k], h):
+          continue
+        if any(_compatible(atoms[l], h) for l in h_on.get(k, [])): continue
+        if len(set(_residue_atom(atoms[l]) for l in heavy.get(k, []))) != 1:
+          continue
+        unsaturated = True
+        for a in (atoms[j], atoms[k]):
+          if a.name.strip() not in _unsaturated_atoms(a.parent().resname,
+              self._mon_lib_srv, self._unsaturated):
+            unsaturated = False
+        if unsaturated: return True
+    return False
+
+  def is_azole_n(self, atoms, heavy, h_on, i_n, h):
+    '''
+    Tell whether the H of an azole N could sit on another N of its ring.
+
+    Such an N (the other tautomer exists): in a double, triple, aromatic or
+    delocalized bond (_unsaturated_atoms()), in a five-membered ring with
+    another N that carries no H and has two heavy neighbours, all in the
+    conformer of the H. No lactam or azolium N (is_lactam_n(),
+    is_azolium_n()), which are asked first.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+      The atoms of the model.
+    heavy : dict
+      The non-metal heavy neighbours (bond restraints) of each atom, i_seq to
+      list of i_seq.
+    h_on : dict
+      The H on each atom, i_seq to list of i_seq.
+    i_n : int
+      The i_seq of the N.
+    h : iotbx.pdb.hierarchy.atom
+      An H on the N; only atoms in its conformer count.
+
+    Returns
+    -------
+    bool
+    '''
+    n = atoms[i_n]
+    if n.name.strip() not in _unsaturated_atoms(n.parent().resname,
+        self._mon_lib_srv, self._unsaturated): return False
+    for ring in self._rings(atoms, heavy, i_n, h):
+      if len(ring) != 4: continue
+      for k in ring:
+        if _atom_element(atoms[k]) != 'N': continue
+        if any(_compatible(atoms[l], h) for l in h_on.get(k, [])): continue
+        nb = set(_residue_atom(atoms[j]) for j in heavy.get(k, [])
+                 if _compatible(atoms[j], h))
+        if len(nb) == 2: return True
+    return False
+
+  def _rings(self, atoms, heavy, i_n, h):
+    # the rings of up to six atoms through the N i_n in the conformer of
+    # the H h, each as its other atoms from one heavy neighbour of the N to
+    # the other; none unless the N has two heavy neighbours
+    nb = {}
+    for j in heavy.get(i_n, []):
+      if _compatible(atoms[j], h): nb[_residue_atom(atoms[j])] = j
+    if len(nb) != 2: return []
+    start, end = list(nb.values())
+    rings, paths = [], [[start]]
+    while paths:
+      path = paths.pop()
+      if path[-1] == end:
+        rings.append(path)
+        continue
+      if len(path) == 5: continue
+      for k in heavy.get(path[-1], []):
+        if k != i_n and k not in path and _compatible(atoms[k], h):
+          paths.append(path + [k])
+    return rings
+
+  def n_class(self, atoms, heavy, h_on, i_n, i_h):
+    '''
+    The class of the N-H site (N i_n, H i_h), the first that fits of: 'his'
+    (His ring N, left to the Optimizer), 'N3' (thymine/uracil N3),
+    'sulfonamide' (N bonded to an S that has two O bonded to nothing else),
+    'lactam' (is_lactam_n()), 'azolium' (is_azolium_n()), 'azole'
+    (is_azole_n()), 'amide' (a peptide bond: N and the other residue amino
+    acids, N bonded to the CA of its own residue and to the atom C of the
+    other; no observed O needed) or 'other'. Neighbours: only those
+    compatible with the H's conformer.
     '''
     n, h = atoms[i_n], atoms[i_h]
     ag = n.parent()
@@ -1706,6 +2608,22 @@ class metal_nh_sites(metal_h_sites):
       return 'his'
     if name == 'N3' and resname in THYMINE_URACIL:
       return 'N3'
+    for j in heavy.get(i_n, []):
+      if _atom_element(atoms[j]) != 'S' or not _compatible(atoms[j], h):
+        continue
+      terminal_o = set()
+      for k in heavy.get(j, []):
+        if _atom_element(atoms[k]) != 'O': continue
+        if len(set(_residue_atom(atoms[l]) for l in heavy.get(k, []))) == 1:
+          terminal_o.add(_residue_atom(atoms[k]))
+      if len(terminal_o) >= 2:
+        return 'sulfonamide'
+    if self.is_lactam_n(atoms, heavy, h_on, i_n, h):
+      return 'lactam'
+    if self.is_azolium_n(atoms, heavy, h_on, i_n, h):
+      return 'azolium'
+    if self.is_azole_n(atoms, heavy, h_on, i_n, h):
+      return 'azole'
     if name != 'N' or not self.is_amino_acid(resname):
       return 'other'
     own = ag.parent().memory_id()
@@ -1724,12 +2642,66 @@ class metal_nh_sites(metal_h_sites):
     for i_n, hs in h_on.items():
       if elements[i_n] != 'N': continue
       for i_h in hs:
-        kind = self.n_class(atoms, heavy, i_n, i_h)
+        kind = self.n_class(atoms, heavy, h_on, i_n, i_h)
         if kind == 'his': continue
-        candidates.append((i_n, i_h, kind in ('amide', 'N3')))
+        if kind in ('sulfonamide', 'lactam', 'N3'):
+          self._acid_window_n.add(i_n)
+        judged = kind in ('amide', 'N3', 'sulfonamide', 'azolium', 'lactam',
+                          'azole')
+        if kind == 'azole': self._azole_h.add(i_h)
+        if judged:
+          # deprotonation takes one H, the last of the conformer unless
+          # prefer_kept() moves the verdict, off an N that carries all its H:
+          # three less its heavy neighbours
+          h = atoms[i_h]
+          same = [j for j in hs if _compatible(atoms[j], h)]
+          nb = set(_residue_atom(atoms[k]) for k in heavy.get(i_n, [])
+                   if _compatible(atoms[k], h))
+          judged = i_h == max(same) and len(same) == 3 - len(nb)
+        candidates.append((i_n, i_h, judged))
+    self._heavy = heavy
     return candidates
 
+  def prefer_kept(self, kept):
+    '''
+    The H an N loses is one that does not stay anyway: the verdict of an H
+    that stays moves to another H of that N in its conformer, reported until
+    then; an azole N-H (is_azole_n()) that stays is reported only
+    (metal_h_sites.prefer_kept()).
+    '''
+    for site in self.h_sites:
+      if site.verdict == 'not counted' or not kept(site): continue
+      h = self.atoms[site.i_h]
+      for other in self.reported:
+        if (other.i_x == site.i_x and not kept(other) and
+            _compatible(self.atoms[other.i_h], h)):
+          site.i_h, other.i_h = other.i_h, site.i_h
+          break
+    # an azole N-H that stays anyway is reported only
+    for site in [s for s in self.h_sites if s.i_h in self._azole_h]:
+      if site.verdict == 'not counted' or not kept(site): continue
+      self.h_sites.remove(site)
+      self.reported.append(group_args(i_h = site.i_h, i_x = site.i_x,
+        contacts = site.contacts))
+
 PRIMARY_AMINE = 'primary amine'
+
+def _positive_atoms(resname, mon_lib_srv, cache):
+  '''
+  Names of the atoms with a positive formal charge in the restraint
+  dictionary.
+  '''
+  resname = resname.strip()
+  if resname in cache: return cache[resname]
+  names = set()
+  try: cc = mon_lib_srv.get_comp_comp_id_direct(resname)
+  except Exception: cc = None
+  if cc is not None:
+    for a in cc.atom_list:
+      charge = a.formal_charge()
+      if charge is not None and charge > 0: names.add(a.atom_id.strip())
+  cache[resname] = names
+  return names
 
 def _unsaturated_atoms(resname, mon_lib_srv, cache):
   '''
@@ -1938,9 +2910,9 @@ class metal_amine_sites(metal_h_sites):
   aromatic or delocalized bond (amide, amidine, guanidinium, aromatic amine,
   enamine). Each H on it is judged (covered: NH2). amine[i_h]: the branch
   that decided (PRIMARY_AMINE or the reason it is not one) and the heavy
-  neighbour i_c (None unless it is one atom). Metals: NH_METAL_ELEMENTS.
+  neighbour i_c (None unless it is one atom). Metals: AMINE_METAL_ELEMENTS.
   '''
-  metals = NH_METAL_ELEMENTS
+  metals = AMINE_METAL_ELEMENTS
   covered = 'NH2'
   state = 'NH3+'
 
@@ -1957,8 +2929,7 @@ class metal_amine_sites(metal_h_sites):
   def amine_class(self, atoms, heavy, i_n, i_h):
     n, h = atoms[i_n], atoms[i_h]
     nb = sorted(set(j for j in heavy.get(i_n, []) if _compatible(atoms[j], h)))
-    names = set((atoms[j].parent().parent().memory_id(), atoms[j].name)
-                for j in nb)
+    names = set(_residue_atom(atoms[j]) for j in nb)
     if len(names) != 1:
       return group_args(branch='%d heavy neighbours' % len(names), i_c=None)
     if i_n in self._planar:
@@ -2036,7 +3007,7 @@ def protect_supplied_metal_amines(model, crystal_symmetry=None,
   approach=optimize with metal_bound_amines_as_nh2 (placement is not run):
   a primary amine that its dictionary makes NH3+ but that carries two H, or
   a neutral NH2 in riding H's pyramidal scope (neutral_metal_nh2()), with
-  two H, with a metal of NH_METAL_ELEMENTS in the window (any occupancy,
+  two H, with a metal of AMINE_METAL_ELEMENTS in the window (any occupancy,
   alternates, symmetry), keeps both H where they are. They are taken out of
   the riding H manager before its first idealization; all other H keep
   their parameterization, as the Optimizer would build it. The H counts are
@@ -2050,7 +3021,7 @@ def protect_supplied_metal_amines(model, crystal_symmetry=None,
     those partly preserved)
   '''
   elements = model.get_hierarchy().atoms().extract_element()
-  if not any(e.strip().upper() in NH_METAL_ELEMENTS for e in elements):
+  if not any(e.strip().upper() in AMINE_METAL_ELEMENTS for e in elements):
     return [], []
   sites = metal_amine_sites(model, crystal_symmetry)
   in_window = {}
@@ -2205,6 +3176,127 @@ def metal_selenol_text(not_placed=(), unresolved=(), supplied=(), hint=None):
       SELENOL_H_SUPPLIED_NOTE),
     not_placed, unresolved, supplied, hint)
 
+def metal_acid_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  Write the report of acids bound to metals.
+
+  Sites: acid_metal_sites.
+
+  Parameters
+  ----------
+  not_placed : sequence of (str, str)
+    The H not placed, (label, contacts).
+  unresolved : sequence of str
+    The messages of the unresolved sites.
+  supplied : sequence of (str, str, str)
+    The supplied H kept (supplied_metal_h()), (label, contacts,
+    connectivity).
+  hint : str, optional
+    How to drop the supplied H.
+
+  Returns
+  -------
+  str
+    The report; '' if there is nothing to report.
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_ACID_NOT_PLACED,
+    unresolved = 'Acid H placed at metal sites with unresolved protonation',
+    supplied = f'Supplied acid H at metal sites: {ACID_H_SUPPLIED_NOTE}'),
+    not_placed, unresolved, supplied, hint)
+
+def metal_phenol_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  Write the report of phenols, enols and N-OH bound to metals.
+
+  Sites: phenol_metal_sites.
+
+  Parameters
+  ----------
+  not_placed : sequence of (str, str)
+    The H not placed, (label, contacts).
+  unresolved : sequence of str
+    The messages of the unresolved sites.
+  supplied : sequence of (str, str, str)
+    The supplied H kept (supplied_metal_h()), (label, contacts,
+    connectivity).
+  hint : str, optional
+    How to drop the supplied H.
+
+  Returns
+  -------
+  str
+    The report; '' if there is nothing to report.
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_PHENOL_NOT_PLACED,
+    unresolved = ('Phenol, enol or N-OH H placed at metal sites with '
+      'unresolved protonation'),
+    supplied = ('Supplied phenol, enol or N-OH H at metal sites: '
+      f'{PHENOL_H_SUPPLIED_NOTE}')),
+    not_placed, unresolved, supplied, hint)
+
+def metal_alkoxide_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  Write the report of alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+  Sites: alkoxide_metal_sites.
+
+  Parameters
+  ----------
+  not_placed : sequence of (str, str)
+    The H not placed, (label, contacts).
+  unresolved : sequence of str
+    The messages of the unresolved sites.
+  supplied : sequence of (str, str, str)
+    The supplied H kept (supplied_metal_h()), (label, contacts,
+    connectivity).
+  hint : str, optional
+    How to drop the supplied H.
+
+  Returns
+  -------
+  str
+    The report; '' if there is nothing to report.
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_ALKOXIDE_NOT_PLACED,
+    unresolved = 'Alcohol H placed at metal sites with unresolved protonation',
+    supplied = ('Supplied alcohol H at metal sites: '
+      f'{ALKOXIDE_H_SUPPLIED_NOTE}')),
+    not_placed, unresolved, supplied, hint)
+
+def metal_bridging_text(not_placed=(), unresolved=(), supplied=(), hint=None):
+  '''
+  Write the report of O-H bridging two metals.
+
+  Sites: bridging_metal_sites.
+
+  Parameters
+  ----------
+  not_placed : sequence of (str, str)
+    The H not placed, (label, contacts).
+  unresolved : sequence of str
+    The messages of the unresolved sites.
+  supplied : sequence of (str, str, str)
+    The supplied H kept (supplied_metal_h()), (label, contacts,
+    connectivity).
+  hint : str, optional
+    How to drop the supplied H.
+
+  Returns
+  -------
+  str
+    The report; '' if there is nothing to report.
+  '''
+  return _metal_h_text(group_args(
+    not_placed = METAL_BRIDGING_NOT_PLACED,
+    unresolved = 'Hydroxyl H placed at bridging metal sites with unresolved '
+      'protonation',
+    supplied = ('Supplied hydroxyl H at bridging metal sites: '
+      f'{BRIDGING_H_SUPPLIED_NOTE}')),
+    not_placed, unresolved, supplied, hint)
+
 def metal_nh_text(not_placed=(), unresolved=(), supplied=(), reported=(),
                   hint=None):
   '''
@@ -2279,10 +3371,18 @@ METAL_THIOL_NOT_PLACED = ('Thiol H not placed: the S is bound to a metal, '
   'taken as thiolate')
 METAL_SELENOL_NOT_PLACED = ('Selenol H not placed: the Se is bound to a '
   'metal, taken as selenolate')
-METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N or thymine/uracil '
-  'N3 bound to a metal, taken as deprotonated')
+METAL_ACID_NOT_PLACED = ('Acid H not placed: the acid is bound to a metal, '
+  'taken as deprotonated')
+METAL_BRIDGING_NOT_PLACED = ('Hydroxyl H not placed: the O bridges two '
+  'metals, taken as deprotonated')
+METAL_PHENOL_NOT_PLACED = ('Phenol, enol or N-OH H not placed: the O is bound '
+  'to a metal, taken as deprotonated')
+METAL_ALKOXIDE_NOT_PLACED = ('Alcohol H not placed: the O is bound to Ti, Zr, '
+  'Hf, V, Mo or W, taken as alkoxide')
+METAL_NH_NOT_PLACED = ('N-H not placed: backbone amide N, thymine/uracil N3, '
+  'sulfonamide, azolium or lactam N bound to a metal, taken as deprotonated')
 # a neutral NH2 (orient_metal_bound_neutral_nh2()) with a metal of
-# NH_METAL_ELEMENTS this close to N but outside the coordination window
+# AMINE_METAL_ELEMENTS this close to N but outside the coordination window
 # (metal_amine_sites) is turned with its lone pair at the metal too: an
 # orientation, both H kept (radical-SAM SAM/SAH N - Fe: 2.2-2.6 A)
 NEUTRAL_NH2_NEAR = 2.6
@@ -2360,9 +3460,21 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
   ('metal_selenolate', 'metal selenolate',
    'Selenol Se bound to a metal, taken as selenolate', None,
    METAL_SELENOL_NOT_PLACED),
+  ('metal_acid', 'metal-bound acid',
+   'Acid bound to a metal, taken as deprotonated', None,
+   METAL_ACID_NOT_PLACED),
+  ('metal_bridging', 'O bridging two metals',
+   'Hydroxyl O bridging two metals, taken as deprotonated', None,
+   METAL_BRIDGING_NOT_PLACED),
+  ('metal_phenolate', 'metal phenolate',
+   'Phenol, enol or N-OH O bound to a metal, taken as deprotonated', None,
+   METAL_PHENOL_NOT_PLACED),
+  ('metal_alkoxide', 'metal alkoxide',
+   'Alcohol O bound to Ti, Zr, Hf, V, Mo or W, taken as alkoxide', None,
+   METAL_ALKOXIDE_NOT_PLACED),
   ('metal_nh', 'metal-bound N',
-   'Backbone amide N or thymine/uracil N3 bound to a metal, taken as '
-   'deprotonated', None, METAL_NH_NOT_PLACED),
+   'Backbone amide N, thymine/uracil N3, sulfonamide, azolium or lactam N '
+   'bound to a metal, taken as deprotonated', None, METAL_NH_NOT_PLACED),
   ('metal_amine', 'metal-bound amine',
    'Metal-bound primary amine placed as NH2 (metal_bound_amines_as_nh2)',
    None, METAL_AMINE_CONVERTED),
@@ -3260,6 +4372,9 @@ PROTONATION_STATES = {
 # the heavy atom of each carried H
 PROTONATION_PARENTS = {('HIS', 'HD1'): 'ND1', ('HIS', 'HE2'): 'NE2',
   ('ASP', 'HD2'): 'OD2', ('GLU', 'HE2'): 'OE2'}
+# the O of the carboxyl group of Asp/Glu: a metal on either takes the acid H
+# away (acid_metal_sites)
+PROTONATION_CARBOXYL_O = {'ASP': ('OD1', 'OD2'), 'GLU': ('OE1', 'OE2')}
 
 def protonation_state_text(state, resname):
   '''"HE2 only", "protonated on OD2", ... for the report.'''
@@ -3428,7 +4543,7 @@ class place_hydrogens():
     only on the last nucleotide of a chain object, or of a free nucleotide
     heterogen (_na_chain_ends()); a free end at a chain break inside it gets
     none and is reported. 'all_unlinked_ends' or True
-    (qmready): every free end. Such an O is a hydroxyl in the model as
+    (phenix.qmready): every free end. Such an O is a hydroxyl in the model as
     given; this does not show whether a phosphate was present
     experimentally.
   n_terminal_charge : str
@@ -3469,6 +4584,9 @@ class place_hydrogens():
                metal_bound_amines_as_nh2 = False,
                protonation_states    = None):
     self.model                 = model
+    # True while _run() works on the model it built (see _select_model());
+    # a flag, so that no superseded model is kept alive
+    self._built_model          = False
     self.protonation_states    = dict(protonation_states or {})
     # residues with a state where a rule would have removed the H the state
     # carries, or whose protonated atom is at a metal: report lines
@@ -3554,8 +4672,25 @@ class place_hydrogens():
     self.site_labels_selenolate  = list()
     self.selenol_h_unresolved    = list()
     self.selenol_h_supplied_kept = list()
-    # the same for backbone amide N and T/U N3 bound to metals
-    # (metal_nh_sites), and the other N-H next to a metal, kept
+    # the same for acids bound to metals (acid_metal_sites)
+    self.site_labels_acid       = list()
+    self.acid_h_unresolved      = list()
+    self.acid_h_supplied_kept   = list()
+    # and for phenols bound to metals (phenol_metal_sites)
+    self.site_labels_phenolate  = list()
+    self.phenol_h_unresolved    = list()
+    self.phenol_h_supplied_kept = list()
+    # and for alcohols bound to metals (alkoxide_metal_sites)
+    self.site_labels_alkoxide     = list()
+    self.alkoxide_h_unresolved    = list()
+    self.alkoxide_h_supplied_kept = list()
+    # and for O-H bridging two metals (bridging_metal_sites)
+    self.site_labels_bridging     = list()
+    self.bridging_h_unresolved    = list()
+    self.bridging_h_supplied_kept = list()
+    # the same for backbone amide N, T/U N3, sulfonamide, azolium and lactam
+    # N bound to metals (metal_nh_sites), and the other N-H next to a metal,
+    # kept
     self.site_labels_metal_nh   = list()
     self.metal_nh_unresolved    = list()
     self.metal_nh_supplied_kept = list()
@@ -3648,7 +4783,11 @@ class place_hydrogens():
     '''
     Function that places H atoms
     '''
-    self._run()
+    try:
+      self._run()
+    finally:
+      # the model is the caller's from here on
+      self._built_model = False
     self._finish_metal_lists()
     if self.protonation_states:
       self._protonation_metal_conflicts()
@@ -3699,8 +4838,10 @@ class place_hydrogens():
     return [i for i in remove if i not in state_h]
 
   def _protonation_metal_conflicts(self):
-    # an atom that carries an H of a protonation state, within the metal
-    # window of metal_contact_pairs() (also across the input's symmetry)
+    # an atom that carries an H of a protonation state (for Asp/Glu, either
+    # O of the carboxyl group), within the metal window of
+    # metal_contact_pairs() (also across the input's symmetry):
+    # ACID_METAL_WINDOW for the Asp/Glu O, THIOL_METAL_WINDOW for the His N
     hierarchy = self.model.get_hierarchy()
     atoms = hierarchy.atoms()
     elements = [_atom_element(a) for a in atoms]
@@ -3710,23 +4851,33 @@ class place_hydrogens():
     parents = []
     for i in sorted(self._state_h_iseqs()):
       h = atoms[i]
-      name = PROTONATION_PARENTS.get((h.parent().resname.strip(),
-        'H' + h.name.strip()[1:]))
+      resname = h.parent().resname.strip()
+      name = PROTONATION_PARENTS.get((resname, 'H' + h.name.strip()[1:]))
       for ag in h.parent().parent().atom_groups():
-        x = ag.get_atom(name)
-        if x is not None and _compatible(x, h) and x.i_seq not in parents:
-          parents.append(x.i_seq)
+        for n in PROTONATION_CARBOXYL_O.get(resname, (name,)):
+          x = ag.get_atom(n)
+          if x is not None and _compatible(x, h) and x.i_seq not in parents:
+            parents.append(x.i_seq)
     if not parents: return
     model_index = {}
     for i_model, m in enumerate(hierarchy.models()):
       for a in m.atoms(): model_index[a.i_seq] = i_model
     uc = None
     if self._contact_cs is not None: uc = self._contact_cs.unit_cell()
-    for i_x, i_m, rt in metal_contact_pairs([a.xyz for a in atoms], elements,
-        parents, metals, self._contact_cs, model_index):
+    sites = [a.xyz for a in atoms]
+    acid_o = [i for i in parents if elements[i] == 'O']
+    other = [i for i in parents if elements[i] != 'O']
+    pairs = metal_contact_pairs(sites, elements, other, metals,
+      self._contact_cs, model_index)
+    acid_metals = [i for i in metals if elements[i] in ACID_METAL_ELEMENTS]
+    pairs += metal_contact_pairs(sites, elements, acid_o, acid_metals,
+      self._contact_cs, model_index, window=ACID_METAL_WINDOW)
+    pairs.sort(key=lambda p: parents.index(p[0]))
+    for i_x, i_m, rt in pairs:
       x, m = atoms[i_x], atoms[i_m]
-      # one conformer: a metal of another altloc is not there
-      if not _compatible(x, m): continue
+      # one conformer: a metal of another altloc is not there, nor one at
+      # occupancy 0
+      if not _compatible(x, m) or m.occ <= 0: continue
       conformer = x.parent().altloc or m.parent().altloc
       xyz = matrix.col(m.xyz)
       if not rt.is_unit_mx():
@@ -3826,6 +4977,8 @@ class place_hydrogens():
       crystal_symmetry  = self.model.crystal_symmetry(),
       restraint_objects = ro,
       log               = null_out())
+    # built here: _select_model() may release its restraints early
+    self._built_model = True
     # plain_pairs_radius: that table is for ADP restraints only and ignores
     # model boundaries
     self.model.process(pdb_interpretation_params=p,
@@ -3846,6 +4999,10 @@ class place_hydrogens():
     # re-interpretation.
     self.remove_auto_restraint_objects()
     self.exclude_H_on_metal_thiolates()
+    self.exclude_H_on_metal_acids()
+    self.exclude_H_on_metal_bridges()
+    self.exclude_H_on_metal_phenolates()
+    self.exclude_H_on_metal_alkoxides()
     self.exclude_H_on_metal_bound_N()
     if self.metal_bound_amines_as_nh2:
       self.convert_metal_bound_amines()
@@ -3950,6 +5107,9 @@ class place_hydrogens():
         else: continue
         bonds.setdefault(i, []).append(j)
         bonds.setdefault(j, []).append(i)
+      # not kept into the link stage: they hold the geometry of a model that
+      # _select_model() replaces
+      del grm, bps, asu
       tertiary = self.h_on_tertiary_amide_n(bonds, atoms, elements)
       def _heavy_neighbors(iseq):
         return [m for m in set(bonds.get(iseq, [])) if elements[m] not in ('H','D')]
@@ -4021,7 +5181,7 @@ class place_hydrogens():
         self.residues_missing_neighbor.append(resid)
     self._record_lone_h(sel_h_not_in_para & sel_lone_H)
     if not sel_h_not_in_para.all_eq(False):
-      self.model = self.model.select(~sel_h_not_in_para)
+      self._select_model(~sel_h_not_in_para)
     self.time_remove_H_nopara = round(time.time()-t0, 2)
     # Reset occupancies, ADPs and idealize H atom positions
     # -----------------------------------------------------
@@ -4807,10 +5967,63 @@ class place_hydrogens():
         self.site_labels_selenolate, self.selenol_h_unresolved,
         self.selenol_h_supplied_kept, cause='metal_selenolate')
 
+  def exclude_H_on_metal_acids(self):
+    '''
+    Remove the H that reduce2 built on acids bound to metals.
+
+    An acid (acid_metal_sites(): carboxylic and carbonic acids, and the
+    oxoacids of P and S with a P=O or S=O) bound to a metal is taken as
+    deprotonated, as acid_metal_sites() decides for each kind of group: as
+    exclude_H_on_metal_thiolates().
+    '''
+    self._exclude_H_at_metal_sites(acid_metal_sites, METAL_ELEMENTS,
+      self.site_labels_acid, self.acid_h_unresolved,
+      self.acid_h_supplied_kept, cause='metal_acid')
+
+  def exclude_H_on_metal_bridges(self):
+    '''
+    Remove the H that reduce2 built on O-H bridging two metals.
+
+    An O-H (bridging_metal_sites(): alcohol, phenol or N-OH) bridging two
+    metals of bridging_metal_sites.metals is taken as deprotonated: as
+    exclude_H_on_metal_thiolates(). Before the phenol and alcohol rules: the
+    bridge decides.
+    '''
+    self._exclude_H_at_metal_sites(bridging_metal_sites,
+      bridging_metal_sites.metals, self.site_labels_bridging,
+      self.bridging_h_unresolved, self.bridging_h_supplied_kept,
+      cause='metal_bridging')
+
+  def exclude_H_on_metal_phenolates(self):
+    '''
+    Remove the H that reduce2 built on phenols, enols and N-OH on metals.
+
+    A phenol (phenol_metal_sites(), also an enol or an N-OH) bound to a
+    metal of PHENOLATE_METAL_ELEMENTS, or chelating Mg, is taken as
+    deprotonated: as exclude_H_on_metal_thiolates().
+    '''
+    self._exclude_H_at_metal_sites(phenol_metal_sites,
+      phenol_metal_sites.metals, self.site_labels_phenolate,
+      self.phenol_h_unresolved, self.phenol_h_supplied_kept,
+      cause='metal_phenolate')
+
+  def exclude_H_on_metal_alkoxides(self):
+    '''
+    Remove the H that reduce2 built on alcohols on Ti, Zr, Hf, V, Mo or W.
+
+    An alcohol (alkoxide_metal_sites()) bound to Ti, Zr, Hf, V, Mo or W is
+    taken as an alkoxide: as exclude_H_on_metal_thiolates().
+    '''
+    self._exclude_H_at_metal_sites(alkoxide_metal_sites,
+      ALKOXIDE_METAL_ELEMENTS, self.site_labels_alkoxide,
+      self.alkoxide_h_unresolved, self.alkoxide_h_supplied_kept,
+      cause='metal_alkoxide')
+
   def exclude_H_on_metal_bound_N(self):
     '''
-    A backbone amide N (with a preceding residue) or a thymine/uracil N3 bound
-    to a metal of NH_METAL_ELEMENTS is taken as deprotonated (A5): as
+    A backbone amide N (with a preceding residue), a thymine/uracil N3, a
+    sulfonamide N (one H of an NH2), an azolium N or a lactam N bound to a
+    metal of NH_METAL_ELEMENTS is taken as deprotonated (A5): as
     exclude_H_on_metal_thiolates(), with metal_nh_sites(). Other N-H next to
     such a metal (not His ring N) are kept and listed.
     '''
@@ -4845,7 +6058,7 @@ class place_hydrogens():
     Which N: a primary amine by metal_amine_sites() (one heavy neighbour, a
     C without a multiple bond, N in no plane) that the dictionary makes NH3+
     (three H, energy type NT3 or formal charge +1). Neutral NH2 keep both H.
-    Metal: one position of NH_METAL_ELEMENTS covering the H sites (step B's
+    Metal: one position of AMINE_METAL_ELEMENTS covering the H sites (step B's
     window, coverage and altloc rules), also through symmetry (the
     contact's image). Each complete conformer (conformer_groups()) is
     judged with its own metals.
@@ -4870,7 +6083,7 @@ class place_hydrogens():
     one judged gets one line in metal_amine_chain_starts.
     """
     elements = self.model.get_hierarchy().atoms().extract_element()
-    if not any(e.strip().upper() in NH_METAL_ELEMENTS for e in elements):
+    if not any(e.strip().upper() in AMINE_METAL_ELEMENTS for e in elements):
       return
     sites = metal_amine_sites(self.model, self._contact_cs,
       mon_lib_srv = self.query_mon_lib_srv)
@@ -5043,7 +6256,7 @@ class place_hydrogens():
     """
     A neutral NH2 that its dictionary puts in riding H's pyramidal scope
     (neutral_metal_nh2(): an sp3 C, acyclic N or O as the one heavy
-    neighbour X) and whose N binds a metal of NH_METAL_ELEMENTS
+    neighbour X) and whose N binds a metal of AMINE_METAL_ELEMENTS
     (metal_amine_sites(): window, symmetry images, conformer and occupancy
     rules as for NH3+) keeps both H, oriented with the lone pair at the
     metal. Per complete conformer with both H:
@@ -5063,7 +6276,7 @@ class place_hydrogens():
         farther from it than any planar pair.
       - alternate positions of X, H split over blank and alternate groups:
         listed, left to riding H.
-    A metal of NH_METAL_ELEMENTS within NEUTRAL_NH2_NEAR of N but outside the
+    A metal of AMINE_METAL_ELEMENTS within NEUTRAL_NH2_NEAR of N but outside the
     window (or not counted there) orients the NH2 the same way, an
     orientation only: radical-SAM SAM/SAH N bind the unique Fe at 2.2-2.6
     A, where the dictionary torsion can put an H on the Fe. With a window
@@ -5078,7 +6291,7 @@ class place_hydrogens():
     sites are listed (metal_amine_neutral_off).
     """
     elements = self.model.get_hierarchy().atoms().extract_element()
-    if not any(e.strip().upper() in NH_METAL_ELEMENTS for e in elements):
+    if not any(e.strip().upper() in AMINE_METAL_ELEMENTS for e in elements):
       return
     sites = metal_amine_sites(self.model, self._contact_cs,
       mon_lib_srv = self.query_mon_lib_srv)
@@ -5228,14 +6441,14 @@ class place_hydrogens():
 
   def _near_metal_contacts(self, i_ns, atoms, cutoff=NEUTRAL_NH2_NEAR):
     '''
-    {i_n: [group_args(image, altloc, text)]}: metals of NH_METAL_ELEMENTS
+    {i_n: [group_args(image, altloc, text)]}: metals of AMINE_METAL_ELEMENTS
     within cutoff of the N i_ns, in the same MODEL, conformers compatible,
     also in symmetry mates of the input symmetry (image: Cartesian).
     '''
     sites = self.model.get_sites_cart()
     # as metal_amine_sites: a metal at occupancy 0 is not there
     metals = [i for i in range(atoms.size())
-              if _atom_element(atoms[i]) in NH_METAL_ELEMENTS and
+              if _atom_element(atoms[i]) in AMINE_METAL_ELEMENTS and
               atoms[i].occ > 0]
     if not metals or not i_ns: return {}
     pts = flex.vec3_double([sites[i] for i in i_ns])
@@ -5410,8 +6623,12 @@ class place_hydrogens():
         if names and x_key not in self._metal_amine_listed_n:
           target.append(('%s (%s)' % (label, ', '.join(names)), contacts))
     self._metal_nh_reported_src = []
+    # an H that two metal rules judge is listed once, by the first
+    listed = set()
     for target, key, entry in self._metal_h_listed_src:
-      if key in index: target.append(entry)
+      if key in index and key not in listed:
+        target.append(entry)
+        listed.add(key)
     self._metal_h_listed_src = []
     self.metal_amine_converted_text = [(s.text, s.contact)
       for s in self.metal_amine_converted]
@@ -5424,23 +6641,30 @@ class place_hydrogens():
     # the message; supplied H are kept (supplied_kept); reported: the
     # candidates site_class only reports, listed in _finish_metal_lists();
     # cause: of the not_placed records.
+    # An H that two steps judge is listed once, by the first
+    # (_finish_metal_lists()); one that a later step removes is not listed.
     elements = self.model.get_hierarchy().atoms().extract_element()
     if not any(e.strip().upper() in metals for e in elements): return
     sites = site_class(self.model, self._contact_cs)
     hierarchy = self.model.get_hierarchy()
     atoms = hierarchy.atoms()
     parts = residue_parts(hierarchy)
+    def supplied(a):
+      return (self.keep_existing_H and parts[a.parent().memory_id()] +
+        (a.parent().altloc, a.name) in self._existing_h)
+    sites.prefer_kept(lambda site: supplied(atoms[site.i_h]))
     if reported is not None:
       self._metal_nh_reported_src.append((reported, reported_metal_h_rows(
         sites, lambda a: self._atom_key(parts, a))))
     if not sites.h_sites: return
-    def supplied(a):
-      return (self.keep_existing_H and parts[a.parent().memory_id()] +
-        (a.parent().altloc, a.name) in self._existing_h)
     listed = self._metal_h_listed_src
+    # the H of a protonation state stay, supplied or not
+    # (_protonation_metal_conflicts() lists them)
+    state_h = self._state_h_iseqs()
     remove = []
     for site in sites.h_sites:
       if site.verdict == 'not counted': continue
+      if site.i_h in state_h: continue
       h = atoms[site.i_h]
       label = _atom_label(h)
       contact = '; '.join(sites.contact_text(c) for c in site.contacts)
@@ -5691,7 +6915,7 @@ class place_hydrogens():
   def chain_start_metal_conformers(self, m):
     """
     The chain starts of model m (chain_start_residue_groups()) with a metal
-    of NH_METAL_ELEMENTS in the window of an N atom, with the contacts of
+    of AMINE_METAL_ELEMENTS in the window of an N atom, with the contacts of
     metal_h_sites (metal_contact_pairs(), the same symmetry) and the metals
     it counts (an altloc compatible with that N, occupancy > 0).
     :return: [(rg, [(N altloc, N atom, set of the counted metals' altlocs)])],
@@ -5701,7 +6925,7 @@ class place_hydrogens():
     if not starts: return []
     atoms = m.atoms()
     elements = [_atom_element(a) for a in atoms]
-    metals = [i for i, e in enumerate(elements) if e in NH_METAL_ELEMENTS
+    metals = [i for i, e in enumerate(elements) if e in AMINE_METAL_ELEMENTS
               and _covalent_radius(e) is not None]
     if not metals: return []
     position = {}
@@ -6726,12 +7950,46 @@ class place_hydrogens():
     exclusion_dict = dict()
     link_partners = dict()
     # Metal coordination is decided elsewhere (A4): thiols and selenols by
-    # exclude_H_on_metal_thiolates(), other H on metal-bound atoms stay. It
-    # neither marks a link nor counts as a bond here.
+    # exclude_H_on_metal_thiolates(), acids by exclude_H_on_metal_acids(),
+    # other H on metal-bound atoms stay. It neither marks a link nor counts
+    # as a bond here.
     metal = origin_ids['metal coordination']
     metal_partners = dict()
     all_proxies = []
+    # A bond of two atoms of the asymmetric unit across a symmetry operation
+    # can be listed from both atoms (cyclo(Gly-Gly) on a 2-fold: N with the
+    # mate of C, and C with the mate of N by the inverse operation). It is
+    # one bond of each atom: the second listing is left out.
+    # mate_sites: {i_seq: [(j_seq, site_cart)]}, the mates of other atoms an
+    # atom is bonded to (not a metal), for the geometry of the H kept on it.
+    mate_sites = dict()
+    unit_cell = None
+    asu_mappings = None
+    if len(asu) > 0:
+      asu_mappings = grm.geometry.pair_proxies(
+        sites_cart = self.model.get_sites_cart()).bond_proxies.asu_mappings()
+      unit_cell = self.model.crystal_symmetry().unit_cell()
+    asu_bonds = set()
     for proxy in list(bond_proxies_simple) + list(asu):
+      if (isinstance(proxy, ext.bond_asu_proxy) and
+          proxy.i_seq != proxy.j_seq):
+        rt_mx = asu_mappings.get_rt_mx_ji(pair=proxy)
+        if proxy.i_seq < proxy.j_seq:
+          key = (proxy.i_seq, proxy.j_seq, str(rt_mx))
+        else:
+          key = (proxy.j_seq, proxy.i_seq, str(rt_mx.inverse()))
+        if key in asu_bonds: continue
+        asu_bonds.add(key)
+        if not rt_mx.is_unit_mx() and proxy.origin_id != metal:
+          for k, l, op in ((proxy.i_seq, proxy.j_seq, rt_mx),
+                           (proxy.j_seq, proxy.i_seq, rt_mx.inverse())):
+            site = unit_cell.orthogonalize(
+              op * unit_cell.fractionalize(atoms[l].xyz))
+            # an atom on a special position is its own mate: an ordinary
+            # neighbour
+            if (matrix.col(site) - matrix.col(atoms[l].xyz)).length() < 0.5:
+              continue
+            mate_sites.setdefault(k, []).append((l, site))
       if proxy.origin_id == metal:
         if isinstance(proxy, ext.bond_simple_proxy): i, j = proxy.i_seqs
         else:                                        i, j = proxy.i_seq, proxy.j_seq
@@ -6874,6 +8132,11 @@ class place_hydrogens():
       fn_filtered = [item for item in first_neighbors if item not in sel_remove
                      and _altloc(item) in ('', _altloc(_i))
                      and item not in metal_partners.get(parent, ())]
+      # the sites of the neighbours, with the mates the parent is bonded to
+      fn_sites = [matrix.col(atoms[item].xyz) for item in fn_filtered]
+      for item, site in mate_sites.get(parent, []):
+        if _altloc(item) in ('', _altloc(_i)):
+          fn_sites.append(matrix.col(site))
       def _sibling(k):
         return fsc0[k][0] == parent and _altloc(k) == _altloc(_i)
       n_kept = sum(1 for k in remove_from_sel_remove if _sibling(k))
@@ -6884,10 +8147,10 @@ class place_hydrogens():
       # heavy neighbours, so the real C-C and C-S(link) directions are respected
       # (not eclipsed). The single-H branches below cannot handle this: they
       # would place both H at the same in-plane bisector site.
-      if n_kept == 2 and len(fn_filtered) == 2:
+      if n_kept == 2 and len(fn_sites) == 2:
         siblings = sorted(k for k in remove_from_sel_remove if _sibling(k))
-        u1 = (matrix.col(atoms[fn_filtered[0]].xyz) - coordp).normalize()
-        u2 = (matrix.col(atoms[fn_filtered[1]].xyz) - coordp).normalize()
+        u1 = (fn_sites[0] - coordp).normalize()
+        u2 = (fn_sites[1] - coordp).normalize()
         anti = -(u1 + u2).normalize()       # bisects H-C-H, points away from neighbours
         perp = (u1.cross(u2)).normalize()    # normal to the heavy-atom plane
         beta = math.radians(54.735)          # half of the tetrahedral angle 109.47
@@ -6913,19 +8176,19 @@ class place_hydrogens():
       # improve geometry of the single kept H
       # TODO make sure all atoms are in same conformer
       # TODO check that neighbor atoms are all non H
-      if len(fn_filtered) == 3:
+      if len(fn_sites) == 3:
         #print('tetrahedral geometry')
-        coord1 = matrix.col(atoms[fn_filtered[0]].xyz)
-        coord2 = matrix.col(atoms[fn_filtered[1]].xyz)
-        coord3 = matrix.col(atoms[fn_filtered[2]].xyz)
+        coord1 = fn_sites[0]
+        coord2 = fn_sites[1]
+        coord3 = fn_sites[2]
         orth = (coord2-coord1).cross(coord3-coord1).normalize()
         vol = orth.dot(coordp-coord1)
         if vol > 0: orth = -orth
         atoms[_i].xyz = coordp - orth*bond_lengths[_i]
-      if len(fn_filtered) == 2:
+      if len(fn_sites) == 2:
         #print('flat geometry')
-        coord1 = matrix.col(atoms[fn_filtered[0]].xyz)
-        coord2 = matrix.col(atoms[fn_filtered[1]].xyz)
+        coord1 = fn_sites[0]
+        coord2 = fn_sites[1]
         half = ((coord1 - coordp).normalize() + (coord2 - coordp).normalize())
         atoms[_i].xyz = coordp-half.normalize()*bond_lengths[_i]
 
@@ -6964,10 +8227,38 @@ class place_hydrogens():
         self._not_placed(atom, 'link', parent, reason)
     #
     if sel_remove:
-      self.model = self.model.select(~flex.bool(self.model.size(), sel_remove))
+      self._select_model(~flex.bool(self.model.size(), sel_remove))
     self.sl_removed = sl_removed
     self.exclusion_iseqs = exclusion_iseqs
 
+  def _select_model(self, selection):
+    '''
+    self.model = self.model.select(selection) for a processed model. The
+    riding H manager is selected with the new model's restraints manager:
+    model.select() makes it select the restraints a second time (200 MiB
+    on a model of 150,000 atoms). The model selected from is left as it was,
+    except inside _run() after it built the model: nobody else has that one
+    or a selection of it, and its restraints are released at once (it is in
+    reference cycles and would otherwise stay until the next cyclic
+    collection).
+    '''
+    old = self.model
+    rhm = old.riding_h_manager
+    # off the model for the call only: select() would select it
+    old.riding_h_manager = None
+    try:
+      new = old.select(selection)
+    finally:
+      old.riding_h_manager = rhm
+    if rhm is not None:
+      new.riding_h_manager = rhm.select(selection,
+        geometry_restraints = new.get_restraints_manager().geometry)
+    self.model = new
+    if self._built_model:
+      old.riding_h_manager = None
+      old.restraints_manager = None
+      old._processed_pdb_file = None
+      if rhm is not None: rhm.geometry_restraints = None
 
 # ------------------------------------------------------------------------------
 
@@ -7158,6 +8449,73 @@ class place_hydrogens():
 
 # ------------------------------------------------------------------------------
 
+  def metal_acid_text(self):
+    '''
+    Write the report of acids bound to metals.
+
+    For show() and reduce2's description, as metal_thiol_text().
+
+    Returns
+    -------
+    str
+      The report; '' if there is none.
+    '''
+    return metal_acid_text(self.site_labels_acid, self.acid_h_unresolved,
+      self.acid_h_supplied_kept, self.supplied_h_hint)
+
+# ------------------------------------------------------------------------------
+
+  def metal_phenol_text(self):
+    '''
+    Write the report of phenols, enols and N-OH bound to metals.
+
+    For show() and reduce2's description, as metal_thiol_text().
+
+    Returns
+    -------
+    str
+      The report; '' if there is none.
+    '''
+    return metal_phenol_text(self.site_labels_phenolate,
+      self.phenol_h_unresolved, self.phenol_h_supplied_kept,
+      self.supplied_h_hint)
+
+# ------------------------------------------------------------------------------
+
+  def metal_alkoxide_text(self):
+    '''
+    Write the report of alcohols bound to Ti, Zr, Hf, V, Mo or W.
+
+    For show() and reduce2's description, as metal_thiol_text().
+
+    Returns
+    -------
+    str
+      The report; '' if there is none.
+    '''
+    return metal_alkoxide_text(self.site_labels_alkoxide,
+      self.alkoxide_h_unresolved, self.alkoxide_h_supplied_kept,
+      self.supplied_h_hint)
+
+# ------------------------------------------------------------------------------
+
+  def metal_bridging_text(self):
+    '''
+    Write the report of O-H bridging two metals.
+
+    For show() and reduce2's description, as metal_thiol_text().
+
+    Returns
+    -------
+    str
+      The report; '' if there is none.
+    '''
+    return metal_bridging_text(self.site_labels_bridging,
+      self.bridging_h_unresolved, self.bridging_h_supplied_kept,
+      self.supplied_h_hint)
+
+# ------------------------------------------------------------------------------
+
   def metal_nh_text(self):
     '''
     The report of N-H at metals (show(), reduce2's description); '' if
@@ -7202,7 +8560,9 @@ class place_hydrogens():
       print('', file=log)
       print(self.unknown_atoms_text(verbose), file=log)
     #
-    for text in (self.metal_thiol_text(), self.metal_nh_text(),
+    for text in (self.metal_thiol_text(), self.metal_acid_text(),
+                 self.metal_bridging_text(), self.metal_phenol_text(),
+                 self.metal_alkoxide_text(), self.metal_nh_text(),
                  self.metal_amine_text(), self.chain_start_kept_text(),
                  self.nh2_side_fixed_text(),
                  self.na_terminal_h_text(), self.na_terminal_gap_text()):
@@ -7239,6 +8599,18 @@ class place_hydrogens():
       site_labels_thiolate = self.site_labels_thiolate,
       thiol_h_unresolved = self.thiol_h_unresolved,
       thiol_h_supplied_kept = self.thiol_h_supplied_kept,
+      site_labels_acid = self.site_labels_acid,
+      acid_h_unresolved = self.acid_h_unresolved,
+      acid_h_supplied_kept = self.acid_h_supplied_kept,
+      site_labels_phenolate = self.site_labels_phenolate,
+      phenol_h_unresolved = self.phenol_h_unresolved,
+      phenol_h_supplied_kept = self.phenol_h_supplied_kept,
+      site_labels_alkoxide = self.site_labels_alkoxide,
+      alkoxide_h_unresolved = self.alkoxide_h_unresolved,
+      alkoxide_h_supplied_kept = self.alkoxide_h_supplied_kept,
+      site_labels_bridging = self.site_labels_bridging,
+      bridging_h_unresolved = self.bridging_h_unresolved,
+      bridging_h_supplied_kept = self.bridging_h_supplied_kept,
       site_labels_metal_nh = self.site_labels_metal_nh,
       metal_nh_unresolved = self.metal_nh_unresolved,
       metal_nh_supplied_kept = self.metal_nh_supplied_kept,

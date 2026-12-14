@@ -4,7 +4,7 @@
 #
 # Variables:
 #   OS: linux-64, osx-64, win-64
-#   PYTHON_VERSION: py27, py37, py38, py39, py310
+#   PYTHON_VERSION: py311, py312, py313, py314
 
 jobs:
 - job: conda_packages
@@ -14,9 +14,6 @@ jobs:
   strategy:
     maxParallel: 3
     matrix:
-      linux_py310:
-        OS: linux-64
-        PYTHON_VERSION: py310
       linux_py311:
         OS: linux-64
         PYTHON_VERSION: py311
@@ -29,9 +26,6 @@ jobs:
       linux_py314:
         OS: linux-64
         PYTHON_VERSION: py314
-      macos_py310:
-        OS: osx-64
-        PYTHON_VERSION: py310
       macos_py311:
         OS: osx-64
         PYTHON_VERSION: py311
@@ -44,9 +38,6 @@ jobs:
       macos_py314:
         OS: osx-64
         PYTHON_VERSION: py314
-      win_py310:
-        OS: win-64
-        PYTHON_VERSION: py310
       win_py311:
         OS: win-64
         PYTHON_VERSION: py311

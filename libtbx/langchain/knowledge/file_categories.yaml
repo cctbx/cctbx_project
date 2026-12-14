@@ -332,6 +332,7 @@ autobuild_output:
     - "*buccaneer*"
     - "*arp_warp*"
     - "*shelxe*trace*"
+    - "map_to_model*.cif"  # final model of phenix.map_to_model as mmCIF
   excludes:
     - "*predict*"
     - "*AutoBuild_run_*"  # Intermediate directory

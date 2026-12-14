@@ -75,7 +75,9 @@ class manager(object):
     size = self.pdb_hierarchy.atoms_size()
     return self.select(selection=flex.bool(size, True))
 
-  def select(self, selection):
+  def select(self, selection, geometry_restraints = None):
+    # geometry_restraints: the restraints manager of the selected model, if
+    # the caller has it already (it is not selected a second time then)
     h_parameterization = self.copy_h_parameterization(self.h_parameterization)
     new_manager = manager(
       pdb_hierarchy = self.pdb_hierarchy.deep_copy(),
@@ -91,7 +93,11 @@ class manager(object):
     new_hierachy = new_manager.pdb_hierarchy.select(selection)
     #new_hierachy.select(selection)
 
-    new_geometry_restraints = new_manager.geometry_restraints.select(selection)
+    if geometry_restraints is None:
+      new_geometry_restraints = new_manager.geometry_restraints.select(
+        selection)
+    else:
+      new_geometry_restraints = geometry_restraints
     pdb_atoms = new_hierachy.atoms()
     pdb_atoms.reset_i_seq()
     hd_selection_new = new_hierachy.atom_selection_cache().\

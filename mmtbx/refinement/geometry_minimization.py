@@ -513,6 +513,22 @@ def geometry_violations(geometry_restraints_manager, sites_cart,
         clashes.append((i_seq, j_seq, overlap, rt_mx))
   return group_args(bonds=bonds, clashes=clashes)
 
+def violations_size(violations, bond_z_max=6.0, clash_overlap_max=1.0):
+  """
+  Size of the violations of geometry_violations: the sum of the bond
+  deviations in units of bond_z_max and of the clash overlaps in units of
+  clash_overlap_max (as they are for a limit of 0). It tells apart two
+  sets of the same number of violations.
+  """
+  if(bond_z_max <= 0): bond_z_max = 1.0
+  if(clash_overlap_max <= 0): clash_overlap_max = 1.0
+  result = 0.0
+  for i_seq, j_seq, z in violations.bonds:
+    result += z / bond_z_max
+  for i_seq, j_seq, overlap, rt_mx in violations.clashes:
+    result += overlap / clash_overlap_max
+  return result
+
 def mean_and_max_shift(sites_cart, sites_cart_start, selection):
   """
   Mean and maximum distance (A) of the selected sites from their start.
@@ -521,6 +537,9 @@ def mean_and_max_shift(sites_cart, sites_cart_start, selection):
   return flex.mean_default(d, 0.0), flex.max_default(d, 0.0)
 
 class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
+  # A violation that no moving atom takes part in keeps its size to
+  # rounding: such a step is not better than the one before it.
+  size_tolerance = 1.e-3
   """
   Geometry minimization that stops at the first step without bond outliers
   and clashes (geometry_violations), or at the first step where the mean or
@@ -549,10 +568,28 @@ class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
     False: the violations do not stop the minimization.
   resolving : set of (i_seq, j_seq), optional
     As for geometry_violations.
+  n_violations_fewest : int, optional
+    The smallest number of violations before this minimization (at the
+    start, or in an earlier minimization of the same model). None: not
+    followed.
+  violations_size_fewest : float, optional
+    violations_size of the coordinates with n_violations_fewest. None with
+    n_violations_fewest given: not known, the first step with as many
+    violations is taken as smaller.
 
   Attributes
   ----------
   n_iterations : int
+  n_violations_fewest : int or None
+    The smallest number of violations so far.
+  violations_size_fewest : float or None
+    The smallest violations_size among the coordinates with
+    n_violations_fewest.
+  sites_cart_fewest : flex.vec3_double or None
+    Coordinates of the best step of this minimization: fewer violations
+    than any before it or, with as many, a size smaller by more than
+    size_tolerance. None if no step was better than what
+    n_violations_fewest and violations_size_fewest describe.
   violations : libtbx.group_args or None
     geometry_violations at the last step.
   mean_shift, max_shift : float
@@ -567,8 +604,14 @@ class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
                riding_h_manager=None, sites_cart_selection=None,
                max_iterations=500, bond_z_max=6.0, clash_overlap_max=1.0,
                mean_shift_max=0.3, max_shift_max=1.0,
-               stop_when_regular=True, resolving=None):
+               stop_when_regular=True, resolving=None,
+               n_violations_fewest=None, violations_size_fewest=None):
     self.sites_cart_start = sites_cart_start
+    self.n_violations_fewest = n_violations_fewest
+    self.violations_size_fewest = violations_size_fewest
+    if(n_violations_fewest is not None and violations_size_fewest is None):
+      self.violations_size_fewest = float("inf")
+    self.sites_cart_fewest = None
     self.resolving = resolving
     self.shift_selection = shift_selection
     self.bond_z_max = bond_z_max
@@ -606,6 +649,17 @@ class regularizing_lbfgs(geometry_restraints.lbfgs.lbfgs):
     self.mean_shift, self.max_shift = mean_and_max_shift(
       sites_cart, self.sites_cart_start, self.shift_selection)
     n = len(self.violations.bonds) + len(self.violations.clashes)
+    if(self.n_violations_fewest is not None):
+      size = violations_size(
+        violations        = self.violations,
+        bond_z_max        = self.bond_z_max,
+        clash_overlap_max = self.clash_overlap_max)
+      if(n < self.n_violations_fewest or
+         (n == self.n_violations_fewest and
+          size < self.violations_size_fewest - self.size_tolerance)):
+        self.n_violations_fewest = n
+        self.violations_size_fewest = size
+        self.sites_cart_fewest = sites_cart.deep_copy()
     if(self.stop_when_regular and n == 0):
       self.stopped = "regular"
       return True
@@ -636,8 +690,16 @@ def regularize(geometry_restraints_manager, sites_cart, selection=None,
   reference restraints are loosened (next sigma of reference_sigmas; None:
   no reference restraints) and the minimization continues. It also stops
   when the mean or the maximum shift of the moving non-H atoms exceeds its
-  budget. Reference coordinate restraints already in the manager are
-  replaced, and none remain at the end.
+  budget. If violations are left at the end (a clash of two atoms that do
+  not move cannot be removed), the coordinates returned are those of the
+  step with the fewest violations and, among the steps with as many, the
+  first with the smallest ones (violations_size): the minimization after
+  that step, with loose or no reference restraints, moves the model away
+  from its start for nothing. If no step is better than the start, the
+  starting coordinates are returned, with the riding H of
+  riding_h_manager on their riding positions.
+  Reference coordinate restraints already in the manager are replaced, and
+  none remain at the end.
 
   Parameters
   ----------
@@ -700,6 +762,28 @@ def regularize(geometry_restraints_manager, sites_cart, selection=None,
     bond_z_max                  = bond_z_max,
     clash_overlap_max           = clash_overlap_max)
   resolving = set([(b[0], b[1]) for b in violations_start.bonds])
+  n_violations_fewest = None
+  violations_size_fewest = None
+  sites_cart_fewest = None
+  if(stop_when_regular):
+    # What every step is compared with: the start as the minimizer returns
+    # it at no shift, the riding H on their riding positions.
+    sites_cart_fewest = sites_cart_start.deep_copy()
+    violations_fewest = violations_start
+    if(riding_h_manager is not None):
+      riding_h_manager.idealize_riding_h_positions(
+        sites_cart = sites_cart_fewest)
+      violations_fewest = geometry_violations(
+        geometry_restraints_manager = grm,
+        sites_cart                  = sites_cart_fewest,
+        bond_z_max                  = bond_z_max,
+        clash_overlap_max           = clash_overlap_max)
+    n_violations_fewest = len(violations_fewest.bonds) + \
+                          len(violations_fewest.clashes)
+    violations_size_fewest = violations_size(
+      violations        = violations_fewest,
+      bond_z_max        = bond_z_max,
+      clash_overlap_max = clash_overlap_max)
   n_iterations = 0
   for i_round, sigma in enumerate(reference_sigmas):
     n_rounds_left = len(reference_sigmas) - i_round
@@ -726,12 +810,20 @@ def regularize(geometry_restraints_manager, sites_cart, selection=None,
       mean_shift_max              = mean_shift_max,
       max_shift_max               = max_shift_max,
       stop_when_regular           = stop_when_regular,
-      resolving                   = resolving)
+      resolving                   = resolving,
+      n_violations_fewest         = n_violations_fewest,
+      violations_size_fewest      = violations_size_fewest)
     n_iterations += minimized.n_iterations
+    if(minimized.sites_cart_fewest is not None):
+      n_violations_fewest = minimized.n_violations_fewest
+      violations_size_fewest = minimized.violations_size_fewest
+      sites_cart_fewest = minimized.sites_cart_fewest
     if(minimized.stopped is not None or n_iterations >= max_iterations or
        not stop_when_regular):
       break
   grm.remove_reference_coordinate_restraints_in_place()
+  if(sites_cart_fewest is not None):
+    sites_cart = sites_cart_fewest.deep_copy()
   violations_end = geometry_violations(
     geometry_restraints_manager = grm,
     sites_cart                  = sites_cart,

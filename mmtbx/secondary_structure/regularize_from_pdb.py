@@ -1654,7 +1654,7 @@ class replace_with_segments_from_pdb:
       helix_lib,strand_lib,other_lib=self.get_libraries(
          params,out=out)
     else:
-      helix_lib,strand_lib,other_lib=None,None,None,None
+      helix_lib,strand_lib,other_lib=None,None,None
 
     # find segments of secondary structure
     models=self.find_ss_from_pdb(params,pdb_hierarchy=pdb_hierarchy,out=out)

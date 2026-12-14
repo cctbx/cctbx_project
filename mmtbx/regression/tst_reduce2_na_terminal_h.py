@@ -3,7 +3,7 @@ an O5' without phosphate, HO3' on an O3' that is not linked, on the first and
 last nucleotide of a chain object only (a TER or an mmCIF chain change ends
 one); a standard nucleotide all HETATM and unlinked is its own first and last.
 A free end at a chain break inside a chain object gets no H and is reported;
-qmready puts H on every free end. Fragments: 5gsk A 1-3 (DNA), 1rrr A 1-2
+phenix.qmready puts H on every free end. Fragments: 5gsk A 1-3 (DNA), 1rrr A 1-2
 (RNA).
 """
 from __future__ import absolute_import, division, print_function
@@ -12,7 +12,7 @@ import iotbx.cif
 import iotbx.pdb
 from six.moves import cStringIO as StringIO
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 
 CAVEAT = 'does not show whether a phosphate was present'
 GAP_CAVEAT = 'do not establish experimental termini'
@@ -206,8 +206,8 @@ def run(prefix, pdb_str, *args, **kw):
   for p in (fn_out, fn_txt):
     if os.path.exists(p): os.remove(p)
   log = StringIO()
-  run_program(program_class=reduce2.Program, logger=log,
-    args=[fn, 'output.filename=' + fn_out, 'output.description_file_name='
+  run_program(program_class=kw.get('program_class', reduce2.Program),
+    logger=log, args=[fn, 'output.filename=' + fn_out, 'output.description_file_name='
           + fn_txt, 'overwrite=True'] + list(args))
   with open(fn_out) as f:
     out = f.read()
@@ -297,9 +297,22 @@ def test_chain_break():
       reported(text, ("HO5'", 1), ("HO3'", 3))
       gap_reported(text, ("O3'", 1))
   # every free end, as before
-  out, txt, log = run('gap_qmready', pdb_str, 'qmready=True')
+  out, txt, log = run('gap_qmready', pdb_str, program_class=qmready.Program)
   ends_only(out, ('1', "O5'"), ('1', "O3'"), ('3', "O3'"))
   assert GAP_CAVEAT not in txt and GAP_CAVEAT not in log
+
+def test_all_unlinked_ends_parameter():
+  # na_terminal_h=all_unlinked_ends: H on every free end, also at the break
+  pdb_str = residues(dna, 1, 3)
+  out, txt, log = run('gap_all_unlinked', pdb_str,
+    'na_terminal_h=all_unlinked_ends')
+  ends_only(out, ('1', "O5'"), ('1', "O3'"), ('3', "O3'"))
+  assert GAP_CAVEAT not in txt and GAP_CAVEAT not in log
+  # chain_ends, the default: the chain's first and last nucleotide only
+  for args in ((), ('na_terminal_h=chain_ends',)):
+    out, txt, log = run('gap_chain_ends', pdb_str, *args)
+    ends_only(out, ('1', "O5'"), ('3', "O3'"))
+    gap_reported(txt, ("O3'", 1))
 
 def test_ter_at_gap():
   # a TER at the gap ends the chain object: the O3' of 1 is a chain end
@@ -440,8 +453,11 @@ def test_neutron_options():
         reported(text, ("HO5'", 1), ("HO3'", 2))
         assert NEUTRON_NOTE in ' '.join(text.split()), (option, text)
   # neutron distances without a conversion: the same sentence
-  for args in (('use_neutron_distances=True',), ('qmready=True',)):
-    out, txt, log = run('neutron_note_' + args[0].split('=')[0], pdb_str, *args)
+  for name, args, program_class in (
+      ('use_neutron_distances', ('use_neutron_distances=True',), reduce2.Program),
+      ('qmready', (), qmready.Program)):
+    out, txt, log = run('neutron_note_' + name, pdb_str, *args,
+      program_class=program_class)
     for text in (txt, log):
       reported(text, ("HO5'", 1), ("HO3'", 2))
       assert NEUTRON_NOTE in ' '.join(text.split()), (args, text)
@@ -461,6 +477,7 @@ if (__name__ == "__main__"):
   test_free_ends()
   test_phosphorylated_end()
   test_chain_break()
+  test_all_unlinked_ends_parameter()
   test_same_chain_id_after_polymer()
   test_free_het_nucleotides()
   test_het_nucleotide_without_ter()

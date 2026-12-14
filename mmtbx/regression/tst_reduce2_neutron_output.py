@@ -6,6 +6,7 @@ import iotbx.pdb
 import mmtbx.model
 from libtbx.utils import null_out, Sorry
 from libtbx.test_utils import approx_equal
+from mmtbx.programs import qmready
 from mmtbx.regression import reduce2_neutron_utils
 from mmtbx.regression.reduce2_neutron_utils import (
   NEUTRON, OPTIONS, atom_label_set, cached_run, check_bond_lengths, check_no_d,
@@ -33,8 +34,8 @@ def test_validate_sorrys():
   for option in OPTIONS[1:]:
     check_sorry(prefix, pdb_1yjp, "cannot be used with approach=remove",
       neutron_option=option, approach="remove")
-    check_sorry(prefix, pdb_1yjp, "cannot be used with qmready=True",
-      neutron_option=option, qmready=True)
+    check_sorry(prefix, pdb_1yjp, "cannot be used with phenix.qmready",
+      program_class=qmready.Program, neutron_option=option)
     # optimize, and D input with keep_existing_H=True, pass validate(); the
     # input check in run() decides (step 4)
     for pdb_str, params in ((pdb_1yjp, dict(approach="optimize")),
@@ -44,27 +45,30 @@ def test_validate_sorrys():
         **params)
       prog.validate()
   # none: the same runs pass validate()
-  for params in (dict(approach="remove"), dict(qmready=True),
-                 dict(approach="optimize"), dict(keep_existing_H=True)):
+  for params in (dict(approach="remove"), dict(approach="optimize"),
+                 dict(keep_existing_H=True)):
     prog, log = make_program(prefix, pdb_ser_dg, neutron_option="none",
       **params)
     prog.validate()
+  prog, log = make_program(prefix, pdb_ser_dg, neutron_option="none",
+    program_class=qmready.Program)
+  prog.validate()
 
 def test_rebuild_model():
-  # _RebuildModel(): user CIF restraints, crystal symmetry, atom count
+  # rebuild_model(): user CIF restraints, crystal symmetry, atom count
   prog, log = make_program("tst_r2n_output_rebuild", pdb_lig, cif_lig,
     stop_on_any_missing_hydrogen=True)
   prog.validate()
   prog.model = prog.data_manager.get_model()
   hierarchy = prog.model.get_hierarchy().deep_copy()
   for make_restraints in (True, False):
-    rebuilt = prog._RebuildModel(hierarchy.deep_copy(), make_restraints)
+    rebuilt = prog.rebuild_model(hierarchy.deep_copy(), make_restraints)
     assert rebuilt.get_number_of_atoms() == prog.model.get_number_of_atoms()
     assert rebuilt.crystal_symmetry().is_similar_symmetry(
       prog.model.crystal_symmetry())
     assert (rebuilt.get_restraints_manager() is not None) == make_restraints
   # the CIF's C1-O1 target is used: the restraints come from the user CIF
-  simple, asu = prog._RebuildModel(hierarchy.deep_copy(),
+  simple, asu = prog.rebuild_model(hierarchy.deep_copy(),
     True).get_restraints_manager().geometry.get_all_bond_proxies()
   ideal = sorted(round(p.distance_ideal, 4) for p in simple)
   assert 1.4321 in ideal, ideal
@@ -74,7 +78,7 @@ def test_rebuild_model():
   prog.validate()
   prog.model = prog.data_manager.get_model()
   try:
-    prog._RebuildModel(prog.model.get_hierarchy().deep_copy(), True)
+    prog.rebuild_model(prog.model.get_hierarchy().deep_copy(), True)
   except Sorry:
     pass
   else:
@@ -146,7 +150,6 @@ def test_output_model():
   assert not os.path.exists(prefix + ".txt")
   results = prog.get_results()
   assert results.model is prog._output_model
-  assert hasattr(results, "total_charge")
   out_h = results.model.get_hierarchy()
   assert "D" in [a.element.strip() for a in out_h.atoms()]
   # self.model stays H-only

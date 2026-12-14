@@ -589,6 +589,10 @@ class electron_distribution(dict):
       return True
     elif self[i_seq]==0 and self[j_seq]==0:
       return False
+    # A lone pair adds no bond beyond a triple: the electron the other atom
+    # still holds stays on it as a charge (cyanide C-; CO C- and O+).
+    if self._bond_electrons(i_seq, j_seq) >= 3:
+      return False
     # frozen
     if self._is_bond_frozen(i_seq, j_seq):
       return False
@@ -1306,9 +1310,21 @@ class electron_distribution(dict):
                             key])
       else:
         assert abs(electrons)<10
-        disallowed = disallowed_element_charges.get(atoms[key].element, None)
+        element = atoms[key].element.strip()
+        disallowed = disallowed_element_charges.get(element, None)
+        # the C of a triple bond to N or O keeps its electron as a charge
+        # (cyanide, isocyanide and CO: C-), and so does the O on such a C-
+        # (CO: O+); the bonds of another conformer are not in self
+        for bond in self.get_bonds_containing_i_seq(key):
+          if bond not in self or self[bond]<3: continue
+          for i_seq in bond:
+            if i_seq==key: continue
+            other = atoms[i_seq].element.strip()
+            if element=='C' and other in ('N', 'O'): disallowed = None
+            if element=='O' and other=='C' and self[i_seq]==1:
+              disallowed = None
         outl = 'Element has strange number of electrons  %s  : %d' % (
-          atoms[key].element,
+          element,
           electrons)
         if electrons!=0 and disallowed is not None:
           def _comp_disallowed(actual, disallowed):

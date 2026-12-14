@@ -19,7 +19,7 @@ import iotbx.pdb
 import libtbx.load_env
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready, reduce2
 from cctbx import geometry_restraints
 from cctbx.geometry_restraints.linking_class import linking_class
 from mmtbx.conformation_dependent_library import mcl
@@ -847,8 +847,11 @@ HETATM 5564 MO   4MO A 803      81.460  36.208  27.915  1.00 28.69          MO
 # (2.19-2.99 A)
 m_1aa6_sec_far = m_1aa6_sec.replace(
   '81.460  36.208  27.915', '80.941  36.494  27.629')
+# and with the Mo at 3.75 A
+m_1aa6_sec_far_375 = m_1aa6_sec.replace(
+  '81.460  36.208  27.915', '80.506  36.733  27.391')
 
-def run(model_text, prefix, extra_args=()):
+def run(model_text, prefix, extra_args=(), program_class=reduce2.Program):
   fn_in = prefix + ".pdb"
   fn_out = prefix + "_out.pdb"
   fn_desc = prefix + "_out.txt"
@@ -858,7 +861,7 @@ def run(model_text, prefix, extra_args=()):
     if os.path.exists(fn): os.remove(fn)
   args = [fn_in, "output.filename=" + fn_out,
     "output.description_file_name=" + fn_desc, "overwrite=True"]
-  run_program(program_class=reduce2.Program, logger=null_out(),
+  run_program(program_class=program_class, logger=null_out(),
     args=args + list(extra_args))
   with open(fn_out) as f:
     model_out = f.read()
@@ -947,7 +950,7 @@ def test_1r27_mgd():
 def test_zn_supplied():
   '''supplied HG and DG at a Zn site with an mcl proxy are kept and listed
   with the note, the proxy and how to drop them: with add
-  keep_existing_H=True, optimize and qmready'''
+  keep_existing_H=True, optimize and phenix.qmready'''
   out, desc = run(m_zn_fixture_H, 'tst_reduce2_metal_thiol_zn_h',
     ['approach=add', 'keep_existing_H=True'])
   assert has(out, 'HG', '48')
@@ -968,9 +971,10 @@ def test_zn_supplied():
     ['approach=optimize', 'neutron_option=hd_and_h'])
   assert has(out, 'DG', '48'), out
   assert len(section(desc, SUPPLIED)) == 1, desc
-  # qmready keeps the input H (Zn with a formal charge for the charge step)
+  # phenix.qmready keeps the input H (Zn with a formal charge for the charge
+  # step)
   out, desc = run(m_zn_fixture_H_charge, 'tst_reduce2_metal_thiol_zn_qm',
-    ['qmready=True'])
+    program_class=qmready.Program)
   assert len(section(desc, SUPPLIED)) == 1, desc
   assert drop_hint(desc) == 'keep_existing_H=False', desc
   # built H at the same site: not placed (as on HEAD)
@@ -1254,12 +1258,19 @@ def test_1aa6_selenolate():
     assert "  Listed in full under '%s'." % SE_NOT_PLACED in lines, desc
 
 def test_1aa6_selenol_far():
-  '''the Mo at 3.20 A, outside the window: HE placed, no report (passes on
-  HEAD too)'''
-  out, desc = run(m_1aa6_sec_far, 'tst_reduce2_metal_thiol_1aa6_far',
-    ['approach=add'])
-  assert has(out, 'HE', '140'), out
-  assert 'Selenol' not in desc and NOT_PLACED not in desc, desc
+  '''the Mo at 3.20 A, outside the window: HE placed, no report, and turned
+  off the Mo, at least 2.7 A from it (Movers.MetalRepulsionDistance; 2.16 A
+  without the rule); the same with the Mo at 3.75 A, which HE can come within
+  2.7 A of on its 1.44 A bond (2.43 A without the rule)'''
+  for model, prefix in ((m_1aa6_sec_far, 'tst_reduce2_metal_thiol_1aa6_far'),
+      (m_1aa6_sec_far_375, 'tst_reduce2_metal_thiol_1aa6_far_375')):
+    out, desc = run(model, prefix, ['approach=add'])
+    assert has(out, 'HE', '140'), out
+    assert 'Selenol' not in desc and NOT_PLACED not in desc, desc
+    h = iotbx.pdb.input(source_info=None, lines=out).construct_hierarchy()
+    atoms = dict((a.name.strip(), a) for a in h.atoms())
+    d = atoms['HE'].distance(atoms['MO'])
+    assert d >= 2.7, (prefix, d)
 
 def test_1aa6_supplied_he():
   '''a supplied HE on the Mo-bound Se is kept and listed, with add

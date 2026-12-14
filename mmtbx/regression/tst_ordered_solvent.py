@@ -295,16 +295,16 @@ def exercise_filter_by_distance_h():
   P = peptide_h_str
   g = get_xyz
   def along(a, b, d): return b + (b-a).normalize()*d
-  w1 = along(g(P,"TYR","CD1"), g(P,"TYR","HD1"), 2.0)
+  w1 = along(g(P,"TYR","CD1"), g(P,"TYR","HD1"), 1.8)
   lines = [
-    # 1: 2.0 A from non-polar HD1 (2.9 A from CD1): removed
+    # 1: 1.8 A from non-polar HD1 (2.7 A from CD1): removed
     hoh_line(1, w1),
     # 2: only partner is 1 that is removed: removed
     hoh_line(2, along(g(P,"TYR","HD1"), w1, 2.8)),
     # 3: H-bond with polar HD21 (1.8 A), 2.8 A from ND2: kept
     hoh_line(3, along(g(P,"ASN","ND2"), g(P,"ASN","HD21"), 1.8)),
-    # 4: 1.4 A from polar HE21: removed
-    hoh_line(4, along(g(P,"GLN","NE2"), g(P,"GLN","HE21"), 1.4)),
+    # 4: 1.3 A from polar HE21: removed
+    hoh_line(4, along(g(P,"GLN","NE2"), g(P,"GLN","HE21"), 1.3)),
     # 6: 1.5 A from OE1 (non-H): removed
     hoh_line(6, along(g(P,"GLN","CD"), g(P,"GLN","OE1"), 1.5))]
   # 5: water with own H, H-bond to OD1 (2.8 A): kept
@@ -316,13 +316,94 @@ def exercise_filter_by_distance_h():
   assert kept_waters(r) == [3, 5], kept_waters(r)
   # thresholds are parameters
   r = ordered_solvent.filter_by_distance(m.deep_copy(),
-    dist_min_h_nonpolar=1.9, dist_min_h_polar=1.3, dist_min=1.4)
+    dist_min_h_nonpolar=1.8, dist_min_h_polar=1.3, dist_min=1.4)
   assert kept_waters(r) == [1, 2, 3, 4, 5, 6], kept_waters(r)
   # water that must be kept is kept
   fixed = m.selection("resname HOH and resseq 4")
   r = ordered_solvent.filter_by_distance(m.deep_copy(),
     fixed_water_selection=fixed)
   assert kept_waters(r) == [3, 4, 5], kept_waters(r)
+
+def exercise_filter_by_distance_matches_adding():
+  """
+  Distance filter does not remove what is added: a polar atom in another
+  alternative conformation is a partner, and distances shorter than the
+  exclusion distance by less than filter_distance_tolerance are accepted.
+  """
+  P = peptide_h_str
+  g = get_xyz
+  def along(a, b, d): return b + (b-a).normalize()*d
+  od1 = g(P,"ASN","OD1")
+  w1 = along(g(P,"ASN","CG"), od1, 2.8) # H-bond to OD1
+  w2 = along(od1, w1, 2.8)              # only partner is water 1
+  # partner with another label
+  m = get_model_h([hoh_line(1, w1, altloc="A", occ=0.5),
+                   hoh_line(2, w2, altloc="B", occ=0.5)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [1, 2], kept_waters(r)
+  # no partner at all
+  m = get_model_h([hoh_line(2, w2)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # an alternative position of the water is not a partner: two positions
+  # 1.2 A apart...
+  far = matrix.col((35., 35., 35.))
+  m = get_model_h([hoh_line(1, far, altloc="A", occ=0.5),
+                   hoh_line(2, far+matrix.col((1.2,0,0)), altloc="B", occ=0.5)])
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # ...water 1 A from its own symmetry copy (two-fold axis along b)
+  m = get_model_h([hoh_line(1, matrix.col((0.5, 35., 0.)), occ=0.5)],
+    cryst1="CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1 2 1")
+  r = ordered_solvent.filter_by_distance(m.deep_copy())
+  assert kept_waters(r) == [], kept_waters(r)
+  # ...but with a partner (water 2 on the axis) it is an alternative of its
+  # copy and stays; at full occupancy it is not
+  for occ, expected in [(0.5, [1, 2]), (1.0, [])]:
+    m = get_model_h([hoh_line(1, matrix.col((0.5, 35., 0.)), occ=occ),
+                     hoh_line(2, matrix.col((0., 37.76, 0.)), occ=0.5)],
+      cryst1="CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1 2 1")
+    r = ordered_solvent.filter_by_distance(m.deep_copy())
+    assert kept_waters(r) == expected, (occ, kept_waters(r))
+  # two waters present together: slightly closer than allowed, much closer
+  tol = ordered_solvent.filter_distance_tolerance
+  alt = ordered_solvent.exclusion_distances(1.8, 2.0, 1.5).alt
+  for d, expected in [(alt-tol/2, [1, 2]), (alt-2*tol, [1])]:
+    m = get_model_h([hoh_line(1, w1),
+                     hoh_line(2, along(od1, w1, d), occ=0.5)])
+    r = ordered_solvent.filter_by_distance(m.deep_copy())
+    assert kept_waters(r) == expected, (d, kept_waters(r))
+
+def exercise_remove_weak():
+  """
+  Map filter: water with low map value stays if the difference map computed
+  without it has a peak that water is added at.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  oh, cz = get_xyz(P,"TYR","OH"), get_xyz(P,"TYR","CZ")
+  real  = hoh_line(1, oe1 + (oe1-cd).normalize()*2.8)
+  false = hoh_line(2, oh + (oh-cz).normalize()*2.7)
+  model_true = get_model_h([real], cryst1=cryst1)
+  model = get_model_h([real, false], cryst1=cryst1)
+  fmodel = get_fmodel(model_true, model, d_min=1.5)
+  params = ordered_solvent.master_params().extract()
+  o = get_manager_stub(model, fmodel, params)
+  n = model.size()
+  weak = {n-2: flex.size_t([n-2]), n-1: flex.size_t([n-1])}
+  selection = flex.bool(n, True)
+  o._remove_weak(weak = weak, selection = selection)
+  assert selection[n-2] and not selection[n-1]
+  assert selection.count(False) == 1
+  # water already removed for another reason is not considered
+  selection = flex.bool(n, True)
+  selection[n-1] = False
+  o._remove_weak(weak = weak, selection = selection)
+  assert selection[n-2] and selection.count(False) == 1
+  # the model in fmodel is as it was
+  assert approx_equal(fmodel.xray_structure.scatterers().extract_occupancies(),
+    model.get_xray_structure().scatterers().extract_occupancies())
 
 def exercise_no_duplicate_water_h_restraints():
   """ Adding water must not add restraints again for existing water with H """
@@ -349,7 +430,7 @@ def get_fmodel(model_true, model, d_min):
   fmodel.update_all_scales()
   return fmodel
 
-def get_manager_stub(model, fmodel, params):
+def get_manager_stub(model, fmodel, params, use_neutron_distances=None):
   """ manager without running the pipeline, to call its steps directly """
   o = ordered_solvent.manager.__new__(ordered_solvent.manager)
   o.model, o.fmodel, o.params, o.log = model, fmodel, params, null_out()
@@ -360,6 +441,7 @@ def get_manager_stub(model, fmodel, params):
   o.water_state = ordered_solvent.water_state()
   o.model_size_init = model.size()
   o.is_neutron_scat_table = False
+  o.use_neutron_distances = use_neutron_distances
   o.ma = libtbx.log.manager(log = o.log)
   return o
 
@@ -524,6 +606,45 @@ def exercise_build_h_ideal():
   o._build_h()
   assert o.model.size() == size
 
+def exercise_build_h_neutron_distances():
+  """
+  X-ray scattering table and use_neutron_distances=True: H built for water
+  get the nuclear O-H distance, positions and restraints. Water with H that
+  is added to the model again (chain assignment) keeps it.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  w1 = water_with_h(1, matrix.col((5,5,5)), matrix.col((5,5,0)), chain="A")
+  w2 = water_with_h(2, matrix.col((14,5,5)), matrix.col((14,5,0)), chain="S")
+  model_true = get_model_h(w1 + w2, cryst1=cryst1)
+  model = get_model_h(
+    [l for l in w1 if l[76:78].strip() != "H"] + w2, cryst1=cryst1)
+  pip = model.get_default_pdb_interpretation_params()
+  pip.pdb_interpretation.use_neutron_distances = True
+  model.process(make_restraints=True, pdb_interpretation_params=pip)
+  for m in [model_true, model]:
+    m.setup_scattering_dictionaries(scattering_table="n_gaussian")
+  fmodel = get_fmodel(model_true, model, d_min=0.9)
+  params = ordered_solvent.master_params().extract()
+  params.add_hydrogens.min_angle = 60
+  o = get_manager_stub(model, fmodel, params, use_neutron_distances = True)
+  o._get_maps()
+  size = model.size()
+  o._build_h()
+  assert o.model.size() == size + 2
+  def check():
+    geometry = water_h_geometry(o.model)
+    assert len(geometry) == 2
+    n_built = 0
+    for w in geometry:
+      assert approx_equal(w.distances_ideal, [0.98, 0.98], 1.e-4)
+      if(approx_equal(w.distances, [0.98, 0.98], 1.e-4, out=None)):
+        n_built += 1
+    assert n_built == 1, n_built
+  check()
+  o._assign_chains()
+  assert o.model.size() == size + 2
+  check()
+
 def exercise_build_h_misplaced(with_restraints):
   """
   H of water that are not in density are moved to difference map peaks, and
@@ -661,10 +782,13 @@ def run():
   exercise_water_maps_from_working_reflections()
   exercise_added_solvent_extends_torsion_flags()
   exercise_filter_by_distance_h()
+  exercise_filter_by_distance_matches_adding()
+  exercise_remove_weak()
   exercise_no_duplicate_water_h_restraints()
   exercise_build_h()
   exercise_ideal_water_h_sites()
   exercise_build_h_ideal()
+  exercise_build_h_neutron_distances()
   exercise_build_h_misplaced(with_restraints = False)
   exercise_build_h_misplaced(with_restraints = True)
   exercise_refine_new_water()

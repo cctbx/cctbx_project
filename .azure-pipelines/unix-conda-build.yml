@@ -3,7 +3,7 @@
 # Variables:
 #   CONDA: Linux, MacOSX
 #   OS: linux-64, osx-64
-#   PYTHON_VERSION: py36, py37, py38, py39, py310
+#   PYTHON_VERSION: py311, py312, py313, py314
 #   MODULES: <modules artifact name>
 #
 # Optional Parameters:

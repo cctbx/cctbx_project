@@ -390,6 +390,11 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
   """
   Slow, OMIT map based fitting of rotatable H.
 
+  fmodel keeps its set of reflections: the OMIT map is computed from a copy
+  of it scaled with outlier rejection, and fmodel itself is re-scaled at
+  the fitted sites with all its reflections (no outlier rejection), so its
+  scales and R factors include the outliers it came with.
+
   Parameters
   ----------
   model : mmtbx.model.manager
@@ -427,7 +432,6 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
   fmodel.update_xray_structure(
     update_f_calc  = True,
     update_f_mask  = True)
-  fmodel.update_all_scales()
   #
   # FIT: one OMIT map with every rotatable H of the model omitted, then the
   # rotations of every residue fitted in it (per-residue OMIT maps cost a
@@ -452,7 +456,11 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
     for cl in s:
       omit_selection.extend(flex.size_t(cl[1]))
   if(omit_selection.size() > 0):
-    mm = map_manager(fmodel = fmodel, map_type = "mFobs-DFmodel")
+    # Outliers would distort the map: it is computed from a copy scaled with
+    # outlier rejection.
+    fmodel_map = fmodel.deep_copy()
+    fmodel_map.update_all_scales()
+    mm = map_manager(fmodel = fmodel_map, map_type = "mFobs-DFmodel")
     mm.update_omit_map(omit_selection = omit_selection)
     for s in rotations:
       for cl in s:
@@ -493,7 +501,7 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
     mask_params.ignore_hydrogens=True
     fmodel.update(mask_params=mask_params)
   fmodel.update_xray_structure(update_f_calc=True, update_f_mask=True)
-  fmodel.update_all_scales()
+  fmodel.update_all_scales(remove_outliers=False)
 
 def fit_rotatable(
       pdb_hierarchy,
@@ -681,7 +689,7 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
                                     # applies to the post-optimization reprocess.
     keep_existing_H       = keep_existing_H,
     metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2)
-  # the symmetry of the metal contacts (thiolates, metal N-H, amines)
+  # the symmetry of the metal contacts
   o.input_crystal_symmetry = input_crystal_symmetry
   o.run()
   o.show(log)
@@ -772,9 +780,9 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     or with the CRYST1 1 1 1 placeholder. Not for a map's box, which is not a
     lattice.
   :param input_crystal_symmetry: The symmetry placement searches for metal
-    contacts (thiolates, metal-bound N-H, metal-bound amines):
-    'from_model' (default) reads it from the model, as before; None: no
-    symmetry (map input, or a model without a real cell); or a symmetry.
+    contacts: 'from_model' (default) reads it from the model, as before;
+    None: no symmetry (map input, or a model without a real cell); or a
+    symmetry.
   :param report: None, or a group_args with the lists flips, metal_amines_nh2
     and symmetry_copies, which are extended: flips, one key (model id, chain,
     resseq, icode, resname, altloc, 'amide' or 'His') per Asn/Gln/His atom
@@ -853,7 +861,9 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
       do_flips=False):
   """Copy of pdb_hierarchy with H added by reduce2 (existing H are replaced),
   for clash analysis of a model without touching it. Best effort: residues
-  without restraints get no H."""
+  without restraints get no H. With do_flips=False each His ring keeps its
+  input orientation and its protonation (HD1, HE2 or both) is chosen
+  (optimize_his_protonation of place_and_optimize_hydrogens())."""
   from libtbx.utils import null_out
   if pdb_hierarchy.atoms_size() == 0: return pdb_hierarchy.deep_copy()
   m = mmtbx.model.manager(
@@ -869,6 +879,7 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
     do_flips         = do_flips,
     nuclear          = nuclear,
     raise_on_missing = False,
+    optimize_his_protonation = True,
     log              = null_out()).get_hierarchy()
 
 def add_hydrogens(model, old=None, do_flips=False, nuclear=False,

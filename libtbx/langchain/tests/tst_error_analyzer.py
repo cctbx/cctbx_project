@@ -949,6 +949,80 @@ def test_h17_strip_flags_field_default_empty_list():
 
 
 # =============================================================================
+# LABELS AND THE FILE THEY ARE IN
+# =============================================================================
+
+MIXED_DATA_LOG = """
+Sorry: Multiple equally suitable arrays of observed xray data found.
+
+Possible choices:
+  /project/native.mtz:FP,SIGFP
+  /project/peak.mtz:I(+),SIGI(+),I(-),SIGI(-)
+
+Please use scaling.input.xray_data.obs_labels
+to specify an unambiguous substring of the target label.
+"""
+
+
+def test_recovery_file_is_the_file_with_the_selected_data_labels():
+    """The recovery is recorded for the file that lists the chosen labels,
+    not for the first file in the message."""
+    analyzer = create_analyzer()
+    session = MockSession({"recovery_attempts": {}})
+    recovery = analyzer.analyze(
+        MIXED_DATA_LOG, "phenix.autosol", {}, session)
+    assert_not_none(recovery)
+    assert_equal(recovery.selected_label, "I(+)")
+    assert_equal(recovery.affected_file, "/project/peak.mtz")
+    tried = session.data["recovery_attempts"]["ambiguous_data_labels"]
+    assert_equal(list(tried["files_tried"]), ["/project/peak.mtz"])
+    # merged data are wanted for refinement: they are in the first file
+    recovery = analyzer.analyze(
+        MIXED_DATA_LOG, "phenix.refine", {},
+        MockSession({"recovery_attempts": {}}))
+    assert_equal(recovery.selected_label, "FP")
+    assert_equal(recovery.affected_file, "/project/native.mtz")
+
+
+def test_recovery_file_is_the_file_with_the_selected_phase_labels():
+    analyzer = create_analyzer()
+    error_info = {
+        "keyword": "miller_array.labels.name",
+        "choices": ["HLanomA,HLanomB,HLanomC,HLanomD",
+                    "HLAM,HLBM,HLCM,HLDM"],
+        "affected_file": "/project/anom.mtz",
+        "choice_details": [
+            ("/project/anom.mtz", "HLanomA,HLanomB,HLanomC,HLanomD"),
+            ("/project/phases.mtz", "HLAM,HLBM,HLCM,HLDM")],
+    }
+    recovery = analyzer._resolve_ambiguous_phases(
+        error_info, "phenix.refine", {})
+    assert_equal(recovery.selected_label, "HLAM")
+    assert_equal(recovery.affected_file, "/project/phases.mtz")
+
+
+def test_recovery_file_when_two_files_list_the_same_labels():
+    """Labels cannot tell the files apart: the first one, as before."""
+    analyzer = create_analyzer()
+    error_info = {
+        "keyword": "obs_labels",
+        "choices": ["FP,SIGFP", "FP,SIGFP"],
+        "affected_file": "/project/a.mtz",
+        "choice_details": [("/project/a.mtz", "FP,SIGFP"),
+                           ("/project/b.mtz", "FP,SIGFP")],
+    }
+    recovery = analyzer._resolve_ambiguous_labels(
+        error_info, "phenix.refine", {})
+    assert_not_none(recovery)
+    assert_equal(recovery.affected_file, "/project/a.mtz")
+    # no file given per choice: the file of the message
+    del error_info["choice_details"]
+    recovery = analyzer._resolve_ambiguous_labels(
+        error_info, "phenix.refine", {})
+    assert_equal(recovery.affected_file, "/project/a.mtz")
+
+
+# =============================================================================
 # TEST RUNNER
 # =============================================================================
 

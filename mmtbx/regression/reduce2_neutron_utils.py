@@ -2,7 +2,7 @@
 tests (not a test file).
 
 reduce2 with neutron distances: every step uses the same setting.
-use_neutron_distances=True (and qmready=True, which switches it on) must give
+use_neutron_distances=True (and phenix.qmready, which switches it on) must give
 H at the neutron restraint targets, water O-H from the HOH restraints, and an
 Optimizer run with neutron radii (main run and flipkins). Bond lengths are
 checked against each restraint's own target; bonds whose X-ray and neutron
@@ -135,7 +135,7 @@ END
 INFO_TRUE = "useNeutronDistances = True"
 INFO_FALSE = "useNeutronDistances = False"
 
-def run_reduce2(prefix, pdb_str, args=()):
+def run_reduce2(prefix, pdb_str, args=(), program_class=reduce2.Program):
   fn_in, fn_out = prefix + ".pdb", prefix + "_out.pdb"
   fn_txt = prefix + ".txt"
   with open(fn_in, "w") as f:
@@ -143,7 +143,7 @@ def run_reduce2(prefix, pdb_str, args=()):
   for fn in (fn_out, fn_txt):
     if os.path.exists(fn): os.remove(fn)
   log = StringIO()
-  run_program(program_class=reduce2.Program, logger=log,
+  run_program(program_class=program_class, logger=log,
     args=[fn_in, "output.filename=" + fn_out, "overwrite=True",
           "output.description_file_name=" + fn_txt] + list(args))
   with open(fn_txt) as f:
@@ -248,12 +248,13 @@ def atom_labels(file_name):
                  a.parent().altloc) for a in h.atoms())
 
 # ------------------------------------------------------------------------------
-# step 3.1: phil, validate(), file names, _RebuildModel()
+# step 3.1: phil, validate(), file names, rebuild_model()
 
 OPTIONS = ("none", "all_h", "all_d", "hd_and_h", "hd_and_d", "all_hd")
 
-def make_program(prefix, pdb_str, cif_str=None, **params):
-  """reduce2.Program as run_program builds it, validate() not yet called;
+def make_program(prefix, pdb_str, cif_str=None, program_class=reduce2.Program,
+                 **params):
+  """program_class as run_program builds it, validate() not yet called;
   params: name=value, with __ for the scope separator"""
   from iotbx.cli_parser import CCTBXParser
   with open(prefix + ".pdb", "w") as f:
@@ -268,15 +269,17 @@ def make_program(prefix, pdb_str, cif_str=None, **params):
     args.append(fn)
   args += ["%s=%s" % (name.replace("__", "."), value)
            for name, value in params.items()]
-  parser = CCTBXParser(program_class=reduce2.Program, logger=null_out())
+  parser = CCTBXParser(program_class=program_class, logger=null_out())
   parser.parse_args(args)
   log = StringIO()
-  prog = reduce2.Program(parser.data_manager, parser.working_phil.extract(),
+  prog = program_class(parser.data_manager, parser.working_phil.extract(),
     logger=log)
   return prog, log
 
-def check_sorry(prefix, pdb_str, text, **params):
-  prog, log = make_program(prefix, pdb_str, **params)
+def check_sorry(prefix, pdb_str, text, program_class=reduce2.Program,
+                **params):
+  prog, log = make_program(prefix, pdb_str, program_class=program_class,
+    **params)
   try:
     prog.validate()
   except Sorry as e:

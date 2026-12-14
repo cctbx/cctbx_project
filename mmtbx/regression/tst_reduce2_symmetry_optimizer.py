@@ -1,16 +1,16 @@
-"""reduce2 qmready=True on a hydroxyl H at a crystal contact.
+"""phenix.qmready on a hydroxyl H at a crystal contact.
 
 Fixture: DG A 12 and DG B 22 of 1BNA with the 1BNA cell. O3' of DG A 12 (a
 3' end) accepts an H-bond from H22 of DG B 22 across a crystal contact
-(symmetry mate -x+3/2,-y+1,z-1/2). qmready places HO3' on it, and turned
+(symmetry mate -x+3/2,-y+1,z-1/2). phenix.qmready places HO3' on it, and turned
 about C3'-O3' against the asymmetric unit alone it lands 0.56 A from that
 H22, although other orientations are 1.79 A from everything.
 
-Two things keep that from the Sorry "Bad clash(es) prevents qmready=True"
+Two things keep that from the Sorry "Bad clash(es) prevents phenix.qmready"
 of the symmetry-aware clash check (cutoff 1.0 A):
 - include_symmetric_copies=True scores the Movers against the symmetry mates
   as a fixed environment, so the optimizer itself turns HO3' clear of H22.
-- Without copies the qmready regularization pushes the clash
+- Without copies the phenix.qmready regularization pushes the clash
   apart until the violation check is satisfied, so HO3' ends just over the
   cutoff and the run succeeds.
 Both are asserted; the second only at the cutoff, since the regularization
@@ -21,7 +21,7 @@ import os
 import iotbx.pdb
 from iotbx.cli_parser import run_program
 from libtbx.utils import null_out
-from mmtbx.programs import reduce2
+from mmtbx.programs import qmready
 from scitbx import matrix
 
 cryst1 = "CRYST1   24.870   40.390   66.200  90.00  90.00  90.00 P 21 21 21\n"
@@ -77,7 +77,7 @@ TER
 END
 """
 
-CLASH_CUTOFF = 1.0  # the qmready clash check
+CLASH_CUTOFF = 1.0  # the phenix.qmready clash check
 
 def run(text, prefix, extra_args=()):
   fn = prefix + ".pdb"
@@ -85,8 +85,8 @@ def run(text, prefix, extra_args=()):
     f.write(text)
   out = prefix + "_out.pdb"
   if os.path.exists(out): os.remove(out)
-  return run_program(program_class=reduce2.Program, logger=null_out(),
-    args=[fn, "qmready=True", "overwrite=True", "output.filename=" + out] +
+  return run_program(program_class=qmready.Program, logger=null_out(),
+    args=[fn, "overwrite=True", "output.filename=" + out] +
       list(extra_args))
 
 def atom_index(hierarchy, chain_id, resseq):
@@ -140,7 +140,7 @@ def best_rotation(hierarchy, crystal_symmetry, idx):
 def test_hydroxyl_at_crystal_contact():
   prefix = "tst_reduce2_symmetry_optimizer"
   cs = iotbx.pdb.input(source_info=None, lines=cryst1).crystal_symmetry()
-  # Without CRYST1 qmready places HO3' on the 3' end against the asymmetric
+  # Without CRYST1 phenix.qmready places HO3' on the 3' end against the asymmetric
   # unit alone: it sits on H22 of the symmetry mate of DG B 22, although
   # another orientation about C3'-O3' is clear of everything.
   r = run(pdb_two_dg, prefix + "_p1")
