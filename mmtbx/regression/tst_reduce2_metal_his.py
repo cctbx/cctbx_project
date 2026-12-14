@@ -18,7 +18,7 @@ crosslinked to Tyr A 288 CE2 (1.42 A, an automatic link) and ND1 2.22 A from
 Cu A 617; 4FK9, residues within 4 A of His A 136, and Mg A 405, whose
 symmetry copy (-x+1/2,y+1/2,-z) the HE2 of base reduce2 comes within 1.96 A
 of; 7AQ6, residues within 4 A of His A 382, and the CuZ cluster A 709 (Cu at
-occupancy 0.18-0.65), whose Cu1 is 2.97 A from NE2.
+occupancy 0.18-0.65), whose Cu1 is 2.59 A from NE2.
 """
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
