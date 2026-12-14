@@ -375,8 +375,8 @@ def ring_nh(distances):
 def test_1t69_his_without_mover():
   '''His A 180, with no Mover (HE1 not placed), loses HD1 to the ion
   lock-down and keeps HE2, with flips off (the default) and on. With
-  approach=optimize and HD1 its one ring H, it keeps HD1. Without ND1 and
-  with the Zn on NE2, it keeps HE2, with flips off and on'''
+  approach=optimize and HD1 its one ring H, it keeps HD1, and says so.
+  Without ND1 and with the Zn on NE2, it keeps HE2, with flips off and on'''
   for args in ([], ['add_flip_movers=True']):
     distances, description, model = ring_h('tst_reduce2_metal_his_1t69',
       pdb_1t69, 'A', '180', 'ZN', args)
@@ -393,6 +393,8 @@ def test_1t69_his_without_mover():
   distances, description, model = ring_h('tst_reduce2_metal_his_1t69_hd1',
     hd1_only, 'A', '180', 'ZN', ['approach=optimize'])
   assert ring_nh(distances) == ['HD1'], distances
+  assert ('Keeping Hydrogen on chain A HIS 180 ND1 (ionic bond to ZN): its one '
+    'ring H') in description, description
   nd1 = [l for l in pdb_1t69.splitlines(True) if ' ND1 HIS A 180' in l]
   zn = [l for l in pdb_1t69.splitlines(True) if 'ZN A 378' in l]
   assert len(nd1) == 1 and len(zn) == 1, (nd1, zn)
