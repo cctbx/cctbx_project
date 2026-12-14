@@ -106,7 +106,11 @@ Example:
     .short_caption = Count clashes with symmetry mates
     .help = Also count the clashes with symmetry mates, one per contact in \
             the crystal, and list them with the symmetry operation of the \
-            second atom. The clashscore then includes them, and the score \
+            second atom. A contact of an atom with its own image under an \
+            operation that is its own inverse (a twofold axis, a mirror, an \
+            inversion centre) is shared by two asymmetric units and counts \
+            one half. Its line in the list is marked [weight 0.5]. The \
+            clashscore then includes them, and the score \
             of the clashes inside the model, as they are seen in the \
             crystal, is given as well. H that are added are placed with \
             the mates in view. Needs the unit cell of the crystal. Not with \
