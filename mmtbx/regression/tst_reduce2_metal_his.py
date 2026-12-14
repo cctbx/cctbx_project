@@ -508,7 +508,9 @@ def test_1t69_his_without_mover():
   lock-down and keeps HE2, with flips off (the default) and on. With
   approach=optimize and HD1 its one ring H, it keeps HD1, and says so; with a
   Cu also on NE2 (both ring N on ions) it loses HD1. Without ND1 and with the
-  Zn on NE2, it keeps HE2, with flips off and on'''
+  Zn on NE2, it keeps HE2, with flips off and on. Split into altlocs A and B
+  with the Zn in A only, reconcile_his_charges=True keeps the two charges for
+  A's ion lock'''
   for args in ([], ['add_flip_movers=True']):
     distances, description, model = ring_h('tst_reduce2_metal_his_1t69',
       pdb_1t69, 'A', '180', 'ZN', args)
@@ -543,6 +545,19 @@ def test_1t69_his_without_mover():
     distances, description, model = ring_h('tst_reduce2_metal_his_1t69_no_nd1',
       pdb_no_nd1, 'A', '180', 'ZN', args)
     assert ring_nh(distances) == ['HE2'], (args, distances)
+  pdb_split = ''
+  for l in pdb_1t69.splitlines(True):
+    if l.startswith(('ATOM', 'HETATM')) and (l[16:26] == ' HIS A 180' or
+        'ZN A 378' in l):
+      pdb_split += l[:16] + 'A' + l[17:54] + '  0.50' + l[60:]
+      if l[17:20] == 'HIS':
+        pdb_split += l[:16] + 'B' + l[17:54] + '  0.50' + l[60:]
+    else:
+      pdb_split += l
+  distances, description, model = ring_h('tst_reduce2_metal_his_1t69_altloc',
+    pdb_split, 'A', '180', 'ZN', ['reconcile_his_charges=True'])
+  assert 'His A 180: A 0 B +1; kept: A ion lock (ZN)' in description, (
+    description)
 
 def test_9pqf_ring_h_off_mg():
   '''His A 57 keeps a ring H, none within 2.0 A of Mg A 201; with the Mg at
