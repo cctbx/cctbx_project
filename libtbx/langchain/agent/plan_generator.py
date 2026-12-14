@@ -60,7 +60,8 @@ def generate_plan(data_characteristics=None,
                   available_files=None,
                   directives=None,
                   structure_model=None,
-                  cycle_number=0):
+                  cycle_number=0,
+                  client_capabilities=None):
   """Generate a StructurePlan for the current session.
 
   Step 1: Build context from available information.
@@ -78,6 +79,10 @@ def generate_plan(data_characteristics=None,
     directives: dict, extracted user directives.
     structure_model: StructureModel or None.
     cycle_number: int, current cycle.
+    client_capabilities: list of str or None, the capabilities the
+      client declares (contract.py); with "voyager_mr" the advice is
+      read with the picard rules (placement_checker.reads_picard_advice).
+      None: as for a client that declares nothing.
 
   Returns:
     StructurePlan or None if plan generation fails
@@ -92,7 +97,7 @@ def generate_plan(data_characteristics=None,
     return _generate_plan_inner(
       data_characteristics, user_advice,
       available_files, directives,
-      structure_model, cycle_number,
+      structure_model, cycle_number, client_capabilities,
     )
   except Exception:
     logger.debug(
@@ -104,7 +109,7 @@ def generate_plan(data_characteristics=None,
 def _generate_plan_inner(
   data_characteristics, user_advice,
   available_files, directives,
-  structure_model, cycle_number,
+  structure_model, cycle_number, client_capabilities=None,
 ):
   """Inner plan generation. May raise."""
   # --- Step 1: Build context ---
@@ -114,6 +119,7 @@ def _generate_plan_inner(
     available_files=available_files,
     directives=directives,
     structure_model=structure_model,
+    client_capabilities=client_capabilities,
   )
 
   # --- Step 2: Select template ---
@@ -162,7 +168,8 @@ def _build_context(data_characteristics=None,
                    user_advice="",
                    available_files=None,
                    directives=None,
-                   structure_model=None):
+                   structure_model=None,
+                   client_capabilities=None):
   """Build template-selection context from all sources.
 
   Merges information from files, advice, directives,
@@ -404,12 +411,16 @@ def _build_context(data_characteristics=None,
   try:
     from libtbx.langchain.agent.placement_checker import (
       constraints_ask_for_mr, remove_existing_mr_results,
-      MR_PROGRAM_WORDS)
+      mr_program_words, reads_picard_advice)
   except ImportError:
     from agent.placement_checker import (
       constraints_ask_for_mr, remove_existing_mr_results,
-      MR_PROGRAM_WORDS)
-  _mr_keywords = MR_PROGRAM_WORDS + (
+      mr_program_words, reads_picard_advice)
+  # The picard rules (as in workflow_engine) for a client that can run
+  # picard; any other client gets the reading it had before.
+  _picard_rules = reads_picard_advice(
+    {"client_capabilities": list(client_capabilities or [])})
+  _mr_keywords = mr_program_words(_picard_rules) + (
     "molecular replacement", "phaser", "solve",
     "mr ", "autosol", "predict",
     "sad ", "sad,", "mad ", "mad,",
@@ -429,7 +440,7 @@ def _build_context(data_characteristics=None,
     "just refine", "only refine",
     "further refine", "continue refin",
   )
-  _advice_for_mr = remove_existing_mr_results(advice)
+  _advice_for_mr = remove_existing_mr_results(advice, _picard_rules)
   _mentions_mr = any(w in _advice_for_mr for w in _mr_keywords)
   _mentions_placed = any(
     w in advice for w in _placed_keywords
@@ -438,10 +449,13 @@ def _build_context(data_characteristics=None,
   # it; refinement or rebuilding words then name later steps.
   d = directives or {}
   _d_constraints = d.get("constraints", [])
-  _mr_first = _mentions_mr or constraints_ask_for_mr(
-    _d_constraints, rebuild_words=False)
+  _mr_first = _mentions_mr or (_picard_rules and constraints_ask_for_mr(
+    _d_constraints, _picard_rules, rebuild_words=False))
   if _mentions_placed and not _mr_first:
     ctx["model_is_placed"] = True
+  # With the picard rules, rebuilding and refinement named beside a
+  # request for MR are later steps (below).
+  _later_steps = _picard_rules and _mr_first
 
   # Polder override (v115.05): polder ALWAYS implies
   # the model is placed (you need a placed model to
@@ -466,14 +480,14 @@ def _build_context(data_characteristics=None,
   # do not mark the model as placed.
   if any(w in advice for w in _rebuild_keywords):
     ctx["wants_rebuild"] = True
-    if not _mr_first:
+    if not _later_steps:
       ctx["model_is_placed"] = True
 
   # Also check directives for placement signals.  Constraints that also
   # ask for MR ("After molecular replacement, refine the placed model")
   # name refinement as a later step, so they do not mean the model is
   # placed (the same test as workflow_engine._has_placed_model).
-  if not _mr_first:
+  if not _later_steps:
     for c in _d_constraints:
       c_lower = (c.lower()
                  if isinstance(c, str) else "")
@@ -491,7 +505,7 @@ def _build_context(data_characteristics=None,
                if isinstance(c, str) else "")
     if any(w in c_lower for w in _rebuild_keywords):
       ctx["wants_rebuild"] = True
-      if not _mr_first:
+      if not _later_steps:
         ctx["model_is_placed"] = True
       break
   # user_wants_ligandfit → model is placed

@@ -1467,13 +1467,7 @@ class CommandBuilder:
     # Lower priority than LLM hints but higher than auto-fill.
     # Keys: model, sequence, data_mtz, map_coeffs_mtz. 'exclude' handled in _find_file_for_slot.
     file_prefs = context.file_preferences() if callable(getattr(context, 'file_preferences', None)) else {}
-    PREF_SLOT_MAP = {
-      "model":          ["model", "pdb_file", "pdb"],
-      "sequence":       ["sequence", "seq_file"],
-      "data_mtz":       ["data_mtz", "hkl_file"],
-      "map_coeffs_mtz": ["map_coeffs_mtz"],
-    }
-    for pref_key, candidate_slots in PREF_SLOT_MAP.items():
+    for pref_key, candidate_slots in self.PREF_SLOT_MAP.items():
       pref_val = file_prefs.get(pref_key)
       if not pref_val:
         continue
@@ -1611,14 +1605,17 @@ class CommandBuilder:
         continue  # truly empty — auto-fill already handled it
       existing = selected_files[input_name]
       existing_list = existing if isinstance(existing, list) else [existing]
+      collects_all = self._registry.get_input_priorities(
+        program, input_name).get("collect_all_categories")
+      if collects_all and self._user_chose_file_for(
+          input_name, existing_list, context):
+        continue  # the user chose the file (file_preferences): no others
       # Use _find_file_for_slot to collect ALL category matches
       all_found = self._find_file_for_slot(
         program, input_name, input_def,
         available_files, context, basename_to_path)
       if not isinstance(all_found, list):
         continue  # single file or None — nothing to supplement
-      collects_all = self._registry.get_input_priorities(
-        program, input_name).get("collect_all_categories")
       if len(all_found) <= len(existing_list) and not collects_all:
         continue  # no extra files available (a slot that collects every
                   # file is merged by path below: the LLM may name two
@@ -1790,6 +1787,26 @@ class CommandBuilder:
     if basename in basename_to_path:
       return basename_to_path[basename]
     return None
+
+  # file_preferences keys and the input slots each may fill
+  PREF_SLOT_MAP = {
+    "model":          ["model", "pdb_file", "pdb"],
+    "sequence":       ["sequence", "seq_file"],
+    "data_mtz":       ["data_mtz", "hkl_file"],
+    "map_coeffs_mtz": ["map_coeffs_mtz"],
+  }
+
+  def _user_chose_file_for(self, input_name, selected, context):
+    """Say whether the file selected for this input slot is the one
+    file_preferences names for it (compared by file name, as
+    file_preferences are)."""
+    prefs = context.file_preferences() if callable(
+      getattr(context, 'file_preferences', None)) else {}
+    chosen = set(os.path.basename(str(prefs[key]))
+                 for key, slots in self.PREF_SLOT_MAP.items()
+                 if prefs.get(key) and input_name in slots)
+    return bool(chosen) and any(os.path.basename(str(f)) in chosen
+                                for f in selected)
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
               available_files: List[str], context: CommandContext,

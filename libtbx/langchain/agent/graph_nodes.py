@@ -1607,12 +1607,15 @@ def perceive(state):
                 workflow_state["valid_programs"] = _vp
                 state = _log(state, "PERCEIVE: " + _note)
         # Once MR has succeeded (either program), neither MR program is
-        # offered again, however it was added (explicit program, plan
-        # stage, directive).  The workflows say the same (not_done: mr);
-        # this covers the injections that bypass them.
+        # offered again to a client that can run picard, however it was
+        # added (explicit program, plan stage, directive).  The workflows
+        # say the same (not_done: mr); this covers the injections that
+        # bypass them.  Any other client is offered what it was before.
         _ctx = (workflow_state or {}).get("context") or {}
         if isinstance(workflow_state, dict) and \
                 workflow_state.get("valid_programs") and \
+                _mr_routing().client_supports_picard(
+                    _mr_routing_info(state)) and \
                 (_ctx.get("mr_done") or _ctx.get("phaser_done") or
                  _ctx.get("picard_done")):
             _mr_set = (_mr_routing().PHASER, _mr_routing().PICARD)

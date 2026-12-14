@@ -76,6 +76,8 @@ def run_tests():
     test_context_mr_first_advice)
   test("context_refine_existing_mr_result",
     test_context_refine_existing_mr_result)
+  test("context_without_picard_rules_as_before",
+    test_context_without_picard_rules_as_before)
   test("context_from_advice_ligand",
     test_context_from_advice_ligand)
   test("context_from_advice_cryoem",
@@ -269,22 +271,56 @@ _MR_THEN_REFINE = {
 }
 
 
+def _build_context_picard(**kw):
+  """_build_context for a client that declares voyager_mr."""
+  return _build_context(client_capabilities=["voyager_mr"], **kw)
+
+
+def generate_plan_picard(**kw):
+  """generate_plan for a client that declares voyager_mr."""
+  return generate_plan(client_capabilities=["voyager_mr"], **kw)
+
+
+def test_context_without_picard_rules_as_before():
+  """A client that does not declare voyager_mr (or passes nothing) gets
+  the reading it had before picard: picard is no MR word, an MR result
+  named is MR, and rebuilding or refinement words mean placed."""
+  for caps in (None, [], ["merge_sequence_files"]):
+    ctx = _build_context(available_files=_GENERIC_FILES,
+                         user_advice="Run picard, then refine the model",
+                         client_capabilities=caps)
+    assert ctx["model_is_placed"] is True, (caps, ctx)
+    ctx = _build_context(available_files=_GENERIC_FILES,
+                         user_advice="Refine the molecular replacement "
+                                     "solution", client_capabilities=caps)
+    assert ctx["model_is_placed"] is False, (caps, ctx)
+    ctx = _build_context(available_files=_GENERIC_FILES,
+                         user_advice="Refine the model",
+                         directives={"constraints": [
+                           "Place beta and blip by molecular replacement "
+                           "first"]}, client_capabilities=caps)
+    assert ctx["model_is_placed"] is True, (caps, ctx)
+  ctx = _build_context(available_files=_GENERIC_FILES,
+                       user_advice="Run picard, then refine the model")
+  assert ctx["model_is_placed"] is True, ctx
+
+
 def test_context_mr_then_refine_constraints():
   files = ["/data/beta_blip.mtz", "/data/beta.pdb", "/data/blip.pdb",
            "/data/beta.seq", "/data/blip.seq"]
   advice = ("Solve the structure by molecular replacement with the beta "
             "and blip models, then refine.")
-  ctx = _build_context(available_files=files, user_advice=advice,
+  ctx = _build_context_picard(available_files=files, user_advice=advice,
                        directives=_MR_THEN_REFINE)
   assert ctx["model_is_placed"] is False, ctx
-  plan = generate_plan(available_files=files, user_advice=advice,
+  plan = generate_plan_picard(available_files=files, user_advice=advice,
                        directives=_MR_THEN_REFINE)
   assert plan is not None and plan.template_id != "refine_placed", (
     plan and plan.template_id)
   assert "molecular_replacement" in [s.id for s in plan.stages], (
     [s.id for s in plan.stages])
   # control: a refinement constraint with no MR still means placed
-  ctx = _build_context(available_files=files, directives={
+  ctx = _build_context_picard(available_files=files, directives={
     "constraints": ["Refine the model with phenix.refine"]})
   assert ctx["model_is_placed"] is True, ctx
   # the shared test, with the MR program names of protocol v10
@@ -298,11 +334,11 @@ def test_context_mr_then_refine_constraints():
   # model to refine is the one without MR, as before picard
   rebuild = {"constraints": ["Run AutoBuild after refinement"]}
   one = ["/data/beta_blip.mtz", "/data/model.pdb", "/data/target.seq"]
-  ctx = _build_context(available_files=one,
+  ctx = _build_context_picard(available_files=one,
                        user_advice="Refine the placed model",
                        directives=rebuild)
   assert ctx["model_is_placed"] is True, ctx
-  plan = generate_plan(available_files=one,
+  plan = generate_plan_picard(available_files=one,
                        user_advice="Refine the placed model",
                        directives=rebuild)
   assert "molecular_replacement" not in [s.id for s in plan.stages], (
@@ -319,7 +355,7 @@ def test_context_mr_then_refine_constraints():
     asks = {"constraints": [constraint]}
     assert constraints_ask_for_mr(asks["constraints"],
                                   rebuild_words=False), constraint
-    ctx = _build_context(available_files=one,
+    ctx = _build_context_picard(available_files=one,
                          user_advice="Refine the model", directives=asks)
     assert ctx["model_is_placed"] is False, constraint
   # (a client without the picard rules: "mr" between spaces only)
@@ -371,12 +407,12 @@ def test_context_mr_first_advice():
   rebuilding intent is kept."""
   run = _live_run_2()
   for directives in (run["directives"], None):
-    ctx = _build_context(available_files=_GENERIC_FILES,
+    ctx = _build_context_picard(available_files=_GENERIC_FILES,
                          user_advice=run["processed_advice"],
                          directives=directives)
     assert ctx["model_is_placed"] is False, ctx
     assert ctx["wants_rebuild"] is True, ctx
-  plan = generate_plan(available_files=_GENERIC_FILES,
+  plan = generate_plan_picard(available_files=_GENERIC_FILES,
                        user_advice=run["processed_advice"],
                        directives=run["directives"])
   assert plan is not None and plan.template_id != "refine_rebuild_placed", (
@@ -387,25 +423,25 @@ def test_context_mr_first_advice():
                  "Use Voyager to place the models, then refine",
                  "Run picard, then rebuild the model"):
     for directives in ({"constraints": [advice]}, None):
-      ctx = _build_context(available_files=_GENERIC_FILES,
+      ctx = _build_context_picard(available_files=_GENERIC_FILES,
                            user_advice=advice, directives=directives)
       assert ctx["model_is_placed"] is False, (advice, directives, ctx)
   # refinement advice while a constraint asks for MR first
-  ctx = _build_context(available_files=_GENERIC_FILES,
+  ctx = _build_context_picard(available_files=_GENERIC_FILES,
                        user_advice="Refine the model",
                        directives={"constraints": [
                          "Place beta and blip with picard first"]})
   assert ctx["model_is_placed"] is False, ctx
   # rebuilding asked for in a constraint while the advice asks for MR
-  ctx = _build_context(available_files=_GENERIC_FILES,
+  ctx = _build_context_picard(available_files=_GENERIC_FILES,
                        user_advice="Solve by molecular replacement",
                        directives={"constraints": ["Rebuild the model"]})
   assert ctx["model_is_placed"] is False and ctx["wants_rebuild"], ctx
   # controls: no MR asked for
-  ctx = _build_context(available_files=_GENERIC_FILES,
+  ctx = _build_context_picard(available_files=_GENERIC_FILES,
                        user_advice="Improve this model by rebuilding")
   assert ctx["model_is_placed"] is True and ctx["wants_rebuild"], ctx
-  ctx = _build_context(available_files=_GENERIC_FILES,
+  ctx = _build_context_picard(available_files=_GENERIC_FILES,
                        directives={"constraints": ["Rebuild the model"]})
   assert ctx["model_is_placed"] is True and ctx["wants_rebuild"], ctx
   # the directive extractor's ligand rule reads them too
@@ -463,10 +499,10 @@ def test_context_refine_existing_mr_result():
                  "Refine the Voyager MR solution",
                  "Refine the model placed by Phaser"):
     for directives in ({"constraints": [advice]}, None):
-      ctx = _build_context(available_files=_GENERIC_FILES,
+      ctx = _build_context_picard(available_files=_GENERIC_FILES,
                            user_advice=advice, directives=directives)
       assert ctx["model_is_placed"] is True, (advice, directives, ctx)
-    plan = generate_plan(available_files=_GENERIC_FILES, user_advice=advice,
+    plan = generate_plan_picard(available_files=_GENERIC_FILES, user_advice=advice,
                          directives={"constraints": [advice]})
     assert plan is not None and plan.template_id == "refine_placed", (
       advice, plan and plan.template_id)
@@ -481,7 +517,7 @@ def test_context_refine_existing_mr_result():
                  "Refine the model after Phaser placement"):
     assert constraints_ask_for_mr([advice]), advice
     for directives in ({"constraints": [advice]}, None):
-      ctx = _build_context(available_files=_GENERIC_FILES,
+      ctx = _build_context_picard(available_files=_GENERIC_FILES,
                            user_advice=advice, directives=directives)
       assert ctx["model_is_placed"] is False, (advice, directives, ctx)
   # an MR result named next to a request for a new MR run still asks for MR

@@ -16,11 +16,15 @@ Picard is eligible only when all of these hold:
   nothing and keep Phaser, exactly as before.
 
 When picard is eligible, Phaser is still used if the user asked for it
-(explicit_program, prefer_programs, or the word "phaser" in the advice),
-told the agent to skip picard, or gave a Phaser setting picard cannot
-take (directives program_settings["phenix.phaser"] with a key other than
-those in picard_carries(), picard's strategy_flags in programs.yaml, or
-a name for one of them, picard_setting_name()).
+(explicit_program, prefer_programs, or advice that chooses Phaser: a
+choosing word before the name, or the name alone; a mention such as
+"Phaser is too slow" chooses nothing, advice_choice), told the agent to
+skip picard, or gave a Phaser setting picard cannot take (directives
+program_settings["phenix.phaser"] with a key other than those in
+picard_carries(), picard's strategy_flags in programs.yaml, or a name for
+one of them, picard_setting_name()), unless the user named picard
+(explicit_program or prefer_programs): then picard runs without that
+setting.  The advice read is the user's own (routing_advice).
 The Phaser settings picard can take are passed to picard
 (command_builder, directive program_settings).
 
@@ -233,8 +237,8 @@ def _against(window):
 _AFTER = r"(?:\s+(?:must|should|shall|can|could|may|will|would)\s+not\s+" \
          r"be\s+used|\s+is\s+not\s+(?:wanted|allowed|to\s+be\s+used))"
 # A negated rejection is no rejection: "do not skip Phaser", "never avoid
-# picard".
-_NEGATED_REJECTION = re.compile(
+# picard".  (Also read by directive_extractor for the skip list.)
+NEGATED_REJECTION = re.compile(
   r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b", re.I)
 # Full program names read as the plain word, so that "instead of
 # phenix.voyager.picard" is one program name after "instead of".
@@ -331,6 +335,8 @@ _CHOSEN_PHASER = re.compile(
 _CHOSEN_PICARD = re.compile(
   r"\b(?:use|run|try|choose|pick|select|want|with|using)\s+(?:the\s+)?" +
   _PI, re.I)
+# Advice that is the program's name alone: "Phaser", "phenix.phaser."
+_ONLY_PHASER = re.compile(r"\W*" + _PH + r"\W*$", re.I)
 _EITHER = re.compile(
   _PH + r"\s+(?:or|and/or|vs\.?|versus)\s+(?:the\s+)?" + _PI + "|" +
   _PI + r"\s+(?:or|and/or|vs\.?|versus)\s+(?:the\s+)?" + _PH, re.I)
@@ -376,7 +382,7 @@ def _normalize_advice(advice):
   advice = strip_quotes(advice)
   for pattern, word in _QUALIFIED:
     advice = pattern.sub(word, advice)
-  advice = _NEGATED_REJECTION.sub("use", advice)
+  advice = NEGATED_REJECTION.sub("use", advice)
   return re.sub(r"[ \t]+", " ", advice)
 
 
@@ -415,7 +421,9 @@ def advice_choice(advice):
   if _EITHER.search(advice):
     return None             # "phaser or picard"
   if not _PICARD_WORD.search(advice):
-    return PHASER           # "use phaser"
+    if _CHOSEN_PHASER.search(advice) or _ONLY_PHASER.match(advice):
+      return PHASER         # "use phaser", or the one word "Phaser"
+    return None             # "phaser is too slow": a mention only
   if _CHOSEN_PHASER.search(advice) and not _CHOSEN_PICARD.search(advice):
     return PHASER           # "use phaser. picard failed before"
   return None
@@ -464,10 +472,13 @@ def routing_advice(info):
   """
   The advice text the MR program choice is read from.
 
-  The user's own words ("raw_user_advice", protocol v10) when the client
-  sent them; otherwise the advice as rewritten by the LLM
-  ("user_advice").  The rewrite may name phenix.phaser only as an
-  example, which is not a request for it.
+  The user's own words ("raw_user_advice", protocol v10).  A client
+  that declares the voyager_mr capability sends them whenever the user
+  gave advice (not a README, which describes a tutorial's method), so
+  for it nothing else is read.  For any other client, the advice as
+  rewritten by the LLM ("user_advice") when it sent no words of the
+  user's; the rewrite may name phenix.phaser only as an example, which
+  is not a request for it.
 
   Parameters
   ----------
@@ -478,6 +489,8 @@ def routing_advice(info):
   str
   """
   info = info or {}
+  if client_supports_picard(info):
+    return info.get("raw_user_advice") or ""
   return info.get("raw_user_advice") or info.get("user_advice") or ""
 
 
@@ -496,13 +509,21 @@ def phaser_requested(info):
   bool
   """
   info = info or {}
-  if info.get("explicit_program") == PHASER:
+  explicit = info.get("explicit_program")
+  if explicit == PHASER:
     return True
+  if explicit == PICARD:
+    return False
   prefer, skip = _program_lists(info.get("directives"))
   if PHASER in prefer and PICARD not in prefer:
     return True
   if PICARD in skip and PHASER not in skip:
     return True
+  # A user who names picard (above, or in prefer_programs) keeps it:
+  # settings it does not take are left out of its command
+  # (strict_strategy_flags), not read as a request for Phaser.
+  if PICARD in prefer:
+    return False
   carries = picard_carries()
   if any(picard_setting_name(k) not in carries
          for k in _phaser_settings(info.get("directives"))):

@@ -10,6 +10,12 @@ it, and `phenix.phaser` otherwise.  Picard searches for every copy and
 component itself, handles tNCS and space-group alternatives, and
 screens its own solutions.
 
+The phenix half of the change is needed for this to take effect: the
+client declares the capability and sends the user's advice, and the
+server's request handler (phenix `phenix_ai/run_ai_agent.py`) hands
+both fields on.  It is merged after this change; until then every
+client gets Phaser and one sequence file, as before.
+
 ### Routing (server)
 
 - Protocol v10 adds `client_capabilities` (list of str, default `[]`).
@@ -21,23 +27,38 @@ screens its own solutions.
   and picard is read from it (`mr_routing.routing_advice`), and the
   client's explicit-request check reads it too: the rewrite may name
   phenix.phaser only as an example ("for example with phenix.phaser"),
-  which made a live run use Phaser.  Without the field, the rewritten
-  advice is read as before.
+  which made a live run use Phaser.  The client sends only the user's
+  own advice (`project_advice`): a README found in the input folder
+  describes a tutorial's method, often written for Phaser, and is not a
+  choice.  For a client that declares `voyager_mr` nothing else is read
+  (no advice of the user's leaves the choice open); for any other client
+  the rewritten advice is read as before.  Known limit: the LLM's
+  directive extraction reads a README too, and a Phaser it puts in
+  `prefer_programs` from a README's account of the method is still
+  honoured.
 - `agent/mr_routing.py` keeps at most one of picard and Phaser in every
   program list (a list with neither stays as it is).  It is applied at the end of PERCEIVE (after workflow,
   directive, explicit-program and plan-stage injection), to a
   directive's `after_program`, and again in BUILD on the chosen
   program.  Phaser is kept when the client lacks the capability, when
-  the user asks for Phaser (explicit program, `prefer_programs`, the
-  word "phaser" in the advice) or skips picard, or when
+  the user asks for Phaser (explicit program, `prefer_programs`,
+  advice that chooses Phaser) or skips picard, or when
   `routing_enabled` in picard's `programs.yaml` entry (the rollback
-  switch) is false or missing.
+  switch) is false or missing.  Advice chooses Phaser with a choosing
+  word before the name ("use", "run", "with", "using", ...;
+  `mr_routing._CHOSEN_PHASER`) or with the name alone; a mention such as
+  "Phaser is too slow" chooses nothing.  A setting given only for
+  Phaser (one picard does not take) also asks for Phaser, unless the
+  user named picard (explicit program, or `prefer_programs`): then
+  picard runs and settings it does not take are left out of its command
+  (`strict_strategy_flags`).
 - Old clients send no capabilities and get Phaser, as before.  Their
   advice and constraints are also read as before
   (`placement_checker.reads_picard_advice`): the picard rules below
   (picard and Voyager as MR words, phrases naming an MR result already
-  obtained) apply in the workflow engine only to a client that declared
-  `voyager_mr`.  The server's directive extraction does not know the
+  obtained) apply in the workflow engine and in the plan generator
+  (`generate_plan(client_capabilities=...)`, which the phenix client
+  passes) only to a client that declared `voyager_mr`.  The server's directive extraction does not know the
   client and uses the picard rules for every client.
 - picard's data file goes with its model.  The output
   `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
@@ -49,8 +70,10 @@ screens its own solutions.
   best files are rebuilt from saved cycles;
   `best_files_tracker.adopt_rewritten_data`).  Before, the next step got
   picard's model with the locked input data, in another space group.
-- A sequence file that a list slot cannot take (a path with a space, a
-  quote or a "+") is named in the response's warnings, which the client
+- A sequence file that a list slot cannot take (a path with a character
+  other than letters, digits and `_ . / \ : -`, such as a space, a
+  quote, "+", "(", "," or "="; `command_builder.read_whole_from_command`)
+  is named in the response's warnings, which the client
   prints (`command_builder.left_out_notes`,
   `graph_nodes._with_builder_notes`).  The file chosen first is passed
   as before.
@@ -319,7 +342,8 @@ are the values above.  The word lists of the advice reading
   `collect_all_categories: [search_model, unclassified_pdb]`
   (`command_builder._find_file_for_slot`): every eligible search model
   follows the file chosen as usual, and the client chooses one per
-  component.  Its `exclude_categories` now also list models placed by
+  component.  A model the user chose (`file_preferences`) is picard's
+  only model, as it is Phaser's.  Its `exclude_categories` now also list models placed by
   earlier cycles (refined, phaser_output, ...), so an MR retry does not
   search with them; for the collection these exclusions hold even for a
   file also in a collected category (beta_modified.pdb is unclassified_pdb
@@ -333,7 +357,10 @@ are the values above.  The word lists of the advice reading
   picard's model slot by the LLM is passed (Phaser takes .pdb only).
 - Live run 4 placed both chains, then gave phenix.autobuild beta.seq
   only: AutoBuild reads one sequence file, and the structure had one file
-  for each chain.  AutoBuild's sequence input now has
+  for each chain.  The sequence input of AutoBuild, and of the six other
+  programs that read one sequence file (phenix.predict_and_build,
+  autobuild_denmod, autosol, map_to_model, resolve_cryo_em,
+  map_sharpening), now has
   `multiple_with_capability: merge_sequence_files`: for a client that
   declares that capability the command has one `seq_file=` for every
   sequence file (the file chosen as before first), and the client copies
@@ -346,6 +373,14 @@ are the values above.  The word lists of the advice reading
   writes such a list in full only for the slots the builder names
   (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes
   now pass `client_capabilities` to the command builder.
+- Sequence files a program wrote are not inputs: the "sequence" category
+  of `file_categories.yaml` has `program_written_files_are_not_inputs`
+  and `program_written_inputs` (file-name patterns of the exceptions,
+  `seq_from_model.fa`), which the client reads when it tracks a
+  program's output files (phenix `phenix_ai/utilities.py`, used by
+  `programs/ai_agent.py`).
+  phenix.predict_and_build writes a sequence file per chain, and these
+  were passed to the next step.
 
 ### Tests
 

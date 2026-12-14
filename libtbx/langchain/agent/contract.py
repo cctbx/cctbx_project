@@ -249,12 +249,14 @@ SESSION_INFO_FIELDS = [
     ("client_capabilities",    [],    10,
      "List of capability names the client supports (list of str); "
      "[] for clients that predate this field"),
-    # The user's own advice (project_advice, or the README when there is
-    # none), before the LLM rewrites it.  agent/mr_routing.py reads the
-    # choice between Phaser and picard from it: the rewrite may name
-    # phenix.phaser as an example ("for example with phenix.phaser"),
-    # which is not the user's choice.  Default "": the rewritten advice
-    # (user_advice) is read instead.
+    # The user's own advice (project_advice, as typed), before the LLM
+    # rewrites it; not a README found in the input folder, which
+    # describes a tutorial's method and is no choice.  agent/mr_routing.py
+    # reads the choice between Phaser and picard from it: the rewrite may
+    # name phenix.phaser as an example ("for example with phenix.phaser"),
+    # which is not the user's choice.  Default "": no advice of the
+    # user's.  For a client that declares voyager_mr nothing else is read;
+    # for any other client the rewritten advice (user_advice) is read.
     ("raw_user_advice",        "",    10,
      "The user's advice before preprocessing (str); \"\" if not sent"),
 ]

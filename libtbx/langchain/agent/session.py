@@ -1413,14 +1413,21 @@ class AgentSession:
         _adopt_rewritten_data for a rebuild of the best files from saved
         session data without a session object (session_tools).
 
-        Args:
-            data: The saved session data (dict)
-            best_files: The BestFilesTracker being rebuilt
-            cycle: The cycle record
-            output_files: The cycle's output files
+        Parameters
+        ----------
+        data : dict
+            The saved session data.
+        best_files : BestFilesTracker
+            The tracker being rebuilt.
+        cycle : dict
+            The cycle record.
+        output_files : list of str
+            The cycle's output files.
 
-        Returns:
-            bool: True if the best data or the lock changed
+        Returns
+        -------
+        bool
+            True if the best data or the lock changed.
         """
         view = cls.__new__(cls)
         view.data = data

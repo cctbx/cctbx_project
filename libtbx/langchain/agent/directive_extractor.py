@@ -4834,12 +4834,12 @@ def extract_directives_simple(user_advice, log=None):
     # so that a negated rejection is still seen)
     try:
         from libtbx.langchain.agent.mr_routing import strip_quotes
+        from libtbx.langchain.agent.mr_routing import NEGATED_REJECTION
     except ImportError:
-        from agent.mr_routing import strip_quotes
+        from agent.mr_routing import strip_quotes, NEGATED_REJECTION
     advice_skip = strip_quotes(advice_lower.replace(
         u"\u2019", "'").replace(u"\u2018", "'"))
-    advice_skip = re.sub(r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b",
-                         "use", advice_skip)
+    advice_skip = NEGATED_REJECTION.sub("use", advice_skip)
     # Both MR programs rejected in one phrase: "do not use picard or phaser"
     _mr_names = re.sub(r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b",
                        "picard", advice_skip)

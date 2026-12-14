@@ -906,10 +906,9 @@ def _autobuild_command(capabilities, llm_files=None, names=_AUTOBUILD_FILES,
     of 2026-12-06 (one sequence file for each of two chains), with file
     names in place of paths."""
     import shutil
-    import tempfile
-    from tests.tst_mr_routing import _write
+    from tests.mr_fixtures import write_file as _write, plain_tmpdir
     from agent.workflow_state import _categorize_files
-    d = tempfile.mkdtemp()
+    d = plain_tmpdir()
     try:
         files = [_write(d, n) for n in names]
         p = dict((os.path.basename(f), f) for f in files)
@@ -1075,11 +1074,10 @@ def test_one_sequence_file_programs_with_capability():
     """
     print("test_one_sequence_file_programs_with_capability:", end=" ")
     import shutil
-    import tempfile
-    from tests.tst_mr_routing import _write
+    from tests.mr_fixtures import write_file as _write, plain_tmpdir
     from agent.workflow_state import _categorize_files
     merge = ["voyager_mr", "merge_sequence_files"]
-    d = tempfile.mkdtemp()
+    d = plain_tmpdir()
     try:
         names = ("data.mtz", "beta.seq", "blip.seq", "model.pdb")
         files = [_write(d, n) for n in names]
@@ -1134,14 +1132,13 @@ def test_autobuild_sequence_files_through_graph():
     """
     print("test_autobuild_sequence_files_through_graph:", end=" ")
     import shutil
-    import tempfile
-    from tests.tst_mr_routing import _write
+    from tests.mr_fixtures import write_file as _write, plain_tmpdir
     from agent import graph_nodes as gn
 
     def run(capabilities, more_files=(), sequence=None):
         saved = gn.USE_RULES_SELECTOR
         gn.set_rules_only_mode(True)
-        d = tempfile.mkdtemp()
+        d = plain_tmpdir()
         try:
             files = [_write(d, n) for n in _AUTOBUILD_FILES + more_files]
             history = [

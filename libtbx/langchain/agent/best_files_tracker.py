@@ -103,10 +103,11 @@ def is_picard_model_name(basename):
     """
     Say whether a file name is that of a model written by picard.
 
-    The client names picard's model picard_<cycle>.<n>.pdb, both parts
-    numbers (knowledge/file_categories.yaml, phaser_output).  Any other
-    file with picard in its name (a search model picard_search.pdb) is
-    not picard output.
+    The client names picard's model picard_<cycle>.<n>.pdb: a cycle
+    number of one to three digits and a one-digit solution number, as
+    the patterns of knowledge/file_categories.yaml (phaser_output) take
+    it.  Any other file with picard in its name (a search model
+    picard_search.pdb) is not picard output.
 
     Parameters
     ----------
@@ -118,7 +119,7 @@ def is_picard_model_name(basename):
     bool
     """
     import re
-    return re.match(r"picard_[0-9]+\.[0-9]+\.pdb$",
+    return re.match(r"picard_[0-9]{1,3}\.[0-9]\.pdb$",
                     str(basename).lower()) is not None
 
 
