@@ -5,17 +5,20 @@ is bound to an ion or has a bond outside the ring. A state of a His Mover that
 keeps a ring N-H closer to a metal near the ring than 2.0 A
 (Movers.MetalFloorDistance), or 0.2 A short of the farthest state of its
 orientation where that is lower, gets -1000, and a ring H (N-H or C-H) closer
-than 2.7 A (Movers.MetalRepulsionDistance) costs score.
+than 2.7 A (Movers.MetalRepulsionDistance) costs 10 per A, times the metal's
+occupancy (1 for a metal with altloc).
 Models: 1T69 (HDAC8 with SAHA), residues within 4 A of Zn A 378: His A 180
 ND1 1.79 A from the Zn, CE1 2.18 A from SHH A 379 O2 (an automatic link, so
-HE1 is not placed), and the same without ND1 and with the Zn 2.05 A out from
-NE2; 9PQF, residues within 4 A of Mg A 201: His A 57 ND1 2.72 A from the Mg,
-outside the lock-down window (to 2.45 A); 6CI0, residues within 5 A of Cd D
-306: His D 285 NE2 2.82 A from the Cd; 6PW0, residues within 3 A of His A 284,
-whose NE2 is crosslinked to Tyr A 288 CE2 (1.42 A, an automatic link) and ND1
-2.22 A from Cu A 617; 4FK9, residues within 4 A of His A 136, and Mg A 405,
-whose symmetry copy (-x+1/2,y+1/2,-z) the HE2 of base reduce2 comes within
-1.96 A of.
+HE1 is not placed), the same without ND1 and with the Zn 2.05 A out from NE2,
+and with HD1 its one ring H and a Cu 2.05 A out from NE2; 9PQF, residues
+within 4 A of Mg A 201: His A 57 ND1 2.72 A from the Mg, outside the lock-down
+window (to 2.45 A); 6CI0, residues within 5 A of Cd D 306: His D 285 NE2 2.82
+A from the Cd; 6PW0, residues within 3 A of His A 284, whose NE2 is
+crosslinked to Tyr A 288 CE2 (1.42 A, an automatic link) and ND1 2.22 A from
+Cu A 617; 4FK9, residues within 4 A of His A 136, and Mg A 405, whose
+symmetry copy (-x+1/2,y+1/2,-z) the HE2 of base reduce2 comes within 1.96 A
+of; 7AQ6, residues within 4 A of His A 382, and the CuZ cluster A 709 (Cu at
+occupancy 0.18-0.65), whose Cu1 is 2.97 A from NE2.
 """
 from libtbx.utils import null_out
 from iotbx.cli_parser import run_program
@@ -347,25 +350,153 @@ HETATM  115  O   HOH A 837     -12.208  19.650  -9.070  1.00  9.36           O
 END
 """
 
+pdb_7aq6 = """\
+CRYST1   69.054   76.590  108.629  90.00  93.34  90.00 P 1 21 1
+ATOM      1  N   ASN A 241       4.761 -12.831  35.604  1.00 19.11           N
+ATOM      2  CA  ASN A 241       3.918 -11.711  36.011  1.00 17.10           C
+ATOM      3  C   ASN A 241       3.152 -12.044  37.290  1.00 19.09           C
+ATOM      4  O   ASN A 241       3.077 -13.198  37.713  1.00 20.80           O
+ATOM      5  CB  ASN A 241       2.951 -11.338  34.879  1.00 16.55           C
+ATOM      6  CG  ASN A 241       3.689 -10.782  33.677  1.00 23.19           C
+ATOM      7  OD1 ASN A 241       4.325  -9.741  33.766  1.00 32.76           O
+ATOM      8  ND2 ASN A 241       3.672 -11.515  32.578  1.00 33.05           N
+ATOM      9  N   HIS A 326       1.885 -16.510  30.871  1.00 19.63           N
+ATOM     10  CA  HIS A 326       2.551 -15.223  30.923  1.00 20.41           C
+ATOM     11  C   HIS A 326       1.739 -14.234  31.760  1.00 28.84           C
+ATOM     12  O   HIS A 326       2.030 -14.045  32.948  1.00 25.04           O
+ATOM     13  CB  HIS A 326       2.809 -14.741  29.486  1.00 21.55           C
+ATOM     14  CG  HIS A 326       3.487 -13.418  29.410  1.00 23.63           C
+ATOM     15  ND1 HIS A 326       4.781 -13.207  29.842  1.00 26.79           N
+ATOM     16  CD2 HIS A 326       3.030 -12.220  28.987  1.00 27.65           C
+ATOM     17  CE1 HIS A 326       5.095 -11.938  29.674  1.00 32.40           C
+ATOM     18  NE2 HIS A 326       4.051 -11.323  29.151  1.00 30.65           N
+ATOM     19  N   GLY A 327       0.703 -13.624  31.181  1.00 21.97           N
+ATOM     20  CA  GLY A 327      -0.074 -12.658  31.932  1.00 21.87           C
+ATOM     21  C   GLY A 327      -0.694 -13.254  33.183  1.00 18.62           C
+ATOM     22  O   GLY A 327      -1.129 -14.403  33.212  1.00 20.46           O
+ATOM     23  N   ASN A 329      -3.623 -11.750  35.708  1.00 21.71           N
+ATOM     24  CA  ASN A 329      -4.479 -10.574  35.821  1.00 19.29           C
+ATOM     25  C   ASN A 329      -5.713 -10.811  36.683  1.00 16.39           C
+ATOM     26  O   ASN A 329      -6.522 -11.704  36.399  1.00 19.62           O
+ATOM     27  CB  ASN A 329      -4.904 -10.112  34.425  1.00 15.66           C
+ATOM     28  CG  ASN A 329      -3.698  -9.829  33.532  1.00 22.04           C
+ATOM     29  OD1 ASN A 329      -3.394 -10.602  32.613  1.00 22.88           O
+ATOM     30  ND2 ASN A 329      -3.025  -8.703  33.782  1.00 23.78           N
+ATOM     31  N   ALA A 340      -2.712 -16.021  31.309  1.00 18.20           N
+ATOM     32  CA  ALA A 340      -2.729 -16.120  29.858  1.00 22.31           C
+ATOM     33  C   ALA A 340      -1.800 -17.256  29.436  1.00 27.23           C
+ATOM     34  O   ALA A 340      -0.651 -17.311  29.889  1.00 25.92           O
+ATOM     35  CB  ALA A 340      -2.291 -14.795  29.238  1.00 21.72           C
+ATOM     36  N   LEU A 381      -1.437 -13.601  25.739  1.00 21.95           N
+ATOM     37  CA  LEU A 381      -0.385 -13.086  26.590  1.00 18.91           C
+ATOM     38  C   LEU A 381      -0.881 -12.291  27.793  1.00 25.18           C
+ATOM     39  O   LEU A 381      -0.242 -12.340  28.841  1.00 20.84           O
+ATOM     40  CB  LEU A 381       0.560 -12.207  25.776  1.00 23.80           C
+ATOM     41  CG  LEU A 381       1.496 -12.919  24.798  1.00 25.91           C
+ATOM     42  CD1 LEU A 381       2.421 -11.908  24.192  1.00 21.61           C
+ATOM     43  CD2 LEU A 381       2.271 -13.965  25.575  1.00 23.68           C
+ATOM     44  N   HIS A 382      -1.967 -11.520  27.671  1.00 19.69           N
+ATOM     45  CA  HIS A 382      -2.391 -10.618  28.749  1.00 18.02           C
+ATOM     46  C   HIS A 382      -3.891 -10.383  28.669  1.00 22.20           C
+ATOM     47  O   HIS A 382      -4.508 -10.557  27.614  1.00 20.73           O
+ATOM     48  CB  HIS A 382      -1.660  -9.267  28.702  1.00 22.28           C
+ATOM     49  CG  HIS A 382      -0.250  -9.343  29.173  1.00 43.18           C
+ATOM     50  ND1 HIS A 382       0.073  -9.496  30.503  1.00 43.77           N
+ATOM     51  CD2 HIS A 382       0.924  -9.318  28.496  1.00 47.93           C
+ATOM     52  CE1 HIS A 382       1.387  -9.578  30.623  1.00 49.37           C
+ATOM     53  NE2 HIS A 382       1.928  -9.453  29.424  1.00 45.30           N
+ATOM     54  N   THR A 383      -4.481  -9.984  29.805  1.00 20.84           N
+ATOM     55  CA  THR A 383      -5.932  -9.843  29.894  1.00 19.04           C
+ATOM     56  C   THR A 383      -6.275  -8.590  30.685  1.00 16.13           C
+ATOM     57  O   THR A 383      -5.593  -8.263  31.666  1.00 17.88           O
+ATOM     58  CB  THR A 383      -6.575 -11.070  30.560  1.00 21.61           C
+ATOM     59  OG1 THR A 383      -6.195 -12.256  29.839  1.00 22.64           O
+ATOM     60  CG2 THR A 383      -8.098 -10.956  30.539  1.00 18.32           C
+ATOM     61  N   TYR A 392     -10.688  -8.929  27.985  1.00 17.75           N
+ATOM     62  CA  TYR A 392     -10.065  -8.614  26.704  1.00 22.21           C
+ATOM     63  C   TYR A 392      -8.650  -9.169  26.752  1.00 20.45           C
+ATOM     64  O   TYR A 392      -7.866  -8.798  27.631  1.00 18.35           O
+ATOM     65  CB  TYR A 392     -10.035  -7.097  26.441  1.00 18.12           C
+ATOM     66  CG  TYR A 392     -11.410  -6.447  26.414  1.00 18.82           C
+ATOM     67  CD1 TYR A 392     -12.127  -6.255  27.587  1.00 19.07           C
+ATOM     68  CD2 TYR A 392     -11.964  -5.988  25.228  1.00 21.24           C
+ATOM     69  CE1 TYR A 392     -13.405  -5.653  27.570  1.00 18.62           C
+ATOM     70  CE2 TYR A 392     -13.228  -5.384  25.203  1.00 23.53           C
+ATOM     71  CZ  TYR A 392     -13.927  -5.221  26.385  1.00 21.97           C
+ATOM     72  OH  TYR A 392     -15.153  -4.614  26.377  1.00 23.04           O
+ATOM     73  N   THR A 393      -8.312 -10.050  25.815  1.00 23.52           N
+ATOM     74  CA  THR A 393      -7.018 -10.729  25.858  1.00 21.55           C
+ATOM     75  C   THR A 393      -6.269 -10.502  24.555  1.00 24.47           C
+ATOM     76  O   THR A 393      -6.870 -10.551  23.483  1.00 21.43           O
+ATOM     77  CB  THR A 393      -7.231 -12.230  26.107  1.00 20.13           C
+ATOM     78  OG1 THR A 393      -7.796 -12.402  27.408  1.00 20.07           O
+ATOM     79  CG2 THR A 393      -5.929 -12.997  26.030  1.00 23.26           C
+ATOM     80  N   THR A 394      -4.963 -10.230  24.651  1.00 19.62           N
+ATOM     81  CA  THR A 394      -4.108 -10.150  23.460  1.00 21.63           C
+ATOM     82  C   THR A 394      -3.769 -11.539  22.934  1.00 26.39           C
+ATOM     83  O   THR A 394      -3.437 -12.443  23.705  1.00 22.21           O
+ATOM     84  CB  THR A 394      -2.808  -9.423  23.765  1.00 21.37           C
+ATOM     85  OG1 THR A 394      -2.232  -9.940  24.978  1.00 21.46           O
+ATOM     86  CG2 THR A 394      -3.039  -7.913  23.888  1.00 19.12           C
+ATOM     87  N   GLY A 432       1.311  -7.372  22.895  1.00 20.74           N
+ATOM     88  CA  GLY A 432       1.805  -7.904  24.146  1.00 22.54           C
+ATOM     89  C   GLY A 432       0.838  -7.620  25.282  1.00 20.27           C
+ATOM     90  O   GLY A 432      -0.079  -8.402  25.548  1.00 22.30           O
+ATOM     91  N   HIS A 433       1.027  -6.495  25.950  1.00 16.16           N
+ATOM     92  CA  HIS A 433       0.107  -6.099  27.008  1.00 17.69           C
+ATOM     93  C   HIS A 433      -1.079  -5.349  26.412  1.00 17.00           C
+ATOM     94  O   HIS A 433      -1.000  -4.803  25.309  1.00 19.56           O
+ATOM     95  CB  HIS A 433       0.811  -5.210  28.015  1.00 24.65           C
+ATOM     96  CG  HIS A 433       1.563  -5.967  29.056  1.00 32.69           C
+ATOM     97  ND1 HIS A 433       1.143  -6.046  30.364  1.00 33.76           N
+ATOM     98  CD2 HIS A 433       2.722  -6.660  28.991  1.00 41.51           C
+ATOM     99  CE1 HIS A 433       2.013  -6.749  31.062  1.00 35.45           C
+ATOM    100  NE2 HIS A 433       2.966  -7.152  30.246  1.00 38.10           N
+ATOM    101  N   LEU A 434      -2.181  -5.306  27.165  1.00 20.68           N
+ATOM    102  CA  LEU A 434      -3.269  -4.371  26.870  1.00 18.70           C
+ATOM    103  C   LEU A 434      -3.838  -3.879  28.203  1.00 24.90           C
+ATOM    104  O   LEU A 434      -3.635  -4.496  29.258  1.00 19.19           O
+ATOM    105  CB  LEU A 434      -4.358  -4.994  25.982  1.00 17.76           C
+ATOM    106  CG  LEU A 434      -5.395  -5.935  26.617  1.00 21.88           C
+ATOM    107  CD1 LEU A 434      -6.357  -6.497  25.541  1.00 20.93           C
+ATOM    108  CD2 LEU A 434      -4.773  -7.068  27.430  1.00 19.92           C
+TER
+HETATM  109 CL    CL A 708       0.202  -9.402  33.617  0.66 19.44          CL
+HETATM  110  S1  CUZ A 709       6.370  -8.674  29.704  0.58 37.18           S
+HETATM  111 CU1  CUZ A 709       4.335  -9.340  28.464  0.45 50.33          CU
+HETATM  112 CU2  CUZ A 709       7.753  -7.374  30.821  0.18 10.97          CU
+HETATM  113 CU3  CUZ A 709       5.091  -7.336  30.882  0.55 24.87          CU
+HETATM  114 CU4  CUZ A 709       6.315  -6.638  28.554  0.65 35.93          CU
+HETATM  115  O   HOH A 827      -4.117 -12.800  31.600  1.00 22.38           O
+HETATM  116  O   HOH A 836      -3.668  -6.755  30.892  1.00 48.17           O
+HETATM  117  O   HOH A 897      -0.964  -6.414  31.950  1.00 34.98           O
+END
+"""
+
 RING_H = ('HD1', 'HE2', 'HE1', 'HD2')
 
 def ring_h(prefix, pdb_str, chain, resseq, element, args=()):
-  '''reduce2 on a model string; returns {ring H name: distance to the metal}
-  for His chain resseq, the description and the model'''
+  '''reduce2 on a model string; returns {ring H name: distance to the nearest
+  atom of the element} for His chain resseq, the description and the model'''
   fn = f'{prefix}_in.pdb'
   with open(fn, 'w') as f:
     f.write(pdb_str)
   result = run_program(program_class=reduce2.Program, logger=null_out(),
     args=[fn, f'output.filename={prefix}_out.pdb', '--overwrite'] + list(args))
   hierarchy = result.model.get_hierarchy()
-  metal = [a for a in hierarchy.atoms() if a.element.strip().upper() == element]
-  assert len(metal) == 1, (element, len(metal))
+  metals = [a for a in hierarchy.atoms()
+    if a.element.strip().upper() == element]
+  assert len(metals) > 0, element
   distances = {}
   for a in hierarchy.atoms():
     rg = a.parent().parent()
     if (a.parent().resname == 'HIS' and rg.parent().id.strip() == chain and
         rg.resseq.strip() == resseq and a.name.strip() in RING_H):
-      distances[a.name.strip()] = a.distance(metal[0])
+      d = None
+      for m in metals:
+        if d is None or a.distance(m) < d:
+          d = a.distance(m)
+      distances[a.name.strip()] = d
   return distances, result.description, result.model
 
 def ring_nh(distances):
@@ -375,8 +506,9 @@ def ring_nh(distances):
 def test_1t69_his_without_mover():
   '''His A 180, with no Mover (HE1 not placed), loses HD1 to the ion
   lock-down and keeps HE2, with flips off (the default) and on. With
-  approach=optimize and HD1 its one ring H, it keeps HD1, and says so.
-  Without ND1 and with the Zn on NE2, it keeps HE2, with flips off and on'''
+  approach=optimize and HD1 its one ring H, it keeps HD1, and says so; with a
+  Cu also on NE2 (both ring N on ions) it loses HD1. Without ND1 and with the
+  Zn on NE2, it keeps HE2, with flips off and on'''
   for args in ([], ['add_flip_movers=True']):
     distances, description, model = ring_h('tst_reduce2_metal_his_1t69',
       pdb_1t69, 'A', '180', 'ZN', args)
@@ -395,6 +527,13 @@ def test_1t69_his_without_mover():
   assert ring_nh(distances) == ['HD1'], distances
   assert ('Keeping Hydrogen on chain A HIS 180 ND1 (ionic bond to ZN): its one '
     'ring H') in description, description
+  cu = ('HETATM 9001 CU    CU A 380      26.308  -2.453 -12.629  1.00 50.00'
+    '          CU\n')
+  two_ions = hd1_only.replace('END\n', cu + 'END\n')
+  assert two_ions != hd1_only
+  distances, description, model = ring_h('tst_reduce2_metal_his_1t69_two_ions',
+    two_ions, 'A', '180', 'ZN', ['approach=optimize'])
+  assert ring_nh(distances) == [], distances
   nd1 = [l for l in pdb_1t69.splitlines(True) if ' ND1 HIS A 180' in l]
   zn = [l for l in pdb_1t69.splitlines(True) if 'ZN A 378' in l]
   assert len(nd1) == 1 and len(zn) == 1, (nd1, zn)
@@ -451,10 +590,20 @@ def test_4fk9_symmetry_mg():
     pdb_4fk9, 'A', '136', 'MG')
   assert ring_nh(distances) == ['HD1'], ring_nh(distances)
 
+def test_7aq6_floor_at_partial_cu():
+  '''His A 382 by the CuZ cluster keeps HD1 only, no ring N-H within 2.0 A of a
+  Cu: HE2 would be 1.76 A from Cu1, where the repulsion, weighted by Cu1's
+  occupancy (0.45), does not outweigh the contacts and the floor does'''
+  distances, description, model = ring_h('tst_reduce2_metal_his_7aq6',
+    pdb_7aq6, 'A', '382', 'CU')
+  assert ring_nh(distances) == ['HD1'], distances
+  assert distances['HD1'] >= 2.0, distances
+
 if __name__ == '__main__':
   test_1t69_his_without_mover()
   test_9pqf_ring_h_off_mg()
   test_6ci0_no_flip_onto_cd()
   test_6pw0_crosslinked_his()
   test_4fk9_symmetry_mg()
+  test_7aq6_floor_at_partial_cu()
   print('OK')

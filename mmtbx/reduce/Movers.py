@@ -205,8 +205,10 @@ ConjugatedHydrogenPreferenceScale = 12.5
 # its neighbor; closer than MetalRepulsionDistance it costs MetalRepulsionWeight per A
 # (MoverSingleHydrogenRotator). The distances were chosen against deposited D of
 # neutron models, where weights from 3 to 40 score the same. A His Mover
-# (MoverHisFlip) keeps its ring N-H MetalFloorDistance from a metal near the ring,
-# and a ring H (N-H or C-H) closer than MetalRepulsionDistance costs the same.
+# (MoverHisFlip) gives -1000 to a state that keeps a ring N-H closer than
+# MetalFloorDistance to a metal near the ring (less where no state of the ring
+# orientation reaches it), and a ring H (N-H or C-H) closer than
+# MetalRepulsionDistance costs MetalRepulsionWeight per A.
 MetalFloorDistance = 2.0
 MetalRepulsionDistance = 2.7
 MetalRepulsionWeight = 10.0
@@ -3404,6 +3406,15 @@ def Test():
             if abs(unflipped.preferenceEnergies[i] - pr.preferenceEnergies[i]) > 1e-6:
               return ("Movers.Test() MoverHisFlip metal: the unflipped-only Mover "
                 "scores state "+str(i)+" differently")
+          if magnitude == 1.0 and sites is nearHD1 and occ == 1.0 and altloc == '':
+            # By hand: HD1 1.5 A from the metal (-1000, and 10 * 1.2), HE1 2.5 A
+            # (10 * 0.2); flipped, HD2 takes the site of HD1 (10 * 1.2; no floor on
+            # a ring C-H) and the flip costs 0.5; keeping both N-H costs 0.05.
+            byHand = [-1014.05, -1014.0, -2.0, -12.55, -12.5, -12.5]
+            for i in range(6):
+              if abs(pr.preferenceEnergies[i] - byHand[i]) > 1e-3:
+                return ("Movers.Test() MoverHisFlip metal: state "+str(i)+" preference "+
+                  str(pr.preferenceEnergies[i])+", by hand "+str(byHand[i]))
           if magnitude == 1.0 and sites is nearHD1:
             if pr.preferenceEnergies[0] > -999 or pr.preferenceEnergies[2] < -999:
               return "Movers.Test() MoverHisFlip metal: the states with HD1 are not the penalized ones"
