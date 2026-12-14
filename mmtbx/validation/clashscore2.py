@@ -23,28 +23,28 @@ import tempfile
 
 class symmetry_clash(clash):
   """A clash of an atom of the model (atom 1) with a symmetry mate of an atom
-  of the model (atom 2). target_symmetry_operator moves atom 2 to where it
-  clashes: rt_mx.as_xyz(), fractional, in the cell of the model; it is the
-  symop of atom 2 as well. xyz lies between atom 1 and that image of atom 2.
+  of the model (atom 2). The symop of atom 2 is the operator that moves it to
+  where it clashes: rt_mx.as_xyz(), fractional, in the cell of the model.
+  xyz lies between atom 1 and that image of atom 2.
   weight is what the clash counts in the score: 0.5 for an atom with its own
   image under an operator that is its own inverse, else 1.0. The text line
-  of a clash that counts 0.5 has [weight 0.5] before the overlap."""
-  __slots__ = clash.__slots__ + ["target_symmetry_operator", "weight"]
+  is that of a clash, then the operator, then [weight 0.5] where it counts
+  0.5."""
+  __slots__ = clash.__slots__ + ["weight"]
+
+  def operator_and_mark(self):
+    return " (%s)%s" % (self.atoms_info[1].symop,
+      " [weight 0.5]" if self.weight == 0.5 else "")
 
   def format_old(self):
-    mark = " [weight 0.5]" if self.weight == 0.5 else ""
-    return "%s - %s (%s)%s :%.3f" % (self.atoms_info[0].id_str(),
-      self.atoms_info[1].id_str(), self.target_symmetry_operator, mark,
-      abs(self.overlap))
+    return clash.format_old(self) + self.operator_and_mark()
 
   def as_string(self):
-    return self.format_old()
+    return clash.as_string(self) + self.operator_and_mark()
 
 def _weight_of(clashes):
-  """The sum of the weights of the symmetry_clash objects; a whole number as
-  an int, as a number of clashes is without mates."""
-  total = sum(c.weight for c in clashes)
-  return int(total) if total == int(total) else total
+  """The sum of the weights of the symmetry_clash objects."""
+  return sum(c.weight for c in clashes)
 
 def remove_models_except_index(model_manager, model_index):
     hierarchy = model_manager.get_hierarchy()
@@ -201,10 +201,8 @@ class clashscore2(validation):
     "processed_model",
     "processed_master",
     "count_symmetry_clashes",
-    "symmetry_list_dict",
     "clash_dict_inside_model",
     "clash_dict_b_cutoff_inside_model",
-    "symmetry_not_counted",
   ]
   program_description = "Analyze clashscore for protein model"
   gui_list_headers = ["Atom 1", "Atom 2", "Overlap"]
@@ -240,11 +238,17 @@ class clashscore2(validation):
     ----------
     count_symmetry_clashes : bool
       Also count the clashes with symmetry mates, one per contact in the
-      crystal: a clash is two atoms and the image of the second. A contact of
+      crystal: a clash is two atoms and the image of the second. They are
+      counted and listed with the clashes inside the model; a clash with a
+      mate is a symmetry_clash and has the operator in the symop of its
+      second atom (target_symop in the JSON). A contact of
       an atom with its own image under an operator that is its own inverse
       (a twofold axis, a mirror, an inversion centre) is shared by two
       asymmetric units and counts one half; it is listed once, with
       weight 0.5, and its line in the text is marked [weight 0.5].
+      A contact with a mate is left out when the occupancies of the two
+      atoms sum to 1 or less, whatever their altlocs: the two need not be
+      there together.
       H that are placed are placed with the mates in view. The mates are those of
       mmtbx.reduce2 (reduce_hydrogen.symmetry_copies()): the copies of
       residues with an atom within 3.6 A of the model. Known limit: two atoms
@@ -253,9 +257,10 @@ class clashscore2(validation):
       are not seen. Without a unit cell, or with the CRYST1 1 1 1
       placeholder, there are no mates and the scores are those of the option
       off. The JSON says per MODEL whether mates were counted
-      (symmetry_clashes_counted). With mates, per MODEL:
-      list_dict, results, n_outliers: the clashes inside the model;
-      symmetry_list_dict: the clashes with mates (symmetry_clash), worst first;
+      (symmetry_clashes_counted). With mates:
+      list_dict (per MODEL), results, n_outliers (the single or the first
+      MODEL): the clashes inside the model and those with mates, worst
+      first;
       clash_dict, clashscore, clash_dict_b_cutoff, clashscore_b_cutoff: both;
       clash_dict_inside_model, clash_dict_b_cutoff_inside_model: the score of
       the clashes between atoms of the model as they are seen in the crystal.
@@ -263,16 +268,14 @@ class clashscore2(validation):
       mate that lies between two clashing atoms of the model takes the dots
       of their clash, as a third atom of the model does. The value can
       therefore be lower than the score with the option off.
-      Every MODEL is then processed at its own coordinates. A MODEL that
-      cannot be processed in its cell is scored by probe2 with the H it has
-      at that point, without contacts to symmetry mates. Its id is in
-      symmetry_not_counted.
+      Every MODEL is then processed at its own coordinates.
 
     Raises
     ------
     Sorry
       With count_symmetry_clashes: for a model that carries a shift that is
-      not zero, and with fast, condensed_probe or
+      not zero, for a MODEL that has no restraints after it is processed, and
+      with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
     """
     validation.__init__(self)
@@ -286,11 +289,8 @@ class clashscore2(validation):
     self.list_dict = {}
     self.count_symmetry_clashes = count_symmetry_clashes
     # Filled per MODEL when the clashes with symmetry mates were counted.
-    self.symmetry_list_dict = {}
     self.clash_dict_inside_model = {}
     self.clash_dict_b_cutoff_inside_model = {}
-    # The ids of the MODELs that could not be processed in their cell.
-    self.symmetry_not_counted = []
     self.probe_file = None
     self.hydrogenated_model = None
     # Set only with keep_processed_model=True, as each holds a whole model with restraints.
@@ -301,6 +301,7 @@ class clashscore2(validation):
     # Any input: the first model so processed. On an ensemble without waters it is
     # reused in place, so it holds the last model's coordinates; a caller writes in
     # the model it wants (see mmtbx.kinemage.validation._master_with_atoms_of).
+    # With count_symmetry_clashes it is not reused: it holds the first MODEL.
     self.processed_master = None
     if verbose:
       if not nuclear:
@@ -400,29 +401,22 @@ class clashscore2(validation):
         # Clashes with symmetry mates: this MODEL at its own coordinates, in
         # the cell of the copies. A bond across symmetry depends on the
         # coordinates, so no restraints are shared between MODELs.
-        def in_cell():
-          return mmtbx.model.manager(
-            model_input       = None,
-            pdb_hierarchy     = r,
-            stop_for_unknowns = False,
-            crystal_symmetry  = contact_cs,
-            restraint_objects = ro,
-            log               = None)
-        work_model_manager = in_cell()
-        try:
-          work_model_manager.process(make_restraints=True,
-            pdb_interpretation_params=probe2.getPdbInterpretationParams(nuclear),
-            plain_pairs_radius=probe2.PLAIN_PAIRS_RADIUS)
-          model_is_processed = (
-            work_model_manager.get_restraints_manager() is not None)
-        except Exception:
-          pass
-        if not model_is_processed:
-          # probe2 processes (and reports errors for) this model itself,
-          # without copies: no mates are counted for this MODEL.
-          work_model_manager = in_cell()
-          self.symmetry_not_counted.append(model.id)
-        elif keep_processed_model and self.processed_master is None:
+        work_model_manager = mmtbx.model.manager(
+          model_input       = None,
+          pdb_hierarchy     = r,
+          stop_for_unknowns = False,
+          crystal_symmetry  = contact_cs,
+          restraint_objects = ro,
+          log               = None)
+        work_model_manager.process(make_restraints=True,
+          pdb_interpretation_params=probe2.getPdbInterpretationParams(nuclear),
+          plain_pairs_radius=probe2.PLAIN_PAIRS_RADIUS)
+        if work_model_manager.get_restraints_manager() is None:
+          # the copies are only ever made from a processed model
+          raise Sorry("count_symmetry_clashes: the model has no restraints "
+            "after it is processed.")
+        model_is_processed = True
+        if keep_processed_model and self.processed_master is None:
           self.processed_master = work_model_manager
           if n_models == 1:
             self.processed_model = work_model_manager
@@ -508,15 +502,13 @@ class clashscore2(validation):
         verbose=verbose,
         model_id=model.id,
         save_probe_output=save_probe_output)
-      if contact_cs is None or not model_is_processed:
+      if contact_cs is None:
         self.probe_clashscore_manager.run_probe_clashscore(data_manager,
           work_model_manager, processed=model_is_processed)
       else:
         self.probe_clashscore_manager.run_probe_clashscore(data_manager,
           work_model_manager, processed=model_is_processed,
           symmetry=contact_cs)
-        self.symmetry_list_dict[model.id] = \
-          self.probe_clashscore_manager.symmetry_clashes
         self.clash_dict_inside_model[model.id] = \
           self.probe_clashscore_manager.clashscore_inside_model
         self.clash_dict_b_cutoff_inside_model[model.id] = \
@@ -538,10 +530,8 @@ class clashscore2(validation):
     # attributes: the values of the option off.
     validation.__setstate__(self, state)
     for name, value in (("count_symmetry_clashes", False),
-                        ("symmetry_list_dict", {}),
                         ("clash_dict_inside_model", {}),
-                        ("clash_dict_b_cutoff_inside_model", {}),
-                        ("symmetry_not_counted", [])):
+                        ("clash_dict_b_cutoff_inside_model", {})):
       if not hasattr(self, name):
         setattr(self, name, value)
 
@@ -574,9 +564,6 @@ class clashscore2(validation):
           print("clashscore inside the model (B factor cutoff = %d) = %f"
             % (self.b_factor_cutoff,
                self.clash_dict_b_cutoff_inside_model[k]), file=out)
-      if k in self.symmetry_not_counted:
-        print(prefix + "The model could not be processed in its cell: "
-          "clashes with symmetry mates are not counted.", file=out)
     else:
       for k in sorted(self.clash_dict.keys()):
         print(prefix + "MODEL %s clashscore = %.2f" % (k,
@@ -591,38 +578,9 @@ class clashscore2(validation):
             print("MODEL%s clashscore inside the model "
               "(B factor cutoff = %d) = %f" % (k, self.b_factor_cutoff,
               self.clash_dict_b_cutoff_inside_model[k]), file=out)
-        if k in self.symmetry_not_counted:
-          print(prefix + "MODEL %s could not be processed in its cell: "
-            "clashes with symmetry mates are not counted." % k, file=out)
-    if (self.count_symmetry_clashes and not self.symmetry_list_dict
-        and not self.symmetry_not_counted):
+    if self.count_symmetry_clashes and not self.clash_dict_inside_model:
       print(prefix + "No unit cell: clashes with symmetry mates are not "
         "counted.", file=out)
-
-  def show_symmetry_clashes(self, k, out=sys.stdout, prefix=""):
-    """
-    Print the clashes with symmetry mates of one MODEL, in a list of their
-    own. Nothing when they were not counted.
-
-    Parameters
-    ----------
-    k : str
-      the id of the MODEL, a key of symmetry_list_dict
-    out : file
-      where the lines go
-    prefix : str
-      put before every line
-    """
-    if k not in self.symmetry_list_dict:
-      return
-    if k == '':
-      print(prefix + "Bad Clashes >= 0.4 Angstrom with symmetry mates:",
-        file=out)
-    else:
-      print(prefix + "Bad Clashes >= 0.4 Angstrom with symmetry mates MODEL%s"
-        % k, file=out)
-    for result in self.symmetry_list_dict[k]:
-      print(prefix + result.format_old(), file=out)
 
   def print_clashlist_old(self, out=sys.stdout):
     if self.fast:
@@ -637,7 +595,6 @@ class clashscore2(validation):
         print("Bad Clashes >= 0.4 Angstrom MODEL%s" % k, file=out)
         for result in self.list_dict[k] :
           print(result.format_old(), file=out)
-      self.show_symmetry_clashes(k, out=out)
 
   def show(self, out=sys.stdout, prefix="", outliers_only=None, verbose=None):
     if (len(self.clash_dict) == 1):
@@ -645,12 +602,10 @@ class clashscore2(validation):
       k = list(self.list_dict.keys())[0]
       for result in self.list_dict[k] :
         print(prefix + str(result), file=out)
-      self.show_symmetry_clashes(k, out=out, prefix=prefix)
     else :
       for k in self.list_dict.keys():
         for result in self.list_dict[k] :
           print(prefix + str(result), file=out)
-        self.show_symmetry_clashes(k, out=out, prefix=prefix)
     self.show_summary(out=out, prefix=prefix)
 
   def as_JSON(self, addon_json={}):
@@ -675,29 +630,25 @@ class clashscore2(validation):
       summary_results[k] = {"clashscore": self.clash_dict[k],
                             "num_clashes": len(self.list_dict[k])}
       if self.count_symmetry_clashes:
-        # false: no cell, or a MODEL that could not be processed
+        # false: no cell
         summary_results[k]["symmetry_clashes_counted"] = \
-          k in self.symmetry_list_dict
-    if self.symmetry_list_dict:
-      # The clashes with symmetry mates, counted in "clashscore" by their
-      # weight: the entries of flat_results plus target_symmetry_operator
-      # and weight. num_symmetry_clashes is the number that is listed.
-      symmetry_results = []
-      for k in sorted(self.symmetry_list_dict.keys()):
-        for result in self.symmetry_list_dict[k]:
-          symmetry_results.append(json.loads(result.as_JSON()))
-        summary_results[k]["num_symmetry_clashes"] = \
-          len(self.symmetry_list_dict[k])
+          k in self.clash_dict_inside_model
+      if k in self.clash_dict_inside_model:
+        # An entry of flat_results that is a clash with a mate has the
+        # operator in target_symop and a weight; "clashscore" counts it by
+        # its weight, num_clashes and num_symmetry_clashes count entries.
+        summary_results[k]["num_symmetry_clashes"] = len(
+          [c for c in self.list_dict[k] if isinstance(c, symmetry_clash)])
         summary_results[k]["clashscore_inside_model"] = \
           self.clash_dict_inside_model[k]
-      data['symmetry_results'] = symmetry_results
-    else:
-      # the caller's dictionary may hold those of another result
-      data.pop('symmetry_results', None)
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 
   def as_coot_data(self):
+    """(label of atom 1, label of atom 2, overlap, xyz) per clash of the
+    single or the first MODEL. For a clash with a symmetry mate the two
+    labels are atoms of the model, and xyz lies at the contact of atom 1
+    with the image of atom 2."""
     data = []
     for result in self.results :
       if result.is_outlier():
@@ -937,6 +888,9 @@ class probe_clashscore_manager(object):
     target is a copy are then taken out of that stream and become
     self.symmetry_clashes (symmetry_clashes_of()); the rest are the clashes
     between atoms of the model as seen with the copies present.
+    A record whose target is a copy is left out when the two occupancies sum
+    to 1 or less: probe2 has this rule only where one altloc is blank, and
+    the altloc of a copy does not say which conformer the mate has.
     """
     import mmtbx_probe_ext as probeExt
 
@@ -957,6 +911,8 @@ class probe_clashscore_manager(object):
     for atomClass, itype, s, t, count, g, loc in contact_record_runs(p2):
       if t in copy_of:
         short = probeExt.DotScorer.interaction_type_short_name(itype)
+        if s.occ + t.occ <= 1:
+          continue
         if short == "hb" or (short == "bo" and r3(g) <= -0.4):
           mate_records.append((short, s, t, copy_of[t][1], r3(g), loc,
             encode_atom_info(atom_json(s), self.model_id),
@@ -1087,7 +1043,6 @@ class probe_clashscore_manager(object):
         outlier=gap <= -0.4,
         max_b_factor=max_b,
         xyz=xyz,
-        target_symmetry_operator=text,
         weight=weight))
     return sorted(clashes, key=lambda c: c.overlap)
 
@@ -1135,8 +1090,8 @@ class probe_clashscore_manager(object):
   # here, from the hierarchy of hydrogenated_model, and only ever from a
   # processed one (a copy made before keeps a blank element when the input has
   # none in its element columns). The clashes with mates are in
-  # self.symmetry_clashes and counted by their weight in clashscore and
-  # clashscore_b_cutoff;
+  # self.symmetry_clashes, and in self.bad_clashes with the others, and
+  # counted by their weight in clashscore and clashscore_b_cutoff;
   # clashscore_inside_model and clashscore_b_cutoff_inside_model are the scores of
   # the clashes between atoms of the model as they are seen in the crystal: an
   # atom of a mate between two atoms of the model takes the dots of their clash,
@@ -1282,17 +1237,19 @@ class probe_clashscore_manager(object):
         self.n_clashes_b_cutoff = clashes_b_cutoff
         if symmetry is not None:
           # a clash with a mate counts by the same B rule
-          if has_b_cutoff:
-            self.clashscore_b_cutoff_inside_model = \
-              0.0 if self.natoms_b_cutoff == 0 else \
-              (clashes_b_cutoff * 1000) / self.natoms_b_cutoff
+          self.clashscore_b_cutoff_inside_model = \
+            0.0 if self.natoms_b_cutoff == 0 else \
+            (clashes_b_cutoff * 1000) / self.natoms_b_cutoff
           self.n_clashes_b_cutoff += _weight_of(
             [c for c in self.symmetry_clashes
              if c.max_b_factor < self.b_factor_cutoff])
       used = set()
 
+      if symmetry is not None:
+        # one list; the operator keeps the images of one pair apart
+        temp = temp + self.symmetry_clashes
       for clash_obj in sorted(temp):
-        test_key = clash_obj.id_str()
+        test_key = (clash_obj.id_str(), clash_obj.atoms_info[1].symop)
         if test_key not in used:
           used.add(test_key)
           self.bad_clashes.append(clash_obj)
