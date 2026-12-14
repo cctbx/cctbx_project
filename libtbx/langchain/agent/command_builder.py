@@ -329,6 +329,41 @@ class CommandContext:
 # COMMAND BUILDER
 # =============================================================================
 
+# A strategy key selects an array of the X-ray data file by its label
+# when its name ends with one of these PHIL names (as
+# command_postprocessor reads label settings: by the last component) ...
+DATA_LABEL_KEY_ENDINGS = ("obs_labels", "labels", "labels.name")
+# ... and what stands before that is nothing (a short name) or ends with
+# one of these scopes.  A label in another scope belongs to another
+# input (experimental_phases.labels, neutron_data.labels) or to the
+# R-free flags (xray_data.r_free_flags.label).
+DATA_LABEL_SCOPES = ("xray_data", "miller_array")
+
+
+def _is_data_label_key(key):
+  """True if the strategy key is a setting that selects an array of the
+  X-ray data file by its label (DATA_LABEL_KEY_ENDINGS,
+  DATA_LABEL_SCOPES).
+
+  Args:
+    key: a strategy key (short name or dotted PHIL path)
+
+  Returns:
+    bool
+  """
+  if not isinstance(key, str):
+    return False
+  parts = key.strip().lower().split(".")
+  for ending in DATA_LABEL_KEY_ENDINGS:
+    ending_parts = ending.split(".")
+    if parts[-len(ending_parts):] != ending_parts:
+      continue
+    scope = parts[:-len(ending_parts)]
+    if not scope or scope[-1] in DATA_LABEL_SCOPES:
+      return True
+  return False
+
+
 class CommandBuilder:
   """
     Single entry point for all command generation.
@@ -2498,6 +2533,11 @@ class CommandBuilder:
     label_config = self._get_data_label_parameters().get(program)
     if label_config and label_config.get("parameter"):
       keys.append(label_config["parameter"])
+    # every other setting that selects a data array by its label
+    # ("labels", "xray_data.labels", "refinement.input.xray_data.labels")
+    keys.extend(sorted(
+      key for key in strategy
+      if key not in keys and _is_data_label_key(key)))
     for key in keys:
       if key not in strategy:
         continue

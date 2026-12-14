@@ -416,6 +416,35 @@ def test_build_f1_lock_in_another_alias_does_not_decide():
                "logs=%r" % logs)
 
 
+# Label settings other than obs_labels and the program's label parameter
+OTHER_LABEL_KEYS = ("labels", "xray_data.labels",
+                    "refinement.input.xray_data.labels")
+
+
+def test_data_label_keys():
+  """Which strategy keys select a data array by its label."""
+  try:
+    from agent.command_builder import _is_data_label_key
+  except Exception as exc:
+    print("    SKIP (command_builder unavailable: %s)" % exc)
+    return
+  for key in ("obs_labels", "miller_array.labels.name", "labels",
+              "Labels", " xray_data.labels ", "labels.name",
+              "refinement.input.xray_data.labels") + OTHER_LABEL_KEYS:
+    assert_true(_is_data_label_key(key), key)
+  for key in ("output.prefix", "label", "nproc", "labels_extra",
+              "xray_data.labels.extra", "name", "resolution",
+              "xray_data.r_free_flags.label",
+              "xray_data.r_free_flags.labels",
+              "refinement.input.xray_data.r_free_flags.labels",
+              # the labels of another input file
+              "refinement.input.experimental_phases.labels",
+              "experimental_phases.labels", "neutron_data.labels",
+              "refinement.input.neutron_data.labels",
+              "some_scope.obs_labels", "", None, 3):
+    assert_false(_is_data_label_key(key), repr(key))
+
+
 def test_build_f2_labels_of_the_replaced_file_are_dropped():
   """Observation labels in the strategy were set for the file that the locked
   file replaces: they are not passed to phenix.refine (the locked file cannot
@@ -426,7 +455,7 @@ def test_build_f2_labels_of_the_replaced_file_are_dropped():
   if CB is None:
     return
   model = "/run/sub_03_refine/refine_001_001.pdb"
-  for key in ("obs_labels", "miller_array.labels.name"):
+  for key in ("obs_labels", "miller_array.labels.name") + OTHER_LABEL_KEYS:
     cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": OFLAG},
                                   RMAP, strategy={key: "FNEW"})
     assert_true(cmd, "no command was built; logs=%r" % logs)
@@ -633,6 +662,47 @@ def test_build_f2_labels_that_the_locked_file_has_are_kept():
       assert_equal(len([m for m in logs if "WARNING" in m and
                         "%s=FOLD not used: the recovery label" % name
                         in m]), 1, "%s: logs=%r" % (selected, logs))
+    # the other label settings are checked in the same way: one that the
+    # locked file has is kept, one that it does not have is dropped
+    def inspect_lock_4(path):
+      return {"merged_amplitudes": ["FOLD,SIGFOLD"], "merged_intensities": [],
+              "rfree_label": "FreeR_flag", "is_multi_array": False}
+    inspector.inspect_mtz = inspect_lock_4
+    for key in OTHER_LABEL_KEYS:
+      for value, kept in (("FOLD", True), ("FNEW", False)):
+        cmd, logs = _build_with_files(CB, CC,
+                                      {"model": model, "data_mtz": OFLAG},
+                                      RMAP, strategy={key: value})
+        assert_true(cmd and "refine_001_data.mtz" in cmd,
+                    "%s: got: %s; logs=%r" % (key, cmd, logs))
+        assert_false("FNEW" in cmd, "%s=%s: got: %s" % (key, value, cmd))
+        if kept and "." in key:
+          # (a bare "labels" that is kept here may be left out by a later
+          # step, as a word that is ambiguous for phenix.refine)
+          assert_true("%s=%s" % (key, value) in cmd,
+                      "%s=%s: got: %s" % (key, value, cmd))
+        assert_equal(len([m for m in logs if "WARNING" in m and
+                          "%s=%s not used" % (key, value) in m and
+                          "the label is not in that file" in m]),
+                     0 if kept else 1, "%s=%s: logs=%r" % (key, value, logs))
+    # the labels of another input file (experimental phases, with its
+    # own file) are not checked against the locked file: passed on
+    phases = "refinement.input.experimental_phases.labels"
+    cmd, logs = _build_with_files(CB, CC,
+        {"model": model, "data_mtz": OFLAG}, RMAP,
+        strategy={phases: "HLA,HLB,HLC,HLD"})
+    assert_true(cmd and "refine_001_data.mtz" in cmd and
+                "%s=HLA,HLB,HLC,HLD" % phases in cmd,
+                "got: %s; logs=%r" % (cmd, logs))
+    assert_false(any("WARNING" in m and "HLA" in m for m in logs),
+                 "logs=%r" % logs)
+    # a label of the R-free flags is no data label: left as it is
+    cmd, logs = _build_with_files(CB, CC,
+        {"model": model, "data_mtz": OFLAG}, RMAP,
+        strategy={"xray_data.r_free_flags.label": "FreeR_flag"})
+    assert_true(cmd, "no command was built; logs=%r" % logs)
+    assert_false(any("WARNING" in m and "r_free_flags.label" in m
+                     for m in logs), "logs=%r" % logs)
   finally:
     inspector.inspect_mtz = original
 
