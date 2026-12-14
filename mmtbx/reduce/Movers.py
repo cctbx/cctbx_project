@@ -214,6 +214,24 @@ MetalFloorDistance = 2.0
 MetalRepulsionDistance = 2.7
 MetalRepulsionWeight = 10.0
 
+def _MetalWeight(metal):
+  """Weight of a metal in the repulsion of a Hydrogen: 1 for a metal with an
+     altloc, otherwise its occupancy.
+     :param metal: The metal atom.
+  """
+  ag = metal.parent()
+  if ag is not None and ag.altloc.strip() != '':
+    return 1.0
+  return metal.occ
+
+def _MetalFloorLimit(farthest):
+  """The floor distance of a Mover: MetalFloorDistance, or 0.2 A less than
+     farthest where that is lower.
+     :param farthest: The largest distance from a metal that a Hydrogen reaches
+       over the states of the Mover (A).
+  """
+  return min(MetalFloorDistance, farthest - 0.2)
+
 def ConjugatedHydrogenScope(atom, bondedNeighborLists, planeTolerance = 0.10):
   """Whether a single rotatable Hydrogen is a conjugated O-H: its parent is O, the
      parent's other heavy neighbor X has exactly two further neighbors, and X lies
@@ -691,7 +709,7 @@ class MoverSingleHydrogenRotator(_MoverRotator):
     avoidMetals = len(nearbyMetals) > 0
     if avoidMetals:
       farthest = max(metalDistance(ang) for ang in self._coarseAngles)
-      limit = min(MetalFloorDistance, farthest - 0.2)
+      limit = _MetalFloorLimit(farthest)
       def awayFromMetals(ang):
         return metalDistance(ang) >= limit - 1e-6
       away = [ang for ang in self._coarseAngles if awayFromMetals(ang)]
@@ -707,12 +725,7 @@ class MoverSingleHydrogenRotator(_MoverRotator):
       metalScale = self._preferredOrientationScale * preferenceMagnitude
       d0 = MetalRepulsionDistance
       w = MetalRepulsionWeight
-      def metalWeight(m):
-        ag = m.parent()
-        if ag is not None and ag.altloc.strip() != '':
-          return 1.0
-        return m.occ
-      weights = [metalWeight(m) for m in nearbyMetals]
+      weights = [_MetalWeight(m) for m in nearbyMetals]
       def metalSidePreference(degrees):
         preference = 0.0
         if otherPreference is not None:
@@ -1522,13 +1535,7 @@ class MoverHisFlip(object):
     # Optimizer multiplies preferences by preferenceMagnitude; the repulsion is
     # divided by it.
     if len(nearbyMetals) > 0 and preferenceMagnitude != 0:
-      weights = []
-      for m in nearbyMetals:
-        ag = m.parent()
-        if ag is not None and ag.altloc.strip() != '':
-          weights.append(1.0)
-        else:
-          weights.append(m.occ)
+      weights = [_MetalWeight(m) for m in nearbyMetals]
       distances = []
       repulsions = []
       for i in range(len(self._coarsePositions)):
@@ -1550,7 +1557,7 @@ class MoverHisFlip(object):
       for start in range(0, len(distances), 3):
         orientation = range(start, start + 3)
         farthest = max(distances[i] for i in orientation)
-        limit = min(MetalFloorDistance, farthest - 0.2)
+        limit = _MetalFloorLimit(farthest)
         for i in orientation:
           if distances[i] < limit - 1e-6:
             self._preferenceEnergies[i] -= 1000.0 / min(1.0, preferenceMagnitude)
