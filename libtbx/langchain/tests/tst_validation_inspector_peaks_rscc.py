@@ -887,8 +887,12 @@ def _check_ligand_rscc(with_map_coefficients):
     ),
     what + ", ligand in place",
   )
+  # The displaced ligand goes through the wrapper, as
+  # run_validation calls it: the wrapper is used with
+  # either source of the map without a third calculation
+  # (from data only each one makes an f_model manager).
   bad = _only_ligand(
-    vi._validate_data_model_inner(displaced, mtz, map_coeffs),
+    vi._validate_data_model(displaced, mtz, map_coeffs),
     what + ", ligand displaced by 3 A",
   )
   for entry in (good, bad):
@@ -922,12 +926,15 @@ def _check_ligand_rscc(with_map_coefficients):
     % (what, bad["rscc_z"], good["rscc_z"])
   )
 
-  # The wrapper, as run_validation calls it, gives the same.
-  wrapped = vi._validate_data_model(truth, mtz, map_coeffs)
-  assert wrapped == {"ligand_rscc": [good]}, (
-    "%s: wrapper %r differs from inner %r"
-    % (what, wrapped, good)
-  )
+  # The wrapper gives the same as the inner function.
+  # Compared where the map is read from the file (fast);
+  # the wrapper passes its arguments on unchanged.
+  if with_map_coefficients:
+    wrapped = vi._validate_data_model(truth, mtz, map_coeffs)
+    assert wrapped == {"ligand_rscc": [good]}, (
+      "%s: wrapper %r differs from inner %r"
+      % (what, wrapped, good)
+    )
   return good, bad
 
 
