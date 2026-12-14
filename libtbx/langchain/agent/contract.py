@@ -47,7 +47,8 @@ HOW TO ADD A NEW RESPONSE FIELD
 # v120: bumped 5 -> 6 for plan_current_unrun_lead_program (Option 2a), then
 # 6 -> 7 for input_mtz_has_rfree (client-extracted R-free presence), then
 # 7 -> 8 for mtz_rfree_map (per-file R-free map, v120.2 parity fix).
-CURRENT_PROTOCOL_VERSION = 9
+# 9 -> 10 for user_requested_stop.
+CURRENT_PROTOCOL_VERSION = 10
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
 
 
@@ -231,6 +232,22 @@ SESSION_INFO_FIELDS = [
 
     ("log_cycle",              None,  9,
      "Cycle number that produced log_content (int or None)"),
+
+    # --- v10: the user asked for a stop -------------------------------------
+    # "Refine twice, then stop": the stop is in the user's own words but
+    # in no directive (the advice preprocessor writes "Stop Condition:
+    # None" and after_program cannot express it).  With stages of the plan
+    # still pending, or STOP not among the valid programs of the step, the
+    # PLAN node replaced the LLM's STOP by another program, and a third
+    # refinement ran.  The client sets this from the user's own advice
+    # text; the PLAN node then lets an LLM STOP stand
+    # (graph_nodes.program_instead_of_stop, stop_stands_for_user).  It
+    # adds no stop of its own.  An older client does not send it and gets
+    # the replacement as before.
+    ("user_requested_stop",    False, 10,
+     "True when the user's own advice asks for a stop. An LLM STOP is "
+     "then not replaced because the plan has pending stages or because "
+     "STOP is not among the valid programs."),
 ]
 
 # Convenience lookup: field_name -> (default, version, description)

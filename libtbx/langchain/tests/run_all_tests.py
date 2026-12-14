@@ -1672,6 +1672,22 @@ def main():
         results.append(("PLAN AUTO-STOP Suppression",
                        "tst_plan_autostop_validation_suppression", False, 0))
 
+    # --- The user asked for a stop: LLM STOP not replaced ---
+    try:
+        from tests.tst_user_requested_stop import (
+            run_all_tests as run_user_requested_stop_tests)
+        success, elapsed = run_test_module(
+            "tst_user_requested_stop",
+            run_user_requested_stop_tests, args.verbose)
+        results.append(("User-requested stop",
+                       "tst_user_requested_stop",
+                       success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import "
+              f"tst_user_requested_stop: {e}")
+        results.append(("User-requested stop",
+                       "tst_user_requested_stop", False, 0))
+
     # --- Cryo-EM Metric Evaluator Validation (v116.13) ---
     try:
         from tests.tst_cryoem_metric_evaluator_validation import (

@@ -706,10 +706,16 @@ stage completes (e.g., after resolve_cryo_em in a
    `plan_has_pending_stages` is True, the node
    selects the best available program from
    `prefer_programs` in the plan's current stage
-   directives.
+   directives (`program_instead_of_stop`). Not when
+   `user_requested_stop` is True: the user asked for
+   a stop ("refine twice, then stop"), so the LLM's
+   STOP stands, also where STOP is not among the
+   valid programs of the step (`stop_stands_for_user`).
 
-**Contract field:** `plan_has_pending_stages`
-(bool, default False, v4).
+**Contract fields:** `plan_has_pending_stages`
+(bool, default False, v4); `user_requested_stop`
+(bool, default False, v10), set by the client from
+the user's own advice text.
 
 ### 3f-b. Dotted PHIL Passthrough (v114.2)
 
