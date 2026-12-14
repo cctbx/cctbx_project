@@ -242,6 +242,24 @@ def test_is_rejected():
       ("just skip mr", "mr", True),
       ("do not skip running phaser", "phaser", False),
       ("skip xtriage, run phaser", "phaser", False),
+      # a word that ends like a contraction is no negation
+      ("refinement without mr", "mr", True),
+      ("an improvement without phaser", "phaser", True),
+      ("at the moment skip mr", "mr", True),
+      ("dont skip mr", "mr", False),
+      ("cant omit mr", "mr", False),
+      ("shouldnt avoid mr", "mr", False),
+      ("we can't skip mr", "mr", False),
+      ("you neednt skip mr", "mr", False),
+      ("you needn't skip mr", "mr", False),
+      ("we werent skipping mr", "mr", False),
+      ("i shant skip mr", "mr", False),
+      ("we aint skipping mr", "mr", False),
+      ("we mightnt skip mr", "mr", False),
+      ("we oughtnt skip mr", "mr", False),
+      ("we darent skip mr", "mr", False),
+      ("we weren't skipping mr", "mr", False),
+      ("we havent skipped phaser, skip mr", "mr", True),
       # a qualified name is read from the start of the whole name
       ("do not run phenix.phaser", "phenix", True),
       ("do not run phenix.phaser", "phaser", True),
@@ -251,6 +269,18 @@ def test_is_rejected():
     assert got is expected, (
       "is_rejected(%r, position of %r): expected %r, got %r"
       % (text, word, expected, got))
+
+
+def test_is_rejected_long_word_is_read_quickly():
+  """A long unbroken word before the rejection (an earlier form of the
+  contraction pattern retried from every character of it)."""
+  import time
+  text = "x" * 200000 + " skip mr"
+  t0 = time.time()
+  assert ic.is_rejected(text, text.index("mr")) is True
+  text = "x" * 200000 + "n't skip mr"
+  assert ic.is_rejected(text, text.index("mr")) is False
+  assert time.time() - t0 < 5., time.time() - t0
 
 
 def test_rejected_program_is_not_the_task():
@@ -1224,6 +1254,7 @@ def test_workflow_engine_does_not_plan_or_stop_after_rejected():
 def run_all_tests():
   tests = [
     test_is_rejected,
+    test_is_rejected_long_word_is_read_quickly,
     test_rejected_program_is_not_the_task,
     test_rules_only_mr_rejected,
     test_rules_only_public_entry_mr_rejected,

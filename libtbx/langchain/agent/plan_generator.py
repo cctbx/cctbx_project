@@ -440,13 +440,18 @@ def _build_context(data_characteristics=None,
   # rather than plain refine_placed (which only refines + validates).  Like
   # polder, rebuilding a model implies it is already placed.  Keyed on explicit
   # rebuild words so a plain "refine" request still gets refine_placed.
+  # A rebuild word in a rejection ("Do not run autobuilding") is found
+  # here too; when the directives say to skip the rebuild program, the
+  # rebuild stage could not be carried out, so no rebuild is wanted.
   _rebuild_keywords = (
     "rebuild", "re-build", "autobuild", "auto-build",
     "build the model", "model building", "model rebuilding",
   )
+  _rebuild_skipped = rebuild_program_is_skipped(directives)
   if any(w in advice for w in _rebuild_keywords):
     ctx["model_is_placed"] = True
-    ctx["wants_rebuild"] = True
+    if not _rebuild_skipped:
+      ctx["wants_rebuild"] = True
 
   # Also check directives for placement signals
   d = directives or {}
@@ -468,7 +473,8 @@ def _build_context(data_characteristics=None,
                if isinstance(c, str) else "")
     if any(w in c_lower for w in _rebuild_keywords):
       ctx["model_is_placed"] = True
-      ctx["wants_rebuild"] = True
+      if not _rebuild_skipped:
+        ctx["wants_rebuild"] = True
       break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})
@@ -578,6 +584,32 @@ _MODEL_CIF_MARKERS = re.compile(
   r'^\d[a-z0-9]{3}\.cif$',
   re.IGNORECASE,
 )
+
+
+# The program of the model_rebuilding stage of the rebuild templates
+REBUILD_PROGRAM = "phenix.autobuild"
+
+
+def rebuild_program_is_skipped(directives):
+  """True if the directives say to skip REBUILD_PROGRAM
+  (workflow_preferences.skip_programs).  A plan with a rebuild stage is
+  then not chosen: the stage could not be carried out.
+
+  Args:
+    directives: the directives dict or None.
+
+  Returns:
+    bool
+  """
+  wf = (directives or {}).get("workflow_preferences", {})
+  if not isinstance(wf, dict):
+    return False
+  skip = wf.get("skip_programs", [])
+  if not isinstance(skip, (list, tuple)):
+    return False
+  return any(
+    isinstance(p, str) and p.strip().lower() == REBUILD_PROGRAM
+    for p in skip)
 
 
 def _is_ligand_cif(basename, has_pdb_model):

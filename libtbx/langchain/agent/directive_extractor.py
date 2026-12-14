@@ -4258,9 +4258,12 @@ _REJECTION_BEFORE = re.compile(
 # MR"), then one of the verbs of the third line with "to" ("don't
 # want to skip MR").  Also "not to skip MR" ("try not to skip MR"),
 # "no skipping MR", "avoid skipping MR", "without skipping
-# refinement" and the suggestion "why not run MR".
+# refinement" and the suggestion "why not run MR".  A word that only
+# ends like a contraction negates nothing ("refinement without MR").
 _REJECTION_CANCELLED = re.compile(
-    r"(?:(?:\bnot|n'?t|\bnever|\bcannot|\bno\s+need\s+to)\s+"
+    r"(?:(?:\bnot|\b\w+n't|\b(?:don|can|won|doesn|didn|couldn|wouldn|"
+    r"shouldn|mustn|needn|isn|aren|wasn|weren|hasn|haven|hadn|shan|ain|"
+    r"mightn|oughtn|daren)t|\bnever|\bcannot|\bno\s+need\s+to)\s+"
     r"(?:(?:ever|just|simply|really|actually|also|even|accidentally)\s+)?"
     r"(?:(?:want|wish|need|have|like|mean|intend|try)\s+to\s+)?"
     r"(?:skip(?:ping)?|avoid|omit|without)|\bno\s+skipping|"
