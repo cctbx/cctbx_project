@@ -424,11 +424,13 @@ def exercise_boxes_around_several_centers():
   print ("OK")
 
 def exercise_cushion_in_skew_cells():
-  # box_cushion is a distance in A: on every side of the box the distance
-  # from the model (or mask, or density) to the face of the box is at least
-  # the cushion and not more than the cushion plus two grid steps (plus the
-  # two grid steps that around_density adds; 2 A on this 1 A grid), whatever
-  # the cell angles are
+  """box_cushion is a distance in A, whatever the cell angles are.
+
+  Boxes are cut around a model, a mask and density in orthogonal and skew
+  cells. On every side of each box the distance from the model (or mask,
+  or density) to the face of the box is at least the cushion and not more
+  than the cushion plus two grid steps (plus the two grid steps that
+  around_density adds; 2 A on this 1 A grid)."""
   from cctbx import crystal, uctbx
   from cctbx.maptbx import box as box_module
   import mmtbx.utils
@@ -499,9 +501,13 @@ def exercise_cushion_in_skew_cells():
     log = null_out())
 
 def exercise_stay_inside_on_each_axis():
-  # stay_inside_current_map limits the lower bound on each axis by the
-  # number of grid points along that axis: a box that is already inside
-  # the map is not changed
+  """stay_inside_current_map limits the bounds on each axis by the number
+  of grid points along that axis.
+
+  A box that is already inside the map is not changed. A model beyond the
+  end of an axis with fewer grid points than the last axis has both bounds
+  on that axis at its last grid point, and a model across the start of an
+  axis has its lower bound at 0."""
   from cctbx import crystal
   from cctbx.maptbx.box import get_bounds_around_model
   n = (80, 60, 20)
@@ -523,6 +529,28 @@ def exercise_stay_inside_on_each_axis():
   assert free.lower_bounds[0] > 20 and free.lower_bounds[1] > 20
   assert inside.lower_bounds == free.lower_bounds, inside.lower_bounds
   assert inside.upper_bounds == free.upper_bounds, inside.upper_bounds
+  # the first axis is the short one: a model beyond its end, and one
+  #  across its start (coordinates between grid planes, so that the bounds
+  #  do not depend on rounding)
+  n = (20, 60, 80)
+  mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+    unit_cell_grid = n,
+    unit_cell_crystal_symmetry = crystal.symmetry(
+      (20, 60, 80, 90, 90, 90), "P1"),
+    wrapping = False)
+  for x, expected_x in ((30.5, (19, 19)), (-2.5, (0, 5))):
+    model = mmtbx.model.manager.from_sites_cart(
+      flex.vec3_double([(x, 30.5, 40.5), (x + 4., 34.5, 44.5)]),
+      crystal_symmetry = mm.crystal_symmetry())
+    free = get_bounds_around_model(map_manager = mm, model = model,
+      box_cushion = 3.)
+    inside = get_bounds_around_model(map_manager = mm, model = model,
+      box_cushion = 3., stay_inside_current_map = True)
+    assert (inside.lower_bounds[0], inside.upper_bounds[0]) == expected_x, (
+      x, inside.lower_bounds, inside.upper_bounds)
+    assert (free.lower_bounds[0], free.upper_bounds[0]) != expected_x
+    assert inside.lower_bounds[1:] == free.lower_bounds[1:] == [27, 37]
+    assert inside.upper_bounds[1:] == free.upper_bounds[1:] == [38, 48]
 
 if (__name__  ==  "__main__"):
   exercise_cushion_in_skew_cells()
