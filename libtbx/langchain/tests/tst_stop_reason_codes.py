@@ -147,10 +147,13 @@ def test_thinking_agent_stop_path_uses_code_as_stop_reason():
         "stop_reason should be assigned _src in the classified stop path"
 
 
-def test_thinking_agent_stop_path_freeform_fallback():
+def test_thinking_agent_stop_without_code_is_advice():
+    # A stop without a classified reason no longer ends the run in the
+    # THINK node; it is passed to planning (tst_think_node_runs runs it).
     src = _ta_src()
-    assert "expert: %s" in src, \
-        "Freeform 'expert: ...' fallback string missing"
+    assert "EXPERT_STOP_ADVICE" in src, \
+        "advice for a stop without a classified reason is missing"
+    assert 'assessment["action"] == "stop" and _src' in src
 
 
 def test_thinking_agent_nonstp_sets_think_file_overrides():
@@ -230,7 +233,7 @@ _TESTS = [
     # D-G (source inspection)
     test_thinking_agent_stop_path_sets_think_stop_override,
     test_thinking_agent_stop_path_uses_code_as_stop_reason,
-    test_thinking_agent_stop_path_freeform_fallback,
+    test_thinking_agent_stop_without_code_is_advice,
     test_thinking_agent_nonstp_sets_think_file_overrides,
     test_thinking_agent_nonstp_uses_file_overrides_var,
     # H-J

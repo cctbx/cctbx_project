@@ -197,6 +197,15 @@ def should_think(state):
   return False
 
 
+# What the PLAN node is told when the expert recommends stopping
+# without a classified reason (%s: the expert's analysis, cut to
+# EXPERT_STOP_ANALYSIS_CHARS)
+EXPERT_STOP_ADVICE = (
+  "The expert reviewer recommends stopping now: %s  Stop only if "
+  "every step that the user asked for has been run.")
+EXPERT_STOP_ANALYSIS_CHARS = 300
+
+
 def run_think_node(state):
   """Main entry point — called from graph_nodes.think().
 
@@ -240,6 +249,8 @@ def run_think_node(state):
     # why they didn't run), BEFORE the LLM call.
     # This ensures visibility even if the LLM fails.
     if thinking_level in ("advanced", "expert"):
+      diag_parts = []
+      model_path = context.get("validated_model_path")
       skip_reason = context.get(
         "validation_skip_reason", ""
       )
@@ -457,36 +468,32 @@ def run_think_node(state):
       assessment["current_problems"] = (
         context.get("current_problems", []))
 
-    # Expert recommends stopping?
-    if assessment["action"] == "stop":
+    # Expert recommends stopping?  With a classified reason (one of
+    # STOP_REASON_CODES: the run cannot go on) the run ends here.
+    # Without one the recommendation goes to the PLAN node as advice
+    # and does not end the run: the stop rules of the PLAN node then
+    # apply, so a step that the user asked for is still run (the
+    # user's request comes before the expert's view).
+    guidance = assessment.get("guidance", "")
+    _src = assessment.get("stop_reason_code")
+    if assessment["action"] == "stop" and _src:
       state = _log(state, "THINK: Expert recommends STOP")
       cycle = state.get("cycle_number", 1)
       abort_msg = (
         "Expert assessment: %s"
-        % assessment["analysis"][:300]
+        % assessment["analysis"][:EXPERT_STOP_ANALYSIS_CHARS]
       )
       # Emit stop_decision so the event formatter
       # shows it (plan() will short-circuit and
       # never get to emit its own stop_decision).
-      #
-      # P1B: use classified stop_reason_code when
-      # available; fall back to freeform analysis.
-      _src = assessment.get("stop_reason_code")
-      if _src:
-        stop_reason = _src
-      else:
-        stop_reason = (
-          "expert: %s"
-          % assessment["analysis"][:200]
-        )
+      # P1B: the classified stop_reason_code is the reason.
+      stop_reason = _src
       # P1B: build think_stop_override for output_node
-      _think_stop_override = None
-      if _src:
-        _think_stop_override = {
-          "code": _src,
-          "analysis": assessment.get(
-            "analysis", "")[:300],
-        }
+      _think_stop_override = {
+        "code": _src,
+        "analysis": assessment.get(
+          "analysis", "")[:EXPERT_STOP_ANALYSIS_CHARS],
+      }
       events = list(state.get("events", []))
       events.append({
         "type": "stop_decision",
@@ -505,9 +512,13 @@ def run_think_node(state):
         "strategy_memory": _update_memory(
           memory_dict, assessment, cycle),
       }
+    if assessment["action"] == "stop":
+      state = _log(state,
+        "THINK: Expert recommends STOP (passed to planning as advice)")
+      guidance = EXPERT_STOP_ADVICE % (
+        assessment.get("analysis", "")[:EXPERT_STOP_ANALYSIS_CHARS])
 
     # Inject guidance into user_advice for PLAN and BUILD
-    guidance = assessment.get("guidance", "")
     if guidance:
       enriched_advice = (
         "[Expert assessment] %s\n\n%s"
@@ -676,8 +687,6 @@ def _build_thinking_context(state, thinking_level="advanced"):
   _directives = state.get("directives", {})
   _wf_prefs = _directives.get(
     "workflow_preferences", {})
-  _stop_conds = _directives.get(
-    "stop_conditions", {})
   # Plan phase from prefer_programs (set by
   # plan_to_directives when expert mode active)
   _prefer = _wf_prefs.get("prefer_programs", [])
@@ -686,8 +695,17 @@ def _build_thinking_context(state, thinking_level="advanced"):
       "Current plan prefers: %s"
       % ", ".join(_prefer[:3])
     )
-  # Stop condition
-  _after = _stop_conds.get("after_program", "")
+  # Stop condition: the user's own (directives_user_intent of the
+  # client), not the stage marker that the plan merge writes into
+  # stop_conditions.after_program of the directives.  A client that
+  # does not send its own directives gives no stop condition here.
+  _user_directives = (session_info or state.get(
+    "session_info", {}) or {}).get("directives_user_intent")
+  _after = ""
+  if isinstance(_user_directives, dict):
+    _user_stop = _user_directives.get("stop_conditions")
+    if isinstance(_user_stop, dict):
+      _after = _user_stop.get("after_program", "") or ""
   if _after:
     context["stop_after"] = _after
   # Plan goal from session_info (set by ai_agent.py)

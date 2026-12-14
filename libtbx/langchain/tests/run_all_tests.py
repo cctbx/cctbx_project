@@ -2471,6 +2471,21 @@ def main():
         results.append(("rebuild request rejected",
                        "tst_rebuild_request_rejected", False, 0))
 
+    # --- the THINK node runs; an expert stop is advice for planning ---
+    try:
+        from tests.tst_think_node_runs import (
+            run_all_tests as run_think_node_runs_tests)
+        success, elapsed = run_test_module(
+            "tst_think_node_runs",
+            run_think_node_runs_tests, args.verbose)
+        results.append(("THINK node runs",
+                       "tst_think_node_runs", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import "
+              f"tst_think_node_runs: {e}")
+        results.append(("THINK node runs",
+                       "tst_think_node_runs", False, 0))
+
     # --- placement-skip preserves explicit rebuild ---
     try:
         from tests.tst_placement_skip_rebuild import run_all_tests as run_placement_skip_tests
