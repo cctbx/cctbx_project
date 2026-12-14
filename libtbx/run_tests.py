@@ -75,6 +75,7 @@ try:
       "$D/langchain/tests/tst_v112_13_fixes.py",
       "$D/langchain/tests/tst_perceive_stop_checks.py",
       "$D/langchain/tests/tst_audit_fixes.py",
+      "$D/langchain/tests/tst_rfree_lock_reconciliation.py",
       "$D/langchain/tests/tst_shared_code_imports.py",
       "$D/langchain/tests/tst_contract_compliance.py",
       "$D/langchain/tests/tst_old_client_compat.py",
