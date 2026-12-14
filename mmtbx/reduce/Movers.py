@@ -206,9 +206,10 @@ ConjugatedHydrogenPreferenceScale = 12.5
 # (MoverSingleHydrogenRotator). The distances were chosen against deposited D of
 # neutron models, where weights from 3 to 40 score the same. A His Mover
 # (MoverHisFlip) gives -1000 to a state that keeps a ring N-H closer than
-# MetalFloorDistance to a metal near the ring (less where no state of the ring
-# orientation reaches it), and a ring H (N-H or C-H) closer than
-# MetalRepulsionDistance costs MetalRepulsionWeight per A.
+# MetalFloorDistance to a metal near the ring (or 0.2 A less than the largest
+# N-H to metal distance a state of the ring orientation reaches, where that is
+# lower), and a ring H (N-H or C-H) closer than MetalRepulsionDistance costs
+# MetalRepulsionWeight per A.
 MetalFloorDistance = 2.0
 MetalRepulsionDistance = 2.7
 MetalRepulsionWeight = 10.0
