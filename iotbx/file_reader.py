@@ -249,6 +249,31 @@ def any_file(file_name,
 
 
 
+def is_blank_file(file_name):
+  """
+  Tell if a file is empty or has white space only.
+
+  Parameters
+  ----------
+  file_name : str
+
+  Returns
+  -------
+  bool
+
+  Raises
+  ------
+  OSError
+      If the file cannot be read.
+  """
+  with open(file_name, "rb") as fh:
+    while True:
+      chunk = fh.read(65536)
+      if (len(chunk) == 0):
+        return True
+      if (len(chunk.strip()) != 0):
+        return False
+
 class any_file_input(object):
   """
   Container for file data of any supported type.  Usually obtained via the
@@ -479,6 +504,8 @@ class any_file_input(object):
     tmp = []
     for o in self._file_object:
       if(len(o)!=0): tmp.append(o)
+    if (len(tmp) == 0):
+      raise ValueError("No sequence data found in file.")
     self._file_object = tmp
     self._file_type = "seq"
 
@@ -555,6 +582,12 @@ class any_file_input(object):
     self._file_type = "ncs"
 
   def try_all_types(self):
+    # a blank file has no type: several readers accept one (CIF, PHIL, text)
+    try :
+      if is_blank_file(self.file_name):
+        return
+    except OSError :
+      pass # the readers below fail on a file that cannot be read
     for filetype in self.valid_types :
       if (filetype in self._tried_types) : continue
       read_method = getattr(self, "_try_as_%s" % filetype)
