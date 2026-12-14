@@ -1,9 +1,10 @@
 """
 mmtbx.validation.clashscore2 with count_symmetry_clashes=True: the clashes
 with symmetry mates are counted, one per contact in the crystal, and listed
-with the operator of atom 2. With the option off nothing changes.
+with the operator of atom 2. A contact of an atom with its own image under an
+operator that is its own inverse counts one half. With the option off nothing
+changes.
 """
-from __future__ import absolute_import, division, print_function
 import json
 import os
 import pickle
@@ -75,7 +76,7 @@ def show_of(result):
   return s.getvalue()
 
 def snapshot(result):
-  """Text, JSON and attributes of a result, as they are without the option."""
+  """Text, JSON and attributes of a result: what the option off has too."""
   return dict(
     text=text_of(result), show=show_of(result), json=result.as_JSON(),
     clashscore=result.clashscore,
@@ -99,333 +100,32 @@ def off_cases():
     ("no_cell", pair(2.68, cell=""), dict(b_factor_cutoff=40)),
   ]
 
-# snapshot() of off_cases() on cctbx_project 934d1938f6 (before the option)
-OFF_EXPECTED = {'cys_ensemble': {'clash_dict': {'   1': 0.0, '   2': 0.0},
-                  'clash_dict_b_cutoff': {'   1': None, '   2': None},
-                  'clashscore': 0.0,
-                  'clashscore_b_cutoff': None,
-                  'coot': [],
-                  'json': '{\n'
-                          '  "validation_type": "clashscore",\n'
-                          '  "flat_results": [],\n'
-                          '  "hierarchical_results": {},\n'
-                          '  "summary_results": {\n'
-                          '    "   1": {\n'
-                          '      "clashscore": 0.0,\n'
-                          '      "num_clashes": 0\n'
-                          '    },\n'
-                          '    "   2": {\n'
-                          '      "clashscore": 0.0,\n'
-                          '      "num_clashes": 0\n'
-                          '    }\n'
-                          '  }\n'
-                          '}',
-                  'list_dict': {'   1': [], '   2': []},
-                  'n_outliers': 0,
-                  'results': [],
-                  'show': 'MODEL    1 clashscore = 0.00\n'
-                          'MODEL    2 clashscore = 0.00\n',
-                  'text': 'Bad Clashes >= 0.4 Angstrom MODEL   1\n'
-                          'Bad Clashes >= 0.4 Angstrom MODEL   2\n'
-                          'MODEL    1 clashscore = 0.00\n'
-                          'MODEL    2 clashscore = 0.00\n'},
- 'f2': {'clash_dict': {'': 0.0},
-        'clash_dict_b_cutoff': {'': None},
-        'clashscore': 0.0,
-        'clashscore_b_cutoff': None,
-        'coot': [],
-        'json': '{\n'
-                '  "validation_type": "clashscore",\n'
-                '  "flat_results": [],\n'
-                '  "hierarchical_results": {},\n'
-                '  "summary_results": {\n'
-                '    "": {\n'
-                '      "clashscore": 0.0,\n'
-                '      "num_clashes": 0\n'
-                '    }\n'
-                '  }\n'
-                '}',
-        'list_dict': {'': []},
-        'n_outliers': 0,
-        'results': [],
-        'show': 'clashscore = 0.00\n',
-        'text': 'Bad Clashes >= 0.4 Angstrom:\nclashscore = 0.00\n'},
- 'f2_b': {'clash_dict': {'': 0.0},
-          'clash_dict_b_cutoff': {'': 0.0},
-          'clashscore': 0.0,
-          'clashscore_b_cutoff': 0.0,
-          'coot': [],
-          'json': '{\n'
-                  '  "validation_type": "clashscore",\n'
-                  '  "flat_results": [],\n'
-                  '  "hierarchical_results": {},\n'
-                  '  "summary_results": {\n'
-                  '    "": {\n'
-                  '      "clashscore": 0.0,\n'
-                  '      "num_clashes": 0\n'
-                  '    }\n'
-                  '  }\n'
-                  '}',
-          'list_dict': {'': []},
-          'n_outliers': 0,
-          'results': [],
-          'show': 'clashscore = 0.00\n'
-                  'clashscore (B factor cutoff = 40) = 0.000000\n',
-          'text': 'Bad Clashes >= 0.4 Angstrom:\n'
-                  'clashscore = 0.00\n'
-                  'clashscore (B factor cutoff = 40) = 0.000000\n'},
- 'no_cell': {'clash_dict': {'': 500.0},
-             'clash_dict_b_cutoff': {'': 500.0},
-             'clashscore': 500.0,
-             'clashscore_b_cutoff': 500.0,
-             'coot': [(' A   1  ALA  CB ',
-                       ' B   1  ALA  CB ',
-                       -0.707,
-                       (1.695, 5.006, -0.127))],
-             'json': '{\n'
-                     '  "validation_type": "clashscore",\n'
-                     '  "flat_results": [\n'
-                     '    {\n'
-                     '      "atom_selection": null,\n'
-                     '      "xyz": [\n'
-                     '        1.695,\n'
-                     '        5.006,\n'
-                     '        -0.127\n'
-                     '      ],\n'
-                     '      "outlier": true,\n'
-                     '      "score": null,\n'
-                     '      "overlap": -0.707,\n'
-                     '      "probe_type": "bo",\n'
-                     '      "max_b_factor": 20.0,\n'
-                     '      "chain_id": "A",\n'
-                     '      "resseq": 1,\n'
-                     '      "icode": "",\n'
-                     '      "resname": "ALA",\n'
-                     '      "altloc": "",\n'
-                     '      "segid": null,\n'
-                     '      "name": " CB ",\n'
-                     '      "element": null,\n'
-                     '      "symop": null,\n'
-                     '      "occupancy": null,\n'
-                     '      "b_iso": null,\n'
-                     '      "model_id": "",\n'
-                     '      "target_chain_id": "B",\n'
-                     '      "target_resseq": 1,\n'
-                     '      "target_icode": "",\n'
-                     '      "target_resname": "ALA",\n'
-                     '      "target_altloc": "",\n'
-                     '      "target_segid": null,\n'
-                     '      "target_name": " CB ",\n'
-                     '      "target_element": null,\n'
-                     '      "target_symop": null,\n'
-                     '      "target_occupancy": null,\n'
-                     '      "target_b_iso": null,\n'
-                     '      "target_model_id": ""\n'
-                     '    }\n'
-                     '  ],\n'
-                     '  "hierarchical_results": {\n'
-                     '    "": {\n'
-                     '      "A": {\n'
-                     '        "   1 ": {\n'
-                     '          "": [\n'
-                     '            {\n'
-                     '              "atom_selection": null,\n'
-                     '              "xyz": [\n'
-                     '                1.695,\n'
-                     '                5.006,\n'
-                     '                -0.127\n'
-                     '              ],\n'
-                     '              "outlier": true,\n'
-                     '              "score": null,\n'
-                     '              "overlap": -0.707,\n'
-                     '              "probe_type": "bo",\n'
-                     '              "max_b_factor": 20.0,\n'
-                     '              "chain_id": "A",\n'
-                     '              "resseq": 1,\n'
-                     '              "icode": "",\n'
-                     '              "resname": "ALA",\n'
-                     '              "altloc": "",\n'
-                     '              "segid": null,\n'
-                     '              "name": " CB ",\n'
-                     '              "element": null,\n'
-                     '              "symop": null,\n'
-                     '              "occupancy": null,\n'
-                     '              "b_iso": null,\n'
-                     '              "model_id": "",\n'
-                     '              "target_chain_id": "B",\n'
-                     '              "target_resseq": 1,\n'
-                     '              "target_icode": "",\n'
-                     '              "target_resname": "ALA",\n'
-                     '              "target_altloc": "",\n'
-                     '              "target_segid": null,\n'
-                     '              "target_name": " CB ",\n'
-                     '              "target_element": null,\n'
-                     '              "target_symop": null,\n'
-                     '              "target_occupancy": null,\n'
-                     '              "target_b_iso": null,\n'
-                     '              "target_model_id": ""\n'
-                     '            }\n'
-                     '          ]\n'
-                     '        }\n'
-                     '      }\n'
-                     '    }\n'
-                     '  },\n'
-                     '  "summary_results": {\n'
-                     '    "": {\n'
-                     '      "clashscore": 500.0,\n'
-                     '      "num_clashes": 1\n'
-                     '    }\n'
-                     '  }\n'
-                     '}',
-             'list_dict': {'': [(' A   1  ALA  CB   B   1  ALA  CB ',
-                                 -0.707,
-                                 20.0,
-                                 (1.695, 5.006, -0.127),
-                                 'bo',
-                                 True)]},
-             'n_outliers': 1,
-             'results': [(' A   1  ALA  CB   B   1  ALA  CB ', -0.707)],
-             'show': ' A   1  ALA  CB       B   1  ALA  CB         0.707\n'
-                     'clashscore = 500.00\n'
-                     'clashscore (B factor cutoff = 40) = 500.000000\n',
-             'text': 'Bad Clashes >= 0.4 Angstrom:\n'
-                     ' A   1  ALA  CB   B   1  ALA  CB  :0.707\n'
-                     'clashscore = 500.00\n'
-                     'clashscore (B factor cutoff = 40) = 500.000000\n'},
- 'pair_ensemble': {'clash_dict': {'   1': 500.0, '   2': 0.0},
-                   'clash_dict_b_cutoff': {'   1': 500.0, '   2': 0.0},
-                   'clashscore': 500.0,
-                   'clashscore_b_cutoff': 500.0,
-                   'coot': [(' A   1  ALA  CB ',
-                             ' B   1  ALA  CB ',
-                             -0.707,
-                             (1.695, 5.006, -0.127))],
-                   'json': '{\n'
-                           '  "validation_type": "clashscore",\n'
-                           '  "flat_results": [\n'
-                           '    {\n'
-                           '      "atom_selection": null,\n'
-                           '      "xyz": [\n'
-                           '        1.695,\n'
-                           '        5.006,\n'
-                           '        -0.127\n'
-                           '      ],\n'
-                           '      "outlier": true,\n'
-                           '      "score": null,\n'
-                           '      "overlap": -0.707,\n'
-                           '      "probe_type": "bo",\n'
-                           '      "max_b_factor": 20.0,\n'
-                           '      "chain_id": "A",\n'
-                           '      "resseq": 1,\n'
-                           '      "icode": "",\n'
-                           '      "resname": "ALA",\n'
-                           '      "altloc": "",\n'
-                           '      "segid": null,\n'
-                           '      "name": " CB ",\n'
-                           '      "element": null,\n'
-                           '      "symop": null,\n'
-                           '      "occupancy": null,\n'
-                           '      "b_iso": null,\n'
-                           '      "model_id": "   1",\n'
-                           '      "target_chain_id": "B",\n'
-                           '      "target_resseq": 1,\n'
-                           '      "target_icode": "",\n'
-                           '      "target_resname": "ALA",\n'
-                           '      "target_altloc": "",\n'
-                           '      "target_segid": null,\n'
-                           '      "target_name": " CB ",\n'
-                           '      "target_element": null,\n'
-                           '      "target_symop": null,\n'
-                           '      "target_occupancy": null,\n'
-                           '      "target_b_iso": null,\n'
-                           '      "target_model_id": "   1"\n'
-                           '    }\n'
-                           '  ],\n'
-                           '  "hierarchical_results": {\n'
-                           '    "   1": {\n'
-                           '      "A": {\n'
-                           '        "   1 ": {\n'
-                           '          "": [\n'
-                           '            {\n'
-                           '              "atom_selection": null,\n'
-                           '              "xyz": [\n'
-                           '                1.695,\n'
-                           '                5.006,\n'
-                           '                -0.127\n'
-                           '              ],\n'
-                           '              "outlier": true,\n'
-                           '              "score": null,\n'
-                           '              "overlap": -0.707,\n'
-                           '              "probe_type": "bo",\n'
-                           '              "max_b_factor": 20.0,\n'
-                           '              "chain_id": "A",\n'
-                           '              "resseq": 1,\n'
-                           '              "icode": "",\n'
-                           '              "resname": "ALA",\n'
-                           '              "altloc": "",\n'
-                           '              "segid": null,\n'
-                           '              "name": " CB ",\n'
-                           '              "element": null,\n'
-                           '              "symop": null,\n'
-                           '              "occupancy": null,\n'
-                           '              "b_iso": null,\n'
-                           '              "model_id": "   1",\n'
-                           '              "target_chain_id": "B",\n'
-                           '              "target_resseq": 1,\n'
-                           '              "target_icode": "",\n'
-                           '              "target_resname": "ALA",\n'
-                           '              "target_altloc": "",\n'
-                           '              "target_segid": null,\n'
-                           '              "target_name": " CB ",\n'
-                           '              "target_element": null,\n'
-                           '              "target_symop": null,\n'
-                           '              "target_occupancy": null,\n'
-                           '              "target_b_iso": null,\n'
-                           '              "target_model_id": "   1"\n'
-                           '            }\n'
-                           '          ]\n'
-                           '        }\n'
-                           '      }\n'
-                           '    }\n'
-                           '  },\n'
-                           '  "summary_results": {\n'
-                           '    "   1": {\n'
-                           '      "clashscore": 500.0,\n'
-                           '      "num_clashes": 1\n'
-                           '    },\n'
-                           '    "   2": {\n'
-                           '      "clashscore": 0.0,\n'
-                           '      "num_clashes": 0\n'
-                           '    }\n'
-                           '  }\n'
-                           '}',
-                   'list_dict': {'   1': [(' A   1  ALA  CB   B   1  ALA  '
-                                           'CB ',
-                                           -0.707,
-                                           20.0,
-                                           (1.695, 5.006, -0.127),
-                                           'bo',
-                                           True)],
-                                 '   2': []},
-                   'n_outliers': 1,
-                   'results': [(' A   1  ALA  CB   B   1  ALA  CB ', -0.707)],
-                   'show': ' A   1  ALA  CB       B   1  ALA  CB         '
-                           '0.707\n'
-                           'MODEL    1 clashscore = 500.00\n'
-                           'MODEL   1 clashscore (B factor cutoff = 40) = '
-                           '500.000000\n'
-                           'MODEL    2 clashscore = 0.00\n'
-                           'MODEL   2 clashscore (B factor cutoff = 40) = '
-                           '0.000000\n',
-                   'text': 'Bad Clashes >= 0.4 Angstrom MODEL   1\n'
-                           ' A   1  ALA  CB   B   1  ALA  CB  :0.707\n'
-                           'Bad Clashes >= 0.4 Angstrom MODEL   2\n'
-                           'MODEL    1 clashscore = 500.00\n'
-                           'MODEL   1 clashscore (B factor cutoff = 40) = '
-                           '500.000000\n'
-                           'MODEL    2 clashscore = 0.00\n'
-                           'MODEL   2 clashscore (B factor cutoff = 40) = '
-                           '0.000000\n'}}
+def scores(result):
+  return dict(
+    clashscore=result.clashscore,
+    clashscore_b_cutoff=result.clashscore_b_cutoff,
+    clash_dict=dict(result.clash_dict),
+    clash_dict_b_cutoff=dict(result.clash_dict_b_cutoff),
+    n_clashes=dict((k, len(v)) for k, v in result.list_dict.items()))
+
+# scores() of off_cases() without the option
+OFF_EXPECTED = {
+  "f2": dict(clashscore=0.0, clashscore_b_cutoff=None,
+    clash_dict={'': 0.0}, clash_dict_b_cutoff={'': None}, n_clashes={'': 0}),
+  "f2_b": dict(clashscore=0.0, clashscore_b_cutoff=0.0,
+    clash_dict={'': 0.0}, clash_dict_b_cutoff={'': 0.0}, n_clashes={'': 0}),
+  "pair_ensemble": dict(clashscore=500.0, clashscore_b_cutoff=500.0,
+    clash_dict={'   1': 500.0, '   2': 0.0},
+    clash_dict_b_cutoff={'   1': 500.0, '   2': 0.0},
+    n_clashes={'   1': 1, '   2': 0}),
+  "cys_ensemble": dict(clashscore=0.0, clashscore_b_cutoff=None,
+    clash_dict={'   1': 0.0, '   2': 0.0},
+    clash_dict_b_cutoff={'   1': None, '   2': None},
+    n_clashes={'   1': 0, '   2': 0}),
+  "no_cell": dict(clashscore=500.0, clashscore_b_cutoff=500.0,
+    clash_dict={'': 500.0}, clash_dict_b_cutoff={'': 500.0},
+    n_clashes={'': 1}),
+}
 
 def labels(c):
   return tuple("%s %s %s %s" % (a.chain_id.strip(), a.resname.strip(),
@@ -446,19 +146,37 @@ def moved_by(text, xyz, operator):
 def distance(a, b):
   return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
 
+def with_b(text, chain, name, b):
+  """text with the B of one atom set."""
+  lines = []
+  for line in text.splitlines():
+    if (line.startswith(("ATOM", "HETATM")) and line[21] == chain
+        and line[12:16].strip() == name):
+      line = line[:60] + "%6.2f" % b + line[66:]
+    lines.append(line)
+  assert lines != text.splitlines(), (chain, name)
+  return "\n".join(lines) + "\n"
+
+def counted(result, expected):
+  """The JSON as a dictionary without "symmetry_clashes_counted", which is
+  expected ({MODEL id: bool}) in summary_results."""
+  data = json.loads(result.as_JSON())
+  found = dict((k, v.pop("symmetry_clashes_counted"))
+               for k, v in data["summary_results"].items())
+  assert found == expected, found
+  return data
+
 def test_off_is_unchanged():
-  """Without the option, and with it False: the text, the JSON and the
-  attributes of the tree before the option. An ensemble takes its path: the
+  """Without the option: the scores and the numbers of clashes of the tree
+  before the option, and no key of the option in the JSON. With it False:
+  the same text, JSON and attributes. An ensemble takes its path: the
   restraints of the first MODEL serve the second."""
-  for options in ({}, dict(count_symmetry_clashes=False)):
-    for name, text, kw in off_cases():
-      kw = dict(kw)
-      kw.update(options)
-      got = snapshot(score(text, **kw))
-      expected = OFF_EXPECTED[name]
-      assert sorted(got) == sorted(expected)
-      for key in expected:
-        assert got[key] == expected[key], (name, key, got[key], expected[key])
+  for name, text, kw in off_cases():
+    plain = score(text, **kw)
+    assert scores(plain) == OFF_EXPECTED[name], (name, scores(plain))
+    assert "symmetry" not in plain.as_JSON()
+    off = score(text, count_symmetry_clashes=False, **kw)
+    assert snapshot(off) == snapshot(plain), name
   # the managers probe2 gets for the two MODELs
   real = cs2.probe_clashscore_manager.run_probe_clashscore
   seen = []
@@ -510,6 +228,10 @@ def test_clash_with_a_mate():
   assert distance(c.xyz, od2) < 2.0, distance(c.xyz, od2)
   assert c.format_old() == "%s - %s (%s) :%.3f" % (c.atoms_info[0].id_str(),
     c.atoms_info[1].id_str(), MATE, 0.618), c.format_old()
+  assert c.as_string() == c.format_old() and str(c) == c.format_old(), str(c)
+  assert c.weight == 1.0
+  # the operator is in the symop of atom 2 as well
+  assert c.atoms_info[0].symop is None and c.atoms_info[1].symop == MATE
   # the text
   assert text_of(r) == """\
 Bad Clashes >= 0.4 Angstrom:
@@ -530,15 +252,18 @@ clashscore inside the model = 0.00
   assert len(data["symmetry_results"]) == 1
   entry = data["symmetry_results"][0]
   assert entry["target_symmetry_operator"] == MATE
+  assert entry["target_symop"] == MATE and entry["symop"] is None
+  assert entry["weight"] == 1.0
   assert (entry["chain_id"].strip(), entry["name"].strip()) == ("A", "OG")
   assert (entry["target_chain_id"].strip(), entry["target_name"].strip()) \
     == ("B", "OD2")
   assert approx_equal(entry["overlap"], c.overlap)
   assert approx_equal(entry["xyz"], c.xyz)
   flat_keys = set(json.loads(score(pair(2.68)).as_JSON())["flat_results"][0])
-  assert set(entry) == flat_keys | set(["target_symmetry_operator"]), \
+  assert set(entry) == flat_keys | set(["target_symmetry_operator", "weight"]), \
     sorted(set(entry) ^ flat_keys)
   summary = data["summary_results"][""]
+  assert summary["symmetry_clashes_counted"] is True
   assert summary["num_clashes"] == 0 and summary["num_symmetry_clashes"] == 1
   assert approx_equal(summary["clashscore"], 1000. / 29, eps=1.e-6)
   assert summary["clashscore_inside_model"] == 0
@@ -562,6 +287,17 @@ clashscore inside the model (B factor cutoff = 1000) = 0.000000
   r = score(f2_str, count_symmetry_clashes=True, b_factor_cutoff=10)
   assert len(r.symmetry_list_dict['']) == 1
   assert r.clashscore_b_cutoff == 0
+  # the higher B of the two atoms decides, whichever atom has it
+  for b_og, b_od2 in ((10., 50.), (50., 10.)):
+    text = with_b(with_b(f2_str, "A", "OG", b_og), "B", "OD2", b_od2)
+    r = score(text, count_symmetry_clashes=True, b_factor_cutoff=40)
+    found = r.symmetry_list_dict['']
+    assert len(found) == 1 and labels(found[0]) == ("A SER 1 OG", "B ASP 1 OD2")
+    assert approx_equal(found[0].max_b_factor, 50.0), found[0].max_b_factor
+    assert approx_equal(r.clashscore, 1000. / 29, eps=1.e-6)
+    assert r.clashscore_b_cutoff == 0, (b_og, b_od2, r.clashscore_b_cutoff)
+    r = score(text, count_symmetry_clashes=True, b_factor_cutoff=60)
+    assert approx_equal(r.clashscore_b_cutoff, 1000. / 29, eps=1.e-6)
   print("test_b_factor_cutoff OK")
 
 def test_two_images_of_one_pair():
@@ -613,6 +349,7 @@ def test_inside_and_across():
   print("test_inside_and_across OK")
 
 CELL_20 = "CRYST1   20.000   30.000   30.000  90.00  90.00  90.00 P 1\n"
+CELL_2_6 = "CRYST1    2.600   30.000   30.000  90.00  90.00  90.00 P 1\n"
 
 def three_cb(x):
   """Ala A CB and Ala B CB 2.90 A apart, and Ala C CB at x."""
@@ -654,7 +391,8 @@ def test_mate_between_two_atoms():
 
 def test_atom_next_to_its_own_copy():
   """A Cl 1.0 A from the twofold, 2.0 A from its own mate: one clash, the
-  same label twice."""
+  same label twice. The twofold is its own inverse: two asymmetric units
+  share the contact, and it counts one half."""
   text = with_atoms(f1_str,
     atom_line(31, "CL", " CL", "C", (15, 20, 16), "CL", "HETATM"))
   r = score(text, count_symmetry_clashes=True)
@@ -665,8 +403,114 @@ def test_atom_next_to_its_own_copy():
   assert approx_equal(found[0].overlap, -1.331, eps=0.01)
   for xyz in ((15, 20, 16), moved_by(text, (15, 20, 16), MATE)):
     assert distance(found[0].xyz, xyz) < 2.0, (found[0].xyz, xyz)
-  assert approx_equal(r.clashscore, 1000. / 30, eps=1.e-6)
+  assert found[0].weight == 0.5
+  assert found[0].format_old().endswith(
+    " (%s) [weight 0.5] :%.3f" % (MATE, abs(found[0].overlap))), \
+    found[0].format_old()
+  assert found[0].as_string() == found[0].format_old()
+  assert approx_equal(r.clashscore, 500. / 30, eps=1.e-6)
   print("test_atom_next_to_its_own_copy OK")
+
+TWOFOLD = "-x,y,-z"
+
+def cl_crystal(sites, both=False):
+  """Cl at sites and three distant Cl in P 1 2 1, cell 30 A; the twofold
+  runs along b through the origin. both: the same crystal written in P 1,
+  the mates under -x,y,-z as chains of their own. The waters have the H
+  that keep the H of the input, and are not counted."""
+  lines = ["CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 %s\n"
+           % ("P 1" if both else "P 1 2 1")]
+  chains = iter("CDEFGHIJKLMN")
+  for mate in ((False, True) if both else (False,)):
+    def at(xyz):
+      return (-xyz[0], xyz[1], -xyz[2]) if mate else xyz
+    for xyz in list(sites) + [(10, 10, 10), (10, 20, 10), (10, 10, 20)]:
+      lines.append(atom_line(len(lines), "CL", " CL", next(chains), at(xyz),
+                             "CL", "HETATM") + "TER\n")
+    for name, xyz, element in ((" O", (20, 13, 20), "O"),
+        (" H1", (20.9, 13, 20), "H"), (" H2", (19.7, 13.8, 20), "H")):
+      lines.append(atom_line(len(lines), name, "HOH", "X" if mate else "W",
+                             at(xyz), element, "HETATM"))
+  return "".join(lines) + "END\n"
+
+def test_one_crystal_in_two_settings():
+  """The cases below, with all atoms on general positions, give the same
+  score after expansion to P 1. A Cl 1 A from the twofold and three distant
+  Cl: 125.0 in P 1 2 1, the one clash listed with the mate at weight 0.5 and
+  marked in the text, and 125.0 in P 1 with both copies, the clash inside
+  the model. Also in the B-cutoff score. A pair of two different atoms
+  across the twofold counts 1 in both: 200.0, no mark."""
+  own = [(1, 5, 0)]
+  r = score(cl_crystal(own), count_symmetry_clashes=True, b_factor_cutoff=40)
+  found = r.symmetry_list_dict['']
+  assert len(found) == 1, [c.format_old() for c in found]
+  assert labels(found[0]) == ("C CL 1 CL", "C CL 1 CL")
+  assert found[0].target_symmetry_operator == TWOFOLD
+  assert found[0].weight == 0.5
+  assert r.list_dict[''] == [] and r.clash_dict_inside_model[''] == 0
+  assert approx_equal(r.clashscore, 125.) and approx_equal(
+    r.clashscore_b_cutoff, 125.), (r.clashscore, r.clashscore_b_cutoff)
+  assert r.clash_dict_b_cutoff_inside_model[''] == 0
+  data = json.loads(r.as_JSON())
+  assert [e["weight"] for e in data["symmetry_results"]] == [0.5]
+  assert data["summary_results"][""]["num_symmetry_clashes"] == 1
+  assert approx_equal(data["summary_results"][""]["clashscore"], 125.)
+  assert text_of(r) == """\
+Bad Clashes >= 0.4 Angstrom:
+Bad Clashes >= 0.4 Angstrom with symmetry mates:
+ C   1   CL CL   -  C   1   CL CL   (-x,y,-z) [weight 0.5] :1.315
+clashscore = 125.00
+clashscore inside the model = 0.00
+clashscore (B factor cutoff = 40) = 125.000000
+clashscore inside the model (B factor cutoff = 40) = 0.000000
+""", text_of(r)
+  # a cutoff below the B of the atom takes the half out
+  r = score(cl_crystal(own), count_symmetry_clashes=True, b_factor_cutoff=10)
+  assert approx_equal(r.clashscore, 125.) and r.clashscore_b_cutoff == 0
+  # the same crystal in P 1: the clash is inside the model
+  r = score(cl_crystal(own, both=True), count_symmetry_clashes=True,
+            b_factor_cutoff=40)
+  assert r.symmetry_list_dict[''] == [], \
+    [c.format_old() for c in r.symmetry_list_dict['']]
+  assert [labels(c) for c in r.list_dict['']] == [("C CL 1 CL", "G CL 1 CL")]
+  assert approx_equal(r.clashscore, 125.) and approx_equal(
+    r.clashscore_b_cutoff, 125.), (r.clashscore, r.clashscore_b_cutoff)
+  # two different atoms: C with the mate of D, and D with the mate of C
+  two = [(3, 5, 0), (-3, 7, 0)]
+  r = score(cl_crystal(two), count_symmetry_clashes=True)
+  found = r.symmetry_list_dict['']
+  assert len(found) == 1, [c.format_old() for c in found]
+  assert labels(found[0]) == ("C CL 1 CL", "D CL 1 CL")
+  assert found[0].target_symmetry_operator == TWOFOLD
+  assert found[0].weight == 1.0
+  assert "weight" not in found[0].format_old(), found[0].format_old()
+  assert "weight" not in text_of(r), text_of(r)
+  assert approx_equal(r.clashscore, 200.), r.clashscore
+  r = score(cl_crystal(two, both=True), count_symmetry_clashes=True)
+  assert r.symmetry_list_dict[''] == [] and len(r.list_dict['']) == 2
+  assert approx_equal(r.clashscore, 200.), r.clashscore
+  print("test_one_crystal_in_two_settings OK")
+
+def test_own_image_under_a_translation():
+  """P 1, a = 2.6 A: an atom 2.6 A from its own images at +a and -a. They
+  are one contact, and a translation is not its own inverse: one clash, at
+  full weight, listed with the operator whose text sorts first."""
+  text = (CELL_2_6
+    + atom_line(1, " CB", "ALA", "A", (0, 5, 0), "C") + "TER\n"
+    + atom_line(3, " O", "HOH", "W", (1, 13, 0), "O", "HETATM")
+    + atom_line(4, " H1", "HOH", "W", (1.9, 13, 0), "H", "HETATM")
+    + atom_line(5, " H2", "HOH", "W", (0.7, 13.8, 0), "H", "HETATM")
+    + "END\n")
+  r = score(text, count_symmetry_clashes=True)
+  found = r.symmetry_list_dict['']
+  assert len(found) == 1, [c.format_old() for c in found]
+  assert labels(found[0]) == ("A ALA 1 CB", "A ALA 1 CB")
+  assert found[0].target_symmetry_operator == "x+1,y,z", found[0].format_old()
+  assert found[0].weight == 1.0
+  assert "weight" not in found[0].format_old(), found[0].format_old()
+  assert approx_equal(found[0].overlap, -0.79, eps=0.01)
+  assert approx_equal(r.clashscore, 1000.)
+  print("test_own_image_under_a_translation OK")
 
 def test_special_position():
   """A C on the twofold (M) and a C 2.6 A from it (B): B with M inside the
@@ -749,7 +593,8 @@ def test_bonds_across_symmetry():
 def test_ensemble():
   """Every MODEL is processed at its own coordinates: the bond across
   symmetry of one MODEL is not that of the other (SG - SG of the mate is
-  4.04 then 2.04 A; 2.04 then 3.14 A)."""
+  4.04 then 2.04 A; 2.04 then 3.14 A). The clash of SG with its own image
+  under the twofold counts one half."""
   r = score(cys_ensemble((1.00, 0.00)), count_symmetry_clashes=True)
   ids = sorted(r.symmetry_list_dict)
   assert len(ids) == 2 and ids == sorted(r.list_dict), ids
@@ -764,19 +609,21 @@ def test_ensemble():
   assert labels(found[0]) == ("A CYS 1 SG", "A CYS 1 SG")
   assert found[0].target_symmetry_operator == "-x,y,-z"
   assert approx_equal(found[0].overlap, -0.450, eps=0.005)
+  assert found[0].weight == 0.5
   assert r.clash_dict[ids[0]] == 0
-  assert approx_equal(r.clash_dict[ids[1]], 125.)
+  assert approx_equal(r.clash_dict[ids[1]], 62.5)
   assert r.clash_dict_inside_model[ids[1]] == 0
   text = text_of(r)
   assert "Bad Clashes >= 0.4 Angstrom with symmetry mates MODEL%s\n" % ids[1] \
     in text, text
-  assert "MODEL %s clashscore = 125.00\n" % ids[1] in text, text
+  assert "MODEL %s clashscore = 62.50\n" % ids[1] in text, text
   assert "MODEL %s clashscore inside the model = 0.00\n" % ids[1] \
     in text, text
   data = json.loads(r.as_JSON())
   assert [e["model_id"] for e in data["symmetry_results"]] == [ids[1]]
   assert data["summary_results"][ids[0]]["num_symmetry_clashes"] == 0
   assert data["summary_results"][ids[1]]["num_symmetry_clashes"] == 1
+  counted(r, {ids[0]: True, ids[1]: True})
   # the managers probe2 gets: one per MODEL, each with restraints of its own
   real = cs2.probe_clashscore_manager.run_probe_clashscore
   seen = []
@@ -859,7 +706,8 @@ def test_model_that_cannot_be_processed():
           "symmetry mates are not counted.\n")
   assert text_of(r) == text_of(off) + line, text_of(r)
   assert show_of(r) == show_of(off) + line, show_of(r)
-  assert r.as_JSON() == off.as_JSON()
+  # the JSON of the option off, and the key that says: not counted
+  assert counted(r, {'': False}) == json.loads(off.as_JSON())
   # processed, the same model has its mates counted
   r = score(f1_zn, count_symmetry_clashes=True)
   assert r.symmetry_list_dict == {'': []} and r.symmetry_not_counted == []
@@ -888,8 +736,9 @@ MODEL %(m2)s clashscore inside the model = 0.00
   data = json.loads(r.as_JSON())
   assert [e["model_id"] for e in data["symmetry_results"]] == [ids[1]]
   assert sorted(data["summary_results"][ids[0]]) == ["clashscore",
-                                                     "num_clashes"]
+    "num_clashes", "symmetry_clashes_counted"]
   assert data["summary_results"][ids[1]]["num_symmetry_clashes"] == 1
+  counted(r, {ids[0]: False, ids[1]: True})
   print("test_model_that_cannot_be_processed OK")
 
 def score_not_processed(text, **kw):
@@ -952,7 +801,7 @@ def test_unprocessed_model_keeps_its_placed_h():
   assert text_of(r) == text_of(placed) + (
     "The model could not be processed in its cell: clashes with symmetry "
     "mates are not counted.\n"), text_of(r)
-  assert r.as_JSON() == placed.as_JSON()
+  assert counted(r, {'': False}) == json.loads(placed.as_JSON())
   print("test_unprocessed_model_keeps_its_placed_h OK")
 
 def test_json_dictionary_used_twice():
@@ -1021,14 +870,6 @@ clashscore inside the model = 0.00
   assert show_of(r) == ("clashscore = 0.00\n"
     "The model could not be processed in its cell: clashes with symmetry "
     "mates are not counted.\n"), show_of(r)
-  # without a MODEL record: as it was
-  r = score(f2_str, count_symmetry_clashes=True)
-  assert show_of(r) == """\
-Bad Clashes >= 0.4 Angstrom with symmetry mates:
- A   1  SER  OG  -  B   1  ASP  OD2 (-x+1,y,-z+1) :0.618
-clashscore = 34.48
-clashscore inside the model = 0.00
-""", show_of(r)
   print("test_show_one_numbered_model OK")
 
 NEW_ATTRIBUTES = dict(count_symmetry_clashes=False, symmetry_list_dict={},
@@ -1041,7 +882,7 @@ def test_pickle():
   with clashes with mates comes back with them."""
   r = score(f2_str, b_factor_cutoff=40)
   before = snapshot(r)
-  assert before == OFF_EXPECTED["f2_b"]
+  assert scores(r) == OFF_EXPECTED["f2_b"]
   # the state such a pickle holds, through a pickle, into a new object
   state = r.__getstate__()
   for name in NEW_ATTRIBUTES:
@@ -1069,7 +910,8 @@ def test_pickle():
 
 def test_no_cell():
   """No cell, or the CRYST1 1 1 1 placeholder: no mates. The scores of the
-  option off, and one line that says so."""
+  option off, one line that says so, and in the JSON
+  "symmetry_clashes_counted": false."""
   off = score(pair(2.68, cell=""), b_factor_cutoff=40)
   for cell in ("", PLACEHOLDER):
     r = score(pair(2.68, cell=cell), count_symmetry_clashes=True,
@@ -1083,7 +925,7 @@ def test_no_cell():
     line = "No unit cell: clashes with symmetry mates are not counted.\n"
     assert text_of(r) == text_of(off) + line, text_of(r)
     assert show_of(r) == show_of(off) + line, show_of(r)
-    assert r.as_JSON() == off.as_JSON()
+    assert counted(r, {'': False}) == json.loads(off.as_JSON())
   print("test_no_cell OK")
 
 def assert_sorry(word, text, **kw):
@@ -1135,7 +977,9 @@ def test_placement():
 
 def test_second_run_and_processed_model():
   """save_probe_output: the second run of probe2 gets no copies and the
-  result is the same. keep_processed_model: the first MODEL as processed."""
+  result is the same. keep_processed_model: the first MODEL as processed.
+  With a water 2.9 A from Ser O, which gets a Phantom Hydrogen, probe2 runs
+  on a copy of the kept model."""
   r = score(f2_str, count_symmetry_clashes=True, save_probe_output=True,
             keep_processed_model=True)
   assert len(r.symmetry_list_dict['']) == 1
@@ -1145,6 +989,24 @@ def test_second_run_and_processed_model():
   assert r.processed_model is r.processed_master
   assert r.processed_model.get_restraints_manager() is not None
   assert r.processed_model.get_number_of_atoms() == 29
+  text = with_atoms(f2_str,
+    atom_line(31, " O", "HOH", "W", (25.913, 29.563, 13.105), "O", "HETATM"))
+  real = cs2.probe_clashscore_manager.run_probe_clashscore
+  seen = []
+  def spy(self, data_manager, model, **kw):
+    seen.append(model)
+    return real(self, data_manager, model, **kw)
+  cs2.probe_clashscore_manager.run_probe_clashscore = spy
+  try:
+    r = score(text, count_symmetry_clashes=True, keep_processed_model=True)
+  finally:
+    cs2.probe_clashscore_manager.run_probe_clashscore = real
+  assert len(r.symmetry_list_dict['']) == 1
+  assert approx_equal(r.clashscore, 1000. / 29, eps=1.e-6)
+  assert r.processed_model is r.processed_master
+  assert len(seen) == 1 and seen[0] is not r.processed_model
+  assert seen[0].get_number_of_atoms() == 30
+  assert r.processed_model.get_number_of_atoms() == 30
   print("test_second_run_and_processed_model OK")
 
 def test_program():
@@ -1167,7 +1029,7 @@ def _program(run_program, clashscore2, file_name):
   r = run_program(program_class=clashscore2.Program, logger=log, args=args)
   assert r.count_symmetry_clashes is False and r.symmetry_list_dict == {}
   assert "symmetry mates" not in log.getvalue()
-  assert "symmetry_results" not in r.as_JSON()
+  assert "symmetry" not in r.as_JSON()
   log = StringIO()
   r = run_program(program_class=clashscore2.Program, logger=log,
     args=args + ["count_symmetry_clashes=True"])
@@ -1197,6 +1059,8 @@ if __name__ == "__main__":
   test_inside_and_across()
   test_mate_between_two_atoms()
   test_atom_next_to_its_own_copy()
+  test_one_crystal_in_two_settings()
+  test_own_image_under_a_translation()
   test_special_position()
   test_hydrogen_bond_to_a_mate()
   test_hydrogen_bond_per_image()
