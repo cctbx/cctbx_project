@@ -3259,6 +3259,10 @@ class Optimizer(object):
                 if otherH in ring or ions[other] is not None or len(heavy) > 2:
                   lockedIon = self._LockRingNitrogen(ring[n], ring[n].xyz, ring[h],
                     resNameAndID, deleteAtoms)
+                else:
+                  self._infoString += _VerboseCheck(self._verbosity, 1,'Keeping Hydrogen on '+
+                    resNameAndID+ring[n].name+' (ionic bond to '+ions[n].name.strip()+
+                    '): its one ring H\n')
           if lockedIon is not None:
             self._hisNoMover[(alt, hisNE2.i_seq)] = 'ion lock (' + lockedIon.name.strip() + ')'
           elif self._reconcileHisCharges:
