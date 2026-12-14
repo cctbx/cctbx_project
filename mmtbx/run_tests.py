@@ -339,6 +339,7 @@ general_tests = [
   #
   "$D/regression/tst_validation_summary.py",
   "$D/regression/tst_maps_misc.py",
+  "$D/regression/tst_maps_superpose.py",
   "$D/regression/tst_map_box.py",
   "$D/regression/tst_anomalous_substructure.py",
   #
