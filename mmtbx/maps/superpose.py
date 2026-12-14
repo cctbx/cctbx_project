@@ -109,25 +109,107 @@ def transform_map_by_lsq_fit(fft_map,
                               log=sys.stdout,
                               mask_map_grid=False,
                               format="xplor"):
+  """
+  Resample a map around a superposed model and optionally write it to a file.
+
+  The map is sampled in a P1 box around the model, which may sit anywhere,
+  also at negative coordinates.
+
+  Parameters
+  ----------
+  fft_map : cctbx.miller.fft_map
+      Map in the original frame.
+  unit_cell : cctbx.uctbx.unit_cell
+      Unit cell of fft_map.
+  lsq_fit_obj : object
+      Has attributes r and t, with x_original = r * x_superposed + t.
+  pdb_hierarchy : iotbx.pdb.hierarchy.root
+      Model at the superposed coordinates. It is not modified.
+  d_min : float
+      Resolution that sets the grid step of the new map.
+  buffer : float
+      Margin around the model (A): it sets the size of the box, the region
+      written to the file and, with mask_map_grid, the region kept.
+  resolution_factor : float
+      Nominal grid step as a fraction of d_min.
+  file_name : str
+      Output map file; None writes no file.
+  log : file
+      Receives the name of the written file.
+  mask_map_grid : bool
+      Set the map to zero outside a box of buffer - 1.5 A around the model.
+  format : str
+      "xplor" or "ccp4".
+
+  Returns
+  -------
+  xray_structure : cctbx.xray.structure
+      The model at its input coordinates, in the P1 cell of the box.
+  map_data : scitbx.array_family.flex.double
+      The periodic map in that cell, with grid point (0,0,0) at the origin of
+      the model coordinates.
+
+  Notes
+  -----
+  The cell edges are the extent of the model plus 2*buffer plus four grid
+  steps. The file holds the region of the model plus buffer; its grid start
+  is negative for a model at negative coordinates.
+  """
   assert (format in ["xplor", "ccp4"])
-  fake_symm = generate_p1_box(pdb_hierarchy, buffer=10.0)
+  from cctbx import crystal
+  from scitbx import matrix
+  # The map is sampled in a P1 box around the model: box coordinates are
+  # model coordinates plus a shift of a whole number of grid steps. The
+  # model may sit anywhere, also at negative coordinates.
+  sites_cart = pdb_hierarchy.atoms().extract_xyz()
+  xyz_min = sites_cart.min()
+  xyz_max = sites_cart.max()
+  # The box written to the file must not wrap around: its ends are rounded
+  # to the grid, and rounding errors may add a plane at either end. This
+  # needs three grid steps of slack: up to two below the model minus buffer
+  # (see shift_grid), one above. The nominal step is
+  # d_min*resolution_factor; the actual one can be larger by about 1/n_real
+  # of it, so four nominal steps are taken.
+  pad = 4 * d_min * resolution_factor
+  box_edges = [ xyz_max[i] - xyz_min[i] + 2*buffer + pad for i in range(3) ]
+  fake_symm = crystal.symmetry(
+    unit_cell=box_edges+[90,90,90],
+    space_group_symbol="P1")
+  n_real = maptbx.crystal_gridding(
+    unit_cell=fake_symm.unit_cell(),
+    d_min=d_min,
+    resolution_factor=resolution_factor,
+    space_group_info=fake_symm.space_group_info()).n_real()
+  shift_grid = [ iceil((buffer - xyz_min[i]) * n_real[i] / box_edges[i]) + 1
+    for i in range(3) ]
+  shift_cart = [ shift_grid[i] * box_edges[i] / n_real[i] for i in range(3) ]
   xray_structure = pdb_hierarchy.extract_xray_structure(
     crystal_symmetry=fake_symm)
-  f_calc = xray_structure.structure_factors(d_min=d_min).f_calc()
-  fake_map = f_calc.fft_map(resolution_factor=resolution_factor)
-  map_data_superposed = maptbx.superpose_maps(
+  # x_map = r * x_model + t and x_model = x_box - shift
+  rotation = matrix.sqr(lsq_fit_obj.r.elems)
+  translation = matrix.col(lsq_fit_obj.t.elems) - \
+    rotation * matrix.col(shift_cart)
+  map_data_box = maptbx.superpose_maps(
     unit_cell_1        = unit_cell,
     unit_cell_2        = fake_symm.unit_cell(),
     map_data_1         = fft_map.real_map_unpadded(),
-    n_real_2           = fake_map.n_real(),
-    rotation_matrix    = lsq_fit_obj.r.elems,
-    translation_vector = lsq_fit_obj.t.elems)
+    n_real_2           = n_real,
+    rotation_matrix    = rotation.elems,
+    translation_vector = translation.elems)
   if mask_map_grid :
-    map_data_superposed = mask_grid(
-      xrs      = xray_structure,
+    xray_structure_box = xray_structure.deep_copy_scatterers()
+    xray_structure_box.set_sites_cart(sites_cart + shift_cart)
+    map_data_box = mask_grid(
+      xrs      = xray_structure_box,
       buffer   = buffer,
-      map_data = map_data_superposed,
-      n_real   = fake_map.n_real())
+      map_data = map_data_box,
+      n_real   = n_real)
+  # The same periodic map with grid point (0,0,0) at the origin of the model
+  # coordinates: grid point g of it is grid point g + shift_grid of the box.
+  map_data_superposed = maptbx.copy(
+    map_data_box,
+    shift_grid,
+    [ s+n-1 for s,n in zip(shift_grid, n_real) ]).shift_origin()
   if file_name is not None :
     if format == "xplor" :
       print("    saving XPLOR map to %s" % file_name, file=log)
@@ -135,7 +217,7 @@ def transform_map_by_lsq_fit(fft_map,
         sites_cart=xray_structure.sites_cart(),
         unit_cell=fake_symm.unit_cell(),
         map_data=map_data_superposed,
-        n_real=fake_map.n_real(),
+        n_real=n_real,
         file_name=file_name,
         buffer=buffer)
     else :
@@ -145,7 +227,7 @@ def transform_map_by_lsq_fit(fft_map,
         sites_cart=xray_structure.sites_cart(),
         unit_cell=fake_symm.unit_cell(),
         map_data=map_data_superposed,
-        n_real=fake_map.n_real(),
+        n_real=n_real,
         file_name=file_name,
         buffer=buffer)
   return xray_structure, map_data_superposed

@@ -847,6 +847,9 @@ HETATM 5564 MO   4MO A 803      81.460  36.208  27.915  1.00 28.69          MO
 # (2.19-2.99 A)
 m_1aa6_sec_far = m_1aa6_sec.replace(
   '81.460  36.208  27.915', '80.941  36.494  27.629')
+# and with the Mo at 3.75 A
+m_1aa6_sec_far_375 = m_1aa6_sec.replace(
+  '81.460  36.208  27.915', '80.506  36.733  27.391')
 
 def run(model_text, prefix, extra_args=(), program_class=reduce2.Program):
   fn_in = prefix + ".pdb"
@@ -1255,12 +1258,19 @@ def test_1aa6_selenolate():
     assert "  Listed in full under '%s'." % SE_NOT_PLACED in lines, desc
 
 def test_1aa6_selenol_far():
-  '''the Mo at 3.20 A, outside the window: HE placed, no report (passes on
-  HEAD too)'''
-  out, desc = run(m_1aa6_sec_far, 'tst_reduce2_metal_thiol_1aa6_far',
-    ['approach=add'])
-  assert has(out, 'HE', '140'), out
-  assert 'Selenol' not in desc and NOT_PLACED not in desc, desc
+  '''the Mo at 3.20 A, outside the window: HE placed, no report, and turned
+  off the Mo, at least 2.7 A from it (Movers.MetalRepulsionDistance; 2.16 A
+  without the rule); the same with the Mo at 3.75 A, which HE can come within
+  2.7 A of on its 1.44 A bond (2.43 A without the rule)'''
+  for model, prefix in ((m_1aa6_sec_far, 'tst_reduce2_metal_thiol_1aa6_far'),
+      (m_1aa6_sec_far_375, 'tst_reduce2_metal_thiol_1aa6_far_375')):
+    out, desc = run(model, prefix, ['approach=add'])
+    assert has(out, 'HE', '140'), out
+    assert 'Selenol' not in desc and NOT_PLACED not in desc, desc
+    h = iotbx.pdb.input(source_info=None, lines=out).construct_hierarchy()
+    atoms = dict((a.name.strip(), a) for a in h.atoms())
+    d = atoms['HE'].distance(atoms['MO'])
+    assert d >= 2.7, (prefix, d)
 
 def test_1aa6_supplied_he():
   '''a supplied HE on the Mo-bound Se is kept and listed, with add

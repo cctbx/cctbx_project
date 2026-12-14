@@ -323,9 +323,69 @@ def exercise_random_clash_seed_source():
   assert random.getstate() == state
   assert info.clash_seed_generator.getstate() != generator_state
 
+def exercise_keep_input_h():
+  """
+  The H atoms used to find clashes. By default they are placed anew. With
+  keep_input_h=True they are those of the input model where the input has
+  them, here moved by 0.3 A from where they are placed.
+  """
+  from libtbx.utils import null_out
+  import iotbx.pdb
+  import mmtbx.model
+  import mmtbx.validation.clashscore
+  from mmtbx.hydrogens import reduce_hydrogen
+  from scitbx.array_family import flex
+  model = mmtbx.model.manager(model_input = iotbx.pdb.input(
+    source_info = None, lines = flex.split_lines(pdb_str)), log = null_out())
+  model.add_crystal_symmetry_if_necessary()
+  placed = reduce_hydrogen.place_hydrogens(model = model)
+  placed.run()
+  model = placed.get_model()
+  h_sel = model.get_hd_selection()
+  assert h_sel.count(True) > 100, h_sel.count(True)
+  sites = model.get_sites_cart()
+  sites.set_selected(h_sel, sites.select(h_sel)+(0.3, 0, 0))
+  model.set_sites_cart(sites)
+  filename = 'tst_holton_geometry_validation_keep_input_h.pdb'
+  with open(filename, 'w') as f:
+    f.write(model.model_as_pdb())
+  input_h = {}
+  for a in model.get_hierarchy().atoms():
+    if a.element_is_hydrogen(): input_h[a.id_str()] = a.xyz
+  original = mmtbx.validation.clashscore.clashscore
+  calls = []
+  def recording_clashscore(hierarchy, **kw):
+    calls.append((hierarchy.deep_copy(), kw.get('keep_hydrogens')))
+    return original(hierarchy, **kw)
+  mmtbx.validation.clashscore.clashscore = recording_clashscore
+  results = []
+  try:
+    for args in ([], ['keep_input_h=True']):
+      results.append(run_program(
+        program_class=holton_geometry_validation.Program,
+        args = [filename, 'include_random=False'] + args,
+        logger = null_out()))
+  finally:
+    mmtbx.validation.clashscore.clashscore = original
+  assert [c[1] for c in calls] == [False, True], [c[1] for c in calls]
+  # the moved H change the score
+  assert abs(results[0].sum_energy - results[1].sum_energy) > 1, (
+    results[0].sum_energy, results[1].sum_energy)
+  # the H given to the clash calculation with keep_input_h=True are where
+  # the input has them
+  n = 0
+  for a in calls[1][0].atoms():
+    if not a.element_is_hydrogen(): continue
+    x, y = a.xyz, input_h[a.id_str()]
+    d = sum([(p-q)**2 for p, q in zip(x, y)])**0.5
+    assert d < 0.002, (a.id_str(), d)
+    n += 1
+  assert n == len(input_h), (n, len(input_h))
+
 if (__name__ == "__main__"):
   t0 = time.time()
   run()
+  exercise_keep_input_h()
   exercise_overall_max_energy()
   exercise_random_seed()
   exercise_random_clash_seed_source()

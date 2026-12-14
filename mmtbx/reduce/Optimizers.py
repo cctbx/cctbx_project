@@ -945,12 +945,13 @@ class Optimizer(object):
 
     ################################################################################
     # Release what only the search used: the OptimizerC with its dot cache, the Movers
-    # (and the dictionaries and lists keyed by them), the interaction graph, the
-    # excluded atoms, the dot scorer and the spatial query. The getters return the
-    # strings and lists filled in above. Kept, they stay alive while the caller
-    # finalizes and writes the model (4wsc: ~400 MB).
+    # (and the dictionaries and lists keyed by them), the metals carried across passes,
+    # the interaction graph, the excluded atoms, the dot scorer and the spatial query.
+    # The getters return the strings and lists filled in above. Kept, they stay alive
+    # while the caller finalizes and writes the model (4wsc: ~400 MB).
     self._optimizerOf = {}
     self._movers = []
+    self._blankHydrogenMetals = {}
     self._envMovers = set()
     self._envISeqs = set()
     self._moverInfo = {}
@@ -983,6 +984,8 @@ class Optimizer(object):
 
     # Clear the Movers list for each model.  _PlaceMovers() makes a new one for each alternate.
     self._movers = []
+    # i_seq: the metals the passes so far gave the rotator of a Hydrogen without altloc.
+    self._blankHydrogenMetals = {}
     self._copyPassNotes = []
     # i_seq: (atom, [(alt, deleted)]) for the H of each pass; _deleteMes is reset per pass.
     passDeletions = {}
@@ -3285,6 +3288,13 @@ class Optimizer(object):
           # O-H & N-H bond len == 1.0, S-H bond len == 1.3
           XHbondlen = Movers.NominalXHBondLength(neighbor)
           candidates = []
+          # Metals in the search above (4 A from the neighbor) that the Hydrogen can
+          # come within Movers.MetalRepulsionDistance of on its bond
+          # (MetalFloorDistance is shorter); symmetry copies included, none below
+          # minOccupancy (the scoring leaves those out). The rotator keeps its
+          # Hydrogen off them.
+          nearbyMetals = []
+          xhLength = (Helpers.rvec3(a.xyz) - Helpers.rvec3(neighbor.xyz)).length()
           for n in nearby:
             # We don't count bonded atoms.
             if not n in bonded:
@@ -3293,6 +3303,10 @@ class Optimizer(object):
               d = (Helpers.rvec3(neighbor.xyz) - Helpers.rvec3(n.xyz)).length()
               if d <= XHbondlen + self._extraAtomInfo.getMappingFor(n).vdwRadius + polarHydrogenRadius:
                 candidates.append(n)
+              nElement = n.element.strip().upper()
+              if (nElement in reduce_hydrogen.METAL_ELEMENTS and n.occ >= self._minOccupancy and
+                  d <= Movers.MetalRepulsionDistance + xhLength):
+                nearbyMetals.append(n)
 
           # See if each candidate atom is a potential acceptor or a flip partner from
           # Histidine or NH2 flips (which may be moved into that atom's position during a flip).
@@ -3312,10 +3326,23 @@ class Optimizer(object):
             if acceptor or flipPartner:
               potentialAcceptors.append(c)
 
+          # A Hydrogen without altloc keeps the pose of the last pass that owns its
+          # residue (the last pass, for a residue without altlocs), which does not
+          # hold the metals of the other altlocs; it also avoids the metals that the
+          # earlier passes of this model gave it.
+          if a.parent().altloc.strip() == '':
+            sites = set(tuple(m.xyz) for m in nearbyMetals)
+            for m in self._blankHydrogenMetals.get(a.i_seq, []):
+              if tuple(m.xyz) not in sites:
+                sites.add(tuple(m.xyz))
+                nearbyMetals.append(m)
+            self._blankHydrogenMetals[a.i_seq] = nearbyMetals
+
           oldXYZ = a.xyz
           self._movers.append(Movers.MoverSingleHydrogenRotator(a, bondedNeighborLists, self._extraAtomInfo,
                                                                 hParameters, potentialAcceptors,
-                                                                potentialTouches))
+                                                                potentialTouches, nearbyMetals = nearbyMetals,
+                                                                preferenceMagnitude = self._preferenceMagnitude))
           # The constructor turned the Hydrogen to its starting orientation; move its
           # spatial-query entry along with it.
           newXYZ = a.xyz

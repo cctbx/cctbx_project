@@ -339,6 +339,7 @@ general_tests = [
   #
   "$D/regression/tst_validation_summary.py",
   "$D/regression/tst_maps_misc.py",
+  "$D/regression/tst_maps_superpose.py",
   "$D/regression/tst_map_box.py",
   "$D/regression/tst_anomalous_substructure.py",
   #
@@ -627,6 +628,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_chain_start_ligands.py",
   "$D/regression/tst_reduce2_terminal_nh3.py",
   "$D/regression/tst_reduce2_metal_neutral_nh2.py",
+  "$D/regression/tst_reduce2_metal_hydroxyl.py",
   "$D/regression/tst_reduce2_metal_acid.py",
   "$D/regression/tst_reduce2_input_copy.py",
   "$D/regression/tst_reduce2_metal_phenol.py",

@@ -201,6 +201,14 @@ def NominalXHBondLength(heavyAtom):
 # costs 0.2 * 12.5 = 2.5, about one weak H-bond (checked on Tyr HH of neutron models).
 ConjugatedHydrogenPreferenceScale = 12.5
 
+# A rotatable polar Hydrogen is kept at least MetalFloorDistance (A) from a metal near
+# its neighbor; closer than MetalRepulsionDistance it costs MetalRepulsionWeight per A
+# (MoverSingleHydrogenRotator). The distances were chosen against deposited D of
+# neutron models, where weights from 3 to 40 score the same.
+MetalFloorDistance = 2.0
+MetalRepulsionDistance = 2.7
+MetalRepulsionWeight = 10.0
+
 def ConjugatedHydrogenScope(atom, bondedNeighborLists, planeTolerance = 0.10):
   """Whether a single rotatable Hydrogen is a conjugated O-H: its parent is O, the
      parent's other heavy neighbor X has exactly two further neighbors, and X lies
@@ -440,7 +448,8 @@ class MoverSingleHydrogenRotator(_MoverRotator):
                 hParameters, potentialAcceptors = [],
                 potentialTouches = [],
                 coarseStepDegrees = 10.0,
-                fineStepDegrees = 1.0, preferredOrientationScale = 1.0):
+                fineStepDegrees = 1.0, preferredOrientationScale = 1.0,
+                nearbyMetals = [], preferenceMagnitude = 1.0):
     """ A Mover that rotates a single Hydrogen around an axis from its bonded partner
        to the single bonded partner of its partner.  This is designed for use with OH,
        SH, and SeH configurations.  For partner-partner atoms that are bonded to a
@@ -468,6 +477,17 @@ class MoverSingleHydrogenRotator(_MoverRotator):
        :param fineStepDegrees: The fine step to take.
        :param preferredOrientationScale: How much to scale the preferred-orientation
        energy by before adding it to the total.
+       :param nearbyMetals: A list of metal atoms near the Hydrogen's neighbor.
+       Orientations that put the Hydrogen closer than a limit to one of them are not
+       tried as coarse orientations and are not chosen as fine ones. The limit is
+       MetalFloorDistance, or 0.2 A less than the largest smallest distance that a
+       coarse orientation reaches where that is lower (for example, metals on two
+       sides). Closer than MetalRepulsionDistance, a metal costs MetalRepulsionWeight
+       per A, times its occupancy if it has no altloc.
+       :param preferenceMagnitude: The Optimizer's multiplier of preference energies.
+       The repulsion is divided by it, so that it keeps its weight, and the floor
+       outweighs any other preference at any other value than 0; at 0 only the
+       coarse orientations are kept off the metals.
        Near a potential acceptor, coarse orientations 15 and 30 degrees to either side
        of it are added (after the others) and the fine search covers -10..+9 degrees,
        as in Reduce (RotDonor.cpp).
@@ -632,16 +652,20 @@ class MoverSingleHydrogenRotator(_MoverRotator):
     # it to the list of coarse angles to try. This ensures that we try at least
     # sparsely in all directions.
 
+    def addSpacedAngles(sofar, angles):
+      # Append each of the angles that is at least 45 degrees from all in sofar.
+      for ang in angles:
+        minAng = 360
+        for a in sofar:
+          diff = abs(a - ang)
+          if diff < minAng:
+            minAng = diff
+        if minAng >= 45:
+          sofar.append(ang)
+
     sofar = [bestTouchAngle]
     sofar.extend(acceptorAngles)
-    for ang in self._coarseAngles:
-      minAng = 360
-      for a in sofar:
-        diff = abs(a - ang)
-        if diff < minAng:
-          minAng = diff
-      if minAng >= 45:
-        sofar.append(ang)
+    addSpacedAngles(sofar, self._coarseAngles)
 
     # A conjugated O-H always tries both in-plane orientations, so that the preferred pose
     # is evaluated even when other candidates crowd it out of the list above.
@@ -649,6 +673,56 @@ class MoverSingleHydrogenRotator(_MoverRotator):
       for ang in (0.0, 180.0):
         if all(abs((ang - m + 180) % 360 - 180) > 5 for m in sofar):
           sofar.append(ang)
+
+    # The smallest Hydrogen-metal distance at a rotation.
+    def metalDistance(ang):
+      h = rvec3(self._posesFor([ang])[0][0])
+      return min((rvec3(m.xyz) - h).length() for m in nearbyMetals)
+
+    # Drop the angles that put the Hydrogen closer to a metal than the limit and fill
+    # the gaps with the other coarse angles, as above. The limit is MetalFloorDistance,
+    # or 0.2 A less than the largest smallest distance a coarse angle reaches where
+    # that is lower (an O between metals).
+    avoidMetals = len(nearbyMetals) > 0
+    if avoidMetals:
+      farthest = max(metalDistance(ang) for ang in self._coarseAngles)
+      limit = min(MetalFloorDistance, farthest - 0.2)
+      def awayFromMetals(ang):
+        return metalDistance(ang) >= limit - 1e-6
+      away = [ang for ang in self._coarseAngles if awayFromMetals(ang)]
+      sofar = [ang for ang in sofar if awayFromMetals(ang)]
+      addSpacedAngles(sofar, away)
+      # A fine step can still go below the limit; a large negative preference keeps the
+      # Optimizer from choosing it: at least 1000 after the Optimizer's scaling, and
+      # more than any other preference. Between the limit and MetalRepulsionDistance a
+      # metal costs MetalRepulsionWeight per A, times its occupancy if it has no altloc.
+      # The Optimizer multiplies preferences by preferredOrientationScale and
+      # preferenceMagnitude; the repulsion is divided by both.
+      otherPreference = self._preferenceFunction
+      metalScale = self._preferredOrientationScale * preferenceMagnitude
+      d0 = MetalRepulsionDistance
+      w = MetalRepulsionWeight
+      def metalWeight(m):
+        ag = m.parent()
+        if ag is not None and ag.altloc.strip() != '':
+          return 1.0
+        return m.occ
+      weights = [metalWeight(m) for m in nearbyMetals]
+      def metalSidePreference(degrees):
+        preference = 0.0
+        if otherPreference is not None:
+          preference = otherPreference(degrees)
+        if metalScale == 0:
+          return preference
+        if not awayFromMetals(degrees):
+          preference -= 1000.0 / min(1.0, metalScale)
+        h = rvec3(self._posesFor([degrees])[0][0])
+        for m, weight in zip(nearbyMetals, weights):
+          d = (rvec3(m.xyz) - h).length()
+          if d < d0:
+            preference -= w * weight * (d0 - d) / metalScale
+        return preference
+      self._preferenceFunction = metalSidePreference
 
     # These are the primary coarse angles; the Optimizer may also refine the best of
     # them when one of the angles added below wins (NumPrimaryCoarsePositions()).
@@ -672,6 +746,8 @@ class MoverSingleHydrogenRotator(_MoverRotator):
         offsets.extend([degrees - 15, degrees + 15])
       if overlap < -0.9:
         offsets.extend([degrees - 30, degrees + 30])
+    if avoidMetals:
+      offsets = [ang for ang in offsets if awayFromMetals(ang)]
     for ang in offsets:
       if all(abs((ang - m + 180) % 360 - 180) > 5 for m in sofar):
         sofar.append(ang)
@@ -1935,6 +2011,189 @@ def Test():
 
   except Exception as e:
     return "Movers.Test() MoverSingleHydrogenRotator pair: Exception during test: "+str(e)+"\n"+traceback.format_exc()
+
+  # Test the MoverSingleHydrogenRotator class next to metals.
+  try:
+    # The atoms of the pair test above: the Hydrogen turns around the Z axis on a circle at
+    # z = 1, starting at -X. A rotation by d degrees puts it at an azimuth of 180 +/- d.
+    # With conjugated True, the neighbor is an O and the Hydrogen a conjugated O-H, which
+    # prefers the plane of the partner's neighbors.
+    def pairRotator(potentialAcceptors, nearbyMetals, conjugated = False, preferenceMagnitude = 1.0):
+      h = pdb.hierarchy.atom()
+      h.element = "H"
+      h.name = "H"
+      h.xyz = [ 1.0, 1.0, 1.0 ]
+      n = pdb.hierarchy.atom()
+      n.name = "C"
+      if conjugated:
+        n.element = "O"
+        n.name = "O"
+      n.xyz = [ 0.0, 0.0, 0.0 ]
+      p = pdb.hierarchy.atom()
+      p.name = "C"
+      p.xyz = [ 0.0, 0.0,-1.0 ]
+      f1 = pdb.hierarchy.atom()
+      f1.name = "C1"
+      f1.xyz = [ 1.0, 0.0,-2.0 ]
+      f2 = pdb.hierarchy.atom()
+      f2.name = "C2"
+      f2.xyz = [-1.0, 0.0,-2.0 ]
+      ag = pdb.hierarchy.atom_group()
+      for a in [ h, n, p, f1, f2 ]:
+        ag.append_atom(a)
+      rg = pdb.hierarchy.residue_group()
+      rg.append_atom_group(ag)
+      c = pdb.hierarchy.chain()
+      c.append_residue_group(rg)
+      m = pdb.hierarchy.model()
+      m.append_chain(c)
+      m.atoms().reset_i_seq()
+      bondedNeighborLists = { h: [ n ], n: [ h, p ], p: [ n, f1, f2 ], f1: [ p ], f2: [ p ] }
+      atoms = c.atoms()
+      extrasMap = probe.ExtraAtomInfoMap(atoms, [ probe.ExtraAtomInfo() for a in atoms ])
+      class Item:
+        def __init__(self, paramN, paramA2):
+          self.n = paramN
+          self.a2 = paramA2
+      hParams = { h.i_seq: Item(0, f1.i_seq) }
+      return MoverSingleHydrogenRotator(h, bondedNeighborLists, extrasMap, hParams,
+        potentialAcceptors, nearbyMetals = nearbyMetals,
+        preferenceMagnitude = preferenceMagnitude)
+
+    def atomAt(xyz):
+      a = pdb.hierarchy.atom()
+      a.xyz = xyz
+      a.occ = 1.0
+      return a
+
+    # The smallest Hydrogen-metal distance of a pose.
+    def metalDistance(xyz, metals):
+      return min((rvec3(m.xyz) - rvec3(xyz)).length() for m in metals)
+
+    # One metal at +X, beside the circle of the Hydrogen: orientations within
+    # MetalFloorDistance of it are neither coarse nor chosen; closer than
+    # MetalRepulsionDistance the preference is -MetalRepulsionWeight per A.
+    metals = [ atomAt([ 2.5, 0.0, 1.0 ]) ]
+    mover = pairRotator([], metals)
+    for pos in mover.CoarsePositions().positions:
+      if metalDistance(pos[0], metals) < MetalFloorDistance - 1e-6:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: coarse orientation within the floor"
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      p = mover._preferenceFunction(degrees)
+      if d < MetalFloorDistance:
+        if p > -999:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: no penalty within the floor"
+      elif d < MetalRepulsionDistance:
+        if abs(p + MetalRepulsionWeight * (MetalRepulsionDistance - d)) > 1e-6:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: bad repulsion "+str(p)
+      elif p != 0:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: penalty beyond the repulsion distance"
+
+    # An acceptor 1.0 A from the neighbor adds orientations 15 and 30 degrees to either
+    # side of it; with the acceptor beside the metal, those within the floor are not
+    # tried either.
+    acc = pdb.hierarchy.atom()
+    acc.xyz = [ 0.6 * math.cos(70 * math.pi / 180), 0.6 * math.sin(70 * math.pi / 180), 0.8 ]
+    mover = pairRotator([acc], metals)
+    for pos in mover.CoarsePositions().positions:
+      if metalDistance(pos[0], metals) < MetalFloorDistance - 1e-6:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: near-acceptor orientation within the floor"
+
+    # The same with a preferenceMagnitude of 4, which the Optimizer multiplies the
+    # preference by: the preference is a quarter.
+    mover = pairRotator([], metals, preferenceMagnitude = 4.0)
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      p = 4.0 * mover._preferenceFunction(degrees)
+      if d < MetalFloorDistance:
+        if p > -999:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: floor scaled by preferenceMagnitude"
+      elif abs(p + MetalRepulsionWeight * max(0.0, MetalRepulsionDistance - d)) > 1e-6:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: repulsion scaled by preferenceMagnitude "+str(p)
+
+    # A negative preferenceMagnitude leaves the floor a penalty after the Optimizer's
+    # scaling.
+    mover = pairRotator([], metals, preferenceMagnitude = -1.0)
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if d < MetalFloorDistance and -1.0 * mover._preferenceFunction(degrees) > -999:
+        return "Movers.Test() MoverSingleHydrogenRotator metal: floor rewarded at a negative preferenceMagnitude"
+
+    # The same metal at occupancy 0.3 without altloc repels in proportion to its
+    # occupancy; in an altloc, fully.
+    metals[0].occ = 0.3
+    mover = pairRotator([], metals)
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if MetalFloorDistance <= d < MetalRepulsionDistance:
+        p = mover._preferenceFunction(degrees)
+        if abs(p + 0.3 * MetalRepulsionWeight * (MetalRepulsionDistance - d)) > 1e-6:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: occupancy not applied "+str(p)
+    ag = pdb.hierarchy.atom_group(altloc = "A")
+    ag.append_atom(metals[0])
+    metals = [ ag.atoms()[0] ]
+    mover = pairRotator([], metals)
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if MetalFloorDistance <= d < MetalRepulsionDistance:
+        p = mover._preferenceFunction(degrees)
+        if abs(p + MetalRepulsionWeight * (MetalRepulsionDistance - d)) > 1e-6:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: altloc metal not at full weight "+str(p)
+
+    # A conjugated O-H keeps its in-plane preference beside the metal: the preference is
+    # the one without metals plus the repulsion, divided by the preferred-orientation
+    # scale that the Optimizer multiplies it by.
+    metals = [ atomAt([ 2.5, 0.0, 1.0 ]) ]
+    plain = pairRotator([], [], conjugated = True)
+    mover = pairRotator([], metals, conjugated = True)
+    scale = mover._preferredOrientationScale
+    if plain._preferenceFunction is None or scale != ConjugatedHydrogenPreferenceScale:
+      return "Movers.Test() MoverSingleHydrogenRotator metal: test O-H not conjugated"
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if d >= MetalFloorDistance:
+        expected = plain._preferenceFunction(degrees)
+        if d < MetalRepulsionDistance:
+          expected -= MetalRepulsionWeight * (MetalRepulsionDistance - d) / scale
+        if abs(mover._preferenceFunction(degrees) - expected) > 1e-6:
+          return "Movers.Test() MoverSingleHydrogenRotator metal: in-plane preference lost "+str(degrees)
+
+    # At a large preferenceMagnitude the floor still outweighs the in-plane preference:
+    # every orientation within the floor is less preferred than every one outside it.
+    mover = pairRotator([], metals, conjugated = True, preferenceMagnitude = 9999.0)
+    inside = []
+    outside = []
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if d < MetalFloorDistance:
+        inside.append(mover._preferenceFunction(degrees))
+      else:
+        outside.append(mover._preferenceFunction(degrees))
+    if len(inside) == 0 or max(inside) >= min(outside):
+      return "Movers.Test() MoverSingleHydrogenRotator metal: floor outweighed by the in-plane preference"
+
+    # Metals on two sides, at -X and +X: every orientation is within the floor of one.
+    # The limit is the largest smallest distance of a coarse orientation, less 0.2 A.
+    metals = [ atomAt([ 1.2, 0.0, 1.0 ]), atomAt([-1.2, 0.0, 1.0 ]) ]
+    mover = pairRotator([], metals)
+    limit = max(metalDistance(mover._posesFor([a])[0][0], metals)
+      for a in mover._coarseAngles) - 0.2
+    if limit >= MetalFloorDistance:
+      return "Movers.Test() MoverSingleHydrogenRotator metals: test metals too far apart"
+    positions = mover.CoarsePositions().positions
+    if len(positions) == 0:
+      return "Movers.Test() MoverSingleHydrogenRotator metals: no coarse orientation"
+    for pos in positions:
+      if metalDistance(pos[0], metals) < limit - 1e-6:
+        return "Movers.Test() MoverSingleHydrogenRotator metals: coarse orientation below the limit"
+    for degrees in range(0, 360, 5):
+      d = metalDistance(mover._posesFor([degrees])[0][0], metals)
+      if d < limit and mover._preferenceFunction(degrees) > -999:
+        return "Movers.Test() MoverSingleHydrogenRotator metals: no penalty below the limit"
+
+  except Exception as e:
+    return "Movers.Test() MoverSingleHydrogenRotator metal: Exception during test: "+str(e)+"\n"+traceback.format_exc()
 
   try:
     # Construct a MoverSingleHydrogenRotator that has an atom that starts out at 45 degrees around Z
