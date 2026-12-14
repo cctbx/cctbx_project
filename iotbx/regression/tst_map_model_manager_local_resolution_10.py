@@ -5,7 +5,11 @@ from iotbx.regression.tst_map_model_manager_model_sharpening_5 import test_01
 
 def exercise_local_resolution_weights():
   """local_resolution_map interpolates between the shell above the cutoff
-  and the shell below it with the weights on the right shells."""
+  and the shell below it with the weights on the right shells: with the
+  cutoff at the correlation of a shell the result is the resolution of
+  that shell (its mean d-spacing), whether it is the shell above or the
+  shell below (these and the order coarse to fine fail with the weights
+  exchanged), and between the two the result is linear in the cutoff."""
   import cctbx.maptbx.segment_and_split_map as segment_and_split_map
   from iotbx.map_model_manager import map_model_manager
   from libtbx.utils import null_out
@@ -15,9 +19,9 @@ def exercise_local_resolution_weights():
     mmm.add_map_manager_by_id(mmm.map_manager().deep_copy(), map_id)
   mmm.set_resolution(3)
   cutoff = 0.143
-  n_above = 5  # number of shells well above the cutoff before the two
 
-  def local_resolution(cc_above, cc_below):
+  def local_resolution(cc_above, cc_below, n_above = 5):
+    # n_above: number of shells well above the cutoff before the two
     # Local correlation by shell, coarse to fine: n_above shells at 0.95,
     #  one at cc_above, one at cc_below, the rest at 0
     cc_by_shell = [0.95] * n_above + [cc_above, cc_below]
@@ -50,6 +54,28 @@ def exercise_local_resolution_weights():
     "the correlation of the shell above, %.4f A midway, %.4f A at that of "
     "the shell below, %.4f A two thirds of the way" % (
     at_above, midway, at_below, two_thirds))
+  # the two resolutions are the mean d-spacings of the two shells,
+  #  calculated here from the Fourier coefficients of the map
+  map_manager_1 = mmm.get_map_manager_by_id("map_manager_1")
+  map_coeffs, dummy = segment_and_split_map.get_f_phases_from_map(
+    map_data = map_manager_1.map_data(),
+    crystal_symmetry = map_manager_1.crystal_symmetry(),
+    d_min = 3., return_as_map_coeffs = True, out = null_out())
+  d_max, d_min = map_coeffs.d_max_min()
+  map_coeffs.safe_setup_binner(n_bins = 10, d_max = d_max, d_min = d_min)
+  d_spacings = map_coeffs.d_spacings().data()
+  d_of_shell = [d_spacings.select(
+    map_coeffs.binner().selection(i_bin)).min_max_mean().mean
+    for i_bin in map_coeffs.binner().range_used()]
+  assert abs(at_above - d_of_shell[5]) < 1.e-3, (at_above, d_of_shell)
+  assert abs(at_below - d_of_shell[6]) < 1.e-3, (at_below, d_of_shell)
+  # the shell below of these runs as the shell above (one more shell
+  #  before the two): the same shell, so the same resolution
+  same_shell = local_resolution(cutoff, 0., n_above = 6)
+  assert abs(same_shell - at_below) < 1.e-3, (
+    "cutoff at the correlation of one shell gives %.4f A with that shell "
+    "as the shell above and %.4f A with it as the shell below" % (
+    same_shell, at_below))
   assert at_above > midway > at_below, (
     "resolution with the cutoff at the correlation of the shell above "
     "(%.4f A), midway (%.4f A) and at that of the shell below (%.4f A) "

@@ -427,7 +427,8 @@ def exercise_cushion_in_skew_cells():
   # box_cushion is a distance in A: on every side of the box the distance
   # from the model (or mask, or density) to the face of the box is at least
   # the cushion and not more than the cushion plus two grid steps (plus the
-  # 2 A that around_density adds), whatever the cell angles are
+  # two grid steps that around_density adds; 2 A on this 1 A grid), whatever
+  # the cell angles are
   from cctbx import crystal, uctbx
   from cctbx.maptbx import box as box_module
   import mmtbx.utils
@@ -444,7 +445,8 @@ def exercise_cushion_in_skew_cells():
     return map_manager(map_data = map_data, unit_cell_grid = n,
       unit_cell_crystal_symmetry = crystal.symmetry(cell, "P1"),
       wrapping = False)
-  def check(label, cell, first, last, frac_min, frac_max, extra = 0.):
+  def check(label, cell, first, last, frac_min, frac_max, extra = 0.,
+      cushion = cushion):
     # distances in A from the content to the faces of the box
     r = uctbx.unit_cell(cell).reciprocal_parameters()[:3]
     for i in range(3):
@@ -491,11 +493,8 @@ def exercise_cushion_in_skew_cells():
     crystal_symmetry = mm.crystal_symmetry())
   info = box_module.get_bounds_around_model(map_manager = mm, model = model,
     box_cushion = 10.)
-  check_cushion = cushion
-  cushion = 10.
   check("one atom", cell, info.lower_bounds, info.upper_bounds,
-    (0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
-  cushion = check_cushion
+    (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), cushion = 10.)
   box_module.around_model(mm.deep_copy(), model.deep_copy(), 10.,
     log = null_out())
 

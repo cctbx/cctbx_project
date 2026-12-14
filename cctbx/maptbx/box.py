@@ -860,7 +860,8 @@ class around_mask(with_bounds):
 
     # Increase range of bounds by box_cushion
     cs = map_manager.crystal_symmetry()
-    # cushion as a fraction of each axis (perpendicular width; skew cells)
+    # cushion as a fraction of the perpendicular width of the cell along
+    #  each axis (1/a*, 1/b*, 1/c*), so that it is a distance in skew cells
     cushion = flex.double([box_cushion * r for r in
        cs.unit_cell().reciprocal_parameters()[:3]])
     all_orig = map_manager.map_data().all()
@@ -1005,7 +1006,8 @@ class around_density(with_bounds):
     frac_min = (x_min, y_min, z_min)
     frac_max = (x_max, y_max, z_max)
     cs = map_manager.crystal_symmetry()
-    # cushion as a fraction of each axis (perpendicular width; skew cells)
+    # cushion as a fraction of the perpendicular width of the cell along
+    #  each axis (1/a*, 1/b*, 1/c*), so that it is a distance in skew cells
     cushion = flex.double([box_cushion * r for r in
        cs.unit_cell().reciprocal_parameters()[:3]])
     all_orig = map_data.all()
@@ -1573,7 +1575,8 @@ def get_bounds_around_model(
     sites_cart = model.get_sites_cart()
     sites_frac = uc.fractionalize(sites_cart)
     map_data = map_manager.map_data()
-    # convert box_cushion into a fraction of each axis (perpendicular width)
+    # convert box_cushion into a fraction of the perpendicular width of
+    #  the cell along each axis (1/a*, 1/b*, 1/c*)
     cushion_frac = flex.double([box_cushion * r for r in
        uc.reciprocal_parameters()[:3]])
     # find fractional corners
