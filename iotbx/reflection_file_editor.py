@@ -18,6 +18,11 @@ from six.moves import zip
 
 DEBUG = False
 
+# used by degrade_resolution
+DEGRADE_I_OVER_SIGI = 0.5 # at the new resolution limit
+DEGRADE_SYSTEMATIC_FRACTION = 0.05 # of the intensity
+DEGRADE_MIN_REFLECTIONS = 50 # in a shell
+
 # XXX: note that extend=True in the Phenix GUI
 master_phil = iotbx.phil.parse("""
 show_arrays = False
@@ -95,6 +100,12 @@ mtz_file
     .help = Updates label names as necessary to avoid conflicts
     .short_caption = Automatically resolve output label conflicts
     .style = noauto bold
+  degrade_random_seed = 0
+    .type = int
+    .short_caption = Seed for degrading noise
+    .help = Change the seed for a different set of random noise when the \
+      resolution is degraded.
+    .expert_level = 2
   exclude_reflection = None
     .multiple = True
     .optional = True
@@ -181,6 +192,13 @@ mtz_file
     add_b_aniso = 0 0 0 0 0 0
       .type = floats(size=6)
       .short_caption = Add anisotropic B-factor
+    degrade_d_min = None
+      .type = float
+      .short_caption = Degrade resolution to
+      .help = Increase the B-factor and add noise so that the mean I/sigI is \
+        about 0.5 at this resolution, and cut the data there.  Amplitudes \
+        are squared, and written as amplitudes again by French-Wilson \
+        unless output_as asks for another type.
     shuffle_values = False
       .type = bool
     reset_values_to = None
@@ -339,6 +357,7 @@ class process_arrays(object):
     from cctbx import r_free_utils
     from cctbx import crystal
     from scitbx.array_family import flex
+    import scitbx.random
 
     #-------------------------------------------------------------------
     # COLLECT ARRAYS
@@ -460,6 +479,32 @@ class process_arrays(object):
     if r_free_params.random_seed is not None :
       random.seed(r_free_params.random_seed)
       flex.set_random_seed(r_free_params.random_seed)
+
+    # Degrading adds noise to each reflection separately, so symmetry copies
+    # must not be made first
+    degrade = [ array_params.degrade_d_min is not None
+                for array_params in params.mtz_file.miller_array ]
+    if (True in degrade):
+      if (params.mtz_file.crystal_symmetry.expand_to_p1 or change_point_group):
+        raise Sorry("The resolution cannot be degraded in the same run as "+
+          "expanding to P1 or changing the point group, because the copies of "+
+          "a reflection would be given different noise.  Please run the "+
+          "editor twice.")
+      # seeded once for all arrays, so that each has different noise
+      scitbx.random.set_random_seed(params.mtz_file.degrade_random_seed)
+      n_degraded = degrade.count(True)
+      if (n_degraded > 1):
+        warnings.warn(("The resolution is degraded for %d arrays, each with "+
+          "its own B-factor and its own random noise.  If they come from the same observations, "+
+          "such as Imean with I(+) and I(-), they will no longer agree with "+
+          "each other.") % n_degraded, UserWarning)
+      not_degraded = [ "%s:%s" % (file_name, array_params.labels)
+        for (array_params, file_name, miller_array, is_degraded) in
+          zip(params.mtz_file.miller_array, file_names, miller_arrays, degrade)
+        if (miller_array.is_xray_data_array() and not is_degraded) ]
+      if (len(not_degraded) > 0):
+        warnings.warn("The resolution is not degraded for these data in the "+
+          "same output file: %s" % ", ".join(not_degraded), UserWarning)
 
     #-------------------------------------------------------------------
     # MAIN LOOP
@@ -1075,6 +1120,10 @@ def modify_array(
       miller_array.set_observation_type_xray_intensity()
   elif ((not miller_array.anomalous_flag()) and
         (array_params.anomalous_data == "anomalous")):
+    if (array_params.degrade_d_min is not None):
+      raise Sorry(("The resolution of %s cannot be degraded in the same run "+
+        "as generating Bijvoet mates, because the mates would be given "+
+        "different noise.  Please run the editor twice.") % array_name)
     print("Generating Bijvoet mates for %s" % array_name, file=log)
     miller_array = miller_array.generate_bijvoet_mates()
   # scale factors
@@ -1221,9 +1270,24 @@ def modify_experimental_data_array(
       miller_array = miller_array.apply_debye_waller_factors(
         b_cart=array_params.add_b_aniso,
         apply_to_sigmas=True)
-  # data type manipulation
+  # resolution degradation - before French-Wilson, which needs the new sigmas
+  amplitudes_degraded = False
+  if (array_params.degrade_d_min is not None):
+    amplitudes_degraded = miller_array.is_xray_amplitude_array()
+    if (array_params.remove_negatives or
+        (array_params.filter_by_signal_to_noise is not None)):
+      raise Sorry(("The resolution of %s cannot be degraded together with "+
+        "remove_negatives or filter_by_signal_to_noise.") % array_name)
+    miller_array = degrade_resolution(
+      miller_array=miller_array,
+      d_min=array_params.degrade_d_min,
+      array_name=array_name,
+      log=log)
+  # data type manipulation; amplitudes squared to be degraded go back by
+  # French-Wilson unless another type is asked for
   if miller_array.is_xray_intensity_array():
-    if (array_params.output_as in ["amplitudes", "amplitudes_fw"]):
+    if ((array_params.output_as in ["amplitudes", "amplitudes_fw"]) or
+        (amplitudes_degraded and (array_params.output_as == "auto"))):
       if (array_params.output_as == "amplitudes"):
         miller_array = miller_array.f_sq_as_f()
       else :
@@ -1237,6 +1301,155 @@ def modify_experimental_data_array(
       miller_array = miller_array.f_as_f_sq()
       miller_array.set_observation_type_xray_intensity()
   return miller_array
+
+def split_variances(data, variances, ss):
+  """
+  Divide the variances of intensities into background, counting and systematic
+  parts, without a fit.  The background is the median variance of the weakest
+  fifth of the data in shells, the systematic part is a fixed fraction of the
+  intensity, and the counting part is what is left.
+
+  :param data: intensities
+  :param variances: squares of the sigmas, all positive
+  :param ss: 1/d^2
+  :returns: tuple of three flex.double arrays that add up to the variances
+  """
+  from scitbx.array_family import flex
+  order = flex.sort_permutation(ss)
+  n_refl = order.size()
+  n_shells = max(1, min(20, n_refl // DEGRADE_MIN_REFLECTIONS))
+  shell_ss = flex.double()
+  shell_background = flex.double()
+  for i_shell in range(n_shells):
+    shell = order[i_shell*n_refl//n_shells:(i_shell+1)*n_refl//n_shells]
+    weakest = flex.sort_permutation(data.select(shell))[:shell.size()//5]
+    shell_ss.append(flex.mean(ss.select(shell)))
+    shell_background.append(flex.median(
+      variances.select(shell).select(weakest)))
+  # constant beyond the first and last shells
+  shell_ss.insert(0, flex.min(ss) - 1.e-6)
+  shell_background.insert(0, shell_background[0])
+  shell_ss.append(flex.max(ss) + 1.e-6)
+  shell_background.append(shell_background[-1])
+  background = flex.linear_interpolation(shell_ss, shell_background, ss)
+  too_large = background > variances
+  background.set_selected(too_large, variances.select(too_large))
+  remainder = variances - background
+  systematic = flex.pow2(DEGRADE_SYSTEMATIC_FRACTION * data)
+  systematic.set_selected(data < 0, 0)
+  too_large = systematic > remainder
+  systematic.set_selected(too_large, remainder.select(too_large))
+  return (background, remainder - systematic, systematic)
+
+def degrade_resolution(miller_array, d_min, array_name, log):
+  """
+  Imitate intensities from a crystal that diffracts only to d_min.  The signal
+  is multiplied by w=exp(-k/d^2), an increase of 2k in the B-factor, over the
+  same background, so the background part of the variance does not change, the
+  counting part is multiplied by w, and the systematic part by w^2.  The factor
+  k gives a mean I/sigma of DEGRADE_I_OVER_SIGI in the shell within 5% of
+  1/d_min^2.  Gaussian noise is added to the intensities to match the new
+  sigmas, and the data are cut at d_min.
+
+  The noise comes from scitbx.random; the caller sets the seed.
+
+  :param miller_array: intensities, or amplitudes to be squared, with sigmas
+  :param d_min: resolution to degrade to
+  :param array_name: name used in messages
+  :param log: output stream
+  :returns: cctbx.miller.array object with new intensities and sigmas
+  """
+  from scitbx.array_family import flex
+  import scitbx.random
+  if (not miller_array.is_xray_data_array()):
+    raise Sorry("Only intensities or amplitudes can be degraded in "+
+      "resolution (failed on %s)." % array_name)
+  if (miller_array.sigmas() is None):
+    raise Sorry("Sigma values must be defined to degrade the resolution "+
+      "(failed on %s)." % array_name)
+  if (miller_array.is_xray_amplitude_array()):
+    print(("Squaring the amplitudes in %s to degrade the resolution; this is "+
+      "approximate, and measured intensities are better if available") %
+      array_name, file=log)
+    miller_array = miller_array.f_as_f_sq()
+  selection = miller_array.sigmas() > 0
+  n_removed = selection.count(False)
+  if (n_removed > 0):
+    print("Removing %d reflections without a positive sigma from %s" %
+      (n_removed, array_name), file=log)
+    miller_array = miller_array.select(selection)
+  if (miller_array.size() == 0):
+    raise Sorry("There are no reflections with positive sigmas in %s." %
+      array_name)
+  (d_max_data, d_min_data) = miller_array.d_max_min()
+  if (not (d_min_data <= d_min < d_max_data)):
+    raise Sorry(("The resolution to degrade to (%g) is outside the range of "+
+      "the data in %s (%.2f - %.2f).") % (d_min, array_name, d_max_data,
+        d_min_data))
+  ss = miller_array.d_star_sq().data()
+  ss_target = 1 / d_min**2
+  target_shell = flex.abs(ss - ss_target) < 0.05 * ss_target
+  if (target_shell.count(True) < DEGRADE_MIN_REFLECTIONS):
+    raise Sorry(("There are only %d reflections in %s near the resolution to "+
+      "degrade to (%g), and at least %d are needed.") %
+      (target_shell.count(True), array_name, d_min, DEGRADE_MIN_REFLECTIONS))
+  i_over_sigi = miller_array.select(target_shell).i_over_sig_i()
+  if (i_over_sigi <= DEGRADE_I_OVER_SIGI):
+    raise Sorry(("The mean I/sigma of %s is already %.2f at %g Angstroms, so "+
+      "the resolution cannot be degraded to this.") %
+      (array_name, i_over_sigi, d_min))
+  data = miller_array.data()
+  variances = flex.pow2(miller_array.sigmas())
+  parts = split_variances(data=data, variances=variances, ss=ss)
+  # bisection; the background is never zero, so there is always a solution
+  (shell_data, shell_ss, background, counting, systematic) = [
+    values.select(target_shell) for values in (data, ss) + parts ]
+  low = 0.
+  high = 15. / ss_target
+  for i_try in range(60):
+    k = (low + high) / 2
+    w = flex.exp(-k * shell_ss)
+    sigmas = flex.sqrt(background + counting * w + systematic * flex.pow2(w))
+    if (flex.mean(shell_data * w / sigmas) > DEGRADE_I_OVER_SIGI):
+      low = k
+    else :
+      high = k
+  # new sigmas and data
+  selection = ss <= ss_target
+  original = miller_array.select(selection)
+  (data, ss, variances, background, counting, systematic) = [
+    values.select(selection) for values in (data, ss, variances) + parts ]
+  w = flex.exp(-k * ss)
+  new_variances = background + counting * w + systematic * flex.pow2(w)
+  # the scaled data already have the scaled errors
+  noise_variances = new_variances - variances * flex.pow2(w)
+  noise_variances.set_selected(noise_variances < 0, 0) # rounding only
+  normal = scitbx.random.variate(scitbx.random.normal_distribution(0, 1))
+  degraded = original.customized_copy(
+    data=data * w + flex.sqrt(noise_variances) * normal(data.size()),
+    sigmas=flex.sqrt(new_variances)).set_observation_type(original)
+  print("Degrading the resolution of %s to %g" % (array_name, d_min), file=log)
+  print("  Increasing the B-factor by %.2f" % (2*k), file=log)
+  print("  Keeping %d of %d reflections" % (degraded.size(),
+    miller_array.size()), file=log)
+  print("                           fraction of variance  signal     "+
+    "I/sigma", file=log)
+  print("     resolution  number  backgr  count  system  factor  "+
+    "before   after", file=log)
+  original.setup_binner(n_bins=max(1, min(10,
+    original.size() // DEGRADE_MIN_REFLECTIONS)))
+  for i_bin in original.binner().range_used():
+    shell = original.binner().selection(i_bin)
+    (shell_d_max, shell_d_min) = original.binner().bin_d_range(i_bin)
+    print("  %6.2f - %5.2f  %6d  %6.2f %6.2f  %6.2f  %6.2f  %6.2f  %6.2f" % (
+      shell_d_max, shell_d_min, shell.count(True),
+      flex.mean((background / variances).select(shell)),
+      flex.mean((counting / variances).select(shell)),
+      flex.mean((systematic / variances).select(shell)),
+      flex.mean(w.select(shell)),
+      original.select(shell).i_over_sig_i(),
+      degraded.select(shell).i_over_sig_i()), file=log)
+  return degraded
 
 def validate_output_labels(
     miller_array,

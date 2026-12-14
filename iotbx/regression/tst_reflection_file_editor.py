@@ -915,6 +915,223 @@ def exercise_cif():
   miller_arrays = mtz_in.file_object.as_miller_arrays()
   assert [str(ma.info()) for ma in miller_arrays] == ['cif_file.mtz:crystal_id', 'cif_file.mtz:wavelength_id', 'cif_file.mtz:scale_group_code', 'cif_file.mtz:F_meas_au,F_meas_sigma_au', 'cif_file.mtz:FreeR_flag']
 
+def exercise_degrade_resolution():
+  import math
+  import re
+  import scitbx.random
+  from libtbx import group_args
+  from six.moves import StringIO
+  from iotbx.reflection_file_editor import degrade_resolution
+  symm = crystal.symmetry(
+    space_group_info=sgtbx.space_group_info("P212121"),
+    unit_cell=uctbx.unit_cell((40,50,60,90,90,90)))
+  anom_set = miller.build_set(
+    crystal_symmetry=symm,
+    anomalous_flag=True,
+    d_min=2.0)
+  def get_intensities(miller_set, background, counting, systematic):
+    # Wilson intensities shared by the Bijvoet mates, measured with errors
+    flex.set_random_seed(1)
+    scitbx.random.set_random_seed(1)
+    unique = miller_set.customized_copy(anomalous_flag=False).unique_under_symmetry()
+    mean = 1000. * flex.exp(-5.*unique.d_star_sq().data())
+    true = unique.array(
+      data=-mean * flex.log(1 - flex.random_double(unique.size())))
+    true = true.generate_bijvoet_mates().common_set(miller_set)
+    sigmas = flex.sqrt(background + counting*true.data() +
+      flex.pow2(systematic*true.data()))
+    normal = scitbx.random.variate(scitbx.random.normal_distribution(0, 1))
+    return true.customized_copy(data=true.data() + sigmas*normal(true.size()),
+      sigmas=sigmas).set_observation_type_xray_intensity()
+  def get_shell(array, d_min):
+    ss = array.d_star_sq().data()
+    return array.select(flex.abs(ss*d_min**2 - 1) < 0.05)
+  def degrade(array, d_min):
+    scitbx.random.set_random_seed(0)
+    log = StringIO()
+    degraded = degrade_resolution(miller_array=array, d_min=d_min,
+      array_name="I", log=log)
+    cut = array.resolution_filter(d_min=d_min)
+    assert degraded.indices().all_eq(cut.indices())
+    b_iso = float(re.search(r"B-factor by (\S+)", log.getvalue()).group(1))
+    w = flex.exp(-b_iso/2 * cut.d_star_sq().data())
+    return degraded, cut, b_iso, w
+  d_min = 2.8
+  # constant background only: the sigmas do not change
+  i_obs = get_intensities(anom_set, 400., 0., 0.)
+  (i_deg, i_cut, b_iso, w) = degrade(i_obs, d_min)
+  assert i_deg.is_xray_intensity_array() and i_deg.anomalous_flag()
+  assert (i_deg.d_min() >= d_min)
+  assert approx_equal(i_deg.sigmas(), i_cut.sigmas())
+  expected = 2 * d_min**2 * math.log(
+    get_shell(i_obs, d_min).i_over_sig_i() / 0.5)
+  assert approx_equal(b_iso, expected, eps=0.02*expected)
+  # all three parts
+  i_obs = get_intensities(anom_set, 400., 5., 0.05)
+  (i_deg, i_cut, b_iso, w) = degrade(i_obs, d_min)
+  n_refl = i_deg.size()
+  assert i_deg.sigmas().all_le(i_cut.sigmas() + 1.e-6)
+  # the noise makes up the difference between the new and the scaled sigmas
+  noise = (i_deg.data() - i_cut.data()*w) / flex.sqrt(
+    flex.pow2(i_deg.sigmas()) - flex.pow2(i_cut.sigmas()*w))
+  assert abs(flex.mean(noise)) < 4/math.sqrt(n_refl)
+  assert abs(flex.mean(flex.pow2(noise)) - 1) < 4*math.sqrt(2./n_refl)
+  # strong reflections are degraded less than weak ones at the same resolution
+  growth = i_deg.sigmas() / (i_cut.sigmas()*w)
+  order = flex.sort_permutation(i_cut.d_star_sq().data())
+  middle = order[n_refl//2:n_refl//2+500]
+  middle = middle.select(flex.sort_permutation(i_cut.data().select(middle)))
+  assert (flex.mean(growth.select(middle[:100])) >
+          1.5*flex.mean(growth.select(middle[-100:])))
+  # mean I/sigma at the limit; the shell is on the low resolution side only
+  ss = i_deg.d_star_sq().data()
+  last = i_deg.select(ss*d_min**2 > 0.95)
+  assert (0.4 < last.i_over_sig_i() < 0.7), last.i_over_sig_i()
+  # amplitudes are squared
+  f_obs = i_obs.f_sq_as_f()
+  assert f_obs.is_xray_amplitude_array()
+  (f_deg, f_cut, f_b_iso, w) = degrade(f_obs, d_min)
+  (i_deg_sq, i_cut_sq, i_b_iso, w) = degrade(f_obs.f_as_f_sq(), d_min)
+  assert f_deg.is_xray_intensity_array()
+  assert approx_equal(f_b_iso, i_b_iso)
+  assert approx_equal(f_deg.data(), i_deg_sq.data())
+  assert approx_equal(f_deg.sigmas(), i_deg_sq.sigmas())
+  # errors in the function
+  def check_error(array, d_min, message):
+    try :
+      degrade_resolution(miller_array=array, d_min=d_min, array_name="I",
+        log=null_out())
+    except Sorry as e :
+      assert (message in str(e)), str(e)
+    else :
+      raise Exception_expected
+  check_error(i_obs.array(data=i_obs.data(), sigmas=i_obs.sigmas()), d_min,
+    "Only intensities or amplitudes")
+  i_no_sigmas = i_obs.array(
+    data=i_obs.data()).set_observation_type_xray_intensity()
+  check_error(i_no_sigmas, d_min, "must be defined")
+  check_error(i_obs, 1.5, "outside the range")
+  check_error(i_obs, 0., "outside the range")
+  check_error(i_obs, 30., "near the resolution")
+  i_weak = i_obs.customized_copy(
+    sigmas=i_obs.sigmas()*100).set_observation_type_xray_intensity()
+  check_error(i_weak, d_min, "already")
+  # whole program, in memory
+  i_mean = i_obs.average_bijvoet_mates().set_observation_type_xray_intensity()
+  flags = i_mean.generate_r_free_flags()
+  mtz = i_obs.as_mtz_dataset(column_root_label="I-obs")
+  mtz.add_miller_array(i_mean, column_root_label="IMEAN")
+  mtz.add_miller_array(flags, column_root_label="R-free-flags")
+  mtz.add_miller_array(i_mean.f_sq_as_f(), column_root_label="F")
+  arrays_in = {}
+  for array in mtz.mtz_object().as_miller_arrays():
+    arrays_in[array.info().label_string()] = array
+  new_phil = libtbx.phil.parse("""
+mtz_file {
+  output_file = not_written.mtz
+  crystal_symmetry.space_group = P212121
+  crystal_symmetry.unit_cell = 40,50,60,90,90,90
+  r_free_flags.generate = False
+  miller_array {
+    file_name = memory
+    labels = I-obs(+),SIGI-obs(+),I-obs(-),SIGI-obs(-)
+    output_labels = I-obs(+) SIGI-obs(+) I-obs(-) SIGI-obs(-)
+    degrade_d_min = 2.8
+  }
+  miller_array {
+    file_name = memory
+    labels = IMEAN,SIGIMEAN
+    output_labels = IMEAN SIGIMEAN
+  }
+  miller_array {
+    file_name = memory
+    labels = R-free-flags
+    output_labels = R-free-flags
+  }
+}""")
+  def get_params():
+    return master_phil.fetch(source=new_phil).extract()
+  def process(params):
+    array_params = params.mtz_file.miller_array
+    inputs = group_args(
+      miller_arrays=[ arrays_in[ap.labels] for ap in array_params ],
+      file_names=[ ap.file_name for ap in array_params ],
+      array_types=[ None for ap in array_params ])
+    with warnings.catch_warnings(record=True) as w:
+      warnings.simplefilter("always")
+      p = reflection_file_editor.process_arrays(params, inputs_object=inputs,
+        log=null_out())
+    return (p.mtz_object.as_miller_arrays(),
+            " ".join([ str(x.message) for x in w ]))
+  (arrays, messages) = process(get_params())
+  assert ("not degraded" in messages) and ("IMEAN" in messages), messages
+  assert approx_equal(arrays[0].d_min(), d_min, eps=0.02)
+  assert approx_equal(arrays[1].d_min(), 2.0, eps=0.02)
+  data = arrays[0].data()
+  # the flags are not changed
+  (flags_in, flags_out) = flags.common_sets(arrays[2])
+  assert (flags_out.size() == flags.size())
+  assert flags_in.data().as_int().all_eq(flags_out.data())
+  # same seed, same data
+  (arrays, messages) = process(get_params())
+  assert approx_equal(arrays[0].data(), data)
+  params = get_params()
+  params.mtz_file.degrade_random_seed = 1
+  (arrays, messages) = process(params)
+  assert (not arrays[0].data().all_approx_equal(data))
+  # both arrays: done, with a warning
+  params = get_params()
+  params.mtz_file.miller_array[1].degrade_d_min = d_min
+  (arrays, messages) = process(params)
+  assert ("no longer agree" in messages), messages
+  assert ("not degraded" not in messages), messages
+  assert approx_equal(arrays[0].data(), data)
+  assert approx_equal(arrays[1].d_min(), d_min, eps=0.02)
+  # amplitudes by French-Wilson from the degraded intensities
+  params = get_params()
+  params.mtz_file.miller_array[0].output_as = "amplitudes_fw"
+  params.mtz_file.miller_array[0].output_labels = ["F(+)", "SIGF(+)", "F(-)",
+    "SIGF(-)"]
+  (arrays, messages) = process(params)
+  assert arrays[0].is_xray_amplitude_array()
+  assert (arrays[0].size() > 0.95*data.size()) and (arrays[0].data().all_gt(0))
+  # amplitudes as input give amplitudes, or intensities if asked for
+  for output_as, label in [("auto", "F"), ("intensities", "I")] :
+    params = get_params()
+    params.mtz_file.miller_array = params.mtz_file.miller_array[:1]
+    array_params = params.mtz_file.miller_array[0]
+    array_params.labels = "F,SIGF"
+    array_params.output_labels = [label, "SIG"+label]
+    array_params.output_as = output_as
+    (arrays, messages) = process(params)
+    assert (arrays[0].info().label_string() == "%s,SIG%s" % (label, label))
+    assert (arrays[0].is_xray_intensity_array() == (label == "I"))
+    assert approx_equal(arrays[0].d_min(), d_min, eps=0.02)
+  # options that cannot be combined
+  def check_program_error(params, message):
+    try :
+      process(params)
+    except Sorry as e :
+      assert (message in str(e)), str(e)
+    else :
+      raise Exception_expected
+  params = get_params()
+  params.mtz_file.crystal_symmetry.expand_to_p1 = True
+  check_program_error(params, "expanding to P1")
+  params = get_params()
+  params.mtz_file.crystal_symmetry.output_space_group = \
+    sgtbx.space_group_info("P21")
+  check_program_error(params, "expanding to P1")
+  params = get_params()
+  params.mtz_file.miller_array[0].remove_negatives = True
+  check_program_error(params, "together with")
+  params = get_params()
+  params.mtz_file.miller_array[0].filter_by_signal_to_noise = 1.
+  check_program_error(params, "together with")
+  params = get_params()
+  params.mtz_file.miller_array[1].degrade_d_min = d_min
+  params.mtz_file.miller_array[1].anomalous_data = "anomalous"
+  check_program_error(params, "generating Bijvoet mates")
 
 if __name__ == "__main__" :
   with warnings.catch_warnings(record=True) as w:
@@ -923,4 +1140,5 @@ if __name__ == "__main__" :
     exercise_command_line()
     exercise_xds_input()
     exercise_cif()
+    exercise_degrade_resolution()
   print("OK")
