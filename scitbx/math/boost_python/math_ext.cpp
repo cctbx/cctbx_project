@@ -2,6 +2,7 @@
 
 #include <scitbx/math/parabolic_cylinder_d.h>
 #include <scitbx/math/bessel.h>
+#include <scitbx/math/bessel_boost.h>
 #include <scitbx/math/chebyshev.h>
 #include <scitbx/math/dihedral.h>
 #include <scitbx/math/erf.h>
@@ -378,7 +379,6 @@ namespace {
       .add_property("D", make_getter(&cueq::real<>::D,  rbv()))
     ;
 
-#if defined(SCITBX_MATH_BESSEL_HAS_SPHERICAL)
     def("spherical_bessel",
       (double(*)(int const&, double const&))
         bessel::spherical_bessel);
@@ -401,9 +401,6 @@ namespace {
            (scitbx::af::shared< double> (*)(
         double const&, int const&))
         bessel::sph_bessel_j_zeroes);
-
-
-#endif
 
     def("gamma_complete", (double(*)(double const&, bool))
       gamma::complete, (

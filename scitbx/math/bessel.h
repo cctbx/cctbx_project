@@ -5,11 +5,6 @@
 #include <scitbx/array_family/ref.h>
 #include <cmath>
 
-#if !(defined(__GNUC__) && __GNUC__ == 3 && __GNUC_MINOR__ == 2)
-# include <boost/math/special_functions/bessel.hpp>
-# define SCITBX_MATH_BESSEL_HAS_SPHERICAL
-#endif
-
 namespace scitbx { namespace math {
 
 //! Family of Bessel functions.
@@ -281,82 +276,6 @@ namespace bessel {
     result = std::sqrt(1-t)*std::exp(t)*(a+t*(b+t*(c+t*(d+t*(e+f*t)))))  ;
     return result;
   }
-
-#if defined(SCITBX_MATH_BESSEL_HAS_SPHERICAL)
-  template <typename FloatType>
-  FloatType
-  spherical_bessel(int const& l, FloatType const& x)
-  {
-    using boost::math::sph_bessel;
-    return( sph_bessel(l,x) );
-  }
-
-  template <typename FloatType>
-  scitbx::af::shared< FloatType >
-  spherical_bessel_array(int const& l, scitbx::af::shared< FloatType >const& x)
-  {
-    using boost::math::sph_bessel;
-    scitbx::af::shared< FloatType > result;
-    for (int ii=0;ii<x.size();ii++){
-      result.push_back( spherical_bessel( l, x[ii] ) );
-    }
-    return( result );
-  }
-
- template <typename FloatType>
-  FloatType
-  bessel_J(int const& l, FloatType const& x)
-  {
-    using boost::math::cyl_bessel_j;
-    return( cyl_bessel_j(l,x) );
-  }
-
-  template <typename FloatType>
-  scitbx::af::shared< FloatType >
-  bessel_J_array(int const& l, scitbx::af::shared< FloatType >const& x)
-  {
-    using boost::math::cyl_bessel_j;
-    scitbx::af::shared< FloatType > result;
-    for (int ii=0;ii<x.size();ii++){
-      result.push_back( cyl_bessel_j( l, x[ii] ) );
-    }
-    return( result );
-  }
-
-
-  template <typename FloatType>
-  scitbx::af::shared< FloatType >
-  bessel_J_zeroes(FloatType const& l, int const& n)
-  {
-    using boost::math::cyl_bessel_j_zero;
-    scitbx::af::shared<FloatType> result;
-    for (int ii=1;ii<=n;ii++){
-      result.push_back( cyl_bessel_j_zero(l,ii) );
-    }
-    return result;
-  }
-
-  template <typename FloatType>
-  scitbx::af::shared< FloatType >
-  sph_bessel_j_zeroes(FloatType const& l, int const& n)
-  {
-    FloatType eps=1e-4;
-    using boost::math::cyl_bessel_j_zero;
-    scitbx::af::shared<FloatType> result;
-    if (std::abs(l-0.0)<eps) {
-      for (int ii=1;ii<=n;ii++){
-        result.push_back(ii*3.14159265359);
-      }
-    } else {
-      for (int ii=1;ii<=n;ii++){
-        result.push_back( cyl_bessel_j_zero(l+0.5,ii) );
-      }
-    }
-    return result;
-  }
-
-
-#endif
 
 }}} // namespace scitbx::math::bessel
 
