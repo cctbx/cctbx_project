@@ -2866,6 +2866,10 @@ class Optimizer(object):
       if n.element_is_positive_ion():
         dist = (Helpers.rvec3(nitroPos) - Helpers.rvec3(n.xyz)).length()
         expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
+        self._infoString += _VerboseCheck(self._verbosity, 5,'Checking His ring N at '+str(nitroPos)+
+          ' against '+n.name.strip()+' at '+str(n.xyz)+' dist = '+str(dist)+', expected = '+
+          str(expected)+'; N rad = '+str(myRad)+', '+n.name.strip()+' rad = '+
+          str(self._extraAtomInfo.getMappingFor(n).vdwRadius)+'\n')
         if dist >= (expected - 0.55) and dist <= (expected + 0.25):
           return n
     return None
@@ -3100,32 +3104,19 @@ class Optimizer(object):
           # See if any are close enough to a positive ion to be ionically bonded.
           # If any are, record whether it is the original or
           # the flipped configuration.  Check the original configuration first.
-          # Check out to the furthest distance of any atom's VdW radius.
-          myRad = self._extraAtomInfo.getMappingFor(a).vdwRadius
-          minDist = myRad
-          maxDist = 0.25 + myRad + self._maximumVDWRadius
           bondedConfig = None
           bondedIon = None
           for i,pos in enumerate([ne2Orig, nd1Orig, ne2Flip, nd1Flip]):
-            neighbors = self._spatialQuery.neighbors(pos, minDist, maxDist)
-            for n in neighbors:
-              if n.element_is_positive_ion():
-                dist = (Helpers.rvec3(pos) - Helpers.rvec3(n.xyz)).length()
-                expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
-                self._infoString += _VerboseCheck(self._verbosity, 5,'Checking Histidine '+str(i)+' against '+n.name.strip()+' at '+str(n.xyz)+' from '+str(pos)+
-                  ' dist = '+str(dist)+', expected = '+str(expected)+'; N rad = '+str(myRad)+
-                  ', '+n.name.strip()+' rad = '+str(self._extraAtomInfo.getMappingFor(n).vdwRadius)+'\n')
-                if dist >= (expected - 0.55) and dist <= (expected + 0.25):
-                  # The first two elements in the enumeration come from Histidine configuration 0
-                  # and the second two from configuration flippedConfig, so we figure out which one we
-                  # should be in.
-                  bondedConfig = (i // 2) * flippedConfig
-                  bondedIon = n
-                  bondedPos = i
-                  bondedDist = dist
-                  self._infoString += _VerboseCheck(self._verbosity, 5,'Found ionic bond in coarse configuration '+str(bondedConfig)+'\n')
-                  break
-            if bondedConfig is not None:
+            n = self._RingNitrogenIon(a, pos)
+            if n is not None:
+              # The first two elements in the enumeration come from Histidine configuration 0
+              # and the second two from configuration flippedConfig, so we figure out which one we
+              # should be in.
+              bondedConfig = (i // 2) * flippedConfig
+              bondedIon = n
+              bondedPos = i
+              bondedDist = (Helpers.rvec3(pos) - Helpers.rvec3(n.xyz)).length()
+              self._infoString += _VerboseCheck(self._verbosity, 5,'Found ionic bond in coarse configuration '+str(bondedConfig)+'\n')
               # We want the first configuration that is found, so we don't flip if we don't need to.
               break
 
