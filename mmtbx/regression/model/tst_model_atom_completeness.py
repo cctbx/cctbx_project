@@ -1,6 +1,7 @@
 from __future__ import absolute_import, division, print_function
 import mmtbx.model
 import iotbx.pdb
+import iotbx.cif
 from libtbx.utils import null_out
 from libtbx import group_args
 from scitbx.array_family import flex
@@ -162,6 +163,62 @@ ATOM    143  SG  CYS A  19       2.656  12.865   7.627  1.00  6.08           S
 ATOM    144  OXT CYS A  19      -2.050  12.848   7.203  1.00  5.65           O
 """
 
+# Ethanol, restraints without the column _chem_comp_atom.type_symbol
+ethanol_cif = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+EOH EOH ethanol non-polymer 9 3 .
+data_comp_EOH
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_energy
+_chem_comp_atom.partial_charge
+EOH C1 CH2 0
+EOH C2 CH3 0
+EOH O OH1 0
+EOH H11 HCH2 0
+EOH H12 HCH2 0
+EOH H21 HCH3 0
+EOH H22 HCH3 0
+EOH H23 HCH3 0
+EOH HO HOH1 0
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+EOH C1 C2 single 1.51 0.02
+EOH C1 O single 1.43 0.02
+EOH C1 H11 single 0.97 0.02
+EOH C1 H12 single 0.97 0.02
+EOH C2 H21 single 0.97 0.02
+EOH C2 H22 single 0.97 0.02
+EOH C2 H23 single 0.97 0.02
+EOH O HO single 0.84 0.02
+"""
+
+# The same ethanol without O and HO
+ethanol_no_oh = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  EOH A   1      10.000  10.000  10.000  1.00 10.00           C
+HETATM    2  C2  EOH A   1      11.510  10.000  10.000  1.00 10.00           C
+HETATM    3  H11 EOH A   1       9.670  10.910  10.000  1.00 10.00           H
+HETATM    4  H12 EOH A   1       9.670   9.550  10.790  1.00 10.00           H
+HETATM    5  H21 EOH A   1      11.840  10.910  10.000  1.00 10.00           H
+HETATM    6  H22 EOH A   1      11.840   9.550  10.790  1.00 10.00           H
+HETATM    7  H23 EOH A   1      11.840   9.550   9.210  1.00 10.00           H
+"""
+
 def get_model(pdb_str):
   pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
   return mmtbx.model.manager(model_input=pdb_inp, log=null_out())
@@ -287,7 +344,7 @@ def exercise_has_all_hydrogens():
   """
   has_all_hydrogens() is False if a residue lacks an H that can be placed: in
   a residue lacking non-H atoms these are the H of the atoms that are there
-  with all their non-H neighbours.
+  with at least two of their non-H neighbours (all, if they have fewer).
   """
   # SG-SG bonded CYS without HG, water without H
   m = get_model(cys_his_cys_h)
@@ -308,6 +365,27 @@ def exercise_has_all_hydrogens():
     m = get_model(remove(cys_his_cys_h, "HIS", side_chain + more))
     assert not m.has_all_hydrogens(), (more, m.missing_atoms_by_residue(
       include_hydrogens=True))
+  # cut back to the backbone: HA can still be placed
+  backbone_only = side_chain + ["CB", "HB2", "HB3"]
+  m = get_model(remove(cys_his_cys_h, "HIS", backbone_only))
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  m = get_model(remove(cys_his_cys_h, "HIS", backbone_only + ["HA"]))
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # an H whose parent atom is missing (HD2 of CD2) is not required
+  m = get_model(remove(cys_his_cys_h, "HIS", ["CD2", "HD2"]))
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # restraints without _chem_comp_atom.type_symbol: no error
+  cif_object = iotbx.cif.reader(input_string = ethanol_cif).model()
+  m = mmtbx.model.manager(
+    model_input       = iotbx.pdb.input(source_info=None, lines=ethanol_no_oh),
+    restraint_objects = [("ethanol.cif", cif_object)],
+    log               = null_out())
+  assert " EOH A   1 " in m.missing_atoms_by_residue()
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
 
 def exercise_has_all_hydrogens_kept():
   """
