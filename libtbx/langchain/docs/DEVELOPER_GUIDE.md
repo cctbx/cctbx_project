@@ -6050,7 +6050,8 @@ Supports 5 modes: `rules_only`, `llm`, `llm_think`,
 1. Create `tests/tst_your_module.py`
 2. Use assert helpers from `tests/tst_utils.py`
 3. Add a `run_tests()` or `run_all_tests()` function
-4. Register in `tests/run_all_tests.py`
+4. Register in `tests/run_all_tests.py` and in
+   `tests/cctbx_test_list.py` (the list that `libtbx/run_tests.py` runs)
 5. Guard any file reads outside `agent/`/`knowledge/`
    with `os.path.isfile()`
 
