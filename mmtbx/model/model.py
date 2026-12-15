@@ -274,11 +274,13 @@ def _missing_atoms_records(acp, mon_lib_srv=None, link_bond_counts=None):
   """
   atoms = acp.pdb_hierarchy.atoms()
   sites_cart = atoms.extract_xyz()
+  get_class = iotbx.pdb.common_residue_names_get_class
   def sg_is_bonded(sg):
     d2 = (sites_cart - sg.xyz).dot()
     for i in (d2 < 2.5**2).iselection():
       a = atoms[i]
       if(a.element.strip().upper() in ["H", "D"]): continue
+      if(get_class(name=a.parent().resname) == "common_water"): continue
       if(a.parent().parent().memory_id() ==
          sg.parent().parent().memory_id()): continue
       return True
@@ -2831,7 +2833,8 @@ class manager(object):
 
     If include_hydrogens:
       - hydrogen atoms of water are not required;
-      - HG of CYS is not required if SG is bonded (disulfide, metal, etc);
+      - HG of CYS is not required if a non-H atom of another residue, other
+        than water, is within 2.5 A of SG (disulfide, metal, etc.);
       - only one of HD1 and HE2 is required for HIS (tautomers).
 
     Uses current hierarchy, model itself is not changed (see

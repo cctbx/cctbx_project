@@ -339,6 +339,20 @@ def exercise_hydrogens():
       a.set_xyz([a.xyz[0]+10, a.xyz[1], a.xyz[2]])
   assert m.missing_atoms_by_residue(include_hydrogens=True) == {
     " CYS A   2 ": ["HG"], " CYS A  14 ": ["HG"]}
+  # water next to SG is not a bond: HG is needed (CYS 14 removed, a water O
+  # 2.3 A from SG of CYS 2)
+  lines = [l for l in cys_his_cys_h.splitlines() if l[22:26].strip() != "14"]
+  lines.append("HETATM   41  O   HOH A 102      "
+    "18.360   9.307  20.297  1.00  0.00           O")
+  m = get_model("\n".join(lines) + "\n")
+  missing = m.missing_atoms_by_residue(include_hydrogens=True)
+  assert missing == {" CYS A   2 ": ["HG"]}, missing
+  # any other atom there still is, linked or not: HG is not needed
+  lines[-1] = ("HETATM   41 FE    FE A 102      "
+    "18.360   9.307  20.297  1.00  0.00          FE")
+  m = get_model("\n".join(lines) + "\n")
+  missing = m.missing_atoms_by_residue(include_hydrogens=True)
+  assert missing == {}, missing
 
 def exercise_has_all_hydrogens():
   """
