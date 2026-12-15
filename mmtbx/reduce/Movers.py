@@ -204,10 +204,33 @@ ConjugatedHydrogenPreferenceScale = 12.5
 # A rotatable polar Hydrogen is kept at least MetalFloorDistance (A) from a metal near
 # its neighbor; closer than MetalRepulsionDistance it costs MetalRepulsionWeight per A
 # (MoverSingleHydrogenRotator). The distances were chosen against deposited D of
-# neutron models, where weights from 3 to 40 score the same.
+# neutron models, where weights from 3 to 40 score the same. A His Mover
+# (MoverHisFlip) gives -1000 to a state that keeps a ring N-H closer than
+# MetalFloorDistance to a metal near the ring (or 0.2 A less than the largest
+# N-H to metal distance a state of the ring orientation reaches, where that is
+# lower), and a ring H (N-H or C-H) closer than MetalRepulsionDistance costs
+# MetalRepulsionWeight per A.
 MetalFloorDistance = 2.0
 MetalRepulsionDistance = 2.7
 MetalRepulsionWeight = 10.0
+
+def _MetalWeight(metal):
+  """Weight of a metal in the repulsion of a Hydrogen: 1 for a metal with an
+     altloc, otherwise its occupancy.
+     :param metal: The metal atom.
+  """
+  ag = metal.parent()
+  if ag is not None and ag.altloc.strip() != '':
+    return 1.0
+  return metal.occ
+
+def _MetalFloorLimit(farthest):
+  """The floor distance of a Mover: MetalFloorDistance, or 0.2 A less than
+     farthest where that is lower.
+     :param farthest: The largest distance from a metal that a Hydrogen reaches
+       over the states of the Mover (A).
+  """
+  return min(MetalFloorDistance, farthest - 0.2)
 
 def ConjugatedHydrogenScope(atom, bondedNeighborLists, planeTolerance = 0.10):
   """Whether a single rotatable Hydrogen is a conjugated O-H: its parent is O, the
@@ -686,7 +709,7 @@ class MoverSingleHydrogenRotator(_MoverRotator):
     avoidMetals = len(nearbyMetals) > 0
     if avoidMetals:
       farthest = max(metalDistance(ang) for ang in self._coarseAngles)
-      limit = min(MetalFloorDistance, farthest - 0.2)
+      limit = _MetalFloorLimit(farthest)
       def awayFromMetals(ang):
         return metalDistance(ang) >= limit - 1e-6
       away = [ang for ang in self._coarseAngles if awayFromMetals(ang)]
@@ -702,12 +725,7 @@ class MoverSingleHydrogenRotator(_MoverRotator):
       metalScale = self._preferredOrientationScale * preferenceMagnitude
       d0 = MetalRepulsionDistance
       w = MetalRepulsionWeight
-      def metalWeight(m):
-        ag = m.parent()
-        if ag is not None and ag.altloc.strip() != '':
-          return 1.0
-        return m.occ
-      weights = [metalWeight(m) for m in nearbyMetals]
+      weights = [_MetalWeight(m) for m in nearbyMetals]
       def metalSidePreference(degrees):
         preference = 0.0
         if otherPreference is not None:
@@ -1225,7 +1243,8 @@ class MoverAmideFlip(object):
 ##################################################################################
 class MoverHisFlip(object):
   def __init__(self, ne2Atom, bondedNeighborLists, extraAtomInfoMap, nonFlipPreference,
-               enabledFlipStates = 3, enableFixup = True):
+               enabledFlipStates = 3, enableFixup = True, nearbyMetals = [],
+               preferenceMagnitude = 1.0):
     """Constructs a Mover that will handle flipping a Histidine ring.
        This Mover uses a simple swap of the center positions of the heavy atoms (with
        repositioning of the Hydrogens to lie in the same directions)
@@ -1245,6 +1264,14 @@ class MoverHisFlip(object):
        is enabled.
        :param enableFixup: This allows the constructor to disable fixup by making it the same
        as not fixed up. This is used by the FlipKin generation code.
+       :param nearbyMetals: Metal atoms near the ring. A state that keeps a ring N-H closer
+       to one of them than MetalFloorDistance, or 0.2 A less than the largest smallest
+       distance that a state of its orientation reaches where that is lower, gets a
+       preference of -1000 or lower after the Optimizer's scaling by
+       preferenceMagnitude; closer than MetalRepulsionDistance to a ring H (N-H or C-H)
+       a metal costs MetalRepulsionWeight per A, times its occupancy (1 for a metal
+       with altloc). None of this at preferenceMagnitude 0.
+       :param preferenceMagnitude: The Optimizer's multiplier on preference energies.
     """
 
     # Store away our constructor arguments that we need for later.
@@ -1496,6 +1523,46 @@ class MoverHisFlip(object):
         -self._nonFlipPreference - 0.05,
         -self._nonFlipPreference,
         -self._nonFlipPreference])
+
+    # The ring H stay off the nearby metals, as a rotatable Hydrogen does
+    # (MoverSingleHydrogenRotator). A state that keeps a ring N-H (NE2's at atom
+    # 1, ND1's at atom 5) closer than the limit of its orientation gets -1000;
+    # the limit is taken over the three states of each orientation (unflipped,
+    # then flipped), so that a Mover with one orientation scores its states as
+    # one with both does. Closer than MetalRepulsionDistance to a ring H the
+    # state keeps (also HE1 and HD2, atoms 3 and 7), a metal costs
+    # MetalRepulsionWeight per A, times its occupancy if it has no altloc. The
+    # Optimizer multiplies preferences by preferenceMagnitude; the repulsion is
+    # divided by it.
+    if len(nearbyMetals) > 0 and preferenceMagnitude != 0:
+      weights = [_MetalWeight(m) for m in nearbyMetals]
+      distances = []
+      repulsions = []
+      for i in range(len(self._coarsePositions)):
+        nearest = None
+        repulsion = 0.0
+        for k in (1, 3, 5, 7):
+          if self._deleteMes[i][k]:
+            continue
+          h = rvec3(self._coarsePositions[i][k])
+          for m, weight in zip(nearbyMetals, weights):
+            d = (rvec3(m.xyz) - h).length()
+            if k in (1, 5) and (nearest is None or d < nearest):
+              nearest = d
+            if d < MetalRepulsionDistance:
+              repulsion += (MetalRepulsionWeight * weight *
+                (MetalRepulsionDistance - d))
+        distances.append(nearest)
+        repulsions.append(repulsion)
+      for start in range(0, len(distances), 3):
+        orientation = range(start, start + 3)
+        farthest = max(distances[i] for i in orientation)
+        limit = _MetalFloorLimit(farthest)
+        for i in orientation:
+          if distances[i] < limit - 1e-6:
+            self._preferenceEnergies[i] -= 1000.0 / min(1.0, preferenceMagnitude)
+      for i in range(len(distances)):
+        self._preferenceEnergies[i] -= repulsions[i] / preferenceMagnitude
 
   def CoarsePositions(self):
     # returns: The potential coarse positions.
@@ -3260,6 +3327,109 @@ def Test():
       return "Movers.Test() MoverHisFlip: Unexpected angle description Flipped, got "+mover.PoseDescription(0, 0, True)
     if 'AnglesNotAdjusted' != mover.PoseDescription(0, 0, False).split()[-1]:
       return "Movers.Test() MoverHisFlip: Unexpected angle description Flipped, got "+mover.PoseDescription(0, 0, False)
+
+    # Nearby metals: a state that keeps a ring N-H (atoms 1, 5) closer than the
+    # limit of its orientation (MetalFloorDistance, or 0.2 A less than the largest
+    # smallest distance of the orientation's three states) gets
+    # -1000/min(1, magnitude); closer than MetalRepulsionDistance to a ring H
+    # (atoms 1, 3, 5, 7) a metal costs MetalRepulsionWeight per A times its
+    # occupancy (1 with an altloc), divided by the magnitude; nothing at
+    # magnitude 0. The unflipped-only Mover scores its states as the full one.
+    # Metal sets: one metal 1.5 A from HD1 of the unflipped ring; one at the ring
+    # center; one 1.5 A from each unflipped N-H, so that every unflipped state
+    # keeps an N-H at 1.5 A (the unflipped limit drops, the flipped one does not);
+    # one 1.5 A from the flipped NE2-H (flipped states floored); and two with the unflipped N-H 1.8 and 1.65 A,
+    # and 1.8 and 1.45 A, from their metals (the limit drops to 1.6 A: the 0.2 A).
+    plain = MoverHisFlip(ne2, bondedNeighborLists, extrasMap, 0.5).CoarsePositions()
+    he2 = rvec3(plain.positions[0][1])
+    hd1 = rvec3(plain.positions[0][5])
+    ringCenter = rvec3([0.0, 0.0, 0.0])
+    for k in (0, 2, 4, 6):
+      ringCenter += rvec3(plain.positions[0][k]) * 0.25
+    nearHD1 = [hd1 + rvec3([0.0, 0.0, -1.5])]
+    bothNH = [he2 + rvec3([0.0, 0.0, 1.5]), hd1 + rvec3([0.0, 0.0, -1.5])]
+    flippedNE2H = [rvec3(plain.positions[3][1]) + rvec3([0.0, 0.0, 1.5])]
+    slack165 = [he2 + rvec3([0.0, 0.0, 1.65]), hd1 + rvec3([0.0, 0.0, -1.8])]
+    slack145 = [he2 + rvec3([0.0, 0.0, 1.45]), hd1 + rvec3([0.0, 0.0, -1.8])]
+    for sites in (nearHD1, [ringCenter], bothNH, flippedNE2H, slack165, slack145):
+      # altloc None: a metal with no atom_group (weight: its occupancy)
+      for occ, altloc in ((1.0, ''), (0.5, ''), (0.5, 'A'), (0.5, None)):
+        metals = []
+        # the atom_groups, kept so that each metal's parent (its altloc) lives
+        groups = []
+        for xyz in sites:
+          metal = pdb.hierarchy.atom()
+          metal.xyz = xyz
+          metal.occ = occ
+          if altloc is not None:
+            group = pdb.hierarchy.atom_group(altloc = altloc, resname = ' ZN')
+            group.append_atom(metal)
+            groups.append(group)
+          metals.append(metal)
+        weight = occ
+        if altloc is not None and altloc != '':
+          weight = 1.0
+        nearest = []
+        repulsions = []
+        for i in range(len(plain.positions)):
+          nh = []
+          repulsion = 0.0
+          for k in (1, 3, 5, 7):
+            if plain.deleteMes[i][k]:
+              continue
+            for xyz in sites:
+              x = (rvec3(plain.positions[i][k]) - xyz).length()
+              if k in (1, 5):
+                nh.append(x)
+              if x < MetalRepulsionDistance:
+                repulsion += MetalRepulsionWeight * weight * (MetalRepulsionDistance - x)
+          nearest.append(min(nh))
+          repulsions.append(repulsion)
+        limits = []
+        for start in (0, 3):
+          limits.append(min(MetalFloorDistance, max(nearest[start:start + 3]) - 0.2))
+        if sites is bothNH and not (limits[0] < MetalFloorDistance <= limits[1]):
+          return "Movers.Test() MoverHisFlip metal: unexpected limits "+str(limits)
+        if sites is flippedNE2H and not min(nearest[3:6]) < MetalFloorDistance:
+          return "Movers.Test() MoverHisFlip metal: no flipped state within the floor"
+        if (sites is slack165 or sites is slack145) and abs(limits[0] - 1.6) > 1e-6:
+          return "Movers.Test() MoverHisFlip metal: unexpected limit "+str(limits)
+        for magnitude in (1.0, 4.0, 0.5, -1.0, 0.0):
+          pr = MoverHisFlip(ne2, bondedNeighborLists, extrasMap, 0.5,
+            nearbyMetals = metals, preferenceMagnitude = magnitude).CoarsePositions()
+          for i in range(len(pr.positions)):
+            expected = plain.preferenceEnergies[i]
+            if magnitude != 0:
+              if nearest[i] < limits[i // 3] - 1e-6:
+                expected -= 1000.0 / min(1.0, magnitude)
+              expected -= repulsions[i] / magnitude
+            if abs(pr.preferenceEnergies[i] - expected) > 1e-6:
+              return ("Movers.Test() MoverHisFlip metal: state "+str(i)+" magnitude "+
+                str(magnitude)+" occupancy "+str(occ)+" altloc '"+str(altloc)+
+                "': preference "+str(pr.preferenceEnergies[i])+", expected "+
+                str(expected))
+          unflipped = MoverHisFlip(ne2, bondedNeighborLists, extrasMap, 0.5, 1,
+            nearbyMetals = metals, preferenceMagnitude = magnitude).CoarsePositions()
+          for i in range(3):
+            if abs(unflipped.preferenceEnergies[i] - pr.preferenceEnergies[i]) > 1e-6:
+              return ("Movers.Test() MoverHisFlip metal: the unflipped-only Mover "
+                "scores state "+str(i)+" differently")
+          if magnitude == 1.0 and sites is nearHD1 and occ == 1.0 and altloc == '':
+            # By hand: HD1 1.5 A from the metal (-1000, and 10 * 1.2), HE1 2.5 A
+            # (10 * 0.2); flipped, HD2 takes the site of HD1 (10 * 1.2; no floor on
+            # a ring C-H) and the flip costs 0.5; keeping both N-H costs 0.05.
+            byHand = [-1014.05, -1014.0, -2.0, -12.55, -12.5, -12.5]
+            for i in range(6):
+              if abs(pr.preferenceEnergies[i] - byHand[i]) > 1e-3:
+                return ("Movers.Test() MoverHisFlip metal: state "+str(i)+" preference "+
+                  str(pr.preferenceEnergies[i])+", by hand "+str(byHand[i]))
+          if magnitude == 1.0 and sites is nearHD1:
+            if pr.preferenceEnergies[0] > -999 or pr.preferenceEnergies[2] < -999:
+              return "Movers.Test() MoverHisFlip metal: the states with HD1 are not the penalized ones"
+          if magnitude == 1.0 and sites is bothNH:
+            for i in range(6):
+              if pr.preferenceEnergies[i] < -999:
+                return "Movers.Test() MoverHisFlip metal: a state is floored though none of its orientation reaches the floor"
 
   except Exception as e:
     return "Movers.Test() MoverHisFlip: Exception during test: "+str(e)+"\n"+traceback.format_exc()

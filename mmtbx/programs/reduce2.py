@@ -35,13 +35,13 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.6"
+version = "3.26.7"
 
 master_phil_str = '''
 approach = *add remove optimize place
   .type = choice
   .short_caption = Add (and optimize), remove, optimize, or place Hydrogens
-  .help = Determines whether Reduce will add (and optimize), remove, or optimize Hydrogens from the model, or place them without optimizing (place). Note: with optimize, a His gets a His Mover only if it has both HD1 and HE2. A His with one ring H keeps its H as in the input: no protonation choice, no flip score in the Suggested flips and, with add_flip_movers=True, no flip. remove removes all H and D atoms and renames DOD waters to HOH.
+  .help = Determines whether Reduce will add (and optimize), remove, or optimize Hydrogens from the model, or place them without optimizing (place). Note: with optimize, a His gets a His Mover only if it has both HD1 and HE2. A His with one ring H keeps its H as in the input: no protonation choice, no flip score in the Suggested flips and, with add_flip_movers=True, no flip. It loses that H to an ion bound to its N when the other ring N is bound to an ion or has a bond outside the ring. remove removes all H and D atoms and renames DOD waters to HOH.
 keep_existing_H = False
   .type = bool
   .short_caption = Do not remove Hydrogens in the original model
@@ -118,7 +118,7 @@ neutron_option = *none all_h all_d hd_and_h hd_and_d all_hd
 preference_magnitude = 1.0
   .type = float
   .short_caption = Rotational-preference magnitude
-  .help = Multiplier on the rotational-preference energy for rotatable Movers (-penalty in reduce), not on the metal floor and repulsion of a rotatable H
+  .help = Multiplier on the rotational-preference energy for rotatable Movers (-penalty in reduce), not on the metal floor and repulsion of a rotatable H or a His ring H. At 0 these are off, but a rotatable H still starts from an angle off any metal.
 alt_id = None
   .type = str
   .short_caption = Alternate to optimize
