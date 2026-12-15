@@ -411,9 +411,6 @@ predicted:
     - "*processed*"
     - "*PHASER*"
     - "*phaser*"
-    - "picard_[0-9].[0-9].pdb"
-    - "picard_[0-9][0-9].[0-9].pdb"
-    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
     - "*CarryOn*"  # Intermediate directory
     - "*superposed_predicted_models*"  # These are intermediate alignment files, not search models
@@ -433,9 +430,6 @@ processed_predicted:
   excludes:
     - "*PHASER*"
     - "*phaser*"
-    - "picard_[0-9].[0-9].pdb"
-    - "picard_[0-9][0-9].[0-9].pdb"
-    - "picard_[0-9][0-9][0-9].[0-9].pdb"
     - "*refine*"
   notes: "Ready for MR but NOT for refinement - still not positioned in unit cell"
 

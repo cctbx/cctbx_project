@@ -645,8 +645,12 @@ phenix.voyager.picard:
   # How agent/mr_routing.py reads a choice between Phaser and picard in the
   # user's advice: the most filler words ("the new fast", "use the") that
   # may stand between a word against a program and the program
-  # ("not the new fast picard"), and between the first program and "over"
-  # ("phaser program over picard").  And how agent/placement_checker.py
+  # ("not the new fast picard"), between the first program and "over"
+  # ("phaser program over picard"), and, after "the", between a choosing
+  # word and the program ("with the old Phaser").  A program name inside
+  # a file name, a word that ends in one of file_name_extensions, is
+  # not read as the program ("phaser.pdb").  And how
+  # agent/placement_checker.py
   # reads a phrase that names an MR result already there: the most words
   # between "the" and the MR name ("the current high quality Phaser
   # solution"), and between "the" and "model placed by ..." ("the best
@@ -654,6 +658,10 @@ phenix.voyager.picard:
   advice_routing:
     negation_window_words: 3
     preference_window_words: 2
+    choice_window_words: 2
+    file_name_extensions: [pdb, cif, mmcif, ent, mtz, sca, hkl, cv, fa,
+                           fasta, seq, dat, eff, phil, def, log, txt,
+                           json, pkl, map, mrc, ccp4, gz]
     existing_result_window_words: 3
     placed_model_window_words: 2
   log_detection:

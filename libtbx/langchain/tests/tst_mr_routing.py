@@ -144,19 +144,22 @@ def test_rollback_switch():
 def test_advice_windows_are_parameters():
   """The word windows of the advice reading come from advice_routing in
   picard's programs.yaml entry."""
-  assert_equal(mr_routing.advice_windows(), (3, 2))
+  assert_equal(mr_routing.advice_windows(), (3, 2, 2))
   neg = "Do not use the new picard"            # 3 filler words
   pref = "phaser old program over picard"      # 2 filler words
+  chosen = "Do MR with the old classic Phaser"  # 2, after "the"
   assert_equal(mr_routing.advice_choice(neg), PHASER)
   assert_equal(mr_routing.advice_choice(pref), PHASER)
+  assert_equal(mr_routing.advice_choice(chosen), PHASER)
   saved = mr_routing._program_entry
 
-  def with_windows(negation, preference):
+  def with_windows(negation, preference, choice = 2):
     def entry(name):
       d = dict(saved(name))
       if name == PICARD:
         d["advice_routing"] = {"negation_window_words": negation,
-                               "preference_window_words": preference}
+                               "preference_window_words": preference,
+                               "choice_window_words": choice}
       return d
     return entry
   try:
@@ -166,10 +169,18 @@ def test_advice_windows_are_parameters():
     mr_routing._program_entry = with_windows(3, 1)
     assert_equal(mr_routing.advice_choice(neg), PHASER)
     assert_true(mr_routing.advice_choice(pref) != PHASER)
+    mr_routing._program_entry = with_windows(3, 2, 1)
+    assert_equal(mr_routing.advice_choice(chosen), None)
+    assert_equal(mr_routing.advice_choice("Do MR with the old Phaser"),
+                 PHASER)
     # missing: adjacent words only
     mr_routing._program_entry = lambda name: dict(
       (k, v) for k, v in saved(name).items() if k != "advice_routing")
-    assert_equal(mr_routing.advice_windows(), (0, 0))
+    assert_equal(mr_routing.advice_windows(), (0, 0, 0))
+    assert_equal(mr_routing.advice_choice("Do MR with the old Phaser"),
+                 None)
+    assert_equal(mr_routing.advice_choice("Do MR with the Phaser program"),
+                 PHASER)
   finally:
     mr_routing._program_entry = saved
   assert_equal(mr_routing.advice_choice(neg), PHASER)
@@ -1648,9 +1659,9 @@ def test_pipeline_old_client_advice_read_as_before():
   assert_true(state["command"].startswith("phenix.refine "),
               state.get("command"))
   from agent import placement_checker as pc
-  assert_false(pc.reads_picard_advice(None))
-  assert_false(pc.reads_picard_advice({"client_capabilities": []}))
-  assert_true(pc.reads_picard_advice(CAPABLE))
+  assert_false(mr_routing.client_supports_picard(None))
+  assert_false(mr_routing.client_supports_picard({"client_capabilities": []}))
+  assert_true(mr_routing.client_supports_picard(CAPABLE))
   assert_equal(pc.mr_program_words(False), ())
   assert_equal(pc.remove_existing_mr_results(
     "Refine the Phaser solution", False), "refine the phaser solution")
@@ -4130,6 +4141,180 @@ def test_do_not_skip_is_no_stop_and_picard_name_is_known():
   assert_not_in("autobuild", _without_negated_rejections(
     "never avoid the 'AutoBuild' step").lower())
   assert_equal(_fix_program_name("picard"), PICARD)
+
+
+def test_phaser_asked_for_with_with_and_filler_words():
+  """ "with phaser, not with picard" chooses Phaser, and a program is
+  chosen with filler words before its name in a sentence that is a
+  request.  The filler words count only when neither program is chosen
+  without them and the other program is not named."""
+  for advice, expected in (
+      ("Do MR with phaser, not with picard", PHASER),
+      ("Solve with Phaser rather than with picard", PHASER),
+      ("Solve with Phaser instead of by picard, then refine", PHASER),
+      ("Run MR\nwith phaser, not with picard", PHASER),
+      ("Do MR with picard, not with phaser", PICARD),
+      ("Do not do MR with phaser, not with picard", None),
+      ("Last time we did MR with phaser, not with picard", None),
+      ("Solve the structure with phaser, not with picard", PHASER),
+      # an earlier choice read as before wins over the new readings
+      ("Do MR with Phaser, not with picard. Actually, do not use "
+       "Phaser; use picard.", PICARD),
+      ("Do MR with phaser, not with picard, then refine", PHASER),
+      ("Do MR with phaser, not with picard, which is slow", PHASER),
+      ("Do MR with the old Phaser, then refine as before", None),
+      ("Run MR with the old Phaser. picard is slow", None),
+      # no request for the MR step
+      ("With Phaser, not with picard, I get a memory error. Solve by "
+       "MR.", None),
+      ("With the old Phaser, I get a memory error. Solve by MR.", None),
+      ("With the old Phaser", None),
+      ("Use the old Phaser and AlphaFold models as search models, then "
+       "solve by MR.", None),
+      ("Do not\nrun MR with the old Phaser.", None),
+      ("Do not do MR\nwith Phaser, not with picard.", None),
+      ("Please solve the structure.\nDo MR with the old Phaser.", PHASER),
+      ("The last run finished with Phaser, not with picard. Solve by MR",
+       None),
+      ("Use the output generated with Phaser, not with picard, as the "
+       "search model", None),
+      ("Use the model generated with the old Phaser, then solve by MR.",
+       None),
+      ("Please do MR with the old Phaser program", PHASER),
+      ("Do MR with the classic phaser program, then refine", PHASER),
+      ("Run MR using the classic phaser", PHASER),
+      ("Try the new fast picard", PICARD),
+      ("Refine later. Run MR with the old phaser", PHASER),
+      # a word against anything before it, or a question: left open
+      ("Do not wait. Run MR with the old phaser", None),
+      ("Do not repeat the old approach, i.e. run MR with the old "
+       "Phaser.", None),
+      ("Do not do either of these:\n1. Run MR with the old Phaser.\n"
+       "2. Change the space group.", None),
+      ("Do not do either of these:\n1. Do MR with phaser, not with "
+       "picard.\n2. Change the space group.", None),
+      ("Use the old Phaser? No, leave the MR program choice to the "
+       "agent.", None),
+      ("Do MR with Phaser, not with picard? No, leave the MR program "
+       "choice to the agent.", None),
+      # a file, whatever its extension
+      ("Use the old phaser.out log to diagnose the run.", None),
+      ("Do MR with phaser, not with picard.out", None),
+      # chosen without filler words: the other name is a mention
+      ("Use phaser with the standard voyager library", PHASER),
+      ("Use picard; compare with the old phaser run", PICARD),
+      # the other program is named: the wider reading is not used
+      ("Run the old Phaser, or the new picard", None),
+      ("Run the old Phaser program or the new picard program", None),
+      # a word against something before the name: a mention, as before
+      ("Do not use the new fast Phaser", None),
+      ("Never try the old classic Phaser", None),
+      ("Avoid using the new fast Phaser", None),
+      ("Do not run MR with the old picard", None),
+      ("Solve with the new method rather than with the old Phaser", None),
+      # no request: accounts of a run, and a model named after a program
+      ("The previous run with the old Phaser failed; solve by MR", None),
+      ("The previous run was with the old Phaser; solve by MR", None),
+      ("Try the old phaser, which failed last time", None),
+      ("The last run finished with the old Phaser. Solve by MR", None),
+      ("The run with the old Phaser program, no solution found; solve "
+       "by MR", None),
+      ("The run with the old Phaser program gave no solution; solve by "
+       "MR", None),
+      ("Use the old Phaser model as the search model and solve by MR",
+       None),
+      ("Use the old Phaser program's output as the search model and "
+       "solve by MR", None),
+      # a rejection of settings, or one about another task, is none of
+      # the program: the readings of before
+      ("Use Phaser, but not with the default Phaser settings", PHASER),
+      ("Use Phaser, but not with phaser.mode=MR_AUTO", PHASER),
+      ("Use picard, but not with picard defaults", PICARD),
+      ("Use Phaser for MR; refine with phenix.refine, not with Phaser",
+       PHASER),
+      ("Use Phaser for MR; the model was generated not by Phaser.",
+       PHASER),
+      ("I am not happy with picard", PICARD),
+      ("Use the model placed by phaser", None)):
+    assert_equal(mr_routing.advice_choice(advice), expected, advice)
+  for advice in ("Do MR with phaser, not with picard",
+                 "Solve with Phaser rather than with picard",
+                 "Please do MR with the old Phaser program"):
+    assert_equal(mr_routing.mr_program(
+      dict(CAPABLE, raw_user_advice = advice)), PHASER, advice)
+    state, valid = _run_pipeline(CAPABLE, user_advice = advice)
+    assert_true(state["command"].startswith("phenix.phaser "),
+                (advice, state.get("command")))
+
+
+def test_a_file_name_is_not_the_program():
+  """ "phaser.pdb" or "picard.log" in the advice names a file: it neither
+  chooses nor rejects a program.  Other text is read as before."""
+  for advice, expected in (
+      ("Use phaser.pdb as the search model and solve by MR", None),
+      ("Solve by MR with the model phaser.1.pdb", None),
+      ("Use picard.pdb as the search model", None),
+      ("Do not use picard.pdb", None),
+      ("Use phaser. See picard.log for the earlier run", PHASER),
+      ("Use picard with the model phaser.pdb", PICARD),
+      ("Use 'phaser.pdb' and (picard.pdb) as search models", None),
+      ("Use run1/PHASER.1.PDB as the model", None),
+      # no file name: a sentence end, a parameter, a full program name
+      ("Use phaser.", PHASER),
+      ("Use Phaser.Then refine", PHASER),
+      ("Use Phaser.Log the results to disk.", PHASER),
+      ("Use Phaser.Map the density afterwards.", PHASER),
+      (u"Use Phaser\u2014input.pdb is the search model", PHASER),
+      ("Use Phaser;model.pdb is the input", PHASER),
+      # a file name without a program name stays as it is
+      ("The previous run wrote old.pdb, now do MR (Phaser).", PHASER),
+      ("Use phenix.phaser", PHASER),
+      ("Use phenix.voyager.picard.", PICARD)):
+    assert_equal(mr_routing.advice_choice(advice), expected, advice)
+  assert_equal(mr_routing.mr_program(dict(
+    CAPABLE, raw_user_advice = "Use phaser.pdb as the search model and "
+    "solve by MR")), PICARD)
+  # the extensions are a parameter: with none, the name is read as before
+  saved = mr_routing._program_entry
+  try:
+    mr_routing._program_entry = lambda name: dict(
+      (k, v) for k, v in saved(name).items() if k != "advice_routing")
+    assert_equal(mr_routing.advice_choice(
+      "Use phaser.pdb as the search model"), PHASER)
+  finally:
+    mr_routing._program_entry = saved
+
+
+def test_negated_rejection_of_a_step_sets_no_stop():
+  """ "do not skip map sharpening" after another task does not end the
+  run after map sharpening (the stop patterns read the advice without
+  negated rejections)."""
+  from agent.directive_extractor import extract_directives_simple
+  for advice in (
+      "Build the model with autobuild; do not skip map sharpening",
+      "Refine the model. Never avoid density modification."):
+    stop = extract_directives_simple(advice).get("stop_conditions") or {}
+    assert_not_in("after_program", stop, advice)
+    assert_not_in("stop_after_requested", stop, advice)
+
+
+def test_obtain_model_offers_no_mr_after_picard():
+  """In the step that obtains a model, neither MR program is offered once
+  picard has run ("not_done: mr" in workflows.yaml), also for a context
+  that has only the flag of picard."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  base = {"has_data_mtz": True, "has_model_for_mr": True,
+          "xtriage_done": True}
+  step = {"step": "obtain_model"}
+  valid = engine.get_valid_programs("xray", step, dict(base))
+  assert_in(PHASER, valid)
+  assert_in(PICARD, valid)
+  for done in ({"picard_done": True}, {"phaser_done": True},
+               {"picard_done": True, "mr_done": True}):
+    valid = engine.get_valid_programs("xray", step, dict(base, **done))
+    assert_not_in(PHASER, valid, str(done))
+    assert_not_in(PICARD, valid, str(done))
 
 
 def run_all_tests():

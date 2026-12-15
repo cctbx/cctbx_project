@@ -28,9 +28,8 @@ If you have diffraction data and a similar structure
 the unit cell, by default using Voyager picard (Phaser
 with a client that cannot run picard, or when you ask for
 Phaser or give Phaser settings that picard does not take),
-refine it,
-rebuild it, and
-produce a nearly complete structure. If you don't have
+refine it, rebuild it, and produce a nearly complete
+structure. If you don't have
 a search model but you have the protein sequence, the
 agent can predict a model using AlphaFold and then
 proceed with molecular replacement automatically.

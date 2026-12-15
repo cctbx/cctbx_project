@@ -420,12 +420,14 @@ class WorkflowEngine:
             try:
                 from libtbx.langchain.agent.placement_checker import (
                     remove_existing_mr_results, mr_program_words,
-                    constraints_ask_for_mr, reads_picard_advice)
+                    constraints_ask_for_mr)
+                from libtbx.langchain.agent import mr_routing as _mrr
             except ImportError:
                 from agent.placement_checker import (
                     remove_existing_mr_results, mr_program_words,
-                    constraints_ask_for_mr, reads_picard_advice)
-            _picard_rules = reads_picard_advice(session_info)
+                    constraints_ask_for_mr)
+                from agent import mr_routing as _mrr
+            _picard_rules = _mrr.client_supports_picard(session_info)
             _advice_for_mr = remove_existing_mr_results(
                 _raw_advice, _picard_rules)
             _mr_kw = mr_program_words(_picard_rules) + (
@@ -763,15 +765,18 @@ class WorkflowEngine:
             # infer placement from refinement keywords alone.
             constraints = directives.get("constraints", [])
             # The picard rules of constraints_ask_for_mr apply to a client
-            # that can run picard (placement_checker.reads_picard_advice).
+            # that can run picard (mr_routing.client_supports_picard).
             try:
                 from libtbx.langchain.agent.placement_checker import (
-                    constraints_ask_for_mr, reads_picard_advice)
+                    constraints_ask_for_mr)
+                from libtbx.langchain.agent import mr_routing as _mrr
             except ImportError:
                 from agent.placement_checker import (
-                    constraints_ask_for_mr, reads_picard_advice)
+                    constraints_ask_for_mr)
+                from agent import mr_routing as _mrr
             if not constraints_ask_for_mr(
-                    constraints, reads_picard_advice(session_info)):
+                    constraints,
+                    _mrr.client_supports_picard(session_info)):
                 placement_keywords = [
                     "refine", "refinement", "ligandfit", "fit ligand",
                     "fit a ligand", "polder", "validate", "molprobity",

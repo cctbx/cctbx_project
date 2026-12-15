@@ -205,14 +205,14 @@ def phaser_settings_for_picard(settings):
   return out
 
 
-# "phaser" as a word, but not the names of the Voyager packages
-# (phaser_voyager, phaser-voyager, phasertng).
-_PHASER_WORD = re.compile(r"\bphaser\b(?![-_.]?(?:voyager|tng))", re.I)
-_PICARD_WORD = re.compile(r"\b(?:picard|voyager)\b", re.I)
-
-# Names of the two programs, as plain words (see _QUALIFIED).
+# Names of the two programs, as plain words (see _QUALIFIED): "phaser",
+# but not the names of the Voyager packages (phaser_voyager,
+# phaser-voyager, phasertng).  (File names such as "phaser.pdb" are
+# taken out of the advice before it is read: _without_file_names.)
 _PH = r"\bphaser\b(?![-_.]?(?:voyager|tng))"
 _PI = r"\b(?:picard|voyager)\b"
+_PHASER_WORD = re.compile(_PH, re.I)
+_PICARD_WORD = re.compile(_PI, re.I)
 # Words that may stand between a word against a program and the program:
 # "not the new fast picard implementation", "don't use the old Phaser
 # program".  Other words ("do not change Phaser settings", "without
@@ -268,6 +268,16 @@ def _prefers(first, second, window):
     + second, re.I)
 
 
+def _with_not_with(first, second):
+  """One program chosen with "with" and the other rejected directly
+  after it: "with phaser, not with picard", "with phaser rather than by
+  picard" (not "... picard.out", a file)."""
+  return re.compile(
+    r"\bwith\s+(?:the\s+)?" + first + r"\s*,?\s*(?:but\s+)?"
+    r"(?:not|rather\s+than|instead\s+of)\s+(?:with|by)\s+(?:the\s+)?"
+    + second + r"(?!\.\w)", re.I)
+
+
 # A negation that governs what follows it: "do not switch ...", "I do not
 # want to use ...".  It must end the text before the match, apart from
 # filler words, so "do not use picard and switch from picard to phaser"
@@ -299,16 +309,19 @@ def advice_windows():
 
   Returns
   -------
-  (int, int)
+  (int, int, int)
     negation_window_words: the most filler words between a word against
     a program and the program ("not the new fast picard": 3);
     preference_window_words: the most filler words between the first
-    program and "over" ("phaser program over picard": 1).  A missing
+    program and "over" ("phaser program over picard": 1);
+    choice_window_words: the most filler words, after "the", between a
+    choosing word and the program ("with the old Phaser": 1).  A missing
     value is 0 (adjacent words only).
   """
   r = _program_entry(PICARD).get("advice_routing") or {}
   return (int(r.get("negation_window_words") or 0),
-          int(r.get("preference_window_words") or 0))
+          int(r.get("preference_window_words") or 0),
+          int(r.get("choice_window_words") or 0))
 
 
 _PATTERNS = {}
@@ -316,14 +329,25 @@ _PATTERNS = {}
 
 def _patterns():
   """The advice patterns for the current word windows (built once per
-  pair of window sizes)."""
+  set of window sizes)."""
   key = advice_windows()
   if key not in _PATTERNS:
-    negation, preference = key
+    negation, preference, choice = key
     against = _against(negation)
+    wide = _CHOOSING + r"(?:" + _FILLER + r"\s+){0,%d}?" % choice
+    # (the name, or "program" after it, ends the request: "with the old
+    # Phaser model" and "the old Phaser and AlphaFold models" choose
+    # models, "the old Phaser program gave no solution" is an account)
+    named = r"(?:\s+(?:program|method|tool))?" + _REQUEST_END
     _PATTERNS[key] = {
+      "chosen_phaser": re.compile(_CHOOSING + _PH, re.I),
+      "chosen_picard": re.compile(_CHOOSING + _PI, re.I),
+      "chosen_phaser_wide": re.compile(wide + _PH + named, re.I),
+      "chosen_picard_wide": re.compile(wide + _PI + named, re.I),
       "against_picard": re.compile(against + _PI + "|" + _PI + _AFTER, re.I),
       "against_phaser": re.compile(against + _PH + "|" + _PH + _AFTER, re.I),
+      "with_phaser": _with_not_with(_PH, _PI),
+      "with_picard": _with_not_with(_PI, _PH),
       "prefer_phaser": _prefers(_PH, _PI, preference),
       "prefer_picard": _prefers(_PI, _PH, preference),
     }
@@ -332,11 +356,15 @@ def _patterns():
 
 # A program chosen by a verb: "use phaser", "please run the phaser
 # program", "solve it with phaser", "I prefer phaser" (not "we preferred
-# phaser before").  "phaser or picard" leaves the choice open.
+# phaser before").  With filler words before the name ("with the old
+# Phaser program"; _patterns adds them) it counts only when neither
+# program is chosen without them and the other program is not named
+# at all ("run the old Phaser, or the new picard" stays open); and
+# only where the phrase asks for the MR step (see _asked_for), with
+# the name, or "program" after it, ending the request.  "phaser or
+# picard" leaves the choice open.
 _CHOOSING = r"\b(?:use|run|try|choose|pick|select|want|with|using|" \
             r"prefers?)\s+(?:the\s+)?"
-_CHOSEN_PHASER = re.compile(_CHOOSING + _PH, re.I)
-_CHOSEN_PICARD = re.compile(_CHOOSING + _PI, re.I)
 # A program named as the MR program, when the other is not named: "MR:
 # phaser", "molecular replacement (Phaser)", "phaser for MR", "Phaser MR
 # then refine", "Phaser, please".  After "phaser MR" the clause ends or
@@ -351,6 +379,22 @@ _PAST_SENTENCE = re.compile(
   r"failed|fails|attempted|tried|did\s+not|was|were|has\s+been|"
   r"have\s+been|had|used\s+to)\b", re.I)
 _SENTENCE_END = re.compile(r"\.(?!\d)|[;!?\n]")   # (not the "." of 2.5)
+# The words of a sentence before a choice that make it a request for
+# the MR step: nothing, or "please do MR", "then solve the structure".
+_REQUEST_BEFORE = re.compile(
+  r"\s*(?:(?:please|then|now|next|and)\s*,?\s+)*"
+  r"(?P<verb>(?:do|run|solve|try|perform|carry\s+out)"
+  r"(?:\s+(?:the\s+|this\s+)?(?:" + _MR + r"|it|structure|phasing|"
+  r"search|step))?\s+)?$", re.I)
+# A choice that begins with its own verb, and the end of a request.
+_VERB_FIRST = re.compile(r"(?:use|run|try|choose|pick|select)\b", re.I)
+# ("the old phaser.out log" names a file: no "." with a letter after it)
+_REQUEST_END = (r"(?=\s*(?:$|\.(?!\w)|[;!]|,?\s*(?:and\s+)?then\b|"
+                r",?\s*please\b))")
+# Words against something, anywhere in the advice before a choice.
+_REJECTING_WORD = re.compile(
+  r"\b(?:not|never|no|without|avoid(?:ing)?|skip(?:ping)?|refrain|"
+  r"rather\s+than|instead\s+of|in\s+place\s+of)\b", re.I)
 
 
 def _named_as_mr(name):
@@ -367,15 +411,34 @@ _PHASER_AS_MR = _named_as_mr(_PH)
 _PICARD_AS_MR = _named_as_mr(_PI)
 
 
-def _asked_for(pattern, advice):
+def _asked_for(pattern, advice, request=False):
   """True when pattern matches in a sentence that has no word of
   _PAST_SENTENCE (a sentence ends at ".", ";", "!", "?" or a line end,
   not at the "." of a number; the "." of a full program name has been
-  taken out by _normalize_advice)."""
+  taken out by _normalize_advice).  request: the match must also ask
+  for the MR step: it begins its sentence with a verb ("Try the old
+  phaser"), or follows only words that do (_REQUEST_BEFORE: "Please do
+  MR with ...", "Solve the structure with ..."), not "use the model
+  generated with ..." or "With the old Phaser, I get ...".  And the
+  advice must have no question mark, and no word against anything
+  (_REJECTING_WORD) anywhere before the match: where a sentence ends
+  is not certain enough ("Do not repeat the old approach, i.e. run MR
+  with the old Phaser"; "Use the old Phaser? No, ...")."""
+  if request:
+    if "?" in advice:
+      return False
+    advice = advice.replace("\n", " ")   # (a line end ends no request)
   ends = [e.start() for e in _SENTENCE_END.finditer(advice)]
   for m in pattern.finditer(advice):
     start = max([e + 1 for e in ends if e < m.start()] or [0])
     end = min([e for e in ends if e >= m.end()] or [len(advice)])
+    if request:
+      before = _REQUEST_BEFORE.match(advice[start:m.start()])
+      if not before or not (before.group("verb") or
+                            _VERB_FIRST.match(m.group(0))):
+        continue
+      if _REJECTING_WORD.search(advice[:m.start()]):
+        continue
     if not _PAST_SENTENCE.search(advice[start:end]):
       return True
   return False
@@ -411,12 +474,42 @@ def strip_quotes(advice):
                 " ", advice)
 
 
+_FILE_NAMES = {}
+_PROGRAM_IN_NAME = re.compile(r"phaser|picard|voyager", re.I)
+
+
+def _without_file_names(advice):
+  """advice with the program names inside file names replaced by the
+  word "file" ("phaser.pdb" -> "file.pdb", "run/picard.1.log" ->
+  "run/file.1.log").  A file name is a run of letters, digits and
+  "_ . + ~ / \\ -" that ends in "." and one of file_name_extensions
+  (advice_routing in picard's programs.yaml entry), the extension
+  written as listed or in capitals ("Use Phaser.Log the results" has no
+  file name).  The rest of the text, other file names included, is
+  unchanged.  With no extensions listed nothing is replaced."""
+  r = _program_entry(PICARD).get("advice_routing") or {}
+  key = tuple(str(e).lstrip(".") for e in
+              (r.get("file_name_extensions") or []))
+  if not key:
+    return advice
+  if key not in _FILE_NAMES:
+    _FILE_NAMES[key] = re.compile(
+      r"[A-Za-z0-9_.+~/\\-]*\.(?:" + "|".join(
+        re.escape(e) for e in key + tuple(e.upper() for e in key)) +
+      r")(?![A-Za-z0-9])")
+  return _FILE_NAMES[key].sub(
+    lambda m: _PROGRAM_IN_NAME.sub("file", m.group(0)), advice)
+
+
 def _normalize_advice(advice):
-  """Plain words: curly apostrophes made straight, quotes around words
+  """Plain words: program names taken out of file names
+  (_without_file_names), curly apostrophes made straight, quotes
+  around words
   (double, or single at a word's edge; an apostrophe inside a word
   stays) and emphasis marks removed, contractions spelled out ("can't" -> "can not"), "used to use X" read
   as past, full program names shortened."""
   advice = advice.replace(u"\u2019", "'").replace(u"\u2018", "'")
+  advice = _without_file_names(advice)
   advice = re.sub(r"\bcan'?t\b|\bcannot\b", "can not", advice, flags=re.I)
   advice = re.sub(r"\bwon'?t\b", "will not", advice, flags=re.I)
   advice = re.sub(r"\b(do|does|did|must|should|could|would|is|are)n'?t\b",
@@ -430,6 +523,43 @@ def _normalize_advice(advice):
     advice = pattern.sub(word, advice)
   advice = NEGATED_REJECTION.sub("use", advice)
   return re.sub(r"[ \t]+", " ", advice)
+
+
+def _choice_without_additions(advice, pat):
+  """The choice read from normalized advice by the rules for
+  preferences, rejections, choosing words and the MR program named
+  (None: open)."""
+  if _unnegated(pat["prefer_picard"], advice):
+    return PICARD           # "prefer picard over phaser"
+  if _unnegated(pat["prefer_phaser"], advice):
+    return PHASER           # "replace picard with phaser"
+  if _negated(pat["prefer_phaser"], advice):
+    return PICARD           # "don't switch from picard to phaser"
+  if _negated(pat["prefer_picard"], advice):
+    return PHASER
+  if pat["against_phaser"].search(advice):
+    return PICARD           # "don't use phaser"
+  if pat["against_picard"].search(advice):
+    return PHASER           # "avoid picard", "phaser instead of picard"
+  # a program chosen by a verb, or named as the MR program in a
+  # sentence that is no account of an earlier run
+  phaser = bool(pat["chosen_phaser"].search(advice)) or \
+    _asked_for(_PHASER_AS_MR, advice)
+  picard = bool(pat["chosen_picard"].search(advice)) or \
+    _asked_for(_PICARD_AS_MR, advice)
+  if not _PHASER_WORD.search(advice):
+    return PICARD if picard else None   # "run picard at 2.5 A"
+  if _EITHER.search(advice):
+    return None             # "phaser or picard"
+  if not _PICARD_WORD.search(advice):
+    if phaser or _ONLY_PHASER.match(advice):
+      return PHASER         # "use phaser", "MR: phaser", the word "Phaser"
+    return None             # "phaser is too slow": a mention only
+  if phaser and not picard:
+    return PHASER           # "use phaser. picard failed before"
+  if picard and not phaser:
+    return PICARD           # "picard, please; phaser failed last time"
+  return None
 
 
 def advice_choice(advice):
@@ -450,36 +580,21 @@ def advice_choice(advice):
     return None
   advice = _normalize_advice(advice)
   pat = _patterns()
-  if _unnegated(pat["prefer_picard"], advice):
-    return PICARD           # "prefer picard over phaser"
-  if _unnegated(pat["prefer_phaser"], advice):
-    return PHASER           # "replace picard with phaser"
-  if _negated(pat["prefer_phaser"], advice):
-    return PICARD           # "don't switch from picard to phaser"
-  if _negated(pat["prefer_picard"], advice):
-    return PHASER
-  if pat["against_phaser"].search(advice):
-    return PICARD           # "don't use phaser"
-  if pat["against_picard"].search(advice):
-    return PHASER           # "avoid picard", "phaser instead of picard"
-  # a program chosen by a verb, or named as the MR program in a
-  # sentence that is no account of an earlier run
-  phaser = bool(_CHOSEN_PHASER.search(advice)) or \
-    _asked_for(_PHASER_AS_MR, advice)
-  picard = bool(_CHOSEN_PICARD.search(advice)) or \
-    _asked_for(_PICARD_AS_MR, advice)
-  if not _PHASER_WORD.search(advice):
-    return PICARD if picard else None   # "run picard at 2.5 A"
-  if _EITHER.search(advice):
-    return None             # "phaser or picard"
-  if not _PICARD_WORD.search(advice):
-    if phaser or _ONLY_PHASER.match(advice):
-      return PHASER         # "use phaser", "MR: phaser", the word "Phaser"
-    return None             # "phaser is too slow": a mention only
-  if phaser and not picard:
-    return PHASER           # "use phaser. picard failed before"
-  if picard and not phaser:
-    return PICARD           # "picard, please; phaser failed last time"
+  choice = _choice_without_additions(advice, pat)
+  if choice is not None:
+    return choice
+  # Two more readings, only where the rules above leave the choice
+  # open, and only in a sentence that asks for the step (_asked_for).
+  if _asked_for(pat["with_phaser"], advice, True):
+    return PHASER           # "do MR with phaser, not with picard"
+  if _asked_for(pat["with_picard"], advice, True):
+    return PICARD
+  if _PHASER_WORD.search(advice) and _PICARD_WORD.search(advice):
+    return None             # (filler words: the other is not named)
+  if _asked_for(pat["chosen_phaser_wide"], advice, True):
+    return PHASER           # "do MR with the old Phaser program"
+  if _asked_for(pat["chosen_picard_wide"], advice, True):
+    return PICARD
   return None
 
 

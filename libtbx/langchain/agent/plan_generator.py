@@ -81,7 +81,7 @@ def generate_plan(data_characteristics=None,
     cycle_number: int, current cycle.
     client_capabilities: list of str or None, the capabilities the
       client declares (contract.py); with "voyager_mr" the advice is
-      read with the picard rules (placement_checker.reads_picard_advice).
+      read with the picard rules (mr_routing.client_supports_picard).
       None: as for a client that declares nothing.
 
   Returns:
@@ -411,14 +411,16 @@ def _build_context(data_characteristics=None,
   try:
     from libtbx.langchain.agent.placement_checker import (
       constraints_ask_for_mr, remove_existing_mr_results,
-      mr_program_words, reads_picard_advice)
+      mr_program_words)
+    from libtbx.langchain.agent import mr_routing
   except ImportError:
     from agent.placement_checker import (
       constraints_ask_for_mr, remove_existing_mr_results,
-      mr_program_words, reads_picard_advice)
+      mr_program_words)
+    from agent import mr_routing
   # The picard rules (as in workflow_engine) for a client that can run
   # picard; any other client gets the reading it had before.
-  _picard_rules = reads_picard_advice(
+  _picard_rules = mr_routing.client_supports_picard(
     {"client_capabilities": list(client_capabilities or [])})
   _mr_keywords = mr_program_words(_picard_rules) + (
     "molecular replacement", "phaser", "solve",

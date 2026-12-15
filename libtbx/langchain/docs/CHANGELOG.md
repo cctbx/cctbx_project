@@ -41,20 +41,23 @@ client gets Phaser and one sequence file, as before.
   directive, explicit-program and plan-stage injection), to a
   directive's `after_program`, and again in BUILD on the chosen
   program.  Phaser is kept when the client lacks the capability, when
-  the user asks for Phaser (explicit program, `prefer_programs`,
-  advice that chooses Phaser) or skips picard, or when
-  `routing_enabled` in picard's `programs.yaml` entry (the rollback
-  switch) is false or missing.  Advice chooses Phaser with a choosing
-  word before the name ("use", "run", "with", "using", ...;
-  `mr_routing._CHOSEN_PHASER`) or with the name alone; a mention such as
-  "Phaser is too slow" chooses nothing.  A setting given only for
-  Phaser (one picard does not take) also asks for Phaser, unless the
-  user named picard (explicit program, or `prefer_programs`): then
-  picard runs and settings it does not take are left out of its command
-  (`strict_strategy_flags`).
+  the user asks for Phaser (explicit program, `prefer_programs` that
+  names Phaser and not picard, advice that chooses Phaser) or skips
+  picard, or when `routing_enabled` in picard's `programs.yaml` entry
+  (the rollback switch) is false or missing.  Advice chooses Phaser
+  with a choosing word before the name ("use", "run", "with", "using",
+  ...; the `chosen_phaser` pattern of `mr_routing._patterns`) or with
+  the name alone; a mention such as "Phaser is too slow" chooses
+  nothing.  A setting given only for Phaser (one picard does not take)
+  also asks for Phaser, unless the user named picard (explicit program,
+  `prefer_programs` that names picard and not Phaser, or picard chosen
+  in the advice): then picard runs and settings it does not take are
+  left out of its command (`strict_strategy_flags`).  A
+  `prefer_programs` that names both is no choice (see "Choice between
+  the MR programs" below).
 - Old clients send no capabilities and get Phaser, as before.  Their
   advice and constraints are also read as before
-  (`placement_checker.reads_picard_advice`): the picard rules below
+  (`mr_routing.client_supports_picard`): the picard rules below
   (picard and Voyager as MR words, phrases naming an MR result already
   obtained) apply in the workflow engine and in the plan generator
   (`generate_plan(client_capabilities=...)`, which the phenix client
@@ -300,6 +303,31 @@ No solution is a failed step.
   replacement (Phaser)", "Phaser, please".  "Phaser is too slow for
   MR", "we preferred Phaser before" and a sentence about an earlier run
   ("the previous molecular replacement (Phaser) failed") stay mentions.
+- Two more readings of the advice, used only where the rules above
+  leave the choice open, and only when the phrase begins its sentence
+  with a verb ("try the old phaser") or follows words that ask for the
+  MR step ("please do MR", "solve the structure"), in a sentence with
+  no word of an earlier run, and only in advice that has no question
+  mark and, before the phrase, no word against anything ("not",
+  "never", "no", "without", "avoid", "skip", "rather than", "instead
+  of").  (1) "With
+  phaser, not with picard" and "with Phaser rather than with picard"
+  choose Phaser, and the reverse picard: the rejected name follows the
+  chosen one directly.  (2) A program is chosen with filler words
+  between the choosing word and its name ("do MR with the old Phaser
+  program"; `choice_window_words`, 2, in picard's `advice_routing`),
+  when the other program is not named and the name, or "program"
+  after it, ends the request ("the old Phaser model" is a model).
+- A program name inside a file name is not the program: "use
+  phaser.pdb as the search model" chooses nothing.  A file name ends in
+  one of `file_name_extensions` (picard's `advice_routing`), written as
+  listed or in capitals.
+- Known limits of wording.  A terse account of an earlier run that
+  names Phaser next to "molecular replacement" and has no word of the
+  past ("Molecular replacement (Phaser), no solution found; try the
+  faster method") is read as a request for Phaser.  "Do not skip
+  refinement" with a scope phrase the agent does not know ("end the job
+  there") sets no stop after refinement; "stop after refinement" does.
 - A sequence file the user chose (`file_preferences`) is the one used:
   the `merge_sequence_files` expansion adds no other file to it.
 - Two versions of the same sequence are not added up

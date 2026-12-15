@@ -319,32 +319,6 @@ MR_FIRST_REBUILD_WORDS = ("autobuild",)
 MR_PROGRAM_WORDS = ("picard", "voyager")
 
 
-def reads_picard_advice(session_info):
-    """
-    Say whether advice and constraints are read with the picard rules.
-
-    The rules added with Voyager picard (picard and voyager as MR words,
-    phrases naming an MR result already obtained) apply to a client that
-    declared the voyager_mr capability.  For any other client the
-    workflow engine reads advice as it did before.  (Directive extraction
-    does not know the client and uses the picard rules for every client.)
-
-    Parameters
-    ----------
-    session_info : dict or None
-        The request's session_info; reads "client_capabilities".
-
-    Returns
-    -------
-    bool
-    """
-    try:
-        from libtbx.langchain.agent import mr_routing
-    except ImportError:
-        from agent import mr_routing
-    return mr_routing.client_supports_picard(session_info)
-
-
 def mr_program_words(picard_rules=True):
     """
     The MR program words that count for a client.
@@ -352,7 +326,7 @@ def mr_program_words(picard_rules=True):
     Parameters
     ----------
     picard_rules : bool
-        False (see reads_picard_advice): the picard rules are off.
+        False (see mr_routing.client_supports_picard): the picard rules are off.
 
     Returns
     -------
@@ -437,7 +411,7 @@ def remove_existing_mr_results(text, picard_rules=True):
     text : str
         Advice or constraint text, any case.
     picard_rules : bool
-        False (see reads_picard_advice): nothing is removed.
+        False (see mr_routing.client_supports_picard): nothing is removed.
 
     Returns
     -------
@@ -472,7 +446,7 @@ def constraints_ask_for_mr(constraints, picard_rules=True,
     constraints : list of str
         The "constraints" of the directives (other items are ignored).
     picard_rules : bool
-        False (see reads_picard_advice): MR results are not removed, the
+        False (see mr_routing.client_supports_picard): MR results are not removed, the
         words of MR_PROGRAM_WORDS do not count, and "mr" counts only
         between spaces (as before picard).
     rebuild_words : bool

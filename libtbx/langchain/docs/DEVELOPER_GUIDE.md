@@ -1817,6 +1817,8 @@ All done flags are defined in programs.yaml under `done_tracking.flag`. Common f
 | `process_predicted_done` | process_predicted_model succeeds | cryo-EM workflow |
 | `phaser_done` | phaser completes MR | X-ray workflow |
 | `phaser_count` | Count of successful phaser runs | Internal tracking |
+| `picard_done` | Voyager picard completes MR | X-ray workflow |
+| `mr_done` | Either MR program has completed (`phaser_done` or `picard_done`; set in `build_context`) | X-ray workflow (`not_done: mr`) |
 | `dock_done` | dock_in_map completes | cryo-EM workflow |
 | `autobuild_done` | autobuild succeeds | X-ray workflow |
 | `autobuild_denmod_done` | autobuild maps_only completes | X-ray workflow (before ligandfit) |
