@@ -3162,7 +3162,7 @@ class array(set):
     assert self.binner() is not None
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       array_sel = self.select(sel)
       d_max_bin, d_min_bin = self.binner().bin_d_range(i_bin)
       results.append(array_sel.anomalous_completeness(
@@ -3223,7 +3223,7 @@ class array(set):
       return math.sqrt(2 * mean_sq_diff / mean_sum_sq)
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).anomalous_signal())
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
 
@@ -3335,7 +3335,7 @@ class array(set):
         return return_fail
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).measurability(cutoff=cutoff,
                                                     return_fail=return_fail))
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
@@ -3387,7 +3387,7 @@ class array(set):
       return flex.mean_sq(self.data()) / mean_data_sq
     result = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       result.append(self.select(sel).second_moment())
     return binned_data(binner=self.binner(), data=result, data_fmt="%7.4f")
 
@@ -3407,7 +3407,7 @@ class array(set):
       return mean_data
     result = []
     for i_bin in obs.binner().range_all():
-      sel = obs.binner().selection(i_bin)
+      sel = obs.binner().array_indices(i_bin)
       result.append(obs.select(sel).wilson_plot())
     return binned_data(binner=obs.binner(), data=result, data_fmt="%7.4f")
 
@@ -3432,7 +3432,7 @@ class array(set):
         return 0
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).i_over_sig_i(return_fail=return_fail) )
 
     return binned_data(binner=self.binner(),
@@ -3460,7 +3460,7 @@ class array(set):
         return return_fail
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).mean_of_intensity_divided_by_epsilon(
         return_fail=return_fail) )
     return binned_data(binner=self.binner(),
@@ -3480,7 +3480,7 @@ class array(set):
 
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).mean_of_squared_sigma_divided_by_epsilon(
         return_fail=return_fail) )
     return binned_data(binner=self.binner(),
@@ -3613,7 +3613,7 @@ class array(set):
         return flex.sum(flex.abs(o - c)) / flex.sum(o)
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).r1_factor(
         other.select(sel), scale_factor, assume_index_matching))
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
@@ -3804,7 +3804,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       data.append(self.select(sel).mean(
         use_multiplicities=use_multiplicities,
         squared=squared,
@@ -3886,7 +3886,7 @@ class array(set):
     max_n = 0
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       data_sel = self.data().select(sel)
       n = data_sel.count(data_value_to_count)
       if (count_not_equal): n = data_sel.size() - n
@@ -3970,7 +3970,7 @@ class array(set):
     epsilons = self.epsilons().data().as_double()
     mean_f_sq_over_epsilon = flex.double()
     for i_bin in self.binner().range_used():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       sel_f_sq = flex.pow2(self.data().select(sel))
       if (sel_f_sq.size() > 0):
         sel_epsilons = epsilons.select(sel)
@@ -4002,7 +4002,7 @@ class array(set):
     epsilons = self.epsilons().data().as_double()
     mean_f_sq_over_epsilon = flex.double()
     for i_bin in self.binner().range_used():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       sel_f_sq = self.data().select(sel)
       if (sel_f_sq.size() > 0):
         sel_epsilons = epsilons.select(sel)
@@ -4327,7 +4327,7 @@ class array(set):
     lhs.use_binning_of(self)
     data = []
     for i_bin in self.binner().range_all():
-      sel = lhs.binner().selection(i_bin)
+      sel = lhs.binner().array_indices(i_bin)
       correlation = flex.linear_correlation(
         lhs.data().select(sel),
         other.data().select(sel))
@@ -5304,7 +5304,7 @@ class array(set):
              / flex.sum(weights * flex.pow2(calc))
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       weights_sel = None
       if weights is not None:
         weights_sel = weights.select(sel)
@@ -5608,7 +5608,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       bin_array = self.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
@@ -5652,7 +5652,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       bin_array = self.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
@@ -5697,7 +5697,7 @@ class array(set):
     tmp_array.use_binning_of(other=self)
     data = []
     for i_bin in tmp_array.binner().range_all():
-      sel = tmp_array.binner().selection(i_bin)
+      sel = tmp_array.binner().array_indices(i_bin)
       bin_array = tmp_array.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
