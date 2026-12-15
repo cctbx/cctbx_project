@@ -2855,15 +2855,16 @@ class Optimizer(object):
     return metals
 
   def _RingNitrogenIon(self, nitro, nitroPos):
-    """The positive ion at the ionic-bond distance from a His ring Nitrogen at
-    nitroPos (the two van der Waals radii, from 0.55 A less to 0.25 A more).
+    """The positive ion, none below minOccupancy, at the ionic-bond distance
+    from a His ring Nitrogen at nitroPos (the two van der Waals radii, from
+    0.55 A less to 0.25 A more).
     :return: the ion, or None.
     """
     myRad = self._extraAtomInfo.getMappingFor(nitro).vdwRadius
     minDist = myRad
     maxDist = 0.25 + myRad + self._maximumVDWRadius
     for n in self._spatialQuery.neighbors(nitroPos, minDist, maxDist):
-      if n.element_is_positive_ion():
+      if n.element_is_positive_ion() and n.occ >= self._minOccupancy:
         dist = (Helpers.rvec3(nitroPos) - Helpers.rvec3(n.xyz)).length()
         expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
         self._infoString += _VerboseCheck(self._verbosity, 5,'Checking His ring N at '+str(nitroPos)+

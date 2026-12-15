@@ -507,7 +507,8 @@ def test_1t69_his_without_mover():
   '''His A 180, with no Mover (HE1 not placed), loses HD1 to the ion
   lock-down and keeps HE2, with flips off (the default) and on. With
   approach=optimize and HD1 its one ring H, it keeps HD1, and says so; with a
-  Cu also on NE2 (both ring N on ions) it loses HD1. Without ND1 and with the
+  Cu also on NE2 (both ring N on ions) it loses HD1. A Cu at occupancy 0 there
+  does not count: HD1 stays, and with approach=add HE2. Without ND1 and with the
   Zn on NE2, it keeps HE2, with flips off and on. Split into altlocs A and B
   with the Zn in A only, reconcile_his_charges=True keeps the two charges for
   A's ion lock'''
@@ -536,6 +537,17 @@ def test_1t69_his_without_mover():
   distances, description, model = ring_h('tst_reduce2_metal_his_1t69_two_ions',
     two_ions, 'A', '180', 'ZN', ['approach=optimize'])
   assert ring_nh(distances) == [], distances
+  cu0 = cu.replace('  1.00 50.00', '  0.00 50.00')
+  assert cu0 != cu
+  distances, description, model = ring_h('tst_reduce2_metal_his_1t69_cu0',
+    hd1_only.replace('END\n', cu0 + 'END\n'), 'A', '180', 'ZN',
+    ['approach=optimize'])
+  assert ring_nh(distances) == ['HD1'], distances
+  pdb_cu0 = pdb_1t69.replace('END\n', cu0 + 'END\n')
+  assert pdb_cu0 != pdb_1t69
+  distances, description, model = ring_h('tst_reduce2_metal_his_1t69_cu0_add',
+    pdb_cu0, 'A', '180', 'ZN')
+  assert ring_nh(distances) == ['HE2'], distances
   nd1 = [l for l in pdb_1t69.splitlines(True) if ' ND1 HIS A 180' in l]
   zn = [l for l in pdb_1t69.splitlines(True) if 'ZN A 378' in l]
   assert len(nd1) == 1 and len(zn) == 1, (nd1, zn)
