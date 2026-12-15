@@ -251,15 +251,17 @@ def any_file(file_name,
 
 def is_blank_file(file_name):
   """
-  Tell if a file is empty or has white space only.
+  Tell if a file is empty or holds only ASCII white space.
 
   Parameters
   ----------
   file_name : str
+      Path of the file to check.
 
   Returns
   -------
   bool
+      True if the file holds no other bytes.
 
   Raises
   ------
@@ -582,7 +584,7 @@ class any_file_input(object):
     self._file_type = "ncs"
 
   def try_all_types(self):
-    # a blank file has no type: several readers accept one (CIF, PHIL, text)
+    # a blank file has no type: several readers accept one (CIF, text)
     try :
       if is_blank_file(self.file_name):
         return
