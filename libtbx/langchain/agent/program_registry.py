@@ -447,8 +447,8 @@ class ProgramRegistry:
         Get the strategy flag that a dotted PHIL path stands for.
 
         LLMs sometimes write the PHIL path (e.g.
-        "refinement.input.experimental_phases.use") instead of the
-        flag name ("ignore_experimental_phases").
+        "xray_data.r_free_flags.generate") instead of the flag name
+        ("generate_rfree_flags").
 
         Parameters
         ----------
@@ -460,9 +460,10 @@ class ProgramRegistry:
         Returns
         -------
         str or None
-            The first flag whose path is the key, ends with it, or is its
-            end; None for a key without a dot, a key that is a flag name,
-            or a key that matches no flag.
+            The first flag whose path is the key, ends with "." + key,
+            or is the end of the key after a dot; None for a key without
+            a dot, a key that is a flag name, or a key that matches no
+            flag.
         """
         strategy_defs = self.get_strategy_flags(program_name)
         if '.' not in key or key in strategy_defs:
@@ -693,9 +694,9 @@ class ProgramRegistry:
             # Pre-pass: resolve dotted PHIL paths to
             # strategy flag names. LLMs sometimes use
             # raw PHIL paths (e.g.
-            # "refinement.input.experimental_phases.use")
+            # "xray_data.r_free_flags.generate")
             # instead of the flag name
-            # ("ignore_experimental_phases").
+            # ("generate_rfree_flags").
             resolved_renames = {}
             for key in list(strategy.keys()):
                 sf_name = self.strategy_flag_for_dotted_key(

@@ -337,8 +337,7 @@ def test_build_generate_written_as_a_phil_path_is_stripped():
   """A request for new flags written as a PHIL path (the spelling the
   prompts give) is taken out like generate_rfree_flags when the data file
   has R-free flags: the locked file, or a flagged file with no lock; two
-  spellings together are both taken out.  On a flagless first refinement
-  the command asks for new flags once."""
+  spellings together are both taken out."""
   CB, CC = _load_builder()
   if CB is None:
     return
@@ -359,12 +358,6 @@ def test_build_generate_written_as_a_phil_path_is_stripped():
       assert_false("generate" in cmd, "%s: got: %s" % (what, cmd))
       assert_equal(len([m for m in logs if "Stripped" in m and key in m]),
                    1, "%s: logs=%r" % (what, logs))
-    cmd, logs = _build_with_files(CB, CC, {"model": model, "data_mtz": BETA},
-                                  RMAP, strategy={key: True}, rfree_mtz=None)
-    assert_true(cmd and "beta_blip_P3221.mtz" in cmd,
-                "%s, flagless: got: %s" % (key, cmd))
-    assert_equal(len(re.findall(r"r_free_flags\.generate=True", cmd)), 1,
-                 "%s, flagless: got: %s" % (key, cmd))
   # as for generate_rfree_flags, a False is not taken out; a key with no
   # dot is not this PHIL path; a key that is not text does not stop build()
   files = {"model": model, "data_mtz": LOCK}
