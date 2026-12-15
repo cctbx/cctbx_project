@@ -2908,6 +2908,16 @@ class CommandBuilder:
           del strategy["generate_rfree_flags"]
           self._log(context,
               "BUILD: Stripped generate_rfree_flags (%s)" % _why)
+        # The same request written as a PHIL path (the spelling the prompts
+        # give, xray_data.r_free_flags.generate) becomes generate_rfree_flags
+        # only later, in program_registry.build_command; take it out here
+        # too, with the registry's own matching.
+        for _key in list(strategy):
+          if (isinstance(_key, str) and strategy.get(_key)
+              and self._registry.strategy_flag_for_dotted_key(program, _key)
+              == "generate_rfree_flags"):
+            self._log(context, "BUILD: Stripped %s=%s (%s)"
+                      % (_key, strategy.pop(_key), _why))
       else:
         # rfree_state is False (confirmed no flags) OR None (undetermined, and
         # nothing locked): this is a first refinement that needs a test set, so

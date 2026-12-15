@@ -230,6 +230,9 @@ class _StubRegistry(object):
     def get_program(self, program):
         return None
 
+    def strategy_flag_for_dotted_key(self, program, key):
+        return None
+
 
 def _make_builder_with_stub_registry():
     """Build a CommandBuilder with a stub registry for unit testing."""
