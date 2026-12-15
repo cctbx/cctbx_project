@@ -149,11 +149,13 @@ class filter_intensities_by_sigma(object):
   note that ctruncate and cctbx.french_wilson (any others?) do their own
   filtering, e.g. discarding I < -4*sigma in cctbx.french_wilson.
   """
-  def __init__(self, array, sigma_filtering=Auto, use_internal_variance=True):
+  def __init__(self, array, sigma_filtering=Auto, use_internal_variance=True,
+      presorted=False):
     sigma_filtering = get_filtering_convention(array, sigma_filtering)
     assert (sigma_filtering in ["scala","scalepack","xds", None])
     self.n_rejected_before_merge = self.n_rejected_after_merge = 0
-    merge = array.merge_equivalents(use_internal_variance=use_internal_variance)
+    merge = array.merge_equivalents(use_internal_variance=use_internal_variance,
+      presorted=presorted)
     array_merged = merge.array()
     reject_sel = None
     self.observed_criterion_sigma_I = None
@@ -165,7 +167,7 @@ class filter_intensities_by_sigma(object):
       array = array.delete_indices(other=bad_data)
       # and merge again...
       merge = array.merge_equivalents(
-        use_internal_variance=use_internal_variance)
+        use_internal_variance=use_internal_variance, presorted=presorted)
       array_merged = merge.array()
     elif (sigma_filtering == "scalepack"):
       self.observed_criterion_sigma_I = -3
@@ -173,7 +175,7 @@ class filter_intensities_by_sigma(object):
       self.n_rejected_before_merge = reject_sel.count(True)
       array = array.select(~reject_sel)
       merge = array.merge_equivalents(
-        use_internal_variance=use_internal_variance)
+        use_internal_variance=use_internal_variance, presorted=presorted)
       array_merged = merge.array()
     elif (sigma_filtering == "scala") or (sigma_filtering is None):
       pass
@@ -217,20 +219,26 @@ class merging_stats(object):
     array = array.select(positive_sel)
     # calculate CC(anom) first, because the default behavior is to switch to
     # non-anomalous data for the rest of the analyses
-    self.cc_anom, n_anom_pairs = array.half_dataset_anomalous_correlation(
-      return_n_pairs=True)
+    anom_sorted = array.customized_copy(anomalous_flag=True).map_to_asu()
+    anom_sorted = anom_sorted.sort("packed_indices")
+    self.cc_anom, n_anom_pairs = anom_sorted.half_dataset_anomalous_correlation(
+      return_n_pairs=True, presorted=True)
     self.cc_anom_significance = None
     self.cc_anom_critical_value = None
     try:
-      self.r_anom = array.r_anom()
+      self.r_anom = anom_sorted.r_anom(presorted=True)
     except AssertionError:
       self.r_anom = None
-    array = array.customized_copy(anomalous_flag=anomalous).map_to_asu()
-    array = array.sort("packed_indices")
+    if anomalous:
+      array = anom_sorted
+    else:
+      array = array.customized_copy(anomalous_flag=False).map_to_asu()
+      array = array.sort("packed_indices")
     filter = filter_intensities_by_sigma(
       array=array,
       sigma_filtering=sigma_filtering,
-      use_internal_variance=use_internal_variance)
+      use_internal_variance=use_internal_variance,
+      presorted=True)
     if (d_max_min is None):
       d_max_min = array.d_max_min()
     self.d_max, self.d_min = d_max_min
@@ -314,7 +322,7 @@ class merging_stats(object):
       self.cc_one_half, self.cc_one_half_n_refl = cctbx.miller.compute_cc_one_half(
         unmerged=array, return_n_refl=True)
       self.cc_one_half_sigma_tau, self.cc_one_half_sigma_tau_n_refl = \
-        array.cc_one_half_sigma_tau(return_n_refl=True)
+        array.cc_one_half_sigma_tau(return_n_refl=True, presorted=True)
       if cc_one_half_significance_level is not None:
         def compute_cc_significance(r, n, p):
           # https://en.wikipedia.org/wiki/Pearson_product-moment_correlation_coefficient#Testing_using_Student.27s_t-distribution
