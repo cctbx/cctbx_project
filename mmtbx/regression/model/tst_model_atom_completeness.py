@@ -1,8 +1,10 @@
 from __future__ import absolute_import, division, print_function
 import mmtbx.model
 import iotbx.pdb
+import iotbx.cif
 from libtbx.utils import null_out
 from libtbx import group_args
+from scitbx.array_family import flex
 import pickle
 
 # Gln-Asn-Tyr, no H
@@ -161,6 +163,62 @@ ATOM    143  SG  CYS A  19       2.656  12.865   7.627  1.00  6.08           S
 ATOM    144  OXT CYS A  19      -2.050  12.848   7.203  1.00  5.65           O
 """
 
+# Ethanol, restraints without the column _chem_comp_atom.type_symbol
+ethanol_cif = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+EOH EOH ethanol non-polymer 9 3 .
+data_comp_EOH
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_energy
+_chem_comp_atom.partial_charge
+EOH C1 CH2 0
+EOH C2 CH3 0
+EOH O OH1 0
+EOH H11 HCH2 0
+EOH H12 HCH2 0
+EOH H21 HCH3 0
+EOH H22 HCH3 0
+EOH H23 HCH3 0
+EOH HO HOH1 0
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+EOH C1 C2 single 1.51 0.02
+EOH C1 O single 1.43 0.02
+EOH C1 H11 single 0.97 0.02
+EOH C1 H12 single 0.97 0.02
+EOH C2 H21 single 0.97 0.02
+EOH C2 H22 single 0.97 0.02
+EOH C2 H23 single 0.97 0.02
+EOH O HO single 0.84 0.02
+"""
+
+# The same ethanol without O and HO
+ethanol_no_oh = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+HETATM    1  C1  EOH A   1      10.000  10.000  10.000  1.00 10.00           C
+HETATM    2  C2  EOH A   1      11.510  10.000  10.000  1.00 10.00           C
+HETATM    3  H11 EOH A   1       9.670  10.910  10.000  1.00 10.00           H
+HETATM    4  H12 EOH A   1       9.670   9.550  10.790  1.00 10.00           H
+HETATM    5  H21 EOH A   1      11.840  10.910  10.000  1.00 10.00           H
+HETATM    6  H22 EOH A   1      11.840   9.550  10.790  1.00 10.00           H
+HETATM    7  H23 EOH A   1      11.840   9.550   9.210  1.00 10.00           H
+"""
+
 def get_model(pdb_str):
   pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
   return mmtbx.model.manager(model_input=pdb_inp, log=null_out())
@@ -281,6 +339,109 @@ def exercise_hydrogens():
       a.set_xyz([a.xyz[0]+10, a.xyz[1], a.xyz[2]])
   assert m.missing_atoms_by_residue(include_hydrogens=True) == {
     " CYS A   2 ": ["HG"], " CYS A  14 ": ["HG"]}
+  # water next to SG is not a bond: HG is needed (CYS 14 removed, a water O
+  # 2.3 A from SG of CYS 2)
+  lines = [l for l in cys_his_cys_h.splitlines() if l[22:26].strip() != "14"]
+  lines.append("HETATM   41  O   HOH A 102      "
+    "18.360   9.307  20.297  1.00  0.00           O")
+  m = get_model("\n".join(lines) + "\n")
+  missing = m.missing_atoms_by_residue(include_hydrogens=True)
+  assert missing == {" CYS A   2 ": ["HG"]}, missing
+  # any other atom there still is, linked or not: HG is not needed
+  lines[-1] = ("HETATM   41 FE    FE A 102      "
+    "18.360   9.307  20.297  1.00  0.00          FE")
+  m = get_model("\n".join(lines) + "\n")
+  missing = m.missing_atoms_by_residue(include_hydrogens=True)
+  assert missing == {}, missing
+
+def exercise_has_all_hydrogens():
+  """
+  has_all_hydrogens() is False if a residue lacks an H that can be placed: in
+  a residue lacking non-H atoms these are the H of the atoms that are there
+  with at least two of their non-H neighbours (all, if they have fewer).
+  """
+  # SG-SG bonded CYS without HG, water without H
+  m = get_model(cys_his_cys_h)
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # one H missing
+  m = get_model(remove(cys_his_cys_h, "HIS", ["HA"]))
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # side chain truncated after CB: its H, and those of CB, cannot be placed
+  side_chain = ["CG", "ND1", "CD2", "CE1", "NE2", "HD1", "HD2", "HE1", "HE2"]
+  for cb_h in [[], ["HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + cb_h))
+    assert m.has_all_hydrogens(), (cb_h, m.missing_atoms_by_residue(
+      include_hydrogens=True))
+  # but H of N and of CA can: without them, or without any H, it is False
+  for more in [["H"], ["HA"], ["H", "HA", "HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + more))
+    assert not m.has_all_hydrogens(), (more, m.missing_atoms_by_residue(
+      include_hydrogens=True))
+  # cut back to the backbone: HA can still be placed
+  backbone_only = side_chain + ["CB", "HB2", "HB3"]
+  m = get_model(remove(cys_his_cys_h, "HIS", backbone_only))
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  m = get_model(remove(cys_his_cys_h, "HIS", backbone_only + ["HA"]))
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # an H whose parent atom is missing (HD2 of CD2) is not required
+  m = get_model(remove(cys_his_cys_h, "HIS", ["CD2", "HD2"]))
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # restraints without _chem_comp_atom.type_symbol: no error
+  cif_object = iotbx.cif.reader(input_string = ethanol_cif).model()
+  m = mmtbx.model.manager(
+    model_input       = iotbx.pdb.input(source_info=None, lines=ethanol_no_oh),
+    restraint_objects = [("ethanol.cif", cif_object)],
+    log               = null_out())
+  assert " EOH A   1 " in m.missing_atoms_by_residue()
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+
+def exercise_has_all_hydrogens_kept():
+  """
+  The answer of has_all_hydrogens() is kept, also by models made with
+  select(), while the atoms other than water are the same: it is not worked
+  out again. A change of other atoms is noticed.
+  """
+  def worked_out_again(*args, **kwds):
+    raise RuntimeError("has_all_hydrogens() worked out again")
+  # one more water, in a chain of its own
+  water_s = "HETATM   41  O   HOH S 201       " \
+    "9.000   5.000   5.000  1.00  0.00           O\n"
+  for pdb_str, expected in [(cys_his_cys_h, True),
+                            (remove(cys_his_cys_h, "HIS", ["HA"]), False)]:
+    m = get_model(pdb_str + water_s)
+    assert m.has_all_hydrogens() is expected
+    n_atoms = m.size()
+    water = m.selection("water")
+    assert water.count(True) == 2, water.count(True)
+    # a copy, and the model without its water
+    for selection in [flex.bool(n_atoms, True), ~water]:
+      m2 = m.select(selection)
+      m2.missing_atoms_by_residue = worked_out_again
+      assert m2.has_all_hydrogens() is expected
+    # atoms of water removed in place
+    for atom in m.get_hierarchy().atoms():
+      if(atom.parent().resname == "HOH"):
+        atom.parent().remove_atom(atom)
+    assert m.get_hierarchy().atoms_size() == n_atoms - 2
+    m.missing_atoms_by_residue = worked_out_again
+    assert m.has_all_hydrogens() is expected
+  # an H of another residue removed: with select(), and in place
+  m = get_model(cys_his_cys_h)
+  assert m.has_all_hydrogens()
+  m2 = m.select(~m.selection("resname HIS and name HB2"))
+  assert not m2.has_all_hydrogens(), m2.missing_atoms_by_residue(
+    include_hydrogens=True)
+  for atom in m.get_hierarchy().atoms():
+    if(atom.parent().resname == "HIS" and atom.name.strip() == "HB2"):
+      atom.parent().remove_atom(atom)
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
 
 def exercise_current_hierarchy_used():
   m = get_model(tripeptide)
@@ -498,6 +659,8 @@ def run():
   exercise_plain_residue_in_altloc_chain()
   exercise_complete_altlocs()
   exercise_hydrogens()
+  exercise_has_all_hydrogens()
+  exercise_has_all_hydrogens_kept()
   exercise_current_hierarchy_used()
   exercise_get_missing_atoms_not_stale()
   exercise_cache()

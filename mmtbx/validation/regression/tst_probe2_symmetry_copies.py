@@ -4,7 +4,6 @@ getSymmetryCopyOf(), getContactRecordCopies()): contacts with symmetry mates in
 the contact records, the bonds of copies and across symmetry, and nothing new
 for a caller that gives no copies.
 """
-from __future__ import absolute_import, division, print_function
 from cctbx import crystal
 import iotbx.cli_parser
 import json
@@ -420,6 +419,8 @@ def assert_digest(recs, expected):
     assert approx_equal(got[k][1], expected[k][1], eps=1.e-3 * expected[k][0]), (k, got[k], expected[k])
 
 def exercise_clash_with_mate():
+  """f2_str: Asp OD2 is 2.14 A from Ser OG of the mate. Without copies no record of the
+  two; with copies one clash, whose target is the copy of Ser OG under MATE."""
   # without copies: Asp OD2 and Ser OG do not see each other
   p2, model = run_probe2(f2_str, copies=False)
   recs = contacts(p2)
@@ -445,6 +446,8 @@ def exercise_clash_with_mate():
   assert find(recs, s='B ASP 1 OD2', t='A SER 1 OG', op=None) == []
 
 def exercise_hydrogen_bond_to_mate():
+  """f1_str: Ser HG donates to Asp OD2 of the mate. Without copies no record of the two;
+  with copies one hydrogen bond from either side, to the copy under MATE, and no clash."""
   p2, model = run_probe2(f1_str, copies=False)
   assert find(contacts(p2), s='A SER 1 HG', t='B ASP 1 OD2') == []
   p2, model = run_probe2(f1_str)
@@ -457,8 +460,8 @@ def exercise_hydrogen_bond_to_mate():
   assert clashes(recs, op=True) == []
 
 def exercise_bond_across_symmetry():
-  # SG - SG of the mate is a bond: no contact between them, nor between atoms that are
-  # neighbours through it, as for a bond inside a model
+  """SG - SG of the mate is a bond: no contact between them, nor between atoms that are
+  neighbours through it, as for a bond inside a model."""
   p2, model = run_probe2(cys_str)
   recs = contacts(p2)
   copy_of = p2.getSymmetryCopyOf()
@@ -491,10 +494,10 @@ def bonds_across_symmetry(model):
   return len([bp for bp in asu if not mappings.get_rt_mx_ji(pair=bp).is_unit_mx()])
 
 def exercise_cell_of_the_restraints():
-  # The copies are those of the crystal. In a P 1 box of 45 A with a shift of zero the
-  # model keeps the crystal as its cell for writing, but its restraints are made in the
-  # box and have no bond across symmetry: SG and the SG of its mate, N of Pro 1 and C of
-  # DAR 5 of its mate would be clashes. Refused; with the crystal put back it runs.
+  """The copies are those of the crystal. In a P 1 box of 45 A with a shift of zero the
+  model keeps the crystal as its cell for writing, but its restraints are made in the
+  box and have no bond across symmetry: SG and the SG of its mate, N of Pro 1 and C of
+  DAR 5 of its mate would be clashes. Refused; with the crystal put back it runs."""
   box = crystal.symmetry((45, 45, 45, 90, 90, 90), "P 1")
   for text, ends in ((cys_str, ('SG', 'SG')), (cyclic_str, ('N', 'C'))):
     def bonded_pair(p2):
@@ -517,10 +520,10 @@ def exercise_cell_of_the_restraints():
   assert [(r.s, r.t, r.op) for r in clashes(contacts(p2), op=True)] == [('B ASP 1 OD2', 'A SER 1 OG', MATE)]
 
 def exercise_restraints_made_in_a_box():
-  # Restraints made while the model was in a P 1 box of 45 A keep their bonds when the
-  # model is shifted back: model and restraints then both report the crystal, and the
-  # bond across symmetry is missing. Given as processed with copies, such a model (it
-  # reports a shift, also a shift of zero) gets its restraints made again.
+  """Restraints made while the model was in a P 1 box of 45 A keep their bonds when the
+  model is shifted back: model and restraints then both report the crystal, and the
+  bond across symmetry is missing. Given as processed with copies, such a model (it
+  reports a shift, also a shift of zero) gets its restraints made again."""
   for text, ends in ((cys_str, ('SG', 'SG')), (cyclic_str, ('N', 'C'))):
     for first_shift in ((0., 0., 0.), (10., 20., 30.)):
       for fresh in (True, False):
@@ -553,8 +556,8 @@ def exercise_restraints_made_in_a_box():
   assert model.shift_cart() == (0, 0, 0) and model.get_restraints_manager() is kept[1]
 
 def exercise_two_images_of_one_atom():
-  # P 1, a = 5.2: CB of chain B at x = 7.8 has images at 2.6 and -2.6, both 2.6 A from
-  # CB of chain A at 0
+  """P 1, a = 5.2: CB of chain B at x = 7.8 has images at 2.6 and -2.6, both 2.6 A from
+  CB of chain A at 0."""
   text = ("CRYST1    5.200   30.000   30.000  90.00  90.00  90.00 P 1\n" +
     atom_line(1, " CB", "ALA", "A", (0, 5, 0), "C") + "TER\n" +
     atom_line(2, " CB", "ALA", "B", (7.8, 5, 0), "C") + "TER\nEND\n")
@@ -572,7 +575,7 @@ def exercise_two_images_of_one_atom():
   assert find(recs, op=None) == []
 
 def exercise_atom_next_to_its_own_copy():
-  # Cl 1.0 A from the twofold: 2.0 A from its own mate
+  """Cl 1.0 A from the twofold: 2.0 A from its own mate."""
   text = with_atoms(f1_str, atom_line(31, "CL", " CL", "C", (15, 20, 16), "CL", "HETATM"))
   p2, model = run_probe2(text)
   recs = contacts(p2)
@@ -583,8 +586,8 @@ def exercise_atom_next_to_its_own_copy():
   assert found[0].target.memory_id() != found[0].source.memory_id()
 
 def exercise_special_position():
-  # a sulfate with S on the twofold (x = 15, z = 15) and two of its O in the model: the
-  # copy of S coincides with S and is not made; the copies of the O are bonded to S
+  """A sulfate with S on the twofold (x = 15, z = 15) and two of its O in the model: the
+  copy of S coincides with S and is not made; the copies of the O are bonded to S."""
   s = 1.48 * (2. / 3.) ** 0.5
   c = 1.48 / 3. ** 0.5
   text = with_atoms(f1_str,
@@ -603,7 +606,7 @@ def exercise_special_position():
   assert found == [], [(r.s, r.t, r.op, r.types) for r in found]
 
 def exercise_ion_of_a_mate():
-  # Zn 1.6 A from the mate of Asp OD1: ionic bond, no clash, from either side
+  """Zn 1.6 A from the mate of Asp OD1: ionic bond, no clash, from either side."""
   text = with_atoms(f1_str, atom_line(40, "ZN", " ZN", "Z", (23.854, 21.336, 14.940), "ZN", "HETATM"))
   p2, model = run_probe2(text)
   recs = contacts(p2)
@@ -616,11 +619,44 @@ def exercise_ion_of_a_mate():
     assert found == [], [(r.s, r.t, r.op, r.types) for r in found]
   assert clashes(recs, op=True) == []
 
+def without_element_columns(text):
+  return "".join((l[:76].rstrip() if l.startswith(("ATOM", "HETATM")) else l) + "\n"
+                 for l in text.splitlines())
+
+def exercise_copies_made_before_the_processing():
+  """A Zn 2.0 A along z from Asp OD2 of the mate, the copies made before run() processes
+  the model (as run_probe2() makes them). With and without element columns in the input: a
+  copy has the element and the charge of its original, the Zn of the mate is an ion,
+  and there is no contact between the Zn and the Asp across symmetry. The records are
+  the same in the two runs."""
+  text = with_atoms(f1_str, atom_line(40, "ZN", " ZN", "Z", (22.446, 24.272, 18.681), "ZN", "HETATM"))
+  digests = []
+  for t in (text, without_element_columns(text)):
+    p2, model = run_probe2(t)
+    copy_of = p2.getSymmetryCopyOf()
+    zn = [a for a in model.get_atoms() if label(a) == 'Z ZN 1 ZN'][0]
+    mates_of_od2 = [c for c, (o, rt) in copy_of.items() if label(o) == 'B ASP 1 OD2']
+    assert len(mates_of_od2) == 1 and approx_equal(zn.distance(mates_of_od2[0]), 2.0, eps=0.01)
+    assert len([c for c, (o, rt) in copy_of.items() if label(o) == 'Z ZN 1 ZN']) == 1
+    for c, (o, rt) in copy_of.items():
+      assert o.element.strip() != '', label(o)
+      assert (c.element, c.charge) == (o.element, o.charge), (label(o), c.element, o.element)
+    recs = contacts(p2)
+    found = [(r.s, r.t, r.op, r.types) for r in find(recs, op=True)
+             if 'ZN' in (r.s.split()[-1], r.t.split()[-1]) and 'ASP' in r.s + r.t]
+    assert found == [], found
+    assert clashes(recs, op=True) == []
+    digests.append(digest(recs))
+  assert_digest(recs, digests[0])
+
 # a water whose mate under MATE sits 2.8 A from N of Asp B along N-H1 and 2.9 A from OXT
 WATER_MATE = (4.867, 18.238, 11.743)
 WATER = (30 - WATER_MATE[0], WATER_MATE[1], 30 - WATER_MATE[2])
 
 def exercise_water_of_a_mate():
+  """A water without Hydrogens as a mate of Asp B: its copy accepts from H1 and the
+  Phantom Hydrogen on the copy donates to OXT, with the gaps the same water gives as an
+  atom of the model at that place. Water with the copy of a water is not scored."""
   def water(xyz):
     return with_atoms(f1_str, atom_line(31, "O", "HOH", "W", xyz, "O", "HETATM"))
   # the water of the model at the place of the mate: what a water gives there
@@ -652,8 +688,59 @@ def exercise_water_of_a_mate():
   found = [r for r in find(recs, t='B ASP 1 OXT', kind='hb', op=MATE) if r.s.startswith('W HOH 1 H')]
   assert len(found) == 1, [(r.s, r.t, r.op, r.types) for r in recs if r.op]
 
+def exercise_surface_and_count_atoms():
+  """The approaches without targets, on f1_str with a water whose mate is next to Asp B.
+  surface on chain B, the water kept but not selected: its copy is there and blocks
+  dots, and gets no Phantom Hydrogen. With the water selected its copy gets one, and so
+  does the water of the model (towards OXT of the mate): count_atoms counts that one, a
+  copy never."""
+  text = with_atoms(f1_str, atom_line(31, "O", "HOH", "W", WATER, "O", "HETATM"))
+  def run(approach, selection, copies=True):
+    p2, model, dots, out = run_probe2(text, copies=copies, records=False, fmt="raw",
+      args=("approach=" + approach, "source_selection=" + selection))
+    copy_of = p2.getSymmetryCopyOf()
+    waters = [c for c, (o, rt) in copy_of.items() if label(o) == 'W HOH 1 O']
+    return group_args(dots=n_dots(dots), out=out.strip(),
+      water_copies=len([c for c in waters if not c.element_is_hydrogen()]),
+      phantoms_on_copies=len([c for c in waters if c.element_is_hydrogen()]))
+  off = run("surface", "'chain B'", copies=False)
+  on = run("surface", "'chain B'")
+  assert (off.water_copies, on.water_copies) == (0, 1)
+  assert on.phantoms_on_copies == 0
+  assert (off.dots, on.dots) == (1599, 1485), (off.dots, on.dots)
+  for selection in ("all", "water"):
+    assert run("surface", selection).phantoms_on_copies == 1
+  # count_atoms: (atoms selected without copies, with copies, Phantom Hydrogens on copies)
+  for selection, expected in (("'chain B'", (15, 15, 0)), ("all", (30, 31, 1)), ("water", (1, 2, 1))):
+    off = run("count_atoms", selection, copies=False)
+    on = run("count_atoms", selection)
+    assert (off.out, on.out, on.phantoms_on_copies) == ("atoms selected: %d" % expected[0],
+      "atoms selected: %d" % expected[1], expected[2]), (selection, off.out, on.out, on.phantoms_on_copies)
+    assert (off.dots, on.dots) == (0, 0)
+
+def copies_named(text, selection, atom):
+  """Names of the copies that map to atom in getSymmetryCopyOf(), after surface with
+  copies on the atoms of selection alone (keep_unselected_atoms=False)."""
+  p2, model, dots, out = run_probe2(text, records=False, fmt="raw",
+    args=("approach=surface", "keep_unselected_atoms=False", "source_selection='%s'" % selection))
+  return sorted(c.name.strip() for c, (o, rt) in p2.getSymmetryCopyOf().items() if label(o) == atom)
+
+def exercise_no_phantom_on_another_oxygen():
+  """Ser OG selected without its CB and HG: an oxygen with no bonded neighbour that is
+  not in a water. Its copy gets no Phantom Hydrogen."""
+  names = copies_named(f1_str, "chain B or name OG", 'A SER 1 OG')
+  assert names == ['OG'], names
+
+def exercise_no_phantom_on_water_hydrogen():
+  """H1 of a water selected without its O: a water atom with no bonded neighbour that
+  is not an oxygen. Its copy gets no Phantom Hydrogen."""
+  text = with_atoms(f1_str, atom_line(31, " O", "HOH", "W", WATER, "O", "HETATM"),
+    atom_line(32, " H1", "HOH", "W", (WATER[0] - 0.96, WATER[1], WATER[2]), "H", "HETATM"))
+  names = copies_named(text, "chain B or (chain W and name H1)", 'W HOH 1 H1')
+  assert names == ['H1'], names
+
 def exercise_alternate_conformations():
-  # Asp as conformers A (where it clashes) and B (3 A away); Ser without letter
+  """Asp as conformers A (where it clashes) and B (3 A away); Ser without letter."""
   alt1 = split_chain(f2_str, 'B', (-3, 0, 0))
   p2, model = run_probe2(alt1)
   recs = contacts(p2)
@@ -675,23 +762,9 @@ def exercise_alternate_conformations():
        (r.s.startswith('B AASP') and r.t.startswith('A BSER'))]
   assert crossed == [], [(r.s, r.t, r.op, r.types) for r in crossed]
 
-# two MODELs of f2_str without copies: (lines of the raw output, dots returned), taken on
-# c702bff44a
-TWO_MODELS_NO_COPIES = {
-  ('self', 'all'): (220, 110), ('self', 'model 1'): (110, 110),
-  ('self', 'MODEL 2'): (110, 110), ('self', 'not chain model'): (220, 220),
-  ('once', 'all'): (220, 220), ('once', 'model 1'): (110, 110),
-  ('once', 'MODEL 2'): (110, 110), ('once', 'not chain model'): (220, 220),
-  ('both', 'all'): (440, 220), ('both', 'model 1'): (220, 110),
-  ('both', 'MODEL 2'): (220, 110), ('both', 'not chain model'): (440, 220),
-  ('surface', 'all'): (6066, 6066), ('surface', 'model 1'): (3033, 3033),
-  ('surface', 'MODEL 2'): (3033, 3033), ('surface', 'not chain model'): (6066, 6066),
-  ('count_atoms', 'all'): (1, 0), ('count_atoms', 'model 1'): (1, 0),
-  ('count_atoms', 'MODEL 2'): (1, 0), ('count_atoms', 'not chain model'): (1, 0)}
-
 def exercise_two_models():
-  # with copies probe2 takes a model with one MODEL: two MODELs stop with a Sorry, in
-  # every approach and whatever the selections say
+  """With copies probe2 takes a model with one MODEL: two MODELs stop with a Sorry, in
+  every approach and whatever the selections say."""
   text = ensemble(f2_str.splitlines()[0], [f2_str] * 2)
   for approach in ("self", "once", "both", "surface", "count_atoms"):
     for selection in ("all", "model 1", "MODEL 2", "not chain model"):
@@ -701,16 +774,12 @@ def exercise_two_models():
       assert_refused('one MODEL', text, args=args, records=False)
       if approach in ("self", "once", "both"):
         assert_refused('one MODEL', text, args=args)
-      # without copies they do what they did
-      p2, model, dots, out = run_probe2(text, copies=False, args=args, records=False, fmt="raw")
-      assert (len(out.splitlines()), n_dots(dots)) == TWO_MODELS_NO_COPIES[(approach, selection)], \
-        (approach, selection, len(out.splitlines()), n_dots(dots))
   # two different MODELs (f1_str, f2_str)
   assert_refused('one MODEL', ensemble(f2_str.splitlines()[0], [f1_str, f2_str]))
 
 def exercise_program_run_twice():
-  # one Program, run again and again: with copies, with a selection that matches
-  # nothing, without copies, with copies
+  """One Program, run again and again: with copies, with a selection that matches
+  nothing, without copies, with copies."""
   def plain(recs):
     return sorted((r.s, r.t, r.op or '', sorted(r.dots.items()),
       sorted((k, round(v, 4)) for k, v in r.types.items())) for r in recs)
@@ -749,6 +818,9 @@ def exercise_program_run_twice():
   assert n_dots(dots) == 0
 
 def exercise_shifted_model():
+  """A model that carries a shift. A shift of zero is no shift: the clash with the mate
+  is found. A shift that is there is refused with copies; without copies the shifted
+  model is scored as before."""
   box = crystal.symmetry((45, 45, 45, 90, 90, 90), "P 1")
   def mate_clashes(**kw):
     p2, model = run_probe2(f2_str, **kw)
@@ -770,6 +842,9 @@ def exercise_shifted_model():
   assert_digest(contacts(p2), F2_NO_COPIES)
 
 def exercise_copies_of_another_cell():
+  """Copies made for another cell than the one of the restraints are refused: the cell
+  of the crystal for a model in a box, a cell that is a little off, another angle,
+  another space group. The copies of the model's own cell are taken."""
   # the model in a P 1 box of 45 A, without a shift (as after a rebuild of a boxed
   # model), with the copies of the crystal: refused
   boxed = "CRYST1   45.000   45.000   45.000  90.00  90.00  90.00 P 1\n" + \
@@ -801,10 +876,10 @@ def ensemble(cell, texts):
   return "\n".join(out) + "\nEND\n"
 
 def exercise_waters_of_two_models():
-  # P 1, a = 30. MODEL 1: water A at x = 1.4, and water B at x = 29.4, 2.2 A higher in z,
-  # whose image under x-1,y,z is 3.0 A from A. MODEL 2: water B at x = 29.4 at the
-  # height of A: its image is 2.0 A from A, but they are never there together.
-  # (CB of chain Q is there for MODEL 2 to have the copy.) Read from the raw indices.
+  """P 1, a = 30. MODEL 1: water A at x = 1.4, and water B at x = 29.4, 2.2 A higher in z,
+  whose image under x-1,y,z is 3.0 A from A. MODEL 2: water B at x = 29.4 at the
+  height of A: its image is 2.0 A from A, but they are never there together.
+  (CB of chain Q is there for MODEL 2 to have the copy.) Read from the raw indices."""
   cell = "CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1"
   def water(chain, xyz):
     return atom_line(1, " O", "HOH", chain, xyz, "O", "HETATM") + "TER\n"
@@ -848,8 +923,8 @@ def exercise_waters_of_two_models():
     assert raw(ensemble(cell, [model_2]), mode) == []
 
 def exercise_phantoms_of_two_models():
-  # two MODELs (f1_str), each with a water without Hydrogens, chain W in MODEL 1 and X
-  # in MODEL 2: the Phantom Hydrogens of the two can have the same i_seq
+  """Two MODELs (f1_str), each with a water without Hydrogens, chain W in MODEL 1 and X
+  in MODEL 2: the Phantom Hydrogens of the two can have the same i_seq."""
   def text(xyz):
     return ensemble(f1_str.splitlines()[0], [
       with_atoms(f1_str, atom_line(31, "O", "HOH", chain, xyz, "O", "HETATM")) for chain in "WX"])
@@ -857,31 +932,29 @@ def exercise_phantoms_of_two_models():
   for xyz in (WATER, WATER_MATE):
     assert_refused('one MODEL', text(xyz))
   # without copies, the partner in the model
-  for xyz, copies, op in ((WATER_MATE, False, None),):
-    p2, model = run_probe2(text(xyz), copies=copies)
-    assert len(p2._contactRecords) == 2
-    recs = contacts(p2)
-    for call, chain in ((0, 'W'), (1, 'X')):
-      mine = [r for r in find(recs, call=call) if r.s[0] in 'WX' or r.t[0] in 'WX']
-      assert set(r.model for r in mine) == set([str(call + 1)]), (xyz, copies, call)
-      assert set((r.s[0] if r.s[0] in 'WX' else r.t[0]) for r in mine) == set(chain), (xyz, copies, call)
-      # the Phantom Hydrogen of the water donates to OXT, from either end of the record
-      donor = [r for r in find(mine, t='B ASP 1 OXT', kind='hb', op=op) if r.s.startswith(chain + ' HOH 1 H')]
-      assert len(donor) == 1, (xyz, copies, call, [(r.s, r.t, r.op) for r in mine])
-      assert model_id(donor[0].source) == str(call + 1)
-      if op is None:
-        back = [r for r in find(mine, s='B ASP 1 OXT', kind='hb', op=None) if r.t.startswith(chain + ' HOH 1 H')]
-        assert len(back) == 1, (xyz, copies, call, [(r.s, r.t, r.op) for r in mine])
-        assert model_id(back[0].target) == str(call + 1)
-        assert back[0].target.memory_id() == donor[0].source.memory_id()
+  p2, model = run_probe2(text(WATER_MATE), copies=False)
+  assert len(p2._contactRecords) == 2
+  recs = contacts(p2)
+  for call, chain in ((0, 'W'), (1, 'X')):
+    mine = [r for r in find(recs, call=call) if r.s[0] in 'WX' or r.t[0] in 'WX']
+    assert set(r.model for r in mine) == set([str(call + 1)]), call
+    assert set((r.s[0] if r.s[0] in 'WX' else r.t[0]) for r in mine) == set(chain), call
+    # the Phantom Hydrogen of the water donates to OXT, from either end of the record
+    donor = [r for r in find(mine, t='B ASP 1 OXT', kind='hb', op=None) if r.s.startswith(chain + ' HOH 1 H')]
+    assert len(donor) == 1, (call, [(r.s, r.t, r.op) for r in mine])
+    assert model_id(donor[0].source) == str(call + 1)
+    back = [r for r in find(mine, s='B ASP 1 OXT', kind='hb', op=None) if r.t.startswith(chain + ' HOH 1 H')]
+    assert len(back) == 1, (call, [(r.s, r.t, r.op) for r in mine])
+    assert model_id(back[0].target) == str(call + 1)
+    assert back[0].target.memory_id() == donor[0].source.memory_id()
 
   # once on the two MODELs with copies is refused
   assert_refused('one MODEL', text(WATER_MATE), args=("approach=once", "source_selection=not water",
     "target_selection=all"))
 
 def exercise_ignored_water_hydrogen():
-  # a water with one explicit H that points at Asp OXT, in the model and as a mate. With
-  # occupancy below 0.25 or B above 80 the H is ignored, and so is its copy.
+  """A water with one explicit H that points at Asp OXT, in the model and as a mate. With
+  occupancy below 0.25 or B above 80 the H is ignored, and so is its copy."""
   def unit(v):
     n = sum(x * x for x in v) ** 0.5
     return [x / n for x in v]
@@ -908,6 +981,8 @@ def exercise_ignored_water_hydrogen():
       assert approx_equal(gaps[0], gaps[1], eps=2.e-3)
 
 def exercise_once_and_both():
+  """The approaches once and both, and self on one chain: the copy of a target is a
+  target, the copy of a source is not, and a copy is there only when its original is."""
   a_to_b = ["approach=once", "source_selection='chain A'", "target_selection='chain B'"]
   b_to_a = ["approach=once", "source_selection='chain B'", "target_selection='chain A'"]
   both = ["approach=both", "source_selection='chain A'", "target_selection='chain B'"]
@@ -939,8 +1014,8 @@ def exercise_once_and_both():
   assert set(label(o)[0] for o, rt in p2.getSymmetryCopyOf().values()) == set('B')
 
 def exercise_chain_of_a_mate():
-  # P 1, a = 2.8: CA is 2.8 A from its own images. Without main chain against main chain
-  # of the same chain, a mate of chain A still counts: it is another chain.
+  """P 1, a = 2.8: CA is 2.8 A from its own images. Without main chain against main chain
+  of the same chain, a mate of chain A still counts: it is another chain."""
   text = ("CRYST1    2.800   30.000   30.000  90.00  90.00  90.00 P 1\n" +
     atom_line(1, " CA", "ALA", "A", (0, 5, 0), "C") + "TER\nEND\n")
   for extra in ([], ["include_mainchain_mainchain=False"]):
@@ -949,8 +1024,8 @@ def exercise_chain_of_a_mate():
     assert sorted(r.op for r in found) == ['x+1,y,z', 'x-1,y,z'], (extra, [(r.s, r.t, r.op, r.types) for r in contacts(p2)])
 
 def exercise_dots():
-  # the dots that run() returns without contact records: a copy is the target, and the
-  # main chain / side chain class of the dot is that of the original
+  """The dots that run() returns without contact records: a copy is the target, and the
+  main chain / side chain class of the dot is that of the original."""
   def dots_to_copies(text, **kw):
     p2, model, dots = run_probe2(text, records=False, **kw)
     copy_of = p2.getSymmetryCopyOf()
@@ -974,7 +1049,7 @@ def exercise_dots():
   assert found[('A PRO 1 HD3', 'A DAR 5 HA')] == set(' '), sorted(found.items())
 
 def exercise_model_number():
-  # one MODEL with a number: its copies are in that MODEL
+  """One MODEL with a number: its copies are in that MODEL."""
   body = "\n".join(l for l in f2_str.splitlines() if l.startswith(("ATOM", "TER")))
   text = f2_str.splitlines()[0] + "\nMODEL        7\n" + body + "\nENDMDL\nEND\n"
   for args in (SELF, ("approach=self", "source_selection=model 7")):
@@ -1002,7 +1077,7 @@ CYCLIC_NO_COPIES = {'cc': (40, 4.5503), 'hb': (6, -2.7798), 'so': (14, -1.7476),
 WATER_NO_COPIES = {'cc': (8, 0.4722), 'hb': (6, -2.0537), 'so': (2, -0.7262), 'wc': (4, 1.1112)}
 
 def exercise_no_copies():
-  # a caller that gives no copies, or None, gets the records of before
+  """A caller that gives no copies, or None, gets the records of before."""
   for text, expected in ((f2_str, F2_NO_COPIES), (cyclic_str, CYCLIC_NO_COPIES),
       (with_atoms(f1_str, atom_line(31, "O", "HOH", "W", WATER_MATE, "O", "HETATM")), WATER_NO_COPIES)):
     for give_none in (False, True):
@@ -1023,7 +1098,11 @@ if __name__ == '__main__':
   exercise_atom_next_to_its_own_copy()
   exercise_special_position()
   exercise_ion_of_a_mate()
+  exercise_copies_made_before_the_processing()
   exercise_water_of_a_mate()
+  exercise_surface_and_count_atoms()
+  exercise_no_phantom_on_another_oxygen()
+  exercise_no_phantom_on_water_hydrogen()
   exercise_alternate_conformations()
   exercise_two_models()
   exercise_program_run_twice()

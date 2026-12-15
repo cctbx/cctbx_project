@@ -1855,9 +1855,16 @@ Note:
     '''This is a hack to let another program harness probe2 without having to write a
     new model file for it to read. After initializing probe2, but before calling
     run(), call this function to override the model that it should use.
-    :param processed: When True, restraints were already made with
-    getPdbInterpretationParams() and run() will not process the model again, which
-    lets a caller reuse one interpretation across the models of an ensemble.
+    :param processed: When True, run() uses the restraints that the model has, made with
+    getPdbInterpretationParams(), and does not process the model again (it does when
+    the model has none). With symmetry copies run() makes them again for a model that
+    reports a shift (shift_cart() is not None, also when the shift is zero): such a
+    model may have been processed in a box, and restraints made in a box have no bonds
+    across symmetry. Without symmetry copies processed=True lets a caller reuse one
+    interpretation across the models of an ensemble. With copies
+    (overrideSymmetryCopies()) the restraints have to be made from the coordinates of
+    the MODEL that is given: a bond across symmetry depends on them, so the restraints
+    of one MODEL do not serve another.
     run() can add Phantom Hydrogens to the hierarchy (waters with no explicit H),
     so each run needs its own deep copy.
     '''
@@ -1868,27 +1875,29 @@ Note:
 
   def overrideSymmetryCopies(self, symmetryCopies):
     '''Give run() symmetry copies of atoms near the model, to score contacts with
-    symmetry mates. Call before run(). Without this call, or with None, run() does what
-    it does without copies.
-    :param symmetryCopies: What mmtbx.hydrogens.reduce_hydrogen.symmetry_copies()
-    returns for the hierarchy of the model that run() works on (the one given to
-    overrideModel()), in the frame of that model's cell: run() raises a Sorry for a
-    model that carries a shift that is not zero (model.shift_cart()). How far the copies
-    reach is the caller's choice. The copies have to be made from the model that is
-    given to probe2, with its cell: run() raises a Sorry when the cell of the copies is
-    not, to round-off, the cell of the model (model.crystal_symmetry()) and of its
-    geometry restraints, which have the bonds across symmetry (the same space group,
-    lengths within 1e-5 of their value, angles within 0.001 degree). A cell that went
-    through a PDB file is rounded to 0.001 A and can be refused against one that did not
+    symmetry mates.
+
+    Call before run(). Without this call, or with None, run() does what it does
+    without copies.
+
+    The copies have to be made from the model that is given to probe2, in the frame of
+    its cell, which has to be the cell of its geometry restraints: they have the bonds
+    across symmetry. The cells are compared to round-off (the same space group, lengths
+    within 1e-5 of their value, angles within 0.001 degree). A cell that went through a
+    PDB file is rounded to 0.001 A and can be refused against one that did not
     (30.00010 A against 30.000 A passes, 30.00045 A does not). A model in a box has the
     box as that cell, whatever cell it is written with.
+
     Restraints given as processed (overrideModel(model, processed=True)) must have been
     made with the model in the cell of the copies: the bonds across symmetry are found
-    when the restraints are made and do not follow a later change of the cell. That is
-    the caller's duty (a model read with one cell, processed, and given another cell
-    with set_crystal_symmetry() reports no shift). run() makes the restraints again only for a model that reports a
-    shift (shift_cart() is not None, also when it is zero), because such a model may
-    have been processed in a box.
+    when the restraints are made and do not follow a later change of the cell. They
+    must also have been made from this model's coordinates: a bond across symmetry
+    depends on them, so the restraints of one MODEL of an ensemble do not serve
+    another. Both are the caller's duty (a model read with one cell, processed, and
+    given another cell with set_crystal_symmetry() reports no shift). run() makes the
+    restraints again only for a model that reports a shift (shift_cart() is not None,
+    also when it is zero), because such a model may have been processed in a box.
+
     What the caller gets: a copy has the radius, the donor, acceptor and ion status,
     the atom class and the water, het, main-chain and side-chain flags of its original,
     and the alternate-location letter (the rules for letters are those inside a model).
@@ -1897,33 +1906,69 @@ Note:
     atom, and it is a target wherever its original is one (approaches self, once and
     both). It is never a source, and it is not counted or selected. Two copies of one
     atom under two operators are two targets.
+
     The contacts between atoms of the model can change too, because the model is then
     seen in its crystal: a copy takes the dots that are nearer to it, and a water of the
-    model can get a Phantom Hydrogen that points at an acceptor of a mate.
-    With copies, run() takes a model with one MODEL: it raises a Sorry for a hierarchy
-    with several MODELs, in every approach and whatever the selections say.
+    model can get a Phantom Hydrogen that points at an acceptor of a mate. The
+    approaches surface and count_atoms have no targets: there the copies block dots,
+    the waters of the model can get more Phantom Hydrogens, and count_atoms counts
+    those.
+
     What the caller does not get: a copy in the output. The kinemage, raw and JSON
-    outputs and the dots that run() returns show a copy with the labels of its
-    original. Only the contact records (output.contact_records=True) tell them apart,
-    with getContactRecordCopies() and getSymmetryCopyOf(). The approaches surface and
-    count_atoms have no targets: there the copies only block dots.
+    outputs show a copy with the labels of its original. The contact records
+    (output.contact_records=True) tell a copy from its original, with
+    getContactRecordCopies() and getSymmetryCopyOf(); so do the dots that run()
+    returns, whose target is the copy.
+
+    Parameters
+    ----------
+    symmetryCopies : object or None
+      What mmtbx.hydrogens.reduce_hydrogen.symmetry_copies() returns for the hierarchy
+      of the model that run() works on (the one given to overrideModel()). How far the
+      copies reach is the caller's choice. They may be made before or after the model
+      is processed: run() sets the element and the charge of a copy to those of its
+      original. run() also renumbers the i_seq of the copy atoms, so a caller must not
+      rely on them between calls.
+
+    Raises
+    ------
+    Sorry
+      Not here, in run(): for a model that carries a shift that is not zero
+      (model.shift_cart()), for a hierarchy with several MODELs (in every approach and
+      whatever the selections say), and when the cell of the copies is not the cell of
+      the geometry restraints.
     '''
     self._symmetryCopies = symmetryCopies
 
   def getSymmetryCopyOf(self):
-    '''The copies of the last run(): {copy atom: (original atom, rt_mx)}, the copy
-    being the original moved by rt_mx (fractional, in the cell of the copies given to
-    overrideSymmetryCopies()). A Phantom Hydrogen on a copied water maps to the
-    original water Oxygen. Empty without copies.'''
+    '''The symmetry copies of the last run() with their originals.
+
+    Returns
+    -------
+    dict
+      {copy atom: (original atom, rt_mx)}, the copy being the original moved by rt_mx
+      (fractional, in the cell of the copies given to overrideSymmetryCopies()). A
+      Phantom Hydrogen on a copied water maps to the original water Oxygen. Empty
+      without copies.
+    '''
     return getattr(self, '_symmetryCopyOf', {})
 
   def getContactRecordCopies(self):
-    '''For each entry of the contact records of the last run(), in their order:
-    {i_seq: copy atom} of the copies that were there. A target of a record whose i_seq
-    is in it is that copy (see getSymmetryCopyOf()), every other atom of a record is an
-    atom of the model. Without copies every entry is empty; there the Phantom Hydrogens
-    of the MODELs of a run (approach self) can share an i_seq: the sources of an entry
-    tell which one is meant.'''
+    '''The symmetry copies of the last run() by the number the contact records use.
+
+    A contact record names its target by i_seq, and this is the map from that number
+    to the copy.
+
+    Returns
+    -------
+    list of dict
+      For each entry of the contact records, in their order: {i_seq: copy atom} of the
+      copies that were there. A target of a record whose i_seq is in it is that copy
+      (see getSymmetryCopyOf()), every other atom of a record is an atom of the model.
+      Without copies every entry is empty; there the Phantom Hydrogens of the MODELs of
+      a run (approach self) can share an i_seq: the sources of an entry tell which one
+      is meant.
+    '''
     return getattr(self, '_contactRecordCopies', [])
 
   def _withCopies(self, atomSet):
@@ -2010,13 +2055,13 @@ Note:
 
     if symmetryCopies is not None:
       # The cell of the copies must be the one of the restraints, which have the bonds
-      # across symmetry, and of the model, to round-off: 0.25 A in 30 A already moves a
-      # contact with a mate. (The cell a boxed model is written with is neither.)
-      for cell in (geometry.crystal_symmetry, self.model.crystal_symmetry()):
-        if cell is None or not cell.is_similar_symmetry(symmetryCopies.crystal_symmetry,
-            relative_length_tolerance=1e-5, absolute_angle_tolerance=1e-3):
-          raise Sorry("probe2 was given symmetry copies made for another cell than the cell of the model "+
-                      "and of its restraints.")
+      # across symmetry, to round-off: 0.25 A in 30 A already moves a contact with a
+      # mate. (The cell a boxed model is written with is not that cell.)
+      cell = geometry.crystal_symmetry
+      if cell is None or not cell.is_similar_symmetry(symmetryCopies.crystal_symmetry,
+          relative_length_tolerance=1e-5, absolute_angle_tolerance=1e-3):
+        raise Sorry("probe2 was given symmetry copies made for another cell than the cell of the model "+
+                    "and of its restraints.")
 
     ################################################################################
     # Get the bonding information we'll need to exclude our bonded neighbors.
@@ -2250,6 +2295,9 @@ Note:
         from mmtbx.reduce.Optimizers import SymmetryCopyBonds
         for c, o, rt in passCopies:
           self._symmetryCopyOf[c] = (o, rt)
+          # a copy made before the processing has the element and charge as read
+          c.set_element(o.element)
+          c.set_charge(o.charge)
           self._extraAtomInfo.setMappingFor(c, probeExt.ExtraAtomInfo(self._extraAtomInfo.getMappingFor(o)))
           self._atomClasses[c] = self._atomClasses[o]
           self._inWater[c] = self._inWater[o]

@@ -710,7 +710,8 @@ def test_ligand_n_kept():
     '(geometric))'], description
 
 def test_sulfonamide():
-  '''Sulfonamide N on Zn: ethoxzolamide loses HN1A and keeps HN1, and on a
+  '''Sulfonamide N on Zn: ethoxzolamide loses HN1A and keeps HN1, at least
+  2.0 A from the Zn (1.72 A without the rule), and on a
   rerun is left alone; with the deposited D supplied as HN1 or as HN1A it
   keeps only that one, listed with the other N-H next to a metal; in altlocs
   A and B each conformer keeps HN1; with the Zn 2.38 A from N1 (as in 4G0C)
@@ -719,6 +720,9 @@ def test_sulfonamide():
   keeps no H'''
   h, description, log = run('tst_reduce2_metal_nh_6bcc', pdb_6bcc)
   assert h_on(h, 302, 'N1') == ['HN1'], h_on(h, 302, 'N1')
+  atoms = dict((a.name.strip(), a) for a in h.atoms())
+  d = atoms['HN1'].distance(atoms['ZN'])
+  assert d >= 2.0, d
   assert section(description, NOT_PLACED) == ['HN1A EZL A 302  (N1  EZL A '
     '302 - ZN    ZN A 301 1.99 A (geometric))'], description
   # reduce2's output again: N1 has its one H, so nothing is judged

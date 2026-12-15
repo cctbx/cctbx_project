@@ -43,6 +43,61 @@
 /mmtbx/**/polder*                               @dcliebschner
 /mmtbx/**/tst_polder*                           @dcliebschner
 
+# Maps: FEM, kick and composite omit maps, map-model CC, mtriage
+/mmtbx/maps/__init__.py                         @pafonine
+/mmtbx/maps/composite_omit_map.py               @pafonine
+/mmtbx/maps/correlation.py                      @pafonine
+/mmtbx/maps/fem.py                              @pafonine
+/mmtbx/maps/fobs_minus_fobs_map.py              @pafonine
+/mmtbx/maps/kick.py                             @pafonine
+/mmtbx/maps/map_model_cc.py                     @pafonine
+/mmtbx/maps/mtriage.py                          @pafonine
+/mmtbx/maps/superpose.py                        @pafonine
+/mmtbx/maps/tst_composite_omit_map*.py          @pafonine
+/mmtbx/maps/tst_correlation.py                  @pafonine
+/mmtbx/maps/tst_map_model_cc_and_vals_per_atom_xtal.py @pafonine
+/mmtbx/maps/utils.py                            @pafonine
+
+# Fmodel, pair interaction, Cartesian dynamics and simulated annealing
+/mmtbx/f_model/                                 @pafonine
+/mmtbx/pair_interaction/                        @pafonine
+/mmtbx/dynamics/                                @pafonine
+# license files in these folders: no owner
+/mmtbx/f_model/LICENSE.txt
+/mmtbx/dynamics/LICENSE.txt
+
+# Refinement: reciprocal-space machinery, real-space refinement
+/mmtbx/refinement/__init__.py                   @pafonine
+/mmtbx/refinement/adp_refinement.py             @pafonine
+/mmtbx/refinement/anomalous_scatterer_groups.py @pafonine
+/mmtbx/refinement/calculators.py                @pafonine
+/mmtbx/refinement/data.py                       @pafonine
+/mmtbx/refinement/geometry_minimization.py      @pafonine
+/mmtbx/refinement/group.py                      @pafonine
+/mmtbx/refinement/minimization.py               @pafonine
+/mmtbx/refinement/minimization_ncs_constraints.py @pafonine
+/mmtbx/refinement/occupancies.py                @pafonine
+/mmtbx/refinement/print_statistics.py           @pafonine
+/mmtbx/refinement/real_space/                   @pafonine
+/mmtbx/refinement/refinement_flags.py           @pafonine
+/mmtbx/refinement/restraints.py                 @pafonine
+/mmtbx/refinement/rigid_body.py                 @pafonine
+/mmtbx/refinement/targets.py                    @pafonine
+/mmtbx/refinement/tst_anomalous_scatterer_groups.py @pafonine
+/mmtbx/refinement/tst_fit_rotamers.py           @pafonine
+/mmtbx/refinement/tst_group*.py                 @pafonine
+/mmtbx/refinement/tst_minimization_riding_h.py  @pafonine
+/mmtbx/refinement/tst_occupancies.py            @pafonine
+/mmtbx/refinement/tst_occupancy_selections.py   @pafonine
+/mmtbx/refinement/tst_real_space_simple.py      @pafonine
+/mmtbx/refinement/tst_refinement_flags.py       @pafonine
+/mmtbx/refinement/tst_rigid_body*.py            @pafonine
+/mmtbx/refinement/tst_weights_normalization_riding_h.py @pafonine
+/mmtbx/refinement/utils.py                      @pafonine
+/mmtbx/refinement/weights.py                    @pafonine
+/mmtbx/refinement/weights_params.py             @pafonine
+/mmtbx/refinement/wrappers.py                   @pafonine
+
 # Ligand validation and ligand interactions
 /mmtbx/**/validate_ligands*                     @dcliebschner
 /mmtbx/**/tst_validate_ligands*                 @dcliebschner
