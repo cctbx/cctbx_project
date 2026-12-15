@@ -3,7 +3,8 @@ The langchain tests that libtbx/run_tests.py runs.
 
 libtbx/run_tests.py adds this list to its own only when langchain_core is
 installed.  A new langchain test is listed here, not in libtbx/run_tests.py,
-so that a change inside libtbx/langchain stays inside libtbx/langchain.
+so that a change inside libtbx/langchain stays inside libtbx/langchain.  (It
+is also registered in run_all_tests.py in this folder, the langchain runner.)
 Entries have the form of run_tests.py: "$D" is the libtbx source directory.
 """
 
