@@ -2916,8 +2916,9 @@ class CommandBuilder:
           if (isinstance(_key, str) and strategy.get(_key)
               and self._registry.strategy_flag_for_dotted_key(program, _key)
               == "generate_rfree_flags"):
+            _value = strategy.pop(_key)
             self._log(context, "BUILD: Stripped %s=%s (%s)"
-                      % (_key, strategy.pop(_key), _why))
+                      % (_key, _value, _why))
       else:
         # rfree_state is False (confirmed no flags) OR None (undetermined, and
         # nothing locked): this is a first refinement that needs a test set, so

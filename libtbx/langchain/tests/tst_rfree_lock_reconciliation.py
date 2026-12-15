@@ -336,8 +336,12 @@ def test_build_f2_locked_file_is_never_regenerated():
 def test_build_generate_written_as_a_phil_path_is_stripped():
   """A request for new flags written as a PHIL path (the spelling the
   prompts give) is taken out like generate_rfree_flags when the data file
-  has R-free flags: the locked file, or a flagged file with no lock; two
-  spellings together are both taken out."""
+  has R-free flags: the locked file, selected or put in place of a
+  flagless file, or a flagged file with no lock.  Two spellings together
+  are both taken out, as is the text value "True"; a False stays and
+  reaches the command under the full path; a key with no dot, or one that
+  matches the path only across a dot, is not taken out; a key that is not
+  text does not make build() raise."""
   CB, CC = _load_builder()
   if CB is None:
     return
@@ -358,8 +362,10 @@ def test_build_generate_written_as_a_phil_path_is_stripped():
       assert_false("generate" in cmd, "%s: got: %s" % (what, cmd))
       assert_equal(len([m for m in logs if "Stripped" in m and key in m]),
                    1, "%s: logs=%r" % (what, logs))
-  # as for generate_rfree_flags, a False is not taken out; a key with no
-  # dot is not this PHIL path; a key that is not text does not stop build()
+  # as for generate_rfree_flags, a False is not taken out (written as a
+  # shorter path, it is passed on renamed to the full one); a key with no
+  # dot is not this PHIL path; a key that is not text does not make
+  # build() raise
   files = {"model": model, "data_mtz": LOCK}
   cmd, logs = _build_with_files(CB, CC, files, RMAP,
                                 strategy={spellings[0]: True,
@@ -370,14 +376,20 @@ def test_build_generate_written_as_a_phil_path_is_stripped():
   assert_true("high_resolution=2.0" in cmd,
               "another PHIL path must stay: got: %s" % cmd)
   cmd, logs = _build_with_files(CB, CC, files, RMAP,
-                                strategy={spellings[0]: False})
-  assert_true(cmd and "r_free_flags.generate=False" in cmd,
-              "False: got: %s; logs=%r" % (cmd, logs))
+                                strategy={spellings[1]: "True"})
+  assert_true(cmd and "generate" not in cmd,
+              "text True: got: %s; logs=%r" % (cmd, logs))
   cmd, logs = _build_with_files(CB, CC, files, RMAP,
-                                strategy={"generate": True})
-  assert_false(any("Stripped generate=" in m for m in logs),
-               "generate: logs=%r" % logs)
-  _build_with_files(CB, CC, files, RMAP, strategy={1.5: True})
+                                strategy={spellings[1]: False})
+  assert_true(cmd and "xray_data.r_free_flags.generate=False" in cmd,
+              "False: got: %s; logs=%r" % (cmd, logs))
+  for key in ("generate", "free_flags.generate",
+              "foo_xray_data.r_free_flags.generate"):
+    cmd, logs = _build_with_files(CB, CC, files, RMAP, strategy={key: True})
+    assert_false(any("Stripped %s=" % key in m for m in logs),
+                 "%s: logs=%r" % (key, logs))
+  cmd, logs = _build_with_files(CB, CC, files, RMAP, strategy={1.5: True})
+  assert_true(cmd is None, "non-text key: got: %r" % (cmd,))
 
 
 def _build_with_files(CommandBuilder, CommandContext, files, rmap,
