@@ -1267,7 +1267,29 @@ class structure(crystal.special_position_settings):
     else:
       raise RuntimeError("Unknown inelastic form factors table: %s" % table)
     self.inelastic_form_factors_source = table
-    set_inelastic_ff(self.scatterers(), photon, set_use_fp_fdp)
+    try:
+      set_inelastic_ff(self.scatterers(), photon, set_use_fp_fdp)
+    except ValueError as e:
+      # The table has no data for an element: say which table and element.
+      if table == "sasaki":
+        from cctbx.eltbx import sasaki as table_module
+      else:
+        from cctbx.eltbx import henke as table_module
+      missing = []
+      for sc in self.scatterers():
+        label = sc.scattering_type
+        if label in ("H", "D") or label in missing: continue
+        try:
+          table_module.table(label)
+        except ValueError:
+          missing.append(label)
+      if len(missing) == 0: raise
+      msg = "The %s table of inelastic form factors (f', f\") has no" \
+        " entry for scattering type: %s." % (table, ", ".join(missing))
+      if table == "sasaki":
+        msg += " The Sasaki tables cover the elements Li to Bi and U." \
+          " The Henke tables cover more elements: try table=\"henke\"."
+      raise ValueError(msg) from e
 
   def set_custom_inelastic_form_factors(self, table, set_use_fp_fdp=True,
                                         source="custom"):
