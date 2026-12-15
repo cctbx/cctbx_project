@@ -416,6 +416,8 @@ def _read_sequence(filename, datatype):
     if '-' in seq_obj.sequence:
       raise Sorry('%s contains gaps (an alignment, not a sequence)' % filename)
   objects = [o for o in objects if len(o) != 0]
+  if len(objects) == 0:
+    raise Sorry('%s has no sequence data' % filename)
   return FileIOResult(datatype, objects, reader=None)
 
 

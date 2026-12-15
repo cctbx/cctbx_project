@@ -344,13 +344,18 @@ def exercise_sequence_empty():
       raise Exception_expected
   # blank beyond one chunk of reading
   with open(file_name, "w") as fo:
-    fo.write(" "*10000)
+    fo.write(" "*70000)
   assert file_reader.is_blank_file(file_name)
   assert any_file(file_name).file_type is None
   with open(file_name, "w") as fo:
-    fo.write(" "*10000 + ">A\nMKV\n")
+    fo.write(" "*70000 + ">A\nMKV\n")
   assert not file_reader.is_blank_file(file_name)
   assert any_file(file_name).file_type == "seq"
+  # a blank file keeps the type of an extension whose reader accepts it
+  with open("tst_file_reader_exercise_sequence_empty.cif", "w") as fo:
+    fo.write("\n")
+  assert any_file("tst_file_reader_exercise_sequence_empty.cif").file_type=="cif"
+  os.remove("tst_file_reader_exercise_sequence_empty.cif")
   # a file that cannot be read has no type either
   if (os.name != "nt" and os.geteuid() != 0):
     os.chmod(file_name, 0)
