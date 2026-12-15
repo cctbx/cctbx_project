@@ -110,11 +110,26 @@ def exercise_mat3_int():
   assert a.size() == 1
   assert list(a[0]) == list(range(9))
 
+def exercise_iteration():
+  from scitbx.array_family import flex # import dependency
+  a = shared.tiny_int_2([(1,2), (3,4)])
+  assert list(a) == [(1,2), (3,4)]
+  class first_only(shared.tiny_int_2):
+    def __getitem__(self, i):
+      if (i > 0): raise IndexError
+      return shared.tiny_int_2.__getitem__(self, i)
+  assert list(first_only([(1,2), (3,4)])) == [(1,2)]
+  assert type(iter(a)) is not type(iter(first_only([(1,2)])))
+  # __getitem__ returns a reference to the element: no __iter__, so that
+  # a loop can modify the elements in place
+  assert not hasattr(shared.stl_set_unsigned, "__iter__")
+
 def exercise():
   exercise_stl_vector_unsigned()
   exercise_stl_vector_double()
   exercise_stl_set_unsigned()
   exercise_mat3_int()
+  exercise_iteration()
   print("OK")
 
 if (__name__ == "__main__"):

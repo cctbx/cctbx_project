@@ -10,6 +10,7 @@
 #include <boost/python/return_value_policy.hpp>
 #include <boost/python/copy_non_const_reference.hpp>
 #include <boost/python/slice.hpp>
+#include <boost/python/import.hpp>
 #include <boost_adaptbx/type_id_eq.h>
 #include <scitbx/constants.h>
 #include <scitbx/array_family/flex_types.h>
@@ -23,7 +24,9 @@
 #include <scitbx/array_family/boost_python/ref_flex_conversions.h>
 #include <scitbx/array_family/boost_python/passing_flex_by_reference.h>
 #include <scitbx/array_family/boost_python/selections_wrapper.h>
+#include <scitbx/boost_python/sequence_iterator.h>
 #include <scitbx/misc/positive_getitem_index.h>
+#include <type_traits>
 
 namespace scitbx { namespace af { namespace boost_python {
 
@@ -358,6 +361,28 @@ namespace scitbx { namespace af { namespace boost_python {
     {
       if (!a.check_shared_size()) raise_shared_size_mismatch();
       return a;
+    }
+
+    // copy.copy and copy.deepcopy both give an array with its own elements,
+    // copied bit for bit. A subclass instance or one with instance
+    // attributes is copied from its pickled state by copy._reconstruct, the
+    // function copy.deepcopy uses for objects without __deepcopy__.
+    static boost::python::object
+    copy_elements(boost::python::object const& self,
+                  boost::python::object const& memo)
+    {
+      namespace bp = boost::python;
+      PyObject* self_ptr = self.ptr();
+      if (   (PyObject*) Py_TYPE(self_ptr) == (PyObject*)
+               bp::converter::registered<f_t>::converters.get_class_object()
+          && bp::len(self.attr("__dict__")) == 0) {
+        return bp::object(deep_copy(bp::extract<f_t const&>(self)()));
+      }
+      bp::object reduced = self.attr("__reduce_ex__")(4);
+      bp::tuple args = bp::tuple(bp::make_tuple(self, memo) + reduced);
+      bp::object reconstruct = bp::import("copy").attr("_reconstruct");
+      return bp::object(bp::handle<>(
+        PyObject_Call(reconstruct.ptr(), args.ptr(), 0)));
     }
 
     static f_t
@@ -834,6 +859,14 @@ namespace scitbx { namespace af { namespace boost_python {
         .def("concatenate", concatenate)
         .def("reversed", reversed)
       ;
+      if (std::is_trivially_copyable<e_t>::value) {
+        boost::python::object none;
+        result
+          .def("__copy__", copy_elements,
+            (boost::python::arg("self"), boost::python::arg("memo")=none))
+          .def("__deepcopy__", copy_elements,
+            (boost::python::arg("self"), boost::python::arg("memo")=none));
+      }
       select_wrappers<ElementType, f_t>::wrap(result);
       result
         .def("set_selected", set_selected_bool_a)
@@ -871,6 +904,12 @@ namespace scitbx { namespace af { namespace boost_python {
             af::const_ref<e_t> const&)) copy_selected_unsigned_a)
 #endif
       ;
+      if (std::is_same<GetitemReturnValuePolicy,
+            boost::python::return_value_policy<
+              boost::python::copy_non_const_reference> >::value) {
+        result.def("__iter__",
+          scitbx::boost_python::sequence_iterator<f_t>::iter);
+      }
       return result;
     }
 

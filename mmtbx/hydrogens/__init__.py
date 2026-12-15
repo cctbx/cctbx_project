@@ -390,6 +390,11 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
   """
   Slow, OMIT map based fitting of rotatable H.
 
+  fmodel keeps its set of reflections: the OMIT map is computed from a copy
+  of it scaled with outlier rejection, and fmodel itself is re-scaled at
+  the fitted sites with all its reflections (no outlier rejection), so its
+  scales and R factors include the outliers it came with.
+
   Parameters
   ----------
   model : mmtbx.model.manager
@@ -427,7 +432,6 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
   fmodel.update_xray_structure(
     update_f_calc  = True,
     update_f_mask  = True)
-  fmodel.update_all_scales()
   #
   # FIT: one OMIT map with every rotatable H of the model omitted, then the
   # rotations of every residue fitted in it (per-residue OMIT maps cost a
@@ -452,7 +456,11 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
     for cl in s:
       omit_selection.extend(flex.size_t(cl[1]))
   if(omit_selection.size() > 0):
-    mm = map_manager(fmodel = fmodel, map_type = "mFobs-DFmodel")
+    # Outliers would distort the map: it is computed from a copy scaled with
+    # outlier rejection.
+    fmodel_map = fmodel.deep_copy()
+    fmodel_map.update_all_scales()
+    mm = map_manager(fmodel = fmodel_map, map_type = "mFobs-DFmodel")
     mm.update_omit_map(omit_selection = omit_selection)
     for s in rotations:
       for cl in s:
@@ -493,7 +501,7 @@ def fit_rotatable2(model, fmodel, reset_h=True, mapper=None):
     mask_params.ignore_hydrogens=True
     fmodel.update(mask_params=mask_params)
   fmodel.update_xray_structure(update_f_calc=True, update_f_mask=True)
-  fmodel.update_all_scales()
+  fmodel.update_all_scales(remove_outliers=False)
 
 def fit_rotatable(
       pdb_hierarchy,

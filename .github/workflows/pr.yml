@@ -14,33 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A push to a branch before its pull request was opened started quick, which
-  # this pull request now tests: cancel the quick runs of the branch that are
-  # still going. A pull request from a fork has no quick runs here.
-  cancel_quick:
-    if: >-
-      github.event.action != 'closed'
-      && github.event.pull_request.head.repo.full_name == github.repository
-    name: Cancel quick runs of the branch
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel quick runs of the branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref }}
-        run: |
-          set -xe
-          ids=`gh run list -R "$GITHUB_REPOSITORY" --workflow quick.yml \
-            --branch "$BRANCH" --event push --json databaseId,status \
-            --jq '.[] | select(.status != "completed") | .databaseId'`
-          for id in $ids; do
-            # a run can finish between the listing and the cancel
-            gh run cancel -R "$GITHUB_REPOSITORY" "$id" \
-              || echo "run $id was not canceled"
-          done
-
   build_and_test:
     if: github.event.action != 'closed'
     uses: ./.github/workflows/build_and_test.yml

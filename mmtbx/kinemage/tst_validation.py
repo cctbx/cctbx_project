@@ -1267,6 +1267,23 @@ def exercise_probe_dots_unrestrained_ligand():
   print("  exercise_probe_dots_unrestrained_ligand: OK")
 
 
+def exercise_probe_dots_ccd_ligand():
+  """A ligand known only from the CCD (TPT) is in the dots, with H added or
+  kept: probe2 gets the dictionary reduce2 generates for it."""
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.regression import tst_clashscore2_ccd_ligand as ccd
+  from iotbx import pdb
+  if not ccd.available(): return
+  for keep_hydrogens in (False, True):
+    hierarchy = pdb.input(source_info=None,
+      lines=ccd.pdb_str).construct_hierarchy()
+    dots = make_probe_dots(hierarchy, keep_hydrogens=keep_hydrogens)
+    assert "@caption probe2" in dots, keep_hydrogens
+    assert "@text" not in dots, (keep_hydrogens, dots[dots.index("@text"):])
+    assert " tpt " in dots.lower(), keep_hydrogens
+  print("  exercise_probe_dots_ccd_ligand: OK")
+
+
 def exercise_run_with_ligand_cif():
   """cif= restraints reach the probe dots, so the ligand is not omitted."""
   import tempfile, shutil
@@ -1482,6 +1499,7 @@ def run():
   exercise_ribbon_rendering()
   exercise_ribbon_in_kinemage()
   exercise_probe_dots_unrestrained_ligand()
+  exercise_probe_dots_ccd_ligand()
   exercise_run_with_ligand_cif()
   exercise_run_missing_file()
   exercise_run_vdw_dots()

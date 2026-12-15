@@ -6,6 +6,7 @@ from cctbx.maptbx.box import shift_and_box_model
 from mmtbx.validation import validation, atoms, residue, atom_info
 from mmtbx.validation.clashscore2 import check_and_add_hydrogen, probe_clashscore_manager
 from mmtbx.validation.clashscore2 import remove_models_except_index, _deep_copy_with_selection_support
+from mmtbx.validation.clashscore2 import restraint_objects_with_ccd
 from libtbx.utils import null_out
 import json
 import iotbx.cli_parser
@@ -195,6 +196,7 @@ These categories are general suggestions. Check your electron density; trust you
       crystal_symmetry  = data_manager_model.crystal_symmetry(),
       restraint_objects = ro,
       log               = null_out())
+    ro = restraint_objects_with_ccd(data_manager_model)
     original_model = data_manager_model.deep_copy()
 
     pdb_hierarchy = data_manager_model.get_hierarchy()

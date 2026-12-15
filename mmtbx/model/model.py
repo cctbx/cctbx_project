@@ -108,20 +108,33 @@ def find_common_water_resseq_max(pdb_hierarchy):
             break
   return result
 
-def _hierarchy_fingerprint(hierarchy):
+def _hierarchy_fingerprint(hierarchy, water=True):
   """
   Cheap fingerprint of hierarchy content (not coordinates): changes if atoms
   are added, removed, renamed, reordered, or residues/conformers change.
+  water=False: water is left out, so adding or removing it changes nothing.
   """
-  items = [str(hierarchy.atoms_size()), "".join(hierarchy.atoms().extract_name())]
+  get_class = iotbx.pdb.common_residue_names_get_class
+  names = hierarchy.atoms().extract_name()
+  selected = flex.bool(names.size(), True)
+  items = []
+  i_seq = 0
   for model in hierarchy.models():
     items.append(model.id)
     for chain in model.chains():
-      items.append(chain.id)
+      chain_items = [chain.id]
       for rg in chain.residue_groups():
         for ag in rg.atom_groups():
-          items.append("%s%s%s%s%d" % (
-            rg.resseq, rg.icode, ag.altloc, ag.resname, ag.atoms_size()))
+          n_atoms = ag.atoms_size()
+          if(not water and get_class(name=ag.resname) == "common_water"):
+            for i in range(i_seq, i_seq+n_atoms): selected[i] = False
+          else:
+            chain_items.append("%s%s%s%s%d" % (
+              rg.resseq, rg.icode, ag.altloc, ag.resname, n_atoms))
+          i_seq += n_atoms
+      if(water or len(chain_items) > 1): items.extend(chain_items)
+  names = names.select(selected)
+  items = [str(names.size()), "".join(names)] + items
   return hashlib.sha1("|".join(items).encode()).hexdigest()
 
 def _link_bond_counts(geometry, atoms):
@@ -211,6 +224,30 @@ def _missing_atoms_excused_by_links(residue_name, classification, expected,
                 if bonded.get(x, set()) & result])
     if(len(more) == 0): break
     result.update(more)
+  return result
+
+def _missing_hydrogens_that_can_be_placed(residue_name, missing_heavy,
+                                          missing_hydrogens, mon_lib_srv):
+  """
+  Of the H atoms that a residue lacking non-H atoms (missing_heavy) is
+  missing, those that can still be placed, as reduce2 places them: the atom
+  they are bonded to is there, and so are the non-H atoms bonded to it. An H
+  that the residue definition has no bond for counts too.
+  """
+  bonded = {}
+  comp = mon_lib_srv.get_comp_comp_id_direct(residue_name)
+  if(comp is not None):
+    for b in comp.bond_list:
+      bonded.setdefault(b.atom_id_1, set()).add(b.atom_id_2)
+      bonded.setdefault(b.atom_id_2, set()).add(b.atom_id_1)
+  missing_heavy = set(missing_heavy)
+  result = []
+  for name in missing_hydrogens:
+    can_be_placed = True
+    for parent in bonded.get(name, []):
+      if(parent in missing_heavy or bonded[parent] & missing_heavy):
+        can_be_placed = False
+    if(can_be_placed): result.append(name)
   return result
 
 def _missing_atoms_records(acp, mon_lib_srv=None, link_bond_counts=None):
@@ -763,6 +800,7 @@ class manager(object):
     self._missing_atoms_records = None # see _get_missing_atoms_records()
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
+    self._has_all_hydrogens = None # see has_all_hydrogens()
 
     # These are new
     self.xray_scattering_dict = None    # 2020: leave only one: self._scattering_dict
@@ -2819,6 +2857,52 @@ class manager(object):
     return len(self.missing_atoms_by_residue(
       include_hydrogens = include_hydrogens)) == 0
 
+  def has_all_hydrogens(self):
+    """Tell whether the model has every hydrogen atom that can be placed.
+
+    Hydrogen atoms are required as in
+    missing_atoms_by_residue(include_hydrogens=True). In a residue lacking
+    non-hydrogen atoms, only those of the atoms that are there with all
+    their non-hydrogen neighbours are required (H and HA of a side chain
+    truncated after CB, not HB2 and HB3).
+    Water does not matter, so the answer is kept, also by models made with
+    select(), until atoms other than those of water are added or removed.
+
+    Returns
+    -------
+    bool
+      False if a residue lacks such a hydrogen atom. True also if there is
+      nothing to check (only water, or residues the monomer library does
+      not have).
+
+    Raises
+    ------
+    Sorry
+      If the model has to be interpreted again and cannot be, see
+      missing_atoms_by_residue().
+    """
+    fingerprint = _hierarchy_fingerprint(self.get_hierarchy(), water=False)
+    if(self._has_all_hydrogens is None or
+       self._has_all_hydrogens[0] != fingerprint):
+      heavy = self.missing_atoms_by_residue()
+      missing = self.missing_atoms_by_residue(include_hydrogens = True)
+      residue_names = {}
+      for record in self._get_missing_atoms_records():
+        residue_names[record.key] = record.resname
+      result = True
+      for key, names in missing.items():
+        missing_heavy = heavy.get(key, [])
+        missing_hydrogens = [n for n in names if n not in missing_heavy]
+        if(len(missing_heavy) > 0):
+          missing_hydrogens = _missing_hydrogens_that_can_be_placed(
+            residue_name      = residue_names[key],
+            missing_heavy     = missing_heavy,
+            missing_hydrogens = missing_hydrogens,
+            mon_lib_srv       = self.get_mon_lib_srv())
+        if(len(missing_hydrogens) > 0): result = False
+      self._has_all_hydrogens = (fingerprint, result)
+    return self._has_all_hydrogens[1]
+
   def _get_rsm(self):
     """
     Restraints scale manager, created at first use. Available for a model with
@@ -4087,6 +4171,21 @@ class manager(object):
       self.set_xray_structure(xray_structure = xrs)
       self.unset_restraints_manager()
 
+  def has_hd_at_neutron_distances(self):
+    """Tell whether bonds to H and D atoms have neutron (nuclear) lengths.
+
+    The median length of these bonds, about 0.97 Angstrom at X-ray
+    (electron-cloud) lengths and 1.09 at neutron ones, is compared with 1.
+
+    Returns
+    -------
+    bool or None
+      None if the model has no restraints or no bonds to H or D atoms.
+    """
+    table = self.xh_connectivity_table()
+    if(table is None or len(table) == 0): return None
+    return flex.median(flex.double([row[4] for row in table])) > 1
+
   def set_hydrogen_bond_length(self,
                                use_neutron_distances = True,
                                show                  = False,
@@ -5034,6 +5133,7 @@ class manager(object):
     new._mon_lib_srv = self._mon_lib_srv
     new._ener_lib = self._ener_lib
     new._original_model_format = self._original_model_format
+    new._has_all_hydrogens = self._has_all_hydrogens # checked when used
     if self._ss_annotation is not None:
       new_ss_annotation = self._ss_annotation.deep_copy()
       if not selection.all_eq(True):
@@ -5618,6 +5718,12 @@ class manager(object):
     """
     nproc > 1: validation (clashscore, Ramachandran plot, rotamers, ...) is
     evaluated now, its parts in parallel; otherwise when it is asked for.
+    use_hydrogens=None: H are left out if they ride or the scattering table
+    is for X-rays or electrons. Under reduce2 the clashscore is then that of
+    the model's H if has_all_hydrogens() and their bond lengths are neutron
+    ones with the neutron table, X-ray ones with any other table (the
+    electron one too); otherwise, and with use_hydrogens=False, H are placed
+    for it.
     """
     scattering_table = \
         self.get_xray_structure().scattering_type_registry().last_table()
@@ -5645,15 +5751,25 @@ class manager(object):
     if(use_hydrogens==False and has_hd):
       not_hd_sel = ~hd_selection
       m = m.select(not_hd_sel)
+    h_in_statistics = True
     if(use_hydrogens is None and has_hd):
       if(self.riding_h_manager is not None or
          scattering_table in ["n_gaussian","wk1995", "it1992", "electron"]):
-        not_hd_sel = ~hd_selection
-        m = m.select(not_hd_sel, exclude_flags=True)
+        own_hd = (not mmtbx.hydrogens.use_old_reduce() and
+          self.has_hd_at_neutron_distances() == self.is_neutron())
+        if(own_hd):
+          try: own_hd = self.has_all_hydrogens()
+          except Sorry: own_hd = False # model cannot be interpreted again
+        if(own_hd):
+          h_in_statistics = False # removed there, kept for the clashscore
+        else:
+          not_hd_sel = ~hd_selection
+          m = m.select(not_hd_sel, exclude_flags=True)
     result = mmtbx.model.statistics.geometry(
       model           = m,
       fast_clash      = fast_clash,
-      condensed_probe = condensed_probe)
+      condensed_probe = condensed_probe,
+      use_hydrogens   = h_in_statistics)
     result.compute_in_parallel(nproc = nproc)
     return result
 

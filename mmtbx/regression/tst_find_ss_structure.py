@@ -2943,6 +2943,49 @@ FINAL PDB selections:
   print("OK")
 
 
+alpha_then_pi_text="""
+ATOM    237  CA  GLY A  33      26.103   7.252  45.186  1.00142.16           C
+ATOM    241  CA  PHE A  34      26.516   3.535  45.818  1.00104.19           C
+ATOM    252  CA  VAL A  35      25.610   3.919  49.525  1.00 70.08           C
+ATOM    259  CA  ASP A  36      21.814   4.563  49.498  1.00 70.92           C
+ATOM    267  CA  THR A  37      21.760   3.394  45.891  1.00155.30           C
+ATOM    274  CA  ILE A  38      23.288  -0.154  46.066  1.00 86.09           C
+ATOM    282  CA  MET A  39      22.698  -0.718  49.824  1.00 78.27           C
+ATOM    290  CA  ALA A  40      18.905  -0.729  49.661  1.00127.37           C
+ATOM    295  CA  GLY A  41      17.844  -0.821  46.026  1.00 74.97           C
+ATOM    299  CA  GLY A  42      20.464  -3.451  45.256  1.00137.32           C
+ATOM    303  CA  VAL A  43      20.365  -6.403  47.678  1.00148.14           C
+ATOM    310  CA  SER A  44      16.602  -5.722  48.110  1.00142.43           C
+ATOM    316  CA  ALA A  45      14.716  -5.406  44.770  1.00146.73           C
+ATOM    321  CA  ILE A  46      16.518  -8.704  44.289  1.00188.15           C
+ATOM    329  CA  ASP A  47      19.697  -7.453  42.662  1.00180.03           C
+ATOM    337  CA  MET A  48      17.007  -6.374  40.172  1.00149.94           C
+"""
+
+def tst_18():
+  """An alpha helix (residues 33-38) followed by a pi helix: the pi helix
+  is 39-45 with exclude_alpha_in_beta=False and 40-45 with True."""
+  print("Excluding alpha from pi...", end=' ')
+  import iotbx.pdb
+  from cctbx.array_family import flex
+  first_helix_residues=[]
+  for exclude in (False,True):
+    hierarchy=iotbx.pdb.input(source_info='text',
+       lines=flex.split_lines(alpha_then_pi_text)).construct_hierarchy()
+    fss=find_secondary_structure(hierarchy=hierarchy,ss_by_chain=False,
+      args=["find_ss_structure.exclude_alpha_in_beta=%s" %(exclude)],
+      out=null_out())
+    helices=fss.get_annotation().helices
+    assert len(helices)==2, (exclude,fss.get_annotation().as_pdb_str())
+    first_helix_residues.append([
+      (h.helix_class,h.get_start_resseq_as_int(),h.get_end_resseq_as_int())
+      for h in helices])
+  assert first_helix_residues[0]==[
+    ('alpha',33,38),('pi',39,45)], first_helix_residues[0]
+  assert first_helix_residues[1]==[
+    ('alpha',33,38),('pi',40,45)], first_helix_residues[1]
+  print("OK")
+
 if __name__=="__main__":
 
   tst_00()
@@ -2963,4 +3006,5 @@ if __name__=="__main__":
   tst_15()
   tst_16()
   tst_17()
+  tst_18()
   print("OK")

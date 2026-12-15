@@ -3,6 +3,7 @@ import mmtbx.model
 import iotbx.pdb
 from libtbx.utils import null_out
 from libtbx import group_args
+from scitbx.array_family import flex
 import pickle
 
 # Gln-Asn-Tyr, no H
@@ -282,6 +283,74 @@ def exercise_hydrogens():
   assert m.missing_atoms_by_residue(include_hydrogens=True) == {
     " CYS A   2 ": ["HG"], " CYS A  14 ": ["HG"]}
 
+def exercise_has_all_hydrogens():
+  """
+  has_all_hydrogens() is False if a residue lacks an H that can be placed: in
+  a residue lacking non-H atoms these are the H of the atoms that are there
+  with all their non-H neighbours.
+  """
+  # SG-SG bonded CYS without HG, water without H
+  m = get_model(cys_his_cys_h)
+  assert m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # one H missing
+  m = get_model(remove(cys_his_cys_h, "HIS", ["HA"]))
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+  # side chain truncated after CB: its H, and those of CB, cannot be placed
+  side_chain = ["CG", "ND1", "CD2", "CE1", "NE2", "HD1", "HD2", "HE1", "HE2"]
+  for cb_h in [[], ["HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + cb_h))
+    assert m.has_all_hydrogens(), (cb_h, m.missing_atoms_by_residue(
+      include_hydrogens=True))
+  # but H of N and of CA can: without them, or without any H, it is False
+  for more in [["H"], ["HA"], ["H", "HA", "HB2", "HB3"]]:
+    m = get_model(remove(cys_his_cys_h, "HIS", side_chain + more))
+    assert not m.has_all_hydrogens(), (more, m.missing_atoms_by_residue(
+      include_hydrogens=True))
+
+def exercise_has_all_hydrogens_kept():
+  """
+  The answer of has_all_hydrogens() is kept, also by models made with
+  select(), while the atoms other than water are the same: it is not worked
+  out again. A change of other atoms is noticed.
+  """
+  def worked_out_again(*args, **kwds):
+    raise RuntimeError("has_all_hydrogens() worked out again")
+  # one more water, in a chain of its own
+  water_s = "HETATM   41  O   HOH S 201       " \
+    "9.000   5.000   5.000  1.00  0.00           O\n"
+  for pdb_str, expected in [(cys_his_cys_h, True),
+                            (remove(cys_his_cys_h, "HIS", ["HA"]), False)]:
+    m = get_model(pdb_str + water_s)
+    assert m.has_all_hydrogens() is expected
+    n_atoms = m.size()
+    water = m.selection("water")
+    assert water.count(True) == 2, water.count(True)
+    # a copy, and the model without its water
+    for selection in [flex.bool(n_atoms, True), ~water]:
+      m2 = m.select(selection)
+      m2.missing_atoms_by_residue = worked_out_again
+      assert m2.has_all_hydrogens() is expected
+    # atoms of water removed in place
+    for atom in m.get_hierarchy().atoms():
+      if(atom.parent().resname == "HOH"):
+        atom.parent().remove_atom(atom)
+    assert m.get_hierarchy().atoms_size() == n_atoms - 2
+    m.missing_atoms_by_residue = worked_out_again
+    assert m.has_all_hydrogens() is expected
+  # an H of another residue removed: with select(), and in place
+  m = get_model(cys_his_cys_h)
+  assert m.has_all_hydrogens()
+  m2 = m.select(~m.selection("resname HIS and name HB2"))
+  assert not m2.has_all_hydrogens(), m2.missing_atoms_by_residue(
+    include_hydrogens=True)
+  for atom in m.get_hierarchy().atoms():
+    if(atom.parent().resname == "HIS" and atom.name.strip() == "HB2"):
+      atom.parent().remove_atom(atom)
+  assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
+    include_hydrogens=True)
+
 def exercise_current_hierarchy_used():
   m = get_model(tripeptide)
   m.process(make_restraints=True)
@@ -498,6 +567,8 @@ def run():
   exercise_plain_residue_in_altloc_chain()
   exercise_complete_altlocs()
   exercise_hydrogens()
+  exercise_has_all_hydrogens()
+  exercise_has_all_hydrogens_kept()
   exercise_current_hierarchy_used()
   exercise_get_missing_atoms_not_stale()
   exercise_cache()
