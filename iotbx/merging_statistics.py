@@ -643,7 +643,7 @@ class dataset_statistics(object):
       x_is_inverse_d_min=True,
       force_exact_x_labels=True)
     for bin in i_obs.binner().range_used():
-      sele_unmerged = i_obs.binner().selection(bin)
+      sele_unmerged = i_obs.binner().array_indices(bin)
       bin_stats = merging_stats(i_obs.select(sele_unmerged),
         d_max_min=i_obs.binner().bin_d_range(bin),
         model_arrays=model_arrays,
