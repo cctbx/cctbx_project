@@ -105,6 +105,19 @@ def read_whole_from_command(path):
              for found in VALIDATED_FILE_NAME.findall(path))
 
 
+def _read_as_file_is(path, chosen):
+  """Say whether a command carries path as well as it carries chosen: a
+  path read whole (read_whole_from_command), or, when chosen is not such
+  a path, a file with a plain name in the folder of chosen."""
+  if read_whole_from_command(path):
+    return True
+  if read_whole_from_command(chosen):
+    return False
+  return os.path.dirname(path) == os.path.dirname(chosen) and \
+    read_whole_from_command(os.path.basename(path)) and \
+    read_whole_from_command(os.path.basename(chosen))
+
+
 def capability_list(value):
   """
   The client's capability names.
@@ -2050,12 +2063,15 @@ class CommandBuilder:
         # the client)
         eligible = self._eligible_files(
           input_def, priorities, categories, context)
-        merged = _merge_by_path([chosen], [
-          f for f in eligible if read_whole_from_command(f)])
+        # (when the chosen file's own folder has such a name, as with a
+        # project folder named with a space, a file with a plain name in
+        # that folder is read as the chosen file is, and is added)
+        added = [f for f in eligible if _read_as_file_is(f, chosen)]
+        merged = _merge_by_path([chosen], added)
         # a file left out is named to the user (self.left_out_notes; the
         # graph adds them to the warnings the client prints)
         for f in _merge_by_path([chosen], eligible)[1:]:
-          if not read_whole_from_command(f):
+          if f not in added:
             self._note_left_out(f, program, slot, context)
         if len(merged) > 1:
           files[slot] = merged

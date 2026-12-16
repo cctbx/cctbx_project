@@ -333,7 +333,9 @@ class BestFilesTracker:
     The tracker uses a scoring system based on:
         - Processing stage (refined > docked > predicted, etc.)
         - Quality metrics (R-free, map_cc, clashscore)
-        - Special rules (data_mtz: earliest with R-free flags wins forever)
+        - Special rules (data_mtz: earliest with R-free flags wins; the
+          data a program writes in its place with the model in use take
+          its place: adopt_rewritten_data)
         - Special rules (map_coeffs_mtz: most recent wins - maps improve)
 
     Scoring configuration is loaded from knowledge/metrics.yaml.

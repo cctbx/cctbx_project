@@ -583,7 +583,7 @@ def _program_to_stage(program):
 
     if "refine" in program_lower:
         return "refined"
-    elif "phaser" in program_lower or "picard" in program_lower:
+    elif "phaser" in program_lower:
         return "phaser_output"
     elif "predict_and_build" in program_lower:
         return "predicted"

@@ -332,8 +332,8 @@ MTZ content inspection and per-program obs_labels selection:
 - `has_ambiguous_arrays(mtz_info)` — diagnostic helper, True iff inspection
   found multiple legitimate observation arrays.
 - `_PROGRAM_PREFERENCES` — declarative table mapping each program
-  (`phenix.xtriage`, `phenix.autosol`, `phenix.phaser`, `phenix.predict_and_build`)
-  to its preferred array type and fallback chain.
+  (by the root of its name: `refine`, `phaser`, `voyager.picard`)
+  to its preferred array types, in order.
 - Consumed by `command_builder._apply_invariants()` via the
   `auto_fill_obs_labels: true` YAML invariant.  See §39.
 

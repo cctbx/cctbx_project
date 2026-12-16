@@ -421,7 +421,7 @@ def _build_context(data_characteristics=None,
   # The picard rules (as in workflow_engine) for a client that can run
   # picard; any other client gets the reading it had before.
   _picard_rules = mr_routing.client_supports_picard(
-    {"client_capabilities": list(client_capabilities or [])})
+    {"client_capabilities": client_capabilities})
   _mr_keywords = mr_program_words(_picard_rules) + (
     "molecular replacement", "phaser", "solve",
     "mr ", "autosol", "predict",

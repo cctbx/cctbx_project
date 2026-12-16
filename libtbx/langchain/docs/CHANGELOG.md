@@ -142,8 +142,8 @@ client gets Phaser and one sequence file, as before.
   the session's best files; a request without them is as before.
   An R-free lock is applied after the rule, as before: a locked flag
   file still takes the place of data without confirmed flags.
-- A program name in single quotes ('Phaser') is read as in double quotes,
-  also in a rejection (`Do not use 'picard' or 'phaser'`).
+- In the MR choice (`advice_choice`) a program name in single quotes
+  ('Phaser') is read as in double quotes.
 - Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 
@@ -276,11 +276,11 @@ No solution is a failed step.
   of picard alone, quotes and emphasis, negation after the program, and
   "do not skip X".  Negation reaches a program only through filler words.
   Free-text wording is not fully covered; the rest is a follow-up.
-- Skip directives: phasertng, phaser_voyager and phaser-voyager are not
-  Phaser, and "do not skip X" is not a skip.
+- Skip directives: picard is skipped by its word, its full name or the
+  name of one of its packages (see "Choice between the MR programs").
 - `phenix.voyager.picard` is a valid program name in directives, so
   skip_programs, prefer_programs and after_program keep it ("skip
-  picard"; "do not use picard or phaser" skips both).  Settings given for
+  picard").  Settings given for
   picard are read as MR settings (with Phaser's): obs_labels reaches
   either program, a setting only Phaser has keeps Phaser, and a setting
   only picard has (nproc) stays with picard.  "Stop after picard" with later work
@@ -325,10 +325,9 @@ No solution is a failed step.
 - Known limits of wording.  A terse account of an earlier run that
   names Phaser next to "molecular replacement" and has no word of the
   past ("Molecular replacement (Phaser), no solution found; try the
-  faster method") is read as a request for Phaser.  "Do not skip
-  refinement" with a scope phrase the agent does not know ("end the job
-  there") sets no stop after refinement; "stop after refinement" does.
-  The two readings above choose Phaser in three kinds of advice that do
+  faster method") is read as a request for Phaser, and so is "The
+  previous MR run with Phaser failed".
+  These readings choose Phaser in three kinds of advice that do
   not ask for it: a request taken back in a later sentence ("Try the
   old Phaser. Actually, leave the MR program choice to the agent."), an
   example after "e.g." ("The tutorial says, e.g. run MR with the old
@@ -345,38 +344,38 @@ No solution is a failed step.
   for Phaser when MR is still to run.  Phaser named as a fallback or
   under a condition ("use phaser if picard fails", "use phaser only as
   a fallback") is read as a request for Phaser.
-- The names of picard's packages ("phaser_voyager", "phaser-voyager",
-  "phasertng") and its full name ("phasertng.picard") are read as
-  picard by every rule of `extract_directives_simple` and by the MR
-  choice: "skip phaser_voyager" and "do not use phasertng" skip picard
-  and ask for no MR run (before this version they skipped Phaser, by
-  the first letters of the name); "do not use phasertng or phaser"
-  skips both; "stop after phasertng" and "run phasertng" are MR
-  requests, as before.  Two names of picard rejected together ("do not
-  use picard or voyager") reject picard only.  A file named after a
-  package ("skip phasertng.mtz") is read as before this version.
-- "picard" named as the program is an MR request for every client, as
-  "Phaser" is ("run picard", "stop after picard";
-  `intent_classifier`, and the "solve" keywords of
-  `extract_directives_simple`); MR routing chooses the program.
-  "picard" as a folder or in a file name is not read so, and "voyager"
-  only as the program of a request ("run voyager", "MR with voyager";
-  not "the Voyager project").  A rejected picard is no MR request.
+- The rule-based reading of advice (`extract_directives_simple`,
+  `intent_classifier`) is as before this version, but for three rules
+  that act only where picard is named:
+  - A rejection of picard by its word, its full name or the name of one
+    of its packages ("skip picard", "avoid 'picard'", "do not use
+    phasertng"; `_PICARD_REJECTED`) puts picard in `skip_programs`.  A
+    package name ("phaser_voyager", "phaser-voyager", "phasertng")
+    holds the word "phaser", and the unchanged Phaser rule reads it as
+    a rejection of Phaser: such advice, also with a file named after a
+    package ("skip phasertng.mtz"), skips both programs and gives no
+    MR for any client, as before this version.
+  - "Stop after picard", "stop after the Voyager run" and "run picard,
+    then stop" are read as the same words for Phaser are: the stop
+    after MR (`_STOP_AFTER_PICARD`, `_RUN_PICARD_THEN_STOP`); MR
+    routing chooses the program.  A file or folder of that name is no
+    step ("stop after picard.mtz is read").
+  - Advice for a ligand fit that names picard for an MR run still to
+    be made ("run picard, then fit the ligand") does not mark the
+    model as placed; "fit ATP into the Voyager MR solution" does
+    (`_mr_run_is_asked_for`).
+  "Run picard" alone sets no stop and no first program; the MR choice
+  (`advice_choice`) reads it.  Known limits, each as before this
+  version: "do not skip Phaser" is read by the Phaser rule as a skip
+  of Phaser (no MR for any client); "do not use picard or Phaser"
+  skips picard only, so Phaser runs; the names of picard's packages
+  are not known to the intent classification ("run phasertng" is an MR
+  request by the word "phaser"); a negated rejection of another
+  program ("do not skip AutoBuild") is read as it was.
 - AutoBuild's map slot (`map_file`), which now takes only files that
   carry phases, also takes a file in no category that is named as map
   coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
   every client, as before this version.
-- "Do not skip real space refinement" and other negated rejections
-  of a program named in several words still set the stop they set
-  before this version (after phenix.refine), and so does a negated
-  rejection in a sentence of its own after a request ("Run autobuild.
-  Do not skip refinement." stops after AutoBuild); the skip of
-  phenix.real_space_refine that was also set is gone.
-- Two readings of `extract_directives_simple` change for every client:
-  "Fit ligand into the molecular replacement solution" (an MR result
-  named as obtained) marks the model as placed, and "Run picard then
-  refine" starts with MR (the program is chosen by MR routing; a
-  client that does not run picard gets Phaser).
 - A recorded command with Windows paths (backslashes) is read with the
   backslashes kept when the session looks for the files it names
   (`session._values_in_command`).
@@ -396,18 +395,13 @@ No solution is a failed step.
   writes record by record, each sequence is written as many times as
   the one file with the most copies of it holds it.  Two files with the
   same one sequence count as one copy.
-- "Do not skip AutoBuild" is no request to stop after AutoBuild.  When
-  the intent classification (rules-only and LLM paths) finds a single
-  task in advice that has a negated rejection, the task is kept only if
-  the advice asks for a stop or the advice without the negated
-  rejection names the same task; the stop patterns of the rules-only
-  path read the advice without it.  Before, the single-task rule gave
-  `after_program` once the phrase was no longer read as a skip.  "Just
-  run AutoBuild; do not skip AutoBuild" and "do not skip refinement and
-  then stop" keep their stop.  Advice that is no single task as written
-  is read as before.
 - `client_supports_picard` reads `client_capabilities` only as a list,
-  as `command_builder.capability_list` does.
+  as `command_builder.capability_list` does; `api_client` and
+  `plan_generator` pass the value on only as received (a dict or a
+  string is no capability).
+- A sequence file with a plain name in the folder of the chosen
+  sequence file is added also when the folder's own path is not plain
+  (a project folder named with a space or a "+").
 - The file-name pattern of the graph's validation is defined once
   (`command_builder.VALIDATED_FILE_NAME`).
 

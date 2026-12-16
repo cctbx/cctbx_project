@@ -659,8 +659,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = _classify_advice_intent(
-            classify_intent, user_advice)
+        intent_result = classify_intent(user_advice)
         if intent_result:
             log("DIRECTIVES: Intent classified as '%s' "
                 "(%s)" % (intent_result.get("intent"),
@@ -3179,11 +3178,15 @@ def _merge_picard_settings_into_phaser(directives, log=None):
     if not isinstance(picard, dict) or not picard:
         return directives
     try:
-        from libtbx.langchain.agent import mr_routing
-    except ImportError:
-        from agent import mr_routing
-    picard_only = mr_routing.program_flags(mr_routing.PICARD) - \
-        mr_routing.program_flags(mr_routing.PHASER)
+        try:
+            from libtbx.langchain.agent import mr_routing
+        except ImportError:
+            from agent import mr_routing
+        picard_only = mr_routing.program_flags(mr_routing.PICARD) - \
+            mr_routing.program_flags(mr_routing.PHASER)
+    except Exception:
+        # (the programs' settings cannot be read: no YAML reader)
+        return directives
     moved = dict((k, v) for k, v in picard.items() if k not in picard_only)
     if not moved:
         return directives
@@ -3566,118 +3569,28 @@ def _fix_skip_after_program_conflict(directives, log):
     return directives
 
 
-def _without_negated_rejections(advice):
-    """The advice without its negated rejections ("do not skip", "never
-    avoid") and the program each names: such words ask that a program is
-    not left out, and name no step to stop after ("do not skip the
-    AutoBuild step" leaves nothing).  Quotes and emphasis marks around
-    words are read as absent, as the skip rules read them ("do not
-    **skip** AutoBuild").  Advice without a negated rejection is
-    returned as it is."""
-    try:
-        from libtbx.langchain.agent.mr_routing import strip_quotes
-        from libtbx.langchain.agent.mr_routing import NEGATED_REJECTION
-    except ImportError:
-        from agent.mr_routing import strip_quotes, NEGATED_REJECTION
-    text = strip_quotes(advice.replace(
-        u"\u2019", "'").replace(u"\u2018", "'"))
-    if not NEGATED_REJECTION.search(text):
-        return advice
-    return re.sub(NEGATED_REJECTION.pattern +
-                  r"(?:\s+(?:the|a|an|this|that))?(?:\s+[\w.]+"
-                  r"(?:\s+[\w.]+(?=\s*(?:$|[.,;:!?)])))?)?",
-                  " ", text, flags=re.I)
+# picard named as the step to stop after ("stop after picard", "stop
+# after the Voyager run"; not a file or folder of that name).  The stop
+# is the one after MR, as for "stop after phaser"; MR routing
+# (agent/mr_routing.py) chooses the program.
+_STOP_AFTER_PICARD = re.compile(
+    r"\b(stop(?:s|ping)?|halt|end|finish|quit)\s+(after|once|following)\s+"
+    r"(?:running\s+)?(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
+    r"(?:picard|voyager)\b(?![/\\]|[._-]\w)", re.I)
+# ... and "run picard, then stop", "use picard and stop"
+_RUN_PICARD_THEN_STOP = re.compile(
+    r"\b(run|use)\s+(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
+    r"(?:picard|voyager)(,?\s+(?:and\s+)?(?:then\s+)?stop\b)", re.I)
 
-
-# picard by its full name, and the names of its packages (not the first
-# part of a file name: "phasertng.mtz", "phaser_voyager_out.pdb")
-_PICARD_FULL_NAME = re.compile(
-    r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b", re.I)
-_VOYAGER_PACKAGE = re.compile(
-    r"\bphaser[-_.]?(?:voyager|tng)\b(?!\.\w)", re.I)
-
-
-# a rejection of picard (the wording of the skip rules of
-# extract_directives_simple; not "do not skip picard")
-_PICARD_REJECTED = re.compile(
+# picard rejected: by its word, its full name or the name of one of its
+# packages, with or without quotes or emphasis marks; not "do not skip
+# picard".  (The package names hold the word "phaser", and the Phaser
+# rule reads them as on master: such advice rejects both programs.)
+_PICARD_REJECTED = (
     r"(?<!not )(?<!n't )(?<!never )\b"
     r"(?:skip|no|avoid|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
-    r"(?:the\s+)?(?:picard|voyager)\b"
-    r"(?:\s+(?:or|nor|and)\s+(?:the\s+)?(?:picard|voyager)\b)*", re.I)
-
-
-def _voyager_packages_as_picard(user_advice):
-    """
-    The advice with picard's full name and the names of its packages
-    written as "picard".
-
-    "phaser_voyager", "phaser-voyager", "phasertng" and
-    "phasertng.picard" hold the word "phaser" and are not Phaser: "skip
-    phaser_voyager" is no request to run Phaser, and "stop after
-    phasertng" is a stop after MR.  Every rule of
-    extract_directives_simple reads the advice in this form.
-
-    Parameters
-    ----------
-    user_advice : str
-
-    Returns
-    -------
-    str
-    """
-    user_advice = _PICARD_FULL_NAME.sub("picard", user_advice)
-    return _VOYAGER_PACKAGE.sub("picard", user_advice)
-
-
-def _classify_advice_intent(classify_intent, user_advice):
-    """
-    Classify the advice; a program named only in a negated rejection is
-    no single task to stop after.
-
-    The advice is classified as it is.  Only if that gives a single
-    task, and the advice has a negated rejection ("do not skip
-    AutoBuild"), is the reading looked at again:
-
-    - the advice asks for a stop or limits the run
-      (_is_stop_after_requested, _IMPERATIVE_STOP_MARKERS: "do not
-      skip refinement and then stop", "... it is the last step",
-      "... do nothing else"): the task is kept;
-    - the advice without the negated rejections names the same task
-      ("just run AutoBuild; do not skip AutoBuild"): kept;
-    - it names another task ("use AutoBuild; do not skip refinement"):
-      the two are steps of one request, and no single task is returned
-      (None);
-    - it names none ("do not skip AutoBuild"): that reading is returned.
-
-    Advice that is no single task as it is written stays so.
-
-    Parameters
-    ----------
-    classify_intent : callable
-        intent_classifier.classify_intent.
-    user_advice : str
-
-    Returns
-    -------
-    dict or None
-        As classify_intent returns.
-    """
-    user_advice = _voyager_packages_as_picard(user_advice)
-    # (picard named only to reject it is no MR task)
-    result = classify_intent(_PICARD_REJECTED.sub(" ", user_advice))
-    if not result or result.get("intent") != "task":
-        return result
-    stripped = _without_negated_rejections(user_advice)
-    lowered = user_advice.lower()
-    if stripped == user_advice or _is_stop_after_requested(user_advice) \
-            or any(marker in lowered for marker in _IMPERATIVE_STOP_MARKERS):
-        return result
-    bare = classify_intent(stripped)
-    if bare and bare.get("intent") == "task":
-        if bare.get("task_program") == result.get("task_program"):
-            return result
-        return None
-    return bare
+    r"(?:the\s+)?[\"'`*_]*(?:phenix\.)?"
+    r"(?:picard|voyager|phaser[-_.]?voyager|phasertng)\b")
 
 
 def _fix_program_name(name):
@@ -4074,11 +3987,6 @@ _ACTION_TABLE = {
             # semantic of the `solve` action.  See run_39_openai
             # batch analysis (1029B-sad and similar datasets).
             "molecular replacement", "phaser", "mr ",
-            # picard by name ("stop after picard"): the action is MR, and
-            # MR routing (agent/mr_routing.py) chooses the program
-            # ("voyager" only as the program of a request:
-            # _VOYAGER_AS_PROGRAM)
-            "picard", "voyager",
         ],
     },
     "phase": {
@@ -4188,18 +4096,6 @@ _NEGATION_BEFORE_RE = re.compile(
     re.IGNORECASE)
 
 
-# action keywords that are not read inside a path or a file name
-_NAMES_NOT_IN_PATHS = ("picard",)
-# "voyager" is an action only as the program of a request ("run
-# voyager", "stop after voyager", "MR with voyager"), not as an
-# ordinary word ("the Voyager project", "use voyager data")
-_VOYAGER_AS_PROGRAM = (
-    r"\b(?:run|use|using|try|with|by|via|after|then)\s+(?:the\s+)?"
-    r"(?:phenix\.)?(voyager)\b(?![/\\]|[._-]\w)"
-    r"(?!\s+(?:project|data|runs?|folders?|director(?:y|ies)|files?"
-    r"|results?|outputs?)\b)")
-
-
 def _detect_actions(advice_lower):
     """Detect workflow action mentions in advice, ordered by
     position of first appearance.
@@ -4230,30 +4126,13 @@ def _detect_actions(advice_lower):
             continue
         if " " not in kw and "-" not in kw:
             # Single-word: word-boundary matching
-            # (not a folder or file of that name: /work/picard/a.pdb)
-            if kw == "voyager":
-                # (a negation is looked for before the request word:
-                # "do not use voyager")
-                m = re.search(_VOYAGER_AS_PROGRAM, advice_lower)
-                start = m.start() if m else None
-            else:
-                m = re.search(
-                    r'(?<![/\\._-])\b' + re.escape(kw) +
-                    r'\b(?![/\\]|[._-]\w)'
-                    if kw in _NAMES_NOT_IN_PATHS else
-                    r'\b' + re.escape(kw) + r'\b', advice_lower)
-                start = m.start() if m else None
+            m = re.search(
+                r'\b' + re.escape(kw) + r'\b', advice_lower)
             if m:
-                before = advice_lower[:start]
+                before = advice_lower[:m.start()]
                 if _NEGATION_BEFORE_RE.search(before):
                     continue  # Negated
-                # (picard rejected in the words of the skip rules, "do
-                # not use picard", is no request for MR)
-                if kw in ("picard", "voyager") and any(
-                        r.start() <= m.start() < r.end() for r in
-                        _PICARD_REJECTED.finditer(advice_lower)):
-                    continue
-                found[action] = start
+                found[action] = m.start()
         else:
             # Multi-word: substring matching
             pos = advice_lower.find(kw)
@@ -4581,6 +4460,31 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _mr_run_is_asked_for(advice_lower, mr_signals):
+    """Say whether the advice has a word of an MR run still to be made
+    (mr_signals).  Advice that names picard ("picard", "voyager") is
+    read without the MR results it names as obtained ("fit ATP into the
+    Voyager MR solution" asks for no MR), and its picard words count as
+    signals ("run picard, then fit the ligand").  Any other advice, and
+    any advice when the picard words cannot be read (no YAML reader),
+    is read as before the picard rules."""
+    asked = any(sig in advice_lower for sig in mr_signals)
+    try:
+        try:
+            from libtbx.langchain.agent.placement_checker import (
+                remove_existing_mr_results, MR_PROGRAM_WORDS)
+        except ImportError:
+            from agent.placement_checker import (
+                remove_existing_mr_results, MR_PROGRAM_WORDS)
+        if not any(word in advice_lower for word in MR_PROGRAM_WORDS):
+            return asked
+        text = remove_existing_mr_results(advice_lower)
+    except Exception:
+        return asked
+    return any(sig in text for sig in list(mr_signals) +
+               list(MR_PROGRAM_WORDS))
+
+
 def _apply_workflow_intent_fallback(directives, advice_lower,
                                     original_files=None):
     """Apply deterministic workflow intent patterns to directives.
@@ -4650,20 +4554,13 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
         "add ligand", "add the ligand",
         "dock ligand", "dock the ligand",
     ]
-    try:
-        from libtbx.langchain.agent.placement_checker import (
-            remove_existing_mr_results, MR_PROGRAM_WORDS)
-    except ImportError:
-        from agent.placement_checker import (
-            remove_existing_mr_results, MR_PROGRAM_WORDS)
-    _mr_signals = list(MR_PROGRAM_WORDS) + [
+    _mr_signals = [
         "molecular replacement", "phaser", "solve",
         "mr ", "autosol", "predict",
         "dock in map", "dock_in_map", "dock into",
     ]
-    _advice_for_mr = remove_existing_mr_results(advice_lower)
     if (any(sig in advice_lower for sig in _ligand_fit_signals) and
-            not any(sig in _advice_for_mr for sig in _mr_signals)):
+            not _mr_run_is_asked_for(advice_lower, _mr_signals)):
         if "workflow_preferences" not in directives:
             directives["workflow_preferences"] = {}
         directives["workflow_preferences"][
@@ -4706,9 +4603,9 @@ def extract_directives_simple(user_advice, log=None):
 
     # Strip LLM-fabricated "Stop Condition:" lines (Fix 2, v115).
     user_advice = _strip_preprocessor_stop_condition(user_advice)
-    # picard's full name and package names as the word "picard", for
-    # every rule below
-    user_advice = _voyager_packages_as_picard(user_advice)
+    # "stop after picard" is the stop after MR
+    user_advice = _STOP_AFTER_PICARD.sub(r"\1 \2 phaser", user_advice)
+    user_advice = _RUN_PICARD_THEN_STOP.sub(r"\1 phaser\2", user_advice)
 
     # Classify intent (v115).
     # The intent controls stopping behavior downstream.
@@ -4720,8 +4617,7 @@ def extract_directives_simple(user_advice, log=None):
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = _classify_advice_intent(
-            classify_intent, user_advice)
+        intent_result = classify_intent(user_advice)
     except Exception:
         pass  # intent_classifier not available
 
@@ -4967,11 +4863,8 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?autobuild', 'phenix.autobuild'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
-        # (picard's package names and full name are "picard" here:
-        # _voyager_packages_as_picard; a file name that starts with one,
-        # phasertng.mtz, is read as before)
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?phaser', 'phenix.phaser'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:picard|voyager)\b', 'phenix.voyager.picard'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?phaser', 'phenix.phaser'),
+        (_PICARD_REJECTED, 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),
@@ -4980,30 +4873,8 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?resolve', 'phenix.resolve_cryo_em'),
     ]
 
-    # A negated rejection ("do not skip phaser") is no rejection.
-    # (a word in quotes or emphasis marks, 'phaser', "picard", **skip**,
-    # is read as without them, as agent/mr_routing.py reads it: first,
-    # so that a negated rejection is still seen)
-    try:
-        from libtbx.langchain.agent.mr_routing import strip_quotes
-        from libtbx.langchain.agent.mr_routing import NEGATED_REJECTION
-    except ImportError:
-        from agent.mr_routing import strip_quotes, NEGATED_REJECTION
-    advice_skip = strip_quotes(advice_lower.replace(
-        u"\u2019", "'").replace(u"\u2018", "'"))
-    advice_skip = NEGATED_REJECTION.sub("use", advice_skip)
-    # Both MR programs rejected in one phrase: "do not use picard or phaser"
-    # (two names of one program, "picard or voyager", reject that one)
-    _mr_names = re.sub(r"\bphenix\.phaser\b", "phaser", advice_skip)
-    _both = re.search(
-        r"(?:skip|avoid|neither|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
-        r"(?:the\s+)?(picard|voyager|phaser)\s+"
-        r"(?:or|nor|and)\s+(?:the\s+)?(picard|voyager|phaser)\b", _mr_names)
-    if _both and ("phaser" in _both.groups()) and (
-            _both.group(1) != _both.group(2)):
-        advice_skip += " ; skip phaser ; skip picard"
     for pattern, program in skip_program_patterns:
-        if re.search(pattern, advice_skip, re.IGNORECASE):
+        if re.search(pattern, advice_lower, re.IGNORECASE):
             if "workflow_preferences" not in directives:
                 directives["workflow_preferences"] = {"skip_programs": []}
             if "skip_programs" not in directives["workflow_preferences"]:
@@ -5131,10 +5002,6 @@ def extract_directives_simple(user_advice, log=None):
         (r'ligand\s*fitting', 'phenix.ligandfit'),
     ]
 
-    # (a program named only in a negated rejection, "do not skip map
-    # sharpening", is no step to stop after)
-    _advice_for_stop = _without_negated_rejections(advice_lower)
-
     # Density modification patterns - need to determine experiment type
     denmod_patterns = [
         r'density\s+modif',
@@ -5151,7 +5018,7 @@ def extract_directives_simple(user_advice, log=None):
 
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
-            if re.search(pattern, _advice_for_stop,
+            if re.search(pattern, advice_lower,
                          re.IGNORECASE):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -5177,7 +5044,7 @@ def extract_directives_simple(user_advice, log=None):
     # Handle density modification separately
     if _allow_patterns and "after_program" not in directives.get("stop_conditions", {}):
         for pattern in denmod_patterns:
-            if re.search(pattern, _advice_for_stop, re.IGNORECASE):
+            if re.search(pattern, advice_lower, re.IGNORECASE):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 # Determine program based on experiment type
