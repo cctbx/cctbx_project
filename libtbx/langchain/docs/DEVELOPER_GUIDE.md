@@ -1831,7 +1831,7 @@ All done flags are defined in programs.yaml under `done_tracking.flag`. Common f
 | `resolve_cryo_em_done` | resolve_cryo_em completes | cryo-EM workflow |
 | `map_sharpening_done` | map_sharpening completes | cryo-EM workflow |
 | `map_to_model_done` | map_to_model completes | cryo-EM workflow |
-| `validation_done` | molprobity/validation completes | Internal tracking |
+| `validation_done` | molprobity/validation completes; cleared by a later successful run that changes the model | Internal tracking |
 
 **Note:** `refine_count` and `rsr_count` only count SUCCESSFUL runs (not failed ones).
 

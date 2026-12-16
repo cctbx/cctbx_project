@@ -347,8 +347,13 @@ File content analysis and categorization:
 - `_detect_mtz_arrays()` — detects MTZ files with multiple observation arrays
   (e.g., merged Iobs and anomalous I(+)/I(-)). Returns array labels and a
   preferred default (merged for MR, anomalous for SAD). (v115)
-- `phased_data_mtz` post-categorization — scans data_mtz files for autosol
-  output patterns and promotes to `phased_data_mtz` category. (v115)
+- `phased_data_mtz` post-categorization — a data_mtz file whose name
+  matches the `phased_data_mtz` patterns of `file_categories.yaml`, or
+  (local files) with observations and phases in its columns
+  (`mtz_inspector.mtz_facts`), is put in the `phased_data_mtz` category;
+  one found by its columns stays in data_mtz as well. A local MTZ file
+  without observations (R-free flags only, FC only) is removed from
+  data_mtz and original_data_mtz when another file holds observations.
 
 #### Agent Interface (LocalAgent/RemoteAgent)
 Both agents use identical interface, v2 JSON format, **and transport encoding**:
@@ -5507,7 +5512,8 @@ xray_initial → xtriage → xray_analyzed
               ↓                               │
            phaser ────────────────────────────┘
               │
-              ├── [anomalous data] → xray_mr_sad
+              ├── [anomalous data; placement not confirmed,
+              │    or MR-SAD requested] → xray_mr_sad
               │                         ↓
               │                 autosol (partpdb_file=PHASER.pdb)
               │                         ↓
@@ -5575,7 +5581,7 @@ categorization excludes pose files from `ligand_fit_output`; (3)
 | `xray_initial` | Starting point | xtriage |
 | `xray_analyzed` | After data analysis — includes `probe_placement` phase (maps to same external state) | predict_and_build, phaser, autosol, model_vs_data (probe only) |
 | `xray_has_prediction` | Have AlphaFold model | process_predicted_model |
-| `xray_mr_sad` | After phaser + anomalous data (MR-SAD) | autosol (with partpdb_file) |
+| `xray_mr_sad` | After phaser + anomalous data (MR-SAD); with a confirmed placement only if MR-SAD was asked for (otherwise `xray_refined`) | autosol (with partpdb_file) |
 | `xray_has_phases` | After experimental phasing | autobuild |
 | `xray_has_model` | Have placed model | refine |
 | `xray_refined` | After refinement **or** validation (`refine` and `validate` phases share this external state; internal `phase_info["phase"]` distinguishes them). If R-free ≥ 0.45 after MR + ≥1 refinement cycle + autobuild completed, routes back to `obtain_model` (retry with different search model). The `autobuild_done` guard (v115.05) ensures the agent tries rebuilding before concluding the MR is wrong. | refine, molprobity, autobuild, STOP |
