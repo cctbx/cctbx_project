@@ -1762,7 +1762,7 @@ phenix.new_program:
 | `done_tracking.flag` | Names the workflow done flag (e.g., `xtriage_done`) |
 | `done_tracking.strategy` | `"set_flag"` (default), `"run_once"` (filter after first run), or `"count"` (increment counter) |
 | `done_tracking.count_field` | Counter name for `strategy: "count"` (e.g., `"refine_count"`) — must be in ALLOWED_COUNT_FIELDS |
-| `done_tracking.history_detection` | YAML-driven done-flag setting (markers, exclude_markers, alt_markers, success_flag) |
+| `done_tracking.history_detection` | YAML-driven done-flag setting (markers, exclude_markers, alt_markers, success_flag; program_markers and exclude_program_markers are looked for only in the name of the program that ran, not in the file and folder names of its command) |
 | `gui_app_id` | wxGUI2 app_id for project History (fallback when PHIL unavailable) |
 | `gui_app_id_cryoem` | Cryo-EM variant app_id if the program uses a different GUI window |
 | `stop_directive_patterns` | Regex patterns for matching user stop-condition directives |
@@ -1774,6 +1774,12 @@ phenix.new_program:
 | `prefer_patterns` | Prefer files matching these words (same word-boundary semantics) |
 | `require_best_files_only` | Only fill this slot from `best_files`, skip extension-scan fallback (e.g., ligandfit's `map_coeffs_mtz`) |
 | `auto_fill` | Set to `false` to prevent auto-fill; slot only filled if LLM/user assigns a file |
+| `multiple_with_capability` | An input that takes every eligible file for a client that declares the named capability (`merge_sequence_files`); any other client keeps the one file |
+| `collect_all_categories` | Categories from which an input gets every file, after the file chosen as usual (picard's search models) |
+| `only_listed_categories` | The input takes only files of its listed categories (AutoBuild's `map_file`); with `only_listed_with_capability`, a file the LLM or an error recovery names from outside them is refused only for a client with that capability |
+| `also_listed_patterns` | Words in a file's name by which a file in no category counts as listed |
+| `holds_map_coefficients` | The input holds map coefficients: data a program wrote with a model are not put in it |
+| `replaces_input_data`, `model_pattern` | An output file that takes the place of the data file in use when the model written with it (named by `model_pattern`) becomes the model in use (picard's `picard_<cycle>_data.mtz`) |
 
 ---
 

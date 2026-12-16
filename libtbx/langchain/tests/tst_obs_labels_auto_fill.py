@@ -204,7 +204,7 @@ def test_policy_table_covers_intended_programs():
 
     voyager.picard (v122) was added after checking its format on real
     picard: phasertng.labin.labels=FB,SIGFB read FB from a two-array
-    MTZ, and without it picard read the first array."""
+    MTZ, and without it picard chose an array itself."""
     expected = {"refine", "phaser", "voyager.picard"}
     actual = set(_PROGRAM_PREFERENCES.keys())
     assert actual == expected, (

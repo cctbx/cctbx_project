@@ -240,7 +240,7 @@ def _against(window):
 _AFTER = r"(?:\s+(?:must|should|shall|can|could|may|will|would)\s+not\s+" \
          r"be\s+used|\s+is\s+not\s+(?:wanted|allowed|to\s+be\s+used))"
 # A negated rejection is no rejection: "do not skip Phaser", "never avoid
-# picard".  (Also read by directive_extractor for the skip list.)
+# picard".
 NEGATED_REJECTION = re.compile(
   r"\b(?:don'?t|do\s+not|never|not)\s+(?:skip|avoid)\b", re.I)
 # Full program names read as the plain word, so that "instead of

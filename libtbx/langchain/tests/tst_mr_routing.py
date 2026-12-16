@@ -2699,6 +2699,28 @@ def test_command_values_keep_windows_paths():
 # Advice and its rule-based directives before the picard rules (see
 # test_rule_based_advice_without_picard_is_read_as_before)
 AS_BEFORE_PICARD = (
+  ("Avoid voyager/data.mtz",
+   {}),
+  ("Do not stop after picard",
+   {}),
+  ("Do not use picard.log for anything",
+   {}),
+  ("Don't stop after voyager; refine",
+   {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Fit ATP into /data/picard/model.pdb",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Fit ATP into the MR solution of the epicardial protein",
+   {'stop_conditions': {'start_with_program': 'phenix.ligandfit'}}),
+  ("Fit ATP into the epicardial protein model",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Never stop after phenix.voyager.picard",
+   {}),
+  ("Run MR; do not use picard.mtz",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Skip phenix.voyager.picard.pdb",
+   {}),
+  ("Skip voyager.mtz, it is a test file",
+   {}),
   ("Avoid \"mtriage\"",
    {'stop_conditions': {'after_program': 'phenix.mtriage', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Do not skip Phaser",
@@ -2812,6 +2834,25 @@ def test_ligand_fit_after_a_picard_run_still_to_be_made():
   assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
   d = extract_directives_simple("Fit ATP into the Voyager MR solution")
   assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
+  d = extract_directives_simple(
+    "Fit ATP into the phenix.voyager.picard solution")
+  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
+  # picard rejected, or the word in a longer word or a file name, is no
+  # run still to be made
+  from agent import placement_checker as pc
+  for text, cleaned in (
+      ("do not use picard; fit atp", " ; fit atp"),
+      ("fit atp into /data/picard/model.pdb", "fit atp into /data//model.pdb"),
+      ("the epicardial protein", "the eial protein"),
+      ("use voyager.mtz", "use .mtz"),
+      ("run phenix.voyager.picard, then refine", "run picard, then refine"),
+      ("run voyager then refine", "run voyager then refine")):
+    assert_equal(pc.picard_as_program_only(text), cleaned, text)
+  for text in ("refine the epicardial protein model",
+               "refine the model in /data/picard/model.pdb",
+               "do not use picard; refine the model"):
+    assert_false(pc.constraints_ask_for_mr([text]), text)
+  assert_true(pc.constraints_ask_for_mr(["run picard, then refine"]))
   # (without a picard word the MR words are signals, as before)
   d = extract_directives_simple("Fit ATP into the MR solution")
   assert_equal(d.get("workflow_preferences", {}).get("model_is_placed"), None)
@@ -3037,6 +3078,10 @@ def test_stop_after_picard_directive():
     d = extract_directives_simple(advice)
     assert_equal(d, extract_directives_simple(with_phaser), advice)
     assert_equal(d["stop_conditions"].get("after_program"), PHASER, advice)
+  # a negated request is none (picard is then only rejected)
+  assert_equal(extract_directives_simple("Do not run picard then stop"),
+               {"workflow_preferences": {"skip_programs": [PICARD]}})
+  assert_equal(extract_directives_simple("Do not stop after picard"), {})
   # a file or folder of that name is no step to stop after, and picard
   # named without a stop sets none
   for advice in ("stop after picard.mtz is read",

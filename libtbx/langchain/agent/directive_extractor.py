@@ -3574,24 +3574,25 @@ def _fix_skip_after_program_conflict(directives, log):
 # is the one after MR, as for "stop after phaser"; MR routing
 # (agent/mr_routing.py) chooses the program.
 _STOP_AFTER_PICARD = re.compile(
-    r"\b(stop(?:s|ping)?|halt|end|finish|quit)\s+(after|once|following)\s+"
+    r"(?<!not )(?<!n't )(?<!never )\b(stop(?:s|ping)?|halt|end|finish|quit)\s+(after|once|following)\s+"
     r"(?:running\s+)?(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
     r"(?:picard|voyager)\b(?![/\\]|[._-]\w)", re.I)
 # ... and "run picard, then stop", "use picard and stop"
 _RUN_PICARD_THEN_STOP = re.compile(
-    r"\b(run|use)\s+(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
+    r"(?<!not )(?<!n't )(?<!never )\b(run|use)\s+(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
     r"(?:picard|voyager)(,?\s+(?:and\s+)?(?:then\s+)?stop\b)", re.I)
 
-# picard rejected: by its word, its full name or the name of one of its
-# packages, with or without quotes or emphasis marks; not "do not skip
-# picard".  (The package names hold the word "phaser", and the Phaser
-# rule reads them as on master: such advice rejects both programs.)
-_PICARD_REJECTED = (
-    r"(?<!not )(?<!n't )(?<!never )\b"
-    r"(?:skip|no|avoid|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
-    r"(?:the\s+)?[\"'`*_]*(?:phenix\.)?"
-    r"(?:picard|voyager|phaser[-_.]?voyager|phasertng)\b")
 
+def _picard_rejected_pattern():
+    """The skip rule for picard (placement_checker.PICARD_REJECTED: a
+    rejection of picard by its word, its full name or the name of one
+    of its packages; a package name holds the word "phaser", and the
+    Phaser rule reads it as before, so such advice rejects both)."""
+    try:
+        from libtbx.langchain.agent.placement_checker import PICARD_REJECTED
+    except ImportError:
+        from agent.placement_checker import PICARD_REJECTED
+    return PICARD_REJECTED
 
 def _fix_program_name(name):
     """
@@ -4462,7 +4463,8 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
 
 def _mr_run_is_asked_for(advice_lower, mr_signals):
     """Say whether the advice has a word of an MR run still to be made
-    (mr_signals).  Advice that names picard ("picard", "voyager") is
+    (mr_signals).  Advice that names picard as a program ("picard",
+    "voyager"; not in a rejection, a longer word or a file name) is
     read without the MR results it names as obtained ("fit ATP into the
     Voyager MR solution" asks for no MR), and its picard words count as
     signals ("run picard, then fit the ligand").  Any other advice, and
@@ -4472,11 +4474,14 @@ def _mr_run_is_asked_for(advice_lower, mr_signals):
     try:
         try:
             from libtbx.langchain.agent.placement_checker import (
-                remove_existing_mr_results, MR_PROGRAM_WORDS)
+                remove_existing_mr_results, MR_PROGRAM_WORDS,
+                picard_as_program_only)
         except ImportError:
             from agent.placement_checker import (
-                remove_existing_mr_results, MR_PROGRAM_WORDS)
-        if not any(word in advice_lower for word in MR_PROGRAM_WORDS):
+                remove_existing_mr_results, MR_PROGRAM_WORDS,
+                picard_as_program_only)
+        named = picard_as_program_only(advice_lower)
+        if not any(word in named for word in MR_PROGRAM_WORDS):
             return asked
         text = remove_existing_mr_results(advice_lower)
     except Exception:
@@ -4864,7 +4869,7 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?phaser', 'phenix.phaser'),
-        (_PICARD_REJECTED, 'phenix.voyager.picard'),
+        (_picard_rejected_pattern(), 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),

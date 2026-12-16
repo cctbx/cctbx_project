@@ -75,7 +75,9 @@ client gets Phaser and one sequence file, as before.
   picard's model with the locked input data, in another space group.
 - A sequence file that a list slot cannot take (a path with a character
   other than letters, digits and `_ . / \ : -`, such as a space, a
-  quote, "+", "(", "," or "="; `command_builder.read_whole_from_command`)
+  quote, "+", "(", "," or "="; on a POSIX server also a ":" or a "\"
+  before the file's name, and a folder named like a model or data
+  file; `command_builder.read_whole_from_command`)
   is named in the response's warnings, which the client
   prints (`command_builder.left_out_notes`,
   `graph_nodes._with_builder_notes`).  The file chosen first is passed
@@ -349,21 +351,27 @@ No solution is a failed step.
   that act only where picard is named:
   - A rejection of picard by its word, its full name or the name of one
     of its packages ("skip picard", "avoid 'picard'", "do not use
-    phasertng"; `_PICARD_REJECTED`) puts picard in `skip_programs`.  A
-    package name ("phaser_voyager", "phaser-voyager", "phasertng")
-    holds the word "phaser", and the unchanged Phaser rule reads it as
-    a rejection of Phaser: such advice, also with a file named after a
-    package ("skip phasertng.mtz"), skips both programs and gives no
-    MR for any client, as before this version.
+    phasertng"; `placement_checker.PICARD_REJECTED`) puts picard in
+    `skip_programs`; a file or folder named picard or voyager is no
+    program ("do not use picard.mtz").  A package name
+    ("phaser_voyager", "phaser-voyager", "phasertng") holds the word
+    "phaser", and where the unchanged Phaser rule reads it as a
+    rejection of Phaser ("skip phaser_voyager", also "skip
+    phasertng.mtz"; not a name in quotes) both programs are skipped
+    and no client runs MR, as before this version.
   - "Stop after picard", "stop after the Voyager run" and "run picard,
     then stop" are read as the same words for Phaser are: the stop
     after MR (`_STOP_AFTER_PICARD`, `_RUN_PICARD_THEN_STOP`); MR
     routing chooses the program.  A file or folder of that name is no
-    step ("stop after picard.mtz is read").
+    step ("stop after picard.mtz is read"), and "do not stop after
+    picard" is no stop.
   - Advice for a ligand fit that names picard for an MR run still to
     be made ("run picard, then fit the ligand") does not mark the
     model as placed; "fit ATP into the Voyager MR solution" does
-    (`_mr_run_is_asked_for`).
+    (`_mr_run_is_asked_for`).  The two words count only as the
+    program's name, for this rule and for the placement reading of a
+    client that runs picard (`placement_checker.picard_as_program_only`:
+    not in a rejection, a longer word, a path or a file name).
   "Run picard" alone sets no stop and no first program; the MR choice
   (`advice_choice`) reads it.  Known limits, each as before this
   version: "do not skip Phaser" is read by the Phaser rule as a skip

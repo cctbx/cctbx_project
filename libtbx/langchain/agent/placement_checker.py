@@ -351,6 +351,49 @@ MR_RESULT_GAP_STOP_WORDS = ("after", "following", "once", "when", "before",
                             "and")
 
 _MR_NAME = r"(?:molecular[ _]replacement|mr|phaser|picard|voyager)"
+
+# picard by its full name (not the start of a file or folder name)
+_PICARD_FULL_NAME = re.compile(
+    r"(?<![/\\\w.-])(?:phenix\.)?(?:voyager|phasertng)\.picard\b"
+    r"(?![/\\]|[._-]\w)")
+# picard rejected ("skip picard", "do not use 'picard'"): by its word or
+# its full name, not a file or folder of that name, or by the name of
+# one of its packages; not "do not skip picard".  Lower-case text.
+PICARD_REJECTED = (
+    r"(?<!not )(?<!n't )(?<!never )\b"
+    r"(?:skip|no|avoid|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
+    r"(?:the\s+)?[\"'`*_]*(?:phenix\.)?"
+    r"(?:(?:(?:voyager|phasertng)\.)?(?:picard|voyager)\b"
+    r"(?![/\\]|[._-]\w)"
+    r"|(?:phaser[-_.]?voyager|phasertng)\b)")
+# "picard" or "voyager" that is not the program's name: inside a longer
+# word ("epicardial"), or in a path or a file name
+_NOT_THE_PROGRAM = re.compile(
+    r"(?<=[/\\\w.-])(?:picard|voyager)"
+    r"|(?:picard|voyager)(?=\w|[/\\]|[._-]\w)")
+
+
+def picard_as_program_only(text):
+    """
+    The text with "picard" and "voyager" left only where they name the
+    program for a run.
+
+    Parameters
+    ----------
+    text : str
+        Advice or constraint text, lower case.
+
+    Returns
+    -------
+    str
+        The text with picard's full name written "picard", and without
+        the rejections of picard (PICARD_REJECTED) and the two words
+        where they are part of a longer word, a path or a file name.
+    """
+    t = _PICARD_FULL_NAME.sub("picard", text)
+    t = re.sub(PICARD_REJECTED, " ", t)
+    return _NOT_THE_PROGRAM.sub("", t)
+
 _GAP_WORD = (r"(?:(?!(?:" + "|".join(re.escape(w)
              for w in MR_RESULT_GAP_STOP_WORDS) + r")\b)[\w-]+\s+)")
 _DETERMINER = r"(?:the|this|that|my|our|your|existing|current)"
@@ -419,11 +462,13 @@ def remove_existing_mr_results(text, picard_rules=True):
         Lower-case text with each match of mr_existing_result_patterns()
         replaced by its verb.  Other MR words are kept, so "Check the MR
         solution, after molecular replacement" or "Find the molecular
-        replacement solution" still ask for MR.
+        replacement solution" still ask for MR.  "picard" and "voyager"
+        are kept only as the program's name (picard_as_program_only).
     """
     t = (text or "").lower()
     if not picard_rules:
         return t
+    t = picard_as_program_only(t)
     for pattern in mr_existing_result_patterns():
         t = re.sub(pattern, lambda m: m.group(1) + " ", t)
     return t

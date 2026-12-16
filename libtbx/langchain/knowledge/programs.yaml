@@ -767,8 +767,7 @@ phenix.voyager.picard:
     # phasertng splits the value at commas and selects the array whose
     # first column matches one of them, so "IMEAN,SIGIMEAN" and "IMEAN"
     # both work (phasertng run/runIMTZ.cc, io/MtzHandler.cc).  Without it,
-    # phasertng chooses among the arrays of a multi-array MTZ itself (of
-    # several merged intensity arrays, the last one).
+    # phasertng chooses among the arrays of a multi-array MTZ itself.
     obs_labels:
       flag: "phasertng.labin.labels={value}"
       type: string

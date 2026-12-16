@@ -454,7 +454,7 @@ def rebuild_best_files(data):
             return "refined"
         elif "real_space_refine" in program_lower:
             return "rsr_output"
-        elif "phaser" in program_lower or "picard" in program_lower:
+        elif "phaser" in program_lower:
             return "phaser_output"
         elif "process_predicted_model" in program_lower:
             return "processed_predicted"

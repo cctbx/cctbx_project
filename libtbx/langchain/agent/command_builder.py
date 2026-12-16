@@ -1999,7 +1999,7 @@ class CommandBuilder:
       "%s is not given to %s as %s: a command line does not "
       "carry its path whole (a space, a quote, a \"+\" or "
       "another such character in the file or folder name). "
-      "Rename it to have it used." % (
+      "Rename the file or folder to have it used." % (
         os.path.basename(path), program, input_name))
     if note not in self.left_out_notes:
       self.left_out_notes.append(note)
@@ -2020,8 +2020,10 @@ class CommandBuilder:
         (file_preferences), is left with the single file chosen.
 
         The slots given a list are recorded in self._list_slots, which
-        tells the registry to write those lists out in full; for any other
-        client, and for a list the LLM gave, the slot keeps one file.
+        tells the registry to write those lists out in full.  A list the
+        LLM gave is cut to its first file; for a client with the
+        capability the other eligible files are then added, and any
+        other client keeps the one file.
 
         Parameters
         ----------
