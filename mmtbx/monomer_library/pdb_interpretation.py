@@ -1050,6 +1050,14 @@ class type_symbol_registry_base(object):
             assign = True
           else:
             raise_conflict = True
+      if (raise_conflict
+          and not mm.is_first_conformer_in_chain
+          and atom.parent().altloc == ""
+          and atom.parent().resname != mm.pdb_residue.resname):
+        # an atom without altloc in the residue of another name at a
+        # microheterogeneity site (1ejg 22: N labelled PRO, PRO in A, SER in
+        # B and C): the earlier symbol holds
+        raise_conflict = False
       assert not (assign and raise_conflict)
       if (assign):
         self.symbols[i_seq] = symbol
@@ -2087,11 +2095,46 @@ def override_origin_ids(origin_id):
     return True
   return False
 
+def has_atom_of_other_residue_name(mms, i_seqs):
+  """
+  Whether an atom of i_seqs is in a residue of another name than its atom
+  group's: an atom without altloc of a microheterogeneity site, given to the
+  residue of each conformer (iotbx.pdb chain.conformers()).
+
+  Parameters
+  ----------
+  mms : list of monomer_mapping or None
+      The monomer mappings of the restraint.
+  i_seqs : list of int
+      The atoms of the restraint.
+
+  Returns
+  -------
+  bool
+  """
+  for mm in mms:
+    if (mm is None): continue
+    for atom in mm.pdb_residue.atoms():
+      if (    atom.i_seq in i_seqs
+          and atom.parent().resname != mm.pdb_residue.resname):
+        return True
+  return False
+
 def evaluate_registry_process_result(
       proxy_label,
       m_i, m_j, i_seqs,
       registry_process_result,
       lines=[]):
+  pdb_atoms = m_i.pdb_atoms
+  if (registry_process_result.is_conflicting
+      and not m_i.is_first_conformer_in_chain
+      and all_atoms_are_in_main_conf(
+        atoms=[pdb_atoms[i_seq] for i_seq in i_seqs])
+      and has_atom_of_other_residue_name(mms=[m_i, m_j], i_seqs=i_seqs)):
+    # atoms without altloc, one in the residue of another name at a
+    # microheterogeneity site (1ejg 22: N labelled PRO, PRO in A, SER in B
+    # and C): the earlier definition holds
+    return
   if (registry_process_result.is_conflicting):
     has_special_dispensation = special_dispensation(proxy_label,
                                                     m_i,
@@ -2109,7 +2152,6 @@ def evaluate_registry_process_result(
       print('%s\n%s\n%s\n' %('!'*80, outl, '!'*80))
     else:
       raise Sorry(outl)
-  pdb_atoms = m_i.pdb_atoms
   if (not registry_process_result.is_new
       and not all_atoms_are_in_main_conf(atoms=[pdb_atoms[i_seq] for i_seq in i_seqs])):
     raise Sorry(format_exception_message(
