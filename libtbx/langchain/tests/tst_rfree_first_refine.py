@@ -458,15 +458,8 @@ def test_a_locked_file_decides():
     are made, whatever the client's facts say.  (A guard: this held
     before the change too, and the map must not alter it.)"""
     for step in ("build", "fallback"):
-        for facts in ({},
-                      {"input_mtz_has_rfree": True},
-                      {"input_mtz_has_rfree": False},
-                      {"mtz_rfree_map": {"data.mtz": False}},
-                      {"input_mtz_has_rfree": False,
-                       "mtz_rfree_map": {"data.mtz": False,
-                                         "refine_001_data.mtz": True}},
-                      {"input_mtz_has_rfree": False,
-                       "mtz_rfree_map": {"data.mtz": True,
+        for facts in ({"mtz_rfree_map": {"data.mtz": False}},
+                      {"mtz_rfree_map": {"data.mtz": True,
                                          "refine_001_data.mtz": False}}):
             command = _refinement(facts, step, later=True)
             assert GENERATE not in command, (step, facts, command)
@@ -482,15 +475,45 @@ def test_flags_are_generated_after_refine_found_none():
     """phenix.refine found no flags although the client's entry is true
     (the model's R-free record, a file changed since): flags are
     generated from then on, also after a failure of another kind.  The
-    same after a failure that recoverable_errors.yaml does not know (the
-    command is then built as before the map was used).  A failure that
-    is known there, of another kind, does not generate them."""
+    same after a failure about the flags that recoverable_errors.yaml
+    does not know (the command is then built as before the map was
+    used).  Any other failure, known there or not (a ligand without
+    restraints), does not generate them."""
     facts = {"mtz_rfree_map": {"data.mtz": True}}
     other = ("FAILED: Sorry: Multiple equally suitable arrays of observed "
              "xray data found.\nPossible choices:\n  a.mtz:F,SIGF\n"
              "  a.mtz:I,SIGI\nPlease use scaling.input.xray_data.obs_labels"
              "\nto specify an unambiguous substring of the target label.")
-    unknown = "FAILED: RuntimeError: No data for scale calculation."
+    unknown = ("FAILED: Sorry: Multiple equally suitable arrays of R-free "
+               "flags found.\nPossible choices:\n  a.mtz:FREE\n  a.mtz:TEST")
+    model_side = ("FAILED: Sorry: Fatal problems interpreting model file:\n"
+                  "  Number of atoms with unknown nonbonded energy type "
+                  "symbols: 12\n  ligand LIG")
+    no_scale = "FAILED: RuntimeError: No data for scale calculation."
+    # words of the flags in a file name or in a parameter value are no
+    # diagnosis of the flags
+    in_a_path = ("FAILED: OSError: Cannot open file for reading: "
+                 "\"/missing/old R-free data/r_free_flags_model.pdb\"\n"
+                 "  [Errno 2] No such file or directory: 'r_free_model.pdb'")
+    in_a_value = ("FAILED: Sorry: Not a possible choice for "
+                  "refinement.refine.strategy: rfree (input line 1)")
+    from agent.graph_nodes import (
+        _failure_is_about_rfree, RFREE_FAILURE_PHRASES)
+    # (what iotbx says: reflection_file_utils, extract_xtal_data)
+    said = ("Not a suitable array of R-free flags: a.mtz:FREE",
+            "Multiple equally suitable arrays of R-free flags found.",
+            "x.generate=True: Suitability test for R-free flags can only "
+            "be disabled if both a label and a test_flag_value are given",
+            "Bad free-r flags:\n too few",
+            "R-free flags not compatible with F-obs array: missing flags")
+    for text in said:
+        assert _failure_is_about_rfree(text), text
+        assert _failure_is_about_rfree(text.upper()), text
+    for phrase in RFREE_FAILURE_PHRASES:
+        assert [text for text in said if phrase in text], phrase
+    for text in (in_a_path, in_a_value, model_side, no_scale,
+                 "bad strategy flags", "the R-free value is high"):
+        assert not _failure_is_about_rfree(text), text
     for step in ("build", "fallback"):
         for failed in ([_NO_FLAGS], [_NO_FLAGS, other],
                        [_NO_FLAGS, other, other], [unknown],
@@ -499,7 +522,9 @@ def test_flags_are_generated_after_refine_found_none():
             assert GENERATE in command, (step, failed, command)
         # not after another failure, or after another program printed
         # the same words
-        for failed in ([other],
+        for failed in ([other], [model_side], [no_scale], [in_a_path],
+                       [in_a_value],
+                       [model_side, other],
                        [("phenix.polder",
                          "phenix.polder PHASER.1.pdb data.mtz", _NO_FLAGS)]):
             command = _refinement(facts, step, failed=failed)

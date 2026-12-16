@@ -258,7 +258,7 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
                              "anomalous_intensities",
                              "anomalous_amplitudes"):
                 choices.extend(mtz_info.get(category) or [])
-        accepted = set()
+        accepted = None
         for labels in choices:
             params = extract_xtal_data.data_and_flags_master_params(
                 ).extract()
@@ -272,21 +272,21 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
                 keep_going=False,
                 extract_r_free_flags=True,
                 extract_experimental_phases=False).result()
-            if data.err or data.r_free_flags is None:
+            if data.r_free_flags is None:
                 return None
             # (flags that leave no reflection to refine against, or none
             # to test with, stop phenix.refine later)
             test = data.r_free_flags.data()
             if test.count(True) == 0 or test.count(False) == 0:
                 return None
-            accepted.add(data.r_free_flags.info().label_string())
-        if len(accepted) == 1:
-            return accepted.pop()
+            # (the same flags for every data array: the file has one
+            # array of flags, or the server has stopped above)
+            accepted = data.r_free_flags.info().label_string()
+        return accepted
     except Exception:
         # a Sorry where phenix.refine would stop, or any other failure
         # of the check: no flags
         return None
-    return None
 
 
 def _classify_array(arr):

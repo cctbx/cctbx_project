@@ -281,6 +281,9 @@ def create_initial_state(
         # Code must be in STOP_REASON_CODES (graph_state.py).
         "think_stop_override": None,
 
+        # Base names that perceive found for more than one file
+        "names_of_several_files": [],
+
         # Debug
         "debug_log": []
     }

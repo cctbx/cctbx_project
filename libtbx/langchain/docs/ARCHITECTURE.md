@@ -4469,13 +4469,12 @@ H16 adds a three-layer auto-inspection mechanism:
 
 ```
 inspect_mtz(path) -> {
-    "columns": [...],      # raw column list from iotbx.mtz
-    "anomalous_intensity_pairs": [("I(+)", "I(-)", "SIGI(+)", "SIGI(-)")],
-    "merged_intensity": "IMEAN",
-    "merged_amplitude": "FOBS",
-    "rfree_flag": "R-free-flags",
-    "phib_fom_pair": None,  # populated if columns present
-    "error": None,
+    "anomalous_intensities": ["I(+),SIGI(+),I(-),SIGI(-)"],
+    "anomalous_amplitudes":  [],
+    "merged_intensities":    ["IMEAN,SIGIMEAN"],
+    "merged_amplitudes":     ["FOBS,SIGFOBS"],
+    "rfree_label":           "FreeR_flag",
+    "is_multi_array":        True,
 }
 ```
 
@@ -6974,9 +6973,10 @@ MTZ it can see each cycle — original inputs **and** intermediate outputs like
 iotbx and reports the R-free column that phenix.refine accepts; its answer for
 a file is kept while the file is unchanged), and ships a per-file map
 `mtz_rfree_map = {basename: bool}` in `session_info`.  (A scalar
-`input_mtz_has_rfree`, computed from the original input only, is also shipped as a
-fallback; it predates the map and is insufficient on its own because the refined
-file is often a derived output, not the original input.)
+`input_mtz_has_rfree`, computed from the original input only, is also shipped; it
+predates the map and is insufficient on its own because the refined
+file is often a derived output, not the original input.  The graph does not
+pass it to the builder: see Plumbing below.)
 
 **The guard never reads the filesystem.**
 `CommandBuilder._input_mtz_rfree_state(files, context)` returns a **tri-state**
@@ -6985,7 +6985,8 @@ the answer is byte-identical on server and local:
 (0) `context.mtz_rfree_map[basename(selected data_mtz)]` — the per-file answer for
 the file actually being refined (authoritative);
 (1) `context.input_mtz_has_rfree` — the original-input scalar, used only when the
-selected file is absent from the map;
+selected file is absent from the map (the builder reads it when a caller
+sets it; the graph's two builder contexts do not);
 (2) `context.mtz_inspection` — precomputed inspection, positive only.
 There is **no** `files_local`-gated local read (a v120 source that made the local
 build resolve where the server could not — a parity violation; removed in v120.2).
@@ -7006,11 +7007,14 @@ The last rule (v120.1) restores the robust pre-fix first-refinement default:
 when nothing is locked and we cannot prove flags exist, generate.  We **strip
 only on positive evidence**, which is what prevents the overwrite; without that
 evidence we never omit generate on an unlocked refine, which is what keeps the MR
-workflow running even if the LLM forgets the flag.  Two cases generate in spite
+workflow running even if the LLM forgets the flag.  Four cases generate in spite
 of a true entry while nothing is locked: a `generate_rfree_flags` setting of
-true in the directives (under phenix.refine, else under `default`), and a
-session in which phenix.refine has stopped with `rfree_flags_missing` or has
-failed in a way `recoverable_errors.yaml` does not know (see Plumbing below).
+true in the directives (under phenix.refine, else under `default`); a
+session in which phenix.refine has stopped with `rfree_flags_missing`, or has
+failed in a way `recoverable_errors.yaml` does not know with one of the reader's
+messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
+`contract.RFREE_FACTS_CHECKED_FROM_VERSION`; and a base name that two
+different files of the session have (see Plumbing below for the last three).
 The strip also takes out the request written as
 a PHIL path (`xray_data.r_free_flags.generate` and the other spellings that
 `ProgramRegistry.strategy_flag_for_dotted_key`, the rule `build_command`
@@ -7033,8 +7037,10 @@ is locked (after that the lock decides, as the rules above say for an
 undetermined file), the client's protocol version is at least
 `contract.RFREE_FACTS_CHECKED_FROM_VERSION`, and no phenix.refine run of the
 session has stopped with `rfree_flags_missing` or with a failure that
-`recoverable_errors.yaml` does not know (after that the map is not relied on
-and flags are generated, as before the map was used).  From that version a true entry means that
+`recoverable_errors.yaml` does not know and that has one of the reader's
+messages about R-free flags (`RFREE_FAILURE_PHRASES`; after that the map is not relied on
+and flags are generated, as before the map was used; any other failure, a
+ligand without restraints for one, leaves the map in use).  From that version a true entry means that
 the file has a column named like flags and that
 `iotbx.extract_xtal_data`, which phenix.refine uses to read data and flags
 (run by `mtz_inspector._flags_refine_accepts` with

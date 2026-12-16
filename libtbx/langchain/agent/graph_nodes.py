@@ -167,6 +167,27 @@ def _names_of_several_files(paths):
     return sorted(name for name, group in found.items() if len(group) > 1)
 
 
+# What the reader of data and flags that phenix.refine uses
+# (iotbx.extract_xtal_data, iotbx.reflection_file_utils) says when it
+# cannot use a file's R-free flags.  A phenix.refine failure that
+# recoverable_errors.yaml does not know is about the flags when it has
+# one of these.
+RFREE_FAILURE_PHRASES = (
+    "array of R-free flags",
+    "arrays of R-free flags",
+    "Suitability test for R-free flags",
+    "Bad free-r flags",
+    "R-free flags not compatible",
+)
+
+
+def _failure_is_about_rfree(result):
+    """Say whether the text of a failed run has one of
+    RFREE_FAILURE_PHRASES (compared without regard to case)."""
+    lowered = result.lower()
+    return any(phrase.lower() in lowered for phrase in RFREE_FAILURE_PHRASES)
+
+
 def _rfree_map_for_builder(session_info, history, available_files=None,
                            names_of_several_files=None):
     """The client's per-file R-free map, when the builder is to use it.
@@ -186,10 +207,12 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
       phenix.refine rejects;
     - when a phenix.refine run of this session stopped because it found
       no R-free flags (rfree_flags_missing in recoverable_errors.yaml),
-      or failed in a way that recoverable_errors.yaml does not know: the
+      or failed in a way that recoverable_errors.yaml does not know
+      with a message about R-free flags (_failure_is_about_rfree): the
       entries are not relied on after that and flags are generated, as
-      before the map was used.  (A failure that is known there, of
-      another kind, has its own remedy and does not cost the flags.)
+      before the map was used.  (Any other failure, a ligand without
+      restraints for one, says nothing about the flags and does not
+      cost them.)
 
     An entry is left out when two different files of the session have
     its name (the map is by file base name, and says nothing on which
@@ -230,10 +253,12 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
                 entry.get("program") != "phenix.refine":
             continue
         result = str(entry.get("result") or "")
+        if not _is_failed_result(result):
+            continue
         # (the error's key in knowledge/recoverable_errors.yaml, or None)
-        if _is_failed_result(result) and \
-                get_analyzer()._detect_error_type(result) in (
-                    "rfree_flags_missing", None):
+        error_type = get_analyzer()._detect_error_type(result)
+        if error_type == "rfree_flags_missing" or (
+                error_type is None and _failure_is_about_rfree(result)):
             return None
     rfree_map = session_info.get("mtz_rfree_map")
     if not isinstance(rfree_map, dict):

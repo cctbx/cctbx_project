@@ -221,7 +221,7 @@ SESSION_INFO_FIELDS = [
      "RFREE_FACTS_CHECKED_FROM_VERSION: flags that phenix.refine accepts; "
      "the graph gives the map to the builder only for such clients, while "
      "no rfree_mtz is locked and no phenix.refine run has failed for want "
-     "of flags or in an unknown way).  "
+     "of flags or with an unknown message about R-free flags).  "
      "Extracted CLIENT-side by "
      "ai_agent.py each cycle (the server cannot read client paths, so this is "
      "how server and local builds stay identical).  command_builder's R-free "
