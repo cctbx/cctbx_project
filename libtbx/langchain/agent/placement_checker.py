@@ -352,31 +352,47 @@ MR_RESULT_GAP_STOP_WORDS = ("after", "following", "once", "when", "before",
 
 _MR_NAME = r"(?:molecular[ _]replacement|mr|phaser|picard|voyager)"
 
-# picard by its full name (not the start of a file or folder name)
-_PICARD_FULL_NAME = re.compile(
-    r"(?<![/\\\w.-])(?:phenix\.)?(?:voyager|phasertng)\.picard\b"
-    r"(?![/\\]|[._-]\w)")
-# picard rejected ("skip picard", "do not use 'picard'"): by its word or
-# its full name, not a file or folder of that name, or by the name of
-# one of its packages; not "do not skip picard".  Lower-case text.
-PICARD_REJECTED = (
-    r"(?<!not )(?<!n't )(?<!never )\b"
-    r"(?:skip|no|avoid|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
-    r"(?:the\s+)?[\"'`*_]*(?:phenix\.)?"
-    r"(?:(?:(?:voyager|phasertng)\.)?(?:picard|voyager)\b"
-    r"(?![/\\]|[._-]\w)"
-    r"|(?:phaser[-_.]?voyager|phasertng)\b)")
-# "picard" or "voyager" that is not the program's name: inside a longer
-# word ("epicardial"), or in a path or a file name
-_NOT_THE_PROGRAM = re.compile(
-    r"(?<=[/\\\w.-])(?:picard|voyager)"
-    r"|(?:picard|voyager)(?=\w|[/\\]|[._-]\w)")
+# picard asked for as the program of a run ("run picard", "MR with
+# Voyager", "use phenix.voyager.picard, then refine"): the two words
+# count as MR words only here.  The name comes right after a word of
+# PICARD_REQUEST_VERBS or of PICARD_REQUEST_LINKS, and ends the clause
+# or is followed by a word of PICARD_REQUEST_NEXT: not a file, a
+# folder or a longer name ("picard.mtz", "picard+model.pdb",
+# "voyager/"), not a result ("use the picard model"; a link word after
+# a past participle, PICARD_RESULT_PARTICIPLES or a word in "ed": "the
+# model placed by picard"), and not where a word of
+# PICARD_REQUEST_NEGATIONS stands earlier in the same clause ("do not
+# ever use picard", "without picard").  Text the pattern does not
+# know is read as before picard, so a miss changes nothing.
+PICARD_REQUEST_VERBS = ("run", "rerun", "use", "try", "start", "launch")
+PICARD_REQUEST_LINKS = ("with", "using", "by", "via")
+PICARD_RESULT_PARTICIPLES = ("found", "built", "made", "done", "given",
+                             "written", "got", "gotten", "run")
+PICARD_REQUEST_NEXT = ("to", "for", "and", "then", "first", "before", "on",
+                       "at", "now", "again", "please", "program")
+PICARD_REQUEST_NEGATIONS = ("not", "never", "no", "without", "avoid",
+                            "skip", "instead", "rather", "except", "unless",
+                            "nor", "neither", "cannot", "stop", "disable",
+                            "exclude", "omit")
+_PICARD_REQUEST = re.compile(
+    r"\b(" + "|".join(PICARD_REQUEST_VERBS + PICARD_REQUEST_LINKS)
+    + r")\s+(?:the\s+)?"
+    r"(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|voyager)"
+    r"(?=\s*(?:$|[,;:!?)]|\.(?:\s|$))|\s+(?:"
+    + "|".join(PICARD_REQUEST_NEXT) + r")\b)")
+_PICARD_NEGATION = re.compile(
+    r"n't\b|\b(?:" + "|".join(PICARD_REQUEST_NEGATIONS) + r")\b")
+_CLAUSE_END = re.compile(r"[.;!?](?:\s|$)")
+_AFTER_PARTICIPLE = re.compile(
+    r"\b(?:\w+ed|" + "|".join(PICARD_RESULT_PARTICIPLES) + r")\s*$")
+_PICARD_WORD = re.compile(r"picard|voyager")
+_REQUEST_MARK = "\x00"
 
 
-def picard_as_program_only(text):
+def picard_requests_only(text):
     """
-    The text with "picard" and "voyager" left only where they name the
-    program for a run.
+    The text with "picard" and "voyager" left only where a run of the
+    program is asked for.
 
     Parameters
     ----------
@@ -386,13 +402,23 @@ def picard_as_program_only(text):
     Returns
     -------
     str
-        The text with picard's full name written "picard", and without
-        the rejections of picard (PICARD_REJECTED) and the two words
-        where they are part of a longer word, a path or a file name.
+        The text with each request for picard (_PICARD_REQUEST, with no
+        word of PICARD_REQUEST_NEGATIONS earlier in its clause) written
+        "picard", and every other "picard" and "voyager" removed.
     """
-    t = _PICARD_FULL_NAME.sub("picard", text)
-    t = re.sub(PICARD_REJECTED, " ", t)
-    return _NOT_THE_PROGRAM.sub("", t)
+    t = re.sub(r"\s+", " ", text)
+
+    def _mark(m):
+        clause = _CLAUSE_END.split(t[:m.start()])[-1]
+        if _PICARD_NEGATION.search(clause):
+            return m.group(0)
+        if m.group(1) in PICARD_REQUEST_LINKS and \
+                _AFTER_PARTICIPLE.search(clause):
+            return m.group(0)
+        return _REQUEST_MARK
+    t = _PICARD_REQUEST.sub(_mark, t)
+    t = _PICARD_WORD.sub("", t)
+    return t.replace(_REQUEST_MARK, "run picard")
 
 _GAP_WORD = (r"(?:(?!(?:" + "|".join(re.escape(w)
              for w in MR_RESULT_GAP_STOP_WORDS) + r")\b)[\w-]+\s+)")
@@ -463,15 +489,15 @@ def remove_existing_mr_results(text, picard_rules=True):
         replaced by its verb.  Other MR words are kept, so "Check the MR
         solution, after molecular replacement" or "Find the molecular
         replacement solution" still ask for MR.  "picard" and "voyager"
-        are kept only as the program's name (picard_as_program_only).
+        are kept only where a run of picard is asked for
+        (picard_requests_only).
     """
     t = (text or "").lower()
     if not picard_rules:
         return t
-    t = picard_as_program_only(t)
     for pattern in mr_existing_result_patterns():
         t = re.sub(pattern, lambda m: m.group(1) + " ", t)
-    return t
+    return picard_requests_only(t)
 
 
 def constraints_ask_for_mr(constraints, picard_rules=True,

@@ -444,10 +444,11 @@ def test_context_mr_first_advice():
   ctx = _build_context_picard(available_files=_GENERIC_FILES,
                        directives={"constraints": ["Rebuild the model"]})
   assert ctx["model_is_placed"] is True and ctx["wants_rebuild"], ctx
-  # the directive extractor's ligand rule reads them too
+  # the directive extractor's ligand rule reads advice as before picard
+  # (for it "picard" is no MR word: a stated limit)
   from agent.directive_extractor import _apply_workflow_intent_fallback
-  for advice, placed in (("run picard, then fit atp", False),
-                         ("fit atp into the voyager mr solution", True),
+  for advice, placed in (("run picard, then fit atp", True),
+                         ("fit atp into the voyager mr solution", False),
                          ("fit atp", True)):
     d = {}
     _apply_workflow_intent_fallback(d, advice)

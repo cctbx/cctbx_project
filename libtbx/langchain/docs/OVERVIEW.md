@@ -1209,6 +1209,10 @@ xray:
           conditions:
             - has: search_model
             - not_done: mr  # MR should only run once
+        - program: phenix.voyager.picard   # one of the two is kept
+          conditions:                      # (agent/mr_routing.py)
+            - has: model_for_mr
+            - not_done: mr
         - program: phenix.autosol
           conditions:
             - has: sequence

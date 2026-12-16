@@ -278,15 +278,14 @@ No solution is a failed step.
   of picard alone, quotes and emphasis, negation after the program, and
   "do not skip X".  Negation reaches a program only through filler words.
   Free-text wording is not fully covered; the rest is a follow-up.
-- Skip directives: picard is skipped by its word, its full name or the
-  name of one of its packages (see "Choice between the MR programs").
 - `phenix.voyager.picard` is a valid program name in directives, so
-  skip_programs, prefer_programs and after_program keep it ("skip
-  picard").  Settings given for
+  skip_programs, prefer_programs and after_program from the LLM's
+  directive extraction keep it (the rule-based extraction has no rule
+  for picard: see "Choice between the MR programs").  Settings given for
   picard are read as MR settings (with Phaser's): obs_labels reaches
   either program, a setting only Phaser has keeps Phaser, and a setting
-  only picard has (nproc) stays with picard.  "Stop after picard" with later work
-  asked for is cleared, as for Phaser.
+  only picard has (nproc) stays with picard.  A stop after picard
+  (`after_program`) with later work asked for is cleared, as for Phaser.
 - The client reads an explicit Phaser request with the same
   `advice_choice` (a rejected phenix.phaser is not a request).
 
@@ -347,39 +346,27 @@ No solution is a failed step.
   under a condition ("use phaser if picard fails", "use phaser only as
   a fallback") is read as a request for Phaser.
 - The rule-based reading of advice (`extract_directives_simple`,
-  `intent_classifier`) is as before this version, but for three rules
-  that act only where picard is named:
-  - A rejection of picard by its word, its full name or the name of one
-    of its packages ("skip picard", "avoid 'picard'", "do not use
-    phasertng"; `placement_checker.PICARD_REJECTED`) puts picard in
-    `skip_programs`; a file or folder named picard or voyager is no
-    program ("do not use picard.mtz").  A package name
-    ("phaser_voyager", "phaser-voyager", "phasertng") holds the word
-    "phaser", and where the unchanged Phaser rule reads it as a
-    rejection of Phaser ("skip phaser_voyager", also "skip
-    phasertng.mtz"; not a name in quotes) both programs are skipped
-    and no client runs MR, as before this version.
-  - "Stop after picard", "stop after the Voyager run" and "run picard,
-    then stop" are read as the same words for Phaser are: the stop
-    after MR (`_STOP_AFTER_PICARD`, `_RUN_PICARD_THEN_STOP`); MR
-    routing chooses the program.  A file or folder of that name is no
-    step ("stop after picard.mtz is read"), and "do not stop after
-    picard" is no stop.
-  - Advice for a ligand fit that names picard for an MR run still to
-    be made ("run picard, then fit the ligand") does not mark the
-    model as placed; "fit ATP into the Voyager MR solution" does
-    (`_mr_run_is_asked_for`).  The two words count only as the
-    program's name, for this rule and for the placement reading of a
-    client that runs picard (`placement_checker.picard_as_program_only`:
-    not in a rejection, a longer word, a path or a file name).
-  "Run picard" alone sets no stop and no first program; the MR choice
-  (`advice_choice`) reads it.  Known limits, each as before this
+  `intent_classifier`) is as before this version: it has no rule for
+  picard.  "Skip picard" puts nothing in `skip_programs`, "stop after
+  picard" sets no stop, and advice for a ligand fit that names picard
+  ("run picard, then fit the ligand") is read as it was, as a fit into
+  a placed model.  The one difference is the name "phenix.picard",
+  read like any program's name ("run phenix.picard" is a run of picard
+  and a stop after it, as "run phenix.phaser" is for Phaser).
+- A rejection of picard is read by the MR choice from the user's own
+  words (`advice_choice`), for a client that runs picard: "skip
+  picard" gives Phaser.  When Phaser is skipped too, by the unchanged
+  Phaser rule ("skip Phaser; skip picard", "skip phaser_voyager": a
+  package name holds the word "phaser"), no MR runs for any client, as
+  before this version (`mr_routing.phaser_skip_ends_mr`,
+  `advice_rejects_picard`).  "Skip Phaser" alone leaves picard to a
+  client that runs it.
+  Known limits of the rule-based reading, each as before this
   version: "do not skip Phaser" is read by the Phaser rule as a skip
-  of Phaser (no MR for any client); "do not use picard or Phaser"
-  skips picard only, so Phaser runs; the names of picard's packages
-  are not known to the intent classification ("run phasertng" is an MR
-  request by the word "phaser"); a negated rejection of another
-  program ("do not skip AutoBuild") is read as it was.
+  of Phaser (no MR for any client); "do not use picard or Phaser" is
+  no skip, so Phaser runs; "run phasertng" is an MR request by the
+  word "phaser"; a negated rejection of another program ("do not skip
+  AutoBuild") is read as it was.
 - AutoBuild's map slot (`map_file`), which now takes only files that
   carry phases, also takes a file in no category that is named as map
   coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
@@ -447,12 +434,18 @@ are the values above.  The word lists of the advice reading
   `placement_checker.constraints_ask_for_mr` (which also knows picard and
   voyager).
 - The MR choice reads the user's own advice (`raw_user_advice`, above).
-- The advice heuristics (`plan_generator`, `workflow_engine`, and the
-  ligand rule in `directive_extractor`) did not count picard or Voyager
-  as MR, so "Run picard, then refine" was read as a placed model.  They
-  now add `placement_checker.MR_PROGRAM_WORDS`, and the engine's
-  advice check, like the plan generator's, also gives way to constraints
-  that ask for MR first.
+- The advice heuristics of `plan_generator` and `workflow_engine` did
+  not count picard or Voyager as MR, so "Run picard, then refine" was
+  read as a placed model.  For a client that runs picard they now add
+  `placement_checker.MR_PROGRAM_WORDS`, where a run of picard is asked
+  for (`placement_checker.picard_requests_only`: the name right after
+  "run", "use", "try", "with", "using", ..., ending the clause or
+  followed by a word such as "then", "first" or "for").  A rejection
+  ("never use picard"), a result ("the model placed by picard", "use
+  the picard model"), a file or folder name and a longer word are read
+  as before this version; so is any wording the pattern does not know.
+  The engine's advice check, like the plan generator's, also gives way
+  to constraints that ask for MR first.
 - Rebuilding words ("model rebuilding", in advice an LLM had rewritten
   in a live test) marked the
   model as placed even when MR was asked for.  In `plan_generator` MR
@@ -531,6 +524,11 @@ directives in `tests/live_mr_run_2026_12_06.json`);
 refinement of an existing MR result); `tests/tst_fix_verification.py`
 (source check follows the new MR-first test);
 `tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
+`tests/tst_command_builder.py` (several sequence files); edits for the
+new protocol version, done flag and program in
+`tests/tst_protocol_version.py`, `tests/tst_backward_compat.py`,
+`tests/tst_mtz_phases_session_blocking.py`, `tests/tst_audit_fixes.py`,
+`tests/tst_hardcoded_cleanup.py` and `tests/tst_mtz_crosscheck.py`;
 `phenix_regression/ai_tools/tst_picard_support.py`.
 
 ## Version 121.2 (the transport chain: seven dropped fields, and every metric they broke)

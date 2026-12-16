@@ -931,6 +931,54 @@ def test_autobuild_map_file_after_mr():
     gn.set_rules_only_mode(saved)
 
 
+def test_autobuild_map_file_without_picard():
+  """For a client that does not run picard, too, AutoBuild after Phaser
+  and phenix.refine gets the refinement's map coefficients as map_file,
+  and none when there are none (it used to get the refinement's copy of
+  the data, which AutoBuild cannot read as a map)."""
+  from agent import graph_nodes as gn
+  saved = gn.USE_RULES_SELECTOR
+  gn.set_rules_only_mode(True)
+  try:
+    for outs, expect_map in (
+        (("refine_003_001.pdb", "refine_003_001_data.mtz"), None),
+        (("refine_003_001.pdb", "refine_003_001.mtz",
+          "refine_003_001_data.mtz"), "refine_003_001.mtz"),
+        (("PHASER.1.mtz",), "PHASER.1.mtz")):
+      d = plain_tmpdir()
+      try:
+        files = [_write(d, n) for n in
+                 ("beta_blip.mtz", "PHASER.1.pdb", "seq.fa") + outs]
+        hist = [{"cycle_number": 2, "program": PHASER,
+                 "command": "phenix.phaser beta_blip.mtz beta.pdb",
+                 "result": "SUCCESS: done"}]
+        state = {"log_text": "", "history": hist, "available_files": files,
+                 "guidelines": "", "user_advice": "",
+                 "session_resolution": 3.0,
+                 "session_info": {"experiment_type": "xray"},
+                 "abort_on_red_flags": False, "abort_on_warnings": False,
+                 "cycle_number": 3, "directives": {},
+                 "bad_inject_params": {}}
+        state = gn.perceive(state)
+        state["debug_log"] = []
+        state["intent"] = {"program": "phenix.autobuild", "strategy": {},
+                           "files": {}}
+        state["workflow_state"] = dict(state["workflow_state"],
+                                       valid_programs=["phenix.autobuild"])
+        cmd = gn.build(state).get("command") or ""
+        assert_true(cmd.startswith("phenix.autobuild "), cmd)
+        maps = [w for w in cmd.split() if w.startswith("map_file=")]
+        if expect_map:
+          assert_equal(maps, ["map_file=%s" % os.path.join(d, expect_map)],
+                       cmd)
+        else:
+          assert_equal(maps, [], cmd)
+      finally:
+        shutil.rmtree(d)
+  finally:
+    gn.set_rules_only_mode(saved)
+
+
 def test_autobuild_map_named_from_the_original_data():
   """A refinement's copy of its data (category original_data_mtz) that
   the LLM names as AutoBuild's map: a client that does not run picard
@@ -1341,36 +1389,54 @@ def test_advice_rejection_preference_and_quotes():
 
 
 def test_skip_extraction_names():
-  """Skip directives: picard by its word, full name or quoted name is
-  skipped; a package name of picard holds the word "phaser", so the
-  unchanged Phaser rule skips Phaser and the picard rule skips picard;
-  a negated rejection of picard is none."""
+  """The rule-based extraction puts picard in no skip list (it reads
+  advice as before picard); a rejection of picard is read by the MR
+  choice from the user's words.  Both programs rejected: no MR."""
   from agent.directive_extractor import extract_directives_simple
+  from agent.mr_routing import advice_rejects_picard, phaser_skip_ends_mr
 
   def skipped(advice):
     d = extract_directives_simple(advice)
     return sorted((d.get("workflow_preferences") or {})
                   .get("skip_programs") or [])
+
+  def programs(info, advice):
+    state, valid = _run_pipeline(
+      dict(info), user_advice=advice,
+      directives=extract_directives_simple(advice))
+    return [p for p in valid if p in (PHASER, PICARD)]
   for advice in ("skip picard", "Skip Voyager", "no picard",
                  "avoid the picard", "Do not use picard",
                  "don't run phenix.voyager.picard", 'avoid "picard"',
-                 "Do not use 'picard'", "skip **picard**",
-                 "Don't use `picard` for MR",
-                 "do not use picard; run autobuild"):
-    assert_equal(skipped(advice), [PICARD], advice)
-  for advice in ("Do not skip picard", "don't skip picard",
-                 "never avoid picard", "use picard", "run picard",
-                 "skip the files in picard_runs",
-                 "Refine in /work/picard/a.pdb"):
+                 "Do not use 'picard'",
+                 "Don't use `picard` for MR"):
     assert_equal(skipped(advice), [], advice)
-  both = sorted([PHASER, PICARD])
-  for advice in ("Skip phaser_voyager", "Do not use PhaserTNG",
-                 "avoid phaser-voyager", "Avoid phasertng.picard; use Phaser",
-                 "Skip Phaser; skip picard"):
-    assert_equal(skipped(advice), both, advice)
-  # Phaser by its own name
+    assert_true(advice_rejects_picard(advice), advice)
+    for info in (CAPABLE, {}):
+      assert_equal(programs(info, advice), [PHASER], advice)
+  for advice in ("Do not skip picard", "use picard", "run picard",
+                 "skip the files in picard_runs",
+                 "Refine in /work/picard/a.pdb", "", None,
+                 "Do not use Phaser in place of picard",
+                 "Phaser instead of picard", "Phaser rather than picard"):
+    assert_false(advice_rejects_picard(advice), advice)
+  # Phaser by its own name: picard is left to a client that runs it
   for advice in ("Don't run Phaser", "skip phaser"):
     assert_equal(skipped(advice), [PHASER], advice)
+    assert_equal(programs(CAPABLE, advice), [PICARD], advice)
+    assert_equal(programs({}, advice), [], advice)
+  # both rejected, picard in the user's words only: no MR for any client
+  for advice in ("Skip Phaser; skip picard", "avoid picard and avoid phaser",
+                 "Skip phaser, do not run voyager",
+                 "skip phaser. never use picard"):
+    assert_equal(skipped(advice), [PHASER], advice)
+    for info in (CAPABLE, {}):
+      assert_equal(programs(info, advice), [], advice)
+    info = dict(CAPABLE, raw_user_advice=advice,
+                directives=extract_directives_simple(advice))
+    assert_true(phaser_skip_ends_mr(info), advice)
+    # (picard asked for as the program keeps it)
+    assert_false(phaser_skip_ends_mr(dict(info, explicit_program=PICARD)))
 
 
 def test_advice_negated_preference_and_past_use():
@@ -1409,7 +1475,8 @@ def test_advice_negated_preference_and_past_use():
 def test_advice_negation_scope_and_choosing_words():
   """Advice wordings: a negation governs only what follows it; "with
   Phaser" and "using Phaser" choose it; rejecting both programs, each with its own
-  rejecting word, skips MR."""
+  rejecting word, skips MR (Phaser by the skip rule, picard by the
+  user's words)."""
   from agent.mr_routing import advice_choice
   from agent.directive_extractor import extract_directives_simple
   for advice in ("I don't want to use picard so please switch from picard "
@@ -1425,8 +1492,7 @@ def test_advice_negation_scope_and_choosing_words():
   for advice in ("Skip Phaser; skip picard", "Skip phaser_voyager"):
     d = extract_directives_simple(advice)
     skip = (d.get("workflow_preferences") or {}).get("skip_programs") or []
-    assert_in(PHASER, skip, advice)
-    assert_in(PICARD, skip, advice)
+    assert_equal(skip, [PHASER], advice)
     state, valid = _run_pipeline(CAPABLE, user_advice=advice, directives=d)
     assert_not_in(PHASER, valid, advice)
     assert_not_in(PICARD, valid, advice)
@@ -1434,14 +1500,14 @@ def test_advice_negation_scope_and_choosing_words():
   # not see Phaser rejected (unchanged), so Phaser runs
   advice = "Do not use picard or Phaser"
   d = extract_directives_simple(advice)
-  assert_equal(d["workflow_preferences"]["skip_programs"], [PICARD])
+  assert_not_in("workflow_preferences", d)
   state, valid = _run_pipeline(CAPABLE, user_advice=advice, directives=d)
   assert_true(state["command"].startswith("phenix.phaser "),
               state["command"])
 
 
 def test_advice_negated_prefer_and_picard_directives():
-  """Advice wordings: negated "prefer X over Y"; picard skipped by its full name; picard program_settings, after_program and
+  """Advice wordings: negated "prefer X over Y"; picard by its full name in no skip list; picard program_settings, after_program and
   grounding now that phenix.voyager.picard is a valid directive name."""
   from agent.mr_routing import advice_choice
   from agent.directive_extractor import extract_directives_simple
@@ -1453,7 +1519,7 @@ def test_advice_negated_prefer_and_picard_directives():
                  "Skip phenix.voyager.picard and phenix.phaser"):
     d = extract_directives_simple(advice)
     skip = (d.get("workflow_preferences") or {}).get("skip_programs") or []
-    assert_equal(skip, [PICARD], advice)
+    assert_equal(skip, [], advice)
   # a picard setting only Phaser has keeps Phaser, with the setting
   d = validate_directives({"program_settings": {
     PICARD: {"component_copies": 4}}})
@@ -2132,18 +2198,6 @@ def test_model_named_after_picard_is_not_placed():
                "picard_1.12.pdb", "picard_1234.1.pdb", "picard_1x.1.pdb"):
     assert_equal(any(fnmatch.fnmatchcase(name, p) for p in patterns),
                  _is_picard_model_name(name), name)
-  # (every reader of file names uses the one test)
-  import agent.session as session_module
-  for name in ("session.py", "session_tools.py", "template_builder.py",
-               "rules_selector.py", "graph_nodes.py", "workflow_state.py",
-               "best_files_tracker.py"):
-    with open(os.path.join(os.path.dirname(session_module.__file__), name),
-              encoding="utf-8") as f:
-      source = f.read()
-    for quote in ("'", '"'):
-      assert_not_in("%spicard%s in basename" % (quote, quote), source, name)
-      assert_not_in("%spicard%s in current_best" % (quote, quote), source,
-                    name)
   d = plain_tmpdir()
   try:
     output = _write(d, "picard_3.1.pdb")
@@ -2171,7 +2225,6 @@ def test_picard_model_is_mr_output_for_each_reader():
   from agent.best_files_tracker import BestFilesTracker
   from agent.template_builder import TemplateBuilder
   from agent.session import AgentSession
-  import agent.session_tools as session_tools
   model, other = "picard_2.1.pdb", "picard_1.1_processed.pdb"
   tracker = BestFilesTracker()
   assert_equal(tracker._classify_stage("/w/" + model, "model"),
@@ -2696,9 +2749,125 @@ def test_command_values_keep_windows_paths():
   assert_equal(_values_in_command(""), [])
 
 
-# Advice and its rule-based directives before the picard rules (see
+# Advice and its rule-based directives before picard was added (see
 # test_rule_based_advice_without_picard_is_read_as_before)
 AS_BEFORE_PICARD = (
+  ("Avoid phasertng.picard; use Phaser",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Do not  stop after picard",
+   {}),
+  ("Do not ever stop after picard",
+   {}),
+  ("Do not run picard then stop",
+   {}),
+  ("Do not use 'picard'",
+   {}),
+  ("Do not use PhaserTNG",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Do not use phasertng or picard or phaser",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Do not use phenix.voyager.picard or phenix.phaser",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Do not use picard",
+   {}),
+  ("Do not use picard or Phaser",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Do not use the new picard; fit ATP",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Don't use `picard` for MR",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Don't use phaser_voyager for MR",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Fit ATP into picard final.pdb",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Fit ATP into picard(1).pdb",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Fit ATP into picard+model.pdb",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Fit ATP into the Voyager MR solution",
+   {'stop_conditions': {'start_with_program': 'phenix.ligandfit'}}),
+  ("Fit ATP into the phenix.voyager.picard solution",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Fit ATP into voyager+refined.pdb",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Never use picard; fit ATP",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Picard must not be used; fit ATP",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("Run MR; do not use picard+data.mtz",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Run phaser.voyager.picard",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Run picard then stop",
+   {}),
+  ("Run picard, then fit the ligand",
+   {'stop_conditions': {'after_program': 'phenix.ligandfit', 'skip_validation': True, 'stop_after_requested': True}, 'workflow_preferences': {'model_is_placed': True, 'prefer_programs': ['phenix.ligandfit']}}),
+  ("Run picard, then stop",
+   {}),
+  ("Skip Phaser; skip picard",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip Voyager",
+   {}),
+  ("Skip phaser_voyager",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip phaser_voyager/model.pdb",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip phasertng.mtz",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip phasertng.picard",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip phasertng.picard.pdb",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("Skip phenix.voyager.picard and phenix.phaser",
+   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("Solve by MR with Voyager and build the model",
+   {'stop_conditions': {'start_with_program': 'phenix.phaser'}}),
+  ("Stop after Voyager",
+   {}),
+  ("Stop after phenix.voyager.picard",
+   {}),
+  ("Stop after picard",
+   {}),
+  ("Use picard for molecular replacement, then refine",
+   {'stop_conditions': {'start_with_program': 'phenix.phaser'}}),
+  ("Without picard, fit ATP",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("avoid \"picard\"",
+   {}),
+  ("avoid phaser-voyager",
+   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  ("avoid the picard",
+   {}),
+  ("avoid voyager.sdf",
+   {}),
+  ("do not use picard; run autobuild",
+   {'stop_conditions': {'after_program': 'phenix.autobuild', 'skip_validation': True, 'stop_after_requested': True}}),
+  ("don't run phenix.voyager.picard",
+   {}),
+  ("halt once picard is done",
+   {}),
+  ("never avoid picard",
+   {}),
+  ("no picard",
+   {}),
+  ("not picard; fit ATP",
+   {'workflow_preferences': {'model_is_placed': True}}),
+  ("run phenix.voyager.picard",
+   {}),
+  ("skip **picard**",
+   {}),
+  ("skip picard",
+   {}),
+  ("stop after the picard run",
+   {}),
+  ("the epicardial protein; fit the ligand",
+   {'stop_conditions': {'after_program': 'phenix.ligandfit', 'skip_validation': True, 'stop_after_requested': True}, 'workflow_preferences': {'model_is_placed': True, 'prefer_programs': ['phenix.ligandfit']}}),
+  ("use Voyager and stop",
+   {}),
+  ("use picard",
+   {}),
+  ("use voyager",
+   {}),
   ("Avoid voyager/data.mtz",
    {}),
   ("Do not stop after picard",
@@ -2783,20 +2952,17 @@ AS_BEFORE_PICARD = (
 def test_package_names_of_picard_reject_both_mr_programs():
   """A rejection by the name of a picard package ("skip phaser_voyager",
   "do not use phasertng") skips Phaser, as the unchanged Phaser rule
-  reads it, and picard: no MR for any client.  In the advice the names
-  choose or reject picard."""
+  reads it: no MR for any client.  In the advice the names choose or
+  reject picard."""
   from agent.directive_extractor import extract_directives_simple
   from agent.mr_routing import advice_choice
-  both = {"stop_conditions": {"skip_validation": True},
-          "workflow_preferences": {"skip_programs": [PHASER, PICARD]}}
+  as_before = {"stop_conditions": {"skip_validation": True},
+               "workflow_preferences": {"skip_programs": [PHASER]}}
   for advice in ("Skip phaser_voyager", "Do not use PhaserTNG",
                  "avoid phaser-voyager", "Skip phasertng.picard",
                  "Don't use phaser_voyager for MR",
-                 # (a file or folder named after a package, too)
-                 "Skip phasertng.mtz", "Skip phasertng.picard.pdb",
-                 "Skip phaser_voyager/model.pdb",
                  "Do not use phasertng or picard or phaser"):
-    assert_equal(extract_directives_simple(advice), both, advice)
+    assert_equal(extract_directives_simple(advice), as_before, advice)
     for info in (CAPABLE, {}):
       state, valid = _run_pipeline(
         info, user_advice=advice,
@@ -2813,78 +2979,87 @@ def test_package_names_of_picard_reject_both_mr_programs():
 
 
 def test_rule_based_advice_without_picard_is_read_as_before():
-  """The rule-based extraction gives, for advice that does not reject
-  picard and does not ask for a stop after it, what it gave before the
-  picard rules (the values below were made with the code before this
-  change), also where picard, Voyager or a package is named as a
-  folder, a file or an ordinary word."""
+  """The rule-based extraction gives what it gave before picard was
+  added (the values below were made with the code before this change),
+  also for advice that names picard, Voyager or a package: as a
+  program asked for, rejected or stopped after, as a folder, a file or
+  part of an ordinary word.  The one difference is the name
+  "phenix.picard", read like the name of any program ("run
+  phenix.phaser" is a run of that program and a stop after it)."""
   from agent.directive_extractor import extract_directives_simple
   for advice, before in AS_BEFORE_PICARD:
     assert_equal(extract_directives_simple(advice), before, advice)
+  d = extract_directives_simple("run phenix.picard")
+  assert_equal(d["stop_conditions"].get("after_program"), PICARD)
+  assert_equal(d, dict(extract_directives_simple("run phenix.phaser"),
+               stop_conditions=d["stop_conditions"]))
 
 
-def test_ligand_fit_after_a_picard_run_still_to_be_made():
-  """ "Run picard, then fit the ligand" does not mark the model as
-  placed (MR is still to run); a ligand fit into a picard result does,
-  as any ligand fit without MR words did before."""
-  from agent.directive_extractor import extract_directives_simple
-  d = extract_directives_simple("Run picard, then fit the ligand")
-  assert_equal(d.get("workflow_preferences", {}).get("model_is_placed"), None)
-  d = extract_directives_simple("Fit ATP into the picard solution")
-  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
-  d = extract_directives_simple("Fit ATP into the Voyager MR solution")
-  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
-  d = extract_directives_simple(
-    "Fit ATP into the phenix.voyager.picard solution")
-  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
-  # picard rejected, or the word in a longer word or a file name, is no
-  # run still to be made
+def test_picard_is_an_mr_word_only_where_a_run_is_asked_for():
+  """For a client that runs picard, "picard" and "voyager" count as MR
+  words in the advice and the constraints only in a request for a run
+  ("run picard, then refine"); a rejection, a longer word, a path or a
+  file name is read as before picard."""
   from agent import placement_checker as pc
   for text, cleaned in (
-      ("do not use picard; fit atp", " ; fit atp"),
-      ("fit atp into /data/picard/model.pdb", "fit atp into /data//model.pdb"),
-      ("the epicardial protein", "the eial protein"),
-      ("use voyager.mtz", "use .mtz"),
+      ("run picard, then refine", "run picard, then refine"),
       ("run phenix.voyager.picard, then refine", "run picard, then refine"),
-      ("run voyager then refine", "run voyager then refine")):
-    assert_equal(pc.picard_as_program_only(text), cleaned, text)
+      ("mr with voyager and refine", "mr run picard and refine"),
+      ("molecular replacement using picard", "molecular replacement run picard"),
+      ("place beta and blip with picard first",
+       "place beta and blip run picard first"),
+      ("use the picard.", "run picard."),
+      ("try voyager", "run picard"),
+      ("use picard for mr", "run picard for mr"),
+      ("refine; then use picard", "refine; then run picard"),
+      ("do not use phaser. use picard", "do not use phaser. run picard"),
+      # not asked for
+      ("do not use picard; fit atp", "do not use ; fit atp"),
+      ("do not  use picard", "do not use "),
+      ("do not ever use picard", "do not ever use "),
+      ("never use picard; fit atp", "never use ; fit atp"),
+      ("without picard, fit atp", "without , fit atp"),
+      ("picard must not be used; fit atp", " must not be used; fit atp"),
+      ("don't run voyager", "don't run "),
+      ("skip xtriage and run picard", "skip xtriage and run "),
+      ("the picard solution", "the  solution"),
+      # a result or a model of that name, not a run
+      ("use the picard model for the ligand", "use the  model for the ligand"),
+      ("use picard results", "use  results"),
+      ("the model placed by picard", "the model placed by "),
+      ("the solution found with voyager", "the solution found with "),
+      # not the program
+      ("use picard.mtz", "use .mtz"),
+      ("use picard+model.pdb", "use +model.pdb"),
+      ("use picard(1).pdb", "use (1).pdb"),
+      ("use picard@model.pdb", "use @model.pdb"),
+      ("use voyager/model.pdb", "use /model.pdb"),
+      ("use picard_runs", "use _runs"),
+      ("use picard-2", "use -2"),
+      ("fit atp into /data/picard/model.pdb", "fit atp into /data//model.pdb"),
+      ("the epicardial protein", "the eial protein")):
+    assert_equal(pc.picard_requests_only(text), cleaned, text)
   for text in ("refine the epicardial protein model",
                "refine the model in /data/picard/model.pdb",
-               "do not use picard; refine the model"):
+               "do not use picard; refine the model",
+               "never use picard; refine the model",
+               "without picard, refine the model",
+               "refine the model in picard+model.pdb",
+               "refine the picard solution",
+               "refine the picard mr solution",
+               "refine the model placed by picard",
+               "refine the model placed with voyager",
+               "refine the model that was found by picard",
+               "use the picard model and fit the ligand"):
     assert_false(pc.constraints_ask_for_mr([text]), text)
-  assert_true(pc.constraints_ask_for_mr(["run picard, then refine"]))
-  # (without a picard word the MR words are signals, as before)
-  d = extract_directives_simple("Fit ATP into the MR solution")
-  assert_equal(d.get("workflow_preferences", {}).get("model_is_placed"), None)
-  d = extract_directives_simple("fit the ligand")
-  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
-  # without a YAML reader (the picard words cannot be read) the advice
-  # is read as before the picard rules
-  import importlib
-
-  def no_yaml(text, picard_rules=True):
-    raise ImportError("PyYAML is required")
-  # (the module under each of the names it is imported by)
-  modules = []
-  for name in ("libtbx.langchain.agent.placement_checker",
-               "agent.placement_checker"):
-    try:
-      modules.append(importlib.import_module(name))
-    except ImportError:
-      pass
-  saved = [m.remove_existing_mr_results for m in modules]
-  for m in modules:
-    m.remove_existing_mr_results = no_yaml
-  try:
-    for advice in ("fit the ligand", "Run picard, then fit the ligand",
-                   "Run autobuild"):
-      d = extract_directives_simple(advice)
-      assert_equal(
-        d.get("workflow_preferences", {}).get("model_is_placed"),
-        None if "autobuild" in advice else True, advice)
-  finally:
-    for m, function in zip(modules, saved):
-      m.remove_existing_mr_results = function
+  for text in ("run picard, then refine", "use voyager first, then refine",
+               "solve by mr with picard and refine"):
+    assert_true(pc.constraints_ask_for_mr([text]), text)
+    # (a client without picard: the words are no MR words, as before)
+  assert_false(pc.constraints_ask_for_mr(["run picard, then refine"],
+                                         picard_rules=False))
+  assert_equal(pc.remove_existing_mr_results("Run Picard", False),
+               "run picard")
 
 
 def test_mr_advice_wont_and_bare_phaser():
@@ -3058,43 +3233,24 @@ def test_picard_models_of_two_and_three_digit_cycles():
 
 
 def test_stop_after_picard_directive():
-  """The words "Stop after picard" or "Run picard then stop" are a stop
-  after MR: the MR program of the client runs first (picard, or Phaser
-  for a client without picard), and after its success the session
-  stops."""
+  """A stop after MR ("Stop after phaser", or a directive naming
+  picard) holds for the MR program of the client: it runs first
+  (picard, or Phaser for a client without picard), and after its
+  success the session stops.  The rule-based extraction reads "stop
+  after picard" as before picard: no stop (AS_BEFORE_PICARD)."""
   from agent.directive_extractor import extract_directives_simple
   after_mr = extract_directives_simple("Stop after phaser")
   assert_equal(after_mr["stop_conditions"].get("after_program"), PHASER)
   assert_true(after_mr["stop_conditions"].get("stop_after_requested"))
-  for advice in ("Stop after picard", "Stop after Voyager",
-                 "stop after the picard run",
-                 "Stop after phenix.voyager.picard",
-                 "halt once picard is done"):
-    assert_equal(extract_directives_simple(advice), after_mr, advice)
-  for advice, with_phaser in (
-      ("Run picard then stop", "Run phaser then stop"),
-      ("Run picard, then stop", "Run phaser, then stop"),
-      ("use Voyager and stop", "use phaser and stop")):
-    d = extract_directives_simple(advice)
-    assert_equal(d, extract_directives_simple(with_phaser), advice)
-    assert_equal(d["stop_conditions"].get("after_program"), PHASER, advice)
-  # a negated request is none (picard is then only rejected)
-  assert_equal(extract_directives_simple("Do not run picard then stop"),
-               {"workflow_preferences": {"skip_programs": [PICARD]}})
-  assert_equal(extract_directives_simple("Do not stop after picard"), {})
-  # a file or folder of that name is no step to stop after, and picard
-  # named without a stop sets none
-  for advice in ("stop after picard.mtz is read",
-                 "stop after /work/picard/model.pdb is refined",
-                 "run picard", "Run picard then refine", "use voyager"):
+  for advice in ("Stop after picard", "Run picard then stop",
+                 "Do not stop after picard", "run picard"):
     assert_equal(extract_directives_simple(advice), {}, advice)
-  advice = "Stop after picard"
+  advice = "Solve the structure by MR and stop after it"
   for info, program, written in (
       (CAPABLE, PICARD, ("picard_2.1.pdb",)),
       ({}, PHASER, ("PHASER.1.pdb", "PHASER.1.mtz"))):
     state, valid = _run_pipeline(
-      dict(info), user_advice=advice,
-      directives=extract_directives_simple(advice))
+      dict(info), user_advice=advice, directives=after_mr)
     assert_true(state["command"].startswith(program + " "),
                 state.get("command"))
     assert_false(state.get("stop"), program)
@@ -3104,7 +3260,7 @@ def test_stop_after_picard_directive():
                 "result": "SUCCESS: done"}]
     state, valid = _run_pipeline(
       dict(info), user_advice=advice, history=history, extra=written,
-      directives=extract_directives_simple(advice))
+      directives=after_mr)
     assert_equal(valid, ["STOP"], program)
     assert_true(state.get("stop") is True, program)
 
@@ -4600,6 +4756,7 @@ def test_a_file_name_is_not_the_program():
       ("Solve by MR with the model phaser.1.pdb", None),
       ("Use picard.pdb as the search model", None),
       ("Do not use picard.pdb", None),
+      ("avoid voyager.sdf", None),
       ("Use phaser. See picard.log for the earlier run", PHASER),
       ("Use picard with the model phaser.pdb", PICARD),
       ("Use 'phaser.pdb' and (picard.pdb) as search models", None),

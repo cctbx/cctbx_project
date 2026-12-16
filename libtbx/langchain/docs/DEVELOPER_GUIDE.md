@@ -2798,7 +2798,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
-| `tst_command_builder.py` | 31 | Unified command generation, MR-SAD partpdb_file |
+| `tst_command_builder.py` | 34 | Unified command generation, MR-SAD partpdb_file |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
 | `tst_input_mtz_has_rfree_plumbing.py` | 4 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
@@ -6011,7 +6011,7 @@ python tests/run_all_tests.py --pattern "plan"
 | Suite | Tests | What it covers |
 |-------|-------|---------------|
 | tst_plan_schema | 53 | StageDef, StructurePlan serialization |
-| tst_plan_generator | 39 | Template selection, context building |
+| tst_plan_generator | 43 | Template selection, context building |
 | tst_gate_evaluator | 54 | Success/retreat/advance logic |
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |

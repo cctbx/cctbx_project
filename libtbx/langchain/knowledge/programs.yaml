@@ -661,7 +661,7 @@ phenix.voyager.picard:
     choice_window_words: 2
     file_name_extensions: [pdb, cif, mmcif, ent, mtz, sca, hkl, cv, fa,
                            fasta, seq, dat, eff, phil, def, log, txt,
-                           json, pkl, map, mrc, ccp4, gz]
+                           json, pkl, map, mrc, ccp4, gz, sdf]
     existing_result_window_words: 3
     placed_model_window_words: 2
   log_detection:

@@ -3569,31 +3569,6 @@ def _fix_skip_after_program_conflict(directives, log):
     return directives
 
 
-# picard named as the step to stop after ("stop after picard", "stop
-# after the Voyager run"; not a file or folder of that name).  The stop
-# is the one after MR, as for "stop after phaser"; MR routing
-# (agent/mr_routing.py) chooses the program.
-_STOP_AFTER_PICARD = re.compile(
-    r"(?<!not )(?<!n't )(?<!never )\b(stop(?:s|ping)?|halt|end|finish|quit)\s+(after|once|following)\s+"
-    r"(?:running\s+)?(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
-    r"(?:picard|voyager)\b(?![/\\]|[._-]\w)", re.I)
-# ... and "run picard, then stop", "use picard and stop"
-_RUN_PICARD_THEN_STOP = re.compile(
-    r"(?<!not )(?<!n't )(?<!never )\b(run|use)\s+(?:the\s+)?(?:phenix\.)?(?:voyager\.)?"
-    r"(?:picard|voyager)(,?\s+(?:and\s+)?(?:then\s+)?stop\b)", re.I)
-
-
-def _picard_rejected_pattern():
-    """The skip rule for picard (placement_checker.PICARD_REJECTED: a
-    rejection of picard by its word, its full name or the name of one
-    of its packages; a package name holds the word "phaser", and the
-    Phaser rule reads it as before, so such advice rejects both)."""
-    try:
-        from libtbx.langchain.agent.placement_checker import PICARD_REJECTED
-    except ImportError:
-        from agent.placement_checker import PICARD_REJECTED
-    return PICARD_REJECTED
-
 def _fix_program_name(name):
     """
     Try to fix common variations in program names.
@@ -4461,35 +4436,6 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
-def _mr_run_is_asked_for(advice_lower, mr_signals):
-    """Say whether the advice has a word of an MR run still to be made
-    (mr_signals).  Advice that names picard as a program ("picard",
-    "voyager"; not in a rejection, a longer word or a file name) is
-    read without the MR results it names as obtained ("fit ATP into the
-    Voyager MR solution" asks for no MR), and its picard words count as
-    signals ("run picard, then fit the ligand").  Any other advice, and
-    any advice when the picard words cannot be read (no YAML reader),
-    is read as before the picard rules."""
-    asked = any(sig in advice_lower for sig in mr_signals)
-    try:
-        try:
-            from libtbx.langchain.agent.placement_checker import (
-                remove_existing_mr_results, MR_PROGRAM_WORDS,
-                picard_as_program_only)
-        except ImportError:
-            from agent.placement_checker import (
-                remove_existing_mr_results, MR_PROGRAM_WORDS,
-                picard_as_program_only)
-        named = picard_as_program_only(advice_lower)
-        if not any(word in named for word in MR_PROGRAM_WORDS):
-            return asked
-        text = remove_existing_mr_results(advice_lower)
-    except Exception:
-        return asked
-    return any(sig in text for sig in list(mr_signals) +
-               list(MR_PROGRAM_WORDS))
-
-
 def _apply_workflow_intent_fallback(directives, advice_lower,
                                     original_files=None):
     """Apply deterministic workflow intent patterns to directives.
@@ -4565,7 +4511,7 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
         "dock in map", "dock_in_map", "dock into",
     ]
     if (any(sig in advice_lower for sig in _ligand_fit_signals) and
-            not _mr_run_is_asked_for(advice_lower, _mr_signals)):
+            not any(sig in advice_lower for sig in _mr_signals)):
         if "workflow_preferences" not in directives:
             directives["workflow_preferences"] = {}
         directives["workflow_preferences"][
@@ -4608,9 +4554,6 @@ def extract_directives_simple(user_advice, log=None):
 
     # Strip LLM-fabricated "Stop Condition:" lines (Fix 2, v115).
     user_advice = _strip_preprocessor_stop_condition(user_advice)
-    # "stop after picard" is the stop after MR
-    user_advice = _STOP_AFTER_PICARD.sub(r"\1 \2 phaser", user_advice)
-    user_advice = _RUN_PICARD_THEN_STOP.sub(r"\1 phaser\2", user_advice)
 
     # Classify intent (v115).
     # The intent controls stopping behavior downstream.
@@ -4869,7 +4812,6 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?phaser', 'phenix.phaser'),
-        (_picard_rejected_pattern(), 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),

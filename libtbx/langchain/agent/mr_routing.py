@@ -598,6 +598,35 @@ def advice_choice(advice):
   return None
 
 
+# One program named after the other ("Phaser in place of picard"): a
+# choice between the two, not a rejection of both.
+_COMPARED = re.compile(r"(?:instead\s+of|rather\s+than|in\s+place\s+of)\b",
+                       re.I)
+
+
+def advice_rejects_picard(advice):
+  """
+  Say whether the user's words reject picard.
+
+  Parameters
+  ----------
+  advice : str
+    The user's advice text.
+
+  Returns
+  -------
+  bool
+    True for "skip picard", "avoid Voyager", "picard must not be used"
+    (the rejection patterns of advice_choice), not for a choice of one
+    program over the other ("Phaser instead of picard").
+  """
+  if not isinstance(advice, str) or not advice.strip():
+    return False
+  return any(not _COMPARED.match(m.group(0)) for m in
+             _patterns()["against_picard"].finditer(
+               _normalize_advice(advice)))
+
+
 def client_supports_picard(session_info):
   """
   Say whether the client declared the voyager_mr capability.
@@ -715,7 +744,8 @@ def phaser_skip_ends_mr(info):
   """
   Say whether a skip of Phaser is a skip of MR altogether.
 
-  True when both MR programs are skipped, and when Phaser is skipped in
+  True when both MR programs are skipped (picard by a directive or by
+  the user's words: advice_rejects_picard), and when Phaser is skipped in
   a request for experimental phasing without MR-SAD
   (workflow_preferences use_experimental_phasing and not use_mr_sad:
   "experimental phasing, not molecular replacement"), unless picard is
@@ -725,7 +755,7 @@ def phaser_skip_ends_mr(info):
   Parameters
   ----------
   info : dict
-    Keys read: "explicit_program", "directives".
+    Keys read: "explicit_program", "directives", "raw_user_advice".
 
   Returns
   -------
@@ -740,6 +770,8 @@ def phaser_skip_ends_mr(info):
   if info.get("explicit_program") == PICARD or (
       PICARD in prefer and PHASER not in prefer):
     return False
+  if advice_rejects_picard(routing_advice(info)):
+    return True
   wf = (info.get("directives") or {}).get("workflow_preferences") or {}
   return bool(wf.get("use_experimental_phasing")) and \
     not wf.get("use_mr_sad")

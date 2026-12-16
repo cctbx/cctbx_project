@@ -7308,11 +7308,10 @@ def test_s7c_phaser_valid_for_conventional_model():
                 if not ctx.get("has_" + cond["has"]):
                     return False
             if "not_done" in cond:
-                # not_done: mr -- MR by Phaser or picard (workflow_engine
-                # _mr_done reads mr_done, phaser_done and picard_done).
+                # not_done: mr -- MR by Phaser or picard
                 if cond["not_done"] == "mr":
-                    if (ctx.get("mr_done") or ctx.get("phaser_done")
-                            or ctx.get("picard_done")):
+                    from agent.workflow_engine import _mr_done
+                    if _mr_done(ctx):
                         return False
                 elif ctx.get(cond["not_done"] + "_done"):
                     return False
