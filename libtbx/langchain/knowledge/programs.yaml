@@ -666,6 +666,7 @@ phenix.voyager.picard:
     placed_model_window_words: 2
   log_detection:
     markers: ["phenix.voyager.picard", "phasertng.picard", "PICARD SELECTED SOLUTION"]
+    priority: 5  # Before phaser (a picard log may name a PHASER.* file)
   done_tracking:
     flag: "picard_done"
     strategy: "count"
@@ -677,7 +678,8 @@ phenix.voyager.picard:
       program_markers: ['voyager.picard', 'phasertng.picard']
 
   # "molecular replacement" maps to phenix.phaser (its entry above);
-  # agent/mr_routing.py maps an MR after_program to the routed program.
+  # graph_nodes.perceive maps an MR after_program to the routed program
+  # (mr_routing.gate_program).
   stop_directive_patterns:
     - 'picard'
     - 'voyager'

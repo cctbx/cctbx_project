@@ -61,8 +61,10 @@ client gets Phaser and one sequence file, as before.
   (picard and Voyager as MR words, phrases naming an MR result already
   obtained) apply in the workflow engine and in the plan generator
   (`generate_plan(client_capabilities=...)`, which the phenix client
-  passes) only to a client that declared `voyager_mr`.  The server's directive extraction does not know the
-  client and uses the picard rules for every client.
+  passes) only to a client that declared `voyager_mr`.  The directive
+  extraction is the same for every client.  It has no rule for picard
+  (see "Choice between the MR programs"); it knows only the name
+  phenix.voyager.picard, and it moves picard's settings to Phaser's.
 - picard's data file goes with its model.  The output
   `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
   when the model a picard cycle wrote becomes the model in use (chosen
@@ -350,17 +352,24 @@ No solution is a failed step.
   picard.  "Skip picard" puts nothing in `skip_programs`, "stop after
   picard" sets no stop, and advice for a ligand fit that names picard
   ("run picard, then fit the ligand") is read as it was, as a fit into
-  a placed model.  The one difference is the name "phenix.picard",
-  read like any program's name ("run phenix.picard" is a run of picard
-  and a stop after it, as "run phenix.phaser" is for Phaser).
+  a placed model.  One difference, under the `agent` import path the
+  tests use: the name "phenix.picard" is read like any program's name
+  ("run phenix.picard" is a run of picard and a stop after it).  Under
+  `libtbx.langchain`, as the client imports the package, that rule of
+  `intent_classifier.py` gives nothing for any program not in its own
+  table, as before this version (an import fault in a file this
+  change does not touch).
 - A rejection of picard is read by the MR choice from the user's own
   words (`advice_choice`), for a client that runs picard: "skip
   picard" gives Phaser.  When Phaser is skipped too, by the unchanged
   Phaser rule ("skip Phaser; skip picard", "skip phaser_voyager": a
   package name holds the word "phaser"), no MR runs for any client, as
   before this version (`mr_routing.phaser_skip_ends_mr`,
-  `advice_rejects_picard`).  "Skip Phaser" alone leaves picard to a
-  client that runs it.
+  `advice_rejects_picard`), also when picard is rejected after Phaser
+  by the same word ("do not use Phaser or picard").  "Skip Phaser"
+  alone leaves picard to a client that runs it.  Text in quotes that
+  ends as a file name does is a path, in which the names choose
+  nothing ("'picard models/beta.pdb'").
   Known limits of the rule-based reading, each as before this
   version: "do not skip Phaser" is read by the Phaser rule as a skip
   of Phaser (no MR for any client); "do not use picard or Phaser" is
@@ -406,7 +415,9 @@ The thresholds and switches named below are parameters; the defaults
 are the values above.  The word lists of the advice reading
 (`placement_checker.MR_RESULT_VERBS`, `MR_RESULT_GAP_STOP_WORDS`,
 `MR_FIRST_CONSTRAINT_WORDS`, `MR_FIRST_REBUILD_WORDS`,
-`MR_PROGRAM_WORDS`) are module constants.
+`MR_PROGRAM_WORDS`, `PICARD_REQUEST_VERBS`, `PICARD_REQUEST_LINKS`,
+`PICARD_REQUEST_NEXT`, `PICARD_REQUEST_NEGATIONS`,
+`PICARD_RESULT_PARTICIPLES`, `PICARD_PAST_WORDS`) are module constants.
 
 - Agent server (`programs.yaml`, `phenix.voyager.picard`):
   `routing_enabled`, `advice_routing.negation_window_words` (3),
@@ -442,7 +453,9 @@ are the values above.  The word lists of the advice reading
   "run", "use", "try", "with", "using", ..., ending the clause or
   followed by a word such as "then", "first" or "for").  A rejection
   ("never use picard"), a result ("the model placed by picard", "use
-  the picard model"), a file or folder name and a longer word are read
+  the picard model"), an account of earlier work ("I used to run
+  picard", `PICARD_PAST_WORDS`), a file or folder name and a longer
+  word are read
   as before this version; so is any wording the pattern does not know.
   The engine's advice check, like the plan generator's, also gives way
   to constraints that ask for MR first.
@@ -512,7 +525,11 @@ are the values above.  The word lists of the advice reading
   and `program_written_inputs` (file-name patterns of the exceptions,
   `seq_from_model.fa`), which the client reads when it tracks a
   program's output files (phenix `phenix_ai/utilities.py`, used by
-  `programs/ai_agent.py`).
+  `programs/ai_agent.py`).  Such an exception is not put beside the
+  user's sequence file for a client that merges sequence files, and
+  nothing is added to it when it is the file chosen
+  (`command_builder._program_written_inputs`): the two state the same
+  molecule.
   phenix.predict_and_build writes a sequence file per chain, and these
   were passed to the next step.
 

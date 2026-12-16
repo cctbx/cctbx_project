@@ -312,10 +312,11 @@ MR_FIRST_CONSTRAINT_WORDS = (
 MR_FIRST_REBUILD_WORDS = ("autobuild",)
 
 
-# Words that name an MR program without asking for a new MR run.  Advice
-# heuristics in workflow_engine and plan_generator add these to their own
-# MR keyword lists, so "Run picard, then refine" is not read as refinement
-# of a placed model.
+# Names of the Voyager MR program, which the older MR keyword lists
+# lack.  For a client that runs picard, the advice heuristics of
+# workflow_engine and plan_generator add them, where a run is asked for
+# (picard_requests_only), so "Run picard, then refine" is not read as
+# refinement of a placed model.
 MR_PROGRAM_WORDS = ("picard", "voyager")
 
 
@@ -361,9 +362,10 @@ _MR_NAME = r"(?:molecular[ _]replacement|mr|phaser|picard|voyager)"
 # "voyager/"), not a result ("use the picard model"; a link word after
 # a past participle, PICARD_RESULT_PARTICIPLES or a word in "ed": "the
 # model placed by picard"), and not where a word of
-# PICARD_REQUEST_NEGATIONS stands earlier in the same clause ("do not
-# ever use picard", "without picard").  Text the pattern does not
-# know is read as before picard, so a miss changes nothing.
+# PICARD_REQUEST_NEGATIONS or of PICARD_PAST_WORDS stands earlier in
+# the same clause ("do not ever use picard", "without picard", "I used
+# to run picard", "the model came via picard").  Text the pattern does
+# not know is read as before picard, so a miss changes nothing.
 PICARD_REQUEST_VERBS = ("run", "rerun", "use", "try", "start", "launch")
 PICARD_REQUEST_LINKS = ("with", "using", "by", "via")
 PICARD_RESULT_PARTICIPLES = ("found", "built", "made", "done", "given",
@@ -380,8 +382,14 @@ _PICARD_REQUEST = re.compile(
     r"(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|voyager)"
     r"(?=\s*(?:$|[,;:!?)]|\.(?:\s|$))|\s+(?:"
     + "|".join(PICARD_REQUEST_NEXT) + r")\b)")
+# Words of an account of earlier work: "I used to run picard", "we
+# previously tried to use picard", "the model came via picard".
+PICARD_PAST_WORDS = ("used", "tried", "came", "was", "were", "had", "did",
+                     "have", "has", "previously", "earlier", "already",
+                     "before", "last", "ago", "once", "originally")
 _PICARD_NEGATION = re.compile(
-    r"n't\b|\b(?:" + "|".join(PICARD_REQUEST_NEGATIONS) + r")\b")
+    r"n't\b|\b(?:" + "|".join(
+        PICARD_REQUEST_NEGATIONS + PICARD_PAST_WORDS) + r")\b")
 _CLAUSE_END = re.compile(r"[.;!?](?:\s|$)")
 _AFTER_PARTICIPLE = re.compile(
     r"\b(?:\w+ed|" + "|".join(PICARD_RESULT_PARTICIPLES) + r")\s*$")
@@ -403,7 +411,8 @@ def picard_requests_only(text):
     -------
     str
         The text with each request for picard (_PICARD_REQUEST, with no
-        word of PICARD_REQUEST_NEGATIONS earlier in its clause) written
+        word of PICARD_REQUEST_NEGATIONS or PICARD_PAST_WORDS earlier in
+        its clause) written
         "picard", and every other "picard" and "voyager" removed.
     """
     t = re.sub(r"\s+", " ", text)
@@ -509,7 +518,8 @@ def constraints_ask_for_mr(constraints, picard_rules=True,
     model" mentions refinement as a later step: the model is not placed
     yet.  A constraint that only names an MR result already obtained
     ("Refine the molecular replacement solution") does not ask for MR.
-    Used by workflow_engine._has_placed_model and plan_generator before
+    Used by workflow_engine (_has_placed_model and its advice check)
+    and plan_generator before
     refinement words in the constraints are read as placement.
 
     Parameters

@@ -427,12 +427,10 @@ def rebuild_best_files(data):
     implementation is in Session._rebuild_best_files_from_cycles().
     """
     try:
-        from libtbx.langchain.agent.best_files_tracker import (
-            BestFilesTracker, is_picard_model_name)
+        from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
     except ImportError:
         try:
-            from agent.best_files_tracker import (
-                BestFilesTracker, is_picard_model_name)
+            from agent.best_files_tracker import BestFilesTracker
         except ImportError:
             print("Warning: Could not import BestFilesTracker, skipping best_files rebuild")
             return
@@ -527,7 +525,7 @@ def rebuild_best_files(data):
                     # Only apply program stage if file basename matches expected output
                     if stage == "refined" and 'refine' in basename:
                         file_stage = "refined"
-                    elif stage == "phaser_output" and ('phaser' in basename or is_picard_model_name(basename) or basename.startswith('mr_')):
+                    elif stage == "phaser_output" and ('phaser' in basename or basename.startswith('mr_')):
                         file_stage = "phaser_output"
                     elif stage == "predicted" and ('predict' in basename or 'alphafold' in basename):
                         file_stage = "predicted"

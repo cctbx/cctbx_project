@@ -1428,7 +1428,11 @@ def test_skip_extraction_names():
   # both rejected, picard in the user's words only: no MR for any client
   for advice in ("Skip Phaser; skip picard", "avoid picard and avoid phaser",
                  "Skip phaser, do not run voyager",
-                 "skip phaser. never use picard"):
+                 "skip phaser. never use picard",
+                 # (picard after Phaser, rejected by the same word)
+                 "Do not use Phaser or picard", "Do not use Phaser and picard",
+                 "Avoid Phaser and Voyager",
+                 "Do not run Phaser or Voyager picard"):
     assert_equal(skipped(advice), [PHASER], advice)
     for info in (CAPABLE, {}):
       assert_equal(programs(info, advice), [], advice)
@@ -2983,16 +2987,14 @@ def test_rule_based_advice_without_picard_is_read_as_before():
   added (the values below were made with the code before this change),
   also for advice that names picard, Voyager or a package: as a
   program asked for, rejected or stopped after, as a folder, a file or
-  part of an ordinary word.  The one difference is the name
-  "phenix.picard", read like the name of any program ("run
-  phenix.phaser" is a run of that program and a stop after it)."""
+  part of an ordinary word.  One difference, under the import path
+  of this test: the name "phenix.picard" is read like the name of any
+  program (a run of it and a stop after it)."""
   from agent.directive_extractor import extract_directives_simple
   for advice, before in AS_BEFORE_PICARD:
     assert_equal(extract_directives_simple(advice), before, advice)
   d = extract_directives_simple("run phenix.picard")
   assert_equal(d["stop_conditions"].get("after_program"), PICARD)
-  assert_equal(d, dict(extract_directives_simple("run phenix.phaser"),
-               stop_conditions=d["stop_conditions"]))
 
 
 def test_picard_is_an_mr_word_only_where_a_run_is_asked_for():
@@ -3023,6 +3025,12 @@ def test_picard_is_an_mr_word_only_where_a_run_is_asked_for():
       ("don't run voyager", "don't run "),
       ("skip xtriage and run picard", "skip xtriage and run "),
       ("the picard solution", "the  solution"),
+      # an account of earlier work
+      ("i used to run picard; fit atp", "i used to run ; fit atp"),
+      ("we previously tried to use picard; fit atp",
+       "we previously tried to use ; fit atp"),
+      ("the model came via picard; fit atp", "the model came via ; fit atp"),
+      ("mr was done with voyager", "mr was done with "),
       # a result or a model of that name, not a run
       ("use the picard model for the ligand", "use the  model for the ligand"),
       ("use picard results", "use  results"),
@@ -4757,6 +4765,10 @@ def test_a_file_name_is_not_the_program():
       ("Use picard.pdb as the search model", None),
       ("Do not use picard.pdb", None),
       ("avoid voyager.sdf", None),
+      # a quoted path with a space
+      ("Use 'picard models/beta.pdb' as the search model; do MR", None),
+      ('Use "old phaser runs/model.pdb" as the search model', None),
+      ("Use 'picard' and the model 'beta.pdb'", PICARD),
       ("Use phaser. See picard.log for the earlier run", PHASER),
       ("Use picard with the model phaser.pdb", PICARD),
       ("Use 'phaser.pdb' and (picard.pdb) as search models", None),

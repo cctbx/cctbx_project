@@ -1245,7 +1245,7 @@ class WorkflowEngine:
                 # subsequent event (phaser_done, refine_done, …) has confirmed
                 # placement.  Without this guard a successful phaser run loops
                 # back here because placement_probed/needs_mr are still in history
-                # → molecular_replacement phase → phaser excluded by not_done:phaser
+                # → molecular_replacement phase → phaser excluded by not_done: mr
                 # → valid_programs=[] → STUCK/STOP.
                 return self._make_step_result(steps, "molecular_replacement",
                     "Placement probe (model_vs_data) confirmed model is not placed "

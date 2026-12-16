@@ -7332,7 +7332,7 @@ def test_s7c_phaser_valid_for_conventional_model():
     assert_true(result_af is True,
         "phaser condition must still pass for processed predicted model")
 
-    # phaser_done=True must block phaser (not_done: phaser guard)
+    # phaser_done=True must block phaser (not_done: mr guard)
     context_done = {
         "has_processed_model": True,
         "has_model_for_mr": True,
@@ -8699,7 +8699,7 @@ def test_s10f_phaser_success_supersedes_probe_needs_mr():
     Regression: post-phaser cycle 4 got STUCK/STOP because:
       - placement_probed=True, placement_probe_result="needs_mr" (from mvd)
       - Tier-3 check fired BEFORE has_placed_model_from_history check
-      - molecular_replacement phase → phaser excluded (not_done:phaser) → STOP
+      - molecular_replacement phase → phaser excluded (not_done: mr) → STOP
 
     Fix: gate the needs_mr→MR route on NOT has_placed_model_from_history.
     """

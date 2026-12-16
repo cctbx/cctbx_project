@@ -1120,6 +1120,19 @@ def test_one_sequence_file_programs_with_capability():
                 assert builder._list_slots == (
                     set(["sequence"]) if capabilities == merge else set())
 
+        # the model's sequence that map_sharpening writes is not put
+        # beside the user's files, and nothing is added to it
+        written = _write(d, "seq_from_model.fa")
+        files.append(written)
+        for start, expected in ((beta, [beta, blip]), (written, written)):
+            builder = CommandBuilder()
+            builder._list_slots = set()
+            chosen = {"sequence": start}
+            builder._expand_capability_slots(
+                "phenix.resolve_cryo_em", chosen, context(merge))
+            assert chosen == {"sequence": expected}, chosen
+        files.remove(written)
+
         # whole commands, each with the program's own flag
         for program, flag in (
                 ("phenix.autosol", "seq_file="),

@@ -346,6 +346,11 @@ def _patterns():
       "chosen_picard_wide": re.compile(wide + _PI + named, re.I),
       "against_picard": re.compile(against + _PI + "|" + _PI + _AFTER, re.I),
       "against_phaser": re.compile(against + _PH + "|" + _PH + _AFTER, re.I),
+      # picard rejected after Phaser by the same word ("do not use
+      # Phaser or picard", "avoid Phaser and Voyager")
+      "against_both": re.compile(
+        against + _PH + r"\s*(?:,|\s(?:or|and|nor))\s+(?:(?:the|with|"
+        r"voyager)\s+)*" + _PI, re.I),
       "with_phaser": _with_not_with(_PH, _PI),
       "with_picard": _with_not_with(_PI, _PH),
       "prefer_phaser": _prefers(_PH, _PI, preference),
@@ -478,6 +483,12 @@ _FILE_NAMES = {}
 _PROGRAM_IN_NAME = re.compile(r"phaser|picard|voyager", re.I)
 
 
+# Text in quotes that ends as a file name does: a path, which may hold
+# spaces ("picard models/beta.pdb")
+_QUOTED = re.compile(u"\"[^\"\n]*\"|'[^'\n]*'|`[^`\n]*`|"
+                     u"\u201c[^\u201d\n]*\u201d")
+
+
 def _without_file_names(advice):
   """advice with the program names inside file names replaced by the
   word "file" ("phaser.pdb" -> "file.pdb", "run/picard.1.log" ->
@@ -485,8 +496,10 @@ def _without_file_names(advice):
   "_ . + ~ / \\ -" that ends in "." and one of file_name_extensions
   (advice_routing in picard's programs.yaml entry), the extension
   written as listed or in capitals ("Use Phaser.Log the results" has no
-  file name).  The rest of the text, other file names included, is
-  unchanged.  With no extensions listed nothing is replaced."""
+  file name), or text in quotes that ends in such a name ("'picard
+  models/beta.pdb'").  The rest of the text, other file names
+  included, is unchanged.  With no extensions listed nothing is
+  replaced."""
   r = _program_entry(PICARD).get("advice_routing") or {}
   key = tuple(str(e).lstrip(".") for e in
               (r.get("file_name_extensions") or []))
@@ -497,7 +510,18 @@ def _without_file_names(advice):
       r"[A-Za-z0-9_.+~/\\-]*\.(?:" + "|".join(
         re.escape(e) for e in key + tuple(e.upper() for e in key)) +
       r")(?![A-Za-z0-9])")
-  return _FILE_NAMES[key].sub(
+  name = _FILE_NAMES[key]
+
+  def _quoted(m):
+    inner = m.group(0)[1:-1]
+    last = None
+    for last in name.finditer(inner):
+      pass
+    if last is None or last.end() != len(inner.rstrip()):
+      return m.group(0)
+    return _PROGRAM_IN_NAME.sub("file", m.group(0))
+  advice = _QUOTED.sub(_quoted, advice)
+  return name.sub(
     lambda m: _PROGRAM_IN_NAME.sub("file", m.group(0)), advice)
 
 
@@ -617,14 +641,18 @@ def advice_rejects_picard(advice):
   -------
   bool
     True for "skip picard", "avoid Voyager", "picard must not be used"
-    (the rejection patterns of advice_choice), not for a choice of one
-    program over the other ("Phaser instead of picard").
+    (the rejection patterns of advice_choice) and for picard rejected
+    after Phaser by the same word ("do not use Phaser or picard"), not
+    for a choice of one program over the other ("Phaser instead of
+    picard").
   """
   if not isinstance(advice, str) or not advice.strip():
     return False
-  return any(not _COMPARED.match(m.group(0)) for m in
-             _patterns()["against_picard"].finditer(
-               _normalize_advice(advice)))
+  advice = _normalize_advice(advice)
+  pat = _patterns()
+  return any(not _COMPARED.match(m.group(0))
+             for key in ("against_picard", "against_both")
+             for m in pat[key].finditer(advice))
 
 
 def client_supports_picard(session_info):

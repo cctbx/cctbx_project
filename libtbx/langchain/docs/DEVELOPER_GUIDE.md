@@ -238,6 +238,7 @@ _finalize_session(session)
 | Expert reasoning | `agent/thinking_agent.py` | `expert_think()` |
 | Program selection | `agent/graph_nodes.py` | `plan()` |
 | Command assembly | `agent/command_builder.py` | `build_command()` |
+| MR program choice (Phaser or Voyager picard) | `agent/mr_routing.py` | `mr_program()`, `gate_mr_programs()` |
 | File tracking | `agent/best_files_tracker.py` | `BestFilesTracker` |
 | Gate evaluation | `agent/gate_evaluator.py` | `GateEvaluator.evaluate()` |
 | Session storage | `agent/session.py` | `AgentSession` |
@@ -2799,6 +2800,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
 | `tst_command_builder.py` | 34 | Unified command generation, MR-SAD partpdb_file |
+| `tst_mr_routing.py` | 117 | MR program choice, picard's model and data through the session, advice reading |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
 | `tst_input_mtz_has_rfree_plumbing.py` | 4 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |

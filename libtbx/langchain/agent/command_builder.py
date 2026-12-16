@@ -19,6 +19,7 @@ Pipeline:
 
 from __future__ import absolute_import, division, print_function
 
+import fnmatch
 import os
 import re
 from dataclasses import dataclass, field
@@ -2006,6 +2007,21 @@ class CommandBuilder:
       self._log(context, "BUILD: %s left out of %s (path not plain)"
                 % (os.path.basename(path), input_name))
 
+  def _program_written_inputs(self, slot):
+    """File name patterns (program_written_inputs of file_categories.yaml)
+    of the files a program writes for later steps, for the category of
+    the slot; [] when it has none or the file cannot be read."""
+    try:
+      from libtbx.langchain.knowledge.yaml_loader import load_file_categories
+    except ImportError:
+      try:
+        from knowledge.yaml_loader import load_file_categories
+      except ImportError:
+        return []
+    category = self.SLOT_TO_BEST_CATEGORY.get(slot, slot)
+    entry = (load_file_categories() or {}).get(category) or {}
+    return list(entry.get("program_written_inputs") or [])
+
   def _expand_capability_slots(self, program, files, context):
     """
         Give every eligible file to the slots whose multiple_with_capability
@@ -2069,6 +2085,19 @@ class CommandBuilder:
         # project folder named with a space, a file with a plain name in
         # that folder is read as the chosen file is, and is added)
         added = [f for f in eligible if _read_as_file_is(f, chosen)]
+        # (a file a program wrote for later steps, the model's sequence
+        # from map_sharpening, is not put beside the user's file, which
+        # states the same molecule: it is not added, and when it is the
+        # file chosen nothing is added to it)
+        written = self._program_written_inputs(slot)
+        if written:
+          def _is_written(path):
+            return any(fnmatch.fnmatch(os.path.basename(path), w)
+                       for w in written)
+          if _is_written(chosen):
+            continue
+          added = [f for f in added if not _is_written(f)]
+          eligible = [f for f in eligible if not _is_written(f)]
         merged = _merge_by_path([chosen], added)
         # a file left out is named to the user (self.left_out_notes; the
         # graph adds them to the warnings the client prints)
