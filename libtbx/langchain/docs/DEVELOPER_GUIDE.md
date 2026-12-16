@@ -3605,6 +3605,10 @@ The client calls `decide_next_step()` with these arguments:
 | `unplaced_model_cell` | `None` | v3 | Pre-extracted CRYST1 cell `[a,b,c,α,β,γ]` |
 | `model_hetatm_residues` | `None` | v3 | Pre-extracted HETATM data `[[chain,resseq,resname],...]` |
 | `client_protocol_version` | `1` | v3 | Protocol version of the sending client |
+| `client_capabilities` | `[]` | v10 | Capability names the client declares (`voyager_mr`, `merge_sequence_files`) |
+| `raw_user_advice` | `""` | v10 | The user's advice as typed, read for the choice of the MR program |
+
+(The fields of versions 4 to 9 are in `agent/contract.py`.)
 
 ### Server → Client (Response)
 

@@ -328,6 +328,34 @@ No solution is a failed step.
   faster method") is read as a request for Phaser.  "Do not skip
   refinement" with a scope phrase the agent does not know ("end the job
   there") sets no stop after refinement; "stop after refinement" does.
+  The two readings above choose Phaser in three kinds of advice that do
+  not ask for it: a request taken back in a later sentence ("Try the
+  old Phaser. Actually, leave the MR program choice to the agent."), an
+  example after "e.g." ("The tutorial says, e.g. run MR with the old
+  Phaser."), and a prohibition worded without a word the agent knows
+  ("Rule out these approaches: 1. Run MR with the old Phaser.").
+  Requests for Phaser in wordings the rules do not know leave the
+  choice open, so a client that runs picard gets picard: "Do MR in
+  Phaser", "MR by phaser", "Please do MR via Phaser", "Phaser only",
+  "Phaser should be used for MR", "phaser is my preferred MR program",
+  "Use the classic MR program (Phaser)".  "Use Phaser" or Phaser as
+  the program always gives Phaser.  A choosing word before "phaser" in
+  the name of an earlier result ("Run autobuild with the phaser
+  model", "Use the Phaser output PHASER.1.pdb") is read as a request
+  for Phaser when MR is still to run.
+- The names of picard's packages ("phaser_voyager", "phaser-voyager",
+  "phasertng") are read as picard, in the advice and in the list of
+  rejected programs: "skip phaser_voyager" and "do not use phasertng"
+  skip picard and ask for no MR run (before this version they skipped
+  Phaser, by the first letters of the name).
+- Two readings of `extract_directives_simple` change for every client:
+  "Fit ligand into the molecular replacement solution" (an MR result
+  named as obtained) marks the model as placed, and "Run picard then
+  refine" starts with MR (the program is chosen by MR routing; a
+  client that does not run picard gets Phaser).
+- A recorded command with Windows paths (backslashes) is read with the
+  backslashes kept when the session looks for the files it names
+  (`session._values_in_command`).
 - A sequence file the user chose (`file_preferences`) is the one used:
   the `merge_sequence_files` expansion adds no other file to it.
 - Two versions of the same sequence are not added up

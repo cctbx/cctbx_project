@@ -3589,6 +3589,29 @@ def _without_negated_rejections(advice):
                   " ", text, flags=re.I)
 
 
+_VOYAGER_PACKAGE = re.compile(
+    r"\bphaser[-_.]?(?:voyager|tng)\b(?!\.picard)", re.I)
+
+
+def _voyager_packages_as_picard(user_advice):
+    """
+    The advice with the names of picard's packages read as "picard".
+
+    "phaser_voyager", "phaser-voyager" and "phasertng" hold the word
+    "phaser" and are not Phaser: "skip phaser_voyager" is no request
+    to run Phaser.
+
+    Parameters
+    ----------
+    user_advice : str
+
+    Returns
+    -------
+    str
+    """
+    return _VOYAGER_PACKAGE.sub("picard", user_advice)
+
+
 def _classify_advice_intent(classify_intent, user_advice):
     """
     Classify the advice; a program named only in a negated rejection is
@@ -3622,6 +3645,7 @@ def _classify_advice_intent(classify_intent, user_advice):
     dict or None
         As classify_intent returns.
     """
+    user_advice = _voyager_packages_as_picard(user_advice)
     result = classify_intent(user_advice)
     if not result or result.get("intent") != "task":
         return result
@@ -4891,9 +4915,10 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?autobuild', 'phenix.autobuild'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
-        # not phaser_voyager, phaser-voyager, phasertng (picard's packages)
+        # not phaser_voyager, phaser-voyager, phasertng: picard's packages,
+        # which the next pattern reads as picard
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?phaser\b(?![-_.]?(?:voyager|tng))', 'phenix.phaser'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|voyager)\b', 'phenix.voyager.picard'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|phaser[-_.]?voyager|phaser[-_.]?tng|voyager)\b', 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),

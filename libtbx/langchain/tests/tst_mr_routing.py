@@ -1292,8 +1292,7 @@ def test_advice_rejection_preference_and_quotes():
     "Replace Phaser with picard",
     "Solve the structure using picard, not phenix.phaser",
     "use picard")
-  neutral = ("solve with phaser or picard", "use phaser_voyager",
-             "phasertng please", "", "run molecular replacement")
+  neutral = ("solve with phaser or picard", "", "run molecular replacement")
   for advice in phaser:
     assert_equal(advice_choice(advice), PHASER, advice)
   for advice in picard:
@@ -2535,6 +2534,68 @@ def test_rewritten_data_preserves_flags_for_relative_input():
   finally:
     shutil.rmtree(d)
     session_tracker._is_intermediate_file = saved
+
+
+def test_command_values_keep_windows_paths():
+  """The files a recorded command names are read with the backslashes of
+  a Windows path kept (plain, quoted, and as the value of key=value);
+  a command without a backslash is read as before."""
+  from agent.session import _values_in_command
+  values = _values_in_command(
+    PICARD + r' C:\work\native.mtz "C:\my data\beta.pdb"'
+    r' seq_file=C:\work\a.seq')
+  for name in (r"C:\work\native.mtz", r"C:\my data\beta.pdb",
+               r"C:\work\a.seq"):
+    assert_in(name, values)
+  assert_equal(_values_in_command(PICARD + " 'a b.mtz' model=m.pdb"),
+               [PICARD, "a b.mtz", "model=m.pdb", "m.pdb"])
+  assert_equal(_values_in_command('x "unmatched'), ["x", "unmatched"])
+  assert_equal(_values_in_command(""), [])
+
+
+def test_voyager_package_names_are_picard():
+  """A rejection of picard by the name of its package ("skip
+  phaser_voyager", "do not use phasertng") skips picard and asks for no
+  MR run; in the advice the names choose or reject picard."""
+  from agent.directive_extractor import extract_directives_simple
+  from agent.mr_routing import advice_choice
+  for advice, with_picard in (
+      ("Skip phaser_voyager", "Skip picard"),
+      ("Do not use PhaserTNG", "Do not use picard"),
+      ("avoid phaser-voyager", "avoid picard"),
+      ("Don't use phaser_voyager for MR", "Don't use picard for MR")):
+    d = extract_directives_simple(advice)
+    assert_equal(d.get("workflow_preferences", {}).get("skip_programs"),
+                 [PICARD], advice)
+    assert_equal(d, extract_directives_simple(with_picard), advice)
+    assert_equal(advice_choice(advice), PHASER, advice)
+  for advice in ("Skip phaser_voyager", "Do not use PhaserTNG",
+                 "avoid phaser-voyager"):
+    assert_equal(extract_directives_simple(advice).get("stop_conditions"),
+                 None, advice)
+  for advice in ("use phasertng", "run MR with phaser_voyager"):
+    assert_equal(advice_choice(advice), PICARD, advice)
+  assert_equal(advice_choice("phasertng is too slow"), None)
+  # Phaser by its own name, as before
+  d = extract_directives_simple("skip phaser")
+  assert_equal(d["workflow_preferences"]["skip_programs"], [PHASER])
+
+
+def test_two_readings_of_the_advice_for_every_client():
+  """Two readings of the rule-based directive extraction that this
+  change makes for every client (it does not know the client): an MR
+  result named as obtained marks the model as placed for a ligand fit,
+  and "run picard then refine" starts with MR."""
+  from agent.directive_extractor import extract_directives_simple
+  d = extract_directives_simple(
+    "Fit ligand into the molecular replacement solution")
+  assert_equal(d["workflow_preferences"].get("model_is_placed"), True)
+  assert_equal(d["stop_conditions"], {"start_with_program": "phenix.ligandfit"})
+  # MR still asked for: not placed
+  d = extract_directives_simple("Run molecular replacement, then fit ligand")
+  assert_equal(d.get("workflow_preferences", {}).get("model_is_placed"), None)
+  d = extract_directives_simple("Run picard then refine")
+  assert_equal(d, {"stop_conditions": {"start_with_program": PHASER}})
 
 
 def test_mr_advice_wont_and_bare_phaser():

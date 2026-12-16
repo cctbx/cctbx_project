@@ -207,10 +207,10 @@ def phaser_settings_for_picard(settings):
 
 # Names of the two programs, as plain words (see _QUALIFIED): "phaser",
 # but not the names of the Voyager packages (phaser_voyager,
-# phaser-voyager, phasertng).  (File names such as "phaser.pdb" are
+# phaser-voyager, phasertng), which name picard.  (File names such as "phaser.pdb" are
 # taken out of the advice before it is read: _without_file_names.)
 _PH = r"\bphaser\b(?![-_.]?(?:voyager|tng))"
-_PI = r"\b(?:picard|voyager)\b"
+_PI = r"\b(?:picard|phaser[-_.]?voyager|phaser[-_.]?tng|voyager)\b"
 _PHASER_WORD = re.compile(_PH, re.I)
 _PICARD_WORD = re.compile(_PI, re.I)
 # Words that may stand between a word against a program and the program:

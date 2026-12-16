@@ -104,6 +104,39 @@ def _extract_file_basenames(command_str):
     return result
 
 
+def _values_in_command(command):
+    """
+    The words of a recorded command, and the value of each key=value
+    word, as a file name would be written in them.
+
+    Parameters
+    ----------
+    command : str
+      A command line.  A backslash may be an escape or part of a Windows
+      path (C:\\work\\data.mtz): the command is read both ways.
+
+    Returns
+    -------
+    list of str
+      Without surrounding quotes; no empty strings.
+    """
+    import shlex
+    try:
+        words = shlex.split(command)
+        if "\\" in command:
+            # (this split keeps backslashes, and quotes too)
+            words = words + shlex.split(command, posix=False)
+    except ValueError:
+        words = command.split()
+    values = []
+    for word in words:
+        for value in (word, word.partition("=")[2]):
+            value = value.strip("\"'")
+            if value and value not in values:
+                values.append(value)
+    return values
+
+
 class AgentSession:
     """
     Manages persistent state for an agent session across multiple cycles.
@@ -1359,19 +1392,11 @@ class AgentSession:
         # the files the command names: each argument, and the value of
         # each key=value argument, read from the working directory and
         # from the folder of the rewritten file
-        command = cycle.get("command") or ""
-        try:
-            import shlex
-            words = shlex.split(command)
-        except ValueError:
-            words = command.split()
         named = set()
-        for word in words:
-            for value in (word, word.partition("=")[2]):
-                if value:
-                    named.add(resolved(value))
-                    named.add(resolved(value, os.path.dirname(
-                        os.path.abspath(path))))
+        for value in _values_in_command(cycle.get("command") or ""):
+            named.add(resolved(value))
+            named.add(resolved(value, os.path.dirname(
+                os.path.abspath(path))))
 
         def named_in_command(data_path):
             return bool(data_path) and resolved(data_path) in named
