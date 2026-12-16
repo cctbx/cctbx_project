@@ -327,6 +327,42 @@ DEGEGWGYSCLTMIDRETIGILYESSAAHMTFQAVKLKDLIRGNSSSVDKLAAALEHHHHHH"""
   s2 = "".join([s.strip() for s in answer])
   assert s1 == s2
 
+def exercise_sequence_empty():
+  # a file without any sequence is not a sequence file, and a blank file is
+  # not guessed to be of another type (it was read as an empty CIF file)
+  file_name = "tst_file_reader_exercise_sequence_empty.fa"
+  for txt in ["", "\n  \n"]:
+    with open(file_name, "w") as fo:
+      fo.write(txt)
+    assert any_file(file_name).file_type is None
+    assert file_reader.is_blank_file(file_name)
+    try :
+      any_file(file_name, force_type="seq", raise_sorry_if_errors=True)
+    except Sorry as e :
+      assert "No sequence data found in file." in str(e), str(e)
+    else :
+      raise Exception_expected
+  # blank beyond one chunk of reading
+  with open(file_name, "w") as fo:
+    fo.write(" "*70000)
+  assert file_reader.is_blank_file(file_name)
+  assert any_file(file_name).file_type is None
+  with open(file_name, "w") as fo:
+    fo.write(" "*70000 + ">A\nMKV\n")
+  assert not file_reader.is_blank_file(file_name)
+  assert any_file(file_name).file_type == "seq"
+  # a blank file keeps the type of an extension whose reader accepts it
+  with open("tst_file_reader_exercise_sequence_empty.cif", "w") as fo:
+    fo.write("\n")
+  assert any_file("tst_file_reader_exercise_sequence_empty.cif").file_type=="cif"
+  os.remove("tst_file_reader_exercise_sequence_empty.cif")
+  # a file that cannot be read has no type either
+  if (os.name != "nt" and os.geteuid() != 0):
+    os.chmod(file_name, 0)
+    assert any_file(file_name).file_type is None
+    os.chmod(file_name, 0o644)
+  os.remove(file_name)
+
 def exercise_sequence():
   seqs = ["AAKDVKFGVNVLADAV",
           "AAKDVKFGNDARVKML",
@@ -546,6 +582,7 @@ def exercise_groups():
 
 def exercise():
   exercise_sequence2()
+  exercise_sequence_empty()
   exercise_mmcif()
   exercise_groups()
   exercise_misc()

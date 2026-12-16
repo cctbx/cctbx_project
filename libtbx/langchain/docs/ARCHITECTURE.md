@@ -6103,26 +6103,31 @@ When building commands, files are selected in this order:
 > preference pointing at the original (often flagless) input can win over the
 > lock.  R-free **lock reconciliation** (below) is the corrective.
 
-### R-free Lock Reconciliation — F1 / F2 (v120.3, widened v120.4)
+### R-free Lock Reconciliation — F1 / F2 (v120.3, widened v120.4 and #1421)
 
 Two coordinated steps in `command_builder.py` keep the refine data file and the
 generate decision consistent with the locked R-free MTZ:
 
 - **F2 — reconcile the data slot to the lock.**  In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
-  data slot holds a *different* file that is **not confirmed to carry flags**, the
-  slot is reset to the locked MTZ (logged `BUILD: reconciled … locked R-free MTZ`).
-  "Not confirmed flagged" = `_input_mtz_rfree_state` returns `False` (flagless)
-  **or** `None` (unverifiable — e.g. a raw scalepack input, which `inspect_mtz`
-  cannot read).  A different file for which the probe returns `True` is reset to
-  the locked MTZ as well, with a warning in the log that names both files: the
-  first R-free flag file is kept, so the test set does not change.  (A list in
-  the slot that holds another file becomes a list with the locked file alone.)
-  When the file the observations are read from has changed, observation
-  labels in the strategy (`obs_labels`, or the label parameter of the
-  program) were set for the file that was replaced
-  (`_drop_labels_of_replaced_data`): the locked file is inspected, a label it
-  has is kept, and one it does not have is removed with a warning.  If the
+  data slot holds a *different* file, the slot is reset to the locked MTZ,
+  whatever `_input_mtz_rfree_state` says of that file.  For a file it reports
+  as flagless (`False`) or unverifiable (`None`, e.g. a raw scalepack input,
+  which `inspect_mtz` cannot read) the log has
+  `BUILD: reconciled … locked R-free MTZ`; for one it reports as flagged
+  (`True`) the log has a warning that names both files: the first R-free
+  flag file is kept, so the test set does not change.  A list in the slot
+  that holds another file becomes a list with the locked file alone, with
+  that warning.
+  When the file the observations are read from has changed, the label
+  settings of the data in the strategy (`obs_labels`, the label parameter
+  of the program, `labels`, `xray_data.labels`,
+  `refinement.input.xray_data.labels` and the other keys that
+  `_is_data_label_key` accepts; not the labels of the R-free flags,
+  of experimental phases or of neutron data) were set for the file that
+  was replaced (`_drop_labels_of_replaced_data`): the locked file is
+  inspected, a label it has is kept, and one it does not have is removed
+  with a warning.  If the
   locked file cannot be read (on the server), the labels are removed only
   when the replaced file was recorded as flagged or the slot held a list;
   after a flagless or unverified file they stay, as before, with a warning.
@@ -6130,14 +6135,15 @@ generate decision consistent with the locked R-free MTZ:
   fill of that build (not when the locked file could not be read after a
   flagless or unverified file: the inspection in the context is then used,
   as before), and the fill is left out when the program's label parameter
-  is set; the context is not changed.  No other setting is changed.
-  A lock that is not available is not used; a warning says so when another
-  file is the data file.  The generate
+  is set; the context is not changed.
+  The lock counts as available whenever it is set (`build()` registers its
+  name).  The generate
   decision that follows takes the locked file in the data slot as flagged
   whatever the per-file map says.  An `abspath`
   guard (checked first) skips the slot when it already *is* the lock.  v120.3
-  reconciled only `False`; **v120.4** widened the trigger to `is not True` so an
-  undetermined input (scalepack `p9.sca`, p9-sad AIAgent_95) reconciles too.
+  reconciled only `False`; v120.4 added `None`, so that an undetermined
+  input (scalepack `p9.sca`, p9-sad AIAgent_95) reconciles too; since #1421
+  a file recorded as flagged is replaced as well.
 
 - **F1 — generate decision keys off the selected file.**  `_apply_invariants`
   decides `xray_data.r_free_flags.generate` from `_input_mtz_rfree_state(files,
@@ -6145,10 +6151,10 @@ generate decision consistent with the locked R-free MTZ:
   of a lock: strip on `True`, add on `False`/undetermined-when-unlocked, with the
   lock as the undetermined fallback.
 
-Net effect: a flagless or unverifiable file selected over the lock is pulled back
-to the flagged lock (F2), and the generate flag follows the file that will actually
-be refined (F1).  Fail-safe — you never lose R-free flags; worst case you refine
-against the locked dataset instead of an unverifiable one.  Pinned by
+Net effect: any other data file selected over the lock is pulled back to the
+locked file (F2), and the generate flag follows the file that will actually
+be refined (F1).  The locked file stays the data file; worst case you refine
+against the locked dataset instead of the one selected.  Pinned by
 `tst_rfree_lock_reconciliation.py`.
 
 ### Key Files
@@ -6996,9 +7002,14 @@ The last rule (v120.1) restores the robust pre-fix first-refinement default:
 when nothing is locked and we cannot prove flags exist, generate.  We **strip
 only on positive evidence**, which is what prevents the overwrite; we never omit
 generate on an unlocked refine, which is what keeps the MR workflow running even
-if the LLM forgets the flag.  BUILD log lines: `BUILD: Stripped
-generate_rfree_flags (…)` on the strip path, and `BUILD: First refinement - will
-generate R-free flags (…)` on the generate path.
+if the LLM forgets the flag.  The strip also takes out the request written as
+a PHIL path (`xray_data.r_free_flags.generate` and the other spellings that
+`ProgramRegistry.strategy_flag_for_dotted_key`, the rule `build_command`
+uses, matches to the flag).  BUILD log lines:
+`BUILD: Stripped generate_rfree_flags (…)` or, with the key as it was
+written, `BUILD: Stripped <key>=<value> (…)` on the strip path, and
+`BUILD: First refinement - will generate R-free flags (…)` on the generate
+path.
 
 **Plumbing & protocol.**  Both fields travel the shared transport
 (`build_session_state` → `build_request_v2` whitelist → `run_ai_agent`
@@ -7033,7 +7044,8 @@ LLM-strip, the per-file map cases, map-overrides-scalar, the AIAgent_35 MR
 regression, the undetermined-unlocked-generates default, and a parity assertion
 that the guard performs no file reads) and
 `tests/tst_input_mtz_has_rfree_plumbing.py` (the scalar True/False/None plus the
-`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact).
+`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact);
+the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`.
 
 ### Resolution kinds (v119.H17, extended v120)
 

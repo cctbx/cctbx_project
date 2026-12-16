@@ -804,6 +804,31 @@ Si    O     *16Si    *17O     *20 -36.91
     sc_fp_fdp_henke = sc_henke.at_angstrom(0.71073)
     assert approx_equal(sc.fp, sc_fp_fdp_henke.fp())
     assert approx_equal(sc.fdp, sc_fp_fdp_henke.fdp())
+  # element without Sasaki data (the tables hold Li to Bi and U)
+  xs = xray.structure(
+    crystal_symmetry=crystal.symmetry(
+      unit_cell=(3,4,5,90,90,90),
+      space_group_symbol="Pmmm"))
+  xs.add_scatterer(xray.scatterer("Th1", site=(0.5, 0.5, 0.5)))
+  xs.add_scatterer(xray.scatterer("O1", site=(0.7, 0.7, 0.7)))
+  xs1 = xs.deep_copy_scatterers()
+  try:
+    xs1.set_inelastic_form_factors(0.71073, "sasaki")
+  except ValueError as e:
+    msg = str(e)
+    assert "sasaki" in msg.lower(), msg
+    assert "scattering type: Th." in msg, msg
+    assert "Li to Bi and U" in msg, msg
+    assert 'table="henke"' in msg, msg
+  else: raise Exception_expected
+  xs2 = xs.deep_copy_scatterers()
+  xs2.set_inelastic_form_factors(0.71073, "henke")
+  sc_th = xs2.scatterers()[0]
+  assert sc_th.flags.use_fp_fdp()
+  th_fp_fdp_henke = henke.table("Th").at_angstrom(0.71073)
+  assert th_fp_fdp_henke.fdp() > 1
+  assert approx_equal(sc_th.fp, th_fp_fdp_henke.fp())
+  assert approx_equal(sc_th.fdp, th_fp_fdp_henke.fdp())
 
   # Exercise structure.wavelength
   from cctbx.eltbx import sasaki, wavelengths

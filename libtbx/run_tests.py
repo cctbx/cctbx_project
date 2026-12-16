@@ -70,67 +70,14 @@ try:
     from langchain_core.prompts import PromptTemplate
     assert Document is not None
     assert PromptTemplate is not None
-    tst_list_base += [
-      "$D/langchain/tests/tst_langchain_tools.py",
-      "$D/langchain/tests/tst_v112_13_fixes.py",
-      "$D/langchain/tests/tst_perceive_stop_checks.py",
-      "$D/langchain/tests/tst_audit_fixes.py",
-      "$D/langchain/tests/tst_rfree_lock_reconciliation.py",
-      "$D/langchain/tests/tst_backward_compat.py",
-      "$D/langchain/tests/tst_shared_code_imports.py",
-      "$D/langchain/tests/tst_contract_compliance.py",
-      "$D/langchain/tests/tst_old_client_compat.py",
-      "$D/langchain/tests/tst_mtz_crosscheck.py",
-      "$D/langchain/tests/tst_command_symmetry_setting.py",
-      "$D/langchain/tests/tst_cc_key_extraction.py",
-      "$D/langchain/tests/tst_autosol_bugs.py",
-      "$D/langchain/tests/tst_hardcoded_cleanup.py",
-      "$D/langchain/tests/tst_advice_preprocessing.py",
-      "$D/langchain/tests/tst_api_schema.py",
-      "$D/langchain/tests/tst_best_files_tracker.py",
-      "$D/langchain/tests/tst_command_builder.py",
-      "$D/langchain/tests/tst_command_small_fixes.py",
-      "$D/langchain/tests/tst_decision_flow.py",
-      "$D/langchain/tests/tst_directive_extractor.py",
-      "$D/langchain/tests/tst_directive_validator.py",
-      "$D/langchain/tests/tst_directives_integration.py",
-      "$D/langchain/tests/tst_docs_tools.py",
-      "$D/langchain/tests/tst_dry_run.py",
-      "$D/langchain/tests/tst_error_analyzer.py",
-      "$D/langchain/tests/tst_event_system.py",
-      "$D/langchain/tests/tst_file_categorization.py",
-      "$D/langchain/tests/tst_file_utils.py",
-      "$D/langchain/tests/tst_fix_verification.py",
-      "$D/langchain/tests/tst_history_analysis.py",
-      "$D/langchain/tests/tst_integration.py",
-      "$D/langchain/tests/tst_metric_patterns.py",
-      "$D/langchain/tests/tst_metrics_analyzer.py",
-      "$D/langchain/tests/tst_mr_routing.py",
-      "$D/langchain/tests/tst_mtz_phases_session_blocking.py",
-      "$D/langchain/tests/tst_new_programs.py",
-      "$D/langchain/tests/tst_obs_labels_auto_fill.py",
-      "$D/langchain/tests/tst_pattern_manager.py",
-      "$D/langchain/tests/tst_phaser_multimodel.py",
-      "$D/langchain/tests/tst_plan_generator.py",
-      "$D/langchain/tests/tst_program_registration.py",
-      "$D/langchain/tests/tst_protocol_version.py",
-      "$D/langchain/tests/tst_sanity_checker.py",
-      "$D/langchain/tests/tst_session_checkpoint.py",
-      "$D/langchain/tests/tst_session_directives.py",
-      "$D/langchain/tests/tst_session_summary.py",
-      "$D/langchain/tests/tst_session_tools.py",
-      "$D/langchain/tests/tst_state_serialization.py",
-      "$D/langchain/tests/tst_summary_display.py",
-      "$D/langchain/tests/tst_template.py",
-      "$D/langchain/tests/tst_transport.py",
-      "$D/langchain/tests/tst_utils.py",
-      "$D/langchain/tests/tst_workflow_state.py",
-      "$D/langchain/tests/tst_yaml_config.py",
-      "$D/langchain/tests/tst_yaml_tools.py",
-     ]
 
 except ImportError as e:
     pass
+else:
+    # The list is kept in libtbx/langchain, so that a langchain change does
+    # not need to change this file.
+    from libtbx.langchain.tests import cctbx_test_list
+    tst_list_base += cctbx_test_list.tst_list
 
 
 

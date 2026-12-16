@@ -230,13 +230,22 @@ def _missing_hydrogens_that_can_be_placed(residue_name, missing_heavy,
                                           missing_hydrogens, mon_lib_srv):
   """
   Of the H atoms that a residue lacking non-H atoms (missing_heavy) is
-  missing, those that can still be placed, as reduce2 places them: the atom
-  they are bonded to is there, and so are the non-H atoms bonded to it. An H
-  that the residue definition has no bond for counts too.
+  missing, those whose parent atom is there with at least two of its non-H
+  neighbours in the residue definition (all of them, if it has fewer). So HA
+  of a residue cut back to the backbone counts, HB2 and HB3 of one cut after
+  CB do not. An H that the residue definition has no bond for counts too.
+  This follows what reduce2 places, but not exactly: reduce2 also places
+  some H that are left out here (H of an N without CA, ring H next to a
+  missing ring atom) and does not place some that count here (HD11, HD12
+  and HD13 of ILE without CB).
   """
   bonded = {}
+  heavy = set()
   comp = mon_lib_srv.get_comp_comp_id_direct(residue_name)
   if(comp is not None):
+    for a in comp.atom_list: # type_symbol is None if restraints lack it
+      if(str(a.type_symbol).strip().upper() not in ["H", "D"]):
+        heavy.add(a.atom_id)
     for b in comp.bond_list:
       bonded.setdefault(b.atom_id_1, set()).add(b.atom_id_2)
       bonded.setdefault(b.atom_id_2, set()).add(b.atom_id_1)
@@ -245,7 +254,10 @@ def _missing_hydrogens_that_can_be_placed(residue_name, missing_heavy,
   for name in missing_hydrogens:
     can_be_placed = True
     for parent in bonded.get(name, []):
-      if(parent in missing_heavy or bonded[parent] & missing_heavy):
+      neighbours = bonded[parent] & heavy
+      n_needed = min(2, len(neighbours))
+      if(parent in missing_heavy or
+         len(neighbours - missing_heavy) < n_needed):
         can_be_placed = False
     if(can_be_placed): result.append(name)
   return result
@@ -262,11 +274,13 @@ def _missing_atoms_records(acp, mon_lib_srv=None, link_bond_counts=None):
   """
   atoms = acp.pdb_hierarchy.atoms()
   sites_cart = atoms.extract_xyz()
+  get_class = iotbx.pdb.common_residue_names_get_class
   def sg_is_bonded(sg):
     d2 = (sites_cart - sg.xyz).dot()
     for i in (d2 < 2.5**2).iselection():
       a = atoms[i]
       if(a.element.strip().upper() in ["H", "D"]): continue
+      if(get_class(name=a.parent().resname) == "common_water"): continue
       if(a.parent().parent().memory_id() ==
          sg.parent().parent().memory_id()): continue
       return True
@@ -2819,7 +2833,8 @@ class manager(object):
 
     If include_hydrogens:
       - hydrogen atoms of water are not required;
-      - HG of CYS is not required if SG is bonded (disulfide, metal, etc);
+      - HG of CYS is not required if a non-H atom of another residue, other
+        than water, is within 2.5 A of SG (disulfide, metal, etc.);
       - only one of HD1 and HE2 is required for HIS (tautomers).
 
     Uses current hierarchy, model itself is not changed (see
@@ -2858,13 +2873,14 @@ class manager(object):
       include_hydrogens = include_hydrogens)) == 0
 
   def has_all_hydrogens(self):
-    """Tell whether the model has every hydrogen atom that can be placed.
+    """Tell whether the model has every hydrogen atom it is required to have.
 
     Hydrogen atoms are required as in
     missing_atoms_by_residue(include_hydrogens=True). In a residue lacking
-    non-hydrogen atoms, only those of the atoms that are there with all
-    their non-hydrogen neighbours are required (H and HA of a side chain
-    truncated after CB, not HB2 and HB3).
+    non-hydrogen atoms, a hydrogen atom is required only if its parent atom
+    is present together with at least two of its non-hydrogen neighbours in
+    the residue definition (or all of them, if it has fewer than two): H and
+    HA of a residue cut after CB or back to the backbone, not HB2 and HB3.
     Water does not matter, so the answer is kept, also by models made with
     select(), until atoms other than those of water are added or removed.
 

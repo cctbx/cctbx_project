@@ -744,7 +744,9 @@ In addition to the CCTBX checklist:
 **Everything else**
 
 - [ ] New AI Agent tests registered in the runner,
-      `libtbx/langchain/tests/run_all_tests.py` (§9)
+      `libtbx/langchain/tests/run_all_tests.py`, and in
+      `libtbx/langchain/tests/cctbx_test_list.py`, the list that
+      `libtbx/run_tests.py` runs (§9)
 - [ ] New strategy flags added to `programs.yaml`
       before use in command-building code (§1)
 - [ ] `programs.yaml` edited in place, never regenerated through a YAML
