@@ -2440,6 +2440,22 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_rebuild_template_selection: {e}")
         results.append(("rebuild template selection", "tst_rebuild_template_selection", False, 0))
 
+    # --- directives: rejected requests, resolution and wavelength ---
+    for _label, _module in (
+            ("Rebuild request rejected",
+             "tst_rebuild_request_rejected"),
+            ("Directive resolution/wavelength",
+             "tst_directive_resolution_wavelength"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            success, elapsed = run_test_module(
+                _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
+
     # --- placement-skip preserves explicit rebuild ---
     try:
         from tests.tst_placement_skip_rebuild import run_all_tests as run_placement_skip_tests
