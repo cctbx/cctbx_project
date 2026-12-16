@@ -142,7 +142,33 @@ def set_rules_only_mode(enabled=True):
 builder = TemplateBuilder()
 
 
-def _rfree_map_for_builder(session_info, history, available_files=None):
+def _names_of_several_files(paths):
+    """
+    The base names that more than one of the files have.
+
+    Parameters
+    ----------
+    paths : list
+      File paths (entries that are not strings are skipped).
+
+    Returns
+    -------
+    list of str
+      The base names with two or more different paths, sorted.
+    """
+    found = {}
+    for path in paths or []:
+        if path and isinstance(path, str):
+            path = os.path.normpath(path)
+            name = os.path.basename(path)
+            if name not in found:
+                found[name] = set()
+            found[name].add(path)
+    return sorted(name for name, group in found.items() if len(group) > 1)
+
+
+def _rfree_map_for_builder(session_info, history, available_files=None,
+                           names_of_several_files=None):
     """The client's per-file R-free map, when the builder is to use it.
 
     mtz_rfree_map says for each MTZ file the client could read whether
@@ -154,10 +180,10 @@ def _rfree_map_for_builder(session_info, history, available_files=None):
     - when a file with R-free flags is locked (rfree_mtz): the lock
       decides;
     - when the client is older than
-      contract.RFREE_FACTS_CHECKED_FROM_VERSION: its entries say that a
-      column is named like flags, not that phenix.refine accepts it, and
-      a run that completes with generated flags must not stop on such a
-      column;
+      contract.RFREE_FACTS_CHECKED_FROM_VERSION: its entries only say
+      that a column is named like flags; using them could make a run
+      that completes today with generated flags stop on a column that
+      phenix.refine rejects;
     - when a phenix.refine run of this session stopped because it found
       no R-free flags (rfree_flags_missing in recoverable_errors.yaml),
       or failed in a way that recoverable_errors.yaml does not know: the
@@ -165,9 +191,9 @@ def _rfree_map_for_builder(session_info, history, available_files=None):
       before the map was used.  (A failure that is known there, of
       another kind, has its own remedy and does not cost the flags.)
 
-    An entry is left out when two different available files have its
-    name (the map is by file base name, and says nothing on which of
-    them the client read).
+    An entry is left out when two different files of the session have
+    its name (the map is by file base name, and says nothing on which
+    of them the client read).
 
     Parameters
     ----------
@@ -177,6 +203,10 @@ def _rfree_map_for_builder(session_info, history, available_files=None):
       The session's history entries.
     available_files : list of str
       The session's files.
+    names_of_several_files : list of str
+      Base names that perceive found for more than one file before it
+      left files out (_names_of_several_files); a file that is left out
+      there may be the one the client read.
 
     Returns
     -------
@@ -208,12 +238,10 @@ def _rfree_map_for_builder(session_info, history, available_files=None):
     rfree_map = session_info.get("mtz_rfree_map")
     if not isinstance(rfree_map, dict):
         return rfree_map
-    paths = {}
-    for path in available_files or []:
-        path = os.path.normpath(str(path))
-        paths.setdefault(os.path.basename(path), set()).add(path)
+    several = set(_names_of_several_files(available_files))
+    several.update(names_of_several_files or [])
     return dict((name, value) for name, value in rfree_map.items()
-                if len(paths.get(name, ())) < 2)
+                if name not in several)
 
 # Global LLM instance - initialized on first use
 _llm = None
@@ -756,6 +784,17 @@ def perceive(state):
     # downstream programs (e.g. ligandfit needing map_coeffs_mtz from refine)
     # cannot find the files they need.
     history = state.get("history", [])
+    # Base names that more than one file of the session has, taken before
+    # files are left out below (an output with a name already seen, a
+    # file in a temporary folder): the client's per-file facts are by
+    # base name, and the file the client read may be one that is left
+    # out (_rfree_map_for_builder).
+    files_and_outputs = list(available_files or [])
+    for entry in history or []:
+        if isinstance(entry, dict):
+            files_and_outputs.extend(entry.get("output_files") or [])
+    state = {**state, "names_of_several_files": _names_of_several_files(
+        files_and_outputs)}
     if history:
         seen_basenames = {os.path.basename(f) for f in available_files if f}
         history_additions = []
@@ -3934,7 +3973,8 @@ def _build_with_new_builder(state):
         recovery_strategies=recovery_strategies,
         mtz_rfree_map=_rfree_map_for_builder(
             session_info, state.get("history", []),
-            state.get("available_files", [])),
+            state.get("available_files", []),
+            state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
@@ -4513,7 +4553,8 @@ def _fallback_with_new_builder(state):
         llm_strategy=None,  # No LLM hints
         mtz_rfree_map=_rfree_map_for_builder(
             session_info, state.get("history", []),
-            state.get("available_files", [])),
+            state.get("available_files", []),
+            state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=_fallback_log,
     )

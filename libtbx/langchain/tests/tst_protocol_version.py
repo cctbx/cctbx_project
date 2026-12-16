@@ -94,7 +94,8 @@ def test_current_protocol_version_is_11():
     markers against the log text.
     Then to 11 without a new field: from 11 the client's R-free facts
     say that phenix.refine accepts the file's flags
-    (RFREE_FACTS_CHECKED_FROM_VERSION); 10 is left to another change.
+    (RFREE_FACTS_CHECKED_FROM_VERSION); 10 is reserved for
+    pull request #1406, open at the same time.
     If a future phase bumps to 12 or higher, update this test (or
     remove it).
     """

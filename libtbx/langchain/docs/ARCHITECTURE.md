@@ -322,10 +322,11 @@ Shared file classification and pattern matching:
 
 #### mtz_inspector.py (v119.H16)
 MTZ content inspection and per-program obs_labels selection:
-- `inspect_mtz(path)` — reads MTZ column structure via `iotbx.mtz` and returns
-  a dict describing each column group (anomalous intensities, merged intensities,
-  amplitudes, R-free flags, PHIB/FOM pairs).  Side-effect-free; never raises
-  (returns `{"error": ...}` on file-read failures).
+- `inspect_mtz(path)` — reads the file with `iotbx.reflection_file_reader`,
+  checks the flags with `iotbx.extract_xtal_data` (`_flags_refine_accepts`) and
+  returns a dict describing each column group (anomalous intensities, merged
+  intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
+  file is unchanged; never raises (returns None when the file cannot be read).
 - `select_obs_labels_for(program, mtz_info)` — applies a per-program preference
   policy (merged for MR, anomalous for SAD) and returns the program-specific
   obs_labels string to inject, or `None` when no ambiguity exists.
@@ -4478,9 +4479,9 @@ inspect_mtz(path) -> {
 }
 ```
 
-`inspect_mtz()` reads via `iotbx.mtz` (cctbx); side-effect-free;
-never raises (returns `{"error": ...}` on file-read failures
-so the caller can decide).
+`inspect_mtz()` reads with `iotbx.reflection_file_reader` (cctbx);
+keeps its answer for a file (by path, size and time of change);
+never raises (returns None when the file cannot be read).
 
 **Layer 2 — `_PROGRAM_PREFERENCES` table**:
 
@@ -4508,7 +4509,7 @@ phaser, and predict_and_build.
 command before execution.
 
 **Why a separate inspector module, not a method on
-CommandBuilder**: `inspect_mtz()` is a side-effect-free
+CommandBuilder**: `inspect_mtz()` is a
 content-reading function that should be unit-testable
 without instantiating the builder.  Layer separation also
 allows other consumers (e.g., the recovery system) to
@@ -6148,7 +6149,8 @@ generate decision consistent with the locked R-free MTZ:
 - **F1 — generate decision keys off the selected file.**  `_apply_invariants`
   decides `xray_data.r_free_flags.generate` from `_input_mtz_rfree_state(files,
   context)` on the *actually-selected* file (post-F2), not from the mere existence
-  of a lock: strip on `True`, add on `False`/undetermined-when-unlocked, with the
+  of a lock: strip on `True` (unless the user asked for new flags and nothing
+  is locked), add on `False`/undetermined-when-unlocked, with the
   lock as the undetermined fallback.
 
 Net effect: any other data file selected over the lock is pulled back to the
@@ -7034,16 +7036,19 @@ session has stopped with `rfree_flags_missing` or with a failure that
 `recoverable_errors.yaml` does not know (after that the map is not relied on
 and flags are generated, as before the map was used).  From that version a true entry means that
 the file has a column named like flags and that
-the routine phenix.refine reads data and flags with
-(`iotbx.extract_xtal_data`, run by `mtz_inspector._flags_refine_accepts` with
-default parameters, for each data array of the file) accepts that
+`iotbx.extract_xtal_data`, which phenix.refine uses to read data and flags
+(run by `mtz_inspector._flags_refine_accepts` with
+default parameters, for each data array of the file), accepts that
 column as the file's flags; an older client reports a column that is named like flags, which
 phenix.refine may not accept (one value only, flags missing for some
-reflections, two columns of flags), so its map is not used and it gets the command it
+reflections, two arrays of flags), so its map is not used and it gets the command it
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
-`generate_rfree_flags` setting in the directives is kept while nothing is
-locked.  `mtz_rfree_map` and `input_mtz_has_rfree` are
+`generate_rfree_flags` setting in the directives (by its name or as a PHIL
+path) is kept while nothing is locked.  An entry is not used when two files of
+the session have its name; perceive notes those names before it leaves files
+out (`names_of_several_files`, declared in `AgentState` so that it reaches
+BUILD and fallback).  `mtz_rfree_map` and `input_mtz_has_rfree` are
 registered in `contract.py` (protocol v8).  Because the decision depends on no
 filesystem state, LocalAgent and RemoteAgent produce identical commands by
 construction.

@@ -7,9 +7,9 @@ labels with deterministic cctbx-derived selection.  Two components:
    ``iotbx.reflection_file_reader`` and returns a structured dict
    describing its column structure (which arrays are intensities vs.
    amplitudes, which are anomalous, what the R-free column is).
-   The R-free column is a column named like R-free flags that the
-   routine phenix.refine reads data and flags with accepts
-   (``_flags_refine_accepts``).
+   The R-free column is a column named like R-free flags that
+   ``iotbx.extract_xtal_data``, which phenix.refine uses to read data
+   and flags, accepts as the file's flags (``_flags_refine_accepts``).
 
 2. ``select_obs_labels_for(program, mtz_info)`` — applies a
    per-program preference policy (refine prefers intensities, phaser
@@ -63,10 +63,12 @@ def inspect_mtz(mtz_path):
     flags for this file's data (for flags of anomalous data, both labels
     joined by a comma).  It is None when there is no such column, and
     when phenix.refine would not accept it (one value only, flags
-    missing for some of the reflections, two columns of flags) or would
-    take another column:
-    see ``_flags_refine_accepts``.  So "this file has flags" means that
-    phenix.refine runs on it with these flags, without generating any.
+    missing for some of the reflections, two arrays of flags) or would
+    take another column: see ``_flags_refine_accepts``.  So "this file
+    has flags" means that phenix.refine's reader
+    (iotbx.extract_xtal_data, default parameters) accepts these flags
+    with each data array of the file; settings of the user, the R-free
+    record of a model and outlier rejection are not considered.
 
     Each of the four data-category fields holds a list of comma-joined
     label strings.  Each string is in the form PHENIX expects after
@@ -80,6 +82,11 @@ def inspect_mtz(mtz_path):
     Returns ``None`` when the file is missing/unreadable, when cctbx
     isn't importable, or when the file isn't an MTZ.  Never raises.
 
+    The answer for a file is kept (by absolute path, size and time of
+    change) and returned as a copy; a file written again with the same
+    size within the resolution of the file system's times returns the
+    earlier answer.
+
     Args:
       mtz_path: str or pathlib.Path.  The MTZ file to inspect.
 
@@ -89,9 +96,8 @@ def inspect_mtz(mtz_path):
     if not mtz_path:
         return None
     mtz_path = str(mtz_path)
-    # (the answer for a file is kept while its path, size and time of
-    # change stay the same: the client asks again every cycle for every
-    # MTZ file it sees, and the check of the flags reads the data)
+    # (the answer is kept because the client asks again every cycle for
+    # every MTZ file it sees, and the check of the flags reads the data)
     # (a file that could not be read is tried again at the next call)
     try:
         stat = os.stat(mtz_path)
@@ -233,7 +239,7 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
     """
     try:
         from iotbx import extract_xtal_data, reflection_file_utils
-        from six.moves import cStringIO as StringIO
+        from io import StringIO
         server = reflection_file_utils.reflection_file_server(
             crystal_symmetry=arrays[0].crystal_symmetry(),
             force_symmetry=True,
@@ -363,10 +369,10 @@ def _classify_array(arr):
 # Token heuristics for R-free detection.  cctbx doesn't always
 # classify R-free arrays uniformly (it's an integer flag, not an
 # observation), so we lean on the label naming convention.  False
-# positives here are mild (an unrelated array with "free" in its
-# label is checked and, as phenix.refine would not accept it as flags,
-# not reported: see _flags_refine_accepts), a rare case that doesn't
-# affect the obs_labels injection path (R-free injection is not
+# positives here are mild (a column whose label has one of these
+# tokens is reported only when iotbx.extract_xtal_data also accepts
+# it as the file's flags: see _flags_refine_accepts), a rare case that
+# doesn't affect the obs_labels injection path (R-free injection is not
 # part of H16; command_builder.py reads rfree_label as "this file
 # has free flags").  A column labelled just FREE matches no token;
 # _classify_array accepts it when iotbx scores it as a flag array.

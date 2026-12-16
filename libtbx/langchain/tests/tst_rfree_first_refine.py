@@ -108,6 +108,8 @@ def test_a_file_has_flags_when_refine_accepts_them():
         data=flex.random_double(n) * 100 + 1
         ).set_observation_type_xray_amplitude()
     for_some = flags.select(flex.random_double(n) > 0.3)
+    # experimental phases (Hendrickson-Lattman coefficients)
+    phases = indices.array(data=flex.hendrickson_lattman(n, (1, 0, 0, 0)))
     cases = [
         # (name, columns, the label expected)
         ("good", [(f_obs, "FOBS"), (flags, "FreeR_flag")], "FreeR_flag"),
@@ -159,6 +161,10 @@ def test_a_file_has_flags_when_refine_accepts_them():
         # like flags): the column named like flags is not reported
         ("takes_another", [(f_obs, "FOBS"), (one_value, "FreeR_flag"),
                            (flags, "TEST")], None),
+        # two arrays of experimental phases do not count against the
+        # flags (the check does not read phases)
+        ("two_phases", [(f_obs, "FOBS"), (flags, "FreeR_flag"),
+                        (phases, "HLA"), (phases, "HLB")], "FreeR_flag"),
         # flags without data
         ("no_data", [(flags, "FreeR_flag")], None)]
     folder = tempfile.mkdtemp()
@@ -208,7 +214,9 @@ def test_a_file_has_flags_when_refine_accepts_them():
         try:
             stat = os.stat(path)
             times = (stat.st_atime_ns, stat.st_mtime_ns)
-            copy = os.path.join(folder, "kept_copy.mtz")
+            # (a file of the same name, size and time in another folder)
+            os.mkdir(os.path.join(folder, "copy"))
+            copy = os.path.join(folder, "copy", "kept.mtz")
             shutil.copyfile(path, copy)
             os.utime(copy, ns=times)
             assert inspect_mtz(copy)["rfree_label"] == "FreeR_flag"
@@ -255,10 +263,32 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
     refinements that were tried before and failed.  planned: the plan
     asks for new flags (BUILD only).  set_version: the client is of the
     current protocol version (else facts says which).  same_name: a
-    second file called data.mtz is among the files, in another folder."""
+    second file called data.mtz is among the files, in another folder
+    (True: "sub"; else the folder's name; "output": it is not among
+    the files, but an output of the phaser run in the history).  step:
+    "build" or "fallback" (the nodes called one by one), or "graph"
+    (the compiled graph; None is returned where langgraph is not
+    installed)."""
     from agent import graph_nodes as gn
+    if step == "graph":
+        # (the compiled graph uses the module under its full name:
+        # rules-only mode and the wrapper below are set on that one)
+        try:
+            from libtbx.langchain.agent import graph_nodes as gn
+            from libtbx.langchain.agent.graph import build_agent_graph
+        except ImportError:
+            return None
     folder = tempfile.mkdtemp(prefix="rfree first ")
     saved = gn.USE_RULES_SELECTOR
+    # perceive leaves out files in folders for temporary files, by words
+    # in their paths (/scratch/, /temp, ...).  Here it judges the paths
+    # as they are below the test's folder, so the test runs the same
+    # wherever the system makes temporary folders.
+    leave_out = gn._filter_intermediate_files
+    def leave_out_below_folder(paths):
+        return [path for path in paths if path and leave_out(
+            [str(path).replace(folder, os.sep + "FOLDER")])]
+    gn._filter_intermediate_files = leave_out_below_folder
     try:
         gn.set_rules_only_mode(True)
         files = []
@@ -270,12 +300,17 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
             with open(path, "w", encoding="utf-8") as f:
                 f.write(_ATOMS if name.endswith(".pdb") else "x\n")
             files.append(path)
+        outputs = [files[1]]
         if same_name:
-            os.mkdir(os.path.join(folder, "sub"))
-            path = os.path.join(folder, "sub", "data.mtz")
+            sub = "sub" if same_name is True else same_name
+            os.mkdir(os.path.join(folder, sub))
+            path = os.path.join(folder, sub, "data.mtz")
             with open(path, "w", encoding="utf-8") as f:
                 f.write("x\n")
-            files.append(path)
+            if same_name == "output":
+                outputs.append(path)
+            else:
+                files.append(path)
         info = {"experiment_type": "xray",
                 "best_files": {"model": files[3 if later else 1],
                                "data_mtz": files[0]}}
@@ -290,7 +325,7 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
             {"cycle_number": 2, "program": "phenix.phaser",
              "command": "phenix.phaser data.mtz m.pdb",
              "result": "SUCCESS: TFZ=20 LLG=900",
-             "output_files": [files[1]]}]
+             "output_files": outputs}]
         if later:
             info["rfree_mtz"] = files[4]
             history.append(
@@ -318,8 +353,17 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
             "cycle_number": len(history) + 1,
             "directives": directives or {},
             "bad_inject_params": {}, "history": history}
-        state = gn.perceive(state)
-        if step == "build":
+        if step == "graph":
+            # the compiled graph (only the keys of AgentState pass from
+            # node to node)
+            state.update({"attempt_number": 0, "previous_attempts": [],
+                          "max_cycles": 20})
+            state = build_agent_graph().invoke(state)
+        else:
+            state = gn.perceive(state)
+        if step == "graph":
+            pass
+        elif step == "build":
             state = gn.plan(state)
             if planned:
                 state["intent"]["strategy"]["generate_rfree_flags"] = True
@@ -334,12 +378,13 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
                  command.replace(folder, "FOLDER").split()]
         def word(path):
             return path.replace(folder, "FOLDER")
-        if not same_name:
+        if same_name in (False, "output", "scratch"):
             assert word(files[4 if later else 0]) in words, command
         if later:
             assert word(files[0]) not in words, command
         return words
     finally:
+        gn._filter_intermediate_files = leave_out
         gn.set_rules_only_mode(saved)
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -360,6 +405,10 @@ def test_no_new_flags_when_the_data_file_has_them():
     command = _refinement(
         {"mtz_rfree_map": {"data.mtz": True}}, "build", planned=True)
     assert GENERATE not in command, command
+    # and in the compiled graph (not run where langgraph is not
+    # installed)
+    command = _refinement({"mtz_rfree_map": {"data.mtz": True}}, "graph")
+    assert command is None or GENERATE not in command, command
     command = _refinement(
         {"mtz_rfree_map": {"data.mtz": False}}, "build", planned=True)
     assert GENERATE in command, command
@@ -387,6 +436,21 @@ def test_flags_are_generated_when_the_file_has_none_or_is_not_known():
         command = _refinement({"mtz_rfree_map": {"data.mtz": True}}, step,
                               same_name=True)
         assert GENERATE in command, (step, command)
+        # also when perceive leaves one of the two out (a file in a
+        # folder for temporary files): it may be the one that was read
+        command = _refinement({"mtz_rfree_map": {"data.mtz": True}}, step,
+                              same_name="scratch")
+        assert GENERATE in command, (step, command)
+        # or when it is an output of an earlier run that is not among
+        # the files
+        command = _refinement({"mtz_rfree_map": {"data.mtz": True}}, step,
+                              same_name="output")
+        assert GENERATE in command, (step, command)
+    # and in the compiled graph, where the names pass through the state
+    # (not run where langgraph is not installed)
+    command = _refinement({"mtz_rfree_map": {"data.mtz": True}}, "graph",
+                          same_name="scratch")
+    assert command is None or GENERATE in command, command
 
 
 def test_a_locked_file_decides():
@@ -465,6 +529,17 @@ def test_a_request_for_new_flags_is_kept_until_a_file_is_locked():
             command = _refinement(
                 facts, step, directives={"program_settings": asked})
             assert GENERATE in command, (step, asked, command)
+        # the setting written as a PHIL path (directives that did not
+        # pass validate_directives, which writes the name)
+        for key in ("xray_data.r_free_flags.generate",
+                    "r_free_flags.generate"):
+            for name in ("phenix.refine", "default"):
+                command = _refinement(facts, step, directives={
+                    "program_settings": {name: {key: True}}})
+                assert GENERATE in command, (step, key, name, command)
+            command = _refinement(facts, step, directives={
+                "program_settings": {"phenix.refine": {key: False}}})
+            assert GENERATE not in command, (step, key, command)
         for other in ({"program_settings":
                        {"phenix.refine": {"generate_rfree_flags": False},
                         "default": {"generate_rfree_flags": True}}},
@@ -519,6 +594,20 @@ def test_the_map_helper():
                "command": "phenix.refine m.pdb data.mtz",
                "result": _NO_FLAGS}]
     assert _rfree_map_for_builder(info, failed, ["/a/data.mtz"]) is None
+    # a version that is not a number: as an older client
+    odd = dict(info)
+    odd["client_protocol_version"] = "eleven"
+    assert _rfree_map_for_builder(odd, [], ["/a/data.mtz"]) is None
+    # names that several files have: among the files given, or as
+    # perceive noted them
+    assert _rfree_map_for_builder(
+        info, [], ["/a/data.mtz", "/b/data.mtz"]) == {}
+    assert _rfree_map_for_builder(
+        info, [], ["/a/data.mtz", "/a/./data.mtz"]) == the_map
+    assert _rfree_map_for_builder(
+        info, [], ["/a/data.mtz"], ["data.mtz"]) == {}
+    assert _rfree_map_for_builder(
+        info, [], ["/a/data.mtz"], ["other.mtz"]) == the_map
 
 
 def run_all_tests():

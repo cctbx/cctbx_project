@@ -37,6 +37,10 @@ class AgentState(TypedDict):
     # === SESSION CONTEXT (Persists across API calls) ===
     history: List[Dict]           # The "Backpack" of completed cycles
     available_files: List[str]    # The Client's file list
+    # Base names that more than one file has (set by perceive before it
+    # leaves files out; read by build and fallback for the R-free map).
+    # A key that is not declared here does not pass from node to node.
+    names_of_several_files: List[str]
     cycle_number: int             # Current Cycle (1, 2, ...)
     max_cycles: int               # Safety limit (e.g., 20)
     user_advice: str              # User instructions/preferences

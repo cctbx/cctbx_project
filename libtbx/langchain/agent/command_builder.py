@@ -2914,11 +2914,23 @@ class CommandBuilder:
         for _name in ("phenix.refine", "default"):
           _settings = (context.directives.get("program_settings") or {}
                        ).get(_name)
-          if isinstance(_settings, dict) and \
-              "generate_rfree_flags" in _settings:
+          if not isinstance(_settings, dict):
+            continue
+          # the setting by its name, else written as a PHIL path (the
+          # spellings the registry matches to the flag, as in the strip
+          # below)
+          _values = []
+          if "generate_rfree_flags" in _settings:
+            _values.append(_settings["generate_rfree_flags"])
+          for _key in _settings:
+            if isinstance(_key, str) and \
+                self._registry.strategy_flag_for_dotted_key(
+                    program, _key) == "generate_rfree_flags":
+              _values.append(_settings[_key])
+          if _values:
             # the spellings PHIL reads as true
-            _asked = str(_settings["generate_rfree_flags"]).strip(
-                ).lower() in ("true", "yes", "on", "1")
+            _asked = str(_values[0]).strip().lower() in (
+                "true", "yes", "on", "1")
             break
 
       if rfree_state is True and not _asked:
@@ -2948,6 +2960,7 @@ class CommandBuilder:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"
                      if rfree_state is False
+                     else "the user asked for new flags" if _asked
                      else "R-free status undetermined and no rfree_mtz locked")
           self._log(context,
               "BUILD: First refinement - will generate "
