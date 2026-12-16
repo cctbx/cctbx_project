@@ -797,14 +797,14 @@ class ErrorAnalyzer:
                 return True
 
         # 2. Check project advice for keywords
-        advice = context.get("project_advice", "").lower()
+        advice = (context.get("project_advice") or "").lower()
         anomalous_keywords = self._context_keywords.get("anomalous_workflow", [])
         for kw in anomalous_keywords:
             if kw.lower() in advice:
                 return True
 
         # 3. Check experiment type
-        exp_type = context.get("experiment_type", "").lower()
+        exp_type = (context.get("experiment_type") or "").lower()
         if exp_type in ["sad", "mad", "mrsad"]:
             return True
 

@@ -571,10 +571,11 @@ def _validate_data_model(model, data_path,
                          map_coeffs_path=None):
   """Compute per-ligand real-space correlation (Step 1.2).
 
-  Uses the 2mFo-DFc map from the refinement output MTZ
-  (preferred) or computes it via mmtbx.f_model.manager
-  from Fobs+model (fallback). Computes per-residue CC
-  and filters to ligands.
+  Calls mmtbx.real_space_correlation.simple at residue
+  detail. The 2mFo-DFc map comes from the refinement
+  output MTZ (preferred) or from an mmtbx.f_model
+  manager made from Fobs and the model (fallback).
+  The per-residue CC values are filtered to ligands.
 
   Also computes a Z-score relative to the protein CC
   distribution for resolution-independent assessment.
@@ -590,7 +591,8 @@ def _validate_data_model(model, data_path,
 
   Returns dict:
     ligand_rscc: list of {name, chain, resid, rscc,
-      rscc_z, b_mean, occupancy}
+      rscc_z, z_rscc, b_mean, occupancy}
+      (rscc_z and z_rscc hold the same value).
   """
   result = {"ligand_rscc": []}
   try:
@@ -615,40 +617,44 @@ def _validate_data_model_inner(model, data_path,
       real_space_correlation
   except ImportError:
     from mmtbx import real_space_correlation
+  from libtbx.utils import null_out
 
   hierarchy = model.get_hierarchy()
-  xrs = model.get_xray_structure()
+  params = real_space_correlation.master_params().extract()
+  # One result per residue at any resolution (the
+  # default gives one result per atom below 2 A).
+  params.detail = "residue"
 
   # --- Strategy 1: Read 2mFo-DFc from map coeffs ---
   # Preferred: uses the refinement's own map, which
   # includes proper bulk solvent and scaling.
-  map_data = None
-  d_min = None
+  fmodel = None
+  label = None
   if map_coeffs_path and os.path.isfile(
     map_coeffs_path
   ):
-    map_data, d_min = _read_2fofc_map(
-      map_coeffs_path
-    )
+    label = _find_2fofc_label(map_coeffs_path)
+  if label is not None:
+    params.map_coefficients_file_name = map_coeffs_path
+    params.map_coefficients_label = label
 
   # --- Strategy 2: Compute via f_model.manager ---
   # Fallback when map_coeffs_path is not available.
-  if map_data is None:
-    map_data, d_min = _compute_2fofc_map(
-      model, data_path
-    )
-
-  if map_data is None:
-    return {"ligand_rscc": []}
+  else:
+    fmodel = _make_fmodel(model, data_path)
+    if fmodel is None:
+      return {"ligand_rscc": []}
 
   # --- Per-residue real-space CC ---
+  # simple() returns (overall CC, list of results);
+  # each result has residue, chain_id, cc, b,
+  # occupancy and n_atoms.
   rsc_result = real_space_correlation.simple(
-    fmodel=None,
+    fmodel=fmodel,
     pdb_hierarchy=hierarchy,
-    map_data=map_data,
-    unit_cell=xrs.unit_cell(),
-    d_min=d_min,
-  )
+    params=params,
+    log=null_out(),
+  )[1]
 
   # Collect protein CCs for Z-score computation
   protein_ccs = []
@@ -660,7 +666,7 @@ def _validate_data_model_inner(model, data_path,
   ])
 
   for r in rsc_result:
-    resname = getattr(r, 'resname', '').strip()
+    resname = r.residue.resname.strip()
     if resname in _STD_AA:
       cc = getattr(r, 'cc', None)
       if cc is not None:
@@ -679,25 +685,32 @@ def _validate_data_model_inner(model, data_path,
 
   # --- Identify ligand residues ---
   _WATER = frozenset(["HOH", "WAT", "DOD"])
+  # Standard nucleotides, UNK, SEC and PYL are not ligands,
+  # and a ligand has HETATM records (as in _inspect_model)
+  _STD_NA = frozenset([
+    "DA", "DT", "DG", "DC", "DU",
+    "A", "T", "G", "C", "U",
+  ])
+  _OTHER_AA = frozenset(["UNK", "SEC", "PYL"])
   ligand_results = []
   for r in rsc_result:
-    resname = getattr(r, 'resname', '').strip()
-    chain = getattr(r, 'chain_id', '').strip()
-    resid = getattr(r, 'resseq', 0)
-    if isinstance(resid, str):
-      try:
-        resid = int(resid.strip())
-      except (ValueError, TypeError):
-        resid = 0
+    resname = r.residue.resname.strip()
+    chain = r.chain_id.strip()
+    resid = r.residue.resseq_as_int()
     cc = getattr(r, 'cc', None)
     b = getattr(r, 'b', None)
     occ = getattr(r, 'occupancy', None)
     n_atoms = getattr(r, 'n_atoms', 0)
 
-    # Skip standard residues, waters, tiny groups
+    # Skip standard residues, nucleotides, waters, tiny
+    # groups
     if resname in _STD_AA or resname in _WATER:
       continue
+    if resname in _STD_NA or resname in _OTHER_AA:
+      continue
     if n_atoms is not None and n_atoms <= 3:
+      continue
+    if not any(a.hetero for a in r.residue.atoms()):
       continue
     if cc is None:
       continue
@@ -709,16 +722,20 @@ def _validate_data_model_inner(model, data_path,
     if mean_cc is not None and std_cc and \
         std_cc > 0.001:
       z_score = (cc_float - mean_cc) / std_cc
+    z_rounded = (
+      round(z_score, 2)
+      if z_score is not None else None
+    )
 
     ligand_results.append({
       "name": resname,
       "chain": chain,
       "resid": resid,
       "rscc": round(cc_float, 3),
-      "rscc_z": (
-        round(z_score, 2)
-        if z_score is not None else None
-      ),
+      "rscc_z": z_rounded,
+      # Same value under the key that
+      # structure_model._merge_ligand_rscc reads.
+      "z_rscc": z_rounded,
       "b_mean": (
         round(float(b), 1) if b is not None
         else None
@@ -732,8 +749,8 @@ def _validate_data_model_inner(model, data_path,
   return {"ligand_rscc": ligand_results}
 
 
-def _read_2fofc_map(map_coeffs_path):
-  """Read 2mFo-DFc map from a refinement output MTZ.
+def _find_2fofc_label(map_coeffs_path):
+  """Find the 2mFo-DFc columns of a refinement output MTZ.
 
   Looks for FWT/PHFWT, 2FOFCWT/PH2FOFCWT, or similar
   column names. Excludes mFo-DFc columns (DELFWT,
@@ -745,7 +762,8 @@ def _read_2fofc_map(map_coeffs_path):
   try/except and degrades gracefully.
 
   Returns:
-    (map_data, d_min) or (None, None) if not found.
+    str, the label string of the array (for example
+    "FWT,PHFWT"), or None if not found.
   """
   from iotbx import mtz as iotbx_mtz
 
@@ -762,7 +780,6 @@ def _read_2fofc_map(map_coeffs_path):
     "DELFWT", "FOFCWT", "FOFC", "MFO-DFC",
   ])
 
-  two_fofc = None
   for ma in mtz_obj.as_miller_arrays():
     if not ma.is_complex_array():
       continue
@@ -775,30 +792,19 @@ def _read_2fofc_map(map_coeffs_path):
       continue
     # Match if any column is a 2mFo-DFc name
     if col_names & _2FOFC_NAMES:
-      two_fofc = ma
-      break
+      return ma.info().label_string()
 
-  if two_fofc is None:
-    return (None, None)
-
-  fft_map = two_fofc.fft_map(
-    resolution_factor=0.25,
-  )
-  fft_map.apply_sigma_scaling()
-  return (
-    fft_map.real_map_unpadded(),
-    two_fofc.d_min(),
-  )
+  return None
 
 
-def _compute_2fofc_map(model, data_path):
-  """Compute 2mFo-DFc map via f_model.manager.
+def _make_fmodel(model, data_path):
+  """Make an mmtbx.f_model manager from Fobs and the model.
 
   Fallback when refinement map coefficients are not
   available. Handles bulk solvent and scaling properly.
 
   Returns:
-    (map_data, d_min) or (None, None) on failure.
+    the f_model manager, or None on failure.
   """
   try:
     from mmtbx import f_model as f_model_mod
@@ -817,7 +823,12 @@ def _compute_2fofc_map(model, data_path):
           fobs = ma.as_amplitude_array()
           break
     if fobs is None:
-      return (None, None)
+      return None
+    # f_model.manager needs the indices in the asymmetric
+    # unit of cctbx; a file can have them elsewhere (as
+    # written by other packages, or with anomalous data)
+    if not fobs.is_in_asu():
+      fobs = fobs.map_to_asu()
 
     xrs = model.get_xray_structure()
     fmodel = f_model_mod.manager(
@@ -825,55 +836,62 @@ def _compute_2fofc_map(model, data_path):
       xray_structure=xrs,
     )
     fmodel.update_all_scales()
-
-    # Get 2mFo-DFc map coefficients
-    map_coeffs = fmodel.map_coefficients(
-      map_type="2mFo-DFc"
-    )
-    fft_map = map_coeffs.fft_map(
-      resolution_factor=0.25,
-    )
-    fft_map.apply_sigma_scaling()
-    return (
-      fft_map.real_map_unpadded(),
-      fobs.d_min(),
-    )
+    return fmodel
   except Exception:
     logger.debug(
-      "_compute_2fofc_map failed", exc_info=True,
+      "_make_fmodel failed", exc_info=True,
     )
-    return (None, None)
+    return None
 
 
-def _find_diff_peaks(model, map_coeffs_path):
+def _find_diff_peaks(model, map_coeffs_path, **kwds):
   """Find significant peaks in mFo-DFc map (Step 1.1).
 
   Uses the mFo-DFc map coefficients from a refinement
   output MTZ to find positive peaks (unmodeled features)
   and negative holes (wrongly-placed atoms).
 
-  For each peak, finds the nearest residue using
-  brute-force distance search on model atom positions.
+  The peaks are found with mmtbx.find_peaks, which uses
+  the symmetry of the crystal, so that a peak and its
+  symmetry copies are reported once. For each peak the
+  nearest atom is looked for among the model and its
+  symmetry copies, within search_distance.
 
   Args:
     model: cctbx model object.
     map_coeffs_path: str, path to MTZ with map
       coefficients (FOFCWT/PHFOFCWT columns).
+    kwds: the thresholds of _find_diff_peaks_inner
+      (count_cutoff, list_cutoff, max_positive,
+      max_negative, search_distance,
+      resolution_factor).
 
   Returns dict:
     positive: list of {height, xyz, near_residue,
-      near_chain, distance} — peaks > 4.0 sigma,
-      sorted by height descending. Capped at 20.
-    negative: list of same format — holes < -4.0
-      sigma, sorted by depth. Capped at 10.
-    peak_count: int (total positive peaks > 3.5 sigma,
-      before the cap).
+      near_chain, distance}: peaks of at least
+      list_cutoff sigma, sorted by height descending,
+      at most max_positive of them. xyz is the symmetry
+      copy of the peak that is nearest to the model;
+      distance is from xyz to the nearest atom. A peak
+      with no atom within search_distance is listed
+      too: near_residue is a text saying so (for
+      example "(no atom within 6.0 A)"), near_chain is
+      "?", distance is None, and xyz is the position
+      as the peak search gave it.
+    negative: list of same format: holes of at most
+      -list_cutoff sigma, deepest first, at most
+      max_negative of them.
+    peak_count: int (number of positive peaks of at
+      least count_cutoff sigma, before the max_positive
+      cap; mmtbx.find_peaks keeps at most five times
+      as many peaks as the model has atoms, and merges
+      peaks closer than 1.8 A).
   """
   empty = {"positive": [], "negative": [],
            "peak_count": 0}
   try:
     return _find_diff_peaks_inner(
-      model, map_coeffs_path
+      model, map_coeffs_path, **kwds
     )
   except Exception:
     logger.debug(
@@ -882,17 +900,40 @@ def _find_diff_peaks(model, map_coeffs_path):
     return empty
 
 
-# Module-level cache for KD-tree / atom lookup.
-# Keyed by (path, mtime, size, space_group, unit_cell).
-_atom_lookup_cache = {}
-_atom_lookup_cache_key = None
+def _find_diff_peaks_inner(model, map_coeffs_path,
+                           count_cutoff=3.5,
+                           list_cutoff=4.0,
+                           max_positive=20,
+                           max_negative=10,
+                           search_distance=6.0,
+                           resolution_factor=0.25):
+  """Inner diff peaks.
 
+  Args (thresholds):
+    count_cutoff: positive peaks of at least this
+      height (sigma) are counted in peak_count.
+    list_cutoff: positive peaks of at least this
+      height, and holes of at most minus this height,
+      are listed.  Both cut-offs must be above zero
+      (ValueError otherwise): mmtbx.find_peaks takes
+      the sign of a cut-off as the sign of the peaks.
+    max_positive, max_negative: length limits of the
+      two lists.
+    search_distance: the nearest atom is looked for
+      within this distance (A) of a peak.
+    resolution_factor: the map grid step is this
+      fraction of the resolution of the coefficients.
 
-def _find_diff_peaks_inner(model, map_coeffs_path):
-  """Inner diff peaks. May raise."""
+  May raise.
+  """
   from iotbx import mtz as iotbx_mtz
-  from cctbx import maptbx
-  from scitbx.array_family import flex
+  import mmtbx.find_peaks
+  from libtbx.utils import null_out
+
+  if count_cutoff <= 0 or list_cutoff <= 0:
+    raise ValueError(
+      "count_cutoff and list_cutoff must be above zero "
+      "(%r, %r)" % (count_cutoff, list_cutoff))
 
   if not os.path.isfile(map_coeffs_path):
     return {"positive": [], "negative": [],
@@ -959,224 +1000,124 @@ def _find_diff_peaks_inner(model, map_coeffs_path):
       return {"positive": [], "negative": [],
               "peak_count": 0}
 
-  # --- FFT to real-space map ---
-  fft_map = fofc_coeffs.fft_map(
-    resolution_factor=0.25,
-  )
-  fft_map.apply_sigma_scaling()
-  map_data = fft_map.real_map_unpadded()
-
-  crystal_symmetry = fofc_coeffs.crystal_symmetry()
-  uc = crystal_symmetry.unit_cell()
-
-  # Tags array: all zeros = search everywhere.
-  # Required by maptbx.peak_list (not optional).
-  tags = flex.int(map_data.accessor(), 0)
-
-  # Positive peaks (sorted by height descending)
-  pos_peaks_raw = maptbx.peak_list(
-    data=map_data,
-    tags=tags,
-    peak_search_level=1,
-    max_peaks=100,
-    interpolate=True,
-  )
-
-  # --- Build atom lookup for nearest-residue ---
-  atom_info = _get_atom_lookup(
-    model, map_coeffs_path, crystal_symmetry
-  )
-  sites_cart = atom_info["sites_cart"]
-  atom_labels = atom_info["labels"]
-
-  # --- Process positive peaks ---
-  positive = []
-  peak_count_35 = 0  # total > 3.5σ
-  heights = pos_peaks_raw.heights()
-  sites = pos_peaks_raw.sites()
-  n_peaks = len(heights)
-  for i in range(n_peaks):
-    height = heights[i]
-    if height < 3.5:
-      break
-    peak_count_35 += 1
-    if height >= 4.0 and len(positive) < 20:
-      frac = sites[i]
-      cart = list(uc.orthogonalize(frac))
-      near = _find_nearest_residue(
-        cart, sites_cart, atom_labels
-      )
-      positive.append({
-        "height": round(float(height), 1),
-        "xyz": [round(c, 1) for c in cart],
-        "near_residue": near["residue"],
-        "near_chain": near["chain"],
-        "distance": near["distance"],
-      })
-
-  # --- Process negative peaks ---
-  # Invert the map to find holes as peaks.
-  # deep_copy ensures we don't modify the original.
-  neg_map = map_data.deep_copy() * (-1.0)
-  neg_tags = flex.int(neg_map.accessor(), 0)
-  neg_peaks_raw = maptbx.peak_list(
-    data=neg_map,
-    tags=neg_tags,
-    peak_search_level=1,
-    max_peaks=50,
-    interpolate=True,
-  )
-
-  negative = []
-  neg_heights = neg_peaks_raw.heights()
-  neg_sites = neg_peaks_raw.sites()
-  n_neg = len(neg_heights)
-  for i in range(n_neg):
-    depth = neg_heights[i]
-    if depth < 4.0:
-      break
-    if len(negative) >= 10:
-      break
-    frac = neg_sites[i]
-    cart = list(uc.orthogonalize(frac))
-    near = _find_nearest_residue(
-      cart, sites_cart, atom_labels
+  # The peak search and the nearest-atom search use the
+  # crystal symmetry of the model, so it has to be that
+  # of the map coefficients.
+  xrs = model.get_xray_structure()
+  if not xrs.crystal_symmetry().is_similar_symmetry(
+    fofc_coeffs.crystal_symmetry()
+  ):
+    logger.debug(
+      "_find_diff_peaks: crystal symmetry of the model "
+      "differs from that of %s", map_coeffs_path,
     )
-    negative.append({
-      "height": round(-float(depth), 1),
-      "xyz": [round(c, 1) for c in cart],
-      "near_residue": near["residue"],
-      "near_chain": near["chain"],
-      "distance": near["distance"],
-    })
+    return {"positive": [], "negative": [],
+            "peak_count": 0}
+  atoms = model.get_hierarchy().atoms()
+
+  # --- Peak search (sigma-scaled map, one peak per
+  # set of symmetry copies, highest first) ---
+  fp_params = mmtbx.find_peaks.master_params.extract()
+  fp_params.grid_step = (
+    fofc_coeffs.d_min() * resolution_factor
+  )
+
+  def _peaks(map_cutoff):
+    return mmtbx.find_peaks.manager(
+      map_cutoff=map_cutoff,
+      xray_structure=xrs,
+      params=fp_params,
+      log=null_out(),
+      map_coeffs=fofc_coeffs,
+    ).peaks()
+
+  # --- Positive peaks ---
+  pos_peaks = _peaks(min(count_cutoff, list_cutoff))
+  peak_count = (
+    pos_peaks.heights >= count_cutoff
+  ).count(True)
+  n_listed = min(
+    (pos_peaks.heights >= list_cutoff).count(True),
+    max(0, max_positive),
+  )
+  positive = _describe_peaks(
+    xrs, atoms,
+    pos_peaks.heights[:n_listed],
+    pos_peaks.sites[:n_listed],
+    search_distance,
+  )
+
+  # --- Negative peaks (holes), deepest first ---
+  neg_peaks = _peaks(-list_cutoff)
+  negative = _describe_peaks(
+    xrs, atoms,
+    neg_peaks.heights[:max(0, max_negative)],
+    neg_peaks.sites[:max(0, max_negative)],
+    search_distance,
+  )
 
   return {
     "positive": positive,
     "negative": negative,
-    "peak_count": peak_count_35,
+    "peak_count": peak_count,
   }
 
 
-def _get_atom_lookup(model, map_coeffs_path,
-                     crystal_symmetry):
-  """Build or retrieve cached atom position lookup.
+def _describe_peaks(xray_structure, atoms, heights,
+                    sites_frac, search_distance):
+  """Describe peaks with their nearest residues.
 
-  Cache key: (path, mtime, size, space_group,
-  unit_cell). Rebuilds if any component changes.
-
-  Returns dict with:
-    sites_cart: flex.vec3_double of atom positions
-    labels: list of {chain, resname, resid} per atom
-  """
-  global _atom_lookup_cache, _atom_lookup_cache_key
-
-  # Build cache key
-  sg_str = str(
-    crystal_symmetry.space_group_info()
-  ) if crystal_symmetry else ""
-  uc_params = tuple(
-    crystal_symmetry.unit_cell().parameters()
-  ) if crystal_symmetry else ()
-  try:
-    stat = os.stat(map_coeffs_path)
-    file_key = (
-      map_coeffs_path, stat.st_mtime,
-      stat.st_size,
-    )
-  except OSError:
-    file_key = (map_coeffs_path, 0, 0)
-  cache_key = file_key + (sg_str, uc_params)
-
-  if (
-    _atom_lookup_cache_key == cache_key
-    and _atom_lookup_cache
-  ):
-    return _atom_lookup_cache
-
-  # Build fresh lookup
-  hierarchy = model.get_hierarchy()
-  sites_cart = model.get_sites_cart()
-  labels = []
-  for atom in hierarchy.atoms():
-    parent = atom.parent()
-    rg = parent.parent() if parent else None
-    chain = rg.parent() if rg else None
-    labels.append({
-      "chain": (
-        chain.id.strip() if chain else "?"
-      ),
-      "resname": (
-        parent.resname.strip() if parent
-        else "?"
-      ),
-      "resid": (
-        rg.resseq_as_int() if rg else 0
-      ),
-    })
-
-  result = {
-    "sites_cart": sites_cart,
-    "labels": labels,
-  }
-  _atom_lookup_cache = result
-  _atom_lookup_cache_key = cache_key
-  return result
-
-
-def _find_nearest_residue(peak_xyz, sites_cart,
-                          atom_labels):
-  """Find the nearest residue to a peak position.
-
-  Uses vectorized flex arithmetic for efficient
-  distance computation across all atoms at once.
+  The nearest atom of each peak is found with
+  xray_structure.closest_distances (the routine that
+  mmtbx.find_peaks uses), which looks among the atoms
+  and their symmetry copies within search_distance and
+  moves the peak to the symmetry copy that is next to
+  the model.
 
   Args:
-    peak_xyz: list of [x, y, z].
-    sites_cart: flex.vec3_double of atom positions.
-    atom_labels: list of {chain, resname, resid}.
+    xray_structure: cctbx.xray.structure of the model.
+    atoms: the atoms of the model hierarchy (same
+      order as the scatterers).
+    heights: flex.double of peak heights (sigma).
+    sites_frac: flex.vec3_double, fractional peak
+      positions.
+    search_distance: float (A), search distance.
 
-  Returns dict:
-    residue: str, e.g. "A/His47"
-    chain: str
-    distance: float (Angstroms)
+  Returns list of {height, xyz, near_residue,
+    near_chain, distance}, one per peak.
   """
-  import math
-  from scitbx.array_family import flex
-
-  if sites_cart.size() == 0:
-    return {
-      "residue": "unknown",
-      "chain": "?",
-      "distance": 999.9,
-    }
-
-  # Decompose into x, y, z flex.double arrays
-  # (.parts() is stable across all cctbx versions)
-  xs, ys, zs = sites_cart.parts()
-  px = float(peak_xyz[0])
-  py = float(peak_xyz[1])
-  pz = float(peak_xyz[2])
-  dx = xs - px
-  dy = ys - py
-  dz = zs - pz
-  d_sq = dx * dx + dy * dy + dz * dz
-  min_idx = flex.min_index(d_sq)
-  dist = math.sqrt(d_sq[min_idx])
-
-  if min_idx < len(atom_labels):
-    label = atom_labels[min_idx]
-    residue = "%s/%s%d" % (
-      label["chain"],
-      label["resname"],
-      label["resid"],
-    )
-    chain = label["chain"]
-  else:
-    residue = "unknown"
-    chain = "?"
-
-  return {
-    "residue": residue,
-    "chain": chain,
-    "distance": round(dist, 1),
-  }
+  unit_cell = xray_structure.unit_cell()
+  closest = xray_structure.closest_distances(
+    sites_frac=sites_frac,
+    distance_cutoff=search_distance,
+  )
+  result = []
+  for i in range(sites_frac.size()):
+    i_seq = closest.i_seqs[i]
+    if i_seq < 0:
+      # No atom within search_distance (the position
+      # from closest_distances is then the one given).
+      residue = "(no atom within %.1f A)" % search_distance
+      chain = "?"
+      distance = None
+    else:
+      atom_group = atoms[i_seq].parent()
+      residue_group = atom_group.parent()
+      chain = residue_group.parent().id.strip()
+      residue = "%s/%s%d" % (
+        chain,
+        atom_group.resname.strip(),
+        residue_group.resseq_as_int(),
+      )
+      distance = round(
+        closest.smallest_distances[i], 1
+      )
+    cart = unit_cell.orthogonalize(closest.sites_frac[i])
+    result.append({
+      "height": round(float(heights[i]), 1),
+      "xyz": [round(c, 1) for c in cart],
+      "near_residue": residue,
+      "near_chain": chain,
+      "distance": distance,
+    })
+  return result
