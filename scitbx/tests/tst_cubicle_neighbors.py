@@ -10,6 +10,22 @@ def exercise_cubicles_max_memory():
   assert cn.cubicles_max_memory_allocation_get() == 0
   cn.cubicles_max_memory_allocation_set(number_of_bytes=mm)
   assert cn.cubicles_max_memory_allocation_get() == mm
+  # The cap is half the machine memory, saturating at the C unsigned long
+  # maximum (4 bytes on Windows) instead of raising OverflowError on import.
+  import boost_adaptbx.boost.python as bp
+  from libtbx.introspection import machine_memory_info
+  ulong_max = 2**(8*bp.c_sizeof("long"))-1
+  memory_total = machine_memory_info.memory_total
+  for m in [2**33, 2**70]:
+    machine_memory_info.memory_total = lambda self: m
+    try:
+      cn.__cubicles_max_memory_allocation_set()
+    finally:
+      machine_memory_info.memory_total = memory_total
+    expected = min(m//2, ulong_max)
+    assert cn.cubicles_max_memory_allocation_get() == expected, \
+      (m, cn.cubicles_max_memory_allocation_get(), expected)
+  cn.cubicles_max_memory_allocation_set(number_of_bytes=mm)
   # more tests in cctbx/crystal/tst_ext.py, exercise_cubicles_max_memory()
 
 def neighbors_simple(main_sites_cart, other_sites_cart, distance_cutoff_sq):
