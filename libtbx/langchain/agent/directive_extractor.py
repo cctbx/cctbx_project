@@ -3589,17 +3589,24 @@ def _without_negated_rejections(advice):
                   " ", text, flags=re.I)
 
 
+# picard by its full name, and the names of its packages (not the first
+# part of a file name: "phasertng.mtz", "phaser_voyager_out.pdb")
+_PICARD_FULL_NAME = re.compile(
+    r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b", re.I)
 _VOYAGER_PACKAGE = re.compile(
-    r"\bphaser[-_.]?(?:voyager|tng)\b(?!\.picard)", re.I)
+    r"\bphaser[-_.]?(?:voyager|tng)\b(?!\.\w)", re.I)
 
 
 def _voyager_packages_as_picard(user_advice):
     """
-    The advice with the names of picard's packages read as "picard".
+    The advice with picard's full name and the names of its packages
+    written as "picard".
 
-    "phaser_voyager", "phaser-voyager" and "phasertng" hold the word
-    "phaser" and are not Phaser: "skip phaser_voyager" is no request
-    to run Phaser.
+    "phaser_voyager", "phaser-voyager", "phasertng" and
+    "phasertng.picard" hold the word "phaser" and are not Phaser: "skip
+    phaser_voyager" is no request to run Phaser, and "stop after
+    phasertng" is a stop after MR.  Every rule of
+    extract_directives_simple reads the advice in this form.
 
     Parameters
     ----------
@@ -3609,6 +3616,7 @@ def _voyager_packages_as_picard(user_advice):
     -------
     str
     """
+    user_advice = _PICARD_FULL_NAME.sub("picard", user_advice)
     return _VOYAGER_PACKAGE.sub("picard", user_advice)
 
 
@@ -4657,6 +4665,9 @@ def extract_directives_simple(user_advice, log=None):
 
     # Strip LLM-fabricated "Stop Condition:" lines (Fix 2, v115).
     user_advice = _strip_preprocessor_stop_condition(user_advice)
+    # picard's full name and package names as the word "picard", for
+    # every rule below
+    user_advice = _voyager_packages_as_picard(user_advice)
 
     # Classify intent (v115).
     # The intent controls stopping behavior downstream.

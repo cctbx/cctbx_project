@@ -919,6 +919,10 @@ phenix.autobuild:
       # that runs picard (any other client: such a file passes as before)
       only_listed_categories: true
       only_listed_with_capability: voyager_mr
+      # a file in no category at all with one of these words in its name
+      # (model_map_coeffs.mtz) counts as listed, and is the choice when
+      # the categories have no file
+      also_listed_patterns: [map_coeffs, denmod_map]
 
   outputs:
     files:

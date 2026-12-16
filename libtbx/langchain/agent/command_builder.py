@@ -1102,6 +1102,8 @@ class CommandBuilder:
     map_file).  When the slot names a capability
     (only_listed_with_capability), this holds only for a client that
     declared it: for any other client the choice passes as before.
+    A file in no category at all whose name has one of the slot's
+    also_listed_patterns counts as listed (_named_as_listed).
     A path with a folder is compared with a listed file that has one as
     the same file (real path); a bare name is compared by name."""
     if not priorities or not priorities.get("only_listed_categories"):
@@ -1109,8 +1111,22 @@ class CommandBuilder:
     needed = priorities.get("only_listed_with_capability")
     if needed and needed not in capability_list(client_capabilities):
       return False
+    if self._named_as_listed(path, priorities, categorized_files):
+      return False
     return not self._in_categories(path, priorities.get("categories", []),
                                    categorized_files)
+
+  def _named_as_listed(self, path, priorities, categorized_files):
+    """True when path is in no category at all and its name has one of
+    the slot's also_listed_patterns (input_priorities; matched as
+    prefer_patterns are): a map-coefficient file that no category
+    knows, such as model_map_coeffs.mtz."""
+    patterns = (priorities or {}).get("also_listed_patterns") or []
+    if not patterns or not matches_exclude_pattern(
+        os.path.basename(path), patterns):
+      return False
+    return not self._in_categories(
+      path, list(categorized_files or {}), categorized_files)
 
   @staticmethod
   def _in_categories(path, categories, categorized_files):
@@ -1696,9 +1712,8 @@ class CommandBuilder:
       existing_list = existing if isinstance(existing, list) else [existing]
       collects_all = self._registry.get_input_priorities(
         program, input_name).get("collect_all_categories")
-      if collects_all and self._user_chose_file_for(
-          input_name, existing_list, context):
-        continue  # the user chose the file (file_preferences): no others
+      if collects_all and self._user_chose_a_file_for(input_name, context):
+        continue  # the user chose a file (file_preferences): no others
       # Use _find_file_for_slot to collect ALL category matches
       all_found = self._find_file_for_slot(
         program, input_name, input_def,
@@ -1885,17 +1900,17 @@ class CommandBuilder:
     "map_coeffs_mtz": ["map_coeffs_mtz"],
   }
 
-  def _user_chose_file_for(self, input_name, selected, context):
-    """Say whether the file selected for this input slot is the one
-    file_preferences names for it (compared by file name, as
-    file_preferences are)."""
+  def _user_chose_a_file_for(self, input_name, context):
+    """Say whether file_preferences names a file for this input slot.
+    Then the slot is not widened to other files: it keeps the file
+    selected for it (the user's, or the one the LLM named in its
+    place, as for a client without the capability)."""
     prefs = context.file_preferences() if callable(
       getattr(context, 'file_preferences', None)) else {}
-    chosen = set(os.path.basename(str(prefs[key]))
-                 for key, slots in self.PREF_SLOT_MAP.items()
-                 if prefs.get(key) and input_name in slots)
-    return bool(chosen) and any(os.path.basename(str(f)) in chosen
-                                for f in selected)
+    for key, slots in self.PREF_SLOT_MAP.items():
+      if prefs.get(key) and input_name in slots:
+        return True
+    return False
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
               available_files: List[str], context: CommandContext,
@@ -2019,8 +2034,8 @@ class CommandBuilder:
           files[slot] = chosen
         if not chosen or needed not in capabilities:
           continue
-        if self._user_chose_file_for(slot, [chosen], context):
-          continue  # the user chose the file (file_preferences): no others
+        if self._user_chose_a_file_for(slot, context):
+          continue  # the user chose a file (file_preferences): no others
         priorities = self._registry.get_input_priorities(program, slot)
         categories = priorities.get("categories") or [
           self.SLOT_TO_BEST_CATEGORY.get(slot, slot)]
@@ -2367,6 +2382,24 @@ class CommandBuilder:
           else:
             self._log(context, "BUILD: best_%s is in excluded category, skipping" % best_category)
 
+      # a slot that takes only its listed categories: a file in no
+      # category that is named as one of them (also_listed_patterns)
+      named = [f for f in available_files
+               if any(f.lower().endswith(ext) for ext in extensions)
+               and _file_passes_exclude_patterns(f, _exclude_patterns)
+               and os.path.basename(f) not in [
+                 os.path.basename(e) for e in (context.excluded_files()
+                   if callable(getattr(context, 'excluded_files', None))
+                   else [])]
+               and self._named_as_listed(
+                 f, priorities, context.categorized_files)]
+      if named:
+        chosen = self._get_most_recent_file(named)
+        self._log(context, "BUILD: %s: %s (in no category; named as %s)" % (
+          input_name, os.path.basename(chosen),
+          priorities.get("also_listed_patterns")))
+        self._record_selection(input_name, chosen, "also_listed_patterns")
+        return chosen
       self._log(context, "BUILD: No files found for required subcategory %s, skipping extension fallback" %
           priority_categories)
       return None

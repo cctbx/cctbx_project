@@ -967,6 +967,16 @@ def test_autobuild_every_sequence_file_with_capability():
     cmd = _autobuild_command(merge, best_files={"sequence": "beta.seq"})
     assert " seq_file=beta.seq seq_file=blip.seq " in cmd, cmd
 
+    # the user chose one file (file_preferences) and the LLM names the
+    # other: the command is the one a client without the capability
+    # gets (one file; no other is added)
+    chose = {"file_preferences": {"sequence": "beta.seq"}}
+    for llm in (None, {"sequence": "blip.seq"}, {"sequence": "beta.seq"}):
+        one = _autobuild_command(None, llm_files=llm, directives=chose)
+        assert one.count("seq_file=") == 1, one
+        assert _autobuild_command(
+            merge, llm_files=llm, directives=chose) == one, (llm, one)
+
     # the LLM names both as a list: a client without the capability gets
     # the first only, as before; a capable client gets every file, a third
     # one included

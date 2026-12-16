@@ -327,6 +327,10 @@ class ProgramRegistry:
                 # ... and only for a client that declared this capability
                 "only_listed_with_capability": slot_priorities.get(
                     "only_listed_with_capability"),
+                # ... and a file in no category whose name has one of
+                # these words counts as listed
+                "also_listed_patterns": list(
+                    slot_priorities.get("also_listed_patterns", [])),
                 # multiple slot: every file in these categories is passed,
                 # after the one chosen as usual (command_builder)
                 "collect_all_categories": list(

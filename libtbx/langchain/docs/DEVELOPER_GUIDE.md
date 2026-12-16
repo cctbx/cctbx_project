@@ -5657,7 +5657,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks forever** | phenix.refine, phenix.phaser |
+| `data_mtz` | First with R-free **locks**; the lock moves only to picard's rewrite of the locked file (same data and flags, `rfree_mtz_replaced`) | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.
@@ -5932,6 +5932,7 @@ consulted]` in the Expert Assessment output.
 | phenix.xtriage | analysis | xray |
 | phenix.mtriage | analysis | cryoem |
 | phenix.phaser | model_building | xray |
+| phenix.voyager.picard | model_building | xray |
 | phenix.autosol | model_building | xray |
 | phenix.autobuild | model_building | xray |
 | phenix.predict_and_build | model_building | xray, cryoem |

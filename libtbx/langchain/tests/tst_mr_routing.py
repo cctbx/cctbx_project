@@ -304,7 +304,7 @@ _PLAIN_FILES = ("beta_blip.mtz", "beta.pdb", "blip.pdb", "beta.seq",
 
 
 def _build_plain_named(program, llm_files, names=_PLAIN_FILES,
-                       best_files=None):
+                       best_files=None, directives=None):
   """Build a command as in live run 3 (2026-12-06): models named plainly
   (beta.pdb, blip.pdb), so they are only in the "model" category, and
   the LLM naming one model or none.  names: the files present;
@@ -326,8 +326,8 @@ def _build_plain_named(program, llm_files, names=_PLAIN_FILES,
       best_files=dict((k, p[v]) for k, v in (best_files or {}).items()),
       rfree_mtz=None, categorized_files=cats,
       workflow_state="xray_analyzed", history=[], llm_files=llm,
-      llm_strategy=None, recovery_strategies=None, directives={},
-      log=lambda m: None, files_local=True)
+      llm_strategy=None, recovery_strategies=None,
+      directives=directives or {}, log=lambda m: None, files_local=True)
     cmd = CommandBuilder().build(program, files, ctx)
     return " ".join(os.path.basename(w)
                     for w in shlex.split(cmd or ""))
@@ -2536,6 +2536,89 @@ def test_rewritten_data_preserves_flags_for_relative_input():
     session_tracker._is_intermediate_file = saved
 
 
+def test_rewritten_data_for_input_named_with_a_backslash():
+  """A picard command that names its data with a backslash in the path
+  (a Windows path): the data picard writes keep the R-free record of
+  that input file, as for any other name."""
+  from agent import session as session_module
+  from agent.session import AgentSession
+  session_tracker = session_module.BestFilesTracker
+  saved = session_tracker._is_intermediate_file
+  session_tracker._is_intermediate_file = lambda self, path: False
+  d = plain_tmpdir()
+  try:
+    if os.sep == "\\":
+      os.mkdir(os.path.join(d, "in"))
+    # (where "\\" is no separator this is a file of that name)
+    native = _write(d, "in\\native.mtz")
+    p = dict((n, _write(d, n)) for n in (
+      "beta.pdb", "picard_1.1.pdb", "picard_1_data.mtz"))
+    session = AgentSession(session_dir=d)
+    session.data["original_files"] = [native, p["beta.pdb"]]
+    session.best_files.evaluate_file(
+      native, cycle=0, metrics={"has_rfree_flags": True},
+      stage="original_data_mtz")
+    session.set_rfree_mtz(native, 0)
+    session.start_cycle(1)
+    session.record_decision(
+      1, program=PICARD, command="%s in\\native.mtz beta.pdb" % PICARD)
+    session.record_result(1, "SUCCESS: done", output_files=[
+      p["picard_1.1.pdb"], p["picard_1_data.mtz"]])
+    best = session.best_files.best["data_mtz"]
+    assert_equal(best.path, p["picard_1_data.mtz"])
+    assert_true(best.metrics.get("has_rfree_flags"),
+                "the R-free record of the input file is kept")
+    assert_in("same data and flags",
+              session.data["cycles"][-1].get("rfree_mtz_note", ""))
+  finally:
+    shutil.rmtree(d)
+    session_tracker._is_intermediate_file = saved
+
+
+def test_autobuild_map_file_named_as_map_coefficients():
+  """AutoBuild's map slot takes a map-coefficient file that is in no
+  category and is named as one (model_map_coeffs.mtz), for every
+  client, also when the LLM names it; observed data are not taken."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  d = plain_tmpdir()
+  try:
+    names = ("data.mtz", "a.seq", "refine_001_001.pdb",
+             "model_map_coeffs.mtz")
+    files = [_write(d, n) for n in names]
+    coeffs = files[-1]
+    cats = _categorize_files(files)
+    assert_equal([k for k, v in cats.items() if coeffs in v], [])
+
+    def build(capabilities, llm=None, files=files):
+      ctx = CommandContext(
+        cycle_number=3, experiment_type="xray", resolution=3.0,
+        best_files={}, rfree_mtz=None,
+        categorized_files=_categorize_files(files),
+        workflow_state="xray_refined", history=[],
+        llm_files={"map_coeffs": llm} if llm else None,
+        llm_strategy=None, recovery_strategies=None, directives={},
+        log=lambda m: None, files_local=True,
+        client_capabilities=capabilities)
+      return shlex.split(
+        CommandBuilder().build("phenix.autobuild", files, ctx) or "")
+    for capabilities in (None, ["voyager_mr"]):
+      for llm in (None, coeffs):
+        assert_in("map_file=%s" % coeffs, build(capabilities, llm),
+                  "%s %s" % (capabilities, llm))
+      words = build(capabilities, files=files[:-1])
+      assert_equal([w for w in words if w.startswith("map_file=")], [])
+      # next to a file of a listed category, the LLM's choice of it is
+      # kept; without that choice the listed file is taken
+      listed = _write(d, "refine_001_001.mtz")
+      assert_in("map_file=%s" % coeffs,
+                build(capabilities, coeffs, files=files + [listed]))
+      assert_in("map_file=%s" % listed,
+                build(capabilities, files=files + [listed]))
+  finally:
+    shutil.rmtree(d)
+
+
 def test_command_values_keep_windows_paths():
   """The files a recorded command names are read with the backslashes of
   a Windows path kept (plain, quoted, and as the value of key=value);
@@ -2576,6 +2659,36 @@ def test_voyager_package_names_are_picard():
   for advice in ("use phasertng", "run MR with phaser_voyager"):
     assert_equal(advice_choice(advice), PICARD, advice)
   assert_equal(advice_choice("phasertng is too slow"), None)
+  # every rule reads the names so: a rejection of both MR programs
+  # skips both (no Phaser run for any client), a stop after the
+  # package name is a stop after MR, and picard's full name is picard
+  for advice, with_picard in (
+      ("Do not use phasertng or phaser", "Do not use picard or phaser"),
+      ("Skip phaser and phaser_voyager", "Skip phaser and picard"),
+      ("Stop after phasertng", "Stop after picard"),
+      ("Stop after phaser_voyager", "Stop after picard"),
+      ("Skip phasertng.picard", "Skip picard"),
+      ("Skip phenix.voyager.picard", "Skip picard")):
+    assert_equal(extract_directives_simple(advice),
+                 extract_directives_simple(with_picard), advice)
+  d = extract_directives_simple("Do not use phasertng or phaser")
+  assert_equal(sorted(d["workflow_preferences"]["skip_programs"]),
+               [PHASER, PICARD])
+  assert_equal(d["stop_conditions"].get("after_program"), None)
+  d = extract_directives_simple("Stop after phasertng")
+  assert_equal(d["stop_conditions"].get("after_program"), PHASER)
+  for info in (CAPABLE, {}):
+    state, valid = _run_pipeline(
+      info, user_advice="Do not use phasertng or phaser",
+      directives=extract_directives_simple("Do not use phasertng or phaser"))
+    assert_not_in(PHASER, valid)
+    assert_not_in(PICARD, valid)
+    assert_false((state.get("command") or "").startswith(
+      ("phenix.phaser", "phenix.voyager.picard")), state.get("command"))
+  # the first part of a file name is not the package
+  assert_equal(
+    extract_directives_simple("use phasertng.mtz as data and run phaser"),
+    extract_directives_simple("use picard.mtz as data and run phaser"))
   # Phaser by its own name, as before
   d = extract_directives_simple("skip phaser")
   assert_equal(d["workflow_preferences"]["skip_programs"], [PHASER])
@@ -3990,6 +4103,13 @@ def test_a_model_the_user_chose_is_not_widened():
   words = [os.path.basename(w) for w in state["command"].split()]
   for name in models:
     assert_in(name, words, state["command"])
+  # the user chose one model and the LLM names the other: picard gets
+  # one model (no other is added)
+  for llm in ({"model": "blip.pdb"}, {"model": "beta.pdb"}, None):
+    cmd = _build_plain_named(
+      PICARD, llm, directives={"file_preferences": {"model": "beta.pdb"}})
+    assert_equal(len([w for w in cmd.split() if w.endswith(".pdb")]), 1,
+                 cmd)
   # a chosen model with a name a command does not carry whole is still
   # the only one: no note that it is left out, and the selection record
   # names it alone

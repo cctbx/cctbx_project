@@ -663,7 +663,13 @@ def routing_advice(info):
 
 def phaser_requested(info):
   """
-  Say whether the user asked for Phaser rather than picard.
+  Say whether MR is to run with Phaser rather than picard.
+
+  True when Phaser is the program asked for (explicit_program), when
+  the directives prefer Phaser and not picard or skip picard and not
+  Phaser, when the advice chooses Phaser (advice_choice), and, with no
+  choice of program, when the directives carry a Phaser setting that
+  picard does not take.
 
   Parameters
   ----------

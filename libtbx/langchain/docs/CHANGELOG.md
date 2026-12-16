@@ -144,7 +144,7 @@ client gets Phaser and one sequence file, as before.
   file still takes the place of data without confirmed flags.
 - A program name in single quotes ('Phaser') is read as in double quotes,
   also in a rejection (`Do not use 'picard' or 'phaser'`).
-  Once the next release's product key is required, every client can run
+- Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 
 ### Knowledge
@@ -344,10 +344,22 @@ No solution is a failed step.
   model", "Use the Phaser output PHASER.1.pdb") is read as a request
   for Phaser when MR is still to run.
 - The names of picard's packages ("phaser_voyager", "phaser-voyager",
-  "phasertng") are read as picard, in the advice and in the list of
-  rejected programs: "skip phaser_voyager" and "do not use phasertng"
-  skip picard and ask for no MR run (before this version they skipped
-  Phaser, by the first letters of the name).
+  "phasertng") and its full name ("phasertng.picard") are read as
+  picard by every rule of `extract_directives_simple` and by the MR
+  choice: "skip phaser_voyager" and "do not use phasertng" skip picard
+  and ask for no MR run (before this version they skipped Phaser, by
+  the first letters of the name); "do not use phasertng or phaser"
+  skips both; "stop after phasertng" stops after MR, as before.  The
+  first part of a file name ("phasertng.mtz") is not read so.
+- AutoBuild's map slot (`map_file`), which now takes only files that
+  carry phases, also takes a file in no category that is named as map
+  coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
+  every client, as before this version.
+- "Do not skip real space refinement" and other rejections of a
+  program named in several words are read as before this version (a
+  stop after phenix.refine), and so is a negated rejection in a
+  sentence of its own after a request ("Run autobuild. Do not skip
+  refinement." stops after AutoBuild).
 - Two readings of `extract_directives_simple` change for every client:
   "Fit ligand into the molecular replacement solution" (an MR result
   named as obtained) marks the model as placed, and "Run picard then
@@ -356,11 +368,14 @@ No solution is a failed step.
 - A recorded command with Windows paths (backslashes) is read with the
   backslashes kept when the session looks for the files it names
   (`session._values_in_command`).
-- A sequence file the user chose (`file_preferences`) is the one used:
-  the `merge_sequence_files` expansion adds no other file to it.
+- When the user chose a sequence file or a search model
+  (`file_preferences`), no other file is added to that input (the
+  `merge_sequence_files` expansion, picard's models): the command has
+  the one file it had before this version, also when the LLM names
+  another.
 - Two versions of the same sequence are not added up
   (`leave_out_repeated_sequences`, True, in the client).  For the seven
-  programs above, a sequence file is not used when another of the files
+  programs named below, a sequence file is not used when another of the files
   holds every sequence in it at least as often: of a file with every
   chain and a file with one copy of each unique chain the fuller file
   is used, in either order, and of two files with the same sequences
@@ -389,13 +404,17 @@ No solution is a failed step.
 The thresholds and switches named below are parameters; the defaults
 are the values above.  The word lists of the advice reading
 (`placement_checker.MR_RESULT_VERBS`, `MR_RESULT_GAP_STOP_WORDS`,
-`MR_FIRST_CONSTRAINT_WORDS`, `MR_PROGRAM_WORDS`) are module constants.
+`MR_FIRST_CONSTRAINT_WORDS`, `MR_FIRST_REBUILD_WORDS`,
+`MR_PROGRAM_WORDS`) are module constants.
 
 - Agent server (`programs.yaml`, `phenix.voyager.picard`):
   `routing_enabled`, `advice_routing.negation_window_words` (3),
   `advice_routing.preference_window_words` (2),
-  `advice_routing.existing_result_window_words` (3) and
-  `advice_routing.placed_model_window_words` (2).
+  `advice_routing.existing_result_window_words` (3),
+  `advice_routing.placed_model_window_words` (2),
+  `advice_routing.choice_window_words` (2) and
+  `advice_routing.file_name_extensions`; for `phenix.autobuild`,
+  `input_priorities.map_coeffs.also_listed_patterns`.
 - Client (`ai_analysis.voyager_mr` in `phenix.ai_agent`): model
   selection limits, alignment style, model ranking, minimum chain
   length, the Exit Code 66 retry, cell tolerances, and the word window
@@ -420,7 +439,8 @@ are the values above.  The word lists of the advice reading
   now add `placement_checker.MR_PROGRAM_WORDS`, and the engine's
   advice check, like the plan generator's, also gives way to constraints
   that ask for MR first.
-- Rebuilding words ("model rebuilding" in the run-2 rewrite) marked the
+- Rebuilding words ("model rebuilding", in advice an LLM had rewritten
+  in a live test) marked the
   model as placed even when MR was asked for.  In `plan_generator` MR
   now comes first when the advice or the constraints ask for it; the
   rebuilding intent is kept, and refinement or rebuilding words then do
@@ -439,7 +459,7 @@ are the values above.  The word lists of the advice reading
   the explicit program, so a later step the rewrite names ("refinement
   with phenix.refine") no longer skips MR.
 
-- Live run 3 gave picard only beta.pdb: plainly named models are only in
+- A live test (2026-12-06) gave picard only beta.pdb: plainly named models are only in
   the "model" category, and a multiple slot took one file from it (and one
   from best_files).  picard's model slot now lists
   `collect_all_categories: [search_model, unclassified_pdb]`
@@ -458,7 +478,7 @@ are the values above.  The word lists of the advice reading
   .cif is categorised only as "cif" and is still not chosen for an MR
   program by category (as before, Phaser included); one named for
   picard's model slot by the LLM is passed (Phaser takes .pdb only).
-- Live run 4 placed both chains, then gave phenix.autobuild beta.seq
+- A later live test placed both chains, then gave phenix.autobuild beta.seq
   only: AutoBuild reads one sequence file, and the structure had one file
   for each chain.  The sequence input of AutoBuild, and of the six other
   programs that read one sequence file (phenix.predict_and_build,
