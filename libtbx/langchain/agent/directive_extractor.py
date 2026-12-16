@@ -3597,6 +3597,15 @@ _VOYAGER_PACKAGE = re.compile(
     r"\bphaser[-_.]?(?:voyager|tng)\b(?!\.\w)", re.I)
 
 
+# a rejection of picard (the wording of the skip rules of
+# extract_directives_simple; not "do not skip picard")
+_PICARD_REJECTED = re.compile(
+    r"(?<!not )(?<!n't )(?<!never )\b"
+    r"(?:skip|no|avoid|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
+    r"(?:the\s+)?(?:picard|voyager)\b"
+    r"(?:\s+(?:or|nor|and)\s+(?:the\s+)?(?:picard|voyager)\b)*", re.I)
+
+
 def _voyager_packages_as_picard(user_advice):
     """
     The advice with picard's full name and the names of its packages
@@ -3654,7 +3663,8 @@ def _classify_advice_intent(classify_intent, user_advice):
         As classify_intent returns.
     """
     user_advice = _voyager_packages_as_picard(user_advice)
-    result = classify_intent(user_advice)
+    # (picard named only to reject it is no MR task)
+    result = classify_intent(_PICARD_REJECTED.sub(" ", user_advice))
     if not result or result.get("intent") != "task":
         return result
     stripped = _without_negated_rejections(user_advice)
@@ -4066,6 +4076,8 @@ _ACTION_TABLE = {
             "molecular replacement", "phaser", "mr ",
             # picard by name ("stop after picard"): the action is MR, and
             # MR routing (agent/mr_routing.py) chooses the program
+            # ("voyager" only as the program of a request:
+            # _VOYAGER_AS_PROGRAM)
             "picard", "voyager",
         ],
     },
@@ -4176,6 +4188,18 @@ _NEGATION_BEFORE_RE = re.compile(
     re.IGNORECASE)
 
 
+# action keywords that are not read inside a path or a file name
+_NAMES_NOT_IN_PATHS = ("picard",)
+# "voyager" is an action only as the program of a request ("run
+# voyager", "stop after voyager", "MR with voyager"), not as an
+# ordinary word ("the Voyager project", "use voyager data")
+_VOYAGER_AS_PROGRAM = (
+    r"\b(?:run|use|using|try|with|by|via|after|then)\s+(?:the\s+)?"
+    r"(?:phenix\.)?(voyager)\b(?![/\\]|[._-]\w)"
+    r"(?!\s+(?:project|data|runs?|folders?|director(?:y|ies)|files?"
+    r"|results?|outputs?)\b)")
+
+
 def _detect_actions(advice_lower):
     """Detect workflow action mentions in advice, ordered by
     position of first appearance.
@@ -4206,13 +4230,30 @@ def _detect_actions(advice_lower):
             continue
         if " " not in kw and "-" not in kw:
             # Single-word: word-boundary matching
-            m = re.search(
-                r'\b' + re.escape(kw) + r'\b', advice_lower)
+            # (not a folder or file of that name: /work/picard/a.pdb)
+            if kw == "voyager":
+                # (a negation is looked for before the request word:
+                # "do not use voyager")
+                m = re.search(_VOYAGER_AS_PROGRAM, advice_lower)
+                start = m.start() if m else None
+            else:
+                m = re.search(
+                    r'(?<![/\\._-])\b' + re.escape(kw) +
+                    r'\b(?![/\\]|[._-]\w)'
+                    if kw in _NAMES_NOT_IN_PATHS else
+                    r'\b' + re.escape(kw) + r'\b', advice_lower)
+                start = m.start() if m else None
             if m:
-                before = advice_lower[:m.start()]
+                before = advice_lower[:start]
                 if _NEGATION_BEFORE_RE.search(before):
                     continue  # Negated
-                found[action] = m.start()
+                # (picard rejected in the words of the skip rules, "do
+                # not use picard", is no request for MR)
+                if kw in ("picard", "voyager") and any(
+                        r.start() <= m.start() < r.end() for r in
+                        _PICARD_REJECTED.finditer(advice_lower)):
+                    continue
+                found[action] = start
         else:
             # Multi-word: substring matching
             pos = advice_lower.find(kw)
@@ -4926,10 +4967,11 @@ def extract_directives_simple(user_advice, log=None):
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?autobuild', 'phenix.autobuild'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
-        # not phaser_voyager, phaser-voyager, phasertng: picard's packages,
-        # which the next pattern reads as picard
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?phaser\b(?![-_.]?(?:voyager|tng))', 'phenix.phaser'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?(?:(?:voyager|phasertng)\.)?(?:picard|phaser[-_.]?voyager|phaser[-_.]?tng|voyager)\b', 'phenix.voyager.picard'),
+        # (picard's package names and full name are "picard" here:
+        # _voyager_packages_as_picard; a file name that starts with one,
+        # phasertng.mtz, is read as before)
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:phenix\.)?phaser', 'phenix.phaser'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:picard|voyager)\b', 'phenix.voyager.picard'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
         (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),
@@ -4951,13 +4993,14 @@ def extract_directives_simple(user_advice, log=None):
         u"\u2019", "'").replace(u"\u2018", "'"))
     advice_skip = NEGATED_REJECTION.sub("use", advice_skip)
     # Both MR programs rejected in one phrase: "do not use picard or phaser"
-    _mr_names = re.sub(r"\b(?:phenix\.)?(?:voyager|phasertng)\.picard\b",
-                       "picard", advice_skip)
-    _mr_names = re.sub(r"\bphenix\.phaser\b", "phaser", _mr_names)
-    if re.search(r"(?:skip|avoid|neither|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
-                 r"(?:the\s+)?(?:phenix\.)?(?:picard|voyager|phaser)\s+"
-                 r"(?:or|nor|and)\s+(?:the\s+)?(?:phenix\.)?"
-                 r"(?:picard|voyager|phaser)\b", _mr_names):
+    # (two names of one program, "picard or voyager", reject that one)
+    _mr_names = re.sub(r"\bphenix\.phaser\b", "phaser", advice_skip)
+    _both = re.search(
+        r"(?:skip|avoid|neither|(?:don'?t|do\s+not)\s+(?:run|use))\s+"
+        r"(?:the\s+)?(picard|voyager|phaser)\s+"
+        r"(?:or|nor|and)\s+(?:the\s+)?(picard|voyager|phaser)\b", _mr_names)
+    if _both and ("phaser" in _both.groups()) and (
+            _both.group(1) != _both.group(2)):
         advice_skip += " ; skip phaser ; skip picard"
     for pattern, program in skip_program_patterns:
         if re.search(pattern, advice_skip, re.IGNORECASE):

@@ -49,6 +49,9 @@ _PROGRAM_ALIASES = {
     "phenix.phaser": [
         r"phaser", r"molecular\s+replacement\b",
         r"\bMR\b",
+        # picard by name is an MR task (agent/mr_routing.py chooses
+        # the program); not a folder or file of that name
+        r"(?<![/\\._-])\bpicard\b(?![/\\]|[._-]\w)",
     ],
     "phenix.refine": [
         r"\brefine\b", r"refinement",

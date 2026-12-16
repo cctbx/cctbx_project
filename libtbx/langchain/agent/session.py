@@ -3401,7 +3401,7 @@ FINAL REPORT:"""
         # the authority set broadens candidacy, not provenance matching.
         "_default": {
             "phenix.refine", "phenix.real_space_refine",
-            "phenix.phaser",
+            "phenix.phaser", "phenix.voyager.picard",
             "phenix.autobuild",
             "phenix.dock_in_map",
         },
@@ -3748,9 +3748,12 @@ FINAL REPORT:"""
             # X-ray
             if "phenix.autosol" in programs:
                 return "X-ray experimental phasing (SAD/MAD)"
-            elif "phenix.predict_and_build" in programs and "phenix.phaser" in programs:
+            elif "phenix.predict_and_build" in programs and (
+                    "phenix.phaser" in programs
+                    or "phenix.voyager.picard" in programs):
                 return "X-ray molecular replacement with AlphaFold prediction"
-            elif "phenix.phaser" in programs:
+            elif ("phenix.phaser" in programs
+                  or "phenix.voyager.picard" in programs):
                 return "X-ray molecular replacement"
             elif "phenix.autobuild" in programs:
                 return "X-ray automated model building"

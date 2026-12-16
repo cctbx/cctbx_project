@@ -1819,7 +1819,7 @@ All done flags are defined in programs.yaml under `done_tracking.flag`. Common f
 | `phaser_done` | phaser completes MR | X-ray workflow |
 | `phaser_count` | Count of successful phaser runs | Internal tracking |
 | `picard_done` | Voyager picard completes MR | X-ray workflow |
-| `mr_done` | Either MR program has completed (`phaser_done` or `picard_done`; set in `build_context`) | X-ray workflow (`not_done: mr`) |
+| `mr_done` | Either MR program has completed (`phaser_done` or `picard_done`; computed in `build_context`, not a flag of programs.yaml) | X-ray workflow (`not_done: mr`) |
 | `dock_done` | dock_in_map completes | cryo-EM workflow |
 | `autobuild_done` | autobuild succeeds | X-ray workflow |
 | `autobuild_denmod_done` | autobuild maps_only completes | X-ray workflow (before ligandfit) |
@@ -5628,7 +5628,7 @@ replacement run. For full cycle-by-cycle detail see
 1. **Data analysis** — `phenix.xtriage` runs first because `xtriage_done=False`.
    No anomalous signal → MR pathway. Twinning check passes.
 
-2. **Model placement** — `phenix.phaser` (MR). `_has_placed_model()` uses
+2. **Model placement** — `phenix.phaser` (MR; `phenix.voyager.picard` for a client that declares `voyager_mr`). `_has_placed_model()` uses
    unit cell comparison (Tier 1) — placed model detected when cell matches.
    Subsequent cycles gate refinement on placement status.
 
@@ -5657,7 +5657,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks**; the lock moves only to picard's rewrite of the locked file (same data and flags, `rfree_mtz_replaced`) | phenix.refine, phenix.phaser, phenix.voyager.picard |
+| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use (`rfree_mtz_replaced`), also when picard ran on another data file (the R-free record is kept only for a rewrite of the locked file) | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.
@@ -5736,7 +5736,7 @@ is worse than a recoverable `rfree_flags_missing` error).  Field registered in
 The agent would:
 1. See error in log
 2. If anomalous signal detected: try `phenix.autosol`
-3. If template available: try `phenix.phaser`
+3. If template available: try MR (`phenix.phaser`, or `phenix.voyager.picard` for a client that declares `voyager_mr`)
 4. Eventually STOP with error if no path forward
 
 ### What if user provides a pre-built model?
@@ -5744,7 +5744,7 @@ The agent would:
 If `model.pdb` is provided alongside `data.mtz`:
 - File categorization checks filename patterns
 - If looks refined: skip to refinement phase
-- If looks like template: use phaser to place it
+- If looks like template: use MR (Phaser or picard, as above) to place it
 
 ### What if ambiguous data arrays?
 

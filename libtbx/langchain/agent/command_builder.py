@@ -1974,19 +1974,24 @@ class CommandBuilder:
     if not plain:
       return list(files)
     for f in files:
-      if f in plain:
-        continue
-      note = (
-        "%s is not given to %s as %s: a command line does not "
-        "carry its path whole (a space, a quote, a \"+\" or "
-        "another such character in the file or folder name). "
-        "Rename it to have it used." % (
-          os.path.basename(f), program, input_name))
-      if note not in self.left_out_notes:
-        self.left_out_notes.append(note)
-        self._log(context, "BUILD: %s left out of %s (path not plain)"
-                  % (os.path.basename(f), input_name))
+      if f not in plain:
+        self._note_left_out(f, program, input_name, context)
     return plain
+
+  def _note_left_out(self, path, program, input_name, context):
+    """Tell the user, once, that a file is left out of a slot because a
+    command line does not carry its path whole (left_out_notes; the
+    graph adds them to the warnings the client prints)."""
+    note = (
+      "%s is not given to %s as %s: a command line does not "
+      "carry its path whole (a space, a quote, a \"+\" or "
+      "another such character in the file or folder name). "
+      "Rename it to have it used." % (
+        os.path.basename(path), program, input_name))
+    if note not in self.left_out_notes:
+      self.left_out_notes.append(note)
+      self._log(context, "BUILD: %s left out of %s (path not plain)"
+                % (os.path.basename(path), input_name))
 
   def _expand_capability_slots(self, program, files, context):
     """
@@ -2051,14 +2056,7 @@ class CommandBuilder:
         # graph adds them to the warnings the client prints)
         for f in _merge_by_path([chosen], eligible)[1:]:
           if not read_whole_from_command(f):
-            self.left_out_notes.append(
-              "%s is not given to %s as %s: a command line does not "
-              "carry its path whole (a space, a quote, a \"+\" or "
-              "another such character in the file or folder name). "
-              "Rename it to have it used." % (
-                os.path.basename(f), program, slot))
-            self._log(context, "BUILD: %s left out of %s (path not plain)"
-                      % (os.path.basename(f), slot))
+            self._note_left_out(f, program, slot, context)
         if len(merged) > 1:
           files[slot] = merged
           self._list_slots.add(slot)
@@ -2387,10 +2385,9 @@ class CommandBuilder:
       named = [f for f in available_files
                if any(f.lower().endswith(ext) for ext in extensions)
                and _file_passes_exclude_patterns(f, _exclude_patterns)
-               and os.path.basename(f) not in [
-                 os.path.basename(e) for e in (context.excluded_files()
-                   if callable(getattr(context, 'excluded_files', None))
-                   else [])]
+               and os.path.basename(f).lower() not in [
+                 os.path.basename(e).lower()
+                 for e in context.excluded_files()]
                and self._named_as_listed(
                  f, priorities, context.categorized_files)]
       if named:

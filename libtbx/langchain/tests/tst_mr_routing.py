@@ -2536,6 +2536,22 @@ def test_rewritten_data_preserves_flags_for_relative_input():
     session_tracker._is_intermediate_file = saved
 
 
+def test_session_summary_names_a_picard_run_as_mr():
+  """The session summary calls a run with picard molecular replacement,
+  as one with Phaser."""
+  from agent.session import AgentSession
+  d = plain_tmpdir()
+  try:
+    session = AgentSession(session_dir=d)
+    for mr in (PHASER, PICARD):
+      cycles = [{"program": p, "result": "SUCCESS: done"}
+                for p in ("phenix.xtriage", mr, "phenix.refine")]
+      assert_equal(session._determine_workflow_path(cycles, "xray"),
+                   "X-ray molecular replacement", mr)
+  finally:
+    shutil.rmtree(d)
+
+
 def test_rewritten_data_for_input_named_with_a_backslash():
   """A picard command that names its data with a backslash in the path
   (a Windows path): the data picard writes keep the R-free record of
@@ -2590,14 +2606,16 @@ def test_autobuild_map_file_named_as_map_coefficients():
     cats = _categorize_files(files)
     assert_equal([k for k, v in cats.items() if coeffs in v], [])
 
-    def build(capabilities, llm=None, files=files):
+    def build(capabilities, llm=None, files=files, exclude=None):
       ctx = CommandContext(
         cycle_number=3, experiment_type="xray", resolution=3.0,
         best_files={}, rfree_mtz=None,
         categorized_files=_categorize_files(files),
         workflow_state="xray_refined", history=[],
         llm_files={"map_coeffs": llm} if llm else None,
-        llm_strategy=None, recovery_strategies=None, directives={},
+        llm_strategy=None, recovery_strategies=None,
+        directives={"file_preferences": {"exclude": [exclude]}}
+        if exclude else {},
         log=lambda m: None, files_local=True,
         client_capabilities=capabilities)
       return shlex.split(
@@ -2608,6 +2626,12 @@ def test_autobuild_map_file_named_as_map_coefficients():
                   "%s %s" % (capabilities, llm))
       words = build(capabilities, files=files[:-1])
       assert_equal([w for w in words if w.startswith("map_file=")], [])
+      # a file the user excluded is not taken (name compared without
+      # regard to case, as elsewhere)
+      for exclude in ("model_map_coeffs.mtz", "MODEL_MAP_COEFFS.MTZ"):
+        words = build(capabilities, exclude=exclude)
+        assert_equal([w for w in words if w.startswith("map_file=")], [],
+                     exclude)
       # next to a file of a listed category, the LLM's choice of it is
       # kept; without that choice the listed file is taken
       listed = _write(d, "refine_001_001.mtz")
@@ -2685,6 +2709,54 @@ def test_voyager_package_names_are_picard():
     assert_not_in(PICARD, valid)
     assert_false((state.get("command") or "").startswith(
       ("phenix.phaser", "phenix.voyager.picard")), state.get("command"))
+  # a request by a package name, or by "picard", is read as the same
+  # request for Phaser is (an MR task; MR routing chooses the program)
+  mr_task = extract_directives_simple("run phaser")
+  assert_equal(mr_task["stop_conditions"].get("after_program"), PHASER)
+  for advice in ("Run phasertng", "Run phaser_voyager", "Use phasertng",
+                 "run picard"):
+    assert_equal(extract_directives_simple(advice), mr_task, advice)
+  assert_equal(extract_directives_simple("Run phasertng only"),
+               extract_directives_simple("Run phaser only"))
+  assert_equal(
+    extract_directives_simple("Skip xtriage; run picard")["stop_conditions"],
+    extract_directives_simple("Skip xtriage; run phaser")["stop_conditions"])
+  # two names of picard rejected: picard only, and no MR task
+  for advice in ("Do not use picard or voyager",
+                 "Do not use picard or phasertng"):
+    assert_equal(extract_directives_simple(advice),
+                 {"workflow_preferences": {"skip_programs": [PICARD]}},
+                 advice)
+  d = extract_directives_simple("Do not use phaser or phenix.phaser")
+  assert_equal(d["workflow_preferences"]["skip_programs"], [PHASER])
+  # picard rejected next to another request: no MR is started
+  for advice in ("do not use picard; run autobuild",
+                 "do not use voyager; run autobuild"):
+    d = extract_directives_simple(advice)
+    assert_equal(d["stop_conditions"].get("after_program"),
+                 "phenix.autobuild", advice)
+    assert_equal(d["stop_conditions"].get("start_with_program"), None)
+  # a file named after a package is read as before this change (the
+  # skip of Phaser by the first letters; no MR task)
+  for advice in ("Skip phasertng.mtz", "Skip phaser_voyager_out.pdb"):
+    assert_equal(extract_directives_simple(advice),
+                 {"stop_conditions": {"skip_validation": True},
+                  "workflow_preferences": {"skip_programs": [PHASER]}},
+                 advice)
+  # "picard" or "voyager" as a folder, in a file name or as an ordinary
+  # word is no MR request
+  refine_only = extract_directives_simple("Refine the model in a/model.pdb")
+  assert_equal(refine_only["stop_conditions"].get("after_program"),
+               "phenix.refine")
+  for advice in ("Refine the model in /work/voyager/model.pdb",
+                 "Refine the model in /work/picard/model.pdb",
+                 "Refine the model in picard_runs/model.pdb",
+                 "Refine the model from the Voyager project"):
+    assert_equal(extract_directives_simple(advice), refine_only, advice)
+  assert_equal(extract_directives_simple(
+    "Use voyager data in /data/voyager_runs/beta.mtz, then refine"), {})
+  d = extract_directives_simple("Run voyager then refine")
+  assert_equal(d, {"stop_conditions": {"start_with_program": PHASER}})
   # the first part of a file name is not the package
   assert_equal(
     extract_directives_simple("use phasertng.mtz as data and run phaser"),

@@ -342,24 +342,36 @@ No solution is a failed step.
   the program always gives Phaser.  A choosing word before "phaser" in
   the name of an earlier result ("Run autobuild with the phaser
   model", "Use the Phaser output PHASER.1.pdb") is read as a request
-  for Phaser when MR is still to run.
+  for Phaser when MR is still to run.  Phaser named as a fallback or
+  under a condition ("use phaser if picard fails", "use phaser only as
+  a fallback") is read as a request for Phaser.
 - The names of picard's packages ("phaser_voyager", "phaser-voyager",
   "phasertng") and its full name ("phasertng.picard") are read as
   picard by every rule of `extract_directives_simple` and by the MR
   choice: "skip phaser_voyager" and "do not use phasertng" skip picard
   and ask for no MR run (before this version they skipped Phaser, by
   the first letters of the name); "do not use phasertng or phaser"
-  skips both; "stop after phasertng" stops after MR, as before.  The
-  first part of a file name ("phasertng.mtz") is not read so.
+  skips both; "stop after phasertng" and "run phasertng" are MR
+  requests, as before.  Two names of picard rejected together ("do not
+  use picard or voyager") reject picard only.  A file named after a
+  package ("skip phasertng.mtz") is read as before this version.
+- "picard" named as the program is an MR request for every client, as
+  "Phaser" is ("run picard", "stop after picard";
+  `intent_classifier`, and the "solve" keywords of
+  `extract_directives_simple`); MR routing chooses the program.
+  "picard" as a folder or in a file name is not read so, and "voyager"
+  only as the program of a request ("run voyager", "MR with voyager";
+  not "the Voyager project").  A rejected picard is no MR request.
 - AutoBuild's map slot (`map_file`), which now takes only files that
   carry phases, also takes a file in no category that is named as map
   coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
   every client, as before this version.
-- "Do not skip real space refinement" and other rejections of a
-  program named in several words are read as before this version (a
-  stop after phenix.refine), and so is a negated rejection in a
-  sentence of its own after a request ("Run autobuild. Do not skip
-  refinement." stops after AutoBuild).
+- "Do not skip real space refinement" and other negated rejections
+  of a program named in several words still set the stop they set
+  before this version (after phenix.refine), and so does a negated
+  rejection in a sentence of its own after a request ("Run autobuild.
+  Do not skip refinement." stops after AutoBuild); the skip of
+  phenix.real_space_refine that was also set is gone.
 - Two readings of `extract_directives_simple` change for every client:
   "Fit ligand into the molecular replacement solution" (an MR result
   named as obtained) marks the model as placed, and "Run picard then
