@@ -4143,7 +4143,6 @@ ATOM         N2  R02     1I
 conformer: "A"
   residue: "R01" "   1" "I" 0 0
     atom: " N1 "
-  residue: "R02" "   1" "I" 1 1
     atom: " N2 "
 conformer: "B"
   residue: "R01" "   1" "I" 0 0
@@ -4402,6 +4401,34 @@ conformer: "B"
   residue: "HOH" "2052" " " 1 1
     atom: " O  "
 """)
+  #
+  # microheterogeneity with an atom without altloc (1ejg 22): the N belongs
+  # to the residue of each conformer, in two residue groups (PDB) and in one
+  # (mmCIF)
+  microheterogeneity = """\
+ATOM         N   PRO    22
+ATOM         CA APRO    22
+ATOM         CA BSER    22
+ATOM         OG BSER    22
+"""
+  expected = """\
+conformer: "A"
+  residue: "PRO" "  22" " " 0 0
+    atom: " N  "
+    atom: " CA "
+conformer: "B"
+  residue: "SER" "  22" " " 0 0
+    atom: " N  "
+    atom: " CA "
+    atom: " OG "
+"""
+  check(microheterogeneity, expected)
+  pdb_inp = pdb.input(source_info=None,
+    lines=flex.split_lines(microheterogeneity))
+  chain = pdb_inp.construct_hierarchy(sort_atoms=False).only_chain()
+  rgs = chain.residue_groups()
+  chain.merge_residue_groups(primary=rgs[0], secondary=rgs[1])
+  assert not show_diff(conformers_as_str(chain.conformers()), expected)
 
 def exercise_residue():
   pdb_inp = pdb.input(source_info=None, lines=flex.split_lines("""\

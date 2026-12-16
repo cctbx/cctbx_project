@@ -172,6 +172,7 @@ general_tests = [
   "$D/monomer_library/tst_nonbonded_h_bond_shrink.py",
   "$D/monomer_library/tst_pdb_interpretation_3.py",
   "$D/monomer_library/tst_pdb_interpretation_5.py",
+  "$D/monomer_library/tst_pdb_interpretation_microheterogeneity.py",
   "$D/monomer_library/tst_rna_dna_interpretation.py",
   "$D/monomer_library/tst_protein_interpretation.py",
   "$D/monomer_library/tst_pdb_interpretation_ncs_processing.py",
@@ -682,8 +683,6 @@ else:
 tst_list_expected_failures = [
   "$D/monomer_library/tst_pdb_interpretation_2.py",
   "$D/monomer_library/tst_pdb_interpretation_4.py",
-  # an atom shared by the residues of a microheterogeneity site (1ejg 22)
-  "$D/monomer_library/tst_pdb_interpretation_microheterogeneity.py",
   ]
 
 def run():

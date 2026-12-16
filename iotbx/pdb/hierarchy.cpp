@@ -2103,47 +2103,113 @@ namespace {
         result.push_back(conformer(altlocs[i_cf]));
       }
     }
-    std::vector<std::string> resnames; // allocate once
-    resnames.reserve(32U); // not critical
-    std::set<std::string> resnames_with_altloc; // allocate once
-    std::vector<std::vector<atom_group> > altloc_ags(n_cf); // allocate once
-    for(unsigned i_rg=0;i_rg<residue_groups_size;i_rg++) {
+    // a residue of a conformer: the index of its first residue group and
+    // its residue name
+    typedef std::pair<unsigned, std::string> residue_key;
+    std::vector<residue_key> keys; // allocate once
+    keys.reserve(32U); // not critical
+    std::set<residue_key> keys_with_altloc; // allocate once
+    std::set<std::string> site_resnames_with_altloc; // allocate once
+    std::set<std::string> own_resnames; // allocate once
+    std::set<std::string> atom_names; // allocate once
+    typedef std::vector<std::pair<unsigned, atom_group> > indexed_ags;
+    std::vector<indexed_ags> altloc_ags(n_cf); // allocate once
+    for(unsigned i_rg=0;i_rg<residue_groups_size;) {
+      // a site: the consecutive residue groups with one resseq and icode
+      // (more than one at a microheterogeneity site read from a PDB file)
       residue_group const& rg = residue_groups[i_rg];
+      unsigned j_rg = i_rg + 1;
+      while (   j_rg < residue_groups_size
+             && residue_groups[j_rg].data->resseq == rg.data->resseq
+             && residue_groups[j_rg].data->icode == rg.data->icode) {
+        j_rg++;
+      }
       for(unsigned i_cf=0;i_cf<n_cf;i_cf++) {
         // preserving allocations reduces re-allocations
         altloc_ags[i_cf].clear();
       }
-      unsigned n_ag = rg.atom_groups_size();
-      std::vector<atom_group> const& ags = rg.atom_groups();
-      for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
-        atom_group const& ag = ags[i_ag];
-        std::string altloc = ag.data->altloc;
-        if (altloc == nulc) {
-          for(unsigned i_cf=0;i_cf<n_cf;i_cf++) {
-            altloc_ags[i_cf].push_back(ag);
-          }
-        }
-        else {
-          altloc_ags[altloc_indices[altloc]].push_back(ag);
-        }
-      }
-      for(unsigned i_cf=0;i_cf<n_cf;i_cf++) {
-        resnames.clear();
-        typedef std::map<std::string, std::vector<atom> > ms3va;
-        ms3va resname_atoms;
-        resnames_with_altloc.clear();
-        std::vector<atom_group> const& ags = altloc_ags[i_cf];
+      site_resnames_with_altloc.clear();
+      for(unsigned k_rg=i_rg;k_rg<j_rg;k_rg++) {
+        std::vector<atom_group> const& ags = residue_groups[k_rg].atom_groups();
         unsigned n_ag = static_cast<unsigned>(ags.size());
         for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
           atom_group const& ag = ags[i_ag];
-          ms3va::iterator rai = resname_atoms.find(ag.data->resname);
-          std::vector<atom>* atoms;
-          if (rai != resname_atoms.end()) {
-            atoms = &rai->second;
+          std::string altloc = ag.data->altloc;
+          if (altloc == nulc) {
+            for(unsigned i_cf=0;i_cf<n_cf;i_cf++) {
+              altloc_ags[i_cf].push_back(std::make_pair(k_rg, ag));
+            }
           }
           else {
-            resnames.push_back(ag.data->resname);
-            atoms = &resname_atoms[ag.data->resname];
+            altloc_ags[altloc_indices[altloc]].push_back(
+              std::make_pair(k_rg, ag));
+            site_resnames_with_altloc.insert(ag.data->resname);
+          }
+        }
+      }
+      for(unsigned i_cf=0;i_cf<n_cf;i_cf++) {
+        indexed_ags const& ags = altloc_ags[i_cf];
+        unsigned n_ag = static_cast<unsigned>(ags.size());
+        // Microheterogeneity (1ejg 22: PRO in A, SER in B and C, an N
+        // without altloc labelled PRO): if the conformer's own atom groups
+        // at the site have one residue name, the atoms without altloc
+        // labelled with a residue name of the site's conformers belong to
+        // that residue, unless an atom name would occur twice in it.
+        own_resnames.clear();
+        for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
+          atom_group const& ag = ags[i_ag].second;
+          if (ag.data->altloc != nulc) own_resnames.insert(ag.data->resname);
+        }
+        bool merge = false;
+        std::string own_resname;
+        if (own_resnames.size() == 1) {
+          own_resname = *own_resnames.begin();
+          for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
+            atom_group const& ag = ags[i_ag].second;
+            if (   ag.data->altloc == nulc
+                && ag.data->resname != own_resname
+                && site_resnames_with_altloc.count(ag.data->resname) != 0) {
+              merge = true;
+            }
+          }
+        }
+        unsigned merged_rg = j_rg;
+        if (merge) {
+          atom_names.clear();
+          for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
+            atom_group const& ag = ags[i_ag].second;
+            if (   ag.data->altloc == nulc
+                && site_resnames_with_altloc.count(ag.data->resname) == 0) {
+              continue;
+            }
+            if (merged_rg == j_rg) merged_rg = ags[i_ag].first;
+            std::vector<atom> const& atoms = ag.atoms();
+            for(unsigned i_a=0;i_a<atoms.size();i_a++) {
+              if (!atom_names.insert(atoms[i_a].data->name.elems).second) {
+                merge = false;
+              }
+            }
+          }
+        }
+        keys.clear();
+        typedef std::map<residue_key, std::vector<atom> > mkva;
+        mkva key_atoms;
+        keys_with_altloc.clear();
+        for(unsigned i_ag=0;i_ag<n_ag;i_ag++) {
+          atom_group const& ag = ags[i_ag].second;
+          residue_key key(ags[i_ag].first, ag.data->resname);
+          if (merge && (   ag.data->altloc != nulc
+                        || site_resnames_with_altloc.count(ag.data->resname))) {
+            key = residue_key(merged_rg, own_resname);
+          }
+          mkva::iterator kai = key_atoms.find(key);
+          std::vector<atom>* atoms;
+          if (kai != key_atoms.end()) {
+            atoms = &kai->second;
+          }
+          else {
+            keys.push_back(key);
+            atoms = &key_atoms[key];
             unsigned n_reserve = 100U / n_ag; // not critical
             if (n_reserve != 0) {
               atoms->reserve(n_reserve);
@@ -2151,24 +2217,26 @@ namespace {
           }
           atoms->insert(atoms->end(), ag.atoms().begin(), ag.atoms().end());
           if (ag.data->altloc != nulc) {
-            resnames_with_altloc.insert(ag.data->resname);
+            keys_with_altloc.insert(key);
           }
         }
-        unsigned n_rn = static_cast<unsigned>(resnames.size());
-        for(unsigned i_rn=0;i_rn<n_rn;i_rn++) {
-          std::string const& resname = resnames[i_rn];
-          ms3va::const_iterator rai = resname_atoms.find(resname);
-          IOTBX_ASSERT(rai != resname_atoms.end());
+        unsigned n_keys = static_cast<unsigned>(keys.size());
+        for(unsigned i_key=0;i_key<n_keys;i_key++) {
+          residue_key const& key = keys[i_key];
+          mkva::const_iterator kai = key_atoms.find(key);
+          IOTBX_ASSERT(kai != key_atoms.end());
+          residue_group const& key_rg = residue_groups[key.first];
           result[i_cf].append_residue(
-            resname.c_str(),
-            rg.data->resseq.elems,
-            rg.data->icode.elems,
-            rg.data->link_to_previous,
-            /* is_pure_main_conf */ (   resnames_with_altloc.find(resname)
-                                     == resnames_with_altloc.end()),
-            rai->second);
+            key.second.c_str(),
+            key_rg.data->resseq.elems,
+            key_rg.data->icode.elems,
+            key_rg.data->link_to_previous,
+            /* is_pure_main_conf */ (   keys_with_altloc.find(key)
+                                     == keys_with_altloc.end()),
+            kai->second);
         }
       }
+      i_rg = j_rg;
     }
     return result;
   }

@@ -1,24 +1,13 @@
-"""EXPECTED FAILURE (tst_list_expected_failures in mmtbx/run_tests.py) until
-pdb_interpretation handles an atom shared by the residues of a
-microheterogeneity site.
+"""pdb_interpretation at a microheterogeneity site with an atom shared by its
+residues.
 
 1ejg residue 22 is Pro in conformer A and Ser in B and C, with one N without
-altloc, labelled PRO. That N belongs to every conformer, but
-pdb_interpretation gives it to the residue it is labelled with only, so the
-Ser conformers have no N:
-- two residue groups (the site as read from a PDB file): N-CA of Ser is a
-  bond of automatic linking (1.430 A, sigma 0.01; the model has 1.39 and
-  1.60 A) instead of the Ser dictionary's, and the angles C(21)-N-CA,
-  N-CA-C and N-CA-CB are missing;
-- one residue group (mmCIF): no N-CA bond at all.
-Refinement restrains these residues accordingly. The amide H of the Ser
-conformers gets no N-H bond either: mmtbx.reduce2 adds what placement needs
-itself (place_hydrogens.add_shared_parent_h_restraints(),
-mmtbx/regression/tst_reduce2_microheterogeneity.py), and the model it writes
-has the same gap when it is interpreted again.
-
-When this test passes: move it to the regular tests and remove
-add_shared_parent_h_restraints() from mmtbx/hydrogens/reduce_hydrogen.py.
+altloc, labelled PRO. That N belongs to every conformer: the Ser of B and C
+gets the Ser dictionary's N-CA bond and the angles at the N, both with the
+site in two residue groups (as read from a PDB file) and in one (mmCIF).
+The angle CA(21)-C(21)-N(22), whose atoms have no altloc, is defined by the
+peptide link to Pro in A and to Ser in B and C; the definition of A holds,
+also with strict conflict handling.
 """
 from __future__ import absolute_import, division, print_function
 import iotbx.pdb
@@ -67,9 +56,29 @@ def exercise(merge):
     for ends, centre in (((c_prev, ca), n), ((n, c), ca), ((n, cb), ca)):
       assert (frozenset(ends), centre) in angles, (merge, altloc, ends, centre)
 
+def exercise_strict():
+  """strict conflict handling (as in mmtbx.mp_geo): CA(21)-C(21)-N(22) is
+  the Pro link's (PTRANS 116.9 degrees), not the Ser link's (TRANS 116.2)"""
+  from mmtbx.monomer_library import server, pdb_interpretation
+  processed = pdb_interpretation.process(mon_lib_srv=server.server(),
+    ener_lib=server.ener_lib(), strict_conflict_handling=True,
+    pdb_inp=iotbx.pdb.input(source_info=None, lines=m_1ejg_22.splitlines()),
+    log=null_out())
+  atoms = processed.all_chain_proxies.pdb_atoms
+  label = lambda i: (atoms[i].parent().parent().resseq.strip(),
+    atoms[i].name.strip())
+  grm = processed.geometry_restraints_manager()
+  ideal = [p.angle_ideal for p in grm.angle_proxies
+    if [label(i) for i in p.i_seqs] in (
+      [("21", "CA"), ("21", "C"), ("22", "N")],
+      [("22", "N"), ("21", "C"), ("21", "CA")])]
+  assert len(ideal) == 1, ideal
+  assert abs(ideal[0] - 116.9) < 0.01, ideal
+
 def run():
   exercise(merge=False)
   exercise(merge=True)
+  exercise_strict()
   print("OK")
 
 if (__name__ == "__main__"):
