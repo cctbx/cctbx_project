@@ -1672,6 +1672,32 @@ def main():
         results.append(("PLAN AUTO-STOP Suppression",
                        "tst_plan_autostop_validation_suppression", False, 0))
 
+    # --- the user asked for a stop: the LLM's STOP is not replaced ---
+    try:
+        _imported = __import__("tests.tst_user_requested_stop", fromlist=["x"])
+        success, elapsed = run_test_module(
+            "tst_user_requested_stop", _imported.run_all_tests,
+            args.verbose)
+        results.append(("User-requested stop",
+                        "tst_user_requested_stop", success, elapsed))
+    except ImportError as e:
+        print("\u26a0\ufe0f  Could not import tst_user_requested_stop: %s" % e)
+        results.append(("User-requested stop",
+                        "tst_user_requested_stop", False, 0))
+
+    # --- the THINK node runs; an expert stop is advice for planning ---
+    try:
+        _imported = __import__("tests.tst_think_node_runs", fromlist=["x"])
+        success, elapsed = run_test_module(
+            "tst_think_node_runs", _imported.run_all_tests,
+            args.verbose)
+        results.append(("THINK node runs",
+                        "tst_think_node_runs", success, elapsed))
+    except ImportError as e:
+        print("\u26a0\ufe0f  Could not import tst_think_node_runs: %s" % e)
+        results.append(("THINK node runs",
+                        "tst_think_node_runs", False, 0))
+
     # --- Cryo-EM Metric Evaluator Validation (v116.13) ---
     try:
         from tests.tst_cryoem_metric_evaluator_validation import (

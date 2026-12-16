@@ -1681,6 +1681,92 @@ def think(state):
     return {**state, "debug_log": debug_log}
 
 
+def program_instead_of_stop(session_info, valid_programs, directives):
+    """The program to run when the LLM chose STOP but the plan has
+    stages still pending, or None if the STOP is to stand.
+
+    The LLM sometimes stops after the first stage of a plan.  With
+    plan_has_pending_stages set in session_info and a program other
+    than STOP in valid_programs, its STOP is replaced: by the first
+    of the directives' workflow_preferences.prefer_programs that is
+    valid, otherwise by the first valid program.
+
+    The STOP stands (None) when user_requested_stop is set in
+    session_info (plan() passes session_info_for_stop(), in which the
+    field counts only after a program has succeeded): the user asked
+    for a stop in the advice, so the plan's remaining stages are no
+    reason to run more than was asked for.
+    A client that predates that field does not send it, and gets the
+    replacement as before.
+    """
+    if not session_info.get("plan_has_pending_stages", False):
+        return None
+    if session_info.get("user_requested_stop", False):
+        return None
+    non_stop = [p for p in valid_programs if p != "STOP"]
+    if not non_stop:
+        return None
+    prefer = ((directives or {})
+              .get("workflow_preferences", {})
+              .get("prefer_programs", []))
+    for p in prefer:
+        if p in non_stop:
+            return p
+    return non_stop[0]
+
+
+def session_info_for_stop(session_info, program_succeeded,
+                          stop_target_pending=False):
+    """session_info as plan() passes it to program_instead_of_stop
+    and stop_stands_for_user:
+    user_requested_stop counts only after a program has succeeded
+    under the advice that asked for the stop, and after the program
+    the stop was asked after has succeeded.  Before that (no program
+    has succeeded in the session; the advice is new on a resumed
+    session: advice_changed, which the client clears after the first
+    successful cycle; or stop_target_pending), a STOP of the LLM is
+    replaced as for a client that does not send the field: a user who
+    asked for a stop after some steps did not ask for a run without
+    them.
+
+    Args:
+        session_info: dict.
+        program_succeeded: bool, a program has succeeded in the session
+            (successful_programs of the workflow state's context).
+        stop_target_pending: bool, the user's directives name a
+            program to stop after (stop_conditions.after_program with
+            stop_after_requested; without that flag after_program is
+            the plan's marker of its current stage) and it has not
+            succeeded.
+
+    Returns:
+        dict: session_info itself, or a copy with the field False.
+    """
+    if (session_info.get("user_requested_stop", False)
+            and (not program_succeeded
+                 or stop_target_pending
+                 or session_info.get("advice_changed", False))):
+        return dict(session_info, user_requested_stop=False)
+    return session_info
+
+
+def stop_stands_for_user(chosen_program, session_info, valid_programs):
+    """True if the LLM's STOP is kept because the user asked for a stop,
+    although STOP is not among valid_programs.
+
+    The workflow offers STOP only at some steps (at the target, after
+    validation); elsewhere an LLM STOP is replaced by a valid program.
+    When the user's advice asked for a stop (user_requested_stop in
+    session_info, as session_info_for_stop() gives it), the STOP
+    stands instead.  False when STOP is valid
+    anyway, when another program was chosen, and for a client that does
+    not send the field.
+    """
+    return bool(chosen_program == "STOP"
+                and "STOP" not in (valid_programs or [])
+                and session_info.get("user_requested_stop", False))
+
+
 def plan(state):
     """
     Node B: Decide Intent (LLM), with auto-stop on plateau.
@@ -1734,6 +1820,20 @@ def plan(state):
     # 1. Check for auto-stop from metrics trend
     metrics_trend = state.get("metrics_trend", {})
     _ws_context = state.get("workflow_state", {}).get("context", {})
+    # (read here: the auto-stop branch below clears advice_changed)
+    _succeeded = _ws_context.get("successful_programs") or ()
+    _stop_conds = ((state.get("directives") or {})
+                   .get("stop_conditions") or {})
+    # (after_program is the user's stop target only with
+    # stop_after_requested; the plan sets after_program alone, as the
+    # marker of its current stage)
+    _stop_target = (_stop_conds.get("after_program")
+                    if _stop_conds.get("stop_after_requested") else None)
+    _stop_info = session_info_for_stop(
+        session_info, bool(_succeeded),
+        stop_target_pending=bool(
+            _stop_target and _stop_target not in _succeeded))
+    _stop_request_waits = _stop_info is not session_info
 
     if metrics_trend.get("should_stop"):
         reason = metrics_trend.get("reason", "Metrics indicate completion")
@@ -2396,6 +2496,13 @@ def plan(state):
         # BUT: Only if the LLM didn't select a valid non-STOP program
         # This prevents cases where LLM says {program: "phenix.autosol", stop: true}
         # from incorrectly stopping instead of running the program
+        if (chosen_program not in ("STOP", None)
+                and _stop_info.get("user_requested_stop", False)):
+            # A program the LLM named with stop=true, turned into STOP
+            # just below because it is not valid at this step, is not
+            # a STOP the LLM chose: the user's stop request does not
+            # keep it.
+            _stop_info = dict(_stop_info, user_requested_stop=False)
         if chosen_program == "STOP" or (intent.get("stop") and chosen_program not in valid_programs):
             chosen_program = "STOP"
             intent["program"] = "STOP"
@@ -2425,42 +2532,44 @@ def plan(state):
         # resolve_cryo_em) without running model building
         # or refinement.  Fall back to rules selection
         # to pick the best program from valid_programs.
+        # The override is not made when the user asked for
+        # a stop (session_info user_requested_stop) and a
+        # program has succeeded (session_info_for_stop): the
+        # plan's remaining stages are then not a reason to
+        # run more than was asked for.
+        if (chosen_program == "STOP" and _stop_request_waits
+                and ((session_info.get("plan_has_pending_stages", False)
+                      and [p for p in valid_programs if p != "STOP"])
+                     or "STOP" not in valid_programs)):
+            state = _log(
+                state,
+                "PLAN: the user's stop request does not count yet "
+                "(no program, or not the program to stop after, has "
+                "succeeded under this advice)")
         if chosen_program == "STOP":
-            if session_info.get(
-              "plan_has_pending_stages"
-            ):
-                non_stop = [
-                    p for p in valid_programs
-                    if p != "STOP"]
-                if non_stop:
-                    # Prefer programs from the plan's
-                    # current stage directives
-                    directives = state.get(
-                        "directives", {})
-                    prefer = (
-                        directives
-                        .get("workflow_preferences", {})
-                        .get("prefer_programs", []))
-                    pick = None
-                    for p in prefer:
-                        if p in non_stop:
-                            pick = p
-                            break
-                    if pick is None:
-                        pick = non_stop[0]
-                    state = _log(
-                        state,
-                        "PLAN: Overriding LLM STOP — "
-                        "plan has pending stages. "
-                        "Selecting %s from "
-                        "valid_programs" % pick)
-                    chosen_program = pick
-                    intent["program"] = pick
-                    intent["stop"] = False
-                    intent["reasoning"] = (
-                        "Plan has pending stages. "
-                        "Running %s. [LLM wanted STOP]"
-                        % pick)
+            pick = program_instead_of_stop(
+                _stop_info, valid_programs,
+                state.get("directives", {}))
+            if pick is not None:
+                state = _log(
+                    state,
+                    "PLAN: Overriding LLM STOP — "
+                    "plan has pending stages. "
+                    "Selecting %s from "
+                    "valid_programs" % pick)
+                chosen_program = pick
+                intent["program"] = pick
+                intent["stop"] = False
+                intent["reasoning"] = (
+                    "Plan has pending stages. "
+                    "Running %s. [LLM wanted STOP]"
+                    % pick)
+            elif (_stop_info.get("plan_has_pending_stages", False)
+                    and _stop_info.get("user_requested_stop", False)):
+                state = _log(
+                    state,
+                    "PLAN: LLM STOP not replaced for the pending "
+                    "plan stages — the user asked for a stop")
 
         # Quality floor: reject LLM STOP when metrics are
         # clearly below acceptable thresholds and there are
@@ -2559,7 +2668,18 @@ def plan(state):
                         % (_cc, _orig_program))
 
         # Simple validation: is the chosen program in valid_programs?
-        if chosen_program is None or chosen_program not in valid_programs:
+        # A STOP that the user asked for stands although the
+        # workflow does not offer STOP at this step (the quality
+        # floor above has had its say).
+        if stop_stands_for_user(chosen_program, _stop_info,
+                                valid_programs):
+            state = _log(
+                state,
+                "PLAN: LLM STOP kept — the user asked for a stop "
+                "(STOP is not in valid_programs %s)" % valid_programs)
+            if not intent.get("stop_reason"):
+                intent["stop_reason"] = "Agent decided to stop"
+        elif chosen_program is None or chosen_program not in valid_programs:
             if valid_programs:
                 # If the LLM chose the after_program target but it's not yet in
                 # valid_programs, the right response depends on whether the plan
@@ -2633,6 +2753,14 @@ def plan(state):
 
                 # Check if this was a user-requested program (from user_advice)
                 user_advice = state.get("user_advice", "")
+                # (not the text that the THINK node put before it for
+                # an expert's stop: its word "stop" is not the user's)
+                try:
+                    from libtbx.langchain.agent.thinking_agent import (
+                        EXPERT_STOP_ADVICE)
+                except ImportError:
+                    from agent.thinking_agent import EXPERT_STOP_ADVICE
+                user_advice = user_advice.replace(EXPERT_STOP_ADVICE, "")
                 user_requested = False
                 if chosen_program and user_advice:
                     # Check if user explicitly mentioned this program

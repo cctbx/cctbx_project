@@ -465,15 +465,21 @@ def parse_assessment(llm_output):
         # P1B: validate stop_reason_code
         _src = result.get("stop_reason_code")
         if _src is not None:
+          # (the package path first: without it every code was
+          # dropped where only libtbx.langchain can be imported)
           try:
-            from agent.graph_state import (
+            from libtbx.langchain.agent.graph_state import (
               STOP_REASON_CODES)
           except ImportError:
             try:
-              from graph_state import (
+              from agent.graph_state import (
                 STOP_REASON_CODES)
             except ImportError:
-              STOP_REASON_CODES = frozenset()
+              try:
+                from graph_state import (
+                  STOP_REASON_CODES)
+              except ImportError:
+                STOP_REASON_CODES = frozenset()
           if _src not in STOP_REASON_CODES:
             result["stop_reason_code"] = None
         else:

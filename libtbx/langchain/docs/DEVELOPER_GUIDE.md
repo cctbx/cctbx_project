@@ -701,15 +701,26 @@ stage completes (e.g., after resolve_cryo_em in a
    `should_stop` is cleared and the LLM/rules
    selector runs normally.
 
-2. **LLM STOP override** (build): When the LLM
+2. **LLM STOP override** (plan node): When the LLM
    returns `program=STOP` but
    `plan_has_pending_stages` is True, the node
    selects the best available program from
    `prefer_programs` in the plan's current stage
-   directives.
+   directives (`program_instead_of_stop`). Not when
+   `user_requested_stop` is True and, under that advice,
+   a program has succeeded, including the program the
+   user asked to stop after, if any
+   (`session_info_for_stop`): the user asked for
+   a stop ("refine twice, then stop"), so the LLM's
+   STOP stands, also where STOP is not among the
+   valid programs of the step (`stop_stands_for_user`);
+   the quality floor, and a program the
+   user named that has not run, can still replace it.
 
-**Contract field:** `plan_has_pending_stages`
-(bool, default False, v4).
+**Contract fields:** `plan_has_pending_stages`
+(bool, default False, v4); `user_requested_stop`
+(bool, default False, v10), set by the client from
+the user's own advice text.
 
 ### 3f-b. Dotted PHIL Passthrough (v114.2)
 
@@ -3636,7 +3647,7 @@ Defined in `agent/contract.py`:
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `CURRENT_PROTOCOL_VERSION` | `9` | What the latest client sends |
+| `CURRENT_PROTOCOL_VERSION` | `10` | What the latest client sends |
 | `MIN_SUPPORTED_PROTOCOL_VERSION` | `1` | Oldest client the server accepts |
 
 The client imports `CURRENT_PROTOCOL_VERSION` from contract.py via `_get_protocol_version()` in `ai_agent.py`, so bumping the constant updates the value the client *reports* automatically.
