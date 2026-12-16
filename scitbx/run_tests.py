@@ -26,6 +26,7 @@ tst_list = [
   "$D/math/tests/tst_cubic_equation.py",
   "$B/math/tests/tst",
   "$B/matrix/tests/tst_givens",
+  "$B/matrix/tests/tst_eigensystem_qr",
   "$B/matrix/tests/tst_householder",
   "$B/matrix/tests/tst_svd",
   "$B/matrix/tests/tst_cholesky",

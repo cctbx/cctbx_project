@@ -13,3 +13,5 @@ env.Program(target="tst_cholesky",
             source="tst_cholesky.cpp")
 env.Program(target="tst_givens",
             source="tst_givens.cpp")
+env.Program(target="tst_eigensystem_qr",
+            source="tst_eigensystem_qr.cpp")
