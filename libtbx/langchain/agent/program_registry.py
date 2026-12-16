@@ -442,6 +442,41 @@ class ProgramRegistry:
             prog = self._json_templates.get(program_name, {})
             return prog.get("strategy_flags", {})
 
+    def strategy_flag_for_dotted_key(self, program_name, key):
+        """
+        Get the strategy flag that a dotted PHIL path stands for.
+
+        LLMs sometimes write the PHIL path (e.g.
+        "xray_data.r_free_flags.generate") instead of the flag name
+        ("generate_rfree_flags").
+
+        Parameters
+        ----------
+        program_name : str
+            Name of the program.
+        key : str
+            Strategy key as written.
+
+        Returns
+        -------
+        str or None
+            The first flag whose path is the key, ends with "." + key,
+            or is the end of the key after a dot; None for a key without
+            a dot, a key that is a flag name, or a key that matches no
+            flag.
+        """
+        strategy_defs = self.get_strategy_flags(program_name)
+        if '.' not in key or key in strategy_defs:
+            return None
+        for sf_name, sf_def in strategy_defs.items():
+            sf_path = sf_def.get("flag", "").replace(
+                "={value}", "").replace("={}", "")
+            if sf_path and (key == sf_path
+                            or key.endswith("." + sf_path)
+                            or sf_path.endswith("." + key)):
+                return sf_name
+        return None
+
     def get_defaults(self, program_name):
         """
         Get default parameter values.
@@ -659,29 +694,15 @@ class ProgramRegistry:
             # Pre-pass: resolve dotted PHIL paths to
             # strategy flag names. LLMs sometimes use
             # raw PHIL paths (e.g.
-            # "refinement.input.experimental_phases.use")
+            # "xray_data.r_free_flags.generate")
             # instead of the flag name
-            # ("ignore_experimental_phases").
+            # ("generate_rfree_flags").
             resolved_renames = {}
             for key in list(strategy.keys()):
-                if '.' in key and key not in strategy_defs:
-                    for sf_name, sf_def in (
-                      strategy_defs.items()
-                    ):
-                        sf_flag = sf_def.get("flag", "")
-                        sf_path = sf_flag.replace(
-                            "={value}", ""
-                        ).replace("={}", "")
-                        if sf_path and (
-                          key == sf_path
-                          or key.endswith(
-                            "." + sf_path)
-                          or sf_path.endswith(
-                            "." + key)
-                        ):
-                            resolved_renames[key] = (
-                                sf_name)
-                            break
+                sf_name = self.strategy_flag_for_dotted_key(
+                    program_name, key)
+                if sf_name:
+                    resolved_renames[key] = sf_name
             for old_key, new_key in (
               resolved_renames.items()
             ):

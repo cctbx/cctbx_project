@@ -333,20 +333,81 @@ def test_build_f2_locked_file_is_never_regenerated():
                  "%s: logs=%r" % (selected, logs))
 
 
+def test_build_generate_written_as_a_phil_path_is_stripped():
+  """A request for new flags written as a PHIL path (the spelling the
+  prompts give) is taken out like generate_rfree_flags when the data file
+  has R-free flags: the locked file, selected or put in place of a
+  flagless file, or a flagged file with no lock.  Two spellings together
+  are both taken out, as is the text value "True"; a False stays and
+  reaches the command under the full path; a key with no dot, or one that
+  matches the path only across a dot, is not taken out; a key that is not
+  text does not make build() raise."""
+  CB, CC = _load_builder()
+  if CB is None:
+    return
+  model = "/run/sub_03_refine/refine_001_001.pdb"
+  spellings = ("xray_data.r_free_flags.generate", "r_free_flags.generate",
+               "refinement.input.xray_data.r_free_flags.generate")
+  for key in spellings:
+    for selected, lock, kept in ((LOCK, LOCK, "refine_001_data.mtz"),
+                                 (BETA, LOCK, "refine_001_data.mtz"),
+                                 (OFLAG, None, "other_flagged.mtz")):
+      cmd, logs = _build_with_files(CB, CC,
+                                    {"model": model, "data_mtz": selected},
+                                    RMAP, strategy={key: True},
+                                    rfree_mtz=lock)
+      what = "%s, %s, lock %s" % (key, selected, lock)
+      assert_true(cmd and kept in cmd,
+                  "%s: got: %s; logs=%r" % (what, cmd, logs))
+      assert_false("generate" in cmd, "%s: got: %s" % (what, cmd))
+      assert_equal(len([m for m in logs if "Stripped" in m and key in m]),
+                   1, "%s: logs=%r" % (what, logs))
+  # as for generate_rfree_flags, a False is not taken out (written as a
+  # shorter path, it is passed on renamed to the full one); a key with no
+  # dot is not this PHIL path; a key that is not text does not make
+  # build() raise
+  files = {"model": model, "data_mtz": LOCK}
+  cmd, logs = _build_with_files(CB, CC, files, RMAP,
+                                strategy={spellings[0]: True,
+                                          spellings[2]: True,
+                                          "xray_data.high_resolution": 2.0})
+  assert_true(cmd and "generate" not in cmd,
+              "two spellings: got: %s; logs=%r" % (cmd, logs))
+  assert_true("high_resolution=2.0" in cmd,
+              "another PHIL path must stay: got: %s" % cmd)
+  cmd, logs = _build_with_files(CB, CC, files, RMAP,
+                                strategy={spellings[1]: "True"})
+  assert_true(cmd and "generate" not in cmd,
+              "text True: got: %s; logs=%r" % (cmd, logs))
+  cmd, logs = _build_with_files(CB, CC, files, RMAP,
+                                strategy={spellings[1]: False})
+  assert_true(cmd and "xray_data.r_free_flags.generate=False" in cmd,
+              "False: got: %s; logs=%r" % (cmd, logs))
+  for key in ("generate", "free_flags.generate",
+              "foo_xray_data.r_free_flags.generate"):
+    cmd, logs = _build_with_files(CB, CC, files, RMAP, strategy={key: True})
+    assert_false(any("Stripped %s=" % key in m for m in logs),
+                 "%s: logs=%r" % (key, logs))
+  cmd, logs = _build_with_files(CB, CC, files, RMAP, strategy={1.5: True})
+  assert_true(cmd is None, "non-text key: got: %r" % (cmd,))
+
+
 def _build_with_files(CommandBuilder, CommandContext, files, rmap,
                       input_mtz_has_rfree=None, lock_available=True,
-                      strategy=None, inspection=None, recovery=None):
+                      strategy=None, inspection=None, recovery=None,
+                      rfree_mtz=LOCK):
   """Run build() with _select_files replaced so that the slots hold exactly
   `files` (the way to put a list or two aliases in the slots).
   lock_available=False: the builder is told that the locked file is not
   available.  strategy: settings as the LLM gives them.  inspection: the
   MTZ inspection in the context (of the file first selected).  recovery:
-  the recovery_strategies of the session."""
+  the recovery_strategies of the session.  rfree_mtz: the locked file, or
+  None for no lock."""
   builder = CommandBuilder()
   builder._select_files = lambda program, available, context: dict(files)
   if not lock_available:
     builder._file_is_available = lambda path: path != LOCK
-  state = {"session_info": {"experiment_type": "xray", "rfree_mtz": LOCK,
+  state = {"session_info": {"experiment_type": "xray", "rfree_mtz": rfree_mtz,
                             "mtz_rfree_map": rmap,
                             "input_mtz_has_rfree": input_mtz_has_rfree}}
   if strategy:

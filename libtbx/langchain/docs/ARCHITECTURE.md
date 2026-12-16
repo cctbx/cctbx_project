@@ -7002,9 +7002,14 @@ The last rule (v120.1) restores the robust pre-fix first-refinement default:
 when nothing is locked and we cannot prove flags exist, generate.  We **strip
 only on positive evidence**, which is what prevents the overwrite; we never omit
 generate on an unlocked refine, which is what keeps the MR workflow running even
-if the LLM forgets the flag.  BUILD log lines: `BUILD: Stripped
-generate_rfree_flags (…)` on the strip path, and `BUILD: First refinement - will
-generate R-free flags (…)` on the generate path.
+if the LLM forgets the flag.  The strip also takes out the request written as
+a PHIL path (`xray_data.r_free_flags.generate` and the other spellings that
+`ProgramRegistry.strategy_flag_for_dotted_key`, the rule `build_command`
+uses, matches to the flag).  BUILD log lines:
+`BUILD: Stripped generate_rfree_flags (…)` or, with the key as it was
+written, `BUILD: Stripped <key>=<value> (…)` on the strip path, and
+`BUILD: First refinement - will generate R-free flags (…)` on the generate
+path.
 
 **Plumbing & protocol.**  Both fields travel the shared transport
 (`build_session_state` → `build_request_v2` whitelist → `run_ai_agent`
@@ -7039,7 +7044,8 @@ LLM-strip, the per-file map cases, map-overrides-scalar, the AIAgent_35 MR
 regression, the undetermined-unlocked-generates default, and a parity assertion
 that the guard performs no file reads) and
 `tests/tst_input_mtz_has_rfree_plumbing.py` (the scalar True/False/None plus the
-`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact).
+`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact);
+the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`.
 
 ### Resolution kinds (v119.H17, extended v120)
 
