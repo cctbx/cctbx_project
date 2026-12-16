@@ -9,3 +9,5 @@ envlm = env.Clone(
 )
 env.Program(target="tst",
             source="tst.cpp")
+env.Program(target="tst_multiple_superposition",
+            source="tst_multiple_superposition.cpp")

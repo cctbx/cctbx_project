@@ -25,6 +25,7 @@ tst_list = [
   "$D/math/tests/tst_gaussian_fit_1d_analytical.py",
   "$D/math/tests/tst_cubic_equation.py",
   "$B/math/tests/tst",
+  "$B/math/tests/tst_multiple_superposition",
   "$B/matrix/tests/tst_givens",
   "$B/matrix/tests/tst_eigensystem_qr",
   "$B/matrix/tests/tst_householder",
