@@ -90,6 +90,20 @@ def test_a_file_has_flags_when_refine_accepts_them():
     f_wider_no_sigmas = wider.array(
         data=flex.random_double(wider.size()) * 100 + 1
         ).set_observation_type_xray_amplitude()
+    anomalous_wider = miller.build_set(symmetry, anomalous_flag=True,
+                                       d_min=2.49)
+    f_anomalous_wider = anomalous_wider.array(
+        data=flex.random_double(anomalous_wider.size()) * 100 + 1,
+        sigmas=flex.double(anomalous_wider.size(), 1.)
+        ).set_observation_type_xray_amplitude()
+    i_anomalous_wider = anomalous_wider.array(
+        data=flex.random_double(anomalous_wider.size()) * 1000 + 1,
+        sigmas=flex.double(anomalous_wider.size(), 5.)
+        ).set_observation_type_xray_intensity()
+    i_wider = wider.array(
+        data=flex.random_double(wider.size()) * 1000 + 1,
+        sigmas=flex.double(wider.size(), 5.)
+        ).set_observation_type_xray_intensity()
     f_no_sigmas = indices.array(
         data=flex.random_double(n) * 100 + 1
         ).set_observation_type_xray_amplitude()
@@ -104,6 +118,11 @@ def test_a_file_has_flags_when_refine_accepts_them():
                       (flags, "FreeR_flag")], "FreeR_flag"),
         ("anomalous", [(f_anomalous, "F"), (flags_anomalous, "FreeR_flag")],
          "FreeR_flag(+),FreeR_flag(-)"),
+        # merged and anomalous data that suit equally (as Scala or
+        # Aimless write them): phenix.refine stops without labels
+        # whatever the flags, and takes the flags with either array
+        ("merged_and_anomalous", [(f_obs, "F"), (f_anomalous, "FA"),
+                                  (flags, "FreeR_flag")], "FreeR_flag"),
         # flags that cover one of two data arrays only: phenix.refine
         # stops when it is run on the other
         ("for_one_array", [(f_no_sigmas, "FA"), (f_wider, "FB"),
@@ -112,15 +131,34 @@ def test_a_file_has_flags_when_refine_accepts_them():
         # (it can be named by its labels)
         ("for_the_chosen_array", [(f_obs, "FA"), (f_wider_no_sigmas, "FB"),
                                   (flags, "FreeR_flag")], None),
+        # flags that cover the amplitudes but not the intensities
+        ("for_the_amplitudes", [(f_obs, "FOBS"), (i_wider, "IMEAN"),
+                                (flags, "FreeR_flag")], None),
+        # and for each other kind of data array
+        ("for_the_intensities", [(f_wider, "FOBS"), (i_obs, "IMEAN"),
+                                 (flags, "FreeR_flag")], None),
+        ("for_the_merged_data", [(f_obs, "FOBS"), (f_anomalous_wider, "FA"),
+                                 (flags, "FreeR_flag")], None),
+        ("for_the_merged_amplitudes", [(f_obs, "FOBS"),
+                                       (i_anomalous_wider, "IA"),
+                                       (flags, "FreeR_flag")], None),
+        # data for the working reflections only: nothing to test with
+        ("only_work_data", [(f_obs.select(flags.data() != 0), "F"),
+                            (flags, "FreeR_flag")], None),
         # data for the test reflections only: nothing to refine against
         ("only_test_data", [(f_obs.select(flags.data() == 0), "F"),
                             (flags, "FreeR_flag")], None),
-        # named like flags, but phenix.refine stops on each of these
+        # no column named like flags
         ("none", [(f_obs, "FOBS")], None),
+        # named like flags, but phenix.refine stops on each of these
         ("one_value", [(f_obs, "FOBS"), (one_value, "FreeR_flag")], None),
         ("for_some", [(f_obs, "FOBS"), (for_some, "FreeR_flag")], None),
         ("two_flags", [(f_obs, "FOBS"), (flags, "FreeR_flag"),
                        (other_flags, "R-free-flags")], None),
+        # phenix.refine takes good flags in another column (not named
+        # like flags): the column named like flags is not reported
+        ("takes_another", [(f_obs, "FOBS"), (one_value, "FreeR_flag"),
+                           (flags, "TEST")], None),
         # flags without data
         ("no_data", [(flags, "FreeR_flag")], None)]
     folder = tempfile.mkdtemp()
@@ -138,8 +176,59 @@ def test_a_file_has_flags_when_refine_accepts_them():
             assert not [d for d in data if "free" in d.lower()
                         or d == "TEST"], (name, found)
             assert found["is_multi_array"] == (
-                name in ("two_data", "for_one_array",
-                         "for_the_chosen_array")), (name, found)
+                name in ("two_data", "merged_and_anomalous",
+                         "for_one_array", "for_the_chosen_array",
+                         "for_the_amplitudes", "for_the_intensities",
+                         "for_the_merged_data",
+                         "for_the_merged_amplitudes")), (
+                name, found)
+        # the answer for a file is kept (and is the caller's to change)
+        # until the file changes
+        path = os.path.join(folder, "kept.mtz")
+        _write_mtz(path, [(f_obs, "FOBS"), (flags, "FreeR_flag")])
+        found = inspect_mtz(path)
+        found["rfree_label"] = None
+        found["merged_amplitudes"].append("X")
+        import agent.mtz_inspector as inspector
+        read = inspector._inspect_mtz_file
+        inspector._inspect_mtz_file = None   # not read again
+        try:
+            again = inspect_mtz(path)
+        finally:
+            inspector._inspect_mtz_file = read
+        assert again["rfree_label"] == "FreeR_flag", again
+        assert again["merged_amplitudes"] == ["FOBS,SIGFOBS"], again
+        # read again when the path, the size or the time of change
+        # differs (each alone)
+        reads = []
+        def counted(mtz_path):
+            reads.append(mtz_path)
+            return read(mtz_path)
+        inspector._inspect_mtz_file = counted
+        try:
+            stat = os.stat(path)
+            times = (stat.st_atime_ns, stat.st_mtime_ns)
+            copy = os.path.join(folder, "kept_copy.mtz")
+            shutil.copyfile(path, copy)
+            os.utime(copy, ns=times)
+            assert inspect_mtz(copy)["rfree_label"] == "FreeR_flag"
+            assert reads == [copy], reads
+            os.utime(path, ns=(times[0], times[1] + 10**10))
+            assert inspect_mtz(path)["rfree_label"] == "FreeR_flag"
+            assert reads == [copy, path], reads
+            _write_mtz(path, [(f_obs, "FOBS")])
+            os.utime(path, ns=(times[0], times[1] + 10**10))
+            assert os.path.getsize(path) != stat.st_size
+            assert inspect_mtz(path)["rfree_label"] is None
+            assert reads == [copy, path, path], reads
+            # a file that could not be read is tried again
+            inspector._inspect_mtz_file = lambda mtz_path: None
+            assert inspect_mtz(copy) is not None   # kept
+            os.utime(copy, ns=(times[0], times[1] + 2 * 10**10))
+            assert inspect_mtz(copy) is None
+        finally:
+            inspector._inspect_mtz_file = read
+        assert inspect_mtz(copy)["rfree_label"] == "FreeR_flag"
         # not a reflection file, no file: as before
         path = os.path.join(folder, "text.mtz")
         with open(path, "w", encoding="utf-8") as f:
@@ -162,13 +251,13 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
                 planned=False, set_version=True, same_name=False):
     """The words of the command of the first refinement after molecular
     replacement, or (later) of the one after it, when
-    refine_001_data.mtz is locked.  failed: the result text of a
+    refine_001_data.mtz is locked.  failed: the result texts of
     refinements that were tried before and failed.  planned: the plan
     asks for new flags (BUILD only).  set_version: the client is of the
     current protocol version (else facts says which).  same_name: a
     second file called data.mtz is among the files, in another folder."""
     from agent import graph_nodes as gn
-    folder = tempfile.mkdtemp()
+    folder = tempfile.mkdtemp(prefix="rfree first ")
     saved = gn.USE_RULES_SELECTOR
     try:
         gn.set_rules_only_mode(True)
@@ -239,11 +328,17 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
             state = gn.fallback(state)
         command = state.get("command") or ""
         assert command.startswith("phenix.refine "), (step, command)
+        # the words of the command (the folder may have spaces in its
+        # name, and a path with spaces is quoted)
+        words = [word.strip("'\"") for word in
+                 command.replace(folder, "FOLDER").split()]
+        def word(path):
+            return path.replace(folder, "FOLDER")
         if not same_name:
-            assert files[4 if later else 0] in command.split(), command
+            assert word(files[4 if later else 0]) in words, command
         if later:
-            assert files[0] not in command.split(), command
-        return command.split()
+            assert word(files[0]) not in words, command
+        return words
     finally:
         gn.set_rules_only_mode(saved)
         shutil.rmtree(folder, ignore_errors=True)
@@ -296,7 +391,8 @@ def test_flags_are_generated_when_the_file_has_none_or_is_not_known():
 
 def test_a_locked_file_decides():
     """After the first refinement the locked file is refined and no flags
-    are made, whatever the client's facts say."""
+    are made, whatever the client's facts say.  (A guard: this held
+    before the change too, and the map must not alter it.)"""
     for step in ("build", "fallback"):
         for facts in ({},
                       {"input_mtz_has_rfree": True},
@@ -403,6 +499,28 @@ def test_an_older_client_gets_the_command_it_got_before():
             assert GENERATE not in command, (step, version, command)
 
 
+def test_the_map_helper():
+    """_rfree_map_for_builder itself: no map once a file is locked, and
+    the map after a phenix.refine run that succeeded (only a failed run
+    can make it unused)."""
+    from agent.graph_nodes import _rfree_map_for_builder
+    the_map = {"data.mtz": True}
+    info = {"client_protocol_version": contract.CURRENT_PROTOCOL_VERSION,
+            "mtz_rfree_map": the_map}
+    assert _rfree_map_for_builder(info, [], ["/a/data.mtz"]) == the_map
+    locked = dict(info)
+    locked["rfree_mtz"] = "/a/refine_001_data.mtz"
+    assert _rfree_map_for_builder(locked, [], ["/a/data.mtz"]) is None
+    done = [{"program": "phenix.refine",
+             "command": "phenix.refine m.pdb data.mtz",
+             "result": "SUCCESS: R-work=0.30 R-free=0.34"}]
+    assert _rfree_map_for_builder(info, done, ["/a/data.mtz"]) == the_map
+    failed = [{"program": "phenix.refine",
+               "command": "phenix.refine m.pdb data.mtz",
+               "result": _NO_FLAGS}]
+    assert _rfree_map_for_builder(info, failed, ["/a/data.mtz"]) is None
+
+
 def run_all_tests():
     try:
         import yaml  # noqa: F401 (the agent's rules come from YAML)
@@ -422,6 +540,7 @@ def run_all_tests():
     test_flags_are_generated_after_refine_found_none()
     test_a_request_for_new_flags_is_kept_until_a_file_is_locked()
     test_an_older_client_gets_the_command_it_got_before()
+    test_the_map_helper()
 
 
 if __name__ == "__main__":

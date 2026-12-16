@@ -2863,7 +2863,8 @@ class CommandBuilder:
       #
       # The decision keys off the selected data file and the tri-state probe:
       #   it is the locked rfree_mtz  -> strip   (flags locked from output)
-      #   state is True               -> strip   (positive evidence flags in file)
+      #   state is True               -> strip   (positive evidence flags in file),
+      #     unless the user asked for new flags and nothing is locked
       #   state is False              -> generate (positive evidence: no flags)
       #   state is None (UNDETERMINED) and nothing locked -> GENERATE
       #     This is the safe default for an unlocked (first) refinement: when we
@@ -2922,7 +2923,8 @@ class CommandBuilder:
       # before the per-file map reached this decision.
       _asked = False
       if not context.rfree_mtz and isinstance(context.directives, dict):
-        # the program's own settings come before "default", as above
+        # the program's own settings come before "default", as in
+        # _build_strategy
         for _name in ("phenix.refine", "default"):
           _settings = (context.directives.get("program_settings") or {}
                        ).get(_name)

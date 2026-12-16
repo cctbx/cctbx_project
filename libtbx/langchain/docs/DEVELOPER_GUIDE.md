@@ -3636,8 +3636,9 @@ Defined in `agent/contract.py`:
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `CURRENT_PROTOCOL_VERSION` | `9` | What the latest client sends |
+| `CURRENT_PROTOCOL_VERSION` | `11` | What the latest client sends |
 | `MIN_SUPPORTED_PROTOCOL_VERSION` | `1` | Oldest client the server accepts |
+| `RFREE_FACTS_CHECKED_FROM_VERSION` | `11` | First client whose R-free facts say that phenix.refine accepts the flags; the graph gives `mtz_rfree_map` to the builder only for such a client |
 
 The client imports `CURRENT_PROTOCOL_VERSION` from contract.py via `_get_protocol_version()` in `ai_agent.py`, so bumping the constant updates the value the client *reports* automatically.
 
@@ -5714,11 +5715,12 @@ result once, and ships a tri-state fact `input_mtz_has_rfree`
 `CommandBuilder._input_mtz_rfree_state(files, context)` reads, in order: the client
 fact (authoritative, works server-side); `context.mtz_inspection` positive-only; and
 `inspect_mtz` of the selected data MTZ **only when `files_local`** (so a server read
-can't masquerade as a confident False).  The decision is three-valued: generate only
-when state is `False`; strip/suppress when `rfree_mtz` is locked, state is `True`, or
-state is `None` (undetermined → conservative, since silently overwriting a test set
-is worse than a recoverable `rfree_flags_missing` error).  Field registered in
-`contract.py` (v7).  Pinned by `tst_rfree_generate_guard.py` and
+can't masquerade as a confident False).  This was later changed: since v120.1 an
+undetermined state with nothing locked generates, since v120.2 the per-file
+`mtz_rfree_map` is read first, and from protocol 11
+(`RFREE_FACTS_CHECKED_FROM_VERSION`) the graph gives that map to the builder and
+an entry means phenix.refine accepts the file's flags.  The current rules are in
+ARCHITECTURE.md ("R-free generate guard").  Field registered in `contract.py` (v7).  Pinned by `tst_rfree_generate_guard.py` and
 `tst_input_mtz_has_rfree_plumbing.py`.
 
 ---

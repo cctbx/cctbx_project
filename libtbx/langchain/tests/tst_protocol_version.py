@@ -81,7 +81,7 @@ def test_min_supported_at_least_one():
 
 
 def test_current_protocol_version_is_11():
-    """v121 bumped CURRENT to 9.
+    """v121 bumped CURRENT to 9; it is now 11.
 
     Change-detector: this documents the current protocol version as a
     conscious decision.  v116.10 Phase 2 set it to 5; v120 bumped it to 6

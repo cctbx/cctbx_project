@@ -193,15 +193,17 @@ def _rfree_map_for_builder(session_info, history, available_files=None):
         client_version = 1
     if client_version < RFREE_FACTS_CHECKED_FROM_VERSION:
         return None
-    from libtbx.langchain.agent.error_analyzer import detect_error_type
+    from libtbx.langchain.agent.error_analyzer import get_analyzer
     from libtbx.langchain.agent.workflow_state import _is_failed_result
     for entry in history or []:
         if not isinstance(entry, dict) or \
                 entry.get("program") != "phenix.refine":
             continue
         result = str(entry.get("result") or "")
-        if _is_failed_result(result) and detect_error_type(result) in (
-                "rfree_flags_missing", None):
+        # (the error's key in knowledge/recoverable_errors.yaml, or None)
+        if _is_failed_result(result) and \
+                get_analyzer()._detect_error_type(result) in (
+                    "rfree_flags_missing", None):
             return None
     rfree_map = session_info.get("mtz_rfree_map")
     if not isinstance(rfree_map, dict):

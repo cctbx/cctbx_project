@@ -6963,7 +6963,8 @@ file paths (`files_local=False`), so the build cannot inspect the data MTZ itsel
 without breaking server/local parity.  Instead `ai_agent.py` inspects every local
 MTZ it can see each cycle — original inputs **and** intermediate outputs like
 `PHASER.1.mtz` — via `mtz_inspector.inspect_mtz` (which opens the file with
-iotbx and reports the R-free column), and ships a per-file map
+iotbx and reports the R-free column that phenix.refine accepts; its answer for
+a file is kept while the file is unchanged), and ships a per-file map
 `mtz_rfree_map = {basename: bool}` in `session_info`.  (A scalar
 `input_mtz_has_rfree`, computed from the original input only, is also shipped as a
 fallback; it predates the map and is insufficient on its own because the refined
@@ -6985,7 +6986,8 @@ The generate decision (F1, v120.3) keys on the **selected file's** tri-state, wi
 the lock only as the undetermined fallback — it no longer strips merely because a
 lock exists:
 
-- `state is True` → **strip** (positive evidence the selected file has flags);
+- `state is True` → **strip** (positive evidence the selected file has flags),
+  unless the user asked for new flags and nothing is locked (below);
 - `state is None` (undetermined) **and `rfree_mtz` locked** → **strip** (fallback:
   assume the locked dataset's flags; note F2 reconciliation normally resets the
   slot to the lock first, so the selected file usually *is* the flagged lock);
@@ -6997,8 +6999,8 @@ when nothing is locked and we cannot prove flags exist, generate.  We **strip
 only on positive evidence**, which is what prevents the overwrite; without that
 evidence we never omit generate on an unlocked refine, which is what keeps the MR
 workflow running even if the LLM forgets the flag.  Two cases generate in spite
-of a true entry while nothing is locked: the user's own `generate_rfree_flags`
-setting in the directives (for phenix.refine, else under `default`), and a
+of a true entry while nothing is locked: a `generate_rfree_flags` setting of
+true in the directives (under phenix.refine, else under `default`), and a
 session in which phenix.refine has stopped with `rfree_flags_missing` or has
 failed in a way `recoverable_errors.yaml` does not know (see Plumbing below).  BUILD log lines: `BUILD: Stripped
 generate_rfree_flags (…)` on the strip path, and `BUILD: First refinement - will
@@ -7009,8 +7011,9 @@ generate R-free flags (…)` on the generate path.
 map-back), each with an explicit `is not None` guard so a confirmed-`False`
 scalar and an empty map are not dropped.  The live build path
 (`graph_nodes._build_with_new_builder`, `USE_NEW_COMMAND_BUILDER=True`)
-constructs `CommandContext` directly.  Its BUILD and fallback constructors (not
-the one for a prerequisite program) get `mtz_rfree_map` from
+constructs `CommandContext` directly.  The BUILD constructor (in
+`_build_with_new_builder`, not the one for a prerequisite program) and the
+fallback constructor (in `_fallback_with_new_builder`) get `mtz_rfree_map` from
 `graph_nodes._rfree_map_for_builder`, which passes it only while no `rfree_mtz`
 is locked (after that the lock decides, as the rules above say for an
 undetermined file), the client's protocol version is at least
@@ -7024,7 +7027,7 @@ the routine phenix.refine reads data and flags with
 default parameters, for each data array of the file) accepts that
 column as the file's flags; an older client reports a column that is named like flags, which
 phenix.refine may not accept (one value only, flags missing for some
-reflections, two arrays), so its map is not used and it gets the command it
+reflections, two columns of flags), so its map is not used and it gets the command it
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives is kept while nothing is
@@ -7055,7 +7058,9 @@ LLM-strip, the per-file map cases, map-overrides-scalar, the AIAgent_35 MR
 regression, the undetermined-unlocked-generates default, and a parity assertion
 that the guard performs no file reads) and
 `tests/tst_input_mtz_has_rfree_plumbing.py` (the scalar True/False/None plus the
-`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact).
+`mtz_rfree_map` wire round-trip, proving `False` and the map survive intact),
+and `tests/tst_rfree_first_refine.py` (the client's answer for a file, the map
+reaching the builder, the lock, failures, the user's request, older clients).
 
 ### Resolution kinds (v119.H17, extended v120)
 

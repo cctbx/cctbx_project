@@ -215,7 +215,10 @@ SESSION_INFO_FIELDS = [
     ("mtz_rfree_map", None, 8,
      "Dict {mtz_basename: bool} giving, for every LOCAL MTZ the client could "
      "inspect (original inputs AND intermediate outputs like PHASER.1.mtz), "
-     "whether it contains an R-free flag array.  Extracted CLIENT-side by "
+     "whether it contains an R-free flag array (from version 11, "
+     "RFREE_FACTS_CHECKED_FROM_VERSION: flags that phenix.refine accepts; "
+     "the graph gives the map to the builder only for such clients).  "
+     "Extracted CLIENT-side by "
      "ai_agent.py each cycle (the server cannot read client paths, so this is "
      "how server and local builds stay identical).  command_builder's R-free "
      "guard looks up the SELECTED data MTZ's basename here for a per-file, "
