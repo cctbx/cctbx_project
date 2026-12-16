@@ -166,11 +166,6 @@ def build_session_state(session_info, session_resolution=None):
         _capabilities = session_info.get("client_capabilities")
         if _capabilities and isinstance(_capabilities, (list, tuple)):
             session_state["client_capabilities"] = list(_capabilities)
-        # v10: the user's own advice, for the MR program choice
-        # (agent/mr_routing.py).  Copied again in run_ai_agent.py.
-        if session_info.get("raw_user_advice"):
-            session_state["raw_user_advice"] = str(
-                session_info["raw_user_advice"])
 
         # Thinking agent (v113): accumulated scientific understanding
         if session_info.get("strategy_memory"):

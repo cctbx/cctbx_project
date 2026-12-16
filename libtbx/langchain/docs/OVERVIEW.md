@@ -1207,7 +1207,7 @@ xray:
             - not_done: predict_full  # Don't re-run after full workflow completes
         - program: phenix.phaser
           conditions:
-            - has: search_model
+            - has: model_for_mr
             - not_done: mr  # MR should only run once
         - program: phenix.voyager.picard   # one of the two is kept
           conditions:                      # (agent/mr_routing.py)

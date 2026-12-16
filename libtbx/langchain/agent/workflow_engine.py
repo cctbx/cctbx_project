@@ -129,8 +129,7 @@ class WorkflowEngine:
             "has_processed_model": bool(files.get("processed_predicted")) or history_info.get("process_predicted_done", False),
             "has_placed_model": self._has_placed_model(
                 files, history_info, directives,
-                user_wants_ligandfit=_early_wants_ligandfit,
-                session_info=session_info),
+                user_wants_ligandfit=_early_wants_ligandfit),
             # Placement confirmed by history/files only — does NOT reflect the
             # model_is_placed directive.  Used by Tier 1 routing and S1 short-circuit
             # so that a mis-set directive cannot suppress a real cell-mismatch signal.
@@ -299,13 +298,11 @@ class WorkflowEngine:
             if skip_programs:
                 # get_program_done_flag_map already imported above
                 program_to_done_flag = get_program_done_flag_map()
-                # MR programs: skipping one MR program skips MR only when
-                # it is the one routing would run (mr_routing.mr_program;
-                # skipping picard routes to Phaser).  Otherwise its done
-                # flag is not set, so the other MR program stays offered.
-                # A skip of Phaser in a request for experimental phasing
-                # without MR-SAD skips MR, unless picard is the explicit
-                # program or preferred (mr_routing.phaser_skip_ends_mr).
+                # MR programs: a skip of picard routes to Phaser
+                # (mr_routing.mr_program) and its done flag is not set,
+                # so Phaser stays offered.  A skip of Phaser skips MR,
+                # as before picard, unless picard is the explicit program
+                # or preferred (mr_routing.phaser_skip_ends_mr).
                 _mr_skip_ignored = set()
                 try:
                     try:
@@ -318,10 +315,6 @@ class WorkflowEngine:
                         "explicit_program": (session_info or {}).get(
                             "explicit_program"),
                         "directives": directives,
-                        "user_advice": (session_info or {}).get(
-                            "user_advice") or "",
-                        "raw_user_advice": (session_info or {}).get(
-                            "raw_user_advice") or "",
                     }
                     _routed = _mrr.mr_program(_mr_info)
                     _mr_skip_ignored = set(
@@ -410,27 +403,7 @@ class WorkflowEngine:
                 "user_advice", "")
         ).lower()
         if _raw_advice and not _user_asserts_placed:
-            # Phrases naming an MR result already obtained ("refine the
-            # molecular replacement solution") are removed before the MR
-            # words are looked for; picard and voyager are MR words.
-            # Constraints that ask for MR first also block the inference,
-            # as in plan_generator._build_context.  These three rules
-            # apply to a client that can run picard; advice from any
-            # other client is read as before.
-            try:
-                from libtbx.langchain.agent.placement_checker import (
-                    remove_existing_mr_results, mr_program_words,
-                    constraints_ask_for_mr)
-                from libtbx.langchain.agent import mr_routing as _mrr
-            except ImportError:
-                from agent.placement_checker import (
-                    remove_existing_mr_results, mr_program_words,
-                    constraints_ask_for_mr)
-                from agent import mr_routing as _mrr
-            _picard_rules = _mrr.client_supports_picard(session_info)
-            _advice_for_mr = remove_existing_mr_results(
-                _raw_advice, _picard_rules)
-            _mr_kw = mr_program_words(_picard_rules) + (
+            _mr_kw = (
                 "molecular replacement", "phaser",
                 "solve", "mr ", "autosol", "predict",
                 "sad ", "sad,", "mad ", "mad,",
@@ -453,11 +426,9 @@ class WorkflowEngine:
                 "just refine", "only refine",
                 "further refine", "continue refin",
             )
-            _advice_says_mr = (
-                any(kw in _advice_for_mr for kw in _mr_kw)
-                or (_picard_rules and constraints_ask_for_mr(
-                    (directives or {}).get("constraints"),
-                    rebuild_words=False)))
+            _advice_says_mr = any(
+                kw in _raw_advice for kw in _mr_kw
+            )
             _advice_says_placed = any(
                 kw in _raw_advice
                 for kw in _placed_kw
@@ -732,8 +703,7 @@ class WorkflowEngine:
 
     def _has_placed_model(self, files, history_info,
                           directives=None,
-                          user_wants_ligandfit=False,
-                          session_info=None):
+                          user_wants_ligandfit=False):
         """
         Check if model is placed (after MR/building) or is ready-to-refine.
 
@@ -764,19 +734,16 @@ class WorkflowEngine:
             # current state — e.g. "do MR then refine".  In that case, do NOT
             # infer placement from refinement keywords alone.
             constraints = directives.get("constraints", [])
-            # The picard rules of constraints_ask_for_mr apply to a client
-            # that can run picard (mr_routing.client_supports_picard).
-            try:
-                from libtbx.langchain.agent.placement_checker import (
-                    constraints_ask_for_mr)
-                from libtbx.langchain.agent import mr_routing as _mrr
-            except ImportError:
-                from agent.placement_checker import (
-                    constraints_ask_for_mr)
-                from agent import mr_routing as _mrr
-            if not constraints_ask_for_mr(
-                    constraints,
-                    _mrr.client_supports_picard(session_info)):
+            _mr_keywords = [
+                "molecular replacement", "phaser", " mr ", "autobuild",
+                "place the model", "molecular_replacement",
+            ]
+            _wants_mr_first = any(
+                any(kw in (c.lower() if isinstance(c, str) else "")
+                    for kw in _mr_keywords)
+                for c in constraints
+            )
+            if not _wants_mr_first:
                 placement_keywords = [
                     "refine", "refinement", "ligandfit", "fit ligand",
                     "fit a ligand", "polder", "validate", "molprobity",

@@ -1419,7 +1419,7 @@ class AgentSession:
             self.data["rfree_mtz"] = path
             cycle["rfree_mtz_locked"] = path
             # (put back when this cycle is removed:
-            # session_tools.remove_last_cycles)
+            # session_tools.remove_last_cycles, cleanup_failed_cycles)
             cycle["rfree_mtz_replaced"] = locked
             if named_in_command(locked):
                 reason = "the same data and flags, in the space group of " \
@@ -2365,11 +2365,24 @@ class AgentSession:
         original_count = len(self.data["cycles"])
 
         # Keep only cycles that have both a command and a successful result
-        self.data["cycles"] = [
+        kept = [
             c for c in self.data["cycles"]
             if c.get("program") not in ("CRASH", "")
             and c.get("result", "").startswith("SUCCESS")
         ]
+        # An R-free lock that a removed cycle moved to the data it wrote
+        # (_adopt_rewritten_data) goes back to the file it replaced, last
+        # cycle first, as in session_tools.remove_last_cycles.
+        lock_put_back = False
+        for cycle in reversed(self.data["cycles"]):
+            if any(cycle is c for c in kept):
+                continue
+            replaced = cycle.get("rfree_mtz_replaced")
+            if replaced and \
+                    self.data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
+                self.data["rfree_mtz"] = replaced
+                lock_put_back = True
+        self.data["cycles"] = kept
 
         # Renumber remaining cycles
         for i, cycle in enumerate(self.data["cycles"]):
@@ -2378,6 +2391,9 @@ class AgentSession:
         removed = original_count - len(self.data["cycles"])
         if removed > 0:
             print(f"Cleaned up {removed} failed/incomplete cycles from previous session")
+            if lock_put_back:
+                # the best files without the removed cycle's files
+                self._rebuild_best_files_from_cycles()
             self.save()
 
         return removed

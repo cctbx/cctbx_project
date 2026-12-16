@@ -11,9 +11,8 @@ component itself, handles tNCS and space-group alternatives, and
 screens its own solutions.
 
 The phenix half of the change is needed for this to take effect: the
-client declares the capability and sends the user's advice, and the
-server's request handler (phenix `phenix_ai/run_ai_agent.py`) hands
-both fields on.  It is merged after this change; until then every
+client declares the capability, and the server's request handler
+(phenix `phenix_ai/run_ai_agent.py`) hands the field on.  It is merged after this change; until then every
 client gets Phaser and one sequence file, as before.
 
 ### Routing (server)
@@ -22,49 +21,29 @@ client gets Phaser and one sequence file, as before.
   A client that stages and reads picard declares `"voyager_mr"`.  The
   protocol version cannot gate this: a client may be newer than the
   server's protocol and still lack the code.
-- Protocol v10 also adds `raw_user_advice` (str, default `""`): the
-  user's advice before the LLM rewrites it.  The choice between Phaser
-  and picard is read from it (`mr_routing.routing_advice`), and the
-  client's explicit-request check reads it too: the rewrite may name
-  phenix.phaser only as an example ("for example with phenix.phaser"),
-  which made a live run use Phaser.  The client sends only the user's
-  own advice (`project_advice`): a README found in the input folder
-  describes a tutorial's method, often written for Phaser, and is not a
-  choice.  For a client that declares `voyager_mr` nothing else is read
-  (no advice of the user's leaves the choice open); for any other client
-  the MR program is Phaser and no advice is read.  Known limit: the LLM's
-  directive extraction reads a README too, and a Phaser it puts in
-  `prefer_programs` from a README's account of the method is still
-  honoured.
 - `agent/mr_routing.py` keeps at most one of picard and Phaser in every
   program list (a list with neither stays as it is).  It is applied at the end of PERCEIVE (after workflow,
   directive, explicit-program and plan-stage injection), to a
   directive's `after_program`, and again in BUILD on the chosen
   program.  Phaser is kept when the client lacks the capability, when
-  the user asks for Phaser (explicit program, `prefer_programs` that
-  names Phaser and not picard, advice that chooses Phaser) or skips
-  picard, or when `routing_enabled` in picard's `programs.yaml` entry
-  (the rollback switch) is false or missing.  Advice chooses Phaser
-  with a choosing word before the name ("use", "run", "with", "using",
-  ...; the `chosen_phaser` pattern of `mr_routing._patterns`) or with
-  the name alone; a mention such as "Phaser is too slow" chooses
-  nothing.  A setting given only for Phaser (one picard does not take)
-  also asks for Phaser, unless the user named picard (explicit program,
-  `prefer_programs` that names picard and not Phaser, or picard chosen
-  in the advice): then picard runs and settings it does not take are
-  left out of its command (`strict_strategy_flags`).  A
-  `prefer_programs` that names both is no choice (see "Choice between
-  the MR programs" below).
-- Old clients send no capabilities and get Phaser, as before.  Their
-  advice and constraints are also read as before
-  (`mr_routing.client_supports_picard`): the picard rules below
-  (picard and Voyager as MR words, phrases naming an MR result already
-  obtained) apply in the workflow engine and in the plan generator
-  (`generate_plan(client_capabilities=...)`, which the phenix client
-  passes) only to a client that declared `voyager_mr`.  The directive
-  extraction is the same for every client.  It has no rule for picard
-  (see "Choice between the MR programs"); it knows only the name
-  phenix.voyager.picard, and it moves picard's settings to Phaser's.
+  the user asks for Phaser (the explicit program, which the client
+  sets, or `prefer_programs` that names Phaser and not picard) or the
+  directives skip picard, or when `routing_enabled` in picard's
+  `programs.yaml` entry (the rollback switch) is false or missing.  A
+  setting given only for Phaser (one picard does not take) also asks
+  for Phaser, unless picard is the explicit program or is in
+  `prefer_programs` without Phaser: then picard runs and settings it
+  does not take are left out of its command (`strict_strategy_flags`).
+  A `prefer_programs` that names both is no choice (see "Choice between
+  the MR programs" below).  The server reads no advice text for this
+  choice: it comes from the client's explicit program and from the
+  directives.
+- Old clients send no capabilities and get Phaser, as before.  The
+  advice heuristics of the workflow engine and the plan generator, and
+  the rule-based directive extraction, are unchanged for every client:
+  they have no rule for picard (see "Choice between the MR programs").
+  The extraction knows only the name phenix.voyager.picard, and it
+  moves picard's settings to Phaser's.
 - picard's data file goes with its model.  The output
   `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
   when the model a picard cycle wrote becomes the model in use (chosen
@@ -111,9 +90,12 @@ client gets Phaser and one sequence file, as before.
   not by a command that names a file in a folder called after picard;
   Phaser's exclusion of picard runs is read the same way
   (`exclude_program_markers`).
-- When a picard cycle is removed (`session_tools.remove_last_cycles`),
-  the R-free lock goes back to the file it replaced
-  (`rfree_mtz_replaced` in the cycle record).  When a later cycle is
+- When a picard cycle is removed (`session_tools.remove_last_cycles`,
+  and `AgentSession.cleanup_failed_cycles`, which the client calls when
+  it starts and which removes a cycle saved without its result), the
+  R-free lock goes back to the file it replaced (`rfree_mtz_replaced`
+  in the cycle record); the start-up cleanup then also rebuilds the
+  best files.  When a later cycle is
   removed and the picard cycle stays, the best files saved by the
   removal (`session_tools.rebuild_best_files`) keep picard's data with
   picard's model when both are among the recorded output files of the
@@ -146,8 +128,6 @@ client gets Phaser and one sequence file, as before.
   the session's best files; a request without them is as before.
   An R-free lock is applied after the rule, as before: a locked flag
   file still takes the place of data without confirmed flags.
-- In the MR choice (`advice_choice`) a program name in single quotes
-  ('Phaser') is read as in double quotes.
 - Once the next release's product key is required, every client can run
   picard and the capability gate is to be removed (follow-up).
 
@@ -209,18 +189,17 @@ No solution is a failed step.
   programs, also after an explicit-program or plan injection, for a
   client that declares `voyager_mr`; for any other client the done
   state is handled as before.
-- Skipping one MR program marks it done only if it is the routed one,
-  so skipping picard leaves Phaser available.  Skipping Phaser in a
-  request for experimental phasing without MR-SAD
-  (`use_experimental_phasing`, not `use_mr_sad`) skips MR for every
-  client unless picard is the explicit program or is preferred
-  (`mr_routing.phaser_skip_ends_mr`): "Use experimental phasing, not
-  molecular replacement" runs no MR.
+- Skipping picard leaves Phaser available.  Skipping Phaser
+  (`skip_programs`) skips MR for every client, as before this version,
+  unless picard is the explicit program or is in `prefer_programs`
+  without Phaser (`mr_routing.phaser_skip_ends_mr`): "Use experimental
+  phasing, not molecular replacement" and "do not use Phaser" run no
+  MR.  Skipping both skips MR.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
-  model builds no MR command, where Phaser ran before.  Asking for
-  Phaser by name ("use phaser") runs Phaser with the model.
+  model builds no MR command, where Phaser ran before.  With Phaser
+  as the explicit program or preferred, Phaser runs with the model.
 - A plan stage's strategy is given to every program of the stage, so to
   Phaser and to picard.  A setting the user gave for Phaser now also
   replaces the plan's setting for picard, also when the user's is
@@ -273,13 +252,8 @@ No solution is a failed step.
   is not enough).
 - The same space group with another cell (another setting) is refused.
 
-### Reading the user's MR choice
+### picard in directives
 
-- The user's MR choice is read by one function, `mr_routing.advice_choice`
-  (Phaser, picard or open): preference and replacement wording, rejection
-  of picard alone, quotes and emphasis, negation after the program, and
-  "do not skip X".  Negation reaches a program only through filler words.
-  Free-text wording is not fully covered; the rest is a follow-up.
 - `phenix.voyager.picard` is a valid program name in directives, so
   skip_programs, prefer_programs and after_program from the LLM's
   directive extraction keep it (the rule-based extraction has no rule
@@ -288,94 +262,36 @@ No solution is a failed step.
   either program, a setting only Phaser has keeps Phaser, and a setting
   only picard has (nproc) stays with picard.  A stop after picard
   (`after_program`) with later work asked for is cleared, as for Phaser.
-- The client reads an explicit Phaser request with the same
-  `advice_choice` (a rejected phenix.phaser is not a request).
+- The client reads an explicit request for phenix.phaser from the
+  user's own advice (phenix `ai_agent._detect_explicit_program_request`):
+  the name in the LLM's rewrite alone, or rejected, or beside picard,
+  is no request.
 
-### Choice between the MR programs: plans, advice and chosen files
+### Choice between the MR programs: plans and chosen files
 
 - `prefer_programs` that names both MR programs is no choice between
   them.  A plan's MR stage lists both, and the client merges the list
-  into the directives in expert mode; the user's request for Phaser (in
-  words, or as a Phaser setting picard does not take) is still read.
-- Picard named in the advice ("run picard at 2.5 A", "picard, please")
-  keeps picard, as an explicit or preferred picard does: a setting it
-  does not take is left out of its command.  `advice_choice` returns
-  picard for a choosing word before its name.
-- Phaser named as the MR program without a verb is a request for it:
-  "I prefer phaser", "MR: phaser", "phaser for MR", "molecular
-  replacement (Phaser)", "Phaser, please".  "Phaser is too slow for
-  MR", "we preferred Phaser before" and a sentence about an earlier run
-  ("the previous molecular replacement (Phaser) failed") stay mentions.
-- Two more readings of the advice, used only where the rules above
-  leave the choice open, and only when the phrase begins its sentence
-  with a verb ("try the old phaser") or follows words that ask for the
-  MR step ("please do MR", "solve the structure"), in a sentence with
-  no word of an earlier run, and only in advice that has no question
-  mark and, before the phrase, no word against anything ("not",
-  "never", "no", "without", "avoid", "skip", "rather than", "instead
-  of").  (1) "With
-  phaser, not with picard" and "with Phaser rather than with picard"
-  choose Phaser, and the reverse picard: the rejected name follows the
-  chosen one directly.  (2) A program is chosen with filler words
-  between the choosing word and its name ("do MR with the old Phaser
-  program"; `choice_window_words`, 2, in picard's `advice_routing`),
-  when the other program is not named and the name, or "program"
-  after it, ends the request ("the old Phaser model" is a model).
-- A program name inside a file name is not the program: "use
-  phaser.pdb as the search model" chooses nothing.  A file name ends in
-  one of `file_name_extensions` (picard's `advice_routing`), written as
-  listed or in capitals.
-- Known limits of wording.  A terse account of an earlier run that
-  names Phaser next to "molecular replacement" and has no word of the
-  past ("Molecular replacement (Phaser), no solution found; try the
-  faster method") is read as a request for Phaser, and so is "The
-  previous MR run with Phaser failed".
-  These readings choose Phaser in three kinds of advice that do
-  not ask for it: a request taken back in a later sentence ("Try the
-  old Phaser. Actually, leave the MR program choice to the agent."), an
-  example after "e.g." ("The tutorial says, e.g. run MR with the old
-  Phaser."), and a prohibition worded without a word the agent knows
-  ("Rule out these approaches: 1. Run MR with the old Phaser.").
-  Requests for Phaser in wordings the rules do not know leave the
-  choice open, so a client that runs picard gets picard: "Do MR in
-  Phaser", "MR by phaser", "Please do MR via Phaser", "Phaser only",
-  "Phaser should be used for MR", "phaser is my preferred MR program",
-  "Use the classic MR program (Phaser)".  "Use Phaser" or Phaser as
-  the program always gives Phaser.  A choosing word before "phaser" in
-  the name of an earlier result ("Run autobuild with the phaser
-  model", "Use the Phaser output PHASER.1.pdb") is read as a request
-  for Phaser when MR is still to run.  Phaser named as a fallback or
-  under a condition ("use phaser if picard fails", "use phaser only as
-  a fallback") is read as a request for Phaser.
-- The rule-based reading of advice (`extract_directives_simple`,
-  `intent_classifier`) is as before this version: it has no rule for
-  picard.  "Skip picard" puts nothing in `skip_programs`, "stop after
-  picard" sets no stop, and advice for a ligand fit that names picard
-  ("run picard, then fit the ligand") is read as it was, as a fit into
-  a placed model.  One difference, under the `agent` import path the
-  tests use: the name "phenix.picard" is read like any program's name
-  ("run phenix.picard" is a run of picard and a stop after it).  Under
+  into the directives in expert mode; a request for Phaser (as the
+  explicit program, or as a Phaser setting picard does not take) is
+  still read.
+- No advice text is read for the choice.  The rule-based reading of
+  advice (`extract_directives_simple`, `intent_classifier`) and the
+  advice heuristics of `workflow_engine` and `plan_generator` are as
+  before this version: they have no rule for picard.  Known limits, for
+  a client that runs picard and directives made without an LLM: "use
+  Phaser" and "skip picard" written as plain advice set no directive,
+  so picard runs; "run picard, then refine" with a model is read as it
+  was, as a placed model; "stop after picard" sets no stop.  The LLM's
+  directives (`prefer_programs`, `skip_programs`, `after_program`) and
+  the client's explicit program carry these choices.  A choice read
+  from the user's words is a follow-up.  One difference in the
+  rule-based reading, under the `agent` import path the tests use: the
+  name "phenix.picard" is read like any program's name ("run
+  phenix.picard" is a run of picard and a stop after it).  Under
   `libtbx.langchain`, as the client imports the package, that rule of
   `intent_classifier.py` gives nothing for any program not in its own
-  table, as before this version (an import fault in a file this
-  change does not touch).
-- A rejection of picard is read by the MR choice from the user's own
-  words (`advice_choice`), for a client that runs picard: "skip
-  picard" gives Phaser.  When Phaser is skipped too, by the unchanged
-  Phaser rule ("skip Phaser; skip picard", "skip phaser_voyager": a
-  package name holds the word "phaser"), no MR runs for any client, as
-  before this version (`mr_routing.phaser_skip_ends_mr`,
-  `advice_rejects_picard`), also when picard is rejected after Phaser
-  by the same word ("do not use Phaser or picard").  "Skip Phaser"
-  alone leaves picard to a client that runs it.  Text in quotes that
-  ends as a file name does is a path, in which the names choose
-  nothing ("'picard models/beta.pdb'").
-  Known limits of the rule-based reading, each as before this
-  version: "do not skip Phaser" is read by the Phaser rule as a skip
-  of Phaser (no MR for any client); "do not use picard or Phaser" is
-  no skip, so Phaser runs; "run phasertng" is an MR request by the
-  word "phaser"; a negated rejection of another program ("do not skip
-  AutoBuild") is read as it was.
+  table, as before this version (an import fault in a file this change
+  does not touch).
 - AutoBuild's map slot (`map_file`), which now takes only files that
   carry phases, also takes a file in no category that is named as map
   coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
@@ -400,9 +316,8 @@ No solution is a failed step.
   the one file with the most copies of it holds it.  Two files with the
   same one sequence count as one copy.
 - `client_supports_picard` reads `client_capabilities` only as a list,
-  as `command_builder.capability_list` does; `api_client` and
-  `plan_generator` pass the value on only as received (a dict or a
-  string is no capability).
+  as `command_builder.capability_list` does; `api_client` passes the
+  value on only as received (a dict or a string is no capability).
 - A sequence file with a plain name in the folder of the chosen
   sequence file is added also when the folder's own path is not plain
   (a project folder named with a space or a "+").
@@ -412,20 +327,10 @@ No solution is a failed step.
 ### Parameters
 
 The thresholds and switches named below are parameters; the defaults
-are the values above.  The word lists of the advice reading
-(`placement_checker.MR_RESULT_VERBS`, `MR_RESULT_GAP_STOP_WORDS`,
-`MR_FIRST_CONSTRAINT_WORDS`, `MR_FIRST_REBUILD_WORDS`,
-`MR_PROGRAM_WORDS`, `PICARD_REQUEST_VERBS`, `PICARD_REQUEST_LINKS`,
-`PICARD_REQUEST_NEXT`, `PICARD_REQUEST_NEGATIONS`,
-`PICARD_RESULT_PARTICIPLES`, `PICARD_PAST_WORDS`) are module constants.
+are the values above.
 
 - Agent server (`programs.yaml`, `phenix.voyager.picard`):
-  `routing_enabled`, `advice_routing.negation_window_words` (3),
-  `advice_routing.preference_window_words` (2),
-  `advice_routing.existing_result_window_words` (3),
-  `advice_routing.placed_model_window_words` (2),
-  `advice_routing.choice_window_words` (2) and
-  `advice_routing.file_name_extensions`; for `phenix.autobuild`,
+  `routing_enabled`; for `phenix.autobuild`,
   `input_priorities.map_coeffs.also_listed_patterns`.
 - Client (`ai_analysis.voyager_mr` in `phenix.ai_agent`): model
   selection limits, alignment style, model ranking, minimum chain
@@ -436,44 +341,8 @@ are the values above.  The word lists of the advice reading
   is then tried too), cell tolerances, picard's own refinement (off), and
   the STOPWIZARD check interval.
 
-### Advice reading, picard's models and sequence files
+### picard's models and sequence files
 
-- `plan_generator` read "refine" in any directive constraint as a placed
-  model, so "After molecular replacement, refine the placed model"
-  chose the refine-only plan and MR never ran.  It now uses the workflow
-  engine's MR test, shared as
-  `placement_checker.constraints_ask_for_mr` (which also knows picard and
-  voyager).
-- The MR choice reads the user's own advice (`raw_user_advice`, above).
-- The advice heuristics of `plan_generator` and `workflow_engine` did
-  not count picard or Voyager as MR, so "Run picard, then refine" was
-  read as a placed model.  For a client that runs picard they now add
-  `placement_checker.MR_PROGRAM_WORDS`, where a run of picard is asked
-  for (`placement_checker.picard_requests_only`: the name right after
-  "run", "use", "try", "with", "using", ..., ending the clause or
-  followed by a word such as "then", "first" or "for").  A rejection
-  ("never use picard"), a result ("the model placed by picard", "use
-  the picard model"), an account of earlier work ("I used to run
-  picard", `PICARD_PAST_WORDS`), a file or folder name and a longer
-  word are read
-  as before this version; so is any wording the pattern does not know.
-  The engine's advice check, like the plan generator's, also gives way
-  to constraints that ask for MR first.
-- Rebuilding words ("model rebuilding", in advice an LLM had rewritten
-  in a live test) marked the
-  model as placed even when MR was asked for.  In `plan_generator` MR
-  now comes first when the advice or the constraints ask for it; the
-  rebuilding intent is kept, and refinement or rebuilding words then do
-  not mark the model as placed.
-- Phrases that name an MR result already obtained, right after a verb that
-  acts on it ("Refine the molecular replacement solution", "fit ATP into
-  the Voyager MR solution", "refine the model placed by Phaser"; verbs in
-  `placement_checker.MR_RESULT_VERBS`), are removed before MR words are
-  looked for (`remove_existing_mr_results`), so such requests stay
-  refinement only.  "Find the molecular replacement solution", "after
-  the model is placed by Phaser" and "refine the model after MR
-  placement" (words in `MR_RESULT_GAP_STOP_WORDS` end a match) still ask
-  for MR.
 - Client (phenix `ai_agent._detect_explicit_program_request`): when the
   advice names phenix.phaser but Phaser is not chosen, only picard can be
   the explicit program, so a later step the rewrite names ("refinement
@@ -512,8 +381,8 @@ are the values above.  The word lists of the advice reading
   first is added only if its extension is .fa, .fasta or .seq and it
   reads as sequences: any .dat file is in the "sequence" category, so a
   later .dat file is left out and the client's notes name it).  Two
-  exceptions, described under "Choice between the MR programs: plans,
-  advice and chosen files": a sequence file the user chose is given
+  exceptions, described under "Choice between the MR programs: plans
+  and chosen files": a sequence file the user chose is given
   alone, and a file whose sequences another of the files holds is not
   used.  A client without the capability gets the
   one file it got before, also when the LLM names several.  The registry
@@ -535,11 +404,7 @@ are the values above.  The word lists of the advice reading
 
 ### Tests
 
-`tests/tst_mr_routing.py` (cctbx; run 2's advice and
-directives in `tests/live_mr_run_2026_12_06.json`);
-`tests/tst_plan_generator.py` (MR-then-refine constraints, MR-first advice,
-refinement of an existing MR result); `tests/tst_fix_verification.py`
-(source check follows the new MR-first test);
+`tests/tst_mr_routing.py` (cctbx);
 `tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
 `tests/tst_command_builder.py` (several sequence files); edits for the
 new protocol version, done flag and program in

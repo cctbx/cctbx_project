@@ -60,8 +60,7 @@ def generate_plan(data_characteristics=None,
                   available_files=None,
                   directives=None,
                   structure_model=None,
-                  cycle_number=0,
-                  client_capabilities=None):
+                  cycle_number=0):
   """Generate a StructurePlan for the current session.
 
   Step 1: Build context from available information.
@@ -79,10 +78,6 @@ def generate_plan(data_characteristics=None,
     directives: dict, extracted user directives.
     structure_model: StructureModel or None.
     cycle_number: int, current cycle.
-    client_capabilities: list of str or None, the capabilities the
-      client declares (contract.py); with "voyager_mr" the advice is
-      read with the picard rules (mr_routing.client_supports_picard).
-      None: as for a client that declares nothing.
 
   Returns:
     StructurePlan or None if plan generation fails
@@ -97,7 +92,7 @@ def generate_plan(data_characteristics=None,
     return _generate_plan_inner(
       data_characteristics, user_advice,
       available_files, directives,
-      structure_model, cycle_number, client_capabilities,
+      structure_model, cycle_number,
     )
   except Exception:
     logger.debug(
@@ -109,7 +104,7 @@ def generate_plan(data_characteristics=None,
 def _generate_plan_inner(
   data_characteristics, user_advice,
   available_files, directives,
-  structure_model, cycle_number, client_capabilities=None,
+  structure_model, cycle_number,
 ):
   """Inner plan generation. May raise."""
   # --- Step 1: Build context ---
@@ -119,7 +114,6 @@ def _generate_plan_inner(
     available_files=available_files,
     directives=directives,
     structure_model=structure_model,
-    client_capabilities=client_capabilities,
   )
 
   # --- Step 2: Select template ---
@@ -168,8 +162,7 @@ def _build_context(data_characteristics=None,
                    user_advice="",
                    available_files=None,
                    directives=None,
-                   structure_model=None,
-                   client_capabilities=None):
+                   structure_model=None):
   """Build template-selection context from all sources.
 
   Merges information from files, advice, directives,
@@ -404,25 +397,8 @@ def _build_context(data_characteristics=None,
   # Model placement from advice: if user says
   # "refine", "fit ligand", etc. WITHOUT mentioning
   # "molecular replacement", "phaser", "solve", etc.,
-  # the model is already placed.  Phrases naming an MR
-  # result already obtained ("refine the molecular
-  # replacement solution") are removed before the MR
-  # words are looked for.
-  try:
-    from libtbx.langchain.agent.placement_checker import (
-      constraints_ask_for_mr, remove_existing_mr_results,
-      mr_program_words)
-    from libtbx.langchain.agent import mr_routing
-  except ImportError:
-    from agent.placement_checker import (
-      constraints_ask_for_mr, remove_existing_mr_results,
-      mr_program_words)
-    from agent import mr_routing
-  # The picard rules (as in workflow_engine) for a client that can run
-  # picard; any other client gets the reading it had before.
-  _picard_rules = mr_routing.client_supports_picard(
-    {"client_capabilities": client_capabilities})
-  _mr_keywords = mr_program_words(_picard_rules) + (
+  # the model is already placed.
+  _mr_keywords = (
     "molecular replacement", "phaser", "solve",
     "mr ", "autosol", "predict",
     "sad ", "sad,", "mad ", "mad,",
@@ -442,22 +418,12 @@ def _build_context(data_characteristics=None,
     "just refine", "only refine",
     "further refine", "continue refin",
   )
-  _advice_for_mr = remove_existing_mr_results(advice, _picard_rules)
-  _mentions_mr = any(w in _advice_for_mr for w in _mr_keywords)
+  _mentions_mr = any(w in advice for w in _mr_keywords)
   _mentions_placed = any(
     w in advice for w in _placed_keywords
   )
-  # MR comes first when the advice or the directive constraints ask for
-  # it; refinement or rebuilding words then name later steps.
-  d = directives or {}
-  _d_constraints = d.get("constraints", [])
-  _mr_first = _mentions_mr or (_picard_rules and constraints_ask_for_mr(
-    _d_constraints, _picard_rules, rebuild_words=False))
-  if _mentions_placed and not _mr_first:
+  if _mentions_placed and not _mentions_mr:
     ctx["model_is_placed"] = True
-  # With the picard rules, rebuilding and refinement named beside a
-  # request for MR are later steps (below).
-  _later_steps = _picard_rules and _mr_first
 
   # Polder override (v115.05): polder ALWAYS implies
   # the model is placed (you need a placed model to
@@ -478,27 +444,22 @@ def _build_context(data_characteristics=None,
     "rebuild", "re-build", "autobuild", "auto-build",
     "build the model", "model building", "model rebuilding",
   )
-  # When MR comes first, rebuilding is a later step: keep the intent but
-  # do not mark the model as placed.
   if any(w in advice for w in _rebuild_keywords):
+    ctx["model_is_placed"] = True
     ctx["wants_rebuild"] = True
-    if not _later_steps:
-      ctx["model_is_placed"] = True
 
-  # Also check directives for placement signals.  Constraints that also
-  # ask for MR ("After molecular replacement, refine the placed model")
-  # name refinement as a later step, so they do not mean the model is
-  # placed (the same test as workflow_engine._has_placed_model).
-  if not _later_steps:
-    for c in _d_constraints:
-      c_lower = (c.lower()
-                 if isinstance(c, str) else "")
-      if any(kw in c_lower for kw in (
-        "refine", "ligandfit", "fit ligand",
-        "polder", "validate",
-      )):
-        ctx["model_is_placed"] = True
-        break
+  # Also check directives for placement signals
+  d = directives or {}
+  _d_constraints = d.get("constraints", [])
+  for c in _d_constraints:
+    c_lower = (c.lower()
+               if isinstance(c, str) else "")
+    if any(kw in c_lower for kw in (
+      "refine", "ligandfit", "fit ligand",
+      "polder", "validate",
+    )):
+      ctx["model_is_placed"] = True
+      break
   # Rebuild intent can also arrive via directives.constraints
   # (e.g. "Improve model by refinement/rebuilding whatever is
   # necessary").  Mirror the advice-based detection above.
@@ -506,9 +467,8 @@ def _build_context(data_characteristics=None,
     c_lower = (c.lower()
                if isinstance(c, str) else "")
     if any(w in c_lower for w in _rebuild_keywords):
+      ctx["model_is_placed"] = True
       ctx["wants_rebuild"] = True
-      if not _later_steps:
-        ctx["model_is_placed"] = True
       break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})

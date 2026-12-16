@@ -47,8 +47,7 @@ HOW TO ADD A NEW RESPONSE FIELD
 # v120: bumped 5 -> 6 for plan_current_unrun_lead_program (Option 2a), then
 # 6 -> 7 for input_mtz_has_rfree (client-extracted R-free presence), then
 # 7 -> 8 for mtz_rfree_map (per-file R-free map, v120.2 parity fix).
-# v10: client_capabilities (Voyager picard molecular replacement) and
-# raw_user_advice (the user's own advice, for the MR program choice).
+# v10: client_capabilities (Voyager picard molecular replacement).
 CURRENT_PROTOCOL_VERSION = 10
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
 
@@ -249,16 +248,6 @@ SESSION_INFO_FIELDS = [
     ("client_capabilities",    [],    10,
      "List of capability names the client supports (list of str); "
      "[] for clients that predate this field"),
-    # The user's own advice (project_advice, as typed), before the LLM
-    # rewrites it; not a README found in the input folder, which
-    # describes a tutorial's method and is no choice.  agent/mr_routing.py
-    # reads the choice between Phaser and picard from it: the rewrite may
-    # name phenix.phaser as an example ("for example with phenix.phaser"),
-    # which is not the user's choice.  Default "": no advice of the
-    # user's.  For a client that declares voyager_mr nothing else is read;
-    # for any other client the MR program is Phaser and no advice is read.
-    ("raw_user_advice",        "",    10,
-     "The user's advice before preprocessing (str); \"\" if not sent"),
 ]
 
 # Convenience lookup: field_name -> (default, version, description)

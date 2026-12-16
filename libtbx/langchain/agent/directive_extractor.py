@@ -2059,9 +2059,10 @@ def _program_name_variants(program):
     variants = [program]
     if suffix != program:
         variants.append(suffix)
-    # picard is written as "picard" alone (phenix.voyager.picard)
+    # picard is written as "picard" alone (phenix.voyager.picard), or
+    # by the name of its package ("Voyager", "phaser_voyager", "phasertng")
     if program == "phenix.voyager.picard":
-        variants.append("picard")
+        variants.extend(["picard", "voyager", "phasertng"])
     # underscored → spaces
     spaced = suffix.replace("_", " ")
     if spaced != suffix and spaced not in variants:

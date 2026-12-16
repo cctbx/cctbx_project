@@ -523,8 +523,6 @@ def _mr_routing_info(state):
     return {
         "client_capabilities": si.get("client_capabilities") or [],
         "explicit_program": si.get("explicit_program"),
-        "user_advice": state.get("user_advice") or si.get("user_advice") or "",
-        "raw_user_advice": si.get("raw_user_advice") or "",
         "directives": state.get("directives") or {},
     }
 
