@@ -1645,7 +1645,10 @@ critical bugs that existing unit tests missed.
 | S9 | LLM Perturbation | 17 | Filename/program/parameter/truncation/empty resilience |
 
 Phases S6–S8 are skipped in `--quick` mode. All phases produce machine-readable
-findings in `findings/`. See `docs/PHASE_REVIEW_REPORT.md` for review details.
+findings in `findings/` under the current working directory. Run from a
+scratch folder, the tests leave the source tree as it was. Run from
+`libtbx/langchain`, as the commands under Running Tests are, they go to
+`libtbx/langchain/findings/`, which git ignores. See `docs/PHASE_REVIEW_REPORT.md` for review details.
 
 **Additional test files (not in run_all_tests.py):**
 - tst_template.py (template builder), tst_utils.py (assert helpers)
@@ -2104,7 +2107,7 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 ├── run_build_db.py             # CLI: Build RAG documentation database
 ├── run_inspect_db.py           # CLI: Inspect RAG database contents
 ├── run_query_docs.py           # CLI: Query PHENIX documentation
-├── findings/                   # Generated static-audit reports
+├── findings/                   # Generated static-audit reports (only when the tests are run from here; ignored by git)
 │   ├── phase_0_static_audit.yaml                 # Static audit
 │   ├── phase_1_contract_gaps.yaml                # Contract gaps
 │   ├── phase_2_path_divergences.yaml             # Path divergences

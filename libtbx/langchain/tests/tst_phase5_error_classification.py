@@ -58,7 +58,12 @@ from agent.error_classifier import classify_error
 
 BASE_DIR = os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))
-FINDINGS_DIR = os.path.join(BASE_DIR, 'findings')
+
+
+def _findings_dir():
+    """Folder for the findings file: under the current working directory
+    at the time of writing, not a fixed place in the source tree."""
+    return os.path.join(os.getcwd(), 'findings')
 
 
 # =====================================================================
@@ -388,8 +393,9 @@ def run_all_tests():
     status = 'PASS' if failed == 0 else 'FAIL'
 
     # Write findings
-    os.makedirs(FINDINGS_DIR, exist_ok=True)
-    path = os.path.join(FINDINGS_DIR,
+    findings_dir = _findings_dir()
+    os.makedirs(findings_dir, exist_ok=True)
+    path = os.path.join(findings_dir,
                         'phase_5_classification_disagreements.yaml')
     with open(path, 'w', encoding='utf-8') as f:
         f.write("# Phase 5: Error Classification Findings\n")
