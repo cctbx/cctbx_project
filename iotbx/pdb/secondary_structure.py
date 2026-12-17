@@ -2264,12 +2264,17 @@ class pdb_helix(structure_base):
         helix_id=self.serial
       else:
         helix_id=self.helix_id[:3]
+    # the record is one line, with 30 columns for the comment
+    comment = self.comment.replace("\r\n", " ").replace(
+      "\n", " ").replace("\r", " ")[:30]
     out = format % (self.convert_id(serial),
       helix_id,
       self.start_resname,
       self.start_chain_id, self.start_resseq, self.start_icode,
       self.end_resname, self.end_chain_id, self.end_resseq, self.end_icode,
-      h_class_to_pdb_int(self.helix_class), self.comment, self.length)
+      h_class_to_pdb_int(self.helix_class),
+      comment,
+      self.length)
     return out.strip()
 
   def as_atom_selections(self, add_segid=None, trim_ends_by=None):

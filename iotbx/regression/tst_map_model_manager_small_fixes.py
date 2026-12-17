@@ -28,6 +28,16 @@ map_rmse_model  get_map_rmse with a model supplied by the caller works on a
   copy. The B values of the supplied model are unchanged, and a model in
   another frame than the map (the model before boxing, given to the boxed
   manager) keeps its coordinates and its shift.
+local_fsc_ids  local_fsc with a model and no half maps compares the map
+  named by map_id with a map calculated from the model named by model_id.
+  A manager has map_manager (model density plus noise), 'other_map' (the
+  same with ten times the noise), its model and 'moved_model' (the same
+  atoms moved by 1.5 A). local_fsc(map_id = 'other_map') and
+  local_fsc(model_id = 'moved_model') each give a local resolution more
+  than 1 A coarser than local_fsc(), and after the call with 'moved_model'
+  the stored 'model_map' matches 'moved_model', not the default model.
+  A map stored as 'model_map' and given as map_id is compared and kept, and
+  model_id works when the manager has no default model.
 Each function can be run alone:
   libtbx.python tst_map_model_manager_small_fixes.py box_map_id
 """
@@ -214,11 +224,93 @@ def exercise_map_rmse_model():
   assert unboxed.shift_cart() == shift_before, (
     "shift of the supplied model", unboxed.shift_cart(), "was", shift_before)
 
+def exercise_local_fsc_ids():
+  """local_fsc with a model and no half maps uses the map named by map_id
+  and the model named by model_id."""
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx.utils import null_out
+
+  def get_manager():
+    mmm = map_model_manager(log = null_out())
+    mmm.generate_map(d_min = 3, n_residues = 20)
+    mmm.set_resolution(3)
+    # two maps: model density with noise, and with ten times that noise
+    model_density = mmm.map_manager().deep_copy()
+    for map_id, noise, seed in (("map_manager", 10, 23412),
+        ("other_map", 100, 887241)):
+      mm = model_density.deep_copy()
+      saved_stdout = sys.stdout
+      sys.stdout = StringIO()  # randomize prints a table
+      try:
+        mm.randomize(random_seed = seed, d_min = 3,
+          high_resolution_fourier_noise_fraction = noise,
+          low_resolution_noise_cutoff = 5)
+      finally:
+        sys.stdout = saved_stdout
+      mmm.add_map_manager_by_id(mm, map_id)
+    moved_model = mmm.model().deep_copy()
+    moved_model.set_sites_cart(moved_model.get_sites_cart() + (1.5, 0, 0))
+    mmm.add_model_by_id(moved_model, "moved_model")
+    return mmm
+
+  def mean_local_resolution(**kw):
+    mmm = get_manager()
+    local_resolution = mmm.local_fsc(n_boxes = 1, nproc = 1, **kw)
+    assert local_resolution is not None, ("no local resolution map", kw)
+    return mmm, local_resolution.map_data().as_1d().min_max_mean().mean
+
+  mmm, default = mean_local_resolution()
+  mmm, other_map = mean_local_resolution(map_id = "other_map")
+  print("local_fsc_ids: local resolution %.2f A with map_manager, %.2f A "
+    "with map_id = 'other_map'" % (default, other_map))
+  assert other_map > default + 1, (
+    "local_fsc(map_id = 'other_map') gives %.2f A, not more than 1 A "
+    "coarser than the %.2f A of the less noisy map_manager" % (
+    other_map, default))
+  mmm, moved = mean_local_resolution(model_id = "moved_model")
+  cc_default_model = mmm.map_model_cc(map_id = "model_map",
+    model_id = "model")
+  cc_moved_model = mmm.map_model_cc(map_id = "model_map",
+    model_id = "moved_model")
+  print("local_fsc_ids: local resolution %.2f A with model_id = "
+    "'moved_model'; model_map CC to 'model' %.2f, to 'moved_model' %.2f" % (
+    moved, cc_default_model, cc_moved_model))
+  assert cc_moved_model > cc_default_model, (
+    "model_map after local_fsc(model_id = 'moved_model') matches the "
+    "default model (CC %.2f) better than 'moved_model' (CC %.2f)" % (
+    cc_default_model, cc_moved_model))
+  assert moved > default + 1, (
+    "local_fsc(model_id = 'moved_model') gives %.2f A, not more than 1 A "
+    "coarser than the %.2f A with the default model" % (moved, default))
+  # a map named 'model_map' can be the map that is compared: it is not
+  #  replaced by the calculated map
+  mmm = get_manager()
+  noisy = mmm.get_map_manager_by_id("other_map")
+  mmm.add_map_manager_by_id(noisy.deep_copy(), "model_map")
+  local_resolution = mmm.local_fsc(n_boxes = 1, nproc = 1,
+    map_id = "model_map")
+  assert local_resolution is not None
+  as_model_map = local_resolution.map_data().as_1d().min_max_mean().mean
+  assert abs(as_model_map - other_map) < 1.e-3, (as_model_map, other_map)
+  assert mmm.get_map_manager_by_id("model_map").map_data().as_1d().all_eq(
+    noisy.map_data().as_1d())
+  # a model named by model_id is used when there is no default model
+  mmm = get_manager()
+  moved_model = mmm.get_model_by_id("moved_model")
+  mmm.remove_model_by_id("model")
+  assert mmm.model() is None
+  local_resolution = mmm.local_fsc(n_boxes = 1, nproc = 1,
+    model_id = "moved_model")
+  assert local_resolution is not None
+  only_named = local_resolution.map_data().as_1d().min_max_mean().mean
+  assert abs(only_named - moved) < 1.e-3, (only_named, moved)
+
 def run(args):
-  """Run the named test functions (half_maps, box_map_id, map_rmse_model);
-  all if none."""
+  """Run the named test functions (half_maps, box_map_id, map_rmse_model,
+  local_fsc_ids); all if none."""
   tests = {"half_maps": exercise_half_maps, "box_map_id": exercise_box_map_id,
-    "map_rmse_model": exercise_map_rmse_model}
+    "map_rmse_model": exercise_map_rmse_model,
+    "local_fsc_ids": exercise_local_fsc_ids}
   for name in (args or sorted(tests)):
     tests[name]()
 

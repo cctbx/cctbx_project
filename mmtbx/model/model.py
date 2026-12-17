@@ -3133,6 +3133,14 @@ class manager(object):
       sigma=0.2,
       limit=1.0,
       top_out=False):
+    '''
+    Restrain the non-hydrogen, non-water atoms of this model to the
+    positions of the same atoms in ref_model.
+    Known limitation: selection is not used; all of these atoms (less
+    outliers if exclude_outliers) are restrained whatever it is (so DEN's
+    minimize_c_alpha_only restrains every such atom, not only the C-alpha
+    atoms).
+    '''
     rm = self.get_restraints_manager().geometry
     rm.remove_reference_coordinate_restraints_in_place()
 
@@ -4729,7 +4737,8 @@ class manager(object):
           i_seq_max_q = i
           i_seq_min_q = j
         if([adp_fl[i_seq_max_q], adp_fl[i_seq_min_q]].count(True) > 0):
-          if([adp_fl_a[i_seq_max_q], adp_fl_a[i_seq_min_q]].count(True) > 0):
+          if(adp_fl_a is not None and
+             [adp_fl_a[i_seq_max_q], adp_fl_a[i_seq_min_q]].count(True) > 0):
             continue
           adp_fl[i_seq_max_q] = True
           adp_fl[i_seq_min_q] = False

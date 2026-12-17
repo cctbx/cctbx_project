@@ -5031,7 +5031,9 @@ def get_bounds_for_helical_symmetry(params,
   z_last = box.gridding_last[2]
   assert z_last>= z_first
   z_middle = (z_first+z_last)//2
-  delta_z = crystal_symmetry.unit_cell().parameters()[5]/box.map_data.all()[2]
+  # distance along z (A) between grid planes of constant z index
+  delta_z = crystal_symmetry.unit_cell().orthogonalize(
+    (0, 0, 1./box.map_data.all()[2]))[2]
   n_z_max =  int(0.5+
    params.map_modification.restrict_z_distance_for_helical_symmetry/delta_z)
   new_z_first = max(z_first, z_middle-n_z_max)
@@ -11250,6 +11252,11 @@ def optimize_b_blur_or_d_cut_or_b_iso(
           local_si = score_map(
              map_data = local_map_and_b.map_data, sharpening_info_obj = local_si,
             out = null_out())
+          # Record b_iso values (as in run_sharpen_and_score)
+          if not local_map_and_b.starting_b_iso:
+            local_map_and_b.starting_b_iso = original_b_iso
+          if not local_map_and_b.final_b_iso:
+            local_map_and_b.final_b_iso = local_si.b_iso
           value_dict[id] = local_si.score
           if local_si.verbose:
             print(" %6.1f     %6.1f  %5s   %7.3f  %7.3f" %(
@@ -11266,9 +11273,11 @@ def optimize_b_blur_or_d_cut_or_b_iso(
           if local_si.score > local_best_score:
             local_best_score = local_si.score
             local_best_working_si = deepcopy(local_si)
+            local_best_working_map_and_b = local_map_and_b
     if local_best_score > best_score:
       best_score = local_best_score
       working_best_si = deepcopy(local_best_working_si)
+      working_best_map_and_b = local_best_working_map_and_b
       delta_b_iso = delta_b_iso/2
       delta_b_blur_hires = delta_b_blur_hires/2
       delta_d_cut = delta_d_cut/2
@@ -11282,6 +11291,7 @@ def optimize_b_blur_or_d_cut_or_b_iso(
   if working_best_si and working_best_si.score > local_best_si.score:
     print("Using new values of b_iso and b_blur_hires and d_cut", file = out)
     local_best_si = working_best_si
+    local_best_map_and_b = working_best_map_and_b
 
   local_best_si.show_summary(out = out)
 

@@ -1,10 +1,12 @@
 """
 Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
-fix. Each function fails without its fix. Files are written in the current
-folder, under names that start with tst_ssm_small_, and in ./segmented_maps
-only when that is absent (it is then removed); output of an earlier run is
-removed first. Function names given on the command line run only
-those functions.
+fix, and the residual_target test of cctbx.maptbx.refine_sharpening, which
+is reached through segment_and_split_map (the other refine_sharpening test
+is in tst_refine_sharpening_small_fixes.py). Each function fails without
+its fix. Files are written in the current folder, under names that start
+with tst_ssm_small_, and in ./segmented_maps only when that is absent (it
+is then removed); output of an earlier run is removed first. Function
+names given on the command line run only those functions.
 """
 import math
 import os
@@ -489,10 +491,153 @@ def tst_magnification_map():
     m_out.data.as_double().as_1d() - m_in.data.as_double().as_1d()))
   assert difference < 1.e-6, "density changed by up to %s" % difference
 
+def tst_helical_z_restriction():
+  """restrict_z_distance_for_helical_symmetry is a distance in A along z: the
+  number of grid points kept on each side of the middle follows from the
+  spacing along z of the grid planes (cell edge c over the number of points
+  if c is along z; less if c is tilted), not from the angle gamma."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  from libtbx import group_args
+  from cctbx.maptbx.segment_and_split_map import \
+    get_bounds_for_helical_symmetry
+  params = group_args(map_modification = group_args(
+    restrict_z_distance_for_helical_symmetry = 20.))
+  n_z = 200
+  box = group_args(
+    map_data = flex.double(flex.grid(50, 50, n_z)),
+    map_box = flex.double(flex.grid(50, 50, n_z//2)), # (not used for this)
+    gridding_first = (0, 0, 0),
+    gridding_last = (49, 49, n_z - 1))
+  for c, beta, gamma in [(90., 90., 90.), (200., 90., 90.),
+      (200., 90., 120.), (50., 90., 90.),
+      (180., 30., 90.), (200., 60., 120.)]: # the last two: c tilted from z
+    crystal_symmetry = crystal.symmetry((50., 50., c, 90., beta, gamma), "P1")
+    lower_bounds, upper_bounds = get_bounds_for_helical_symmetry(
+      params, box = box, crystal_symmetry = crystal_symmetry)
+    # alpha is 90: planes of constant z index are this far apart
+    cb, sg = math.cos(math.radians(beta)), math.sin(math.radians(gamma))
+    n_each_side = int(0.5 + 20./((c/n_z)*math.sqrt(1 - cb**2/sg**2)))
+    z_middle = (n_z - 1)//2
+    expected = (max(0, z_middle - n_each_side),
+      min(n_z - 1, z_middle + n_each_side))
+    assert (lower_bounds[2], upper_bounds[2]) == expected, (
+      c, beta, gamma, lower_bounds[2], upper_bounds[2], expected)
+    assert lower_bounds[:2] == [0, 0] and upper_bounds[:2] == [49, 49]
+
+def tst_optimizer_returns_its_best_map():
+  """optimize_b_blur_or_d_cut_or_b_iso returns the map that goes with the
+  settings it returns: when it finds better settings than the starting
+  ones, the returned map is the one made with them (and carries their
+  b_iso), not the starting map."""
+  from scitbx.array_family import flex
+  from libtbx.utils import null_out
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx import segment_and_split_map as ssm
+  from copy import deepcopy
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(n_residues = 10, d_min = 3., box_cushion = 3)
+  mm = mmm.map_manager()
+  crystal_symmetry = mm.crystal_symmetry()
+  map_coeffs = mm.map_as_fourier_coefficients(d_min = 3.)
+  f_array, phases = ssm.map_coeffs_as_fp_phi(map_coeffs)
+  original_b_iso = ssm.get_b_iso(f_array, d_min = 3.)
+  si = ssm.sharpening_info(crystal_symmetry = crystal_symmetry,
+    n_real = mm.map_data().all(), resolution = 3.,
+    sharpening_method = 'b_iso', sharpening_target = 'kurtosis',
+    b_iso = original_b_iso, b_sharpen = 0., n_bins = 20,
+    k_sharpen = 10, b_blur_hires = 200., wrapping = False)
+  si.solvent_fraction = None # the score is then the kurtosis alone
+  si.sa_percent = 30.
+  si.max_regions_to_test = 30
+  si.region_weight = 20.
+  start_map_and_b = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = si, crystal_symmetry = crystal_symmetry,
+    out = null_out())
+  si = ssm.score_map(map_data = start_map_and_b.map_data,
+    sharpening_info_obj = si, out = null_out())
+  start_score = si.score
+  new_si, new_map_and_b = ssm.optimize_b_blur_or_d_cut_or_b_iso(
+    optimization_target = 'b_iso', local_best_si = si,
+    local_best_map_and_b = start_map_and_b, si_id_list = [],
+    si_score_list = [], delta_b = 20., original_b_iso = original_b_iso,
+    f_array = f_array, phases = phases, out = null_out())
+  # the optimizer improved on the start (otherwise this test shows nothing)
+  assert new_si.score > start_score + 1, (new_si.score, start_score)
+  assert abs(new_si.b_iso - original_b_iso) > 10, (new_si.b_iso,
+    original_b_iso)
+  # the returned map has the returned score and the returned b_iso
+  score_of_returned_map = ssm.score_map(map_data = new_map_and_b.map_data,
+    sharpening_info_obj = deepcopy(new_si), out = null_out()).score
+  assert abs(score_of_returned_map - new_si.score) < 1.e-6, (
+    score_of_returned_map, new_si.score)
+  assert abs(new_map_and_b.final_b_iso - new_si.b_iso) < 1.e-3, (
+    new_map_and_b.final_b_iso, new_si.b_iso)
+  assert abs(new_map_and_b.starting_b_iso - original_b_iso) < 1.e-3
+  # and it is the map that these settings give
+  expected = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = deepcopy(new_si),
+    crystal_symmetry = crystal_symmetry, out = null_out())
+  cc = flex.linear_correlation(new_map_and_b.map_data.as_1d(),
+    expected.map_data.as_1d()).coefficient()
+  assert cc > 0.9999, cc
+  # a best trial with no sharpening (the map as it is) also carries its
+  # b_iso: start 20 above the b_iso of the map, one cycle, one step each way
+  # (b_iso of the map as a whole number, so that the trial has b_sharpen 0
+  # exactly on any platform)
+  whole_b_iso = float(round(original_b_iso))
+  si = ssm.sharpening_info(crystal_symmetry = crystal_symmetry,
+    n_real = mm.map_data().all(), resolution = 3.,
+    sharpening_method = 'b_iso', sharpening_target = 'kurtosis',
+    b_iso = whole_b_iso + 20., b_sharpen = -20., n_bins = 20,
+    k_sharpen = 0, b_blur_hires = 200., wrapping = False)
+  si.solvent_fraction = None
+  si.sa_percent = 30.
+  si.max_regions_to_test = 30
+  si.region_weight = 20.
+  start_map_and_b = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = si, crystal_symmetry = crystal_symmetry,
+    out = null_out())
+  si = ssm.score_map(map_data = start_map_and_b.map_data,
+    sharpening_info_obj = si, out = null_out())
+  new_si, new_map_and_b = ssm.optimize_b_blur_or_d_cut_or_b_iso(
+    optimization_target = 'b_iso', local_best_si = si,
+    local_best_map_and_b = start_map_and_b, si_id_list = [],
+    si_score_list = [], delta_b = 20., original_b_iso = whole_b_iso,
+    f_array = f_array, phases = phases, n_cycle_optimize = 1, n_range = 1,
+    out = null_out())
+  assert new_si.b_sharpen == 0, new_si.b_sharpen
+  assert new_map_and_b.final_b_iso is not None
+  assert new_map_and_b.final_b_iso == whole_b_iso, (
+    new_map_and_b.final_b_iso, whole_b_iso)
+
+def tst_resolution_dependent_target_model():
+  """Resolution-dependent sharpening (refine_sharpening.run, as called from
+  segment_and_split_map) with residual_target = model, which has no route,
+  stops with a Sorry that names the targets that can be used."""
+  from libtbx.utils import Sorry, null_out
+  import cctbx.maptbx.segment_and_split_map as ssm
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  params = ssm.master_phil.extract()
+  params.map_modification.residual_target = "model"
+  params.crystal_info.resolution = 3.
+  info = ssm.sharpening_info()
+  info.update_with_params(params = params, solvent_fraction = 0.5)
+  try:
+    refine_sharpening(map_coeffs = None, sharpening_info_obj = info,
+      out = null_out())
+  except Sorry as e:
+    message = str(e)
+  else:
+    message = None
+  assert message == "residual_target must be kurtosis or adjusted_sa", \
+    message
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
-  tst_magnification_map]
+  tst_magnification_map, tst_helical_z_restriction,
+  tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
