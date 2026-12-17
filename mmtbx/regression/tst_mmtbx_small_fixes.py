@@ -252,8 +252,218 @@ def tst_ppm_chunks_after_trimming():
   result = chunks(trimmed)
   assert result == [[1, 600], [401, 1800], [1601, 2200], [1801, 2400]], result
 
+def tst_ppm_minimum_plddt():
+  """An explicit minimum_plddt sets the confidence cutoff when maximum_rmsd
+  is not set (maximum_rmsd is used when both are set); with neither set,
+  default_maximum_rmsd (1.5 A) is used, as before."""
+  import iotbx.phil
+  import libtbx.load_env
+  from iotbx.data_manager import DataManager
+  from mmtbx.process_predicted_model import process_predicted_model, \
+    master_phil_str
+  data_dir = libtbx.env.under_dist(module_name = "mmtbx",
+    path = os.path.join("regression", "pdbs"), test = os.path.isdir)
+  model_file = os.path.join(data_dir, 'fibronectin_af_ca_1358_1537.pdb')
+  def run_ppm(**kw):
+    params = iotbx.phil.parse(master_phil_str).extract()
+    p = params.process_predicted_model
+    p.split_model_by_compact_regions = False
+    for k, v in kw.items():
+      setattr(p, k, v)
+    log = io.StringIO()
+    info = process_predicted_model(DataManager().get_model(model_file),
+      params, log = log)
+    return info.model.get_hierarchy().overall_counts().n_residues, \
+      log.getvalue()
+  # neither set: default_maximum_rmsd, 172 of 180 residues as before
+  n_residues, log_text = run_ppm()
+  assert n_residues == 172, n_residues
+  assert "Maximum rmsd of 1.50 A used" in log_text
+  # default_maximum_rmsd is the cutoff when neither is set, also when it
+  #  was changed (5 A: all 180 residues)
+  n_residues, log_text = run_ppm(default_maximum_rmsd = 5)
+  assert n_residues == 180, n_residues
+  assert "Maximum rmsd of 5.00 A used" in log_text
+  # explicit minimum_plddt (0-100 here) is used: all 180 residues have 50+
+  n_residues, log_text = run_ppm(minimum_plddt = 50)
+  assert n_residues == 180, n_residues
+  assert "based on confidence cutoff of 0.50" in log_text
+  assert "Maximum rmsd of 1.50 A used" not in log_text
+  # both set, to different cutoffs: maximum_rmsd is used (1.5 A: 172
+  #  residues; minimum_plddt 50 alone keeps all 180)
+  n_residues, log_text = run_ppm(maximum_rmsd = 1.5, minimum_plddt = 50)
+  assert n_residues == 172, n_residues
+  assert "Maximum rmsd of 1.50 A used" in log_text
+  assert "based on confidence cutoff" not in log_text
+  # a cutoff of 0 is a cutoff too: all residues of this model are kept
+  #  (where residues are removed one by one, a residue with pLDDT below
+  #  about 5 is beyond the 20 A cap on rmsd and is removed with any cutoff)
+  n_residues, log_text = run_ppm(minimum_plddt = 0)
+  assert n_residues == 180, n_residues
+  # the same parameters used twice (as for each chain): same cutoff
+  params = iotbx.phil.parse(master_phil_str).extract()
+  p = params.process_predicted_model
+  p.split_model_by_compact_regions = False
+  p.minimum_plddt = 70
+  counts = []
+  for i in range(2):
+    info = process_predicted_model(DataManager().get_model(model_file),
+      params, log = io.StringIO())
+    counts.append(info.model.get_hierarchy().overall_counts().n_residues)
+  assert p.minimum_plddt == 70, p.minimum_plddt
+  assert counts[0] == counts[1] < 180, counts
+
+def tst_ppm_minimum_plddt_scale():
+  """A minimum_plddt on the other scale than the pLDDT values is taken on
+  its own scale: with pLDDT values as fractions (0-1), a cutoff above 1 is
+  on the scale 0-100 (the run stopped), and with pLDDT values on the scale
+  0-100, a cutoff below 1 is a fraction (nothing was trimmed). 70 and 0.7
+  are the same cutoff with either (0.70, as 1.5 A: 172 of 180 residues).
+  A cutoff of 1 is on the scale of the values: 1 in 100 with values on the
+  scale 0-100 (no residue trimmed), and the fraction 1 with values as
+  fractions (no residue left)."""
+  import iotbx.phil
+  import libtbx.load_env
+  from iotbx.data_manager import DataManager
+  from mmtbx.process_predicted_model import process_predicted_model, \
+    master_phil_str
+  data_dir = libtbx.env.under_dist(module_name = "mmtbx",
+    path = os.path.join("regression", "pdbs"), test = os.path.isdir)
+  model_file = os.path.join(data_dir, 'fibronectin_af_ca_1358_1537.pdb')
+  for fractional_values in (True, False):
+    # the cutoff on the other scale than the values, and its log line
+    other, text = {True: (70, "taken as 0.70"),
+      False: (0.7, "taken as the fraction 0.70")}[fractional_values]
+    for cutoff in (70, 0.7):
+      params = iotbx.phil.parse(master_phil_str).extract()
+      p = params.process_predicted_model
+      p.split_model_by_compact_regions = False
+      p.minimum_plddt = cutoff
+      model = DataManager().get_model(model_file)
+      if fractional_values:
+        atoms = model.get_hierarchy().atoms()
+        atoms.set_b(atoms.extract_b() * 0.01)
+      log = io.StringIO()
+      info = process_predicted_model(model, params, log = log)
+      n_residues = info.model.get_hierarchy().overall_counts().n_residues
+      case = (fractional_values, cutoff)
+      assert n_residues == 172, (case, n_residues)
+      assert "based on confidence cutoff of 0.70" in log.getvalue(), case
+      assert (text in log.getvalue()) == (cutoff == other), case
+      assert p.minimum_plddt == cutoff, (case, p.minimum_plddt)
+  # 1 is on the scale of the values: 1 in 100 with values on the scale
+  #  0-100 (all residues kept), the fraction 1 with values as fractions
+  #  (no residue left)
+  from libtbx.utils import Sorry
+  for fractional_values in (True, False):
+    params = iotbx.phil.parse(master_phil_str).extract()
+    p = params.process_predicted_model
+    p.split_model_by_compact_regions = False
+    p.minimum_plddt = 1
+    model = DataManager().get_model(model_file)
+    if fractional_values:
+      atoms = model.get_hierarchy().atoms()
+      atoms.set_b(atoms.extract_b() * 0.01)
+    log = io.StringIO()
+    try:
+      info = process_predicted_model(model, params, log = log)
+    except Sorry as e:
+      assert fractional_values and "No residues remaining" in str(e), (
+        fractional_values, str(e))
+      assert "based on confidence cutoff of 1.00" in log.getvalue()
+    else:
+      n_residues = info.model.get_hierarchy().overall_counts().n_residues
+      assert (not fractional_values) and n_residues == 180, (
+        fractional_values, n_residues)
+      assert "based on confidence cutoff of 0.01" in log.getvalue()
+
+def tst_ppm_residue_at_cutoff():
+  """A residue with exactly the cutoff value is kept, however the cutoff
+  and the pLDDT values are written. Residues 1415-1425 of the fibronectin
+  model with every pLDDT 95 except residue 1420: at 70.00 all 11 residues
+  are kept with minimum_plddt 70 or 0.7, with maximum_rmsd 1.5 and with
+  neither (70 with values on the scale 0-100 removed it: 70 * 0.01 is
+  above 0.7), and at 69.999999 it is removed with each. With every residue
+  at 70.00 and minimum_plddt=70 all are kept (the run stopped with no
+  residues). Values in A (b_value_field_is=rmsd): all at 0 with
+  maximum_rmsd=0 are kept, and at 20 with maximum_rmsd=20 the run stops,
+  as before (the 20 A cap); 1.5000000002 with maximum_rmsd=1.5 is kept
+  (inside the allowance) and 1.50001 is removed. B-values
+  (b_value_field_is=b_value) with maximum_rmsd=1.53, a cutoff of 61.6099
+  A**2: 61.61 is removed."""
+  import iotbx.phil
+  import libtbx.load_env
+  from libtbx.utils import Sorry
+  from iotbx.data_manager import DataManager
+  from mmtbx.process_predicted_model import process_predicted_model, \
+    master_phil_str
+  data_dir = libtbx.env.under_dist(module_name = "mmtbx",
+    path = os.path.join("regression", "pdbs"), test = os.path.isdir)
+  model_file = os.path.join(data_dir, 'fibronectin_af_ca_1358_1537.pdb')
+  def n_kept(value, fractional_values, others = 95., **cutoffs):
+    params = iotbx.phil.parse(master_phil_str).extract()
+    p = params.process_predicted_model
+    p.split_model_by_compact_regions = False
+    p.minimum_sequential_residues = 1
+    for name in cutoffs:
+      setattr(p, name, cutoffs[name])
+    model = small_model.deep_copy()
+    for rg in model.get_hierarchy().residue_groups():
+      plddt = value if rg.resseq_as_int() == 1420 else others
+      # as fractions: the value nearest to 0.70 (70 * 0.01 is above it)
+      rg.atoms().set_b(flex.double(rg.atoms_size(),
+        plddt / 100. if fractional_values else plddt))
+    info = process_predicted_model(model, params, log = io.StringIO())
+    return info.model.get_hierarchy().overall_counts().n_residues
+  from scitbx.array_family import flex
+  small_model = DataManager().get_model(model_file).apply_selection_string(
+    "resseq 1415:1425")
+  for fractional_values in (False, True):
+    for cutoffs in ({"minimum_plddt": 70}, {"minimum_plddt": 0.7},
+        {"maximum_rmsd": 1.5}, {}):
+      case = (fractional_values, cutoffs)
+      n = n_kept(70., fractional_values, **cutoffs)
+      assert n == 11, (case, n)
+      n = n_kept(69.999999, fractional_values, **cutoffs)
+      assert n == 10, (case, n)
+    n = n_kept(70., fractional_values, others = 70., minimum_plddt = 70)
+    assert n == 11, (fractional_values, n)
+  def n_kept_other_field(field, value, others, maximum_rmsd, **kw):
+    params = iotbx.phil.parse(master_phil_str).extract()
+    p = params.process_predicted_model
+    p.split_model_by_compact_regions = False
+    p.minimum_sequential_residues = 1
+    p.b_value_field_is = field
+    p.maximum_rmsd = maximum_rmsd
+    model = small_model.deep_copy()
+    for rg in model.get_hierarchy().residue_groups():
+      rg.atoms().set_b(flex.double(rg.atoms_size(),
+        value if rg.resseq_as_int() == 1420 else others))
+    info = process_predicted_model(model, params, log = io.StringIO(), **kw)
+    return info.model.get_hierarchy().overall_counts().n_residues
+  assert n_kept_other_field('rmsd', 0., 0., 0.) == 11
+  assert n_kept_other_field('rmsd', 1.53, 1., 1.53) == 11
+  # within the allowance (relative part) and outside it
+  assert n_kept_other_field('rmsd', 1.5000000002, 1., 1.5) == 11
+  assert n_kept_other_field('rmsd', 1.50001, 1., 1.5) == 10
+  # the allowance is the argument cutoff_rounding_tolerance
+  assert n_kept_other_field('rmsd', 1.5000000002, 1., 1.5,
+    cutoff_rounding_tolerance = 0.) == 10
+  assert n_kept_other_field('rmsd', 1.50001, 1., 1.5,
+    cutoff_rounding_tolerance = 1.e-4) == 11
+  try:
+    n_kept_other_field('rmsd', 20., 20., 20.)
+  except Sorry as e:
+    assert "No residues remaining" in str(e), str(e)
+  else:
+    raise AssertionError("residues at the 20 A cap are to be removed")
+  assert n_kept_other_field('b_value', 61.60, 30., 1.53) == 11
+  assert n_kept_other_field('b_value', 61.61, 30., 1.53) == 10
+
 TESTS = [tst_find_ss_records_file, tst_ppm_chunk_labels,
-  tst_ppm_occupancy_marking, tst_ppm_chunks_after_trimming]
+  tst_ppm_occupancy_marking, tst_ppm_chunks_after_trimming,
+  tst_ppm_minimum_plddt, tst_ppm_minimum_plddt_scale,
+  tst_ppm_residue_at_cutoff]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
