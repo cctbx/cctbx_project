@@ -2382,17 +2382,21 @@ class AgentSession:
                 self.data["rfree_mtz"] = replaced
         self.data["cycles"] = kept
 
+        removed = original_count - len(self.data["cycles"])
+        if removed > 0:
+            # the best files without the removed cycles' files (a load
+            # adopts the data an unfinished picard cycle wrote, with or
+            # without an R-free lock: _adopt_rewritten_data).  Before the
+            # renumbering: a cycle's output folder is found by the number
+            # it ran under (_discover_cycle_outputs).
+            self._rebuild_best_files_from_cycles()
+
         # Renumber remaining cycles
         for i, cycle in enumerate(self.data["cycles"]):
             cycle["cycle_number"] = i + 1
 
-        removed = original_count - len(self.data["cycles"])
         if removed > 0:
             print(f"Cleaned up {removed} failed/incomplete cycles from previous session")
-            # the best files without the removed cycles' files (a load
-            # adopts the data an unfinished picard cycle wrote, with or
-            # without an R-free lock: _adopt_rewritten_data)
-            self._rebuild_best_files_from_cycles()
             self.save()
 
         return removed

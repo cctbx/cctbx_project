@@ -48,7 +48,7 @@ client gets Phaser and one sequence file, as before.
   picard's settings to Phaser's (settings given for picard also put
   picard in `prefer_programs` when neither MR program is preferred or
   skipped, so a setting picard does not take is no request for Phaser).
-  picard's `user_advice_keywords` (as Phaser's, plus "picard" and
+  picard's `user_advice_keywords` (Phaser's except "phaser", plus "picard" and
   "voyager") let the rules selector narrow to picard when it is the
   routed MR program.
 - picard's data file goes with its model.  The output
@@ -153,11 +153,10 @@ client gets Phaser and one sequence file, as before.
   (`mr_done` = phaser_done or picard_done), so a second MR program is
   never offered after the first succeeded.
 - `file_categories.yaml`: `phaser_output` (name kept) also holds
-  `picard_*` models.
+  picard's model `picard_<cycle>.<n>.pdb`.
 - `plan_templates.yaml`: picard in both MR stages; the thinking agent
   reads picard's z-score as the stage's `tfz` (its LLG is on another
   scale and is not read as `llg`).
-- `tutorial_expectations.yaml`: the five MR tutorials expect picard.
 - Every check that asked "did Phaser place the model" now asks "did MR
   place the model" (`_mr_done`, history `picard_done`, best-model and
   session name checks).  The autobuild phase prerequisite is unchanged:
@@ -197,9 +196,9 @@ No solution is a failed step.
   client that declares `voyager_mr`; for any other client the done
   state is handled as before.
 - Skipping picard leaves Phaser available.  Skipping Phaser
-  (`skip_programs`) skips MR for every client, as before this version,
-  unless picard is the explicit program or is in `prefer_programs`
-  without Phaser (`mr_routing.phaser_skip_ends_mr`): "Use experimental
+  (`skip_programs`) skips MR for every client, as before this version;
+  for a client that runs picard, not when picard is the explicit
+  program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "Use experimental
   phasing, not molecular replacement" and "do not use Phaser" run no
   MR.  Skipping both skips MR.
 - Known limit: picard's model slot leaves out refined, built and placed

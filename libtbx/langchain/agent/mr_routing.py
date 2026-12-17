@@ -293,7 +293,9 @@ def phaser_skip_ends_mr(info):
   True when Phaser is skipped (skip_programs), unless picard is the
   explicit program or is in prefer_programs without Phaser: a skip of
   Phaser then means what it meant before picard, no MR.  A skip of both
-  MR programs is always a skip of MR.
+  MR programs is always a skip of MR.  The workflow engine asks only
+  for a client routed to picard; for any other client a skip of Phaser
+  skips MR as before.
 
   Parameters
   ----------

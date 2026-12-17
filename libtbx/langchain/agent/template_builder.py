@@ -20,8 +20,8 @@ import os
 import json
 import re
 
-# Import ProgramRegistry
 from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
+# Import ProgramRegistry
 from libtbx.langchain.agent.program_registry import ProgramRegistry
 
 TEMPLATE_PATH = os.path.join(os.path.dirname(__file__), "command_templates.json")

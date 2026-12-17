@@ -3160,8 +3160,11 @@ def validate_directives(directives, log=None):
 
     # MR settings given for picard go with the Phaser settings, which MR
     # routing reads (mr_routing.picard_carries): obs_labels reaches either
-    # program, and a setting only Phaser has keeps Phaser.  A setting only
-    # picard has (nproc) stays with picard.
+    # program.  A setting only picard has (nproc) stays with picard.  A
+    # setting picard does not take, given under picard's name, reaches a
+    # client that runs Phaser; picard is then put in prefer_programs
+    # (unless an MR program is preferred or skipped already), so it is no
+    # request for Phaser.
     validated = _merge_picard_settings_into_phaser(validated, _log)
 
     return validated
@@ -3171,7 +3174,7 @@ def _merge_picard_settings_into_phaser(directives, log=None):
     """Move program_settings["phenix.voyager.picard"] to
     program_settings["phenix.phaser"], except the settings only picard has
     (its strategy_flags in programs.yaml that Phaser lacks: nproc); picard's
-    value wins a conflict.  Settings given for picard name picard: when
+    value wins a conflict.  Moved settings name picard: when
     neither MR program is in prefer_programs or skip_programs, picard is
     added to prefer_programs, so that a moved setting picard does not
     take is no request for Phaser (mr_routing.phaser_requested)."""

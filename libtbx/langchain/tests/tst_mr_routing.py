@@ -1703,6 +1703,33 @@ def test_rewritten_data_replaces_the_data_chosen_before():
     finally:
       shutil.rmtree(d)
 
+    # the cleanup rebuilds the best files before it renumbers the
+    # cycles: a kept cycle whose recorded paths are stale is found by
+    # the folder of the number it ran under, not the removed cycle's
+    d = plain_tmpdir()
+    try:
+      session = AgentSession(session_dir=d)
+      models = {}
+      for number in (1, 2):
+        folder = os.path.join(d, "sub_%02d_refine" % number)
+        os.makedirs(folder)
+        models[number] = _write(folder, "refine_%03d.pdb" % number)
+      session.data["cycles"] = [
+        {"cycle_number": 1, "program": "phenix.refine",
+         "command": "phenix.refine a.pdb", "result": "FAILED: stopped",
+         "output_files": []},
+        {"cycle_number": 2, "program": "phenix.refine",
+         "command": "phenix.refine a.pdb", "result": "SUCCESS: done",
+         "metrics": {"r_free": 0.25},
+         "output_files": ["/moved/away/refine_002.pdb"]}]
+      session.save()
+      again = AgentSession(session_dir=d)
+      assert_equal(again.get_best_files_dict().get("model"), models[2])
+      assert_equal(again.cleanup_failed_cycles(), 1)
+      assert_equal(again.get_best_files_dict().get("model"), models[2])
+    finally:
+      shutil.rmtree(d)
+
     # a search model named like picard's model plus other text
     # (picard_1.1_processed.pdb), listed before picard's own files as
     # the client's folder scan may list it: it is not the cycle's model,
@@ -4025,8 +4052,13 @@ def test_a_picard_setting_picard_does_not_take():
   d = validate_directives({"program_settings": {PICARD: {"resolution": 2.5}}})
   assert_equal(d["program_settings"], {PHASER: {"resolution": 2.5}})
   # settings given for picard name picard: it is preferred, and runs
-  # without the setting; an old client gets Phaser with it
+  # without the setting, also after a second validation; an old client
+  # gets Phaser with it
   assert_equal(d["workflow_preferences"]["prefer_programs"], [PICARD])
+  assert_equal(validate_directives(d), d)
+  # settings only picard has move nothing and prefer nothing
+  assert_equal(validate_directives({"program_settings": {
+    PICARD: {"nproc": 4}}}), {"program_settings": {PICARD: {"nproc": 4}}})
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
   state, valid = _run_pipeline(CAPABLE, directives=d)
   assert_true(state["command"].startswith("phenix.voyager.picard "),
