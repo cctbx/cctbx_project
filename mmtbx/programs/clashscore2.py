@@ -39,6 +39,9 @@ Options:
   optimize_his_protonation=True  Choose His protonation when not flipping
   ignore_missing_restraints=False  Continue if restraints for a residue are missing
   count_symmetry_clashes=False  Also count the clashes with symmetry mates
+  clash_overlap=*dots line_dot  The dots that decide which pairs are clashes
+  short_hydrogen_bonds=*none through_h heavy_atoms  Which too short hydrogen
+                            bonds are clashes, with clash_overlap=line_dot
 
 Example:
 
@@ -123,6 +126,43 @@ Example:
             that are 3.6 to 3.9 A apart across a contact, with nothing else \
             of their residues within 3.6 A.
 
+  clash_overlap = *dots line_dot
+    .type = choice
+    .short_caption = Dots that decide which pairs are clashes
+    .help = The overlap of two atoms is sampled on a fixed pattern of dots, \
+            so the clash list can change when the model is rotated. The line \
+            dot is one dot more per pair of atoms, on the line between their \
+            centres, where the overlap is deepest. "dots" uses the pattern \
+            alone. With "line_dot" only the line dot decides, and a pair \
+            whose line dot is masked by a bonded atom or by a nearer atom is \
+            no clash. The overlap there is the sum of the radii minus the \
+            distance. When two heavy atoms are closer than the smaller of \
+            their two radii, nothing masks the pair. It is a clash if the \
+            overlap is 0.4 A or more after the allowance for a hydrogen \
+            bond, where there is one, but not where the two are bonded or \
+            their altlocs or occupancies rule a clash out. An H and its \
+            acceptor are no clash when they have hydrogen-bond dots, and \
+            with "line_dot" never, except with \
+            short_hydrogen_bonds=through_h. A pair with water is judged from \
+            the other atom. With count_symmetry_clashes a contact with a \
+            symmetry mate has a line dot by the same rules. "line_dot" cannot \
+            be combined with fast or condensed_probe.
+
+  short_hydrogen_bonds = *none through_h heavy_atoms
+    .type = choice
+    .short_caption = Too short hydrogen bonds that are clashes
+    .help = Only with clash_overlap=line_dot. With "none" they have no rule \
+            of their own: an H and its acceptor are no clash, and the H \
+            masks the overlap of the two heavy atoms. With "through_h" the H \
+            and its acceptor are a clash when they overlap by 0.4 A or more \
+            after the overlap that probe2 allows for a hydrogen bond. That \
+            is probe.uncharged_hydrogen_cutoff, or \
+            probe.charged_hydrogen_cutoff when both atoms have a charge. A \
+            smaller value gives more clashes. With "heavy_atoms" the two \
+            heavy atoms are a clash when they overlap by 0.4 A or more on the \
+            line between them. The H between them does not mask that overlap, \
+            any other atom does. This includes waters without H.
+
   clash_cutoff = -0.4
     .type = float
     .help = '''dummy variable for MolProbity, will be removed after MP update'''
@@ -166,7 +206,10 @@ Example:
       save_probe_output=self.params.save_probe_output,
       ignore_missing_restraints=self.params.ignore_missing_restraints,
       optimize_his_protonation=self.params.optimize_his_protonation,
-      count_symmetry_clashes=self.params.count_symmetry_clashes)
+      count_symmetry_clashes=self.params.count_symmetry_clashes,
+      clash_overlap=self.params.clash_overlap,
+      # phil reads a typed "none" as None
+      short_hydrogen_bonds=self.params.short_hydrogen_bonds or "none")
     if self.params.json:
       print(self.results.as_JSON(self.info_json))
     elif self.params.verbose:

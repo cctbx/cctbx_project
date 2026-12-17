@@ -43,6 +43,11 @@ class symmetry_clash(clash):
   def as_string(self):
     return clash.as_string(self) + self.operator_and_mark()
 
+# The values of clash_overlap.
+clash_overlap_choices = ("dots", "line_dot")
+# The values of short_hydrogen_bonds.
+short_hydrogen_bonds_choices = ("none", "through_h", "heavy_atoms")
+
 def _weight_of(clashes):
   """The sum of the weights of the symmetry_clash objects."""
   return sum(c.weight for c in clashes)
@@ -216,6 +221,8 @@ class clashscore2(validation):
     "count_symmetry_clashes",
     "clash_dict_inside_model",
     "clash_dict_b_cutoff_inside_model",
+    "clash_overlap",
+    "short_hydrogen_bonds",
   ]
   program_description = "Analyze clashscore for protein model"
   gui_list_headers = ["Atom 1", "Atom 2", "Overlap"]
@@ -243,7 +250,9 @@ class clashscore2(validation):
       optimize_his_protonation=True, # choose His H with do_flips=False
       metal_bound_amines_as_nh2=False, # metal-bound NH3+ placed as NH2
       include_symmetric_copies=False, # H placement sees symmetry mates
-      count_symmetry_clashes=False): # clashes with symmetry mates count
+      count_symmetry_clashes=False, # clashes with symmetry mates count
+      clash_overlap="dots", # the dots that decide what is a clash
+      short_hydrogen_bonds="none"): # which of them are clashes (line_dot)
     """
     Clashscore of the model in data_manager, calculated with mmtbx.probe2.
 
@@ -282,16 +291,93 @@ class clashscore2(validation):
       of their clash, as a third atom of the model does. The value can
       therefore be lower than the score with the option off.
       Every MODEL is then processed at its own coordinates.
+    clash_overlap : str
+      The dots that decide which pairs of atoms are clashes. The line dot of
+      a pair is the point of the sphere of one atom on the line to the centre
+      of the other: the overlap is deepest there, whatever the orientation of
+      the model. probe2 scores it by its rules for any dot (line_dots()).
+      "dots": the dots of probe2's pattern.
+      "line_dot": only the line dot decides, no dot of the pattern. A pair is
+      a clash when its line dot is kept from at least one of the two atoms and
+      the atoms overlap by 0.4 A or more. It is none when the line dot is
+      masked from both: inside an atom bonded to its own, or nearer to a third
+      atom.
+      When two heavy atoms are closer than the smaller of their two radii,
+      nothing masks the pair. It is a clash if the overlap is 0.4 A or more
+      after the allowance for a hydrogen bond, where there is one, with any
+      short_hydrogen_bonds. It is none where the two are bonded or their
+      altlocs or occupancies rule a clash out.
+      The overlap at the line dot is the sum of the radii minus the distance,
+      also where one centre lies inside the other sphere. Two atoms at the
+      same place have no line: their line dot is kept. The limit of 0.4 A has
+      a tolerance of 1e-6 A, so that moving the model does not change a pair
+      that is exactly at the limit.
+      With "line_dot" the reported point of a clash (xyz, also for Coot and in
+      the JSON) is its line dot. For two heavy atoms closer than the smaller
+      radius that would lie beyond the other centre, so the midpoint of the
+      two centres is reported. The point is for display only: it has no part
+      in the masking or the score.
+      Hydrogen bonds: with "dots" a pair that has hydrogen-bond dots is no
+      clash. With "line_dot" two atoms that probe2 takes as hydrogen-bond
+      partners (the H and the acceptor) are none, except with
+      short_hydrogen_bonds="through_h".
+      Water makes no dots, so no line dot either: a pair with water is judged
+      from the other atom. The overlap of a clash is that of its worst dot,
+      with "line_dot" that at the line dot. The output of save_probe_output
+      has the dots of the pattern only.
+      With "line_dot" probe2 uses the uncharged_hydrogen_cutoff and the
+      charged_hydrogen_cutoff of probe_parameters, its allowances for a
+      hydrogen bond. With "dots" it uses its defaults.
+      With count_symmetry_clashes a contact with a mate has a line dot from
+      each of its two atoms too: on the sphere of the atom of the model, on
+      the line to the centre of the copy. A copy makes no dots, but masks them
+      as any atom does.
+    short_hydrogen_bonds : str
+      Which hydrogen bonds that are too short are clashes, with
+      clash_overlap="line_dot".
+      "none": no rule of their own. The H and its acceptor are no clash, and
+      two heavy atoms with the H of their hydrogen bond between them are none,
+      because the H masks their line dot.
+      "through_h": the H and its acceptor are a clash when they overlap by
+      0.4 A or more after the allowance of probe2 for hydrogen bonds. The
+      overlap is the one after the allowance.
+      Never for a Phantom Hydrogen: probe2 ignores its bumps.
+      "heavy_atoms": the H and its acceptor are no clash, as with "none".
+      The line dot of two heavy atoms is not masked by an H
+      that one of them carries and that is a hydrogen-bond partner of the
+      other, also a Phantom Hydrogen of a water. Any other atom masks it.
 
     Raises
     ------
     Sorry
+      With short_hydrogen_bonds other than "none": without
+      clash_overlap="line_dot".
+      With clash_overlap="line_dot": with fast, condensed_probe or
+      probe_clashscore_manager.use_contact_records = False.
       With count_symmetry_clashes: for a model that carries a shift that is
       not zero, for a MODEL that has no restraints after it is processed, and
       with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
     """
     validation.__init__(self)
+    if clash_overlap not in clash_overlap_choices:
+      raise Sorry("clash_overlap must be one of %s, not %s." % (
+        ", ".join(clash_overlap_choices), clash_overlap))
+    if short_hydrogen_bonds not in short_hydrogen_bonds_choices:
+      raise Sorry("short_hydrogen_bonds must be one of %s, not %s." % (
+        ", ".join(short_hydrogen_bonds_choices), short_hydrogen_bonds))
+    if short_hydrogen_bonds != "none" and clash_overlap != "line_dot":
+      raise Sorry("short_hydrogen_bonds=%s needs clash_overlap=line_dot." %
+        short_hydrogen_bonds)
+    if clash_overlap != "dots":
+      # The line dots are scored with the contact records.
+      refused = [name for name, value in (("fast", fast),
+        ("condensed_probe", condensed_probe),
+        ("probe_clashscore_manager.use_contact_records = False",
+         not probe_clashscore_manager.use_contact_records)) if value]
+      if refused:
+        raise Sorry("clash_overlap=%s cannot be combined with %s." % (
+          clash_overlap, " or ".join(refused)))
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
     self.condensed_probe = condensed_probe
@@ -301,6 +387,8 @@ class clashscore2(validation):
     self.clash_dict_b_cutoff = {}
     self.list_dict = {}
     self.count_symmetry_clashes = count_symmetry_clashes
+    self.clash_overlap = clash_overlap
+    self.short_hydrogen_bonds = short_hydrogen_bonds
     # Filled per MODEL when the clashes with symmetry mates were counted.
     self.clash_dict_inside_model = {}
     self.clash_dict_b_cutoff_inside_model = {}
@@ -514,7 +602,10 @@ class clashscore2(validation):
         use_segids=use_segids,
         verbose=verbose,
         model_id=model.id,
-        save_probe_output=save_probe_output)
+        save_probe_output=save_probe_output,
+        probe_parameters=probe_parameters,
+        clash_overlap=clash_overlap,
+        short_hydrogen_bonds=short_hydrogen_bonds)
       if contact_cs is None:
         self.probe_clashscore_manager.run_probe_clashscore(data_manager,
           work_model_manager, processed=model_is_processed)
@@ -539,12 +630,15 @@ class clashscore2(validation):
                                    clashscore_b_cutoff
 
   def __setstate__(self, state):
-    # A result pickled before count_symmetry_clashes has none of its
-    # attributes: the values of the option off.
+    # A result pickled before count_symmetry_clashes, clash_overlap or
+    # short_hydrogen_bonds has none of its attributes: the values of the
+    # option off.
     validation.__setstate__(self, state)
     for name, value in (("count_symmetry_clashes", False),
                         ("clash_dict_inside_model", {}),
-                        ("clash_dict_b_cutoff_inside_model", {})):
+                        ("clash_dict_b_cutoff_inside_model", {}),
+                        ("clash_overlap", "dots"),
+                        ("short_hydrogen_bonds", "none")):
       if not hasattr(self, name):
         setattr(self, name, value)
 
@@ -642,6 +736,10 @@ class clashscore2(validation):
     for k in sorted(self.clash_dict.keys()):
       summary_results[k] = {"clashscore": self.clash_dict[k],
                             "num_clashes": len(self.list_dict[k])}
+      if self.clash_overlap != "dots":
+        summary_results[k]["clash_overlap"] = self.clash_overlap
+      if self.short_hydrogen_bonds != "none":
+        summary_results[k]["short_hydrogen_bonds"] = self.short_hydrogen_bonds
       if self.count_symmetry_clashes:
         # false: no cell
         summary_results[k]["symmetry_clashes_counted"] = \
@@ -661,7 +759,8 @@ class clashscore2(validation):
     """(label of atom 1, label of atom 2, overlap, xyz) per clash of the
     single or the first MODEL. For a clash with a symmetry mate the two
     labels are atoms of the model, and xyz lies at the contact of atom 1
-    with the image of atom 2."""
+    with the image of atom 2. xyz is for display only, see clash_overlap in
+    clashscore2 for where it lies with "line_dot"."""
     data = []
     for result in self.results :
       if result.is_outlier():
@@ -699,6 +798,218 @@ def contact_record_runs(p2):
     for itype in probe2._interactionTypes:
       for _, s, t, count, g, loc in sorted(runs.get((atomClass, int(itype)), []), key=lambda r: r[0]):
         yield atomClass, itype, s, t, count, g, loc
+
+def are_hydrogen_bond_partners(p2, a, b):
+  """The test of DotScorer.check_dot() on two atoms: a donor and an acceptor,
+  not both charged, or with opposite charges."""
+  a = p2._extraAtomInfo.getMappingFor(a)
+  b = p2._extraAtomInfo.getMappingFor(b)
+  return (((a.isDonor and b.isAcceptor) or (a.isAcceptor and b.isDonor))
+    and (a.charge == 0 or b.charge == 0 or a.charge * b.charge < 0))
+
+def pair_overlap(p2, a, b):
+  """
+  The overlap of two atoms by their distance, and what it is by the rules of
+  DotScorer.check_dot().
+
+  Returns
+  -------
+  (overlap type, gap, partners)
+    gap: distance - r1 - r2, for hydrogen-bond partners (partners is True)
+    plus the allowance of probe2 where they overlap by more than that. The
+    type is then Clash, for other partners HydrogenBond. All other pairs are
+    Clash: only for atoms that overlap.
+  """
+  import mmtbx_probe_ext as probeExt
+  info_a = p2._extraAtomInfo.getMappingFor(a)
+  info_b = p2._extraAtomInfo.getMappingFor(b)
+  gap = a.distance(b) - info_a.vdwRadius - info_b.vdwRadius
+  partners = are_hydrogen_bond_partners(p2, a, b)
+  if partners:
+    allowance = p2.params.probe.uncharged_hydrogen_cutoff
+    if info_a.charge != 0 and info_b.charge != 0:
+      allowance = p2.params.probe.charged_hydrogen_cutoff
+    if gap >= -allowance:
+      return probeExt.OverlapType.HydrogenBond, gap, partners
+    gap += allowance
+  return probeExt.OverlapType.Clash, gap, partners
+
+def hydrogens_by_carrier(bonded_neighbor_lists):
+  """{i_seq of a heavy atom: the H it carries}, Phantom Hydrogens included.
+  The carrier is the nearest bonded atom: an H can also have an ionic bond."""
+  ret = collections.defaultdict(list)
+  for h, bonded in bonded_neighbor_lists.items():
+    if h.element_is_hydrogen() and len(bonded) > 0:
+      ret[min(bonded, key=h.distance).i_seq].append(h)
+  return ret
+
+def line_dots(p2, source_atoms, target_set, spatial_query,
+              bonded_neighbor_lists, donor_h_masks=True):
+  """
+  The line dots of a probe2 run: for a source atom and an atom near it, the
+  point of the sphere of the source on the line to the centre of the other.
+
+  It is kept or masked as a dot of probe2's pattern at that place would be
+  (DotScorer.check_dot()), with the atoms that ContactDB::score_atom() takes as
+  neighbours and as excluded. Its gap is that of the distance of the two atoms
+  (pair_overlap()). It is the gap of the dot unless the other centre lies
+  inside the sphere of the source. ContactDB has no call for a single dot, so
+  its rules are repeated here, as far as they apply in a run of clashscore2:
+  the source is no water and no Phantom Hydrogen, and there is one MODEL.
+  check_dot() itself leaves out atoms of other altlocs. Symmetry copies are
+  among the neighbours, the bonded atoms and the targets, as any atom; they are
+  no sources.
+
+  A line dot counts for its own pair only. One that is nearer to a third atom
+  is masked, it is not a dot of the third atom.
+
+  Two heavy atoms closer than the smaller of their radii are not tested for
+  what masks their line dot: each centre lies inside the other sphere, so the
+  dot is beyond the other atom and says nothing of the two. The other rules
+  hold for them.
+
+  Parameters
+  ----------
+  p2 : mmtbx.programs.probe2.Program
+    in its run, with the scorer, the radii and the atom classes made
+  source_atoms, target_set, spatial_query, bonded_neighbor_lists
+    the arguments of its _build_contact_records()
+  donor_h_masks : bool
+    False: the line dot of two heavy atoms is scored without the H that one
+    of them carries and that are hydrogen-bond partners of the other.
+
+  Returns
+  -------
+  list of (source atom, target atom, interaction type, gap, reported point,
+           short hydrogen bond or not)
+    the line dots that are kept, of the pairs near enough for an overlap that
+    is a clash. The reported point is the line dot, and for two very close
+    heavy atoms the midpoint of their centres. It is for display only: it has
+    no part in the masking or the score. The last: hydrogen-bond partners that
+    are not two very close heavy atoms
+  """
+  import mmtbx_probe_ext as probeExt
+  from mmtbx.probe import Helpers
+  from scitbx.matrix import col
+  params = p2.params
+  scorer = p2._dotScorer
+  probe_radius = params.probe.probe_radius
+  max_vdw = p2._maximumVDWRadius
+  tolerance = 1.e-6         # at the limits, for the rounding of a distance
+  least_overlap = params.probe.clash_cutoff - tolerance
+  radii = {}
+  def radius(a):
+    if a.i_seq not in radii:
+      radii[a.i_seq] = p2._extraAtomInfo.getMappingFor(a).vdwRadius
+    return radii[a.i_seq]
+  def neighbors(s, reach, extra, least_distance=0.00001):
+    # the atoms whose spheres come within extra of the sphere of s
+    return [n for n in spatial_query.neighbors(s.xyz, least_distance, reach)
+            if s.distance(n) <= radius(s) + radius(n) + extra
+            and n.i_seq != s.i_seq
+            and p2._atomClasses[n] != "ignore"
+            and n.occ >= params.minimum_occupancy]
+
+  carried = {}
+  if not donor_h_masks:
+    carried = hydrogens_by_carrier(bonded_neighbor_lists)
+  def donor_h_of(a, b):
+    # the i_seqs of the H of either heavy atom that are partners of the other
+    if a.element_is_hydrogen() or b.element_is_hydrogen():
+      return set()
+    return set(h.i_seq for x, y in ((a, b), (b, a))
+               for h in carried.get(x.i_seq, [])
+               if are_hydrogen_bond_partners(p2, h, y))
+
+  def are_very_close(s, t):
+    return (not s.element_is_hydrogen() and not t.element_is_hydrogen()
+      and s.distance(t) < min(radius(s), radius(t)) - tolerance)
+
+  def is_kept(s, t, offset, others, masks):
+    if not Helpers.compatibleConformations(s, t):
+      return False
+    if offset is None:
+      return True                    # at the same place
+    if are_very_close(s, t):
+      return True
+    dot = scorer.check_dot(s, tuple(offset), probe_radius, others, masks,
+      params.overlap_scale_factor)
+    scored = dot.overlapType != probeExt.OverlapType.Ignore
+    if scored and dot.cause.i_seq == t.i_seq:
+      return True
+    location = col(s.xyz) + offset
+    def gap_of(a):
+      return (location - col(a.xyz)).length() - radius(a)
+    if radius(s) - s.distance(t) <= radius(t):
+      return False                   # nearer to a third atom, or inside one
+    # The sphere of t lies inside that of s: the line dot is beyond it, and
+    # check_dot() does not see t.
+    return (not any(gap_of(a) < 0 for a in masks)
+            and not (scored and gap_of(dot.cause) < gap_of(t)))
+
+  result = []
+  for s in source_atoms:
+    if p2._atomClasses[s] == "ignore" or s.occ < params.minimum_occupancy:
+      continue
+    near = neighbors(s, radius(s) + max_vdw - least_overlap, -least_overlap,
+      least_distance=0)
+    if not near:
+      continue
+    excluded = Helpers.getAtomsWithinNBonds(s, bonded_neighbor_lists,
+      p2._extraAtomInfo, probe_radius, params.excluded_bond_chain_length, 3)
+    excluded_i_seqs = set(a.i_seq for a in excluded)
+    near = [t for t in near
+            if t.i_seq not in excluded_i_seqs and t in target_set
+            # probe2 ignores the bumps of a Phantom Hydrogen
+            and not p2._extraAtomInfo.getMappingFor(t).isDummyHydrogen]
+    if not near:
+      continue
+    interacting = sorted([n for n in neighbors(s,
+        2*max_vdw + 2*probe_radius, 2*probe_radius)
+      if n.i_seq not in excluded_i_seqs], key=lambda a: a.i_seq)
+    blank = s.parent().altloc.strip() == ""
+    for t in sorted(near, key=lambda a: a.i_seq):
+      offset = None
+      if s.distance(t) > 0.00001:
+        offset = (col(t.xyz) - col(s.xyz)).normalize() * radius(s)
+      others, masks = interacting, excluded
+      left_out = donor_h_of(s, t) if carried else None
+      if left_out:
+        others = [a for a in interacting if a.i_seq not in left_out]
+        masks = [a for a in excluded if a.i_seq not in left_out]
+      if not is_kept(s, t, offset, others, masks):
+        continue
+      overlap_type, gap, partners = pair_overlap(p2, s, t)
+      if (overlap_type != probeExt.OverlapType.HydrogenBond
+          and (blank or t.parent().altloc.strip() == "")
+          and s.occ + t.occ <= 1):
+        continue
+      very_close = are_very_close(s, t)
+      if very_close:
+        point = tuple((col(s.xyz) + col(t.xyz)) / 2)
+      elif offset is None:
+        point = s.xyz
+      else:
+        point = tuple(col(s.xyz) + offset)
+      result.append((s, t,
+        scorer.interaction_type(overlap_type, gap - tolerance,
+          params.output.separate_worse_clashes),
+        gap, point, partners and not very_close))
+  return result
+
+class probe2_with_line_dots(probe2.Program):
+  """probe2 with contact records that also leaves line_dots() in
+  self.line_dots: the atoms, bonds and neighbour searches it needs are only at
+  hand when the records are built."""
+
+  donor_h_masks = True      # see line_dots()
+
+  def _build_contact_records(self, sourceAtoms, targetSet, spatialQuery,
+                             phantomsQuery, bondedNeighborLists, **kw):
+    self.line_dots = line_dots(self, sourceAtoms, targetSet, spatialQuery,
+      bondedNeighborLists, donor_h_masks=self.donor_h_masks)
+    return probe2.Program._build_contact_records(self, sourceAtoms, targetSet,
+      spatialQuery, phantomsQuery, bondedNeighborLists, **kw)
 
 class probe_line_info(object): # this is parent
   def __init__(self, line, model_id=""):
@@ -787,7 +1098,10 @@ class probe_clashscore_manager(object):
                use_segids=False,
                verbose=False,
                model_id="",
-               save_probe_output=False):
+               save_probe_output=False,
+               probe_parameters=None,
+               clash_overlap="dots",
+               short_hydrogen_bonds="none"):
     """
     Calculate probe (MolProbity) clashscore
 
@@ -802,6 +1116,11 @@ class probe_clashscore_manager(object):
       save_probe_output (bool): When True, run probe2 a second time to
         generate full non-condensed output with VDW contacts (for Coot).
         Roughly doubles runtime.
+      probe_parameters: the allowances for hydrogen bonds are taken from it,
+        with clash_overlap="line_dot". None: the defaults of probe2
+      clash_overlap (str): the dots that decide what is a clash, see
+        clashscore2
+      short_hydrogen_bonds (str): which of them are clashes, see clashscore2
     """
     if fast and not condensed_probe:
       raise Sorry("Incompatible parameters: fast=True and condensed=False:\n"+\
@@ -811,12 +1130,19 @@ class probe_clashscore_manager(object):
     self.fast = fast
     self.condensed_probe = condensed_probe
     self.save_probe_output = save_probe_output
+    self.clash_overlap = clash_overlap
+    self.short_hydrogen_bonds = short_hydrogen_bonds
     self.use_segids=use_segids
     self.model_id = model_id
     self.occupancy_frac = 0.1
     if largest_occupancy / 100 < self.occupancy_frac:
       self.occupancy_frac = largest_occupancy / 100
     self.nuclear = nuclear
+    self.allowance_args = []
+    if clash_overlap != "dots" and probe_parameters is not None:
+      for name in ("uncharged_hydrogen_cutoff", "charged_hydrogen_cutoff"):
+        self.allowance_args.append("probe.%s=%s" % (
+          name, getattr(probe_parameters, name)))
 
   def put_group_into_dict(self, line_info, clash_hash, hbond_hash):
     srcString = atom_info_to_string(line_info.srcAtom)
@@ -904,6 +1230,12 @@ class probe_clashscore_manager(object):
     A record whose target is a copy is left out when the two occupancies sum
     to 1 or less: probe2 has this rule only where one altloc is blank, and
     the altloc of a copy does not say which conformer the mate has.
+
+    With clash_overlap "line_dot" the line dots of p2 take the place of the
+    runs, which are not read. Those of short hydrogen bonds count with
+    short_hydrogen_bonds "through_h" only.
+    A line dot whose target is a copy is one more record for
+    symmetry_clashes_of(), which finds the two records of one contact.
     """
     import mmtbx_probe_ext as probeExt
 
@@ -916,29 +1248,35 @@ class probe_clashscore_manager(object):
     def r3(v):
       return float("{:.3f}".format(v))
 
-    new_clash_hash = {}
-    new_hbond_hash = {}
-    previous_line = None
-    copy_of = p2.getSymmetryCopyOf() if symmetry is not None else {}
-    mate_records = []
-    for atomClass, itype, s, t, count, g, loc in contact_record_runs(p2):
-      if t in copy_of:
-        short = probeExt.DotScorer.interaction_type_short_name(itype)
-        if s.occ + t.occ <= 1:
-          continue
-        if short == "hb" or (short == "bo" and r3(g) <= -0.4):
-          mate_records.append((short, s, t, copy_of[t][1], r3(g), loc,
-            encode_atom_info(atom_json(s), self.model_id),
-            encode_atom_info(atom_json(t), self.model_id)))
-        continue
-      loc = loc if loc is not None else (0.0, 0.0, 0.0)
-      line = json_probe_line_info({
+    def line_of(atomClass, itype, s, t, g, loc):
+      return json_probe_line_info({
         "master": "", "group": "", "type": probeExt.DotScorer.interaction_type_short_name(itype),
         "srcClass": atomClass, "targetClass": p2._atomClasses.get(t, ""),
         "srcBFactor": float("{:.2f}".format(s.b)), "targetBFactor": float("{:.2f}".format(t.b)),
         "src": atom_json(s), "target": atom_json(t), "gap": 0.0, "dotGap": r3(g),
         "spike": [0.0, 0.0, 0.0], "spikeLen": 0.0, "scoreOverDensity": 0.0,
         "loc": [r3(loc[0]), r3(loc[1]), r3(loc[2])]}, self.model_id)
+
+    new_clash_hash = {}
+    new_hbond_hash = {}
+    previous_line = None
+    copy_of = p2.getSymmetryCopyOf() if symmetry is not None else {}
+    mate_records = []
+    def add_mate_record(itype, s, t, g, loc):
+      short = probeExt.DotScorer.interaction_type_short_name(itype)
+      if s.occ + t.occ <= 1:
+        return
+      if short == "hb" or (short == "bo" and r3(g) <= -0.4):
+        mate_records.append((short, s, t, copy_of[t][1], r3(g), loc,
+          encode_atom_info(atom_json(s), self.model_id),
+          encode_atom_info(atom_json(t), self.model_id)))
+    runs = contact_record_runs(p2) if self.clash_overlap != "line_dot" else ()
+    for atomClass, itype, s, t, count, g, loc in runs:
+      if t in copy_of:
+        add_mate_record(itype, s, t, g, loc)
+        continue
+      loc = loc if loc is not None else (0.0, 0.0, 0.0)
+      line = line_of(atomClass, itype, s, t, g, loc)
       if previous_line is not None:
         if line.is_similar(previous_line):
           previous_line.overlap_value = min(previous_line.overlap_value, line.overlap_value)
@@ -949,6 +1287,16 @@ class probe_clashscore_manager(object):
         previous_line = line
     if previous_line is not None:
       self.put_group_into_dict(previous_line, new_clash_hash, new_hbond_hash)
+    if self.clash_overlap == "line_dot":
+      for s, t, itype, g, loc, short_h_bond in p2.line_dots:
+        if short_h_bond and self.short_hydrogen_bonds != "through_h":
+          continue
+        if t in copy_of:
+          add_mate_record(itype, s, t, g, loc)
+          continue
+        self.put_group_into_dict(
+          line_of(p2._atomClasses[s], itype, s, t, g, loc),
+          new_clash_hash, new_hbond_hash)
     if symmetry is not None:
       self.symmetry_clashes = self.symmetry_clashes_of(mate_records, symmetry)
     return self.filter_dicts(new_clash_hash, new_hbond_hash)
@@ -1149,9 +1497,16 @@ class probe_clashscore_manager(object):
     use_records = (not self.fast) and (not self.condensed_probe) and self.use_contact_records
     if use_records:
       args += ["output.contact_records=True", "output.write_files=False"]
+    args += self.allowance_args
     master_phil, probe2_params = _probe2_params_from_args(args, tempName)
-    p2 = probe2.Program(data_manager, probe2_params,
+    program_class = probe2.Program
+    if self.clash_overlap != "dots":
+      assert use_records
+      program_class = probe2_with_line_dots
+    p2 = program_class(data_manager, probe2_params,
                        master_phil=master_phil, logger=null_out())
+    if self.short_hydrogen_bonds == "heavy_atoms":
+      p2.donor_h_masks = False
     p2.overrideModel(hydrogenated_model, processed=processed)
     if symmetry is not None:
       assert use_records and processed
@@ -1201,7 +1556,7 @@ class probe_clashscore_manager(object):
           "approach=once",
           "output.format=json",
           "ignore_lack_of_explicit_hydrogens=True",
-        ]
+        ] + self.allowance_args
         master_phil, probe2_params = _probe2_params_from_args(args, tempName)
         p2 = probe2.Program(data_manager, probe2_params,
                            master_phil=master_phil, logger=null_out())
