@@ -1745,7 +1745,11 @@ class CommandBuilder:
       collects_all = self._registry.get_input_priorities(
         program, input_name).get("collect_all_categories")
       if collects_all and self._user_chose_a_file_for(input_name, context):
-        continue  # the user chose a file (file_preferences): no others
+        # the user chose a file (file_preferences): no others, and one
+        # file, as the slot gets without collect_all_categories
+        if len(existing_list) > 1:
+          selected_files[input_name] = existing_list[:1]
+        continue
       # Use _find_file_for_slot to collect ALL category matches
       all_found = self._find_file_for_slot(
         program, input_name, input_def,

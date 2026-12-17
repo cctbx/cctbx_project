@@ -1766,14 +1766,14 @@ def perceive(state):
                 state = _log(state, "PERCEIVE: MR already done; removed "
                              "the MR programs from the valid programs")
     except Exception as _mr_e:
-        # no routing: picard is not offered (Phaser is, as before picard)
+        # no routing: picard is not offered, and nothing is put in its
+        # place (the programs offered are those offered before picard)
         state = _log(state, "PERCEIVE: MR routing skipped (%s)" % _mr_e)
         if isinstance(workflow_state, dict) and "phenix.voyager.picard" in (
                 workflow_state.get("valid_programs") or []):
-            _vp = ["phenix.phaser" if p == "phenix.voyager.picard" else p
-                   for p in workflow_state["valid_programs"]]
             workflow_state["valid_programs"] = [
-                p for i, p in enumerate(_vp) if p not in _vp[:i]]
+                p for p in workflow_state["valid_programs"]
+                if p != "phenix.voyager.picard"]
 
     return {
         **state,
@@ -2829,6 +2829,19 @@ def plan(state):
                         "[was: %s]"
                         % (_cc, _orig_program))
 
+        # MR routing: an LLM choice of the MR program that is not offered
+        # becomes the MR program that is (Phaser for picard, picard for
+        # Phaser), as BUILD would map it
+        try:
+            if chosen_program and chosen_program not in valid_programs:
+                _routed, _note = _mr_routing().gate_program(
+                    chosen_program, _mr_routing_info(state))
+                if _note and _routed in valid_programs:
+                    intent["program"] = chosen_program = _routed
+                    state = _log(state, "PLAN: " + _note)
+        except Exception as _mr_e:
+            state = _log(state, "PLAN: MR routing skipped (%s)" % _mr_e)
+
         # Simple validation: is the chosen program in valid_programs?
         if chosen_program is None or chosen_program not in valid_programs:
             if valid_programs:
@@ -3534,15 +3547,11 @@ def _build_with_new_builder(state):
             state = _log(state, "BUILD: %s; %s is skipped: no command" % (
                 _note, _mr_prog))
             return {**state, "command": "STOP"}
-        _ws = state.get("workflow_state") or {}
-        _ctx = _ws.get("context") or {}
-        if _note and (_ctx.get("mr_done") or _ctx.get("phaser_done") or
-                      _ctx.get("picard_done")) and \
-                _mr_prog not in (_ws.get("valid_programs") or []):
-            # MR has succeeded and the other MR program is not offered:
-            # it is not run again in place of this one
-            _msg = "%s; MR is already done and %s is not offered" % (
-                _note, _mr_prog)
+        _valid = (state.get("workflow_state") or {}).get("valid_programs")
+        if _note and _valid and _mr_prog not in _valid:
+            # the other MR program is not offered (MR is done, or not yet
+            # possible): it is not run in place of this one
+            _msg = "%s; %s is not offered" % (_note, _mr_prog)
             state = _log(state, "BUILD: " + _msg)
             return {**state, "command": "", "validation_error": _msg}
         if _note:
@@ -3551,9 +3560,14 @@ def _build_with_new_builder(state):
             state = {**state, "intent": intent}
             state = _log(state, "BUILD: " + _note)
     except Exception as _mr_e:
-        # no routing: Phaser, as before picard
+        # no routing: picard is not run; Phaser in its place only where
+        # Phaser is offered
         state = _log(state, "BUILD: MR routing skipped (%s)" % _mr_e)
         if program == "phenix.voyager.picard":
+            if "phenix.phaser" not in ((state.get("workflow_state") or {})
+                                       .get("valid_programs") or []):
+                return {**state, "command": "", "validation_error":
+                        "MR routing failed; phenix.phaser is not offered"}
             program = "phenix.phaser"
             intent = dict(intent, program=program)
             state = {**state, "intent": intent}

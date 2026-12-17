@@ -897,8 +897,9 @@ phenix.autobuild:
       categories: [phased_data_mtz, original_data_mtz, data_mtz]  # Prefer phased data
     map_coeffs:
       # Only files that carry phases.  Without this entry the slot fell
-      # back to any .mtz, and after picard (which writes no phased MTZ)
-      # the observed data went in as map_file.
+      # back to any .mtz: after phenix.refine it got the refinement's
+      # copy of the data, and after picard (which writes no phased MTZ)
+      # the observed data.
       categories: [denmod_map_coeffs, predict_build_map_coeffs, refine_map_coeffs, map_coeffs_mtz, phased_data_mtz]
       # also for a file the LLM or an error recovery names, for a client
       # that runs picard (any other client: such a file passes as before)

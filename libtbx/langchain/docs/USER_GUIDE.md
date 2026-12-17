@@ -1809,8 +1809,8 @@ Skip autobuild - I want to build the model manually.
 - phenix.phaser removed from valid programs. No molecular replacement
   is run: phenix.voyager.picard is not offered in its place, because a
   skip of Phaser is a skip of MR unless, with a client that runs
-  picard, picard is asked for (as the explicit program or in
-  `prefer_programs`)
+  picard, picard is asked for (as the explicit program, or in
+  `prefer_programs` without Phaser)
 - phenix.autobuild removed from valid programs
 - Agent prefers phenix.autosol pathway
 - **Phase advancement:** Skipped programs are treated as "done" for workflow

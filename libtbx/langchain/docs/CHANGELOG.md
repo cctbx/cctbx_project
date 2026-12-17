@@ -174,8 +174,9 @@ and GUI runs alike):
 
 - stages the inputs in a new folder: every model as a PDB copy with a
   plain name (CIF converted), and all sequence files merged into one;
-- drops a model only when every chain it holds is covered by a model
-  already kept (processed models and larger models first), so a complex
+- drops a model only when the kept models cover enough of each of its
+  chains (`region_coverage`; processed models and larger models
+  first), so a complex
   is never replaced by one of its parts;
 - gives each run a new database folder;
 - decides solved / no solution / failed.  picard exits 0 when it fails,
@@ -204,16 +205,20 @@ No solution is a failed step.
   (`skip_programs`) skips MR for every client, as before this version;
   for a client that runs picard, not when picard is the explicit
   program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "do not use Phaser" runs no
-  MR.  Skipping both skips MR.  A skipped MR program is not put in
-  the other's place by the routing (`mr_routing.skipped`): a client
-  that cannot run picard, naming picard and skipping Phaser, gets no
-  MR, as before.  Nor is an MR program put in the other's place once
-  MR has succeeded, when it is not offered again itself: such a
-  client, with picard named after a successful Phaser run, goes on
-  to refinement, as before, and a strategy or files the LLM gave for
-  picard are not passed on to the program run in its place (Phaser
-  in picard's place, before MR, keeps them, as before).  If the
-  routing itself fails, Phaser is offered and built, not picard.
+  MR.  Skipping both skips MR.
+- For a client that cannot run picard (or with the routing off, or
+  when the routing itself fails), picard is removed from the programs
+  offered and nothing is put in its place, so they are those offered
+  before picard: picard named before xtriage, after a successful MR or
+  with Phaser skipped brings no Phaser.  Where the routing puts one
+  MR program in the other's place (a capable client), the kept one is
+  not put there when it is skipped (`mr_routing.skipped`) or when MR
+  has succeeded and it is not offered itself.  BUILD maps a command's
+  MR program only to an MR program that is offered; otherwise it
+  builds no command.  An LLM choice of the MR program that is not
+  offered becomes the one that is (PLAN), not the first program
+  offered; a strategy or files the LLM gave for picard are not passed
+  on when another kind of program runs in its place.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
@@ -240,8 +245,9 @@ No solution is a failed step.
   copies, resolution and other short names are not passed; picard finds
   the copies itself.
 - AutoBuild's `map_file` is filled, by the automatic choice, only from
-  map coefficients or phased data (for a file named by the LLM or by an
-  error recovery, see the `map_file` entry below).  After picard (no
+  map coefficients or phased data, or from the best files' map
+  coefficients the client gives, as before (for a file named by the
+  LLM or by an error recovery, see the `map_file` entry below).  After picard (no
   phased MTZ) it is left out; after phenix.refine it is now the
   map-coefficient file instead of the refinement's data copy.
 
@@ -396,7 +402,8 @@ are the values above.
   follows the file chosen as usual, and the client chooses one per
   component.  When the user chose a model (`file_preferences`), picard's
   slot is not widened: it keeps the one file selected for it (the
-  user's, or the one the LLM named in its place), as Phaser's does.  Its `exclude_categories` now also list models placed by
+  user's, or the one the LLM named in its place; the first, when the
+  LLM names several), as Phaser's does.  Its `exclude_categories` now also list models placed by
   earlier cycles (refined, phaser_output, ...), so an MR retry does not
   search with them; for the collection these exclusions hold even for a
   file also in a collected category (beta_modified.pdb is unclassified_pdb
@@ -442,6 +449,28 @@ are the values above.
   molecule.
   phenix.predict_and_build writes a sequence file per chain, and these
   were passed to the next step.
+
+### Interface
+
+- New module `agent/mr_routing.py`.  `ProgramRegistry.build_command`
+  gains `list_slots=`; `CommandContext` gains `client_capabilities`;
+  `CommandBuilder` gains `left_out_notes` and the class attribute
+  `PREF_SLOT_MAP` (a local before).
+- New public names: `capability_list`, `read_whole_from_command`,
+  `VALIDATED_FILE_NAME` (`command_builder`); `is_picard_model_name`,
+  `replaces_input_data`, `rewritten_data_of_model`,
+  `BestFilesTracker.adopt_rewritten_data` (`best_files_tracker`);
+  `AgentSession.adopt_rewritten_data_in` (`session`).
+- New `programs.yaml` keys: `replaces_input_data`, `model_pattern`,
+  `multiple_with_capability`, `collect_all_categories`,
+  `only_listed_categories`, `only_listed_with_capability`,
+  `also_listed_patterns`, `holds_map_coefficients`, `program_markers`,
+  `exclude_program_markers`, `phaser_setting_aliases`,
+  `default_settings_for_phaser`, `label_settings`, `routing_enabled`.
+  New `file_categories.yaml` keys: `program_written_files_are_not_inputs`,
+  `program_written_inputs`.  New done flag `picard_done`, counter
+  `picard_count`, workflow condition `not_done: mr`, and saved-cycle
+  key `rfree_mtz_replaced`.
 
 ### Tests
 

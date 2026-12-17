@@ -13,7 +13,9 @@ Picard is eligible only when all of these hold:
   knowledge/programs.yaml (the rollback switch);
 - the client declared the "voyager_mr" capability
   (session_info["client_capabilities"], protocol 11).  Old clients send
-  nothing and keep Phaser, exactly as before.
+  nothing and keep Phaser, exactly as before: for them picard is only
+  removed (gate_mr_programs), never replaced by Phaser, so the programs
+  offered are those offered before picard.
 
 When picard is eligible, Phaser is still used if the user asked for it
 (explicit_program, which the client sets, or prefer_programs naming it without
@@ -398,7 +400,8 @@ def gate_mr_programs(programs, info):
   A list with neither is returned as it is.
 
   The order of the list is kept: the removed program's place is taken by
-  the kept one unless that is already in the list, or is skipped
+  the kept one unless that is already in the list, or the client cannot
+  run picard (picard is then only removed), or the kept one is skipped
   (skip_programs: a skipped program is not brought back in place of
   the other), or MR has already succeeded (info["mr_done"]: an MR
   program that is not offered again is not brought back either).
@@ -424,6 +427,13 @@ def gate_mr_programs(programs, info):
     drop = PICARD
   if drop not in programs:
     return programs, None
+  if drop == PICARD and not (routing_enabled() and
+                             client_supports_picard(info)):
+    # a client that cannot run picard (or routing off): picard is
+    # removed and nothing is put in its place, so the programs offered
+    # are those offered before picard
+    return [p for p in programs if p != PICARD], \
+      "MR routing: %s removed (%s)" % (PICARD, _reason(info))
   if keep not in programs and (
       skipped(keep, info) or (info or {}).get("mr_done")):
     return [p for p in programs if p != drop], \
