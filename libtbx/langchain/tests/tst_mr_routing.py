@@ -2,7 +2,7 @@
 Tests for molecular-replacement routing: Voyager picard or Phaser.
 
 Covers agent/mr_routing.py, its use in graph_nodes.py (PERCEIVE and BUILD),
-the client_capabilities contract field (protocol v10), the picard entry in
+the client_capabilities contract field (protocol 11), the picard entry in
 programs.yaml, the mr_done context key, picard history flags and the
 picard output file category.
 
@@ -435,7 +435,7 @@ def _run_pipeline(session_info, user_advice="", history=None, extra=(),
     history = [{"cycle_number": 1, "program": "phenix.xtriage",
                 "command": "phenix.xtriage beta_blip.mtz",
                 "result": "SUCCESS: done"}] + list(history)
-    si = dict({"experiment_type": "xray", "client_protocol_version": 10},
+    si = dict({"experiment_type": "xray", "client_protocol_version": 11},
               **session_info)
     state = {"log_text": "", "history": history, "available_files": files,
              "guidelines": user_advice, "user_advice": user_advice,
@@ -959,7 +959,7 @@ def test_autobuild_best_map_fallback():
             "guidelines": "", "user_advice": "",
             "session_resolution": 3.0,
             "session_info": {"experiment_type": "xray",
-                             "client_protocol_version": 10,
+                             "client_protocol_version": 11,
                              "client_capabilities": capabilities,
                              "best_files": {"map_coeffs": best}},
             "abort_on_red_flags": False, "abort_on_warnings": False,
@@ -1363,7 +1363,7 @@ def test_fallback_passes_client_capabilities():
                      "command": "phenix.xtriage beta_blip.mtz",
                      "result": "SUCCESS: done"}],
         "session_info": {"experiment_type": "xray",
-                         "client_protocol_version": 10,
+                         "client_protocol_version": 11,
                          "client_capabilities": capabilities},
         "abort_on_red_flags": False, "abort_on_warnings": False,
         "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
@@ -2151,7 +2151,7 @@ def test_build_routing_keeps_intent_through_validate():
                           "command": "phenix.xtriage beta_blip.mtz",
                           "result": "SUCCESS: done"}],
              "session_info": dict(CAPABLE, experiment_type="xray",
-                                  client_protocol_version=10),
+                                  client_protocol_version=11),
              "abort_on_red_flags": False, "abort_on_warnings": False,
              "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
     state = gn.perceive(state)
@@ -2214,7 +2214,7 @@ def test_perceive_leaves_picard_best_files_as_given():
                "user_advice": "", "session_resolution": 3.0,
                "session_info": dict(
                  CAPABLE, experiment_type="xray",
-                 client_protocol_version=10,
+                 client_protocol_version=11,
                  best_files=dict(given_best)),
                "abort_on_red_flags": False, "abort_on_warnings": False,
                "cycle_number": 4, "directives": {}, "bad_inject_params": {}}
@@ -3073,7 +3073,7 @@ def test_excluded_full_path_is_left_out_of_a_file_list():
             "log_text": "", "history": history, "available_files": files,
             "guidelines": "", "user_advice": "", "session_resolution": 3.0,
             "session_info": {
-              "experiment_type": "xray", "client_protocol_version": 10,
+              "experiment_type": "xray", "client_protocol_version": 11,
               "client_capabilities": ["voyager_mr", "merge_sequence_files"]},
             "abort_on_red_flags": False, "abort_on_warnings": False,
             "cycle_number": len(history) + 1, "directives": directives,
@@ -3275,7 +3275,7 @@ def _picard_build_and_validate(names, llm_models=(), warnings=None):
                    "command": "phenix.xtriage native.mtz",
                    "result": "SUCCESS: done"}],
       "session_info": dict(CAPABLE, experiment_type="xray",
-                           client_protocol_version=10),
+                           client_protocol_version=11),
       "abort_on_red_flags": False, "abort_on_warnings": False,
       "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
     state = gn.perceive(state)
@@ -3714,7 +3714,7 @@ def test_command_after_picard_has_the_data_written_with_its_model():
         "log_text": "", "history": history, "available_files": files,
         "guidelines": "", "user_advice": "", "session_resolution": 3.0,
         "session_info": dict(CAPABLE, experiment_type="xray",
-                             client_protocol_version=10, best_files=best),
+                             client_protocol_version=11, best_files=best),
         "abort_on_red_flags": False, "abort_on_warnings": False,
         "cycle_number": 3, "directives": {}, "bad_inject_params": {}}
       state = gn.build(gn.plan(gn.perceive(state)))

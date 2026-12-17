@@ -141,6 +141,133 @@ def set_rules_only_mode(enabled=True):
 
 builder = TemplateBuilder()
 
+
+def _names_of_several_files(paths):
+    """
+    The base names that more than one of the files have.
+
+    Parameters
+    ----------
+    paths : list
+      File paths (entries that are not strings are skipped).
+
+    Returns
+    -------
+    list of str
+      The base names with two or more different paths, sorted.
+    """
+    found = {}
+    for path in paths or []:
+        if path and isinstance(path, str):
+            path = os.path.normpath(path)
+            name = os.path.basename(path)
+            if name not in found:
+                found[name] = set()
+            found[name].add(path)
+    return sorted(name for name, group in found.items() if len(group) > 1)
+
+
+# What the reader of data and flags that phenix.refine uses
+# (iotbx.extract_xtal_data, iotbx.reflection_file_utils) says when it
+# cannot use a file's R-free flags.  A phenix.refine failure that
+# recoverable_errors.yaml does not know is about the flags when it has
+# one of these.
+RFREE_FAILURE_PHRASES = (
+    "array of R-free flags",
+    "arrays of R-free flags",
+    "Suitability test for R-free flags",
+    "Bad free-r flags",
+    "R-free flags not compatible",
+)
+
+
+def _failure_is_about_rfree(result):
+    """Say whether the text of a failed run has one of
+    RFREE_FAILURE_PHRASES (compared without regard to case)."""
+    lowered = result.lower()
+    return any(phrase.lower() in lowered for phrase in RFREE_FAILURE_PHRASES)
+
+
+def _rfree_map_for_builder(session_info, history, available_files=None,
+                           names_of_several_files=None):
+    """The client's per-file R-free map, when the builder is to use it.
+
+    mtz_rfree_map says for each MTZ file the client could read whether
+    it has R-free flags.  The builder uses the entry of the file that is
+    refined to decide whether phenix.refine is told to generate flags
+    (command_builder._input_mtz_rfree_state).
+
+    None is returned, so the command is built as without the map,
+    - when a file with R-free flags is locked (rfree_mtz): the lock
+      decides;
+    - when the client is older than
+      contract.RFREE_FACTS_CHECKED_FROM_VERSION: its entries only say
+      that a column is named like flags; using them could make a run
+      that completes today with generated flags stop on a column that
+      phenix.refine rejects;
+    - when a phenix.refine run of this session stopped because it found
+      no R-free flags (rfree_flags_missing in recoverable_errors.yaml),
+      or failed in a way that recoverable_errors.yaml does not know
+      with a message about R-free flags (_failure_is_about_rfree): the
+      entries are not relied on after that and flags are generated, as
+      before the map was used.  (Any other failure, a ligand without
+      restraints for one, says nothing about the flags and does not
+      cost them.)
+
+    An entry is left out when two different files of the session have
+    its name (the map is by file base name, and says nothing on which
+    of them the client read).
+
+    Parameters
+    ----------
+    session_info : dict
+      The client's session_info.
+    history : list of dict
+      The session's history entries.
+    available_files : list of str
+      The session's files.
+    names_of_several_files : list of str
+      Base names that perceive found for more than one file before it
+      left files out (_names_of_several_files); a file that is left out
+      there may be the one the client read.
+
+    Returns
+    -------
+    dict or None
+      The map {file base name: bool or None}, or None.
+    """
+    if session_info.get("rfree_mtz"):
+        return None
+    from libtbx.langchain.agent.contract import (
+        RFREE_FACTS_CHECKED_FROM_VERSION)
+    try:
+        client_version = int(session_info.get("client_protocol_version", 1))
+    except (TypeError, ValueError):
+        client_version = 1
+    if client_version < RFREE_FACTS_CHECKED_FROM_VERSION:
+        return None
+    from libtbx.langchain.agent.error_analyzer import get_analyzer
+    from libtbx.langchain.agent.workflow_state import _is_failed_result
+    for entry in history or []:
+        if not isinstance(entry, dict) or \
+                entry.get("program") != "phenix.refine":
+            continue
+        result = str(entry.get("result") or "")
+        if not _is_failed_result(result):
+            continue
+        # (the error's key in knowledge/recoverable_errors.yaml, or None)
+        error_type = get_analyzer()._detect_error_type(result)
+        if error_type == "rfree_flags_missing" or (
+                error_type is None and _failure_is_about_rfree(result)):
+            return None
+    rfree_map = session_info.get("mtz_rfree_map")
+    if not isinstance(rfree_map, dict):
+        return rfree_map
+    several = set(_names_of_several_files(available_files))
+    several.update(names_of_several_files or [])
+    return dict((name, value) for name, value in rfree_map.items()
+                if name not in several)
+
 # Global LLM instance - initialized on first use
 _llm = None
 _llm_provider = None
@@ -767,6 +894,17 @@ def perceive(state):
     # downstream programs (e.g. ligandfit needing map_coeffs_mtz from refine)
     # cannot find the files they need.
     history = state.get("history", [])
+    # Base names that more than one file of the session has, taken before
+    # files are left out below (an output with a name already seen, a
+    # file in a temporary folder): the client's per-file facts are by
+    # base name, and the file the client read may be one that is left
+    # out (_rfree_map_for_builder).
+    files_and_outputs = list(available_files or [])
+    for entry in history or []:
+        if isinstance(entry, dict):
+            files_and_outputs.extend(entry.get("output_files") or [])
+    state = {**state, "names_of_several_files": _names_of_several_files(
+        files_and_outputs)}
     if history:
         seen_basenames = {os.path.basename(f) for f in available_files if f}
         history_additions = []
@@ -3993,6 +4131,10 @@ def _build_with_new_builder(state):
         llm_files=corrected_files if corrected_files else None,
         llm_strategy=strategy if strategy else None,
         recovery_strategies=recovery_strategies,
+        mtz_rfree_map=_rfree_map_for_builder(
+            session_info, state.get("history", []),
+            state.get("available_files", []),
+            state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
@@ -4577,6 +4719,10 @@ def _fallback_with_new_builder(state):
         history=state.get("history", []),
         llm_files=None,  # No LLM hints
         llm_strategy=None,  # No LLM hints
+        mtz_rfree_map=_rfree_map_for_builder(
+            session_info, state.get("history", []),
+            state.get("available_files", []),
+            state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=_fallback_log,
         client_capabilities=session_info.get("client_capabilities", []),

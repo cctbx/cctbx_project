@@ -160,7 +160,7 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("log_cycle") is not None:
             session_state["log_cycle"] = session_info["log_cycle"]
 
-        # v10: capabilities of this client (e.g. "voyager_mr").  Copied
+        # Protocol 11: capabilities of this client (e.g. "voyager_mr").  Copied
         # again on the server side in phenix_ai/run_ai_agent.py.
         # (a list of names; anything else is no capability)
         _capabilities = session_info.get("client_capabilities")

@@ -80,8 +80,8 @@ def test_min_supported_at_least_one():
     print("  PASS")
 
 
-def test_current_protocol_version_is_10():
-    """v10: client_capabilities (Voyager picard MR) bumped CURRENT to 10.
+def test_current_protocol_version_is_11():
+    """v121 bumped CURRENT to 9; it is now 11.
 
     Change-detector: this documents the current protocol version as a
     conscious decision.  v116.10 Phase 2 set it to 5; v120 bumped it to 6
@@ -91,16 +91,21 @@ def test_current_protocol_version_is_10():
     field (per-file R-free map, v120.2 parity fix), then to 9 for the
     log_program / log_cycle fields -- the dispatching client naming the
     program that produced log_content, rather than the server matching
-    markers against the log text, then to 10 for client_capabilities
-    (the client says it can run phenix.voyager.picard).
-    If a future phase bumps to 11 or higher, update this test (or
+    markers against the log text.
+    Then to 11 without a new field: from 11 the client's R-free facts
+    say that phenix.refine accepts the file's flags
+    (RFREE_FACTS_CHECKED_FROM_VERSION).  11 also has client_capabilities
+    (the client says it can run phenix.voyager.picard); 10 was reserved
+    for that change and is not used.
+    If a future phase bumps to 12 or higher, update this test (or
     remove it).
     """
-    print("Test: current_protocol_version_is_10")
-    assert contract.CURRENT_PROTOCOL_VERSION == 10, (
-        "v10 set CURRENT_PROTOCOL_VERSION to 10; "
-        "current value is %d. If this is intentional (e.g. v11 added), "
+    print("Test: current_protocol_version_is_11")
+    assert contract.CURRENT_PROTOCOL_VERSION == 11, (
+        "CURRENT_PROTOCOL_VERSION was set to 11; "
+        "current value is %d. If this is intentional (e.g. v12 added), "
         "update this test." % contract.CURRENT_PROTOCOL_VERSION)
+    assert contract.RFREE_FACTS_CHECKED_FROM_VERSION == 11
     print("  PASS")
 
 

@@ -1485,7 +1485,7 @@ def main():
         results.append(("Protocol Version Invariants",
                        "tst_protocol_version", False, 0))
 
-    # --- MR routing: Voyager picard or Phaser (protocol v10) ---
+    # --- MR routing: Voyager picard or Phaser (protocol 11) ---
     try:
         from tests.tst_mr_routing import (
             run_all_tests as run_mr_routing_tests)
@@ -2402,6 +2402,16 @@ def main():
     except ImportError as e:
         print(f"\u26a0\ufe0f  Could not import tst_command_small_fixes: {e}")
         results.append(("command small fixes", "tst_command_small_fixes", False, 0))
+
+    # --- First refinement keeps the data file's R-free flags ---
+    try:
+        from tests.tst_rfree_first_refine import run_all_tests as run_rfree_first_refine_tests
+        success, elapsed = run_test_module(
+            "tst_rfree_first_refine", run_rfree_first_refine_tests, args.verbose)
+        results.append(("rfree first refine", "tst_rfree_first_refine", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_rfree_first_refine: {e}")
+        results.append(("rfree first refine", "tst_rfree_first_refine", False, 0))
 
     # --- R-free-flags-missing auto-recovery (force_retry) ---
     try:

@@ -313,7 +313,7 @@ class CommandContext:
     """Return list of basenames/paths explicitly excluded by the user."""
     return self.file_preferences().get("exclude", [])
 
-  # Capability names the client declared (session_info, protocol v10).
+  # Capability names the client declared (session_info, protocol 11).
   # A slot with multiple_with_capability gets every file only for a client
   # that declared that capability.
   client_capabilities: Optional[List[str]] = None
@@ -3412,7 +3412,9 @@ class CommandBuilder:
     #   2. First refine succeeds, second refine gets generate=True
     #      (AF_POMGNT2) → rfree_mtz is locked after cycle 1, skipped
     # When rfree_mtz is NOT set, this is either the first refinement
-    # or all previous refinements failed — generate=True is correct.
+    # or all previous refinements failed — generate=True is correct,
+    # unless the selected data file is known to have flags (see the
+    # decision below).
     #
     # v118.F2: removed `context.experiment_type == "xray"` guard.
     # phenix.refine is intrinsically an xray-only program; no cryoem
@@ -3436,7 +3438,8 @@ class CommandBuilder:
       #
       # The decision keys off the selected data file and the tri-state probe:
       #   it is the locked rfree_mtz  -> strip   (flags locked from output)
-      #   state is True               -> strip   (positive evidence flags in file)
+      #   state is True               -> strip   (positive evidence flags in file),
+      #     unless the user asked for new flags and nothing is locked
       #   state is False              -> generate (positive evidence: no flags)
       #   state is None (UNDETERMINED) and nothing locked -> GENERATE
       #     This is the safe default for an unlocked (first) refinement: when we
@@ -3490,7 +3493,36 @@ class CommandBuilder:
       else:
         _why = "selected data MTZ confirmed/assumed flagless"
 
-      if rfree_state is True:
+      # The user's own request for a new test set (a directive's setting
+      # for phenix.refine) is kept while no file is locked, as it was
+      # before the per-file map reached this decision.
+      _asked = False
+      if not context.rfree_mtz and isinstance(context.directives, dict):
+        # the program's own settings come before "default", as in
+        # _build_strategy
+        for _name in ("phenix.refine", "default"):
+          _settings = (context.directives.get("program_settings") or {}
+                       ).get(_name)
+          if not isinstance(_settings, dict):
+            continue
+          # the setting by its name, else written as a PHIL path (the
+          # spellings the registry matches to the flag, as in the strip
+          # below)
+          _values = []
+          if "generate_rfree_flags" in _settings:
+            _values.append(_settings["generate_rfree_flags"])
+          for _key in _settings:
+            if isinstance(_key, str) and \
+                self._registry.strategy_flag_for_dotted_key(
+                    program, _key) == "generate_rfree_flags":
+              _values.append(_settings[_key])
+          if _values:
+            # the spellings PHIL reads as true
+            _asked = str(_values[0]).strip().lower() in (
+                "true", "yes", "on", "1")
+            break
+
+      if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
         if strategy.get("generate_rfree_flags"):
@@ -3510,12 +3542,14 @@ class CommandBuilder:
                       % (_key, _value, _why))
       else:
         # rfree_state is False (confirmed no flags) OR None (undetermined, and
-        # nothing locked): this is a first refinement that needs a test set, so
-        # generate.  Add the flag if the LLM/hints didn't.
+        # nothing locked), or the user asked for new flags: this is a first
+        # refinement that needs a test set, so generate.  Add the flag if the
+        # LLM/hints didn't.
         if "generate_rfree_flags" not in strategy:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"
                      if rfree_state is False
+                     else "the user asked for new flags" if _asked
                      else "R-free status undetermined and no rfree_mtz locked")
           self._log(context,
               "BUILD: First refinement - will generate "

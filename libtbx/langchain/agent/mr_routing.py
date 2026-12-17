@@ -12,7 +12,7 @@ Picard is eligible only when all of these hold:
 - routing_enabled() is True: routing_enabled in picard's entry in
   knowledge/programs.yaml (the rollback switch);
 - the client declared the "voyager_mr" capability
-  (session_info["client_capabilities"], protocol v10).  Old clients send
+  (session_info["client_capabilities"], protocol 11).  Old clients send
   nothing and keep Phaser, exactly as before.
 
 When picard is eligible, Phaser is still used if the user asked for it

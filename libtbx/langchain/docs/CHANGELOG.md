@@ -1,6 +1,6 @@
 # CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2 / v122
 
-## Version 122 (molecular replacement with Voyager picard; protocol v10)
+## Version 122 (molecular replacement with Voyager picard; protocol 11)
 
 ### Summary
 
@@ -17,7 +17,7 @@ client gets Phaser and one sequence file, as before.
 
 ### Routing (server)
 
-- Protocol v10 adds `client_capabilities` (list of str, default `[]`).
+- Protocol 11 has `client_capabilities` (list of str, default `[]`).
   A client that stages and reads picard declares `"voyager_mr"`.  The
   protocol version cannot gate this: a client may be newer than the
   server's protocol and still lack the code.
