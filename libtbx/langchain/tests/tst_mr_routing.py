@@ -3740,6 +3740,63 @@ def test_command_after_picard_has_the_data_written_with_its_model():
                    ["picard_2.1.pdb", "picard_2_data.mtz"], native)
       assert_equal(names(command_for("phenix.model_vs_data", dict(crossed))),
                    ["picard_2.1.pdb", "picard_2_data.mtz"], native)
+      # observation labels set for the file first chosen are checked
+      # against picard's data: one it has is kept, one it lacks is left
+      # out with a warning, and none is filled in from the inspection of
+      # the first file; with and without an R-free lock on picard's data
+      try:
+        import libtbx.langchain.agent.mtz_inspector as inspector
+      except ImportError:
+        import agent.mtz_inspector as inspector
+      first = {"merged_amplitudes": ["FOTHER,SIGFOTHER", "FTWO,SIGFTWO"],
+               "merged_intensities": [], "rfree_label": None,
+               "is_multi_array": True}
+      inspected = []
+
+      def inspect_new(file_name):
+        inspected.append(file_name)
+        return {"merged_amplitudes": ["FNEW,SIGFNEW"],
+                "merged_intensities": [], "rfree_label": "FreeR_flag",
+                "is_multi_array": False}
+
+      def refine_with(strategy, lock=None, local=True):
+        logs = []
+        context = CommandContext(
+          cycle_number=3, experiment_type="xray", resolution=3.0,
+          categorized_files=_categorize_files(files), best_files=best,
+          llm_files=dict(crossed), llm_strategy=dict(strategy),
+          rfree_mtz=lock, files_local=local, mtz_inspection=first,
+          client_capabilities=["voyager_mr"], log=logs.append)
+        return CommandBuilder().build(REFINE, list(files), context), logs
+      original = inspector.inspect_mtz
+      inspector.inspect_mtz = inspect_new
+      try:
+        for lock in (None, path["picard_2_data.mtz"]):
+          for key in ("obs_labels", "xray_data.labels"):
+            command, logs = refine_with({key: "FOTHER,SIGFOTHER"}, lock)
+            assert_equal(names(command),
+                         ["picard_2.1.pdb", "picard_2_data.mtz"])
+            assert_not_in("FOTHER", command)
+            assert_true(any("WARNING" in m and "FOTHER,SIGFOTHER not used"
+                            in m and "the data written with the model" in m
+                            for m in logs), logs)
+            command, logs = refine_with({key: "FNEW,SIGFNEW"}, lock)
+            assert_in("FNEW,SIGFNEW", command)
+          command, logs = refine_with({}, lock)
+          assert_not_in("FOTHER", command, native)
+          assert_not_in("FTWO", command, native)
+        assert_equal(set(inspected), set([path["picard_2_data.mtz"]]))
+        # the new file cannot be read here (a server): a label is kept
+        # with a warning, and none is filled in from the first file
+        command, logs = refine_with({"obs_labels": "FOTHER,SIGFOTHER"},
+                                    local=False)
+        assert_in("FOTHER,SIGFOTHER", command)
+        assert_true(any("kept, not checked" in m for m in logs), logs)
+        command, logs = refine_with({}, local=False)
+        assert_not_in("FOTHER", command)
+        assert_not_in("FTWO", command)
+      finally:
+        inspector.inspect_mtz = original
       # not the session's pair: the choice stands
       for other_best in (
           {}, {"model": path["picard_2.1.pdb"]},

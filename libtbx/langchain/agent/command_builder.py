@@ -686,6 +686,9 @@ class CommandBuilder:
         rewritten_data_of_model
     except ImportError:
       from agent.best_files_tracker import rewritten_data_of_model
+    # the files this call takes out of a data slot (build() checks the
+    # observation labels, which were set for them)
+    self._replaced_by_rewritten_data = []
     model = files.get("model")
     best = context.best_files or {}
     best_model = self._best_path(best.get("model"))
@@ -759,6 +762,7 @@ class CommandBuilder:
             rank_chosen is not None and rank_chosen < rank_best):
           continue
       files[slot] = best_data
+      self._replaced_by_rewritten_data.append(os.path.abspath(str(chosen)))
       self._record_selection(slot, best_data, "rewritten_data_with_model")
       self._log(context,
         "BUILD: %s -> %s, the data written with the model (was %s)" % (
@@ -833,9 +837,6 @@ class CommandBuilder:
       self._log(context, "BUILD: Failed to select required files")
       return None
 
-    # 1.4 Data a program wrote with the model stay with the model
-    self._keep_rewritten_data_with_model(program, files, context)
-
     # 1.5 R-free lock reconciliation (v120.3; v120.4 widened to undetermined).
     # If an R-free MTZ is locked and available but the data slot holds another
     # file, use the locked flag-carrying file to preserve R-free continuity.
@@ -881,6 +882,12 @@ class CommandBuilder:
       if isinstance(_f, (list, tuple)):
         _f = _f[0] if _f else None
       return os.path.abspath(str(_f)) if _f else None
+    # 1.4 Data a program wrote with the model stay with the model.
+    # Observation labels in the strategy were made for the file first
+    # selected: they are checked against the new data file after the
+    # strategy is built, as after a replacement by the locked file.
+    _data_file_first = _data_file(files)
+    self._keep_rewritten_data_with_model(program, files, context)
     _data_file_selected = _data_file(files)
     _data_slot_selected = ([_s for _s in ("data_mtz", "hkl_file", "data")
                             if files.get(_s)] or [None])[0]
@@ -928,6 +935,15 @@ class CommandBuilder:
       strategy = self._drop_labels_of_replaced_data(
         program, strategy, context, _replaced_by_lock,
         drop_if_not_read=(_data_slot_selected in _flagged_slots))
+    elif self._replaced_by_rewritten_data and \
+        _data_file(files) != _data_file_first:
+      strategy = self._drop_labels_of_replaced_data(
+        program, strategy, context, self._replaced_by_rewritten_data,
+        drop_if_not_read=False, new_data=_data_file(files))
+      if not self._lock_inspection:
+        # not read here: the inspection in the context is of the file
+        # first selected, so no label is filled in from it
+        self._lock_inspection_in_use = True
     strategy_sources = {}
     if context.llm_strategy:
       for k in context.llm_strategy:
@@ -3048,9 +3064,13 @@ class CommandBuilder:
         del strategy[old]
 
   def _drop_labels_of_replaced_data(self, program, strategy, context,
-                                    replaced, drop_if_not_read=True):
+                                    replaced, drop_if_not_read=True,
+                                    new_data=None):
     """Remove observation labels that were set for a data file that the
-    locked R-free flag file has replaced (R-free lock reconciliation).
+    locked R-free flag file has replaced (R-free lock reconciliation),
+    or that new_data, the data written with the model, has replaced
+    (_keep_rewritten_data_with_model): "the locked file" below is then
+    new_data.
 
     The labels in the strategy (from the LLM or the user) and the MTZ
     inspection in the context were made for the file that was selected.
@@ -3080,11 +3100,15 @@ class CommandBuilder:
       replaced: paths of the data files that were replaced
       drop_if_not_read: remove the labels when the locked file cannot be
         inspected
+      new_data: the data file now in use, when it is not the locked file
 
     Returns:
       the strategy dict, without the label settings that were removed
     """
     self._data_replaced_by_lock = True
+    now = str(new_data or context.rfree_mtz)
+    now_is = ("the data written with the model" if new_data
+              else "the locked R-free flag file")
     inspection = None
     if context.files_local:
       try:
@@ -3092,7 +3116,7 @@ class CommandBuilder:
           from libtbx.langchain.agent.mtz_inspector import inspect_mtz
         except ImportError:
           from agent.mtz_inspector import inspect_mtz
-        inspection = inspect_mtz(str(context.rfree_mtz))
+        inspection = inspect_mtz(now)
       except Exception:
         inspection = None
     # Not read, after a flagless or unverified file: the inspection in the
@@ -3136,18 +3160,18 @@ class CommandBuilder:
         continue
       if not inspection and not drop_if_not_read:
         self._log(context,
-            "BUILD: WARNING - %s=%s kept, not checked: the locked R-free "
-            "flag file, %s, is the data file in place of %s, and its labels "
+            "BUILD: WARNING - %s=%s kept, not checked: %s, %s, is the "
+            "data file in place of %s, and its labels "
             "could not be read"
-            % (key, value, os.path.abspath(str(context.rfree_mtz)),
+            % (key, value, now_is, os.path.abspath(now),
                ", ".join(replaced)))
         continue
       del strategy[key]
       self._log(context,
-          "BUILD: WARNING - %s=%s not used: it was set for %s, and the "
-          "locked R-free flag file, %s, is the data file (%s)"
-          % (key, value, ", ".join(replaced),
-             os.path.abspath(str(context.rfree_mtz)),
+          "BUILD: WARNING - %s=%s not used: it was set for %s, and "
+          "%s, %s, is the data file (%s)"
+          % (key, value, ", ".join(replaced), now_is,
+             os.path.abspath(now),
              "the label is not in that file" if inspection
              else "its labels could not be read"))
     return strategy

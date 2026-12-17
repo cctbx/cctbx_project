@@ -263,7 +263,7 @@ SESSION_INFO_FIELDS = [
     #                 arguments into one file, for a program that reads one
     #                 (multiple_with_capability in programs.yaml).
     # Default []: an old client gets the programs it always had.
-    ("client_capabilities",    [],    10,
+    ("client_capabilities",    [],    11,
      "List of capability names the client supports (list of str); "
      "[] for clients that predate this field"),
 ]

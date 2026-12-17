@@ -1181,7 +1181,7 @@ def test_autobuild_sequence_files_through_graph():
                  "result": "SUCCESS: R-free 0.356",
                  "analysis": {"r_free": 0.356, "r_work": 0.277}}]
             session_info = {"experiment_type": "xray",
-                            "client_protocol_version": 10}
+                            "client_protocol_version": 11}
             if capabilities is not None:
                 session_info["client_capabilities"] = capabilities
             state = {"log_text": "", "history": history,

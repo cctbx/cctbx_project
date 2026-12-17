@@ -91,8 +91,10 @@ def picard_carries():
   Phaser settings (directives program_settings) that picard takes.
 
   These are picard's strategy_flags in programs.yaml: any other Phaser
-  setting keeps Phaser, so choosing picard drops no setting that Phaser
-  would have taken.
+  setting keeps Phaser when no MR program is chosen, so the routing by
+  itself drops no setting that Phaser would have taken.  With picard as
+  the explicit program or preferred, picard runs and such a setting is
+  left out of its command.
 
   Returns
   -------

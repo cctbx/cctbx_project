@@ -3414,6 +3414,7 @@ FINAL REPORT:"""
         # is authoritative for superseding generic probe/recoverable failures.
         # Expanded from {refine, real_space_refine} to include:
         #   phenix.phaser      — MR placement (supersedes needs_mr probe)
+        #   phenix.voyager.picard — MR placement (as Phaser)
         #   phenix.autobuild   — model building (supersedes needs_build probe)
         #   phenix.dock_in_map — cryo-EM docking (supersedes needs_dock probe)
         # The _files_overlap check still guards each supersession — expanding

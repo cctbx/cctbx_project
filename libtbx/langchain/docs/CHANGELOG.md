@@ -59,8 +59,8 @@ client gets Phaser and one sequence file, as before.
   becomes the best `data_mtz` and an R-free lock moves to it
   (`session._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;
-  `best_files_tracker.adopt_rewritten_data`).  Before, the next step got
-  picard's model with the locked input data, in another space group.
+  `best_files_tracker.adopt_rewritten_data`), so that the next step
+  does not get picard's model with data in another space group.
 - A sequence file that a list slot cannot take (a path with a character
   other than letters, digits and `_ . / \ : -`, such as a space, a
   quote, "+", "(", "," or "="; on a POSIX server also a ":" or a "\"
@@ -222,8 +222,8 @@ No solution is a failed step.
   not a label (`label_settings` in the same entry) is left out.  A
   value given as `obs_labels` is passed as it is, as before.
 - `mr` is one of picard's `user_advice_keywords`, as it is one of
-  Phaser's: "test MR" with a refined model and a search model ran
-  refinement.
+  Phaser's, so "test MR" with a refined model and a search model offers
+  picard as it offers Phaser.
 - Observation labels reach picard as `phasertng.labin.labels` (auto-fill
   on a multi-array MTZ prefers intensities).  `strict_strategy_flags`:
   copies, resolution and other short names are not passed; picard finds
@@ -237,7 +237,7 @@ No solution is a failed step.
 ### Phaser results, settings and model selection
 
 - A Phaser run whose files or folder are named "picard" counts as
-  Phaser again (Phaser's history exclusion names only picard's program).
+  Phaser's (Phaser's history exclusion names only picard's program).
 - A user's Phaser settings (directive `program_settings`) reach picard
   when picard has a strategy flag for them (labels, threads); any other
   Phaser setting keeps Phaser (`mr_routing.picard_carries()`: picard's
@@ -254,9 +254,7 @@ No solution is a failed step.
   or (where the file can be read) its phase columns, put it in one of
   the slot's categories.
 - Model selection: a model is dropped only when the kept models cover
-  enough of each of its chains (`region_coverage`, default 90 %; overlap
-  is not enough).
-- The same space group with another cell (another setting) is refused.
+  enough of each of its chains (`region_coverage`, default 90 %).
 
 ### picard in directives
 
