@@ -4098,8 +4098,9 @@ class array(set):
     """
     Given a non-unique array, merge the symmetry-related reflections (keeping
     anomalous flag).  If presorted is True, the caller guarantees that the
-    indices are already in the asymmetric unit and sorted by packed_indices;
-    this is only used for flex.double data.
+    indices are already in the asymmetric unit, with equivalent reflections
+    adjacent (e.g. sorted by packed_indices); this is only used for
+    flex.double data.
 
     :returns: a merge_equivalents object, from which the merged array may \
     be extracted by calling the array() method.
@@ -5667,8 +5668,8 @@ class array(set):
     """
     Calculate the correlation of the anomalous differences of two randomly
     assigned half-datasets (starting from unmerged data).  If presorted is
-    True, the array must already be anomalous, in the ASU and sorted by
-    packed_indices.
+    True, the array must already be anomalous and in the ASU, with equivalent
+    reflections adjacent (e.g. sorted by packed_indices).
     """
     assert self.is_xray_intensity_array()
     if presorted:
@@ -5723,8 +5724,8 @@ class array(set):
     """Calculate R_anom, which measures the agreement between Friedel mates.
     Unlike CC_anom and various other R-factors (such as R_pim, which it is
     usually compared to), this requires merged data.  If presorted is True,
-    the array must already be anomalous, in the ASU and sorted by
-    packed_indices.
+    the array must already be anomalous and in the ASU, with equivalent
+    reflections adjacent (e.g. sorted by packed_indices).
 
     .. math::
       R_{anom} = \\dfrac{\\sum_{hkl}{|I_{hkl} - I_{-h,-k,-l}|}}{\\sum_{hkl}{\\left \\langle I_{hkl} \\right \\rangle}}
@@ -6165,8 +6166,8 @@ class merge_equivalents(object):
     :param miller_array: a non-unique array of experimental data
     :param algorithm: merging method (options are "gaussian" or "shelx")
     :param presorted: skip the mapping to the ASU and the sorting; indices
-      must already be in the ASU and sorted by packed_indices (flex.double
-      data only)
+      must already be in the ASU, with equivalent reflections adjacent (e.g.
+      sorted by packed_indices) (flex.double data only)
     """
     assert algorithm in ["gaussian", "shelx"]
     self._r_linear = None
