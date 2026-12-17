@@ -470,6 +470,23 @@ def exercise_microheterogeneity():
   r = h.complete_altlocs()
   assert not r.changed and r.distributed == []
   assert h.as_pdb_string() == s1
+  # the C of SER C missing, that of SER B with the occupancy of both: C
+  # borrows it as a copy; made blank, it would be in conformer A (PRO) too
+  lines = microheterogeneity_lines(d_ser=0.0)
+  lines[5] = atom_line("C", "B", "SER", 1, (2.0, 1.3, 0), "C", occ=0.43)
+  r = altloc_completion.run(hierarchy(lines[:-1]), microheterogeneity=False)
+  assert r.shared == [] and [c[:4] for c in r.copied] == [
+    (ser, "C", "B", "C")], (r.shared, r.copied)
+  h = hierarchy(lines[:-1])
+  for check_only in [True, False]:
+    r = h.complete_altlocs(check_only=check_only)
+    assert r.shared == [] and r.inconsistent == [], \
+      (r.shared, r.inconsistent)
+    assert [c[:4] for c in r.copied] == [(ser, "C", "B", "C")], r.copied
+  assert groups_of(h) == [
+    ("A", "PRO", ["C", "CA", "CB", "N"]),
+    ("B", "SER", ["C", "CA", "N"]),
+    ("C", "SER", ["C", "CA", "N"])], groups_of(h)
 
 def exercise_microheterogeneity_one_residue_group():
   # the same site read from mmCIF: one residue group with both residue names
