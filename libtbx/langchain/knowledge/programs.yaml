@@ -656,8 +656,8 @@ phenix.voyager.picard:
 
   # (Read by no rule: "molecular replacement" maps to phenix.phaser, its
   # entry above, and graph_nodes.perceive maps an MR after_program to the
-  # routed program, mr_routing.gate_program.  Every program has the key:
-  # tst_hardcoded_cleanup.)
+  # routed program, mr_routing.gate_program.  Kept beside Phaser's:
+  # tst_mr_routing.test_picard_registry_entries.)
   stop_directive_patterns:
     - 'picard'
     - 'voyager'

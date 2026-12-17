@@ -1766,7 +1766,14 @@ def perceive(state):
                 state = _log(state, "PERCEIVE: MR already done; removed "
                              "the MR programs from the valid programs")
     except Exception as _mr_e:
+        # no routing: picard is not offered (Phaser is, as before picard)
         state = _log(state, "PERCEIVE: MR routing skipped (%s)" % _mr_e)
+        if isinstance(workflow_state, dict) and "phenix.voyager.picard" in (
+                workflow_state.get("valid_programs") or []):
+            _vp = ["phenix.phaser" if p == "phenix.voyager.picard" else p
+                   for p in workflow_state["valid_programs"]]
+            workflow_state["valid_programs"] = [
+                p for i, p in enumerate(_vp) if p not in _vp[:i]]
 
     return {
         **state,
@@ -2931,9 +2938,11 @@ def plan(state):
                         suggestion=suggestion)
 
                 intent["program"] = override_program
-                if chosen_program == _mr_routing().PICARD:
-                    # picard's strategy and files were chosen for picard:
-                    # they are not given to the program run in its place
+                if chosen_program == _mr_routing().PICARD and \
+                        override_program != _mr_routing().PHASER:
+                    # picard's strategy and files were chosen for MR: Phaser
+                    # in its place keeps them, as before; they are not
+                    # given to any other program run in its place
                     intent["strategy"] = {}
                     intent["files"] = {}
                 intent["stop"] = False
@@ -3542,7 +3551,12 @@ def _build_with_new_builder(state):
             state = {**state, "intent": intent}
             state = _log(state, "BUILD: " + _note)
     except Exception as _mr_e:
+        # no routing: Phaser, as before picard
         state = _log(state, "BUILD: MR routing skipped (%s)" % _mr_e)
+        if program == "phenix.voyager.picard":
+            program = "phenix.phaser"
+            intent = dict(intent, program=program)
+            state = {**state, "intent": intent}
 
     # Get the CommandBuilder and CommandContext classes
     CommandBuilder, CommandContext = _get_command_builder()

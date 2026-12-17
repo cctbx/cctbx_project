@@ -387,7 +387,7 @@ def _reason(info):
   if not client_supports_picard(info):
     return "client lacks the %s capability" % VOYAGER_MR_CAPABILITY
   if phaser_requested(info):
-    return "user asked for Phaser"
+    return "Phaser asked for, or given a setting picard does not take"
   return "client supports picard"
 
 

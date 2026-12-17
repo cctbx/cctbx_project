@@ -211,7 +211,9 @@ No solution is a failed step.
   MR has succeeded, when it is not offered again itself: such a
   client, with picard named after a successful Phaser run, goes on
   to refinement, as before, and a strategy or files the LLM gave for
-  picard are not passed on to the program run in its place.
+  picard are not passed on to the program run in its place (Phaser
+  in picard's place, before MR, keeps them, as before).  If the
+  routing itself fails, Phaser is offered and built, not picard.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
@@ -354,7 +356,8 @@ No solution is a failed step.
   same one sequence count as one copy.
 - `client_supports_picard` reads `client_capabilities` only as a list,
   as `command_builder.capability_list` does; `api_client` passes the
-  value on only as received (a dict or a string is no capability).
+  value on only when it is a list or a tuple (a dict or a string is no
+  capability).
 - A sequence file with a plain name in the folder of the chosen
   sequence file is added also when the folder's own path is not plain
   (a project folder named with a space or a "+").
@@ -446,7 +449,7 @@ are the values above.
 `tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
 `tests/tst_command_builder.py` (several sequence files);
 `tests/tst_display_data_model.py` (picard's key metric); edits for the
-new protocol version, done flag and program in
+`client_capabilities`, the done flag and the new program in
 `tests/tst_protocol_version.py`, `tests/tst_backward_compat.py`,
 `tests/tst_mtz_phases_session_blocking.py`, `tests/tst_audit_fixes.py`,
 `tests/tst_hardcoded_cleanup.py` and `tests/tst_mtz_crosscheck.py`;

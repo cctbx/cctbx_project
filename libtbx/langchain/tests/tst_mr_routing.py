@@ -77,7 +77,7 @@ def test_user_can_ask_for_phaser():
     assert_equal(mr_routing.mr_program(info), PHASER, str(info))
     progs, note = mr_routing.gate_mr_programs([PICARD], info)
     assert_equal(progs, [PHASER])
-    assert_true("asked for Phaser" in note, note)
+    assert_true("Phaser asked for" in note, note)
 
 
 def test_rollback_switch():
@@ -833,8 +833,10 @@ def test_a_skipped_mr_program_is_not_brought_back():
   class llm(object):
     def invoke(self, messages):
       return json.dumps({
-        "program": PICARD, "reasoning": "MR", "files": {},
-        "strategy": {"obs_labels": "NO_SUCH,SIG_NO_SUCH"}})
+        "program": PICARD, "reasoning": "MR",
+        "files": {"model": "blip_processed.pdb"},
+        "strategy": {"obs_labels": "NO_SUCH,SIG_NO_SUCH",
+                     "component_copies": 3}})
   saved = gn.get_planning_llm, gn.set_rules_only_mode, gn.USE_RULES_SELECTOR
   gn.get_planning_llm = lambda provider=None: (llm(), None)
   gn.set_rules_only_mode = lambda value: None
@@ -843,11 +845,42 @@ def test_a_skipped_mr_program_is_not_brought_back():
     state, valid = _run_pipeline({"explicit_program": PICARD},
                                  user_advice="Solve by MR", history=hist,
                                  extra=("PHASER.1.pdb",))
+    after_mr = state["command"]
+    assert_equal(state["intent"].get("files"), {})
+    # before MR, Phaser in picard's place keeps them, as before picard
+    state, valid = _run_pipeline({"explicit_program": PICARD},
+                                 user_advice="Solve by MR")
+    before_mr = state["command"]
+    # no routing (it raises): Phaser is offered and built, not picard
+    routing = gn._mr_routing()
+    saved_gates = routing.gate_mr_programs, routing.gate_program
+    def broken(*args, **kwds):
+      raise RuntimeError("no routing")
+    routing.gate_mr_programs = routing.gate_program = broken
+    try:
+      state, valid = _run_pipeline({"explicit_program": PICARD},
+                                   user_advice="Solve by MR")
+      # and BUILD alone, given picard
+      built = gn.build(dict(
+        state, command="", debug_log=[],
+        intent={"program": PICARD, "strategy": {}, "files": {}}))
+    finally:
+      routing.gate_mr_programs, routing.gate_program = saved_gates
+    assert_true(built["intent"]["program"] == PHASER, built["intent"])
+    assert_true(any("MR routing skipped" in l for l in state["debug_log"]))
+    assert_not_in(PICARD, valid)
+    assert_true(state["command"].startswith("phenix.phaser "),
+                state["command"])
   finally:
     gn.get_planning_llm, gn.set_rules_only_mode, gn.USE_RULES_SELECTOR = saved
-  assert_true(state["command"].startswith("phenix.refine "),
-              state.get("command"))
-  assert_not_in("NO_SUCH", state["command"])
+  assert_true(after_mr.startswith("phenix.refine "), after_mr)
+  assert_not_in("NO_SUCH", after_mr)
+  assert_not_in("blip_processed", after_mr)
+  assert_true(before_mr.startswith("phenix.phaser "), before_mr)
+  assert_in("blip_processed.pdb", before_mr)
+  assert_not_in("beta_processed.pdb", before_mr)
+  assert_in("obs_labels=NO_SUCH,SIG_NO_SUCH", before_mr)
+  assert_in("phaser.search_copies=3", before_mr)
   state, valid = _run_pipeline({"explicit_program": PICARD}, directives=skip)
   assert_not_in(PHASER, valid)
   assert_not_in(PICARD, valid)
