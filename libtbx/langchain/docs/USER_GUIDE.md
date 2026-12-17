@@ -26,8 +26,9 @@ approaches:
 If you have diffraction data and a similar structure
 (a "search model"), the agent can place your model in
 the unit cell, by default using Voyager picard (Phaser
-with a client that cannot run picard, or when you ask for
-Phaser or give Phaser settings that picard does not take),
+with a client that cannot run picard, or when your advice
+names Phaser and not picard, or gives Phaser settings that
+picard does not take),
 refine it, rebuild it, and produce a nearly complete
 structure. If you don't have
 a search model but you have the protein sequence, the
@@ -1806,8 +1807,9 @@ Skip autobuild - I want to build the model manually.
 
 **Behavior:**
 - phenix.phaser removed from valid programs. No molecular replacement
-  is run: phenix.voyager.picard is not offered in its place, because
-  experimental phasing without MR-SAD was asked for
+  is run: phenix.voyager.picard is not offered in its place, because a
+  skip of Phaser is a skip of MR unless picard is asked for (as the
+  explicit program or in `prefer_programs`)
 - phenix.autobuild removed from valid programs
 - Agent prefers phenix.autosol pathway
 - **Phase advancement:** Skipped programs are treated as "done" for workflow
@@ -1850,8 +1852,7 @@ atom_type=Fe, sites=4, wavelength=1.1158
 - The MR program is by default phenix.voyager.picard; phenix.phaser with a
   client that cannot run picard, or when Phaser is asked for. picard does
   not take a refined, built or placed model as its search model: if that
-  is the only model, ask for Phaser by its program name
-  ("run phenix.phaser")
+  is the only model, name Phaser in your advice ("use Phaser")
 - After MR: workflow enters `xray_mr_sad` state (experimental_phasing phase)
 - autosol runs with `partpdb_file` auto-filled from the MR output
   (`picard_<cycle>.1.pdb`, or `PHASER.1.pdb`)
@@ -1900,7 +1901,7 @@ The directive extractor recognizes these tutorial patterns and adds stop conditi
 | Pattern | Stop After |
 |---------|------------|
 | "run xtriage", "check for twinning", "analyze data quality" | phenix.xtriage |
-| "run phaser" | phenix.phaser |
+| "run phaser" | phenix.phaser (the phenix client keeps Phaser when the user's own advice names Phaser and not picard, with no word against it) |
 | "test MR", "try molecular replacement" | By default phenix.voyager.picard; phenix.phaser when the user asks for Phaser, with a client that cannot run picard, with Phaser settings that picard does not take, or with picard routing turned off |
 | "stop after picard" | No stop from the rule-based reading, which has no rule for picard (the LLM's directives may set one); a stop after MR ("stop after phaser" in the directives) holds for the MR program that runs |
 | "run mtriage", "analyze map" | phenix.mtriage |

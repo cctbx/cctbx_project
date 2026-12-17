@@ -1252,14 +1252,20 @@ def test_picard_directives_are_valid():
     d = extract_directives_simple(advice)
     skip = (d.get("workflow_preferences") or {}).get("skip_programs") or []
     assert_equal(skip, [], advice)
-  # a picard setting only Phaser has keeps Phaser, with the setting
+  # a picard setting only Phaser has is moved to Phaser's settings: a
+  # client that runs Phaser gets it; picard, named by its settings,
+  # runs without it
   d = validate_directives({"program_settings": {
     PICARD: {"component_copies": 4}}})
   assert_equal(d["program_settings"][PHASER], {"component_copies": 4})
   assert_not_in(PICARD, d["program_settings"])
-  state, valid = _run_pipeline(CAPABLE, directives=d)
+  state, valid = _run_pipeline({}, directives=d)
   assert_true(state["command"].startswith("phenix.phaser "), state["command"])
   assert_in("phaser.search_copies=4", state["command"])
+  state, valid = _run_pipeline(CAPABLE, directives=d)
+  assert_true(state["command"].startswith("phenix.voyager.picard "),
+              state["command"])
+  assert_not_in("copies", state["command"])
   # ... labels reach Phaser for an old client; nproc stays with picard
   d = validate_directives({"program_settings": {
     PICARD: {"obs_labels": "FB,SIGFB", "nproc": 8}}})
@@ -1671,6 +1677,29 @@ def test_rewritten_data_replaces_the_data_chosen_before():
                      p["native.mtz"])
         assert_true(a_session.get_best_files_dict().get("model")
                     != p["picard_1.1.pdb"])
+    finally:
+      shutil.rmtree(d)
+
+    # the same without an R-free lock: the files of the removed cycle
+    # are not the best files after the cleanup
+    d = plain_tmpdir()
+    try:
+      session, p = _picard_session(d)
+      cycle = session.data["cycles"][-1]
+      session.data["rfree_mtz"] = None
+      cycle["result"] = ""
+      for key in ("rfree_mtz_locked", "rfree_mtz_replaced"):
+        cycle.pop(key, None)
+      session.save()
+      again = AgentSession(session_dir=d)
+      assert_equal(again.get_best_files_dict().get("data_mtz"),
+                   p["picard_1_data.mtz"])
+      assert_equal(again.cleanup_failed_cycles(), 1)
+      for a_session in (again, AgentSession(session_dir=d)):
+        best = a_session.get_best_files_dict()
+        assert_true(best.get("data_mtz") != p["picard_1_data.mtz"], best)
+        assert_true(best.get("model") != p["picard_1.1.pdb"], best)
+        assert_true(not a_session.get_rfree_mtz())
     finally:
       shutil.rmtree(d)
 
@@ -3846,9 +3875,11 @@ def test_named_picard_is_kept_with_settings_it_does_not_take():
       info = dict(CAPABLE, directives=d)
       info.update(named)
       assert_equal(mr_routing.mr_program(info), PICARD, str(info))
-  # without the name, a setting picard does not take still asks for
-  # Phaser, as before
+  # settings under picard's name are such a naming; the same setting
+  # under Phaser's name asks for Phaser, as before
   d = validate_directives({"program_settings": {PICARD: {"ncopies": 2}}})
+  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
+  d = validate_directives({"program_settings": {PHASER: {"ncopies": 2}}})
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)
   # through PERCEIVE and BUILD: picard's command, without the setting
   d = validate_directives({"program_settings": {PICARD: {"ncopies": 2}},
@@ -3987,17 +4018,34 @@ def test_a_plan_naming_both_mr_programs_is_no_choice():
 
 def test_a_picard_setting_picard_does_not_take():
   """A setting given for picard that it does not take is moved under
-  phenix.phaser by validate_directives and asks for Phaser, unless
-  picard is preferred or is the explicit program: then picard runs
-  without the setting."""
+  phenix.phaser by validate_directives, which also puts picard in
+  prefer_programs: picard runs without the setting.  Given for Phaser,
+  the setting asks for Phaser unless picard is the explicit program."""
   from agent.directive_extractor import validate_directives
   d = validate_directives({"program_settings": {PICARD: {"resolution": 2.5}}})
   assert_equal(d["program_settings"], {PHASER: {"resolution": 2.5}})
+  # settings given for picard name picard: it is preferred, and runs
+  # without the setting; an old client gets Phaser with it
+  assert_equal(d["workflow_preferences"]["prefer_programs"], [PICARD])
+  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
+  state, valid = _run_pipeline(CAPABLE, directives=d)
+  assert_true(state["command"].startswith("phenix.voyager.picard "),
+              state["command"])
+  state, valid = _run_pipeline({}, directives=d)
+  assert_true(state["command"].startswith("phenix.phaser "),
+              state["command"])
+  # an MR program already preferred or skipped is left as given
+  for wf in ({"prefer_programs": [PHASER]}, {"skip_programs": [PICARD]},
+             {"skip_programs": [PHASER]}):
+    d = validate_directives({
+      "program_settings": {PICARD: {"resolution": 2.5}},
+      "workflow_preferences": dict(wf)})
+    assert_equal(d["workflow_preferences"], wf)
+  # the same setting given for Phaser asks for Phaser
+  d = validate_directives({"program_settings": {PHASER: {"resolution": 2.5}}})
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)
   assert_equal(mr_routing.mr_program(dict(
     CAPABLE, directives=d, explicit_program=PICARD)), PICARD)
-  d["workflow_preferences"] = {"prefer_programs": [PICARD]}
-  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
 
 
 def test_capability_is_read_from_a_list():

@@ -42,8 +42,15 @@ client gets Phaser and one sequence file, as before.
   advice heuristics of the workflow engine and the plan generator, and
   the rule-based directive extraction, are unchanged for every client:
   they have no rule for picard (see "Choice between the MR programs").
-  The extraction knows only the name phenix.voyager.picard, and it
-  moves picard's settings to Phaser's.
+  The validation of directives maps "picard", "voyager.picard" and
+  "phasertng.picard" to phenix.voyager.picard, grounds an LLM's picard
+  directive in the words "picard", "voyager" and "phasertng", and moves
+  picard's settings to Phaser's (settings given for picard also put
+  picard in `prefer_programs` when neither MR program is preferred or
+  skipped, so a setting picard does not take is no request for Phaser).
+  picard's `user_advice_keywords` (as Phaser's, plus "picard" and
+  "voyager") let the rules selector narrow to picard when it is the
+  routed MR program.
 - picard's data file goes with its model.  The output
   `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
   when the model a picard cycle wrote becomes the model in use (chosen
@@ -259,7 +266,8 @@ No solution is a failed step.
   directive extraction keep it (the rule-based extraction has no rule
   for picard: see "Choice between the MR programs").  Settings given for
   picard are read as MR settings (with Phaser's): obs_labels reaches
-  either program, a setting only Phaser has keeps Phaser, and a setting
+  either program, a setting only Phaser has reaches a client that runs Phaser (picard,
+  named by its settings, runs without it), and a setting
   only picard has (nproc) stays with picard.  A stop after picard
   (`after_program`) with later work asked for is cleared, as for Phaser.
 - The client reads an explicit request for phenix.phaser from the
@@ -274,17 +282,24 @@ No solution is a failed step.
   into the directives in expert mode; a request for Phaser (as the
   explicit program, or as a Phaser setting picard does not take) is
   still read.
-- No advice text is read for the choice.  The rule-based reading of
-  advice (`extract_directives_simple`, `intent_classifier`) and the
-  advice heuristics of `workflow_engine` and `plan_generator` are as
-  before this version: they have no rule for picard.  Known limits, for
-  a client that runs picard and directives made without an LLM: "use
-  Phaser" and "skip picard" written as plain advice set no directive,
-  so picard runs; "run picard, then refine" with a model is read as it
-  was, as a placed model; "stop after picard" sets no stop.  The LLM's
-  directives (`prefer_programs`, `skip_programs`, `after_program`) and
-  the client's explicit program carry these choices.  A choice read
-  from the user's words is a follow-up.  One difference in the
+- The server reads no advice text for the choice.  The rule-based
+  reading of advice (`extract_directives_simple`, `intent_classifier`)
+  and the advice heuristics of `workflow_engine` and `plan_generator`
+  are as before this version: they have no rule for picard.  "Use
+  Phaser" or "run phenix.phaser" is extracted, by the rules and by the
+  LLM, as a stop after Phaser or a start with it, which also stands for
+  "run molecular replacement": the routing reads no choice from it and
+  moves the stop to the MR program that runs.  The choice of Phaser
+  comes from the client: the phenix client adds a skip of picard to
+  the directives it sends when the user's own advice names Phaser and
+  not picard, with no word against it (phenix
+  `ai_agent._with_phaser_named_by_user`), so such a run uses Phaser as
+  it did before this version.  Known limits, for a client that runs
+  picard: "skip picard" written as plain advice sets no directive
+  without an LLM, so picard runs; "run picard, then refine" with a
+  model is read as it was, as a placed model; "stop after picard" sets
+  no stop; a server used without the phenix client's skip (another
+  client) gets picard for "use Phaser".  One difference in the
   rule-based reading, under the `agent` import path the tests use: the
   name "phenix.picard" is read like any program's name ("run
   phenix.picard" is a run of picard and a stop after it).  Under

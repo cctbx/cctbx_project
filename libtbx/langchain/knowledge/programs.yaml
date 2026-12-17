@@ -655,9 +655,10 @@ phenix.voyager.picard:
       # folder of a picard job) is not a picard run
       program_markers: ['voyager.picard', 'phasertng.picard']
 
-  # "molecular replacement" maps to phenix.phaser (its entry above);
-  # graph_nodes.perceive maps an MR after_program to the routed program
-  # (mr_routing.gate_program).
+  # (Read by no rule: "molecular replacement" maps to phenix.phaser, its
+  # entry above, and graph_nodes.perceive maps an MR after_program to the
+  # routed program, mr_routing.gate_program.  Every program has the key:
+  # tst_hardcoded_cleanup.)
   stop_directive_patterns:
     - 'picard'
     - 'voyager'

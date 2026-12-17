@@ -2060,7 +2060,7 @@ def _program_name_variants(program):
     if suffix != program:
         variants.append(suffix)
     # picard is written as "picard" alone (phenix.voyager.picard), or
-    # by the name of its package ("Voyager", "phaser_voyager", "phasertng")
+    # by the name of its package ("Voyager", "phasertng")
     if program == "phenix.voyager.picard":
         variants.extend(["picard", "voyager", "phasertng"])
     # underscored → spaces
@@ -3171,7 +3171,10 @@ def _merge_picard_settings_into_phaser(directives, log=None):
     """Move program_settings["phenix.voyager.picard"] to
     program_settings["phenix.phaser"], except the settings only picard has
     (its strategy_flags in programs.yaml that Phaser lacks: nproc); picard's
-    value wins a conflict."""
+    value wins a conflict.  Settings given for picard name picard: when
+    neither MR program is in prefer_programs or skip_programs, picard is
+    added to prefer_programs, so that a moved setting picard does not
+    take is no request for Phaser (mr_routing.phaser_requested)."""
     ps = directives.get("program_settings")
     if not isinstance(ps, dict):
         return directives
@@ -3200,6 +3203,16 @@ def _merge_picard_settings_into_phaser(directives, log=None):
         ps["phenix.voyager.picard"] = kept
     else:
         del ps["phenix.voyager.picard"]
+    wf = directives.get("workflow_preferences")
+    if wf is None:
+        wf = directives["workflow_preferences"] = {}
+    if isinstance(wf, dict):
+        prefer = wf.get("prefer_programs") or []
+        skip = wf.get("skip_programs") or []
+        if isinstance(prefer, list) and isinstance(skip, list) and not any(
+                p in prefer or p in skip
+                for p in ("phenix.phaser", "phenix.voyager.picard")):
+            wf["prefer_programs"] = prefer + ["phenix.voyager.picard"]
     if log:
         log("DIRECTIVES: picard settings %s read as MR settings "
             "(phenix.phaser)" % sorted(moved))

@@ -2373,7 +2373,6 @@ class AgentSession:
         # An R-free lock that a removed cycle moved to the data it wrote
         # (_adopt_rewritten_data) goes back to the file it replaced, last
         # cycle first, as in session_tools.remove_last_cycles.
-        lock_put_back = False
         for cycle in reversed(self.data["cycles"]):
             if any(cycle is c for c in kept):
                 continue
@@ -2381,7 +2380,6 @@ class AgentSession:
             if replaced and \
                     self.data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
                 self.data["rfree_mtz"] = replaced
-                lock_put_back = True
         self.data["cycles"] = kept
 
         # Renumber remaining cycles
@@ -2391,9 +2389,10 @@ class AgentSession:
         removed = original_count - len(self.data["cycles"])
         if removed > 0:
             print(f"Cleaned up {removed} failed/incomplete cycles from previous session")
-            if lock_put_back:
-                # the best files without the removed cycle's files
-                self._rebuild_best_files_from_cycles()
+            # the best files without the removed cycles' files (a load
+            # adopts the data an unfinished picard cycle wrote, with or
+            # without an R-free lock: _adopt_rewritten_data)
+            self._rebuild_best_files_from_cycles()
             self.save()
 
         return removed
