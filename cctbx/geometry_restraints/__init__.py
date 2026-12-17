@@ -1130,17 +1130,47 @@ class _():
   def sorted_value_proxies_generator(self,
                            by_value,
                            sites_cart,
-                           cutoff = 100):
+                           cutoff = 100,
+                           skip = None):
+    """
+    Yield the nonbonded pairs closer than cutoff, nearest first.
+
+    Parameters
+    ----------
+    by_value : str
+      Must be "delta".
+    sites_cart : flex.vec3_double
+    cutoff : float
+      Distance at which the pairs end: iteration stops at the first pair,
+      in sorted order, that is not closer.
+    skip : flex.bool or None
+      One flag per proxy, simple proxies first, then asu proxies (the
+      order of nonbonded_deltas()); flagged pairs are not yielded.
+
+    Yields
+    ------
+    tuple
+      (i_seq, j_seq, distance, rt_mx_ji, label, proxy): rt_mx_ji is None
+      and label "" for a simple proxy; label is " sym.op." for an asu
+      proxy.
+    """
     assert by_value in ["delta"]
     deltas = nonbonded_deltas(sites_cart=sites_cart, sorted_asu_proxies=self)
     if (deltas.size() == 0): return
     i_proxies_sorted = flex.sort_permutation(data=deltas)
-    n_proxies = deltas.size()
+    # cut at the cutoff before flagged pairs are left out, so that the pairs
+    # end where they did without skip also when a NaN distance breaks the
+    # sorted order
+    beyond = (~(deltas.select(i_proxies_sorted) < cutoff)).iselection()
+    if (beyond.size() > 0):
+      i_proxies_sorted = i_proxies_sorted[:beyond[0]]
+    if (skip is not None):
+      assert skip.size() == deltas.size()
+      i_proxies_sorted = i_proxies_sorted.select(
+        ~skip.select(i_proxies_sorted))
     n_simple = self.simple.size()
     asu_mappings = self.asu_mappings()
-    i = 0
-    while i < n_proxies and deltas[i_proxies_sorted[i]] < cutoff:
-      i_proxy = i_proxies_sorted[i]
+    for i_proxy in i_proxies_sorted:
       if (i_proxy < n_simple):
         i_seq, j_seq = self.simple[i_proxy].i_seqs
         yield (
@@ -1160,7 +1190,6 @@ class _():
             asu_mappings.get_rt_mx_ji(pair=self.asu[i_proxy-n_simple]),
             " sym.op.",
             self.asu[i_proxy-n_simple])
-      i += 1
 
   def get_sorted_proxies(self,
                          by_value,
