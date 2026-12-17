@@ -40,6 +40,7 @@ def _write_files(folder):
   lock.mtz      amplitudes, flags "R-free-flags" with the values 0 and 1
   lock20.mtz    amplitudes, flags "R-free-flags" with the values 0 to 19
   other.mtz     amplitudes, flags "FreeR_flag" with the values 0 to 9
+  other30.mtz   amplitudes, flags "FreeR_flag" with the values 0 to 29
   noflags.mtz   amplitudes only
   two.mtz       amplitudes, flags "R-free-flags" with the values 0 and 1
                 and flags "CUSTOM" with the values 0 to 19
@@ -62,6 +63,7 @@ def _write_files(folder):
       ("lock", [("R-free-flags", binary)]),
       ("lock20", [("R-free-flags", [i % 20 for i in range(n)])]),
       ("other", [("FreeR_flag", [i % 10 for i in range(n)])]),
+      ("other30", [("FreeR_flag", [i % 30 for i in range(n)])]),
       ("noflags", []),
       ("two", [("R-free-flags", binary),
                ("CUSTOM", [i % 20 for i in range(n)])])):
@@ -219,6 +221,20 @@ def test_setting_that_fits_the_locked_file_stays():
       assert_false(any(m.startswith(key + "=") for key in strategy
                        for m in builder.get_user_notes()),
                    "notes=%r" % builder.get_user_notes())
+    # value 25 works on the replaced other30.mtz and not on the locked
+    # file.  Locked lock.mtz (one flag array): removed.  Locked two.mtz
+    # (two arrays): it stays, only because of the two arrays
+    command, logs, builder = _build(
+      paths, "other30", {TEST_FLAG: "25"}, lock="lock")
+    assert_true(command and "test_flag_value" not in command,
+                "one array: got: %s; logs=%r" % (command, logs))
+    command, logs, builder = _build(
+      paths, "other30", {TEST_FLAG: "25"}, lock="two")
+    assert_true(command and "%s=25" % TEST_FLAG in command,
+                "two arrays: got: %s; logs=%r" % (command, logs))
+    assert_false(any(m.startswith(TEST_FLAG + "=")
+                     for m in builder.get_user_notes()),
+                 "notes=%r" % builder.get_user_notes())
     # not judged: a value that is not a whole number; a value given
     # with a flag file of its own; the flags of the neutron data
     for strategy in ([{TEST_FLAG: value}
