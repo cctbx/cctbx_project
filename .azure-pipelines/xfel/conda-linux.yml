@@ -26,7 +26,8 @@ jobs:
 
   container:
     image: ${{ parameters.distribution }}:${{ join('.', parameters.version) }}
-    options: --name ci-container --privileged
+    # Intel MPI needs about 25 MB of /dev/shm per rank; the default is 64 MB
+    options: --name ci-container --privileged --shm-size=2g
     volumes:
       - /usr/bin/docker:/tmp/docker:ro
       - /usr:/tmp/host_usr:rw

@@ -80,8 +80,8 @@ def test_min_supported_at_least_one():
     print("  PASS")
 
 
-def test_current_protocol_version_is_10():
-    """CURRENT is 10.
+def test_current_protocol_version_is_12():
+    """v121 bumped CURRENT to 9; it is now 12.
 
     Change-detector: this documents the current protocol version as a
     conscious decision.  v116.10 Phase 2 set it to 5; v120 bumped it to 6
@@ -91,15 +91,21 @@ def test_current_protocol_version_is_10():
     field (per-file R-free map, v120.2 parity fix), then to 9 for the
     log_program / log_cycle fields -- the dispatching client naming the
     program that produced log_content, rather than the server matching
-    markers against the log text, then to 10 for user_requested_stop.
-    If a future phase bumps to 11 or higher, update this test (or
+    markers against the log text.
+    Then to 11 without a new field: from 11 the client's R-free facts
+    say that phenix.refine accepts the file's flags
+    (RFREE_FACTS_CHECKED_FROM_VERSION); 10 is reserved for
+    pull request #1406, open at the same time.
+    Then to 12 for user_requested_stop.
+    If a future phase bumps to 13 or higher, update this test (or
     remove it).
     """
-    print("Test: current_protocol_version_is_10")
-    assert contract.CURRENT_PROTOCOL_VERSION == 10, (
-        "CURRENT_PROTOCOL_VERSION was set to 10 for user_requested_stop; "
-        "current value is %d. If this is intentional (e.g. v11 added), "
+    print("Test: current_protocol_version_is_12")
+    assert contract.CURRENT_PROTOCOL_VERSION == 12, (
+        "CURRENT_PROTOCOL_VERSION was set to 12 for user_requested_stop; "
+        "current value is %d. If this is intentional (e.g. v13 added), "
         "update this test." % contract.CURRENT_PROTOCOL_VERSION)
+    assert contract.RFREE_FACTS_CHECKED_FROM_VERSION == 11
     print("  PASS")
 
 

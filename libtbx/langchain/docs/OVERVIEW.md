@@ -1056,7 +1056,7 @@ Two enforcement points in `agent/graph_nodes.py`:
    can still replace it.
 
 Contract fields: `plan_has_pending_stages` (bool, default False, v4);
-`user_requested_stop` (bool, default False, v10), set by the client
+`user_requested_stop` (bool, default False, v12), set by the client
 from the user's own advice text.
 
 #### 10g. Display Data Model (`agent/display_data_model.py`)

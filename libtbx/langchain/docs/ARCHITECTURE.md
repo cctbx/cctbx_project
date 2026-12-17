@@ -322,10 +322,11 @@ Shared file classification and pattern matching:
 
 #### mtz_inspector.py (v119.H16)
 MTZ content inspection and per-program obs_labels selection:
-- `inspect_mtz(path)` — reads MTZ column structure via `iotbx.mtz` and returns
-  a dict describing each column group (anomalous intensities, merged intensities,
-  amplitudes, R-free flags, PHIB/FOM pairs).  Side-effect-free; never raises
-  (returns `{"error": ...}` on file-read failures).
+- `inspect_mtz(path)` — reads the file with `iotbx.reflection_file_reader`,
+  checks the flags with `iotbx.extract_xtal_data` (`_flags_refine_accepts`) and
+  returns a dict describing each column group (anomalous intensities, merged
+  intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
+  file is unchanged; never raises (returns None when the file cannot be read).
 - `select_obs_labels_for(program, mtz_info)` — applies a per-program preference
   policy (merged for MR, anomalous for SAD) and returns the program-specific
   obs_labels string to inject, or `None` when no ambiguity exists.
@@ -4471,19 +4472,18 @@ H16 adds a three-layer auto-inspection mechanism:
 
 ```
 inspect_mtz(path) -> {
-    "columns": [...],      # raw column list from iotbx.mtz
-    "anomalous_intensity_pairs": [("I(+)", "I(-)", "SIGI(+)", "SIGI(-)")],
-    "merged_intensity": "IMEAN",
-    "merged_amplitude": "FOBS",
-    "rfree_flag": "R-free-flags",
-    "phib_fom_pair": None,  # populated if columns present
-    "error": None,
+    "anomalous_intensities": ["I(+),SIGI(+),I(-),SIGI(-)"],
+    "anomalous_amplitudes":  [],
+    "merged_intensities":    ["IMEAN,SIGIMEAN"],
+    "merged_amplitudes":     ["FOBS,SIGFOBS"],
+    "rfree_label":           "FreeR_flag",
+    "is_multi_array":        True,
 }
 ```
 
-`inspect_mtz()` reads via `iotbx.mtz` (cctbx); side-effect-free;
-never raises (returns `{"error": ...}` on file-read failures
-so the caller can decide).
+`inspect_mtz()` reads with `iotbx.reflection_file_reader` (cctbx);
+keeps its answer for a file (by path, size and time of change);
+never raises (returns None when the file cannot be read).
 
 **Layer 2 — `_PROGRAM_PREFERENCES` table**:
 
@@ -4511,7 +4511,7 @@ phaser, and predict_and_build.
 command before execution.
 
 **Why a separate inspector module, not a method on
-CommandBuilder**: `inspect_mtz()` is a side-effect-free
+CommandBuilder**: `inspect_mtz()` is a
 content-reading function that should be unit-testable
 without instantiating the builder.  Layer separation also
 allows other consumers (e.g., the recovery system) to
@@ -6151,7 +6151,8 @@ generate decision consistent with the locked R-free MTZ:
 - **F1 — generate decision keys off the selected file.**  `_apply_invariants`
   decides `xray_data.r_free_flags.generate` from `_input_mtz_rfree_state(files,
   context)` on the *actually-selected* file (post-F2), not from the mere existence
-  of a lock: strip on `True`, add on `False`/undetermined-when-unlocked, with the
+  of a lock: strip on `True` (unless the user asked for new flags and nothing
+  is locked), add on `False`/undetermined-when-unlocked, with the
   lock as the undetermined fallback.
 
 Net effect: any other data file selected over the lock is pulled back to the
@@ -6972,11 +6973,13 @@ file paths (`files_local=False`), so the build cannot inspect the data MTZ itsel
 without breaking server/local parity.  Instead `ai_agent.py` inspects every local
 MTZ it can see each cycle — original inputs **and** intermediate outputs like
 `PHASER.1.mtz` — via `mtz_inspector.inspect_mtz` (which opens the file with
-iotbx and reports the R-free column), and ships a per-file map
+iotbx and reports the R-free column that phenix.refine accepts; its answer for
+a file is kept while the file is unchanged), and ships a per-file map
 `mtz_rfree_map = {basename: bool}` in `session_info`.  (A scalar
-`input_mtz_has_rfree`, computed from the original input only, is also shipped as a
-fallback; it predates the map and is insufficient on its own because the refined
-file is often a derived output, not the original input.)
+`input_mtz_has_rfree`, computed from the original input only, is also shipped; it
+predates the map and is insufficient on its own because the refined
+file is often a derived output, not the original input.  The graph does not
+pass it to the builder: see Plumbing below.)
 
 **The guard never reads the filesystem.**
 `CommandBuilder._input_mtz_rfree_state(files, context)` returns a **tri-state**
@@ -6985,7 +6988,8 @@ the answer is byte-identical on server and local:
 (0) `context.mtz_rfree_map[basename(selected data_mtz)]` — the per-file answer for
 the file actually being refined (authoritative);
 (1) `context.input_mtz_has_rfree` — the original-input scalar, used only when the
-selected file is absent from the map;
+selected file is absent from the map (the builder reads it when a caller
+sets it; the graph's two builder contexts do not);
 (2) `context.mtz_inspection` — precomputed inspection, positive only.
 There is **no** `files_local`-gated local read (a v120 source that made the local
 build resolve where the server could not — a parity violation; removed in v120.2).
@@ -6994,7 +6998,8 @@ The generate decision (F1, v120.3) keys on the **selected file's** tri-state, wi
 the lock only as the undetermined fallback — it no longer strips merely because a
 lock exists:
 
-- `state is True` → **strip** (positive evidence the selected file has flags);
+- `state is True` → **strip** (positive evidence the selected file has flags),
+  unless the user asked for new flags and nothing is locked (below);
 - `state is None` (undetermined) **and `rfree_mtz` locked** → **strip** (fallback:
   assume the locked dataset's flags; note F2 reconciliation normally resets the
   slot to the lock first, so the selected file usually *is* the flagged lock);
@@ -7003,9 +7008,17 @@ lock exists:
 
 The last rule (v120.1) restores the robust pre-fix first-refinement default:
 when nothing is locked and we cannot prove flags exist, generate.  We **strip
-only on positive evidence**, which is what prevents the overwrite; we never omit
-generate on an unlocked refine, which is what keeps the MR workflow running even
-if the LLM forgets the flag.  The strip also takes out the request written as
+only on positive evidence**, which is what prevents the overwrite; without that
+evidence we never omit generate on an unlocked refine, which is what keeps the MR
+workflow running even if the LLM forgets the flag.  Four cases generate in spite
+of a true entry while nothing is locked: a `generate_rfree_flags` setting of
+true in the directives (under phenix.refine, else under `default`); a
+session in which phenix.refine has stopped with `rfree_flags_missing`, or has
+failed in a way `recoverable_errors.yaml` does not know with one of the reader's
+messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
+`contract.RFREE_FACTS_CHECKED_FROM_VERSION`; and a base name that two
+different files of the session have (see Plumbing below for the last three).
+The strip also takes out the request written as
 a PHIL path (`xray_data.r_free_flags.generate` and the other spellings that
 `ProgramRegistry.strategy_flag_for_dotted_key`, the rule `build_command`
 uses, matches to the flag).  BUILD log lines:
@@ -7019,8 +7032,32 @@ path.
 map-back), each with an explicit `is not None` guard so a confirmed-`False`
 scalar and an empty map are not dropped.  The live build path
 (`graph_nodes._build_with_new_builder`, `USE_NEW_COMMAND_BUILDER=True`)
-constructs `CommandContext` directly and passes both fields into all three of its
-`CommandContext(...)` constructors.  `mtz_rfree_map` and `input_mtz_has_rfree` are
+constructs `CommandContext` directly.  The BUILD constructor (in
+`_build_with_new_builder`, not the one for a prerequisite program) and the
+fallback constructor (in `_fallback_with_new_builder`) get `mtz_rfree_map` from
+`graph_nodes._rfree_map_for_builder`, which passes it only while no `rfree_mtz`
+is locked (after that the lock decides, as the rules above say for an
+undetermined file), the client's protocol version is at least
+`contract.RFREE_FACTS_CHECKED_FROM_VERSION`, and no phenix.refine run of the
+session has stopped with `rfree_flags_missing` or with a failure that
+`recoverable_errors.yaml` does not know and that has one of the reader's
+messages about R-free flags (`RFREE_FAILURE_PHRASES`; after that the map is not relied on
+and flags are generated, as before the map was used; any other failure, a
+ligand without restraints for one, leaves the map in use).  From that version a true entry means that
+the file has a column named like flags and that
+`iotbx.extract_xtal_data`, which phenix.refine uses to read data and flags
+(run by `mtz_inspector._flags_refine_accepts` with
+default parameters, for each data array of the file), accepts that
+column as the file's flags; an older client reports a column that is named like flags, which
+phenix.refine may not accept (one value only, flags missing for some
+reflections, two arrays of flags), so its map is not used and it gets the command it
+got before.  `input_mtz_has_rfree` is not passed: it is about the original
+inputs together, not about the file that is refined.  A user's
+`generate_rfree_flags` setting in the directives (by its name or as a PHIL
+path) is kept while nothing is locked.  An entry is not used when two files of
+the session have its name; perceive notes those names before it leaves files
+out (`names_of_several_files`, declared in `AgentState` so that it reaches
+BUILD and fallback).  `mtz_rfree_map` and `input_mtz_has_rfree` are
 registered in `contract.py` (protocol v8).  Because the decision depends on no
 filesystem state, LocalAgent and RemoteAgent produce identical commands by
 construction.
@@ -7048,7 +7085,9 @@ regression, the undetermined-unlocked-generates default, and a parity assertion
 that the guard performs no file reads) and
 `tests/tst_input_mtz_has_rfree_plumbing.py` (the scalar True/False/None plus the
 `mtz_rfree_map` wire round-trip, proving `False` and the map survive intact);
-the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`.
+the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`;
+and `tests/tst_rfree_first_refine.py` (the client's answer for a file, the map
+reaching the builder, the lock, failures, the user's request, older clients).
 
 ### Resolution kinds (v119.H17, extended v120)
 

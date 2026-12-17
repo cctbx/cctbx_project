@@ -22,7 +22,7 @@ Checked here:
     succeeded under the advice (not on a resumed session with new
     advice), after the program to stop after has succeeded, and for a
     STOP the LLM itself chose;
-  * the field is registered (default False, version 10), filled in by
+  * the field is registered (default False, version 12), filled in by
     normalize_session_info for a client that does not send it, and
     carried by build_session_state only when set.
 
@@ -298,9 +298,9 @@ def test_field_is_registered_and_carried():
     graph_nodes, contract, api_client = _modules()
     fields = {name: (default, ver)
               for name, default, ver, _desc in contract.SESSION_INFO_FIELDS}
-    assert fields.get("user_requested_stop") == (False, 10), fields.get(
+    assert fields.get("user_requested_stop") == (False, 12), fields.get(
         "user_requested_stop")
-    assert contract.CURRENT_PROTOCOL_VERSION >= 10
+    assert contract.CURRENT_PROTOCOL_VERSION >= 12
     # a client that does not send it: the default, so the STOP is
     # replaced as before
     filled = contract.normalize_session_info({})
