@@ -1011,13 +1011,19 @@ def test_extract_directives_simple_space_group_with_glide():
     for advice in ("The space group is P2(1)2(1)2(1)",
                    "space group P2(1)/c", "space group is I4(1)/a",
                    "space group is P2(1)", "space group: P2(1)",
-                   "space group P2(1), resolution 2.0"):
+                   "space group P2(1), resolution 2.0",
+                   "space group P4(3)", "space group is P6(5)"):
         assert_equal(_space_group_from_text(advice), None,
                      "space group from %r" % advice)
     # a note in brackets after the symbol does not remove it
     for advice, expected in (
             ("space group P212121 (No. 19)", "P212121"),
             ("space group P212121(19)", "P212121"),
+            # a one-digit number after the symbol is no screw part
+            ("space group P21(4)", "P21"),
+            ("space group C2(5)", "C2"),
+            ("space group P1(1)", "P1"),
+            ("space group P-1(2)", "P-1"),
             ("space group P21 (monoclinic)", "P21")):
         assert_equal(_space_group_from_text(advice), expected,
                      "space group from %r" % advice)

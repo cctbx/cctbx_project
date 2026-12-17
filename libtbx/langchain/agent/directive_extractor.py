@@ -5413,14 +5413,16 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
                   user_advice, re.IGNORECASE)
     if m:
         sg = m.group(1).strip().rstrip('.,;')
-        # A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)": a
-        # digit, then one digit in brackets) is not read: the part
-        # before the bracket is another space group.  The value that the earlier
+        # A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)",
+        # "P4(3)": an axis 2, 3, 4 or 6, then a smaller digit in
+        # brackets, its screw part) is not read: the part before the
+        # bracket is another space group.  The value that the earlier
         # space-group reader in extract_directives_simple stored is
-        # removed too.  A note in brackets is no part of the symbol
-        # ("P212121 (No. 19)").
-        if (m.group(1)[-1:].isdigit() and
-                re.match(r"\(\d\)", user_advice[m.end(1):])):
+        # removed too.  A note or number in brackets is no part of the
+        # symbol ("P212121 (No. 19)", "P21(4)").
+        bracket = re.match(r"\((\d)\)", user_advice[m.end(1):])
+        if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
+                0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
             sg = ""
             default = (directives.get("program_settings") or {}).get(
                 "default")
