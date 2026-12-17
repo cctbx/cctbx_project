@@ -950,7 +950,8 @@ def test_autobuild_every_sequence_file_with_capability():
     # clients without the capability: one file, the same one as before
     before = _autobuild_command(None)
     assert before.count("seq_file=") == 1, before
-    for caps in ([], ["voyager_mr"], "merge_sequence_files", [None, 3]):
+    for caps in ([], ["voyager_mr"], "merge_sequence_files", [None, 3],
+                 {"merge_sequence_files": True}):
         assert _autobuild_command(caps) == before, (caps, before)
 
     # with it: both, the file chosen as before first

@@ -94,7 +94,7 @@ def test_strict_strategy_flags_default_is_none():
     progs = _load_programs_yaml()
     strict_progs = [name for name, prog in progs.items()
                     if isinstance(prog, dict) and prog.get("strict_strategy_flags")]
-    # Only process_predicted_model should have it
+    # process_predicted_model has it (and phenix.voyager.picard)
     assert_in("phenix.process_predicted_model", strict_progs,
               "process_predicted_model must have strict_strategy_flags")
     # Refine, phaser, autosol etc. must NOT have it

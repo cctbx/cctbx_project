@@ -1176,7 +1176,7 @@ def test_labels_written_for_phaser_reach_picard():
   assert_equal(merged["program_settings"][PHASER],
                {"obs_labels": "PLAN,SIGPLAN", "labels": "IOBS,SIGIOBS"})
   # a plan's picard setting of any name the user gave for Phaser is
-  # removed, also one picard has no flag for (as before the alias)
+  # removed (here a full PHIL name)
   merged, warnings = merge_directives(
     {"program_settings": {PICARD: {"phasertng.threads.number": 2,
                                    "sg_alternative": "all"}}},
@@ -1252,28 +1252,30 @@ def test_picard_directives_are_valid():
     d = extract_directives_simple(advice)
     skip = (d.get("workflow_preferences") or {}).get("skip_programs") or []
     assert_equal(skip, [], advice)
-  # a picard setting only Phaser has is moved to Phaser's settings: a
-  # client that runs Phaser gets it; picard, named by its settings,
-  # runs without it
-  d = validate_directives({"program_settings": {
-    PICARD: {"component_copies": 4}}})
-  assert_equal(d["program_settings"][PHASER], {"component_copies": 4})
-  assert_not_in(PICARD, d["program_settings"])
-  state, valid = _run_pipeline({}, directives=d)
-  assert_true(state["command"].startswith("phenix.phaser "), state["command"])
-  assert_in("phaser.search_copies=4", state["command"])
+  # settings given for picard stay under picard's name: picard gets
+  # those it takes, by a short or a full name, and runs without one it
+  # does not take; they do not reach Phaser (on master they were
+  # dropped, picard being no program) and are no request for Phaser
+  given = {"program_settings": {PICARD: {
+    "component_copies": 4, "obs_labels": "FB,SIGFB", "nproc": 8}}}
+  d = validate_directives(given)
+  assert_equal(d, given)
+  assert_equal(validate_directives(d), d)
   state, valid = _run_pipeline(CAPABLE, directives=d)
   assert_true(state["command"].startswith("phenix.voyager.picard "),
               state["command"])
-  assert_not_in("copies", state["command"])
-  # ... labels reach Phaser for an old client; nproc stays with picard
-  d = validate_directives({"program_settings": {
-    PICARD: {"obs_labels": "FB,SIGFB", "nproc": 8}}})
-  assert_equal(d["program_settings"][PICARD], {"nproc": 8})
-  state, valid = _run_pipeline({}, directives=d)
-  assert_in("phaser.xray_data.obs_labels=FB,SIGFB", state["command"])
-  state, valid = _run_pipeline(CAPABLE, directives=d)
   assert_in("phasertng.labin.labels=FB,SIGFB", state["command"])
+  assert_not_in("copies", state["command"])
+  state, valid = _run_pipeline({}, directives=d)
+  assert_true(state["command"].startswith("phenix.phaser "), state["command"])
+  assert_not_in("FB,SIGFB", state["command"])
+  assert_not_in("copies", state["command"])
+  for key, value in (("phasertng.labin.labels", "FSET,SIGFSET"),
+                     ("phasertng.threads.number", 2)):
+    d = validate_directives({"program_settings": {PICARD: {key: value}}})
+    assert_equal(d["program_settings"], {PICARD: {key: value}})
+    state, valid = _run_pipeline(CAPABLE, directives=d)
+    assert_in("%s=%s" % (key, value), state["command"])
   # stop after picard with later work asked for: the stop is cleared,
   # as for Phaser
   for prog in (PHASER, PICARD):
@@ -2611,14 +2613,10 @@ def test_rule_based_advice_without_picard_is_read_as_before():
   added (the values below were made with the code before this change),
   also for advice that names picard, Voyager or a package: as a
   program asked for, rejected or stopped after, as a folder, a file or
-  part of an ordinary word.  One difference, under the import path
-  of this test: the name "phenix.picard" is read like the name of any
-  program (a run of it and a stop after it)."""
+  part of an ordinary word."""
   from agent.directive_extractor import extract_directives_simple
   for advice, before in AS_BEFORE_PICARD:
     assert_equal(extract_directives_simple(advice), before, advice)
-  d = extract_directives_simple("run phenix.picard")
-  assert_equal(d["stop_conditions"].get("after_program"), PICARD)
 
 
 def test_merge_by_path_deduplicates_later_aliases():
@@ -4101,35 +4099,28 @@ def test_a_plan_naming_both_mr_programs_is_no_choice():
 
 
 def test_a_picard_setting_picard_does_not_take():
-  """A setting given for picard that it does not take is moved under
-  phenix.phaser by validate_directives, which also puts picard in
-  prefer_programs: picard runs without the setting.  Given for Phaser,
-  the setting asks for Phaser unless picard is the explicit program."""
+  """A setting given for picard that it does not take stays under
+  picard's name and is no request for Phaser: picard runs without it,
+  and the user's prefer_programs is not touched (a plan stage's
+  preference is kept in the merge).  Given for Phaser, the setting asks
+  for Phaser unless picard is the explicit program."""
   from agent.directive_extractor import validate_directives
-  d = validate_directives({"program_settings": {PICARD: {"resolution": 2.5}}})
-  assert_equal(d["program_settings"], {PHASER: {"resolution": 2.5}})
-  # settings given for picard name picard: it is preferred, and runs
-  # without the setting, also after a second validation; an old client
-  # gets Phaser with it
-  assert_equal(d["workflow_preferences"]["prefer_programs"], [PICARD])
-  assert_equal(validate_directives(d), d)
-  # settings only picard has move nothing and prefer nothing
-  assert_equal(validate_directives({"program_settings": {
-    PICARD: {"nproc": 4}}}), {"program_settings": {PICARD: {"nproc": 4}}})
+  from knowledge.plan_schema import merge_directives
+  given = {"program_settings": {PICARD: {"resolution": 2.5}}}
+  d = validate_directives(given)
+  assert_equal(d, given)
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
   state, valid = _run_pipeline(CAPABLE, directives=d)
   assert_true(state["command"].startswith("phenix.voyager.picard "),
               state["command"])
+  assert_not_in("2.5", state["command"])
   state, valid = _run_pipeline({}, directives=d)
   assert_true(state["command"].startswith("phenix.phaser "),
               state["command"])
-  # an MR program already preferred or skipped is left as given
-  for wf in ({"prefer_programs": [PHASER]}, {"skip_programs": [PICARD]},
-             {"skip_programs": [PHASER]}):
-    d = validate_directives({
-      "program_settings": {PICARD: {"resolution": 2.5}},
-      "workflow_preferences": dict(wf)})
-    assert_equal(d["workflow_preferences"], wf)
+  merged, warnings = merge_directives(
+    {"workflow_preferences": {"prefer_programs": ["phenix.refine"]}}, d)
+  assert_equal(merged["workflow_preferences"]["prefer_programs"],
+               ["phenix.refine"])
   # the same setting given for Phaser asks for Phaser
   d = validate_directives({"program_settings": {PHASER: {"resolution": 2.5}}})
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)

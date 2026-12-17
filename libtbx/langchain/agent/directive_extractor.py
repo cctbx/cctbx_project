@@ -3158,68 +3158,7 @@ def validate_directives(directives, log=None):
     # e.g., "don't run mtriage" but stop_conditions.after_program=phenix.mtriage
     validated = _fix_skip_after_program_conflict(validated, _log)
 
-    # MR settings given for picard go with the Phaser settings, which MR
-    # routing reads (mr_routing.picard_carries): obs_labels reaches either
-    # program.  A setting only picard has (nproc) stays with picard.  A
-    # setting picard does not take, given under picard's name, reaches a
-    # client that runs Phaser; picard is then put in prefer_programs
-    # (unless an MR program is preferred or skipped already), so it is no
-    # request for Phaser.
-    validated = _merge_picard_settings_into_phaser(validated, _log)
-
     return validated
-
-
-def _merge_picard_settings_into_phaser(directives, log=None):
-    """Move program_settings["phenix.voyager.picard"] to
-    program_settings["phenix.phaser"], except the settings only picard has
-    (its strategy_flags in programs.yaml that Phaser lacks: nproc); picard's
-    value wins a conflict.  Moved settings name picard: when
-    neither MR program is in prefer_programs or skip_programs, picard is
-    added to prefer_programs, so that a moved setting picard does not
-    take is no request for Phaser (mr_routing.phaser_requested)."""
-    ps = directives.get("program_settings")
-    if not isinstance(ps, dict):
-        return directives
-    picard = ps.get("phenix.voyager.picard")
-    if not isinstance(picard, dict) or not picard:
-        return directives
-    try:
-        try:
-            from libtbx.langchain.agent import mr_routing
-        except ImportError:
-            from agent import mr_routing
-        picard_only = mr_routing.program_flags(mr_routing.PICARD) - \
-            mr_routing.program_flags(mr_routing.PHASER)
-    except Exception:
-        # (the programs' settings cannot be read: no YAML reader)
-        return directives
-    moved = dict((k, v) for k, v in picard.items() if k not in picard_only)
-    if not moved:
-        return directives
-    phaser = ps.get("phenix.phaser")
-    phaser = dict(phaser) if isinstance(phaser, dict) else {}
-    phaser.update(moved)
-    ps["phenix.phaser"] = phaser
-    kept = dict((k, v) for k, v in picard.items() if k in picard_only)
-    if kept:
-        ps["phenix.voyager.picard"] = kept
-    else:
-        del ps["phenix.voyager.picard"]
-    wf = directives.get("workflow_preferences")
-    if wf is None:
-        wf = directives["workflow_preferences"] = {}
-    if isinstance(wf, dict):
-        prefer = wf.get("prefer_programs") or []
-        skip = wf.get("skip_programs") or []
-        if isinstance(prefer, list) and isinstance(skip, list) and not any(
-                p in prefer or p in skip
-                for p in ("phenix.phaser", "phenix.voyager.picard")):
-            wf["prefer_programs"] = prefer + ["phenix.voyager.picard"]
-    if log:
-        log("DIRECTIVES: picard settings %s read as MR settings "
-            "(phenix.phaser)" % sorted(moved))
-    return directives
 
 
 def _fix_ligand_workflow_conflict(directives, log):

@@ -44,10 +44,8 @@ client gets Phaser and one sequence file, as before.
   they have no rule for picard (see "Choice between the MR programs").
   The validation of directives maps "picard", "voyager.picard" and
   "phasertng.picard" to phenix.voyager.picard, grounds an LLM's picard
-  directive in the words "picard", "voyager" and "phasertng", and moves
-  picard's settings to Phaser's (settings given for picard also put
-  picard in `prefer_programs` when neither MR program is preferred or
-  skipped, so a setting picard does not take is no request for Phaser).
+  directive in the words "picard", "voyager" and "phasertng", and keeps
+  settings given for picard under picard's name.
   picard's `user_advice_keywords` (Phaser's except "phaser", plus "picard" and
   "voyager") let the rules selector narrow to picard when it is the
   routed MR program.
@@ -262,10 +260,9 @@ No solution is a failed step.
   skip_programs, prefer_programs and after_program from the LLM's
   directive extraction keep it (the rule-based extraction has no rule
   for picard: see "Choice between the MR programs").  Settings given for
-  picard are read as MR settings (with Phaser's): obs_labels reaches
-  either program, a setting only Phaser has reaches a client that runs Phaser (picard,
-  named by its settings, runs without it), and a setting
-  only picard has (nproc) stays with picard.  A stop after picard
+  picard stay under picard's name: picard gets those it takes, by a
+  short or a full PHIL name, and runs without the others; they do not
+  reach Phaser and are no request for Phaser.  A stop after picard
   (`after_program`) with later work asked for is cleared, as for Phaser.
 - The client reads an explicit request for phenix.phaser from the
   user's own advice (phenix `ai_agent._detect_explicit_program_request`):
@@ -296,7 +293,16 @@ No solution is a failed step.
   without an LLM, so picard runs; "run picard, then refine" with a
   model is read as it was, as a placed model; "stop after picard" sets
   no stop; a server used without the phenix client's skip (another
-  client) gets picard for "use Phaser".  One difference in the
+  client) gets picard for "use Phaser".  Further known limits: when an R-free
+  lock exists and picard is run on another data file without R-free
+  flags, the lock moves to picard's file and phenix.refine stops with
+  "No array of R-free flags found" (no test set is replaced); a Phaser
+  the LLM puts in `prefer_programs` from a README is honoured; a
+  mention of Phaser that asks for nothing ("Phaser failed last time",
+  a file named phaser.pdb) keeps Phaser through the client's skip; the
+  plan's MR criterion on `llg` is not met after picard, so that stage
+  advances when its attempts are used up; after the MR-SAD AutoSol run
+  fails, AutoSol is offered again, as after Phaser.  One difference in the
   rule-based reading, under the `agent` import path the tests use: the
   name "phenix.picard" is read like any program's name ("run
   phenix.picard" is a run of picard and a stop after it).  Under

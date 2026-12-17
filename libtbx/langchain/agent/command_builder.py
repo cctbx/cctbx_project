@@ -3037,8 +3037,8 @@ class CommandBuilder:
     return strategy
 
   def _one_label_after_lock(self, program, strategy, context, set_keys):
-    """In a build in which the locked R-free file replaced the data file:
-    when a recovery has set one of the two label settings (obs_labels, or
+    """In a build in which the locked R-free file, or the data written
+    with the model, replaced the data file: when a recovery has set one of the two label settings (obs_labels, or
     the label parameter of the program) and not the other, remove the
     other one if it was kept from before, with a warning, so that the two
     cannot disagree.  Other builds are not changed.
@@ -3059,7 +3059,7 @@ class CommandBuilder:
       if new in set_keys and old not in set_keys and old in strategy:
         self._log(context,
             "BUILD: WARNING - %s=%s not used: the recovery label %s=%s is "
-            "used for the locked R-free flag file"
+            "used for the data file that replaced the one selected"
             % (old, strategy[old], new, strategy[new]))
         del strategy[old]
 
@@ -3353,7 +3353,8 @@ class CommandBuilder:
             )
           mtz_info = getattr(context, "mtz_inspection", None)
           if getattr(self, "_lock_inspection_in_use", False):
-            # the data file is the locked R-free file, not the one inspected
+            # the data file is the locked R-free file or the data written
+            # with the model, not the one inspected
             mtz_info = self._lock_inspection
           if getattr(self, "_data_replaced_by_lock", False):
             _label = (self._get_data_label_parameters().get(program)
