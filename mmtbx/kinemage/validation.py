@@ -318,6 +318,9 @@ def _drop_unbonded_for_probe(model_manager, probe2, processed=False,
     crystal_symmetry  = model_manager.crystal_symmetry(),
     restraint_objects = model_manager.get_restraint_objects(),
     log               = null_out())
+  # It can hold dictionaries that the restraint objects do not: reduce2 removes
+  # those it generated from the CCD from the model it returns.
+  trimmed.set_mon_lib_srv(model_manager.get_mon_lib_srv())
   return trimmed, dropped, False
 
 def _master_with_atoms_of(processed_master, hierarchy, in_place):
