@@ -1009,7 +1009,9 @@ def test_extract_directives_simple_space_group_with_glide():
         None, "symbol with '/' followed by words")
     # a symbol written with brackets is not read
     for advice in ("The space group is P2(1)2(1)2(1)",
-                   "space group P2(1)/c", "space group is I4(1)/a"):
+                   "space group P2(1)/c", "space group is I4(1)/a",
+                   "space group is P2(1)", "space group: P2(1)",
+                   "space group P2(1), resolution 2.0"):
         assert_equal(_space_group_from_text(advice), None,
                      "space group from %r" % advice)
     # a note in brackets after the symbol does not remove it

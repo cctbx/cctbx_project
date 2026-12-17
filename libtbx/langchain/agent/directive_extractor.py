@@ -2824,15 +2824,18 @@ _WAVELENGTH_TEXT_PATTERN = (
 # A number, with or without its unit, right before the word "wavelength"
 # ("0.9792 A wavelength"), unless a number follows that word too,
 # directly or after words such as "of about" ("resolution 2.0 A
-# wavelength 0.98": the wavelength is the second).
+# wavelength 0.98": the wavelength is the second).  The number, its
+# unit and the word are on one line: a line break ends the wording
+# ("Resolution: 2.5 A", then a line "Wavelength (A): 0.98").
 _WAVELENGTH_AFTER_NUMBER_PATTERN = (
-    r'(%(n)s)\s*(?P<unit>angstroms?|Å|A)?\s+wavelength\b(?!-)'
+    r'(%(n)s)[ \t]*(?P<unit>angstroms?|Å|A)?[ \t]+wavelength\b(?!-)'
     r'(?!(?:\s*(?:[=:~]|of|is|was|about|approximately|around|near))*'
     r'\s*[0-9.])' % {"n": _NUMBER})
 # A measure and the word "resolution" right before a position
 # ("1.8 A resolution " before the 0.9795 of "... 0.9795 A wavelength").
 _MEASURE_THEN_RESOLUTION_BEFORE_RE = re.compile(
-    _NUMBER + r'\s*(?:angstroms?|Å|A)\s*resolution\s+$', re.IGNORECASE)
+    _NUMBER + r'[ \t]*(?:angstroms?|Å|A)[ \t]*resolution[ \t]+$',
+    re.IGNORECASE)
 # An exponent right after a number ("e1" in "0.98e1"), and the start of
 # a number with exponent right before one ("2.5e" before the 1 of "2.5e1").
 _EXPONENT_AFTER_NUMBER_RE = re.compile(r'[eE][+-]?[0-9]+')
@@ -4763,6 +4766,17 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
     # that a later one the user gave is taken)
     raw_resolutions = (_resolution_mentions_in_text(raw_advice)[0]
                        if text_is_the_users else [])
+    # Without raw_advice, also as before the change: a resolution equal
+    # to the number after "wavelength=" or "wavelength:" is not taken.
+    wavelength = None
+    if not text_is_the_users:
+        wl_match = re.search(r'wavelength\s*[=:]\s*([0-9.]+)', user_advice,
+                             re.IGNORECASE)
+        if wl_match:
+            try:
+                wavelength = float(wl_match.group(1))
+            except ValueError:
+                pass
     for res in given_resolutions:
         if text_is_the_users:
             acceptable = 0 < res <= 20 and (
@@ -4770,7 +4784,9 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
                     abs(res - raw) < _RESOLUTION_WAVELENGTH_TOLERANCE
                     for raw in raw_resolutions))
         else:
-            acceptable = _RULES_ONLY_RESOLUTION_FLOOR <= res <= 20
+            acceptable = _RULES_ONLY_RESOLUTION_FLOOR <= res <= 20 and not (
+                wavelength and
+                abs(res - wavelength) < _RESOLUTION_WAVELENGTH_TOLERANCE)
         if acceptable:
             if "program_settings" not in directives:
                 directives["program_settings"] = {}
@@ -5397,14 +5413,14 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
                   user_advice, re.IGNORECASE)
     if m:
         sg = m.group(1).strip().rstrip('.,;')
-        # A symbol written with brackets ("P2(1)2(1)2(1)": a digit, then
-        # one digit in brackets and more of the symbol) is not read: the part before the
-        # bracket is another space group.  The value that the earlier
+        # A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)": a
+        # digit, then one digit in brackets) is not read: the part
+        # before the bracket is another space group.  The value that the earlier
         # space-group reader in extract_directives_simple stored is
         # removed too.  A note in brackets is no part of the symbol
         # ("P212121 (No. 19)").
         if (m.group(1)[-1:].isdigit() and
-                re.match(r"\(\d\)[0-9A-Za-z/]", user_advice[m.end(1):])):
+                re.match(r"\(\d\)", user_advice[m.end(1):])):
             sg = ""
             default = (directives.get("program_settings") or {}).get(
                 "default")

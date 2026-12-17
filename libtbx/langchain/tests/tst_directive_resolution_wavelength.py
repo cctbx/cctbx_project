@@ -519,6 +519,58 @@ def test_rules_only_wavelength_number_not_taken_as_resolution():
     % (text, _settings(result)))
 
 
+def test_line_break_ends_a_wavelength_wording():
+  # A resolution with its unit, then a line that starts with the word
+  # "wavelength": the number is the resolution, not the wavelength's.
+  for text, expected in (
+      ("Resolution: 2.5 A\nWavelength (A): 0.9795", 2.5),
+      ("Resolution 1.9 A\nWavelength unknown", 1.9),
+      ("Resolution: 2.0 \u00c5\nWavelength used was 0.98 \u00c5", 2.0),
+      ("1.8 A resolution 2.2\nwavelength: see header", 2.2)):
+    for kw in ({}, {"raw_advice": text}):
+      result = de.extract_directives_simple(text, **kw)
+      got = _settings(result).get("default", {}).get("resolution")
+      assert got == expected, (
+        "rules-only path %r, text %r: expected resolution %s, got %r"
+        % (kw, text, expected, _settings(result)))
+  # the validator keeps a small resolution given this way
+  text = "Resolution: 1.1 A\nWavelength (A): 0.9795"
+  directives = {"program_settings": {
+    "default": {"resolution": 1.1, "wavelength": 0.9795}}}
+  logs = []
+  result = de.validate_directives(
+    directives, logs.append, user_advice=text, raw_advice=text)
+  got = _settings(result).get("default", {}).get("resolution")
+  assert got == 1.1, (
+    "text %r gives 1.1 as the resolution; expected it kept, got %r "
+    "(log %r)" % (text, _settings(result), logs))
+  # on one line the number before the word is still the wavelength's
+  text = "high resolution 0.98 A wavelength dataset to 1.6 A resolution"
+  result = de.extract_directives_simple(text, raw_advice=text)
+  got = _settings(result).get("default", {}).get("resolution")
+  assert got == 1.6, (
+    "text %r: expected resolution 1.6, got %r" % (text, _settings(result)))
+
+
+def test_rules_only_without_raw_advice_wavelength_value_not_taken():
+  # Without raw_advice (the text can be one a language model wrote), a
+  # resolution equal to the number after "wavelength=" or "wavelength:"
+  # is not taken, as before the change.
+  for text in ("wavelength=1.54, resolution 1.54",
+               "resolution: 1.54 wavelength: 1.54",
+               "wavelength: 1.5418 resolution 1.54"):
+    result = de.extract_directives_simple(text)
+    assert "resolution" not in _settings(result).get("default", {}), (
+      "rules-only path without raw_advice, text %r: expected no "
+      "resolution, got %r" % (text, _settings(result)))
+  # another value is taken
+  text = "wavelength=1.54, resolution 2.5"
+  result = de.extract_directives_simple(text)
+  got = _settings(result).get("default", {}).get("resolution")
+  assert got == 2.5, (
+    "text %r: expected resolution 2.5, got %r" % (text, _settings(result)))
+
+
 LLM_RESPONSE = (
   '{"program_settings": {"default": {"resolution": 0.98}, '
   '"phenix.autosol": {"wavelength": 0.98}}}')
@@ -825,6 +877,8 @@ def run_all_tests():
     test_rules_only_limits_of_resolution,
     test_rules_only_resolution_equal_to_wavelength_kept,
     test_rules_only_wavelength_number_not_taken_as_resolution,
+    test_line_break_ends_a_wavelength_wording,
+    test_rules_only_without_raw_advice_wavelength_value_not_taken,
   ]
   failed = 0
   for t in tests:
