@@ -5509,7 +5509,7 @@ xray_initial → xtriage → xray_analyzed
               │
               ├── [anomalous data] → xray_mr_sad
               │                         ↓
-              │                 autosol (partpdb_file=PHASER.pdb)
+              │                 autosol (partpdb_file=the MR model)
               │                         ↓
               │                  xray_has_phases
               │                         ↓
@@ -5569,6 +5569,10 @@ categorization excludes pose files from `ligand_fit_output`; (3)
   - negligible: measurability < 0.06 and xtriage did not assert `has_anomalous` → `has_anomalous=False`, autosol unavailable
   - v115.05 additional guard: when measurability < 0.05 and `has_anomalous` is not True (i.e., False or absent), autosol is removed from `valid_programs` entirely (prevents the LLM from choosing it even when anomalous data columns exist in the MTZ). The "is not True" check (rather than "== False") also handles the case where `has_anomalous` is absent from the context entirely, as occurs with AlphaFold prediction workflows.
 ‡ MR-SAD: MR (phaser, or picard with a client that can run it) places model first, then autosol uses it as partpdb_file
+
+In the diagram above and the table below, "phaser" is the MR step:
+for a client with the `voyager_mr` capability it is
+`phenix.voyager.picard` unless Phaser is asked for (`agent/mr_routing.py`).
 
 | State | Description | Valid Programs |
 |-------|-------------|----------------|

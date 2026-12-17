@@ -827,6 +827,27 @@ def test_a_skipped_mr_program_is_not_brought_back():
       assert_not_in(PICARD, valid, (si, advice))
       assert_true(state["command"].startswith("phenix.refine "),
                   (si, advice, state.get("command")))
+  # an LLM's picard choice with a strategy of its own: the strategy
+  # is not passed on to the program run in picard's place
+  from agent import graph_nodes as gn
+  class llm(object):
+    def invoke(self, messages):
+      return json.dumps({
+        "program": PICARD, "reasoning": "MR", "files": {},
+        "strategy": {"obs_labels": "NO_SUCH,SIG_NO_SUCH"}})
+  saved = gn.get_planning_llm, gn.set_rules_only_mode, gn.USE_RULES_SELECTOR
+  gn.get_planning_llm = lambda provider=None: (llm(), None)
+  gn.set_rules_only_mode = lambda value: None
+  gn.USE_RULES_SELECTOR = False
+  try:
+    state, valid = _run_pipeline({"explicit_program": PICARD},
+                                 user_advice="Solve by MR", history=hist,
+                                 extra=("PHASER.1.pdb",))
+  finally:
+    gn.get_planning_llm, gn.set_rules_only_mode, gn.USE_RULES_SELECTOR = saved
+  assert_true(state["command"].startswith("phenix.refine "),
+              state.get("command"))
+  assert_not_in("NO_SUCH", state["command"])
   state, valid = _run_pipeline({"explicit_program": PICARD}, directives=skip)
   assert_not_in(PHASER, valid)
   assert_not_in(PICARD, valid)

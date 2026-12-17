@@ -16,7 +16,7 @@ Picard is eligible only when all of these hold:
   nothing and keep Phaser, exactly as before.
 
 When picard is eligible, Phaser is still used if the user asked for it
-(explicit_program, which the client sets, or prefer_programs without
+(explicit_program, which the client sets, or prefer_programs naming it without
 picard), told the agent to skip picard (skip_programs), or gave a Phaser
 setting picard cannot take (directives program_settings["phenix.phaser"],
 or program_settings["default"] where Phaser takes the setting,
@@ -435,7 +435,7 @@ def gate_mr_programs(programs, info):
     if p == drop:
       if keep not in programs and keep not in result:
         result.append(keep)
-    elif not (p == keep and keep in result):
+    else:
       result.append(p)
   note = "MR routing: %s replaced by %s (%s)" % (drop, keep, _reason(info))
   return result, note

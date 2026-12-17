@@ -1752,7 +1752,6 @@ def perceive(state):
         # added (explicit program, plan stage, directive).  The workflows
         # say the same (not_done: mr); this covers the injections that
         # bypass them.  Any other client is offered what it was before.
-        _ctx = (workflow_state or {}).get("context") or {}
         if isinstance(workflow_state, dict) and \
                 workflow_state.get("valid_programs") and \
                 _mr_routing().client_supports_picard(
@@ -2932,6 +2931,11 @@ def plan(state):
                         suggestion=suggestion)
 
                 intent["program"] = override_program
+                if chosen_program == _mr_routing().PICARD:
+                    # picard's strategy and files were chosen for picard:
+                    # they are not given to the program run in its place
+                    intent["strategy"] = {}
+                    intent["files"] = {}
                 intent["stop"] = False
                 intent["stop_reason"] = None
                 intent["reasoning"] = "Selected %s ('%s' not available). [Original: %s]" % (

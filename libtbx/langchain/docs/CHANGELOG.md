@@ -210,7 +210,8 @@ No solution is a failed step.
   MR, as before.  Nor is an MR program put in the other's place once
   MR has succeeded, when it is not offered again itself: such a
   client, with picard named after a successful Phaser run, goes on
-  to refinement, as before.
+  to refinement, as before, and a strategy or files the LLM gave for
+  picard are not passed on to the program run in its place.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
