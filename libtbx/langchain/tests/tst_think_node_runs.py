@@ -171,6 +171,21 @@ def test_expert_stop_is_advice_for_planning():
     assert state.get("strategy_memory"), level
     assert any("Expert recommends STOP" in line
       for line in _think_log(state)), level
+    # the user's own advice asks for a stop: it reaches planning as it
+    # is, without the expert's text before it
+    start = _state(level, PLAN_MERGED)
+    start["user_advice"] = "Please stop now."
+    llm = _llm(STOP)
+    graph_nodes.get_planning_llm = lambda provider: (llm, None)
+    try:
+      state = graph_nodes.think(graph_nodes.perceive(start))
+    finally:
+      graph_nodes.get_planning_llm = saved
+    assert not state.get("stop"), level
+    assert state.get("user_advice") == "Please stop now.", (
+      level, state.get("user_advice"))
+    assert any("advice left as it is" in line
+      for line in _think_log(state)), level
 
 
 def test_classified_expert_stop_ends_the_run():

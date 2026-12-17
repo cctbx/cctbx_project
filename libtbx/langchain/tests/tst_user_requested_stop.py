@@ -269,6 +269,61 @@ def test_stop_request_counts_after_a_program_has_succeeded():
     assert not _log_has(planned, "does not count yet")
 
 
+def test_stop_request_waits_for_the_users_own_conditions():
+    """A refinement count or a metric target of the user that is not
+    met holds the stop request back: the STOP of the LLM is replaced as
+    without the field."""
+    graph_nodes = _modules()[0]
+    pending = graph_nodes.user_stop_condition_pending
+    done = {"successful_programs": set(["phenix.refine"]),
+            "refine_count": 1, "rsr_count": 0, "r_free": 0.357}
+    for conditions, context, kind, expected in (
+            (None, done, None, False),
+            ({}, None, None, False),
+            ({"max_refine_cycles": 2}, done, "xray", True),
+            ({"max_refine_cycles": 1}, done, "xray", False),
+            # cryo-EM counts real-space refinements
+            ({"max_refine_cycles": 1}, done, "cryoem", True),
+            ({"r_free_target": 0.25}, done, "xray", True),
+            ({"r_free_target": 0.36}, done, "xray", False),
+            ({"r_free_target": 0.25}, {}, "xray", True),
+            ({"map_cc_target": 0.8}, dict(done, map_cc=0.7), None, True),
+            ({"map_cc_target": 0.8}, dict(done, map_cc=0.85), None, False),
+            # the count is the upper limit: reached, the target waits
+            # no longer
+            ({"max_refine_cycles": 1, "r_free_target": 0.25}, done,
+             "xray", False),
+            ({"after_program": "phenix.phaser",
+              "stop_after_requested": True}, done, "xray", True),
+            # the plan's marker of its stage is no condition of the user
+            ({"after_program": "phenix.phaser"}, done, "xray", False),
+            ({"max_refine_cycles": "two"}, done, "xray", False)):
+        assert pending(conditions, context, kind) is expected, (
+            conditions, context, kind)
+    # the PLAN node, an LLM that answers STOP, the field set
+    for conditions, runs, stops in (
+            ({"max_refine_cycles": 2}, 1, False),
+            ({"max_refine_cycles": 2}, 2, True),
+            ({"r_free_target": 0.25}, 2, False)):
+        for plan_pending in (True, False):
+            # (with the count reached, the workflow itself offers STOP)
+            planned, final = _run_nodes(
+                True, pending=plan_pending, runs=runs, stop_valid=stops,
+                directives={"stop_conditions": conditions})
+            program = planned["intent"]["program"]
+            assert (program == "STOP") is stops, (
+                conditions, runs, plan_pending, planned["intent"])
+            assert _log_has(planned, "does not count yet") is not stops, (
+                conditions, runs, plan_pending)
+            # without the field: the same program
+            plain, final = _run_nodes(
+                None, pending=plan_pending, runs=runs, stop_valid=stops,
+                directives={"stop_conditions": conditions})
+            if not stops:
+                assert plain["intent"]["program"] == program, (
+                    conditions, runs, plan_pending, plain["intent"])
+
+
 def test_quality_floor_still_rejects_the_stop():
     """R-free 0.55 and no autobuild: the STOP is rejected although the
     user asked for a stop."""

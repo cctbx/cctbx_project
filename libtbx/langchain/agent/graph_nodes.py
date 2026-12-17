@@ -1853,13 +1853,70 @@ def program_instead_of_stop(session_info, valid_programs, directives):
     return non_stop[0]
 
 
+def user_stop_condition_pending(stop_conditions, context,
+                                experiment_type=None):
+    """True while a condition of the user's own for the end of the
+    run is not met, so that a stop request of the user does not count
+    yet (session_info_for_stop):
+    - the program to stop after (after_program with
+      stop_after_requested; without that flag after_program is the
+      plan's marker of its current stage) has not succeeded;
+    - fewer refinements than max_refine_cycles have been run (counted
+      as agent/workflow_engine.py counts them when it takes the
+      refinement programs out: rsr_count for cryo-EM, else
+      refine_count);
+    - r_free_target or map_cc_target is not reached (no value yet: not
+      reached), unless max_refine_cycles is given and has been
+      reached: the count is the user's upper limit.
+
+    Args:
+        stop_conditions: dict, directives["stop_conditions"] (or None).
+        context: dict, the workflow state's context (or None).
+        experiment_type: str or None, "cryoem" or another.
+
+    Returns:
+        bool.
+    """
+    conditions = stop_conditions or {}
+    context = context or {}
+    target = (conditions.get("after_program")
+              if conditions.get("stop_after_requested") else None)
+    if target and target not in (context.get("successful_programs") or ()):
+        return True
+    def number(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+    limit = number(conditions.get("max_refine_cycles"))
+    if limit is not None:
+        count = number(context.get(
+            "rsr_count" if experiment_type == "cryoem"
+            else "refine_count")) or 0
+        if count < limit:
+            return True
+        return False
+    r_free_target = number(conditions.get("r_free_target"))
+    if r_free_target is not None:
+        r_free = number(context.get("r_free"))
+        if r_free is None or r_free > r_free_target:
+            return True
+    map_cc_target = number(conditions.get("map_cc_target"))
+    if map_cc_target is not None:
+        map_cc = number(context.get("map_cc"))
+        if map_cc is None or map_cc < map_cc_target:
+            return True
+    return False
+
+
 def session_info_for_stop(session_info, program_succeeded,
                           stop_target_pending=False):
     """session_info as plan() passes it to program_instead_of_stop
     and stop_stands_for_user:
     user_requested_stop counts only after a program has succeeded
-    under the advice that asked for the stop, and after the program
-    the stop was asked after has succeeded.  Before that (no program
+    under the advice that asked for the stop, and after the user's
+    own conditions for the end of the run are met
+    (user_stop_condition_pending).  Before that (no program
     has succeeded in the session; the advice is new on a resumed
     session: advice_changed, which the client clears after the first
     successful cycle; or stop_target_pending), a STOP of the LLM is
@@ -1871,11 +1928,8 @@ def session_info_for_stop(session_info, program_succeeded,
         session_info: dict.
         program_succeeded: bool, a program has succeeded in the session
             (successful_programs of the workflow state's context).
-        stop_target_pending: bool, the user's directives name a
-            program to stop after (stop_conditions.after_program with
-            stop_after_requested; without that flag after_program is
-            the plan's marker of its current stage) and it has not
-            succeeded.
+        stop_target_pending: bool, what user_stop_condition_pending
+            returns for the user's directives.
 
     Returns:
         dict: session_info itself, or a copy with the field False.
@@ -1962,15 +2016,11 @@ def plan(state):
     _succeeded = _ws_context.get("successful_programs") or ()
     _stop_conds = ((state.get("directives") or {})
                    .get("stop_conditions") or {})
-    # (after_program is the user's stop target only with
-    # stop_after_requested; the plan sets after_program alone, as the
-    # marker of its current stage)
-    _stop_target = (_stop_conds.get("after_program")
-                    if _stop_conds.get("stop_after_requested") else None)
     _stop_info = session_info_for_stop(
         session_info, bool(_succeeded),
-        stop_target_pending=bool(
-            _stop_target and _stop_target not in _succeeded))
+        stop_target_pending=user_stop_condition_pending(
+            _stop_conds, _ws_context,
+            experiment_type=session_info.get("experiment_type", "")))
     _stop_request_waits = _stop_info is not session_info
 
     if metrics_trend.get("should_stop"):
