@@ -38,6 +38,19 @@ local_fsc_ids  local_fsc with a model and no half maps compares the map
   the stored 'model_map' matches 'moved_model', not the default model.
   A map stored as 'model_map' and given as map_id is compared and kept, and
   model_id works when the manager has no default model.
+superpose_wrapping  superposed_map_manager_from_other takes the values of
+  a wrapping map periodically.
+  A map in a triclinic cell (8 x 10 x 12 grid) superposed on itself: with
+  a translation of one cell edge a wrapping map is unchanged; with half the
+  a edge a wrapping map is the map moved by four grid points along a, and a
+  map that does not wrap is zero where the moved map is not defined. It is
+  the wrapping of the other map that counts, in both directions: a map that
+  does not wrap, superposed from a wrapping copy moved by one cell edge,
+  gets the values of the copy; a wrapping map superposed from a copy that
+  does not wrap is zero where the copy is not defined. With a rotation of
+  90 degrees about z (a square cell, 8 x 8 x 12 grid) and a shift of half
+  the a edge, a wrapping map gives the rotated and shifted map at every
+  grid point.
 Each function can be run alone:
   libtbx.python tst_map_model_manager_small_fixes.py box_map_id
 """
@@ -300,12 +313,97 @@ def exercise_local_fsc_ids():
   only_named = local_resolution.map_data().as_1d().min_max_mean().mean
   assert abs(only_named - moved) < 1.e-3, (only_named, moved)
 
+def exercise_superpose_wrapping():
+  """superposed_map_manager_from_other takes the values of a wrapping map
+  periodically."""
+  import math
+  from cctbx import crystal
+  from iotbx.map_manager import map_manager
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx import group_args
+  from libtbx.utils import null_out
+  from scitbx import matrix
+  n = (8, 10, 12)
+  symmetry = crystal.symmetry((20, 25, 30, 80, 95, 105), "P1")
+  data = flex.double(flex.grid(n))
+  for i in range(n[0]):
+    for j in range(n[1]):
+      for k in range(n[2]):
+        data[i, j, k] = 2 + math.cos(2*math.pi*i/n[0]) + \
+          0.3*math.sin(2*math.pi*j/n[1]) + 0.2*math.cos(2*math.pi*k/n[2])
+  identity = matrix.sqr((1, 0, 0, 0, 1, 0, 0, 0, 1))
+  def get_manager(wrapping):
+    mm = map_manager(map_data = data.deep_copy(), unit_cell_grid = n,
+      unit_cell_crystal_symmetry = symmetry, wrapping = wrapping)
+    return map_model_manager(map_manager = mm, log = null_out())
+  def superposed(wrapping, fractional_shift, wrapping_of_self = None):
+    other = get_manager(wrapping)
+    mmm = other
+    if wrapping_of_self is not None:
+      mmm = get_manager(wrapping_of_self)
+    rt_info = group_args(r = identity, t = matrix.col(
+      symmetry.unit_cell().orthogonalize(fractional_shift)))
+    new_mm = mmm.superposed_map_manager_from_other(other = other,
+      working_rt_info = rt_info)
+    assert not new_mm.wrapping()
+    return new_mm.map_data()
+  # one cell edge: a wrapping map is unchanged
+  result = superposed(True, (1, 0, 0))
+  assert flex.max(flex.abs((result - data).as_1d())) < 1.e-6, \
+    flex.max(flex.abs((result - data).as_1d()))
+  # half the a edge: the map moved by four grid points along a
+  result = superposed(True, (0.5, 0, 0))
+  for i, j, k in ((0, 0, 0), (1, 2, 3), (5, 9, 11), (7, 4, 6)):
+    assert abs(result[i, j, k] - data[(i - 4) % 8, j, k]) < 1.e-6, (
+      i, j, k, result[i, j, k], data[(i - 4) % 8, j, k])
+  # the wrapping of the other map is used, not that of this map
+  result = superposed(True, (1, 0, 0), wrapping_of_self = False)
+  assert flex.max(flex.abs((result - data).as_1d())) < 1.e-6
+  result = superposed(False, (0.5, 0, 0), wrapping_of_self = True)
+  for i in range(4):
+    assert result[i, 2, 3] == 0, (i, result[i, 2, 3])
+  # a rotation of 90 degrees about z in a square cell: every grid point
+  # of the result is a grid point of the wrapping map, rotated and moved
+  n_square = (8, 8, 12)
+  square = crystal.symmetry((20, 20, 30, 90, 90, 90), "P1")
+  square_data = flex.double(flex.grid(n_square))
+  for i in range(n_square[0]):
+    for j in range(n_square[1]):
+      for k in range(n_square[2]):
+        square_data[i, j, k] = 2 + math.cos(2*math.pi*i/8) + \
+          0.5*math.sin(2*math.pi*j/8) + 0.3*math.sin(4*math.pi*j/8) + \
+          0.2*math.cos(2*math.pi*k/12)
+  mm = map_manager(map_data = square_data.deep_copy(),
+    unit_cell_grid = n_square, unit_cell_crystal_symmetry = square,
+    wrapping = True)
+  square_mmm = map_model_manager(map_manager = mm, log = null_out())
+  rotation = matrix.sqr((0, -1, 0, 1, 0, 0, 0, 0, 1))
+  rt_info = group_args(r = rotation,
+    t = matrix.col(square.unit_cell().orthogonalize((0.5, 0, 0))))
+  result = square_mmm.superposed_map_manager_from_other(other = square_mmm,
+    working_rt_info = rt_info).map_data()
+  # the point x of the result has the value of other at r_inv * (x - t)
+  for i in range(n_square[0]):
+    for j in range(n_square[1]):
+      for k in range(n_square[2]):
+        x = rotation.inverse() * matrix.col((i - 4, j, k))
+        expected = square_data[int(round(x[0])) % 8, int(round(x[1])) % 8,
+          int(round(x[2])) % 12]
+        assert abs(result[i, j, k] - expected) < 1.e-6, (
+          i, j, k, result[i, j, k], expected)
+  # a map that does not wrap: zero where the moved map is not defined
+  result = superposed(False, (0.5, 0, 0))
+  assert result[5, 2, 3] != 0 and abs(result[5, 2, 3] - data[1, 2, 3]) < 1.e-6
+  for i in range(4):
+    assert result[i, 2, 3] == 0, (i, result[i, 2, 3])
+
 def run(args):
   """Run the named test functions (half_maps, box_map_id, map_rmse_model,
-  local_fsc_ids); all if none."""
+  local_fsc_ids, superpose_wrapping); all if none."""
   tests = {"half_maps": exercise_half_maps, "box_map_id": exercise_box_map_id,
     "map_rmse_model": exercise_map_rmse_model,
-    "local_fsc_ids": exercise_local_fsc_ids}
+    "local_fsc_ids": exercise_local_fsc_ids,
+    "superpose_wrapping": exercise_superpose_wrapping}
   for name in (args or sorted(tests)):
     tests[name]()
 
