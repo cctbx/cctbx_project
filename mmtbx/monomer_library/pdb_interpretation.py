@@ -6120,8 +6120,7 @@ class build_all_chain_proxies(linking_mixins):
 
   def extract_xray_structure(self, unknown_scattering_type_substitute = "?"):
     from cctbx import xray
-    from cctbx import adptbx
-    from itertools import count
+    from iotbx.pdb import hierarchy, scatterers_from_atoms
     assert self.special_position_settings is not None
     result = xray.structure(
       special_position_settings=self.special_position_settings)
@@ -6134,44 +6133,26 @@ class build_all_chain_proxies(linking_mixins):
     # if (scattering_types is None):
     #   assert 0 # Never used, the function is not defined:
     #   scattering_types = self.get_element_symbols(strip_symbols=True)
-    site_symmetry_ops = None
-    for i_seq,atom,site_frac,scattering_type in zip(
-          count(),
-          self.pdb_atoms,
-          sites_frac,
-          scattering_types):
-      assert atom.i_seq == i_seq, "%d != %d" % (atom.i_seq, i_seq)
-      from cctbx.eltbx.xray_scattering import get_standard_label
-      scattering_type = get_standard_label(
-        label=scattering_type, exact=True, optional=True)
-      if (scattering_type is not None):
-        charge = atom.charge_tidy(strip=True)
-        if (charge is not None and len(charge) != 0):
-          scattering_type_with_charge = get_standard_label(
-            label=scattering_type+charge, exact=False, optional=True)
-          if (scattering_type_with_charge is not None):
-            scattering_type = scattering_type_with_charge
-      if (scattering_type is None):
-        if (unknown_scattering_type_substitute is None):
+    atoms = hierarchy.af_shared_atom(self.pdb_atoms) # a list after unpickling
+    i_seqs = atoms.extract_i_seq()
+    bad = (i_seqs != flex.size_t_range(i_seqs.size())).iselection()
+    assert bad.size() == 0, "%d != %d" % (i_seqs[bad[0]], bad[0])
+    substitute = unknown_scattering_type_substitute
+    scatterers = scatterers_from_atoms(
+      atoms                              = atoms,
+      sites_frac                         = sites_frac,
+      scattering_types                   = scattering_types,
+      unit_cell                          = result.unit_cell(),
+      unknown_scattering_type_substitute =
+        "" if substitute is None else substitute)
+    if (substitute is None):
+      for atom, scatterer in zip(atoms, scatterers):
+        if (scatterer.scattering_type == ""):
           raise RuntimeError("Unknown scattering type: %s" %
             atom.format_atom_record(cut_after_label_columns=True))
-        scattering_type = unknown_scattering_type_substitute
-      if (not atom.uij_is_defined()):
-        u = adptbx.b_as_u(atom.b)
-      else:
-        u = adptbx.u_cart_as_u_star(result.unit_cell(), atom.uij)
-      if (site_symmetry_table is not None):
-        site_symmetry_ops = site_symmetry_table.get(i_seq=i_seq)
-      result.add_scatterer(
-        scatterer=xray.scatterer(
-          label=atom.id_str(),
-          site=site_frac,
-          u=u,
-          occupancy=atom.occ,
-          scattering_type=scattering_type,
-          fp=atom.fp,
-          fdp=atom.fdp),
-        site_symmetry_ops=site_symmetry_ops)
+    result.add_scatterers(
+      scatterers          = scatterers,
+      site_symmetry_table = site_symmetry_table)
     return result
 
 def show_residue_groups(residue_groups, log, prefix, max_items):
