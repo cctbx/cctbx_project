@@ -239,14 +239,9 @@ def exercise_local_fsc_ids():
     for map_id, noise, seed in (("map_manager", 10, 23412),
         ("other_map", 100, 887241)):
       mm = model_density.deep_copy()
-      saved_stdout = sys.stdout
-      sys.stdout = StringIO()  # randomize prints a table
-      try:
-        mm.randomize(random_seed = seed, d_min = 3,
-          high_resolution_fourier_noise_fraction = noise,
-          low_resolution_noise_cutoff = 5)
-      finally:
-        sys.stdout = saved_stdout
+      mm.randomize(random_seed = seed, d_min = 3,
+        high_resolution_fourier_noise_fraction = noise,
+        low_resolution_noise_cutoff = 5)
       mmm.add_map_manager_by_id(mm, map_id)
     moved_model = mmm.model().deep_copy()
     moved_model.set_sites_cart(moved_model.get_sites_cart() + (1.5, 0, 0))

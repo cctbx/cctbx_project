@@ -1,12 +1,14 @@
 """
 Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
-fix, and the residual_target test of cctbx.maptbx.refine_sharpening, which
-is reached through segment_and_split_map (the other refine_sharpening test
-is in tst_refine_sharpening_small_fixes.py). Each function fails without
-its fix. Files are written in the current folder, under names that start
-with tst_ssm_small_, and in ./segmented_maps only when that is absent (it
-is then removed); output of an earlier run is removed first. Function
-names given on the command line run only those functions.
+fix, and the tests of cctbx.maptbx.refine_sharpening (residual_target,
+reached through segment_and_split_map; nearest lattice points; a
+sharpening run with each residual target). Each function fails without its
+fix; tst_resolution_dependent_sharpening_runs guards code that was only
+tidied. Files are written in the current folder,
+under names that start with tst_ssm_small_, and in ./segmented_maps only
+when that is absent (it is then removed); output of an earlier run is
+removed first. Function names given on the command line run only those
+functions.
 """
 import math
 import os
@@ -633,11 +635,132 @@ def tst_resolution_dependent_target_model():
   assert message == "residual_target must be kurtosis or adjusted_sa", \
     message
 
+def tst_nearest_lattice_points():
+  """get_nearest_lattice_points gives back the indices that the
+  reciprocal-space vectors were made from, in any cell."""
+  from cctbx import uctbx
+  from cctbx.array_family import flex
+  from cctbx.maptbx.refine_sharpening import get_nearest_lattice_points
+  indices = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (3, -2, 5), (-4, 7, 1),
+    (2, 2, -6)]
+  for parameters in [
+      (30, 40, 50, 90, 90, 90),    # orthogonal
+      (30, 40, 50, 90, 110, 90),   # monoclinic
+      (40, 40, 50, 90, 90, 120),   # hexagonal
+      (30, 40, 50, 80, 95, 105)]:  # triclinic
+    unit_cell = uctbx.unit_cell(parameters)
+    vectors = flex.vec3_double(
+      [unit_cell.reciprocal_space_vector(h) for h in indices])
+    found = get_nearest_lattice_points(unit_cell, vectors)
+    assert list(found) == indices, (parameters, list(found))
+  # vectors that are not at lattice points: no lattice point within three
+  # indices of the one found is nearer (rounding each index separately is
+  # not enough in a skew cell)
+  from scitbx import matrix
+  import itertools
+  fractional = [(0.49, -0.49, 0), (0.45, 0.45, 0.3), (-2.4, 1.45, 3.55),
+    (0.3, 0.2, -0.1), (5.5, -3.48, 0.51), (0.4, 0.45, 0)]
+  for parameters in [
+      (30, 40, 50, 90, 90, 90),
+      (30, 30, 40, 90, 90, 60),
+      (30, 300, 40, 90, 90, 60), # nearest up to three indices from rounded
+      (40, 40, 50, 90, 90, 120),
+      (30, 40, 50, 80, 95, 105),
+      (30, 40, 50, 65, 115, 70)]:
+    unit_cell = uctbx.unit_cell(parameters)
+    f_transpose = matrix.sqr(unit_cell.fractionalization_matrix()).transpose()
+    vectors = flex.vec3_double([f_transpose*matrix.col(u) for u in fractional])
+    found = get_nearest_lattice_points(unit_cell, iter(vectors))
+    assert found.size() == vectors.size()
+    for s, h in zip(vectors, found):
+      def dist(index):
+        return (f_transpose*matrix.col(index) - matrix.col(s)).length()
+      d_found = dist(h)
+      for offset in itertools.product(range(-3, 4), repeat = 3):
+        other = tuple(a + b for a, b in zip(h, offset))
+        assert d_found <= dist(other) + 1.e-9, (parameters, s, h, other)
+  # two points at the same distance to within rounding error (here
+  # (1, 0, 0) and (0, 0, 0)): the one from rounding each index is given
+  unit_cell = uctbx.unit_cell((30, 30, 40, 90, 90, 60))
+  f_transpose = matrix.sqr(unit_cell.fractionalization_matrix()).transpose()
+  vectors = flex.vec3_double([f_transpose*matrix.col((0.6 - 1.e-12, 0.2, 0))])
+  found = get_nearest_lattice_points(unit_cell, vectors)
+  assert list(found) == [(1, 0, 0)], list(found)
+
+def tst_resolution_dependent_sharpening_runs():
+  """refine_sharpening.run with each residual_target that it offers sharpens
+  a map (it calls refinery twice), and run_sharpen_and_score and
+  record_b_iso record b_iso values only where they are not yet set. The
+  four arguments removed from refinery and run are refused."""
+  from libtbx.utils import null_out
+  from iotbx.map_model_manager import map_model_manager
+  import cctbx.maptbx.segment_and_split_map as ssm
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  from cctbx.maptbx.refine_sharpening import refinery
+  from scitbx.array_family import flex
+  for name in ("rmsd", "fraction_complete", "target_sthol2",
+      "target_scale_factors"):
+    for function in (refine_sharpening, refinery):
+      try:
+        function(**{name: None})
+      except TypeError as e:
+        assert name in str(e), (name, str(e))
+      else:
+        raise AssertionError("%s accepted %s" % (function.__name__, name))
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(n_residues = 10, d_min = 3., box_cushion = 3)
+  mm = mmm.map_manager()
+  coeffs = mm.map_as_fourier_coefficients(d_min = 3.)
+  starting = flex.abs(coeffs.data())
+  for target in ("kurtosis", "adjusted_sa"):
+    amplitudes, phases = refine_sharpening(map_coeffs = coeffs,
+      resolution = 3., residual_target = target, solvent_fraction = .5,
+      n_bins = 10, n_real = mm.map_data().all(), d_min_ratio = .833,
+      out = null_out())
+    assert amplitudes.size() == coeffs.size(), (target, amplitudes.size())
+    assert phases.size() == coeffs.size(), (target, phases.size())
+    # the refinement changes the amplitudes: the relative change is about
+    # 0.95 for kurtosis and 0.33 for adjusted_sa (0 without refinement)
+    change = flex.sum(flex.abs(amplitudes.data() - starting)) / \
+      flex.sum(starting)
+    print(target, "relative change of amplitudes %.3f" % change)
+    assert change > 0.05, (target, change)
+  # run_sharpen_and_score records the b_iso values of its map
+  f_array, phases = ssm.map_coeffs_as_fp_phi(coeffs)
+  original_b = ssm.get_b_iso(f_array, d_min = 3.)
+  si = ssm.sharpening_info(crystal_symmetry = mm.crystal_symmetry(),
+    n_real = mm.map_data().all(), resolution = 3.,
+    sharpening_method = "b_iso", sharpening_target = "kurtosis",
+    b_iso = original_b - 20., b_sharpen = 20., n_bins = 20, k_sharpen = 10,
+    b_blur_hires = 200., wrapping = False)
+  si.solvent_fraction = None
+  si.sa_percent = 30.
+  si.max_regions_to_test = 30
+  si.region_weight = 20.
+  result = ssm.run_sharpen_and_score(f_array = f_array, phases = phases,
+    local_si = si, crystal_symmetry = mm.crystal_symmetry(),
+    original_b_iso = original_b, m = "b_iso", return_bsi = True,
+    out = null_out())
+  assert result.local_map_and_b.starting_b_iso == original_b, (
+    result.local_map_and_b.starting_b_iso, original_b)
+  assert abs(result.local_map_and_b.final_b_iso - (original_b - 20.)) < 0.01, (
+    result.local_map_and_b.final_b_iso, original_b)
+  # record_b_iso keeps values already set; None and zero count as not set
+  for start, final, expected in ((None, None, (10., 20.)),
+      (0, 0, (10., 20.)), (5., None, (5., 20.)), (None, 7., (10., 7.)),
+      (5., 7., (5., 7.))):
+    map_and_b = ssm.map_and_b_object(starting_b_iso = start,
+      final_b_iso = final)
+    ssm.record_b_iso(map_and_b, 10., 20.)
+    assert (map_and_b.starting_b_iso, map_and_b.final_b_iso) == expected, (
+      start, final, map_and_b.starting_b_iso, map_and_b.final_b_iso)
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
   tst_magnification_map, tst_helical_z_restriction,
-  tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model]
+  tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
+  tst_nearest_lattice_points, tst_resolution_dependent_sharpening_runs]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
