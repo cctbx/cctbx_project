@@ -47,8 +47,20 @@ HOW TO ADD A NEW RESPONSE FIELD
 # v120: bumped 5 -> 6 for plan_current_unrun_lead_program (Option 2a), then
 # 6 -> 7 for input_mtz_has_rfree (client-extracted R-free presence), then
 # 7 -> 8 for mtz_rfree_map (per-file R-free map, v120.2 parity fix).
-CURRENT_PROTOCOL_VERSION = 9
+# 9 -> 11: no new field.  From 11 the client's R-free facts
+# (mtz_rfree_map, input_mtz_has_rfree) say that phenix.refine accepts the
+# file's flags (mtz_inspector._flags_refine_accepts); older clients say
+# that a column is named like flags.  (10 is reserved for pull request
+# #1406, open at the same time.  A client that sends 10 is treated like
+# an older client: its map is not used.  If #1406 is merged after this
+# change, it keeps 11 here.)
+CURRENT_PROTOCOL_VERSION = 11
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
+
+# The first client version whose R-free facts are checked with the routine
+# phenix.refine uses (see above).  The graph gives mtz_rfree_map to the
+# command builder only for such a client.
+RFREE_FACTS_CHECKED_FROM_VERSION = 11
 
 
 # =========================================================================
@@ -194,17 +206,23 @@ SESSION_INFO_FIELDS = [
      "flag array (True), confirmed lacks one (False), or is undetermined "
      "(None).  Extracted CLIENT-side by ai_agent.py (inspect_mtz on the "
      "original data MTZ) because the server cannot read client file paths.  "
-     "command_builder._input_mtz_rfree_state consumes it to decide the "
-     "phenix.refine generate-flags invariant: generate ONLY on confirmed "
-     "False, never overwrite an existing test set, and treat None "
-     "conservatively (do not generate).  None for old clients that predate "
-     "this field."),
+     "The graph (graph_nodes) does not pass it to the builder, so it has "
+     "no effect on the command; command_builder._input_mtz_rfree_state "
+     "would read it only when the selected file has no entry in "
+     "mtz_rfree_map (docs/ARCHITECTURE.md, R-free generate guard).  None for old clients that predate "
+     "this field.  (From version 11, RFREE_FACTS_CHECKED_FROM_VERSION: "
+     "flags that phenix.refine accepts.)"),
 
     # --- v8: per-file R-free map (v120.2) --------------------------------
     ("mtz_rfree_map", None, 8,
      "Dict {mtz_basename: bool} giving, for every LOCAL MTZ the client could "
      "inspect (original inputs AND intermediate outputs like PHASER.1.mtz), "
-     "whether it contains an R-free flag array.  Extracted CLIENT-side by "
+     "whether it contains an R-free flag array (from version 11, "
+     "RFREE_FACTS_CHECKED_FROM_VERSION: flags that phenix.refine accepts; "
+     "the graph gives the map to the builder only for such clients, while "
+     "no rfree_mtz is locked and no phenix.refine run has failed for want "
+     "of flags or with an unknown message about R-free flags).  "
+     "Extracted CLIENT-side by "
      "ai_agent.py each cycle (the server cannot read client paths, so this is "
      "how server and local builds stay identical).  command_builder's R-free "
      "guard looks up the SELECTED data MTZ's basename here for a per-file, "
