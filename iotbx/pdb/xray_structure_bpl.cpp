@@ -50,6 +50,12 @@ namespace {
       arg("scattering_types"),
       arg("unit_cell"),
       arg("unknown_scattering_type_substitute")));
+    def("atoms_adopt_scatterers", atoms_adopt_scatterers, (
+      arg("atoms"),
+      arg("scatterers"),
+      arg("unit_cell"),
+      arg("elements"),
+      arg("charges")));
   }
 
 } // namespace <anonymous>
