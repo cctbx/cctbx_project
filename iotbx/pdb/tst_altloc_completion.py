@@ -229,6 +229,172 @@ def exercise_hydrogen_only_label():
   assert not r.changed and r.truncated == []
   assert h.as_pdb_string() == s0
 
+def h_and_d_on_c1(c2, h_and_d):
+  """C1 blank, C2 (label, xyz, occ) of each conformer, and each (name,
+  label, occ) or (name, label, occ, element) of h_and_d an H or D on C1,
+  of the element the first letter of its name gives where none is given"""
+  lines = xxx([("C1", "", (0, 0, 0), 1.0)] +
+    [("C2", p, xyz, occ) for p, xyz, occ in c2])
+  for entry in h_and_d:
+    name, p, occ = entry[:3]
+    element = name[0]
+    if (len(entry) > 3): element = entry[3]
+    lines.append(atom_line(name, p, "XXX", 1, (-0.5, 0.9, 0), element,
+      occ=occ))
+  return lines
+
+TWO = [("A", (1.5, 0, 0), 0.5), ("B", (1.5, 1.0, 0), 0.5)]
+THREE = [("A", (1.5, 0, 0), 0.34), ("B", (1.5, 1.0, 0), 0.33),
+  ("C", (1.5, -1.0, 0), 0.33)]
+
+def exercise_normalized_name():
+  """normalized_name reads as H the D that begins the name of a D atom
+  after any digits"""
+  import iotbx.pdb.hierarchy
+  for name, element, normalized in (("DD21", "D", "HD21"),
+      ("1DB ", "D", "1HB "), (" D  ", "D", " H  "), ("HD21", "D", "HD21"),
+      ("1DB ", "H", "1DB ")):
+    atom = iotbx.pdb.hierarchy.atom()
+    atom.set_name(name)
+    atom.set_element(element)
+    assert altloc_completion.normalized_name(atom) == normalized, (name,
+      element, altloc_completion.normalized_name(atom))
+
+def exercise_h_and_d_of_one_name():
+  """An H and a D of one name (H11 and D11; HD21 of element H and of
+  element D) are one atom: under two conformer labels neither conformer
+  lacks it, and a third conformer takes the one with occupancy to give."""
+  for h_and_d in ([("H11", "A", 0.5), ("D11", "B", 0.5)],
+                  [("HD21", "A", 0.5), ("HD21", "B", 0.5, "D")]):
+    h = hierarchy(h_and_d_on_c1(TWO, h_and_d))
+    s0 = h.as_pdb_string()
+    r = h.complete_altlocs()
+    assert not r.changed and r.truncated == [], (r.shared, r.copied)
+    assert h.as_pdb_string() == s0
+  r = hierarchy(h_and_d_on_c1(THREE,
+    [("H11", "A", 0.67), ("D11", "B", 0.33)])).complete_altlocs()
+  assert [(n, p, x) for _, n, p, x, _ in r.copied] == [("H11", "A", "C")], \
+    r.copied
+
+def exercise_h_and_d_undecided():
+  """Where occupancies do not tell a further conformer which label to take
+  an H or a D of one name from, and the labels offer different atoms (an
+  H, a D, or both), its gap stays open until a borrow by another conformer
+  decides; a name left undecided goes to no conformer, in any order of the
+  conformers. Labels that offer the same atom raise Sorry."""
+  rg_id = " XXX A   1 "
+  # an H of A and a D of B, also both written HD1, and an H and a D of A
+  # against a D of B, at occupancies that pick neither
+  for h_and_d, name in (([("H11", "A", 0.5), ("D11", "B", 0.5)], "H11"),
+      ([("HD1", "A", 0.5), ("HD1", "B", 0.5, "D")], "HD1"),
+      ([("H11", "A", 0.2), ("D11", "A", 0.2), ("D11", "B", 0.33)], "D11")):
+    r = hierarchy(h_and_d_on_c1(THREE, h_and_d)).complete_altlocs()
+    assert r.shared == [] and r.copied == [], (name, r.shared, r.copied)
+    assert [t[:3] for t in r.truncated] == [(rg_id, "C", [name])], \
+      r.truncated
+  # four conformers: C finds both with occupancy to give, D takes the D11,
+  # and then C the H11, in one run
+  four = [("A", (1.5, 0, 0), 0.1), ("B", (1.5, 1.0, 0), 0.2),
+    ("C", (1.5, -1.0, 0), 0.3), ("D", (1.5, 0, 1.0), 0.4)]
+  h = hierarchy(h_and_d_on_c1(four, [("H11", "A", 0.4), ("D11", "B", 0.6)]))
+  r = h.complete_altlocs()
+  assert sorted((n, p, x) for _, n, p, x, _ in r.copied) == [
+    ("D11", "B", "D"), ("H11", "A", "C")], r.copied
+  assert r.truncated == [], r.truncated
+  r = h.complete_altlocs()
+  assert not r.changed, altloc_completion.report_lines(r)
+  # what the labels offer decides, not the names: an H in A and in B and a
+  # D in C leave the gap of D open, also in a second run; a D written DD1
+  # in A and one written HD1 in B are two copies of one D, Sorry
+  quarter = [("A", (1.5, 0, 0), 0.25), ("B", (1.5, 1.0, 0), 0.25),
+    ("C", (1.5, -1.0, 0), 0.25), ("D", (1.5, 0, 1.0), 0.25)]
+  h = hierarchy(h_and_d_on_c1(quarter,
+    [("H11", "A", 0.25), ("H11", "B", 0.25), ("D11", "C", 0.25)]))
+  r = h.complete_altlocs()
+  assert [t[:3] for t in r.truncated] == [(rg_id, "D", ["H11"])], \
+    r.truncated
+  r = h.complete_altlocs()
+  assert not r.changed, altloc_completion.report_lines(r)
+  lines = h_and_d_on_c1(THREE, [("DD1", "A", 0.5), ("HD1", "B", 0.5, "D")])
+  try: hierarchy(lines).complete_altlocs()
+  except Sorry as e: assert "atom DD1/HD1 could come from" in str(e), str(e)
+  else: raise AssertionError("Sorry expected")
+  # D11 of A has occupancy to give to C or to D, not to both, and H11 of
+  # B to neither: which one took it would depend on their order, so
+  # neither does, in either order
+  lines = multi_source_lines()
+  lines.append(atom_line("D11", "A", "XXX", 1, (-0.5, 0.9, 0), "D",
+    occ=0.70))
+  lines.append(atom_line("H11", "B", "XXX", 1, (-0.5, 0.9, 0), "H",
+    occ=0.19))
+  for order in (lines, lines[:5] + [lines[6], lines[5]] + lines[7:]):
+    r = hierarchy(order).complete_altlocs()
+    assert [c for c in r.copied if c[1] in ("D11", "H11")] == [], r.copied
+    assert sorted(t[:3] for t in r.truncated) == [
+      (rg_id, "C", ["D11"]), (rg_id, "D", ["D11"])], r.truncated
+
+def exercise_h_and_d_lent_together():
+  """The H and D of one name in one label are lent together, with their
+  summed occupancy to give: H11 and D11 of A at 0.34 each give conformer C
+  both, where either alone has too little, each copy with its share of
+  the atom's occupancy. Where neither label has enough, Sorry names each
+  label once."""
+  r = hierarchy(h_and_d_on_c1(TWO,
+    [("H11", "A", 0.25), ("D11", "A", 0.25)])).complete_altlocs()
+  assert sorted((x[1], x[2]) for x in r.shared) == \
+    [("D11", "A"), ("H11", "A")], (r.shared, r.copied)
+  r = hierarchy(h_and_d_on_c1(THREE, [("H11", "A", 0.34),
+    ("D11", "A", 0.34), ("H11", "B", 0.33)])).complete_altlocs()
+  assert sorted((n, p, x) for _, n, p, x, _ in r.copied) == \
+    [("D11", "A", "C"), ("H11", "A", "C")], (r.shared, r.copied)
+  assert approx_equal([x[4] for x in r.copied], [0.34 * 0.33 / 0.67] * 2)
+  assert r.inconsistent == [], r.inconsistent
+  lines = h_and_d_on_c1(THREE, [("H11", "A", 0.2), ("D11", "A", 0.2),
+    ("H11", "B", 0.17), ("D11", "B", 0.16)])
+  try: hierarchy(lines).complete_altlocs()
+  except Sorry as e:
+    s = str(e)
+    assert "atom D11/H11 could come from" in s, s
+    assert s.count("altloc A") == 1 and "occ 0.40" in s, s
+  else: raise AssertionError("Sorry expected")
+
+def exercise_duplicate_atom_labels():
+  """Two atoms of one written name in one label (duplicate atom labels)
+  that could fill a gap raise Sorry: an HD21 of element H and one of
+  element D in A"""
+  lines = h_and_d_on_c1(THREE, [("HD21", "A", 0.34), ("HD21", "B", 0.33),
+    ("HD21", "A", 0.33, "D")])
+  try: hierarchy(lines).complete_altlocs()
+  except Sorry as e:
+    assert "altloc A has two atoms HD21" in str(e), str(e)
+  else: raise AssertionError("Sorry expected")
+
+def exercise_truncation_names():
+  """A gap left open is listed under the name it has in the first atom
+  group that has it, and its reason names the nearest copy as it is
+  written: a D21 of A only, and an H21 of A and a D21 of B that C lacks"""
+  rg_id = " XXX A   1 "
+  lines = xxx([
+    ("C1", "",  (0, 0,   0), 1.0),
+    ("C2", "A", (1.5, 0, 0), 0.5),
+    ("C2", "B", (0, 1.5, 0), 0.5)])
+  lines.append(atom_line("D21", "A", "XXX", 1, (2.0, 0.9, 0), "D"))
+  r = hierarchy(lines).complete_altlocs()
+  assert r.truncated == [
+    (rg_id, "B", ["D21"], "D21: A copy is 2.1 A from C2 B")], r.truncated
+  lines = xxx([
+    ("C1", "",  (0,    0,   0), 1.0),
+    ("C2", "A", (1.5,  0,   0), 0.34),
+    ("C2", "B", (0,    1.5, 0), 0.33),
+    ("C2", "C", (-1.5, 0,   0), 0.33)])
+  lines.append(atom_line("H21", "A", "XXX", 1, (2.5, 0, 0), "H",
+    occ=0.34))
+  lines.append(atom_line("D21", "B", "XXX", 1, (-0.5, 2.3, 0), "D",
+    occ=0.33))
+  r = hierarchy(lines).complete_altlocs()
+  assert r.truncated == [
+    (rg_id, "C", ["H21"], "D21: B copy is 2.4 A from C1 C")], r.truncated
+
 def exercise_single_label():
   h = hierarchy(xxx([
     ("C1", "",  (0,   0, 0), 1.0),
@@ -439,6 +605,12 @@ def run():
   exercise_zero_occupancy_sorry()
   exercise_hydrogens_follow()
   exercise_hydrogen_only_label()
+  exercise_normalized_name()
+  exercise_h_and_d_of_one_name()
+  exercise_h_and_d_undecided()
+  exercise_h_and_d_lent_together()
+  exercise_duplicate_atom_labels()
+  exercise_truncation_names()
   exercise_single_label()
   exercise_water_and_ligand()
   exercise_microheterogeneity()

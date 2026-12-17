@@ -25,8 +25,25 @@ its occupancy must be at least the occupancy of label X plus that of label
 P plus that of every other label already borrowing it, less
 OCCUPANCY_TOLERANCE. The occupancy of a label in a residue group is the
 smallest occupancy among its non-hydrogen atoms. If not exactly one
-candidate passes, the case is ambiguous and Sorry is raised. Gaps that stay
-open are reported as truncations. Borrowing never crosses residue groups.
+candidate passes, the case is ambiguous and Sorry is raised, unless the
+candidates' labels offer different atoms of the name (an H, a D, or
+both): which one conformer X has is not known, and that gap stays open
+until a borrow by another conformer decides it, as the conformers are
+completed again while a pass borrows more. Where it stays open, no
+conformer of the residue group takes an atom of that name: which ones
+took it would depend on their order. Gaps that stay open are reported as
+truncations. Borrowing never crosses residue groups.
+An H and a D count as one atom name when their names match once the
+leading D of the D atom's name (after any spaces and digits) is read as H:
+H21 and D21, HD21 and DD21, or an HD21 of element H and one of element D.
+With an H in A and a D in B on the N of a residue, neither conformer A nor
+B has a gap there; a further conformer takes the one with occupancy to
+give, as it would one of two copies of one name; where neither or both
+have, its gap stays open (above). An H and a D of one name in one label
+are lent together, each shared or copied as any other borrowed atom; their
+summed occupancy is what the label has to give and what the check for
+inconsistent occupancies below compares. Two atoms of one written name in
+one label (duplicate atom labels) that could fill a gap raise Sorry.
 
 A microheterogeneity site is the exception: the consecutive residue
 groups of a chain with the same residue number and insertion code, when
@@ -53,6 +70,17 @@ label occupancies do not add up to the source atom's occupancy (within
 OCCUPANCY_TOLERANCE) is reported as inconsistent, and one whose label
 occupancies are all zero raises Sorry. Every atom site keeps its total
 occupancy, so structure factors are unchanged.
+
+Known limits: a conformer that already holds an H and a D of one name
+keeps both. An H whose parent has an altloc comes only with its parent, so
+a conformer with a parent of its own and no H stays without it (reported
+as truncated). Two labels that offer the same atom of a name (an H each,
+or a D each), which occupancies cannot tell apart for a third conformer,
+raise Sorry. At a microheterogeneity site, distribution removes a blank
+atom also from the conformer of a hydrogen-only label, whose H or D on it
+then has no parent there. Where the occupancies of a residue group are
+inconsistent (reported), its result can depend on the order of its
+conformers, and a second run can change it.
 """
 import math
 from libtbx import group_args
@@ -82,6 +110,27 @@ def bonded(atom_a, atom_b):
   limit = _covalent_radius(_element(atom_a)) + \
     _covalent_radius(_element(atom_b)) + BOND_TOLERANCE
   return _distance(atom_a, atom_b) < limit
+
+def normalized_name(atom):
+  """Atom name, with the leading D of a D atom read as H.
+
+  Parameters
+  ----------
+  atom : iotbx.pdb.hierarchy.atom
+
+  Returns
+  -------
+  str
+    The atom name; for a D atom whose name begins with D after any leading
+    spaces and digits, that D replaced by H (DD21 -> HD21, 1DB -> 1HB; an
+    HD21 of element D stays HD21).
+  """
+  name = atom.name
+  if atom.element.strip().upper() == "D":
+    i = len(name) - len(name.lstrip(" 0123456789"))
+    if name[i:i+1] == "D":
+      return name[:i] + "H" + name[i+1:]
+  return name
 
 def conformer_labels(residue_group):
   """
@@ -151,36 +200,50 @@ def _parent_in(atom, rg, atoms):
   return parent is not None and parent[1] in atoms
 
 class _borrow(object):
-  """An atom of label source_label borrowed by one or more labels"""
-  def __init__(self, atom, source_label):
+  """An atom of label source_label borrowed by one or more labels; name_occ
+  is the occupancy of its name in that label (of an H and a D: the sum)"""
+  def __init__(self, atom, source_label, name_occ):
     self.atom = atom
     self.source_label = source_label
+    self.name_occ = name_occ
     self.residue_id = _residue_id(atom.parent())
     self.borrowers = [] # (label, atom_group)
 
-def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated):
+def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated,
+    ties, left_open):
   """Fill the gaps of the conformer of atom_group; record accepted atoms in
-  borrows (dict keyed by (label, resname, name)) and open gaps in truncated"""
+  borrows (dict keyed by (label, resname, name)), open gaps in truncated
+  and the normalized names of gaps the H/D rule leaves open in ties; gaps
+  of the normalized names in left_open are not filled"""
   x = atom_group.altloc
   rx = atom_group.resname
   in_x = [a for ag in rg.atom_groups() if ag.altloc == ""
     for a in ag.atoms()]
   in_x.extend(atom_group.atoms())
-  names_in_x = set([a.name for a in in_x])
+  for b in borrows.values():
+    for y, ag_y in b.borrowers:
+      if (ag_y.memory_id() == atom_group.memory_id()): in_x.append(b.atom)
+  # an H and a D of one name are one atom: gaps are normalized names, each
+  # with the name it has in the first atom group that has it, which the
+  # list of truncated names gives
+  names_in_x = set([normalized_name(a) for a in in_x])
   sources = [ag for ag in rg.atom_groups()
     if ag.altloc in labels and ag.altloc != x and ag.resname == rx]
-  gaps = set()
+  gaps = {}
   for ag in sources:
     for atom in ag.atoms():
-      if (atom.name not in names_in_x): gaps.add(atom.name)
+      normalized = normalized_name(atom)
+      if (normalized not in names_in_x and normalized not in gaps):
+        gaps[normalized] = atom.name
   accepted = True
   while (accepted):
     accepted = False
     for name in sorted(gaps):
+      if (name in left_open): continue
       passing = [] # (label, atom, distance, nearest bonded anchor)
       for ag in sources:
         for atom in ag.atoms():
-          if (atom.name != name): continue
+          if (normalized_name(atom) != name): continue
           if (atom.element_is_hydrogen() and
               not _parent_in(atom, rg, in_x)): continue
           # a hydrogen never anchors a heavy atom
@@ -191,45 +254,77 @@ def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated):
           d, anchor = bonded_anchor
           passing.append((ag.altloc, atom, d, anchor))
       if (len(passing) == 0): continue
-      if (len(passing) > 1):
+      # the atoms of the name in each label: an H and a D of one label are
+      # lent together, with their summed occupancy to give
+      by_label, occ_of = {}, {}
+      for p, atom, d, anchor in passing:
+        if (p not in by_label):
+          by_label[p] = []
+          occ_of[p] = 0
+        # two atoms of one written name in one label: duplicate labels
+        if (atom.name in [a.name for a in by_label[p]]):
+          raise Sorry("Cannot complete conformer %s of residue \"%s\": "
+            "altloc %s has two atoms %s; fix the model by hand" % (
+            x, _residue_id(atom_group), p, atom.name.strip()))
+        by_label[p].append(atom)
+        occ_of[p] += atom.occ
+      labels_passing = sorted(by_label)
+      if (len(labels_passing) > 1):
         budget_passing = []
-        for p, atom, d, anchor in passing:
-          key = (p, rx, name)
+        for p in labels_passing:
+          key = (p, rx, by_label[p][0].name)
           need = occ_r[x] + occ_r[p] - OCCUPANCY_TOLERANCE
           if (key in borrows):
             for y, ag_y in borrows[key].borrowers:
               need += occ_r[y]
-          if (atom.occ >= need):
-            budget_passing.append((p, atom, d, anchor))
+          if (occ_of[p] >= need):
+            budget_passing.append(p)
         if (len(budget_passing) != 1):
+          # labels that offer different atoms (an H, a D, or both): which
+          # one conformer X has is not known, its gap stays open
+          offers = set()
+          for p in labels_passing:
+            offers.add(tuple(sorted(set([a.element.strip().upper()
+              for a in by_label[p]]))))
+          if (len(offers) > 1):
+            ties.add(name)
+            continue
+          listed, atom_names = [], []
+          for p, atom, d, anchor in passing:
+            if (atom.name.strip() not in atom_names):
+              atom_names.append(atom.name.strip())
+            # an H and a D of one label are one source
+            if (atom == by_label[p][0]):
+              listed.append("altloc %s (%.2f A from %s, occ %.2f)" % (
+                p, d, anchor.name.strip(), occ_of[p]))
           raise Sorry("Cannot complete conformer %s of residue \"%s\": "
             "atom %s could come from %s; fix the model by hand" % (
-            x, _residue_id(atom_group), name.strip(),
-            ", ".join(["altloc %s (%.2f A from %s, occ %.2f)" % (
-              p, d, anchor.name.strip(), atom.occ)
-              for p, atom, d, anchor in passing])))
-        passing = budget_passing
-      p, atom, d, anchor = passing[0]
-      key = (p, rx, name)
-      if (key not in borrows): borrows[key] = _borrow(atom, p)
-      borrows[key].borrowers.append((x, atom_group))
-      in_x.append(atom)
-      gaps.remove(name)
+            x, _residue_id(atom_group), "/".join(sorted(atom_names)),
+            ", ".join(listed)))
+        labels_passing = budget_passing
+      p = labels_passing[0]
+      for atom in by_label[p]:
+        key = (p, rx, atom.name)
+        if (key not in borrows): borrows[key] = _borrow(atom, p, occ_of[p])
+        borrows[key].borrowers.append((x, atom_group))
+        in_x.append(atom)
+      del gaps[name]
       accepted = True
   if (len(gaps) > 0):
     names = sorted(gaps)
-    nearest = None # (distance, label, anchor)
+    nearest = None # (distance, label, anchor, atom name)
     for ag in sources:
       for atom in ag.atoms():
-        if (atom.name != names[0]): continue
+        if (normalized_name(atom) != names[0]): continue
         d, anchor = _nearest(atom, in_x)
         if (nearest is None or d < nearest[0]):
-          nearest = (d, ag.altloc, anchor)
-    d, p, anchor = nearest
-    detail = (names[0].strip(), p, d, anchor.name.strip(), x)
+          nearest = (d, ag.altloc, anchor, atom.name)
+    d, p, anchor, atom_name = nearest
+    detail = (atom_name.strip(), p, d, anchor.name.strip(), x)
     reason = "%s: %s copy is %.1f A from %s %s" % detail
     truncated.append(
-      (_residue_id(atom_group), x, [n.strip() for n in names], reason, detail))
+      (_residue_id(atom_group), x, [gaps[n].strip() for n in names], reason,
+      detail))
 
 def _blank_atom_group(rg, resname):
   from iotbx.pdb import hierarchy
@@ -398,18 +493,23 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     occupancy of the copy); distributed: list of (source residue id, atom
     name, target residue id, target label, occupancy of the copy), the
     blank atoms of microheterogeneity sites copied into the conformers of
-    the site; truncated: list of (residue id, label,
-    atom names, reason); truncated_details: per truncated entry, (atom
-    name, source label ("" for a blank atom of a microheterogeneity
-    site), distance, anchor atom name, label);
+    the site; truncated: list of (residue id, label, atom names, reason),
+    an H and a D of one name listed once, under the name it has in the
+    first atom group that has it (at a microheterogeneity site, each blank
+    atom on its own);
+    truncated_details: per truncated entry, (atom name of the nearest
+    copy, source label ("" for a blank atom of a
+    microheterogeneity site), distance, anchor atom name, label);
     inconsistent: list of residue id; changed: bool.
 
   Raises
   ------
   Sorry
-    If a gap can be filled from more than one label and occupancies do not
-    tell which one, or if the occupancy of an atom must be split between
-    labels whose occupancies are all zero.
+    If a gap can be filled from more than one label, all of them offering
+    the same atoms of its name (an H, a D, or both), and occupancies do
+    not tell which one; if one label has two atoms of one written name
+    (duplicate labels) that fill a gap; or if the occupancy of an atom
+    must be split between labels whose occupancies are all zero.
   """
   if (log is None): log = null_out()
   plans = [] # (rg, labels, occ_r, borrows)
@@ -428,10 +528,28 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     if (len(labels) < 2): continue
     occ_r = dict([(label, label_occupancy(rg, label)) for label in labels])
     borrows = {}
-    for ag in rg.atom_groups():
-      if (ag.altloc not in labels): continue
-      _complete_conformer(rg=rg, labels=labels, occ_r=occ_r, atom_group=ag,
-        borrows=borrows, truncated=truncated)
+    # again while a pass borrows more: a borrow by a later conformer can
+    # settle a gap an H and a D left open in an earlier one. A name whose
+    # gap they still leave open is borrowed by no conformer, as which ones
+    # took it would depend on their order
+    left_open = set()
+    while (True):
+      n_borrowed = sum([len(b.borrowers) for b in borrows.values()])
+      ties = set()
+      rg_truncated = []
+      for ag in rg.atom_groups():
+        if (ag.altloc not in labels): continue
+        _complete_conformer(rg=rg, labels=labels, occ_r=occ_r,
+          atom_group=ag, borrows=borrows, truncated=rg_truncated, ties=ties,
+          left_open=left_open)
+      if (sum([len(b.borrowers) for b in borrows.values()]) != n_borrowed):
+        continue
+      if (len(ties) == 0): break
+      left_open |= ties
+      for key in list(borrows.keys()):
+        if (normalized_name(borrows[key].atom) in left_open):
+          del borrows[key]
+    truncated.extend(rg_truncated)
     if (len(borrows) > 0): plans.append((rg, labels, occ_r, borrows))
   for rg, labels, occ_r, borrows in plans:
     for b in borrows.values():
@@ -459,7 +577,7 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
         continue
       weights = [occ_r[p]] + [occ_r[y] for y in borrower_labels]
       total = atom.occ
-      if (abs(sum(weights) - total) > OCCUPANCY_TOLERANCE and
+      if (abs(sum(weights) - b.name_occ) > OCCUPANCY_TOLERANCE and
           rg_id not in inconsistent):
         inconsistent.append(rg_id)
       for (y, ag_y), w in zip(b.borrowers, weights[1:]):
