@@ -2791,18 +2791,23 @@ class _():
     residue gets the residue's atoms it lacks, borrowed from the residue's
     other conformers when bonded to the conformer (an atom needed by every
     other label becomes blank, otherwise it is copied and its occupancy
-    split). A blank atom of a microheterogeneity site (residue groups of
-    different residue names at one position) is copied into every conformer
-    of the site that lacks it. Total occupancy of every atom site is kept,
-    so structure factors do not change. Restraints built before this call
-    must be rebuilt if the hierarchy changes.
+    split). An H and a D whose names match with a leading D read as H (H21 and
+    D21) count as one atom. A blank atom of a microheterogeneity site (residue
+    groups of different residue names at one position) is copied into every
+    conformer of the site that lacks it. Total occupancy of every atom site is
+    kept, so structure factors do not change. Restraints built before this
+    call must be rebuilt if the hierarchy changes.
 
     :param check_only: report changes without applying them
     :param log: receives one line per shared, copied or truncated case
     :returns: group_args with shared, copied, distributed, truncated,
       inconsistent, changed and the details report_lines needs (see
       iotbx.pdb.altloc_completion.run)
-    :raises Sorry: if an atom could come from more than one conformer
+    :raises Sorry: if an atom could come from more than one conformer,
+      all offering the same atoms of its name (where they offer different
+      ones, the gap is left open), or if one label has two atoms of one
+      written name (duplicate labels) that would fill a gap (see
+      iotbx.pdb.altloc_completion.run)
     """
     from iotbx.pdb import altloc_completion
     return altloc_completion.run(
