@@ -1671,7 +1671,7 @@ class WorkflowEngine:
             print("  [DIAG] after data-input filter: %s" % valid)
 
         # MR-SAD guard: When we have BOTH a search model AND anomalous data,
-        # phaser must run first to place the model. AutoSol will be available
+        # MR (phaser or picard) must run first to place the model. AutoSol will be available
         # later in the experimental_phasing phase (after phaser completes).
         # This prevents autosol from running standalone when MR-SAD is appropriate.
         # v115.09: force_mr allows this guard to fire even when has_search_model
@@ -2282,7 +2282,7 @@ class WorkflowEngine:
                     _post_ligandfit_pending
                       if after_program else 'N/A'))
 
-        # Handle use_mr_sad - phaser first, then autosol (handled by experimental_phasing phase)
+        # Handle use_mr_sad - MR (phaser or picard) first, then autosol (handled by experimental_phasing phase)
         # In obtain_model phase: prioritize phaser (need to place model first)
         # In experimental_phasing phase: autosol is already the only option
         if workflow_prefs.get("use_mr_sad"):
@@ -2831,7 +2831,7 @@ class WorkflowEngine:
         # Default: allow
         # phenix.autosol prerequisites:
         # - Always needs xtriage first (to detect anomalous signal, resolution)
-        # - For MR-SAD (explicit or implicit), needs phaser to place model first
+        # - For MR-SAD (explicit or implicit), needs MR (phaser or picard) to place model first
         #   Implicit MR-SAD: user has search model + anomalous data
         if program == "phenix.autosol":
             if not context.get("xtriage_done"):
@@ -2848,7 +2848,7 @@ class WorkflowEngine:
             # and predict_and_build has not yet completed, the appropriate workflow is
             # predict_and_build (MR with an AF-predicted model), NOT autosol (SAD/MAD
             # experimental phasing).  Block autosol unless the user has explicitly
-            # requested MR-SAD (use_mr_sad) — in that case phaser must run first
+            # requested MR-SAD (use_mr_sad) — in that case MR (phaser or picard) must run first
             # anyway (caught above), so this branch is only reached in the pure
             # experimental-phasing case where both signals appear together.
             if (context.get("has_sequence") and

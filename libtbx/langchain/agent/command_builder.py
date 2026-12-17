@@ -49,7 +49,7 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # EXCLUDE PATTERNS HELPER (v119.H12 — consolidation of H10's closure)
 # =============================================================================
 # H10 introduced a closure `_matches_exclude_patterns_h10` defined inside
-# `_find_file_for_slot` and applied at 7 sites there, plus a direct call
+# `_find_one_file_for_slot` and applied at 7 sites there, plus a direct call
 # in `_select_files` (line 698) using `matches_exclude_pattern` because
 # the closure wasn't in scope.  H12 consolidates these into a single
 # module-level helper for consistency and DRY.
@@ -58,7 +58,7 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # raw exclude_patterns list, not the input_def dict.  This decouples
 # the helper from the program-registry schema and seamlessly handles
 # `_select_files`'s call site (which has the list, not a wrapping dict
-# in scope).  Within `_find_file_for_slot` the list is extracted once
+# in scope).  Within `_find_one_file_for_slot` the list is extracted once
 # at the top of the function, restoring the closure's micro-perf
 # property (one dict lookup, not seven).
 #
@@ -1555,7 +1555,7 @@ class CommandBuilder:
               pass
 
           # Apply exclude_patterns from input definition to LLM selections
-          # (same check that _find_file_for_slot applies for auto-fill)
+          # (same check that _find_one_file_for_slot applies for auto-fill)
           if canonical_slot in all_inputs:
             # Look up input_def from required or optional
             _idef = inputs.get("required", {}).get(canonical_slot,
@@ -2180,7 +2180,7 @@ class CommandBuilder:
     is_multiple = input_def.get("multiple", False)
 
     # v119.H10/H12: honor exclude_patterns from input_def at every
-    # selection path inside _find_file_for_slot.
+    # selection path inside _find_one_file_for_slot.
     # Pre-H10, exclude_patterns was only consulted at PRIORITY 4
     # (extension fallback).  PRIORITY 2 (best_files), PRIORITY 2.5
     # (recovery strategies), PRIORITY 3 (category-based), and

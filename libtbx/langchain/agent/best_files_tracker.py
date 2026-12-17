@@ -553,7 +553,7 @@ class BestFilesTracker:
                     },
                 },
                 "special_rules": {
-                    "lock_on_rfree": True,      # Earliest with R-free wins forever
+                    "lock_on_rfree": True,      # Earliest with R-free wins (adopt_rewritten_data can move it)
                 },
             },
             # MAP_COEFFS_MTZ: Calculated map coefficients for ligand fitting
@@ -705,7 +705,8 @@ class BestFilesTracker:
         # Calculate score
         score = self._calculate_score(path, category, stage, metrics)
 
-        # Special handling for data_mtz: earliest with R-free flags wins forever
+        # Special handling for data_mtz: earliest with R-free flags wins
+        # (it is not replaced by scoring; adopt_rewritten_data can move it)
         if category == "data_mtz":
             return self._evaluate_data_mtz(path, cycle, metrics, stage, score)
 
@@ -1019,9 +1020,10 @@ class BestFilesTracker:
 
     def _evaluate_data_mtz(self, path, cycle, metrics, stage, score):
         """
-        Special data_mtz evaluation: earliest with R-free flags wins forever.
+        Special data_mtz evaluation: earliest with R-free flags wins.
 
-        Once we have a data MTZ with R-free flags, we lock to it and never change.
+        Once we have a data MTZ with R-free flags, we lock to it; it is not
+        replaced by scoring (adopt_rewritten_data can move it).
         This ensures consistent R-free statistics throughout refinement.
 
         IMPORTANT: Resolution-limited R-free flags are NOT locked, as they

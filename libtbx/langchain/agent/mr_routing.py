@@ -246,7 +246,8 @@ def _phaser_settings(directives):
 
   Those under Phaser's name, and those under "default" (for every
   program) that Phaser takes (its strategy_flags in programs.yaml:
-  the command builder gives Phaser these too).
+  the command builder gives Phaser these too; and
+  default_settings_for_phaser in picard's entry).
   """
   ps = (directives or {}).get("program_settings") or {}
   if not isinstance(ps, dict):
@@ -254,7 +255,12 @@ def _phaser_settings(directives):
   settings = {}
   default = ps.get("default")
   if isinstance(default, dict):
-    flags = program_flags(PHASER)
+    flags = set(program_flags(PHASER))
+    # (and those Phaser is given another way: default_settings_for_phaser
+    # in picard's programs.yaml entry; graph_nodes gives Phaser
+    # default.copies as its copy number)
+    flags.update(_program_entry(PICARD).get(
+      "default_settings_for_phaser") or [])
     settings.update((k, v) for k, v in default.items() if k in flags)
   s = ps.get(PHASER)
   if isinstance(s, dict):
@@ -312,9 +318,8 @@ def phaser_skip_ends_mr(info):
   True when Phaser is skipped (skip_programs) and picard is neither the
   explicit program nor in prefer_programs without Phaser: such a skip
   means what it meant before picard, no MR.  A skip of both MR programs
-  is always a skip of MR.  The workflow engine asks only
-  for a client routed to picard; for any other client a skip of Phaser
-  skips MR as before.
+  is always a skip of MR.  The answer matters only for a client routed
+  to picard; for any other client a skip of Phaser skips MR as before.
 
   Parameters
   ----------
@@ -333,6 +338,24 @@ def phaser_skip_ends_mr(info):
     return True
   return not (info.get("explicit_program") == PICARD or (
       PICARD in prefer and PHASER not in prefer))
+
+
+def skipped(program, info):
+  """
+  Say whether the directives skip a program (skip_programs).
+
+  Parameters
+  ----------
+  program : str
+  info : dict
+    Key read: "directives".
+
+  Returns
+  -------
+  bool
+  """
+  prefer, skip = _program_lists((info or {}).get("directives"))
+  return program in skip
 
 
 def mr_program(info):
@@ -375,7 +398,9 @@ def gate_mr_programs(programs, info):
   A list with neither is returned as it is.
 
   The order of the list is kept: the removed program's place is taken by
-  the kept one unless that is already in the list.
+  the kept one unless that is already in the list, or is skipped
+  (skip_programs: a skipped program is not brought back in place of
+  the other).
 
   Parameters
   ----------
@@ -398,6 +423,10 @@ def gate_mr_programs(programs, info):
     drop = PICARD
   if drop not in programs:
     return programs, None
+  if skipped(keep, info) and keep not in programs:
+    return [p for p in programs if p != drop], \
+      "MR routing: %s removed (%s; %s is skipped)" % (
+        drop, _reason(info), keep)
   result = []
   for p in programs:
     if p == drop:

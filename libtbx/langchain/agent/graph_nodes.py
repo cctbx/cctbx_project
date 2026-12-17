@@ -415,7 +415,7 @@ def _with_builder_notes(state, builder):
         The graph state.
     builder : CommandBuilder
         After build(): its left_out_notes name each file that a list
-        slot could not take (_expand_capability_slots).
+        slot could not take (_expand_capability_slots, _plain_paths_only).
 
     Returns
     -------
@@ -3509,6 +3509,13 @@ def _build_with_new_builder(state):
     try:
         _mr_prog, _note = _mr_routing().gate_program(
             program, _mr_routing_info(state))
+        if _note and _mr_routing().skipped(
+                _mr_prog, _mr_routing_info(state)):
+            # the other MR program is skipped (skip_programs): it is
+            # not run in place of this one
+            state = _log(state, "BUILD: %s; %s is skipped: no command" % (
+                _note, _mr_prog))
+            return {**state, "command": "STOP"}
         if _note:
             program = _mr_prog
             intent = dict(intent, program=program)

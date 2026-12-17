@@ -785,6 +785,47 @@ def test_build_gate_on_a_named_program():
     shutil.rmtree(d)
 
 
+def test_a_skipped_mr_program_is_not_brought_back():
+  """A client without the capability that names picard and skips Phaser
+  gets no MR, as before picard (picard was no program then): the
+  routing does not put the skipped Phaser in picard's place, in the
+  list of valid programs or when the command is built."""
+  from agent import graph_nodes as gn
+  skip = {"workflow_preferences": {"skip_programs": [PHASER]}}
+  info = {"directives": skip}
+  assert_true(mr_routing.skipped(PHASER, info))
+  assert_false(mr_routing.skipped(PICARD, info))
+  assert_false(mr_routing.skipped(PHASER, {}))
+  assert_false(mr_routing.skipped(PHASER, None))
+  programs, note = mr_routing.gate_mr_programs(
+    [PICARD, "phenix.refine"], info)
+  assert_equal(programs, ["phenix.refine"])
+  assert_in("is skipped", note)
+  # not skipped: replaced, as before
+  programs, note = mr_routing.gate_mr_programs(
+    [PICARD, "phenix.refine"], {})
+  assert_equal(programs, [PHASER, "phenix.refine"])
+  state, valid = _run_pipeline({"explicit_program": PICARD}, directives=skip)
+  assert_not_in(PHASER, valid)
+  assert_not_in(PICARD, valid)
+  assert_false((state.get("command") or "").startswith("phenix.phaser"),
+               state.get("command"))
+  d = plain_tmpdir()
+  try:
+    files = [_write(d, n) for n in ("beta_blip.mtz", "beta_processed.pdb")]
+    state = {"intent": {"program": PICARD, "strategy": {}, "files": {}},
+             "available_files": files, "history": [],
+             "session_info": {"experiment_type": "xray"},
+             "user_advice": "", "directives": skip,
+             "workflow_state": {"valid_programs": [PICARD]},
+             "session_resolution": 3.0, "debug_log": []}
+    state = gn.build(state)
+    assert_equal(state["command"], "STOP")
+    assert_true(any("is skipped" in l for l in state["debug_log"]))
+  finally:
+    shutil.rmtree(d)
+
+
 def test_autobuild_map_file_after_mr():
   """After picard (no phased MTZ) AutoBuild gets no map_file; the
   observed data must never be passed as map coefficients.  After
@@ -1153,10 +1194,12 @@ def test_labels_written_for_phaser_reach_picard():
   from knowledge.yaml_loader import get_program
   entry = get_program(PICARD)
   assert_equal(entry["phaser_setting_aliases"], {"labels": "obs_labels"})
+  assert_equal(entry["default_settings_for_phaser"], ["copies"])
   assert_equal(list(entry["label_settings"]), ["obs_labels"])
   for level, message in _validate_programs({PICARD: entry}):
     assert_not_in("phaser_setting_aliases", message)
     assert_not_in("label_settings", message)
+    assert_not_in("default_settings_for_phaser", message)
   assert_equal(f({"labels": None, "obs_labels": "B,SIGB"}),
                {"obs_labels": "B,SIGB"})
   # also a value that is not a string: a user's null stays ahead of the
@@ -3942,6 +3985,7 @@ def test_named_picard_is_kept_with_settings_it_does_not_take():
   # Phaser, as before; one Phaser does not take, or one picard takes,
   # does not
   for key, value, expected in (("component_copies", 2, PHASER),
+                               ("copies", 2, PHASER),
                                ("output_root", "MYSEARCH", PHASER),
                                ("resolution", 2.5, PICARD),
                                ("nproc", 4, PICARD),
@@ -3959,6 +4003,14 @@ def test_named_picard_is_kept_with_settings_it_does_not_take():
                                directives=d)
   assert_true(state["command"].startswith("phenix.voyager.picard "),
               state["command"])
+  # "2 copies in the ASU" is written as default.copies, which Phaser
+  # is given as its copy number (default_settings_for_phaser)
+  d = validate_directives({"program_settings": {"default": {"copies": 2}}})
+  for si in ({}, CAPABLE):
+    state, valid = _run_pipeline(si, directives=d)
+    assert_true(state["command"].startswith("phenix.phaser "),
+                (si, state["command"]))
+    assert_in("phaser.search_copies=2", state["command"])
   # (a value that is no settings is passed over)
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives={
     "program_settings": {"default": 3, PHASER: None}})), PICARD)

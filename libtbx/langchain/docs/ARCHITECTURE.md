@@ -5568,14 +5568,14 @@ categorization excludes pose files from `ligand_fit_output`; (3)
   - `has_anomalous=True` (weak): measurability ≥ 0.06, or xtriage `has_anomalous=True` explicitly → autosol available
   - negligible: measurability < 0.06 and xtriage did not assert `has_anomalous` → `has_anomalous=False`, autosol unavailable
   - v115.05 additional guard: when measurability < 0.05 and `has_anomalous` is not True (i.e., False or absent), autosol is removed from `valid_programs` entirely (prevents the LLM from choosing it even when anomalous data columns exist in the MTZ). The "is not True" check (rather than "== False") also handles the case where `has_anomalous` is absent from the context entirely, as occurs with AlphaFold prediction workflows.
-‡ MR-SAD: phaser places model first, then autosol uses it as partpdb_file
+‡ MR-SAD: MR (phaser, or picard with a client that can run it) places model first, then autosol uses it as partpdb_file
 
 | State | Description | Valid Programs |
 |-------|-------------|----------------|
 | `xray_initial` | Starting point | xtriage |
 | `xray_analyzed` | After data analysis — includes `probe_placement` phase (maps to same external state) | predict_and_build, phaser, autosol, model_vs_data (probe only) |
 | `xray_has_prediction` | Have AlphaFold model | process_predicted_model |
-| `xray_mr_sad` | After phaser + anomalous data (MR-SAD) | autosol (with partpdb_file) |
+| `xray_mr_sad` | After MR (phaser or picard) + anomalous data (MR-SAD) | autosol (with partpdb_file) |
 | `xray_has_phases` | After experimental phasing | autobuild |
 | `xray_has_model` | Have placed model | refine |
 | `xray_refined` | After refinement **or** validation (`refine` and `validate` phases share this external state; internal `phase_info["phase"]` distinguishes them). If R-free ≥ 0.45 after MR + ≥1 refinement cycle + autobuild completed, routes back to `obtain_model` (retry with different search model). The `autobuild_done` guard (v115.05) ensures the agent tries rebuilding before concluding the MR is wrong. | refine, molprobity, autobuild, STOP |

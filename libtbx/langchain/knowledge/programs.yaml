@@ -753,6 +753,12 @@ phenix.voyager.picard:
       type: string
       hint: "Observation column labels for multi-array MTZ"
 
+  # Settings for every program (directives program_settings["default"])
+  # that Phaser is given though they are not among its strategy_flags:
+  # graph_nodes gives Phaser default.copies as phaser.search_copies.
+  # picard does not take them, so they keep Phaser, like a Phaser
+  # setting picard does not take (agent/mr_routing.py _phaser_settings).
+  default_settings_for_phaser: [copies]
   # Names under which a setting written for Phaser (directives
   # program_settings["phenix.phaser"]) is one of picard's strategy_flags.
   # The directive extraction writes the user's data labels as "labels".

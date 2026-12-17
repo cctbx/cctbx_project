@@ -56,9 +56,9 @@ client gets Phaser and one sequence file, as before.
   in that cycle; the data file is the one written with it,
   `model_pattern`), that file
   becomes the best `data_mtz` and an R-free lock moves to it
-  (`session._adopt_rewritten_data`, when a cycle is recorded and when the
+  (`AgentSession._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;
-  `best_files_tracker.adopt_rewritten_data`), so that the next step
+  `BestFilesTracker.adopt_rewritten_data`), so that the next step
   does not get picard's model with data in another space group.  The
   command builder's rule (`_keep_rewritten_data_with_model`) holds for
   the model in a slot of any name (AutoSol's `partial_model` in MR-SAD).
@@ -206,7 +206,10 @@ No solution is a failed step.
   for a client that runs picard, not when picard is the explicit
   program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "Use experimental
   phasing, not molecular replacement" and "do not use Phaser" run no
-  MR.  Skipping both skips MR.
+  MR.  Skipping both skips MR.  A skipped MR program is not put in
+  the other's place by the routing (`mr_routing.skipped`): a client
+  that cannot run picard, naming picard and skipping Phaser, gets no
+  MR, as before.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
@@ -285,7 +288,10 @@ No solution is a failed step.
   them.  A plan's MR stage lists both, and the client merges the list
   into the directives in expert mode; a request for Phaser (as the
   explicit program, or as a Phaser setting picard does not take, under
-  Phaser's name or, where Phaser takes it, under "default") is
+  Phaser's name or, where Phaser is given it, under "default":
+  `component_copies`, `output_root`, and `copies`, as a stated number
+  of copies in the asymmetric unit is written,
+  `default_settings_for_phaser` in `programs.yaml`) is
   still read.
 - The server reads no advice text for the choice.  The rule-based
   reading of advice (`extract_directives_simple`, `intent_classifier`)
