@@ -3527,6 +3527,79 @@ def exercise_energies_normalization_exclude():
     except AssertionError: pass
     else: raise Exception_expected
 
+def exercise_nonbonded_pairs_excluded():
+  # atom 3 is next to atom 0 across the x translation: asu proxies
+  cs = crystal.symmetry(
+    unit_cell=(10,10,10,90,90,90), space_group_symbol="P1")
+  sites_cart = flex.vec3_double([(1,1,1), (2,1,1), (1,2.5,1), (9.5,1,1)])
+  asu_mappings = cs.special_position_settings().asu_mappings(
+    buffer_thickness=3)
+  asu_mappings.process_sites_cart(original_sites=sites_cart)
+  n = sites_cart.size()
+  proxies = geometry_restraints.nonbonded_sorted_asu_proxies(
+    model_indices=None,
+    conformer_indices=flex.size_t(n, 0),
+    sym_excl_indices=flex.size_t(n, 0),
+    donor_acceptor_excl_groups=flex.size_t(n, 0),
+    nonbonded_params=geometry_restraints.nonbonded_params(
+      default_distance=1),
+    nonbonded_types=flex.std_string(n),
+    nonbonded_charges=flex.int(n, 0),
+    nonbonded_distance_cutoff_plus_buffer=3,
+    min_cubicle_edge=5,
+    shell_asu_tables=[crystal.pair_asu_table(asu_mappings=asu_mappings)])
+  pairs = [tuple(p.i_seqs) for p in proxies.simple] + [
+    (p.i_seq, p.j_seq) for p in proxies.asu]
+  assert pairs == [(0,1), (0,2), (1,2), (0,3), (1,3), (2,3), (3,0), (3,1),
+    (3,2)]
+  # bonded: the asu pair 0-3; its reverse is in the table with j_sym 4
+  bond_asu_table = crystal.pair_asu_table(asu_mappings=asu_mappings)
+  bond_asu_table.add_pair(proxies.asu[0])
+  excluded_atoms = flex.bool([False, True, False, False])
+  groups = flex.size_t([7, 8, 7, 7])
+  flags = geometry_restraints.nonbonded_pairs_excluded(
+    sorted_asu_proxies=proxies,
+    bond_asu_table=bond_asu_table,
+    excluded_atoms=excluded_atoms,
+    groups=groups)
+  assert list(flags) == [
+    True,  # 0-1: atom 1 excluded
+    True,  # 0-2: same group
+    True,  # 1-2: atom 1 excluded
+    True,  # 0-3: bonded
+    True,  # 1-3: atom 1 excluded
+    False, # 2-3: same group, but across symmetry
+    False, # 3-0: bonded with j_sym 4 only
+    True,  # 3-1: atom 1 excluded
+    False] # 3-2: as 2-3
+  # bonded simple pair 0-2 (j_sym 0) as the only reason
+  simple_bond = crystal.pair_asu_table(asu_mappings=asu_mappings)
+  simple_bond.add_pair([0, 2])
+  assert list(geometry_restraints.nonbonded_pairs_excluded(
+    sorted_asu_proxies=proxies,
+    bond_asu_table=simple_bond,
+    excluded_atoms=flex.bool(n, False),
+    groups=flex.size_t([0, 1, 2, 3]))) == [False, True] + [False]*7
+  def generated(cutoff, skip=None):
+    return [item[:2] for item in proxies.sorted_value_proxies_generator(
+      by_value="delta", sites_cart=sites_cart, cutoff=cutoff, skip=skip)]
+  assert generated(cutoff=3) == [(0,1), (0,2), (0,3), (3,0), (1,2), (2,3),
+    (3,2), (1,3), (3,1)]
+  assert generated(cutoff=2.5) == generated(cutoff=3)[:-2]
+  assert generated(cutoff=3, skip=flags) == [(3,0), (2,3), (3,2)]
+  assert generated(cutoff=2, skip=flags) == [(3,0)]
+  for excluded_atoms, groups in [
+      (flex.bool(3, False), groups),
+      (excluded_atoms, flex.size_t(5, 0))]:
+    try:
+      geometry_restraints.nonbonded_pairs_excluded(
+        sorted_asu_proxies=proxies,
+        bond_asu_table=bond_asu_table,
+        excluded_atoms=excluded_atoms,
+        groups=groups)
+    except RuntimeError: pass
+    else: raise Exception_expected
+
 def exercise():
   exercise_bond_similarity()
   exercise_bond()
@@ -3542,6 +3615,7 @@ def exercise():
   exercise_parallelity()
   exercise_origin_id_selections_for_bonds()
   exercise_n_proxies_excluding()
+  exercise_nonbonded_pairs_excluded()
   exercise_energies_normalization_exclude()
   print("OK")
 
