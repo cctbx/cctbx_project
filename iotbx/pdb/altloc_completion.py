@@ -69,7 +69,12 @@ borrowers in proportion to their label occupancies; a residue group whose
 label occupancies do not add up to the source atom's occupancy (within
 OCCUPANCY_TOLERANCE) is reported as inconsistent, and one whose label
 occupancies are all zero raises Sorry. Every atom site keeps its total
-occupancy, so structure factors are unchanged.
+occupancy, so structure factors are unchanged. At a microheterogeneity
+site a blank atom is in every conformer of the site, so there an atom is
+shared only if every other label of the site borrows it. No conformer
+borrows from another residue, so where the other residue of the site has
+conformer labels, every borrowed atom is copied (the C of Ser B borrowed
+by Ser C beside Pro A).
 
 Known limits: a conformer that already holds an H and a D of one name
 keeps both. An H whose parent has an altloc comes only with its parent, so
@@ -478,9 +483,10 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     Receives report_lines(result), one per line.
   microheterogeneity : bool
     Copy the blank atoms of microheterogeneity sites into the conformers
-    of the site (module docstring). False: such sites are left as they
-    are, for a caller that gives the conformers these atoms itself
-    (mmtbx.building.split_into_conformers).
+    of the site (module docstring). False: these blank atoms are left as
+    they are, for a caller that gives the conformers these atoms itself
+    (mmtbx.building.split_into_conformers); an atom is still shared only
+    if every other label of its site borrows it.
 
   Returns
   -------
@@ -512,7 +518,7 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     must be split between labels whose occupancies are all zero.
   """
   if (log is None): log = null_out()
-  plans = [] # (rg, labels, occ_r, borrows)
+  plans = [] # (rg, share_labels, occ_r, borrows)
   truncated = []
   inconsistent = []
   # first: the copies are atoms of their conformers in what follows.
@@ -523,6 +529,15 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       hierarchy = hierarchy.deep_copy()
     distributed = _distribute_site_atoms(hierarchy, truncated=truncated,
       inconsistent=inconsistent)
+  # a blank atom is in every conformer of its microheterogeneity site: an
+  # atom is shared only where every other label of the site borrows it
+  site_labels = {}
+  for rgs in microheterogeneity_sites(hierarchy):
+    union = set()
+    for rg in rgs:
+      union.update(conformer_labels(rg))
+    for rg in rgs:
+      site_labels[rg.memory_id()] = union
   for rg in hierarchy.residue_groups():
     labels = conformer_labels(rg)
     if (len(labels) < 2): continue
@@ -550,22 +565,24 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
         if (normalized_name(borrows[key].atom) in left_open):
           del borrows[key]
     truncated.extend(rg_truncated)
-    if (len(borrows) > 0): plans.append((rg, labels, occ_r, borrows))
-  for rg, labels, occ_r, borrows in plans:
+    if (len(borrows) > 0):
+      share_labels = site_labels.get(rg.memory_id(), set(labels))
+      plans.append((rg, share_labels, occ_r, borrows))
+  for rg, share_labels, occ_r, borrows in plans:
     for b in borrows.values():
       borrower_labels = [y for y, ag_y in b.borrowers]
-      if (set(borrower_labels) == set(labels) - set([b.source_label])):
+      if (set(borrower_labels) == share_labels - set([b.source_label])):
         continue # shared: occupancy kept, nothing to split
       if (sum([occ_r[y] for y in [b.source_label] + borrower_labels]) == 0):
         raise Sorry("all conformers of residue \"%s\" have zero occupancy; "
           "cannot split" % b.residue_id)
   shared, shared_needed_by, copied = [], [], []
-  for rg, labels, occ_r, borrows in plans:
+  for rg, share_labels, occ_r, borrows in plans:
     for b in borrows.values():
       atom, p, rg_id = b.atom, b.source_label, b.residue_id
       name = atom.name.strip()
       borrower_labels = [y for y, ag_y in b.borrowers]
-      if (set(borrower_labels) == set(labels) - set([p])):
+      if (set(borrower_labels) == share_labels - set([p])):
         shared.append((rg_id, name, p))
         shared_needed_by.append(sorted(borrower_labels))
         if (check_only): continue
