@@ -805,6 +805,28 @@ def test_a_skipped_mr_program_is_not_brought_back():
   programs, note = mr_routing.gate_mr_programs(
     [PICARD, "phenix.refine"], {})
   assert_equal(programs, [PHASER, "phenix.refine"])
+  # nor once MR has succeeded (the gate is told so by PERCEIVE)
+  programs, note = mr_routing.gate_mr_programs(
+    [PICARD, "phenix.refine"], {"mr_done": True})
+  assert_equal(programs, ["phenix.refine"])
+  assert_in("not offered after MR", note)
+  programs, note = mr_routing.gate_mr_programs(
+    [PICARD, PHASER, "phenix.refine"], {"mr_done": True})
+  assert_equal(programs, [PHASER, "phenix.refine"], "offered as before")
+  # a client without the capability, after a successful Phaser, with
+  # picard named (explicit, or the plan's lead program): refinement,
+  # as before picard; Phaser is not run again
+  hist = [{"cycle_number": 2, "program": PHASER,
+           "command": "phenix.phaser beta_blip.mtz beta_processed.pdb",
+           "result": "SUCCESS: done"}]
+  for si in ({"explicit_program": PICARD},
+             {"plan_current_unrun_lead_program": PICARD}):
+    for advice in ("Solve by MR", "use Phaser"):
+      state, valid = _run_pipeline(si, user_advice=advice, history=hist,
+                                   extra=("PHASER.1.pdb",))
+      assert_not_in(PICARD, valid, (si, advice))
+      assert_true(state["command"].startswith("phenix.refine "),
+                  (si, advice, state.get("command")))
   state, valid = _run_pipeline({"explicit_program": PICARD}, directives=skip)
   assert_not_in(PHASER, valid)
   assert_not_in(PICARD, valid)
@@ -822,6 +844,23 @@ def test_a_skipped_mr_program_is_not_brought_back():
     state = gn.build(state)
     assert_equal(state["command"], "STOP")
     assert_true(any("is skipped" in l for l in state["debug_log"]))
+    # MR done and Phaser not offered: no Phaser command in picard's
+    # place; offered (as before picard): built
+    for valid_programs, built in ((["phenix.refine"], False),
+                                  ([PHASER, "phenix.refine"], True)):
+      state = {"intent": {"program": PICARD, "strategy": {}, "files": {}},
+               "available_files": files, "history": [],
+               "session_info": {"experiment_type": "xray"},
+               "user_advice": "", "directives": {},
+               "workflow_state": {"valid_programs": valid_programs,
+                                  "context": {"phaser_done": True}},
+               "session_resolution": 3.0, "debug_log": []}
+      state = gn.build(state)
+      assert_equal(state["command"].startswith("phenix.phaser "), built,
+                   state["command"])
+      if not built:
+        assert_equal(state["command"], "")
+        assert_in("MR is already done", state["validation_error"])
   finally:
     shutil.rmtree(d)
 
@@ -2651,7 +2690,8 @@ AS_BEFORE_PICARD = (
 def test_rule_based_advice_without_picard_is_read_as_before():
   """The rule-based extraction gives what it gave before picard was
   added (the values below were made with the code before this change),
-  also for advice that names picard, Voyager or a package: as a
+  for the advice texts listed, also those that name picard, Voyager
+  or a package: as a
   program asked for, rejected or stopped after, as a folder, a file or
   part of an ordinary word."""
   from agent.directive_extractor import extract_directives_simple

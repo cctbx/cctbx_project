@@ -1736,9 +1736,14 @@ def perceive(state):
     try:
         if isinstance(workflow_state, dict) and \
                 workflow_state.get("valid_programs"):
+            # (once MR has succeeded, the MR program a client cannot run
+            # is removed, not replaced: mr_done)
+            _ctx = workflow_state.get("context") or {}
             _vp, _note = _mr_routing().gate_mr_programs(
                 list(workflow_state["valid_programs"]),
-                _mr_routing_info(state))
+                dict(_mr_routing_info(state), mr_done=bool(
+                    _ctx.get("mr_done") or _ctx.get("phaser_done") or
+                    _ctx.get("picard_done"))))
             if _note:
                 workflow_state["valid_programs"] = _vp
                 state = _log(state, "PERCEIVE: " + _note)
@@ -3516,6 +3521,17 @@ def _build_with_new_builder(state):
             state = _log(state, "BUILD: %s; %s is skipped: no command" % (
                 _note, _mr_prog))
             return {**state, "command": "STOP"}
+        _ws = state.get("workflow_state") or {}
+        _ctx = _ws.get("context") or {}
+        if _note and (_ctx.get("mr_done") or _ctx.get("phaser_done") or
+                      _ctx.get("picard_done")) and \
+                _mr_prog not in (_ws.get("valid_programs") or []):
+            # MR has succeeded and the other MR program is not offered:
+            # it is not run again in place of this one
+            _msg = "%s; MR is already done and %s is not offered" % (
+                _note, _mr_prog)
+            state = _log(state, "BUILD: " + _msg)
+            return {**state, "command": "", "validation_error": _msg}
         if _note:
             program = _mr_prog
             intent = dict(intent, program=program)

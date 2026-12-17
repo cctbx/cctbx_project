@@ -1193,7 +1193,7 @@ class WorkflowEngine:
             not context.get("autosol_done") and
             not context.get("autosol_attempted")):
             return self._make_step_result(steps, "experimental_phasing",
-                "Model placed by phaser, anomalous data detected - MR-SAD with autosol")
+                "Model placed by MR, anomalous data detected - MR-SAD with autosol")
 
         # ── Tier 1: unit cell mismatch → skip probe, go straight to MR ─────
         # Both cells were readable and definitively incompatible (> 5 % on any

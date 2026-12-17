@@ -140,9 +140,8 @@ client gets Phaser and one sequence file, as before.
   the session's best files; a request without them is as before.
   An R-free lock is applied after the rule, as before: a locked flag
   file still takes the place of data without confirmed flags.
-- Once clients older than this version are no longer served, every
-  client can run picard and the capability gate is to be removed
-  (follow-up).
+- Once no client without the phenix half of this change is served,
+  the `voyager_mr` gate can be removed (follow-up).
 
 ### Knowledge
 
@@ -204,12 +203,14 @@ No solution is a failed step.
 - Skipping picard leaves Phaser available.  Skipping Phaser
   (`skip_programs`) skips MR for every client, as before this version;
   for a client that runs picard, not when picard is the explicit
-  program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "Use experimental
-  phasing, not molecular replacement" and "do not use Phaser" run no
+  program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "do not use Phaser" runs no
   MR.  Skipping both skips MR.  A skipped MR program is not put in
   the other's place by the routing (`mr_routing.skipped`): a client
   that cannot run picard, naming picard and skipping Phaser, gets no
-  MR, as before.
+  MR, as before.  Nor is an MR program put in the other's place once
+  MR has succeeded, when it is not offered again itself: such a
+  client, with picard named after a successful Phaser run, goes on
+  to refinement, as before.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a

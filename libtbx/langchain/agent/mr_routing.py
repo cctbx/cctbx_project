@@ -354,7 +354,7 @@ def skipped(program, info):
   -------
   bool
   """
-  prefer, skip = _program_lists((info or {}).get("directives"))
+  _, skip = _program_lists((info or {}).get("directives"))
   return program in skip
 
 
@@ -400,13 +400,14 @@ def gate_mr_programs(programs, info):
   The order of the list is kept: the removed program's place is taken by
   the kept one unless that is already in the list, or is skipped
   (skip_programs: a skipped program is not brought back in place of
-  the other).
+  the other), or MR has already succeeded (info["mr_done"]: an MR
+  program that is not offered again is not brought back either).
 
   Parameters
   ----------
   programs : list of str
   info : dict
-    As for mr_program.
+    As for mr_program; also "mr_done" (bool), read here only.
 
   Returns
   -------
@@ -423,10 +424,12 @@ def gate_mr_programs(programs, info):
     drop = PICARD
   if drop not in programs:
     return programs, None
-  if skipped(keep, info) and keep not in programs:
+  if keep not in programs and (
+      skipped(keep, info) or (info or {}).get("mr_done")):
     return [p for p in programs if p != drop], \
-      "MR routing: %s removed (%s; %s is skipped)" % (
-        drop, _reason(info), keep)
+      "MR routing: %s removed (%s; %s is %s)" % (
+        drop, _reason(info), keep,
+        "skipped" if skipped(keep, info) else "not offered after MR")
   result = []
   for p in programs:
     if p == drop:
