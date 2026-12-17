@@ -20,7 +20,7 @@ from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
 from iotbx.pdb.modified_aa_names import lookup as aa_3_as_1_mod
 from iotbx.pdb.modified_rna_dna_names import lookup as na_3_as_1_mod
 import iotbx.cif.model
-from cctbx import crystal, adptbx, uctbx
+from cctbx import crystal, uctbx
 from cctbx.array_family import flex
 import six
 from six.moves import cStringIO as StringIO
@@ -1248,22 +1248,21 @@ class _():
       # raise RuntimeError("Incompatible size of hierarchy and scatterers array: %d and %d" % (
       #   self.atoms_size(), xray_structure.scatterers().size()))
     scatterers = xray_structure.scatterers()
-    uc = xray_structure.unit_cell()
-    orth = uc.orthogonalize
-    for sc, a in zip(scatterers, self.atoms()):
-      a.set_xyz(new_xyz=orth(sc.site))
-      a.set_occ(new_occ=sc.occupancy)
-      a.set_b(new_b=adptbx.u_as_b(sc.u_iso_or_equiv(uc)))
-      if(sc.flags.use_u_aniso() and sc.u_star != (-1.0, -1.0, -1.0, -1.0, -1.0, -1.0)):
-        # a.set_uij(new_uij = adptbx.u_star_as_u_cart(uc,sc.u_star))
-        a.set_uij(new_uij = sc.u_cart_plus_u_iso(uc))
-      else:
-        a.uij_erase()
-      a.set_fp(new_fp=sc.fp)
-      a.set_fdp(new_fdp=sc.fdp)
-      element, charge = sc.element_and_charge_symbols()
-      a.set_element(element)
-      a.set_charge(charge)
+    from cctbx.eltbx.xray_scattering import get_element_and_charge_symbols
+    scattering_types = scatterers.extract_scattering_types()
+    # as scatterer.element_and_charge_symbols(), once per scattering type
+    symbols = {}
+    for scattering_type in set(scattering_types):
+      symbols[scattering_type] = get_element_and_charge_symbols(
+        scattering_type=scattering_type, exact=False)
+    ext2.atoms_adopt_scatterers(
+      atoms      = self.atoms(),
+      scatterers = scatterers,
+      unit_cell  = xray_structure.unit_cell(),
+      elements   = flex.std_string(
+        [symbols[t][0] for t in scattering_types]),
+      charges    = flex.std_string(
+        [symbols[t][1] for t in scattering_types]))
 
   def apply_rotation_translation(self, rot_matrices, trans_vectors):
     """

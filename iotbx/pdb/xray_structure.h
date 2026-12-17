@@ -251,6 +251,46 @@ namespace iotbx { namespace pdb {
     return result;
   }
 
+  //! Sets atom parameters from scatterers, for adopt_xray_structure().
+  /*! In place, for atom i from scatterer i: xyz (the orthogonalized site),
+      occ, b (u_as_b of u_iso_or_equiv), uij (u_cart_plus_u_iso if
+      use_u_aniso() is set and u_star is not all -1, else erased), fp and
+      fdp; element and charge from elements[i] and charges[i]. All arrays
+      have one entry per atom (RuntimeError otherwise). An element or charge
+      of more than two characters raises ValueError: the atoms before i are
+      then set, atom i up to its element, the atoms after it not at all.
+   */
+  inline
+  void
+  atoms_adopt_scatterers(
+    af::const_ref<hierarchy::atom> const& atoms,
+    af::const_ref<cctbx::xray::scatterer<> > const& scatterers,
+    cctbx::uctbx::unit_cell const& unit_cell,
+    af::const_ref<std::string> const& elements,
+    af::const_ref<std::string> const& charges)
+  {
+    IOTBX_ASSERT(scatterers.size() == atoms.size());
+    IOTBX_ASSERT(elements.size() == atoms.size());
+    IOTBX_ASSERT(charges.size() == atoms.size());
+    for(std::size_t i=0;i<atoms.size();i++) {
+      cctbx::xray::scatterer<> const& sc = scatterers[i];
+      hierarchy::atom_data& data = *atoms[i].data;
+      data.xyz = unit_cell.orthogonalize(sc.site);
+      data.occ = sc.occupancy;
+      data.b = cctbx::adptbx::u_as_b(sc.u_iso_or_equiv(&unit_cell));
+      if (sc.flags.use_u_aniso() && !sc.u_star.const_ref().all_eq(-1)) {
+        data.uij = sc.u_cart_plus_u_iso(&unit_cell);
+      }
+      else {
+        atoms[i].uij_erase();
+      }
+      data.fp = sc.fp;
+      data.fdp = sc.fdp;
+      data.element.replace_with(elements[i].c_str());
+      data.charge.replace_with(charges[i].c_str());
+    }
+  }
+
 }} // namespace iotbx::pdb
 
 #endif // IOTBX_PDB_XRAY_STRUCTURE_H
