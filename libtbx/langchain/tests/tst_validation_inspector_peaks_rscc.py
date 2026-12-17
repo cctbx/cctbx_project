@@ -397,6 +397,8 @@ def run_all_tests():
       test_ligand_rscc_from_data_only)
     test("ligand RSCC with indices outside the asymmetric unit",
       test_ligand_rscc_with_indices_outside_asu)
+    test("one entry per ligand, the lowest RSCC",
+      test_one_entry_per_ligand_with_the_lowest_rscc)
     test("a nucleotide is not a ligand",
       test_nucleotide_is_no_ligand)
     test("results reach the report and the structure model",
@@ -1007,6 +1009,40 @@ def test_ligand_rscc_with_indices_outside_asu():
     vi._validate_data_model_inner(truth, mtz, None),
     "data outside the asymmetric unit")
   assert entry["name"] == "BNZ" and entry["rscc"] > 0.9, entry
+
+
+def test_one_entry_per_ligand_with_the_lowest_rscc():
+  """A ligand with alternate conformers gets one entry, the one with
+  the lowest RSCC (real_space_correlation gives one result per
+  conformer)."""
+  from agent.validation_inspector import _worst_entry_per_ligand
+  def entry(name, resid, rscc):
+    return {"name": name, "chain": "L", "resid": resid, "rscc": rscc}
+  entries = [entry("BNZ", 201, 0.90), entry("ATP", 5, 0.80),
+             entry("BNZ", 201, 0.60), entry("BNZ", 202, 0.95),
+             entry("BNZ", 201, 0.70)]
+  assert _worst_entry_per_ligand(entries) == [
+    entry("BNZ", 201, 0.60), entry("ATP", 5, 0.80),
+    entry("BNZ", 202, 0.95)], _worst_entry_per_ligand(entries)
+  assert _worst_entry_per_ligand([]) == []
+  # through the search: the ring as conformers A (in its density)
+  # and B (moved out of it)
+  crystal = _model(_ligand_text(RING_CENTER, b_add_chain_b=10.0))
+  in_place = _ring_lines(RING_CENTER)
+  moved = _ring_lines(RING_CENTER_DISPLACED)
+  split = ([line[:16] + "A" + line[17:] for line in in_place]
+           + [line[:16] + "B" + line[17:] for line in moved])
+  text = _ligand_text(RING_CENTER).replace(
+    "\n".join(in_place), "\n".join(split))
+  assert " ABNZ" in text and " BBNZ" in text, text
+  mtz = _write_ligand_mtz(crystal, True)
+  result = _silent(vi._validate_data_model_inner, _model(text), mtz, mtz)
+  ligands = [e for e in result["ligand_rscc"] if e["name"] == "BNZ"]
+  assert len(ligands) == 1, ligands
+  good = _only_ligand(_silent(
+    vi._validate_data_model_inner, _model(_ligand_text(RING_CENTER)),
+    mtz, mtz), "one conformer")
+  assert ligands[0]["rscc"] < good["rscc"] - 0.3, (ligands, good)
 
 
 def test_nucleotide_is_no_ligand():

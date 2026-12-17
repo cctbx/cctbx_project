@@ -746,7 +746,34 @@ def _validate_data_model_inner(model, data_path,
       ),
     })
 
-  return {"ligand_rscc": ligand_results}
+  return {"ligand_rscc": _worst_entry_per_ligand(ligand_results)}
+
+
+def _worst_entry_per_ligand(entries):
+  """One entry per ligand: of the entries with the same name, chain
+  and residue number (one per alternate conformer), the one with the
+  lowest RSCC.
+
+  Parameters
+  ----------
+  entries : list of dict
+    Entries with the keys "name", "chain", "resid" and "rscc".
+
+  Returns
+  -------
+  list of dict
+    In the order in which each ligand first appears.
+  """
+  worst = {}
+  order = []
+  for entry in entries:
+    key = (entry["name"], entry["chain"], entry["resid"])
+    if key not in worst:
+      order.append(key)
+      worst[key] = entry
+    elif entry["rscc"] < worst[key]["rscc"]:
+      worst[key] = entry
+  return [worst[key] for key in order]
 
 
 def _find_2fofc_label(map_coeffs_path):
