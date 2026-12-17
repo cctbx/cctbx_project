@@ -205,14 +205,34 @@ def _nearest(atom, atoms):
     if (result is None or d < result[0]): result = (d, other)
   return result
 
+def h_parent(atom, heavy_atoms):
+  """
+  The parent of a hydrogen atom among non-hydrogen atoms.
+
+  Parameters
+  ----------
+  atom : iotbx.pdb.hierarchy.atom
+    An H or D.
+  heavy_atoms : list of iotbx.pdb.hierarchy.atom
+    Non-hydrogen atoms.
+
+  Returns
+  -------
+  iotbx.pdb.hierarchy.atom or None
+    The nearest of heavy_atoms bonded to atom (bonded()), None if none is.
+  """
+  parent = _nearest(atom, [a for a in heavy_atoms if bonded(atom, a)])
+  if (parent is None): return None
+  return parent[1]
+
 def _parent_in(atom, rg, atoms):
-  """True if the parent of hydrogen atom, the nearest non-hydrogen atom
-  bonded to it in its own atom group or a blank one of rg, is in atoms"""
+  """True if the parent of hydrogen atom (h_parent) among the non-hydrogen
+  atoms of its own atom group and the blank ones of rg is in atoms"""
   heavy = [a for ag in rg.atom_groups()
     if ag.altloc == "" or ag.memory_id() == atom.parent().memory_id()
     for a in ag.atoms() if not a.element_is_hydrogen()]
-  parent = _nearest(atom, [a for a in heavy if bonded(atom, a)])
-  return parent is not None and parent[1] in atoms
+  parent = h_parent(atom, heavy)
+  return parent is not None and parent in atoms
 
 class _borrow(object):
   """An atom of label source_label borrowed by one or more labels; name_occ

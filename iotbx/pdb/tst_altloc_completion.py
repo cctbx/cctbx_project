@@ -780,6 +780,18 @@ def exercise_label_occupancy_and_bonded():
   c1, c2, c3 = [atom_named(h, n) for n in ["C1", "C2", "C3"]]
   assert altloc_completion.bonded(c1, c2)
   assert not altloc_completion.bonded(c1, c3)
+  # the parent of an H: the nearest heavy atom bonded to it
+  h = hierarchy([atom_line("N", "", "XXX", 1, (0, 0, 0), "N"),
+                 atom_line("CA", "", "XXX", 1, (1.4, 0, 0), "C"),
+                 atom_line("H", "A", "XXX", 1, (-0.5, 0.8, 0), "H"),
+                 atom_line("H2", "A", "XXX", 1, (-1.5, 0.8, 0), "H")])
+  n, ca, h1, h2 = [atom_named(h, x) for x in ["N", "CA", "H", "H2"]]
+  assert altloc_completion.h_parent(h1, [ca, n]) == n
+  assert altloc_completion.h_parent(h2, [ca, n]) is None
+  # of two bonded, the nearest
+  h3 = hierarchy([atom_line("H", "A", "XXX", 1, (0.9, 0.5, 0), "H")]).atoms()[0]
+  assert altloc_completion.h_parent(h3, [n, ca]) == ca
+  assert altloc_completion.h_parent(h3, [ca, n]) == ca
 
 def run():
   exercise_single_source_shared()
