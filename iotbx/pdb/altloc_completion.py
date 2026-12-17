@@ -118,24 +118,31 @@ OCCUPANCY_TOLERANCE = 0.05
 def _distance(a, b):
   return math.sqrt(sum([(x - y)**2 for x, y in zip(a.xyz, b.xyz)]))
 
-def bonded(atom_a, atom_b):
+def bonded(atom_a, atom_b, distance=None):
   """
   Distance-based covalent bond test.
 
   Parameters
   ----------
   atom_a, atom_b : iotbx.pdb.hierarchy.atom
+  distance : float or None
+    The distance to test (A), such as the ideal one of a bond edit; that
+    of the atoms' sites if None.
 
   Returns
   -------
   bool
-    True if the atoms are closer than the sum of their covalent radii plus
-    BOND_TOLERANCE.
+    True if distance is less than the sum of their covalent radii plus
+    BOND_TOLERANCE; an element without a covalent radius counts 0.77 A,
+    and a blank element is read from the first letter of the atom name
+    (D as H).
   """
   from iotbx.pdb.altloc_reconciliation import _element, _covalent_radius
   limit = _covalent_radius(_element(atom_a)) + \
     _covalent_radius(_element(atom_b)) + BOND_TOLERANCE
-  return _distance(atom_a, atom_b) < limit
+  if (distance is None):
+    distance = _distance(atom_a, atom_b)
+  return distance < limit
 
 def normalized_name(atom):
   """Atom name, with the leading D of a D atom read as H.

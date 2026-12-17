@@ -935,6 +935,9 @@ def exercise_label_occupancy_and_bonded():
   c1, c2, c3 = [atom_named(h, n) for n in ["C1", "C2", "C3"]]
   assert altloc_completion.bonded(c1, c2)
   assert not altloc_completion.bonded(c1, c3)
+  # at a distance given, such as the ideal one of a bond edit
+  assert altloc_completion.bonded(c1, c3, distance=1.9)
+  assert not altloc_completion.bonded(c1, c2, distance=1.93)
   # the parent of an H: the nearest heavy atom bonded to it
   h = hierarchy([atom_line("N", "", "XXX", 1, (0, 0, 0), "N"),
                  atom_line("CA", "", "XXX", 1, (1.4, 0, 0), "C"),
