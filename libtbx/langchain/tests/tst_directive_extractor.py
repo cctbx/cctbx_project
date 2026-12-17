@@ -1027,6 +1027,21 @@ def test_extract_directives_simple_space_group_with_glide():
             ("space group P21 (monoclinic)", "P21")):
         assert_equal(_space_group_from_text(advice), expected,
                      "space group from %r" % advice)
+    # the fall-back of the language-model path reads the same
+    # (one reader: _space_group_in_text)
+    from agent.directive_extractor import _apply_crystal_symmetry_fallback
+    for advice, expected in (
+            ("Solve in space group P2(1)2(1)2(1).", None),
+            ("space group P2(1)/c, resolution 2.0", None),
+            ("space group P21/c", "P21/c"),
+            ("The space group is P 32 2 1.", "P 32 2 1"),
+            ("space group P212121 (No. 19)", "P212121"),
+            ("Space group: None", None)):
+        filled = _apply_crystal_symmetry_fallback(
+            {}, advice, lambda line: None)
+        got = (filled.get("program_settings") or {}).get(
+            "default", {}).get("space_group")
+        assert_equal(got, expected, "fall-back, %r" % advice)
 
 
 def test_extract_directives_simple_space_group_after_is():

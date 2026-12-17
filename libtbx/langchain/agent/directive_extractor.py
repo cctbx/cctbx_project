@@ -2553,14 +2553,8 @@ def _apply_crystal_symmetry_fallback(directives, user_advice, log):
     # space_group — match: "space group P 32 2 1"  "space_group=P63"
     # ------------------------------------------------------------------
     if needs_sg:
-        _sg_pat = (
-            r'space[_ ]group'
-            r'(?:\s*[=:]\s*|\s+(?:is|of|=|:)?\s*)'
-            r'([A-Za-z][A-Za-z0-9 /_-]{1,20})'
-        )
-        sg_match = re.search(_sg_pat, user_advice, re.IGNORECASE)
-        if sg_match:
-            sg_str = sg_match.group(1).strip().rstrip('.')
+        sg_str = _space_group_in_text(user_advice)
+        if sg_str:
             # v116.15: Reject sentinel values that mean "not specified".
             # The advice preprocessor LLM emits a standardized template
             # that always includes lines like "Space group: None".  The
@@ -2801,6 +2795,41 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
             del prog_settings[prog]
 
 
+# The words "space group" and the symbol after them (group 1).  A '/'
+# only between a digit and one to three of the letters abcdemn (P21/c,
+# P4/mmm, P121/m1); a '/' after a blank, or before a word with other
+# letters or more than three letters, ends the symbol.
+_SPACE_GROUP_TEXT_RE = re.compile(
+    r'space[_ ]?group\s*[=:]?\s*(?:(?:is|of)\s+)?'
+    r'([A-Za-z](?:[A-Za-z0-9 _\-]'
+    r'|(?<=[0-9])/(?=[abcdemn]{1,3}(?![A-Za-z]))){1,20})',
+    re.IGNORECASE)
+
+
+def _space_group_in_text(text):
+    """Return the space-group symbol that text gives after the words
+    "space group" (str), or None.  The one reader of the three places
+    that read it from a text (extract_directives_simple,
+    _extract_crystal_symmetry_simple, _apply_crystal_symmetry_fallback).
+
+    A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)", "P4(3)":
+    an axis 2, 3, 4 or 6, then a smaller digit in brackets, its screw
+    part) is not read: the part before the bracket is another space
+    group.  A note or number in brackets is no part of the symbol
+    ("P212121 (No. 19)", "P21(4)").
+    """
+    if not text or not isinstance(text, str):
+        return None
+    m = _SPACE_GROUP_TEXT_RE.search(text)
+    if not m:
+        return None
+    bracket = re.match(r"\((\d)\)", text[m.end(1):])
+    if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
+            0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
+        return None
+    return m.group(1).strip().rstrip('.,;') or None
+
+
 # A number in a text, with its exponent if it has one ("2.5", "0.25e1";
 # the texts are read in lower case)
 _NUMBER = r'[0-9.]+(?:e[+-]?[0-9]+)?'
@@ -2857,6 +2886,11 @@ _RESOLUTION_REJECTED_DIRECTLY_RE = re.compile(
     r"(?:(?:run(?:ning)?|use|do)[ \t]+)?"
     r"(?:the[ \t]+)?$")
 _ANSWER_DELIMITER_BEFORE_RE = re.compile(r"[:=][ \t]*$")
+# "or" right before a negator ("whether or not resolution 2.0 is enough").
+_OR_BEFORE_RE = re.compile(r"\bor[ \t]+$")
+# "x" right after a number, as in "2x better" (the text is in lower
+# case there).
+_FACTOR_AFTER_NUMBER_RE = re.compile(r"x(?![^\W\d_])")
 _RESOLUTION_REJECTED_BEFORE_RE = re.compile(
     r"(?:\bnot|\bcannot|n't|\bnever|\bno|\bwithout)[ \t]+"
     r"(?:%s)[ \t]+(?:(?:a|an|any|the)[ \t]+)?$"
@@ -2928,6 +2962,9 @@ def _resolution_mentions_in_text(text):
             if m.start(1) in wavelength_starts:
                 continue
             number = _whole_number_text(text, m)
+            # "resolution is 2x better": a factor, not a resolution
+            if _FACTOR_AFTER_NUMBER_RE.match(text, m.end(1)):
+                continue
             try:
                 # rstrip: the number can end a sentence ("resolution 0.98.")
                 value = float(number.rstrip("."))
@@ -2943,6 +2980,10 @@ def _resolution_mentions_in_text(text):
                     _ANSWER_DELIMITER_BEFORE_RE.search(
                         text[:directly.start("negator")])):
                 directly = None  # "NCS: no": an answer
+            if (directly and directly.group("negator") == "not" and
+                    _OR_BEFORE_RE.search(
+                        text[:directly.start("negator")])):
+                directly = None  # "whether or not resolution 2.0 ..."
             if (directly or
                     _RESOLUTION_REJECTED_BEFORE_RE.search(before)):
                 rejected.append(value)
@@ -4777,12 +4818,30 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
                 wavelength = float(wl_match.group(1))
             except ValueError:
                 pass
+    # With raw_advice: a value equal to a number that either text gives
+    # after the word "wavelength" is taken only if the user's text gives
+    # it as the resolution ("wavelength 1.5418 A, data to 2.1 A", and a
+    # form of it that says "Resolution: 1.5418 A").
+    wavelengths = []
+    if text_is_the_users:
+        for text in (user_advice, raw_advice):
+            for wl_match in re.finditer(
+                    _WAVELENGTH_TEXT_PATTERN, text, re.IGNORECASE):
+                try:
+                    wavelengths.append(float(wl_match.group(1).rstrip(".")))
+                except ValueError:
+                    pass
     for res in given_resolutions:
         if text_is_the_users:
-            acceptable = 0 < res <= 20 and (
-                res >= _WAVELENGTH_LIKE_RESOLUTION_BELOW or any(
-                    abs(res - raw) < _RESOLUTION_WAVELENGTH_TOLERANCE
-                    for raw in raw_resolutions))
+            in_raw = any(
+                abs(res - raw) < _RESOLUTION_WAVELENGTH_TOLERANCE
+                for raw in raw_resolutions)
+            is_wavelength = any(
+                abs(res - wl) < _RESOLUTION_WAVELENGTH_TOLERANCE
+                for wl in wavelengths)
+            acceptable = 0 < res <= 20 and (in_raw or (
+                res >= _WAVELENGTH_LIKE_RESOLUTION_BELOW
+                and not is_wavelength))
         else:
             acceptable = _RULES_ONLY_RESOLUTION_FLOOR <= res <= 20 and not (
                 wavelength and
@@ -4834,20 +4893,14 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
     # SPACE GROUP EXTRACTION
     # ==========================================================================
     # Match: "space group P 32 2 1", "space_group=P63", "space group: C 2 2 21"
-    _sg_pattern = (
-        r'space[_ ]group'
-        r'(?:\s*[=:]\s*|\s+(?:is|of|=|:)?\s*)'
-        r'([A-Za-z][A-Za-z0-9 /_-]{1,20})'  # Herman–Mauguin symbol
-    )
-    sg_match = re.search(_sg_pattern, user_advice, re.IGNORECASE)
-    if sg_match:
-        sg_str = sg_match.group(1).strip().rstrip('.')
-        if sg_str:
-            if "program_settings" not in directives:
-                directives["program_settings"] = {}
-            if "default" not in directives["program_settings"]:
-                directives["program_settings"]["default"] = {}
-            directives["program_settings"]["default"]["space_group"] = sg_str
+    # (one reader for the three places that read it: _space_group_in_text)
+    sg_str = _space_group_in_text(user_advice)
+    if sg_str:
+        if "program_settings" not in directives:
+            directives["program_settings"] = {}
+        if "default" not in directives["program_settings"]:
+            directives["program_settings"]["default"] = {}
+        directives["program_settings"]["default"]["space_group"] = sg_str
 
     # ==========================================================================
     # ASU COPY COUNT EXTRACTION
@@ -5403,34 +5456,10 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
             break
 
     # --- space group ---
-    m = re.search(r'space[_ ]?group\s*[=:]?\s*(?:(?:is|of)\s+)?'
-                  # '/' only between a digit and one to three of the
-                  # letters abcdemn (P21/c, P4/mmm, P121/m1); a '/' after a
-                  # blank, or before a word with other letters or more than
-                  # three letters, ends the symbol
-                  r'([A-Za-z](?:[A-Za-z0-9 _\-]'
-                  r'|(?<=[0-9])/(?=[abcdemn]{1,3}(?![A-Za-z]))){1,20})',
-                  user_advice, re.IGNORECASE)
-    if m:
-        sg = m.group(1).strip().rstrip('.,;')
-        # A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)",
-        # "P4(3)": an axis 2, 3, 4 or 6, then a smaller digit in
-        # brackets, its screw part) is not read: the part before the
-        # bracket is another space group.  The value that the earlier
-        # space-group reader in extract_directives_simple stored is
-        # removed too.  A note or number in brackets is no part of the
-        # symbol ("P212121 (No. 19)", "P21(4)").
-        bracket = re.match(r"\((\d)\)", user_advice[m.end(1):])
-        if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
-                0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
-            sg = ""
-            default = (directives.get("program_settings") or {}).get(
-                "default")
-            if isinstance(default, dict):
-                default.pop("space_group", None)
-        if sg:
-            if "program_settings" not in directives:
-                directives["program_settings"] = {}
-            if "default" not in directives["program_settings"]:
-                directives["program_settings"]["default"] = {}
-            directives["program_settings"]["default"]["space_group"] = sg
+    sg = _space_group_in_text(user_advice)
+    if sg:
+        if "program_settings" not in directives:
+            directives["program_settings"] = {}
+        if "default" not in directives["program_settings"]:
+            directives["program_settings"]["default"] = {}
+        directives["program_settings"]["default"]["space_group"] = sg

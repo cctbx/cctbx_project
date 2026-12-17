@@ -571,6 +571,72 @@ def test_rules_only_without_raw_advice_wavelength_value_not_taken():
     "text %r: expected resolution 2.5, got %r" % (text, _settings(result)))
 
 
+def test_wordings_that_are_no_rejection_and_no_number():
+  # "or not" is no rejection; a number with "x" right after it is a
+  # factor, not a resolution.
+  for text, expected in (
+      ("Check whether or not resolution 2.0 is enough", 2.0),
+      ("The resolution is 2x better than before. Refine.", None),
+      ("resolution is 1.5x worse", None),
+      ("resolution 2.5A", 2.5), ("resolution 2.5 A", 2.5),
+      ("resolution 2.5\u00c5.", 2.5), ("resolution 2.5angstrom", 2.5),
+      ("resolution=0.25e1", 2.5), ("resolution 3.", 3.0),
+      ("do not use resolution 2.0", None)):
+    for kw in ({}, {"raw_advice": text}):
+      result = de.extract_directives_simple(text, **kw)
+      got = _settings(result).get("default", {}).get("resolution")
+      assert got == expected, (
+        "rules-only path %r, text %r: expected resolution %r, got %r"
+        % (sorted(kw), text, expected, _settings(result)))
+
+
+RAW_WITH_WAVELENGTH = (
+  "Cu K-alpha home source data, wavelength 1.5418 A, data to 2.1 A. "
+  "Solve by MR.")
+PROCESSED_WITH_WAVELENGTH = (
+  "Wavelength: 1.5418 A\nResolution: 1.5418 A\nGoal: solve by MR.")
+
+
+def test_ollama_fallbacks_are_given_the_users_text():
+  # The three fall-backs to the rules for ollama (no reply, a reply
+  # that is no JSON, a reply that validation empties) are given the
+  # user's text: a wavelength that the processed text calls the
+  # resolution is not taken, and a resolution below 1.2 A that the
+  # user gave is.
+  for reply in ("", "no JSON here",
+                '{"program_settings": {"default": {"resolution": -1}}}'):
+    saved_call = de._call_llm
+    de._call_llm = lambda prompt, provider, model, log: reply
+    try:
+      result = de.extract_directives(
+        PROCESSED_WITH_WAVELENGTH, provider="ollama",
+        raw_advice=RAW_WITH_WAVELENGTH)
+      assert "resolution" not in _settings(result).get("default", {}), (
+        "ollama reply %r: the wavelength was taken as the resolution: %r"
+        % (reply, _settings(result)))
+      raw = "Refine at resolution 0.98 with wavelength 0.98"
+      result = de.extract_directives(
+        "Resolution: 0.98 A\nWavelength: 0.98 A", provider="ollama",
+        raw_advice=raw)
+      got = _settings(result).get("default", {}).get("resolution")
+      assert got == 0.98, (
+        "ollama reply %r: expected the user's resolution 0.98, got %r"
+        % (reply, _settings(result)))
+    finally:
+      de._call_llm = saved_call
+  # the rules themselves, with the two texts
+  result = de.extract_directives_simple(
+    PROCESSED_WITH_WAVELENGTH, raw_advice=RAW_WITH_WAVELENGTH)
+  assert "resolution" not in _settings(result).get("default", {}), (
+    "got %r" % _settings(result))
+  # the user gives the value as the resolution too: it is taken
+  raw = "wavelength 1.5418 A, resolution 1.5418 A"
+  result = de.extract_directives_simple(
+    PROCESSED_WITH_WAVELENGTH, raw_advice=raw)
+  got = _settings(result).get("default", {}).get("resolution")
+  assert got == 1.5418, "got %r" % _settings(result)
+
+
 LLM_RESPONSE = (
   '{"program_settings": {"default": {"resolution": 0.98}, '
   '"phenix.autosol": {"wavelength": 0.98}}}')
@@ -848,6 +914,8 @@ def test_rules_only_path_gives_text_to_validator():
 
 def run_all_tests():
   tests = [
+    test_wordings_that_are_no_rejection_and_no_number,
+    test_ollama_fallbacks_are_given_the_users_text,
     test_llm_path_text_gives_resolution_kept,
     test_llm_path_text_gives_only_wavelength_removed,
     test_llm_path_raw_advice_gives_resolution_kept,
