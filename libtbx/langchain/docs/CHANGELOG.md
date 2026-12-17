@@ -44,8 +44,9 @@ client gets Phaser and one sequence file, as before.
   they have no rule for picard (see "Choice between the MR programs").
   The validation of directives maps "picard", "voyager.picard" and
   "phasertng.picard" to phenix.voyager.picard, grounds an LLM's picard
-  directive in the words "picard", "voyager" and "phasertng", and keeps
-  settings given for picard under picard's name.
+  directive in the words "picard", "voyager" and "phasertng", and drops
+  settings given under picard's name, as before (see "picard in
+  directives").
   picard's `user_advice_keywords` (Phaser's except "phaser", plus "picard" and
   "voyager") let the rules selector narrow to picard when it is the
   routed MR program.
@@ -133,8 +134,9 @@ client gets Phaser and one sequence file, as before.
   the session's best files; a request without them is as before.
   An R-free lock is applied after the rule, as before: a locked flag
   file still takes the place of data without confirmed flags.
-- Once the next release's product key is required, every client can run
-  picard and the capability gate is to be removed (follow-up).
+- Once clients older than this version are no longer served, every
+  client can run picard and the capability gate is to be removed
+  (follow-up).
 
 ### Knowledge
 
@@ -204,12 +206,10 @@ No solution is a failed step.
   With a client that runs picard, MR-SAD or "test MR" given only such a
   model builds no MR command, where Phaser ran before.  With Phaser
   as the explicit program or preferred, Phaser runs with the model.
-- A plan stage's strategy is given to every program of the stage, so to
-  Phaser and to picard.  A setting the user gave for Phaser now also
-  replaces the plan's setting for picard, also when the user's is
-  under another name for it (`labels`; `plan_schema.merge_directives`):
-  the plan's `obs_labels` no longer win over the user's when picard
-  runs in Phaser's place.
+- A plan stage's strategy is given to every program of the stage but
+  picard (`StructurePlan.to_directives`): picard takes the settings
+  given for Phaser that it can, a plan's and the user's alike, and the
+  user's replace the plan's of the same name in the merge, as before.
 - A Phaser setting named `labels` is read as picard's `obs_labels`
   (`phaser_setting_aliases` in picard's programs.yaml entry,
   `mr_routing.picard_setting_name`).  The directive extraction writes
@@ -259,10 +259,14 @@ No solution is a failed step.
 - `phenix.voyager.picard` is a valid program name in directives, so
   skip_programs, prefer_programs and after_program from the LLM's
   directive extraction keep it (the rule-based extraction has no rule
-  for picard: see "Choice between the MR programs").  Settings given for
-  picard stay under picard's name: picard gets those it takes, by a
-  short or a full PHIL name, and runs without the others; they do not
-  reach Phaser and are no request for Phaser.  A stop after picard
+  for picard: see "Choice between the MR programs").  picard has no
+  settings of its own in directives: it takes those given for Phaser
+  that it can (`mr_routing.phaser_settings_for_picard`).  Settings
+  given under picard's name are dropped when directives are validated,
+  as before this version (picard was no program then); they are not
+  read by the command builder and bring no program into the workflow.
+  Known limit: a setting only picard has cannot be given in directives.
+  A stop after picard
   (`after_program`) with later work asked for is cleared, as for Phaser.
 - The client reads an explicit request for phenix.phaser from the
   user's own advice (phenix `ai_agent._detect_explicit_program_request`):
@@ -292,7 +296,7 @@ No solution is a failed step.
   picard: "skip picard" written as plain advice sets no directive
   without an LLM, so picard runs; "run picard, then refine" with a
   model is read as it was, as a placed model; "stop after picard" sets
-  no stop; a server used without the phenix client's skip (another
+  no stop without an LLM; a server used without the phenix client's skip (another
   client) gets picard for "use Phaser".  Further known limits: when an R-free
   lock exists and picard is run on another data file without R-free
   flags, the lock moves to picard's file and phenix.refine stops with
@@ -372,8 +376,9 @@ are the values above.
   `collect_all_categories: [search_model, unclassified_pdb]`
   (`command_builder._find_file_for_slot`): every eligible search model
   follows the file chosen as usual, and the client chooses one per
-  component.  A model the user chose (`file_preferences`) is picard's
-  only model, as it is Phaser's.  Its `exclude_categories` now also list models placed by
+  component.  When the user chose a model (`file_preferences`), picard's
+  slot is not widened: it keeps the one file selected for it (the
+  user's, or the one the LLM named in its place), as Phaser's does.  Its `exclude_categories` now also list models placed by
   earlier cycles (refined, phaser_output, ...), so an MR retry does not
   search with them; for the collection these exclusions hold even for a
   file also in a collected category (beta_modified.pdb is unclassified_pdb

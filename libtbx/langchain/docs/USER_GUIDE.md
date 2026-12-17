@@ -1853,7 +1853,8 @@ atom_type=Fe, sites=4, wavelength=1.1158
 - The MR program is by default phenix.voyager.picard; phenix.phaser with a
   client that cannot run picard, or when Phaser is asked for. picard does
   not take a refined, built or placed model as its search model: if that
-  is the only model, name Phaser in your advice ("use Phaser")
+  is the only model, name Phaser in your advice ("use Phaser for MR, then
+  AutoSol")
 - After MR: workflow enters `xray_mr_sad` state (experimental_phasing phase)
 - autosol runs with `partpdb_file` auto-filled from the MR output
   (`picard_<cycle>.1.pdb`, or `PHASER.1.pdb`)

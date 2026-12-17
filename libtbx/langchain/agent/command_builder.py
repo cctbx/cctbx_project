@@ -790,7 +790,6 @@ class CommandBuilder:
     self._selection_details = {}
     self._prerequisite_program = None
     self._prerequisite_reason = None
-    self._list_slots = set()
     self.left_out_notes = []
 
     # Build basename lookup for _file_is_available() — enables server
@@ -2654,12 +2653,13 @@ class CommandBuilder:
       # "macro_cycles" map to the same key)
       directive_keys_set = set()
 
-      # Program-specific settings first, then default.  For picard, the
-      # Phaser settings it can take come next: routing replaced Phaser
-      # by picard, and the user's settings were made for Phaser.
+      # Program-specific settings first, then default.  picard has no
+      # settings of its own in directives: it takes the Phaser settings
+      # it can (routing replaced Phaser by picard, and the settings
+      # were made for Phaser).
       settings_keys = [program, "default"]
       if program == "phenix.voyager.picard":
-        settings_keys = [program, "phenix.phaser", "default"]
+        settings_keys = ["phenix.phaser", "default"]
       for settings_key in settings_keys:
         settings = prog_settings.get(
           settings_key, {})

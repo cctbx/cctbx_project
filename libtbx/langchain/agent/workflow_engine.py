@@ -2018,6 +2018,8 @@ class WorkflowEngine:
         for prog_name in program_settings.keys():
             if prog_name == "default":
                 continue  # Skip default settings
+            if prog_name == "phenix.voyager.picard":
+                continue  # picard has no settings of its own
             if prog_name not in result:
                 # Don't re-add run_once programs that have already completed
                 if self._is_program_already_done(prog_name, context):
@@ -3069,7 +3071,7 @@ class WorkflowEngine:
         # reason about it (and so that it appears in the session log).
         if (program == "phenix.autobuild" and
                 experiment_type == "xray" and
-                not context.get("phaser_done") and
+                not _mr_done(context) and
                 not context.get("autosol_done") and
                 not context.get("has_placed_model_from_history")):
             reasons.append(

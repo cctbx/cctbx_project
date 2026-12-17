@@ -2846,6 +2846,14 @@ def validate_directives(directives, log=None):
                 if not isinstance(settings, dict):
                     continue
 
+                # picard has no settings of its own in directives: it
+                # takes those given for phenix.phaser
+                # (command_builder._build_strategy)
+                if prog == "phenix.voyager.picard":
+                    _log("DIRECTIVES: Ignoring settings for %s (it takes "
+                         "the settings given for phenix.phaser)" % prog)
+                    continue
+
                 # v118.B2: Heal/drop namespaced PHIL keys BEFORE
                 # type-validation.  Translates known near-misses
                 # (e.g. data_manager.r_free_flags.generate ->

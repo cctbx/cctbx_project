@@ -637,7 +637,6 @@ phenix.voyager.picard:
   description: "Molecular replacement with Voyager (phasertng picard): places one or more search models, finds copies, tNCS and space group"
   category: model_building
   experiment_types: [xray]
-  multi_ensemble: true  # all search models are passed; picard chooses
   # Rollback switch for MR routing (agent/mr_routing.py): false routes every
   # client to phenix.phaser.  picard stays registered, so sessions that
   # already ran it still load and continue.

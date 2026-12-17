@@ -501,6 +501,21 @@ def test_pipeline_no_second_mr_after_picard():
     assert_in("picard_2.1.pdb", state["command"])
 
 
+def test_autobuild_explanation_after_either_mr():
+  """The reason given for AutoBuild not being offered ("requires a
+  phased MTZ ... run phenix.phaser or phenix.autosol first") is not
+  given once MR has run, with Phaser or with picard."""
+  from agent.workflow_engine import WorkflowEngine
+  engine = WorkflowEngine()
+  phrase = "requires a phased MTZ"
+  text = engine.explain_unavailable_program("xray", "phenix.autobuild", {})
+  assert_in(phrase, text or "")
+  for done in ("phaser_done", "picard_done", "mr_done"):
+    text = engine.explain_unavailable_program(
+      "xray", "phenix.autobuild", {done: True})
+    assert_not_in(phrase, text or "", done)
+
+
 def test_pipeline_no_second_mr_by_injection():
   """An explicit request for the other MR program after a successful MR
   is not offered."""
@@ -616,55 +631,97 @@ def test_mr_sad_with_a_refined_model_and_phaser_asked_for():
     assert_in("refine_001_001.pdb", state["command"])
 
 
-def test_user_phaser_setting_ahead_of_a_plan_picard_setting():
-  """A plan stage gives its strategy to every program of the stage, so
-  to Phaser and to picard.  The user's Phaser setting replaces both:
-  the picard command has the user's labels, as the Phaser command has
-  for an old client.  A setting the user gave for picard itself stays,
-  and plan settings the user did not give stay."""
-  from knowledge.plan_schema import merge_directives
+def test_picard_has_no_settings_of_its_own_in_directives():
+  """Settings in directives are given for Phaser; picard takes those it
+  can.  Settings under picard's own name are dropped when directives
+  are validated (as on master, where picard was no program), are not
+  written from a plan stage's strategy, are not read by the command
+  builder and bring no program into the workflow."""
+  from agent.directive_extractor import validate_directives
   from agent.command_builder import CommandBuilder, CommandContext
   from agent.workflow_state import _categorize_files
-  def plan():
-    stage = {"obs_labels": "PLAN,SIGPLAN", "sg_alternative": "all"}
-    return {"program_settings": {PHASER: dict(stage),
-                                 PICARD: dict(stage)}}
-  user = {"program_settings": {PHASER: {"obs_labels": "USER,SIGUSER"}}}
-  merged, warnings = merge_directives(plan(), user)
-  ps = merged["program_settings"]
-  assert_equal(ps[PHASER]["obs_labels"], "USER,SIGUSER")
-  assert_not_in("obs_labels", ps[PICARD])
-  assert_equal(ps[PICARD]["sg_alternative"], "all")
+  from knowledge.plan_schema import StageDef, StructurePlan
+  # validation
+  logged = []
+  d = validate_directives(
+    {"program_settings": {PICARD: {"obs_labels": "MINE,SIGMINE"},
+                          PHASER: {"obs_labels": "USER,SIGUSER"}}},
+    log=logged.append)
+  assert_equal(d, {"program_settings": {
+    PHASER: {"obs_labels": "USER,SIGUSER"}}})
+  assert_true(any("Ignoring settings for %s" % PICARD in line
+                  for line in logged), logged)
+  for name in (PICARD, "picard", "voyager.picard"):
+    for settings in ({"nproc": 8}, {"resolution": 2.5},
+                     {"phasertng.threads.number": 2}):
+      assert_equal(validate_directives(
+        {"program_settings": {name: dict(settings)}}), {}, (name, settings))
+  # the program name stays valid everywhere else
+  d = validate_directives({
+    "program_settings": {PICARD: {"nproc": 8}},
+    "workflow_preferences": {"prefer_programs": [PICARD]}})
+  assert_equal(d, {"workflow_preferences": {"prefer_programs": [PICARD]}})
+  # a plan stage's strategy is written for Phaser, not for picard
+  for stage_directives in ({}, {"program_settings": {
+      PICARD: {"nproc": 2}, PHASER: {"nproc": 4}}}):
+    plan = StructurePlan(stages=[StageDef(
+      "molecular_replacement", programs=[PHASER, PICARD],
+      strategy={"obs_labels": "PLAN,SIGPLAN"},
+      directives=stage_directives)])
+    ps = plan.to_directives()["program_settings"]
+    assert_equal(sorted(ps), [PHASER])
+    assert_equal(ps[PHASER]["obs_labels"], "PLAN,SIGPLAN")
+  plan = StructurePlan(stages=[StageDef(
+    "molecular_replacement", programs=[PICARD],
+    strategy={"obs_labels": "PLAN,SIGPLAN"})])
+  assert_not_in("program_settings", plan.to_directives())
+  # the builder reads Phaser's settings for picard, and none under
+  # picard's name
   d = plain_tmpdir()
   try:
     files = [_write(d, "beta_blip.mtz"), _write(d, "beta_processed.pdb")]
-    for program, caps in ((PICARD, ["voyager_mr"]), (PHASER, [])):
+
+    def command_for(program, settings, caps):
       context = CommandContext(
         cycle_number=1, experiment_type="xray", resolution=3.0,
-        categorized_files=_categorize_files(files), directives=merged,
+        categorized_files=_categorize_files(files),
+        directives={"program_settings": settings},
         client_capabilities=caps, log=lambda msg: None)
-      command = CommandBuilder().build(program, list(files), context)
+      return CommandBuilder().build(program, list(files), context)
+    both = {PICARD: {"obs_labels": "MINE,SIGMINE"},
+            PHASER: {"obs_labels": "USER,SIGUSER"}}
+    for program, caps in ((PICARD, ["voyager_mr"]), (PHASER, [])):
+      command = command_for(program, both, caps)
       assert_in("USER,SIGUSER", command, (program, command))
-      assert_not_in("PLAN,SIGPLAN", command, (program, command))
+      assert_not_in("MINE,SIGMINE", command, (program, command))
+    command = command_for(
+      PICARD, {PICARD: {"obs_labels": "MINE,SIGMINE"}}, ["voyager_mr"])
+    assert_true(command.startswith("phenix.voyager.picard "), command)
+    assert_not_in("labin", command)
   finally:
     shutil.rmtree(d)
-  # the user's own picard setting is kept, and so is the plan's when
-  # the user gave no Phaser setting of that name
-  user = {"program_settings": {
-    PHASER: {"obs_labels": "USER,SIGUSER"},
-    PICARD: {"obs_labels": "MINE,SIGMINE"}}}
-  merged, warnings = merge_directives(plan(), user)
-  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
-               "MINE,SIGMINE")
-  user = {"program_settings": {PHASER: {"copies": 2}}}
-  merged, warnings = merge_directives(plan(), user)
-  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
-               "PLAN,SIGPLAN")
-  # no plan settings for picard, or none from the user: nothing to do
-  merged, warnings = merge_directives(
-    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"}}},
-    {"program_settings": {PHASER: {"obs_labels": "USER,SIGUSER"}}})
-  assert_not_in(PICARD, merged["program_settings"])
+  # settings under picard's name that reach the workflow unvalidated
+  # bring no MR program back after MR is done: a client without the
+  # capability goes on to refinement, as on master
+  hist = [{"cycle_number": 2, "program": PHASER,
+           "command": "phenix.phaser beta_blip.mtz beta_processed.pdb",
+           "result": "SUCCESS: done"}]
+  unvalidated = {"program_settings": {PICARD: {"obs_labels": "FP,SIGFP"}}}
+  for si in ({}, CAPABLE):
+    state, valid = _run_pipeline(
+      si, user_advice="use Phaser", history=hist, extra=("PHASER.1.pdb",),
+      directives=unvalidated)
+    assert_not_in(PICARD, valid, si)
+    assert_not_in(PHASER, valid, si)
+    assert_true(state["command"].startswith("phenix.refine "),
+                (si, state.get("command")))
+  # before MR they change nothing either
+  for si, expected in (({}, "phenix.phaser "),
+                       (CAPABLE, "phenix.voyager.picard ")):
+    state, valid = _run_pipeline(si, directives=unvalidated)
+    assert_true(state["command"].startswith(expected),
+                (si, state.get("command")))
+    assert_not_in("FP,SIGFP", state["command"])
 
 
 def test_picard_mr_advice_keyword():
@@ -1110,8 +1167,7 @@ def test_labels_written_for_phaser_reach_picard():
                {"obs_labels": None, "nproc": None})
   from knowledge.plan_schema import merge_directives as _merge
   merged, warnings = _merge(
-    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"},
-                          PICARD: {"obs_labels": "PLAN,SIGPLAN"}}},
+    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"}}},
     {"program_settings": {PHASER: {"obs_labels": None}}})
   state, valid = _run_pipeline(cap, directives=merged)
   assert_not_in("PLAN,SIGPLAN", state["command"])
@@ -1124,14 +1180,6 @@ def test_labels_written_for_phaser_reach_picard():
     state, valid = _run_pipeline(cap, directives={"program_settings": {
       PHASER: {"obs_labels": own}}})
     assert_in("phasertng.labin.labels=%s " % own, state["command"] + " ")
-  # and through directive validation, which moves a picard setting to
-  # Phaser's
-  from agent.directive_extractor import validate_directives
-  d = validate_directives({"program_settings": {
-    PICARD: {"obs_labels": "I[obs],SIGI[obs]"}}})
-  state, valid = _run_pipeline(cap, directives=d)
-  assert_in("phasertng.labin.labels=I[obs],SIGI[obs] ",
-            state["command"] + " ")
   # brackets and colons under the other name too
   assert_equal(f({"labels": ["I[obs]", "SIGI[obs]"]}),
                {"obs_labels": "I[obs],SIGI[obs]"})
@@ -1149,43 +1197,15 @@ def test_labels_written_for_phaser_reach_picard():
   assert_true(state["command"].startswith("phenix.voyager.picard "),
               state["command"])
   assert_not_in("labin", state["command"])
-  # the user's own picard setting is ahead of both
-  state, valid = _run_pipeline(cap, directives={"program_settings": {
-    PHASER: {"labels": "A,SIGA"}, PICARD: {"obs_labels": "C,SIGC"}}})
-  assert_in("phasertng.labin.labels=C,SIGC", state["command"])
-  assert_not_in("A,SIGA", state["command"])
-  # a plan stage's labels for picard give way to the user's "labels"
+  # a plan stage's labels and the user's of the same name: the user's
   from knowledge.plan_schema import merge_directives
   merged, warnings = merge_directives(
-    {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"},
-                          PICARD: {"obs_labels": "PLAN,SIGPLAN"}}},
-    directives)
-  assert_equal(merged["program_settings"][PICARD]["obs_labels"],
-               "IOBS,SIGIOBS")
-  state, valid = _run_pipeline(cap, directives=merged)
-  assert_in("phasertng.labin.labels=IOBS,SIGIOBS", state["command"])
-  assert_not_in("PLAN,SIGPLAN", state["command"])
-  # also when the plan has labels for Phaser only
-  merged, warnings = merge_directives(
     {"program_settings": {PHASER: {"obs_labels": "PLAN,SIGPLAN"}}},
-    directives)
+    {"program_settings": {PHASER: {"obs_labels": "IOBS,SIGIOBS"}}})
+  assert_not_in(PICARD, merged["program_settings"])
   state, valid = _run_pipeline(cap, directives=merged)
   assert_in("phasertng.labin.labels=IOBS,SIGIOBS", state["command"])
   assert_not_in("PLAN,SIGPLAN", state["command"])
-  # the plan's Phaser settings are merged as before
-  assert_equal(merged["program_settings"][PHASER],
-               {"obs_labels": "PLAN,SIGPLAN", "labels": "IOBS,SIGIOBS"})
-  # a plan's picard setting of any name the user gave for Phaser is
-  # removed (here a full PHIL name)
-  merged, warnings = merge_directives(
-    {"program_settings": {PICARD: {"phasertng.threads.number": 2,
-                                   "sg_alternative": "all"}}},
-    {"program_settings": {PHASER: {"phasertng.threads.number": 8}}})
-  assert_equal(merged["program_settings"][PICARD], {"sg_alternative": "all"})
-  # no plan value for the labels: nothing is added for picard
-  merged, warnings = merge_directives(
-    {"program_settings": {PHASER: {"component_copies": 1}}}, directives)
-  assert_not_in(PICARD, merged["program_settings"])
 
 
 def test_after_program_satisfied_by_either_mr():
@@ -1241,9 +1261,8 @@ def test_skip_extraction_names():
 
 
 def test_picard_directives_are_valid():
-  """picard by its full name in no skip list; picard program_settings,
-  after_program and grounding now that phenix.voyager.picard is a valid
-  directive name."""
+  """picard by its full name in no skip list; after_program and
+  grounding now that phenix.voyager.picard is a valid directive name."""
   from agent.directive_extractor import extract_directives_simple
   from agent.directive_extractor import validate_directives
   from agent.directive_extractor import _program_name_variants
@@ -1252,30 +1271,8 @@ def test_picard_directives_are_valid():
     d = extract_directives_simple(advice)
     skip = (d.get("workflow_preferences") or {}).get("skip_programs") or []
     assert_equal(skip, [], advice)
-  # settings given for picard stay under picard's name: picard gets
-  # those it takes, by a short or a full name, and runs without one it
-  # does not take; they do not reach Phaser (on master they were
-  # dropped, picard being no program) and are no request for Phaser
-  given = {"program_settings": {PICARD: {
-    "component_copies": 4, "obs_labels": "FB,SIGFB", "nproc": 8}}}
-  d = validate_directives(given)
-  assert_equal(d, given)
-  assert_equal(validate_directives(d), d)
-  state, valid = _run_pipeline(CAPABLE, directives=d)
-  assert_true(state["command"].startswith("phenix.voyager.picard "),
-              state["command"])
-  assert_in("phasertng.labin.labels=FB,SIGFB", state["command"])
-  assert_not_in("copies", state["command"])
-  state, valid = _run_pipeline({}, directives=d)
-  assert_true(state["command"].startswith("phenix.phaser "), state["command"])
-  assert_not_in("FB,SIGFB", state["command"])
-  assert_not_in("copies", state["command"])
-  for key, value in (("phasertng.labin.labels", "FSET,SIGFSET"),
-                     ("phasertng.threads.number", 2)):
-    d = validate_directives({"program_settings": {PICARD: {key: value}}})
-    assert_equal(d["program_settings"], {PICARD: {key: value}})
-    state, valid = _run_pipeline(CAPABLE, directives=d)
-    assert_in("%s=%s" % (key, value), state["command"])
+  # (settings given for picard are dropped:
+  # test_picard_has_no_settings_of_its_own_in_directives)
   # stop after picard with later work asked for: the stop is cleared,
   # as for Phaser
   for prog in (PHASER, PICARD):
@@ -3640,38 +3637,6 @@ def test_picard_results_the_client_records():
   assert_true(h.get("picard_done") and _mr_done(h), h)
 
 
-def test_picard_setting_ahead_of_a_phaser_setting_in_the_builder():
-  """Directives given to the builder with a setting for picard and one
-  of the same name for Phaser (not combined by merge_directives, which
-  puts a user's Phaser setting ahead of a plan's picard setting): the
-  builder uses the one for picard, and the one for Phaser without it."""
-  from agent.command_builder import CommandBuilder, CommandContext
-  from agent.workflow_state import _categorize_files
-  d = plain_tmpdir()
-  try:
-    files = [_write(d, "beta_blip.mtz"), _write(d, "beta_processed.pdb")]
-
-    def command_for(settings):
-      context = CommandContext(
-        cycle_number=1, experiment_type="xray", resolution=3.0,
-        categorized_files=_categorize_files(files),
-        directives={"program_settings": settings},
-        client_capabilities=["voyager_mr"], log=lambda msg: None)
-      return CommandBuilder().build(PICARD, list(files), context)
-    for settings in (
-        {PICARD: {"obs_labels": "MINE,SIGMINE"},
-         PHASER: {"obs_labels": "USER,SIGUSER"}},
-        {PHASER: {"labels": "USER,SIGUSER"},
-         PICARD: {"obs_labels": "MINE,SIGMINE"}}):
-      command = command_for(settings)
-      assert_in("phasertng.labin.labels=MINE,SIGMINE", command)
-      assert_not_in("USER,SIGUSER", command)
-    command = command_for({PHASER: {"labels": "USER,SIGUSER"}})
-    assert_in("phasertng.labin.labels=USER,SIGUSER", command)
-  finally:
-    shutil.rmtree(d)
-
-
 def test_command_after_picard_has_the_data_written_with_its_model():
   """The command for picard's model has the data file picard wrote with
   it whatever the name of the user's data file (one named
@@ -3942,29 +3907,24 @@ def test_rewritten_data_rule_keeps_a_file_of_a_category_ranked_ahead():
 
 
 def test_named_picard_is_kept_with_settings_it_does_not_take():
-  """A user who names picard and gives it a setting it does not take
-  (resolution, ncopies) gets picard without the setting, not Phaser.
-  The settings are moved under phenix.phaser by validate_directives;
-  that is not a request for Phaser when picard was named."""
+  """A Phaser setting picard does not take (resolution, ncopies) asks
+  for Phaser when no MR program is named.  A user who names picard
+  (explicit program, or prefer_programs without Phaser) gets picard
+  without the setting."""
   from agent.directive_extractor import validate_directives
-  for settings in ({"resolution": 2.5}, {"ncopies": 2},
-                   {"obs_labels": "F,SIGF"}):
+  for settings in ({"resolution": 2.5}, {"ncopies": 2}):
     d = validate_directives(
-      {"program_settings": {PICARD: dict(settings)}})
+      {"program_settings": {PHASER: dict(settings)}})
+    assert_equal(d["program_settings"], {PHASER: settings})
+    assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)
     for named in (dict(explicit_program=PICARD),
                   dict(directives=dict(d, workflow_preferences={
                     "prefer_programs": [PICARD]}))):
       info = dict(CAPABLE, directives=d)
       info.update(named)
       assert_equal(mr_routing.mr_program(info), PICARD, str(info))
-  # settings under picard's name are such a naming; the same setting
-  # under Phaser's name asks for Phaser, as before
-  d = validate_directives({"program_settings": {PICARD: {"ncopies": 2}}})
-  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
-  d = validate_directives({"program_settings": {PHASER: {"ncopies": 2}}})
-  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)
   # through PERCEIVE and BUILD: picard's command, without the setting
-  d = validate_directives({"program_settings": {PICARD: {"ncopies": 2}},
+  d = validate_directives({"program_settings": {PHASER: {"ncopies": 2}},
                            "workflow_preferences": {
                              "prefer_programs": [PICARD]}})
   state, valid = _run_pipeline(CAPABLE, user_advice="Solve with picard",
@@ -4096,36 +4056,6 @@ def test_a_plan_naming_both_mr_programs_is_no_choice():
   merged, warnings = merge_directives(plan_to_directives(plan), {})
   assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=merged)),
                PICARD)
-
-
-def test_a_picard_setting_picard_does_not_take():
-  """A setting given for picard that it does not take stays under
-  picard's name and is no request for Phaser: picard runs without it,
-  and the user's prefer_programs is not touched (a plan stage's
-  preference is kept in the merge).  Given for Phaser, the setting asks
-  for Phaser unless picard is the explicit program."""
-  from agent.directive_extractor import validate_directives
-  from knowledge.plan_schema import merge_directives
-  given = {"program_settings": {PICARD: {"resolution": 2.5}}}
-  d = validate_directives(given)
-  assert_equal(d, given)
-  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PICARD)
-  state, valid = _run_pipeline(CAPABLE, directives=d)
-  assert_true(state["command"].startswith("phenix.voyager.picard "),
-              state["command"])
-  assert_not_in("2.5", state["command"])
-  state, valid = _run_pipeline({}, directives=d)
-  assert_true(state["command"].startswith("phenix.phaser "),
-              state["command"])
-  merged, warnings = merge_directives(
-    {"workflow_preferences": {"prefer_programs": ["phenix.refine"]}}, d)
-  assert_equal(merged["workflow_preferences"]["prefer_programs"],
-               ["phenix.refine"])
-  # the same setting given for Phaser asks for Phaser
-  d = validate_directives({"program_settings": {PHASER: {"resolution": 2.5}}})
-  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)), PHASER)
-  assert_equal(mr_routing.mr_program(dict(
-    CAPABLE, directives=d, explicit_program=PICARD)), PICARD)
 
 
 def test_capability_is_read_from_a_list():

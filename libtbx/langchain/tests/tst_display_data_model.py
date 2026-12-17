@@ -102,6 +102,18 @@ def test_extract_key_metric_phaser():
   print("  PASS: test_extract_key_metric_phaser")
 
 
+def test_extract_key_metric_picard():
+  name, val = _extract_key_metric(
+    "phenix.voyager.picard", {"tfz": 12.5, "picard_r_factor": 41.8})
+  assert_equal(name, "TFZ")
+  assert_equal(val, 12.5)
+  name, val = _extract_key_metric(
+    "phenix.voyager.picard", {"picard_r_factor": 41.8, "r_free": 0.3})
+  assert_equal(name, "R (%)")
+  assert_equal(val, 41.8)
+  print("  PASS: test_extract_key_metric_picard")
+
+
 def test_extract_key_metric_autosol():
   name, val = _extract_key_metric(
     "phenix.autosol", {"fom": 0.42, "bayes_cc": 54.2})
@@ -755,6 +767,7 @@ def run_tests():
   test_extract_key_metric_refine()
   test_extract_key_metric_rsr()
   test_extract_key_metric_phaser()
+  test_extract_key_metric_picard()
   test_extract_key_metric_autosol()
   test_extract_key_metric_ligandfit()
   test_extract_key_metric_no_metrics()

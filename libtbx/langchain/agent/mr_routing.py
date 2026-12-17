@@ -27,7 +27,9 @@ programs (a plan's MR stage does) is no choice between them.  No advice
 text is read here: the choice comes from the client's explicit program
 and from the directives.
 The Phaser settings picard can take are passed to picard
-(command_builder, directive program_settings).
+(command_builder, directive program_settings).  picard has no settings
+of its own in directives: those given under its name are dropped
+(directive_extractor.validate_directives).
 
 A skip of Phaser (skip_programs) skips MR, as before picard, unless
 picard is the explicit program or is in prefer_programs without Phaser
