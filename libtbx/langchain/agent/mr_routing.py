@@ -18,7 +18,8 @@ Picard is eligible only when all of these hold:
 When picard is eligible, Phaser is still used if the user asked for it
 (explicit_program, which the client sets, or prefer_programs without
 picard), told the agent to skip picard (skip_programs), or gave a Phaser
-setting picard cannot take (directives program_settings["phenix.phaser"]
+setting picard cannot take (directives program_settings["phenix.phaser"],
+or program_settings["default"] where Phaser takes the setting,
 with a key other than those in picard_carries(), picard's strategy_flags
 in programs.yaml, or a name for one of them, picard_setting_name()),
 unless the user named picard (explicit_program or prefer_programs): then
@@ -240,11 +241,25 @@ def _program_lists(directives):
 
 
 def _phaser_settings(directives):
+  """
+  The settings in the directives that are for Phaser.
+
+  Those under Phaser's name, and those under "default" (for every
+  program) that Phaser takes (its strategy_flags in programs.yaml:
+  the command builder gives Phaser these too).
+  """
   ps = (directives or {}).get("program_settings") or {}
   if not isinstance(ps, dict):
     return {}
-  s = ps.get(PHASER) or {}
-  return s if isinstance(s, dict) else {}
+  settings = {}
+  default = ps.get("default")
+  if isinstance(default, dict):
+    flags = program_flags(PHASER)
+    settings.update((k, v) for k, v in default.items() if k in flags)
+  s = ps.get(PHASER)
+  if isinstance(s, dict):
+    settings.update(s)
+  return settings
 
 
 def phaser_requested(info):

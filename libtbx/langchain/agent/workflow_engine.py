@@ -1230,7 +1230,7 @@ class WorkflowEngine:
         # route directly to MR instead of probing placement.
         if context.get("force_mr") and not _mr_done(context):
             return self._make_step_result(steps, "molecular_replacement",
-                "MR-SAD: model needs placement by phaser first")
+                "MR-SAD: model needs placement by MR first")
 
         # ── Tier 3: probe not yet run, placement ambiguous → run it ──────────
         if context.get("placement_uncertain"):
@@ -3051,7 +3051,7 @@ class WorkflowEngine:
             elif (context.get("has_search_model") and
                   (context.get("has_anomalous") or context.get("use_mr_sad")) and
                   not _mr_done(context)):
-                reasons.append("MR-SAD: phaser must place model before autosol runs")
+                reasons.append("MR-SAD: MR must place model before autosol runs")
             elif (context.get("has_sequence") and
                   context.get("has_model_for_mr") and
                   not context.get("predict_full_done") and

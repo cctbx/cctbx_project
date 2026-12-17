@@ -6020,7 +6020,7 @@ python tests/run_all_tests.py --pattern "plan"
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |
 | tst_thinking_defense | 55 | Source code contracts |
-| tst_display_data_model | 41 | DDM properties, HTML report generation |
+| tst_display_data_model | 42 | DDM properties, HTML report generation |
 | tst_scenario_tracer | 57 | End-to-end scenario testing (see below) |
 
 **Scenario tracer** (`tests/tst_scenario_tracer.py`):

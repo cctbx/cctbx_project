@@ -65,8 +65,10 @@ client gets Phaser and one sequence file, as before.
 - A sequence file that a list slot cannot take (a path with a character
   other than letters, digits and `_ . / \ : -`, such as a space, a
   quote, "+", "(", "," or "="; on a POSIX server also a ":" or a "\"
-  before the file's name, and a folder named like a model or data
-  file; `command_builder.read_whole_from_command`)
+  before the file's name, and, for a file whose extension the graph's
+  validation does not know (`.dat`), a folder named like a model or
+  data file, which that validation then reads as the file;
+  `command_builder.read_whole_from_command`)
   is named in the response's warnings, which the client
   prints (`command_builder.left_out_notes`,
   `graph_nodes._with_builder_notes`).  The file chosen first is passed
@@ -282,7 +284,8 @@ No solution is a failed step.
 - `prefer_programs` that names both MR programs is no choice between
   them.  A plan's MR stage lists both, and the client merges the list
   into the directives in expert mode; a request for Phaser (as the
-  explicit program, or as a Phaser setting picard does not take) is
+  explicit program, or as a Phaser setting picard does not take, under
+  Phaser's name or, where Phaser takes it, under "default") is
   still read.
 - The server reads no advice text for the choice.  The rule-based
   reading of advice (`extract_directives_simple`, `intent_classifier`)

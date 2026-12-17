@@ -1073,7 +1073,7 @@ phenix.autosol:
       partial_model:
         extensions: [.pdb]
         flag: "partpdb_file="
-        description: "Placed model from MR for MR-SAD (run phaser first)"
+        description: "Placed model from MR for MR-SAD (run MR first)"
 
   # Input priorities:
   # - data_mtz: AutoSol needs ORIGINAL data with anomalous signal, NOT phaser output

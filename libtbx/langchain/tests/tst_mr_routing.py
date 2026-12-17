@@ -3937,6 +3937,31 @@ def test_named_picard_is_kept_with_settings_it_does_not_take():
       info = dict(CAPABLE, directives=d)
       info.update(named)
       assert_equal(mr_routing.mr_program(info), PICARD, str(info))
+  # a setting for every program ("default") that Phaser takes and
+  # picard does not asks for Phaser too: the builder gives it to
+  # Phaser, as before; one Phaser does not take, or one picard takes,
+  # does not
+  for key, value, expected in (("component_copies", 2, PHASER),
+                               ("output_root", "MYSEARCH", PHASER),
+                               ("resolution", 2.5, PICARD),
+                               ("nproc", 4, PICARD),
+                               ("obs_labels", "F,SIGF", PICARD)):
+    d = validate_directives({"program_settings": {"default": {key: value}}})
+    assert_equal(mr_routing.mr_program(dict(CAPABLE, directives=d)),
+                 expected, key)
+  d = validate_directives({"program_settings": {
+    "default": {"component_copies": 2}}})
+  state, valid = _run_pipeline(CAPABLE, directives=d)
+  assert_true(state["command"].startswith("phenix.phaser "),
+              state["command"])
+  assert_in("phaser.search_copies=2", state["command"])
+  state, valid = _run_pipeline(dict(CAPABLE, explicit_program=PICARD),
+                               directives=d)
+  assert_true(state["command"].startswith("phenix.voyager.picard "),
+              state["command"])
+  # (a value that is no settings is passed over)
+  assert_equal(mr_routing.mr_program(dict(CAPABLE, directives={
+    "program_settings": {"default": 3, PHASER: None}})), PICARD)
   # through PERCEIVE and BUILD: picard's command, without the setting
   d = validate_directives({"program_settings": {PHASER: {"ncopies": 2}},
                            "workflow_preferences": {
