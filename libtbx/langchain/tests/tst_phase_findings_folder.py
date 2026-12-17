@@ -41,9 +41,12 @@ def _tracked_by_git():
   """True if git tracks this test file: these sources are then a git
   checkout (a .git folder above an installed copy does not make one)."""
   from libtbx import easy_run
-  done = easy_run.fully_buffered(
-    ["git", "ls-files", "--error-unmatch", os.path.basename(__file__)],
-    cwd=TESTS_DIR)
+  try:
+    done = easy_run.fully_buffered(
+      ["git", "ls-files", "--error-unmatch", os.path.basename(__file__)],
+      cwd=TESTS_DIR, use_shell_in_subprocess=False)
+  except OSError:  # no git program
+    return False
   return done.return_code == 0
 
 
@@ -53,7 +56,8 @@ def _run(arguments, cwd):
   from libtbx import easy_run
   print("  " + " ".join(arguments))
   done = easy_run.fully_buffered(
-    arguments, cwd=cwd, join_stdout_stderr=True)
+    arguments, cwd=cwd, join_stdout_stderr=True,
+    use_shell_in_subprocess=False)
   return done.return_code, "\n".join(done.stdout_lines[-40:])
 
 
