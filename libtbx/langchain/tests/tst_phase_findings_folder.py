@@ -13,7 +13,6 @@ import glob
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -41,20 +40,21 @@ def _source_findings_state():
 def _tracked_by_git():
   """True if git tracks this test file: these sources are then a git
   checkout (a .git folder above an installed copy does not make one)."""
-  try:
-    done = subprocess.run(
-      ["git", "ls-files", "--error-unmatch", os.path.basename(__file__)],
-      cwd=TESTS_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-  except OSError:
-    return False
-  return done.returncode == 0
+  from libtbx import easy_run
+  done = easy_run.fully_buffered(
+    ["git", "ls-files", "--error-unmatch", os.path.basename(__file__)],
+    cwd=TESTS_DIR)
+  return done.return_code == 0
 
 
 def _run(arguments, cwd):
+  """Run a command in the folder cwd; return its exit status and the
+  last lines of its output."""
+  from libtbx import easy_run
   print("  " + " ".join(arguments))
-  done = subprocess.run(
-    arguments, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-  return done.returncode, done.stdout.decode("utf-8", "replace")[-2000:]
+  done = easy_run.fully_buffered(
+    arguments, cwd=cwd, join_stdout_stderr=True)
+  return done.return_code, "\n".join(done.stdout_lines[-40:])
 
 
 def test_findings_folder_is_named_when_writing():
@@ -122,13 +122,15 @@ def test_folder_is_the_one_current_when_writing():
   first = tempfile.mkdtemp(prefix="tst_phase_findings_a_")
   second = tempfile.mkdtemp(prefix="tst_phase_findings_b_")
   try:
-    code = (
-      "import os, sys\n"
-      "sys.path.insert(0, %r)\n"
-      "import tests.tst_phase0_static_audit as m\n"
-      "os.chdir(%r)\n"
-      "m.run_all_tests()\n" % (LANGCHAIN_DIR, second))
-    result = _run([sys.executable, "-c", code], first)
+    script = os.path.join(first, "import_then_change_folder.py")
+    with open(script, "w", encoding="utf-8") as f:
+      f.write(
+        "import os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import tests.tst_phase0_static_audit as m\n"
+        "os.chdir(%r)\n"
+        "m.run_all_tests()\n" % (LANGCHAIN_DIR, second))
+    result = _run([sys.executable, script], first)
     assert result[0] == 0, result
     assert os.path.isfile(os.path.join(
       second, "findings", "phase_0_static_audit.yaml")), result
