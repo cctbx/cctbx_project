@@ -1,6 +1,7 @@
 #include <cctbx/boost_python/flex_fwd.h>
 
 #include <boost/python/class.hpp>
+#include <boost/python/def.hpp>
 #include <boost/python/args.hpp>
 #include <boost/python/return_value_policy.hpp>
 #include <boost/python/return_by_value.hpp>
@@ -41,7 +42,14 @@ namespace {
   void
   wrap_xray_structure_impl()
   {
+    using namespace boost::python;
     xray_structures_simple_extension_wrappers::wrap();
+    def("scatterers_from_atoms", scatterers_from_atoms, (
+      arg("atoms"),
+      arg("sites_frac"),
+      arg("scattering_types"),
+      arg("unit_cell"),
+      arg("unknown_scattering_type_substitute")));
   }
 
 } // namespace <anonymous>

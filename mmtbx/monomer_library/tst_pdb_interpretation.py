@@ -2780,6 +2780,57 @@ UFT const_15        O4    C4    N3    C2     180.000 10.0   2
     params = params.pdb_interpretation,
     log=None).xray_structure()
 
+def exercise_extract_xray_structure_after_unpickling(mon_lib_srv, ener_lib):
+  """
+  extract_xray_structure() of all_chain_proxies after a pickle round trip,
+  where pdb_atoms is a list: the same scatterers as before.
+  """
+  import pickle
+  raw_records = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+ATOM      1  N   GLY A   1       1.000   2.000   3.000  1.00 20.00           N
+ATOM      2  CA  GLY A   1       2.400   2.000   3.000  0.50 20.00           C
+ATOM      3  C   GLY A   1       3.000   3.300   3.000  1.00 20.00           C
+ATOM      4  O   GLY A   1       2.400   4.300   3.000  1.00 20.00           O
+HETATM    5 ZN    ZN B   1      10.000  10.000  10.000  1.00 30.00          ZN2+
+""".splitlines()
+  acp = monomer_library.pdb_interpretation.process(
+    mon_lib_srv=mon_lib_srv,
+    ener_lib=ener_lib,
+    raw_records=raw_records,
+    log=null_out()).all_chain_proxies
+  def scatterers(acp):
+    return [(sc.label, sc.site, sc.u_iso, sc.occupancy, sc.scattering_type)
+      for sc in acp.extract_xray_structure().scatterers()]
+  expected = scatterers(acp)
+  acp = pickle.loads(pickle.dumps(acp))
+  assert isinstance(acp.pdb_atoms, list)
+  assert scatterers(acp) == expected
+  assert expected[-1][-1] == "Zn2+"
+
+def exercise_extract_xray_structure_special_positions(mon_lib_srv, ener_lib):
+  """
+  extract_xray_structure() keeps the site symmetry table of the interpretation,
+  in which an atom with occupancy other than 1 is on a general position: the ZN
+  with occupancy 0.5 next to the origin of P 4 3 2 stays where it is, the
+  one with full occupancy is moved onto its special position.
+  """
+  raw_records = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 4 3 2
+HETATM    1 ZN    ZN A   1       0.010   0.000   0.000  0.50 20.00          ZN
+HETATM    2 ZN    ZN A   2      20.010  20.000   0.000  1.00 20.00          ZN
+""".splitlines()
+  acp = monomer_library.pdb_interpretation.process(
+    mon_lib_srv=mon_lib_srv,
+    ener_lib=ener_lib,
+    raw_records=raw_records,
+    log=null_out()).all_chain_proxies
+  xrs = acp.extract_xray_structure()
+  assert list(xrs.special_position_indices()) == [1]
+  sites = xrs.sites_frac()
+  assert approx_equal(sites[0], (0.00025, 0, 0))
+  assert approx_equal(sites[1], (0.5, 0.5, 0))
+
 def run(args):
   assert len(args) == 0
   mon_lib_srv = monomer_library.server.server()
@@ -2788,6 +2839,8 @@ def run(args):
   exercise_allow_polymer_cross_special_position(mon_lib_srv, ener_lib)
   exercise_bad_custom_bonds(mon_lib_srv, ener_lib)
   exercise_bad_water(mon_lib_srv, ener_lib)
+  exercise_extract_xray_structure_after_unpickling(mon_lib_srv, ener_lib)
+  exercise_extract_xray_structure_special_positions(mon_lib_srv, ener_lib)
   exercise_unk_and_cys(mon_lib_srv, ener_lib)
   exercise_cdl_automatic()
   exercise_flattened_cif_loop()
