@@ -366,6 +366,47 @@ def test_trend_cryoem_target_with_validation():
     print("  PASSED")
 
 
+def test_validation_of_an_earlier_model_does_not_count():
+    """The success stop needs a validation of the latest model: a
+    validation followed by a refinement does not count; one after the
+    last refinement does."""
+    print("Test: validation_of_an_earlier_model_does_not_count")
+
+    xray = [
+        {"cycle": 1, "program": "phenix.refine", "r_free": 0.30},
+        {"cycle": 2, "program": "phenix.molprobity"},
+        {"cycle": 3, "program": "phenix.refine", "r_free": 0.18},
+    ]
+    trend = analyze_metrics_trend(xray, resolution=2.0)
+    assert trend["should_stop"] == False, trend
+    trend = analyze_metrics_trend(
+        xray + [{"cycle": 4, "program": "phenix.molprobity"}],
+        resolution=2.0)
+    assert trend["should_stop"] == True and "SUCCESS" in trend["reason"], \
+        trend
+    # a program that does not change the model after the validation
+    trend = analyze_metrics_trend(
+        xray + [{"cycle": 4, "program": "phenix.model_vs_data"},
+                {"cycle": 5, "program": "phenix.xtriage"}],
+        resolution=2.0)
+    assert trend["should_stop"] == True, trend
+
+    cryoem = [
+        {"cycle": 1, "program": "phenix.mtriage", "resolution": 3.0},
+        {"cycle": 2, "program": "phenix.real_space_refine", "map_cc": 0.72},
+        {"cycle": 3, "program": "phenix.molprobity"},
+        {"cycle": 4, "program": "phenix.real_space_refine", "map_cc": 0.78},
+    ]
+    trend = analyze_metrics_trend(cryoem, experiment_type="cryoem")
+    assert trend["should_stop"] == False, trend
+    trend = analyze_metrics_trend(
+        cryoem + [{"cycle": 5, "program": "phenix.validation_cryoem"}],
+        experiment_type="cryoem")
+    assert trend["should_stop"] == True, trend
+
+    print("  PASSED")
+
+
 def test_dynamic_resolution_target():
     """Test dynamic R-free target based on resolution."""
     print("Test: dynamic_resolution_target")
