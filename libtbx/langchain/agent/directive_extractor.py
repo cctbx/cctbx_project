@@ -2798,12 +2798,13 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
 # The words "space group" (not "space groups": no letter follows) and
 # the symbol after them (group 1).  A '/'
 # only between a digit and one to three of the letters abcdemn (P21/c,
-# P4/mmm, P121/m1); a '/' after a blank, or before a word with other
-# letters or more than three letters, ends the symbol.
+# P4/mmm, P121/m1), also with one blank on each side ("P 21 / c"); a '/'
+# after a blank otherwise, or before a word with other letters or more
+# than three letters, ends the symbol.
 _SPACE_GROUP_TEXT_RE = re.compile(
     r'space[_ ]?group(?![A-Za-z])\s*[=:]?\s*(?:(?:is|of)\s+)?'
-    r'([A-Za-z](?:[A-Za-z0-9 _\-]'
-    r'|(?<=[0-9])/(?=[abcdemn]{1,3}(?![A-Za-z]))){1,20})',
+    r'([A-Za-z](?:(?<=[0-9])(?:/| / )(?=[abcdemn]{1,3}(?![A-Za-z]))'
+    r'|[A-Za-z0-9 _\-]){1,20})',
     re.IGNORECASE)
 
 
@@ -2866,8 +2867,6 @@ _WAVELENGTH_AFTER_NUMBER_PATTERN = (
 _MEASURE_THEN_RESOLUTION_BEFORE_RE = re.compile(
     _NUMBER + r'[ \t]*(?:angstroms?|Å|A)[ \t]*resolution[ \t]+$',
     re.IGNORECASE)
-# An exponent right after a number ("e1" in "0.98e1").
-_EXPONENT_AFTER_NUMBER_RE = re.compile(r'[eE][+-]?[0-9]+')
 # "a", "an" or "any" right before a mention ("do not use a resolution of").
 _ARTICLE_BEFORE_RE = re.compile(r'\b(?:a|an|any)\s+$')
 # Verbs that, after a negator, reject the resolution named next
@@ -2894,16 +2893,6 @@ _RESOLUTION_REJECTED_BEFORE_RE = re.compile(
     r"(?:\bnot|\bcannot|n't|\bnever|\bno|\bwithout)[ \t]+"
     r"(?:%s)[ \t]+(?:(?:a|an|any|the)[ \t]+)?$"
     % "|".join(_RESOLUTION_REJECTING_VERBS))
-
-
-def _whole_number_text(text, match):
-    """Return the number of match (its group 1) with an exponent that
-    follows it directly ("0.98e1" for the 0.98 of "resolution=0.98e1").
-    """
-    exponent = _EXPONENT_AFTER_NUMBER_RE.match(text, match.end(1))
-    if exponent:
-        return match.group(1) + exponent.group(0)
-    return match.group(1)
 
 
 def _wavelength_number_starts(text):
@@ -2955,7 +2944,7 @@ def _resolution_mentions_in_text(text):
         for m in re.finditer(pattern, text, re.IGNORECASE):
             if m.start(1) in wavelength_starts:
                 continue
-            number = _whole_number_text(text, m)
+            number = m.group(1)
             # "resolution is 2x better": a factor, not a resolution
             if _FACTOR_AFTER_NUMBER_RE.match(text, m.end(1)):
                 continue
@@ -4724,7 +4713,10 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
 _RULES_ONLY_RESOLUTION_FLOOR = 1.0
 
 
-def extract_directives_simple(user_advice, log=None, raw_advice=None):
+def extract_directives_simple(
+        user_advice, log=None, raw_advice=None,
+        resolution_wavelength_tolerance=_RESOLUTION_WAVELENGTH_TOLERANCE,
+        wavelength_like_resolution_below=_WAVELENGTH_LIKE_RESOLUTION_BELOW):
     """
     Extract directives using simple pattern matching (no LLM).
 
@@ -4748,6 +4740,10 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
             known to be the user's own text, and such a resolution is
             not kept (as before this argument existed); pass the same
             text as raw_advice where user_advice is the user's own.
+        resolution_wavelength_tolerance,
+        wavelength_like_resolution_below: as for
+            ``validate_directives``, used here for the same decisions
+            and passed on to it.
 
     Returns:
         dict: Extracted directives (limited), passed through
@@ -4828,18 +4824,18 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
     for res in given_resolutions:
         if text_is_the_users:
             in_raw = any(
-                abs(res - raw) < _RESOLUTION_WAVELENGTH_TOLERANCE
+                abs(res - raw) < resolution_wavelength_tolerance
                 for raw in raw_resolutions)
             is_wavelength = any(
-                abs(res - wl) < _RESOLUTION_WAVELENGTH_TOLERANCE
+                abs(res - wl) < resolution_wavelength_tolerance
                 for wl in wavelengths)
             acceptable = 0 < res <= 20 and (in_raw or (
-                res >= _WAVELENGTH_LIKE_RESOLUTION_BELOW
+                res >= wavelength_like_resolution_below
                 and not is_wavelength))
         else:
             acceptable = _RULES_ONLY_RESOLUTION_FLOOR <= res <= 20 and not (
                 wavelength and
-                abs(res - wavelength) < _RESOLUTION_WAVELENGTH_TOLERANCE)
+                abs(res - wavelength) < resolution_wavelength_tolerance)
         if acceptable:
             if "program_settings" not in directives:
                 directives["program_settings"] = {}
@@ -5333,12 +5329,16 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
     # legitimately sets that key via _resolve_after_program when the
     # advice has multiple actions + stop intent, and pre-H14.1
     # validate_directives would have stripped it.
+    tolerances = dict(
+        resolution_wavelength_tolerance=resolution_wavelength_tolerance,
+        wavelength_like_resolution_below=wavelength_like_resolution_below)
     if text_is_the_users:
         directives = validate_directives(directives, log,
                                          user_advice=user_advice,
-                                         raw_advice=raw_advice)
+                                         raw_advice=raw_advice,
+                                         **tolerances)
     else:
-        directives = validate_directives(directives, log)
+        directives = validate_directives(directives, log, **tolerances)
 
     return directives
 

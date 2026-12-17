@@ -629,6 +629,21 @@ def test_ollama_fallbacks_are_given_the_users_text():
     PROCESSED_WITH_WAVELENGTH, raw_advice=RAW_WITH_WAVELENGTH)
   assert "resolution" not in _settings(result).get("default", {}), (
     "got %r" % _settings(result))
+  # the wavelength only in the user's text: the processed text calls it
+  # the resolution, and it is not taken
+  result = de.extract_directives_simple(
+    "Resolution: 1.5418 A\nGoal: solve by MR.",
+    raw_advice=RAW_WITH_WAVELENGTH)
+  assert "resolution" not in _settings(result).get("default", {}), (
+    "wavelength only in the user's text: got %r" % _settings(result))
+  # the two limits are arguments here too, and passed on to the
+  # validator: with 0.9 as the limit, 1.0 is no wavelength-like value
+  for kw, expected in (({}, None),
+                       ({"wavelength_like_resolution_below": 0.9}, 1.0)):
+    result = de.extract_directives_simple(
+      "Resolution: 1.0 A", raw_advice="data to 2 A", **kw)
+    got = _settings(result).get("default", {}).get("resolution")
+    assert got == expected, (kw, _settings(result))
   # the user gives the value as the resolution too: it is taken
   raw = "wavelength 1.5418 A, resolution 1.5418 A"
   result = de.extract_directives_simple(

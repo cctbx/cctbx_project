@@ -1034,6 +1034,10 @@ def test_extract_directives_simple_space_group_with_glide():
             ("Solve in space group P2(1)2(1)2(1).", None),
             ("space group P2(1)/c, resolution 2.0", None),
             ("space group P21/c", "P21/c"),
+            # one blank on each side of the '/'
+            ("Space group: P 21 / c", "P 21 / c"),
+            ("space group C 2 / m", "C 2 / m"),
+            ("space group P1 /add hydrogens", "P1"),
             ("The space group is P 32 2 1.", "P 32 2 1"),
             ("space group P212121 (No. 19)", "P212121"),
             # "space groups": no symbol is read from the plural
