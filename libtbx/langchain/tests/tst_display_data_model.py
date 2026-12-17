@@ -803,7 +803,7 @@ def run_tests():
   test_html_report_cryoem()
   test_html_report_empty()
   print("\nAll display_data_model tests passed "
-        "(41 tests)")
+        "(42 tests)")
 
 
 if __name__ == "__main__":

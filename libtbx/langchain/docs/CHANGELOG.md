@@ -59,7 +59,9 @@ client gets Phaser and one sequence file, as before.
   (`session._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;
   `best_files_tracker.adopt_rewritten_data`), so that the next step
-  does not get picard's model with data in another space group.
+  does not get picard's model with data in another space group.  The
+  command builder's rule (`_keep_rewritten_data_with_model`) holds for
+  the model in a slot of any name (AutoSol's `partial_model` in MR-SAD).
 - A sequence file that a list slot cannot take (a path with a character
   other than letters, digits and `_ . / \ : -`, such as a space, a
   quote, "+", "(", "," or "="; on a POSIX server also a ":" or a "\"
@@ -98,10 +100,12 @@ client gets Phaser and one sequence file, as before.
   (`exclude_program_markers`).
 - When a picard cycle is removed (`session_tools.remove_last_cycles`,
   and `AgentSession.cleanup_failed_cycles`, which the client calls when
-  it starts and which removes a cycle saved without its result), the
+  it starts and which removes every cycle without a successful result,
+  failed or unfinished), the
   R-free lock goes back to the file it replaced (`rfree_mtz_replaced`
   in the cycle record); the start-up cleanup then also rebuilds the
-  best files.  When a later cycle is
+  best files, for every client, after any restart that removes a
+  cycle.  When a later cycle is
   removed and the picard cycle stays, the best files saved by the
   removal (`session_tools.rebuild_best_files`) keep picard's data with
   picard's model when both are among the recorded output files of the
@@ -429,7 +433,8 @@ are the values above.
 
 `tests/tst_mr_routing.py` (cctbx);
 `tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
-`tests/tst_command_builder.py` (several sequence files); edits for the
+`tests/tst_command_builder.py` (several sequence files);
+`tests/tst_display_data_model.py` (picard's key metric); edits for the
 new protocol version, done flag and program in
 `tests/tst_protocol_version.py`, `tests/tst_backward_compat.py`,
 `tests/tst_mtz_phases_session_blocking.py`, `tests/tst_audit_fixes.py`,

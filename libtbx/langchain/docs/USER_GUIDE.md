@@ -25,8 +25,8 @@ approaches:
 **X-ray crystallography — molecular replacement (MR).**
 If you have diffraction data and a similar structure
 (a "search model"), the agent can place your model in
-the unit cell, by default using Voyager picard (Phaser
-with a client that cannot run picard, or when your advice
+the unit cell, by default using Voyager picard with a Phenix client
+that can run it (Phaser with a client that cannot run picard, or when your advice
 names Phaser and not picard, or gives Phaser settings that
 picard does not take),
 refine it, rebuild it, and produce a nearly complete

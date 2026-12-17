@@ -2291,12 +2291,12 @@ class WorkflowEngine:
                     result.remove(_mr)
                     result.insert(0, _mr)
                     modifications.append("Prioritized %s (use_mr_sad: place model first)" % _mr)
-            # Don't run autosol until phaser has placed the model
-            # This applies to ALL phases before experimental_phasing
-            phaser_done = _mr_done(context) if context else False
-            if not phaser_done and "phenix.autosol" in result:
+            # Don't run autosol until MR (phaser or picard) has placed the
+            # model.  This applies to ALL phases before experimental_phasing
+            mr_done = _mr_done(context) if context else False
+            if not mr_done and "phenix.autosol" in result:
                 result.remove("phenix.autosol")
-                modifications.append("Removed phenix.autosol (use_mr_sad: phaser must run first)")
+                modifications.append("Removed phenix.autosol (use_mr_sad: MR must run first)")
 
         # Handle use_experimental_phasing - prioritize autosol over predict_and_build
         if workflow_prefs.get("use_experimental_phasing") and not workflow_prefs.get("use_mr_sad"):

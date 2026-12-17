@@ -3703,6 +3703,20 @@ def test_command_after_picard_has_the_data_written_with_its_model():
                    ["picard_2.1.pdb", "picard_2_data.mtz"], native)
       assert_equal(names(command_for("phenix.model_vs_data", dict(crossed))),
                    ["picard_2.1.pdb", "picard_2_data.mtz"], native)
+      # AutoSol (MR-SAD) holds the model in its partial_model slot: the
+      # data written with the model go with it there too, whatever the
+      # name of the user's data file (the slot's choice within a
+      # category goes by the numbers in the names)
+      for other_name in ("xtal42_data.mtz", "p9_data.mtz"):
+        other = _write(sub, other_name)
+        seq = _write(sub, "seq.fa")
+        command = command_for("phenix.autosol", {}, extra=[other, seq])
+        assert_true(command.startswith("phenix.autosol "), command)
+        assert_in("picard_2_data.mtz", command, other_name)
+        assert_in("picard_2.1.pdb", command, other_name)
+        assert_not_in(other_name, command)
+        os.remove(other)
+        os.remove(seq)
       # observation labels set for the file first chosen are checked
       # against picard's data: one it has is kept, one it lacks is left
       # out with a warning, and none is filled in from the inspection of

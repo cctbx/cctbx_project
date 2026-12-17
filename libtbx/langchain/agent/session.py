@@ -2359,6 +2359,11 @@ class AgentSession:
         Remove failed/incomplete cycles from session.
         Called at session start to clean up previous crashed runs.
 
+        Every cycle without a successful result is removed, failed or
+        unfinished.  When a cycle is removed, an R-free lock that a
+        removed cycle moved is put back on the file it was on, and the
+        best files are rebuilt from the cycles kept.
+
         Returns:
             int: Number of cycles removed
         """

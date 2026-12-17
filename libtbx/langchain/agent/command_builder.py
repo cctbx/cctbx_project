@@ -689,14 +689,17 @@ class CommandBuilder:
     # the files this call takes out of a data slot (build() checks the
     # observation labels, which were set for them)
     self._replaced_by_rewritten_data = []
-    model = files.get("model")
     best = context.best_files or {}
     best_model = self._best_path(best.get("model"))
     best_data = self._best_path(best.get("data_mtz"))
-    if not (model and best_model and best_data) or \
-        isinstance(model, (list, tuple)):
+    if not (best_model and best_data):
       return False
-    if os.path.abspath(str(model)) != os.path.abspath(str(best_model)):
+    # the slot that holds the model has another name for some programs
+    # (AutoSol's partial_model): any slot with one file, the best model
+    best_model_abs = os.path.abspath(str(best_model))
+    if not any(isinstance(chosen, str) and chosen and
+               os.path.abspath(chosen) == best_model_abs
+               for chosen in files.values()):
       return False
     if not rewritten_data_of_model(best_data, best_model):
       return False
