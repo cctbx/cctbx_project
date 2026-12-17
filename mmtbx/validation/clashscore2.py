@@ -13,6 +13,7 @@ from libtbx.utils import Sorry, null_out
 import iotbx.pdb
 import iotbx.cli_parser
 import mmtbx
+import importlib.util
 import os
 import sys
 import six
@@ -171,18 +172,30 @@ def _hierarchy_contains_waters(hierarchy):
   return False
 
 def restraint_objects_with_ccd(model):
-  """For a model that probe2 interprets: its restraint objects plus, for the
-  residues known only from the CCD, the dictionaries reduce2's placement
-  generates (and drops again from the model it returns). They are set on
-  model, which loses its restraints manager. Without RDKit there is no CCD
-  reader: the model's own objects. The reader's message goes to stderr:
-  stdout can be the JSON."""
-  from mmtbx.hydrogens import reduce_hydrogen
-  try:
+  """Add CCD dictionaries to the restraint objects of a model for probe2.
+
+  For the residues known only from the CCD, these are the dictionaries that
+  reduce2's placement generates. They are for placing H and for probe2's bond
+  list in validation, not for refinement, and reduce2 removes them from the
+  model it returns. Without RDKit there is no CCD reader, and nothing is added.
+  The reader's message goes to stderr, because stdout can be the JSON.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    Gets the dictionaries. It loses its restraints manager only when one is
+    added.
+
+  Returns
+  -------
+  list of (str, iotbx.cif.model.cif) or None
+    All restraint objects of the model: its own and those added.
+  """
+  # find_spec(): "import rdkit" would load its extension modules in every run
+  if importlib.util.find_spec('rdkit') is not None:
+    from mmtbx.hydrogens import reduce_hydrogen
     reduce_hydrogen.add_ccd_restraint_objects(model,
       ccd_message_out=sys.stderr)
-  except ImportError:
-    pass
   return model.get_restraint_objects()
 
 class clashscore2(validation):
