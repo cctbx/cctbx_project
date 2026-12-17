@@ -767,30 +767,35 @@ def test_pipeline_after_program_follows_routing():
 
 
 def test_build_gate_on_a_named_program():
-  """BUILD maps an intent naming picard (resumed plan, LLM) for an old
-  client to Phaser, and the reverse for a capable client, where the
-  program it maps to is offered; where it is not, no command."""
+  """BUILD gives no command for an intent naming picard (resumed plan,
+  LLM) for an old client, for which picard is no program, as before
+  picard.  For a capable client it maps Phaser to picard where picard
+  is offered; where only Phaser is, Phaser runs as chosen; where
+  neither is, no command."""
   from agent import graph_nodes as gn
   d = plain_tmpdir()
   try:
     files = [_write(d, n) for n in ("beta_blip.mtz", "beta_processed.pdb")]
-    for si, program, expected in (({}, PICARD, "phenix.phaser "),
-                                  ({"client_capabilities": ["voyager_mr"]},
-                                   PHASER, "phenix.voyager.picard ")):
-      state = {"intent": {"program": program, "strategy": {}, "files": {}},
-               "available_files": files, "history": [],
-               "session_info": dict(si, experiment_type="xray"),
-               "user_advice": "", "directives": {},
-               "workflow_state": {"valid_programs": [PHASER, PICARD]},
-               "session_resolution": 3.0, "debug_log": []}
-      built = gn.build(state)
-      assert_true(built["command"].startswith(expected),
-                  "%s -> %s" % (program, built.get("command")))
-      assert_true(any("MR routing" in l for l in built["debug_log"]))
-      built = gn.build(dict(state, debug_log=[],
-                            workflow_state={"valid_programs": [program]}))
-      assert_equal(built["command"], "")
-      assert_in("is not offered", built["validation_error"])
+    def state_for(si, program, valid):
+      return {"intent": {"program": program, "strategy": {}, "files": {}},
+              "available_files": files, "history": [],
+              "session_info": dict(si, experiment_type="xray"),
+              "user_advice": "", "directives": {},
+              "workflow_state": {"valid_programs": valid},
+              "session_resolution": 3.0, "debug_log": []}
+    for valid in ([PHASER, PICARD], [PICARD], None):
+      built = gn.build(state_for({}, PICARD, valid))
+      assert_equal(built["command"], "", valid)
+      assert_in("cannot run for this client", built["validation_error"])
+    built = gn.build(state_for(CAPABLE, PHASER, [PHASER, PICARD]))
+    assert_true(built["command"].startswith(PICARD + " "), built["command"])
+    assert_true(any("MR routing" in l for l in built["debug_log"]))
+    built = gn.build(state_for(CAPABLE, PHASER, [PHASER]))
+    assert_true(built["command"].startswith(PHASER + " "), built["command"])
+    assert_true(any("runs as chosen" in l for l in built["debug_log"]))
+    built = gn.build(state_for(CAPABLE, PHASER, ["phenix.refine"]))
+    assert_equal(built["command"], "")
+    assert_in("is not offered", built["validation_error"])
   finally:
     shutil.rmtree(d)
 
@@ -913,12 +918,24 @@ def test_a_skipped_mr_program_is_not_brought_back():
              "workflow_state": {"valid_programs": [PICARD]},
              "session_resolution": 3.0, "debug_log": []}
     state = gn.build(state)
+    assert_equal(state["command"], "")
+    assert_in("cannot run for this client", state["validation_error"])
+    # a capable client that skips picard and names it: STOP
+    state = {"intent": {"program": PHASER, "strategy": {}, "files": {}},
+             "available_files": files, "history": [],
+             "session_info": dict(CAPABLE, experiment_type="xray",
+                                  explicit_program=PICARD),
+             "user_advice": "", "directives": {"workflow_preferences": {
+               "skip_programs": [PICARD]}},
+             "workflow_state": {"valid_programs": [PICARD]},
+             "session_resolution": 3.0, "debug_log": []}
+    state = gn.build(state)
     assert_equal(state["command"], "STOP")
     assert_true(any("is skipped" in l for l in state["debug_log"]))
-    # MR done and Phaser not offered: no Phaser command in picard's
-    # place; offered (as before picard): built
+    # MR done, an old client naming picard: no command, whether or not
+    # Phaser is offered (picard is no program for it)
     for valid_programs, built in ((["phenix.refine"], False),
-                                  ([PHASER, "phenix.refine"], True)):
+                                  ([PHASER, "phenix.refine"], False)):
       state = {"intent": {"program": PICARD, "strategy": {}, "files": {}},
                "available_files": files, "history": [],
                "session_info": {"experiment_type": "xray"},
@@ -931,7 +948,7 @@ def test_a_skipped_mr_program_is_not_brought_back():
                    state["command"])
       if not built:
         assert_equal(state["command"], "")
-        assert_in("is not offered", state["validation_error"])
+        assert_in("cannot run for this client", state["validation_error"])
   finally:
     shutil.rmtree(d)
 
@@ -4339,12 +4356,29 @@ def test_routing_offers_what_was_offered_before_picard():
   state, valid = _run_pipeline({}, history=[phaser_ok, refine_ok],
                                directives=stop,
                                extra=("PHASER.1.pdb",))
-  # (the directive is then a stop after Phaser, and the programs offered
-  # are those offered for that directive on master)
+  # (the directive is read as before picard: not rewritten)
   assert_equal(state["directives"]["stop_conditions"]["after_program"],
-               PHASER)
+               PICARD)
   assert_true(state["command"].startswith("phenix.refine "),
               state["command"])
+  for si in ({}, {"plan_current_unrun_lead_program": PHASER}):
+    state, valid = _run_pipeline(si, history=[phaser_ok],
+                                 directives=stop, extra=("PHASER.1.pdb",))
+    assert_true(state["command"].startswith("phenix.refine "),
+                (si, state.get("command")))
+  state, valid = _run_pipeline({}, directives=stop, xtriage=False)
+  assert_false((state.get("command") or "").startswith(PHASER),
+               state.get("command"))
+  # an LLM naming picard for such a client: the choice is handled as
+  # before picard (the first program offered), not mapped to Phaser
+  with _llm_reply({"program": PICARD, "reasoning": "MR", "files": {},
+                   "strategy": {}}):
+    state, valid = _run_pipeline({}, extra=("seq.fa",))
+  assert_equal(valid[:2], ["phenix.predict_and_build", PHASER])
+  first = [p for p in valid if p != "STOP"][0]
+  assert_true(state["command"].startswith(first + " "),
+              (valid, state["command"]))
+  assert_false(any("PLAN: MR routing" in l for l in state["debug_log"]))
   # the routing fails: picard is removed, nothing put in its place
   routing = gn._mr_routing()
   saved = routing.gate_mr_programs, routing.gate_program
@@ -4367,7 +4401,7 @@ def test_routing_offers_what_was_offered_before_picard():
       assert_not_in(PHASER, valid, si)
       assert_true(state["command"].startswith("phenix.refine "),
                   (si, state["command"]))
-    # BUILD given picard where Phaser is not offered: no command
+    # BUILD given picard where neither is offered: no command
     built = gn.build(dict(
       state, command="", debug_log=[],
       intent={"program": PICARD, "strategy": {}, "files": {}}))
@@ -4375,6 +4409,17 @@ def test_routing_offers_what_was_offered_before_picard():
     assert_in("not offered", built["validation_error"])
   finally:
     routing.gate_mr_programs, routing.gate_program = saved
+  # one gate failing at a time, for a capable client: MR still runs
+  for name, expected in (("gate_mr_programs", PHASER),
+                         ("gate_program", PICARD)):
+    saved_gate = getattr(routing, name)
+    setattr(routing, name, broken)
+    try:
+      state, valid = _run_pipeline(CAPABLE, user_advice="Solve by MR")
+    finally:
+      setattr(routing, name, saved_gate)
+    assert_true(state["command"].startswith(expected + " "),
+                (name, valid, state.get("command")))
 
 
 def test_llm_mr_choice_for_a_capable_client():

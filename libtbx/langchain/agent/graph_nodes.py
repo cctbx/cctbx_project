@@ -724,7 +724,9 @@ def perceive(state):
         _dirs = state.get("directives") or {}
         _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
         _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
-        if _ap:
+        # (only for a client that can run picard: for any other the
+        # directive is read as before picard)
+        if _ap and _mr_routing().picard_eligible(_mr_routing_info(state)):
             _new_ap, _note = _mr_routing().gate_program(
                 _ap, _mr_routing_info(state))
             # an MR that already succeeded satisfies the directive,
@@ -2829,11 +2831,14 @@ def plan(state):
                         "[was: %s]"
                         % (_cc, _orig_program))
 
-        # MR routing: an LLM choice of the MR program that is not offered
-        # becomes the MR program that is (Phaser for picard, picard for
-        # Phaser), as BUILD would map it
+        # MR routing: for a client that can run picard, an LLM choice of
+        # the MR program that is not offered becomes the MR program that
+        # is (Phaser for picard, picard for Phaser).  For any other client
+        # the choice is handled as before picard.
         try:
-            if chosen_program and chosen_program not in valid_programs:
+            if chosen_program and chosen_program not in valid_programs \
+                    and _mr_routing().picard_eligible(
+                        _mr_routing_info(state)):
                 _routed, _note = _mr_routing().gate_program(
                     chosen_program, _mr_routing_info(state))
                 if _note and _routed in valid_programs:
@@ -3540,6 +3545,14 @@ def _build_with_new_builder(state):
     try:
         _mr_prog, _note = _mr_routing().gate_program(
             program, _mr_routing_info(state))
+        _valid = (state.get("workflow_state") or {}).get("valid_programs")
+        if _note and program == _mr_routing().PICARD and \
+                not _mr_routing().picard_eligible(_mr_routing_info(state)):
+            # picard is no program for this client, as before picard
+            _msg = "%s cannot run for this client (%s): no command" % (
+                program, _note)
+            state = _log(state, "BUILD: " + _msg)
+            return {**state, "command": "", "validation_error": _msg}
         if _note and _mr_routing().skipped(
                 _mr_prog, _mr_routing_info(state)):
             # the other MR program is skipped (skip_programs): it is
@@ -3547,25 +3560,33 @@ def _build_with_new_builder(state):
             state = _log(state, "BUILD: %s; %s is skipped: no command" % (
                 _note, _mr_prog))
             return {**state, "command": "STOP"}
-        _valid = (state.get("workflow_state") or {}).get("valid_programs")
         if _note and _valid and _mr_prog not in _valid:
-            # the other MR program is not offered (MR is done, or not yet
-            # possible): it is not run in place of this one
-            _msg = "%s; %s is not offered" % (_note, _mr_prog)
-            state = _log(state, "BUILD: " + _msg)
-            return {**state, "command": "", "validation_error": _msg}
+            if program in _valid:
+                # the routed program is not offered, the chosen one is:
+                # it runs as chosen
+                state = _log(state, "BUILD: %s; %s is not offered, %s "
+                             "runs as chosen" % (_note, _mr_prog, program))
+                _note = None
+            else:
+                # neither is offered (MR is done, or not yet possible)
+                _msg = "%s; %s is not offered" % (_note, _mr_prog)
+                state = _log(state, "BUILD: " + _msg)
+                return {**state, "command": "", "validation_error": _msg}
         if _note:
             program = _mr_prog
             intent = dict(intent, program=program)
             state = {**state, "intent": intent}
             state = _log(state, "BUILD: " + _note)
     except Exception as _mr_e:
-        # no routing: picard is not run; Phaser in its place only where
-        # Phaser is offered
+        # no routing here: a program offered runs as chosen (PERCEIVE
+        # has offered only what the client can run, or, if its routing
+        # failed too, has removed picard); picard not offered gives
+        # Phaser where Phaser is offered, else no command
         state = _log(state, "BUILD: MR routing skipped (%s)" % _mr_e)
-        if program == "phenix.voyager.picard":
-            if "phenix.phaser" not in ((state.get("workflow_state") or {})
-                                       .get("valid_programs") or []):
+        _valid = (state.get("workflow_state") or {}).get("valid_programs")
+        if program == "phenix.voyager.picard" and not (
+                _valid and program in _valid):
+            if _valid and "phenix.phaser" not in _valid:
                 return {**state, "command": "", "validation_error":
                         "MR routing failed; phenix.phaser is not offered"}
             program = "phenix.phaser"
@@ -4253,6 +4274,8 @@ def _build_with_new_builder(state):
                     llm_strategy=None,
                     directives=context.directives,
                     log=prereq_log_wrapper,
+                    # (no prerequisite has a slot that depends on a
+                    # capability today; passed on so that one would)
                     client_capabilities=context.client_capabilities,
                 )
 

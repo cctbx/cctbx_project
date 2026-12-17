@@ -97,7 +97,10 @@ def picard_carries():
 
   These are picard's strategy_flags in programs.yaml: any other Phaser
   setting keeps Phaser when no MR program is chosen, so the routing by
-  itself drops no setting that Phaser would have taken.  With picard as
+  itself drops no setting that Phaser would have taken, except a value
+  under the alias of a label setting (labels) that cannot be read as
+  labels: picard runs without it (phaser_settings_for_picard).  With
+  picard as
   the explicit program or preferred, picard runs and such a setting is
   left out of its command.
 
@@ -360,6 +363,25 @@ def skipped(program, info):
   return program in skip
 
 
+def picard_eligible(info):
+  """
+  Say whether picard can run for this client: routing on and the
+  client declared voyager_mr.  For any other client the routing does
+  nothing but remove picard: a picard named in a directive, a plan or
+  an LLM reply is no program for it, as before picard.
+
+  Parameters
+  ----------
+  info : dict
+    As for mr_program.
+
+  Returns
+  -------
+  bool
+  """
+  return routing_enabled() and client_supports_picard(info)
+
+
 def mr_program(info):
   """
   Return the MR program for this request.
@@ -427,8 +449,7 @@ def gate_mr_programs(programs, info):
     drop = PICARD
   if drop not in programs:
     return programs, None
-  if drop == PICARD and not (routing_enabled() and
-                             client_supports_picard(info)):
+  if drop == PICARD and not picard_eligible(info):
     # a client that cannot run picard (or routing off): picard is
     # removed and nothing is put in its place, so the programs offered
     # are those offered before picard

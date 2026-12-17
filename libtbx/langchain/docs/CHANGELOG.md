@@ -206,19 +206,25 @@ No solution is a failed step.
   for a client that runs picard, not when picard is the explicit
   program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "do not use Phaser" runs no
   MR.  Skipping both skips MR.
-- For a client that cannot run picard (or with the routing off, or
-  when the routing itself fails), picard is removed from the programs
-  offered and nothing is put in its place, so they are those offered
-  before picard: picard named before xtriage, after a successful MR or
-  with Phaser skipped brings no Phaser.  Where the routing puts one
-  MR program in the other's place (a capable client), the kept one is
-  not put there when it is skipped (`mr_routing.skipped`) or when MR
-  has succeeded and it is not offered itself.  BUILD maps a command's
-  MR program only to an MR program that is offered; otherwise it
-  builds no command.  An LLM choice of the MR program that is not
-  offered becomes the one that is (PLAN), not the first program
-  offered; a strategy or files the LLM gave for picard are not passed
-  on when another kind of program runs in its place.
+- For a client that cannot run picard, or with the routing off
+  (`mr_routing.picard_eligible` false), picard is no program, as
+  before picard: it is removed from the programs offered and nothing
+  is put in its place; a stop after picard is not rewritten; an LLM
+  choice of picard is handled as any program not offered (the first
+  program offered runs); BUILD given picard builds no command.
+- For a client that can run picard, where the routing puts one MR
+  program in the other's place, the kept one is not put there when it
+  is skipped (`mr_routing.skipped`) or when MR has succeeded and it is
+  not offered itself.  An LLM choice of the MR program that is not
+  offered becomes the one that is (PLAN).  In BUILD, when the MR
+  program it would map to is skipped, the run stops (STOP); when that
+  program is not offered, the chosen one runs if it is offered, and
+  otherwise no command is built (a validation error).  A strategy or
+  files the LLM gave for picard are not passed on when another kind of
+  program runs in its place.
+- When the routing itself fails, PERCEIVE removes picard and puts
+  nothing in its place; BUILD runs a program offered as chosen, and
+  gives Phaser for picard not offered only where Phaser is offered.
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
