@@ -465,7 +465,18 @@ class linking_mixins(object):
     peptide_closure_params = {}
     peptide_closure_report = []
 
-    atom_classes = [linking_utils.get_classes(a) for a in atoms]
+    # get_classes() reads only the atom's element, its atom group and the
+    # residue group above it: one call per atom group and element, the
+    # result shared by those atoms and only read
+    atom_classes = []
+    for ag in self.pdb_hierarchy.atom_groups():
+      by_element = {}
+      for a in ag.atoms():
+        classes = by_element.get(a.element)
+        if classes is None:
+          classes = linking_utils.get_classes(a)
+          by_element[a.element] = classes
+        atom_classes.append(classes)
     atoms_in_first_last_rgs = {}
     for c in self.pdb_hierarchy.chains():
       for i in [0,-1]:
