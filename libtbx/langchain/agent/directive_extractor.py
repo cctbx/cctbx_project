@@ -2795,12 +2795,13 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
             del prog_settings[prog]
 
 
-# The words "space group" and the symbol after them (group 1).  A '/'
+# The words "space group" (not "space groups": no letter follows) and
+# the symbol after them (group 1).  A '/'
 # only between a digit and one to three of the letters abcdemn (P21/c,
 # P4/mmm, P121/m1); a '/' after a blank, or before a word with other
 # letters or more than three letters, ends the symbol.
 _SPACE_GROUP_TEXT_RE = re.compile(
-    r'space[_ ]?group\s*[=:]?\s*(?:(?:is|of)\s+)?'
+    r'space[_ ]?group(?![A-Za-z])\s*[=:]?\s*(?:(?:is|of)\s+)?'
     r'([A-Za-z](?:[A-Za-z0-9 _\-]'
     r'|(?<=[0-9])/(?=[abcdemn]{1,3}(?![A-Za-z]))){1,20})',
     re.IGNORECASE)
@@ -2865,10 +2866,8 @@ _WAVELENGTH_AFTER_NUMBER_PATTERN = (
 _MEASURE_THEN_RESOLUTION_BEFORE_RE = re.compile(
     _NUMBER + r'[ \t]*(?:angstroms?|Å|A)[ \t]*resolution[ \t]+$',
     re.IGNORECASE)
-# An exponent right after a number ("e1" in "0.98e1"), and the start of
-# a number with exponent right before one ("2.5e" before the 1 of "2.5e1").
+# An exponent right after a number ("e1" in "0.98e1").
 _EXPONENT_AFTER_NUMBER_RE = re.compile(r'[eE][+-]?[0-9]+')
-_NUMBER_START_BEFORE_RE = re.compile(r'[0-9.]+[eE][+-]?$')
 # "a", "an" or "any" right before a mention ("do not use a resolution of").
 _ARTICLE_BEFORE_RE = re.compile(r'\b(?:a|an|any)\s+$')
 # Verbs that, after a negator, reject the resolution named next
@@ -2900,12 +2899,7 @@ _RESOLUTION_REJECTED_BEFORE_RE = re.compile(
 def _whole_number_text(text, match):
     """Return the number of match (its group 1) with an exponent that
     follows it directly ("0.98e1" for the 0.98 of "resolution=0.98e1").
-    If group 1 is the exponent of a number that starts before it (the 1
-    of "2.5e1 A resolution"), that number is returned whole ("2.5e1").
     """
-    before = _NUMBER_START_BEFORE_RE.search(text[:match.start(1)])
-    if before:
-        return before.group(0) + match.group(1)
     exponent = _EXPONENT_AFTER_NUMBER_RE.match(text, match.end(1))
     if exponent:
         return match.group(1) + exponent.group(0)
@@ -4889,18 +4883,8 @@ def extract_directives_simple(user_advice, log=None, raw_advice=None):
                 directives["program_settings"]["default"] = {}
             directives["program_settings"]["default"]["unit_cell"] = uc_str
 
-    # ==========================================================================
-    # SPACE GROUP EXTRACTION
-    # ==========================================================================
-    # Match: "space group P 32 2 1", "space_group=P63", "space group: C 2 2 21"
-    # (one reader for the three places that read it: _space_group_in_text)
-    sg_str = _space_group_in_text(user_advice)
-    if sg_str:
-        if "program_settings" not in directives:
-            directives["program_settings"] = {}
-        if "default" not in directives["program_settings"]:
-            directives["program_settings"]["default"] = {}
-        directives["program_settings"]["default"]["space_group"] = sg_str
+    # (the space group is read further down, by
+    # _extract_crystal_symmetry_simple)
 
     # ==========================================================================
     # ASU COPY COUNT EXTRACTION

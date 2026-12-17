@@ -878,6 +878,8 @@ def test_rules_only_path_gives_text_to_validator():
       ("SAD data, Se. 2.0 A resolution\n0.9792 A wavelength\n"
        "Solve with autosol.", 2.0),
       ("Data to 1.8 A resolution 0.9795 A wavelength", 1.8),
+      # (no unit after 0.9795: a measure and "resolution" before it)
+      ("Data to 1.8 A resolution 0.9795 wavelength", 1.8),
       ("resolution 2.0 A wavelength 0.98", 2.0),
       ("resolution 2.0 A wavelength-dependent scaling", 2.0),
       ("Refine at resolution 2.0 wavelength of about 0.98", 2.0),

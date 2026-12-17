@@ -1036,6 +1036,9 @@ def test_extract_directives_simple_space_group_with_glide():
             ("space group P21/c", "P21/c"),
             ("The space group is P 32 2 1.", "P 32 2 1"),
             ("space group P212121 (No. 19)", "P212121"),
+            # "space groups": no symbol is read from the plural
+            ("Try both space groups P41212 and P43212.", None),
+            ("Check space groups C2 and P21", None),
             ("Space group: None", None)):
         filled = _apply_crystal_symmetry_fallback(
             {}, advice, lambda line: None)
