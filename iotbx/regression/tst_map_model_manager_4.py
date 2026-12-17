@@ -239,7 +239,86 @@ def exercise( out = sys.stdout):
 
 
 
+def exercise_superpose_non_orthogonal_cell():
+  # superposed_map_manager_from_other with a map that is not wrapped, in a
+  # cell with gamma = 60 and in an orthogonal cell.
+  # self has a model and its map. other has the same model rotated by 90
+  # degrees about an axis along z through the centre of the cell, and its
+  # map, in the same cell. The model is placed so that both copies are
+  # inside the cell. The map of other superposed on self matches the map
+  # of self.
+  from cctbx import crystal
+  from cctbx.development.create_models_or_maps import generate_model
+  from iotbx.map_model_manager import map_model_manager
+  from libtbx import group_args
+  from libtbx.utils import null_out
+  from mmtbx.model import manager as model_manager
+  from scitbx import matrix
+  for gamma in (90, 60):
+    crystal_symmetry = crystal.symmetry((48, 48, 48, 90, 90, gamma), "P1")
+    unit_cell = crystal_symmetry.unit_cell()
+    start_model = generate_model(n_residues = 5, b_iso = 30,
+      space_group_number = 1, log = null_out())
+    centre = matrix.col(unit_cell.orthogonalize((0.5, 0.5, 0.5)))
+    model_centre = matrix.col(unit_cell.orthogonalize((0.8, 0.45, 0.5)))
+    sites_cart = start_model.get_sites_cart()
+    sites_cart = sites_cart + tuple(
+      model_centre - matrix.col(sites_cart.mean()))
+    r = matrix.col((0, 0, 1)).axis_and_angle_as_r3_rotation_matrix(
+      90, deg = True)
+    other_sites_cart = r.elems * (sites_cart - tuple(centre)) + tuple(centre)
+    mmm_list = []
+    for sites in (sites_cart, other_sites_cart):
+      hierarchy = start_model.get_hierarchy().deep_copy()
+      hierarchy.atoms().set_xyz(sites)
+      sites_frac = unit_cell.fractionalize(sites)
+      assert min(sites_frac.min()) > 0 and max(sites_frac.max()) < 1
+      model = model_manager(model_input = None, pdb_hierarchy = hierarchy,
+        crystal_symmetry = crystal_symmetry, log = null_out())
+      mmm = map_model_manager(model = model, log = null_out())
+      mmm.generate_map(model = model, d_min = 3, wrapping = False,
+        gridding = (48, 48, 48))
+      assert mmm.map_manager().wrapping() is False
+      mmm_list.append(mmm)
+    mmm, other_mmm = mmm_list
+    # rotation and translation that put other on self
+    r_inv = r.inverse()
+    rt_info = group_args(r = r_inv, t = centre - r_inv * centre)
+    new_mm = mmm.superposed_map_manager_from_other(other = other_mmm,
+      working_rt_info = rt_info)
+    cc = new_mm.map_map_cc(mmm.map_manager())
+    print("Superposed map in cell with gamma = %s: CC to target map %.3f" %(
+      gamma, cc))
+    assert cc > 0.9, "gamma = %s: CC of superposed map to target map %.3f" %(
+      gamma, cc)
+  # the bounds, with self and other in different cells: they enclose the
+  # corners of self moved to other, with a margin of one to three grid
+  # points (mmm is in the cell with gamma = 60)
+  from iotbx.map_manager import map_manager
+  from scitbx.array_family import flex
+  other_unit_cell_grid = (40, 50, 60)
+  other = map_model_manager(map_manager = map_manager(
+    map_data = flex.double(flex.grid(other_unit_cell_grid), 0),
+    unit_cell_grid = other_unit_cell_grid,
+    unit_cell_crystal_symmetry = crystal.symmetry(
+      (40, 50, 60, 80, 95, 110), "P1"),
+    wrapping = False), log = null_out())
+  lower_bounds, upper_bounds = mmm._get_bounds_of_rotated_corners(
+    other, rt_info)
+  other_unit_cell = other.crystal_symmetry().unit_cell()
+  grid_points = flex.vec3_double()
+  for corner in [(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)]:
+    xyz = matrix.col(unit_cell.orthogonalize(corner))
+    frac = other_unit_cell.fractionalize(r * xyz - r * rt_info.t)
+    grid_points.append(tuple(
+      [f * n for f, n in zip(frac, other_unit_cell_grid)]))
+  for low, high, low_point, high_point in zip(lower_bounds, upper_bounds,
+      grid_points.min(), grid_points.max()):
+    assert 1 <= low_point - low <= 3, (lower_bounds, grid_points.min())
+    assert 1 <= high - high_point <= 3, (upper_bounds, grid_points.max())
+
 if __name__ == "__main__":
+  exercise_superpose_non_orthogonal_cell()
   try:
     from phenix.command_line import superpose_pdbs  # special import
     exercise()

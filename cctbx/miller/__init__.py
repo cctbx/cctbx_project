@@ -3818,11 +3818,18 @@ class array(set):
       squared=True)
 
   def sum(self, use_binning=False, use_multiplicities=False, squared=False):
+    """size() times mean() with the same arguments: the sum of the data
+    (of their squares if squared), or with use_multiplicities size() times
+    the multiplicity-weighted mean. The integer 0 for an array with no
+    reflections; with use_binning, a binned_data object whose data has one
+    such value for each bin in range_used() (None for an empty bin; the
+    bins outside the resolution range hold the mean)."""
     mean = self.mean(
       use_binning=use_binning,
       use_multiplicities=use_multiplicities,
       squared=squared)
     if not use_binning:
+      if (mean is None): return 0 # no reflections
       return self.size() * mean
     else:
       counts = self.binner().counts()

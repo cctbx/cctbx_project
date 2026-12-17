@@ -867,6 +867,13 @@ def exercise_array():
     (120.9766669251709, 28.600215901274829, 10.203216382938619))
   assert approx_equal(ma.sum_sq(True,True).data[1:-1],
     (100.91243638831548, 28.650328284843834, 10.466799373124193))
+  # an array without reflections: the sums are zero, the mean is undefined
+  ma_empty = ma.select(flex.bool(ma.size(), False))
+  assert ma_empty.size() == 0
+  assert ma_empty.mean() is None
+  assert ma_empty.sum() == 0
+  assert ma_empty.sum_sq() == 0
+  assert ma_empty.sum(use_multiplicities=True) == 0
   assert approx_equal(ma.rms(False,False)**2, 3.3287521)
   assert approx_equal(ma.rms(False,True)**2, 2.6666536)
   assert approx_equal([x**2 for x in ma.rms(True,False).data[1:-1]],
