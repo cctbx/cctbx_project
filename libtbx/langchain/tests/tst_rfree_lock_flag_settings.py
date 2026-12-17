@@ -180,12 +180,20 @@ def test_setting_that_cannot_work_is_removed():
     # file named as the flag file, and with switches that are off
     for more in ({"refinement.input." + TEST_FLAG: "3."},
                  {"xray_data.r_free_flags.file_name": paths["lock"]},
+                 # (by its bare name, from another folder: the builder
+                 # makes it the path of the available file)
+                 {"xray_data.r_free_flags.file_name": "lock.mtz"},
                  {"xray_data.r_free_flags.ignore_r_free_flags": "False",
                   "xray_data.r_free_flags.disable_suitability_test": False}):
       command, logs, builder = _build(
         paths, "other", dict(more, **{TEST_FLAG: 3}))
       assert_true(command and "test_flag_value" not in command,
                   "%r: got: %s; logs=%r" % (more, command, logs))
+    # several files replaced: the value works on one of them
+    command, logs, builder = _build(
+      paths, ["noflags", "other30"], {TEST_FLAG: "25"})
+    assert_true(command and "test_flag_value" not in command,
+                "two replaced: got: %s; logs=%r" % (command, logs))
     # the label setting is not looked at (phenix.refine does not select
     # the flags with it): it stays, and the value is judged without it
     command, logs, builder = _build(
@@ -305,6 +313,8 @@ def test_user_is_told_which_file_was_not_used():
       # a copy: the caller cannot change what the builder holds
       builder.get_user_notes().append("x")
       assert_equal(builder.get_user_notes(), notes, "a copy is returned")
+      assert_true(builder.get_user_notes() is not builder.get_user_notes(),
+                  "a new list each time")
     command, logs, builder = _build(paths, "lock")
     assert_equal(builder.get_user_notes(), [], "lock selected")
     # observation labels of the replaced file, removed with it
@@ -323,6 +333,17 @@ def test_user_is_told_which_file_was_not_used():
       assert_equal(builder.get_user_notes(),
                    [_file_note(paths, "other"), _file_note(paths, "noflags")],
                    "notes for the list %r" % (selected,))
+    # on the server the paths are the client's: they are shown as
+    # they were given (a Windows client, a server that is not)
+    client = {"lock": "C:\\Users\\u\\proj\\lock.mtz",
+              "other": "C:\\Users\\u\\proj\\other.mtz"}
+    command, logs, builder = _build(
+      client, "other", {"xray_data.labels": "F_OTHER,SIGF_OTHER"},
+      files_local=False)
+    notes = builder.get_user_notes()
+    assert_equal(notes[0], _file_note(client, "other"), "client paths")
+    for note in notes:
+      assert_true(os.getcwd() not in note, "server folder in %r" % note)
     # the notes are those of the last build
     command, logs, builder = _build(paths, "other")
     files = {"model": MODEL, "data_mtz": paths["lock"]}
