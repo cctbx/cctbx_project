@@ -1,23 +1,39 @@
 <!--
-Keep this short; a few lines is the norm in cctbx. One problem per PR;
-split unrelated changes into separate PRs. Write "Not applicable" under
-a section that does not apply.
+Keep this short. Problem, Changes and Tests together take about 200
+words, written for a developer who has not seen the diff and may not
+know the files changed. What is longer (a traceback, a table of
+measurements, notes on single functions) goes into the folded Details
+block. One problem per PR; split unrelated changes into separate PRs.
+Write "Not applicable" under a section that does not apply.
 -->
 
 ## Problem
-<!-- What broke, what was missing, or what was slow: a traceback, a user
-     report, a failing test, a measurement. "Could theoretically fail" or
-     "a review tool flagged this" is not a problem statement. Link the
-     GitHub issue if there is one; "Fixes #123" closes it on merge. -->
+<!-- Two to four sentences: what broke, what was missing, or what was
+     slow, starting with what a user or a calling program sees. Name the
+     evidence: a traceback, a user report, a failing test, a
+     measurement. "Could theoretically fail" or "a review tool flagged
+     this" is not a problem statement. Link the GitHub issue if there is
+     one; "Fixes #123" closes it on merge. -->
 
 ## Changes
-<!-- A sentence or a few bullets. Give the reasoning only where the diff
-     does not show it. -->
+<!-- First, in one sentence, what is different afterwards for a user or
+     a caller: behavior, results, interface. Then how, in up to five
+     short bullets; when you name a function or option, say what it
+     does. Give the reasoning only where the diff does not show it. -->
 
 ## Tests
-<!-- Tests added or changed, and which test suites you ran on which
-     platform. For a bug fix, name the regression test and confirm it
-     failed before the fix. If something was not run, say so. -->
+<!-- One line per test added or changed, and one for the test suites you
+     ran and the platform. For a bug fix, name the regression test and
+     confirm it failed before the fix. If something was not run, say
+     so. -->
+
+<details>
+<summary>Details</summary>
+
+<!-- Optional: evidence and explanation too long for the sections above.
+     Delete this block if you do not need it. -->
+
+</details>
 
 ## Coding agent
 <!-- Fill this in if an AI coding agent wrote any of this PR; a change
@@ -60,10 +76,13 @@ a section that does not apply.
 ~~~~~~~~
 ~~~~~~~~
 
+<!-- For each final-round finding that was fixed: its level if the
+     reviewer gave none, and how it was fixed. -->
+
 </details>
 
-<!-- For each final-round finding: its level if the reviewer gave none,
-     then fixed (how) or left (why). -->
+<!-- Only the final-round findings left as they are, one line each:
+     level and why. "None left" if all were fixed. -->
 
 ## Checklist
 - [ ] Searched open and closed PRs and issues for prior work (link them,
