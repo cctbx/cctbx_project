@@ -185,7 +185,6 @@ class EventFormatter:
             reason = (
                 expert_stop.get("analysis", "")[:80]
                 or stop_reason
-                or "expert recommendation"
             )
             lines.append(
                 "CYCLE %s: STOP (expert: %s)"

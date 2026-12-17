@@ -1860,7 +1860,10 @@ def user_stop_condition_pending(stop_conditions, context,
     yet (session_info_for_stop):
     - the program to stop after (after_program with
       stop_after_requested; without that flag after_program is the
-      plan's marker of its current stage) has not succeeded;
+      plan's marker of its current stage) has not succeeded, or it
+      has and the ligand it fitted is not yet in a refined model
+      (needs_post_ligandfit_refine: agent/workflow_engine.py keeps
+      the step open then, for the combine step and the refinement);
     - fewer refinements than max_refine_cycles have been run (counted
       as agent/workflow_engine.py counts them when it takes the
       refinement programs out: rsr_count for cryo-EM, else
@@ -1881,7 +1884,9 @@ def user_stop_condition_pending(stop_conditions, context,
     context = context or {}
     target = (conditions.get("after_program")
               if conditions.get("stop_after_requested") else None)
-    if target and target not in (context.get("successful_programs") or ()):
+    if target and (
+            target not in (context.get("successful_programs") or ())
+            or context.get("needs_post_ligandfit_refine")):
         return True
     def number(value):
         try:

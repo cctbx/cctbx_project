@@ -101,7 +101,8 @@ class _stop_llm(object):
 def _run_nodes(user_requested_stop, pending=True, r_free=0.357,
                result="SUCCESS: Command completed without error", runs=2,
                advice_changed=False, llm_program="STOP", directives=None,
-               stop_valid=False, user_advice=None):
+               stop_valid=False, user_advice=None, more_history=None,
+               more_files=None):
     """PERCEIVE to OUTPUT for the cycle after two refinements, with an
     LLM that answers STOP.  Returns (state after PLAN, final state)."""
     graph_nodes, contract, api_client = _modules()
@@ -116,7 +117,7 @@ def _run_nodes(user_requested_stop, pending=True, r_free=0.357,
          "result": result,
          "analysis": {"r_free": r_free, "r_work": r_free - 0.05},
          "output_files": ["refine_002_001.pdb", "refine_002_001.mtz"]}]
-    history = history[:runs]
+    history = history[:runs] + list(more_history or [])
     info = {"experiment_type": "xray", "model_is_placed": True,
             "plan_has_pending_stages": pending}
     if user_requested_stop is not None:
@@ -137,7 +138,8 @@ def _run_nodes(user_requested_stop, pending=True, r_free=0.357,
         "available_files": [
             "placed_model.pdb", "data.mtz", "second_data.mtz",
             "refine_001_001.pdb", "refine_001_001.mtz",
-            "refine_002_001.pdb", "refine_002_001.mtz"],
+            "refine_002_001.pdb", "refine_002_001.mtz"]
+            + list(more_files or []),
         "guidelines": "", "session_resolution": 2.5,
         "session_info": contract.normalize_session_info(info),
         "abort_on_red_flags": False, "abort_on_warnings": False,
@@ -295,6 +297,21 @@ def test_stop_request_waits_for_the_users_own_conditions():
              "xray", False),
             ({"after_program": "phenix.phaser",
               "stop_after_requested": True}, done, "xray", True),
+            # the ligand is fitted, but not yet in a refined model
+            ({"after_program": "phenix.ligandfit",
+              "stop_after_requested": True},
+             {"successful_programs": set(["phenix.refine",
+                                          "phenix.ligandfit"]),
+              "needs_post_ligandfit_refine": True}, "xray", True),
+            ({"after_program": "phenix.ligandfit",
+              "stop_after_requested": True},
+             {"successful_programs": set(["phenix.refine",
+                                          "phenix.ligandfit"]),
+              "needs_post_ligandfit_refine": False}, "xray", False),
+            # (a stop request without a program to stop after does not
+            # wait for it)
+            ({}, {"successful_programs": set(["phenix.ligandfit"]),
+                  "needs_post_ligandfit_refine": True}, "xray", False),
             # the plan's marker of its stage is no condition of the user
             ({"after_program": "phenix.phaser"}, done, "xray", False),
             ({"max_refine_cycles": "two"}, done, "xray", False)):
@@ -322,6 +339,32 @@ def test_stop_request_waits_for_the_users_own_conditions():
             if not stops:
                 assert plain["intent"]["program"] == program, (
                     conditions, runs, plan_pending, plain["intent"])
+
+
+def test_stop_after_ligand_fitting_waits_for_the_combine_step():
+    """"Fit the ligand and stop": after phenix.ligandfit the workflow
+    keeps the step open for the combine step (phenix.pdbtools); the
+    stop request waits, and the STOP of the LLM is replaced as without
+    the field."""
+    ligandfit = [
+        {"cycle_number": 2, "program": "phenix.ligandfit",
+         "command": "phenix.ligandfit refine_001_001.pdb "
+                    "refine_001_001.mtz lig.cif",
+         "result": "SUCCESS: Command completed without error",
+         "analysis": {"ligand_cc": 0.8},
+         "output_files": ["LigandFit_run_1_/ligand_fit_1_1.pdb"]}]
+    conditions = {"after_program": "phenix.ligandfit",
+                  "stop_after_requested": True}
+    programs = []
+    for field in (True, None):
+        planned, final = _run_nodes(
+            field, runs=1, more_history=ligandfit,
+            more_files=["lig.cif", "LigandFit_run_1_/ligand_fit_1_1.pdb"],
+            directives={"stop_conditions": conditions})
+        valid = planned["workflow_state"]["valid_programs"]
+        assert valid == ["phenix.pdbtools"], valid
+        programs.append(planned["intent"]["program"])
+    assert programs == ["phenix.pdbtools", "phenix.pdbtools"], programs
 
 
 def test_quality_floor_still_rejects_the_stop():
