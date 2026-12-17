@@ -364,25 +364,24 @@ def has_ambiguous_arrays(mtz_info):
 def mtz_facts(mtz_path):
     """Say what an MTZ file holds, from the arrays iotbx reads from it.
 
-    Returns a dict of six True/False values::
+    Returns a dict of four True/False values::
 
         {
           "observations":     amplitudes or intensities with sigmas, or
                               anomalous ones (F,SIGF; I,SIGI; F(+),F(-)).
                               Non-anomalous amplitudes without sigmas
                               (FC, FMODEL) are not observations.
-          "anomalous":        an observation array that is anomalous.
           "phases":           Hendrickson-Lattman coefficients, or a
                               phase column that iotbx did not join to an
                               amplitude column (PHIB after FP,SIGFP).
-          "map_coefficients": an amplitude column joined with a phase
-                              column (FWT,PHWT; FC,PHIC), whatever the
-                              labels: FP,PHIB with no SIGFP between them
-                              is read this way too.
+                              An amplitude column joined with a phase
+                              column (FWT,PHWT; FC,PHIC; FP,PHIB with
+                              no SIGFP between them) is neither
+                              observations nor phases.
           "rfree_flags":      an array that _classify_array() takes as
                               R-free flags.  That rule reads the labels,
                               so measured data labelled F_Rfree,SIGF_Rfree
-                              sets this too; the other five values do not
+                              sets this too; the other three values do not
                               depend on it.
           "flags_only":       there is an array and every array is an
                               integer array, as in a file with R-free
@@ -407,9 +406,7 @@ def mtz_facts(mtz_path):
         arrays = rfile.as_miller_arrays(merge_equivalents=False)
         result = {
             "observations": False,
-            "anomalous": False,
             "phases": False,
-            "map_coefficients": False,
             "rfree_flags": False,
             "flags_only": len(arrays) > 0,
         }
@@ -424,13 +421,9 @@ def mtz_facts(mtz_path):
                  arr.is_xray_intensity_array()) and
                     (arr.sigmas() is not None or arr.anomalous_flag())):
                 result["observations"] = True
-                if arr.anomalous_flag():
-                    result["anomalous"] = True
             elif (arr.is_hendrickson_lattman_array() or
                   arr.info().type_hints_from_file == "phase_degrees"):
                 result["phases"] = True
-            elif arr.is_complex_array():
-                result["map_coefficients"] = True
         return result
     except Exception:
         return None

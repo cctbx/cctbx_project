@@ -4,7 +4,8 @@ file the command builder is then given.
 
 - observations: amplitudes or intensities with sigmas, or anomalous pairs
 - phases: HL coefficients, or a phase column not joined to an amplitude
-- map coefficients: an amplitude column joined with a phase column
+- map coefficients (an amplitude column joined with a phase column) are
+  neither observations nor phases
 - a file with R-free flags only, or with calculated amplitudes only (FC),
   holds no observations: it is not offered as the data file when another
   MTZ file is found to hold observations
@@ -197,41 +198,39 @@ def _names(paths):
   return [os.path.basename(p) for p in paths]
 
 
-# kind: (observations, anomalous, phases, map_coefficients, rfree_flags,
-#        flags_only)
+# kind: (observations, phases, rfree_flags, flags_only)
 FACTS = {
-  "data": (True, False, False, False, True, False),
-  "flags": (False, False, False, False, True, True),
-  "fc": (False, False, False, False, False, False),
-  "fc_phic": (False, False, False, True, False, False),
-  "f_no_sigmas": (False, False, False, False, False, False),
-  "f_no_sigmas_free": (False, False, False, False, True, False),
-  "phased": (True, False, True, False, True, False),
-  "phased_phib": (True, False, True, False, False, False),
-  "phased_hl": (True, False, True, False, False, False),
-  "anomalous": (True, True, False, False, True, False),
-  "anomalous_old_phases": (True, True, True, False, True, False),
-  "anomalous_no_sigmas": (True, True, False, False, False, False),
-  "obs_map_coeffs": (True, False, False, True, True, False),
-  "obs_fc_phic": (True, False, False, True, False, False),
-  "phib_only": (False, False, True, False, False, False),
-  "fp_phib": (False, False, False, True, False, False),
-  "intensities_fp_phib": (True, False, False, True, False, False),
-  "intensities_fp_phim": (True, False, False, True, False, False),
-  "integers": (False, False, False, False, False, True),
-  "rfree_labelled_obs": (True, False, False, False, True, False),
-  "rfree_labelled_phib": (True, False, True, False, True, False),
-  "rfree_labelled_hl": (True, False, True, False, True, False),
-  "rfree_labelled_map_coeffs": (False, False, False, True, True, False),
+  "data": (True, False, True, False),
+  "flags": (False, False, True, True),
+  "fc": (False, False, False, False),
+  "fc_phic": (False, False, False, False),
+  "f_no_sigmas": (False, False, False, False),
+  "f_no_sigmas_free": (False, False, True, False),
+  "phased": (True, True, True, False),
+  "phased_phib": (True, True, False, False),
+  "phased_hl": (True, True, False, False),
+  "anomalous": (True, False, True, False),
+  "anomalous_old_phases": (True, True, True, False),
+  "anomalous_no_sigmas": (True, False, False, False),
+  "obs_map_coeffs": (True, False, True, False),
+  "obs_fc_phic": (True, False, False, False),
+  "phib_only": (False, True, False, False),
+  "fp_phib": (False, False, False, False),
+  "intensities_fp_phib": (True, False, False, False),
+  "intensities_fp_phim": (True, False, False, False),
+  "integers": (False, False, False, True),
+  "rfree_labelled_obs": (True, False, True, False),
+  "rfree_labelled_phib": (True, True, True, False),
+  "rfree_labelled_hl": (True, True, True, False),
+  "rfree_labelled_map_coeffs": (False, False, True, False),
 }
-FACT_NAMES = ("observations", "anomalous", "phases", "map_coefficients",
-              "rfree_flags", "flags_only")
+FACT_NAMES = ("observations", "phases", "rfree_flags", "flags_only")
 PHASED_KINDS = ("phased", "phased_phib", "phased_hl", "anomalous_old_phases",
                 "rfree_labelled_phib", "rfree_labelled_hl")
 
 
 def test_mtz_facts_by_structure():
-  """mtz_inspector.mtz_facts: the six facts for each kind of file, from
+  """mtz_inspector.mtz_facts: the four facts for each kind of file, from
   the arrays alone; None for a file that cannot be read as MTZ."""
   print("Test: mtz_facts_by_structure")
   from agent.mtz_inspector import mtz_facts
