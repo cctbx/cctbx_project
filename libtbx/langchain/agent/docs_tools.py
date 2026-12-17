@@ -70,16 +70,22 @@ def load_command_templates():
 
 
 def extract_workflow_states():
-    """Read the workflow steps and their programs from workflows.yaml."""
-    import yaml
-    path = os.path.join(os.path.dirname(SCRIPT_DIR), "knowledge", "workflows.yaml")
-    with open(path, encoding='utf-8') as f:
-        workflows = yaml.safe_load(f)
+    """Read the workflow steps and their programs from workflows.yaml
+    (with knowledge/yaml_loader.get_workflow_steps, as the agent reads
+    them; no steps when the file is missing)."""
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import get_workflow_steps
+    except ImportError:
+        try:
+            from knowledge.yaml_loader import get_workflow_steps
+        except ImportError:
+            # run as a script from this folder
+            sys.path.insert(0, os.path.dirname(SCRIPT_DIR))
+            from knowledge.yaml_loader import get_workflow_steps
 
     states = []
     for workflow_type in ("xray", "cryoem"):
-        steps = workflows.get(workflow_type, {}).get("steps", {})
-        for step_name, step in steps.items():
+        for step_name, step in get_workflow_steps(workflow_type).items():
             progs = []
             for entry in step.get("programs") or []:
                 # an entry is a program name, or a dict that names the program

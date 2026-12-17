@@ -33,8 +33,11 @@ def run(docs_folder_path_list=["./data_docs/"], db_dir=None,
 
   The parent folder of db_dir is resolved once, at the start (symbolic
   links, ".."), and the folders and messages are named from the resolved
-  parent.  Not handled: a folder name so long that the name plus the
-  suffixes is over the name limit of the file system.
+  parent.  If db_dir itself is a symbolic link, the folder it points to
+  is the database: that folder is replaced, the side folders are made
+  beside it, and the link stays.  Not handled: a folder name so long
+  that the name plus the suffixes is over the name limit of the file
+  system.
 
   Parameters
   ----------
@@ -84,6 +87,11 @@ def run(docs_folder_path_list=["./data_docs/"], db_dir=None,
     separators = os.sep + (os.altsep or "")
     parent, name = os.path.split(os.fspath(db_dir).rstrip(separators))
     db_dir = os.path.join(os.path.realpath(parent), name)
+    if name not in ("", os.curdir, os.pardir) and os.path.islink(db_dir):
+      # The database is the folder the link points to: that one is
+      # replaced, with the side folders beside it, and the link stays.
+      db_dir = os.path.realpath(db_dir)
+      name = os.path.basename(db_dir)
     new_dir = db_dir + new_suffix
     old_dir = db_dir + old_suffix
     new_marker = new_dir + marker_suffix

@@ -993,6 +993,45 @@ def test_parent_through_a_link_and_other_spelling():
   print("  PASSED")
 
 
+def test_db_dir_is_a_link():
+  """db_dir itself is a symbolic link: the folder it points to is
+  replaced, the link stays, nothing is left beside either, and a second
+  rebuild runs."""
+  print("Test: db_dir_is_a_link")
+  real = _make_old_index(os.path.join("link_target", "real_db"))
+  os.makedirs(os.path.join(WORK, "link_home"))
+  linked = os.path.join(WORK, "link_home", "docs_db")
+  try:
+    os.symlink(os.path.join(os.pardir, "link_target", "real_db"), linked)
+  except (OSError, NotImplementedError, AttributeError):
+    print("  SKIPPED (no symbolic links here)")
+    return
+  full = os.path.realpath(real)
+  for turn in (1, 2):
+    s = _Stand_ins()
+    try:
+      result, error = _run(linked)
+    finally:
+      s.restore()
+    assert error is None and result == ["doc_0.html", "doc_1.html"], (
+      "run %d through the link: got result %r, exception %r"
+      % (turn, result, error))
+    assert s.persist_dirs == [full + "_new"], (
+      "run %d: the new index should be built beside the real folder, "
+      "in %s; the vector-store step was given %s"
+      % (turn, full + "_new", s.persist_dirs))
+    assert os.path.islink(linked), "run %d: the link was replaced" % turn
+    expected = dict(NEW_STATE, manifest="new manifest\n")
+    assert _state(real) == expected, (
+      "run %d: expected %s in the real folder, found %s"
+      % (turn, expected, _state(real)))
+    names = sorted(os.listdir(os.path.dirname(linked)))
+    assert names == ["docs_db"], (
+      "run %d: nothing should be left beside the link; found %s"
+      % (turn, names))
+  print("  PASSED")
+
+
 def test_vector_store_step_closes_its_client():
   """create_and_persist_db and the database client it made.  Without
   close_client the client stays open when a store is returned (the store
@@ -1110,6 +1149,7 @@ def run_all_tests():
     test_no_open_file_in_build_folder_when_it_is_moved()
     test_db_dir_through_the_live_folder()
     test_parent_through_a_link_and_other_spelling()
+    test_db_dir_is_a_link()
     test_vector_store_step_closes_its_client()
   finally:
     shutil.rmtree(WORK)

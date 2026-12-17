@@ -25,6 +25,15 @@ import argparse
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
+# (one reader of the workflow steps, in docs_tools)
+try:
+    from libtbx.langchain.agent.docs_tools import extract_workflow_states
+except ImportError:
+    try:
+        from agent.docs_tools import extract_workflow_states
+    except ImportError:
+        from docs_tools import extract_workflow_states
+
 
 def load_decision_config():
     """Load decision_config.json."""
@@ -41,34 +50,6 @@ def load_command_templates():
     path = os.path.join(SCRIPT_DIR, "command_templates.json")
     with open(path, encoding='utf-8') as f:
         return json.load(f)
-
-
-def extract_workflow_states():
-    """Read the workflow steps and their programs from workflows.yaml."""
-    import yaml
-    path = os.path.join(os.path.dirname(SCRIPT_DIR), "knowledge", "workflows.yaml")
-    with open(path, encoding='utf-8') as f:
-        workflows = yaml.safe_load(f)
-
-    states = []
-    for workflow_type in ("xray", "cryoem"):
-        steps = workflows.get(workflow_type, {}).get("steps", {})
-        for step_name, step in steps.items():
-            progs = []
-            for entry in step.get("programs") or []:
-                # an entry is a program name, or a dict that names the program
-                if isinstance(entry, dict):
-                    progs.append(entry.get("program"))
-                else:
-                    progs.append(entry)
-            states.append({
-                "name": step_name,
-                "type": workflow_type,
-                "valid_programs": progs,
-                "reason": step.get("description", ""),
-            })
-
-    return states
 
 
 def extract_stop_conditions():
