@@ -188,6 +188,31 @@ def _failure_is_about_rfree(result):
     return any(phrase.lower() in lowered for phrase in RFREE_FAILURE_PHRASES)
 
 
+def _builder_notes_to_warnings(state, builder):
+    """Add what the command builder has to tell the user
+    (CommandBuilder.get_user_notes(): a data file that was not used, a
+    setting that was removed) to state["warnings"], which the client
+    prints at every verbosity; the build log lines are shown at verbose
+    only.  A sentence already in the list is not added again.
+
+    Args:
+      state: the graph state
+      builder: the CommandBuilder after build()
+
+    Returns:
+      the state (a copy when something was added)
+    """
+    warnings = list(state.get("warnings") or [])
+    added = False
+    for note in builder.get_user_notes():
+        if note not in warnings:
+            warnings.append(note)
+            added = True
+    if not added:
+        return state
+    return {**state, "warnings": warnings}
+
+
 def _rfree_map_for_builder(session_info, history, available_files=None,
                            names_of_several_files=None):
     """The client's per-file R-free map, when the builder is to use it.
@@ -4180,6 +4205,7 @@ def _build_with_new_builder(state):
             state = _log(state, "BUILD_POSTPROCESS: ERROR: %s (client-side fallback active)" % _pp_err)
 
     state = _log(state, "BUILD: Generated command: %s" % command[:150])
+    state = _builder_notes_to_warnings(state, builder)
 
     # === LAST-RESORT LIGAND CODE INJECTION ===
     # If we built a ligandfit command but it has no ligand=,
@@ -4627,6 +4653,7 @@ def _fallback_with_new_builder(state):
 
         if cmd and cmd not in previous_commands:
             state = _log(state, "FALLBACK: Built command for %s" % program)
+            state = _builder_notes_to_warnings(state, builder)
 
             # Update reasoning if fallback chose a different program than planned
             original_program = state.get("intent", {}).get("program", "")

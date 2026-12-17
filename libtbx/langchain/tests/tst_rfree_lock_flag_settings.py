@@ -1,0 +1,422 @@
+"""
+Tests for what the command builder does and says when the locked R-free
+flag file becomes the data file of phenix.refine in place of another:
+
+- the user is told which file was not used (get_user_notes(), which the
+  BUILD node puts in state["warnings"]; the build log is shown at verbose
+  only);
+- an xray_data.r_free_flags.test_flag_value with which phenix.refine
+  finds no flags in the locked file, and without which it finds them,
+  is removed; every other one stays, and so does every value when the
+  locked file cannot be read.
+
+The MTZ files are written by the tests; the tests that need them skip
+without cctbx.
+
+Run with: python3 tests/tst_rfree_lock_flag_settings.py
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
+
+from tests.tst_utils import (
+  assert_equal, assert_true, assert_false, run_tests_with_fail_fast,
+)
+
+TEST_FLAG = "xray_data.r_free_flags.test_flag_value"
+FLAG_LABEL = "xray_data.r_free_flags.label"
+MODEL = "/run/sub_03_refine/refine_001_001.pdb"
+
+
+def _write_files(folder):
+  """Write the MTZ files of the tests into folder; return their paths
+  (dict), or None without cctbx.
+
+  lock.mtz      amplitudes, flags "R-free-flags" with the values 0 and 1
+  lock20.mtz    amplitudes, flags "R-free-flags" with the values 0 to 19
+  other.mtz     amplitudes, flags "FreeR_flag" with the values 0 to 9
+  noflags.mtz   amplitudes only
+  two.mtz       amplitudes, flags "R-free-flags" with the values 0 and 1
+                and flags "CUSTOM" with the values 0 to 19
+  """
+  try:
+    from cctbx import crystal, miller
+    from cctbx.array_family import flex
+  except ImportError:
+    return None
+  symmetry = crystal.symmetry(
+    unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P212121")
+  miller_set = miller.build_set(symmetry, anomalous_flag=False, d_min=4.0)
+  n = miller_set.size()
+  f_obs = miller_set.array(
+    data=flex.double([10.0 + (i % 7) for i in range(n)]),
+    sigmas=flex.double([1.0] * n)).set_observation_type_xray_amplitude()
+  paths = {}
+  binary = [1 if i % 10 == 7 else 0 for i in range(n)]
+  for name, flags in (
+      ("lock", [("R-free-flags", binary)]),
+      ("lock20", [("R-free-flags", [i % 20 for i in range(n)])]),
+      ("other", [("FreeR_flag", [i % 10 for i in range(n)])]),
+      ("noflags", []),
+      ("two", [("R-free-flags", binary),
+               ("CUSTOM", [i % 20 for i in range(n)])])):
+    dataset = f_obs.as_mtz_dataset(column_root_label="FOBS")
+    for label, values in flags:
+      dataset.add_miller_array(
+        miller_set.array(data=flex.int(values)), column_root_label=label)
+    paths[name] = os.path.join(folder, name + ".mtz")
+    dataset.mtz_object().write(paths[name])
+  return paths
+
+
+def _file_note(paths, name):
+  """The sentence for the user about paths[name] not being used."""
+  return ("phenix.refine: %s was not used as a data file. %s, which has "
+          "the R-free flags of this session, is the data file"
+          % (paths[name], paths["lock"]))
+
+
+def _build(paths, selected, strategy=None, lock="lock", files_local=True):
+  """Run build() for phenix.refine with the data slot holding
+  paths[selected] (a name, or a list of names for a list in the slot)
+  and the lock paths[lock].  Returns (command, log lines, the builder)."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  builder = CommandBuilder()
+  if isinstance(selected, list):
+    data = [paths[name] for name in selected]
+  else:
+    data = paths[selected]
+  files = {"model": MODEL, "data_mtz": data}
+  builder._select_files = lambda program, available, context: dict(files)
+  rmap = {"lock.mtz": True, "lock20.mtz": True, "other.mtz": True,
+          "noflags.mtz": False, "two.mtz": True}
+  state = {"session_info": {"experiment_type": "xray",
+                            "rfree_mtz": paths[lock],
+                            "mtz_rfree_map": rmap},
+           "files_local": files_local}
+  if strategy:
+    state["strategy"] = dict(strategy)
+  context = CommandContext.from_state(state)
+  logs = []
+  context.log = logs.append
+  command = builder.build(
+    "phenix.refine", [paths[name] for name in sorted(paths)] + [MODEL],
+    context)
+  return command, logs, builder
+
+
+def _with_files(test):
+  """Run test(paths) with the MTZ files in a temporary folder."""
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_flag_settings_")
+  try:
+    paths = _write_files(folder)
+    if paths is None:
+      print("    SKIP (cctbx not available)")
+      return
+    test(paths)
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_flags_found_in_a_file():
+  """mtz_inspector.rfree_flags_found: what the routine phenix.refine
+  selects its flags with answers for a test flag value; None for what
+  cannot be read as MTZ."""
+  from agent.mtz_inspector import rfree_flags_found
+  def check(paths):
+    for name, value, expected in (
+        ("lock", None, True), ("lock", 1, True), ("lock", 3, False),
+        ("lock20", 3, True), ("noflags", None, False),
+        # two flag arrays: without a value the one named like flags is
+        # taken; only the other has the value 3
+        ("two", None, True), ("two", 3, True), ("two", 25, False)):
+      assert_equal(rfree_flags_found(paths[name], value), expected,
+                   "%s.mtz value=%r" % (name, value))
+    from agent.mtz_inspector import rfree_flag_array_count
+    for name, expected in (("lock", 1), ("lock20", 1), ("noflags", 0),
+                           ("two", 2)):
+      assert_equal(rfree_flag_array_count(paths[name]), expected,
+                   "flag arrays of %s.mtz" % name)
+    assert_equal(rfree_flag_array_count(paths["lock"] + ".missing"), None,
+                 "flag arrays of a missing file")
+    text = os.path.join(os.path.dirname(paths["lock"]), "text.mtz")
+    with open(text, "w", encoding="utf-8") as f:
+      f.write("not an MTZ file\n")
+    assert_equal(rfree_flags_found(text), None, "a text file")
+    assert_equal(rfree_flags_found(paths["lock"] + ".missing"), None,
+                 "a missing file")
+  _with_files(check)
+
+
+def test_setting_that_cannot_work_is_removed():
+  """A test_flag_value that the locked file's flags do not have is
+  removed, logged and told to the user."""
+  def check(paths):
+    for key, value in ((TEST_FLAG, "3"),
+                       ("refinement.input." + TEST_FLAG, 3),
+                       # a whole number as phenix.refine reads it
+                       (TEST_FLAG, "3."), (TEST_FLAG, 3.0)):
+      command, logs, builder = _build(paths, "other", {key: value})
+      assert_true(command and "lock.mtz" in command and
+                  "other.mtz" not in command,
+                  "got: %s; logs=%r" % (command, logs))
+      assert_false("%s=" % key in command,
+                   "%s was left in: %s" % (key, command))
+      assert_true(any("WARNING" in m and "%s=%s not used" % (key, value) in m
+                      for m in logs), "no warning for %s; logs=%r"
+                  % (key, logs))
+      notes = builder.get_user_notes()
+      assert_true(any(m.startswith("%s=%s was not used" % (key, value))
+                      and paths["lock"] in m for m in notes),
+                  "no note for %s; notes=%r" % (key, notes))
+    # the value in two spellings of the key: both go; with the locked
+    # file named as the flag file, and with switches that are off
+    for more in ({"refinement.input." + TEST_FLAG: "3."},
+                 {"xray_data.r_free_flags.file_name": paths["lock"]},
+                 {"xray_data.r_free_flags.ignore_r_free_flags": "False",
+                  "xray_data.r_free_flags.disable_suitability_test": False}):
+      command, logs, builder = _build(
+        paths, "other", dict(more, **{TEST_FLAG: 3}))
+      assert_true(command and "test_flag_value" not in command,
+                  "%r: got: %s; logs=%r" % (more, command, logs))
+    # the label setting is not looked at (phenix.refine does not select
+    # the flags with it): it stays, and the value is judged without it
+    command, logs, builder = _build(
+      paths, "other", {FLAG_LABEL: "FreeR_flag", TEST_FLAG: 5})
+    assert_true(command and "%s=FreeR_flag" % FLAG_LABEL in command
+                and "test_flag_value" not in command,
+                "got: %s; logs=%r" % (command, logs))
+  _with_files(check)
+
+
+def test_setting_that_fits_the_locked_file_stays():
+  """A value with which phenix.refine finds flags in the locked file
+  stays (it can have been set for the locked file): also the value of
+  an array that is not named like flags, with or without a label."""
+  def check(paths):
+    # (two.mtz, value 25: no array has it, but without it phenix.refine
+    # could take another array than the session's: not removed)
+    # (lock.mtz, value 25: it fits neither the locked file nor the one
+    # replaced, so it was not made for that one: not removed)
+    for strategy, lock in (({TEST_FLAG: "1"}, "lock"),
+                           ({TEST_FLAG: "25"}, "two"),
+                           ({TEST_FLAG: "25"}, "lock"),
+                           ({TEST_FLAG: "3"}, "lock20"),
+                           ({TEST_FLAG: "3"}, "two"),
+                           ({TEST_FLAG: "3", FLAG_LABEL: "R-free-flags"},
+                            "two"),
+                           ({FLAG_LABEL: "CUSTOM"}, "two")):
+      command, logs, builder = _build(paths, "other", strategy, lock=lock)
+      for key in strategy:
+        assert_true(command and "%s=%s" % (key, strategy[key]) in command,
+                    "%s was removed (lock %s): %s; logs=%r"
+                    % (key, lock, command, logs))
+      assert_false(any(m.startswith(key + "=") for key in strategy
+                       for m in builder.get_user_notes()),
+                   "notes=%r" % builder.get_user_notes())
+    # not judged: a value that is not a whole number; a value given
+    # with a flag file of its own; the flags of the neutron data
+    for strategy in ([{TEST_FLAG: value}
+                      for value in ("None", "2.5", "nan", "inf", "1e400")]
+                     + [{TEST_FLAG: "3",
+                         "xray_data.r_free_flags.file_name": "flags.mtz"},
+                        # (a file can have this name)
+                        {TEST_FLAG: "3",
+                         "xray_data.r_free_flags.file_name": "false"},
+                        {TEST_FLAG: "3",
+                         "xray_data.r_free_flags.disable_suitability_test":
+                           "True"},
+                        {TEST_FLAG: "3",
+                         "xray_data.r_free_flags.ignore_r_free_flags":
+                           "True"},
+                        # two spellings of the key with different values
+                        {TEST_FLAG: "3",
+                         "refinement.input." + TEST_FLAG: "4"},
+                        {"neutron_data.r_free_flags.test_flag_value": "3"}]):
+      command, logs, builder = _build(paths, "other", strategy)
+      for key in strategy:
+        assert_true(command and "%s=%s" % (key, strategy[key]) in command,
+                    "got: %s; logs=%r" % (command, logs))
+  _with_files(check)
+
+
+def test_setting_stays_when_the_flags_are_not_read():
+  """Files not on this disk (the server), or a locked file that cannot
+  be read: the setting stays, as before."""
+  def check(paths):
+    command, logs, builder = _build(
+      paths, "other", {TEST_FLAG: "3"}, files_local=False)
+    assert_true(command and "%s=3" % TEST_FLAG in command,
+                "files not local: %s; logs=%r" % (command, logs))
+    unreadable = dict(paths)
+    unreadable["lock"] = os.path.join(
+      os.path.dirname(paths["lock"]), "refine_001_data.mtz")
+    with open(unreadable["lock"], "w", encoding="utf-8") as f:
+      f.write("not an MTZ file\n")
+    command, logs, builder = _build(unreadable, "other", {TEST_FLAG: "3"})
+    assert_true(command and "%s=3" % TEST_FLAG in command,
+                "lock not readable: %s; logs=%r" % (command, logs))
+  _with_files(check)
+
+
+def test_no_replacement_no_change():
+  """The locked file selected itself: nothing is removed and there is
+  nothing to tell, whatever the setting."""
+  def check(paths):
+    command, logs, builder = _build(paths, "lock", {TEST_FLAG: "3"})
+    assert_true(command and "%s=3" % TEST_FLAG in command,
+                "got: %s; logs=%r" % (command, logs))
+    assert_equal(builder.get_user_notes(), [], "notes")
+  _with_files(check)
+
+
+def test_user_is_told_which_file_was_not_used():
+  """One sentence for each file not used, naming it and the locked
+  file: for a file recorded as having flags, for one without, and for
+  each file of a list; none when the locked file was selected."""
+  def check(paths):
+    for selected in ("other", "noflags"):
+      command, logs, builder = _build(paths, selected)
+      notes = builder.get_user_notes()
+      assert_equal(len(notes), 1, "%s: notes=%r" % (selected, notes))
+      assert_equal(notes[0], _file_note(paths, selected),
+                   "note for %s" % selected)
+      # a copy: the caller cannot change what the builder holds
+      builder.get_user_notes().append("x")
+      assert_equal(builder.get_user_notes(), notes, "a copy is returned")
+    command, logs, builder = _build(paths, "lock")
+    assert_equal(builder.get_user_notes(), [], "lock selected")
+    # observation labels of the replaced file, removed with it
+    command, logs, builder = _build(
+      paths, "other", {"xray_data.labels": "F_OTHER,SIGF_OTHER"})
+    notes = builder.get_user_notes()
+    assert_true(command and "F_OTHER" not in command and len(notes) == 2
+                and notes[1].startswith(
+                  "xray_data.labels=F_OTHER,SIGF_OTHER was not used: it "
+                  "was set for %s" % paths["other"]),
+                "got: %s; notes=%r; logs=%r" % (command, notes, logs))
+    # a list in the slot: one sentence for each other file, also when
+    # the locked file is the first of the list
+    for selected in (["other", "noflags"], ["lock", "other", "noflags"]):
+      command, logs, builder = _build(paths, selected)
+      assert_equal(builder.get_user_notes(),
+                   [_file_note(paths, "other"), _file_note(paths, "noflags")],
+                   "notes for the list %r" % (selected,))
+    # the notes are those of the last build
+    command, logs, builder = _build(paths, "other")
+    files = {"model": MODEL, "data_mtz": paths["lock"]}
+    builder._select_files = lambda program, available, context: dict(files)
+    from agent.command_builder import CommandContext
+    context = CommandContext.from_state({"session_info": {
+      "experiment_type": "xray", "rfree_mtz": paths["lock"]}})
+    builder.build("phenix.refine", [paths["lock"], MODEL], context)
+    assert_equal(builder.get_user_notes(), [], "after a second build")
+  _with_files(check)
+
+
+def _node_state(paths):
+  """A graph state for phenix.refine with other.mtz chosen as the data
+  file, lock.mtz locked, and test_flag_value=3 in the directives (the
+  way such a setting reaches the builder: the BUILD node takes it out
+  of a strategy of the language model as not recognised)."""
+  from agent.graph_state import create_initial_state
+  folder = os.path.dirname(paths["lock"])
+  model = os.path.join(folder, "model.pdb")
+  lines = ["CRYST1   30.000   40.000   50.000  90.00  90.00  90.00 "
+           "P 21 21 21"]
+  serial = 0
+  for residue in range(1, 41):
+    for name, element in (("N", "N"), ("CA", "C"), ("C", "C"),
+                          ("O", "O"), ("CB", "C")):
+      serial += 1
+      lines.append(
+        "ATOM  %5d  %-3s ALA A%4d    %8.3f%8.3f%8.3f  1.00 20.00"
+        "           %s" % (serial, name, residue, 1.0 + residue,
+                           1.0 + serial * 0.1, 1.0, element))
+  with open(model, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\nEND\n")
+  state = dict(create_initial_state(
+    available_files=[model, paths["other"], paths["lock"]],
+    log_text="", history=[], user_advice=""))
+  state["session_info"] = {
+    "experiment_type": "xray", "rfree_mtz": paths["lock"],
+    "mtz_rfree_map": {"lock.mtz": True, "other.mtz": True},
+    "best_files": {"model": model, "data_mtz": paths["other"]}}
+  state["directives"] = {
+    "file_preferences": {"data_mtz": paths["other"]},
+    "program_settings": {"phenix.refine": {TEST_FLAG: 3}}}
+  state["intent"] = {
+    "program": "phenix.refine", "strategy": {}, "reasoning": "test",
+    "files": {"model": model, "data_mtz": paths["other"]}}
+  state["workflow_state"] = {
+    "valid_programs": ["phenix.refine"], "state": "xray_refined",
+    "categorized_files": {"model": [model],
+                          "data_mtz": [paths["other"], paths["lock"]]}}
+  return state
+
+
+def _check_node_result(paths, result):
+  command = result.get("command") or ""
+  assert_true("lock.mtz" in command and "other.mtz" not in command
+              and "test_flag_value" not in command,
+              "got: %r (%r)" % (command, result.get("validation_error")))
+  warnings = result.get("warnings") or []
+  assert_true(_file_note(paths, "other") in warnings,
+              "warnings=%r" % warnings)
+  assert_true(any(m.startswith("%s=3 was not used" % TEST_FLAG)
+                  for m in warnings), "warnings=%r" % warnings)
+
+
+def test_build_node_tells_the_user():
+  """The BUILD node (_build_with_new_builder): the command is for the
+  locked file without the setting, and state["warnings"] has the
+  sentence about the file and the one about the setting."""
+  from agent import graph_nodes
+  def check(paths):
+    _check_node_result(
+      paths, graph_nodes._build_with_new_builder(_node_state(paths)))
+  _with_files(check)
+
+
+def test_fallback_node_tells_the_user():
+  """The fallback node (_fallback_with_new_builder): the same."""
+  from agent import graph_nodes
+  def check(paths):
+    _check_node_result(
+      paths, graph_nodes._fallback_with_new_builder(_node_state(paths)))
+  _with_files(check)
+
+
+def test_notes_reach_the_warnings():
+  """graph_nodes._builder_notes_to_warnings: the notes are added to
+  state["warnings"] once, after what is there; the state given is not
+  changed."""
+  from agent.graph_nodes import _builder_notes_to_warnings
+  class Builder(object):
+    def __init__(self, notes):
+      self.notes = notes
+    def get_user_notes(self):
+      return list(self.notes)
+  state = {"warnings": ["earlier"]}
+  new_state = _builder_notes_to_warnings(state, Builder(["a", "b"]))
+  assert_equal(new_state["warnings"], ["earlier", "a", "b"], "added")
+  assert_equal(state["warnings"], ["earlier"], "the state given")
+  again = _builder_notes_to_warnings(new_state, Builder(["a"]))
+  assert_equal(again["warnings"], ["earlier", "a", "b"], "not twice")
+  empty = _builder_notes_to_warnings({}, Builder([]))
+  assert_equal(empty, {}, "nothing to tell")
+  first = _builder_notes_to_warnings({"warnings": None}, Builder(["a"]))
+  assert_equal(first["warnings"], ["a"], "warnings None")
+
+
+def run_all_tests():
+  run_tests_with_fail_fast()
+
+
+if __name__ == "__main__":
+  run_all_tests()

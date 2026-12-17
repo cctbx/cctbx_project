@@ -289,6 +289,111 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
         return None
 
 
+def rfree_flag_array_count(mtz_path):
+    """
+    The number of arrays in an MTZ file that can be its R-free flags.
+
+    Counted with the routine phenix.refine selects its flags with
+    (``get_r_free_flags`` of
+    ``iotbx.reflection_file_utils.reflection_file_server`` with
+    ``return_all_valid_arrays``, no label and no test flag value).
+
+    Parameters
+    ----------
+    mtz_path : str or pathlib.Path
+      The MTZ file.
+
+    Returns
+    -------
+    int or None
+      None when the file cannot be read as MTZ or the routine fails.
+      Never raises.
+    """
+    try:
+        from io import StringIO
+        from iotbx import reflection_file_utils
+        from iotbx.reflection_file_reader import any_reflection_file
+        rfile = any_reflection_file(str(mtz_path))
+        if rfile.file_type() != "ccp4_mtz":
+            return None
+        arrays = rfile.as_miller_arrays(merge_equivalents=False)
+        if not arrays:
+            return 0
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=arrays[0].crystal_symmetry(),
+            force_symmetry=True,
+            reflection_files=[rfile],
+            err=StringIO())
+        return len(server.get_r_free_flags(
+            file_name=None,
+            label=None,
+            test_flag_value=None,
+            disable_suitability_test=False,
+            parameter_scope="xray_data.r_free_flags",
+            return_all_valid_arrays=True))
+    except Exception:
+        return None
+
+
+def rfree_flags_found(mtz_path, test_flag_value=None):
+    """
+    Whether R-free flags are found in an MTZ file with a test flag value.
+
+    The question is put to the routine phenix.refine selects its flags
+    with (``get_r_free_flags`` of
+    ``iotbx.reflection_file_utils.reflection_file_server``, with the
+    suitability test on and no label), so the answer is the one
+    phenix.refine gets for ``xray_data.r_free_flags.test_flag_value``.
+
+    Parameters
+    ----------
+    mtz_path : str or pathlib.Path
+      The MTZ file.
+    test_flag_value : int or None
+      The test flag value setting; None for no setting.
+
+    Returns
+    -------
+    bool or None
+      True when one array of flags is selected and has reflections
+      with the test flag value.  False when the routine stops (no
+      array, no array with that value, several equally suitable) or
+      the selected array has no such reflection.  None when the file
+      cannot be read as MTZ (missing, another format, cctbx not
+      importable) or the routine fails in another way.  Never raises.
+    """
+    try:
+        from io import StringIO
+        from iotbx import reflection_file_utils
+        from iotbx.reflection_file_reader import any_reflection_file
+        from libtbx.utils import Sorry
+        rfile = any_reflection_file(str(mtz_path))
+        if rfile.file_type() != "ccp4_mtz":
+            return None
+        arrays = rfile.as_miller_arrays(merge_equivalents=False)
+        if not arrays:
+            return False
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=arrays[0].crystal_symmetry(),
+            force_symmetry=True,
+            reflection_files=[rfile],
+            err=StringIO())
+        try:
+            flags, value = server.get_r_free_flags(
+                file_name=None,
+                label=None,
+                test_flag_value=test_flag_value,
+                disable_suitability_test=False,
+                parameter_scope="xray_data.r_free_flags")
+        except Sorry:
+            return False
+        if value is None:
+            return False
+        return (flags.data() == value).count(True) > 0
+    except Exception:
+        return None
+
+
 def _classify_array(arr):
     """Classify a Miller array into one of our 5 categories.
 
