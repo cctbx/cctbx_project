@@ -210,6 +210,7 @@ general_tests = [
   "$D/hydrogens/tst_add_hydrogen_23.py",
   "$D/hydrogens/tst_add_hydrogen_24.py",
   "$D/hydrogens/tst_hd_exchange.py",
+  "$D/hydrogens/tst_xh_bond_lengths.py",
   #"$D/hydrogens/tst_add_hydrogen_time.py",
   "$D/hydrogens/tst_validate_H.py",
   "$D/hydrogens/tst_connectivity.py",
@@ -464,6 +465,7 @@ general_tests = [
   #
   "$D/regression/tst_cis_trans_peptide_link.py",
   "$D/regression/tst_apply_cif_restraints.py",
+  "$D/regression/tst_restraints_writer_xh.py",
   "$D/regression/tst_multi_residue_class.py",
   "$D/regression/tst_superpose.py",
   "$D/monomer_library/tst_server.py",
