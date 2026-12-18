@@ -257,9 +257,66 @@ def exercise_correct_sequence():
   assert (n_changed == 1)
   assert ("  chain 'A'    3  ASP --> ASP (3 atoms removed)" in out.getvalue())
 
+def exercise_extend_and_refine_selection():
+  """
+  extend_and_refine with params.selection: only the selected residue is
+  extended (GLN 4 and TYR 7 both lack their side chains beyond CB).  A
+  selection that matches no atoms, or only some atoms of a residue, extends
+  nothing; an empty string is no selection; a string the atom-selection
+  parser rejects stops.
+  """
+  import iotbx.phil
+  from iotbx.pdb.atom_selection import AtomSelectionError
+  import mmtbx.f_model
+  from mmtbx.building import extend_sidechains
+  m1 = mmtbx.model.manager(
+    model_input=iotbx.pdb.input(source_info=None, lines=model_1yjp),
+    log=null_out())
+  f_calc = abs(m1.get_xray_structure().structure_factors(
+    d_min=1.5).f_calc())
+  flags = f_calc.generate_r_free_flags(fraction=0.1)
+  sel = m1.selection("not ((resname GLN and resseq 4) or resname TYR) or "
+    "name n or name ca or name c or name o or name oxt or name cb")
+  h_trimmed = m1.get_hierarchy().select(sel)
+  h_trimmed.atoms().reset_i_seq()
+  def run(selection):
+    params = iotbx.phil.parse(input_string=master_params).extract()
+    params.selection = selection
+    h = h_trimmed.deep_copy()
+    xrs = h.extract_xray_structure(
+      crystal_symmetry=m1.crystal_symmetry())
+    fmodel = mmtbx.f_model.manager(
+      f_obs=f_calc, r_free_flags=flags, xray_structure=xrs)
+    result = extend_sidechains.extend_and_refine(
+      pdb_hierarchy=h,
+      xray_structure=xrs,
+      fmodel=fmodel,
+      params=params,
+      out=null_out(),
+      write_files=False)
+    has_cg = [("CG" in [a.name.strip() for a in rg.atoms()])
+      for rg in h.residue_groups()]
+    return result.n_extended, has_cg[3], has_cg[6]
+  # result: number extended; does GLN 4 have its CG; does TYR 7
+  r = run("resseq 7")
+  assert r == (1, False, True), "only TYR 7 should be extended: %s" % str(r)
+  r = run("resseq 99")
+  assert r == (0, False, False), "nothing should be extended: %s" % str(r)
+  r = run("resseq 7 and name CB")
+  assert r == (0, False, False), "nothing should be extended: %s" % str(r)
+  r = run("")
+  assert r == (2, True, True), "both should be extended: %s" % str(r)
+  try:
+    run("resseq 7 and (")
+  except AtomSelectionError:
+    pass
+  else:
+    raise AssertionError("a selection with a syntax error was accepted")
+
 if (__name__ == "__main__"):
   exercise_cmdline_cif()
   exercise_model_only()
   exercise_correct_sequence()
   exercise_cmdline()
+  exercise_extend_and_refine_selection()
   print("OK")
