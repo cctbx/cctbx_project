@@ -693,6 +693,8 @@ def _validate_data_model_inner(model, data_path,
   ])
   _OTHER_AA = frozenset(["UNK", "SEC", "PYL"])
   ligand_results = []
+  identities = []
+  correlations = []
   for r in rsc_result:
     resname = r.residue.resname.strip()
     chain = r.chain_id.strip()
@@ -727,6 +729,11 @@ def _validate_data_model_inner(model, data_path,
       if z_score is not None else None
     )
 
+    # (the insertion code is part of which residue it is; the
+    # entry does not carry it)
+    identities.append((
+      resname, chain, resid, getattr(r.residue, "icode", "").strip()))
+    correlations.append(cc_float)
     ligand_results.append({
       "name": resname,
       "chain": chain,
@@ -746,34 +753,44 @@ def _validate_data_model_inner(model, data_path,
       ),
     })
 
-  return {"ligand_rscc": _worst_entry_per_ligand(ligand_results)}
+  return {"ligand_rscc": _worst_entry_per_ligand(
+    ligand_results, identities, correlations)}
 
 
-def _worst_entry_per_ligand(entries):
-  """One entry per ligand: of the entries with the same name, chain
-  and residue number (one per alternate conformer), the one with the
-  lowest RSCC.
+def _worst_entry_per_ligand(entries, identities=None, correlations=None):
+  """One entry per ligand: of the entries of one ligand (one per
+  alternate conformer), the one with the lowest RSCC.
 
   Parameters
   ----------
   entries : list of dict
     Entries with the keys "name", "chain", "resid" and "rscc".
+  identities : list, optional
+    For each entry, which ligand it belongs to (any value that can be
+    a dict key).  Default: its name, chain and residue number.
+  correlations : list of float, optional
+    For each entry, the RSCC to compare.  Default: its "rscc", which
+    is rounded.
 
   Returns
   -------
   list of dict
     In the order in which each ligand first appears.
   """
+  if identities is None:
+    identities = [
+      (entry["name"], entry["chain"], entry["resid"]) for entry in entries]
+  if correlations is None:
+    correlations = [entry["rscc"] for entry in entries]
   worst = {}
   order = []
-  for entry in entries:
-    key = (entry["name"], entry["chain"], entry["resid"])
+  for entry, key, cc in zip(entries, identities, correlations):
     if key not in worst:
       order.append(key)
-      worst[key] = entry
-    elif entry["rscc"] < worst[key]["rscc"]:
-      worst[key] = entry
-  return [worst[key] for key in order]
+      worst[key] = (cc, entry)
+    elif cc < worst[key][0]:
+      worst[key] = (cc, entry)
+  return [worst[key][1] for key in order]
 
 
 def _find_2fofc_label(map_coeffs_path):

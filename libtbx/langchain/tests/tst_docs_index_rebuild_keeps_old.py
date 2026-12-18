@@ -711,6 +711,29 @@ def test_db_dir_must_end_in_a_folder_name():
       "db_dir %r: the vector-store step should not be called; it was "
       "called with %s" % (given, s.persist_dirs))
     _check_old_kept(db_dir, "db_dir %r refused" % given)
+  # a db_dir that is a file is refused too, and the file stays
+  a_file = os.path.join(os.path.dirname(db_dir), "db_is_a_file.txt")
+  with open(a_file, "w", encoding="utf-8") as f:
+    f.write("notes\n")
+  s = _Stand_ins()
+  result, error = None, None
+  try:
+    result = run_build_db.run(docs_folder_path_list=["docs_stand_in"],
+      db_dir=a_file, provider="test")
+  except Exception as e:
+    error = e
+  finally:
+    s.restore()
+  assert isinstance(error, ValueError) and "not a folder" in str(error), (
+    "db_dir that is a file should be refused with a ValueError; got "
+    "result %r, exception %r" % (result, error))
+  assert s.persist_dirs == [], s.persist_dirs
+  with open(a_file, encoding="utf-8") as f:
+    assert f.read() == "notes\n", "the file given as db_dir was changed"
+  beside = [n for n in os.listdir(os.path.dirname(a_file))
+            if n.startswith("db_is_a_file")]
+  assert beside == ["db_is_a_file.txt"], beside
+  os.remove(a_file)
   print("  PASSED")
 
 

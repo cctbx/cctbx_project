@@ -1025,6 +1025,17 @@ def test_one_entry_per_ligand_with_the_lowest_rscc():
     entry("BNZ", 201, 0.60), entry("ATP", 5, 0.80),
     entry("BNZ", 202, 0.95)], _worst_entry_per_ligand(entries)
   assert _worst_entry_per_ligand([]) == []
+  # two ligands that differ by their insertion code are two entries;
+  # the value to compare can be given unrounded (0.9, 0.9 as entries)
+  entries = [entry("BNZ", 201, 0.95), entry("BNZ", 201, 0.40),
+             entry("ATP", 5, 0.90), entry("ATP", 5, 0.90)]
+  entries[3]["occupancy"] = 0.3
+  got = _worst_entry_per_ligand(
+    entries,
+    identities=[("BNZ", "L", 201, "A"), ("BNZ", "L", 201, "B"),
+                ("ATP", "L", 5, ""), ("ATP", "L", 5, "")],
+    correlations=[0.95, 0.40, 0.90049, 0.89951])
+  assert got == [entries[0], entries[1], entries[3]], got
   # through the search: the ring as conformers A (in its density)
   # and B (moved out of it)
   crystal = _model(_ligand_text(RING_CENTER, b_add_chain_b=10.0))
@@ -1043,6 +1054,18 @@ def test_one_entry_per_ligand_with_the_lowest_rscc():
     vi._validate_data_model_inner, _model(_ligand_text(RING_CENTER)),
     mtz, mtz), "one conformer")
   assert ligands[0]["rscc"] < good["rscc"] - 0.3, (ligands, good)
+  # through the search: the same two rings as two residues, 201A (in
+  # its density) and 201B (moved out of it): two entries
+  two = ([line[:26] + "A" + line[27:] for line in in_place]
+         + [line[:26] + "B" + line[27:] for line in moved])
+  text = _ligand_text(RING_CENTER).replace(
+    "\n".join(in_place), "\n".join(two))
+  assert "201A" in text and "201B" in text, text
+  result = _silent(vi._validate_data_model_inner, _model(text), mtz, mtz)
+  values = sorted(
+    e["rscc"] for e in result["ligand_rscc"] if e["name"] == "BNZ")
+  assert len(values) == 2, result["ligand_rscc"]
+  assert values[0] < good["rscc"] - 0.3 < values[1], (values, good)
 
 
 def test_nucleotide_is_no_ligand():

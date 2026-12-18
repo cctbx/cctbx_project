@@ -69,8 +69,9 @@ def run(docs_folder_path_list=["./data_docs/"], db_dir=None,
   ------
   ValueError
       If the embedding model cannot be set up, if db_dir does not end in
-      a folder name, or if the suffixes are empty, contain a path
-      separator or do not give five different paths beside db_dir
+      a folder name or is something other than a folder, or if the
+      suffixes are empty, contain a path separator, end in a period or a
+      blank, or do not make db_dir and the four side paths all different
       (compared without regard to case).
   RuntimeError
       If a side folder exists without its marker file.
@@ -106,8 +107,14 @@ def run(docs_folder_path_list=["./data_docs/"], db_dir=None,
       raise ValueError(
         "Sorry, db_dir must end in a folder name, and new_suffix %r, "
         "old_suffix %r and marker_suffix %r must be non-empty, without a "
-        "path separator or a period or blank at the end, and give paths that differ without regard to "
-        "case; they give %s. Nothing was changed." % (suffixes + (paths,)))
+        "path separator or a period or blank at the end, and give paths "
+        "that differ without regard to case; they give %s. Nothing was "
+        "changed." % (suffixes + (paths,)))
+    if os.path.lexists(db_dir) and not os.path.isdir(db_dir):
+      # (a file of that name would be moved aside like a database)
+      raise ValueError(
+        "Sorry, db_dir %s exists and is not a folder. Nothing was "
+        "changed." % db_dir)
     for folder, marker in ((new_dir, new_marker), (old_dir, old_marker)):
       if os.path.lexists(folder) and not os.path.isfile(marker):
         raise RuntimeError(
