@@ -560,6 +560,17 @@ def run_think_node(state):
       enriched_advice = (
         "[Expert assessment] %s\n\n%s"
         % (guidance, state.get("user_advice", "")))
+      _valid = (state.get("workflow_state") or {}).get("valid_programs")
+      if (_advice_is_a_stop_request(enriched_advice, _valid) and
+          not _advice_is_a_stop_request(
+            state.get("user_advice", ""), _valid)):
+        # a word "stop" in the expert's text ("Do not stop yet: ...")
+        # would be read by the PLAN node's advice filter as the user's
+        # request to stop now; the text stays in expert_assessment
+        state = _log(state,
+          "THINK: guidance not added to the advice (the advice "
+          "filter would read it as a request to stop now)")
+        enriched_advice = state.get("user_advice", "")
     else:
       enriched_advice = state.get("user_advice", "")
 

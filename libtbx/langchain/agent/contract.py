@@ -53,7 +53,7 @@ HOW TO ADD A NEW RESPONSE FIELD
 # that a column is named like flags.  (10 is reserved for pull request
 # #1406, open at the same time.  A client that sends 10 is treated like
 # an older client: its map is not used.  If #1406 is merged after this
-# change, it keeps 11 here.)
+# change, it keeps the number that stands here.)
 # 11 -> 12 for user_requested_stop.
 CURRENT_PROTOCOL_VERSION = 12
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
@@ -268,9 +268,13 @@ SESSION_INFO_FIELDS = [
      "such as \"stop when R-free is below 0.25\", whose condition is "
      "not checked here). An LLM STOP is then kept, even when the plan "
      "has pending stages or STOP is not among the valid programs, "
-     "once a program has succeeded under that advice and the program "
-     "the user asked to stop after, if any, has succeeded "
-     "(graph_nodes.session_info_for_stop)."),
+     "once a program has succeeded under that advice and the user's "
+     "own conditions for the end of the run in the directives are "
+     "met: the program to stop after has succeeded and a ligand it "
+     "fitted is in a refined model; max_refine_cycles refinements "
+     "have run, or each target given (r_free_target, map_cc_target) "
+     "is reached (graph_nodes.session_info_for_stop, "
+     "user_stop_condition_pending)."),
 ]
 
 # Convenience lookup: field_name -> (default, version, description)

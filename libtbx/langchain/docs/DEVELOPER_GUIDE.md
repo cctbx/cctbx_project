@@ -708,9 +708,12 @@ stage completes (e.g., after resolve_cryo_em in a
    `prefer_programs` in the plan's current stage
    directives (`program_instead_of_stop`). Not when
    `user_requested_stop` is True and, under that advice,
-   a program has succeeded, including the program the
-   user asked to stop after, if any
-   (`session_info_for_stop`): the user asked for
+   a program has succeeded and the user's own conditions
+   in the directives are met (the program to stop after,
+   with a ligand it fitted in a refined model; the
+   refinement count or the targets:
+   `user_stop_condition_pending`,
+   `session_info_for_stop`): the user asked for
    a stop ("refine twice, then stop"), so the LLM's
    STOP stands, also where STOP is not among the
    valid programs of the step (`stop_stands_for_user`);

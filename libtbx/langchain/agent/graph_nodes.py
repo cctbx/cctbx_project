@@ -14,6 +14,7 @@ The unified CommandBuilder is the single build/fallback command path.
 
 from __future__ import absolute_import, division, print_function
 import json
+import math
 import re
 import os
 
@@ -1868,9 +1869,12 @@ def user_stop_condition_pending(stop_conditions, context,
       as agent/workflow_engine.py counts them when it takes the
       refinement programs out: rsr_count for cryo-EM, else
       refine_count);
-    - r_free_target or map_cc_target is not reached (no value yet: not
-      reached), unless max_refine_cycles is given and has been
-      reached: the count is the user's upper limit.
+    - r_free_target or map_cc_target is not reached (no value yet, or
+      one that is no finite number: not reached), unless
+      max_refine_cycles is given and has been reached: the count is
+      the user's upper limit.  With a target and max_refine_cycles
+      both given, the request counts as soon as each target given is
+      reached, also before the count is.
 
     Args:
         stop_conditions: dict, directives["stop_conditions"] (or None).
@@ -1893,25 +1897,35 @@ def user_stop_condition_pending(stop_conditions, context,
             return float(value)
         except (TypeError, ValueError):
             return None
+        except OverflowError:  # an integer too large for a float
+            return float("inf") if value > 0 else float("-inf")
+    def measured(value):
+        # (a metric that is no finite number is no value)
+        value = number(value)
+        if value is None or not math.isfinite(value):
+            return None
+        return value
+    r_free_target = number(conditions.get("r_free_target"))
+    map_cc_target = number(conditions.get("map_cc_target"))
+    target_pending = False
+    if r_free_target is not None:
+        r_free = measured(context.get("r_free"))
+        if r_free is None or r_free > r_free_target:
+            target_pending = True
+    if map_cc_target is not None:
+        map_cc = measured(context.get("map_cc"))
+        if map_cc is None or map_cc < map_cc_target:
+            target_pending = True
     limit = number(conditions.get("max_refine_cycles"))
     if limit is not None:
         count = number(context.get(
             "rsr_count" if experiment_type == "cryoem"
             else "refine_count")) or 0
-        if count < limit:
+        if not count < limit:
+            return False
+        if r_free_target is None and map_cc_target is None:
             return True
-        return False
-    r_free_target = number(conditions.get("r_free_target"))
-    if r_free_target is not None:
-        r_free = number(context.get("r_free"))
-        if r_free is None or r_free > r_free_target:
-            return True
-    map_cc_target = number(conditions.get("map_cc_target"))
-    if map_cc_target is not None:
-        map_cc = number(context.get("map_cc"))
-        if map_cc is None or map_cc < map_cc_target:
-            return True
-    return False
+    return target_pending
 
 
 def session_info_for_stop(session_info, program_succeeded,
@@ -2737,8 +2751,8 @@ def plan(state):
             state = _log(
                 state,
                 "PLAN: the user's stop request does not count yet "
-                "(no program, or not the program to stop after, has "
-                "succeeded under this advice)")
+                "(a condition of the user's for the end of the run "
+                "is not met: session_info_for_stop)")
         if chosen_program == "STOP":
             pick = program_instead_of_stop(
                 _stop_info, valid_programs,

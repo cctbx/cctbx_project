@@ -188,6 +188,38 @@ def test_expert_stop_is_advice_for_planning():
       for line in _think_log(state)), level
 
 
+def test_guidance_with_the_word_stop_is_not_added_to_the_advice():
+  """Guidance of the expert for a step that has the word "stop" ("Do
+  not stop yet: ...") would be read by the PLAN node's advice filter as
+  the user's request to stop now.  It is not put before the advice; it
+  stays in expert_assessment."""
+  reply = dict(GUIDE, guidance="Do not stop yet: the geometry needs work.")
+  advice = "Improve the model, at most two rounds."
+  for level in ("basic", "advanced", "expert"):
+    start = _state(level, PLAN_MERGED)
+    start["user_advice"] = advice
+    llm = _llm(reply)
+    saved = graph_nodes.get_planning_llm
+    graph_nodes.get_planning_llm = lambda provider: (llm, None)
+    try:
+      state = graph_nodes.think(graph_nodes.perceive(start))
+    finally:
+      graph_nodes.get_planning_llm = saved
+    valid = (state.get("workflow_state") or {}).get("valid_programs")
+    # (the case: the filter reads the expert's text as a stop request)
+    assert thinking_agent._advice_is_a_stop_request(
+      "[Expert assessment] %s\n\n%s" % (reply["guidance"], advice),
+      valid), (level, valid)
+    assert state.get("user_advice") == advice, (
+      level, state.get("user_advice"))
+    assert state.get("expert_assessment", {}).get("guidance") == \
+      reply["guidance"], (level, state.get("expert_assessment"))
+    assert any("guidance not added" in line
+      for line in _think_log(state)), (level, _think_log(state))
+    assert not thinking_agent._advice_is_a_stop_request(
+      state["user_advice"], valid), level
+
+
 def test_classified_expert_stop_ends_the_run():
   """A stop with one of STOP_REASON_CODES ends the run in the THINK
   node, as designed."""
@@ -301,6 +333,7 @@ _TESTS = [
   test_think_node_finishes_at_each_level,
   test_structure_model_reaches_the_state,
   test_expert_stop_is_advice_for_planning,
+  test_guidance_with_the_word_stop_is_not_added_to_the_advice,
   test_expert_stop_advice_leaves_the_valid_programs,
   test_quiet_line_says_stop_only_for_a_cycle_that_stops,
 ]

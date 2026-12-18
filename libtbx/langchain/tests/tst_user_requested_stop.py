@@ -295,6 +295,45 @@ def test_stop_request_waits_for_the_users_own_conditions():
             # no longer
             ({"max_refine_cycles": 1, "r_free_target": 0.25}, done,
              "xray", False),
+            # count and target both given, the count not reached:
+            # the target decides
+            ({"max_refine_cycles": 2, "r_free_target": 0.36}, done,
+             "xray", False),
+            ({"max_refine_cycles": 2, "r_free_target": 0.25}, done,
+             "xray", True),
+            # a value that is no finite number is no value
+            ({"r_free_target": 0.25}, dict(done, r_free=float("nan")),
+             "xray", True),
+            ({"map_cc_target": 0.8}, dict(done, map_cc=float("nan")),
+             None, True),
+            ({"map_cc_target": 0.8}, dict(done, map_cc=float("inf")),
+             None, True),
+            # (an integer too large for a float)
+            ({"r_free_target": 0.25}, dict(done, r_free=10 ** 400),
+             "xray", True),
+            ({"max_refine_cycles": 1, "r_free_target": 0.25},
+             dict(done, r_free=10 ** 400), "xray", False),
+            # a condition that is no finite number stays a condition
+            ({"map_cc_target": float("inf")}, dict(done, map_cc=0.7),
+             None, True),
+            ({"max_refine_cycles": float("inf")}, done, "xray", True),
+            ({"max_refine_cycles": 10 ** 400}, done, "xray", True),
+            # (a target too large for a float is reached; it is not
+            # dropped, or the count would decide here)
+            ({"max_refine_cycles": 2, "r_free_target": 10 ** 400}, done,
+             "xray", False),
+            # (a count that is NaN is not below any number)
+            ({"max_refine_cycles": float("nan"), "r_free_target": 0.25},
+             done, "xray", False),
+            # two targets: each of them has to be reached
+            ({"max_refine_cycles": 2, "r_free_target": 0.36,
+              "map_cc_target": 0.8}, dict(done, map_cc=0.7), "xray", True),
+            ({"max_refine_cycles": 2, "r_free_target": 0.36,
+              "map_cc_target": 0.8}, dict(done, map_cc=0.85), "xray",
+             False),
+            ({"max_refine_cycles": 2, "r_free_target": 0.25,
+              "map_cc_target": 0.8}, dict(done, map_cc=0.85), "xray",
+             True),
             ({"after_program": "phenix.phaser",
               "stop_after_requested": True}, done, "xray", True),
             # the ligand is fitted, but not yet in a refined model

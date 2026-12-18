@@ -1049,8 +1049,10 @@ Two enforcement points in `agent/graph_nodes.py`:
    but the plan has pending stages, the PLAN node selects the
    best program from `prefer_programs`. Not when the user asked
    for a stop (`user_requested_stop`) and, under that advice, a
-   program has succeeded, including the program the user asked to
-   stop after, if any: the STOP then stands, also
+   program has succeeded and the user's own conditions in the
+   directives are met (the program to stop after, with a ligand it
+   fitted in a refined model; the refinement count or the targets):
+   the STOP then stands, also
    where STOP is not among the valid programs of the step; the
    quality floor, and a program the user named that has not run,
    can still replace it.
