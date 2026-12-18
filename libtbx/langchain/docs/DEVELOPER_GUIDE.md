@@ -2800,7 +2800,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
 | `tst_command_builder.py` | 34 | Unified command generation, MR-SAD partpdb_file |
-| `tst_mr_routing.py` | 104 | MR program choice, picard's model and data through the session |
+| `tst_mr_routing.py` | 105 | MR program choice, picard's model and data through the session |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
@@ -5666,7 +5666,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use (`rfree_mtz_replaced`), also when picard ran on another data file (the R-free record is kept only for a rewrite of the locked file) | phenix.refine, phenix.phaser, phenix.voyager.picard |
+| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use, also when picard ran on another data file; the cycle records the file the lock left in `rfree_mtz_replaced`, so removing the cycle puts the lock back (the cycle keeps the R-free record only when picard rewrote the locked file itself) | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.

@@ -419,10 +419,11 @@ def _relative_folder():
 def _run_pipeline(session_info, user_advice="", history=None, extra=(),
                   directives=None,
                   models=("beta_processed.pdb", "blip_processed.pdb"),
-                  subfolder=None, xtriage=True):
+                  subfolder=None, xtriage=True, write_data=None):
   """One PERCEIVE -> PLAN -> BUILD pass.  The files are in a folder
   with a plain path, or in its folder subfolder.  A successful xtriage
-  run comes first in the history unless xtriage is False."""
+  run comes first in the history unless xtriage is False.  write_data,
+  if given, writes the data file (called with its path)."""
   from agent import graph_nodes as gn
   saved = gn.USE_RULES_SELECTOR
   gn.set_rules_only_mode(True)
@@ -434,6 +435,8 @@ def _run_pipeline(session_info, user_advice="", history=None, extra=(),
       os.mkdir(where)
     files = [_write(where, n) for n in
              ("beta_blip.mtz",) + tuple(models) + tuple(extra)]
+    if write_data:
+      write_data(files[0])
     if history is None:
       history = []
     if xtriage:
@@ -2336,7 +2339,8 @@ def test_build_routing_keeps_intent_through_validate():
 
 
 def test_perceive_leaves_picard_best_files_as_given():
-  """PERCEIVE chooses the best files again, by file name, when the best
+  """(A guard: unchanged on master.)  PERCEIVE chooses the best files
+  again, by file name, when the best
   model it is given is a Phaser output and a refined model is among the
   files.  It does not for picard's model: that model goes with the data
   picard wrote, and a refined model among the files may be an earlier
@@ -3731,7 +3735,8 @@ def test_removing_a_cycle_after_picard_keeps_its_data():
 
 
 def test_removing_a_cycle_keeps_a_lock_made_after_picard():
-  """picard ran before any R-free flags were locked; the first
+  """(A guard for the new rollback; it passes on master, which does not
+  rebuild.)  picard ran before any R-free flags were locked; the first
   refinement wrote the data with the flags and the lock went to that
   file.  Removing a later cycle rebuilds the best files and leaves the
   lock and the cycle records as saved: the lock does not go back to
@@ -4550,9 +4555,35 @@ def test_build_with_an_empty_list_of_programs():
     routing.gate_program = saved
 
 
+def _write_two_array_mtz(path):
+  """An MTZ file with merged (IMEAN) and anomalous (I(+), I(-))
+  intensities, as categorization reads it (mtz_array_info)."""
+  from cctbx import crystal, miller
+  from cctbx.array_family import flex
+  symmetry = crystal.symmetry(unit_cell=(50, 60, 70, 90, 90, 90),
+                              space_group_symbol="P212121")
+  merged_set = miller.build_set(symmetry, anomalous_flag=False,
+                                d_min=8.0)
+  n = merged_set.size()
+  merged = miller.array(merged_set, flex.double(n, 100.0),
+                        flex.double(n, 2.0))
+  merged.set_observation_type_xray_intensity()
+  anom_set = miller.build_set(symmetry, anomalous_flag=True, d_min=8.0)
+  m = anom_set.size()
+  anom = miller.array(anom_set, flex.double(m, 100.0), flex.double(m, 2.0))
+  anom.set_observation_type_xray_intensity()
+  dataset = merged.as_mtz_dataset(column_root_label="IMEAN")
+  dataset.add_miller_array(anom, column_root_label="I")
+  dataset.mtz_object().write(path)
+
+
 def test_picard_labels_from_the_array_list_in_build():
-  """BUILD gives picard the labels of the data array to use when the
-  data file has several (as it does Phaser)."""
+  """BUILD's label injection (mtz_array_info in the categorized files)
+  includes picard beside Phaser.  With a real data file holding merged
+  and anomalous intensities, the graph's categorization records no
+  mtz_array_info, so neither Phaser (on master, and for a client
+  without the capability now) nor picard is given labels: picard is
+  given what Phaser was."""
   from agent import graph_nodes as gn
   state, valid = _run_pipeline(CAPABLE, user_advice="Solve by MR")
   assert_true(state["command"].startswith(PICARD + " "), state["command"])
@@ -4568,6 +4599,14 @@ def test_picard_labels_from_the_array_list_in_build():
                         intent={"program": PICARD, "strategy": {},
                                 "files": {}}))
   assert_in("phasertng.labin.labels=IOBS,SIGIOBS ", built["command"] + " ")
+  old, v = _run_pipeline({}, user_advice="Solve by MR",
+                         write_data=_write_two_array_mtz)
+  assert_true(old["command"].startswith(PHASER + " "), old["command"])
+  assert_not_in("labels", old["command"])
+  state, valid = _run_pipeline(CAPABLE, user_advice="Solve by MR",
+                               write_data=_write_two_array_mtz)
+  assert_true(state["command"].startswith(PICARD + " "), state["command"])
+  assert_not_in("labels", state["command"])
 
 
 def test_picard_takes_the_sequence_file_the_user_chose():
@@ -4594,6 +4633,61 @@ def test_picard_takes_the_sequence_file_the_user_chose():
       assert_true(old["command"].startswith(PHASER + " "), old["command"])
       assert_equal(seq_words(state), seq_words(old), (caps, chosen))
       assert_equal(len(seq_words(state)), 1)
+
+
+def test_mr_done_stop_with_the_routing_off_or_failing():
+  """For a capable client, a stop after either MR program is met once
+  MR has succeeded, also with the routing off or its switch failing."""
+  picard_ok = {"cycle_number": 2, "program": PICARD,
+               "command": "phenix.voyager.picard beta_blip.mtz "
+                          "beta_processed.pdb blip_processed.pdb",
+               "result": "SUCCESS: done"}
+  phaser_ok = {"cycle_number": 2, "program": PHASER,
+               "command": "phenix.phaser beta_blip.mtz beta_processed.pdb",
+               "result": "SUCCESS: done"}
+  from agent import graph_nodes as gn
+  routing = gn._mr_routing()  # (the module the graph uses)
+  saved = routing._program_entry
+  def off(name):
+    d = dict(saved(name))
+    if name == PICARD:
+      d["routing_enabled"] = False
+    return d
+  def broken(name):
+    raise RuntimeError("no switch")
+  for entry in (off, broken):
+    for hist, asked, met in ((picard_ok, PHASER, PICARD),
+                             (phaser_ok, PICARD, PHASER),
+                             (picard_ok, PICARD, PICARD)):
+      stop = {"stop_conditions": {"after_program": asked,
+                                  "stop_after_requested": True}}
+      routing._program_entry = entry
+      try:
+        state, valid = _run_pipeline(CAPABLE, history=[hist],
+                                     directives=stop,
+                                     extra=("picard_2.1.pdb",
+                                            "PHASER.1.pdb"))
+      finally:
+        routing._program_entry = saved
+      case = (entry.__name__, hist["program"], asked)
+      assert_equal(state["directives"]["stop_conditions"].get(
+        "after_program"), met, case)
+      assert_equal(valid, ["STOP"], case)
+  # with the routing off, other directives naming picard are taken
+  # out, and the stop met is kept
+  stop = {"stop_conditions": {"after_program": PICARD,
+                              "stop_after_requested": True},
+          "workflow_preferences": {"prefer_programs": [PICARD]}}
+  routing._program_entry = off
+  try:
+    state, valid = _run_pipeline(CAPABLE, history=[picard_ok],
+                                 directives=stop, extra=("picard_2.1.pdb",))
+  finally:
+    routing._program_entry = saved
+  assert_not_in("workflow_preferences", state["directives"])
+  assert_equal(state["directives"]["stop_conditions"]["after_program"],
+               PICARD)
+  assert_equal(valid, ["STOP"])
 
 
 def run_all_tests():

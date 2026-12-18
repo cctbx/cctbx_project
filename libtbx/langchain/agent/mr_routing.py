@@ -242,8 +242,9 @@ def directives_without_picard(directives):
 
   For a client that cannot run picard: before picard, picard was no
   known program and validate_directives dropped it, so a stop after
-  picard, a start with picard, or picard in prefer_programs or
-  skip_programs was no directive at all.
+  picard, or picard in prefer_programs or skip_programs, was no
+  directive at all.  (A start with picard was kept, and the command
+  for it then failed to build; it is taken out too.)
 
   Parameters
   ----------

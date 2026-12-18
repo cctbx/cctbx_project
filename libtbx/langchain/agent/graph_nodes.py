@@ -720,13 +720,60 @@ def perceive(state):
     # "stop after molecular replacement" is extracted as phenix.phaser;
     # when this client runs picard instead, the directive must name picard
     # or it is never satisfied.  See agent/mr_routing.py.
+    #
+    # 1. For a client that declares the capability, an MR that already
+    #    succeeded satisfies a stop after either MR program, whichever
+    #    ran (a session resumed with other routing, or with the routing
+    #    off or failing): read from the history, with no routing call.
+    _met = False
     try:
-        # For a client that cannot run picard, directives naming picard
-        # read as before picard, when picard was no known program
-        # (validate_directives dropped it)
+        _dirs = state.get("directives") or {}
+        _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
+        _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
+        _mr_set = ("phenix.phaser", "phenix.voyager.picard")
+        if _ap in _mr_set and _mr_routing().client_supports_picard(
+                _mr_routing_info(state)):
+            try:
+                from libtbx.langchain.agent.workflow_state import \
+                    _analyze_history
+            except ImportError:
+                from agent.workflow_state import _analyze_history
+            _h = _analyze_history(state.get("history") or [])
+            _ran = [p for p, f in (("phenix.voyager.picard", "picard_done"),
+                                   ("phenix.phaser", "phaser_done"))
+                    if _h.get(f)]
+            if _ran:
+                _met = True
+                if _ap not in _ran:
+                    _dirs = dict(_dirs)
+                    _dirs["stop_conditions"] = dict(_sc,
+                                                    after_program=_ran[0])
+                    state = {**state, "directives": _dirs}
+                    state = _log(state, "PERCEIVE: after_program: %s -> %s "
+                                 "(MR already done by %s)" % (
+                                     _ap, _ran[0], _ran[0]))
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR-done check of after_program "
+                     "skipped (%s)" % _mr_e)
+    # 2. For a client that cannot run picard (or with the routing off),
+    #    directives naming picard are taken out, as validate_directives
+    #    dropped an unknown program before picard; a stop met in step 1
+    #    is kept.
+    try:
         if not _mr_routing().picard_eligible(_mr_routing_info(state)):
-            _stripped, _gone = _mr_routing().directives_without_picard(
-                state.get("directives"))
+            _dirs = state.get("directives")
+            _kept_sc = None
+            if _met:
+                _kept_sc = dict(_dirs["stop_conditions"])
+                _dirs = dict(_dirs, stop_conditions={
+                    k: v for k, v in _kept_sc.items()
+                    if k != "after_program"})
+            _stripped, _gone = _mr_routing().directives_without_picard(_dirs)
+            if _met:
+                _stripped = dict(_stripped or {})
+                _stripped["stop_conditions"] = dict(
+                    _stripped.get("stop_conditions") or {},
+                    after_program=_kept_sc["after_program"])
             if _gone:
                 state = {**state, "directives": _stripped}
                 state = _log(state, "PERCEIVE: MR routing: %s taken out "
@@ -735,36 +782,16 @@ def perceive(state):
     except Exception as _mr_e:
         state = _log(state, "PERCEIVE: MR routing of directives "
                      "skipped (%s)" % _mr_e)
+    # 3. Otherwise, for a client that can run picard, a stop after an MR
+    #    program names the routed one.
     try:
         _dirs = state.get("directives") or {}
         _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
         _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
-        # (only for a client that can run picard: for any other the
-        # directive is read as before picard)
-        if _ap and _mr_routing().picard_eligible(_mr_routing_info(state)):
-            _new_ap, _note = _ap, None
-            # an MR that already succeeded satisfies the directive,
-            # whichever program ran it (a session resumed with other
-            # routing); this needs no routing call
-            _mr = _mr_routing()
-            _ran = []
-            if _ap in (_mr.PICARD, _mr.PHASER):
-                try:
-                    from libtbx.langchain.agent.workflow_state import \
-                        _analyze_history
-                except ImportError:
-                    from agent.workflow_state import _analyze_history
-                _h = _analyze_history(state.get("history") or [])
-                _ran = [p for p, f in ((_mr.PICARD, "picard_done"),
-                                       (_mr.PHASER, "phaser_done"))
-                        if _h.get(f)]
-                if _ran and _ap not in _ran:
-                    _new_ap = _ran[0]
-                    _note = ("%s -> %s (MR already done by %s)"
-                             % (_ap, _new_ap, _new_ap))
-            if not _ran:
-                _new_ap, _note = _mr_routing().gate_program(
-                    _ap, _mr_routing_info(state))
+        if _ap and not _met and _mr_routing().picard_eligible(
+                _mr_routing_info(state)):
+            _new_ap, _note = _mr_routing().gate_program(
+                _ap, _mr_routing_info(state))
             if _note:
                 _dirs = dict(_dirs)
                 _dirs["stop_conditions"] = dict(_sc, after_program=_new_ap)

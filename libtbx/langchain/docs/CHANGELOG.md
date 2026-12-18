@@ -199,20 +199,27 @@ No solution is a failed step.
 
 - After any successful MR (picard or Phaser), PERCEIVE removes both MR
   programs, also after an explicit-program or plan injection, for a
-  client that declares `voyager_mr`; for any other client the done
-  state is handled as before.
+  client that declares `voyager_mr`, also with the routing off (the
+  rollback switch does not bring a second MR back); for any other
+  client the done state is handled as before.  For such a client a
+  stop after either MR program is met from the history once MR has
+  succeeded, with no routing call (also with the routing off or
+  failing).
 - Skipping picard leaves Phaser available.  Skipping Phaser
-  (`skip_programs`) skips MR for every client, as before this version;
-  for a client that runs picard, not when picard is the explicit
-  program or is in `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`): "do not use Phaser" runs no
-  MR.  Skipping both skips MR.
+  (`skip_programs`) skips MR, as before this version, unless the
+  client runs picard and picard is the explicit program or is in
+  `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`).
+  So "do not use Phaser" on its own runs no MR.  Skipping both skips
+  MR.
 - For a client that cannot run picard, or with the routing off
   (`mr_routing.picard_eligible` false), picard is no program, as
   before picard: it is removed from the programs offered and nothing
   is put in its place; directives naming picard (`after_program`,
   `start_with_program`, `prefer_programs`, `skip_programs`) are
-  taken out, as `validate_directives` dropped an unknown program
-  before (`mr_routing.directives_without_picard`); an LLM choice of
+  taken out (`mr_routing.directives_without_picard`), as
+  `validate_directives` dropped an unknown program before, except
+  `start_with_program`, which it kept (a command for picard then
+  failed to build; now the run goes on without it); an LLM choice of
   picard is handled as any program not offered (the first program
   offered runs, with the strategy and files the LLM gave); BUILD given
   picard builds no command.
@@ -333,8 +340,8 @@ No solution is a failed step.
   picard: "skip picard" written as plain advice sets no directive
   without an LLM, so picard runs; "run picard, then refine" with a
   model is read as it was, as a placed model; "stop after picard" sets
-  no stop without an LLM; a server used without the phenix client's skip (another
-  client) gets picard for "use Phaser".  Further known limits: when an R-free
+  no stop without an LLM; another client that declares `voyager_mr`
+  but sends no skip of picard gets picard for "use Phaser".  Further known limits: when an R-free
   lock exists and picard is run on another data file without R-free
   flags, the lock moves to picard's file and phenix.refine stops with
   "No array of R-free flags found" (no test set is replaced); a Phaser
@@ -364,9 +371,12 @@ No solution is a failed step.
   sequence files: `chosen_file_alone`): the command has one file, the
   one selected for the input as before this version, also when the
   LLM names another.
-- BUILD gives picard the labels of the data array to use when the
-  data file has several, as it does Phaser (the label injection's
-  program list).
+- picard is in BUILD's label-injection list beside Phaser (used when
+  the categorized files record several arrays, `mtz_array_info`).  The
+  graph's categorization records none, so in the graph neither Phaser
+  (as on master) nor picard is given labels; the command builder's own
+  label fill (`mtz_inspection`) is not reached from the graph either,
+  as on master.
 - Two versions of the same sequence are not added up
   (`leave_out_repeated_sequences`, True, in the client).  For the seven
   programs named below, a sequence file is not used when another of the files

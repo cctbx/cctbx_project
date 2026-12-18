@@ -49,7 +49,7 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 # EXCLUDE PATTERNS HELPER (v119.H12 — consolidation of H10's closure)
 # =============================================================================
 # H10 introduced a closure `_matches_exclude_patterns_h10` defined inside
-# `_find_one_file_for_slot` and applied at 7 sites there, plus a direct call
+# `_find_file_for_slot` (now `_find_one_file_for_slot`) and applied at 7 sites there, plus a direct call
 # in `_select_files` (line 698) using `matches_exclude_pattern` because
 # the closure wasn't in scope.  H12 consolidates these into a single
 # module-level helper for consistency and DRY.
@@ -1602,7 +1602,8 @@ class CommandBuilder:
 
     # Apply file_preferences from user directives (D1 fix)
     # Lower priority than LLM hints but higher than auto-fill.
-    # Keys: model, sequence, data_mtz, map_coeffs_mtz. 'exclude' handled in _find_file_for_slot.
+    # Keys: model, sequence, data_mtz, map_coeffs_mtz. 'exclude' handled in
+    # _find_one_file_for_slot and _eligible_files.
     file_prefs = context.file_preferences() if callable(getattr(context, 'file_preferences', None)) else {}
     for pref_key, candidate_slots in self.PREF_SLOT_MAP.items():
       pref_val = file_prefs.get(pref_key)
