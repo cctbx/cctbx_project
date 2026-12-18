@@ -805,9 +805,18 @@ def tst_fraction_complete_not_used():
   si.overall_before_local = True
   si.n_bins = 10
   f = StringIO()
-  ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
-    auto_sharpen_methods = ["b_iso"], out = f)
+  # The solvent fraction of each box is given here: finding it needs phenix
+  # (without it the routine used instead stops for a box that does not
+  # start at the origin of the map), and the note does not depend on it
+  get_iterated_solvent_fraction = ssm.get_iterated_solvent_fraction
+  ssm.get_iterated_solvent_fraction = lambda **kw: 0.5
+  try:
+    ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
+      auto_sharpen_methods = ["b_iso"], out = f)
+  finally:
+    ssm.get_iterated_solvent_fraction = get_iterated_solvent_fraction
   assert "Getting local sharpening for box" in f.getvalue()
+  assert "Local solvent fraction:    0.50" in f.getvalue()
   assert f.getvalue().count(note) == 1, f.getvalue().count(note)
   # with iterate (overall sharpening first, then the final sharpening) the
   # note is printed once
