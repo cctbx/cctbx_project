@@ -504,12 +504,20 @@ def exercise_stay_inside_on_each_axis():
   """stay_inside_current_map limits the bounds on each axis by the number
   of grid points along that axis.
 
-  A box that is already inside the map is not changed. A model beyond the
-  end of an axis with fewer grid points than the last axis has both bounds
-  on that axis at its last grid point, and a model across the start of an
-  axis has its lower bound at 0."""
+  A box that is already inside the map is not changed. The bounds are the
+  model plus cushion rounded outwards to grid points. Without wrapping, a
+  model whose cushion starts one grid step or more past the end of the
+  short first axis has its lower bound above its upper bound on that axis,
+  as one whose cushion ends one grid step or more before the start has its
+  upper bound below its lower bound, and around_model stops for both; a
+  model across the start of an axis has its lower bound at 0. A model
+  outside the map whose rounded bounds still reach the map gets a box of
+  the planes they cover. With wrapping, a model past the end still gets a
+  box one plane thick. The wrapping argument of around_model, if given,
+  counts instead of the map's own."""
   from cctbx import crystal
-  from cctbx.maptbx.box import get_bounds_around_model
+  from cctbx.maptbx.box import get_bounds_around_model, around_model
+  from libtbx.utils import null_out
   n = (80, 60, 20)
   mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
     unit_cell_grid = n,
@@ -538,7 +546,7 @@ def exercise_stay_inside_on_each_axis():
     unit_cell_crystal_symmetry = crystal.symmetry(
       (20, 60, 80, 90, 90, 90), "P1"),
     wrapping = False)
-  for x, expected_x in ((30.5, (19, 19)), (-2.5, (0, 5))):
+  for x, expected_x in ((30.5, (27, 19)), (-2.5, (0, 5))):
     model = mmtbx.model.manager.from_sites_cart(
       flex.vec3_double([(x, 30.5, 40.5), (x + 4., 34.5, 44.5)]),
       crystal_symmetry = mm.crystal_symmetry())
@@ -551,6 +559,38 @@ def exercise_stay_inside_on_each_axis():
     assert (free.lower_bounds[0], free.upper_bounds[0]) != expected_x
     assert inside.lower_bounds[1:] == free.lower_bounds[1:] == [27, 37]
     assert inside.upper_bounds[1:] == free.upper_bounds[1:] == [38, 48]
+  # around_model (planes 0 to 19 on x, model x to x + 4, cushion 3): a
+  #  cushion that starts a grid step or more past the last plane (23.5:
+  #  from 20.5) or ends a grid step or more before the first (-12.5: at
+  #  -5.5) stops; one that starts or ends within a grid step of the last
+  #  plane (22.5: from 19.5) or the first (-7.5: at -0.5) gives that
+  #  plane, and one that reaches further in (19.6: from 16.6; -5.5: to 1.5)
+  #  gives the planes its rounded bounds cover. A map that wraps keeps the
+  #  box past the last plane as before. The wrapping argument (None: the
+  #  map's own) decides, not the map's wrapping.
+  for x, wrapping, wrapping_argument, n_x in (
+      (30.5, False, None, None), (23.5, False, None, None),
+      (-12.5, False, None, None), (22.5, False, None, 1),
+      (-7.5, False, None, 1), (19.6, False, None, 4),
+      (-5.5, False, None, 3), (30.5, True, None, 1),
+      (30.5, False, True, 1), (30.5, True, False, None)):
+    mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+      unit_cell_grid = n,
+      unit_cell_crystal_symmetry = crystal.symmetry(
+        (20, 60, 80, 90, 90, 90), "P1"),
+      wrapping = wrapping)
+    model = mmtbx.model.manager.from_sites_cart(
+      flex.vec3_double([(x, 30.5, 40.5), (x + 4., 34.5, 44.5)]),
+      crystal_symmetry = mm.crystal_symmetry())
+    try:
+      box = around_model(mm, model, 3., stay_inside_current_map = True,
+        wrapping = wrapping_argument, log = null_out())
+      result = box.map_manager().map_data().all()[0]
+    except AssertionError as e:
+      assert str(e).startswith("Sorry, model is entirely outside box"), (
+        x, wrapping, wrapping_argument, str(e))
+      result = None
+    assert result == n_x, (x, wrapping, wrapping_argument, result, n_x)
 
 if (__name__  ==  "__main__"):
   exercise_cushion_in_skew_cells()
