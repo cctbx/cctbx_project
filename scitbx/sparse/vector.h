@@ -264,7 +264,7 @@ private:
   template <class ElementIterator, typename ReferenceType>
   class base_iterator
     : public boost::iterator_facade<base_iterator<ElementIterator, ReferenceType>,
-                                    ElementIterator,
+                                    value_type,
                                     boost::random_access_traversal_tag,
                                     ReferenceType>
   {
