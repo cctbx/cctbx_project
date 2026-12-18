@@ -326,6 +326,7 @@ namespace cctbx { namespace geometry_restraints {
         }
         else if (top_out && limit >= 0.0) {
           top = weight* limit * limit;
+          if (top == 0) return 0;
           //top*(1-exp(-weight*x**2/top))
           term = top * (1.0-std::exp(-weight*delta_local*delta_local/top));
           return term;
@@ -414,7 +415,8 @@ namespace cctbx { namespace geometry_restraints {
         else if (top_out && limit >= 0.0) {
             //(2*weight^2*x)*exp(-(weight*x**2)/top)
             top = weight*limit * limit;
-            grad_factor = (2.0*weight*delta_local)
+            if (top == 0) grad_factor = 0;
+            else grad_factor = (2.0*weight*delta_local)
                           * std::exp(-(weight*delta_local*delta_local)/top);
         }
         else {
@@ -532,7 +534,11 @@ namespace cctbx { namespace geometry_restraints {
         scitbx::math::dihedral::init(sites.begin());
         boost::optional<double> angle_deg = angle(/* deg */ true);
         have_angle_model = bool(angle_deg);
-        if (!have_angle_model) return;
+        if (!have_angle_model) {
+          angle_model = 0;
+          delta = 0;
+          return;
+        }
         angle_model = *angle_deg;
         delta = angle_delta_deg(angle_model, angle_ideal, periodicity);
         if (alt_angle_ideals) {

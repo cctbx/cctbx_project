@@ -1523,8 +1523,11 @@ class _():
     print("%s    ideal   model   delta" \
       " %        s    sigma   weight residual" % (
         prefix, {False: "sinusoidal", True: " harmonic "}[O.periodicity <= 0]), file=f)
-    angle_ideal = O.angle_model+O.delta
-    if angle_ideal<-180: angle_ideal+=360
+    if O.have_angle_model:
+      angle_ideal = O.angle_model+O.delta
+      if angle_ideal<-180: angle_ideal+=360
+    else:
+      angle_ideal = O.angle_ideal
     print("%s  %7.2f %7.2f %7.2f %5d      %6.2e %6.2e %6.2e" % (
       prefix,
       angle_ideal, O.angle_model, O.delta, O.periodicity,
@@ -2232,7 +2235,7 @@ def _show_sorted_impl(O,
           ideal = value_from_restraint(restraint,'_ideal')
           model = value_from_restraint(restraint,'_model')
           residual = restraint.residual()
-          if proxy_label == 'Dihedral angle':
+          if proxy_label == 'Dihedral angle' and restraint.have_angle_model:
             ideal = model + delta
             if ideal<-180: ideal+=360
 
