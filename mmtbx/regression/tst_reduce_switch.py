@@ -826,6 +826,61 @@ def test_hierarchy_with_hydrogens_his():
   assert shift < 1.e-3, shift                        # no ion lock-down flip
   print("test_hierarchy_with_hydrogens_his OK")
 
+def his_water_str():
+  """_his_fragment_str() with a water 2.0 A out from NE2 of His D: too close
+  for an H on that N."""
+  from scitbx import matrix
+  xyz = dict((n, matrix.col(x)) for n, x in _his_atoms)
+  cen = sum([xyz[n] for n in ("CG", "ND1", "CD2", "CE1", "NE2")],
+    matrix.col((0, 0, 0))) / 5
+  p = xyz["NE2"] + 2.0 * (xyz["NE2"] - cen).normalize() + matrix.col((75, 0, 0))
+  water = "HETATM  900  O   HOH D 201    %8.3f%8.3f%8.3f  1.00 10.00           O"
+  return _his_fragment_str().replace("END\n", water % tuple(p) + "\nEND\n")
+
+def test_add_hydrogens_his():
+  """add_hydrogens(old=False) without flips (the final statistics of
+  real-space refinement): the protonation of each His is chosen and no heavy
+  atom moves, as in hierarchy_with_hydrogens()."""
+  s = _his_fragment_str()
+  m = reduce_switch.add_hydrogens(model=model_from_str(s), old=False,
+    log=null_out())
+  ring_h, shift = _ring_h_and_heavy_shift(m, model_from_str(s))
+  assert ring_h == {"A": "HD1", "B": "HE2", "C": "HD1+HE2", "D": "HD1"}, ring_h
+  assert shift < 1.e-3, shift
+  print("test_add_hydrogens_his OK")
+
+def test_add_hydrogens_keeps_supplied_his_h():
+  """add_hydrogens(old=False, keep_existing_H=True): a supplied His ring H
+  stays. Only HE2 of His A is supplied; the choice of the protonation would
+  take it away (HD1 alone, see test_add_hydrogens_his)."""
+  from scitbx import matrix
+  xyz = dict((n, matrix.col(x)) for n, x in _his_atoms)
+  cen = sum([xyz[n] for n in ("CG", "ND1", "CD2", "CE1", "NE2")],
+    matrix.col((0, 0, 0))) / 5
+  p = xyz["NE2"] + 0.86 * (xyz["NE2"] - cen).normalize()
+  he2 = "ATOM    900  HE2 HIS A   1    %8.3f%8.3f%8.3f  1.00 10.00           H"
+  lines = _his_fragment_str().splitlines()
+  i = [k for k, l in enumerate(lines) if l[12:21] == " NE2 HIS "
+    and l[21] == "A"]
+  assert len(i) == 1, i
+  lines.insert(i[0] + 1, he2 % tuple(p))
+  s = "\n".join(lines) + "\n"
+  def ring_h(model):
+    out = set()
+    for a in model.get_hierarchy().atoms():
+      ag = a.parent()
+      if ag.resname == "HIS" and a.name.strip() in ("HD1", "HE2"):
+        rg = ag.parent()
+        out.add((rg.parent().id, rg.resseq.strip(), ag.altloc,
+          a.name.strip()))
+    return out
+  supplied = ring_h(model_from_str(s))
+  assert supplied == set([("A", "1", "", "HE2")]), supplied
+  m = reduce_switch.add_hydrogens(model=model_from_str(s), old=False,
+    keep_existing_H=True, log=null_out())
+  assert supplied.issubset(ring_h(m)), sorted(ring_h(m))
+  print("test_add_hydrogens_keeps_supplied_his_h OK")
+
 def test_metal_contact_symmetry():
   """input_crystal_symmetry: placement's metal contacts across the model's
   own symmetry by default ('from_model', as before), none with None (a map
@@ -869,5 +924,7 @@ if __name__ == "__main__":
   test_flips_from_final_model()
   test_ion_lock_without_flips()
   test_hierarchy_with_hydrogens_his()
+  test_add_hydrogens_his()
+  test_add_hydrogens_keeps_supplied_his_h()
   test_metal_contact_symmetry()
   print("OK")
