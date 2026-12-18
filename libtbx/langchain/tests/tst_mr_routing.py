@@ -4599,6 +4599,11 @@ def test_picard_labels_from_the_array_list_in_build():
                         intent={"program": PICARD, "strategy": {},
                                 "files": {}}))
   assert_in("phasertng.labin.labels=IOBS,SIGIOBS ", built["command"] + " ")
+  try:
+    import cctbx.miller  # noqa: F401 (the real file needs cctbx)
+  except ImportError:
+    print("  SKIP: real two-array MTZ part (cctbx unavailable)")
+    return
   old, v = _run_pipeline({}, user_advice="Solve by MR",
                          write_data=_write_two_array_mtz)
   assert_true(old["command"].startswith(PHASER + " "), old["command"])
