@@ -162,7 +162,9 @@ def test_setting_that_cannot_work_is_removed():
     for key, value in ((TEST_FLAG, "3"),
                        ("refinement.input." + TEST_FLAG, 3),
                        # a whole number as phenix.refine reads it
-                       (TEST_FLAG, "3."), (TEST_FLAG, 3.0)):
+                       (TEST_FLAG, "3."), (TEST_FLAG, 3.0),
+                       # (in quotes)
+                       (TEST_FLAG, "'3'")):
       command, logs, builder = _build(paths, "other", {key: value})
       assert_true(command and "lock.mtz" in command and
                   "other.mtz" not in command,
@@ -180,6 +182,10 @@ def test_setting_that_cannot_work_is_removed():
     # file named as the flag file, and with switches that are off
     for more in ({"refinement.input." + TEST_FLAG: "3."},
                  {"xray_data.r_free_flags.file_name": paths["lock"]},
+                 # (not set)
+                 {"xray_data.r_free_flags.file_name": None},
+                 # (None, also read as off)
+                 {"xray_data.r_free_flags.ignore_r_free_flags": "None"},
                  # (by its bare name, from another folder: the builder
                  # makes it the path of the available file)
                  {"xray_data.r_free_flags.file_name": "lock.mtz"},
@@ -280,13 +286,52 @@ def test_setting_that_fits_the_locked_file_stays():
   _with_files(check)
 
 
+def test_setting_stays_when_flags_are_not_found_without_it():
+  """One array that can be the flags, but phenix.refine does not find
+  them without a test flag value either (values 0, 2 and 5, with 0 in
+  most reflections: the routine takes the value 1, which no reflection
+  has).  Removing the value would not help, so it stays."""
+  def check(paths):
+    """Rewrite paths["lock"] with such flags and build."""
+    # (cctbx is there: _with_files wrote the files)
+    from cctbx import crystal, miller
+    from cctbx.array_family import flex
+    from agent import mtz_inspector
+    symmetry = crystal.symmetry(
+      unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P212121")
+    miller_set = miller.build_set(symmetry, anomalous_flag=False,
+                                  d_min=4.0)
+    n = miller_set.size()
+    values = [2 if i % 50 == 0 else 5 if i % 50 == 25 else 0
+              for i in range(n)]
+    dataset = miller_set.array(
+      data=flex.double([10.0 + (i % 7) for i in range(n)]),
+      sigmas=flex.double([1.0] * n)).set_observation_type_xray_amplitude(
+      ).as_mtz_dataset(column_root_label="FOBS")
+    dataset.add_miller_array(miller_set.array(data=flex.int(values)),
+                             column_root_label="R-free-flags")
+    dataset.mtz_object().write(paths["lock"])
+    # (the file is as described)
+    found = mtz_inspector.rfree_flags_found
+    assert_true(mtz_inspector.rfree_flag_array_count(paths["lock"]) == 1
+                and found(paths["lock"], None) is False
+                and found(paths["lock"], 3) is False,
+                "lock.mtz is not as the test needs")
+    command, logs, builder = _build(paths, "other", {TEST_FLAG: 3})
+    assert_true(command and "%s=3" % TEST_FLAG in command
+                and "lock.mtz" in command and "other.mtz" not in command,
+                "got: %s; logs=%r" % (command, logs))
+  _with_files(check)
+
+
 def test_setting_stays_when_the_flags_are_not_read():
   """Files not on this disk (the server), or a locked file that cannot
   be read: the setting stays, as before."""
   def check(paths):
     command, logs, builder = _build(
       paths, "other", {TEST_FLAG: "3"}, files_local=False)
-    assert_true(command and "%s=3" % TEST_FLAG in command,
+    assert_true(command and "%s=3" % TEST_FLAG in command
+                and "lock.mtz" in command and "other.mtz" not in command,
                 "files not local: %s; logs=%r" % (command, logs))
     unreadable = dict(paths)
     unreadable["lock"] = os.path.join(
@@ -294,7 +339,9 @@ def test_setting_stays_when_the_flags_are_not_read():
     with open(unreadable["lock"], "w", encoding="utf-8") as f:
       f.write("not an MTZ file\n")
     command, logs, builder = _build(unreadable, "other", {TEST_FLAG: "3"})
-    assert_true(command and "%s=3" % TEST_FLAG in command,
+    assert_true(command and "%s=3" % TEST_FLAG in command
+                and "refine_001_data.mtz" in command
+                and "other.mtz" not in command,
                 "lock not readable: %s; logs=%r" % (command, logs))
   _with_files(check)
 

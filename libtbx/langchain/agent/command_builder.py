@@ -490,6 +490,8 @@ def _test_flag_values_that_cannot_work(strategy, flags_found, lock_file,
         return []
       number = value
       keys.append(key)
+  # (with one flag array, flags_found(None) is not always True: the
+  # routine can take a value that no reflection has)
   if (keys and flags_found(number) is False
       and flags_found(None) is True
       and flag_array_count() == 1
