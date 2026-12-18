@@ -1096,11 +1096,14 @@ def remove_auto_restraint_objects(model, auto_restraint_names):
 
 def add_ccd_restraint_objects(model, ccd_message_out=None):
   '''
-  For a model with H that is interpreted without placement (reduce2
-  approach=optimize): one mon_lib_query() per residue name, as placement does
-  per residue. Residues found only in the CCD get placement's CCD-generated
-  restraint objects; drop them after the interpretation with
-  remove_auto_restraint_objects().
+  For a model that is interpreted outside placement: one mon_lib_query() per
+  residue name, as placement does per residue. Residues found only in the CCD
+  get placement's CCD-generated restraint objects. Used by reduce2, which
+  drops them with remove_auto_restraint_objects() from the model it returns,
+  and by validation (clashscore2, undowser2, kinemage dots), also after
+  placement, which keeps them for probe2.
+  The generated dictionaries are for placing H and for probe2's bond list in
+  validation, not for refinement.
   Returns group_args(no_restraints (residue names without restraints, as
   placement's no_H_placed_mlq), auto_restraint_names, auto_restraint_objects
   (the cif objects themselves, for place_hydrogens'

@@ -288,6 +288,7 @@ def exercise_ccd_ligand():
   result = ccd.program_output(program.Program, "keep_hydrogens=True", "json=True")
   if result is not None:
     assert json.loads(result[0])["summary_results"][""]["num_waters"] == 1
+    assert "Could not read CCD entry FCO" in result[1], result[1]
 
 if (__name__ == "__main__"):
   if (not libtbx.env.has_module(name="probe")):

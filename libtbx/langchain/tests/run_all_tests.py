@@ -676,6 +676,20 @@ def main():
         print(f"⚠️  Could not import tst_docs_tools: {e}")
         results.append(("Docs Tools", "tst_docs_tools", False, 0))
 
+    # --- Audit findings folder (written in the run folder) ---
+    try:
+        from tests.tst_phase_findings_folder import (
+            run_all_tests as run_phase_findings_folder_tests)
+        success, elapsed = run_test_module(
+            "tst_phase_findings_folder",
+            run_phase_findings_folder_tests, args.verbose)
+        results.append(("Audit findings folder",
+                        "tst_phase_findings_folder", success, elapsed))
+    except ImportError as e:
+        print(f"⚠️  Could not import tst_phase_findings_folder: {e}")
+        results.append(("Audit findings folder",
+                        "tst_phase_findings_folder", False, 0))
+
     # --- Metric Patterns Tests ---
     try:
         from tests.tst_metric_patterns import run_all_tests as run_metric_patterns_tests
