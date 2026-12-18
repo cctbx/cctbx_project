@@ -592,9 +592,68 @@ def exercise_stay_inside_on_each_axis():
       result = None
     assert result == n_x, (x, wrapping, wrapping_argument, result, n_x)
 
+def exercise_distance_from_cell_faces_in_skew_cells():
+  """remove_model_outside_map(boundary) and the box_cushion of
+  map_manager.get_boxes_to_tile_map are distances from the faces of the
+  cell, also in a cell that is not orthogonal.
+
+  In a hexagonal cell (axis a) and a triclinic cell (axis b), atoms 2.5 A
+  and 3.5 A outside each face on that axis: boundary 3 keeps those 2.5 A
+  out and removes those 3.5 A out. Atoms 2.5 A and 3.5 A inside: boundary
+  -3 removes those 2.5 A in and keeps those 3.5 A in. In the same cells,
+  the 3 A cushion of each tiling box, in grid points, is within half a grid
+  step of 3 A on every axis, below the box and above it (a side of a box
+  at the edge of the map is not compared)."""
+  from cctbx import crystal, uctbx
+  from libtbx.utils import null_out
+  for cell, axis, n in (((60, 60, 100, 90, 90, 120), 0, (60, 60, 100)),
+      ((40, 50, 60, 70, 80, 100), 1, (40, 50, 60))):
+    unit_cell = uctbx.unit_cell(cell)
+    r = unit_cell.reciprocal_parameters()[:3] # 1 / distance between faces
+    mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+      unit_cell_grid = n, wrapping = False,
+      unit_cell_crystal_symmetry = crystal.symmetry(cell, "P1"))
+    for boundary, kept_distances in ((3., (2.5,)), (-3., (-3.5,))):
+      sites_frac = flex.vec3_double()
+      for d in (2.5, 3.5) if boundary > 0 else (-2.5, -3.5):
+        for face in (0, 1):  # d A outside the face (inside if negative)
+          site = [0.5, 0.5, 0.5]
+          site[axis] = face + (d if face else -d) * r[axis]
+          sites_frac.append(site)
+      model = mmtbx.model.manager.from_sites_cart(
+        unit_cell.orthogonalize(sites_frac),
+        crystal_symmetry = mm.crystal_symmetry())
+      mmm = map_model_manager(map_manager = mm, model = model,
+        log = null_out())
+      kept = mmm.remove_model_outside_map(model = model, boundary = boundary,
+        return_as_new_model = True)
+      # (face, distance inside the cell from that face) of each atom kept:
+      #  the atom at each of the two faces
+      kept_d = sorted([(int(f[axis] > 0.5),
+        round(min(f[axis], 1 - f[axis]) / r[axis], 3))
+        for f in unit_cell.fractionalize(kept.get_sites_cart())])
+      assert kept_d == [(face, round(-d, 3)) for d in kept_distances
+        for face in (0, 1)], (cell, boundary, kept_d)
+    info = mm.get_boxes_to_tile_map(target_for_boxes = 8, box_cushion = 3.)
+    n_compared = 0
+    for lower, lower_with_cushion, upper, upper_with_cushion in zip(
+        info.lower_bounds_list, info.lower_bounds_with_cushion_list,
+        info.upper_bounds_list, info.upper_bounds_with_cushion_list):
+      for i in range(3):
+        step = 1. / (n[i] * r[i])  # A between grid planes
+        for at_edge, n_cushion in (
+            (lower[i] == 0, lower[i] - lower_with_cushion[i]),
+            (upper[i] == n[i] - 1, upper_with_cushion[i] - upper[i])):
+          if not at_edge:
+            n_compared += 1
+            assert abs(n_cushion * step - 3.) <= step / 2 + 1.e-6, (
+              cell, i, n_cushion, step)
+    assert n_compared >= 12, n_compared
+
 if (__name__  ==  "__main__"):
   exercise_cushion_in_skew_cells()
   exercise_stay_inside_on_each_axis()
+  exercise_distance_from_cell_faces_in_skew_cells()
   exercise_box_overlapping_map_by_one_plane()
   exercise_boxes_around_requested_centers()
   exercise_boxes_around_several_centers()
