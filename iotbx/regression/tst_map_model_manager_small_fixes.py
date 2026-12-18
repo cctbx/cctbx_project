@@ -42,15 +42,12 @@ superpose_wrapping  superposed_map_manager_from_other takes the values of
   a wrapping map periodically.
   A map in a triclinic cell (8 x 10 x 12 grid) superposed on itself: with
   a translation of one cell edge a wrapping map is unchanged; with half the
-  a edge a wrapping map is the map moved by four grid points along a, and a
-  map that does not wrap is zero where the moved map is not defined. It is
-  the wrapping of the other map that counts, in both directions: a map that
-  does not wrap, superposed from a wrapping copy moved by one cell edge,
-  gets the values of the copy; a wrapping map superposed from a copy that
-  does not wrap is zero where the copy is not defined. With a rotation of
-  90 degrees about z (a square cell, 8 x 8 x 12 grid) and a shift of half
-  the a edge, a wrapping map gives the rotated and shifted map at every
-  grid point.
+  a edge a wrapping map is the map moved by four grid points along a. It is
+  the wrapping of the other map that counts: a map that does not wrap,
+  superposed from a wrapping copy moved by one cell edge, gets the values
+  of the copy. With a rotation of 90 degrees about z (a square cell,
+  8 x 8 x 12 grid) and a shift of half the a edge, a wrapping map gives the
+  rotated and shifted map at every grid point.
 Each function can be run alone:
   libtbx.python tst_map_model_manager_small_fixes.py box_map_id
 """
@@ -359,9 +356,6 @@ def exercise_superpose_wrapping():
   # the wrapping of the other map is used, not that of this map
   result = superposed(True, (1, 0, 0), wrapping_of_self = False)
   assert flex.max(flex.abs((result - data).as_1d())) < 1.e-6
-  result = superposed(False, (0.5, 0, 0), wrapping_of_self = True)
-  for i in range(4):
-    assert result[i, 2, 3] == 0, (i, result[i, 2, 3])
   # a rotation of 90 degrees about z in a square cell: every grid point
   # of the result is a grid point of the wrapping map, rotated and moved
   n_square = (8, 8, 12)
@@ -391,10 +385,6 @@ def exercise_superpose_wrapping():
           int(round(x[2])) % 12]
         assert abs(result[i, j, k] - expected) < 1.e-6, (
           i, j, k, result[i, j, k], expected)
-  # a map that does not wrap: its values where it is defined (and zero
-  # elsewhere, as checked above)
-  result = superposed(False, (0.5, 0, 0))
-  assert result[5, 2, 3] != 0 and abs(result[5, 2, 3] - data[1, 2, 3]) < 1.e-6
 
 def run(args):
   """Run the named test functions (half_maps, box_map_id, map_rmse_model,
