@@ -185,6 +185,10 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("plan_has_pending_stages"):
             session_state[
                 "plan_has_pending_stages"] = True
+        # The user asked for a stop: an LLM STOP is then
+        # not replaced by another program
+        if session_info.get("user_requested_stop"):
+            session_state["user_requested_stop"] = True
 
         # Plan next-stage programs (v114.1) and the current ACTIVE stage's
         # un-run lead program (v120 Option 2a).  Both let PERCEIVE inject
