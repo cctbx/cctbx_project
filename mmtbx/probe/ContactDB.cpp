@@ -390,7 +390,16 @@ namespace molprobity {
           if (rem < 0) { continue; }
           Point m = n[j].cross(n[k]) * std::sqrt(rem / det);
           for (int sign = -1; sign <= 1; sign += 2) {
-            Point x = (p0 + m * double(sign) - (n[j] + n[k]) * nudge).normalize() * rs;
+            // Step off both circles along the sphere, each circle's normal projected onto the
+            // tangent plane; stepping along -(n[j] + n[k]) can land inside one of the caps.
+            Point c0 = p0 + m * double(sign);
+            Point g = Point(0, 0, 0);
+            for (int e = 0; e < 2; e++) {
+              Point const& ne = e ? n[k] : n[j];
+              Point t = ne - c0 * ((c0 * ne) / (rs*rs));
+              if (t.length_sq() > 1e-24) { g += t.normalize(); }
+            }
+            Point x = (c0 - g * nudge).normalize() * rs;
             if (trimmed(x, n, h)) { continue; }
             double dist = (toB - x).length_sq();
             if (!found || dist < bestDist) { found = true; best = x; bestDist = dist; }
@@ -523,9 +532,8 @@ namespace molprobity {
         double capAngle = std::acos(std::max(-1.0, cosReach));
         Point pole = deepest_direction(s, rs, bXYZ, exclude);
         // Another atom can claim the deepest untrimmed point, as a water's Phantom Hydrogen
-        // does toward an acceptor; then search for the deepest point b does cause. Pairs that
-        // do not overlap skip the search: their dots are already laid out by the geometry alone.
-        if (d < rs + rb && !caused_by(src, pole * rs, b, interacting, exclude, res)) {
+        // does toward an acceptor; then search for the deepest point b does cause.
+        if (!caused_by(src, pole * rs, b, interacting, exclude, res)) {
           Point found;
           if (search_pole(src, rs, u, b, capAngle, interacting, exclude, found)) { pole = found; }
         }
