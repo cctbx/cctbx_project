@@ -6,11 +6,13 @@ from __future__ import absolute_import, division, print_function
 import time
 import iotbx.cli_parser
 import iotbx.pdb
+import iotbx.phil
 import libtbx.load_env
 from cctbx import crystal
 from iotbx.data_manager import DataManager
 from libtbx.utils import null_out
 from scitbx import matrix
+from mmtbx.probe import Helpers
 from mmtbx.programs import probe2
 from mmtbx.validation import clashscore2
 from mmtbx.validation.regression.tst_probe2_contact_records import pdb_str_h, fresh_model
@@ -360,6 +362,21 @@ def exercise_too_close_hydrogen_bond():
       assert oriented.types[pair] == set(["hb", "so"]), (pair, oriented.types[pair])
       assert abs(oriented.gap[pair] + 0.6) < 2.e-6, (pair, oriented.gap[pair])
 
+def exercise_clashscore2():
+  # clashscore2 passes the option to probe2: the Asn N/ND2 overlap default dots miss is a clash.
+  def n_nd2(**kwds):
+    dm = DataManager()
+    dm.add_model("model", fresh_model(hierarchy(asn_str), SYMMETRY))
+    params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract()
+    cs = clashscore2.clashscore2(probe_parameters=params.probe, data_manager=dm,
+                                 keep_hydrogens=True, out=null_out(), **kwds)
+    return [r.overlap for r in cs.results
+            if sorted((str(a.resseq).strip(), a.name.strip()) for a in r.atoms_info)
+            == [("231", "N"), ("231", "ND2")]]
+  assert n_nd2() == []
+  found = n_nd2(oriented_contact_dots=True)
+  assert len(found) == 1 and abs(found[0] + 0.752) < 0.001, found
+
 if (__name__ == "__main__"):
   if (libtbx.env.has_module("probe")):
     t0 = time.time()
@@ -368,6 +385,7 @@ if (__name__ == "__main__"):
     exercise_rotation()
     exercise_hydrogen_bond_cutoff()
     exercise_too_close_hydrogen_bond()
+    exercise_clashscore2()
     print("OK. Time: %8.3f" % (time.time() - t0))
   else:
     print("Skipping tst_probe2_oriented_dots: probe not configured")

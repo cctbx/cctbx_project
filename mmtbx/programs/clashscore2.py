@@ -101,6 +101,13 @@ Example:
             get no hydrogens added, but their heavy atoms still take part in \
             the contact analysis.
 
+  oriented_contact_dots = False
+    .type = bool
+    .short_caption = Lay out contact dots per atom pair
+    .help = Run probe2 with oriented_contact_dots=True: each clash is its \
+            exact overlap, and the score does not depend on the orientation \
+            of the model.
+
   count_symmetry_clashes = False
     .type = bool
     .short_caption = Count clashes with symmetry mates
@@ -166,7 +173,8 @@ Example:
       save_probe_output=self.params.save_probe_output,
       ignore_missing_restraints=self.params.ignore_missing_restraints,
       optimize_his_protonation=self.params.optimize_his_protonation,
-      count_symmetry_clashes=self.params.count_symmetry_clashes)
+      count_symmetry_clashes=self.params.count_symmetry_clashes,
+      oriented_contact_dots=self.params.oriented_contact_dots)
     if self.params.json:
       print(self.results.as_JSON(self.info_json))
     elif self.params.verbose:

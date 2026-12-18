@@ -243,12 +243,16 @@ class clashscore2(validation):
       optimize_his_protonation=True, # choose His H with do_flips=False
       metal_bound_amines_as_nh2=False, # metal-bound NH3+ placed as NH2
       include_symmetric_copies=False, # H placement sees symmetry mates
-      count_symmetry_clashes=False): # clashes with symmetry mates count
+      count_symmetry_clashes=False, # clashes with symmetry mates count
+      oriented_contact_dots=False): # probe2's oriented_contact_dots
     """
     Clashscore of the model in data_manager, calculated with mmtbx.probe2.
 
     Parameters
     ----------
+    oriented_contact_dots : bool
+      Run probe2 with oriented_contact_dots=True, so each clash is its exact overlap and the
+      score does not depend on the orientation of the model.
     count_symmetry_clashes : bool
       Also count the clashes with symmetry mates, one per contact in the
       crystal: a clash is two atoms and the image of the second. They are
@@ -514,7 +518,8 @@ class clashscore2(validation):
         use_segids=use_segids,
         verbose=verbose,
         model_id=model.id,
-        save_probe_output=save_probe_output)
+        save_probe_output=save_probe_output,
+        oriented_contact_dots=oriented_contact_dots)
       if contact_cs is None:
         self.probe_clashscore_manager.run_probe_clashscore(data_manager,
           work_model_manager, processed=model_is_processed)
@@ -787,7 +792,8 @@ class probe_clashscore_manager(object):
                use_segids=False,
                verbose=False,
                model_id="",
-               save_probe_output=False):
+               save_probe_output=False,
+               oriented_contact_dots=False):
     """
     Calculate probe (MolProbity) clashscore
 
@@ -802,6 +808,7 @@ class probe_clashscore_manager(object):
       save_probe_output (bool): When True, run probe2 a second time to
         generate full non-condensed output with VDW contacts (for Coot).
         Roughly doubles runtime.
+      oriented_contact_dots (bool): run probe2 with oriented_contact_dots=True.
     """
     if fast and not condensed_probe:
       raise Sorry("Incompatible parameters: fast=True and condensed=False:\n"+\
@@ -817,6 +824,7 @@ class probe_clashscore_manager(object):
     if largest_occupancy / 100 < self.occupancy_frac:
       self.occupancy_frac = largest_occupancy / 100
     self.nuclear = nuclear
+    self.oriented_contact_dots = oriented_contact_dots
 
   def put_group_into_dict(self, line_info, clash_hash, hbond_hash):
     srcString = atom_info_to_string(line_info.srcAtom)
@@ -1143,6 +1151,7 @@ class probe_clashscore_manager(object):
       "output.condensed={}".format(self.condensed_probe),
       "output.report_vdws=False",
       "ignore_lack_of_explicit_hydrogens=True",
+      "oriented_contact_dots={}".format(self.oriented_contact_dots),
     ]
     # The default (non-condensed, non-fast) path takes probe2's per-pair contact records
     # rather than per-dot JSON: same clash list, without storing and re-parsing every dot.
@@ -1201,6 +1210,7 @@ class probe_clashscore_manager(object):
           "approach=once",
           "output.format=json",
           "ignore_lack_of_explicit_hydrogens=True",
+          "oriented_contact_dots={}".format(self.oriented_contact_dots),
         ]
         master_phil, probe2_params = _probe2_params_from_args(args, tempName)
         p2 = probe2.Program(data_manager, probe2_params,
