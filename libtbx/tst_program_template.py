@@ -81,7 +81,11 @@ def test_version():
 # -----------------------------------------------------------------------------
 def test_file_lookup_keeps_lists():
   """Asking whether a file is assigned to a parameter leaves list-valued
-  parameters of repeated scopes as they were."""
+  parameters of repeated scopes as they were.
+
+  Three wavelength scopes with group 1, 2 and 2 3: after four
+  _fn_is_assigned look-ups each scope has its own group list (the first
+  one still the same object), and _params_as_dict gives [1, 2, 2, 3]."""
   master_phil = libtbx.phil.parse("""
 wavelength
   .multiple = True
@@ -106,8 +110,8 @@ wavelength {
   group = 2 3
 }
 """)
-  program = ProgramTemplate.__new__(ProgramTemplate)
-  program.params = master_phil.fetch(working).extract()
+  program = ProgramTemplate(
+    None, master_phil.fetch(working).extract(), master_phil)
   first_group = program.params.wavelength[0].group
   for fn in ('first.sca', 'second.sca', 'third.sca'):
     assert program._fn_is_assigned(fn), fn
