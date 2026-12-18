@@ -174,6 +174,10 @@ namespace molprobity {
         iotbx::pdb::hierarchy::atom const& b, double maxAngle,
         scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
         scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude, Point& pole);
+      bool hbond_cutoff_angle(iotbx::pdb::hierarchy::atom const& src, double rs, Point const& u,
+        Point const& e1, Point const& e2, double maxAngle, iotbx::pdb::hierarchy::atom const& b,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& interacting,
+        scitbx::af::shared<iotbx::pdb::hierarchy::atom> const& exclude, double& theta);
       void keep_dot(unsigned si, int sf, unsigned ci, Point const& sXYZ, double srcVdw,
                     int itype, DotScorer::CheckDotResult const& res);
 

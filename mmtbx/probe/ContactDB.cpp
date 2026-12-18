@@ -503,6 +503,37 @@ namespace molprobity {
       return true;
     }
 
+    bool ContactDB::hbond_cutoff_angle(atom const& src, double rs, Point const& u, Point const& e1,
+                                       Point const& e2, double maxAngle, atom const& b,
+                                       af::shared<atom> const& interacting,
+                                       af::shared<atom> const& exclude, double& theta)
+    {
+      // Angle from u at which b's dots turn from a too-close H-bond, scored as a clash, into an
+      // H-bond, to 1e-12 radians; false if b's dot at u is no clash or ray 0 never turns.
+      DotScorer::CheckDotResult res;
+      if (!caused_by(src, u * rs, b, interacting, exclude, res) || res.overlapType != DotScorer::Clash) {
+        return false;
+      }
+      double step = 0.25 / std::sqrt(m_dotCache.density()) / rs, lo = 0;
+      for (double t = step; t <= maxAngle; t += step) {
+        if (!caused_by(src, ray(u, e1, e2, 0, t) * rs, b, interacting, exclude, res)) { return false; }
+        if (res.overlapType == DotScorer::HydrogenBond) {
+          double hi = t;
+          while (hi - lo > 1e-12) {
+            double mid = 0.5 * (lo + hi);
+            if (caused_by(src, ray(u, e1, e2, 0, mid) * rs, b, interacting, exclude, res)
+                && res.overlapType == DotScorer::HydrogenBond) { hi = mid; }
+            else { lo = mid; }
+          }
+          theta = hi;
+          return true;
+        }
+        if (res.overlapType != DotScorer::Clash) { return false; }
+        lo = t;
+      }
+      return false;
+    }
+
     af::shared<DotScorer::CheckDotResult> ContactDB::oriented_dots(atom const& src, double srcVdw,
       af::shared<atom> const& interacting, af::shared<atom> const& exclude)
     {
@@ -541,9 +572,33 @@ namespace molprobity {
         double minZ = (reach >= scitbx::constants::pi) ? -2 * rs : rs * std::cos(reach) - 1e-9;
         Point e1 = roll_axis(s, pole, b, interacting, exclude);
         Point e2 = pole.cross(e1);
+        // An H-bond too close at u has its deepest H-bond dots on a circle about u; warp each
+        // dot's angle from the pole, piecewise linearly, to put the dot nearest that circle on it,
+        // and turn the layout to put that dot on ray 0, where the circle was found.
+        double pi = scitbx::constants::pi, from = -1, to = -1, theta;
+        if (polar.size() > 1 && pole * u > 1 - 1e-12
+            && hbond_cutoff_angle(src, rs, pole, e1, e2, capAngle, b, interacting, exclude, theta)) {
+          size_t nearest = 1;
+          for (size_t k = 1; k < polar.size(); k++) {
+            double t = std::acos(std::max(-1.0, std::min(1.0, polar[k][2] / rs)));
+            if (from < 0 || std::fabs(t - theta) < std::fabs(from - theta)) { from = t; nearest = k; }
+          }
+          to = theta;
+          double psi = std::atan2(polar[nearest][1], polar[nearest][0]);
+          Point f1 = e1 * std::cos(psi) - e2 * std::sin(psi);
+          e2 = e1 * std::sin(psi) + e2 * std::cos(psi);
+          e1 = f1;
+        }
 
         for (size_t k = 0; k < polar.size(); k++) {
-          Point const& q = polar[k];
+          Point q = polar[k];
+          if (k > 0 && from > 0 && from < pi) {
+            double t = std::acos(std::max(-1.0, std::min(1.0, q[2] / rs)));
+            double w = (t <= from) ? t * to / from : to + (t - from) * (pi - to) / (pi - from);
+            double xy = std::sqrt(q[0]*q[0] + q[1]*q[1]);
+            double scale = (xy > 1e-12) ? rs * std::sin(w) / xy : 0;
+            q = Point(q[0] * scale, q[1] * scale, rs * std::cos(w));
+          }
           if (q[2] < minZ) { break; }
           Point off = e1 * q[0] + e2 * q[1] + pole * q[2];
           if ((s + off * (rsp / rs) - bXYZ).length_sq() > rbp * rbp) { continue; }

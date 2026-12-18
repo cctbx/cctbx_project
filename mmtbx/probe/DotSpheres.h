@@ -104,8 +104,8 @@ namespace molprobity {
       std::map<double, DotSphere> m_spheres;  ///< Already-constructed spheres by radius
     };
 
-    /// The dots of DotSphere(radius, density) before its tilt: one on the +z pole, then
-    /// rings of falling z, so a caller can stop at the first dot below a cutoff.
+    /// As many dots as DotSphere(radius, density), one on the +z pole and the rest on a jittered
+    /// sunflower spiral, by falling z so a caller can stop at the first dot below a cutoff.
     scitbx::af::shared<Point> polar_dots(double radius, double density);
 
     /// @brief Test function to verify that all classes are behaving as intended.

@@ -65,8 +65,28 @@ DotSphere::DotSphere(double radius, double density)
 
 scitbx::af::shared<Point> polar_dots(double radius, double density)
 {
+  // Golden-angle spiral dots, each moved up to 0.4 of a dot spacing along the sphere in a
+  // fixed pseudo-random direction so no rows show; the pole dot stays put.
   scitbx::af::shared<Point> ret;
-  if (radius > 0 && density > 0) { ringDots(radius, density, 0, ret); }
+  if (radius <= 0 || density <= 0) { return ret; }
+  ringDots(radius, density, 0, ret);
+  size_t n = ret.size();
+  ret.clear();
+  ret.push_back(Point(0, 0, radius));
+  double gold = scitbx::constants::pi * (3 - std::sqrt(5.0)), jit = 0.4 / std::sqrt(density) / radius;
+  unsigned long long state = 0x9E3779B97F4A7C15ULL ^ n;
+  for (size_t k = 1; k < n; k++) {
+    double z = 1 - 2 * (k + 0.5) / n, sz = std::sqrt(std::max(0.0, 1 - z*z));
+    Point p(sz * cos(k * gold), sz * sin(k * gold), z);
+    Point t1 = (sz > 1e-6) ? Point(-p[1], p[0], 0).normalize() : Point(1, 0, 0);
+    Point t2 = p.cross(t1);
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    double a = 2 * scitbx::constants::pi * ((state >> 11) * (1.0 / 9007199254740992.0));
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    double m = jit * std::sqrt((state >> 11) * (1.0 / 9007199254740992.0));
+    ret.push_back((p + (t1 * cos(a) + t2 * sin(a)) * m).normalize() * radius);
+  }
+  std::sort(ret.begin() + 1, ret.end(), [](Point const& x, Point const& y) { return x[2] > y[2]; });
   return ret;
 }
 

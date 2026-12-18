@@ -179,6 +179,77 @@ ATOM   1971 HD21 ASN A 162      -5.923   7.352  12.220  1.00 25.50           H
 ATOM   1972 HD22 ASN A 162      -6.890   7.714  11.146  1.00 25.50           H
 """
 
+# 10QF Gln 125 and HOH 733 with H. HE21 and the water O overlap by 0.71 A, past the 0.6 A an
+# H-bond may, so their deepest H-bond dots lie on a circle about the line of centres.
+gln_str = """\
+ATOM   1311  N   GLN A 125      -9.260  29.688  27.088  1.00 16.68           N
+ATOM   1312  CA  GLN A 125      -9.594  28.403  27.660  1.00 17.96           C
+ATOM   1313  C   GLN A 125      -9.585  27.375  26.542  1.00 17.05           C
+ATOM   1314  O   GLN A 125     -10.214  27.627  25.509  1.00 16.04           O
+ATOM   1315  CB  GLN A 125     -11.021  28.534  28.222  1.00 20.42           C
+ATOM   1316  CG  GLN A 125     -11.462  27.325  28.991  1.00 25.75           C
+ATOM   1317  CD  GLN A 125     -12.857  27.426  29.596  1.00 25.01           C
+ATOM   1318  OE1 GLN A 125     -13.401  28.520  29.696  1.00 29.03           O
+ATOM   1319  NE2 GLN A 125     -13.447  26.308  29.973  1.00 25.33           N
+ATOM   1320  H   GLN A 125      -9.656  29.846  26.341  1.00 16.68           H
+ATOM   1321  HA  GLN A 125      -8.976  28.143  28.361  1.00 17.96           H
+ATOM   1322  HB2 GLN A 125     -11.055  29.297  28.819  1.00 20.42           H
+ATOM   1323  HB3 GLN A 125     -11.639  28.661  27.485  1.00 20.42           H
+ATOM   1324  HG2 GLN A 125     -10.838  27.179  29.720  1.00 25.75           H
+ATOM   1325  HG3 GLN A 125     -11.458  26.561  28.394  1.00 25.75           H
+ATOM   1326 HE21 GLN A 125     -13.037  25.556  29.890  1.00 25.33           H
+ATOM   1327 HE22 GLN A 125     -14.241  26.330  30.303  1.00 25.33           H
+HETATM 8346  O   HOH A 733     -12.235  24.120  29.322  1.00 43.71           O
+"""
+
+# 10QF Tyr 120, Tyr 454 and HOH 719 with H. HH and the water O overlap by 0.61 A, and Tyr 120
+# claims part of the circle of their deepest H-bond dots.
+tyr_str = """\
+ATOM   1236  N   TYR A 120      -7.408  42.393  31.364  1.00 19.21           N
+ATOM   1237  CA  TYR A 120      -6.512  42.405  30.227  1.00 20.52           C
+ATOM   1238  C   TYR A 120      -5.306  41.567  30.587  1.00 20.37           C
+ATOM   1239  O   TYR A 120      -4.852  41.639  31.719  1.00 22.06           O
+ATOM   1240  CB  TYR A 120      -6.141  43.837  29.858  1.00 21.75           C
+ATOM   1241  CG  TYR A 120      -5.318  43.906  28.615  1.00 22.15           C
+ATOM   1242  CD1 TYR A 120      -3.955  43.705  28.687  1.00 23.81           C
+ATOM   1243  CD2 TYR A 120      -5.924  44.027  27.365  1.00 24.20           C
+ATOM   1244  CE1 TYR A 120      -3.182  43.685  27.537  1.00 26.03           C
+ATOM   1245  CE2 TYR A 120      -5.166  43.991  26.208  1.00 25.67           C
+ATOM   1246  CZ  TYR A 120      -3.795  43.822  26.306  1.00 27.03           C
+ATOM   1247  OH  TYR A 120      -2.963  43.813  25.219  1.00 30.97           O
+ATOM   1248  H   TYR A 120      -7.055  42.173  32.117  1.00 19.21           H
+ATOM   1249  HA  TYR A 120      -6.923  42.034  29.431  1.00 20.52           H
+ATOM   1250  HB2 TYR A 120      -5.628  44.229  30.582  1.00 21.75           H
+ATOM   1251  HB3 TYR A 120      -6.953  44.348  29.712  1.00 21.75           H
+ATOM   1252  HD1 TYR A 120      -3.551  43.582  29.516  1.00 23.81           H
+ATOM   1253  HD2 TYR A 120      -6.846  44.133  27.308  1.00 24.20           H
+ATOM   1254  HE1 TYR A 120      -2.260  43.580  27.593  1.00 26.03           H
+ATOM   1255  HE2 TYR A 120      -5.572  44.079  25.376  1.00 25.67           H
+ATOM   1256  HH  TYR A 120      -3.198  43.211  24.682  1.00 30.97           H
+ATOM   6678  N   TYR A 454      -4.927  42.197  14.762  1.00 14.09           N
+ATOM   6679  CA  TYR A 454      -4.869  41.787  16.138  1.00 13.46           C
+ATOM   6680  C   TYR A 454      -4.449  40.320  16.171  1.00 13.16           C
+ATOM   6681  O   TYR A 454      -5.146  39.457  15.630  1.00 12.71           O
+ATOM   6682  CB  TYR A 454      -6.242  41.925  16.801  1.00 13.50           C
+ATOM   6683  CG  TYR A 454      -6.233  41.420  18.214  1.00 14.04           C
+ATOM   6684  CD1 TYR A 454      -5.581  42.122  19.212  1.00 15.34           C
+ATOM   6685  CD2 TYR A 454      -6.891  40.243  18.567  1.00 14.33           C
+ATOM   6686  CE1 TYR A 454      -5.537  41.642  20.519  1.00 16.25           C
+ATOM   6687  CE2 TYR A 454      -6.859  39.753  19.854  1.00 15.79           C
+ATOM   6688  CZ  TYR A 454      -6.193  40.464  20.841  1.00 16.01           C
+ATOM   6689  OH  TYR A 454      -6.143  39.978  22.115  1.00 16.95           O
+ATOM   6690  H   TYR A 454      -5.429  41.702  14.270  1.00 14.09           H
+ATOM   6691  HA  TYR A 454      -4.244  42.340  16.633  1.00 13.46           H
+ATOM   6692  HB2 TYR A 454      -6.498  42.861  16.814  1.00 13.50           H
+ATOM   6693  HB3 TYR A 454      -6.892  41.410  16.298  1.00 13.50           H
+ATOM   6694  HD1 TYR A 454      -5.165  42.928  19.007  1.00 15.34           H
+ATOM   6695  HD2 TYR A 454      -7.364  39.776  17.916  1.00 14.33           H
+ATOM   6696  HE1 TYR A 454      -5.069  42.110  21.173  1.00 16.25           H
+ATOM   6697  HE2 TYR A 454      -7.281  38.950  20.060  1.00 15.79           H
+ATOM   6698  HH  TYR A 454      -6.109  40.613  22.664  1.00 16.95           H
+HETATM 8332  O   HOH A 719      -4.709  41.168  23.722  1.00 24.69           O
+"""
+
 SYMMETRY = crystal.symmetry((50, 50, 50, 90, 90, 90), "P 1")
 ORIENTED = ["oriented_contact_dots=True"]
 
@@ -258,7 +329,7 @@ def exercise_dense_sampling():
 
 def exercise_rotation():
   turns = [((1, 2, 3), 37), ((-2, 1, 0.5), 113), ((0, 1, -1), 251)]
-  for h in (with_water(), hierarchy(asn_str), hierarchy(corner_str)):
+  for h in (with_water(), hierarchy(asn_str), hierarchy(corner_str), hierarchy(gln_str)):
     for args, stable in ((ORIENTED, True), ([], False)):
       base = contacts(h, args).gap
       worst = 0
@@ -279,6 +350,16 @@ def exercise_hydrogen_bond_cutoff():
     assert oriented.types[k] == set(["hb"]), (k, oriented.types[k])
     assert abs(oriented.gap[k] + 0.6) < 1.e-6, (k, oriented.gap[k])
 
+def exercise_too_close_hydrogen_bond():
+  # The dots are warped to put one on that circle, on the ray where the circle was found, so
+  # the deepest H-bond dot is at the cutoff.
+  for lines, k in ((gln_str, ('pdb=" O   HOH A 733 "', 'pdb="HE21 GLN A 125 "')),
+                   (tyr_str, ('pdb=" O   HOH A 719 "', 'pdb=" HH  TYR A 454 "'))):
+    oriented = contacts(hierarchy(lines), ORIENTED)
+    for pair in (k, k[::-1]):
+      assert oriented.types[pair] == set(["hb", "so"]), (pair, oriented.types[pair])
+      assert abs(oriented.gap[pair] + 0.6) < 2.e-6, (pair, oriented.gap[pair])
+
 if (__name__ == "__main__"):
   if (libtbx.env.has_module("probe")):
     t0 = time.time()
@@ -286,6 +367,7 @@ if (__name__ == "__main__"):
     exercise_dense_sampling()
     exercise_rotation()
     exercise_hydrogen_bond_cutoff()
+    exercise_too_close_hydrogen_bond()
     print("OK. Time: %8.3f" % (time.time() - t0))
   else:
     print("Skipping tst_probe2_oriented_dots: probe not configured")
