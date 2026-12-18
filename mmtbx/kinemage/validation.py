@@ -460,7 +460,8 @@ def make_probe_dots(hierarchy, keep_hydrogens=False, restraint_objects=None,
       try:
         model_manager = place_and_optimize_hydrogens(
           model_manager, do_flips=False, nuclear=False,
-          keep_existing_H=False, raise_on_missing=False, log=null_out())
+          keep_existing_H=False, raise_on_missing=False,
+          optimize_his_protonation=True, log=null_out())
       except Exception as e:
         h_note = _probe_dots_note(["Hydrogens could not be added, "
           "so contact dots use the input atoms: %s" % str(e).strip()])

@@ -885,12 +885,16 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
 def add_hydrogens(model, old=None, do_flips=False, nuclear=False,
                   keep_existing_H=False, probe_phil=None, log=None):
   """Central reduce1/reduce2 switch. old=None -> use_old_reduce().
-  Returns a model with hydrogens either way."""
+  Returns a model with hydrogens either way. With reduce2 and do_flips=False
+  the protonation of each His is chosen in its input orientation
+  (optimize_his_protonation of place_and_optimize_hydrogens()), unless
+  keep_existing_H=True: the choice could take away a ring H of the input."""
   if old is None: old = use_old_reduce()
   if not old:
     return place_and_optimize_hydrogens(
       model=model, do_flips=do_flips, nuclear=nuclear,
-      keep_existing_H=keep_existing_H, probe_phil=probe_phil, log=log)
+      keep_existing_H=keep_existing_H, probe_phil=probe_phil, log=log,
+      optimize_his_protonation=not keep_existing_H)
   return _add_hydrogens_reduce1(
     model=model, do_flips=do_flips, nuclear=nuclear, log=log)
 
