@@ -2676,9 +2676,21 @@ def _program_and_arguments(program, command):
     if not words:
         return None, []
     # (a path written with backslashes: split as a shell splits it,
-    # the first word has lost them)
-    first = (program or command).split()[0]
-    if "\\" in first:
+    # the first word has lost them, so it is taken as written.  Not
+    # where the backslash is the shell's own, before a blank:
+    # /opt/my\ tools/phenix.refine.  A first word that is all in
+    # quotes and has a blank, "C:\Program Files\Phenix\phenix.refine",
+    # is taken up to its closing quote, if its file name has no blank
+    # and no backslash stands before that quote)
+    text = (program or command).lstrip()
+    first = text.split()[0]
+    if "\\" in first and first[:1] in ("'", '"'):
+        end = text.find(first[:1], 1)
+        if (end > 0 and text[end - 1] != "\\" and
+                not text[end + 1:end + 2].strip() and not re.search(
+                r"\s", os.path.basename(text[1:end].replace("\\", "/")))):
+            first = text[:end + 1]
+    if "\\" in first and not first.endswith("\\"):
         words[0] = first.strip("\"'").replace("\\", "/")
     name = os.path.basename(words[0])
     if not name.startswith("phenix."):

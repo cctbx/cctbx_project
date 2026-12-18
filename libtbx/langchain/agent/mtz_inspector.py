@@ -379,10 +379,11 @@ def mtz_facts(mtz_path):
                               no SIGFP between them) is neither
                               observations nor phases.
           "rfree_flags":      an array that _classify_array() takes as
-                              R-free flags.  That rule reads the labels,
-                              so measured data labelled F_Rfree,SIGF_Rfree
-                              sets this too; the other three values do not
-                              depend on it.
+                              R-free flags and that is not complex.  That
+                              rule reads the labels, so measured data
+                              labelled F_Rfree,SIGF_Rfree sets this too
+                              (map coefficients labelled so do not); the
+                              other three values do not depend on it.
           "flags_only":       there is an array and every array is an
                               integer array, as in a file with R-free
                               flags only.
@@ -414,7 +415,9 @@ def mtz_facts(mtz_path):
             if not arr.is_integer_array():
                 result["flags_only"] = False
             entry = _classify_array(arr)
-            if entry is not None and entry[0] == "rfree":
+            # (map coefficients are no flags, whatever their label)
+            if (entry is not None and entry[0] == "rfree" and
+                    not arr.is_complex_array()):
                 result["rfree_flags"] = True
             # Not an elif: the R-free rule above reads labels only
             if ((arr.is_xray_amplitude_array() or

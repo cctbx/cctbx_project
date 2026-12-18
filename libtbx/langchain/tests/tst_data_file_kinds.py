@@ -222,7 +222,8 @@ FACTS = {
   "rfree_labelled_obs": (True, False, True, False),
   "rfree_labelled_phib": (True, True, True, False),
   "rfree_labelled_hl": (True, True, True, False),
-  "rfree_labelled_map_coeffs": (False, False, True, False),
+  # (map coefficients are no flags, whatever their label)
+  "rfree_labelled_map_coeffs": (False, False, False, False),
 }
 FACT_NAMES = ("observations", "phases", "rfree_flags", "flags_only")
 PHASED_KINDS = ("phased", "phased_phib", "phased_hl", "anomalous_old_phases",
@@ -377,6 +378,19 @@ def test_flags_only_file_is_not_the_data_file():
         _check_commands(tag, available_files, files, data, flags)
       os.remove(data)
       os.remove(flags)
+  # map coefficients labelled like R-free flags have no flags to keep:
+  # the file leaves data_mtz beside the data file
+  for map_name in ("a_map.mtz", "z_map.mtz"):
+    ws._PHASE_COLUMN_CACHE.clear()
+    data = _write_mtz(work_dir, "native.mtz", "data")
+    labelled = _write_mtz(work_dir, map_name, "rfree_labelled_map_coeffs")
+    for available_files in ([data, labelled], [labelled, data]):
+      files = ws._categorize_files(available_files)
+      assert_equal(files["data_mtz"], [data],
+        "native.mtz + %s given %s: data_mtz" % (
+          map_name, _names(available_files)))
+    os.remove(data)
+    os.remove(labelled)
   # the pruning itself, with the lists filled here
   ws._PHASE_COLUMN_CACHE.clear()
   flags = _write_mtz(work_dir, "rfree_flags.mtz", "flags")

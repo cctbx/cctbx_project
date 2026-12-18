@@ -29,6 +29,37 @@ except ImportError:
 # METRICS EXTRACTION
 # =============================================================================
 
+def _entry_changes_model(entry, reports_metrics=False):
+    """
+    Check if a history entry is a run that changes the model, by the
+    rule that clears validation_done in workflow_state._analyze_history.
+
+    Args:
+        entry: A history entry (dict with 'program', 'command',
+            'result' and 'status', each optional)
+        reports_metrics: True if R-free or map CC was read from the
+            entry
+
+    Returns:
+        bool: False for a run that workflow_state._changes_model does
+        not name (a prediction alone is one), and for a failed run
+        (workflow_state._run_failed) of another program unless
+        reports_metrics is True: its figures are then the latest ones,
+        and they may not be those of the model that was validated
+        before it (the cautious choice).  True otherwise.
+    """
+    try:
+        from libtbx.langchain.agent.workflow_state import (
+            _changes_model, _run_failed)
+    except ImportError:
+        from agent.workflow_state import _changes_model, _run_failed
+    changes = _changes_model((entry.get("program") or "").lower(),
+                             (entry.get("command") or "").lower())
+    if _run_failed(entry.get("result", ""), entry.get("status")):
+        return bool(changes and reports_metrics)
+    return changes
+
+
 def derive_metrics_from_history(history):
     """
     Extract metrics from each cycle in history.
@@ -44,6 +75,9 @@ def derive_metrics_from_history(history):
 
     Returns:
         list: [{cycle, program, r_free, r_work, tfz, llg, resolution, map_cc}, ...]
+        An entry made from a dict also has changes_model
+        (_entry_changes_model), read by
+        _validated_since_last_model_change.
     """
     if not history:
         return []
@@ -134,6 +168,9 @@ def derive_metrics_from_history(history):
                 cmd = entry.get("command", "")
                 metrics["program"] = _detect_program_from_command(cmd)
 
+            metrics["changes_model"] = _entry_changes_model(
+                entry, reports_metrics=(metrics["r_free"] is not None or
+                                        metrics["map_cc"] is not None))
             metrics_history.append(metrics)
 
     return metrics_history
@@ -297,10 +334,14 @@ def _validated_since_last_model_change(metrics_history,
 
     Returns:
         bool: True if a run of one of validation_programs is in
-        metrics_history with no run after it that changes the model
-        (workflow_state._changes_model by the program name: a
-        refinement, a model-building program or phenix.pdbtools).  A
-        validation of an earlier model does not count.
+        metrics_history with no later run that changes the model.  A
+        validation of an earlier model does not count.  A run changes
+        the model if its entry says so (changes_model, set by
+        derive_metrics_from_history: not a prediction alone, and not
+        a failed run unless it reports R-free or map CC, which may then
+        not be those of the validated model); an entry without it is
+        judged by the program name (workflow_state._changes_model: a
+        refinement, a model-building program or phenix.pdbtools).
     """
     try:
         from libtbx.langchain.agent.workflow_state import _changes_model
@@ -311,8 +352,12 @@ def _validated_since_last_model_change(metrics_history,
         program = metrics.get("program")
         if program in validation_programs:
             validated = True
-        elif validated and _changes_model(str(program or "").lower()):
-            validated = False
+        elif validated:
+            changes = metrics.get("changes_model")
+            if changes is None:
+                changes = _changes_model(str(program or "").lower())
+            if changes:
+                validated = False
     return validated
 
 

@@ -240,7 +240,25 @@ def test_which_programs_clear_validation():
     "xtriage entry without a program name: validation_done")
   # the first word of the command is read as a shell reads it
   for command in ('"phenix.refine" model.pdb data.mtz',
-                  "'/opt/my tools/phenix.refine' model.pdb data.mtz"):
+                  "'/opt/my tools/phenix.refine' model.pdb data.mtz",
+                  # a blank in the path, written the two other ways
+                  "/opt/my\\ tools/phenix.refine model.pdb data.mtz",
+                  '"C:\\Program Files\\Phenix\\phenix.refine" model.pdb',
+                  # other paths with backslashes, read as before
+                  "\\\\server\\share\\bin\\phenix.refine model.pdb",
+                  "bin\\phenix.refine model.pdb",
+                  "./bin\\phenix.refine model.pdb",
+                  "C:/Phenix/bin\\phenix.refine model.pdb",
+                  '"\\\\server\\share/bin\\phenix.refine" model.pdb',
+                  "C:\\Phenix\\phenix.refine model.pdb out=C:\\results\\",
+                  '"C:\\Program Files/Phenix/phenix.refine" model.pdb',
+                  # (quotes around a part of the first word only)
+                  '"C:\\phenix.refine tools\\bin"/phenix.refine model.pdb',
+                  '"/opt/my\\ tools"/phenix.refine model.pdb data.mtz',
+                  # (a quote with a backslash before it inside the quotes)
+                  '"/opt\\phenix.refine dir\\" name/phenix.refine" model.pdb',
+                  '"/opt/my tools"/phenix\\.refine model.pdb data.mtz',
+                  "C:\\Phenix\\bin\\phenix.refine model.pdb data.mtz"):
     no_name = {"program": "", "result": "SUCCESS", "command": command}
     assert_equal(_validated(start + [no_name]), False,
       "command %r: validation_done" % command)
