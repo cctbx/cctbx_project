@@ -1,8 +1,10 @@
 from __future__ import absolute_import, division, print_function
 import mmtbx.model
 import libtbx.load_env
-from libtbx.utils import format_cpu_times
+from libtbx.utils import format_cpu_times, null_out
 from libtbx.test_utils import approx_equal
+from libtbx import group_args
+from iotbx.pdb.atom_selection import AtomSelectionError
 import iotbx.pdb
 from scitbx.array_family import flex
 from six.moves import range
@@ -421,6 +423,109 @@ def exercise_adopting_coord_restraints_rotamer_outlier():
       assert accepted, (n_selected, n_atoms_in_target_model)
       assert geometry.get_n_reference_coordinate_proxies() == n_selected
 
+def get_model(lines, x_shift=0):
+  model = mmtbx.model.manager(
+    model_input=iotbx.pdb.input(lines=lines, source_info=None),
+    log=null_out())
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  atoms.set_xyz(atoms.extract_xyz() + (x_shift, 0, 0))
+  model.set_sites_cart_from_hierarchy()
+  return model
+
+def get_rcp(model):
+  return [(p.i_seqs[0], p.ref_sites) for p in
+    model.get_restraints_manager().geometry.reference_coordinate_proxies or []]
+
+def expected_rcp(model, ref, selection):
+  # Same atom order in both models: pair the selected atoms by index
+  sites = ref.get_hierarchy().atoms().extract_xyz()
+  return list(zip(model.iselection(selection),
+    sites.select(ref.iselection(selection))))
+
+def exercise_selection():
+  # Only the selected atoms are restrained, each to the same atom of the
+  # reference (default exclude_outliers=True; target has H, reference not)
+  h_model = get_model(pdb_str_h)
+  ref = get_model(pdb_str, x_shift=1)
+  h_model.set_reference_coordinate_restraints(ref_model=ref,
+    selection="name CA")
+  rcp = get_rcp(h_model)
+  expected = expected_rcp(h_model, ref, "name CA")
+  assert len(expected) == 7, len(expected)
+  assert rcp == expected, "%s != %s" % (rcp, expected)
+  # A selection that matches nothing leaves no restraints
+  h_model.set_reference_coordinate_restraints(ref_model=ref,
+    selection="name XX")
+  assert len(get_rcp(h_model)) == 0, len(get_rcp(h_model))
+  # An invalid selection fails before the earlier restraints are removed
+  h_model.set_reference_coordinate_restraints(ref_model=ref)
+  try:
+    h_model.set_reference_coordinate_restraints(ref_model=ref,
+      selection="name CA and")
+  except AtomSelectionError:
+    pass
+  else:
+    raise AssertionError("invalid selection accepted")
+  assert len(get_rcp(h_model)) == 59, len(get_rcp(h_model))
+  # None, "all" and a selection that is not a string (not used, as before)
+  # restrain every atom
+  for selection in (None, "all", h_model.selection("name CA")):
+    h_model.set_reference_coordinate_restraints(ref_model=ref,
+      selection=selection)
+    assert len(get_rcp(h_model)) == 59, (selection, len(get_rcp(h_model)))
+  # A model with no atom to restrain (waters only): no restraints, no stop
+  cryst1 = pdb_str.splitlines()[0] + "\n"
+  water_model = get_model(cryst1 + pdb_str_water)
+  water_model.set_reference_coordinate_restraints(
+    ref_model=get_model(cryst1 + pdb_str_water, x_shift=1),
+    selection="name O")
+  assert get_rcp(water_model) == [], get_rcp(water_model)
+
+def exercise_selection_alt_confs():
+  # A selection that takes one of two conformers, default
+  # exclude_outliers=True: each selected atom paired with the same atom
+  lines = pdb_str.splitlines()
+  res2 = [i for i, l in enumerate(lines) if l[17:26] == "ASN A   2"]
+  split = []
+  for altloc, dx in [("A", 0), ("B", 0.1)]:
+    for i in res2:
+      l = lines[i]
+      split.append(l[:16] + altloc + l[17:30] +
+        "%8.3f" % (float(l[30:38]) + dx) + l[38:54] + "  0.50" + l[60:])
+  lines[res2[0]:res2[-1]+1] = split
+  lines = "\n".join(lines)
+  model = get_model(lines)
+  ref = get_model(lines, x_shift=1)
+  sel = "altloc A or resseq 3"
+  model.set_reference_coordinate_restraints(ref_model=ref, selection=sel)
+  rcp = get_rcp(model)
+  expected = expected_rcp(model, ref, sel)
+  assert len(expected) == 16, len(expected)
+  assert rcp == expected, "%s != %s" % (rcp, expected)
+
+def exercise_den_c_alpha_only():
+  # DEN minimize_c_alpha_only restrains the protein C-alpha atoms only:
+  # not every atom, and not a calcium ion named CA
+  from mmtbx.den.refinement import manager
+  ion = "HETATM   60 CA    CA A 101     -10.000   0.000   2.500  1.00 20.00" + \
+    "          CA  \n"
+  model = get_model(pdb_str + ion)
+  name_ca = list(model.iselection("name CA"))
+  assert name_ca == [1,5,13,21,30,39,47,59], name_ca
+  fmodel = group_args(xray_structure=model.get_xray_structure())
+  den = group_args(model=model, log=null_out(),
+    fmodels=group_args(fmodel_xray=lambda: fmodel))
+  set_restraints = model.set_reference_coordinate_restraints
+  restrained = []
+  def set_and_record(**kwargs):
+    set_restraints(**kwargs)
+    restrained.extend([i for i, site in get_rcp(model)])
+  model.set_reference_coordinate_restraints = set_and_record
+  manager.minimize(den, ca_only=True)
+  expected = [1,5,13,21,30,39,47]
+  assert restrained == expected, "%s != %s" % (restrained, expected)
+
 def run():
   if (not libtbx.env.has_module("reduce")):
     print("Reduce not installed.")
@@ -428,6 +533,9 @@ def run():
   exercise_adopting_coord_restraints()
   exercise_adopting_coord_restraints_water()
   exercise_adopting_coord_restraints_rotamer_outlier()
+  exercise_selection()
+  exercise_selection_alt_confs()
+  exercise_den_c_alpha_only()
 
   print(format_cpu_times())
 
