@@ -993,6 +993,18 @@ def test_extract_directives_simple_space_group_with_glide():
             ("space group P1 /data to 2 A", "P1", 1),
             ("space group P1 /add hydrogens", "P1", 1),
             ("space group P1/data to 2 A", "P1", 1),
+            # "add" is no mirror or glide plane
+            ("space group P1/add hydrogens", "P1", 1),
+            # blanks on one side of the '/', or several
+            ("space group P21 /c", "P21 /c", 14),
+            ("space group P21/ c, two copies", "P21/ c", 14),
+            ("space group P 21  /  c", "P 21  /  c", 14),
+            ("Space group: C 2 /m", "C 2 /m", 12),
+            ("space group P4 /mmm", "P4 /mmm", 123),
+            # blanks between some of the letters after the '/'
+            ("space group P4/mm m", "P4/mm m", 123),
+            ("space group P4/m mm", "P4/m mm", 123),
+            ("space group I41/am d", "I41/am d", 141),
             ("space group P4/mmm", "P4/mmm", 123),
             ("space group C2/m", "C2/m", 12),
             ("space group P 42/n", "P 42/n", 86),
@@ -1037,6 +1049,12 @@ def test_extract_directives_simple_space_group_with_glide():
             # one blank on each side of the '/'
             ("Space group: P 21 / c", "P 21 / c"),
             ("space group C 2 / m", "C 2 / m"),
+            # blanks on one side of it (read as P21 and P4 before:
+            # other space groups)
+            ("space group P21 /c", "P21 /c"),
+            ("space group P21/ c", "P21/ c"),
+            ("space group P4 /mmm", "P4 /mmm"),
+            ("space group P1/add hydrogens", "P1"),
             ("space group P1 /add hydrogens", "P1"),
             ("The space group is P 32 2 1.", "P 32 2 1"),
             ("space group P212121 (No. 19)", "P212121"),

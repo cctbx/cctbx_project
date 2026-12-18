@@ -38,6 +38,7 @@ Cases:
 """
 import copy
 import os
+import re
 import sys
 import traceback
 
@@ -456,6 +457,10 @@ def test_rules_only_rejected_resolution_not_taken():
   for text, expected in (
       ("Do not set resolution to 0.98. resolution 2.0", 2.0),
       ("do not use a resolution of 0.98; resolution=2.5", 2.5),
+      # "change" rejects only in "resolution to X"
+      ("Do not change resolution to 0.98; use resolution 2.5.", 2.5),
+      ("Do not change the resolution 2.0 cutoff.", 2.0),
+      ("Don't change resolution 2.0; refine.", 2.0),
       ("never use resolution 0.98", None),
       ("set resolution to 1.5", 1.5)):
     result = de.extract_directives_simple(text, raw_advice=text)
@@ -517,6 +522,31 @@ def test_rules_only_wavelength_number_not_taken_as_resolution():
   assert got == 2.5, (
     "rules-only path, text %r: expected resolution 2.5, got %r"
     % (text, _settings(result)))
+
+
+def test_unit_in_brackets_before_the_wavelength_number():
+  # "Wavelength (A): 0.9795" on the line of the resolution: 0.9795 is
+  # the wavelength's number, so 1.8 is the resolution
+  for text in ("Resolution: 1.8 A Wavelength (A): 0.9795",
+               "resolution 1.8 A wavelength (A) 0.9795",
+               "Resolution: 1.8 A Wavelength (Angstrom) = 0.9795"):
+    for kw in ({}, {"raw_advice": text}):
+      result = de.extract_directives_simple(text, **kw)
+      got = _settings(result).get("default", {}).get("resolution")
+      assert got == 1.8, (text, kw, got, _settings(result))
+
+
+def test_dash_before_a_number_is_read_as_a_dash():
+  # A "-" before a number is the dash of a range, the mark of a list
+  # item or punctuation; the number after it is read.
+  for text, expected in (
+      ("data from 50-2.1 A resolution", 2.1),
+      ("data from 50 -2.1 A resolution", 2.1),
+      ("data from 50 - 2.1 A resolution", 2.1),
+      ("- 2.5 A resolution data", 2.5)):
+    result = de.extract_directives_simple(text, raw_advice=text)
+    got = _settings(result).get("default", {}).get("resolution")
+    assert got == expected, (text, got, _settings(result))
 
 
 def test_line_break_ends_a_wavelength_wording():
@@ -929,6 +959,39 @@ def test_rules_only_path_gives_text_to_validator():
     "default", {}), got
 
 
+def test_words_before_a_mention_on_another_line():
+  """The words that can reject a mention are searched from the line of
+  the last word before it, not from the start of the text.  These
+  wordings, which break a line before the mention, are read as when
+  all the text before it was searched; a long text before them changes
+  nothing."""
+  cases = (
+    ("do not use a\nresolution of 0.98", ([], [0.98])),
+    ("do not use \nresolution 0.98", ([], [0.98])),
+    ("do not \na resolution of 0.98", ([], [0.98])),
+    # ("use" ends its line: no rejection)
+    ("do not use\nresolution 0.98", ([0.98], [])),
+    ("Skip xtriage\nResolution: 2.3", ([2.3], [])),
+    # (an answer, and "or not", with the line break after them)
+    ("NCS:\nno resolution 1.8", ([1.8], [])),
+    ("whether or \nnot resolution 2.0 is enough", ([2.0], [])),
+    ("no\n\nresolution 2.0", ([2.0], [])),
+    ("1.8 A resolution\n0.9795 A wavelength", ([1.8], [])),
+    # (a wavelength without a unit: the words before it are searched)
+    ("1.8 A resolution 0.9795 wavelength", ([1.8], [])),
+  )
+  # a number starts where its digits start
+  assert re.compile(de._NUMBER).match("12345", 1) is None
+  assert re.compile(de._NUMBER).match("12345").group() == "12345"
+  notes = "A line of notes without a number.\n" * 500
+  for text, expected in cases:
+    for before in ("", notes):
+      found = de._resolution_mentions_in_text(before + text)
+      assert found == expected, (
+        "text %r after %d lines: expected (given, rejected) = %r, got %r"
+        % (text, before.count("\n"), expected, found))
+
+
 def run_all_tests():
   tests = [
     test_wordings_that_are_no_rejection_and_no_number,
@@ -939,6 +1002,9 @@ def run_all_tests():
     test_rules_only_path_gives_text_to_validator,
     test_raw_advice_alone_decides,
     test_negator_and_verb_before_resolution_rejects,
+    test_words_before_a_mention_on_another_line,
+    test_unit_in_brackets_before_the_wavelength_number,
+    test_dash_before_a_number_is_read_as_a_dash,
     test_rules_only_later_match_of_a_wording,
     test_text_gives_resolution_equal_to_wavelength_kept,
     test_text_gives_only_wavelength_resolution_removed,

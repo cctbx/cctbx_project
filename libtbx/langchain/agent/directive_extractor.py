@@ -2795,16 +2795,22 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
             del prog_settings[prog]
 
 
+# The letters that follow a '/' in a Hermann-Mauguin symbol: one mirror
+# or glide plane (P21/c, P121/m1), or the three of the tetragonal and
+# hexagonal groups (P4/mmm, I41/amd, P63/mmc), also with blanks between
+# them (P 4/m m m, P4/mm m).
+_PLANES_AFTER_SLASH = r'(?:%s|[abcdemn])(?![A-Za-z])' % "|".join(
+    r'[ \t]*'.join(planes) for planes in (
+        "mmm", "mcc", "nbm", "nnc", "mbm", "mnc", "nmm", "ncc", "mmc",
+        "mcm", "nbc", "nnm", "mbc", "mnm", "nmc", "ncm", "amd", "acd"))
 # The words "space group" (not "space groups": no letter follows) and
-# the symbol after them (group 1).  A '/'
-# only between a digit and one to three of the letters abcdemn (P21/c,
-# P4/mmm, P121/m1), also with one blank on each side ("P 21 / c"); a '/'
-# after a blank otherwise, or before a word with other letters or more
-# than three letters, ends the symbol.
+# the symbol after them (group 1).  A '/' only between a digit and
+# such letters, also with blanks on either side of it ("P 21 / c",
+# "P21 /c"); any other '/' ends the symbol ("P1 /add hydrogens").
 _SPACE_GROUP_TEXT_RE = re.compile(
     r'space[_ ]?group(?![A-Za-z])\s*[=:]?\s*(?:(?:is|of)\s+)?'
-    r'([A-Za-z](?:(?<=[0-9])(?:/| / )(?=[abcdemn]{1,3}(?![A-Za-z]))'
-    r'|[A-Za-z0-9 _\-]){1,20})',
+    r'([A-Za-z](?:(?<=[0-9])[ \t]*/[ \t]*(?=%s)'
+    r'|[A-Za-z0-9 _\-]){1,20})' % _PLANES_AFTER_SLASH,
     re.IGNORECASE)
 
 
@@ -2833,8 +2839,10 @@ def _space_group_in_text(text):
 
 
 # A number in a text, with its exponent if it has one ("2.5", "0.25e1";
-# the texts are read in lower case)
-_NUMBER = r'[0-9.]+(?:e[+-]?[0-9]+)?'
+# the texts are read in lower case).  It starts where its digits start
+# (no digit or point before it), so that a search does not try again
+# from every digit of a long number.
+_NUMBER = r'(?<![0-9.])[0-9.]+(?:e[+-]?[0-9]+)?'
 # Wordings by which a text gives a number as the resolution (group 1 is
 # the number).  Read through _resolution_mentions_in_text, by
 # extract_directives_simple and validate_directives.
@@ -2845,22 +2853,26 @@ _RESOLUTION_TEXT_PATTERNS = (
     r'resolution\s+(?:(?:of|is|to)\s+)?(%(n)s)'
     % {"n": _NUMBER},
     # "resolution limit 3.0", "resolution cutoff of 3.0"
-    r'resolution\s+(?:limit|cut-?off)\s*(?:[=:]|of|is)?\s*(%(n)s)'
+    r'resolution\s+(?:limit|cut-?off)\s*(?:(?:[=:]|of|is)\s*)?(%(n)s)'
     % {"n": _NUMBER},
     r'(%(n)s)\s*(?:angstroms?|Å|A)\s*resolution' % {"n": _NUMBER},
 )
 # A number that follows the word "wavelength" (group 1 is the number).
+# (In this pattern and in the third one above the white space is
+# written once on each path, so that a long run of it is read once.)
 _WAVELENGTH_TEXT_PATTERN = (
-    r'wavelength\s*(?:[=:]|of|is)?\s*(%(n)s)' % {"n": _NUMBER})
+    r'wavelength\s*(?:(?:[=:]|of|is)\s*)?(%(n)s)' % {"n": _NUMBER})
 # A number, with or without its unit, right before the word "wavelength"
 # ("0.9792 A wavelength"), unless a number follows that word too,
-# directly or after words such as "of about" ("resolution 2.0 A
-# wavelength 0.98": the wavelength is the second).  The number, its
+# directly or after words such as "of about" or a unit in brackets
+# ("resolution 2.0 A wavelength 0.98", "Resolution: 1.8 A Wavelength
+# (A): 0.9795": the wavelength is the second).  The number, its
 # unit and the word are on one line: a line break ends the wording
 # ("Resolution: 2.5 A", then a line "Wavelength (A): 0.98").
 _WAVELENGTH_AFTER_NUMBER_PATTERN = (
     r'(%(n)s)[ \t]*(?P<unit>angstroms?|Å|A)?[ \t]+wavelength\b(?!-)'
-    r'(?!(?:\s*(?:[=:~]|of|is|was|about|approximately|around|near))*'
+    r'(?!(?:\s*(?:[=:~]|of|is|was|about|approximately|around|near|'
+    r'\((?:angstroms?|Å|A)\)))*'
     r'\s*[0-9.])' % {"n": _NUMBER})
 # A measure and the word "resolution" right before a position
 # ("1.8 A resolution " before the 0.9795 of "... 0.9795 A wavelength").
@@ -2893,6 +2905,29 @@ _RESOLUTION_REJECTED_BEFORE_RE = re.compile(
     r"(?:\bnot|\bcannot|n't|\bnever|\bno|\bwithout)[ \t]+"
     r"(?:%s)[ \t]+(?:(?:a|an|any|the)[ \t]+)?$"
     % "|".join(_RESOLUTION_REJECTING_VERBS))
+# "change" after a negator rejects the value only in "resolution to X"
+# ("do not change resolution to 0.98"; "do not change the resolution
+# 2.0" keeps 2.0).
+_RESOLUTION_CHANGE_REJECTED_BEFORE_RE = re.compile(
+    r"(?:\bnot|\bcannot|n't|\bnever)[ \t]+"
+    r"change[ \t]+(?:(?:a|an|any|the)[ \t]+)?$")
+_RESOLUTION_TO_RE = re.compile(r"resolution\s+to\s")
+
+
+def _search_before(pattern, text, position):
+    """Search for pattern (compiled, ending in "$") in the text before
+    position, and return the match or None.
+
+    The wordings read before a number or a word end there and stay on
+    one line, so the search starts at the line of the last character
+    before position that is not white space.  It finds what a search
+    of all of text[:position] finds, in a time that grows with the
+    length of that line, not of the text."""
+    first = position
+    while first > 0 and text[first - 1].isspace():
+        first -= 1
+    first = text.rfind("\n", 0, first) + 1
+    return pattern.search(text, first, position)
 
 
 def _wavelength_number_starts(text):
@@ -2912,8 +2947,8 @@ def _wavelength_number_starts(text):
     for m in re.finditer(
             _WAVELENGTH_AFTER_NUMBER_PATTERN, text, re.IGNORECASE):
         if (m.group("unit") or
-                _MEASURE_THEN_RESOLUTION_BEFORE_RE.search(
-                    text[:m.start(1)])):
+                _search_before(_MEASURE_THEN_RESOLUTION_BEFORE_RE,
+                               text, m.start(1))):
             starts.add(m.start(1))
     return starts
 
@@ -2954,21 +2989,24 @@ def _resolution_mentions_in_text(text):
             except ValueError:
                 continue
             # (the words before an article are the ones that can reject)
-            before = text[:m.start()]
-            article = _ARTICLE_BEFORE_RE.search(before)
+            article = _search_before(_ARTICLE_BEFORE_RE, text, m.start())
             mention_start = article.start() if article else m.start()
-            directly = _RESOLUTION_REJECTED_DIRECTLY_RE.search(
-                text[:mention_start])
+            directly = _search_before(
+                _RESOLUTION_REJECTED_DIRECTLY_RE, text, mention_start)
             if (directly and directly.group("negator") == "no" and
-                    _ANSWER_DELIMITER_BEFORE_RE.search(
-                        text[:directly.start("negator")])):
+                    _search_before(_ANSWER_DELIMITER_BEFORE_RE, text,
+                                   directly.start("negator"))):
                 directly = None  # "NCS: no": an answer
             if (directly and directly.group("negator") == "not" and
-                    _OR_BEFORE_RE.search(
-                        text[:directly.start("negator")])):
+                    _search_before(_OR_BEFORE_RE, text,
+                                   directly.start("negator"))):
                 directly = None  # "whether or not resolution 2.0 ..."
             if (directly or
-                    _RESOLUTION_REJECTED_BEFORE_RE.search(before)):
+                    _search_before(_RESOLUTION_REJECTED_BEFORE_RE, text,
+                                   m.start()) or
+                    (_RESOLUTION_TO_RE.match(m.group(0)) and
+                     _search_before(_RESOLUTION_CHANGE_REJECTED_BEFORE_RE,
+                                    text, m.start()))):
                 rejected.append(value)
             else:
                 given.append(value)

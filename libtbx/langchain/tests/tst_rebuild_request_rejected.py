@@ -201,3 +201,4 @@ if __name__ == "__main__":
   print("\n%d passed, %d failed" % (p, f))
   if f:
     raise SystemExit(1)
+  print("OK")
