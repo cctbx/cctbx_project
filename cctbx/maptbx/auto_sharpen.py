@@ -81,10 +81,9 @@ map_modification_phil_str = """
 
      fraction_complete = None
        .type = float
-       .short_caption = Completeness model
-       .help = Completness of model (if supplied).  Used to \
-             estimate correct part \
-             of model-based map. If None, estimated from max(FSC).
+       .short_caption = Completeness model (not used)
+       .help = Not used: the value is ignored, and auto-sharpening prints \
+             a note saying so when it is set.
 
      auto_sharpen = True
        .type = bool

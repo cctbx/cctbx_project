@@ -767,13 +767,76 @@ def tst_record_b_iso():
     assert (map_and_b.starting_b_iso, map_and_b.final_b_iso) == expected, (
       start, final, map_and_b.starting_b_iso, map_and_b.final_b_iso)
 
+def tst_fraction_complete_not_used():
+  """fraction_complete is accepted but not used: auto-sharpening says so
+  when it is set, given directly or through sharpening_info, once also with
+  local sharpening or iterate, and is silent when it is not set."""
+  import cctbx.maptbx.segment_and_split_map as ssm
+  mm, _ = get_sharpening_test_map()
+  note = "fraction_complete is not used"
+  params = ssm.master_phil.extract()
+  params.crystal_info.resolution = 3.
+  params.map_modification.fraction_complete = 0.5
+  si = ssm.sharpening_info(n_real = mm.map_data().all())
+  si.update_with_params(params = params,
+    crystal_symmetry = mm.crystal_symmetry())
+  assert si.fraction_complete == 0.5
+  si_zero = ssm.sharpening_info(n_real = mm.map_data().all())
+  si_zero.update_with_params(params = params,
+    crystal_symmetry = mm.crystal_symmetry())
+  si_zero.fraction_complete = 0
+  for fraction_complete, local_si, expected in ((None, None, False),
+      (0.5, None, True), (None, si, True), (0, None, True),
+      (None, si_zero, True)):
+    f = StringIO()
+    ssm.auto_sharpen_map_or_map_coeffs(si = local_si, resolution = 3.,
+      crystal_symmetry = mm.crystal_symmetry(), map = mm.map_data(),
+      auto_sharpen = False, fraction_complete = fraction_complete, out = f)
+    assert (note in f.getvalue()) == expected, (fraction_complete,
+      local_si is not None, f.getvalue()[:200])
+  # with local sharpening (overall sharpening first, then one run per box,
+  # each a call of auto_sharpen_map_or_map_coeffs) the note is printed once
+  params.map_modification.local_sharpening = True
+  si = ssm.sharpening_info(n_real = mm.map_data().all())
+  si.update_with_params(params = params,
+    crystal_symmetry = mm.crystal_symmetry())
+  si.local_sharpening = True
+  si.auto_sharpen = True
+  si.overall_before_local = True
+  si.n_bins = 10
+  f = StringIO()
+  ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
+    auto_sharpen_methods = ["b_iso"], out = f)
+  assert "Getting local sharpening for box" in f.getvalue()
+  assert f.getvalue().count(note) == 1, f.getvalue().count(note)
+  # with iterate (overall sharpening first, then the final sharpening) the
+  # note is printed once
+  params.map_modification.local_sharpening = False
+  si = ssm.sharpening_info(n_real = mm.map_data().all())
+  si.update_with_params(params = params,
+    crystal_symmetry = mm.crystal_symmetry())
+  si.auto_sharpen = True
+  si.iterate = True
+  si.n_bins = 10
+  f = StringIO()
+  ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
+    auto_sharpen_methods = ["b_iso"], out = f)
+  assert "Sharpening map overall before carrying out final" in f.getvalue()
+  assert f.getvalue().count(note) == 1, f.getvalue().count(note)
+  # a parameter file that sets it is still accepted (the option is kept)
+  import iotbx.phil
+  params = ssm.master_phil.fetch(iotbx.phil.parse(
+    "map_modification.fraction_complete = 0.5")).extract()
+  assert params.map_modification.fraction_complete == 0.5
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
   tst_magnification_map, tst_helical_z_restriction,
   tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
-  tst_refine_sharpening_runs, tst_record_b_iso]
+  tst_refine_sharpening_runs, tst_record_b_iso,
+  tst_fraction_complete_not_used]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
