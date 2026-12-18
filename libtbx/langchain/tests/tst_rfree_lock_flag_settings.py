@@ -184,7 +184,12 @@ def test_setting_that_cannot_work_is_removed():
                  # makes it the path of the available file)
                  {"xray_data.r_free_flags.file_name": "lock.mtz"},
                  {"xray_data.r_free_flags.ignore_r_free_flags": "False",
-                  "xray_data.r_free_flags.disable_suitability_test": False}):
+                  "xray_data.r_free_flags.disable_suitability_test": False},
+                 # (off as libtbx.phil reads a bool)
+                 {"xray_data.r_free_flags.ignore_r_free_flags": "no"},
+                 {"xray_data.r_free_flags.ignore_r_free_flags": "Off"},
+                 {"xray_data.r_free_flags.ignore_r_free_flags": 0},
+                 {"xray_data.r_free_flags.disable_suitability_test": "0"}):
       command, logs, builder = _build(
         paths, "other", dict(more, **{TEST_FLAG: 3}))
       assert_true(command and "test_flag_value" not in command,
@@ -258,6 +263,12 @@ def test_setting_that_fits_the_locked_file_stays():
                         {TEST_FLAG: "3",
                          "xray_data.r_free_flags.ignore_r_free_flags":
                            "True"},
+                        {TEST_FLAG: "3",
+                         "xray_data.r_free_flags.ignore_r_free_flags":
+                           "yes"},
+                        {TEST_FLAG: "3",
+                         "xray_data.r_free_flags.ignore_r_free_flags":
+                           "Auto"},
                         # two spellings of the key with different values
                         {TEST_FLAG: "3",
                          "refinement.input." + TEST_FLAG: "4"},
@@ -338,10 +349,15 @@ def test_user_is_told_which_file_was_not_used():
     client = {"lock": "C:\\Users\\u\\proj\\lock.mtz",
               "other": "C:\\Users\\u\\proj\\other.mtz"}
     command, logs, builder = _build(
-      client, "other", {"xray_data.labels": "F_OTHER,SIGF_OTHER"},
+      client, ["other"], {"xray_data.labels": "F_OTHER,SIGF_OTHER"},
       files_local=False)
     notes = builder.get_user_notes()
+    assert_equal(len(notes), 2, "two sentences: %r" % notes)
     assert_equal(notes[0], _file_note(client, "other"), "client paths")
+    assert_true(notes[1].startswith(
+      "xray_data.labels=F_OTHER,SIGF_OTHER was not used: it was set for "
+      "%s, and %s," % (client["other"], client["lock"])),
+      "label sentence: %r" % notes[1])
     for note in notes:
       assert_true(os.getcwd() not in note, "server folder in %r" % note)
     # the notes are those of the last build
@@ -420,6 +436,101 @@ def test_build_node_tells_the_user():
   _with_files(check)
 
 
+def test_advice_does_not_bring_a_removed_setting_back():
+  """The setting is also in the user's advice, with a scope that
+  phenix.refine accepts: neither node adds it back after the builder
+  removed it.  The same for observation labels removed under another
+  name than the advice's, also with a quoted value with a space.  An
+  advice value that is not the one removed stays (it was not
+  judged)."""
+  from agent import graph_nodes
+  nodes = (graph_nodes._build_with_new_builder,
+           graph_nodes._fallback_with_new_builder)
+  def check(paths):
+    """Run the cases on the files in paths."""
+    for node in nodes:
+      state = _node_state(paths)
+      state["user_advice"] = ("Please use data_manager.fmodel.%s=3"
+                              % TEST_FLAG)
+      _check_node_result(paths, node(state))
+      for advice in ("refinement.input.xray_data.labels=FOBS_X,SIGFOBS_X",
+                     'refinement.input.xray_data.labels="FOBS_X SIGFOBS_X"'):
+        state = _node_state(paths)
+        state["directives"]["program_settings"]["phenix.refine"] = {
+          "obs_labels": "FOBS_X,SIGFOBS_X"}
+        state["user_advice"] = "Please use " + advice
+        result = node(state)
+        command = result.get("command") or ""
+        assert_true("lock.mtz" in command and "FOBS_X" not in command
+                    and '"' not in command
+                    and "FOBS_X" not in str(result.get(
+                      "last_injected_params")),
+                    "%s: got: %r" % (advice, command))
+      state = _node_state(paths)
+      state["user_advice"] = ("Please use refinement.input.%s=1"
+                              % TEST_FLAG)
+      command = node(state).get("command") or ""
+      assert_true("lock.mtz" in command and "%s=3" % TEST_FLAG
+                  not in command and "%s=1" % TEST_FLAG in command,
+                  "another value: got: %r" % command)
+      # (and other labels: FOBS is not among those removed)
+      state = _node_state(paths)
+      state["directives"]["program_settings"]["phenix.refine"] = {
+        "obs_labels": "FOBS_X,SIGFOBS_X"}
+      state["user_advice"] = (
+        "Please use refinement.input.xray_data.labels=FOBS")
+      command = node(state).get("command") or ""
+      assert_true("FOBS_X" not in command and
+                  "refinement.input.xray_data.labels=FOBS" in command,
+                  "other labels: got: %r" % command)
+  _with_files(check)
+
+
+def test_label_for_the_locked_file_stays():
+  """A label the builder sets for the locked file after it removed the
+  replaced file's labels (lock.mtz written here with amplitudes and
+  intensities, so the observation labels are filled in) stays in the
+  command."""
+  from agent import graph_nodes
+  def check(paths):
+    """Rewrite paths["lock"] with two data arrays and run both nodes."""
+    # (cctbx is there: _with_files wrote the files)
+    from cctbx import crystal, miller
+    from cctbx.array_family import flex
+    symmetry = crystal.symmetry(
+      unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P212121")
+    miller_set = miller.build_set(symmetry, anomalous_flag=False,
+                                  d_min=4.0)
+    n = miller_set.size()
+    dataset = miller_set.array(
+      data=flex.double([10.0 + (i % 7) for i in range(n)]),
+      sigmas=flex.double([1.0] * n)).set_observation_type_xray_amplitude(
+      ).as_mtz_dataset(column_root_label="FOBS")
+    dataset.add_miller_array(miller_set.array(
+      data=flex.double([100.0 + (i % 7) for i in range(n)]),
+      sigmas=flex.double([1.0] * n)).set_observation_type_xray_intensity(),
+      column_root_label="IOBS")
+    dataset.add_miller_array(miller_set.array(
+      data=flex.int([1 if i % 10 == 7 else 0 for i in range(n)])),
+      column_root_label="R-free-flags")
+    dataset.mtz_object().write(paths["lock"])
+    state = _node_state(paths)
+    state["directives"]["program_settings"]["phenix.refine"] = {
+      "xray_data.labels": "FOBS_X,SIGFOBS_X", TEST_FLAG: 3}
+    # (the advice repeats the value removed: it is taken out again,
+    # and the labels filled in stay)
+    state["user_advice"] = ("Please use data_manager.fmodel.%s=3"
+                            % TEST_FLAG)
+    for node in (graph_nodes._build_with_new_builder,
+                 graph_nodes._fallback_with_new_builder):
+      command = node(dict(state)).get("command") or ""
+      assert_true("lock.mtz" in command and "FOBS_X" not in command
+                  and 'xray_data.labels="IOBS,SIGIOBS"' in command
+                  and "test_flag_value" not in command,
+                  "got: %r" % command)
+  _with_files(check)
+
+
 def test_fallback_node_tells_the_user():
   """The fallback node (_fallback_with_new_builder): the same."""
   from agent import graph_nodes
@@ -443,12 +554,37 @@ def test_notes_reach_the_warnings():
   new_state = _builder_notes_to_warnings(state, Builder(["a", "b"]))
   assert_equal(new_state["warnings"], ["earlier", "a", "b"], "added")
   assert_equal(state["warnings"], ["earlier"], "the state given")
+  # a new build replaces what the earlier one added
   again = _builder_notes_to_warnings(new_state, Builder(["a"]))
-  assert_equal(again["warnings"], ["earlier", "a", "b"], "not twice")
+  assert_equal(again["warnings"], ["earlier", "a"], "replaced")
+  assert_equal(again["builder_notes"], ["a"], "recorded")
+  # a sentence that was there before is not taken out with them
+  kept = _builder_notes_to_warnings(
+    _builder_notes_to_warnings({"warnings": ["a"]}, Builder(["a", "b"])),
+    None)
+  assert_equal(kept["warnings"], ["a"], "a sentence from before stays")
+  gone = _builder_notes_to_warnings(again, None)
+  assert_equal(gone["warnings"], ["earlier"], "taken out")
   empty = _builder_notes_to_warnings({}, Builder([]))
   assert_equal(empty, {}, "nothing to tell")
   first = _builder_notes_to_warnings({"warnings": None}, Builder(["a"]))
   assert_equal(first["warnings"], ["a"], "warnings None")
+
+
+def test_sentences_of_a_command_not_run_go():
+  """The sentences of a build whose command is not run go: the build
+  and fallback nodes start without them (validation can send the cycle
+  back to build another program), and so does the output of a cycle
+  that stops."""
+  from agent import graph_nodes
+  state = {"warnings": ["earlier", "note"], "builder_notes": ["note"],
+           "stop": True, "debug_log": []}
+  for node in (graph_nodes.build, graph_nodes.fallback,
+               graph_nodes.output_node):
+    result = node(dict(state))
+    assert_equal(result["warnings"], ["earlier"], node.__name__)
+  ran = graph_nodes.output_node(dict(state, stop=False))
+  assert_equal(ran["warnings"], ["earlier", "note"], "a command is run")
 
 
 def run_all_tests():

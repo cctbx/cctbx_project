@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -393,6 +394,35 @@ def _whole_number(value):
     return None
 
 
+def _switch_is_off(text):
+  """Say whether a PHIL switch value is off, read as phenix.refine reads
+  it (a libtbx.phil bool: "False", "no", "off", "0" and "None" are off,
+  in any case).
+
+  Parameters
+  ----------
+  text : str
+    The value as written.
+
+  Returns
+  -------
+  bool or None
+    True when it is off (False or None), False when it is on (also
+    Auto), None when it cannot be read or libtbx.phil is missing.
+  """
+  try:
+    import libtbx.phil
+  except ImportError:
+    return None
+  try:
+    master = libtbx.phil.parse("switch = None\n  .type = bool")
+    value = master.fetch(
+      libtbx.phil.parse("switch = %s" % text)).extract().switch
+  except Exception:
+    return None
+  return value is None or value is False
+
+
 def _test_flag_values_that_cannot_work(strategy, flags_found, lock_file,
                                        flag_array_count,
                                        found_in_replaced):
@@ -443,14 +473,15 @@ def _test_flag_values_that_cannot_work(strategy, flags_found, lock_file,
     if name in ("file_name", "disable_suitability_test",
                 "ignore_r_free_flags"):
       text = str(strategy[key]).strip().strip("'\"")
-      # (not set: empty or None; for a switch also False; a file
-      # name that is the locked file itself)
+      # (not set: empty or None; a switch that is off as
+      # libtbx.phil reads it; a file name that is the locked file
+      # itself)
       if text.lower() in ("", "none"):
         continue
       if name == "file_name":
         if os.path.abspath(text) == lock_file:
           continue
-      elif text.lower() == "false":
+      elif _switch_is_off(text) is True:
         continue
       return []
     elif name == "test_flag_value":
@@ -646,6 +677,9 @@ class CommandBuilder:
     self._recovery_available = {}
     # What the last build() has to tell the user (get_user_notes())
     self._user_notes = []
+    # The settings the last build() removed, as (kind, key, value)
+    # (without_removed_settings())
+    self._removed_settings = []
 
   def get_user_notes(self):
     """Return what the last build() has to tell the user: sentences
@@ -653,10 +687,86 @@ class CommandBuilder:
     removed, for a place the user reads at every verbosity (the build
     log lines are shown at verbose only).
 
-    Returns:
-      list of str (a copy; empty when there is nothing to tell)
+    Returns
+    -------
+    list of str
+      A copy; empty when there is nothing to tell.
     """
     return list(self._user_notes)
+
+  def without_removed_settings(self, command, added):
+    """Take out of command what a later step added that the last
+    build() removed because the locked R-free flag file became the data
+    file: the BUILD and fallback nodes add settings from the user's
+    advice after build() (command_postprocessor.postprocess_command),
+    and the advice can write them with other scopes.
+
+    An added setting is taken out when it repeats a removed one: a test
+    flag value (xray_data.r_free_flags.test_flag_value with any scopes
+    before it) with the number removed; a label of the X-ray data
+    (_is_data_label_key) whose labels are all among the labels removed
+    (a part of them: the advice step can keep only the first label of a
+    list).  Another value stays: it was not judged here.  What
+    build() put in the command stays, also a label it filled in for the
+    locked file.
+
+    Parameters
+    ----------
+    command : str
+      The command after the later step.
+    added : list of str
+      The tokens that step added (split at white space).
+
+    Returns
+    -------
+    tuple of (str, list of str)
+      The command, and the added tokens that are still in it.
+    """
+    if not self._removed_settings or not command:
+      return command, added
+    for key in sorted(set(token.split("=", 1)[0] for token in added
+                          if "=" in token)):
+      pattern = re.compile(
+        r"(^|\s+)%s=(\"[^\"]*\"|'[^']*'|\S+)(?=\s|$)" % re.escape(key))
+      def repeat(match):
+        """Return "" for a repeat of a removed setting, else the text
+        matched (a re.sub replacement)."""
+        value = match.group(2).strip("'\"")
+        if self._is_removed_setting(key, value):
+          return ""
+        return match.group(0)
+      command = pattern.sub(repeat, command)
+    tokens = set(command.split())
+    return command, [token for token in added if token in tokens]
+
+  def _is_removed_setting(self, key, value):
+    """Say whether key=value is a setting the last build() removed
+    (without_removed_settings()).
+
+    Parameters
+    ----------
+    key : str
+      The setting's name as written.
+    value : str
+      Its value, without quotes.
+
+    Returns
+    -------
+    bool
+    """
+    for kind, removed_key, removed_value in self._removed_settings:
+      if kind == "test_flag_value":
+        if (_xray_flag_setting_name(key) == "test_flag_value"
+            and _whole_number(value) is not None
+            and _whole_number(value) == _whole_number(removed_value)):
+          return True
+      elif kind == "labels" and _is_data_label_key(key):
+        # (labels are parted by commas or spaces)
+        labels = [part for part in re.split(r"[,\s]+", value) if part]
+        removed_labels = re.split(r"[,\s]+", removed_value)
+        if labels and all(part in removed_labels for part in labels):
+          return True
+    return False
 
   def get_prerequisite(self):
     """
@@ -714,6 +824,7 @@ class CommandBuilder:
     self._prerequisite_program = None
     self._prerequisite_reason = None
     self._user_notes = []
+    self._removed_settings = []
 
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
@@ -976,9 +1087,6 @@ class CommandBuilder:
     if _flag_settings_to_check:
       strategy = self._drop_flag_settings_of_replaced_data(
         strategy, context, _replaced_by_lock)
-      for k in list(strategy_sources):
-        if k not in strategy:
-          del strategy_sources[k]
 
     # 4. Assemble final command (provenance is logged inside registry.build_command)
     command = self._assemble_command(program, files, strategy,
@@ -2725,6 +2833,7 @@ class CommandBuilder:
                ", ".join(replaced)))
         continue
       del strategy[key]
+      self._removed_settings.append(("labels", key, value))
       self._user_notes.append(
           "%s=%s was not used: it was set for %s, and %s, which has the "
           "R-free flags of this session, is the data file"
@@ -2803,6 +2912,7 @@ class CommandBuilder:
       return strategy
     for key in removed:
       value = str(strategy.pop(key)).strip()
+      self._removed_settings.append(("test_flag_value", key, value))
       self._log(context,
                 "BUILD: WARNING - %s=%s not used: with it phenix.refine "
                 "finds no R-free flags in the locked R-free flag file, "

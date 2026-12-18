@@ -426,6 +426,8 @@ def rfree_flags_found(mtz_path, test_flag_value=None, server=None):
         return (flags.data() == value).count(True) > 0
     except Exception:
         return None
+
+
 def _classify_array(arr):
     """Classify a Miller array into one of our 5 categories.
 

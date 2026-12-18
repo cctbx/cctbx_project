@@ -189,28 +189,42 @@ def _failure_is_about_rfree(result):
 
 
 def _builder_notes_to_warnings(state, builder):
-    """Add what the command builder has to tell the user
+    """Put what the command builder has to tell the user
     (CommandBuilder.get_user_notes(): a data file that was not used, a
-    setting that was removed) to state["warnings"], which the client
+    setting that was removed) in state["warnings"], which the client
     prints at every verbosity; the build log lines are shown at verbose
-    only.  A sentence already in the list is not added again.
+    only.
 
-    Args:
-      state: the graph state
-      builder: the CommandBuilder after build()
+    The sentences an earlier build of this cycle added
+    (state["builder_notes"]) are taken out first: they were about a
+    command that was not run.  A sentence already in the list is not
+    added again.
 
-    Returns:
-      the state (a copy when something was added)
+    Parameters
+    ----------
+    state : dict
+      The graph state.
+    builder : CommandBuilder or None
+      The builder after build(); None only takes the earlier sentences
+      out.
+
+    Returns
+    -------
+    dict
+      The state (a copy when something changed).
     """
-    warnings = list(state.get("warnings") or [])
-    added = False
-    for note in builder.get_user_notes():
-        if note not in warnings:
-            warnings.append(note)
-            added = True
-    if not added:
+    earlier = list(state.get("builder_notes") or [])
+    warnings = [w for w in (state.get("warnings") or [])
+                if w not in earlier]
+    added = []
+    if builder is not None:
+        for note in builder.get_user_notes():
+            if note not in warnings:
+                warnings.append(note)
+                added.append(note)
+    if not earlier and not added:
         return state
-    return {**state, "warnings": warnings}
+    return {**state, "warnings": warnings, "builder_notes": added}
 
 
 def _rfree_map_for_builder(session_info, history, available_files=None,
@@ -4188,6 +4202,9 @@ def _build_with_new_builder(state):
                 user_advice=user_advice, bad_inject_params=bad_set,
                 log=lambda msg: _pp_logs.append(msg),
                 return_injected=True)
+            # (what the advice repeats of a setting the builder removed)
+            command, _injected = builder.without_removed_settings(
+                command, _injected)
 
             # Store injected params for catch-all blacklist (v112.76).
             # The client reads this from state to feed
@@ -4287,6 +4304,8 @@ def build(state):
 
     Delegates to _build_with_new_builder() (the unified CommandBuilder).
     """
+    # The sentences of an earlier build of this cycle go
+    state = _builder_notes_to_warnings(state, None)
     # Early exit: upstream node already decided to stop
     if state.get("stop"):
         return state
@@ -4645,6 +4664,8 @@ def _fallback_with_new_builder(state):
                     cmd, program_name=program, directives=directives,
                     user_advice=user_advice, bad_inject_params=bad_set,
                     log=lambda msg: None, return_injected=True)
+                cmd, _fb_injected = builder.without_removed_settings(
+                    cmd, _fb_injected)
                 state["last_injected_params"] = _fb_injected
             except ImportError:
                 pass  # Module not available
@@ -4791,6 +4812,8 @@ def fallback(state):
 
     Delegates to _fallback_with_new_builder() (the unified CommandBuilder).
     """
+    # The sentences of an earlier build of this cycle go
+    state = _builder_notes_to_warnings(state, None)
     # Early exit: upstream node already decided to stop
     if state.get("stop"):
         return state
@@ -4813,6 +4836,8 @@ def output_node(state):
     """
     if state.get("stop"):
         state = _log(state, "OUTPUT: Workflow stopped - %s" % state.get("stop_reason", "unknown"))
+        # no command is run: what a build said about one goes
+        state = _builder_notes_to_warnings(state, None)
     elif state.get("fallback_used"):
         state = _log(state, "OUTPUT: Used fallback command")
     else:
