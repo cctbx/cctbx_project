@@ -8224,7 +8224,9 @@ directly.
 
 Phases are ordered from static analysis (fast, no I/O) to full pipeline
 simulation (slow, creates temp files). Each phase produces a machine-readable
-YAML findings file in `findings/`.
+YAML findings file in `findings/` under the current working directory
+(`libtbx/langchain/findings/`, which git ignores, when run from
+`libtbx/langchain`).
 
 | Suite | Phase | What It Tests | Gate Behavior |
 |-------|-------|---------------|---------------|
@@ -8282,7 +8284,8 @@ The framework focuses on the 4 highest-risk modules:
 | `tests/tst_phase7_routing_simulation.py` | S6: Routing simulation |
 | `tests/tst_phase8_command_building.py` | S7: Command building |
 | `tests/tst_phase9_llm_perturbation.py` | S9: LLM resilience |
-| `findings/*.yaml` | Machine-readable phase outputs |
+| `findings/*.yaml` | Machine-readable phase outputs (under the current working directory) |
+| `tests/tst_phase_findings_folder.py` | The findings files are written under the current working directory |
 | `docs/PHASE_REVIEW_REPORT.md` | Review findings (54 fixes) |
 
 ### Test Environment Conventions
