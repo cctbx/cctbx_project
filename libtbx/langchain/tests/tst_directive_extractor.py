@@ -971,6 +971,116 @@ def test_extract_crystal_symmetry_simple_both():
     assert_equal(default["unit_cell"], "50 60 70 90 90 90")
 
 
+def _space_group_from_text(advice):
+    """Space group that the rules-only extraction gives for the advice."""
+    directives = extract_directives_simple(advice)
+    return directives.get("program_settings", {}).get(
+        "default", {}).get("space_group")
+
+
+def test_extract_directives_simple_space_group_with_glide():
+    """These symbols with '/' are kept as written (P21/c is not cut to P21);
+    in these texts a '/' before other words ends the symbol, as before."""
+    from cctbx import sgtbx
+    for advice, expected, number in (
+            ("refine in space group P21/c", "P21/c", 14),
+            ("space group: C2/c", "C2/c", 15),
+            ("space_group=C 2/c", "C 2/c", 15),
+            ("space group P 1 21/c 1, refine", "P 1 21/c 1", 14),
+            ("space group I 41/a", "I 41/a", 88),
+            ("space group P1 / resolution 2 A", "P1", 1),
+            ("space group P1 /resolution 2 A", "P1", 1),
+            ("space group P1 /data to 2 A", "P1", 1),
+            ("space group P1 /add hydrogens", "P1", 1),
+            ("space group P1/data to 2 A", "P1", 1),
+            # "add" is no mirror or glide plane
+            ("space group P1/add hydrogens", "P1", 1),
+            # blanks on one side of the '/', or several
+            ("space group P21 /c", "P21 /c", 14),
+            ("space group P21/ c, two copies", "P21/ c", 14),
+            ("space group P 21  /  c", "P 21  /  c", 14),
+            ("Space group: C 2 /m", "C 2 /m", 12),
+            ("space group P4 /mmm", "P4 /mmm", 123),
+            # blanks between some of the letters after the '/'
+            ("space group P4/mm m", "P4/mm m", 123),
+            ("space group P4/m mm", "P4/m mm", 123),
+            ("space group I41/am d", "I41/am d", 141),
+            ("space group P4/mmm", "P4/mmm", 123),
+            ("space group C2/m", "C2/m", 12),
+            ("space group P 42/n", "P 42/n", 86),
+            ("space group P121/m1", "P121/m1", 11)):
+        sg = _space_group_from_text(advice)
+        assert_equal(sg, expected, "space group from %r" % advice)
+        got_number = sgtbx.space_group_info(sg).type().number()
+        assert_equal(got_number, number,
+                     "space group number of %r from %r" % (sg, advice))
+    # a symbol with '/' followed by a blank and another word gives no
+    # space group (before the change: the symbol cut at the '/')
+    assert_equal(
+        _space_group_from_text("space group P21/c and resolution 2.0"),
+        None, "symbol with '/' followed by words")
+    # a symbol written with brackets is not read
+    for advice in ("The space group is P2(1)2(1)2(1)",
+                   "space group P2(1)/c", "space group is I4(1)/a",
+                   "space group is P2(1)", "space group: P2(1)",
+                   "space group P2(1), resolution 2.0",
+                   "space group P4(3)", "space group is P6(5)"):
+        assert_equal(_space_group_from_text(advice), None,
+                     "space group from %r" % advice)
+    # a note in brackets after the symbol does not remove it
+    for advice, expected in (
+            ("space group P212121 (No. 19)", "P212121"),
+            ("space group P212121(19)", "P212121"),
+            # a one-digit number after the symbol is no screw part
+            ("space group P21(4)", "P21"),
+            ("space group C2(5)", "C2"),
+            ("space group P1(1)", "P1"),
+            ("space group P-1(2)", "P-1"),
+            ("space group P21 (monoclinic)", "P21")):
+        assert_equal(_space_group_from_text(advice), expected,
+                     "space group from %r" % advice)
+    # the fall-back of the language-model path reads the same
+    # (one reader: _space_group_in_text)
+    from agent.directive_extractor import _apply_crystal_symmetry_fallback
+    for advice, expected in (
+            ("Solve in space group P2(1)2(1)2(1).", None),
+            ("space group P2(1)/c, resolution 2.0", None),
+            ("space group P21/c", "P21/c"),
+            # one blank on each side of the '/'
+            ("Space group: P 21 / c", "P 21 / c"),
+            ("space group C 2 / m", "C 2 / m"),
+            # blanks on one side of it (read as P21 and P4 before:
+            # other space groups)
+            ("space group P21 /c", "P21 /c"),
+            ("space group P21/ c", "P21/ c"),
+            ("space group P4 /mmm", "P4 /mmm"),
+            ("space group P1/add hydrogens", "P1"),
+            ("space group P1 /add hydrogens", "P1"),
+            ("The space group is P 32 2 1.", "P 32 2 1"),
+            ("space group P212121 (No. 19)", "P212121"),
+            # "space groups": no symbol is read from the plural
+            ("Try both space groups P41212 and P43212.", None),
+            ("Check space groups C2 and P21", None),
+            ("Space group: None", None)):
+        filled = _apply_crystal_symmetry_fallback(
+            {}, advice, lambda line: None)
+        got = (filled.get("program_settings") or {}).get(
+            "default", {}).get("space_group")
+        assert_equal(got, expected, "fall-back, %r" % advice)
+
+
+def test_extract_directives_simple_space_group_after_is():
+    """'the space group is X' gives X (for these wordings)."""
+    for advice, expected in (
+            ("the space group is P 21 21 21", "P 21 21 21"),
+            ("The space group is P4/mmm.", "P4/mmm"),
+            ("space group of P212121", "P212121"),
+            # a symbol that starts with I is not taken for the word 'is'
+            ("space group I 2 2 2", "I 2 2 2")):
+        sg = _space_group_from_text(advice)
+        assert_equal(sg, expected, "space group from %r" % advice)
+
+
 def test_extract_directives_simple_unit_cell_end_to_end():
     """
     extract_directives_simple must capture a unit cell from the kind of

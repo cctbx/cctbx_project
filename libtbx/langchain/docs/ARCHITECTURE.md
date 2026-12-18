@@ -7880,7 +7880,10 @@ necessary"), `wants_rebuild` is set and `refine_rebuild_placed` is selected
 instead: `refine_placed` plus a `model_rebuilding` stage
 (`[phenix.autobuild, phenix.refine]`).  Its 4-condition match
 (`{xray, has_search_model, model_is_placed, wants_rebuild}`) beats
-`refine_placed`'s 3.  Two further fixes make the stage actually run rather than
+`refine_placed`'s 3.  When the directives skip `phenix.autobuild`
+(`plan_generator.rebuild_program_is_skipped`), the rebuild words set no
+`wants_rebuild`; they mark the model as placed as before.  Two
+further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command
 builder waiver lets `phenix.autobuild` run without a sequence file when a model
