@@ -1647,6 +1647,51 @@ Inputs:
                       total_charge = self.total_charge,
                       )
 
+class _formal_charges_distribution(dict):
+  """formal_charges.model_charges (attribute formal_charges) with the
+  interface of electron_distribution: {i_seq: -formal charge} of the
+  charged atoms, no bond keys."""
+
+  def __init__(self, result):
+    self.formal_charges = result
+    self.hierarchy = result.hierarchy
+    for i_seq, charge in result.atom_charges.items():
+      self[i_seq] = -charge
+
+  def get_total_charge(self):
+    return self.formal_charges.get_total_charge()
+
+  def get_conformer_charges(self):
+    return self.formal_charges.get_conformer_charges()
+
+  def get_conformer_charge_differences(self):
+    return self.formal_charges.get_conformer_charge_differences()
+
+  def get_charged_atoms(self):
+    atoms = self.hierarchy.atoms()
+    return [[atoms[i], electrons] for i, electrons in sorted(self.items())]
+
+  def validate(self, ignore_water=False, raise_if_error=True):
+    # the charges are those of closed shells RDKit accepts: nothing to report
+    return {}
+
+  def show(self):
+    text = "".join(f"  {atom.quote()} {-electrons:+d}\n"
+                   for atom, electrons in self.get_charged_atoms())
+    if not text:
+      text = "  no charged atoms\n"
+    atoms = self.hierarchy.atoms()
+    for i_seq, n in sorted(self.formal_charges.open_valences.items()):
+      text += (f"  {atoms[i_seq].quote()} lacks {n} bond(s), counted as "
+               f"bond(s) to atoms the model lacks\n")
+    for disagreement in self.formal_charges.disagreements:
+      text += f"  {disagreement}: the templates' charges are taken\n"
+    conformers = self.get_conformer_charges()
+    if len(set(conformers.values())) > 1:
+      totals = ", ".join(f"{a} {q}" for a, q in sorted(conformers.items()))
+      text += f"  conformers: {totals}\n"
+    return text
+
 def run(pdb_filename=None,
         raw_records=None,
         pdb_hierarchy=None,
@@ -1656,11 +1701,25 @@ def run(pdb_filename=None,
         cif_objects=None,
         model=None,
         extra_sigma_bonds=None,
+        specific_atom_charges=None,
+        specific_atom_multiplicities=None,
+        engine="legacy",
+        model_is_complete=False,
+        method="consensus",
         ):
   # model: an already processed model manager with restraints
+  # specific_atom_charges, specific_atom_multiplicities: passed to the
+  # engine (legacy: one atom per charge selection)
+  # engine: "legacy" (electron_distribution) or "formal_charges"
+  # (formal_charges.run)
+  # model_is_complete, method: for engine="formal_charges"
+  # (formal_charges.run)
+  if engine not in ("legacy", "formal_charges"):
+    raise ValueError(f"electrons.run: unknown engine {engine!r}")
   if model is not None:
     return _run_electrons(model, return_formal_charges, verbose,
-      extra_sigma_bonds)
+      extra_sigma_bonds, engine, specific_atom_charges,
+      specific_atom_multiplicities, model_is_complete, method)
   # legacy from Q|R...
   if pdb_filename:
     # Read file into pdb_input class
@@ -1692,12 +1751,27 @@ def run(pdb_filename=None,
   grm = model.get_restraints_manager()
   t0=time.time()
   return _run_electrons(model, return_formal_charges, verbose,
-    extra_sigma_bonds)
+    extra_sigma_bonds, engine, specific_atom_charges,
+    specific_atom_multiplicities, model_is_complete, method)
 
-def _run_electrons(model, return_formal_charges, verbose, extra_sigma_bonds):
+def _run_electrons(model, return_formal_charges, verbose, extra_sigma_bonds,
+                   engine, specific_atom_charges, specific_atom_multiplicities,
+                   model_is_complete, method):
+  if engine == "formal_charges":
+    from mmtbx.ligands import formal_charges
+    distribution = _formal_charges_distribution(formal_charges.run(model,
+      extra_sigma_bonds=extra_sigma_bonds,
+      specific_atom_charges=specific_atom_charges,
+      specific_atom_multiplicities=specific_atom_multiplicities,
+      model_is_complete=model_is_complete, method=method))
+    if verbose: print(distribution.show())
+    if return_formal_charges: return distribution
+    return distribution.get_total_charge()
   atom_valences = electron_distribution(
     model.get_hierarchy(),
     model.get_restraints_manager().geometry,
+    specific_atom_charges=specific_atom_charges,
+    specific_atom_multiplicities=specific_atom_multiplicities,
     verbose=verbose,
     extra_sigma_bonds=extra_sigma_bonds,
   )
