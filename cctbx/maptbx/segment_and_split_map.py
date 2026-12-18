@@ -1238,6 +1238,22 @@ class map_and_b_object:
     from libtbx import adopt_init_args
     adopt_init_args(self, locals())
 
+  def record_b_iso(self, starting_b_iso, final_b_iso):
+    """Record b_iso values where they are not yet set.
+
+    Parameters
+    ----------
+    starting_b_iso : float
+      Stored in self.starting_b_iso if that attribute is None or zero
+      (zero counts as not set); a value already set is kept.
+    final_b_iso : float
+      Stored in self.final_b_iso in the same way.
+    """
+    if not self.starting_b_iso:
+      self.starting_b_iso = starting_b_iso
+    if not self.final_b_iso:
+      self.final_b_iso = final_b_iso
+
 
 class pdb_info_object:
   """Holder for PDB file name and number of residues"""
@@ -11252,7 +11268,7 @@ def optimize_b_blur_or_d_cut_or_b_iso(
           local_si = score_map(
              map_data = local_map_and_b.map_data, sharpening_info_obj = local_si,
             out = null_out())
-          record_b_iso(local_map_and_b, original_b_iso, local_si.b_iso)
+          local_map_and_b.record_b_iso(original_b_iso, local_si.b_iso)
           value_dict[id] = local_si.score
           if local_si.verbose:
             print(" %6.1f     %6.1f  %5s   %7.3f  %7.3f" %(
@@ -11292,24 +11308,6 @@ def optimize_b_blur_or_d_cut_or_b_iso(
   local_best_si.show_summary(out = out)
 
   return local_best_si, local_best_map_and_b
-
-def record_b_iso(map_and_b, starting_b_iso, final_b_iso):
-  """Record b_iso values in a map_and_b_object where they are not yet set.
-
-  Parameters
-  ----------
-  map_and_b : map_and_b_object
-    Its starting_b_iso and final_b_iso are set if they are None or zero
-    (zero is taken as not set); values already set are kept.
-  starting_b_iso : float
-    Value for starting_b_iso.
-  final_b_iso : float
-    Value for final_b_iso.
-  """
-  if not map_and_b.starting_b_iso:
-    map_and_b.starting_b_iso = starting_b_iso
-  if not map_and_b.final_b_iso:
-    map_and_b.final_b_iso = final_b_iso
 
 def set_mean_sd_of_map(map_data = None, target_mean = None, target_sd = None):
     """Set mean of map to 0, normalize SD to 1"""
@@ -12060,7 +12058,7 @@ def run_sharpen_and_score(f_array = None,
         local_si = score_map(map_data = local_map_and_b.map_data,
           sharpening_info_obj = local_si,
           out = null_out())
-        record_b_iso(local_map_and_b, original_b_iso, local_si.b_iso)
+        local_map_and_b.record_b_iso(original_b_iso, local_si.b_iso)
 
         # This is printout below here  ===============
 

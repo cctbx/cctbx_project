@@ -1,10 +1,10 @@
 """
 Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
 fix, and the tests of cctbx.maptbx.refine_sharpening (residual_target,
-reached through segment_and_split_map; nearest lattice points; a
-sharpening run with each residual target). Each function fails without its
-fix; tst_resolution_dependent_sharpening_runs guards code that was only
-tidied. Files are written in the current folder,
+reached through segment_and_split_map; nearest lattice points; removed
+arguments; a sharpening run with each residual target). Each function
+fails without its fix; tst_refine_sharpening_runs and tst_record_b_iso
+guard code that was only tidied. Files are written in the current folder,
 under names that start with tst_ssm_small_, and in ./segmented_maps only
 when that is absent (it is then removed); output of an earlier run is
 removed first. Function names given on the command line run only those
@@ -687,30 +687,36 @@ def tst_nearest_lattice_points():
   found = get_nearest_lattice_points(unit_cell, vectors)
   assert list(found) == [(1, 0, 0)], list(found)
 
-def tst_resolution_dependent_sharpening_runs():
-  """refine_sharpening.run with each residual_target that it offers sharpens
-  a map (it calls refinery twice), and run_sharpen_and_score and
-  record_b_iso record b_iso values only where they are not yet set. The
-  four arguments removed from refinery and run are refused."""
+def get_sharpening_test_map():
+  """A small generated map and its map coefficients"""
   from libtbx.utils import null_out
   from iotbx.map_model_manager import map_model_manager
-  import cctbx.maptbx.segment_and_split_map as ssm
-  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
-  from cctbx.maptbx.refine_sharpening import refinery
-  from scitbx.array_family import flex
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(n_residues = 10, d_min = 3., box_cushion = 3)
+  mm = mmm.map_manager()
+  return mm, mm.map_as_fourier_coefficients(d_min = 3.)
+
+def tst_refine_sharpening_removed_arguments():
+  """refine_sharpening.run and refinery refuse the four arguments that were
+  removed (rmsd, fraction_complete, target_sthol2, target_scale_factors)."""
+  from cctbx.maptbx.refine_sharpening import run, refinery
   for name in ("rmsd", "fraction_complete", "target_sthol2",
       "target_scale_factors"):
-    for function in (refine_sharpening, refinery):
+    for function in (run, refinery):
       try:
         function(**{name: None})
       except TypeError as e:
         assert name in str(e), (name, str(e))
       else:
         raise AssertionError("%s accepted %s" % (function.__name__, name))
-  mmm = map_model_manager(log = null_out())
-  mmm.generate_map(n_residues = 10, d_min = 3., box_cushion = 3)
-  mm = mmm.map_manager()
-  coeffs = mm.map_as_fourier_coefficients(d_min = 3.)
+
+def tst_refine_sharpening_runs():
+  """refine_sharpening.run with each residual_target that it offers sharpens
+  a map (it calls refinery twice): the amplitudes change."""
+  from libtbx.utils import null_out
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  from scitbx.array_family import flex
+  mm, coeffs = get_sharpening_test_map()
   starting = flex.abs(coeffs.data())
   for target in ("kurtosis", "adjusted_sa"):
     amplitudes, phases = refine_sharpening(map_coeffs = coeffs,
@@ -719,13 +725,20 @@ def tst_resolution_dependent_sharpening_runs():
       out = null_out())
     assert amplitudes.size() == coeffs.size(), (target, amplitudes.size())
     assert phases.size() == coeffs.size(), (target, phases.size())
-    # the refinement changes the amplitudes: the relative change is about
-    # 0.95 for kurtosis and 0.33 for adjusted_sa (0 without refinement)
+    # the relative change is about 0.95 for kurtosis and 0.33 for
+    # adjusted_sa (0 without refinement)
     change = flex.sum(flex.abs(amplitudes.data() - starting)) / \
       flex.sum(starting)
     print(target, "relative change of amplitudes %.3f" % change)
     assert change > 0.05, (target, change)
-  # run_sharpen_and_score records the b_iso values of its map
+
+def tst_record_b_iso():
+  """run_sharpen_and_score records the starting and final b_iso of its map,
+  and map_and_b_object.record_b_iso sets values only where they are not
+  yet set (None and zero count as not set)."""
+  from libtbx.utils import null_out
+  import cctbx.maptbx.segment_and_split_map as ssm
+  mm, coeffs = get_sharpening_test_map()
   f_array, phases = ssm.map_coeffs_as_fp_phi(coeffs)
   original_b = ssm.get_b_iso(f_array, d_min = 3.)
   si = ssm.sharpening_info(crystal_symmetry = mm.crystal_symmetry(),
@@ -745,13 +758,12 @@ def tst_resolution_dependent_sharpening_runs():
     result.local_map_and_b.starting_b_iso, original_b)
   assert abs(result.local_map_and_b.final_b_iso - (original_b - 20.)) < 0.01, (
     result.local_map_and_b.final_b_iso, original_b)
-  # record_b_iso keeps values already set; None and zero count as not set
   for start, final, expected in ((None, None, (10., 20.)),
       (0, 0, (10., 20.)), (5., None, (5., 20.)), (None, 7., (10., 7.)),
       (5., 7., (5., 7.))):
     map_and_b = ssm.map_and_b_object(starting_b_iso = start,
       final_b_iso = final)
-    ssm.record_b_iso(map_and_b, 10., 20.)
+    map_and_b.record_b_iso(10., 20.)
     assert (map_and_b.starting_b_iso, map_and_b.final_b_iso) == expected, (
       start, final, map_and_b.starting_b_iso, map_and_b.final_b_iso)
 
@@ -760,7 +772,8 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
   tst_magnification_map, tst_helical_z_restriction,
   tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
-  tst_nearest_lattice_points, tst_resolution_dependent_sharpening_runs]
+  tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
+  tst_refine_sharpening_runs, tst_record_b_iso]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

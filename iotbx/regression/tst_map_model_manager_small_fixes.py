@@ -391,11 +391,10 @@ def exercise_superpose_wrapping():
           int(round(x[2])) % 12]
         assert abs(result[i, j, k] - expected) < 1.e-6, (
           i, j, k, result[i, j, k], expected)
-  # a map that does not wrap: zero where the moved map is not defined
+  # a map that does not wrap: its values where it is defined (and zero
+  # elsewhere, as checked above)
   result = superposed(False, (0.5, 0, 0))
   assert result[5, 2, 3] != 0 and abs(result[5, 2, 3] - data[1, 2, 3]) < 1.e-6
-  for i in range(4):
-    assert result[i, 2, 3] == 0, (i, result[i, 2, 3])
 
 def run(args):
   """Run the named test functions (half_maps, box_map_id, map_rmse_model,
