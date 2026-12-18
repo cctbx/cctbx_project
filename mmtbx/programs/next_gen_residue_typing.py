@@ -2,6 +2,7 @@
 from __future__ import absolute_import, division, print_function
 
 import os
+from collections import OrderedDict
 import iotbx.phil
 from libtbx.program_template import ProgramTemplate
 # from six.moves import range
@@ -10,6 +11,7 @@ try:
 except ImportError:
   pass
 from libtbx.utils import Sorry
+from mmtbx.hydrogens import protonation_states
 
 from cctbx.geometry_restraints.linking_class import linking_class
 origin_ids = linking_class()
@@ -17,6 +19,16 @@ origin_ids = linking_class()
 master_phil_str = """
 display_peptide_types = True
   .type = bool
+  .help = Show the protonation states read from the hydrogens: the side \
+          chains whose state matters (His, Asp, Glu, Lys, Arg, Tyr, Cys), \
+          the chain ends and both sides of every chain break. Those whose \
+          valence is incomplete (not usable for QM as they are) come first
+placed_h_only = False
+  .type = bool
+  .help = Protonation states: read a residue type (or the chain starts) \
+          only where the model places those hydrogens on at least one of \
+          them, as a refinement with riding hydrogens can leave out every \
+          His ring H or Tyr HH
 display_rmsz_outliers = True
   .type = bool
 rmsz_limit = 3.
@@ -37,242 +49,6 @@ def print_list(ll, l=3, sep=', '):
   if len(ll)>l:
     return '%s ...' % sep.join(tmp[:l])
   return '%s' % sep.join(tmp)
-
-class lookup_list(list):
-  # def __init__(self):
-
-  def __repr__(self):
-    outl='MATTS key'
-    attrs = [ 'resn.',
-              'start',
-              'end',
-              'side',
-      ]
-    for i, attr in enumerate(attrs):
-      outl += ', %s : %s' % (attr, self[i])
-      if i+1>=len(self): break
-    return outl
-
-  def as_tuple(self):
-    return tuple(self)
-
-  def append1(self, item):
-    print(item)
-    if len(self)==1 and item is None: assert 0
-    list.append(self, item)
-
-def get_atom_names(rg):
-  atoms=rg.atoms()
-  tmp=set()
-  for atom in atoms:
-    tmp.add(atom.name.strip())
-  return tmp
-
-def check_atom_names(atom_names, loop, verbose=False):
-  rc=[]
-  if verbose: print(atom_names)
-  for names in loop:
-    if set(names).intersection(atom_names) == set(names):
-      rc.append(names)
-      break
-  else:
-    rc=None
-  return rc
-
-def Boedeker(rc):
-  info=[]
-  resn, start, end, side = rc
-  if start:
-    if start[0]==['H1', 'H2', 'H3']:
-      info.append('NH3+ termini')
-    elif start[0]==['H2', 'H3']:
-      if resn in ['PRO']:
-        info.append('NH2+ PRO termini')
-    elif start[0]:
-      info.append(start)
-  if end:
-    if end[0]==['OXT', 'HXT']:
-      info.append('COOH termini')
-    elif end[0]==['OXT']:
-      info.append('COO- termini')
-    elif end[0]:
-      info.append(end)
-  if side:
-    if side[0]==['HD1', 'HE2']:
-      assert resn in ['HIS']
-      info.append('Doubly protonated %s' % resn)
-    elif side[0] in[['HD1'], ['HE2']]:
-      assert resn in ['HIS']
-      info.append('Singly protonated %s (%s)' % (resn, side[0][0]))
-    elif side[0]==['HG']:
-      assert resn in ['CYS']
-      info.append('Protonated %s' % (resn))
-    else:
-      print(side)
-      assert 0
-  return info
-
-def process_residue(one, dna_rna_residues=False, index=0, verbose=False):
-  #
-  # resname
-  #
-  key=lookup_list()
-  key.append(one.get_resnames()[index].strip())
-  rg=one[index]
-  #
-  # start of chain
-  #
-  if one.start:
-    if dna_rna_residues:
-      loop=[["HO3'"]]
-    else:
-      loop=[['H1', 'H2', 'H3'],
-            ['H1', 'H2'],
-            ['H2', 'H3'],
-            # ['H'],
-           ]
-    atom_names=get_atom_names(rg)
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-    if adding is None:
-      if dna_rna_residues:
-        adding = "Unknown 3'"
-      else:
-        if 'H' in atom_names:
-          adding = 'One H N terminal'
-        else:
-          adding = 'Broken N terminal'
-    key.append(adding)
-  else:
-    if verbose: print('start else')
-    key.append(None)
-  #
-  # end of chain
-  #
-  if one.end:
-    atom_names=get_atom_names(rg)
-    if dna_rna_residues:
-      loop=[]
-    else:
-      loop=[['OXT', 'HXT'],
-            ['OXT'],
-            ]
-    atom_names=get_atom_names(rg)
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-    if adding is None:
-      if dna_rna_residues:
-        adding = "Unknown 5'"
-      else:
-        adding = 'Broken C terminal'
-    key.append(adding)
-  else:
-    if verbose: print('end else')
-    key.append(None)
-  #
-  # middle
-  #
-  atom_names=get_atom_names(rg)
-  if key[0]=='HIS':
-    loop=[['HD1', 'HE2'],
-          ['HD1'],
-          ['HE2']]
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-  elif key[0]=='CYS':
-    loop=[['HG']]
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-  elif key[0]=='ASP':
-    loop=[['HD2']]
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-  elif key[0]=='GLU':
-    loop=[['HE2']]
-    adding = check_atom_names(atom_names, loop, verbose=verbose)
-  # elif key[0]=='LYS':
-  #   loop=[['HZ1']]
-  else:
-    # key.append(None)
-    adding=None
-    if verbose: print('middle else')
-  key.append(adding)
-  return key
-
-def compute(hierarchy, grm, verbose=False):
-  if verbose: hierarchy.show()
-  def _process_rg_for_compute(one, two, index):
-    rc = process_residue(one, dna_rna_residues=dna_rna_residues)
-    interesting = Boedeker(rc)
-    if interesting:
-      rg=two.get_residue_group_from_hierarchy(hierarchy, index)
-      for atom in rg.atoms(): break
-      keys.setdefault(tuple(interesting), [])
-      id_str = atom.parent().id_str()
-      if two.altloc():
-        id_str=two.altloc()+id_str[1:]
-      if two.conformer:
-        id_str='"%s"' % two.conformer+id_str
-      if id_str not in keys[tuple(interesting)]:
-        keys[tuple(interesting)].append(id_str)
-      if verbose: print('  %s : "%s" |%s|' %(one, rc, interesting))
-  #
-  cache={}
-  cache['start']={}
-  cache['middle']={}
-  cache['end']={}
-  atoms=hierarchy.atoms()
-  # geometry=grm.geometry
-  # from mmtbx.conformation_dependent_library import generate_protein_threes
-  import copy
-  from mmtbx.conformation_dependent_library import generate_residue_tuples
-  keys={}
-  for dna_rna_residues in [False, True]:
-    for two in generate_residue_tuples(hierarchy=hierarchy,
-                                       geometry=None,
-                                       length=2,
-                                       backbone_only=False,
-                                       dna_rna_residues=dna_rna_residues,
-                                       include_non_linked=True,
-                                       ):
-      if verbose: print(two)
-      are_linked = two.are_linked(return_value=True)
-      one=copy.copy(two)
-      del one[1]
-      post_process=False
-      if are_linked not in [True]:
-        # print(two)
-        post_process=True
-        one.end=True
-      elif one.start and one.end:
-        assert 0
-        if are_linked in [True]:
-          one.end=None
-        else:
-          print(two)
-          assert 0
-        post_process=True
-        assert 0
-      elif one.end:
-        one.end=None
-        post_process=True
-
-      _process_rg_for_compute(one, two, index=0)
-      if post_process:
-        one=copy.copy(two)
-        if two.start and two.end:
-          assert 0
-          if are_linked in [True]:
-            one.start=None
-          else:
-            print(two)
-            assert 0
-        if are_linked not in [True]:
-          two.end=True
-        del one[0]
-        _process_rg_for_compute(one, two, index=1)
-  # think of an object to send back
-  if verbose:
-    for part, item in cache.items():
-      print(part)
-      for an in item:
-        print(an)
-  return keys
 
 def print_voids(rc):
   print()
@@ -319,17 +95,32 @@ def print_voids(rc):
 
   print('  ...\n')
 
-def print_types(rc):
-  print('='*80)
-  print('\n  Residue types analysis')
-  if rc:
-    for key, item in rc.items():
-      outl = '    %3d ' % (len(item))
-      key = '\|'.join(key)
-      outl += '%-22s ~> %s' % (key, print_list(item))
-      print(outl)
-
-  print('  ...\n')
+def print_protonation_states(s, out):
+  print('='*80, file=out)
+  print('\n  Protonation states (read from the hydrogens in the model)',
+        file=out)
+  groups = OrderedDict()    # text -> (group, [residues])
+  for key, parts in s.states.items():
+    for part in parts:
+      group = ('Not usable for QM' if not part.qm_ok else
+               'Flagged' if part.unusual else 'Usual')
+      groups.setdefault(part.text, (group, []))[1].append(key)
+  if not s.has_h:
+    print('\n    No hydrogens on the amino acids', file=out)
+  elif not groups:
+    print('\n    Nothing to report', file=out)
+  width = max([32] + [len(text) for text in groups])   # residues in line
+  for title in ('Not usable for QM', 'Flagged', 'Usual'):
+    lines = ['    %3d %-*s ~> %s' % (len(keys), width, text, print_list(keys))
+             for text, (group, keys) in groups.items() if group == title]
+    if lines:
+      print('\n    %s' % title, file=out)
+      print('\n'.join(lines), file=out)
+  if s.not_read:
+    print('\n    Not read, as none of the type has those hydrogens '
+          '(placed_h_only):\n      %s' % ', '.join(
+            '%s (%d)' % item for item in s.not_read.items()), file=out)
+  print('  ...\n', file=out)
 
 def Nietzsche(void):
   # looking into the void
@@ -522,13 +313,10 @@ Example:
     self.results['missing_atoms']=v
 
     if self.params.display_peptide_types:
-      hierarchy = model.get_hierarchy()
-      chains={}
-      for chain in hierarchy.chains(): chains[chain.id]=1
-      grm = model.get_restraints_manager()
-      t = compute(hierarchy, grm)
-      if not self.params.quiet: print_types(t)
-      self.results['types']=t
+      s = protonation_states.from_hierarchy(
+        model.get_hierarchy(), placed_h_only=self.params.placed_h_only)
+      if not self.params.quiet: print_protonation_states(s, out=self.logger)
+      self.results['protonation_states']=s
 
     if self.params.display_rmsz_outliers:
       limit=self.params.rmsz_limit
