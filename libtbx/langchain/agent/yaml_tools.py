@@ -486,6 +486,7 @@ def _validate_programs(data):
         'only_listed_with_capability',  # ... for clients declaring this
         'also_listed_patterns',  # ... and uncategorized files named so
         'collect_all_categories',  # Multiple slot: pass every file in these
+        'chosen_file_alone',  # Multiple slot: a file the user chose, alone
     }
 
     for prog_name, prog_def in programs.items():

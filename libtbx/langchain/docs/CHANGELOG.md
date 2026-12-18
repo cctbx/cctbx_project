@@ -209,22 +209,30 @@ No solution is a failed step.
 - For a client that cannot run picard, or with the routing off
   (`mr_routing.picard_eligible` false), picard is no program, as
   before picard: it is removed from the programs offered and nothing
-  is put in its place; a stop after picard is not rewritten; an LLM
-  choice of picard is handled as any program not offered (the first
-  program offered runs); BUILD given picard builds no command.
+  is put in its place; directives naming picard (`after_program`,
+  `start_with_program`, `prefer_programs`, `skip_programs`) are
+  taken out, as `validate_directives` dropped an unknown program
+  before (`mr_routing.directives_without_picard`); an LLM choice of
+  picard is handled as any program not offered (the first program
+  offered runs, with the strategy and files the LLM gave); BUILD given
+  picard builds no command.
 - For a client that can run picard, where the routing puts one MR
   program in the other's place, the kept one is not put there when it
-  is skipped (`mr_routing.skipped`) or when MR has succeeded and it is
-  not offered itself.  An LLM choice of the MR program that is not
-  offered becomes the one that is (PLAN).  In BUILD, when the MR
-  program it would map to is skipped, the run stops (STOP); when that
-  program is not offered, the chosen one runs if it is offered, and
-  otherwise no command is built (a validation error).  A strategy or
-  files the LLM gave for picard are not passed on when another kind of
-  program runs in its place.
+  is skipped (`mr_routing.skipped`).  Once MR has succeeded, PERCEIVE
+  removes both MR programs first, apart from the routing, so that a
+  routing failure cannot bring one back; a stop after either MR
+  program is then met without a routing call.  An LLM choice of the
+  MR program that is not offered becomes the one that is (PLAN).  In
+  BUILD, when the chosen MR program would be swapped for the other:
+  if the other is skipped, the run stops (STOP); if it is not
+  offered, the chosen one runs when it is offered, and otherwise no
+  command is built (a validation error).  An empty list of programs
+  offers nothing.  A strategy or files the LLM gave for picard are not
+  passed on when another kind of program runs in its place.
 - When the routing itself fails, PERCEIVE removes picard and puts
   nothing in its place; BUILD runs a program offered as chosen, and
-  gives Phaser for picard not offered only where Phaser is offered.
+  gives Phaser for picard not offered, unless a list of programs
+  exists and lacks Phaser (then no command).
 - Known limit: picard's model slot leaves out refined, built and placed
   models (`input_priorities` in programs.yaml), which Phaser takes.
   With a client that runs picard, MR-SAD or "test MR" given only such a
@@ -262,7 +270,7 @@ No solution is a failed step.
 - A Phaser run whose files or folder are named "picard" counts as
   Phaser's (Phaser's history exclusion names only picard's program).
 - A user's Phaser settings (directive `program_settings`) reach picard
-  when picard has a strategy flag for them (labels, threads); any other
+  when picard has a strategy flag for them (labels, nproc); any other
   Phaser setting keeps Phaser (`mr_routing.picard_carries()`: picard's
   strategy flags in `programs.yaml`).
 - A "stop after MR" directive is satisfied by either MR program's
@@ -352,9 +360,13 @@ No solution is a failed step.
   (`session._values_in_command`).
 - When the user chose a sequence file or a search model
   (`file_preferences`), no other file is added to that input (the
-  `merge_sequence_files` expansion, picard's models): the command has
-  the one file it had before this version, also when the LLM names
-  another.
+  `merge_sequence_files` expansion, picard's models, picard's
+  sequence files: `chosen_file_alone`): the command has one file, the
+  one selected for the input as before this version, also when the
+  LLM names another.
+- BUILD gives picard the labels of the data array to use when the
+  data file has several, as it does Phaser (the label injection's
+  program list).
 - Two versions of the same sequence are not added up
   (`leave_out_repeated_sequences`, True, in the client).  For the seven
   programs named below, a sequence file is not used when another of the files
@@ -443,7 +455,9 @@ are the values above.
   writes such a list in full only for the slots the builder names
   (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes
   now pass `client_capabilities` to the command builder.
-- Sequence files a program wrote are not inputs: the "sequence" category
+- Sequence files a program wrote are not inputs (phenix.predict_and_build
+  writes a sequence file per chain, and these were passed to the next
+  step): the "sequence" category
   of `file_categories.yaml` has `program_written_files_are_not_inputs`
   and `program_written_inputs` (file-name patterns of the exceptions,
   `seq_from_model.fa`), which the client reads when it tracks a
@@ -453,12 +467,12 @@ are the values above.
   nothing is added to it when it is the file chosen
   (`command_builder._program_written_inputs`): the two state the same
   molecule.
-  phenix.predict_and_build writes a sequence file per chain, and these
-  were passed to the next step.
 
 ### Interface
 
-- New module `agent/mr_routing.py`.  `ProgramRegistry.build_command`
+- New module `agent/mr_routing.py` (public: `picard_eligible`,
+  `directives_without_picard`, `gate_mr_programs`, `gate_program` and
+  the others it documents).  `ProgramRegistry.build_command`
   gains `list_slots=`; `CommandContext` gains `client_capabilities`;
   `CommandBuilder` gains `left_out_notes` and the class attribute
   `PREF_SLOT_MAP` (a local before).
@@ -472,7 +486,8 @@ are the values above.
   `only_listed_categories`, `only_listed_with_capability`,
   `also_listed_patterns`, `holds_map_coefficients`, `program_markers`,
   `exclude_program_markers`, `phaser_setting_aliases`,
-  `default_settings_for_phaser`, `label_settings`, `routing_enabled`.
+  `default_settings_for_phaser`, `label_settings`, `routing_enabled`,
+  `chosen_file_alone`.
   New `file_categories.yaml` keys: `program_written_files_are_not_inputs`,
   `program_written_inputs`.  New done flag `picard_done`, counter
   `picard_count`, workflow condition `not_done: mr`, and saved-cycle
@@ -488,6 +503,7 @@ are the values above.
 `tests/tst_protocol_version.py`, `tests/tst_backward_compat.py`,
 `tests/tst_mtz_phases_session_blocking.py`, `tests/tst_audit_fixes.py`,
 `tests/tst_hardcoded_cleanup.py` and `tests/tst_mtz_crosscheck.py`;
+two docstrings in `tests/tst_best_files_tracker.py`;
 `phenix_regression/ai_tools/tst_picard_support.py`.
 
 ## Version 121.2 (the transport chain: seven dropped fields, and every metric they broke)

@@ -693,6 +693,10 @@ phenix.voyager.picard:
       # chosen as usual; the client's picard support chooses one model per
       # component (phenix_ai/picard_support.py).
       collect_all_categories: [search_model, unclassified_pdb]
+    sequence:
+      # A sequence file the user chose (file_preferences) is passed
+      # alone; otherwise every sequence file is (the client merges them)
+      chosen_file_alone: true
     data_mtz:
       categories: [data_mtz]
 

@@ -1742,9 +1742,10 @@ class CommandBuilder:
         continue  # truly empty — auto-fill already handled it
       existing = selected_files[input_name]
       existing_list = existing if isinstance(existing, list) else [existing]
-      collects_all = self._registry.get_input_priorities(
-        program, input_name).get("collect_all_categories")
-      if collects_all and self._user_chose_a_file_for(input_name, context):
+      _prio = self._registry.get_input_priorities(program, input_name)
+      collects_all = _prio.get("collect_all_categories")
+      if (collects_all or _prio.get("chosen_file_alone")) and \
+          self._user_chose_a_file_for(input_name, context):
         # the user chose a file (file_preferences): no others, and one
         # file, as the slot gets without collect_all_categories
         if len(existing_list) > 1:

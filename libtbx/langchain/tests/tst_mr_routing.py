@@ -827,14 +827,6 @@ def test_a_skipped_mr_program_is_not_brought_back():
     [PHASER, "phenix.refine"], both)
   assert_equal(programs, ["phenix.refine"])
   assert_in("is skipped", note)
-  # nor once MR has succeeded (the gate is told so by PERCEIVE)
-  programs, note = mr_routing.gate_mr_programs(
-    [PHASER, "phenix.refine"], dict(CAPABLE, mr_done=True))
-  assert_equal(programs, ["phenix.refine"])
-  assert_in("not offered after MR", note)
-  programs, note = mr_routing.gate_mr_programs(
-    [PICARD, PHASER, "phenix.refine"], dict(CAPABLE, mr_done=True))
-  assert_equal(programs, [PICARD, "phenix.refine"], "offered as before")
   # a client without the capability, after a successful Phaser, with
   # picard named (explicit, or the plan's lead program): refinement,
   # as before picard; Phaser is not run again
@@ -849,8 +841,9 @@ def test_a_skipped_mr_program_is_not_brought_back():
       assert_not_in(PICARD, valid, (si, advice))
       assert_true(state["command"].startswith("phenix.refine "),
                   (si, advice, state.get("command")))
-  # an LLM's picard choice with a strategy of its own: the strategy
-  # is not passed on to the program run in picard's place
+  # an LLM's picard choice with a strategy of its own: for a capable
+  # client the strategy is not passed on to the program run in picard's
+  # place; for any other it is kept, as for any program not offered
   from agent import graph_nodes as gn
   class llm(object):
     def invoke(self, messages):
@@ -865,6 +858,11 @@ def test_a_skipped_mr_program_is_not_brought_back():
   gn.USE_RULES_SELECTOR = False
   try:
     state, valid = _run_pipeline({"explicit_program": PICARD},
+                                 user_advice="Solve by MR", history=hist,
+                                 extra=("PHASER.1.pdb",))
+    assert_equal(state["intent"].get("files"),
+                 {"model": "blip_processed.pdb"})
+    state, valid = _run_pipeline(dict(CAPABLE, explicit_program=PICARD),
                                  user_advice="Solve by MR", history=hist,
                                  extra=("PHASER.1.pdb",))
     after_mr = state["command"]
@@ -4356,9 +4354,11 @@ def test_routing_offers_what_was_offered_before_picard():
   state, valid = _run_pipeline({}, history=[phaser_ok, refine_ok],
                                directives=stop,
                                extra=("PHASER.1.pdb",))
-  # (the directive is read as before picard: not rewritten)
-  assert_equal(state["directives"]["stop_conditions"]["after_program"],
-               PICARD)
+  # (the directive is read as before picard, when picard was no known
+  # program: taken out, not rewritten)
+  assert_not_in("after_program", state["directives"]["stop_conditions"])
+  assert_true(any("taken out of the directives" in l
+                  for l in state["debug_log"]))
   assert_true(state["command"].startswith("phenix.refine "),
               state["command"])
   for si in ({}, {"plan_current_unrun_lead_program": PHASER}):
@@ -4371,10 +4371,13 @@ def test_routing_offers_what_was_offered_before_picard():
                state.get("command"))
   # an LLM naming picard for such a client: the choice is handled as
   # before picard (the first program offered), not mapped to Phaser
+  # (with the strategy the LLM gave kept, as for any program not offered)
+  given = {"obs_labels": "FOBS,SIGFOBS", "nproc": 16}
   with _llm_reply({"program": PICARD, "reasoning": "MR", "files": {},
-                   "strategy": {}}):
+                   "strategy": dict(given)}):
     state, valid = _run_pipeline({}, extra=("seq.fa",))
   assert_equal(valid[:2], ["phenix.predict_and_build", PHASER])
+  assert_equal(state["intent"]["strategy"], given)
   first = [p for p in valid if p != "STOP"][0]
   assert_true(state["command"].startswith(first + " "),
               (valid, state["command"]))
@@ -4445,6 +4448,152 @@ def test_llm_mr_choice_for_a_capable_client():
   assert_true(command.startswith(PICARD + " "), command)
   assert_equal(len([w for w in shlex.split(command)
                     if w.endswith("_processed.pdb")]), 1, command)
+
+
+def test_directives_naming_picard_for_a_client_that_cannot_run_it():
+  """For a client that cannot run picard, directives naming picard are
+  read as before picard (validate_directives dropped an unknown
+  program): taken out; for a capable client they are kept."""
+  f = mr_routing.directives_without_picard
+  d = {"stop_conditions": {"after_program": PICARD,
+                           "stop_after_requested": True},
+       "workflow_preferences": {"prefer_programs": [PICARD],
+                                "skip_programs": [PICARD, "phenix.refine"]},
+       "program_settings": {PHASER: {"nproc": 4}}}
+  out, gone = f(d)
+  assert_equal(out, {"stop_conditions": {"stop_after_requested": True},
+                     "workflow_preferences": {
+                       "skip_programs": ["phenix.refine"]},
+                     "program_settings": {PHASER: {"nproc": 4}}})
+  assert_equal(sorted(gone), ["after_program", "prefer_programs",
+                              "skip_programs"])
+  assert_equal(d["stop_conditions"]["after_program"], PICARD, "not changed")
+  out, gone = f({"stop_conditions": {"start_with_program": PICARD}})
+  assert_equal((out, gone), ({}, ["start_with_program"]))
+  same = {"stop_conditions": {"after_program": PHASER}}
+  assert_true(f(same)[0] is same)
+  assert_equal(f(None), (None, []))
+  prefer = {"workflow_preferences": {"prefer_programs": [PICARD]}}
+  state, valid = _run_pipeline({}, directives=prefer)
+  assert_not_in("workflow_preferences", state["directives"])
+  state, valid = _run_pipeline(CAPABLE, directives=prefer)
+  assert_equal(state["directives"]["workflow_preferences"],
+               {"prefer_programs": [PICARD]})
+
+
+def test_a_routing_failure_after_mr_brings_no_mr_back():
+  """For a capable client after a successful picard, a routing function
+  that fails does not bring Phaser back, and a stop after Phaser is met
+  (the MR-done rules need no routing call)."""
+  from agent import graph_nodes as gn
+  picard_ok = {"cycle_number": 2, "program": PICARD,
+               "command": "phenix.voyager.picard beta_blip.mtz "
+                          "beta_processed.pdb blip_processed.pdb",
+               "result": "SUCCESS: done"}
+  routing = gn._mr_routing()
+  def broken(*args, **kwds):
+    raise RuntimeError("no routing")
+  saved = routing.gate_mr_programs
+  routing.gate_mr_programs = broken
+  try:
+    for si in (dict(CAPABLE, explicit_program=PHASER),
+               dict(CAPABLE, plan_current_unrun_lead_program=PHASER)):
+      state, valid = _run_pipeline(si, history=[picard_ok],
+                                   extra=("picard_2.1.pdb",))
+      assert_not_in(PHASER, valid, si)
+      assert_true(state["command"].startswith("phenix.refine "),
+                  (si, state["command"]))
+  finally:
+    routing.gate_mr_programs = saved
+  saved = routing.gate_program
+  routing.gate_program = broken
+  try:
+    stop = {"stop_conditions": {"after_program": PHASER,
+                                "stop_after_requested": True}}
+    state, valid = _run_pipeline(CAPABLE, history=[picard_ok],
+                                 directives=stop, extra=("picard_2.1.pdb",))
+  finally:
+    routing.gate_program = saved
+  assert_equal(state["directives"]["stop_conditions"]["after_program"],
+               PICARD)
+  # (the stop is met: only STOP is offered, as without the failure)
+  assert_equal(valid, ["STOP"])
+  assert_true(state["intent"].get("stop"), state["intent"])
+
+
+def test_build_with_an_empty_list_of_programs():
+  """BUILD reads an empty list of programs offered as offering nothing:
+  no MR program is put in place of the chosen one, also when the
+  routing fails."""
+  from agent import graph_nodes as gn
+  state, valid = _run_pipeline(CAPABLE, user_advice="Solve by MR")
+  ws = dict(state["workflow_state"], valid_programs=[])
+  def build(program, si):
+    return gn.build(dict(state, command="", debug_log=[], workflow_state=ws,
+                         session_info=dict(state["session_info"], **si),
+                         intent={"program": program, "strategy": {},
+                                 "files": {}}))
+  built = build(PHASER, CAPABLE)
+  assert_equal(built["command"], "")
+  assert_in("is not offered", built["validation_error"])
+  routing = gn._mr_routing()
+  saved = routing.gate_program
+  def broken(*args, **kwds):
+    raise RuntimeError("no routing")
+  routing.gate_program = broken
+  try:
+    for si in (CAPABLE, {"client_capabilities": []}):
+      built = build(PICARD, si)
+      assert_equal(built["command"], "", si)
+      assert_in("not offered", built["validation_error"])
+  finally:
+    routing.gate_program = saved
+
+
+def test_picard_labels_from_the_array_list_in_build():
+  """BUILD gives picard the labels of the data array to use when the
+  data file has several (as it does Phaser)."""
+  from agent import graph_nodes as gn
+  state, valid = _run_pipeline(CAPABLE, user_advice="Solve by MR")
+  assert_true(state["command"].startswith(PICARD + " "), state["command"])
+  assert_not_in("labin", state["command"])
+  ws = dict(state["workflow_state"])
+  cat = dict(ws.get("categorized_files") or {})
+  data = [f for f in state["available_files"] if f.endswith(".mtz")][0]
+  cat["data_mtz"] = [data]
+  cat["mtz_array_info"] = {data: {"merged": "IOBS,SIGIOBS",
+                                  "anomalous": "I(+),SIGI(+),I(-),SIGI(-)"}}
+  ws["categorized_files"] = cat
+  built = gn.build(dict(state, command="", debug_log=[], workflow_state=ws,
+                        intent={"program": PICARD, "strategy": {},
+                                "files": {}}))
+  assert_in("phasertng.labin.labels=IOBS,SIGIOBS ", built["command"] + " ")
+
+
+def test_picard_takes_the_sequence_file_the_user_chose():
+  """With file_preferences naming a sequence file, picard gets one
+  sequence file, the one selected for the slot (as Phaser does for a
+  client without the capability), not every sequence file; without a
+  preference, every sequence file."""
+  seqs = ("a.seq", "b.seq")
+  def seq_words(state):
+    return [os.path.basename(w) for w in shlex.split(state["command"])
+            if w.endswith(".seq")]
+  for caps in (["voyager_mr"], ["voyager_mr", "merge_sequence_files"]):
+    state, valid = _run_pipeline({"client_capabilities": caps},
+                                 user_advice="Solve by MR", extra=seqs)
+    assert_true(state["command"].startswith(PICARD + " "), state["command"])
+    assert_equal(sorted(seq_words(state)), ["a.seq", "b.seq"])
+    for chosen in seqs:
+      prefs = {"file_preferences": {"sequence": chosen}}
+      state, valid = _run_pipeline({"client_capabilities": caps},
+                                   user_advice="Solve by MR", extra=seqs,
+                                   directives=prefs)
+      old, v = _run_pipeline({}, user_advice="Solve by MR", extra=seqs,
+                             directives=prefs)
+      assert_true(old["command"].startswith(PHASER + " "), old["command"])
+      assert_equal(seq_words(state), seq_words(old), (caps, chosen))
+      assert_equal(len(seq_words(state)), 1)
 
 
 def run_all_tests():

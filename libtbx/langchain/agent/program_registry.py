@@ -335,6 +335,10 @@ class ProgramRegistry:
                 # after the one chosen as usual (command_builder)
                 "collect_all_categories": list(
                     slot_priorities.get("collect_all_categories", [])),
+                # multiple slot: a file the user chose (file_preferences)
+                # is passed alone (command_builder)
+                "chosen_file_alone": bool(
+                    slot_priorities.get("chosen_file_alone", False)),
             }
         else:
             # Legacy JSON doesn't have this feature

@@ -236,6 +236,63 @@ def client_supports_picard(session_info):
   return VOYAGER_MR_CAPABILITY in caps
 
 
+def directives_without_picard(directives):
+  """
+  Directives with picard taken out wherever they name a program.
+
+  For a client that cannot run picard: before picard, picard was no
+  known program and validate_directives dropped it, so a stop after
+  picard, a start with picard, or picard in prefer_programs or
+  skip_programs was no directive at all.
+
+  Parameters
+  ----------
+  directives : dict or None
+
+  Returns
+  -------
+  (dict or None, list of str)
+    The directives (a copy when anything was taken out, else the same
+    object) and the keys picard was taken out of.
+  """
+  if not isinstance(directives, dict):
+    return directives, []
+  out = dict(directives)
+  gone = []
+  sc = out.get("stop_conditions")
+  if isinstance(sc, dict):
+    new_sc = dict(sc)
+    for key in ("after_program", "start_with_program"):
+      if new_sc.get(key) == PICARD:
+        del new_sc[key]
+        gone.append(key)
+    if len(new_sc) != len(sc):
+      if new_sc:
+        out["stop_conditions"] = new_sc
+      else:
+        del out["stop_conditions"]
+  wf = out.get("workflow_preferences")
+  if isinstance(wf, dict):
+    new_wf = dict(wf)
+    for key in ("prefer_programs", "skip_programs"):
+      value = new_wf.get(key)
+      if isinstance(value, list) and PICARD in value:
+        kept = [p for p in value if p != PICARD]
+        if kept:
+          new_wf[key] = kept
+        else:
+          del new_wf[key]
+        gone.append(key)
+    if new_wf != wf:
+      if new_wf:
+        out["workflow_preferences"] = new_wf
+      else:
+        del out["workflow_preferences"]
+  if not gone:
+    return directives, []
+  return out, gone
+
+
 def _program_lists(directives):
   """Return (prefer_programs, skip_programs) from directives."""
   wf = (directives or {}).get("workflow_preferences") or {}
@@ -425,14 +482,15 @@ def gate_mr_programs(programs, info):
   the kept one unless that is already in the list, or the client cannot
   run picard (picard is then only removed), or the kept one is skipped
   (skip_programs: a skipped program is not brought back in place of
-  the other), or MR has already succeeded (info["mr_done"]: an MR
-  program that is not offered again is not brought back either).
+  the other).  (Once MR has succeeded, graph_nodes.perceive has removed
+  both MR programs before this is called, for a client that can run
+  picard.)
 
   Parameters
   ----------
   programs : list of str
   info : dict
-    As for mr_program; also "mr_done" (bool), read here only.
+    As for mr_program.
 
   Returns
   -------
@@ -455,12 +513,10 @@ def gate_mr_programs(programs, info):
     # are those offered before picard
     return [p for p in programs if p != PICARD], \
       "MR routing: %s removed (%s)" % (PICARD, _reason(info))
-  if keep not in programs and (
-      skipped(keep, info) or (info or {}).get("mr_done")):
+  if keep not in programs and skipped(keep, info):
     return [p for p in programs if p != drop], \
-      "MR routing: %s removed (%s; %s is %s)" % (
-        drop, _reason(info), keep,
-        "skipped" if skipped(keep, info) else "not offered after MR")
+      "MR routing: %s removed (%s; %s is skipped)" % (
+        drop, _reason(info), keep)
   result = []
   for p in programs:
     if p == drop:
@@ -475,6 +531,10 @@ def gate_mr_programs(programs, info):
 def gate_program(program, info):
   """
   Map one chosen program through the gate.
+
+  For a client that cannot run picard this maps picard to Phaser;
+  callers that must not offer Phaser in its place check
+  picard_eligible first (graph_nodes does).
 
   Parameters
   ----------
