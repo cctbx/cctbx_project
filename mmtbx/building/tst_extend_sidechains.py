@@ -306,6 +306,11 @@ def exercise_extend_and_refine_selection():
   assert r == (0, False, False), "nothing should be extended: %s" % str(r)
   r = run("")
   assert r == (2, True, True), "both should be extended: %s" % str(r)
+  # a selection by distance needs the crystal symmetry
+  r = run("residues_within(1, resseq 7)")
+  assert r == (1, False, True), "only TYR 7 should be extended: %s" % str(r)
+  r = run("within(5, resseq 7)")
+  assert r == (1, False, True), "only TYR 7 should be extended: %s" % str(r)
   try:
     run("resseq 7 and (")
   except AtomSelectionError:
