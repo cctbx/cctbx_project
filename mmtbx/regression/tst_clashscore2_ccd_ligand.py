@@ -86,8 +86,8 @@ def pdb_str_without_ligand_h():
   return ''.join(l + '\n' for l in pdb_str.splitlines()
     if l[76:78].strip() != 'H' and not l.startswith('END')) + water_h
 
-def available():
-  if not os.path.isfile(get_cif_filename('TPT')):
+def available(name='TPT'):
+  if not os.path.isfile(get_cif_filename(name)):
     print('Skipping: no CCD'); return False
   try: import rdkit # import dependency
   except ImportError:

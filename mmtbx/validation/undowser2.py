@@ -140,10 +140,13 @@ These categories are general suggestions. Check your electron density; trust you
       verbose=False,
       do_flips=False,
       processed_model=None,
-      out=sys.stdout):
+      out=sys.stdout,
+      ccd_message_out=None):
     # processed_model: optional single-model H-added model with restraints made with
     # probe2's parameters (clashscore2.processed_model); probe2 then runs on a copy of
     # it instead of interpreting the model again.
+    # ccd_message_out: stream for the CCD reader's message when H are placed
+    # (None: stdout).
     validation.__init__(self)
     if verbose:
       if not nuclear:
@@ -183,7 +186,8 @@ These categories are general suggestions. Check your electron density; trust you
       keep_hydrogens=keep_hydrogens,
       do_flips = do_flips,
       optimize_his_protonation=True,
-      log=null_out())
+      log=null_out(),
+      ccd_message_out=ccd_message_out)
 
     # First we must rebuild the model from the new hierarchy so that the copy can succeed.
     # Make a copy of the original model to use for submodel processing, we'll trim atoms out
