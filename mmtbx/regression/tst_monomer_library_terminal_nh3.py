@@ -1831,12 +1831,41 @@ def test_0a0():
 
 def test_2kz_carbon_h():
   # H1 and H3 on N: mod_NH3 is not applied (it would add H2 to N and take
-  # CB's H2); H2 stays restrained to CB; H1 and H3 are unknown
+  # CB's H2); H2 stays restrained to CB; H1 is unknown. H3 is one of the
+  # computed names since GeoStd's 2KZ has a lone H on N (2026-12-18: H, H3,
+  # HN3; before H, H4, H5 and H3 unknown too): NH3-2KZ restrains it
   names, bonded, h, _ = interpret(pdb_2kz)
-  assert '2KZ' in names and not [x for x in names if '%' in x and
-    x.startswith('2KZ')], names
+  assert '2KZ%NH3-2KZ' in names and '2KZ%NH3' not in names, names
   assert bonded['H2'] == ['CB'], bonded['H2']
-  assert 'H1' not in bonded and 'H3' not in bonded, bonded
+  assert bonded['H3'] == ['N'], bonded['H3']
+  assert 'H1' not in bonded, bonded
+
+def test_n_form():
+  # entries without their leaving atoms (GeoStd since 2026-12-18): a
+  # primary amine with at most one H, an imine N without H, and an N with
+  # CA and a second carbon without H: 'proline' where mod_NH2 fits (the
+  # second carbon is CD, HN1 and HN2 are free: HYP, DPR), else 'secondary'
+  # (2MT CD1, IPG CN, 66E C1; SAR, MLE: HN1, HN2 on CN; BG5 HN2 on N2, ZYK
+  # HN1 on N1), or None where the N is acylated (BNN, SC2, FLE: the second
+  # carbon has a double-bonded O). Not an entry with its free-form H (0A0:
+  # HN1, HN2). By form, not by name: ALA is one too
+  srv = mmtbx.monomer_library.server.server()
+  nh2 = srv.mod_mod_id_dict['NH2']
+  for comp, form in (('DNE', 'amine'), ('2KZ', 'amine'), ('30F', 'amine'),
+      ('MH6', 'imine'), ('HHI', 'imine'), ('HYP', 'proline'),
+      ('DPR', 'proline'), ('ALA', 'amine'), ('SAM', None),
+      ('2MT', 'secondary'), ('IPG', 'secondary'), ('66E', 'secondary'),
+      ('SAR', 'secondary'), ('MLE', 'secondary'), ('BG5', 'secondary'),
+      ('ZYK', 'secondary'), ('BNN', None), ('SC2', None), ('FLE', None)):
+    mon = srv.get_comp_comp_id_direct(comp)
+    assert terminal_nh3.n_form(mon, nh2) == form, (comp,
+      terminal_nh3.n_form(mon, nh2))
+  old = server()
+  assert terminal_nh3.n_form(old.get_comp_comp_id_direct('0A0'), nh2) is None
+  for comp, lacking in (('30F', True), ('6GL', True), ('PHA', True),
+      ('YWF', True), ('DNE', False), ('HYP', False), ('MH6', False)):
+    mon = srv.get_comp_comp_id_direct(comp)
+    assert terminal_nh3.amine_without_h(mon) is lacking, comp
 
 def test_scy():
   # H2 on N in the dictionary: mod_NH3 still applies and replaces it. Without
@@ -1941,6 +1970,11 @@ def test_n_h_values():
     assert set(values.values()) == set([(0.89, 0.02, 1.04)]), (comp, values)
   mon = srv.get_comp_comp_id_direct('TSY')
   assert terminal_nh3.n_h_values(mon)[1] is False
+  # a lone N-H is the amide's, not the terminus's own (2KZ 0.86/1.02)
+  mon = srv.get_comp_comp_id_direct('2KZ')
+  assert terminal_nh3.n_h_names(mon) == ['H'], terminal_nh3.n_h_names(mon)
+  assert terminal_nh3.n_h_values(mon, srv.mod_mod_id_dict['NH3']) == (
+    (0.89, 0.02, 1.04), False)
   # one nuclear length in both columns is the dictionary's own; an x-ray
   # length repeated (NPH 0.86/0.86) is not
   mon = srv.get_comp_comp_id_direct('0A0')
@@ -2002,9 +2036,9 @@ def test_h_series():
     srv.get_comp_comp_id_direct('NPH')) == ['H2', 'HN3']
   assert terminal_nh3.extra_h_names(
     srv.get_comp_comp_id_direct('0G6')) == ['H2', 'H3']
-  # 2KZ (H and H4 on N) is not a lone H: H5, as before
+  # 2KZ (a lone H on N since GeoStd of 2026-12-18; H2 is on CB): H3, HN3
   assert terminal_nh3.extra_h_names(
-    srv.get_comp_comp_id_direct('2KZ')) == ['H5']
+    srv.get_comp_comp_id_direct('2KZ')) == ['H3', 'HN3']
   d = pdb_nph_old_reduce.replace(' H   NPH', ' D   NPH').replace(
     ' H2  NPH', ' D2  NPH')
   d = '\n'.join(l[:76] + ' D' + l[78:] if l[12:16] in (' D  ', ' D2 ')
@@ -2029,6 +2063,7 @@ def test_h_series():
 if __name__ == '__main__':
   test_0a0()
   test_2kz_carbon_h()
+  test_n_form()
   test_scy()
   test_standard_terminus()
   test_partial_and_sp3()

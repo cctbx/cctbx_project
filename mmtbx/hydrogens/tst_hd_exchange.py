@@ -15,6 +15,7 @@ from cctbx.geometry_restraints.linking_class import linking_class
 from mmtbx.monomer_library.pdb_interpretation import grand_master_phil_str
 from mmtbx.hydrogens import reduce_hydrogen
 from mmtbx.hydrogens import hd_exchange
+from mmtbx.hydrogens import tst_add_hydrogen_23 as t23
 
 # Ser with H HG in A and D DG in B
 pdb_ser_hd = """\
@@ -33,8 +34,10 @@ ATOM     11  DG BSER A   2      15.856   0.874   6.441  0.50 20.00           D
 END
 """
 
-# 30F: Se-H from the library (1.444 A). GeoStd's names since 2026-11-25, as
-# the CCD (before: C10, C08, O2, N04, H3 for C, CA, O, N, H)
+# 30F: Se-H from the dictionary (1.444 A). The names are those of GeoStd
+# from 2026-11-25 to 2026-12-18 (cif_30f_old: H, H1 on N, H2 on Se), which
+# the tests with 30F supply (old_30f_library). GeoStd's 30F has H1 on Se
+# and no H on N since 2026-12-18
 pdb_30f = """\
 CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
 HETATM    1  C   30F A   1      12.392   9.810   9.963  1.00 20.00           C
@@ -73,6 +76,240 @@ HETATM    3  H2  HOH A   1       1.360   5.000   0.850  1.00 20.00           H
 END
 """
 
+# GeoStd 30F as it was until 2026-12-18
+# Source: github.com/phenix-project/geostd, 3/data_30F.cif at revision
+# 9003636d67
+cif_30f_old = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ 30F  30F  '(2Z)-2-amino-3-selanylprop-2-enoic acid'  peptide  10  6  .  2022-03-10  2023-10-30
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Added dihedrals for adding hydrogens : 2023-10-30
+Updated atom names : 2026-11-25
+Removed OXT atom : 2026-11-26
+;
+
+data_comp_30F
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ 30F  C    C   C     0   0.396   2.3920  -0.1900  -0.0365
+ 30F  CA   C   C     0   0.195   0.9086   0.2063   0.1372
+ 30F  C09  C   C1    0  -0.570  -0.0179  -0.7593   0.3067
+ 30F  O    O   O     0  -0.579   2.6777  -1.3905   0.0881
+ 30F  SE2  SE  SE    0  -0.204  -1.8603  -0.3910   0.5984
+ 30F  N    N   NH2   0  -0.825   0.6816   1.5443   0.1250
+ 30F  H13  H   H     0   0.254   0.2973  -1.7915   0.3446
+ 30F  H2   H   H     0   0.179  -2.3582  -0.7253  -0.7326
+ 30F  H1   H   HNH2  0   0.375   1.4290   2.1052  -0.2485
+ 30F  H    H   HNH2  0   0.376  -0.2517   1.8822  -0.0443
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ 30F  SE2  C09  single  1.901  0.020  1.901
+ 30F  C09  CA   double  1.349  0.020  1.349
+ 30F  N    CA   single  1.357  0.020  1.357
+ 30F  CA   C    single  1.545  0.020  1.545
+ 30F  C    O    deloc   1.240  0.020  1.240
+ 30F  C09  H13  single  0.930  0.020  1.086
+ 30F  SE2  H2   single  1.444  0.020  1.444
+ 30F  N    H1   single  0.868  0.020  1.013
+ 30F  N    H    single  0.868  0.020  1.013
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ 30F  O    C    CA   117.27  3.000
+ 30F  N    CA   C09  126.30  3.000
+ 30F  N    CA   C    114.36  3.000
+ 30F  C09  CA   C    119.33  3.000
+ 30F  H13  C09  SE2  117.55  3.000
+ 30F  H13  C09  CA   119.22  3.000
+ 30F  SE2  C09  CA   123.11  3.000
+ 30F  H2   SE2  C09   98.41  3.000
+ 30F  H    N    H1   116.03  3.000
+ 30F  H    N    CA   119.17  3.000
+ 30F  H1   N    CA   115.38  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ 30F  Var_01  SE2  C09  CA   C    177.51   0.0  2
+ 30F  Var_02  O    C    CA   C09   -5.23  30.0  2
+ 30F  Var_03  H1   N    CA   C     16.67  30.0  2
+ 30F  Var_04  H2   SE2  C09  CA   104.23  30.0  3
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ 30F  plan-1  C    0.020
+ 30F  plan-1  CA   0.020
+ 30F  plan-1  O    0.020
+ 30F  plan-2  C    0.020
+ 30F  plan-2  CA   0.020
+ 30F  plan-2  C09  0.020
+ 30F  plan-2  SE2  0.020
+ 30F  plan-2  N    0.020
+ 30F  plan-2  H13  0.020
+"""
+
+# and its low-pH entry, which pdb_interpretation tries when the residue has
+# an H that the dictionary does not know (HX, HY)
+# Source: github.com/phenix-project/geostd, 3/data_30F_pH_low.cif at revision
+# 9003636d67
+cif_30f_ph_low_old = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ 30F  30F  '(2Z)-2-amino-3-selanylprop-2-enoic acid'  peptide  10  6  .  2022-03-10  2023-10-30
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as GRAND
+Added dihedrals for adding hydrogens : 2023-10-30
+Updated atom names : 2026-11-25
+Removed OXT atom : 2026-11-26
+;
+
+data_comp_30F
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ 30F  C    C   C     0   0.529   2.3437  -0.2796  -0.0006
+ 30F  CA   C   C     0   0.182   0.9524   0.2517   0.1001
+ 30F  C09  C   C1    0  -0.493  -0.0363  -0.6576   0.1169
+ 30F  O    O   O     0  -0.436   2.6244  -1.4505  -0.0805
+ 30F  SE2  SE  SE    0  -0.112  -1.8507  -0.1841   0.3373
+ 30F  N    N   NH2   0  -0.841   0.7917   1.6169   0.2363
+ 30F  H13  H   H     0   0.298   0.1925  -1.7119   0.0532
+ 30F  H2   H   H     0   0.212  -2.3741  -1.3669  -0.3240
+ 30F  H1   H   HNH2  0   0.388   1.5342   2.1829  -0.1424
+ 30F  H    H   HNH2  0   0.382  -0.1057   1.9760  -0.0584
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ 30F  SE2  C09  single  1.888  0.020  1.888
+ 30F  C09  CA   double  1.343  0.020  1.343
+ 30F  N    CA   single  1.381  0.020  1.381
+ 30F  CA   C    single  1.493  0.020  1.493
+ 30F  C    O    double  1.207  0.020  1.207
+ 30F  C09  H13  single  0.930  0.020  1.086
+ 30F  SE2  H2   single  1.444  0.020  1.000
+ 30F  N    H1   single  0.868  0.020  1.013
+ 30F  N    H    single  0.868  0.020  1.013
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ 30F  O    C    CA   124.52  3.000
+ 30F  N    CA   C09  125.60  3.000
+ 30F  N    CA   C    117.83  3.000
+ 30F  C09  CA   C    116.48  3.000
+ 30F  H13  C09  SE2  117.07  3.000
+ 30F  H13  C09  CA   120.25  3.000
+ 30F  SE2  C09  CA   122.61  3.000
+ 30F  H2   SE2  C09   95.10  3.000
+ 30F  H    N    H1   110.20  3.000
+ 30F  H    N    CA   115.20  3.000
+ 30F  H1   N    CA   115.61  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ 30F  Var_01  SE2  C09  CA   C    176.46   0.0  2
+ 30F  Var_02  O    C    CA   C09    0.83  30.0  2
+ 30F  Var_03  H1   N    CA   C     26.41  30.0  2
+ 30F  Var_04  H2   SE2  C09  CA   155.38  30.0  3
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ 30F  plan-1  C    0.020
+ 30F  plan-1  CA   0.020
+ 30F  plan-1  O    0.020
+ 30F  plan-2  C    0.020
+ 30F  plan-2  CA   0.020
+ 30F  plan-2  C09  0.020
+ 30F  plan-2  SE2  0.020
+ 30F  plan-2  N    0.020
+ 30F  plan-2  H13  0.020
+"""
+
+old_30f_library = t23.old_library({'30F': cif_30f_old,
+  '30F_pH_low': cif_30f_ph_low_old})
+
 def make_model(pdb_str, edits=None, process=True):
   inp = iotbx.pdb.input(lines=pdb_str.split("\n"), source_info=None)
   model = mmtbx.model.manager(model_input=inp, log=null_out())
@@ -103,6 +340,7 @@ def entry(table, name):
   assert len(found) == 1, (name, len(found))
   return found[0]
 
+@old_30f_library
 def test_parent_table_30f():
   table = hd_exchange.h_parent_table(make_model(pdb_30f))
   assert len(table) == 4
@@ -118,6 +356,7 @@ def test_parent_table_30f():
   # Se-H at 1.444 A from the library
   assert entry(table, "H2").source[0][1:3] == ("covalent geometry", 1.444)
 
+@old_30f_library
 def test_edits_covalent_limit():
   # 9: without restraints an H is floating; an edits Se-H at 1.444 A is
   # covalent (limit 1.20 + 0.31 + 0.4 = 1.91 A)
@@ -169,6 +408,7 @@ def check_sym_op(model, h_name, parent_name):
     assert abs(d - distance_ideal) < 0.05, (sym_op, d, distance_ideal)
   return e
 
+@old_30f_library
 def test_symmetry():
   # 9: the only bond is to a symmetry mate (asu proxy), with the H as the i
   # and as the j endpoint; the wrong operator puts Se ~39.5 A away
@@ -423,6 +663,7 @@ def test_v2_names():
   c, r = candidates_of(make_model(pdb))
   assert pair_names(r.pairs) == [("1HB", "1DB"), ("HG", "DG")]
 
+@old_30f_library
 def test_pair_in_one_conformer():
   # 4: an H and a D of one site in compatible atom_groups (same altloc, or
   # one blank): pdb_interpretation restrains only one of them; the other is
@@ -602,6 +843,7 @@ END
   assert r.pairs == [] and len(r.problems) == 1
   assert any("names" in x for x in r.problems[0].reasons)
 
+@old_30f_library
 def test_ambiguous_is_unresolved():
   # 8b: a pair whose H has an ambiguous parent is unresolved, with the
   # restraints named, not an invalid pair
@@ -622,6 +864,7 @@ def test_ambiguous_is_unresolved():
   assert [names(u.atom_id) for u in c.unresolved] == ["HX"]
   assert c.unresolved[0].i_seq is not None
 
+@old_30f_library
 def test_symmetry_parent():
   # 8a (symmetry part): H and D both bonded to Se across the boundary
   pdb = pdb_30f_hx.replace(
@@ -641,6 +884,7 @@ def test_symmetry_parent():
   assert c.pairs == [] and len(c.different_parents) == 1
   assert [p.kind for p in r.problems] == ["different parents"]
 
+@old_30f_library
 def test_different_parents_5A():
   # 1: same-name H/D on different parents, 5 A apart: listed, not a pair
   pdb = pdb_30f_hx.replace(
@@ -1093,6 +1337,7 @@ def test_round_trip():
     assert values(find(h, "LYS", "DZ1"))[:2] == (0.55, 22.0)
     assert r.n_restored >= EXCHANGEABLE_PEP
 
+@old_30f_library
 def test_30f_split():
   # 8a: Se-H (1.444 A) is split and the output check accepts it
   model = make_model(pdb_30f)

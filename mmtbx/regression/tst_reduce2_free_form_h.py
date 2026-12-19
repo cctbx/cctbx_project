@@ -122,19 +122,208 @@ def test_sam_sah():
     assert abs(value - hnh) < 0.3, (resname, value)
     assert o.not_placed_rules['free_form'] == 0, o.not_placed_rules
 
+# DNE with its free-form H2 on N, for the tests of that path.
+# Source: github.com/phenix-project/geostd, d/data_DNE.cif at revision
+# 9003636d67
+cif_dne_old = """\
+# electronic Ligand Builder and Optimisation Workbench (eLBOW)
+#   - a module of PHENIX version dev-svn-
+#   - file written: Fri Jun 27 00:51:49 2025
+#   Inital geometry file: a 54 line input string
+#   Ligand name: D-norleucine
+#   Quantum optimisation: True
+#   Method: PBEh-3c
+#   Random seed: 3628800
+#   SMILES string: CCCC[C@@H](N)C(O)=O
+#
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ DNE  DNE  D-NORLEUCINE  D-peptide  20  8  .  2016-04-22  2026-06-15
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Removed OXT atom : 2026-11-26
+;
+
+data_comp_DNE
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ DNE  N    N  NH2   0  -0.786  -0.7724   1.8178   0.3220
+ DNE  CA   C  CH1   0  -0.210  -0.8370   0.3659   0.4307
+ DNE  C    C  C     0   0.381  -2.1479  -0.2807  -0.0911
+ DNE  O    O  O     0  -0.603  -2.8943   0.4259  -0.7981
+ DNE  CB   C  CH2   0  -0.412   0.3568  -0.2715  -0.2868
+ DNE  CG   C  CH2   0  -0.395   1.7188   0.1561   0.2425
+ DNE  CD   C  CH2   0  -0.417   2.8740  -0.5661  -0.4397
+ DNE  CE   C  CH3   0  -0.659   4.2347  -0.1240   0.0800
+ DNE  H    H  HNH2  0   0.319  -1.0362   2.0659  -0.6254
+ DNE  H2   H  HNH2  0   0.330  -1.5057   2.2177   0.8953
+ DNE  HA   H  HCH1  0   0.200  -0.7468   0.1144   1.4946
+ DNE  HB2  H  HCH2  0   0.210   0.2661  -1.3575  -0.2063
+ DNE  HB3  H  HCH2  0   0.198   0.2953  -0.0397  -1.3581
+ DNE  HG2  H  HCH2  0   0.205   1.8429   1.2348   0.1188
+ DNE  HG3  H  HCH2  0   0.196   1.7639  -0.0330   1.3214
+ DNE  HD2  H  HCH2  0   0.206   2.7610  -1.6457  -0.3000
+ DNE  HD3  H  HCH2  0   0.206   2.8205  -0.3946  -1.5194
+ DNE  HE1  H  HCH3  0   0.213   4.3881   0.9449  -0.0792
+ DNE  HE2  H  HCH3  0   0.214   4.3273  -0.3117   1.1514
+ DNE  HE3  H  HCH3  0   0.223   5.0482  -0.6524  -0.4186
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ DNE  N   CA   single  1.458  0.019  1.458
+ DNE  N   H    single  0.860  0.020  0.860
+ DNE  N   H2   single  0.890  0.020  1.040
+ DNE  CA  C    single  1.525  0.021  1.525
+ DNE  CA  CB   single  1.521  0.033  1.521
+ DNE  CA  HA   single  0.970  0.020  0.970
+ DNE  C   O    deloc   1.231  0.020  1.231
+ DNE  CB  CG   single  1.523  0.020  1.523
+ DNE  CB  HB2  single  0.970  0.020  1.090
+ DNE  CB  HB3  single  0.970  0.020  1.090
+ DNE  CG  CD   single  1.524  0.020  1.524
+ DNE  CG  HG2  single  0.970  0.020  1.090
+ DNE  CG  HG3  single  0.970  0.020  1.090
+ DNE  CD  CE   single  1.522  0.020  1.522
+ DNE  CD  HD2  single  0.970  0.020  1.090
+ DNE  CD  HD3  single  0.970  0.020  1.090
+ DNE  CE  HE1  single  0.970  0.020  1.090
+ DNE  CE  HE2  single  0.970  0.020  1.090
+ DNE  CE  HE3  single  0.970  0.020  1.090
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ DNE  H2   N   H    104.11  3.000
+ DNE  H2   N   CA   108.60  3.000
+ DNE  H    N   CA   114.00  3.000
+ DNE  HA   CA  CB   109.00  3.000
+ DNE  HA   CA  C    110.00  3.000
+ DNE  CB   CA  C    110.50  1.500
+ DNE  HA   CA  N    110.00  3.000
+ DNE  CB   CA  N    110.40  1.500
+ DNE  C    CA  N    111.00  2.800
+ DNE  O    C   CA   120.80  1.700
+ DNE  HB3  CB  HB2  106.08  3.000
+ DNE  HB3  CB  CG   109.27  3.000
+ DNE  HB2  CB  CG   109.13  3.000
+ DNE  HB3  CB  CA   109.00  3.000
+ DNE  HB2  CB  CA   108.32  3.000
+ DNE  CG   CB  CA   114.68  3.000
+ DNE  HG3  CG  HG2  106.08  3.000
+ DNE  HG3  CG  CD   109.13  3.000
+ DNE  HG2  CG  CD   109.34  3.000
+ DNE  HG3  CG  CB   109.30  3.000
+ DNE  HG2  CG  CB   109.84  3.000
+ DNE  CD   CG  CB   112.92  3.000
+ DNE  HD3  CD  HD2  105.98  3.000
+ DNE  HD3  CD  CE   109.57  3.000
+ DNE  HD2  CD  CE   109.58  3.000
+ DNE  HD3  CD  CG   109.29  3.000
+ DNE  HD2  CD  CG   109.40  3.000
+ DNE  CE   CD  CG   112.78  3.000
+ DNE  HE3  CE  HE2  107.58  3.000
+ DNE  HE3  CE  HE1  107.63  3.000
+ DNE  HE2  CE  HE1  107.44  3.000
+ DNE  HE3  CE  CD   111.71  3.000
+ DNE  HE2  CE  CD   111.16  3.000
+ DNE  HE1  CE  CD   111.11  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ DNE  Var_01  O    C   CA  N     14.67  30.0  3
+ DNE  Var_02  CG   CB  CA  N     59.13  30.0  3
+ DNE  Var_03  CD   CG  CB  CA   176.41  30.0  3
+ DNE  Var_04  CG   CB  CA  C   -173.33  30.0  3
+ DNE  Var_05  CB   CA  C   O   -109.93  30.0  2
+ DNE  Var_06  CE   CD  CG  CB   179.30  30.0  3
+ DNE  Var_07  HB2  CB  CA  N   -178.72  30.0  3
+ DNE  Var_08  HB3  CB  CA  N    -63.71  30.0  3
+ DNE  Var_09  HG2  CG  CB  CA   -61.26  30.0  3
+ DNE  Var_10  HG3  CG  CB  CA    54.73  30.0  3
+ DNE  Var_11  H    N   CA  C    -49.40  30.0  3
+ DNE  Var_12  H2   N   CA  C     62.70  30.0  3
+ DNE  Var_13  HA   CA  C   O    134.22  30.0  2
+ DNE  Var_14  HD2  CD  CG  CB   -58.47  30.0  3
+ DNE  Var_15  HD3  CD  CG  CB    57.17  30.0  3
+ DNE  Var_16  HE1  CE  CD  CG   -59.86  30.0  3
+ DNE  Var_17  HE2  CE  CD  CG    59.74  30.0  3
+ DNE  Var_18  HE3  CE  CD  CG   179.92  30.0  3
+
+loop_
+_chem_comp_chir.comp_id
+_chem_comp_chir.id
+_chem_comp_chir.atom_id_centre
+_chem_comp_chir.atom_id_1
+_chem_comp_chir.atom_id_2
+_chem_comp_chir.atom_id_3
+_chem_comp_chir.volume_sign
+ DNE  chir_01  CA  N  C  CB  negativ
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ DNE  plan-1  CA  0.020
+ DNE  plan-1  C   0.020
+ DNE  plan-1  O   0.020
+
+"""
+
 def test_dne_alone():
-  # DNE G 2 without HT7: no peptide bond, H and H2
+  # DNE G 2 without HT7: a free amino acid whose entry has no leaving atoms
+  # (GeoStd since 2026-12-18), NH3 whatever its number (before: H and H2,
+  # the free form of the entry)
   dne = '\n'.join(l for l in t23.pdb_str.splitlines() if 'HT7' not in l)
   o = place(dne + '\n')
   n, hs = n_h(o, 'DNE')
-  assert [a.name.strip() for a in hs] == ['H', 'H2'], [a.name for a in hs]
+  assert [a.name.strip() for a in hs] == ['H1', 'H2', 'H3'], [
+    a.name for a in hs]
   assert o.not_placed_rules['free_form'] == 0, o.not_placed_rules
 
 @t23.old_ht7_library
 def test_peptide_bond_and_chain_start():
   # HT7 G 3 after DNE G 2: a bond restraint N-C to DNE, HA2 left out and
-  # counted; DNE alone as residue 1 is a chain start without a next residue:
-  # ambiguous, its dictionary H and H2 kept (A57)
+  # counted; DNE alone as residue 1 is a free amino acid: NH3 (before: a
+  # chain start without a next residue, ambiguous, its dictionary H and H2
+  # kept, A57)
   o = place(t23.pdb_str)
   n, hs = n_h(o, 'HT7')
   assert [a.name.strip() for a in hs] == ['HN1'], [a.name for a in hs]
@@ -143,7 +332,8 @@ def test_peptide_bond_and_chain_start():
   start = '\n'.join(l for l in start.splitlines() if 'HT7' not in l) + '\n'
   o = place(start)
   n, hs = n_h(o, 'DNE')
-  assert [a.name.strip() for a in hs] == ['H', 'H2'], [a.name for a in hs]
+  assert [a.name.strip() for a in hs] == ['H1', 'H2', 'H3'], [
+    a.name for a in hs]
   assert o.not_placed_rules['free_form'] == 0, o.not_placed_rules
 
 def test_sam_chain_start():
@@ -216,12 +406,14 @@ def h_on_n(o, resname):
       if a.element.strip().upper() in ('H', 'D') and a.distance(n) < 1.3)
   return found
 
+@t23.old_ht7_library
 def test_metal_chain_start_one_conformer():
   # DNE peptide-bonded to HT7 (a terminus, A57), Cu in conformer A only:
   # chain-start placement makes N/A an NH3, of which the metal-bound amine
-  # conversion keeps H2, H3; N/B, not handled and without a peptide bond to
-  # its N, keeps both dictionary H (H, H2). Before, the whole residue counted
-  # as handled and N/B kept H only
+  # conversion keeps H2, H3; N/B is not handled: residue 2 with a next
+  # residue is no chain start under n_terminal_charge=residue_one, and it
+  # has the one H of its entry, as ALA there (with the entry's free form,
+  # until 2026-12-18: H, H2)
   o = place(dne_split_cu(ht7=True), metal_bound_amines_as_nh2=True)
   h = o.get_model().get_hierarchy()
   found = {}
@@ -230,7 +422,7 @@ def test_metal_chain_start_one_conformer():
     n = ag.get_atom('N')
     found[ag.altloc] = sorted(a.name.strip() for a in ag.atoms()
       if a.element.strip().upper() in ('H', 'D') and a.distance(n) < 1.3)
-  assert found['B'] == ['H', 'H2'], found
+  assert found['B'] == ['H'], found
   assert found['A'] == ['H2', 'H3'], found
   # the rule counts HT7's peptide-bonded N, in A and B, not DNE's
   assert o.not_placed_rules['free_form'] == 2, o.not_placed_rules
@@ -253,6 +445,10 @@ def test_metal_chain_start_one_conformer():
   o = place('\n'.join(sam) + '\nEND\n', metal_bound_amines_as_nh2=True)
   found = h_on_n(o, 'SAM')
   assert found == {'A': ['HN1', 'HN2'], 'B': ['HN1', 'HN2']}, found
+
+@t23.old_library({'HT7': t23.cif_ht7_old, 'DNE': cif_dne_old})
+def test_metal_chain_start_free_form():
+  # (an entry with its free-form H: DNE as until 2026-12-18, H and H2)
   # supplied chain start in one conformer (keep_existing_H): DNE (bonded to
   # HT7) with N, CA, C, O blank and the side chain in A and B, Cu blank; the
   # supplied H2 on N in A only stays, conformer B gets H, H2
@@ -295,4 +491,5 @@ if __name__ == '__main__':
   test_peptide_bond_and_chain_start()
   test_sam_chain_start()
   test_metal_chain_start_one_conformer()
+  test_metal_chain_start_free_form()
   print('OK')

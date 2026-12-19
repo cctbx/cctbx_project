@@ -558,11 +558,62 @@ def test_chain_start_unknown_names():
   assert ('  AMQ A 1: H1 H2 H3 on N (%s)' % detail in
     o.not_placed_text().splitlines()), o.not_placed_text()
 
+@t23.old_library({'HYP': t11.cif_hyp_old})
 def test_tertiary_amide():
+  # HYP with the H on N in its dictionary (GeoStd's has none since
+  # 2026-12-18)
   o = place(t11.pdb_str_004)
   check(o, 'tertiary_amide',
     [('', 'A', '10', '', 'HYP', '', 'H', 'N', 'tertiary_amide', '')],
     ['  HYP A 10: H on N'])
+
+# GLY - 6GL - GLY (6GL: GeoStd's ideal heavy atoms): the entry has no H on
+# its primary amine N (the leaving atoms removed, 2026-12-18)
+pdb_6gl_chain = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+ATOM      1  N   GLY A   1      17.234  14.988  21.319  1.00 20.00           N
+ATOM      2  CA  GLY A   1      16.423  15.942  20.499  1.00 20.00           C
+ATOM      3  C   GLY A   1      16.598  17.334  21.058  1.00 20.00           C
+ATOM      4  O   GLY A   1      16.439  17.551  22.282  1.00 20.00           O
+HETATM    5  PBN 6GL A   2      23.389  20.092  19.895  1.00 20.00           P
+HETATM    6  OP1 6GL A   2      22.996  19.040  18.889  1.00 20.00           O
+HETATM    7  OP2 6GL A   2      23.695  21.446  19.306  1.00 20.00           O
+HETATM    8  OD  6GL A   2      21.925  20.374  20.773  1.00 20.00           O
+HETATM    9  CD  6GL A   2      20.814  20.648  20.011  1.00 20.00           C
+HETATM   10  CG  6GL A   2      19.585  19.897  20.552  1.00 20.00           C
+HETATM   11  CB  6GL A   2      18.287  20.389  19.946  1.00 20.00           C
+HETATM   12  CA  6GL A   2      17.041  19.673  20.497  1.00 20.00           C
+HETATM   13  C   6GL A   2      15.765  20.435  20.030  1.00 20.00           C
+HETATM   14  O   6GL A   2      15.218  20.119  18.929  1.00 20.00           O
+HETATM   15  N   6GL A   2      16.961  18.252  20.186  1.00 20.00           N
+HETATM   16  OP3 6GL A   2      24.325  19.635  20.986  1.00 20.00           O
+ATOM     17  N   GLY A   3      15.170  21.167  20.934  1.00 20.00           N
+ATOM     18  CA  GLY A   3      14.006  21.992  20.643  1.00 20.00           C
+ATOM     19  C   GLY A   3      14.474  23.425  20.465  1.00 20.00           C
+ATOM     20  O   GLY A   3      15.234  23.955  21.287  1.00 20.00           O
+END
+"""
+
+def test_no_h_in_dictionary():
+  # a peptide entry whose N has one heavy neighbour and no H: in a chain the
+  # amide H cannot be placed (no restraints) and is listed; at a chain start
+  # the NH3 is built (terminal_nh3) and nothing is listed
+  o = place(pdb_6gl_chain)
+  assert n_h(o, '6GL') == [], n_h(o, '6GL')
+  check(o, 'no_h_in_dictionary',
+    [('', 'A', '2', '', '6GL', '', 'H', 'N', 'no_h_in_dictionary', '')],
+    ['  6GL A 2: H on N'])
+  start = '\n'.join(l for l in pdb_6gl_chain.splitlines()
+    if 'GLY A   1' not in l).replace('6GL A   2', '6GL A   1').replace(
+    'GLY A   3', 'GLY A   2')
+  o = place(start)
+  assert len(n_h(o, '6GL')) == 3, n_h(o, '6GL')
+  assert records(o, 'no_h_in_dictionary') == [], records(o)
+
+def test_tertiary_amide_library():
+  # the library as it is: no H on the N of HYP in a chain
+  o = place(t11.pdb_str_004)
+  assert n_h(o, 'HYP') == [], n_h(o, 'HYP')
 
 def test_link():
   o, _ = placed(t16.pdb_str_009)
@@ -864,6 +915,7 @@ def waters(n, with_h=()):
           -10. + (0.9 if name == 'H2' else 0.), 60.))
   return '\n'.join(lines) + '\n'
 
+@t23.old_ht7_library
 def test_rule_counts():
   # three waters, and the free-form H of HT7 on N (peptide bond to DNE):
   # counted, not listed; DNE's N has no peptide bond and keeps both H;
@@ -901,38 +953,49 @@ def n_h(o, resname):
 @t23.old_ht7_library
 def test_free_form():
   # the free-form H on N is removed only with a peptide bond (a bond
-  # restraint to a C of another residue). DNE alone (residue 2, not a chain
-  # start for n_terminal_charge=residue_one) keeps H and H2: no rule; HT7
-  # after DNE loses HA2: one rule; DNE alone at a chain start has no next
-  # residue (ambiguous, A57) and keeps H and H2; DNE 1 bonded to HT7 is a
-  # terminus: chain-start placement puts H1, H2, H3 on N
+  # restraint to a C of another residue). DNE alone is a free amino acid
+  # whose entry has no free form (GeoStd since 2026-12-18): NH3, whatever
+  # its number and under every n_terminal_charge but no_charge: no rule; HT7
+  # after DNE loses HA2: one rule; DNE 2 bonded to HT7 is no chain start
+  # under residue_one and has the one H of its entry; DNE 1 bonded to HT7 is
+  # a terminus: chain-start placement puts H1, H2, H3 on N
   o, _ = placed(dne())
   assert o.not_placed_rules['free_form'] == 0, o.not_placed_rules
   assert records(o) == [], records(o)
-  assert n_h(o, 'DNE') == ['H', 'H2'], n_h(o, 'DNE')
+  assert n_h(o, 'DNE') == ['H1', 'H2', 'H3'], n_h(o, 'DNE')
   # (the HT7 runs with the old library entry, t23.old_ht7_library: not from
   # placed(), whose results other tests share)
   o, _ = place_counted(t23.pdb_str)
   assert o.not_placed_rules['free_form'] == 1, o.not_placed_rules
-  assert n_h(o, 'DNE') == ['H', 'H2'] and n_h(o, 'HT7') == ['HN1'], (
+  assert n_h(o, 'DNE') == ['H'] and n_h(o, 'HT7') == ['HN1'], (
     n_h(o, 'DNE'), n_h(o, 'HT7'))
   for pdb_str, kw in ((dne(), {'n_terminal_charge': 'first_in_chain'}),
-      (dne('1'), {})):
+      (dne(), {'n_terminal_charge': 'all_chain_starts'}), (dne('1'), {})):
     o, _ = placed(pdb_str, **kw)
     assert o.not_placed_rules['free_form'] == 0, o.not_placed_rules
     assert records(o) == [], records(o)
-    assert n_h(o, 'DNE') == ['H', 'H2'], n_h(o, 'DNE')
+    assert n_h(o, 'DNE') == ['H1', 'H2', 'H3'], n_h(o, 'DNE')
+  # no_charge: no NH3; the one H of the entry, and the residue is listed
+  o, _ = placed(dne(), n_terminal_charge='no_charge')
+  assert n_h(o, 'DNE') == ['H'], n_h(o, 'DNE')
+  assert ('  N DNE G 2: free amino acid, n_terminal_charge=no_charge: no '
+    'terminal H added; N has only the one H of its dictionary'
+    in o.chain_start_kept_text().splitlines()), o.chain_start_kept_text()
   o, _ = place_counted(t23.pdb_str.replace('DNE G   2', 'DNE G   1'))
   assert n_h(o, 'DNE') == ['H1', 'H2', 'H3'], n_h(o, 'DNE')
 
+@t23.old_ht7_library
 def test_free_form_per_conformer():
   # DNE and HT7 in A and B: HT7's peptide-bonded N in A and B, two sites;
-  # DNE keeps H and H2 in both
+  # DNE (residue 2 with a next residue: no chain start under residue_one)
+  # has the one H of its entry in both
   o = place(split_ab(t23.pdb_str))
   assert o.not_placed_rules['free_form'] == 2, o.not_placed_rules
-  assert n_h(o, 'DNE') == ['H', 'H', 'H2', 'H2'], n_h(o, 'DNE')
-  # DNE with a blank N and the rest in A and B (no peptide bond: H and H2 in
-  # A and B); HT7 whole (its own blank N next to split HT7 atoms names the H
+  assert n_h(o, 'DNE') == ['H', 'H'], n_h(o, 'DNE')
+  # DNE alone in A and B: a free amino acid, NH3 in each conformer
+  o = place(split_ab(dne()))
+  assert n_h(o, 'DNE') == ['H1', 'H1', 'H2', 'H2', 'H3', 'H3'], n_h(o, 'DNE')
+  # DNE with a blank N and the rest in A and B; HT7 whole (its own blank N next to split HT7 atoms names the H
   # differently, left as it is): one site
   o = place(split_ab(t23.pdb_str,
     lambda l: l[17:20] == 'HT7' or l[12:16] == ' N  '))
@@ -977,6 +1040,8 @@ if (__name__ == "__main__"):
   test_unknown_atoms_supplied()
   test_chain_start_unknown_names()
   test_tertiary_amide()
+  test_tertiary_amide_library()
+  test_no_h_in_dictionary()
   test_link()
   test_esterified_o()
   test_link_angle()
