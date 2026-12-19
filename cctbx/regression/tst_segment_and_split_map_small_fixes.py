@@ -761,68 +761,56 @@ def tst_record_b_iso():
     assert (map_and_b.starting_b_iso, map_and_b.final_b_iso) == expected, (
       start, final, map_and_b.starting_b_iso, map_and_b.final_b_iso)
 
-def tst_fraction_complete_not_used():
-  """fraction_complete is accepted but not used: auto-sharpening says so
-  when it is set, given directly or through sharpening_info, once also with
-  local sharpening or iterate, and is silent when it is not set."""
+def tst_fraction_complete_removed():
+  """The option fraction_complete of auto-sharpening, which was accepted and
+  not used, is removed: auto_sharpen_map_or_map_coeffs refuses it and
+  sharpening_info does not have it. Its parameter is deprecated: a command
+  line that sets it still runs auto_sharpen and is read by
+  segment_and_split_map, each giving a deprecation warning, and the
+  parameter listing with the default value does not show it."""
+  import warnings
+  from libtbx.phil import PhilDeprecationWarning
   import cctbx.maptbx.segment_and_split_map as ssm
-  mm, _ = get_sharpening_test_map()
-  note = "fraction_complete is not used"
-  params = ssm.master_phil.extract()
-  params.crystal_info.resolution = 3.
-  params.map_modification.fraction_complete = 0.5
-  def info_from_params():
-    si = ssm.sharpening_info(n_real = mm.map_data().all())
-    si.update_with_params(params = params,
-      crystal_symmetry = mm.crystal_symmetry())
-    return si
-  si = info_from_params()
-  assert si.fraction_complete == 0.5
-  si_zero = info_from_params()
-  si_zero.fraction_complete = 0
-  for fraction_complete, local_si, expected in ((None, None, False),
-      (0.5, None, True), (None, si, True), (0, None, True),
-      (None, si_zero, True)):
-    f = StringIO()
-    ssm.auto_sharpen_map_or_map_coeffs(si = local_si, resolution = 3.,
-      crystal_symmetry = mm.crystal_symmetry(), map = mm.map_data(),
-      auto_sharpen = False, fraction_complete = fraction_complete, out = f)
-    assert (note in f.getvalue()) == expected, (fraction_complete,
-      local_si is not None, f.getvalue()[:200])
-  # with local sharpening (overall sharpening first, then one run per box,
-  # each a call of auto_sharpen_map_or_map_coeffs) the note is printed once
-  params.map_modification.local_sharpening = True
-  si = info_from_params()
-  si.local_sharpening = True
-  si.auto_sharpen = True
-  si.overall_before_local = True
-  si.n_bins = 10
-  f = StringIO()
-  # The solvent fraction of each box is given here: finding it needs phenix
-  # (without it the routine used instead stops for a box that does not
-  # start at the origin of the map), and the note does not depend on it
-  get_iterated_solvent_fraction = ssm.get_iterated_solvent_fraction
-  ssm.get_iterated_solvent_fraction = lambda **kw: 0.5
+  from cctbx.maptbx import auto_sharpen
+  error = ""
   try:
-    ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
-      auto_sharpen_methods = ["b_iso"], out = f)
-  finally:
-    ssm.get_iterated_solvent_fraction = get_iterated_solvent_fraction
-  assert "Getting local sharpening for box" in f.getvalue()
-  assert "Local solvent fraction:    0.50" in f.getvalue()
-  assert f.getvalue().count(note) == 1, f.getvalue().count(note)
-  # with iterate (overall sharpening first, then the final sharpening) the
-  # note is printed once
-  params.map_modification.local_sharpening = False
-  si = info_from_params()
-  si.auto_sharpen = True
-  si.iterate = True
-  si.n_bins = 10
-  f = StringIO()
-  ssm.auto_sharpen_map_or_map_coeffs(si = si, map = mm.map_data(),
-    auto_sharpen_methods = ["b_iso"], out = f)
-  assert "Sharpening map overall before carrying out final" in f.getvalue()
-  assert f.getvalue().count(note) == 1, f.getvalue().count(note)
+    ssm.auto_sharpen_map_or_map_coeffs(fraction_complete = 0.5)
+  except TypeError as e: # the keyword is refused before the function runs
+    error = str(e)
+  except AssertionError: # the function ran (and stopped: no resolution)
+    pass
+  assert "fraction_complete" in error, (
+    "auto_sharpen_map_or_map_coeffs takes fraction_complete", error)
+  mm, _ = get_sharpening_test_map()
+  def run_auto_sharpen(args, log):
+    return auto_sharpen.run(args = args + ["resolution = 3",
+      "auto_sharpen_methods = no_sharpening"], map_data = mm.map_data(),
+      crystal_symmetry = mm.crystal_symmetry(), write_output_files = False,
+      return_map_data_only = True, out = log)
+  for args in ([], ["fraction_complete = 0.5"]):
+    for name, get in (
+        ("auto_sharpen", lambda log: run_auto_sharpen(args, log)),
+        ("segment_and_split_map", lambda log: ssm.get_params(args,
+          return_params_only = True, out = log))):
+      log = StringIO()
+      with warnings.catch_warnings(record = True) as caught:
+        warnings.simplefilter("always")
+        result = get(log)
+      messages = [str(w.message) for w in caught
+        if issubclass(w.category, PhilDeprecationWarning)]
+      expected = ["map_modification.fraction_complete is deprecated - "
+        "not recommended for use."] if args else []
+      assert messages == expected, (name, args, messages)
+      assert "not recognised" not in log.getvalue(), (name, args,
+        log.getvalue())
+      if not args: # not in the parameter listing auto_sharpen prints
+        assert "fraction_complete" not in log.getvalue(), (name,
+          log.getvalue())
+      if name == "segment_and_split_map": # params of a sharpening_info
+        si = ssm.sharpening_info()
+        si.update_with_params(params = result,
+          crystal_symmetry = mm.crystal_symmetry())
+        assert not hasattr(si, "fraction_complete"), args
 
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
@@ -831,7 +819,7 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
-  tst_fraction_complete_not_used]
+  tst_fraction_complete_removed]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

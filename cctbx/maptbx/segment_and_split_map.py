@@ -533,9 +533,11 @@ master_phil = iotbx.phil.parse("""
 
      fraction_complete = None
        .type = float
-       .short_caption = Completeness model (not used)
-       .help = Not used: the value is ignored, and auto-sharpening prints \
-             a note saying so when it is set.
+       .short_caption = Completeness model (deprecated)
+       .help = Deprecated: has no effect. Still read, so that command \
+             lines and parameter files that set it run. A value other \
+             than None gives a deprecation warning.
+       .deprecated = True
 
      regions_to_keep = None
        .type = int
@@ -1971,7 +1973,6 @@ class sharpening_info:
       rmsd_resolution_factor = None,
       k_sol = None,
       b_sol = None,
-      fraction_complete = None,
       wrapping = None,
       sharpening_target = None,
       residual_target = None,
@@ -2180,7 +2181,6 @@ class sharpening_info:
       self.rmsd_resolution_factor = params.map_modification.rmsd_resolution_factor
       self.k_sol = params.map_modification.k_sol
       self.b_sol = params.map_modification.b_sol
-      self.fraction_complete = params.map_modification.fraction_complete
       self.resolution = params.crystal_info.resolution  # changed from d_cut
       #  NOTE:
       #  resolution = X-ray resolution or nominal resolution of cryoEM map
@@ -9804,7 +9804,6 @@ def set_up_si(var_dict = None, crystal_symmetry = None,
        'rmsd_resolution_factor',
        'k_sol',
        'b_sol',
-       'fraction_complete',
        'nproc',
        'multiprocessing',
        'queue_run_command',
@@ -10696,7 +10695,6 @@ def run_local_sharpening(si = None,
     print(80*"*", file = out)
     print("\nSharpening map overall before carrying out local sharpening\n", file = out)
     overall_si = deepcopy(si)
-    overall_si.fraction_complete = None  # the caller printed the note
     overall_si.local_sharpening = False  # don't local sharpen
     overall_si = auto_sharpen_map_or_map_coeffs(si = overall_si,
           auto_sharpen_methods = auto_sharpen_methods,
@@ -10768,7 +10766,6 @@ def run_local_sharpening(si = None,
     else:
 
       local_si = deepcopy(si)
-      local_si.fraction_complete = None  # the caller printed the note
       local_si.local_sharpening = False  # don't do it again
       local_si.box_size = get_box_size(lower_bound = lb, upper_bound = ub)
       local_si.box_center = center_cart
@@ -10879,7 +10876,6 @@ def auto_sharpen_map_or_map_coeffs(
         rmsd_resolution_factor = None,
         k_sol = None,
         b_sol = None,
-        fraction_complete = None,
         n_real = None,
         solvent_content = None,
         molecular_mass = None,
@@ -10983,11 +10979,6 @@ def auto_sharpen_map_or_map_coeffs(
     if auto_sharpen is None:
       auto_sharpen = True
 
-    if fraction_complete is not None or (
-        si and si.fraction_complete is not None):
-      print("Note: fraction_complete is not used; its value is ignored",
-        file = out)
-
     if map_coeffs and not resolution:
        resolution = map_coeffs.d_min()
     if map_coeffs and not crystal_symmetry:
@@ -11072,7 +11063,6 @@ def auto_sharpen_map_or_map_coeffs(
       print(80*"*", file = out)
       print("\nSharpening map overall before carrying out final sharpening\n", file = out)
       overall_si = deepcopy(si)
-      overall_si.fraction_complete = None  # the caller printed the note
       overall_si.local_sharpening = False  # don't local sharpen
       overall_si = auto_sharpen_map_or_map_coeffs(si = overall_si,
             auto_sharpen_methods = auto_sharpen_methods,
