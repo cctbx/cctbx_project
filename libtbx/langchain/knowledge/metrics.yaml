@@ -607,7 +607,9 @@ best_files_scoring:
   # ---------------------------------------------------------------------------
   # Data MTZ files contain measured structure factors (Fobs, R-free flags).
   # These are used for REFINEMENT - programs like phenix.refine, phenix.phaser.
-  # Special rule: first MTZ with R-free flags locks forever for consistency.
+  # Special rule: first MTZ with R-free flags locks for consistency (the
+  # lock moves only to the data a program wrote in place of its input
+  # with the model in use: AgentSession._adopt_rewritten_data).
 
   data_mtz:
     stage_scores:
@@ -623,7 +625,8 @@ best_files_scoring:
         formula: boolean
 
     special_rules:
-      # Once a data_mtz with R-free flags is found, it locks and cannot be replaced
+      # Once a data_mtz with R-free flags is found, it locks and is not
+      # replaced by scoring (see the special rule above)
       lock_on_rfree: true
 
   # ---------------------------------------------------------------------------

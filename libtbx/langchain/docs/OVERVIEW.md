@@ -1207,8 +1207,12 @@ xray:
             - not_done: predict_full  # Don't re-run after full workflow completes
         - program: phenix.phaser
           conditions:
-            - has: search_model
-            - not_done: phaser  # MR should only run once
+            - has: model_for_mr
+            - not_done: mr  # MR should only run once
+        - program: phenix.voyager.picard   # one of the two is kept
+          conditions:                      # (agent/mr_routing.py)
+            - has: model_for_mr
+            - not_done: mr
         - program: phenix.autosol
           conditions:
             - has: sequence
@@ -1293,7 +1297,9 @@ Programs can specify `not_done: <flag>` to prevent re-runs:
 | `predict_full` | predict_and_build (X-ray) | Full workflow (prediction+MR+building) completed |
 | `predict` | predict_and_build (cryo-EM) | Any prediction completed |
 | `process_predicted_model` | process_predicted_model | Model processed for MR |
-| `phaser` | phaser | Molecular replacement completed |
+| `phaser` | phaser | Molecular replacement with Phaser completed |
+| `picard` | voyager.picard | Molecular replacement with picard completed |
+| `mr` | phaser or voyager.picard | Either of the two (`not_done: mr` in workflows.yaml; not a stored flag) |
 | `dock` | dock_in_map | Model docked in map |
 | `autobuild` | autobuild | Model building completed |
 | `autobuild_denmod` | autobuild_denmod | Density modification completed |
@@ -1310,9 +1316,9 @@ Each program's `done_tracking` block defines its workflow done flag and tracking
 
 - **`strategy: "set_flag"`** (default) — sets a boolean done flag on success. Most programs use this.
 - **`strategy: "run_once"`** — sets the done flag AND filters the program from the valid list after first successful run. Used by `phenix.xtriage`, `phenix.mtriage`, and `phenix.map_symmetry`.
-- **`strategy: "count"`** — sets the done flag AND increments a counter (e.g., `refine_count`). Used by `phenix.refine`, `phenix.real_space_refine`, and `phenix.phaser`.
+- **`strategy: "count"`** — sets the done flag AND increments a counter (e.g., `refine_count`). Used by `phenix.refine`, `phenix.real_space_refine`, `phenix.phaser`, and `phenix.voyager.picard`.
 
-All detection is driven by `history_detection.markers` (substring matching). Programs like `phenix.refine` use `exclude_markers: ["real_space"]` to prevent false matches with `phenix.real_space_refine`. The only program requiring Python-only tracking is `phenix.predict_and_build`, which cascades flags across programs.
+Detection is driven by `history_detection.markers` (substring matching in the program name and the command of a successful cycle), and for the two MR programs also by `program_markers` and `exclude_program_markers`, which are matched only against the program a command runs (the first word of the command, without its folder), so that a file or folder named after the other program does not count. Programs like `phenix.refine` use `exclude_markers: ["real_space"]` to prevent false matches with `phenix.real_space_refine`. The only program requiring Python-only tracking is `phenix.predict_and_build`, which cascades flags across programs.
 
 **Programs that run multiple times** (intentionally):
 - `phenix.refine` / `phenix.real_space_refine` - Iterative refinement

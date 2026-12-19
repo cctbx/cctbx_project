@@ -1,4 +1,520 @@
-# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2
+# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2 / v122
+
+## Version 122 (molecular replacement with Voyager picard; protocol 11)
+
+### Summary
+
+The agent's molecular-replacement program is now
+`phenix.voyager.picard` (phasertng Voyager) for clients that can run
+it, and `phenix.phaser` otherwise.  Picard searches for every copy and
+component itself, handles tNCS and space-group alternatives, and
+screens its own solutions.
+
+The phenix half of the change is needed for this to take effect: the
+client declares the capability, and the server's request handler
+(phenix `phenix_ai/run_ai_agent.py`) hands the field on.  It is merged after this change; until then every
+client gets Phaser and one sequence file, as before.
+
+### Routing (server)
+
+- Protocol 11 has `client_capabilities` (list of str, default `[]`).
+  A client that stages and reads picard declares `"voyager_mr"`.  The
+  protocol version cannot gate this: a client may be newer than the
+  server's protocol and still lack the code.
+- `agent/mr_routing.py` keeps at most one of picard and Phaser in every
+  program list (a list with neither stays as it is).  It is applied at the end of PERCEIVE (after workflow,
+  directive, explicit-program and plan-stage injection), to a
+  directive's `after_program`, and again in BUILD on the chosen
+  program.  Phaser is kept when the client lacks the capability, when
+  the user asks for Phaser (the explicit program, which the client
+  sets, or `prefer_programs` that names Phaser and not picard) or the
+  directives skip picard, or when `routing_enabled` in picard's
+  `programs.yaml` entry (the rollback switch) is false or missing.  A
+  setting given only for Phaser (one picard does not take) also asks
+  for Phaser, unless picard is the explicit program or is in
+  `prefer_programs` without Phaser: then picard runs and settings it
+  does not take are left out of its command (`strict_strategy_flags`).
+  A `prefer_programs` that names both is no choice (see "Choice between
+  the MR programs" below).  The server reads no advice text for this
+  choice: it comes from the client's explicit program and from the
+  directives.
+- Old clients send no capabilities and get Phaser, as before.  The
+  advice heuristics of the workflow engine and the plan generator, and
+  the rule-based directive extraction, are unchanged for every client:
+  they have no rule for picard (see "Choice between the MR programs").
+  The validation of directives maps "picard", "voyager.picard" and
+  "phasertng.picard" to phenix.voyager.picard, grounds an LLM's picard
+  directive in the words "picard", "voyager" and "phasertng", and drops
+  settings given under picard's name, as before (see "picard in
+  directives").
+  picard's `user_advice_keywords` (Phaser's except "phaser", plus "picard" and
+  "voyager") let the rules selector narrow to picard when it is the
+  routed MR program.
+- picard's data file goes with its model.  The output
+  `picard_*_data.mtz` is marked `replaces_input_data` in `programs.yaml`:
+  when the model a picard cycle wrote becomes the model in use (chosen
+  in that cycle; the data file is the one written with it,
+  `model_pattern`), that file
+  becomes the best `data_mtz` and an R-free lock moves to it
+  (`AgentSession._adopt_rewritten_data`, when a cycle is recorded and when the
+  best files are rebuilt from saved cycles;
+  `BestFilesTracker.adopt_rewritten_data`), so that the next step
+  does not get picard's model with data in another space group.  The
+  command builder's rule (`_keep_rewritten_data_with_model`) holds for
+  the model in a slot of any name (AutoSol's `partial_model` in MR-SAD).
+- A sequence file that a list slot cannot take (a path with a character
+  other than letters, digits and `_ . / \ : -`, such as a space, a
+  quote, "+", "(", "," or "="; on a POSIX server also a ":" or a "\"
+  before the file's name, and, for a file whose extension the graph's
+  validation does not know (`.dat`), a folder named like a model or
+  data file, which that validation then reads as the file;
+  `command_builder.read_whole_from_command`)
+  is named in the response's warnings, which the client
+  prints (`command_builder.left_out_notes`,
+  `graph_nodes._with_builder_notes`).  The file chosen first is passed
+  as before.
+- phasertng reads every merged intensity array of an MTZ file, whatever
+  labels are named.  The client therefore gives picard a file with only
+  the array the labels select and the R-free flags when the data file
+  holds more than one observation array (phenix
+  `picard_support`, `voyager_mr.stage_selected_data`), and writes
+  `picard_*_data.mtz` with the columns of that array's crystal when
+  the file holds data of more than one crystal.  A file in which the
+  columns needed share a label is passed on whole, with a note.
+  In the file for picard, a dataset holding only the indices and flags
+  of that crystal gets the selected array's wavelength (phasertng reads
+  the wavelength of the crystal's first dataset); a file with one
+  observation array, with or without labels, is staged for this too
+  when the two wavelengths differ by more than
+  `voyager_mr.wavelength_tolerance`.  A `picard_<cycle>_data.mtz` left
+  by an earlier run with the same cycle number is moved aside before
+  picard runs; one that is the run's own data file stays, and is moved
+  aside only when picard writes its data file of that name.
+  Known limit: in that last case (a run given a file named
+  `picard_<cycle>_data.mtz` of its own cycle number, which a user has
+  to pass by hand) the session still knows the earlier data under that
+  name, so an earlier model that stays the best one is then paired with
+  the new file; the earlier data are in `picard_<cycle>_data.mtz.old_<n>`.
+- The done flags of picard are set by the program that ran
+  (`history_detection.program_markers`, `workflow_state._program_identity`),
+  not by a command that names a file in a folder called after picard;
+  Phaser's exclusion of picard runs is read the same way
+  (`exclude_program_markers`).
+- When a picard cycle is removed (`session_tools.remove_last_cycles`,
+  and `AgentSession.cleanup_failed_cycles`, which the client calls when
+  it starts and which removes every cycle without a successful result,
+  failed or unfinished), the
+  R-free lock goes back to the file it replaced (`rfree_mtz_replaced`
+  in the cycle record); the start-up cleanup then also rebuilds the
+  best files, for every client, after any restart that removes a
+  cycle.  When a later cycle is
+  removed and the picard cycle stays, the best files saved by the
+  removal (`session_tools.rebuild_best_files`) keep picard's data with
+  picard's model when both are among the recorded output files of the
+  picard cycle.  Known limit, as before: that rebuild does not look on
+  disk for output files that were not recorded (a run interrupted before
+  its result was saved), which a session load does; the next load, at
+  the start of the next run, sets the best files right.
+- PERCEIVE's choice of the best files again by name (made when the best
+  model given is a Phaser output and a refined model is among the
+  files) is not made for a picard model: the best files the session
+  gives stand.  (For a picard model it replaced the model, and the data
+  picard wrote, by an earlier refined model among the files and the
+  original data.)
+- The older file selector of `template_builder.py` (deprecated; each
+  file on its own score) gives picard's model no score for its name, as
+  on master: with one it took picard's model with the data of an
+  earlier refinement.  The file is still read there as an MR output.
+- The command for picard's model has the data file picard wrote with it
+  (`command_builder._keep_rewritten_data_with_model`): when the model
+  chosen for a command is the session's best model and the session's
+  best data are the file written with it, a data slot holding another
+  file of a category picard's file is in gets that file.  Before, a user's data file named
+  `<name>_data.mtz` (same category as picard's file, and first in it)
+  went with picard's model in the next refinement; the two differ when
+  picard chose another space group.  Left as chosen: the
+  map-coefficient slot of map_correlations (`holds_map_coefficients` in
+  `programs.yaml`), a file of no category of picard's file, a data file the user named, a file of a category the
+  program ranks ahead (AutoBuild's phased data), a slot picard's file is
+  excluded from by the program or by the user.  The rule uses
+  the session's best files; a request without them is as before.
+  An R-free lock is applied after the rule, as before: a locked flag
+  file still takes the place of data without confirmed flags.
+- Once no client without the phenix half of this change is served,
+  the `voyager_mr` gate can be removed (follow-up).
+
+### Knowledge
+
+- `programs.yaml`: new `phenix.voyager.picard` entry (done flag
+  `picard_done`, count `picard_count`, outputs `picard_*.pdb` and
+  `picard_*_data.mtz`, metrics `tfz` = z-score of the selected
+  solution, `picard_llg`, `picard_r_factor`, `space_group`;
+  `phasertng.macxref.macrocycle=off`: picard's final refinement step
+  runs but refines no atoms (it still refines sigma-A against picard's
+  own test set, which does not change the model);
+  `use_xref=False` would stop picard exporting any solution).
+- `workflows.yaml`: picard is offered beside Phaser in obtain_model and
+  molecular_replacement; both use the new `not_done: mr` condition
+  (`mr_done` = phaser_done or picard_done), so a second MR program is
+  never offered after the first succeeded.
+- `file_categories.yaml`: `phaser_output` (name kept) also holds
+  picard's model `picard_<cycle>.<n>.pdb`.
+- `plan_templates.yaml`: picard in both MR stages; the thinking agent
+  reads picard's z-score as the stage's `tfz` (its LLG is on another
+  scale and is not read as `llg`).
+- Every check that asked "did Phaser place the model" now asks "did MR
+  place the model" (`_mr_done`, history `picard_done`, best-model and
+  session name checks).  The autobuild phase prerequisite is unchanged:
+  picard's placement counts through `has_placed_model_from_history`.
+
+### Client (phenix)
+
+`phenix/phenix_ai/picard_support.py`, called from `ai_agent.py` (CLI
+and GUI runs alike):
+
+- stages the inputs in a new folder: every model as a PDB copy with a
+  plain name (CIF converted), and all sequence files merged into one;
+- drops a model only when the kept models cover enough of each of its
+  chains (`region_coverage`; processed models and larger models
+  first), so a complex
+  is never replaced by one of its parts;
+- gives each run a new database folder;
+- decides solved / no solution / failed.  picard exits 0 when it fails,
+  so failed is: the process was killed or crashed, a non-zero Exit
+  Code, an internal-error message ("An error occurred on line"), no
+  final "Finish:" line, or a best.1 model without atoms or without
+  readable cards.  A staging error is a failed step, and picard is not
+  run;
+- after Exit Code 66 retries once, with one composition file holding
+  every model's chains, in a new database;
+- only after all checks pass, copies the solution to
+  `picard_<cycle>.1.pdb` and relabels the data when picard's space
+  group has the same point group and cell (otherwise the step fails);
+- keeps picard's database and staged inputs out of tracked files
+  (output scan, log parser, session rediscovery).
+
+No solution is a failed step.
+
+### MR done state, skips and settings
+
+- After any successful MR (picard or Phaser), PERCEIVE removes both MR
+  programs, also after an explicit-program or plan injection, for a
+  client that declares `voyager_mr`, also with the routing off (the
+  rollback switch does not bring a second MR back); for any other
+  client the done state is handled as before.  For such a client a
+  stop after either MR program is met from the history once MR has
+  succeeded, with no routing call (also with the routing off or
+  failing).
+- Skipping picard leaves Phaser available.  Skipping Phaser
+  (`skip_programs`) skips MR, as before this version, unless the
+  client runs picard and picard is the explicit program or is in
+  `prefer_programs` without Phaser (`mr_routing.phaser_skip_ends_mr`).
+  So "do not use Phaser" on its own runs no MR.  Skipping both skips
+  MR.
+- For a client that cannot run picard, or with the routing off
+  (`mr_routing.picard_eligible` false), picard is no program, as
+  before picard: it is removed from the programs offered and nothing
+  is put in its place; directives naming picard (`after_program`,
+  `start_with_program`, `prefer_programs`, `skip_programs`) are
+  taken out (`mr_routing.directives_without_picard`), as
+  `validate_directives` dropped an unknown program before, except
+  `start_with_program`, which it kept (a command for picard then
+  failed to build; now the run goes on without it); an LLM choice of
+  picard is handled as any program not offered (the first program
+  offered runs, with the strategy and files the LLM gave); BUILD given
+  picard builds no command.
+- For a client that can run picard, where the routing puts one MR
+  program in the other's place, the kept one is not put there when it
+  is skipped (`mr_routing.skipped`).  Once MR has succeeded, PERCEIVE
+  removes both MR programs first, apart from the routing, so that a
+  routing failure cannot bring one back; a stop after either MR
+  program is then met without a routing call.  An LLM choice of the
+  MR program that is not offered becomes the one that is (PLAN).  In
+  BUILD, when the chosen MR program would be swapped for the other:
+  if the other is skipped, the run stops (STOP); if it is not
+  offered, the chosen one runs when it is offered, and otherwise no
+  command is built (a validation error).  An empty list of programs
+  offers nothing.  A strategy or files the LLM gave for picard are not
+  passed on when another kind of program runs in its place.
+- When the routing itself fails, PERCEIVE removes picard and puts
+  nothing in its place; BUILD runs a program offered as chosen, and
+  gives Phaser for picard not offered, unless a list of programs
+  exists and lacks Phaser (then no command).
+- Known limit: picard's model slot leaves out refined, built and placed
+  models (`input_priorities` in programs.yaml), which Phaser takes.
+  With a client that runs picard, MR-SAD or "test MR" given only such a
+  model builds no MR command, where Phaser ran before.  With Phaser
+  as the explicit program or preferred, Phaser runs with the model.
+- A plan stage's strategy is given to every program of the stage but
+  picard (`StructurePlan.to_directives`): picard takes the settings
+  given for Phaser that it can, a plan's and the user's alike, and the
+  user's replace the plan's of the same name in the merge, as before.
+- A Phaser setting named `labels` is read as picard's `obs_labels`
+  (`phaser_setting_aliases` in picard's programs.yaml entry,
+  `mr_routing.picard_setting_name`).  The directive extraction writes
+  the user's data labels under that name; they kept Phaser and reached
+  no MR command.  picard now runs and gets them as
+  `phasertng.labin.labels`, one argument: labels written as a list or
+  with spaces are joined by commas, and a value with anything that is
+  not a label (`label_settings` in the same entry) is left out.  A
+  value given as `obs_labels` is passed as it is, as before.
+- `mr` is one of picard's `user_advice_keywords`, as it is one of
+  Phaser's, so "test MR" with a refined model and a search model offers
+  picard as it offers Phaser.
+- Observation labels reach picard as `phasertng.labin.labels` (auto-fill
+  on a multi-array MTZ prefers intensities).  `strict_strategy_flags`:
+  copies, resolution and other short names are not passed; picard finds
+  the copies itself.
+- AutoBuild's `map_file` is filled, by the automatic choice, only from
+  map coefficients or phased data, or from the best files' map
+  coefficients the client gives, as before (for a file named by the
+  LLM or by an error recovery, see the `map_file` entry below).  After picard (no
+  phased MTZ) it is left out; after phenix.refine it is now the
+  map-coefficient file instead of the refinement's data copy.
+
+### Phaser results, settings and model selection
+
+- A Phaser run whose files or folder are named "picard" counts as
+  Phaser's (Phaser's history exclusion names only picard's program).
+- A user's Phaser settings (directive `program_settings`) reach picard
+  when picard has a strategy flag for them (labels, nproc); any other
+  Phaser setting keeps Phaser (`mr_routing.picard_carries()`: picard's
+  strategy flags in `programs.yaml`).
+- A "stop after MR" directive is satisfied by either MR program's
+  successful run (a session resumed with other routing).
+- AutoBuild's `map_file`: `only_listed_categories` also applies to a
+  file the LLM or an error recovery names, for a client that declares
+  `voyager_mr` (`only_listed_with_capability`); for any other client
+  such a file is passed as before.  For such a client the slot's
+  best-file fallback likewise leaves out a best file that is in a
+  category, none of them listed.  Known limit: for a client that
+  declares it, a map file named by the LLM is passed only when its name,
+  or (where the file can be read) its phase columns, put it in one of
+  the slot's categories.
+- Model selection: a model is dropped only when the kept models cover
+  enough of each of its chains (`region_coverage`, default 90 %).
+
+### picard in directives
+
+- `phenix.voyager.picard` is a valid program name in directives, so
+  skip_programs, prefer_programs and after_program from the LLM's
+  directive extraction keep it (the rule-based extraction has no rule
+  for picard: see "Choice between the MR programs").  picard has no
+  settings of its own in directives: it takes those given for Phaser
+  that it can (`mr_routing.phaser_settings_for_picard`).  Settings
+  given under picard's name are dropped when directives are validated,
+  as before this version (picard was no program then); they are not
+  read by the command builder and bring no program into the workflow.
+  Known limit: a setting only picard has cannot be given in directives.
+  A stop after picard
+  (`after_program`) with later work asked for is cleared, as for Phaser.
+- The client reads an explicit request for phenix.phaser from the
+  user's own advice (phenix `ai_agent._detect_explicit_program_request`):
+  the name in the LLM's rewrite alone, or rejected, or beside picard,
+  is no request.
+
+### Choice between the MR programs: plans and chosen files
+
+- `prefer_programs` that names both MR programs is no choice between
+  them.  A plan's MR stage lists both, and the client merges the list
+  into the directives in expert mode; a request for Phaser (as the
+  explicit program, or as a Phaser setting picard does not take, under
+  Phaser's name or, where Phaser is given it, under "default":
+  `component_copies`, `output_root`, and `copies`, as a stated number
+  of copies in the asymmetric unit is written,
+  `default_settings_for_phaser` in `programs.yaml`) is
+  still read.
+- The server reads no advice text for the choice.  The rule-based
+  reading of advice (`extract_directives_simple`, `intent_classifier`)
+  and the advice heuristics of `workflow_engine` and `plan_generator`
+  are as before this version: they have no rule for picard.  "Use
+  Phaser" or "run phenix.phaser" is extracted, by the rules and by the
+  LLM, as a stop after Phaser or a start with it, which also stands for
+  "run molecular replacement": the routing reads no choice from it and
+  moves the stop to the MR program that runs.  The choice of Phaser
+  comes from the client: the phenix client adds a skip of picard to
+  the directives it sends when the user's own advice names Phaser and
+  not picard, with no word against it (phenix
+  `ai_agent._with_phaser_named_by_user`), so such a run uses Phaser as
+  it did before this version.  Known limits, for a client that runs
+  picard: "skip picard" written as plain advice sets no directive
+  without an LLM, so picard runs; "run picard, then refine" with a
+  model is read as it was, as a placed model; "stop after picard" sets
+  no stop without an LLM; another client that declares `voyager_mr`
+  but sends no skip of picard gets picard for "use Phaser".  Further known limits: when an R-free
+  lock exists and picard is run on another data file without R-free
+  flags, the lock moves to picard's file and phenix.refine stops with
+  "No array of R-free flags found" (no test set is replaced); a Phaser
+  the LLM puts in `prefer_programs` from a README is honoured; a
+  mention of Phaser that asks for nothing ("Phaser failed last time",
+  a file named phaser.pdb) keeps Phaser through the client's skip; the
+  plan's MR criterion on `llg` is not met after picard, so that stage
+  advances when its attempts are used up; after the MR-SAD AutoSol run
+  fails, AutoSol is offered again, as after Phaser.  One difference in the
+  rule-based reading, under the `agent` import path the tests use: the
+  name "phenix.picard" is read like any program's name ("run
+  phenix.picard" is a run of picard and a stop after it).  Under
+  `libtbx.langchain`, as the client imports the package, that rule of
+  `intent_classifier.py` gives nothing for any program not in its own
+  table, as before this version (an import fault in a file this change
+  does not touch).
+- AutoBuild's map slot (`map_file`), which now takes only files that
+  carry phases, also takes a file in no category that is named as map
+  coefficients (`also_listed_patterns`: "model_map_coeffs.mtz"), for
+  every client, as before this version.
+- A recorded command with Windows paths (backslashes) is read with the
+  backslashes kept when the session looks for the files it names
+  (`session._values_in_command`).
+- When the user chose a sequence file or a search model
+  (`file_preferences`), no other file is added to that input (the
+  `merge_sequence_files` expansion, picard's models, picard's
+  sequence files: `chosen_file_alone`): the command has one file, the
+  one selected for the input as before this version, also when the
+  LLM names another.
+- picard is in BUILD's label-injection list beside Phaser (used when
+  the categorized files record several arrays, `mtz_array_info`).  The
+  graph's categorization records none, so in the graph neither Phaser
+  (as on master) nor picard is given labels; the command builder's own
+  label fill (`mtz_inspection`) is not reached from the graph either,
+  as on master.
+- Two versions of the same sequence are not added up
+  (`leave_out_repeated_sequences`, True, in the client).  For the seven
+  programs named below, a sequence file is not used when another of the files
+  holds every sequence in it at least as often: of a file with every
+  chain and a file with one copy of each unique chain the fuller file
+  is used, in either order, and of two files with the same sequences
+  the first.  A file that adds a sequence or a copy is used whole; no
+  file's text is changed.  In picard's sequence file, which the client
+  writes record by record, each sequence is written as many times as
+  the one file with the most copies of it holds it.  Two files with the
+  same one sequence count as one copy.
+- `client_supports_picard` reads `client_capabilities` only as a list,
+  as `command_builder.capability_list` does; `api_client` passes the
+  value on only when it is a list or a tuple (a dict or a string is no
+  capability).
+- A sequence file with a plain name in the folder of the chosen
+  sequence file is added also when the folder's own path is not plain
+  (a project folder named with a space or a "+").
+- The file-name pattern of the graph's validation is defined once
+  (`command_builder.VALIDATED_FILE_NAME`).
+
+### Parameters
+
+The thresholds and switches named below are parameters; the defaults
+are the values above.
+
+- Agent server (`programs.yaml`, `phenix.voyager.picard`):
+  `routing_enabled`; for `phenix.autobuild`,
+  `input_priorities.map_coeffs.also_listed_patterns`.
+- Client (`ai_analysis.voyager_mr` in `phenix.ai_agent`): model
+  selection limits, alignment style, model ranking, minimum chain
+  length, the Exit Code 66 retry, cell tolerances, and the word window
+  of the client's fallback reading of a Phaser rejection.
+- `phenix.predict_and_build` (`predict_and_build.voyager`): the
+  z-score below which a complete picard solution is uncertain (8; Phaser
+  is then tried too), cell tolerances, picard's own refinement (off), and
+  the STOPWIZARD check interval.
+
+### picard's models and sequence files
+
+- Client (phenix `ai_agent._detect_explicit_program_request`): when the
+  advice names phenix.phaser but Phaser is not chosen, only picard can be
+  the explicit program, so a later step the rewrite names ("refinement
+  with phenix.refine") no longer skips MR.
+
+- A live test (2026-12-06) gave picard only beta.pdb: plainly named models are only in
+  the "model" category, and a multiple slot took one file from it (and one
+  from best_files).  picard's model slot now lists
+  `collect_all_categories: [search_model, unclassified_pdb]`
+  (`command_builder._find_file_for_slot`): every eligible search model
+  follows the file chosen as usual, and the client chooses one per
+  component.  When the user chose a model (`file_preferences`), picard's
+  slot is not widened: it keeps the one file selected for it (the
+  user's, or the one the LLM named in its place; the first, when the
+  LLM names several), as Phaser's does.  Its `exclude_categories` now also list models placed by
+  earlier cycles (refined, phaser_output, ...), so an MR retry does not
+  search with them; for the collection these exclusions hold even for a
+  file also in a collected category (beta_modified.pdb is unclassified_pdb
+  and refined).  The multiple-slot supplement merges by file for such a
+  slot.  This model-collection rule changes only picard's model slot: the
+  model arguments of other programs, phenix.phaser included, are as
+  before.  The client pairs X_processed.pdb with X.pdb and keeps only
+  the processed one (`voyager_mr.processed_model_suffix`).  A plain model
+  .cif is categorised only as "cif" and is still not chosen for an MR
+  program by category (as before, Phaser included); one named for
+  picard's model slot by the LLM is passed (Phaser takes .pdb only).
+- A later live test placed both chains, then gave phenix.autobuild beta.seq
+  only: AutoBuild reads one sequence file, and the structure had one file
+  for each chain.  The sequence input of AutoBuild, and of the six other
+  programs that read one sequence file (phenix.predict_and_build,
+  autobuild_denmod, autosol, map_to_model, resolve_cryo_em,
+  map_sharpening), now has
+  `multiple_with_capability: merge_sequence_files`: for a client that
+  declares that capability the command has one `seq_file=` for every
+  sequence file (the file chosen as before first), and the client copies
+  their text into `agent_inputs_<cycle>/sequence.fa` and names that file
+  instead (phenix `phenix_ai/sequence_merge.py`; a file other than the
+  first is added only if its extension is .fa, .fasta or .seq and it
+  reads as sequences: any .dat file is in the "sequence" category, so a
+  later .dat file is left out and the client's notes name it).  Two
+  exceptions, described under "Choice between the MR programs: plans
+  and chosen files": a sequence file the user chose is given
+  alone, and a file whose sequences another of the files holds is not
+  used.  A client without the capability gets the
+  one file it got before, also when the LLM names several.  The registry
+  writes such a list in full only for the slots the builder names
+  (`build_command(list_slots=...)`).  The graph's BUILD and fallback nodes
+  now pass `client_capabilities` to the command builder.
+- Sequence files a program wrote are not inputs (phenix.predict_and_build
+  writes a sequence file per chain, and these were passed to the next
+  step): the "sequence" category
+  of `file_categories.yaml` has `program_written_files_are_not_inputs`
+  and `program_written_inputs` (file-name patterns of the exceptions,
+  `seq_from_model.fa`), which the client reads when it tracks a
+  program's output files (phenix `phenix_ai/utilities.py`, used by
+  `programs/ai_agent.py`).  Such an exception is not put beside the
+  user's sequence file for a client that merges sequence files, and
+  nothing is added to it when it is the file chosen
+  (`command_builder._program_written_inputs`): the two state the same
+  molecule.
+
+### Interface
+
+- New module `agent/mr_routing.py` (public: `picard_eligible`,
+  `directives_without_picard`, `gate_mr_programs`, `gate_program` and
+  the others it documents).  `ProgramRegistry.build_command`
+  gains `list_slots=`; `CommandContext` gains `client_capabilities`;
+  `CommandBuilder` gains `left_out_notes` and the class attribute
+  `PREF_SLOT_MAP` (a local before).
+- New public names: `capability_list`, `read_whole_from_command`,
+  `VALIDATED_FILE_NAME` (`command_builder`); `is_picard_model_name`,
+  `replaces_input_data`, `rewritten_data_of_model`,
+  `BestFilesTracker.adopt_rewritten_data` (`best_files_tracker`);
+  `AgentSession.adopt_rewritten_data_in` (`session`).
+- New `programs.yaml` keys: `replaces_input_data`, `model_pattern`,
+  `multiple_with_capability`, `collect_all_categories`,
+  `only_listed_categories`, `only_listed_with_capability`,
+  `also_listed_patterns`, `holds_map_coefficients`, `program_markers`,
+  `exclude_program_markers`, `phaser_setting_aliases`,
+  `default_settings_for_phaser`, `label_settings`, `routing_enabled`,
+  `chosen_file_alone`.
+  New `file_categories.yaml` keys: `program_written_files_are_not_inputs`,
+  `program_written_inputs`.  New done flag `picard_done`, counter
+  `picard_count`, workflow condition `not_done: mr`, and saved-cycle
+  key `rfree_mtz_replaced`.
+
+### Tests
+
+`tests/tst_mr_routing.py` (cctbx);
+`tests/tst_obs_labels_auto_fill.py` (policy table includes picard);
+`tests/tst_command_builder.py` (several sequence files);
+`tests/tst_display_data_model.py` (picard's key metric); edits for the
+`client_capabilities`, the done flag and the new program in
+`tests/tst_protocol_version.py`, `tests/tst_backward_compat.py`,
+`tests/tst_mtz_phases_session_blocking.py`, `tests/tst_audit_fixes.py`,
+`tests/tst_hardcoded_cleanup.py` and `tests/tst_mtz_crosscheck.py`;
+two docstrings in `tests/tst_best_files_tracker.py`;
+`phenix_regression/ai_tools/tst_picard_support.py`.
 
 ## Version 121.2 (the transport chain: seven dropped fields, and every metric they broke)
 

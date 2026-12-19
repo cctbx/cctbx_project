@@ -92,10 +92,12 @@ def test_current_protocol_version_is_11():
     log_program / log_cycle fields -- the dispatching client naming the
     program that produced log_content, rather than the server matching
     markers against the log text.
-    Then to 11 without a new field: from 11 the client's R-free facts
-    say that phenix.refine accepts the file's flags
-    (RFREE_FACTS_CHECKED_FROM_VERSION); 10 is reserved for
-    pull request #1406, open at the same time.
+    Then to 11: from 11 the client's R-free facts say that
+    phenix.refine accepts the file's flags
+    (RFREE_FACTS_CHECKED_FROM_VERSION), and 11 has client_capabilities
+    (the client says it can run phenix.voyager.picard, or merge
+    sequence files); 10 was reserved
+    for that field and is not used.
     If a future phase bumps to 12 or higher, update this test (or
     remove it).
     """

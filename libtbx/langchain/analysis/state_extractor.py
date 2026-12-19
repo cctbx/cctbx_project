@@ -133,7 +133,7 @@ def _detect_program_from_summary(log_summary):
 
   if 'xtriage' in summary_lower:
     return 'xtriage'
-  elif 'phaser' in summary_lower:
+  elif 'phaser' in summary_lower or 'picard' in summary_lower:
     return 'phaser'
   elif 'refine' in summary_lower:
     return 'refine'

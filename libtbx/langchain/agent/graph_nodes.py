@@ -405,6 +405,32 @@ def get_planning_llm(provider=None):
 # HELPER FUNCTIONS
 # =============================================================================
 
+def _with_builder_notes(state, builder):
+    """
+    Add the command builder's notes for the user to the warnings.
+
+    Parameters
+    ----------
+    state : dict
+        The graph state.
+    builder : CommandBuilder
+        After build(): its left_out_notes name each file that a list
+        slot could not take (_expand_capability_slots, _plain_paths_only).
+
+    Returns
+    -------
+    dict
+        state, with each note not yet in state["warnings"] appended (the
+        client prints the warnings of a response).
+    """
+    notes = getattr(builder, "left_out_notes", None) or []
+    warnings = list(state.get("warnings") or [])
+    new = [n for n in notes if n not in warnings]
+    if not new:
+        return state
+    return {**state, "warnings": warnings + new}
+
+
 def _log(state, msg):
     """
     Helper to add debug message to state.
@@ -609,6 +635,25 @@ def resolve_session_resolution(state, workflow_state=None, metrics_history=None)
 # NODE: PERCEIVE
 # =============================================================================
 
+def _mr_routing():
+    """Import agent/mr_routing.py (server and client import paths)."""
+    try:
+        from libtbx.langchain.agent import mr_routing
+    except ImportError:
+        from agent import mr_routing
+    return mr_routing
+
+
+def _mr_routing_info(state):
+    """What mr_routing needs from the graph state, in one dict."""
+    si = state.get("session_info", {}) or {}
+    return {
+        "client_capabilities": si.get("client_capabilities") or [],
+        "explicit_program": si.get("explicit_program"),
+        "directives": state.get("directives") or {},
+    }
+
+
 def perceive(state):
     """
     Node A: Extract metrics from log text and build metrics history.
@@ -670,6 +715,91 @@ def perceive(state):
     except ImportError:
         # contract.py not available (shouldn't happen, but safe fallback)
         pass
+
+    # ── MR routing: an MR after_program names the routed MR program ──────
+    # "stop after molecular replacement" is extracted as phenix.phaser;
+    # when this client runs picard instead, the directive must name picard
+    # or it is never satisfied.  See agent/mr_routing.py.
+    #
+    # 1. For a client that declares the capability, an MR that already
+    #    succeeded satisfies a stop after either MR program, whichever
+    #    ran (a session resumed with other routing, or with the routing
+    #    off or failing): read from the history, with no routing call.
+    _met = False
+    try:
+        _dirs = state.get("directives") or {}
+        _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
+        _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
+        _mr_set = ("phenix.phaser", "phenix.voyager.picard")
+        if _ap in _mr_set and _mr_routing().client_supports_picard(
+                _mr_routing_info(state)):
+            try:
+                from libtbx.langchain.agent.workflow_state import \
+                    _analyze_history
+            except ImportError:
+                from agent.workflow_state import _analyze_history
+            _h = _analyze_history(state.get("history") or [])
+            _ran = [p for p, f in (("phenix.voyager.picard", "picard_done"),
+                                   ("phenix.phaser", "phaser_done"))
+                    if _h.get(f)]
+            if _ran:
+                _met = True
+                if _ap not in _ran:
+                    _dirs = dict(_dirs)
+                    _dirs["stop_conditions"] = dict(_sc,
+                                                    after_program=_ran[0])
+                    state = {**state, "directives": _dirs}
+                    state = _log(state, "PERCEIVE: after_program: %s -> %s "
+                                 "(MR already done by %s)" % (
+                                     _ap, _ran[0], _ran[0]))
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR-done check of after_program "
+                     "skipped (%s)" % _mr_e)
+    # 2. For a client that cannot run picard (or with the routing off),
+    #    directives naming picard are taken out, as validate_directives
+    #    dropped an unknown program before picard; a stop met in step 1
+    #    is kept.
+    try:
+        if not _mr_routing().picard_eligible(_mr_routing_info(state)):
+            _dirs = state.get("directives")
+            _kept_sc = None
+            if _met:
+                _kept_sc = dict(_dirs["stop_conditions"])
+                _dirs = dict(_dirs, stop_conditions={
+                    k: v for k, v in _kept_sc.items()
+                    if k != "after_program"})
+            _stripped, _gone = _mr_routing().directives_without_picard(_dirs)
+            if _met:
+                _stripped = dict(_stripped or {})
+                _stripped["stop_conditions"] = dict(
+                    _stripped.get("stop_conditions") or {},
+                    after_program=_kept_sc["after_program"])
+            if _gone:
+                state = {**state, "directives": _stripped}
+                state = _log(state, "PERCEIVE: MR routing: %s taken out "
+                             "of the directives (%s)" % (
+                                 _mr_routing().PICARD, ", ".join(_gone)))
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR routing of directives "
+                     "skipped (%s)" % _mr_e)
+    # 3. Otherwise, for a client that can run picard, a stop after an MR
+    #    program names the routed one.
+    try:
+        _dirs = state.get("directives") or {}
+        _sc = _dirs.get("stop_conditions") if isinstance(_dirs, dict) else None
+        _ap = _sc.get("after_program") if isinstance(_sc, dict) else None
+        if _ap and not _met and _mr_routing().picard_eligible(
+                _mr_routing_info(state)):
+            _new_ap, _note = _mr_routing().gate_program(
+                _ap, _mr_routing_info(state))
+            if _note:
+                _dirs = dict(_dirs)
+                _dirs["stop_conditions"] = dict(_sc, after_program=_new_ap)
+                state = {**state, "directives": _dirs}
+                state = _log(state, "PERCEIVE: after_program: " + _note)
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR routing of after_program "
+                     "skipped (%s)" % _mr_e)
 
     log_text = state.get("log_text", "")
     history = state.get("history", [])
@@ -1417,6 +1547,9 @@ def perceive(state):
         if current_best_model:
             current_best_basename = os.path.basename(current_best_model).lower()
             # Check if best model is a phaser/early-stage model
+            # (not picard's: its model goes with the data picard wrote,
+            # which a choice of the best files by name would not keep
+            # together; the best files the session gives then stand)
             if 'phaser' in current_best_basename or 'mr_' in current_best_basename:
                 # Check if we have refined models in available_files
                 for f in available_files:
@@ -1641,6 +1774,54 @@ def perceive(state):
             "stop_reason": "consecutive_cap",
             "abort_message": _cap_reason,
         }
+
+    # ── MR routing: at most one of phenix.phaser / phenix.voyager.picard ──
+    # Runs after every step above that can add programs (workflow
+    # selection, directives, explicit-program and plan-stage injection).
+    # Once MR has succeeded (either program), neither MR program is
+    # offered again to a client that can run picard, however it was
+    # added (explicit program, plan stage, directive).  The workflows
+    # say the same (not_done: mr); this covers the injections that
+    # bypass them.  Any other client is offered what it was before.
+    # Done first and apart from the routing below, so that a failure
+    # there cannot bring an MR program back.
+    try:
+        from libtbx.langchain.agent.workflow_engine import _mr_done
+    except ImportError:
+        from agent.workflow_engine import _mr_done
+    try:
+        if isinstance(workflow_state, dict) and \
+                workflow_state.get("valid_programs") and \
+                _mr_done(workflow_state.get("context") or {}) and \
+                _mr_routing().client_supports_picard(
+                    _mr_routing_info(state)):
+            _mr_set = (_mr_routing().PHASER, _mr_routing().PICARD)
+            _vp = [p for p in workflow_state["valid_programs"]
+                   if p not in _mr_set]
+            if len(_vp) != len(workflow_state["valid_programs"]):
+                workflow_state["valid_programs"] = _vp
+                state = _log(state, "PERCEIVE: MR already done; removed "
+                             "the MR programs from the valid programs")
+    except Exception as _mr_e:
+        state = _log(state, "PERCEIVE: MR-done check skipped (%s)" % _mr_e)
+    try:
+        if isinstance(workflow_state, dict) and \
+                workflow_state.get("valid_programs"):
+            _vp, _note = _mr_routing().gate_mr_programs(
+                list(workflow_state["valid_programs"]),
+                _mr_routing_info(state))
+            if _note:
+                workflow_state["valid_programs"] = _vp
+                state = _log(state, "PERCEIVE: " + _note)
+    except Exception as _mr_e:
+        # no routing: picard is not offered, and nothing is put in its
+        # place (the programs offered are those offered before picard)
+        state = _log(state, "PERCEIVE: MR routing skipped (%s)" % _mr_e)
+        if isinstance(workflow_state, dict) and "phenix.voyager.picard" in (
+                workflow_state.get("valid_programs") or []):
+            workflow_state["valid_programs"] = [
+                p for p in workflow_state["valid_programs"]
+                if p != "phenix.voyager.picard"]
 
     return {
         **state,
@@ -2696,6 +2877,22 @@ def plan(state):
                         "[was: %s]"
                         % (_cc, _orig_program))
 
+        # MR routing: for a client that can run picard, an LLM choice of
+        # the MR program that is not offered becomes the MR program that
+        # is (Phaser for picard, picard for Phaser).  For any other client
+        # the choice is handled as before picard.
+        try:
+            if chosen_program and chosen_program not in valid_programs \
+                    and _mr_routing().picard_eligible(
+                        _mr_routing_info(state)):
+                _routed, _note = _mr_routing().gate_program(
+                    chosen_program, _mr_routing_info(state))
+                if _note and _routed in valid_programs:
+                    intent["program"] = chosen_program = _routed
+                    state = _log(state, "PLAN: " + _note)
+        except Exception as _mr_e:
+            state = _log(state, "PLAN: MR routing skipped (%s)" % _mr_e)
+
         # Simple validation: is the chosen program in valid_programs?
         if chosen_program is None or chosen_program not in valid_programs:
             if valid_programs:
@@ -2805,6 +3002,18 @@ def plan(state):
                         suggestion=suggestion)
 
                 intent["program"] = override_program
+                if chosen_program == _mr_routing().PICARD and \
+                        override_program != _mr_routing().PHASER and \
+                        _mr_routing().picard_eligible(
+                            _mr_routing_info(state)):
+                    # picard's strategy and files were chosen for MR: Phaser
+                    # in its place keeps them, as before; they are not
+                    # given to any other program run in its place.  For a
+                    # client that cannot run picard, picard is a program
+                    # not offered like any other, and its fallback keeps
+                    # them, as before picard.
+                    intent["strategy"] = {}
+                    intent["files"] = {}
                 intent["stop"] = False
                 intent["stop_reason"] = None
                 intent["reasoning"] = "Selected %s ('%s' not available). [Original: %s]" % (
@@ -3382,6 +3591,61 @@ def _build_with_new_builder(state):
     program = intent.get("program", "phenix.refine")
     available_files = state.get("available_files", [])
 
+    # MR routing at command construction: a plan, a resumed session or the
+    # LLM may name the MR program the client cannot (or should not) run.
+    try:
+        _mr_prog, _note = _mr_routing().gate_program(
+            program, _mr_routing_info(state))
+        _valid = (state.get("workflow_state") or {}).get("valid_programs")
+        if _note and program == _mr_routing().PICARD and \
+                not _mr_routing().picard_eligible(_mr_routing_info(state)):
+            # picard is no program for this client, as before picard
+            _msg = "%s cannot run for this client (%s): no command" % (
+                program, _note)
+            state = _log(state, "BUILD: " + _msg)
+            return {**state, "command": "", "validation_error": _msg}
+        if _note and _mr_routing().skipped(
+                _mr_prog, _mr_routing_info(state)):
+            # the other MR program is skipped (skip_programs): it is
+            # not run in place of this one
+            state = _log(state, "BUILD: %s; %s is skipped: no command" % (
+                _note, _mr_prog))
+            return {**state, "command": "STOP"}
+        # (an empty list offers nothing; only a missing one says nothing)
+        if _note and _valid is not None and _mr_prog not in _valid:
+            if program in _valid:
+                # the routed program is not offered, the chosen one is:
+                # it runs as chosen
+                state = _log(state, "BUILD: %s; %s is not offered, %s "
+                             "runs as chosen" % (_note, _mr_prog, program))
+                _note = None
+            else:
+                # neither is offered (MR is done, or not yet possible)
+                _msg = "%s; %s is not offered" % (_note, _mr_prog)
+                state = _log(state, "BUILD: " + _msg)
+                return {**state, "command": "", "validation_error": _msg}
+        if _note:
+            program = _mr_prog
+            intent = dict(intent, program=program)
+            state = {**state, "intent": intent}
+            state = _log(state, "BUILD: " + _note)
+    except Exception as _mr_e:
+        # no routing here: a program offered runs as chosen (PERCEIVE
+        # has offered only what the client can run, or, if its routing
+        # failed too, has removed picard); picard not offered gives
+        # Phaser where Phaser is offered or no list of programs exists,
+        # else no command (an empty list offers nothing)
+        state = _log(state, "BUILD: MR routing skipped (%s)" % _mr_e)
+        _valid = (state.get("workflow_state") or {}).get("valid_programs")
+        if program == "phenix.voyager.picard" and (
+                _valid is None or program not in _valid):
+            if _valid is not None and "phenix.phaser" not in _valid:
+                return {**state, "command": "", "validation_error":
+                        "MR routing failed; phenix.phaser is not offered"}
+            program = "phenix.phaser"
+            intent = dict(intent, program=program)
+            state = {**state, "intent": intent}
+
     # Get the CommandBuilder and CommandContext classes
     CommandBuilder, CommandContext = _get_command_builder()
     raw_strategy = intent.get("strategy", {})
@@ -3627,6 +3891,7 @@ def _build_with_new_builder(state):
     _mtz_programs = (
         "phenix.xtriage", "phenix.autosol",
         "phenix.phaser", "phenix.predict_and_build",
+        "phenix.voyager.picard",
     )
     if (program in _mtz_programs
             and "obs_labels" not in strategy):
@@ -4003,11 +4268,14 @@ def _build_with_new_builder(state):
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=state.get("files_local", True),
+        client_capabilities=session_info.get("client_capabilities", []),
     )
 
     # Build command
     builder = CommandBuilder()
     command = builder.build(program, available_files, context)
+    if command:
+        state = _with_builder_notes(state, builder)
 
     # Add builder logs to state
     for log_msg in build_logs:
@@ -4060,6 +4328,9 @@ def _build_with_new_builder(state):
                     llm_strategy=None,
                     directives=context.directives,
                     log=prereq_log_wrapper,
+                    # (no prerequisite has a slot that depends on a
+                    # capability today; passed on so that one would)
+                    client_capabilities=context.client_capabilities,
                 )
 
                 prereq_builder = CommandBuilder()
@@ -4372,8 +4643,12 @@ def validate(state):
     # We replace quote chars with spaces to avoid fusing adjacent tokens.
     command_for_validation = command_for_validation.replace("'", " ").replace('"', " ")
 
-    file_pattern = r'[\w\-\.\/]+\.(?:pdb|mtz|fa|fasta|seq|cif|mrc|ccp4|map)\b'
-    referenced_files = re.findall(file_pattern, command_for_validation, re.IGNORECASE)
+    # (the pattern command_builder.read_whole_from_command reads a path by)
+    try:
+        from libtbx.langchain.agent.command_builder import VALIDATED_FILE_NAME
+    except ImportError:
+        from agent.command_builder import VALIDATED_FILE_NAME
+    referenced_files = VALIDATED_FILE_NAME.findall(command_for_validation)
 
     missing = []
     for f in referenced_files:
@@ -4582,6 +4857,7 @@ def _fallback_with_new_builder(state):
             state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=_fallback_log,
+        client_capabilities=session_info.get("client_capabilities", []),
     )
 
     builder = CommandBuilder()
@@ -4627,6 +4903,7 @@ def _fallback_with_new_builder(state):
 
         if cmd and cmd not in previous_commands:
             state = _log(state, "FALLBACK: Built command for %s" % program)
+            state = _with_builder_notes(state, builder)
 
             # Update reasoning if fallback chose a different program than planned
             original_program = state.get("intent", {}).get("program", "")

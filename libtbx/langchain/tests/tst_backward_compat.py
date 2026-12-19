@@ -94,7 +94,7 @@ def test_strict_strategy_flags_default_is_none():
     progs = _load_programs_yaml()
     strict_progs = [name for name, prog in progs.items()
                     if isinstance(prog, dict) and prog.get("strict_strategy_flags")]
-    # Only process_predicted_model should have it
+    # process_predicted_model has it (and phenix.voyager.picard)
     assert_in("phenix.process_predicted_model", strict_progs,
               "process_predicted_model must have strict_strategy_flags")
     # Refine, phaser, autosol etc. must NOT have it
@@ -340,7 +340,7 @@ def test_dock_in_map_guarded():
 # =========================================================================
 
 def test_multiple_true_only_on_expected_slots():
-    """Only half_map, model (phaser), and sequence (phaser) should be multiple.
+    """Only half_map, model and sequence (phaser, picard) should be multiple.
 
     The supplement logic iterates all multiple:true slots. If we accidentally
     set multiple:true on a single-file slot, supplement could inject extra
@@ -356,6 +356,10 @@ def test_multiple_true_only_on_expected_slots():
         "phenix.mtriage:half_map",
         "phenix.phaser:model",
         "phenix.phaser:sequence",
+        # picard takes every search model and sequence; the client groups
+        # alternative models and merges the sequences before it runs.
+        "phenix.voyager.picard:model",
+        "phenix.voyager.picard:sequence",
         "phenix.predict_and_build:half_map",
         "phenix.resolve_cryo_em:half_map",
     }
