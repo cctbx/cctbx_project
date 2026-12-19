@@ -1042,6 +1042,18 @@ def test_recovery_labels_not_given_to_same_basename_file():
     print("  PASSED")
 
 
+def _new_work_dir(name):
+    """A new folder under the current directory, with a name no other run
+    has; it is removed when the process ends."""
+    import atexit
+    import shutil
+    import tempfile
+    work_dir = tempfile.mkdtemp(
+        prefix="tst_command_builder_%s_" % name, dir=os.getcwd())
+    atexit.register(shutil.rmtree, work_dir, True)
+    return work_dir
+
+
 def test_recovery_labels_follow_the_file_through_a_link():
     """
     The requested file is listed after a link to it with the same basename:
@@ -1053,10 +1065,7 @@ def test_recovery_labels_follow_the_file_through_a_link():
     if os.name == "nt":
         print("  SKIPPED (no links)")
         return
-    import shutil
-    work_dir = os.path.join(os.getcwd(), "tst_command_builder_alias")
-    if os.path.isdir(work_dir):
-        shutil.rmtree(work_dir)
+    work_dir = _new_work_dir("alias")
     paths = {}
     for sub in ("original", "different"):
         os.makedirs(os.path.join(work_dir, sub))
@@ -1142,12 +1151,8 @@ def test_recovery_file_identity_is_checked_once():
     out once for a set of available files: the number of file comparisons
     in a build grows with the number of files, not with its square."""
     print("test_recovery_file_identity_is_checked_once:", end=" ")
-    import shutil
     import agent.command_builder as cb
-    work_dir = os.path.join(os.getcwd(), "tst_command_builder_scan")
-    if os.path.isdir(work_dir):
-        shutil.rmtree(work_dir)
-    os.makedirs(work_dir)
+    work_dir = _new_work_dir("scan")
     available_files = []
     for i in range(40):
         path = os.path.join(work_dir, "data_%d.mtz" % i)
@@ -1181,6 +1186,80 @@ def test_recovery_file_identity_is_checked_once():
                 recorded, len(calls))
     finally:
         cb._is_same_existing_file = real
+    print("  PASSED")
+
+
+def test_recovery_file_answer_is_not_kept_for_the_next_build():
+    """One builder used for two builds: whether a recovery's file is
+    among the available files is worked out again for the second set of
+    files."""
+    print("test_recovery_file_answer_is_not_kept_for_the_next_build:",
+          end=" ")
+    recorded = os.path.join(os.sep, "project", "a", "data.mtz")
+    other = os.path.join(os.sep, "project", "b", "data.mtz")
+    builder = CommandBuilder()
+    for available_files in ([recorded], [other]):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert available_files[0] in command, command
+        # first build: the recorded file itself; second build: the
+        # recorded file is not available, so its basename decides
+        assert "obs_labels=I(+)" in command or \
+            'obs_labels="I(+)"' in command, command
+    # and the other way round: once the recorded file is available,
+    # another file with its basename does not get the labels
+    builder = CommandBuilder()
+    for available_files, expected in (([other], True),
+                                      ([other, recorded], False)):
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            best_files={"data_mtz": other},
+            categorized_files={"data_mtz": list(available_files)},
+            recovery_strategies={recorded: _label_recovery("I(+)")})
+        command = builder.build("phenix.xtriage", available_files, ctx)
+        assert command is not None, "Command generation failed"
+        assert other in command and recorded not in command, command
+        assert ("obs_labels" in command) == expected, command
+    print("  PASSED")
+
+
+def test_is_same_existing_file():
+    """_is_same_existing_file: one existing file under two names; never
+    a missing file, and no error for a value that is not a path."""
+    print("test_is_same_existing_file:", end=" ")
+    import agent.command_builder as cb
+    work_dir = _new_work_dir("same_file")
+    one = os.path.join(work_dir, "one.mtz")
+    two = os.path.join(work_dir, "two.mtz")
+    for path in (one, two):
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write("same text")
+    def check(path_1, path_2, expected):
+        got = cb._is_same_existing_file(path_1, path_2)
+        assert got is expected, (path_1, path_2, got, expected)
+    check(one, one, True)
+    check(one, os.path.join(work_dir, ".", "one.mtz"), True)
+    check(one, two, False)  # same bytes, two files
+    gone = os.path.join(work_dir, "gone.mtz")
+    check(one, gone, False)
+    check(gone, gone, False)
+    check(one, None, False)
+    check(one, "name\0with_nul", False)
+    if os.name != "nt":
+        link = os.path.join(work_dir, "link.mtz")
+        os.symlink(one, link)
+        check(link, one, True)
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            # the contents are not read
+            os.chmod(one, 0)
+            try:
+                check(link, one, True)
+            finally:
+                os.chmod(one, 0o644)
     print("  PASSED")
 
 

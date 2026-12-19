@@ -470,13 +470,17 @@ class AgentSession:
     def save(self):
         """Save session to file.
 
-        The data are serialized before any file is opened, and an existing
-        session file is replaced only by a completely written one, so a
-        save that fails leaves the previous file as it was.  If the
-        completely written file cannot be renamed over the session file
-        the previous file is kept and a warning is printed.  Only when no
-        temporary file can be made in the folder (or there is no session
-        file yet) is the session file written in place.
+        The data are serialized before any file is opened.  An existing
+        session file is replaced by a completely written temporary file,
+        so a save that fails on this route leaves the previous file as it
+        was; if the temporary file cannot be renamed over the session
+        file the previous file is kept and a warning is printed.  Only
+        when no temporary file can be made in the folder (or there is no
+        session file yet) is the session file written in place.  A write
+        in place that fails after it has changed the file is undone only
+        if the previous bytes could be read and can be written back
+        (_write_session_file_in_place); otherwise the file is left as the
+        failed write left it.
         """
         try:
             # Include best files tracker in saved data
