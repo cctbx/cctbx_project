@@ -3159,15 +3159,19 @@ class manager(object):
     Restrain the non-hydrogen, non-water atoms of this model (less
     outliers if exclude_outliers) to the positions of the same atoms in
     ref_model.
-    A selection string other than "all" restricts this to the atoms of
-    this model that it selects: the restraints are made as for "all", then
-    those of unselected atoms are removed. An invalid selection string
-    raises before any existing restraints are removed. A selection that is
-    not a string (an array, for example) is ignored.
+    A selection (a selection string, or a flex.bool with one value for
+    each atom of this model) restricts this to the atoms that it selects:
+    the restraints are made as for None, then those of unselected atoms
+    are removed. An invalid selection raises before any existing
+    restraints are removed.
     '''
     keep = None
-    if isinstance(selection, str) and selection != "all":
+    if isinstance(selection, str):
       keep = self.selection(selection)
+    elif selection is not None:
+      assert isinstance(selection, flex.bool), type(selection)
+      assert selection.size() == self.get_number_of_atoms(), selection.size()
+      keep = selection.as_1d()
     rm = self.get_restraints_manager().geometry
     rm.remove_reference_coordinate_restraints_in_place()
 
