@@ -340,8 +340,8 @@ def create_omit_regions(xray_structure,
       site_frac = unit_cell.fractionalize(site_cart=site_cart)
       sites_asu.append(site_frac)
       break
-  x_cushion, y_cushion, z_cushion = unit_cell.fractionalize(
-    site_cart=[ box_cushion_radius ] * 3)
+  x_cushion, y_cushion, z_cushion = unit_cell.buffer_shifts_frac(
+    buffer=box_cushion_radius)
   x_min, y_min, z_min = sites_asu.min()
   x_max, y_max, z_max = sites_asu.max()
   #print "min", x_min, y_min, z_min
@@ -357,7 +357,7 @@ def create_omit_regions(xray_structure,
   else :
     volume = n_omit_heavy_atoms * 9.0
     cube_length = (volume * fraction_omit) ** (1/3.)
-    x_step, y_step, z_step = unit_cell.fractionalize(site_cart=[cube_length]*3)
+    x_step, y_step, z_step = unit_cell.buffer_shifts_frac(buffer=cube_length)
   # to facilitate using the C++ loops to determine which sites fall inside the
   # box, we first split the fractional coordinates into separate x, y, z 1D
   # arrays.  not sure if there's a better way.
