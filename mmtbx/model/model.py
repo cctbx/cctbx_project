@@ -3134,13 +3134,22 @@ class manager(object):
       limit=1.0,
       top_out=False):
     '''
-    Restrain the non-hydrogen, non-water atoms of this model to the
-    positions of the same atoms in ref_model.
-    Known limitation: selection is not used; all of these atoms (less
-    outliers if exclude_outliers) are restrained whatever it is (so DEN's
-    minimize_c_alpha_only restrains every such atom, not only the C-alpha
-    atoms).
+    Restrain the non-hydrogen, non-water atoms of this model (less
+    outliers if exclude_outliers) to the positions of the same atoms in
+    ref_model.
+    A selection (a selection string, or a flex.bool with one value for
+    each atom of this model) restricts this to the atoms that it selects:
+    the restraints are made as for None, then those of unselected atoms
+    are removed. An invalid selection raises before any existing
+    restraints are removed.
     '''
+    keep = None
+    if isinstance(selection, str):
+      keep = self.selection(selection)
+    elif selection is not None:
+      assert isinstance(selection, flex.bool), type(selection)
+      assert selection.size() == self.get_number_of_atoms(), selection.size()
+      keep = selection.as_1d()
     rm = self.get_restraints_manager().geometry
     rm.remove_reference_coordinate_restraints_in_place()
 
@@ -3170,6 +3179,8 @@ class manager(object):
         limit=limit,
         top_out=top_out,
         n_atoms_in_target_model=self.get_number_of_atoms())
+    if keep is not None and rm.reference_coordinate_proxies is not None:
+      rm.remove_reference_coordinate_restraints_in_place(selection=~keep)
 
   def set_reference_torsion_restraints(self, ref_model, params=None):
     geometry = self.get_restraints_manager().geometry
