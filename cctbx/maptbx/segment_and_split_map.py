@@ -533,10 +533,11 @@ master_phil = iotbx.phil.parse("""
 
      fraction_complete = None
        .type = float
-       .short_caption = Completeness model
-       .help = Completness of model (if supplied).  Used to \
-             estimate correct part \
-             of model-based map. If None, estimated from max(FSC).
+       .short_caption = Completeness model (deprecated)
+       .help = Deprecated: has no effect. Still read, so that command \
+             lines and parameter files that set it run. A value other \
+             than None gives a deprecation warning.
+       .deprecated = True
 
      regions_to_keep = None
        .type = int
@@ -1237,6 +1238,22 @@ class map_and_b_object:
       final_b_iso = None):
     from libtbx import adopt_init_args
     adopt_init_args(self, locals())
+
+  def record_b_iso(self, starting_b_iso, final_b_iso):
+    """Record b_iso values where they are not yet set.
+
+    Parameters
+    ----------
+    starting_b_iso : float
+      Stored in self.starting_b_iso if that attribute is None or zero
+      (zero counts as not set); a value already set is kept.
+    final_b_iso : float
+      Stored in self.final_b_iso in the same way.
+    """
+    if not self.starting_b_iso:
+      self.starting_b_iso = starting_b_iso
+    if not self.final_b_iso:
+      self.final_b_iso = final_b_iso
 
 
 class pdb_info_object:
@@ -1956,7 +1973,6 @@ class sharpening_info:
       rmsd_resolution_factor = None,
       k_sol = None,
       b_sol = None,
-      fraction_complete = None,
       wrapping = None,
       sharpening_target = None,
       residual_target = None,
@@ -2165,7 +2181,6 @@ class sharpening_info:
       self.rmsd_resolution_factor = params.map_modification.rmsd_resolution_factor
       self.k_sol = params.map_modification.k_sol
       self.b_sol = params.map_modification.b_sol
-      self.fraction_complete = params.map_modification.fraction_complete
       self.resolution = params.crystal_info.resolution  # changed from d_cut
       #  NOTE:
       #  resolution = X-ray resolution or nominal resolution of cryoEM map
@@ -9789,7 +9804,6 @@ def set_up_si(var_dict = None, crystal_symmetry = None,
        'rmsd_resolution_factor',
        'k_sol',
        'b_sol',
-       'fraction_complete',
        'nproc',
        'multiprocessing',
        'queue_run_command',
@@ -10862,7 +10876,6 @@ def auto_sharpen_map_or_map_coeffs(
         rmsd_resolution_factor = None,
         k_sol = None,
         b_sol = None,
-        fraction_complete = None,
         n_real = None,
         solvent_content = None,
         molecular_mass = None,
@@ -11252,11 +11265,7 @@ def optimize_b_blur_or_d_cut_or_b_iso(
           local_si = score_map(
              map_data = local_map_and_b.map_data, sharpening_info_obj = local_si,
             out = null_out())
-          # Record b_iso values (as in run_sharpen_and_score)
-          if not local_map_and_b.starting_b_iso:
-            local_map_and_b.starting_b_iso = original_b_iso
-          if not local_map_and_b.final_b_iso:
-            local_map_and_b.final_b_iso = local_si.b_iso
+          local_map_and_b.record_b_iso(original_b_iso, local_si.b_iso)
           value_dict[id] = local_si.score
           if local_si.verbose:
             print(" %6.1f     %6.1f  %5s   %7.3f  %7.3f" %(
@@ -12046,11 +12055,7 @@ def run_sharpen_and_score(f_array = None,
         local_si = score_map(map_data = local_map_and_b.map_data,
           sharpening_info_obj = local_si,
           out = null_out())
-        # Record b_iso values
-        if not local_map_and_b.starting_b_iso:
-          local_map_and_b.starting_b_iso = original_b_iso
-        if not local_map_and_b.final_b_iso:
-          local_map_and_b.final_b_iso = local_si.b_iso
+        local_map_and_b.record_b_iso(original_b_iso, local_si.b_iso)
 
         # This is printout below here  ===============
 
