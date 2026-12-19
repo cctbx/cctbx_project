@@ -496,3 +496,78 @@ def has_ambiguous_arrays(mtz_info):
     if not mtz_info or not isinstance(mtz_info, dict):
         return False
     return bool(mtz_info.get("is_multi_array"))
+
+
+# =====================================================================
+# Facts about an MTZ file, for choosing which file is the data
+# =====================================================================
+
+def mtz_facts(mtz_path):
+    """Say what an MTZ file holds, from the arrays iotbx reads from it.
+
+    Returns a dict of four True/False values::
+
+        {
+          "observations":     amplitudes or intensities with sigmas, or
+                              anomalous ones (F,SIGF; I,SIGI; F(+),F(-)).
+                              Non-anomalous amplitudes without sigmas
+                              (FC, FMODEL) are not observations.
+          "phases":           Hendrickson-Lattman coefficients, or a
+                              phase column that iotbx did not join to an
+                              amplitude column (PHIB after FP,SIGFP).
+                              An amplitude column joined with a phase
+                              column (FWT,PHWT; FC,PHIC; FP,PHIB with
+                              no SIGFP between them) is neither
+                              observations nor phases.
+          "rfree_flags":      an array that _classify_array() takes as
+                              R-free flags and that is not complex.  That
+                              rule reads the labels, so measured data
+                              labelled F_Rfree,SIGF_Rfree sets this too
+                              (map coefficients labelled so do not); the
+                              other three values do not depend on it.
+          "flags_only":       there is an array and every array is an
+                              integer array, as in a file with R-free
+                              flags only.
+        }
+
+    Returns ``None`` when the file cannot be read as MTZ: it is missing,
+    is another format (.sca, .hkl), the path is not usable, or cctbx is
+    not importable.  Never raises.
+
+    Args:
+      mtz_path: str or pathlib.Path.  The MTZ file to inspect.
+
+    Returns:
+      dict with the structure above, or None.
+    """
+    try:
+        from iotbx.reflection_file_reader import any_reflection_file
+        rfile = any_reflection_file(str(mtz_path))
+        if rfile.file_type() != "ccp4_mtz":
+            return None
+        arrays = rfile.as_miller_arrays(merge_equivalents=False)
+        result = {
+            "observations": False,
+            "phases": False,
+            "rfree_flags": False,
+            "flags_only": len(arrays) > 0,
+        }
+        for arr in arrays:
+            if not arr.is_integer_array():
+                result["flags_only"] = False
+            entry = _classify_array(arr)
+            # (map coefficients are no flags, whatever their label)
+            if (entry is not None and entry[0] == "rfree" and
+                    not arr.is_complex_array()):
+                result["rfree_flags"] = True
+            # Not an elif: the R-free rule above reads labels only
+            if ((arr.is_xray_amplitude_array() or
+                 arr.is_xray_intensity_array()) and
+                    (arr.sigmas() is not None or arr.anomalous_flag())):
+                result["observations"] = True
+            elif (arr.is_hendrickson_lattman_array() or
+                  arr.info().type_hints_from_file == "phase_degrees"):
+                result["phases"] = True
+        return result
+    except Exception:
+        return None

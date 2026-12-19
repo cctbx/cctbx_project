@@ -2578,6 +2578,24 @@ def main():
         results.append(("Transport surfaces", "tst_transport_surfaces",
                         False, 0))
 
+    # --- data file kinds and workflow steps ---
+    for _label, _module in (
+            ("Data file kinds",
+             "tst_data_file_kinds"),
+            ("MR-SAD not requested",
+             "tst_mr_sad_not_requested_goes_to_refine"),
+            ("Validation cleared by later model",
+             "tst_validation_cleared_by_later_model"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            success, elapsed = run_test_module(
+                _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
+
     # --- Log analysis replacement (Steps 1-3) ---------------------------
     # Each of these SKIPS rather than fails when its data directory is
     # absent, and says so on its own last line.  A skip is not a pass:
