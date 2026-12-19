@@ -458,8 +458,10 @@ def exercise_selection():
   h_model.set_reference_coordinate_restraints(ref_model=ref,
     selection="name XX")
   assert len(get_rcp(h_model)) == 0, len(get_rcp(h_model))
-  # An invalid selection fails before the earlier restraints are removed
-  h_model.set_reference_coordinate_restraints(ref_model=ref)
+  # An invalid selection fails before the earlier restraints (here those of
+  # the CA atoms) are removed
+  h_model.set_reference_coordinate_restraints(ref_model=ref,
+    selection="name CA")
   try:
     h_model.set_reference_coordinate_restraints(ref_model=ref,
       selection="name CA and")
@@ -467,13 +469,36 @@ def exercise_selection():
     pass
   else:
     raise AssertionError("invalid selection accepted")
-  assert len(get_rcp(h_model)) == 59, len(get_rcp(h_model))
-  # None, "all" and a selection that is not a string (not used, as before)
-  # restrain every atom
-  for selection in (None, "all", h_model.selection("name CA")):
+  assert get_rcp(h_model) == expected, "%s != %s" % (
+    get_rcp(h_model), expected)
+  # None and "all" restrain every atom
+  for selection in (None, "all"):
     h_model.set_reference_coordinate_restraints(ref_model=ref,
       selection=selection)
     assert len(get_rcp(h_model)) == 59, (selection, len(get_rcp(h_model)))
+  # A flex.bool selection restrains the same atoms as its selection string,
+  # also when it has a two-dimensional grid
+  as_grid = h_model.selection("name CA")
+  as_grid.reshape(flex.grid(1, as_grid.size()))
+  for selection in (h_model.selection("name CA"), as_grid):
+    h_model.set_reference_coordinate_restraints(ref_model=ref)
+    h_model.set_reference_coordinate_restraints(ref_model=ref,
+      selection=selection)
+    assert get_rcp(h_model) == expected, "%s != %s" % (
+      get_rcp(h_model), expected)
+  # A selection of another type, or of the wrong size, fails before the
+  # earlier restraints (here those of the CA atoms) are removed
+  for selection in (h_model.selection("all").iselection(),
+      h_model.selection("name CA")[:-1]):
+    try:
+      h_model.set_reference_coordinate_restraints(ref_model=ref,
+        selection=selection)
+    except AssertionError:
+      pass
+    else:
+      raise AssertionError("selection accepted: %s" % type(selection))
+    assert get_rcp(h_model) == expected, "%s != %s" % (
+      get_rcp(h_model), expected)
   # A model with no atom to restrain (waters only): no restraints, no stop
   cryst1 = pdb_str.splitlines()[0] + "\n"
   water_model = get_model(cryst1 + pdb_str_water)
