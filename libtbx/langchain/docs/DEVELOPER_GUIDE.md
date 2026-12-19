@@ -3106,6 +3106,11 @@ destructive programs (phaser, autosol, predict_and_build)
 from `valid_programs`. This prevents the LLM from running
 unnecessary molecular replacement on pre-solved structures.
 
+One exception: when MR-SAD was requested (`use_mr_sad`) and the
+workflow is at its `experimental_phasing` step (Phaser done, AutoSol
+not yet run), `phenix.autosol` stays in `valid_programs`. AutoSol
+with the placed model is the step that was asked for.
+
 Pending MR/phasing plan stages are marked "skipped" (⊘).
 When the model is well-refined (R-free < 0.35), the
 `model_rebuilding` stage is also skipped.

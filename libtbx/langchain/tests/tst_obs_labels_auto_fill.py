@@ -389,6 +389,52 @@ def test_inspect_mtz_bare_free_label():
     print("  PASS: test_inspect_mtz_bare_free_label")
 
 
+def test_classify_array_bare_free_label():
+    """_classify_array itself: a column labelled just FREE is the R-free
+    array only when iotbx scores its values as flags.  (inspect_mtz also
+    passes a file's flags through a later check, so this is tested on
+    the arrays.)"""
+    try:
+        from cctbx import crystal, miller
+        from cctbx.array_family import flex
+        from agent.mtz_inspector import _classify_array
+    except ImportError:
+        print("  SKIP: test_classify_array_bare_free_label "
+              "(cctbx unavailable)")
+        return
+
+    symmetry = crystal.symmetry(
+        unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P1")
+    indices = miller.build_set(
+        crystal_symmetry=symmetry, anomalous_flag=False, d_min=10)
+    n = indices.size()
+
+    def labelled(array, label):
+        return array.set_info(miller.array_info(labels=[label]))
+
+    valid_flags = miller.array(
+        indices, data=flex.int([int(i % 10 != 0) for i in range(n)]))
+    constant = miller.array(indices, data=flex.int(n, 0))
+    amplitudes = miller.array(
+        indices, data=flex.double(n, 100), sigmas=flex.double(n, 5),
+    ).set_observation_type_xray_amplitude()
+
+    assert _classify_array(labelled(valid_flags, "FREE")) == (
+        "rfree", "FREE")
+    assert _classify_array(labelled(valid_flags, "Free")) == (
+        "rfree", "Free")
+    # values that iotbx does not score as flags
+    assert _classify_array(labelled(constant, "FREE")) is None
+    # observations in a column that happens to be called FREE stay
+    # observations
+    assert _classify_array(labelled(amplitudes, "FREE")) == (
+        "merged_amplitudes", "FREE")
+    # only the label FREE itself
+    assert _classify_array(labelled(valid_flags, "FREEDOM")) is None
+    assert _classify_array(labelled(valid_flags, "QUALITY")) is None
+    print("  PASS: test_classify_array_bare_free_label")
+
+
 # =====================================================================
 # §C: Builder-integration simulation
 #
@@ -795,6 +841,7 @@ def run_all_tests():
     test_inspect_mtz_none_paths_graceful()
     test_inspect_mtz_with_real_cctbx()
     test_inspect_mtz_bare_free_label()
+    test_classify_array_bare_free_label()
     # §C: Builder simulation
     test_builder_simulation_injects_on_ambiguous_mtz()
     test_builder_simulation_respects_user_override_and_skips_single_array()

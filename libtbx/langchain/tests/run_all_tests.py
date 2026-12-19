@@ -1559,6 +1559,22 @@ def main():
         results.append(("CC Key Extraction",
                        "tst_cc_key_extraction", False, 0))
 
+    # --- Space-group setting of the advice against the data file ---
+    try:
+        from tests.tst_command_symmetry_setting import (
+            run_all_tests as run_command_symmetry_setting_tests)
+        success, elapsed = run_test_module(
+            "tst_command_symmetry_setting",
+            run_command_symmetry_setting_tests, args.verbose)
+        results.append(("Command Symmetry Setting",
+                       "tst_command_symmetry_setting",
+                       success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import "
+              f"tst_command_symmetry_setting: {e}")
+        results.append(("Command Symmetry Setting",
+                       "tst_command_symmetry_setting", False, 0))
+
     # --- File Encoding (v116.10) ---
     try:
         from tests.tst_file_encoding import (
