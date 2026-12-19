@@ -398,8 +398,13 @@ class extend_and_refine(object):
     n_atoms_start = xray_structure.sites_cart().size()
     selection = None
     if (params.selection is not None) and (params.selection.strip() != ""):
-      selection = pdb_hierarchy.atom_selection_cache().selection(
-        params.selection)
+      # with the symmetry, as in mmtbx.model.manager, so that selections by
+      # distance (within, residues_within) are accepted
+      from cctbx import crystal
+      sps = crystal.special_position_settings(
+        crystal_symmetry=xray_structure.crystal_symmetry())
+      selection = pdb_hierarchy.atom_selection_cache(
+        special_position_settings=sps).selection(params.selection)
     self.n_extended = extend_protein_model(
       pdb_hierarchy=pdb_hierarchy,
       add_hydrogens=params.build_hydrogens,
