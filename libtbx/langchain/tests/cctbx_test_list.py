@@ -33,6 +33,7 @@ tst_list = [
   "$D/langchain/tests/tst_directive_extractor.py",
   "$D/langchain/tests/tst_directive_validator.py",
   "$D/langchain/tests/tst_directives_integration.py",
+  "$D/langchain/tests/tst_docs_index_rebuild_keeps_old.py",
   "$D/langchain/tests/tst_docs_tools.py",
   "$D/langchain/tests/tst_phase_findings_folder.py",
   "$D/langchain/tests/tst_dry_run.py",
@@ -60,6 +61,7 @@ tst_list = [
   "$D/langchain/tests/tst_transport.py",
   "$D/langchain/tests/tst_utils.py",
   "$D/langchain/tests/tst_workflow_state.py",
+  "$D/langchain/tests/tst_validation_inspector_peaks_rscc.py",
   "$D/langchain/tests/tst_yaml_config.py",
   "$D/langchain/tests/tst_yaml_tools.py",
   ]

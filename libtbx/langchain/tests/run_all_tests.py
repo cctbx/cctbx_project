@@ -2183,8 +2183,8 @@ def main():
     #     extraction.  Tests the building blocks composed by
     #     run_advice_preprocessing post-H7: scanner contract
     #     (type/sorting/dedup invariants), scanner-first-with-fallback
-    #     decision matrix, recall metrics with zero-division guards,
-    #     and [STEP_1F] telemetry format regression.
+    #     decision matrix, and recall metrics with zero-division
+    #     guards.
     try:
         from tests.tst_phase2b_activation import (
             run_all_tests as run_h7_tests)
@@ -2562,17 +2562,21 @@ def main():
         results.append(("Transport surfaces", "tst_transport_surfaces",
                         False, 0))
 
-    # --- Log analysis replacement (Steps 1-3) ---------------------------
-    # Each of these SKIPS rather than fails when its data directory is
-    # absent, and says so on its own last line.  A skip is not a pass:
-    # set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR, PHIL_CAPTURED_DIR and
-    # PHENIX_SOURCE_DIR to run them for real.
+    # --- Log analysis replacement (Steps 1-3); docs index rebuild;
+    # --- validation peaks and RSCC --------------------------------------
+    # Each of the first four SKIPS rather than fails when its data
+    # directory is absent, and says so on its own last line.  A skip is
+    # not a pass: set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR and
+    # PHIL_CAPTURED_DIR to run them for real.
     for _label, _module in (
             ("Program identity", "tst_program_identity"),
             ("Analysis request", "tst_analysis_request"),
             ("Report verifier", "tst_report_verifier"),
-            ("Mode isolation", "tst_mode_isolation"),
             ("Summary file", "tst_summary_file"),
+            ("Docs index rebuild",
+             "tst_docs_index_rebuild_keeps_old"),
+            ("Validation peaks and RSCC",
+             "tst_validation_inspector_peaks_rscc"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])

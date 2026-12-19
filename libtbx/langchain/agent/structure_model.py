@@ -243,11 +243,11 @@ class StructureModel(object):
     # list of Hypothesis objects
 
     # --- Runtime cache (NOT serialized) ---
-    # KD-tree for nearest-residue lookups in
-    # _find_diff_peaks (Step 1.1). Cached here so
-    # it persists across calls within the same cycle.
-    # Invalidated by cache key:
-    #   (model_path, mtime, size, space_group, unit_cell)
+    # Slot for a KD-tree for nearest-residue lookups, with
+    # its key (model_path, mtime, size, space_group,
+    # unit_cell).  Not used at present: the validation
+    # inspector finds the nearest residue with
+    # xray_structure.closest_distances and keeps no cache.
     self._kdtree_cache = None
     self._kdtree_cache_key = None
 

@@ -285,25 +285,5 @@
         {"program": "STOP", "priority": 4, "condition": "map_cc >= success_cc", "reason": "Map-model CC {map_cc:.3f} at or above target - consider stopping"}
       ]
     }
-  },
-
-  "validation_criteria": {
-    "molprobity": {
-      "good": {
-        "ramachandran_outliers_max": 0.5,
-        "rotamer_outliers_max": 1.0,
-        "clashscore_max": 4.0,
-        "rms_bonds_max": 0.015,
-        "rms_angles_max": 1.5,
-        "molprobity_score_max": 1.5
-      },
-      "poor_multiplier": 2.0,
-      "description": "Poor is defined as > 2x the good threshold for any metric"
-    },
-    "holton_geometry": {
-      "expected_energy": 67,
-      "energy_sigma": 8.5,
-      "description": "Overall geometry energy should be close to expected value"
-    }
   }
 }
