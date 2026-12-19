@@ -258,15 +258,19 @@ def get_available_files_from_data(data):
     return files
 
 
-def put_back_replaced_rfree_locks(data, removed_cycles):
+def put_back_replaced_rfree_locks(data, removed_cycles, kept_cycles=None):
     """
     Undo the moves of the R-free lock that removed cycles made.
 
-    A cycle that moved the lock to the data it wrote
-    (AgentSession._adopt_rewritten_data) recorded the new lock
-    (rfree_mtz_locked) and the one it replaced (rfree_mtz_replaced).  Last
-    cycle first, the lock goes back to the replaced file while it is still
-    the one that cycle set.  (Here, not in agent/session.py: this module
+    A cycle that moved the lock to the data it wrote, or released it
+    (AgentSession._adopt_rewritten_data), recorded the new lock
+    (rfree_mtz_locked; None when released) and the one it replaced
+    (rfree_mtz_replaced).  Last cycle first, the lock goes back to the
+    replaced file while it is still the one that cycle set.  When a
+    removed cycle released the lock, a lock that a removed cycle took
+    afterwards (rfree_mtz_locked of a refinement) is undone first, so
+    that the replaced file comes back, unless a kept cycle ran after it
+    (that cycle used the lock).  (Here, not in agent/session.py: this module
     imports nothing from the agent when it is loaded, so removing cycles
     puts the lock back also where agent.session cannot be imported.)
 
@@ -277,6 +281,9 @@ def put_back_replaced_rfree_locks(data, removed_cycles):
     removed_cycles : list
         The removed cycle records, in the order they ran (an entry that
         is not a dict is passed over).
+    kept_cycles : list, optional
+        The cycle records kept, when cycles are removed from among them
+        (cleanup_failed_cycles); None when the last cycles are removed.
 
     Returns
     -------
@@ -284,13 +291,24 @@ def put_back_replaced_rfree_locks(data, removed_cycles):
         The files the lock was put back on, in the order it was done.
     """
     put_back = []
-    for cycle in reversed(removed_cycles):
-        if not isinstance(cycle, dict):
-            continue
+    cycles = [c for c in removed_cycles if isinstance(c, dict)]
+    kept_numbers = [c.get("cycle_number") or 0 for c in (kept_cycles or [])
+                    if isinstance(c, dict)]
+    for i in range(len(cycles) - 1, -1, -1):
+        cycle = cycles[i]
         replaced = cycle.get("rfree_mtz_replaced")
-        if replaced and data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
+        locked = cycle.get("rfree_mtz_locked")
+        if replaced and data.get("rfree_mtz") == locked:
             data["rfree_mtz"] = replaced
             put_back.append(replaced)
+        elif (not replaced and locked and data.get("rfree_mtz") == locked
+              and any(c.get("rfree_mtz_replaced") and
+                      c.get("rfree_mtz_locked") is None
+                      for c in cycles[:i])
+              and not any(number > (cycle.get("cycle_number") or 0)
+                          for number in kept_numbers)):
+            # (taken after a removed cycle released the lock)
+            data["rfree_mtz"] = None
     return put_back
 
 

@@ -609,7 +609,9 @@ best_files_scoring:
   # These are used for REFINEMENT - programs like phenix.refine, phenix.phaser.
   # Special rule: first MTZ with R-free flags locks for consistency (the
   # lock moves only to the data a program wrote in place of its input
-  # with the model in use: AgentSession._adopt_rewritten_data).
+  # with the model in use, from the locked file its command named, and is
+  # released when the command named other data:
+  # AgentSession._adopt_rewritten_data).
 
   data_mtz:
     stage_scores:

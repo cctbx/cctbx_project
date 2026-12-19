@@ -5683,7 +5683,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use, also when picard ran on another data file; the cycle records the file the lock left in `rfree_mtz_replaced`, so removing the cycle puts the lock back (the new data file keeps the R-free record of the file it replaces only when picard's command named that file) | phenix.refine, phenix.phaser, phenix.voyager.picard |
+| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use when picard's command named the locked file, and is released when it named another data file; the cycle records the file the lock left in `rfree_mtz_replaced`, so removing the cycle puts the lock back (the new data file keeps the R-free record of the file it replaces only when picard's command named that file) | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.

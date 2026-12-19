@@ -55,7 +55,9 @@ client gets Phaser and one sequence file, as before.
   when the model a picard cycle wrote becomes the model in use (chosen
   in that cycle; the data file is the one written with it,
   `model_pattern`), that file
-  becomes the best `data_mtz` and an R-free lock moves to it
+  becomes the best `data_mtz`; an R-free lock moves to it when picard's
+  command named the locked file, and is released when it named other
+  data (the next refinement keeps that file's flags or makes new ones)
   (`AgentSession._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;
   `BestFilesTracker.adopt_rewritten_data`), so that the next step
@@ -342,10 +344,7 @@ No solution is a failed step.
   without an LLM, so picard runs; "run picard, then refine" with a
   model is read as it was, as a placed model; "stop after picard" sets
   no stop without an LLM; another client that declares `voyager_mr`
-  but sends no skip of picard gets picard for "use Phaser".  Further known limits: when an R-free
-  lock exists and picard is run on another data file without R-free
-  flags, the lock moves to picard's file and phenix.refine stops with
-  "No array of R-free flags found" (no test set is replaced); a Phaser
+  but sends no skip of picard gets picard for "use Phaser".  Further known limits: a Phaser
   the LLM puts in `prefer_programs` from a README is honoured; a
   mention of Phaser that asks for nothing ("Phaser failed last time",
   a file named phaser.pdb) keeps Phaser through the client's skip; the

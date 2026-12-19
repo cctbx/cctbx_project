@@ -1987,7 +1987,9 @@ def test_rewritten_data_replaces_the_data_chosen_before():
     # picard run on other data than the locked file (another file, a file
     # whose name ends with the locked file's name, a file of the same name
     # in another folder): its model still goes with its own data, and the
-    # note does not claim the same flags
+    # lock is released (picard's file has the flags of the command's data,
+    # if any), not moved; saved and rebuilt it stays released, and
+    # removing the cycle puts it back
     for command_data in ("alternate.mtz", "new_native.mtz",
                          os.path.join("sub", "native.mtz")):
       d = plain_tmpdir()
@@ -1995,12 +1997,40 @@ def test_rewritten_data_replaces_the_data_chosen_before():
         session, p = _picard_session(d, command_data=command_data)
         assert_equal(session.get_best_files_dict().get("data_mtz"),
                      p["picard_1_data.mtz"], command_data)
-        assert_equal(session.get_rfree_mtz(), p["picard_1_data.mtz"])
+        assert_equal(session.get_rfree_mtz(), None, command_data)
         assert_not_in("has_rfree_flags",
                       session.best_files.best["data_mtz"].metrics)
-        note = session.data["cycles"][-1].get("rfree_mtz_note", "")
-        assert_in("not to native.mtz", note)
+        cycle = session.data["cycles"][-1]
+        note = cycle.get("rfree_mtz_note", "")
+        assert_in("lock on native.mtz released", note)
         assert_not_in("same data and flags", note)
+        assert_equal(cycle.get("rfree_mtz_replaced"), p["native.mtz"])
+        session.save()
+        again = AgentSession(session_dir=d)
+        again._rebuild_best_files_from_cycles()
+        assert_equal(again.get_rfree_mtz(), None, command_data)
+        from agent.session_tools import put_back_replaced_rfree_locks
+        assert_equal(put_back_replaced_rfree_locks(
+          again.data, [again.data["cycles"][-1]]), [p["native.mtz"]])
+        assert_equal(again.data.get("rfree_mtz"), p["native.mtz"])
+        # a refinement after the release locks its output; removing both
+        # cycles puts native.mtz back; removing the refinement alone
+        # leaves its lock, as for any refinement
+        # (cleanup_failed_cycles: a kept cycle after the refinement used
+        # its lock, which then stays)
+        release = dict(again.data["cycles"][-1], rfree_mtz_locked=None,
+                       cycle_number=2)
+        refine = {"rfree_mtz_locked": "refine_001_data.mtz",
+                  "cycle_number": 3}
+        later = {"cycle_number": 4}
+        for removed, kept, kept_lock in (
+            ([release, refine], None, p["native.mtz"]),
+            ([refine], None, "refine_001_data.mtz"),
+            ([release, refine], [{"cycle_number": 1}], p["native.mtz"]),
+            ([release, refine], [later], "refine_001_data.mtz")):
+          data = {"rfree_mtz": "refine_001_data.mtz"}
+          put_back_replaced_rfree_locks(data, removed, kept)
+          assert_equal(data["rfree_mtz"], kept_lock, (len(removed), kept))
       finally:
         shutil.rmtree(d)
   finally:
@@ -3435,6 +3465,44 @@ def test_thinking_after_picard():
     ta._call_thinking_llm = saved
 
 
+def test_flag_value_checked_against_the_data_written_with_the_model():
+  """A test_flag_value set for the data file that picard's data replaced
+  is checked against picard's data, as against the locked file when the
+  locked file replaces the data file: one with which phenix.refine finds
+  no flags there is removed and the user is told; one that works stays."""
+  import shutil, tempfile
+  from agent.command_builder import CommandBuilder, CommandContext
+  from tests.tst_rfree_lock_flag_settings import _write_files, TEST_FLAG
+  folder = tempfile.mkdtemp(prefix="tst_mr_routing_flags_")
+  try:
+    paths = _write_files(folder)
+    if paths is None:
+      print("    SKIP (cctbx not available)")
+      return
+    for value, removed in (("3", True), ("1", False)):
+      builder = CommandBuilder()
+      logs = []
+      context = CommandContext(files_local=True, rfree_mtz=paths["other"],
+                               log=logs.append)
+      # other.mtz (flags 0 to 9) replaced by lock.mtz (flags 0 and 1),
+      # here in the part of picard's data
+      strategy = builder._drop_flag_settings_of_replaced_data(
+        {TEST_FLAG: value}, context, [paths["other"]],
+        data_file=paths["lock"])
+      assert_equal(TEST_FLAG not in strategy, removed, value)
+      notes = builder.get_user_notes()
+      if removed:
+        assert_true(any(n.startswith("%s=%s was not used: %s, the data "
+                                     "written with the model, is the data "
+                                     "file" % (TEST_FLAG, value,
+                                               paths["lock"]))
+                        for n in notes), notes)
+      else:
+        assert_equal(notes, [])
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def _picard_build_and_validate(names, llm_models=(), warnings=None):
   """BUILD and VALIDATE of a picard command for a client that runs
   picard, after xtriage, on files of these names (in this order), with
@@ -3956,6 +4024,13 @@ def test_command_after_picard_has_the_data_written_with_its_model():
         return command, logs + ["NOTE " + n for n in builder.get_user_notes()]
       original = inspector.inspect_mtz
       inspector.inspect_mtz = inspect_new
+      checked = []
+      original_check = CommandBuilder._drop_flag_settings_of_replaced_data
+
+      def check_flags(self, strategy, context, replaced, data_file=None):
+        checked.append((list(replaced), data_file))
+        return strategy
+      CommandBuilder._drop_flag_settings_of_replaced_data = check_flags
       try:
         for lock in (None, path["picard_2_data.mtz"]):
           for key in ("obs_labels", "xray_data.labels"):
@@ -3976,6 +4051,13 @@ def test_command_after_picard_has_the_data_written_with_its_model():
           command, logs = refine_with({}, lock)
           assert_not_in("FOTHER", command, native)
           assert_not_in("FTWO", command, native)
+        # the flag settings are checked against picard's data, for the
+        # file it replaced
+        assert_true(checked, "flag settings not checked")
+        assert_true(all(data_file and data_file.endswith("picard_2_data.mtz")
+                        and replaced and not replaced[0].endswith(
+                          "picard_2_data.mtz")
+                        for replaced, data_file in checked), checked)
         assert_equal(set(inspected), set([path["picard_2_data.mtz"]]))
         # the new file cannot be read here (a server): a label is kept
         # with a warning, and none is filled in from the first file
@@ -3988,6 +4070,8 @@ def test_command_after_picard_has_the_data_written_with_its_model():
         assert_not_in("FTWO", command)
       finally:
         inspector.inspect_mtz = original
+        CommandBuilder._drop_flag_settings_of_replaced_data = (
+          original_check)
       # not the session's pair: the choice stands
       for other_best in (
           {}, {"model": path["picard_2.1.pdb"]},

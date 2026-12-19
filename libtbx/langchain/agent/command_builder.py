@@ -1130,6 +1130,9 @@ class CommandBuilder:
     _replaced_by_lock = []  # data files that the locked file replaced
     _replaced_as_given = []  # the same, by the names they were given
     _flag_settings_to_check = False
+    # (the data file the flag settings are checked against, when it is not
+    # the locked file: the data written with the model)
+    _flag_check_data = None
     _flagged_slots = []  # slots that held a file recorded as flagged, or a list
     # Inspection of the locked file, used in place of context.mtz_inspection
     # for the rest of this build when the data file is replaced (the context
@@ -1225,6 +1228,8 @@ class CommandBuilder:
         # not read here: the inspection in the context is of the file
         # first selected, so no label is filled in from it
         self._lock_inspection_in_use = True
+      _flag_settings_to_check = True
+      _flag_check_data = _data_file(files)
     strategy_sources = {}
     if context.llm_strategy:
       for k in context.llm_strategy:
@@ -1334,7 +1339,10 @@ class CommandBuilder:
 
     if _flag_settings_to_check:
       strategy = self._drop_flag_settings_of_replaced_data(
-        strategy, context, _replaced_by_lock)
+        strategy, context,
+        self._replaced_by_rewritten_data if _flag_check_data
+        else _replaced_by_lock,
+        data_file=_flag_check_data)
 
     # 4. Assemble final command (provenance is logged inside registry.build_command)
     command = self._assemble_command(program, files, strategy,
@@ -3481,9 +3489,12 @@ class CommandBuilder:
     return strategy
 
   def _drop_flag_settings_of_replaced_data(self, strategy, context,
-                                           replaced):
+                                           replaced, data_file=None):
     """Remove a test flag value that cannot work on the locked file,
-    after it became the data file in place of another.
+    after it became the data file in place of another, or on data_file,
+    the data written with the model, after it did
+    (_keep_rewritten_data_with_model): "the locked file" below is then
+    data_file.
 
     An xray_data.r_free_flags.test_flag_value can have been set for the
     file that was replaced.  It is removed only where the routine
@@ -3507,6 +3518,8 @@ class CommandBuilder:
       Not changed.
     replaced : list of str
       The data files that the locked file replaced.
+    data_file : str, optional
+      The data file now in use, when it is not the locked file.
 
     Returns
     -------
@@ -3515,7 +3528,8 @@ class CommandBuilder:
     """
     if not context.files_local:
       return strategy
-    lock_file = os.path.abspath(str(context.rfree_mtz))
+    now = str(data_file or context.rfree_mtz)
+    lock_file = os.path.abspath(now)
     try:
       try:
         from libtbx.langchain.agent.mtz_inspector import (
@@ -3527,16 +3541,15 @@ class CommandBuilder:
       lock_read = []
       def lock_server():
         if not lock_read:
-          lock_read.append(read_flag_server(str(context.rfree_mtz)))
+          lock_read.append(read_flag_server(now))
         return lock_read[0]
       removed = _test_flag_values_that_cannot_work(
         strategy,
         lambda number: rfree_flags_found(
-          str(context.rfree_mtz), test_flag_value=number,
-          server=lock_server()),
+          now, test_flag_value=number, server=lock_server()),
         lock_file=lock_file,
         flag_array_count=lambda: rfree_flag_array_count(
-          str(context.rfree_mtz), server=lock_server()),
+          now, server=lock_server()),
         found_in_replaced=lambda number: any(
           rfree_flags_found(str(path), test_flag_value=number) is True
           for path in replaced))
@@ -3547,12 +3560,20 @@ class CommandBuilder:
       self._removed_settings.append(("test_flag_value", key, value))
       self._log(context,
                 "BUILD: WARNING - %s=%s not used: with it phenix.refine "
-                "finds no R-free flags in the locked R-free flag file, "
-                "%s, which is the data file" % (key, value, lock_file))
-      self._user_notes.append(
-        "%s=%s was not used: the R-free flags of this session are in %s, "
-        "and phenix.refine finds no flags there with this value"
-        % (key, value, str(context.rfree_mtz)))
+                "finds no R-free flags in %s, %s, which is the data file"
+                % (key, value, "the data written with the model"
+                   if data_file else "the locked R-free flag file",
+                   lock_file))
+      if data_file:
+        self._user_notes.append(
+          "%s=%s was not used: %s, the data written with the model, is "
+          "the data file, and phenix.refine finds no flags there with "
+          "this value" % (key, value, now))
+      else:
+        self._user_notes.append(
+          "%s=%s was not used: the R-free flags of this session are in "
+          "%s, and phenix.refine finds no flags there with this value"
+          % (key, value, str(context.rfree_mtz)))
     return strategy
 
   # =========================================================================

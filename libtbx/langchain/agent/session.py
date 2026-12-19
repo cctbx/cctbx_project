@@ -1333,19 +1333,25 @@ class AgentSession:
         among them, chosen as best in this cycle, is the best model and
         the file is the one written with that model
         (best_files_tracker.rewritten_data_of_model).  The file then becomes the best
-        data_mtz and an R-free lock moves to it, so that the next step
-        gets the model with the data it belongs to.  When the model of
-        the cycle is not the best model nothing changes.
+        data_mtz, so that the next step gets the model with the data it
+        belongs to.  When the model of the cycle is not the best model
+        nothing changes.
 
-        The R-free record of the replaced data file is kept only when the
-        cycle's command names that file (the rewritten file then holds
-        its reflections and flags).  Files are compared by resolved path,
+        When the cycle's command names the locked R-free file, the
+        rewritten file holds its reflections and flags, and the lock
+        moves to it.  Otherwise the lock is released (the rewritten file
+        has the flags of the command's data, if any): the next
+        refinement keeps flags it finds in the file, or makes new ones,
+        and its output is locked as a first refinement's is.  The R-free
+        record of the replaced data file is kept only when the cycle's
+        command names that file.  Files are compared by resolved path,
         not by name: a model or data file of the same name in another
         folder is another file.  Called when a cycle is recorded and
         when the best files are rebuilt from the saved cycles.
 
         Args:
-            cycle: The cycle record (a note is added when a lock moves)
+            cycle: The cycle record (a note is added when a lock moves
+                or is released)
             output_files: The cycle's output files
             replay: The best files are being rebuilt from saved cycles:
                 the lock and the cycle record stay as saved (the lock
@@ -1414,21 +1420,26 @@ class AgentSession:
             replay and self.data.get("cycles") and
             cycle is self.data["cycles"][-1] and
             not cycle.get("result") and
-            cycle.get("rfree_mtz_locked") != path)
+            cycle.get("rfree_mtz_replaced") != locked)
         if locked and locked != path and (not replay or unfinished):
-            self.data["rfree_mtz"] = path
-            cycle["rfree_mtz_locked"] = path
+            moves = named_in_command(locked)
+            self.data["rfree_mtz"] = path if moves else None
+            cycle["rfree_mtz_locked"] = path if moves else None
             # (put back when this cycle is removed:
             # session_tools.remove_last_cycles, cleanup_failed_cycles)
             cycle["rfree_mtz_replaced"] = locked
-            if named_in_command(locked):
-                reason = "the same data and flags, in the space group of " \
-                         "the model of this cycle"
+            if moves:
+                cycle["rfree_mtz_note"] = (
+                    "R-free MTZ moved from %s to %s: the same data and "
+                    "flags, in the space group of the model of this cycle"
+                    % (os.path.basename(locked), os.path.basename(path)))
             else:
-                reason = "the model of this cycle belongs to the data of " \
-                         "its command, not to %s" % os.path.basename(locked)
-            cycle["rfree_mtz_note"] = "R-free MTZ moved from %s to %s: %s" % (
-                os.path.basename(locked), os.path.basename(path), reason)
+                cycle["rfree_mtz_note"] = (
+                    "R-free MTZ lock on %s released: the model of this "
+                    "cycle belongs to %s, the data of its command; the "
+                    "next refinement keeps the R-free flags of that file "
+                    "or makes new ones"
+                    % (os.path.basename(locked), os.path.basename(path)))
             changed = True
         return changed
 
@@ -2384,7 +2395,7 @@ class AgentSession:
             from agent.session_tools import put_back_replaced_rfree_locks
         put_back_replaced_rfree_locks(self.data, [
             cycle for cycle in self.data["cycles"]
-            if not any(cycle is c for c in kept)])
+            if not any(cycle is c for c in kept)], kept)
         self.data["cycles"] = kept
 
         removed = original_count - len(self.data["cycles"])
