@@ -1140,7 +1140,6 @@ def get_short_segments_in_selection(ph, selection,
 
 def split_model_by_chainid(m, chainid_list,
     mark_atoms_to_keep_with_occ_one = False, full_model = None,
-    selection_for_b_factor_filtering_no_chain_id = None,
     tolerance = 0.01):
 
   """
@@ -1152,13 +1151,11 @@ def split_model_by_chainid(m, chainid_list,
       repeated in full_model is matched only to a residue of the piece
       with that ID that has the same residue and atom names and each
       coordinate of each atom within tolerance (A) of its own. Each residue
-      of the piece is matched once: first those with the same coordinates,
-      then, for each remaining residue of full_model in order, the closest
-      that is left. So a copy that filtering removed is not marked,
-      unless it has the ID, atom names and coordinates of one that was
-      kept: such copies cannot be told apart and the first is marked.
-   selection_for_b_factor_filtering_no_chain_id is not used (the residues
-      of m are those kept by filtering); it is kept for compatibility.
+      of the piece is matched at most once: first those with the same
+      coordinates, then, for each remaining residue of full_model in order,
+      the closest that is left. So a copy that filtering removed is not
+      marked, unless it has the ID, atom names and coordinates of one that
+      was kept: such copies cannot be told apart and the first is marked.
   """
   split_model_list = []
   for chainid in chainid_list:
