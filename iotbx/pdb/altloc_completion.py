@@ -66,19 +66,23 @@ reported as truncated. A site with a conformer label in two atom groups
 is left as it is.
 
 An atom borrowed by every other conformer label of the residue group is
-relabelled blank (shared) with its occupancy unchanged. Otherwise the atom
-is copied into each borrowing conformer at the same coordinates and
-B-factor, and its occupancy is divided among its own label and the
+relabelled blank (shared) with its occupancy unchanged, unless a
+hydrogen-only label of the residue group holds an atom of its name: a
+blank atom is in the conformer of that label too, which would then hold
+both (an H in A and a D in C on the N of a residue in A and B). Otherwise
+the atom is copied into each borrowing conformer at the same coordinates
+and B-factor, and its occupancy is divided among its own label and the
 borrowers in proportion to their label occupancies; a residue group whose
-label occupancies do not add up to the source atom's occupancy (within
-OCCUPANCY_TOLERANCE) is reported as inconsistent, and one whose label
-occupancies are all zero raises Sorry. Every atom site keeps its total
-occupancy, so structure factors are unchanged. At a microheterogeneity
-site a blank atom is in every conformer of the site, so there an atom is
-shared only if every other label of the site borrows it. No conformer
-borrows from another residue, so where the other residue of the site has
-conformer labels, every borrowed atom is copied (the C of Ser B borrowed
-by Ser C beside Pro A).
+label occupancies do not add up to the occupancy of the name in the source
+label (of an H and a D: their sum), plus that of the atoms of the name in
+hydrogen-only labels (within OCCUPANCY_TOLERANCE), is reported as
+inconsistent, and one whose label occupancies are all zero raises Sorry.
+Every atom site keeps its total occupancy, so structure factors are
+unchanged. At a microheterogeneity site a blank atom is in every conformer
+of the site, so there an atom is shared only if every other label of the
+site borrows it. No conformer borrows from another residue, so where the
+other residue of the site has conformer labels, every borrowed atom is
+copied (the C of Ser B borrowed by Ser C beside Pro A).
 
 Known limits: a conformer that already holds an H and a D of one name
 keeps both. An H whose parent has an altloc comes only with its parent, so
@@ -337,6 +341,23 @@ def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated,
       (_residue_id(atom_group), x, [gaps[n].strip() for n in names], reason,
       detail))
 
+def _hydrogen_only_atoms(rg, labels, atom):
+  """The atoms of rg with the normalized name of atom under a label that
+  is neither blank nor in labels (a hydrogen-only label)"""
+  name = normalized_name(atom)
+  result = []
+  for ag in rg.atom_groups():
+    if (ag.altloc == "" or ag.altloc in labels): continue
+    for a in ag.atoms():
+      if (normalized_name(a) == name): result.append(a)
+  return result
+
+def _is_shared(rg, share_labels, b):
+  """Whether borrowed atom b is made blank (module docstring)"""
+  borrower_labels = set([y for y, ag_y in b.borrowers])
+  return (borrower_labels == share_labels - set([b.source_label]) and
+          len(_hydrogen_only_atoms(rg, share_labels, b.atom)) == 0)
+
 def _blank_atom_group(rg, resname):
   from iotbx.pdb import hierarchy
   for ag in rg.atom_groups():
@@ -586,9 +607,9 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       plans.append((rg, share_labels, occ_r, borrows))
   for rg, share_labels, occ_r, borrows in plans:
     for b in borrows.values():
-      borrower_labels = [y for y, ag_y in b.borrowers]
-      if (set(borrower_labels) == share_labels - set([b.source_label])):
+      if (_is_shared(rg, share_labels, b)):
         continue # shared: occupancy kept, nothing to split
+      borrower_labels = [y for y, ag_y in b.borrowers]
       if (sum([occ_r[y] for y in [b.source_label] + borrower_labels]) == 0):
         raise Sorry("all conformers of residue \"%s\" have zero occupancy; "
           "cannot split" % b.residue_id)
@@ -598,7 +619,7 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       atom, p, rg_id = b.atom, b.source_label, b.residue_id
       name = atom.name.strip()
       borrower_labels = [y for y, ag_y in b.borrowers]
-      if (set(borrower_labels) == share_labels - set([p])):
+      if (_is_shared(rg, share_labels, b)):
         shared.append((rg_id, name, p))
         shared_needed_by.append(sorted(borrower_labels))
         if (check_only): continue
@@ -610,7 +631,10 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
         continue
       weights = [occ_r[p]] + [occ_r[y] for y in borrower_labels]
       total = atom.occ
-      if (abs(sum(weights) - b.name_occ) > OCCUPANCY_TOLERANCE and
+      site_occ = b.name_occ
+      for a in _hydrogen_only_atoms(rg, share_labels, atom):
+        site_occ += a.occ
+      if (abs(sum(weights) - site_occ) > OCCUPANCY_TOLERANCE and
           rg_id not in inconsistent):
         inconsistent.append(rg_id)
       for (y, ag_y), w in zip(b.borrowers, weights[1:]):
