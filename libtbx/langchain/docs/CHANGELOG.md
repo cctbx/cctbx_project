@@ -70,8 +70,8 @@ client gets Phaser and one sequence file, as before.
   data file, which that validation then reads as the file;
   `command_builder.read_whole_from_command`)
   is named in the response's warnings, which the client
-  prints (`command_builder.left_out_notes`,
-  `graph_nodes._with_builder_notes`).  The file chosen first is passed
+  prints (`CommandBuilder.get_user_notes()`,
+  `graph_nodes._builder_notes_to_warnings`).  The file chosen first is passed
   as before.
 - phasertng reads every merged intensity array of an MTZ file, whatever
   labels are named.  The client therefore gives picard a file with only
@@ -485,8 +485,8 @@ are the values above.
   `directives_without_picard`, `gate_mr_programs`, `gate_program` and
   the others it documents).  `ProgramRegistry.build_command`
   gains `list_slots=`; `CommandContext` gains `client_capabilities`;
-  `CommandBuilder` gains `left_out_notes` and the class attribute
-  `PREF_SLOT_MAP` (a local before).
+  `CommandBuilder` gains the class attribute `PREF_SLOT_MAP` (a local
+  before).
 - New public names: `capability_list`, `read_whole_from_command`,
   `VALIDATED_FILE_NAME` (`command_builder`); `is_picard_model_name`,
   `replaces_input_data`, `rewritten_data_of_model`,

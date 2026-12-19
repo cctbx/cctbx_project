@@ -927,7 +927,7 @@ def _autobuild_command(capabilities, llm_files=None, names=_AUTOBUILD_FILES,
         builder = CommandBuilder()
         cmd = builder.build("phenix.autobuild", files, context)
         if notes is not None:
-            notes.extend(builder.left_out_notes)
+            notes.extend(builder.get_user_notes())
         return " ".join(os.path.basename(w) if "=" not in w else
                         w.replace(d + os.sep, "") for w in (cmd or "").split())
     finally:
@@ -1014,10 +1014,13 @@ def test_autobuild_every_sequence_file_with_capability():
     from agent import graph_nodes
 
     class _Builder(object):
-        left_out_notes = notes
-    state = graph_nodes._with_builder_notes({"warnings": ["w"]}, _Builder())
+        def get_user_notes(self):
+            return list(notes)
+    state = graph_nodes._builder_notes_to_warnings(
+        {"warnings": ["w"]}, _Builder())
     assert state["warnings"] == ["w"] + notes, state
-    assert graph_nodes._with_builder_notes(state, _Builder()) is state
+    state = graph_nodes._builder_notes_to_warnings(state, _Builder())
+    assert state["warnings"] == ["w"] + notes, state
     # nothing left out, or a client that does not merge: no note
     for caps, names in ((merge, _AUTOBUILD_FILES),
                         ([], _AUTOBUILD_FILES + ("chain C.seq",))):

@@ -38,7 +38,8 @@ These tests verify:
   - X-ray path unchanged
   - trend_summary "TARGET REACHED" format preserved
   - Edge cases: CC exactly at threshold (strict >), CC below target,
-    validation earlier in history, MetricEvaluator class direct usage
+    validation of an earlier model (does not count), MetricEvaluator
+    class direct usage
 """
 
 import sys
@@ -217,20 +218,45 @@ def test_phenix_model_vs_data_not_cryoem_validation():
 # Validation history positioning
 # =============================================================================
 
-def test_validation_earlier_in_history_counts():
-    """Validation done earlier in history still counts.  Uses
-    any() over full metrics_history, not just the latest cycle."""
-    print("Test: validation_earlier_in_history_counts")
+def test_validation_of_an_earlier_model_does_not_count():
+    """A validation followed by a refinement is of an earlier model: it
+    does not count.  One after the last refinement does, also when a
+    program that does not change the model follows it."""
+    print("Test: validation_of_an_earlier_model_does_not_count")
     history = [
         _rsr(0.62),
         _molprobity(),       # Validation in the middle
         _rsr(0.78),
     ]
     r = analyze_refinement_trend(history, experiment_type="cryoem")
+    assert r.get("should_stop") is False, (
+        "Validation of an earlier model: should_stop must be False.  "
+        "Got: %r" % r.get("should_stop"))
+    assert r.get("suggest_validation") is True, r
 
+    r = analyze_refinement_trend(
+        history + [_validation_cryoem(), {"program": "phenix.mtriage"}],
+        experiment_type="cryoem")
     assert r.get("should_stop") is True, (
-        "Validation earlier in history still counts: should_stop must "
-        "be True.  Got: %r" % r.get("should_stop"))
+        "Validation of the latest model: should_stop must be True.  "
+        "Got: %r" % r.get("should_stop"))
+
+    xray = [
+        {"program": "phenix.refine", "r_free": 0.28},
+        {"program": "phenix.molprobity", "clashscore": 5.0},
+        {"program": "phenix.refine", "r_free": 0.15},
+    ]
+    r = analyze_refinement_trend(xray, experiment_type="xray",
+                                 resolution=2.0)
+    assert r.get("should_stop") is False, (
+        "X-ray, validation of an earlier model: should_stop must be "
+        "False.  Got: %r" % r.get("should_stop"))
+    r = analyze_refinement_trend(
+        xray + [{"program": "phenix.model_vs_data"}],
+        experiment_type="xray", resolution=2.0)
+    assert r.get("should_stop") is True, (
+        "X-ray, validation of the latest model: should_stop must be "
+        "True.  Got: %r" % r.get("should_stop"))
     print("  PASS")
 
 

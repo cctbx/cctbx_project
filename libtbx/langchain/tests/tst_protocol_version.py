@@ -80,8 +80,8 @@ def test_min_supported_at_least_one():
     print("  PASS")
 
 
-def test_current_protocol_version_is_11():
-    """v121 bumped CURRENT to 9; it is now 11.
+def test_current_protocol_version_is_12():
+    """v121 bumped CURRENT to 9; it is now 12.
 
     Change-detector: this documents the current protocol version as a
     conscious decision.  v116.10 Phase 2 set it to 5; v120 bumped it to 6
@@ -98,13 +98,14 @@ def test_current_protocol_version_is_11():
     (the client says it can run phenix.voyager.picard, or merge
     sequence files); 10 was reserved
     for that field and is not used.
-    If a future phase bumps to 12 or higher, update this test (or
+    Then to 12 for user_requested_stop.
+    If a future phase bumps to 13 or higher, update this test (or
     remove it).
     """
-    print("Test: current_protocol_version_is_11")
-    assert contract.CURRENT_PROTOCOL_VERSION == 11, (
-        "CURRENT_PROTOCOL_VERSION was set to 11; "
-        "current value is %d. If this is intentional (e.g. v12 added), "
+    print("Test: current_protocol_version_is_12")
+    assert contract.CURRENT_PROTOCOL_VERSION == 12, (
+        "CURRENT_PROTOCOL_VERSION was set to 12 for user_requested_stop; "
+        "current value is %d. If this is intentional (e.g. v13 added), "
         "update this test." % contract.CURRENT_PROTOCOL_VERSION)
     assert contract.RFREE_FACTS_CHECKED_FROM_VERSION == 11
     print("  PASS")

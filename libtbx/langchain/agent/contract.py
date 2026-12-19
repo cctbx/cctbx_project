@@ -55,7 +55,8 @@ HOW TO ADD A NEW RESPONSE FIELD
 # is read from any client that sends it, whatever its version.  (10 was
 # reserved for the client_capabilities change and is not used: a client
 # that sends 10 is treated like an older client, its map is not used.)
-CURRENT_PROTOCOL_VERSION = 11
+# 11 -> 12 for user_requested_stop.
+CURRENT_PROTOCOL_VERSION = 12
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
 
 # The first client version whose R-free facts are checked with the routine
@@ -266,6 +267,31 @@ SESSION_INFO_FIELDS = [
     ("client_capabilities",    [],    11,
      "List of capability names the client supports (list of str); "
      "[] for clients that predate this field"),
+
+    # --- v12: the user asked for a stop -------------------------------------
+    # "Refine twice, then stop": the stop is in the user's own words but
+    # in no directive (the advice preprocessor writes "Stop Condition:
+    # None" and after_program cannot express it).  With stages of the plan
+    # still pending, or STOP not among the valid programs of the step, the
+    # PLAN node replaced the LLM's STOP by another program, and a third
+    # refinement ran.  The client sets this from the user's own advice
+    # text; the PLAN node then lets an LLM STOP stand
+    # (graph_nodes.program_instead_of_stop, stop_stands_for_user).  It
+    # adds no stop of its own.  An older client does not send it and gets
+    # the replacement as before.
+    ("user_requested_stop",    False, 12,
+     "True when the user's own advice asks for a stop (the client "
+     "sets it also for \"Just run X\" and for a conditional request "
+     "such as \"stop when R-free is below 0.25\", whose condition is "
+     "not checked here). An LLM STOP is then kept, even when the plan "
+     "has pending stages or STOP is not among the valid programs, "
+     "once a program has succeeded under that advice and the user's "
+     "own conditions for the end of the run in the directives are "
+     "met: the program to stop after has succeeded and a ligand it "
+     "fitted is in a refined model; max_refine_cycles refinements "
+     "have run, or each target given (r_free_target, map_cc_target) "
+     "is reached (graph_nodes.session_info_for_stop, "
+     "user_stop_condition_pending)."),
 ]
 
 # Convenience lookup: field_name -> (default, version, description)

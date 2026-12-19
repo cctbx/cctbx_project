@@ -32,6 +32,7 @@ from tests.tst_utils import run_tests_with_fail_fast
 from agent import mr_routing
 from tests.mr_fixtures import ATOMS, write_file, plain_tmpdir
 from agent.mr_routing import PICARD, PHASER
+from agent.contract import CURRENT_PROTOCOL_VERSION
 
 CAPABLE = {"client_capabilities": ["voyager_mr"]}
 
@@ -442,7 +443,7 @@ def _run_pipeline(session_info, user_advice="", history=None, extra=(),
       history = [{"cycle_number": 1, "program": "phenix.xtriage",
                   "command": "phenix.xtriage beta_blip.mtz",
                   "result": "SUCCESS: done"}] + list(history)
-    si = dict({"experiment_type": "xray", "client_protocol_version": 11},
+    si = dict({"experiment_type": "xray", "client_protocol_version": CURRENT_PROTOCOL_VERSION},
               **session_info)
     state = {"log_text": "", "history": history, "available_files": files,
              "guidelines": user_advice, "user_advice": user_advice,
@@ -1189,7 +1190,7 @@ def test_autobuild_best_map_fallback():
             "guidelines": "", "user_advice": "",
             "session_resolution": 3.0,
             "session_info": {"experiment_type": "xray",
-                             "client_protocol_version": 11,
+                             "client_protocol_version": CURRENT_PROTOCOL_VERSION,
                              "client_capabilities": capabilities,
                              "best_files": {"map_coeffs": best}},
             "abort_on_red_flags": False, "abort_on_warnings": False,
@@ -1537,7 +1538,7 @@ def test_fallback_passes_client_capabilities():
                      "command": "phenix.xtriage beta_blip.mtz",
                      "result": "SUCCESS: done"}],
         "session_info": {"experiment_type": "xray",
-                         "client_protocol_version": 11,
+                         "client_protocol_version": CURRENT_PROTOCOL_VERSION,
                          "client_capabilities": capabilities},
         "abort_on_red_flags": False, "abort_on_warnings": False,
         "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
@@ -2331,7 +2332,7 @@ def test_build_routing_keeps_intent_through_validate():
                           "command": "phenix.xtriage beta_blip.mtz",
                           "result": "SUCCESS: done"}],
              "session_info": dict(CAPABLE, experiment_type="xray",
-                                  client_protocol_version=11),
+                                  client_protocol_version=CURRENT_PROTOCOL_VERSION),
              "abort_on_red_flags": False, "abort_on_warnings": False,
              "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
     state = gn.perceive(state)
@@ -2395,7 +2396,7 @@ def test_perceive_leaves_picard_best_files_as_given():
                "user_advice": "", "session_resolution": 3.0,
                "session_info": dict(
                  CAPABLE, experiment_type="xray",
-                 client_protocol_version=11,
+                 client_protocol_version=CURRENT_PROTOCOL_VERSION,
                  best_files=dict(given_best)),
                "abort_on_red_flags": False, "abort_on_warnings": False,
                "cycle_number": 4, "directives": {}, "bad_inject_params": {}}
@@ -3251,7 +3252,7 @@ def test_excluded_full_path_is_left_out_of_a_file_list():
             "log_text": "", "history": history, "available_files": files,
             "guidelines": "", "user_advice": "", "session_resolution": 3.0,
             "session_info": {
-              "experiment_type": "xray", "client_protocol_version": 11,
+              "experiment_type": "xray", "client_protocol_version": CURRENT_PROTOCOL_VERSION,
               "client_capabilities": ["voyager_mr", "merge_sequence_files"]},
             "abort_on_red_flags": False, "abort_on_warnings": False,
             "cycle_number": len(history) + 1, "directives": directives,
@@ -3396,8 +3397,8 @@ def test_rewritten_data_without_its_model_change_nothing():
 
 def test_thinking_after_picard():
   """A picard run is a step the thinking agent looks at, as a Phaser run
-  is: after it the assessment is made, and an assessment to stop stops
-  the session.  After a step it does not look at, no assessment is
+  is: after it the assessment is made, and an assessment to stop with
+  a classified reason (stop_reason_code) stops the session.  After a step it does not look at, no assessment is
   asked for.  (The reply of the LLM is supplied here.)"""
   from agent import thinking_agent as ta
   assert_true(ta.should_think({"history": [{"program": PICARD}]}))
@@ -3410,6 +3411,7 @@ def test_thinking_after_picard():
     asked.append(1)
     return json.dumps({"analysis": "The MR solution is wrong.",
                        "confidence": "high", "action": "stop",
+                       "stop_reason_code": "NO_SOLUTION_FOUND",
                        "guidance": ""})
   saved = ta._call_thinking_llm
   ta._call_thinking_llm = reply
@@ -3453,7 +3455,7 @@ def _picard_build_and_validate(names, llm_models=(), warnings=None):
                    "command": "phenix.xtriage native.mtz",
                    "result": "SUCCESS: done"}],
       "session_info": dict(CAPABLE, experiment_type="xray",
-                           client_protocol_version=11),
+                           client_protocol_version=CURRENT_PROTOCOL_VERSION),
       "abort_on_red_flags": False, "abort_on_warnings": False,
       "cycle_number": 2, "directives": {}, "bad_inject_params": {}}
     state = gn.perceive(state)
@@ -3882,7 +3884,7 @@ def test_command_after_picard_has_the_data_written_with_its_model():
         "log_text": "", "history": history, "available_files": files,
         "guidelines": "", "user_advice": "", "session_resolution": 3.0,
         "session_info": dict(CAPABLE, experiment_type="xray",
-                             client_protocol_version=11, best_files=best),
+                             client_protocol_version=CURRENT_PROTOCOL_VERSION, best_files=best),
         "abort_on_red_flags": False, "abort_on_warnings": False,
         "cycle_number": 3, "directives": {}, "bad_inject_params": {}}
       state = gn.build(gn.plan(gn.perceive(state)))
@@ -3949,7 +3951,9 @@ def test_command_after_picard_has_the_data_written_with_its_model():
           llm_files=dict(crossed), llm_strategy=dict(strategy),
           rfree_mtz=lock, files_local=local, mtz_inspection=first,
           client_capabilities=["voyager_mr"], log=logs.append)
-        return CommandBuilder().build(REFINE, list(files), context), logs
+        builder = CommandBuilder()
+        command = builder.build(REFINE, list(files), context)
+        return command, logs + ["NOTE " + n for n in builder.get_user_notes()]
       original = inspector.inspect_mtz
       inspector.inspect_mtz = inspect_new
       try:
@@ -3961,6 +3965,11 @@ def test_command_after_picard_has_the_data_written_with_its_model():
             assert_not_in("FOTHER", command)
             assert_true(any("WARNING" in m and "FOTHER,SIGFOTHER not used"
                             in m and "the data written with the model" in m
+                            for m in logs), logs)
+            # and the user is told which file is the data file
+            assert_true(any(m.startswith("NOTE ") and "FOTHER,SIGFOTHER"
+                            in m and "picard_2_data.mtz, the data written "
+                            "with the model, is the data file" in m
                             for m in logs), logs)
             command, logs = refine_with({key: "FNEW,SIGFNEW"}, lock)
             assert_in("FNEW,SIGFNEW", command)

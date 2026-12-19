@@ -1699,6 +1699,32 @@ def main():
         results.append(("PLAN AUTO-STOP Suppression",
                        "tst_plan_autostop_validation_suppression", False, 0))
 
+    # --- the user asked for a stop: the LLM's STOP is not replaced ---
+    try:
+        _imported = __import__("tests.tst_user_requested_stop", fromlist=["x"])
+        success, elapsed = run_test_module(
+            "tst_user_requested_stop", _imported.run_all_tests,
+            args.verbose)
+        results.append(("User-requested stop",
+                        "tst_user_requested_stop", success, elapsed))
+    except ImportError as e:
+        print("\u26a0\ufe0f  Could not import tst_user_requested_stop: %s" % e)
+        results.append(("User-requested stop",
+                        "tst_user_requested_stop", False, 0))
+
+    # --- the THINK node runs; an expert stop is advice for planning ---
+    try:
+        _imported = __import__("tests.tst_think_node_runs", fromlist=["x"])
+        success, elapsed = run_test_module(
+            "tst_think_node_runs", _imported.run_all_tests,
+            args.verbose)
+        results.append(("THINK node runs",
+                        "tst_think_node_runs", success, elapsed))
+    except ImportError as e:
+        print("\u26a0\ufe0f  Could not import tst_think_node_runs: %s" % e)
+        results.append(("THINK node runs",
+                        "tst_think_node_runs", False, 0))
+
     # --- Cryo-EM Metric Evaluator Validation (v116.13) ---
     try:
         from tests.tst_cryoem_metric_evaluator_validation import (
@@ -2477,6 +2503,22 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_rebuild_template_selection: {e}")
         results.append(("rebuild template selection", "tst_rebuild_template_selection", False, 0))
 
+    # --- directives: rejected requests, resolution and wavelength ---
+    for _label, _module in (
+            ("Rebuild request rejected",
+             "tst_rebuild_request_rejected"),
+            ("Directive resolution/wavelength",
+             "tst_directive_resolution_wavelength"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            success, elapsed = run_test_module(
+                _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
+
     # --- placement-skip preserves explicit rebuild ---
     try:
         from tests.tst_placement_skip_rebuild import run_all_tests as run_placement_skip_tests
@@ -2537,6 +2579,16 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_rfree_lock_reconciliation: {e}")
         results.append(("R-free lock reconciliation", "tst_rfree_lock_reconciliation", False, 0))
 
+    # --- R-free lock: the user is told; flag settings that cannot work ---
+    try:
+        from tests.tst_rfree_lock_flag_settings import run_all_tests as run_rfree_lock_flag_settings_tests
+        success, elapsed = run_test_module(
+            "tst_rfree_lock_flag_settings", run_rfree_lock_flag_settings_tests, args.verbose)
+        results.append(("R-free lock flag settings", "tst_rfree_lock_flag_settings", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_rfree_lock_flag_settings: {e}")
+        results.append(("R-free lock flag settings", "tst_rfree_lock_flag_settings", False, 0))
+
     # --- Phenix log structure extractor (libtbx/langchain/log_structure_extractor.py) ---
     # Deterministic reader for Phenix log files: text in, structure out, every
     # item carrying the line it came from. NOTE the module is NOT called
@@ -2574,6 +2626,24 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_transport_surfaces: {e}")
         results.append(("Transport surfaces", "tst_transport_surfaces",
                         False, 0))
+
+    # --- data file kinds and workflow steps ---
+    for _label, _module in (
+            ("Data file kinds",
+             "tst_data_file_kinds"),
+            ("MR-SAD not requested",
+             "tst_mr_sad_not_requested_goes_to_refine"),
+            ("Validation cleared by later model",
+             "tst_validation_cleared_by_later_model"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            success, elapsed = run_test_module(
+                _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
 
     # --- Log analysis replacement (Steps 1-3) ---------------------------
     # Each of these SKIPS rather than fails when its data directory is
