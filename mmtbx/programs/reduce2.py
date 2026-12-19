@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.7"
+version = "3.27.0"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -52,7 +52,11 @@ n_terminal_charge = *residue_one first_in_chain all_chain_starts no_charge
   .help = Mode for placing H3 at terminal nitrogen: residue_one (resseq 1),\
           first_in_chain (first residue of each chain), all_chain_starts\
           (first residue of each chain and each residue after a chain\
-          break), no_charge.
+          break), no_charge. A modified residue with nothing bonded to its N\
+          and no peptide residue after it is a free amino acid: it gets NH3\
+          whatever its number, except with no_charge, where it keeps the H\
+          of its dictionary and is listed. A metal on the N comes first\
+          (NH2, see metal_bound_amines_as_nh2).
 na_terminal_h = *chain_ends all_unlinked_ends
   .type = choice(multi=False)
   .short_caption = Terminal hydroxyl H of nucleic acids
@@ -1316,8 +1320,14 @@ NOTES:
   placed with the lone pair at the metal (metal_bound_amines_as_nh2). In a peptide-like
   residue, all but one dictionary H on N are left out only where a bond restraint joins
   that N to a C of another residue (a peptide bond): SAM, SAH or a free modified amino
-  acid keep both H. At a chain start, n_terminal_charge decides the H on N, and the H on
-  OXT is never added.
+  acid whose dictionary still has both H keep them. At a chain start, n_terminal_charge
+  decides the H on N, and the H on OXT is never added.
+
+  Free amino acids: a modified residue with nothing bonded to its N and no peptide
+  residue after it is a free amino acid. It gets NH3 whatever its number, except with
+  n_terminal_charge=no_charge, where it keeps the H of its dictionary and is listed. A
+  metal on the N comes first (NH2). Where N, CA or C is missing, NH3 is not built: the N
+  keeps the H of its dictionary and supplied H, and is listed.
 
   Note that the program also takes probe Phil arguments; run with --show_defaults to see
   all Phil arguments.
