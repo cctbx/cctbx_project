@@ -9,6 +9,7 @@
 #include <scitbx/array_family/versa.h>
 #include <scitbx/array_family/accessors/packed_matrix.h>
 #include <scitbx/array_family/accessors/mat_grid.h>
+#include <scitbx/matrix/matrix_vector_operations.h>
 #include <scitbx/sparse/vector.h>
 #include <scitbx/sparse/util.h>
 #include <scitbx/sparse/operators.h>
@@ -542,6 +543,8 @@ public:
   {
     SCITBX_ASSERT(w.size() == n_rows())(w.size())(n_rows());
     index_type n = n_cols();
+    // af::packed_u_accessor sizes the triangle in unsigned
+    SCITBX_ASSERT(n < 65536)(n);
     symmetric_matrix_t packed_result(af::packed_u_accessor(n), 0);
     if (n < 20) {
       value_type *c_ij = packed_result.begin();
@@ -629,13 +632,9 @@ public:
           }
         }
         for (index_type r=run_begin; r<run_end; ++r) {
-          value_type w_k = w[k0 + r];
-          value_type const *v = row_vals.data() + r*n;
-          for (index_type a=0; a<run_nnz; ++a) {
-            value_type w_k_v_a = w_k*v[a];
-            value_type *block_row = run_block.data() + row_start(a, run_nnz);
-            for (index_type b=a; b<run_nnz; ++b) block_row[b] += w_k_v_a*v[b];
-          }
+          scitbx::matrix::symmetric_packed_u_rank_1_update(
+            int(run_nnz), run_block.data(), row_vals.data() + r*n,
+            w[k0 + r]);
         }
         for (index_type a=0; a<run_nnz; ++a) {
           value_type *result_row = packed_result.begin()

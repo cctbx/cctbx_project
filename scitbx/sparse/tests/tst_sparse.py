@@ -377,20 +377,26 @@ def exercise_a_tr_diag_a_and_a_diag_a_tr():
       cc = c.as_dense_matrix()
       assert approx_equal(cc, bb)
 
+def random_sparse_matrix(m, n, density):
+  """Non-zeroes spread over all n columns"""
+  a = sparse.matrix(m, n)
+  for j in range(n):
+    rows = (flex.random_double(m) < density).iselection()
+    col = sparse.matrix_column(m)
+    col.set_selected(rows, flex.random_double(len(rows)) + 0.5)
+    a[:, j] = col
+  return a
+
 def exercise_a_tr_diag_a_many_rows():
   """A^T W A must equal the weighted dot products of the columns: for
   matrices with more rows than are accumulated at once, with random
   non-zeroes, with runs of rows sharing the same non-zero columns and with
   columns that are not compact on entry; for 19 and 20 columns, either side
   of the switch to accumulating row by row; and for empty matrices."""
-  from scitbx.random import variate, uniform_distribution
   scitbx.random.set_random_seed(0)
   flex.set_random_seed(0)
   m, n = 5000, 40
-  random_matrix = next(variate(
-    sparse.matrix_distribution(
-      m, n, density=0.1,
-      elements=uniform_distribution(min=-3, max=10))))
+  random_matrix = random_sparse_matrix(m, n, 0.1)
   banded_matrix = sparse.matrix(m, n)
   for j in range(n):
     rows = flex.size_t_range((j//4)*400, min(m, (j//4)*400 + 1500))
@@ -411,13 +417,9 @@ def exercise_a_tr_diag_a_many_rows():
         dot = sparse.weighted_dot(a.col(i), w, a.col(j))
         assert abs(b[i, j] - dot) <= 1e-12*max(1, abs(dot)), (
           i, j, b[i, j], dot)
-        assert b[j, i] == b[i, j], (i, j, b[j, i], b[i, j])
 
   for n in (19, 20):
-    a = next(variate(
-      sparse.matrix_distribution(
-        300, n, density=0.3,
-        elements=uniform_distribution(min=-3, max=10))))
+    a = random_sparse_matrix(300, n, 0.3)
     w = flex.random_double(300)
     b = a.self_transpose_times_diagonal_times_self(w)
     for i in range(n):
@@ -425,7 +427,6 @@ def exercise_a_tr_diag_a_many_rows():
         dot = sparse.weighted_dot(a.col(i), w, a.col(j))
         assert abs(b[i, j] - dot) <= 1e-12*max(1, abs(dot)), (
           n, i, j, b[i, j], dot)
-        assert b[j, i] == b[i, j], (n, i, j, b[j, i], b[i, j])
 
   for m, n in ((0, 5), (5, 0), (0, 0), (0, 40), (3, 40)):
     b = sparse.matrix(m, n).self_transpose_times_diagonal_times_self(

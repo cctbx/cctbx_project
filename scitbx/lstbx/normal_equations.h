@@ -116,9 +116,8 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
         normal_matrix_ += sparse::upper_diagonal_of(
           a.transpose().this_times_diagonal_times_this_transpose(w));
       }
-      vector_t a_t_w_b = a.transpose_times((w * b).const_ref());
-      if (negate_right_hand_side) right_hand_side_ -= a_t_w_b.const_ref();
-      else                        right_hand_side_ += a_t_w_b.const_ref();
+      add_to_right_hand_side(a.transpose_times((w * b).const_ref()),
+                             negate_right_hand_side);
     }
 
     // Add directly to the normal matrix equation
@@ -126,9 +125,7 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
                        vector_t const &a_t_w_b,
                        bool negate_right_hand_side){
       normal_matrix_ += sparse::upper_diagonal_of(at_w_a);
-      if (negate_right_hand_side) right_hand_side_ -= a_t_w_b.const_ref();
-      else                        right_hand_side_ += a_t_w_b.const_ref();
-
+      add_to_right_hand_side(a_t_w_b, negate_right_hand_side);
     }
 
     /// Reset the state to construction time, i.e. no equations accumulated
@@ -181,6 +178,12 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
     vector_t solution() const {
       SCITBX_ASSERT(solved());
       return right_hand_side_.array();
+    }
+
+  private:
+    void add_to_right_hand_side(vector_t const &a_t_w_b, bool negate) {
+      if (negate) right_hand_side_ -= a_t_w_b.const_ref();
+      else        right_hand_side_ += a_t_w_b.const_ref();
     }
 
   public:
