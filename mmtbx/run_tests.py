@@ -534,6 +534,7 @@ general_tests = [
   "$D/conformation_dependent_library/tst_enol_peptide.py",
   "$D/regression/tst_arginine_geometry.py",
   "$D/regression/tst_water_protonation.py",
+  "$D/regression/pdb_interpretation/tst_conformers.py",
   ]
 
 molprobity_tests = [
