@@ -28,8 +28,15 @@ master_phil_str = """
 
     remove_low_confidence_residues = True
       .type = bool
-      .help = Remove low-confidence residues (based on minimum plddt or \
-             maximum_rmsd, whichever is specified)
+      .help = Remove low-confidence residues (based on maximum_rmsd if \
+             it is set, otherwise minimum_plddt if it is set, otherwise \
+             default_maximum_rmsd). A residue is kept or removed by its \
+             CA or P atom: residues without one (such as waters) are \
+             removed (except, with continuous_chain, those between the \
+             ends that are trimmed, and except when no residue would be \
+             left, stop_if_no_residues_obtained is False and \
+             keep_all_if_no_residues_obtained is True: nothing is \
+             removed then).
       .short_caption = Remove low-confidence residues
       .expert_level = 3
 
@@ -42,7 +49,16 @@ master_phil_str = """
     split_model_by_compact_regions = True
       .type = bool
       .help = Split model into compact regions after removing \
-           low-confidence residues.
+           low-confidence residues. If low-confidence residues are not \
+           removed, residues without a CA or P atom (such as waters) are \
+           normally kept, in the region of the residue before them (of \
+           the residue after them, for those before the first residue \
+           with a CA or P atom), for \
+           models with insertion codes or with residues with a CA or P \
+           atom numbered out of order \
+           (or, with a PAE matrix, numbers that do not run on from the \
+           first residue). For other models only those numbered within \
+           a residue range of a region are kept.
       .short_caption = Split model into compact regions
       .expert_level = 3
 
@@ -114,25 +130,35 @@ master_phil_str = """
     minimum_plddt = None
       .type = float
       .help = If low-confidence residues are removed, the cutoff is defined by \
-          minimum_plddt or maximum_rmsd, whichever is defined (you cannot \
-          define both).  A minimum plddt of 0.70 corresponds to a maximum rmsd \
-          of 1.5.  Minimum plddt values are fractional or not depending on \
-          the value of input_plddt_is_fractional.
+          minimum_plddt or maximum_rmsd. Default None. If both are set, \
+          maximum_rmsd is used. If neither is set, default_maximum_rmsd is \
+          used.  A minimum plddt of 70 (0.70 with fractional plddt \
+          values) corresponds to a maximum rmsd of 1.5.  Minimum plddt \
+          values are fractional or not depending on the value of \
+          input_plddt_is_fractional, except that a value above 1 with \
+          fractional plddt values is taken as on the scale of 0 to 100, \
+          and a value below 1 with plddt values on the scale of 0 to 100 \
+          is taken as a fraction. Residues with a plddt of minimum_plddt \
+          or more pass this cutoff, except that those with a plddt of \
+          about 5 (0.05) or less never pass it.
       .short_caption = Minimum plddt
 
 
-    maximum_rmsd = 1.5
+    maximum_rmsd = None
       .type = float
       .help = If low-confidence residues are removed, the cutoff is defined by \
-          minimum_plddt or maximum_rmsd, whichever is defined (you cannot \
-          define both).  A minimum plddt of 0.70 corresponds to a maximum rmsd \
-          of 1.5.  Minimum plddt values are fractional or not depending on \
-          the value of input_plddt_is_fractional.
+          minimum_plddt or maximum_rmsd. Default None. If both are set, \
+          maximum_rmsd is used. If neither is set, default_maximum_rmsd is \
+          used.  A minimum plddt of 70 (0.70 with fractional plddt \
+          values) corresponds to a maximum rmsd of 1.5. Residues with an \
+          rmsd of maximum_rmsd or less are kept (maximum_rmsd of 20 or \
+          more: less than 20).
       .short_caption = Maximum rmsd
 
     default_maximum_rmsd = 1.5
       .type = float
-      .help = Default value of maximum_rmsd, used if maximum_rmsd is not set
+      .help = Default value of maximum_rmsd, used if neither maximum_rmsd \
+          nor minimum_plddt is set
       .short_caption = default_maximum_rmsd
 
     subtract_minimum_b = False
@@ -259,7 +285,8 @@ def process_predicted_model(
     pae_matrix = None,
     distance_model = None,
     mark_atoms_to_keep_with_occ_one = False,
-    log = sys.stdout):
+    log = sys.stdout,
+    cutoff_rounding_tolerance = 1.e-10):
 
 
   """
@@ -291,12 +318,23 @@ def process_predicted_model(
     continuous_chain: if removing low-confidence residues, trim ends only. Note
          that if this is set, only the pae_matrix method of finding domains
          will work; the standard method will give a single domain.
-    minimum_plddt: minimum plddt to keep residues (on same scale as b_value_field,
-      if not set, calculated from maximum_rmsd).
+    minimum_plddt: minimum plddt to keep residues (on same scale as
+      b_value_field; a value above 1 with fractional plddt values is taken
+      as on the scale of 0 to 100, and a value below 1 with plddt values on
+      the scale of 0 to 100 as a fraction). If not set, calculated from
+      maximum_rmsd.
     maximum_rmsd: alternative specification of minimum confidence based on rmsd.
-        If not set, calculated from minimum_plddt.
+        If not set, calculated from minimum_plddt. If both are set,
+        maximum_rmsd is used.
     default_maximum_rmsd:  used as default if nothing specified for
          maximum_rmsd or minimum_plddt .Default is 1.5 A,
+    cutoff_rounding_tolerance (argument, not in params): a residue with
+      exactly the cutoff value (pLDDT of minimum_plddt, or rmsd of
+      maximum_rmsd below 20 A) is kept; the rmsd cutoff is raised by this
+      fraction, and by this value in A, so that rounding in the
+      conversions (seen: 7 parts in 10**16) does not decide it. With the
+      default, a pLDDT one part in a million below the cutoff is still
+      removed.
     split_model_by_compact_regions: split resulting model into compact regions
       and return a list of models in the group_arg return object
     pae_matrix:  matrix of predicted aligned errors (e.g., from AlphaFold2), NxN
@@ -392,9 +430,6 @@ def process_predicted_model(
   p = params.process_predicted_model
   set_defaults(p, pae_matrix = pae_matrix, log = log)
 
-  # initialize variable
-  selection_for_b_factor_filtering_no_chain_id = None
-
   # Determine if input plddt is fractional and get b values
 
   b_value_field = model.get_hierarchy().atoms().extract_b()
@@ -421,10 +456,22 @@ def process_predicted_model(
   else:
     raise Sorry("Please set b_value_field_is to b_value, plddt or rmsd")
 
+  minimum_plddt = p.minimum_plddt  # local: params are reused for each chain
   if (not p.input_plddt_is_fractional):
-    if p.minimum_plddt is not None: # convert to fractional
-      p.minimum_plddt = p.minimum_plddt * 0.01
-      print("Minimum pLDDT converted to %.2f" %(p.minimum_plddt), file = log)
+    if minimum_plddt is not None and 0 < minimum_plddt < 1:
+      # The pLDDT values are on the scale of 0 to 100 and this cutoff is
+      #  below 1: it is taken as a fraction
+      print("Minimum pLDDT is below 1 and pLDDT values are on the scale "
+        "0 - 100: taken as the fraction %.2f" %(minimum_plddt), file = log)
+    elif minimum_plddt is not None: # convert to fractional
+      minimum_plddt = minimum_plddt * 0.01
+      print("Minimum pLDDT converted to %.2f" %(minimum_plddt), file = log)
+  elif minimum_plddt is not None and minimum_plddt > 1:
+    # The pLDDT values are fractions and this cutoff cannot be one: it is
+    #  taken as a value on the scale of 0 to 100
+    minimum_plddt = minimum_plddt * 0.01
+    print("Minimum pLDDT is above 1 and pLDDT values are fractions (0 - 1):"
+      " taken as %.2f" %(minimum_plddt), file = log)
 
   # From here on we work only with fractional plddt
 
@@ -432,9 +479,10 @@ def process_predicted_model(
   if p.remove_low_confidence_residues:
     maximum_b_value = get_cutoff_b_value(
       p.maximum_rmsd,
-      p.minimum_plddt,
+      minimum_plddt,
       default_maximum_rmsd = p.default_maximum_rmsd,
-      log = log)
+      log = log,
+      rounding_tolerance = cutoff_rounding_tolerance)
   else:
     maximum_b_value = None
 
@@ -468,25 +516,16 @@ def process_predicted_model(
     sel1 = asc1.selection('(name ca or name P) and (%s) ' %selection_string)
     if p.continuous_chain:  # trim ends only
        restore_true_except_at_ends(sel1)
-    ca_ph = ph.select(sel1)
-    selection_string_2 = get_selection_for_short_segments(ca_ph,None)
 
-    # Apply this selection to full hierarchy
-    asc1 = ph.atom_selection_cache()
-    sel = asc1.selection(selection_string_2)
-    working_ph = ph.select(sel).deep_copy() # XXX for double selection
+    # Take all the atoms of each residue that has its CA/P atom selected
+    sel = get_selection_for_whole_residues(ph, sel1)
 
     if p.minimum_sequential_residues:  #
       # Remove any very short segments
-      asc1 = working_ph.atom_selection_cache()
-      sel1 = asc1.selection('name ca or name P')
-      ca_ph = working_ph.select(sel1)
-      selection_to_remove = get_selection_for_short_segments(ca_ph,
+      sel2, selection_to_remove = get_short_segments_in_selection(ph, sel,
          p.minimum_sequential_residues)
       if selection_to_remove:
         print("Removing short segments: %s" %(selection_to_remove), file = log)
-        asc1 = ph.atom_selection_cache() # original ph
-        sel2 = asc1.selection(selection_to_remove)
         sel = ~ (~sel | sel2)
 
     new_ph = ph.select(sel).deep_copy()
@@ -497,23 +536,23 @@ def process_predicted_model(
      get_selection_string_from_model
     selection_for_b_factor_filtering = get_selection_string_from_model(
       hierarchy = new_ph)
-    if mark_atoms_to_keep_with_occ_one:
-      selection_for_b_factor_filtering_no_chain_id = \
-        get_selection_string_from_model(
-      hierarchy = new_ph, skip_chain_id = True)
     print("\nSelection string for B-factor filtering: %s" %(
       selection_for_b_factor_filtering), file = log)
+    all_resids = [(rg.parent().id, rg.resid())
+      for rg in ph.residue_groups()]
+    if [rg for rg in ph.residue_groups() if rg.icode != " "] or \
+        len(set(all_resids)) < len(all_resids):
+      print("(ranges of residue numbers: residues with insertion codes " +
+        "or repeated residue IDs are not shown separately)", file = log)
     keep_all = False
     remainder_sequence_str = None
     if n_after == 0:
       if p.stop_if_no_residues_obtained:
         raise Sorry("No residues remaining after filtering...please check if "+
-         "B-value field is really '%s'. Adjust maximum_rmsd if necessary." %(
-           p.b_value_field_is))
+         "B-value field is really '%s'. Adjust maximum_rmsd or " %(
+           p.b_value_field_is) + "minimum_plddt if necessary.")
       elif p.keep_all_if_no_residues_obtained:
         keep_all = True
-        # every residue is kept: the filtering selection (empty) is not used
-        selection_for_b_factor_filtering_no_chain_id = None
         print("Keeping everything as no residues obtained after filtering",
            file = log)
       else:
@@ -547,6 +586,32 @@ def process_predicted_model(
   # Get high-confidence regions as domains if desired:
   if p.split_model_by_compact_regions:
 
+    # Domain splitting works with integer residue numbers: with insertion
+    #   codes or numbers out of order, renumber and restore the numbering
+    #   afterwards
+    original_resids = get_numbering_for_domain_splitting(model, new_model,
+      log = log)
+    original_new_model = new_model
+    if original_resids:
+      print("Residues numbered 1 to %s in order for splitting into domains " %(
+        len(original_resids)) + "(insertion codes or numbers out of order); " +
+        "residue numbers in the domain selections below are these numbers",
+        file = log)
+      number_of_resid = {}
+      # only IDs found once in the model are looked up below
+      for i, resid in enumerate(original_resids):
+        number_of_resid[resid] = i + 1
+      model = renumber_model(model, list(range(1, len(original_resids) + 1)))
+      new_model = renumber_model(new_model, [number_of_resid[rg.resid()]
+        for rg in new_model.get_hierarchy().residue_groups()])
+    # Model to be split; residues without CA or P atoms left out of the
+    #  domains are put back if it is renumbered or, with a PAE matrix, the
+    #  residues with CA or P atoms of the model before trimming (the rows
+    #  of the matrix) are not numbered on from its first residue
+    model_to_split = new_model
+    put_back_residues = bool(original_resids) or ((pae_matrix is not None) and
+      not ca_or_p_numbered_from_first_residue(model))
+
     if pae_matrix is not None: # use pae matrix method
       info = split_model_with_pae(model, new_model, pae_matrix,
         maximum_domains = p.maximum_domains,
@@ -571,18 +636,25 @@ def process_predicted_model(
         log = log)
     if info is None:
       print("No compact regions identified", file = log)
+      new_model = original_new_model
       chainid_list = []
       model_list = []
     else:
       new_model = info.model
+      if put_back_residues and new_model is not None:
+        n_added = add_residues_without_ca_or_p(new_model, model_to_split)
+        if n_added:
+          print("Residues without CA or P atoms added to the regions " +
+            "after that: %s (total residues: %s)" %(n_added,
+            new_model.overall_counts().n_residues), file = log)
+      if original_resids and new_model is not None:
+        restore_numbering(new_model, original_resids)
       chainid_list = info.chainid_list
       print("Total of %s regions identified" %(
         len(chainid_list)), file = log)
       model_list = split_model_by_chainid(new_model, chainid_list,
         mark_atoms_to_keep_with_occ_one = mark_atoms_to_keep_with_occ_one,
         full_model = full_model_with_new_b_values,
-        selection_for_b_factor_filtering_no_chain_id =
-          selection_for_b_factor_filtering_no_chain_id
        )
   else:
     model_list = []
@@ -599,6 +671,272 @@ def process_predicted_model(
     b_values = b_values,
     vrms_list = vrms_list,
     )
+
+def has_ca_or_p(rg):
+  """Return True if a residue group has an atom named CA or P.
+
+  Parameters
+  ----------
+  rg : iotbx.pdb.hierarchy.residue_group
+    The residue.
+
+  Returns
+  -------
+  bool
+  """
+  for at in rg.atoms():
+    if at.name.strip().upper() in ("CA", "P"):
+      return True
+  return False
+
+def closest_unused_residue(rg, candidates, used, tolerance):
+  """Find the closest residue with the same names that is not used yet.
+
+  Parameters
+  ----------
+  rg : iotbx.pdb.hierarchy.residue_group
+    The residue to match.
+  candidates : list
+    (key, residue group) for each residue that may match (those with the
+    residue ID of rg).
+  used : set
+    Keys of the candidates matched before; the key found is added.
+  tolerance : float
+    Largest difference (A) of any coordinate of matching atoms.
+
+  Returns
+  -------
+  object or None
+    Key of the candidate not in used with the residue names and atom
+    names of rg whose atoms are closest to those of rg, all coordinates
+    within tolerance; None if there is none.
+  """
+  def names(residue_group):
+    return (tuple(residue_group.unique_resnames()),
+      tuple([at.name for at in residue_group.atoms()]))
+  names_of_rg = names(rg)
+  xyz = rg.atoms().extract_xyz()
+  best = None
+  best_difference = None
+  for key, other in candidates:
+    if key in used or names(other) != names_of_rg:
+      continue
+    difference = flex.max(flex.abs(
+      (xyz - other.atoms().extract_xyz()).as_double()))
+    if difference <= tolerance and (best_difference is None or
+        difference < best_difference):
+      best = key
+      best_difference = difference
+  if best is not None:
+    used.add(best)
+  return best
+
+def get_numbering_for_domain_splitting(model, m, log = None):
+  """Return the residue IDs of a model to be numbered 1, 2, ... for splitting.
+
+  Domain splitting identifies residues by their integer residue number, so
+  residues with insertion codes (52 and 52A) are taken as one residue, and
+  numbers out of order give wrong residue ranges. The residues of model
+  are then numbered 1, 2, ... in order, and those of m (residues of model)
+  are given the numbers of the residues of model with the same IDs.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    Model before trimming (one chain).
+  m : mmtbx.model.manager
+    Model after trimming.
+  log : file, optional
+    If given, a line is written when the residues are not renumbered
+    because of a residue ID that is not found exactly once.
+
+  Returns
+  -------
+  list or None
+    The residue IDs (resid) of model in order: the residue numbered n is
+    the element at index n-1 of this list. None if the residues have no
+    insertion codes and those with CA or P atoms are numbered in increasing
+    order, if m is empty, or if m has a residue whose ID is not found
+    exactly once in model.
+  """
+  if m.get_number_of_atoms() == 0:
+    return None
+  ids = []
+  ca_or_p_numbers = []
+  for rg in model.get_hierarchy().residue_groups():
+    ids.append(rg.resid())
+    if has_ca_or_p(rg):
+      ca_or_p_numbers.append(rg.resseq_as_int())
+  has_insertion_codes = (len([i for i in ids if i[4:] != " "]) > 0)
+  if (not has_insertion_codes) and numbers_increase(ca_or_p_numbers):
+    return None
+  for rg in m.get_hierarchy().residue_groups():
+    if ids.count(rg.resid()) != 1:
+      if log is not None:
+        print("Residues not renumbered for splitting into domains " +
+          "(insertion codes or numbers out of order) as residue ID '%s' " %(
+          rg.resid().strip()) + "is not found exactly once: residues are " +
+          "taken by residue number alone", file = log)
+      return None
+  return ids
+
+def numbers_increase(numbers):
+  """Return True if each number is larger than the one before.
+
+  Parameters
+  ----------
+  numbers : list of int
+    The numbers in order.
+
+  Returns
+  -------
+  bool
+  """
+  for n1, n2 in zip(numbers, numbers[1:]):
+    if n2 <= n1:
+      return False
+  return True
+
+def ca_or_p_numbered_from_first_residue(model):
+  """Return True if residues with CA or P atoms are numbered on from the first.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The model (one chain).
+
+  Returns
+  -------
+  bool
+    True if the residues with CA or P atoms are numbered n, n+1, n+2, ...
+    where n is the number of the first residue of the model, or if there
+    are no residues with CA or P atoms.
+  """
+  numbers = []
+  for rg in model.get_hierarchy().residue_groups():
+    if has_ca_or_p(rg):
+      numbers.append(rg.resseq_as_int())
+  if not numbers:
+    return True
+  first = model.first_resseq_as_int()
+  return numbers == list(range(first, first + len(numbers)))
+
+def renumber_model(m, new_numbers):
+  """Return a copy of a model with new residue numbers.
+
+  Parameters
+  ----------
+  m : mmtbx.model.manager
+    The model.
+  new_numbers : list of int
+    New number of each residue of m, in order.
+
+  Returns
+  -------
+  mmtbx.model.manager
+    Copy with the new numbers and no insertion codes.
+  """
+  from iotbx.pdb import hy36encode
+  ph = m.get_hierarchy().deep_copy()
+  for rg, n in zip(ph.residue_groups(), new_numbers):
+    rg.resseq = hy36encode(4, n)
+    rg.icode = " "
+  return m.as_map_model_manager().model_from_hierarchy(ph,
+     return_as_model = True)
+
+def add_residues_without_ca_or_p(result, m, tolerance = 0.01):
+  """Put residues without CA or P atoms left out of the domains back.
+
+  Domains are made from residues with CA or P atoms. A residue without
+  them (a ligand, water, or incomplete residue) that is not in a domain
+  goes with the residue before it, if that residue is in a domain;
+  residues before the first residue with CA or P go with the residue
+  after them. A residue of result is matched to the residue of m with the
+  same residue ID, residue names and atom names whose atoms are closest
+  (all within tolerance), and each residue of m is matched at most once,
+  so repeated residue IDs are allowed.
+
+  Parameters
+  ----------
+  result : mmtbx.model.manager
+    Model with one chain for each domain; changed in place.
+  m : mmtbx.model.manager
+    Model that was split into domains.
+  tolerance : float
+    Largest coordinate difference (A) for matching atoms.
+
+  Returns
+  -------
+  int
+    Number of residues added.
+  """
+  m_residue_groups = list(m.get_hierarchy().residue_groups())
+  candidates = {}  # (position in m, residue) of the residues with each ID
+  for i, rg in enumerate(m_residue_groups):
+    if not rg.resid() in candidates:
+      candidates[rg.resid()] = []
+    candidates[rg.resid()].append((i, rg))
+  used = set()
+  chain_of = {}
+  positions_in_chain = []  # (chain, positions in m of its residues)
+  for chain in result.get_hierarchy().chains():
+    positions = []
+    for rg in chain.residue_groups():
+      i = closest_unused_residue(rg, candidates.get(rg.resid(), []), used,
+        tolerance)
+      positions.append(i)
+      if i is not None:
+        chain_of[i] = len(positions_in_chain)
+    positions_in_chain.append((chain, positions))
+  additions = []
+  chain_before = None
+  seen_ca_or_p = False
+  leading = []
+  for i, rg in enumerate(m_residue_groups):
+    if i in chain_of:
+      chain_before = chain_of[i]
+      additions += [(chain_before, k) for k in leading]
+      leading = []
+    elif has_ca_or_p(rg):
+      chain_before = None
+      leading = []
+      seen_ca_or_p = True
+    elif chain_before is not None:
+      additions.append((chain_before, i))
+    elif not seen_ca_or_p:
+      leading.append(i)
+  for c, i in additions:
+    chain, positions = positions_in_chain[c]
+    k = 0
+    for existing_i in positions:
+      if existing_i is not None and existing_i > i:
+        break
+      k += 1
+    chain.insert_residue_group(k, m_residue_groups[i].detached_copy())
+    positions.insert(k, i)
+  if additions:
+    result.reset_after_changing_hierarchy()
+  return len(additions)
+
+def restore_numbering(m, original_resids):
+  """Put back the residue numbers and insertion codes of a renumbered model.
+
+  Parameters
+  ----------
+  m : mmtbx.model.manager
+    Model made from one renumbered with renumber_model; changed in place.
+  original_resids : list
+    Residue IDs from get_numbering_for_domain_splitting.
+
+  Returns
+  -------
+  None
+  """
+  for rg in m.get_hierarchy().residue_groups():
+    resid = original_resids[rg.resseq_as_int() - 1]
+    rg.resseq = resid[:4]
+    rg.icode = resid[4:]
+  m.reset_after_changing_hierarchy()
 
 def set_defaults(p, pae_matrix = None, log = sys.stdout):
   # Set defaults for some parameters that depend on inputs
@@ -689,38 +1027,135 @@ def get_vrms_list(p, model_list, log = sys.stdout):
     vrms_list.append(vrms)
   return vrms_list
 
-def get_selection_for_short_segments(ph, minimum_sequential_residues):
-  chain_dict = {}
+def get_selection_for_whole_residues(ph, atom_selection):
+  """Select whole residues from a selection of atoms.
+
+  Selection of all the atoms of every residue that has at least one atom
+  in atom_selection. Residues are taken one by one (not as ranges of
+  residue numbers), so that residues with insertion codes are selected
+  only if they have an atom in atom_selection themselves.
+
+  Parameters
+  ----------
+  ph : iotbx.pdb.hierarchy.root
+    The hierarchy.
+  atom_selection : scitbx.array_family.flex.bool
+    One value for each atom of ph, in the order of ph.atoms().
+
+  Returns
+  -------
+  scitbx.array_family.flex.bool
+    One value for each atom of ph.
+  """
+  values = []
+  i_start = 0
+  for rg in ph.residue_groups():
+    n_atoms = rg.atoms_size()
+    selected = False
+    for i in range(i_start, i_start + n_atoms):
+      if atom_selection[i]:
+        selected = True
+    values.extend([selected] * n_atoms)
+    i_start += n_atoms
+  assert i_start == atom_selection.size()
+  return flex.bool(values)
+
+def get_short_segments_in_selection(ph, selection,
+    minimum_sequential_residues):
+  """Find the short segments of selected residues.
+
+  Find the segments of selected residues that are shorter than
+  minimum_sequential_residues. A segment is a run of selected residues
+  that follow each other in a chain of ph: each has a residue number one
+  more than the residue before it, or the same number (another insertion
+  code). A residue that is not selected ends a segment if it has a CA or
+  P atom; one without (such as a water) does not. A selected residue
+  without a CA or P atom is part of the segment of the selected residue
+  before it, if there is one, and never ends it; its number is not used:
+  the next residue with a CA or P atom goes on with the segment if its
+  number follows on from the last residue with a CA or P atom. The
+  length of a segment is the number of its residues with a CA or P atom.
+
+  Parameters
+  ----------
+  ph : iotbx.pdb.hierarchy.root
+    The hierarchy.
+  selection : scitbx.array_family.flex.bool
+    One value for each atom of ph, with whole residues selected.
+  minimum_sequential_residues : int
+    Segments with fewer residues than this are found.
+
+  Returns
+  -------
+  scitbx.array_family.flex.bool
+    Selection of the atoms of the short segments.
+  str
+    The short segments as text, for the log (empty if there are none):
+    each by its first and last residues with a CA or P atom.
+  """
+  values = [False] * selection.size()
+  texts = []
+  i_start = 0
   for model in ph.models():
     for chain in model.chains():
-      residue_list = []
+      segments = [] # each: list of (first atom, atom count)
+      ends = [] # first and last residue with CA or P in each segment
+      lengths = [] # residues with CA or P in each segment
+      # residue number of the last residue with CA or P of the open
+      # segment, if a segment is open
+      previous_number = None
       for rg in chain.residue_groups():
-        resseq_int = rg.resseq_as_int()
-        residue_list.append(resseq_int)
-      residue_list = sorted(residue_list)
-      chain_dict[chain.id] = residue_list
-  selections = []
-  for chain_id in chain_dict.keys():
-    residue_list = chain_dict[chain_id]
-    for r in get_indices_as_ranges(residue_list):
-      if (minimum_sequential_residues is None) or (
-          r.end - r.start + 1 < minimum_sequential_residues):
-        selections.append("(chain '%s' and resseq %s:%s)" %(
-          chain_id, r.start, r.end))
-  selection_string = " or ".join(selections)
-  return selection_string
+        n_atoms = rg.atoms_size()
+        with_ca_or_p = has_ca_or_p(rg)
+        number = rg.resseq_as_int()
+        if selection[i_start]:
+          if with_ca_or_p:
+            if previous_number is not None and \
+                number - previous_number in (0, 1):
+              segments[-1].append((i_start, n_atoms))
+              ends[-1][1] = rg.resid().strip()
+              lengths[-1] += 1
+            else:
+              segments.append([(i_start, n_atoms)])
+              ends.append([rg.resid().strip(), rg.resid().strip()])
+              lengths.append(1)
+            previous_number = number
+          elif previous_number is not None:
+            segments[-1].append((i_start, n_atoms))
+        elif with_ca_or_p:
+          previous_number = None
+        i_start += n_atoms
+      for segment, end, length in zip(segments, ends, lengths):
+        if length < minimum_sequential_residues:
+          for i_first, n_atoms in segment:
+            for i in range(i_first, i_first + n_atoms):
+              values[i] = True
+          texts.append("(chain '%s' and resid %s:%s)" %(
+            chain.id, end[0], end[1]))
+  assert i_start == selection.size()
+  return flex.bool(values), " or ".join(texts)
 
 
 
 
 def split_model_by_chainid(m, chainid_list,
     mark_atoms_to_keep_with_occ_one = False, full_model = None,
-    selection_for_b_factor_filtering_no_chain_id = None):
+    tolerance = 0.01):
 
   """
    Split a model into pieces based on chainid
    Optionally write out everything for each model, using
       occupancy=0 to mark everything that is not select3ed
+   Residues of full_model are matched to those of a piece by residue
+      number and insertion code. A residue of full_model whose ID is
+      repeated in full_model is matched only to a residue of the piece
+      with that ID that has the same residue and atom names and each
+      coordinate of each atom within tolerance (A) of its own. Each residue
+      of the piece is matched at most once: first those with the same
+      coordinates, then, for each remaining residue of full_model in order,
+      the closest that is left. So a copy that filtering removed is not
+      marked, unless it has the ID, atom names and coordinates of one that
+      was kept: such copies cannot be told apart and the first is marked.
   """
   split_model_list = []
   for chainid in chainid_list:
@@ -733,23 +1168,40 @@ def split_model_by_chainid(m, chainid_list,
     else:  # for Voyager, mark unused with zero occupancies
       # Start with full model
       m1a = m.select(sel)
-      from mmtbx.secondary_structure.find_ss_from_ca import \
-         get_selection_string_from_model
-      selection_for_working = get_selection_string_from_model(model = m1a,
-        skip_chain_id = True)
-      if selection_for_b_factor_filtering_no_chain_id is None:
-        # no filtering selection (filtering off, or everything kept after
-        #  it kept nothing): every atom of this domain is marked
-        full_selection = selection_for_working
-      else:
-        full_selection = "(%s) and (%s)" %(
-          selection_for_b_factor_filtering_no_chain_id,
-           selection_for_working)
+      # The residues of this domain, by number and insertion code (the
+      #  chain ID in m is the domain, so it is not used). They are residues
+      #  that were kept by any filtering, as m is the filtered model.
+      domain_residues = {}  # residues of the domain with each ID
+      for rg in m1a.get_hierarchy().residue_groups():
+        if not rg.resid() in domain_residues:
+          domain_residues[rg.resid()] = []
+        domain_residues[rg.resid()].append((rg.memory_id(), rg))
+      used = set()  # residues of the domain matched to a repeated ID
 
       m1 = full_model.deep_copy()
       ph1 = m1.get_hierarchy()
-      asc1 = ph1.atom_selection_cache()
-      sel1 = asc1.selection(full_selection)
+      n_with_resid = {}
+      for rg in ph1.residue_groups():
+        n_with_resid[rg.resid()] = n_with_resid.get(rg.resid(), 0) + 1
+      # Repeated IDs: which copy. Those with the same coordinates are
+      #  matched first, so that a nearby copy does not take their place
+      repeated = [rg for rg in ph1.residue_groups()
+        if n_with_resid[rg.resid()] > 1]
+      matched = set()
+      for largest_difference in (0, tolerance):
+        for rg in repeated:
+          if (not rg.memory_id() in matched) and closest_unused_residue(
+              rg, domain_residues.get(rg.resid(), []), used,
+              largest_difference) is not None:
+            matched.add(rg.memory_id())
+      values = []
+      for rg in ph1.residue_groups():
+        if n_with_resid[rg.resid()] > 1:
+          in_domain = rg.memory_id() in matched
+        else:
+          in_domain = rg.resid() in domain_residues
+        values.extend([in_domain] * rg.atoms_size())
+      sel1 = flex.bool(values)
 
       atoms = ph1.atoms()
       occupancies = atoms.extract_occ()
@@ -763,17 +1215,48 @@ def get_cutoff_b_value(
     maximum_rmsd,
     minimum_plddt,
     default_maximum_rmsd = None,
-    log = sys.stdout):
+    log = sys.stdout,
+    rounding_tolerance = 0.):
+  """Return the B-value below which residues are kept.
+
+  With rounding_tolerance set, a residue with exactly the cutoff value
+  (rmsd of maximum_rmsd, or pLDDT of minimum_plddt) is kept by a caller
+  that keeps B-values below the value returned: the rmsd cutoff is raised
+  by that fraction, and by that value in A (for a cutoff of 0), so that
+  rounding in the conversions does not decide it. The increase is not
+  applied at the 20 A cap: with a cutoff of 20 A or more (pLDDT of about
+  0.05 or less), residues whose values are capped at 20 A are removed.
+
+  Parameters
+  ----------
+  maximum_rmsd : float or None
+    Cutoff as rmsd (A); used if set.
+  minimum_plddt : float or None
+    Cutoff as pLDDT on the scale 0 to 1; used if maximum_rmsd is None.
+  default_maximum_rmsd : float or None
+    Cutoff as rmsd (A) if neither is set.
+  log : file
+    Output stream.
+  rounding_tolerance : float
+    Relative, and absolute (A), increase of the rmsd cutoff (0: none).
+
+  Returns
+  -------
+  float
+    The B-value cutoff (A**2), capped as the residue values are.
+  """
 
   # Get B-value cutoff
 
   if maximum_rmsd is None and minimum_plddt is None:
     maximum_rmsd = default_maximum_rmsd
-    assert maximum_rmsd is not None
+    if maximum_rmsd is None:
+      raise Sorry( "Need to set either maximum_rmsd or " +
+          "minimum_plddt")
 
   if maximum_rmsd is not None:
     print("Maximum rmsd of %.2f A used" %(maximum_rmsd), file = log)
-  elif minimum_plddt:
+  else:
     print("Minimum confidence level is %.2f" %(
       minimum_plddt), file = log)
     if minimum_plddt< 0 or \
@@ -785,12 +1268,12 @@ def get_cutoff_b_value(
            is_fractional = True)[0]
     print("Maximum rmsd set to %.2f A based on confidence cutoff of %.2f" %(
        maximum_rmsd, minimum_plddt), file = log)
-  else:
-     raise Sorry( "Need to set either maximum_rmsd or " +
-          "minimum_plddt")
 
+  # Capped at 20 A like the residue values (get_b_values_rmsd): a cutoff
+  #  beyond the cap (rmsd above 20 A, pLDDT below about 5) acts at the cap
   maximum_b_value = get_b_values_rmsd(
-     flex.double(1,maximum_rmsd))[0]
+     flex.double(1,
+       maximum_rmsd * (1 + rounding_tolerance) + rounding_tolerance))[0]
 
   print("Maximum B-value to be included: %.2f A**2" %(maximum_b_value),
     file = log)
@@ -1015,7 +1498,17 @@ def split_model_with_pae(
      raise Sorry("The pae matrix has a size of %s " %(
       str(tuple(pae_matrix.shape))) +
       "but the number of residues in the model is %s" %(n))
-  first_resno = model.first_resseq_as_int()
+  # Residue number of the residue with each index of the matrix (the
+  #  numbering may have gaps); used only if the numbers increase
+  residue_numbers = []
+  for rg in model.apply_selection_string(selection_string
+       ).get_hierarchy().residue_groups():
+    residue_numbers.append(rg.resseq_as_int())
+  if numbers_increase(residue_numbers):
+    first_resno = None
+  else:
+    first_resno = model.first_resseq_as_int()
+    residue_numbers = None
 
   #  Assign all CA in model to a region
   from mmtbx.domains_from_pae import get_domain_selections_from_pae_matrix
@@ -1025,6 +1518,7 @@ def split_model_with_pae(
      pae_cutoff = pae_cutoff,
      graph_resolution = pae_graph_resolution,
      first_resno = first_resno,
+     residue_numbers = residue_numbers,
      weight_by_ca_ca_distance = weight_by_ca_ca_distance,
      distance_power = distance_power,
      distance_model = distance_model,
