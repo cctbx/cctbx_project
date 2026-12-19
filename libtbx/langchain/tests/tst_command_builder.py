@@ -1238,24 +1238,26 @@ def test_is_same_existing_file():
     for path in (one, two):
         with open(path, 'w', encoding='utf-8') as fh:
             fh.write("same text")
-    assert cb._is_same_existing_file(one, one)
-    assert cb._is_same_existing_file(
-        one, os.path.join(work_dir, ".", "one.mtz"))
-    assert not cb._is_same_existing_file(one, two)  # same bytes, two files
+    def check(path_1, path_2, expected):
+        got = cb._is_same_existing_file(path_1, path_2)
+        assert got is expected, (path_1, path_2, got, expected)
+    check(one, one, True)
+    check(one, os.path.join(work_dir, ".", "one.mtz"), True)
+    check(one, two, False)  # same bytes, two files
     gone = os.path.join(work_dir, "gone.mtz")
-    assert not cb._is_same_existing_file(one, gone)
-    assert not cb._is_same_existing_file(gone, gone)
-    assert not cb._is_same_existing_file(one, None)
-    assert not cb._is_same_existing_file(one, "name\0with_nul")
+    check(one, gone, False)
+    check(gone, gone, False)
+    check(one, None, False)
+    check(one, "name\0with_nul", False)
     if os.name != "nt":
         link = os.path.join(work_dir, "link.mtz")
         os.symlink(one, link)
-        assert cb._is_same_existing_file(link, one)
+        check(link, one, True)
         if hasattr(os, "geteuid") and os.geteuid() != 0:
             # the contents are not read
             os.chmod(one, 0)
             try:
-                assert cb._is_same_existing_file(link, one)
+                check(link, one, True)
             finally:
                 os.chmod(one, 0o644)
     print("  PASSED")

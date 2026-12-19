@@ -4522,7 +4522,7 @@ Picking the same default for both would force the user to
 override one program or the other.  The table records the
 canonical choice per program.
 
-**Three-tier test layering** (8 tests in `tst_obs_labels_auto_fill.py`):
+**Three-tier test layering** (`tst_obs_labels_auto_fill.py`):
 - §A: Policy unit tests (pure functions, no I/O — always run)
 - §B: MTZ inspector tests (cctbx-dependent, gracefully skip
   in sandbox)

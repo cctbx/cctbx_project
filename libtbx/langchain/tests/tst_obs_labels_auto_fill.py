@@ -20,7 +20,7 @@ Three layers of test:
         ``_apply_invariants()`` branch)
   - §D: YAML config validation
 
-8 tests, all required to pass for ship.
+All tests are required to pass for ship.
 """
 from __future__ import absolute_import, division, print_function
 
@@ -419,19 +419,19 @@ def test_classify_array_bare_free_label():
         indices, data=flex.double(n, 100), sigmas=flex.double(n, 5),
     ).set_observation_type_xray_amplitude()
 
-    assert _classify_array(labelled(valid_flags, "FREE")) == (
-        "rfree", "FREE")
-    assert _classify_array(labelled(valid_flags, "Free")) == (
-        "rfree", "Free")
-    # values that iotbx does not score as flags
-    assert _classify_array(labelled(constant, "FREE")) is None
-    # observations in a column that happens to be called FREE stay
-    # observations
-    assert _classify_array(labelled(amplitudes, "FREE")) == (
-        "merged_amplitudes", "FREE")
-    # only the label FREE itself
-    assert _classify_array(labelled(valid_flags, "FREEDOM")) is None
-    assert _classify_array(labelled(valid_flags, "QUALITY")) is None
+    for array, label, expected in (
+            (valid_flags, "FREE", ("rfree", "FREE")),
+            (valid_flags, "Free", ("rfree", "Free")),
+            # values that iotbx does not score as flags
+            (constant, "FREE", None),
+            # observations in a column that happens to be called FREE
+            # stay observations
+            (amplitudes, "FREE", ("merged_amplitudes", "FREE")),
+            # only the label FREE itself
+            (valid_flags, "FREEDOM", None),
+            (valid_flags, "QUALITY", None)):
+        got = _classify_array(labelled(array, label))
+        assert got == expected, (label, got, expected)
     print("  PASS: test_classify_array_bare_free_label")
 
 

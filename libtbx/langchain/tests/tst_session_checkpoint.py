@@ -273,7 +273,9 @@ def test_no_temporary_file_and_unreadable_checkpoint_reports_failure():
     work_dir = _new_work_dir("no_temp_unreadable")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
+    partial = []
     def short_write(f, text):
+        partial.append(text[:12])
         f.write(text[:12])
         f.flush()
         raise OSError(28, "No space left on device")
@@ -289,7 +291,11 @@ def test_no_temporary_file_and_unreadable_checkpoint_reports_failure():
             with contextlib.redirect_stdout(printed):
                 session.save()
     assert_true("Could not save session file" in printed.getvalue())
-    assert_equal(len(_read(session.session_file)), 12)
+    assert_equal(len(partial), 1)
+    # the short write is left as it is (a text-mode newline is the
+    # platform's line ending on disk)
+    assert_equal(_read(session.session_file),
+      partial[0].replace("\n", os.linesep).encode("utf-8"))
 
 
 def test_write_text_flushes_before_it_syncs():

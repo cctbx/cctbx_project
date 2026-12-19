@@ -665,6 +665,10 @@ pending `molecular_replacement` and
 shows R-free < 0.35 or R-work < 0.30 or CC > 0.5,
 `model_rebuilding` is also skipped (prevents
 autobuild from damaging a well-refined model).
+**Exception:** for a requested MR-SAD (`use_mr_sad`),
+after a successful Phaser run and before any AutoSol
+run, `experimental_phasing` is not skipped and
+`phenix.autosol` stays in `valid_programs`.
 
 **Dock keyword handling** (v114.2): Words like "dock",
 "docking", "dock_in_map", "place the model" in user
@@ -3112,8 +3116,8 @@ not yet run), `phenix.autosol` stays in `valid_programs`. AutoSol
 with the placed model is the step that was asked for.
 
 Pending MR/phasing plan stages are marked "skipped" (⊘), except
-`experimental_phasing` when MR-SAD was requested, Phaser has run and
-AutoSol has not.
+`experimental_phasing` when MR-SAD was requested, Phaser has succeeded
+and AutoSol has not been run.
 When the model is well-refined (R-free < 0.35), the
 `model_rebuilding` stage is also skipped.
 A conflict warning is logged if user advice mentions MR/phaser.
