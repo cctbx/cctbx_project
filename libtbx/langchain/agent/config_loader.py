@@ -479,16 +479,6 @@ def get_recommended_program(state_name, context):
 
 
 # =============================================================================
-# VALIDATION CRITERIA
-# =============================================================================
-
-def get_validation_criteria():
-    """Get validation criteria for model quality assessment."""
-    config = get_config()
-    return config.get("validation_criteria", {})
-
-
-# =============================================================================
 # HARD CONSTRAINTS (Tier 1)
 # =============================================================================
 

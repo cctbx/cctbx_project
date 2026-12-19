@@ -179,24 +179,36 @@ def _run_validation_inner(model_path, data_path,
 # --- Stubs for subsequent steps (A2-A5) ---
 
 def _inspect_model(model):
+  """The model contents inventory of
+  _contents_and_ligand_conformers."""
+  return _contents_and_ligand_conformers(model.get_hierarchy())[0]
+
+
+def _contents_and_ligand_conformers(hierarchy):
   """Extract model contents inventory.
 
   Walks the PDB hierarchy to identify chains, standard
-  residues, ligands (HETATM with >3 atoms), waters,
+  residues, ligands (a conformer of >3 atoms, one at
+  least as HETATM; conformers as conformer.residues()
+  of the hierarchy has them), waters,
   and common ions. Uses the atom.hetero flag as the
   primary discriminator for ligand detection.
 
-  Returns dict:
+  Returns (contents, ligand_conformers).  contents is a
+  dict:
     chains: list of chain IDs
     residue_count: int (protein + nucleic acid)
     ligands: list of {name, chain, resid, n_atoms}
+      (n_atoms: those of its largest such conformer)
     waters: int
     ions: list of {name, chain, resid}
     has_hetatm: bool
+  ligand_conformers is the set of such conformers (each
+  as the frozenset of the memory_id() of its atoms).
   """
-  hierarchy = model.get_hierarchy()
   chains = []
   ligands = []
+  ligand_conformers = set()
   ions = []
   water_count = 0
   residue_count = 0
@@ -227,6 +239,19 @@ def _inspect_model(model):
     if cid and cid not in chains:
       chains.append(cid)
     for rg in chain_obj.residue_groups():
+      # The conformers of each residue name, and those of
+      # them that can make it a ligand
+      n_conformer = {}
+      n_ligand = {}
+      for conformer in rg.conformers():
+        for residue in conformer.residues():
+          resname = residue.resname.strip()
+          atoms = residue.atoms()
+          n_conformer[resname] = max(
+            n_conformer.get(resname, 0), len(atoms))
+          if len(atoms) > 3 and any(a.hetero for a in atoms):
+            n_ligand.setdefault(resname, {})[frozenset(
+              a.memory_id() for a in atoms)] = len(atoms)
       for ag in rg.atom_groups():
         resname = ag.resname.strip()
         resid = rg.resseq_as_int()
@@ -243,21 +268,21 @@ def _inspect_model(model):
           })
         elif resname in _STD_AA or resname in _STD_NA:
           residue_count += 1
-        elif n_atoms > 3:
+        elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
-          is_het = any(a.hetero for a in atoms)
-          if is_het:
-            key = (resname, cid, resid)
-            if key not in seen_ligands:
-              seen_ligands.add(key)
-              ligands.append({
-                "name": resname,
-                "chain": cid,
-                "resid": resid,
-                "n_atoms": n_atoms,
-              })
+          ligand_conformers.update(n_ligand.get(resname, ()))
+          key = (resname, cid, resid)
+          if resname in n_ligand and key not in seen_ligands:
+            seen_ligands.add(key)
+            ligands.append({
+              "name": resname,
+              "chain": cid,
+              "resid": resid,
+              "n_atoms": max(n_ligand[resname].values()),
+            })
         else:
-          # Small non-standard (<=3 atoms, not ion)
+          # Small non-standard (<=3 atoms in a conformer,
+          # not ion)
           # e.g. ACE, NH2 caps, buffer artifacts
           # Count as residue if not HETATM
           is_het = any(a.hetero for a in atoms)
@@ -271,7 +296,7 @@ def _inspect_model(model):
     "waters": water_count,
     "ions": ions,
     "has_hetatm": len(ligands) > 0 or len(ions) > 0,
-  }
+  }, ligand_conformers
 
 
 def _validate_geometry(model):
@@ -684,14 +709,11 @@ def _validate_data_model_inner(model, data_path,
     std_cc = None
 
   # --- Identify ligand residues ---
-  _WATER = frozenset(["HOH", "WAT", "DOD"])
-  # Standard nucleotides, UNK, SEC and PYL are not ligands,
-  # and a ligand has HETATM records (as in _inspect_model)
-  _STD_NA = frozenset([
-    "DA", "DT", "DG", "DC", "DU",
-    "A", "T", "G", "C", "U",
-  ])
-  _OTHER_AA = frozenset(["UNK", "SEC", "PYL"])
+  # The ligands are those of the model summary, from the same pass
+  # over this hierarchy.  A conformer is matched by its atoms: a
+  # residue that is no ligand can have a ligand's labels (two
+  # segments of one chain)
+  ligand_conformers = _contents_and_ligand_conformers(hierarchy)[1]
   ligand_results = []
   identities = []
   correlations = []
@@ -702,17 +724,9 @@ def _validate_data_model_inner(model, data_path,
     cc = getattr(r, 'cc', None)
     b = getattr(r, 'b', None)
     occ = getattr(r, 'occupancy', None)
-    n_atoms = getattr(r, 'n_atoms', 0)
 
-    # Skip standard residues, nucleotides, waters, tiny
-    # groups
-    if resname in _STD_AA or resname in _WATER:
-      continue
-    if resname in _STD_NA or resname in _OTHER_AA:
-      continue
-    if n_atoms is not None and n_atoms <= 3:
-      continue
-    if not any(a.hetero for a in r.residue.atoms()):
+    if frozenset(a.memory_id() for a in r.residue.atoms()
+                 ) not in ligand_conformers:
       continue
     if cc is None:
       continue
@@ -757,7 +771,7 @@ def _validate_data_model_inner(model, data_path,
     ligand_results, identities, correlations)}
 
 
-def _worst_entry_per_ligand(entries, identities=None, correlations=None):
+def _worst_entry_per_ligand(entries, identities, correlations):
   """One entry per ligand: of the entries of one ligand (one per
   alternate conformer), the one with the lowest RSCC.
 
@@ -765,23 +779,17 @@ def _worst_entry_per_ligand(entries, identities=None, correlations=None):
   ----------
   entries : list of dict
     Entries with the keys "name", "chain", "resid" and "rscc".
-  identities : list, optional
+  identities : list
     For each entry, which ligand it belongs to (any value that can be
-    a dict key).  Default: its name, chain and residue number.
-  correlations : list of float, optional
-    For each entry, the RSCC to compare.  Default: its "rscc", which
-    is rounded.
+    a dict key).
+  correlations : list of float
+    For each entry, the RSCC to compare.
 
   Returns
   -------
   list of dict
     In the order in which each ligand first appears.
   """
-  if identities is None:
-    identities = [
-      (entry["name"], entry["chain"], entry["resid"]) for entry in entries]
-  if correlations is None:
-    correlations = [entry["rscc"] for entry in entries]
   worst = {}
   order = []
   for entry, key, cc in zip(entries, identities, correlations):

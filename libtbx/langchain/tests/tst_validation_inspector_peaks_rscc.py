@@ -401,6 +401,8 @@ def run_all_tests():
       test_one_entry_per_ligand_with_the_lowest_rscc)
     test("a nucleotide is not a ligand",
       test_nucleotide_is_no_ligand)
+    test("RSCC lists the ligands of the model summary",
+      test_rscc_lists_the_ligands_of_the_model_summary)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -973,7 +975,6 @@ def _check_ligand_rscc(with_map_coefficients):
       "%s: wrapper %r differs from inner %r"
       % (what, wrapped, good)
     )
-  return good, bad
 
 
 def test_ligand_rscc_from_map_coefficients():
@@ -1021,10 +1022,14 @@ def test_one_entry_per_ligand_with_the_lowest_rscc():
   entries = [entry("BNZ", 201, 0.90), entry("ATP", 5, 0.80),
              entry("BNZ", 201, 0.60), entry("BNZ", 202, 0.95),
              entry("BNZ", 201, 0.70)]
-  assert _worst_entry_per_ligand(entries) == [
+  got = _worst_entry_per_ligand(
+    entries,
+    identities=[(e["name"], e["chain"], e["resid"]) for e in entries],
+    correlations=[e["rscc"] for e in entries])
+  assert got == [
     entry("BNZ", 201, 0.60), entry("ATP", 5, 0.80),
-    entry("BNZ", 202, 0.95)], _worst_entry_per_ligand(entries)
-  assert _worst_entry_per_ligand([]) == []
+    entry("BNZ", 202, 0.95)], got
+  assert _worst_entry_per_ligand([], [], []) == []
   # two ligands that differ by their insertion code are two entries;
   # the value to compare can be given unrounded (0.9, 0.9 as entries)
   entries = [entry("BNZ", 201, 0.95), entry("BNZ", 201, 0.40),
@@ -1107,6 +1112,262 @@ def test_nucleotide_is_no_ligand():
       vi._validate_data_model_inner(_model(text), mtz, mtz),
       "model with %s as HETATM records" % resname.strip())
     assert entry["name"] == "BNZ", entry
+
+
+def _split_ring_lines(center, shared, split, chain="L", resseq=201,
+                      hetatm=True):
+  """The first shared + split atoms of the ring of _ring_lines: the
+  first ones as they are, the others in conformers A and B (0.8 A
+  apart)."""
+  lines = []
+  for i, line in enumerate(
+      _ring_lines(center, hetatm=hetatm, chain=chain)):
+    line = line[:22] + "%4d" % resseq + line[26:]
+    if i < shared:
+      lines.append(line)
+    elif i < shared + split:
+      x = float(line[30:38]) + 0.8
+      lines.append(line[:16] + "A" + line[17:54] + "  0.50" + line[60:])
+      lines.append(line[:16] + "B" + line[17:30] + "%8.3f" % x
+                   + line[38:54] + "  0.50" + line[60:])
+  return lines
+
+
+def test_rscc_lists_the_ligands_of_the_model_summary():
+  """The RSCC list names the ligands of the model summary of the same
+  model and no other residue.  A ligand has a conformer of more than
+  three atoms, one at least in a HETATM record."""
+  copies = []  # the RSCC of each conformer that the last call kept
+  def names(model, mtz):
+    summary = [(d["name"], d["chain"], d["resid"])
+               for d in vi._inspect_model(model)["ligands"]]
+    worst_entry = vi._worst_entry_per_ligand
+    def keep_copies(entries, identities, correlations):
+      copies[:] = correlations
+      return worst_entry(entries, identities, correlations)
+    vi._worst_entry_per_ligand = keep_copies
+    try:
+      result = _silent(vi._validate_data_model_inner, model, mtz, mtz)
+    finally:
+      vi._worst_entry_per_ligand = worst_entry
+    return summary, [(e["name"], e["chain"], e["resid"])
+                     for e in result["ligand_rscc"]], result
+  whole = _ligand_text(RING_CENTER)
+  ring = "\n".join(_ring_lines(RING_CENTER))
+  ligand = [("BNZ", "L", 201)]
+  for shared, split in ((3, 1), (3, 3), (2, 4), (2, 1)):
+    model = _model(whole.replace(ring, "\n".join(
+      _split_ring_lines(RING_CENTER, shared, split))))
+    summary, rscc, result = names(
+      model, _write_ligand_mtz(model, with_map_coefficients=True))
+    if shared + split > 3:
+      assert summary == ligand and rscc == ligand, (
+        shared, split, summary, rscc)
+      n_atoms = vi._inspect_model(model)["ligands"][0]["n_atoms"]
+      assert n_atoms == shared + split, (shared, split, n_atoms)
+    else:
+      assert summary == [] and rscc == [], (shared, split, summary, rscc)
+  # Hydrogens count: three carbons and three hydrogens are a ligand
+  # in both lists
+  with_h = [line[:12] + " H%d " % (i + 1) + line[16:-1] + "H"
+            if i > 2 else line
+            for i, line in enumerate(_ring_lines(RING_CENTER))]
+  model = _model(whole.replace(ring, "\n".join(with_h)))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand, (summary, rscc)
+  # Three shared atoms in ATOM records and a fourth as conformers A
+  # and B in HETATM records: a ligand in both lists
+  mixed = _split_ring_lines(RING_CENTER, 3, 1)
+  mixed[:3] = _split_ring_lines(RING_CENTER, 3, 0, hetatm=False)
+  model = _model(whole.replace(ring, "\n".join(mixed)))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand, (summary, rscc)
+  # A conformer counts by itself.  Two shared atoms, two more in A
+  # and one in B: only conformer A is a ligand's (four atoms)
+  model = _model(whole.replace(ring, "\n".join(
+    _split_ring_lines(RING_CENTER, 2, 2)[:-1])))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand, (summary, rscc)
+  n_atoms = vi._inspect_model(model)["ligands"][0]["n_atoms"]
+  assert n_atoms == 4 and len(copies) == 1, (n_atoms, copies)
+  # Three atoms in HETATM records as A and six in ATOM records as B:
+  # no conformer has more than three atoms and a HETATM record.  With
+  # four as A, conformer A is a ligand's
+  split = _split_ring_lines(RING_CENTER, 0, 6)
+  in_a = [line for line in split if line[16] == "A"]
+  in_b = [line for line in split if line[16] == "B"]
+  for n_a in (3, 4):
+    model = _model(whole.replace(ring, "\n".join(
+      in_a[:n_a] + ["ATOM  " + line[6:] for line in in_b])))
+    summary, rscc, result = names(
+      model, _write_ligand_mtz(model, with_map_coefficients=True))
+    if n_a == 3:
+      assert summary == [] and rscc == [], (summary, rscc)
+    else:
+      assert summary == ligand and rscc == ligand, (summary, rscc)
+      n_atoms = vi._inspect_model(model)["ligands"][0]["n_atoms"]
+      assert n_atoms == 4 and len(copies) == 1, (n_atoms, copies)
+  # Four atoms as one conformer and six as the other, both ligands':
+  # n_atoms is that of the larger, whichever comes first
+  for lines in (in_a[:4] + in_b, in_a + in_b[:4]):
+    model = _model(whole.replace(ring, "\n".join(lines)))
+    summary, rscc, result = names(
+      model, _write_ligand_mtz(model, with_map_coefficients=True))
+    assert summary == ligand and rscc == ligand, (summary, rscc)
+    n_atoms = vi._inspect_model(model)["ligands"][0]["n_atoms"]
+    assert n_atoms == 6 and len(copies) == 2, (n_atoms, copies)
+  # An atom without an alternate location that has one as well: the
+  # hierarchy has two conformers of three atoms, so no ligand
+  line = ring.splitlines()[2]
+  model = _model(whole.replace(ring, "\n".join(
+    ring.splitlines()[:3] + [
+      line[:16] + "A" + line[17:30]
+      + "%8.3f" % (float(line[30:38]) + 0.8) + line[38:]])))
+  sizes = [len(residue.atoms())
+           for rg in model.get_hierarchy().residue_groups()
+           if rg.atom_groups()[0].resname == "BNZ"
+           for conformer in rg.conformers()
+           for residue in conformer.residues()]
+  assert sizes == [3, 3], sizes
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == [] and rscc == [], (summary, rscc)
+  # The same name in ATOM records, three atoms and three in each of
+  # two conformers: no ligand, and not counted as a residue (as the
+  # whole ring in ATOM records is not)
+  n_residues = vi._inspect_model(_model(whole))["residue_count"]
+  for lines in (_split_ring_lines(RING_CENTER, 3, 3, hetatm=False),
+                _ring_lines(RING_CENTER, hetatm=False)):
+    model = _model(whole.replace(ring, "\n".join(lines)))
+    summary, rscc, result = names(
+      model, _write_ligand_mtz(model, with_map_coefficients=True))
+    assert summary == [] and rscc == [], (summary, rscc)
+    n = vi._inspect_model(model)["residue_count"]
+    assert n == n_residues, (n, n_residues)
+  # With three atoms in all it is counted as a residue (as on master)
+  model = _model(whole.replace(ring, "\n".join(
+    _ring_lines(RING_CENTER, hetatm=False)[:3])))
+  n = vi._inspect_model(model)["residue_count"]
+  assert n == n_residues + 1, (n, n_residues)
+  # Beside the ligand L 201: residues with its name that are no
+  # ligands (L 202 and M 201, three atoms in a conformer; L 201A with
+  # its chain and number, three HETATM atoms or six atoms in ATOM
+  # records) and an ion
+  mtz = _write_ligand_mtz(_model(whole), with_map_coefficients=True)
+  zinc = ("HETATM  300 ZN    ZN L 301      10.000  15.000  14.000"
+          "  1.00 20.00          ZN")
+  for hetatm, n_atoms in ((True, 3), (False, 6)):
+    more = [line[:26] + "A" + line[27:] for line in _ring_lines(
+      NUCLEOTIDE_CENTER, hetatm=hetatm)[:n_atoms]]
+    more.extend(_split_ring_lines((-10.0, 15.0, 5.0), 2, 1, resseq=202))
+    more.extend([zinc, "TER"])
+    more.extend(_split_ring_lines((0.0, 15.0, 14.0), 2, 1, chain="M"))
+    model = _model(whole.replace("END\n", "\n".join(more) + "\nEND\n"))
+    contents = vi._inspect_model(model)
+    assert [d["name"] for d in contents["ions"]] == ["ZN"], contents
+    assert set(contents["chains"]) == set("ABLM"), contents
+    summary, rscc, result = names(model, mtz)
+    assert summary == ligand and rscc == ligand, (
+      hetatm, n_atoms, summary, rscc)
+  # Two ligands that differ only by their insertion code: one entry
+  # of the summary (it has no insertion code), two of the RSCC list
+  more = [line[:26] + "A" + line[27:]
+          for line in _ring_lines(NUCLEOTIDE_CENTER)]
+  model = _model(whole.replace("END\n", "\n".join(more) + "\nEND\n"))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand * 2, (summary, rscc)
+  # One residue with two residue names (BNZ as conformer A, TOL as
+  # conformer B) is two ligands in both lists
+  two_names = [line[:16] + "A" + line[17:]
+               for line in _ring_lines(RING_CENTER)]
+  two_names.extend(line[:16] + "BTOL" + line[20:]
+                   for line in _ring_lines(RING_CENTER_DISPLACED))
+  model = _model(whole.replace(ring, "\n".join(two_names)))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(model, with_map_coefficients=True))
+  assert summary == [("BNZ", "L", 201), ("TOL", "L", 201)], summary
+  assert rscc == summary, rscc
+  # Atoms are counted by residue name: with three atoms as TOL, or
+  # with a standard residue (ALA in HETATM records) as conformer B,
+  # only BNZ is a ligand
+  for other in (two_names[6:9], [
+      line[:17] + "ALA" + line[20:] for line in two_names[6:]]):
+    model = _model(whole.replace(ring, "\n".join(two_names[:6] + other)))
+    summary, rscc, result = names(
+      model, _write_ligand_mtz(model, with_map_coefficients=True))
+    assert summary == ligand and rscc == ligand, (summary, rscc)
+  # Two models (MODEL records), the ligand moved in one of them, so
+  # that its two copies differ in RSCC: one entry with the lower
+  # RSCC, in either order
+  body = "\n".join(
+    line for line in whole.splitlines()
+    if not line.startswith(("CRYST1", "END")))
+  moved = body.replace(
+    ring, "\n".join(_ring_lines(RING_CENTER_DISPLACED)))
+  mtz = _write_ligand_mtz(_model(whole), with_map_coefficients=True)
+  lowest = []
+  for parts in ((body, moved), (moved, body)):
+    lines = [CRYST1_P1]
+    for i, part in enumerate(parts):
+      lines.extend(["MODEL     %4d" % (i + 1), part, "ENDMDL"])
+    model = _model("\n".join(lines) + "\nEND\n")
+    assert len(model.get_hierarchy().models()) == 2
+    summary, rscc, result = names(model, mtz)
+    assert summary == ligand and rscc == ligand, (summary, rscc)
+    lowest.append(result["ligand_rscc"][0]["rscc"])
+    assert len(copies) == 2, copies
+    assert abs(copies[0] - copies[1]) > 0.05, copies
+    assert abs(lowest[-1] - min(copies)) < 0.001, (lowest, copies)
+  assert lowest[0] == lowest[1], lowest
+  # Models that differ in contents: a second ligand of the name
+  # (outside the density) in both, the ligand itself in the first
+  # only.  Each keeps its own RSCC, whichever label tells them apart
+  for chain, resseq, icode in (("L", 202, " "), ("M", 201, " "),
+                               ("L", 201, "A")):
+    second = "\n".join(
+      line[:26] + icode + line[27:] for line in _split_ring_lines(
+        (13.0, 15.0, 5.0), 6, 0, chain=chain, resseq=resseq))
+    model = _model("\n".join([
+      CRYST1_P1, "MODEL        1", body, second, "ENDMDL",
+      "MODEL        2", body.replace(ring, second), "ENDMDL",
+      "END", ""]))
+    summary, rscc, result = names(model, mtz)
+    both = ligand + [("BNZ", chain, resseq)]
+    # (one summary entry for two ligands that differ by insertion code)
+    assert summary == (both if icode == " " else ligand), summary
+    assert rscc == both, rscc
+    in_place, outside = [e["rscc"] for e in result["ligand_rscc"]]
+    assert in_place > 0.9 and outside < in_place - 0.3, result
+  # A second segment of chain L (after chain M) with a residue of the
+  # same name and number that is no ligand (three atoms, outside the
+  # density): the entry is that of the ligand
+  more = ["TER", zinc.replace(" L ", " M "), "TER"]
+  more.extend(_ring_lines(NUCLEOTIDE_CENTER)[:3])
+  model = _model(whole.replace("END\n", "\n".join(more) + "\nEND\n"))
+  chain_ids = [chain.id for chain in model.get_hierarchy().chains()]
+  assert chain_ids == ["A", "B", "L", "M", "L"], chain_ids
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(_model(whole), with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand, (summary, rscc)
+  assert result["ligand_rscc"][0]["rscc"] > 0.9, result
+  # The same with a ligand in the second segment (moved out of its
+  # density): two ligands with the same labels are one entry, as in
+  # the summary, with the lower RSCC
+  more[3:] = _ring_lines(NUCLEOTIDE_CENTER)
+  truth = _model(whole.replace("END\n", "\n".join(more) + "\nEND\n"))
+  more[3:] = _ring_lines((13.0, 15.0, 5.0))
+  model = _model(whole.replace("END\n", "\n".join(more) + "\nEND\n"))
+  summary, rscc, result = names(
+    model, _write_ligand_mtz(truth, with_map_coefficients=True))
+  assert summary == ligand and rscc == ligand, (summary, rscc)
+  in_place, moved_out = copies
+  assert in_place > 0.9 and moved_out < in_place - 0.3, copies
+  lowest = result["ligand_rscc"][0]["rscc"]
+  assert abs(lowest - moved_out) < 0.001, (lowest, copies)
 
 
 def test_results_reach_report_and_structure_model():
