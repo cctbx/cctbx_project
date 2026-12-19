@@ -1080,18 +1080,20 @@ def load_restraint_objects_into_server(model, mon_lib_srv):
         except Exception:
           pass
 
-def _mon_lib_query_cached(residue, names, mon_lib_srv, cache):
+def _mon_lib_query_cached(residue, names, mon_lib_srv, cache,
+      ccd_message_out=None):
   '''
   mon_lib_query() once per residue name and atom names. The names are in the
   key because they can choose the dictionary: A with O2' is RNA, without it
   DNA. A result with an auto-generated CIF (BGM) is not kept: every residue
   passes its own to with_auto_restraint_object().
+  ccd_message_out: stream for the CCD reader's message (None: stdout).
   '''
   key = (residue.resname, tuple(names))
   if key in cache:
     return cache[key], None
   mlq, cif_object = mon_lib_query(residue=residue, mon_lib_srv=mon_lib_srv,
-    raise_sorry=False)
+    raise_sorry=False, ccd_message_out=ccd_message_out)
   if cif_object is None:
     cache[key] = mlq
   return mlq, cif_object
@@ -4643,7 +4645,8 @@ class place_hydrogens():
                na_terminal_h         = False,
                metal_bound_amines_as_nh2 = False,
                protonation_states    = None,
-               new_terminal_forms    = True):
+               new_terminal_forms    = True,
+               ccd_message_out       = None):
     self.model                 = model
     # True while _run() works on the model it built (see _select_model());
     # a flag, so that no superseded model is kept alive
@@ -4666,6 +4669,8 @@ class place_hydrogens():
     self.mon_lib_srv           = mon_lib_srv
     self.metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2
     self.new_terminal_forms = new_terminal_forms
+    # stream for the CCD reader's message (None: stdout)
+    self.ccd_message_out = ccd_message_out
     # metal-bound chain starts (C1c), by residue_key(): what n_terminal_charge
     # alone places ('NH3', '1 H') where the propeller built NH3; and those
     # left unchanged (reason given)
@@ -7988,7 +7993,8 @@ class place_hydrogens():
                          for a in other.atoms()]
             #
             mlq, cif_object = _mon_lib_query_cached(residue=ag, names=names,
-              mon_lib_srv=mon_lib_srv, cache=mlq_cache)
+              mon_lib_srv=mon_lib_srv, cache=mlq_cache,
+              ccd_message_out=self.ccd_message_out)
             if mlq is None:
               if ag.resname not in self.no_H_placed_mlq:
                 self.no_H_placed_mlq.append(ag.resname)
