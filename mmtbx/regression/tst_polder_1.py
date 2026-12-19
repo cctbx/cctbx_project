@@ -219,8 +219,9 @@ def check_masks(model, fobs, selection_string, radii, box_buffers):
   for n_1, n_2 in zip(n_changed, n_changed[1:]):
     assert n_1 < n_2, n_changed
 
-  # Box: reset the bounding box of each mate plus buffer, wrapped at the cell
-  # faces; grid rounding extends it by up to one grid step
+  # Box: reset the bounding box of each mate with each face moved out by
+  # box_buffer A, wrapped at the cell faces; grid rounding extends it by up
+  # to one grid step
   n_changed = []
   for box_buffer in box_buffers:
     _, m_all, m_omit, m_polder = get_masks(model, fobs, selection_string,
@@ -231,7 +232,8 @@ def check_masks(model, fobs, selection_string, radii, box_buffers):
     if box_buffer is None:
       cushion = (0, 0, 0)
     else:
-      cushion = unit_cell.fractionalize((box_buffer,)*3)
+      # a face moves out by box_buffer A: box_buffer * |a*| in fractions of a
+      cushion = [box_buffer * r for r in unit_cell.reciprocal_parameters()[:3]]
     in_box = flex.bool(grid_frac.size(), False)
     in_box_plus_step = flex.bool(grid_frac.size(), False)
     for mate in mates:
@@ -251,8 +253,10 @@ def check_masks(model, fobs, selection_string, radii, box_buffers):
       in_box_plus_step = in_box_plus_step | inside_plus_step
     changed = m_polder != m_all
     assert changed.count(True) > 0
-    assert (m_polder.select(in_box) != 0).count(True) == 0
-    assert (changed & ~in_box_plus_step).count(True) == 0
+    assert (m_polder.select(in_box) != 0).count(True) == 0, \
+      "box_buffer=%s: points inside the box are not reset" % box_buffer
+    assert (changed & ~in_box_plus_step).count(True) == 0, \
+      "box_buffer=%s: points beyond the box are reset" % box_buffer
     n_changed.append(changed.count(True))
   for n_1, n_2 in zip(n_changed, n_changed[1:]):
     assert n_1 < n_2, n_changed
