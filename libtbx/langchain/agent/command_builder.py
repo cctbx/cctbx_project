@@ -175,6 +175,13 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
     os.path.basename(file_path), exclude_patterns)
 
 
+def _slot_takes_file_name(file_path, extensions, exclude_patterns):
+  """Return True if file_path has one of the slot's extensions and is
+  not rejected by its exclude_patterns (_file_passes_exclude_patterns)."""
+  return (any(file_path.lower().endswith(ext) for ext in extensions)
+          and _file_passes_exclude_patterns(file_path, exclude_patterns))
+
+
 def _is_same_existing_file(path_1, path_2):
   """Return True if both paths exist here and are one file (for example a
   link and its target).  False when either is missing or cannot be read."""
@@ -1962,8 +1969,7 @@ class CommandBuilder:
         follows it.
         """
     result = self._find_one_file_for_slot(
-      program, input_name, input_def, available_files, context,
-      basename_to_path)
+      program, input_name, input_def, available_files, context)
     if not input_def.get("multiple"):
       return result
     priorities = self._registry.get_input_priorities(program, input_name)
@@ -2158,21 +2164,32 @@ class CommandBuilder:
     user_excl = (context.excluded_files()
                  if callable(getattr(context, 'excluded_files', None)) else [])
     user_excl = set(os.path.basename(e).lower() for e in (user_excl or []))
+    return self._files_in_categories(
+      categories, extensions, exclude_patterns, context,
+      lambda f: (f in excluded
+                 or os.path.basename(f).lower() in user_excl))
+
+  def _files_in_categories(self, categories, extensions, exclude_patterns,
+                           context, is_excluded):
+    """
+        Every file of the given categories, each once and in their order,
+        that is_excluded(file) does not exclude and that has one of the
+        extensions and passes exclude_patterns.  The caller gives the
+        exclusion rule: the two callers differ in it.
+        """
     found = []
+    seen = set()
     for cat in categories:
       for f in context.categorized_files.get(cat, []):
-        if (f not in found
-            and any(f.lower().endswith(ext) for ext in extensions)
-            and _file_passes_exclude_patterns(f, exclude_patterns)
-            and f not in excluded
-            and os.path.basename(f).lower() not in user_excl):
+        if (f not in seen and not is_excluded(f)
+            and _slot_takes_file_name(f, extensions, exclude_patterns)):
           found.append(f)
+          seen.add(f)
     return found
 
   def _find_one_file_for_slot(self, program: str, input_name: str,
               input_def: dict, available_files: List[str],
-              context: CommandContext,
-              basename_to_path: Dict[str, str]) -> Optional[str]:
+              context: CommandContext) -> Optional[str]:
     """
         Find the best file for an input slot.
 
@@ -2316,8 +2333,7 @@ class CommandBuilder:
           subcat_files = context.categorized_files.get(subcat, [])
           valid_files = [f for f in subcat_files
                  if not is_excluded(f)
-                 and any(f.lower().endswith(ext) for ext in extensions)
-                 and _file_passes_exclude_patterns(f, _exclude_patterns)]  # v119.H10/H12
+                 and _slot_takes_file_name(f, extensions, _exclude_patterns)]  # v119.H10/H12
           if valid_files:
             self._log(context, "BUILD: Found file in preferred subcategory '%s'" % subcat)
             return self._get_most_recent_file(valid_files)
@@ -2327,8 +2343,7 @@ class CommandBuilder:
         cat_files = context.categorized_files.get(cat, [])
         valid_files = [f for f in cat_files
                if not is_excluded(f)
-               and any(f.lower().endswith(ext) for ext in extensions)
-               and _file_passes_exclude_patterns(f, _exclude_patterns)]  # v119.H10/H12
+               and _slot_takes_file_name(f, extensions, _exclude_patterns)]  # v119.H10/H12
         if valid_files:
           self._log(context, "BUILD: Found file in category '%s'" % cat)
           return self._get_most_recent_file(valid_files)
@@ -2341,16 +2356,9 @@ class CommandBuilder:
         # collect ALL valid files from every priority category — not just the
         # most-recent one.  find_in_categories() always returns a single file so
         # it must not be used for is_multiple slots.
-        all_valid = []
-        seen = set()
-        for cat in priority_categories:
-          cat_files = context.categorized_files.get(cat, [])
-          for f in cat_files:
-            if (f not in seen and not is_excluded(f)
-                and any(f.lower().endswith(ext) for ext in extensions)
-                and _file_passes_exclude_patterns(f, _exclude_patterns)):  # v119.H10/H12
-              all_valid.append(f)
-              seen.add(f)
+        all_valid = self._files_in_categories(
+          priority_categories, extensions, _exclude_patterns, context,
+          is_excluded)  # v119.H10/H12
         if all_valid:
           self._log(context, "BUILD: Found %d files for multiple slot '%s' in categories %s" % (
             len(all_valid), input_name, priority_categories))

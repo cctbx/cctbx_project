@@ -1987,7 +1987,7 @@ def _is_failed_result(result):
 _DONE_TRACKING_CACHE = None
 
 # Allowed count_field values — rejects typos at load time
-ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count", "picard_count"}
+ALLOWED_COUNT_FIELDS = {"refine_count", "rsr_count", "phaser_count"}
 
 
 def _load_done_tracking_configs():

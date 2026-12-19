@@ -2376,15 +2376,15 @@ class AgentSession:
             and c.get("result", "").startswith("SUCCESS")
         ]
         # An R-free lock that a removed cycle moved to the data it wrote
-        # (_adopt_rewritten_data) goes back to the file it replaced, last
-        # cycle first, as in session_tools.remove_last_cycles.
-        for cycle in reversed(self.data["cycles"]):
-            if any(cycle is c for c in kept):
-                continue
-            replaced = cycle.get("rfree_mtz_replaced")
-            if replaced and \
-                    self.data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
-                self.data["rfree_mtz"] = replaced
+        # (_adopt_rewritten_data) goes back to the file it replaced.
+        try:
+            from libtbx.langchain.agent.session_tools import (
+                put_back_replaced_rfree_locks)
+        except ImportError:
+            from agent.session_tools import put_back_replaced_rfree_locks
+        put_back_replaced_rfree_locks(self.data, [
+            cycle for cycle in self.data["cycles"]
+            if not any(cycle is c for c in kept)])
         self.data["cycles"] = kept
 
         removed = original_count - len(self.data["cycles"])

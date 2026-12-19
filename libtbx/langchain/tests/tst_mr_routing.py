@@ -321,7 +321,6 @@ def test_history_flags():
     "phasertng.threads.number=4")])
   assert_true(h.get("picard_done"), h)
   assert_false(h.get("phaser_done"), "picard set phaser_done")
-  assert_equal(h.get("picard_count"), 1)
   h = _analyze_history([entry(PICARD, "phenix.voyager.picard d.mtz m.pdb",
                               "FAILED: Exit Code: 66")])
   assert_false(h.get("picard_done"), "failed picard set picard_done")
@@ -1241,9 +1240,9 @@ def test_phaser_settings_follow_routing():
     "program_settings": {PHASER: {"obs_labels": "F,SIGF"}}}}))
   # routing and the builder agree on what picard takes
   from agent.program_registry import ProgramRegistry
-  assert_equal(mr_routing.picard_carries(),
+  assert_equal(mr_routing.program_flags(PICARD),
                set(ProgramRegistry().get_strategy_flags(PICARD)))
-  assert_equal(mr_routing.picard_carries(), set(["obs_labels", "nproc"]))
+  assert_equal(mr_routing.program_flags(PICARD), set(["obs_labels", "nproc"]))
 
 
 def test_labels_written_for_phaser_reach_picard():
@@ -1672,6 +1671,12 @@ def test_rewritten_data_replaces_the_data_chosen_before():
   assert_true(replaces_input_data("new_1.mtz", programs=rules))
   assert_false(replaces_input_data("other_1.mtz", programs=rules))
   assert_false(replaces_input_data("new_1.mtz", programs={}), "no rule")
+  # a definition that cannot be read, after the one that answers or
+  # behind the folder check, is not looked at
+  rules["q"] = {"outputs": {"files": 1}}
+  assert_true(replaces_input_data("new_1.mtz", programs=rules))
+  assert_false(rewritten_data_of_model(
+    "/w/new_1.mtz", "/elsewhere/any.pdb", programs=rules))
 
   # the name alone changes nothing in the tracker: locked data stay
   tracker = BestFilesTracker()
@@ -2109,7 +2114,7 @@ def test_program_named_in_a_path_is_not_a_run_of_it():
     _set_done_flags(info, (program + " " + command).lower(), "SUCCESS",
                     identity=_program_identity(program, command))
     return sorted(k for k in info if "picard" in k or "phaser" in k)
-  picard = ["picard_count", "picard_done"]
+  picard = ["picard_done"]
   phaser = ["phaser_count", "phaser_done"]
   assert_equal(flags(PICARD, "phenix.voyager.picard d.mtz m.pdb"), picard)
   assert_equal(flags("", "phenix.voyager.picard d.mtz m.pdb"), picard)
@@ -3606,19 +3611,14 @@ def test_workflow_helpers_after_picard_and_without_models():
 
 def test_picard_registry_entries():
   """What the readers of programs.yaml give for picard: an X-ray
-  program; the stop-directive words picard and voyager; its output
-  metrics; and its space group as text through the registry's and the
-  YAML loader's readers of a log."""
+  program; its output metrics; and its space group as text through the
+  registry's and the YAML loader's readers of a log."""
   from agent.program_registry import ProgramRegistry
-  from agent import directive_extractor
   from knowledge import yaml_loader
   registry = ProgramRegistry()
   assert_in(PICARD, registry.get_programs_for_experiment("xray"))
   assert_in(PICARD, yaml_loader.get_programs_for_experiment("xray"))
   assert_not_in(PICARD, registry.get_programs_for_experiment("cryoem"))
-  stops = directive_extractor._get_stop_directive_patterns()
-  for word in ("picard", "voyager"):
-    assert_in((word, PICARD), stops)
   assert_equal(registry.get_output_metrics(PICARD),
                ["tfz", "picard_llg", "picard_r_factor"])
   assert_equal(yaml_loader.extract_metric_from_log(
@@ -3734,6 +3734,33 @@ def test_removing_a_cycle_after_picard_keeps_its_data():
       shutil.rmtree(d)
 
 
+def test_put_back_replaced_rfree_locks():
+  """session_tools.put_back_replaced_rfree_locks: the lock goes back,
+  last removed cycle first, only while it is still the one that cycle
+  set."""
+  from agent.session_tools import put_back_replaced_rfree_locks as put_back
+  first = {"rfree_mtz_locked": "b.mtz", "rfree_mtz_replaced": "a.mtz"}
+  second = {"rfree_mtz_locked": "c.mtz", "rfree_mtz_replaced": "b.mtz"}
+  # two moves undone in turn; an entry that is no cycle record is passed over
+  data = {"rfree_mtz": "c.mtz"}
+  assert_equal(put_back(data, [first, None, second]), ["b.mtz", "a.mtz"])
+  assert_equal(data["rfree_mtz"], "a.mtz")
+  # the lock was set again after the removed cycle: it stays
+  data = {"rfree_mtz": "later.mtz"}
+  assert_equal(put_back(data, [first, second]), [])
+  assert_equal(data["rfree_mtz"], "later.mtz")
+  # only the last move is still in force
+  data = {"rfree_mtz": "b.mtz"}
+  assert_equal(put_back(data, [first]), ["a.mtz"])
+  # a cycle that moved no lock, with and without a lock in the session
+  data = {"rfree_mtz": "b.mtz"}
+  assert_equal(put_back(data, [{"program": "phenix.refine"}]), [])
+  assert_equal(data["rfree_mtz"], "b.mtz")
+  data = {"rfree_mtz": None}
+  assert_equal(put_back(data, [{}]), [])
+  assert_equal(data["rfree_mtz"], None)
+
+
 def test_removing_a_cycle_keeps_a_lock_made_after_picard():
   """(A guard for the new rollback; it passes on master, which does not
   rebuild.)  picard ran before any R-free flags were locked; the first
@@ -3804,7 +3831,6 @@ def test_picard_results_the_client_records():
     h = _analyze_history([
       {"program": PICARD, "command": command, "result": result}])
     assert_false(h.get("picard_done"), result)
-    assert_false(h.get("picard_count"), result)
     assert_false(_mr_done(h), result)
   h = _analyze_history([{"program": PICARD, "command": command,
                          "result": "SUCCESS: Command completed without errors"}])

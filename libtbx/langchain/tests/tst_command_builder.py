@@ -1473,6 +1473,27 @@ def test_recovery_labels_follow_the_file_through_a_link():
     print("  PASSED")
 
 
+def test_files_in_categories():
+    """CommandBuilder._files_in_categories: each file once, in the order
+    of the categories; the caller's exclusion, the extensions and the
+    exclude patterns each leave a file out."""
+    print("Test: files_in_categories")
+    builder = CommandBuilder()
+    ctx = CommandContext(categorized_files={
+        "half_map": ["/d/h1.mrc", "/d/h2.mrc", "/d/notes.txt"],
+        "map": ["/d/h1.mrc", "/d/full.mrc", "/d/skip_me.mrc"],
+    })
+    found = builder._files_in_categories(
+        ["half_map", "map", "absent"], [".mrc"], ["skip_me"], ctx,
+        lambda f: f == "/d/h2.mrc")
+    assert found == ["/d/h1.mrc", "/d/full.mrc"], found
+    found = builder._files_in_categories(
+        ["map", "half_map"], [".mrc", ".txt"], [], ctx, lambda f: False)
+    assert found == ["/d/h1.mrc", "/d/full.mrc", "/d/skip_me.mrc",
+                     "/d/h2.mrc", "/d/notes.txt"], found
+    print("  PASSED")
+
+
 def test_recovery_file_identity_is_checked_once():
     """Whether a recovery's file is among the available files is worked
     out once for a set of available files: the number of file comparisons

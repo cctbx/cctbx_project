@@ -44,6 +44,70 @@ def is_half_map(basename):
 # DATA CLASSES
 # =============================================================================
 
+def _program_definitions(programs=None):
+    """
+    The program definitions to look in: those given, or else those of
+    knowledge/programs.yaml.
+
+    Parameters
+    ----------
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    dict or None
+        None when the definitions of knowledge/programs.yaml cannot be
+        loaded.
+    """
+    if programs is not None:
+        return programs
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import load_programs
+    except ImportError:
+        try:
+            from knowledge.yaml_loader import load_programs
+        except ImportError:
+            return None
+    try:
+        return load_programs()
+    except Exception:
+        return None
+
+
+def _rewritten_data_entries(programs, program=None):
+    """
+    The output entries, in program definitions, for data a program
+    writes in place of its input: those marked replaces_input_data that
+    have a pattern.
+
+    Parameters
+    ----------
+    programs : dict
+        Program definitions (_program_definitions).
+    program : str, optional
+        Only this program's outputs (default: every program's).
+
+    Yields
+    ------
+    dict
+        One entry at a time, in the order of the definitions (a caller
+        that stops at its first match does not look at the entries after
+        it).
+    """
+    for name_of_program, definition in (programs or {}).items():
+        if not isinstance(definition, dict):
+            continue
+        if program is not None and name_of_program != program:
+            continue
+        outputs = definition.get("outputs")
+        files = outputs.get("files") if isinstance(outputs, dict) else None
+        for entry in files or []:
+            if (isinstance(entry, dict) and entry.get("replaces_input_data")
+                    and entry.get("pattern")):
+                yield entry
+
+
 def replaces_input_data(path, program=None, programs=None):
     """
     True for a file named like data a program writes in place of its input.
@@ -71,32 +135,12 @@ def replaces_input_data(path, program=None, programs=None):
     bool
     """
     import fnmatch
+    programs = _program_definitions(programs)
     if programs is None:
-        try:
-            from libtbx.langchain.knowledge.yaml_loader import load_programs
-        except ImportError:
-            try:
-                from knowledge.yaml_loader import load_programs
-            except ImportError:
-                return False
-        try:
-            programs = load_programs()
-        except Exception:
-            return False
+        return False
     name = os.path.basename(str(path)).lower()
-    for name_of_program, definition in (programs or {}).items():
-        if not isinstance(definition, dict):
-            continue
-        if program is not None and name_of_program != program:
-            continue
-        outputs = definition.get("outputs")
-        files = outputs.get("files") if isinstance(outputs, dict) else None
-        for entry in files or []:
-            if (isinstance(entry, dict) and entry.get("replaces_input_data")
-                    and entry.get("pattern")
-                    and fnmatch.fnmatch(name, str(entry["pattern"]).lower())):
-                return True
-    return False
+    return any(fnmatch.fnmatch(name, str(entry["pattern"]).lower())
+               for entry in _rewritten_data_entries(programs, program))
 
 
 def is_picard_model_name(basename):
@@ -153,34 +197,16 @@ def rewritten_data_of_model(data_path, model_path, program=None,
     """
     import fnmatch
     import re
+    programs = _program_definitions(programs)
     if programs is None:
-        try:
-            from libtbx.langchain.knowledge.yaml_loader import load_programs
-        except ImportError:
-            try:
-                from knowledge.yaml_loader import load_programs
-            except ImportError:
-                return False
-        try:
-            programs = load_programs()
-        except Exception:
-            return False
+        return False
     if os.path.dirname(os.path.abspath(str(data_path))) != \
             os.path.dirname(os.path.abspath(str(model_path))):
         return False
-    files = []
-    for name_of_program, definition in (programs or {}).items():
-        if program is not None and name_of_program != program:
-            continue
-        outputs = definition.get("outputs") if isinstance(definition, dict) \
-            else None
-        if isinstance(outputs, dict):
-            files.extend(outputs.get("files") or [])
     data_name = os.path.basename(str(data_path)).lower()
     model_name = os.path.basename(str(model_path)).lower()
-    for entry in files:
-        if not (isinstance(entry, dict) and entry.get("replaces_input_data")
-                and entry.get("pattern") and entry.get("model_pattern")):
+    for entry in list(_rewritten_data_entries(programs, program)):
+        if not entry.get("model_pattern"):
             continue
         pattern = str(entry["pattern"]).lower()
         found = re.match("^%s$" % "(.*)".join(

@@ -646,21 +646,11 @@ phenix.voyager.picard:
     priority: 5  # Before phaser (a picard log may name a PHASER.* file)
   done_tracking:
     flag: "picard_done"
-    strategy: "count"
-    count_field: "picard_count"
     history_detection:
       # looked for in the name of the program that ran only: a later
       # command naming a file in a folder called after picard (the
       # folder of a picard job) is not a picard run
       program_markers: ['voyager.picard', 'phasertng.picard']
-
-  # (Read by no rule: "molecular replacement" maps to phenix.phaser, its
-  # entry above, and graph_nodes.perceive maps an MR after_program to the
-  # routed program, mr_routing.gate_program.  Kept beside Phaser's:
-  # tst_mr_routing.test_picard_registry_entries.)
-  stop_directive_patterns:
-    - 'picard'
-    - 'voyager'
 
   inputs:
     required:

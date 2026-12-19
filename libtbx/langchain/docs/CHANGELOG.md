@@ -146,7 +146,7 @@ client gets Phaser and one sequence file, as before.
 ### Knowledge
 
 - `programs.yaml`: new `phenix.voyager.picard` entry (done flag
-  `picard_done`, count `picard_count`, outputs `picard_*.pdb` and
+  `picard_done`, outputs `picard_*.pdb` and
   `picard_*_data.mtz`, metrics `tfz` = z-score of the selected
   solution, `picard_llg`, `picard_r_factor`, `space_group`;
   `phasertng.macxref.macrocycle=off`: picard's final refinement step
@@ -278,7 +278,7 @@ No solution is a failed step.
   Phaser's (Phaser's history exclusion names only picard's program).
 - A user's Phaser settings (directive `program_settings`) reach picard
   when picard has a strategy flag for them (labels, nproc); any other
-  Phaser setting keeps Phaser (`mr_routing.picard_carries()`: picard's
+  Phaser setting keeps Phaser (`mr_routing.program_flags()`: picard's
   strategy flags in `programs.yaml`).
 - A "stop after MR" directive is satisfied by either MR program's
   successful run (a session resumed with other routing).
@@ -490,7 +490,8 @@ are the values above.
   `VALIDATED_FILE_NAME` (`command_builder`); `is_picard_model_name`,
   `replaces_input_data`, `rewritten_data_of_model`,
   `BestFilesTracker.adopt_rewritten_data` (`best_files_tracker`);
-  `AgentSession.adopt_rewritten_data_in` (`session`).
+  `AgentSession.adopt_rewritten_data_in` (`session`);
+  `put_back_replaced_rfree_locks` (`session_tools`).
 - New `programs.yaml` keys: `replaces_input_data`, `model_pattern`,
   `multiple_with_capability`, `collect_all_categories`,
   `only_listed_categories`, `only_listed_with_capability`,
@@ -499,8 +500,8 @@ are the values above.
   `default_settings_for_phaser`, `label_settings`, `routing_enabled`,
   `chosen_file_alone`.
   New `file_categories.yaml` keys: `program_written_files_are_not_inputs`,
-  `program_written_inputs`.  New done flag `picard_done`, counter
-  `picard_count`, workflow condition `not_done: mr`, and saved-cycle
+  `program_written_inputs`.  New done flag `picard_done`,
+  workflow condition `not_done: mr`, and saved-cycle
   key `rfree_mtz_replaced`.
 
 ### Tests

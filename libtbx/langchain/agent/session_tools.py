@@ -258,6 +258,42 @@ def get_available_files_from_data(data):
     return files
 
 
+def put_back_replaced_rfree_locks(data, removed_cycles):
+    """
+    Undo the moves of the R-free lock that removed cycles made.
+
+    A cycle that moved the lock to the data it wrote
+    (AgentSession._adopt_rewritten_data) recorded the new lock
+    (rfree_mtz_locked) and the one it replaced (rfree_mtz_replaced).  Last
+    cycle first, the lock goes back to the replaced file while it is still
+    the one that cycle set.  (Here, not in agent/session.py: this module
+    imports nothing from the agent, so removing cycles puts the lock back
+    also where agent.session cannot be imported.)
+
+    Parameters
+    ----------
+    data : dict
+        The session data; its rfree_mtz is changed in place.
+    removed_cycles : list
+        The removed cycle records, in the order they ran (an entry that
+        is not a dict is passed over).
+
+    Returns
+    -------
+    list of str
+        The files the lock was put back on, in the order it was done.
+    """
+    put_back = []
+    for cycle in reversed(removed_cycles):
+        if not isinstance(cycle, dict):
+            continue
+        replaced = cycle.get("rfree_mtz_replaced")
+        if replaced and data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
+            data["rfree_mtz"] = replaced
+            put_back.append(replaced)
+    return put_back
+
+
 def remove_last_cycles(data, n, session_dir=None):
     """Remove last N cycles from session and update active_files.json and best_files."""
     original_count = len(data.get("cycles", []))
@@ -274,16 +310,9 @@ def remove_last_cycles(data, n, session_dir=None):
         data["cycles"] = data["cycles"][:-n]
 
     # An R-free lock that a removed cycle moved to the data it wrote
-    # (AgentSession._adopt_rewritten_data) goes back to the file it
-    # replaced, last cycle first.
-    for cycle in reversed(removed_cycles):
-        if not isinstance(cycle, dict):
-            continue
-        replaced = cycle.get("rfree_mtz_replaced")
-        if replaced and data.get("rfree_mtz") == cycle.get("rfree_mtz_locked"):
-            data["rfree_mtz"] = replaced
-            print("R-free MTZ lock put back on %s"
-                  % os.path.basename(replaced))
+    # goes back to the file it replaced.
+    for replaced in put_back_replaced_rfree_locks(data, removed_cycles):
+        print("R-free MTZ lock put back on %s" % os.path.basename(replaced))
 
     # Renumber remaining cycles
     for i, cycle in enumerate(data["cycles"]):

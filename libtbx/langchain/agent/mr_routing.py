@@ -22,8 +22,8 @@ When picard is eligible, Phaser is still used if the user asked for it
 picard), told the agent to skip picard (skip_programs), or gave a Phaser
 setting picard cannot take (directives program_settings["phenix.phaser"],
 or program_settings["default"] where Phaser takes the setting,
-with a key other than those in picard_carries(), picard's strategy_flags
-in programs.yaml, or a name for one of them, picard_setting_name()),
+with a key other than picard's strategy_flags in programs.yaml,
+program_flags(PICARD), or a name for one of them, picard_setting_name()),
 unless the user named picard (explicit_program or prefer_programs): then
 picard runs without that setting.  prefer_programs that names both MR
 programs (a plan's MR stage does) is no choice between them.  No advice
@@ -71,7 +71,12 @@ def program_flags(name):
   Returns
   -------
   set of str
-    The names of its strategy_flags (empty if it has none).
+    The names of its strategy_flags (empty if it has none).  For picard
+    these are also the Phaser settings (directives program_settings) it
+    takes: any other Phaser setting keeps Phaser when no MR program is
+    chosen (phaser_requested), and is left out of picard's command when
+    picard is the explicit or preferred program
+    (phaser_settings_for_picard).
   """
   return set((_program_entry(name).get("strategy_flags") or {}).keys())
 
@@ -89,26 +94,6 @@ def routing_enabled():
   bool
   """
   return bool(_program_entry(PICARD).get("routing_enabled", False))
-
-
-def picard_carries():
-  """
-  Phaser settings (directives program_settings) that picard takes.
-
-  These are picard's strategy_flags in programs.yaml: any other Phaser
-  setting keeps Phaser when no MR program is chosen, so the routing by
-  itself drops no setting that Phaser would have taken, except a value
-  under the alias of a label setting (labels) that cannot be read as
-  labels: picard runs without it (phaser_settings_for_picard).  With
-  picard as
-  the explicit program or preferred, picard runs and such a setting is
-  left out of its command.
-
-  Returns
-  -------
-  set of str
-  """
-  return program_flags(PICARD)
 
 
 def picard_setting_name(key):
@@ -187,7 +172,7 @@ def phaser_settings_for_picard(settings):
   -------
   dict
     Keyed by picard's names (picard_setting_name), only those picard
-    carries (picard_carries).  A setting given under picard's own name
+    carries (its strategy_flags).  A setting given under picard's own name
     is kept ahead of one given under an alias.  A value under picard's
     own name is passed as it is.  A value under an alias, for a setting
     that is a list of column labels (label_settings in picard's
@@ -367,7 +352,7 @@ def phaser_requested(info):
   # plan's MR stage lists both).
   if PICARD in prefer and PHASER not in prefer:
     return False
-  carries = picard_carries()
+  carries = program_flags(PICARD)
   if any(picard_setting_name(k) not in carries
          for k in _phaser_settings(info.get("directives"))):
     return True
