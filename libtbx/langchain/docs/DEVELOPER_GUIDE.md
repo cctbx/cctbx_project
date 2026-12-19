@@ -3111,7 +3111,9 @@ workflow is at its `experimental_phasing` step (Phaser done, AutoSol
 not yet run), `phenix.autosol` stays in `valid_programs`. AutoSol
 with the placed model is the step that was asked for.
 
-Pending MR/phasing plan stages are marked "skipped" (⊘).
+Pending MR/phasing plan stages are marked "skipped" (⊘), except
+`experimental_phasing` when MR-SAD was requested, Phaser has run and
+AutoSol has not.
 When the model is well-refined (R-free < 0.35), the
 `model_rebuilding` stage is also skipped.
 A conflict warning is logged if user advice mentions MR/phaser.

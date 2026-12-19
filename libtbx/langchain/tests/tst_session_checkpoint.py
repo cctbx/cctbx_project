@@ -157,7 +157,6 @@ def test_unserializable_data_in_read_only_directory_keeps_checkpoint():
 
 def test_temporary_file_is_made_beside_the_session_file():
     """A rename is atomic only within one folder."""
-    import tempfile
     work_dir = _new_work_dir("beside")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
@@ -296,8 +295,7 @@ def test_no_temporary_file_and_unreadable_checkpoint_reports_failure():
 def test_write_text_flushes_before_it_syncs():
     """_write_text: the text is written, flushed from Python's buffer and
     then synced to disk, in that order."""
-    work_dir = _new_work_dir("write_text")
-    session, good_bytes = _saved_session(work_dir)
+    session = AgentSession(session_dir=_new_work_dir("write_text"))
     calls = []
     class Recorder(object):
         def write(self, text):

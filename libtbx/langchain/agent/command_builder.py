@@ -90,8 +90,9 @@ def _file_passes_exclude_patterns(file_path, exclude_patterns):
 
 def _is_same_existing_file(path_1, path_2):
   """Return True if both paths exist here and are one file (for example a
-  link and its target).  False when either is missing or is not a usable
-  path.  The contents are not read."""
+  link and its target).  False when either cannot be looked up (missing,
+  not a path, or in a folder that cannot be searched).  The contents are
+  not read."""
   try:
     return os.path.samefile(path_1, path_2)
   except (OSError, TypeError, ValueError):

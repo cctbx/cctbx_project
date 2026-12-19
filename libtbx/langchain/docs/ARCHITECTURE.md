@@ -1567,7 +1567,7 @@ The additions are all in the between-cycle loop in `ai_agent.py`:
   R-free < 0.50) and locks `model_is_placed` — suppresses
   destructive programs and fast-forwards plan past MR/phasing stages.
   Requested MR-SAD is the exception: at its `experimental_phasing`
-  step `phenix.autosol` is kept.
+  step `phenix.autosol` is kept, and that plan stage is not skipped.
 
 *At session finalization:*
 - `generate_final_report()` / `generate_stopped_report()` — LLM call.
