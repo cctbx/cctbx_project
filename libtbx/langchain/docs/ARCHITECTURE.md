@@ -327,6 +327,9 @@ MTZ content inspection and per-program obs_labels selection:
   returns a dict describing each column group (anomalous intensities, merged
   intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
   file is unchanged; never raises (returns None when the file cannot be read).
+- `rfree_flags_found(path, test_flag_value=None)` — whether the routine
+  phenix.refine selects its flags with finds flags in the file with that
+  test flag value; used when the locked R-free file replaces the data file.
 - `select_obs_labels_for(program, mtz_info)` — applies a per-program preference
   policy (merged for MR, anomalous for SAD) and returns the program-specific
   obs_labels string to inject, or `None` when no ambiguity exists.
@@ -6157,6 +6160,22 @@ locked file (F2), and the generate flag follows the file that will actually
 be refined (F1).  The locked file stays the data file; worst case you refine
 against the locked dataset instead of the one selected.  Pinned by
 `tst_rfree_lock_reconciliation.py`.
+
+The user is told of the replacement: the builder keeps one sentence for
+each file that was not used (`CommandBuilder.get_user_notes()`), and the BUILD and
+fallback nodes add it to `state["warnings"]`, which the client prints at
+every verbosity (the `BUILD:` log lines are shown at verbose only).  An
+`xray_data.r_free_flags.test_flag_value` can have been made for the
+replaced file.  It is removed from the strategy where the routine
+phenix.refine selects its flags with finds no flags in the locked file
+with the value and finds them without it
+(`mtz_inspector.rfree_flags_found`, files on this disk), and the locked
+file has one array that can be its flags, and the value works on a file
+that was replaced: phenix.refine would stop on the value, and without it
+can only take that array.  A value that works stays, since it can have been made
+for the locked file; so does every value when the locked file is not
+read (the server).
+Pinned by `tst_rfree_lock_flag_settings.py`.
 
 ### Key Files
 

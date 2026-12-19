@@ -238,13 +238,10 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
       of the data arrays.  Never raises.
     """
     try:
-        from iotbx import extract_xtal_data, reflection_file_utils
-        from io import StringIO
-        server = reflection_file_utils.reflection_file_server(
-            crystal_symmetry=arrays[0].crystal_symmetry(),
-            force_symmetry=True,
-            reflection_files=[rfile],
-            err=StringIO())
+        from iotbx import extract_xtal_data
+        server = _flag_server(rfile, arrays)
+        if server is None:
+            return None
         # phenix.refine may be run on any of the file's data arrays: on
         # its own choice (no labels) when the file has one, or on labels
         # given by the agent or the user when it has several (each array
@@ -286,6 +283,148 @@ def _flags_refine_accepts(rfile, arrays, mtz_info):
     except Exception:
         # a Sorry where phenix.refine would stop, or any other failure
         # of the check: no flags
+        return None
+
+
+def _flag_server(rfile, arrays):
+    """The reflection_file_server that phenix.refine's flag selection is
+    asked through, for one file that has been read; None when iotbx
+    cannot be imported (may raise otherwise)."""
+    try:
+        from io import StringIO
+        from iotbx import reflection_file_utils
+    except ImportError:
+        return None
+    return reflection_file_utils.reflection_file_server(
+        crystal_symmetry=arrays[0].crystal_symmetry(),
+        force_symmetry=True,
+        reflection_files=[rfile],
+        err=StringIO())
+
+
+def read_flag_server(mtz_path):
+    """
+    Read an MTZ file once for rfree_flags_found and
+    rfree_flag_array_count.
+
+    Parameters
+    ----------
+    mtz_path : str or pathlib.Path
+      The MTZ file.
+
+    Returns
+    -------
+    tuple
+      (readable, server): (False, None) when the file cannot be read as
+      MTZ; (True, None) when it has no arrays; else True and the
+      reflection_file_server of the file.  Never raises.
+    """
+    try:
+        from iotbx.reflection_file_reader import any_reflection_file
+        rfile = any_reflection_file(str(mtz_path))
+        if rfile.file_type() != "ccp4_mtz":
+            return (False, None)
+        arrays = rfile.as_miller_arrays(merge_equivalents=False)
+        if not arrays:
+            return (True, None)
+        server = _flag_server(rfile, arrays)
+        if server is None:
+            return (False, None)
+        return (True, server)
+    except Exception:
+        return (False, None)
+
+
+def rfree_flag_array_count(mtz_path, server=None):
+    """
+    The number of arrays in an MTZ file that can be its R-free flags.
+
+    Counted with the routine phenix.refine selects its flags with
+    (``get_r_free_flags`` of
+    ``iotbx.reflection_file_utils.reflection_file_server`` with
+    ``return_all_valid_arrays``, no label and no test flag value).
+
+    Parameters
+    ----------
+    mtz_path : str or pathlib.Path
+      The MTZ file.
+    server : tuple or None
+      What read_flag_server(mtz_path) returned, if the file has been
+      read already; None to read it here.
+
+    Returns
+    -------
+    int or None
+      None when the file cannot be read as MTZ or the routine fails.
+      Never raises.
+    """
+    try:
+        readable, server = server or read_flag_server(mtz_path)
+        if not readable:
+            return None
+        if server is None:
+            return 0
+        return len(server.get_r_free_flags(
+            file_name=None,
+            label=None,
+            test_flag_value=None,
+            disable_suitability_test=False,
+            parameter_scope="xray_data.r_free_flags",
+            return_all_valid_arrays=True))
+    except Exception:
+        return None
+
+
+def rfree_flags_found(mtz_path, test_flag_value=None, server=None):
+    """
+    Whether R-free flags are found in an MTZ file with a test flag value.
+
+    The question is put to the routine phenix.refine selects its flags
+    with (``get_r_free_flags`` of
+    ``iotbx.reflection_file_utils.reflection_file_server``, with the
+    suitability test on and no label), so the answer is the one
+    phenix.refine gets for ``xray_data.r_free_flags.test_flag_value``.
+
+    Parameters
+    ----------
+    mtz_path : str or pathlib.Path
+      The MTZ file.
+    test_flag_value : int or None
+      The test flag value setting; None for no setting.
+    server : tuple or None
+      What read_flag_server(mtz_path) returned, if the file has been
+      read already; None to read it here.
+
+    Returns
+    -------
+    bool or None
+      True when one array of flags is selected and has reflections
+      with the test flag value.  False when the routine stops (no
+      array, no array with that value, several equally suitable) or
+      the selected array has no such reflection.  None when the file
+      cannot be read as MTZ (missing, another format, cctbx not
+      importable) or the routine fails in another way.  Never raises.
+    """
+    try:
+        from libtbx.utils import Sorry
+        readable, server = server or read_flag_server(mtz_path)
+        if not readable:
+            return None
+        if server is None:
+            return False
+        try:
+            flags, value = server.get_r_free_flags(
+                file_name=None,
+                label=None,
+                test_flag_value=test_flag_value,
+                disable_suitability_test=False,
+                parameter_scope="xray_data.r_free_flags")
+        except Sorry:
+            return False
+        if value is None:
+            return False
+        return (flags.data() == value).count(True) > 0
+    except Exception:
         return None
 
 

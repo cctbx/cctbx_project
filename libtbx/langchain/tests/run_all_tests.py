@@ -2524,6 +2524,16 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_rfree_lock_reconciliation: {e}")
         results.append(("R-free lock reconciliation", "tst_rfree_lock_reconciliation", False, 0))
 
+    # --- R-free lock: the user is told; flag settings that cannot work ---
+    try:
+        from tests.tst_rfree_lock_flag_settings import run_all_tests as run_rfree_lock_flag_settings_tests
+        success, elapsed = run_test_module(
+            "tst_rfree_lock_flag_settings", run_rfree_lock_flag_settings_tests, args.verbose)
+        results.append(("R-free lock flag settings", "tst_rfree_lock_flag_settings", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_rfree_lock_flag_settings: {e}")
+        results.append(("R-free lock flag settings", "tst_rfree_lock_flag_settings", False, 0))
+
     # --- Phenix log structure extractor (libtbx/langchain/log_structure_extractor.py) ---
     # Deterministic reader for Phenix log files: text in, structure out, every
     # item carrying the line it came from. NOTE the module is NOT called
