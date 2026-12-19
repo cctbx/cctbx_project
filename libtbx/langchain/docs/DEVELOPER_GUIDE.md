@@ -1777,6 +1777,7 @@ phenix.new_program:
 | `auto_fill` | Set to `false` to prevent auto-fill; slot only filled if LLM/user assigns a file |
 | `multiple_with_capability` | An input that takes every eligible file for a client that declares the named capability (`merge_sequence_files`); any other client keeps the one file |
 | `collect_all_categories` | Categories from which an input gets every file, after the file chosen as usual (picard's search models) |
+| `chosen_file_alone` | A file the user chose (`file_preferences`) is given alone: no other files are added to the input |
 | `only_listed_categories` | The input takes only files of its listed categories (AutoBuild's `map_file`); with `only_listed_with_capability`, a file the LLM or an error recovery names from outside them is refused only for a client with that capability |
 | `also_listed_patterns` | Words in a file's name by which a file in no category counts as listed |
 | `holds_map_coefficients` | The input holds map coefficients: data a program wrote with a model are not put in it |
@@ -5667,7 +5668,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use, also when picard ran on another data file; the cycle records the file the lock left in `rfree_mtz_replaced`, so removing the cycle puts the lock back (the cycle keeps the R-free record only when picard rewrote the locked file itself) | phenix.refine, phenix.phaser, phenix.voyager.picard |
+| `data_mtz` | First with R-free **locks**; the lock moves to the data file picard writes with the model in use, also when picard ran on another data file; the cycle records the file the lock left in `rfree_mtz_replaced`, so removing the cycle puts the lock back (the new data file keeps the R-free record of the file it replaces only when picard's command named that file) | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.

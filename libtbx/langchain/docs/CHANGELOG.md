@@ -148,7 +148,8 @@ client gets Phaser and one sequence file, as before.
 - `programs.yaml`: new `phenix.voyager.picard` entry (done flag
   `picard_done`, outputs `picard_*.pdb` and
   `picard_*_data.mtz`, metrics `tfz` = z-score of the selected
-  solution, `picard_llg`, `picard_r_factor`, `space_group`;
+  solution, `picard_llg`, `picard_r_factor` (log parsing also reads
+  `space_group`);
   `phasertng.macxref.macrocycle=off`: picard's final refinement step
   runs but refines no atoms (it still refines sigma-A against picard's
   own test set, which does not change the model);

@@ -267,8 +267,8 @@ def put_back_replaced_rfree_locks(data, removed_cycles):
     (rfree_mtz_locked) and the one it replaced (rfree_mtz_replaced).  Last
     cycle first, the lock goes back to the replaced file while it is still
     the one that cycle set.  (Here, not in agent/session.py: this module
-    imports nothing from the agent, so removing cycles puts the lock back
-    also where agent.session cannot be imported.)
+    imports nothing from the agent when it is loaded, so removing cycles
+    puts the lock back also where agent.session cannot be imported.)
 
     Parameters
     ----------

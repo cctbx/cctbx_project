@@ -1316,7 +1316,7 @@ Each program's `done_tracking` block defines its workflow done flag and tracking
 
 - **`strategy: "set_flag"`** (default) — sets a boolean done flag on success. Most programs use this.
 - **`strategy: "run_once"`** — sets the done flag AND filters the program from the valid list after first successful run. Used by `phenix.xtriage`, `phenix.mtriage`, and `phenix.map_symmetry`.
-- **`strategy: "count"`** — sets the done flag AND increments a counter (e.g., `refine_count`). Used by `phenix.refine`, `phenix.real_space_refine`, `phenix.phaser`, and `phenix.voyager.picard`.
+- **`strategy: "count"`** — sets the done flag AND increments a counter (e.g., `refine_count`). Used by `phenix.refine`, `phenix.real_space_refine`, and `phenix.phaser`.
 
 Detection is driven by `history_detection.markers` (substring matching in the program name and the command of a successful cycle), and for the two MR programs also by `program_markers` and `exclude_program_markers`, which are matched only against the program a command runs (the first word of the command, without its folder), so that a file or folder named after the other program does not count. Programs like `phenix.refine` use `exclude_markers: ["real_space"]` to prevent false matches with `phenix.real_space_refine`. The only program requiring Python-only tracking is `phenix.predict_and_build`, which cascades flags across programs.
 

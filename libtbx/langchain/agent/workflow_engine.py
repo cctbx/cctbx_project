@@ -41,9 +41,10 @@ from libtbx.langchain.agent.program_registry import ProgramRegistry
 def _mr_done(context):
     """True when molecular replacement has run (Phaser or Voyager picard).
 
-    context["mr_done"] is set by build_context; phaser_done and picard_done
-    are also read so that callers passing a partial context (tests, older
-    callers) get the same answer.
+    context["mr_done"] is set by build_context from the history;
+    phaser_done and picard_done are also read because build_context sets
+    the done flag of a program the user skips (skip_programs) after that,
+    and for callers that pass a partial context.
     """
     if not context:
         return False
@@ -3010,7 +3011,8 @@ class WorkflowEngine:
                         # Check "not_done" condition
                         if "not_done" in cond:
                             key = cond["not_done"] + "_done"
-                            if context.get(key):
+                            if (_mr_done(context) if key == "mr_done"
+                                    else context.get(key)):
                                 reasons.append("already completed: %s" % cond["not_done"])
 
                         # Check metric conditions

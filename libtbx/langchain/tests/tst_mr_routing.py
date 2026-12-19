@@ -521,6 +521,11 @@ def test_autobuild_explanation_after_either_mr():
     text = engine.explain_unavailable_program(
       "xray", "phenix.autobuild", {done: True})
     assert_not_in(phrase, text or "", done)
+    # and Phaser is reported as done, also when only its own flag is set
+    # (build_context sets it for a Phaser the user skips)
+    text = engine.explain_unavailable_program(
+      "xray", "phenix.phaser", {done: True})
+    assert_in("already completed", text or "", done)
 
 
 def test_pipeline_no_second_mr_by_injection():

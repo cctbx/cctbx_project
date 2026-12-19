@@ -1639,7 +1639,7 @@ class CommandBuilder:
       input_def = inputs["required"][input_name]
       file_found = self._find_file_for_slot(
         program, input_name, input_def,
-        available_files, context, basename_to_path
+        available_files, context
       )
 
       if file_found:
@@ -1694,7 +1694,7 @@ class CommandBuilder:
       _model_avail = bool(_model_def) and bool(
         self._find_file_for_slot(
           program, "model", _model_def,
-          available_files, context, basename_to_path))
+          available_files, context))
       if _model_avail:
         self._log(context,
           "BUILD: waiving required 'sequence' for phenix.autobuild — a "
@@ -1720,7 +1720,7 @@ class CommandBuilder:
 
       file_found = self._find_file_for_slot(
         program, input_name, input_def,
-        available_files, context, basename_to_path
+        available_files, context
       )
 
       if file_found:
@@ -1762,22 +1762,19 @@ class CommandBuilder:
       # Use _find_file_for_slot to collect ALL category matches
       all_found = self._find_file_for_slot(
         program, input_name, input_def,
-        available_files, context, basename_to_path)
+        available_files, context)
       if not isinstance(all_found, list):
         continue  # single file or None — nothing to supplement
       if len(all_found) <= len(existing_list) and not collects_all:
         continue  # no extra files available (a slot that collects every
                   # file is merged by path below: the LLM may name two
                   # alternatives of one component and leave another out)
-      # Merge: add files not already selected.
-      # Use os.path.realpath to handle symlinks robustly.
-      existing_real = set(os.path.realpath(f) for f in existing_list)
-      added = []
-      for f in all_found:
-        if os.path.realpath(f) not in existing_real:
-          existing_list.append(f)
-          existing_real.add(os.path.realpath(f))
-          added.append(os.path.basename(f))
+      # Merge: add files not already selected (_merge_by_path compares
+      # them by os.path.realpath, so a link and its target are one file).
+      new_files = _merge_by_path(existing_list, all_found)[
+        len(existing_list):]
+      existing_list.extend(new_files)
+      added = [os.path.basename(f) for f in new_files]
       if added:
         selected_files[input_name] = existing_list
         self._log(context,
@@ -1958,8 +1955,8 @@ class CommandBuilder:
     return False
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
-              available_files: List[str], context: CommandContext,
-              basename_to_path: Dict[str, str]) -> Optional[str]:
+              available_files: List[str], context: CommandContext
+              ) -> Optional[str]:
     """
         Find the file(s) for an input slot.
 
