@@ -488,6 +488,91 @@ def exercise_microheterogeneity():
     ("B", "SER", ["C", "CA", "N"]),
     ("C", "SER", ["C", "CA", "N"])], groups_of(h)
 
+def h_on_n(name, label, resname, occ):
+  """An H or a D, by the first letter of name, on the N of
+  microheterogeneity_lines"""
+  return atom_line(name, label, resname, 1, (-0.5, 0.85, 0), name[0],
+    occ=occ)
+
+def hydrogens_of(h):
+  """(altloc, name) of the H and D atoms of h, sorted"""
+  return sorted((a.parent().altloc, a.name.strip()) for a in h.atoms()
+                if a.element_is_hydrogen())
+
+def exercise_microheterogeneity_h_and_d():
+  """At a microheterogeneity site an H and a D of one name are one atom. A
+  blank H goes to no conformer that holds an atom of its name: where a
+  conformer of the other residue holds one, it goes to its own conformers
+  and those that take it, also where the N has an altloc in every
+  conformer or a conformer takes the N only later, by borrowing. With an
+  atom of its name in every conformer it stays."""
+  # a conformer with a D of its name, of the other residue (SER B) or of
+  # its own (PRO A), keeps the D and takes no H; the H is divided among
+  # the other conformers
+  for label, resname in (("B", "SER"), ("A", "PRO")):
+    d_occ = {"A": 0.57, "B": 0.21}[label]
+    lines = microheterogeneity_lines()
+    lines.insert(1, h_on_n("H", "", "PRO", 1 - d_occ))
+    lines.insert({"A": 3, "B": 7}[label], h_on_n("D", label, resname, d_occ))
+    h = hierarchy(lines)
+    r = h.complete_altlocs()
+    assert r.inconsistent == [], (label, r.inconsistent)
+    copies = sorted((x[3], round(x[4], 2)) for x in r.distributed
+                    if x[1] == "H")
+    assert copies == {"B": [("A", 0.57), ("C", 0.22)],
+                      "A": [("B", 0.21), ("C", 0.22)]}[label], (label, copies)
+    want = [("A", "H"), ("B", "H"), ("C", "H")]
+    want[{"A": 0, "B": 1}[label]] = (label, "D")
+    assert hydrogens_of(h) == want, (label, hydrogens_of(h))
+  # a D, or an H, of its name in every conformer of the other residue: the
+  # blank H goes to its own conformer, A, and stays beside neither
+  for name in ("D", "H"):
+    lines = microheterogeneity_lines()
+    lines.insert(1, h_on_n("H", "", "PRO", 0.57))
+    lines.insert(7, h_on_n(name, "B", "SER", 0.21))
+    lines.append(h_on_n(name, "C", "SER", 0.22))
+    h = hierarchy(lines)
+    r = h.complete_altlocs()
+    assert sorted((x[1], x[3]) for x in r.distributed) == [("H", "A"),
+      ("N", "A"), ("N", "B"), ("N", "C")], (name, r.distributed)
+    assert hydrogens_of(h) == [("A", "H"), ("B", name), ("C", name)], \
+      (name, hydrogens_of(h))
+  # a D in SER B, and SER C with only a CB, bonded to the CA of SER B and
+  # not to the N: C takes no blank atom and later borrows the N and the D
+  # from B, so the blank H goes to A and stays beside neither D
+  lines = microheterogeneity_lines()[:-2]
+  lines.insert(1, h_on_n("H", "", "PRO", 0.57))
+  lines.insert(7, h_on_n("D", "B", "SER", 0.43))
+  lines.append(atom_line("CB", "C", "SER", 1, (2.0, -1.0, 0), "C",
+    occ=0.22))
+  h = hierarchy(lines)
+  r = h.complete_altlocs()
+  assert sorted((x[1], x[3]) for x in r.distributed) == [("H", "A"),
+    ("N", "A"), ("N", "B")], r.distributed
+  assert hydrogens_of(h) == [("A", "H"), ("B", "D"), ("C", "D")], \
+    hydrogens_of(h)
+  # the same where the N has an altloc in every conformer, so that the H is
+  # the only blank atom of the site
+  lines = microheterogeneity_lines(n_altloc="A", n_occ=0.57, ser_n=True)
+  lines.insert(1, h_on_n("H", "", "PRO", 0.57))
+  lines.insert(5, h_on_n("D", "B", "SER", 0.21))
+  lines.insert(7, h_on_n("D", "C", "SER", 0.22))
+  h = hierarchy(lines)
+  r = h.complete_altlocs()
+  assert [(x[1], x[3]) for x in r.distributed] == [("H", "A")], r.distributed
+  assert hydrogens_of(h) == [("A", "H"), ("B", "D"), ("C", "D")], \
+    hydrogens_of(h)
+  # a D of its name in every conformer: the blank H has no conformer to go
+  # to and stays, the N is distributed
+  lines = microheterogeneity_lines()
+  lines.insert(1, h_on_n("H", "", "PRO", 0.5))
+  lines.insert(3, h_on_n("D", "A", "PRO", 0.2))
+  lines.insert(8, h_on_n("D", "B", "SER", 0.15))
+  lines.append(h_on_n("D", "C", "SER", 0.15))
+  r = hierarchy(lines).complete_altlocs()
+  assert sorted((x[1], x[3]) for x in r.distributed) == [("N", "A"),
+    ("N", "B"), ("N", "C")], r.distributed
+
 def exercise_microheterogeneity_one_residue_group():
   # the same site read from mmCIF: one residue group with both residue names
   h = hierarchy(microheterogeneity_lines())
@@ -539,6 +624,24 @@ def exercise_microheterogeneity_left_alone():
   assert [t[:3] for t in r.truncated] == [
     (" SER A   1 ", "B", ["N"]), (" SER A   1 ", "C", ["N"])], r.truncated
   assert h.as_pdb_string() == s0
+  # the other residue of the site without a conformer label: the blank N
+  # and H stay
+  lines = microheterogeneity_lines()[:4]
+  lines.insert(1, h_on_n("H", "", "PRO", 0.57))
+  lines.append(atom_line("CA", "", "SER", 1, (1.4, 0.3, 0), "C"))
+  h = hierarchy(lines)
+  s0 = h.as_pdb_string()
+  r = h.complete_altlocs()
+  assert r.distributed == [] and h.as_pdb_string() == s0, r.distributed
+  # a water numbered like the PRO, its O under B and away from it: the
+  # blank O of the PRO stays, a heavy atom is not held by its name
+  lines = microheterogeneity_lines()[:4]
+  lines.insert(1, atom_line("O", "", "PRO", 1, (2.0, 2.5, 0), "O", occ=1.0))
+  lines.append(atom_line("O", "B", "HOH", 1, (8.0, 8.0, 8.0), "O"))
+  h = hierarchy(lines)
+  s0 = h.as_pdb_string()
+  r = h.complete_altlocs()
+  assert r.distributed == [] and h.as_pdb_string() == s0, r.distributed
   # one residue name in two residue groups is not a microheterogeneity site
   lines = microheterogeneity_lines()
   lines = [l[:17] + "PRO" + l[20:] for l in lines]
@@ -631,6 +734,7 @@ def run():
   exercise_single_label()
   exercise_water_and_ligand()
   exercise_microheterogeneity()
+  exercise_microheterogeneity_h_and_d()
   exercise_microheterogeneity_one_residue_group()
   exercise_microheterogeneity_check_only()
   exercise_microheterogeneity_left_alone()

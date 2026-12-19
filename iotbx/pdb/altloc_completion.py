@@ -53,13 +53,17 @@ there belongs to every conformer of the site, but it carries one residue
 name, so the conformers of the other residue do not have it (the N of
 Ser B and C: no N-H bond in the restraints, no H on N, a charge of -1
 each). Such an atom is copied into every conformer of the site that has
-no atom of that name: those of its own residue, and those of the other
-residues that it is bonded to (the tests above), under the residue name
-of the conformer. Its occupancy is divided among them in proportion to
-their label occupancies and the blank atom is removed. This is done
-first, and only if a conformer of another residue takes the atom; one
-that needs it and is not bonded to it is reported as truncated. A site
-with a conformer label in two atom groups is left as it is.
+no atom of that name (an H and a D of one name are one, as above): those
+of its own residue, and those of the other residues that it is bonded to
+(the tests above), under the residue name of the conformer. Its
+occupancy is divided among them in proportion to their label occupancies
+and the blank atom is removed. This is done first, and only for an atom
+that a conformer of another residue takes, or for a blank H whose name a
+conformer of another residue already has (an H or a D of that name),
+which then goes to the conformers of its own residue and to those that
+take it. A conformer that needs an atom and is not bonded to it is
+reported as truncated. A site with a conformer label in two atom groups
+is left as it is.
 
 An atom borrowed by every other conformer label of the residue group is
 relabelled blank (shared) with its occupancy unchanged. Otherwise the atom
@@ -83,9 +87,11 @@ as truncated). Two labels that offer the same atom of a name (an H each,
 or a D each), which occupancies cannot tell apart for a third conformer,
 raise Sorry. At a microheterogeneity site, distribution removes a blank
 atom also from the conformer of a hydrogen-only label, whose H or D on it
-then has no parent there. Where the occupancies of a residue group are
-inconsistent (reported), its result can depend on the order of its
-conformers, and a second run can change it.
+then has no parent there. A blank H whose own conformers all hold an atom
+of its name stays blank, also beside the atom of its name of the other
+residue. Where the occupancies of a residue group are inconsistent
+(reported), its result can depend on the order of its conformers, and a
+second run can change it.
 """
 import math
 from libtbx import group_args
@@ -392,15 +398,21 @@ def _plan_site(rgs, truncated):
       own = [ag for r, ag in members if _same_residue(r, ag, rg, blank_ag)]
       if (len(blank) == 0 or len(own) == 0): continue
       plans = dict([(a.name, _distribution(a)) for a in blank])
-      taken = False
+      # a blank H whose name a conformer of another residue holds already
+      # (an H or a D) goes to its own conformers and those that take it, so
+      # that no conformer holds two atoms of its name
+      held_by_others = dict([(a.name, False) for a in blank])
       open_gaps = []
       for other_rg, ag in members:
         if (_same_residue(other_rg, ag, rg, blank_ag)): continue
         in_x = [a for g in other_rg.atom_groups()
           if g.altloc == "" and g.resname == ag.resname for a in g.atoms()]
         in_x.extend(ag.atoms())
-        names_in_x = set([a.name for a in in_x])
-        gaps = [a for a in blank if a.name not in names_in_x]
+        names_in_x = set([normalized_name(a) for a in in_x])
+        gaps = [a for a in blank if normalized_name(a) not in names_in_x]
+        for a in blank:
+          if (a.element_is_hydrogen() and normalized_name(a) in names_in_x):
+            held_by_others[a.name] = True
         accepted = True
         while (accepted):
           accepted = False
@@ -413,7 +425,6 @@ def _plan_site(rgs, truncated):
             in_x.append(atom)
             gaps.remove(atom)
             accepted = True
-            taken = True
         if (len(gaps) > 0): open_gaps.append((ag, gaps, in_x))
       for ag, gaps, in_x in open_gaps:
         names = sorted([a.name for a in gaps])
@@ -423,13 +434,18 @@ def _plan_site(rgs, truncated):
         truncated.append((_residue_id(ag), ag.altloc,
           [n.strip() for n in names], "%s: blank copy is %.1f A from %s %s"
             % (detail[0], d, detail[3], detail[4]), detail))
-      if (not taken): continue
       for atom in blank:
         plan = plans[atom.name]
-        if (len(plan.receivers) == 0): continue
+        if (len(plan.receivers) == 0 and not held_by_others[atom.name]):
+          continue
         # its own conformers first: they lose the blank atom
-        plan.receivers = [(ag.altloc, ag) for ag in own
-          if ag.get_atom(atom.name.strip()) is None] + plan.receivers
+        name = normalized_name(atom).strip()
+        own_receivers = []
+        for ag in own:
+          names = [normalized_name(a).strip() for a in ag.atoms()]
+          if (name not in names): own_receivers.append((ag.altloc, ag))
+        plan.receivers = own_receivers + plan.receivers
+        if (len(plan.receivers) == 0): continue
         result.append(plan)
   return result, occ_r
 
