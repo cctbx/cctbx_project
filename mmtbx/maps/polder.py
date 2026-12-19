@@ -293,7 +293,8 @@ class compute_polder_map():
 
       # Add buffer to box if indicated.
       if (box_buffer is not None):
-        cushion = flex.double(self.cs.unit_cell().fractionalize((box_buffer,)*3))
+        cushion = flex.double(
+          self.cs.unit_cell().buffer_shifts_frac(box_buffer))
         frac_min = list(flex.double(frac_min) - cushion)
         frac_max = list(flex.double(frac_max) + cushion)
 
