@@ -215,20 +215,6 @@ def exercise_hydrogens_follow():
     assert atom_named(h, name).parent().altloc == ""
   assert r.copied == [] and r.truncated == []
 
-def exercise_hydrogen_only_label():
-  lines = xxx([
-    ("C1", "",  (0,   0,   0), 1.0),
-    ("C2", "A", (1.5, 0,   0), 0.5),
-    ("C2", "B", (1.5, 1.0, 0), 0.5)])
-  lines.append(atom_line("H11", "C", "XXX", 1, (-0.5, 0.9, 0), "H"))
-  h = hierarchy(lines)
-  rg = h.only_residue_group()
-  assert altloc_completion.conformer_labels(rg) == ["A", "B"]
-  s0 = h.as_pdb_string()
-  r = h.complete_altlocs()
-  assert not r.changed and r.truncated == []
-  assert h.as_pdb_string() == s0
-
 def h_and_d_on_c1(c2, h_and_d):
   """C1 blank, C2 (label, xyz, occ) of each conformer, and each (name,
   label, occ) or (name, label, occ, element) of h_and_d an H or D on C1,
@@ -246,6 +232,44 @@ def h_and_d_on_c1(c2, h_and_d):
 TWO = [("A", (1.5, 0, 0), 0.5), ("B", (1.5, 1.0, 0), 0.5)]
 THREE = [("A", (1.5, 0, 0), 0.34), ("B", (1.5, 1.0, 0), 0.33),
   ("C", (1.5, -1.0, 0), 0.33)]
+
+def exercise_hydrogen_only_label():
+  """A hydrogen-only label is no conformer. An H whose name it also has
+  (an H or a D) is copied, not made blank, also at occupancy zero: a blank
+  H would be in the conformer of that label too, beside that atom."""
+  lines = xxx([
+    ("C1", "",  (0,   0,   0), 1.0),
+    ("C2", "A", (1.5, 0,   0), 0.5),
+    ("C2", "B", (1.5, 1.0, 0), 0.5)])
+  lines.append(atom_line("H11", "C", "XXX", 1, (-0.5, 0.9, 0), "H"))
+  h = hierarchy(lines)
+  rg = h.only_residue_group()
+  assert altloc_completion.conformer_labels(rg) == ["A", "B"]
+  s0 = h.as_pdb_string()
+  r = h.complete_altlocs()
+  assert not r.changed and r.truncated == []
+  assert h.as_pdb_string() == s0
+  # an H in A and a D of its name in C: the H is copied into B, so that
+  # conformer C keeps one atom of the name; the D counts in the occupancy
+  # of the site
+  h = hierarchy(h_and_d_on_c1(TWO, [("H11", "A", 0.5), ("D11", "C", 0.5)]))
+  r = h.complete_altlocs()
+  assert r.shared == [] and r.inconsistent == [], (r.shared, r.inconsistent)
+  assert [(n, p, x) for _, n, p, x, _ in r.copied] == [("H11", "A", "B")], \
+    r.copied
+  for conformer in h.only_chain().conformers():
+    names = sorted(a.name.strip() for a in conformer.atoms())
+    if (conformer.altloc == "C"):
+      assert names == ["C1", "D11"], names
+    else:
+      assert names == ["C1", "C2", "H11"], (conformer.altloc, names)
+  # also where the D has occupancy zero, and with an H in C
+  for other in (("D11", "C", 0.0), ("H11", "C", 0.5)):
+    r = hierarchy(h_and_d_on_c1(TWO,
+      [("H11", "A", 0.5), other])).complete_altlocs()
+    assert r.shared == [], (other, r.shared)
+    assert [c[1:4] for c in r.copied] == [("H11", "A", "B")], (other,
+      r.copied)
 
 def exercise_normalized_name():
   """normalized_name reads as H the D that begins the name of a D atom
