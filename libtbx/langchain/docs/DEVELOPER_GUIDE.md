@@ -2808,6 +2808,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
+| `tst_rfree_lock_flag_settings.py` | 9 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read |
 | `tst_input_mtz_has_rfree_plumbing.py` | 4 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
 | `tst_event_system.py` | 13 | Event logging system |
 | `tst_program_registration.py` | 13 | Program registry tests |
@@ -3637,7 +3638,7 @@ The server returns a `history_record` dict. `output_node()` guarantees these fie
 
 ### The `warnings` Deprecation Channel
 
-The `warnings` field provides a server→client communication channel for non-fatal advisories. Currently it's used for protocol version deprecation:
+The `warnings` field provides a server→client communication channel for non-fatal advisories. It is used for protocol version deprecation, and for what the command builder has to tell the user (`CommandBuilder.get_user_notes()`: a data file replaced by the locked R-free file, a setting removed with it):
 
 - **Server side** (`perceive()` via `get_deprecation_warnings()`): Automatically appends a warning when `client_protocol_version < CURRENT_PROTOCOL_VERSION`.
 - **Response builder** (`run_ai_agent.py`): passes `final_state["warnings"]` to `create_response()` **and** `create_stop_response()`. Both are required — a value in `state["warnings"]` that is not passed here never leaves the server.
