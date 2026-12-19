@@ -555,7 +555,8 @@ The decision flow follows a clean, layered architecture where each component has
 │  - Analyze program logs with domain expertise                   │
 │  - Detect crystallographic issues (twinning, stalling, etc.)    │
 │  - Inject guidance into user_advice for PLAN                    │
-│  - Can recommend STOP (sets command="STOP")                     │
+│  - Can recommend STOP: with a classified reason the run ends    │
+│    (command="STOP"); without one PLAN gets it as advice         │
 │  - Forward error_classification/failure_count to context (v115) │
 │                                                                  │
 │  NOT responsible for:                                            │
@@ -1697,7 +1698,9 @@ the last 100 lines.
 to `user_advice` as `[Expert assessment] ...`. This injects domain reasoning
 through the existing advice channel — PLAN and BUILD both see it naturally
 without any new interface. The expert presents evidence and reasoning;
-PLAN makes the final decision.
+PLAN makes the final decision. For a recommendation to stop without a
+classified reason, a fixed text (`EXPERT_STOP_ADVICE`) takes the place of
+the guidance.
 
 **Strategy memory** (`agent/strategy_memory.py`):
 

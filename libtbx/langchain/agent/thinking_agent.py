@@ -197,6 +197,43 @@ def should_think(state):
   return False
 
 
+# What the PLAN node is told when the expert recommends stopping
+# without a classified reason.  The text goes through
+# RulesSelector._apply_user_advice with the user's advice, which cuts
+# the valid programs down to STOP for a "stop" without a condition
+# phrase, and down to one program for a text that names it.  So the
+# words "stop condition" are needed, and the expert's analysis (free
+# text) is not put in; it stays in expert_assessment.
+EXPERT_STOP_ADVICE = (
+  "The expert reviewer recommends ending the run now.  The stop "
+  "condition is unchanged: end the run only if every step that the "
+  "user asked for has been run.")
+# Length to which the analysis of a classified stop is cut
+EXPERT_STOP_ANALYSIS_CHARS = 300
+
+
+def _advice_is_a_stop_request(user_advice, valid_programs=None):
+  """Return True if the PLAN node's advice filter
+  (RulesSelector._apply_user_advice) reads user_advice as a request to
+  stop now: it cuts valid_programs (the programs of the step, with
+  STOP added; a refinement and STOP if there are none) down to STOP.
+  Never raises.
+  """
+  try:
+    try:
+      from libtbx.langchain.agent.rules_selector import RulesSelector
+    except ImportError:
+      from agent.rules_selector import RulesSelector
+    if not user_advice or not isinstance(user_advice, str):
+      return False
+    programs = [p for p in (valid_programs or ["phenix.refine"])
+                if p != "STOP"] + ["STOP"]
+    return RulesSelector()._apply_user_advice(
+      programs, user_advice) == ["STOP"]
+  except Exception:
+    return False
+
+
 def run_think_node(state):
   """Main entry point — called from graph_nodes.think().
 
@@ -240,6 +277,8 @@ def run_think_node(state):
     # why they didn't run), BEFORE the LLM call.
     # This ensures visibility even if the LLM fails.
     if thinking_level in ("advanced", "expert"):
+      diag_parts = []
+      model_path = context.get("validated_model_path")
       skip_reason = context.get(
         "validation_skip_reason", ""
       )
@@ -457,36 +496,32 @@ def run_think_node(state):
       assessment["current_problems"] = (
         context.get("current_problems", []))
 
-    # Expert recommends stopping?
-    if assessment["action"] == "stop":
+    # Expert recommends stopping?  With a classified reason (one of
+    # STOP_REASON_CODES: the run cannot go on) the run ends here.
+    # Without one the recommendation goes to the PLAN node as advice
+    # and does not end the run here: the stop rules of the PLAN node
+    # then apply (the user's request comes before the expert's view).
+    # The advice text takes the place of the expert's guidance.
+    guidance = assessment.get("guidance", "")
+    _src = assessment.get("stop_reason_code")
+    if assessment["action"] == "stop" and _src:
       state = _log(state, "THINK: Expert recommends STOP")
       cycle = state.get("cycle_number", 1)
       abort_msg = (
         "Expert assessment: %s"
-        % assessment["analysis"][:300]
+        % assessment["analysis"][:EXPERT_STOP_ANALYSIS_CHARS]
       )
       # Emit stop_decision so the event formatter
       # shows it (plan() will short-circuit and
       # never get to emit its own stop_decision).
-      #
-      # P1B: use classified stop_reason_code when
-      # available; fall back to freeform analysis.
-      _src = assessment.get("stop_reason_code")
-      if _src:
-        stop_reason = _src
-      else:
-        stop_reason = (
-          "expert: %s"
-          % assessment["analysis"][:200]
-        )
+      # P1B: the classified stop_reason_code is the reason.
+      stop_reason = _src
       # P1B: build think_stop_override for output_node
-      _think_stop_override = None
-      if _src:
-        _think_stop_override = {
-          "code": _src,
-          "analysis": assessment.get(
-            "analysis", "")[:300],
-        }
+      _think_stop_override = {
+        "code": _src,
+        "analysis": assessment.get(
+          "analysis", "")[:EXPERT_STOP_ANALYSIS_CHARS],
+      }
       events = list(state.get("events", []))
       events.append({
         "type": "stop_decision",
@@ -505,13 +540,37 @@ def run_think_node(state):
         "strategy_memory": _update_memory(
           memory_dict, assessment, cycle),
       }
+    if assessment["action"] == "stop":
+      if _advice_is_a_stop_request(
+          state.get("user_advice", ""),
+          (state.get("workflow_state") or {}).get("valid_programs")):
+        # the expert's text would hide the user's own "stop now"
+        # from the PLAN node's advice filter
+        state = _log(state,
+          "THINK: Expert recommends STOP (the user's advice asks for "
+          "a stop; advice left as it is)")
+        guidance = None
+      else:
+        state = _log(state,
+          "THINK: Expert recommends STOP (passed to planning as advice)")
+        guidance = EXPERT_STOP_ADVICE
 
     # Inject guidance into user_advice for PLAN and BUILD
-    guidance = assessment.get("guidance", "")
     if guidance:
       enriched_advice = (
         "[Expert assessment] %s\n\n%s"
         % (guidance, state.get("user_advice", "")))
+      _valid = (state.get("workflow_state") or {}).get("valid_programs")
+      if (_advice_is_a_stop_request(enriched_advice, _valid) and
+          not _advice_is_a_stop_request(
+            state.get("user_advice", ""), _valid)):
+        # a word "stop" in the expert's text ("Do not stop yet: ...")
+        # would be read by the PLAN node's advice filter as the user's
+        # request to stop now; the text stays in expert_assessment
+        state = _log(state,
+          "THINK: guidance not added to the advice (the advice "
+          "filter would read it as a request to stop now)")
+        enriched_advice = state.get("user_advice", "")
     else:
       enriched_advice = state.get("user_advice", "")
 
