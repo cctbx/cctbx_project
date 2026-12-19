@@ -3490,11 +3490,11 @@ class CommandBuilder:
 
   def _drop_flag_settings_of_replaced_data(self, strategy, context,
                                            replaced, data_file=None):
-    """Remove a test flag value that cannot work on the locked file,
-    after it became the data file in place of another, or on data_file,
-    the data written with the model, after it did
-    (_keep_rewritten_data_with_model): "the locked file" below is then
-    data_file.
+    """Remove a test flag value that cannot work on the data file now
+    in use: the locked file after it replaced the data file, or
+    data_file, the data written with the model, after
+    _keep_rewritten_data_with_model put it in place ("the locked file"
+    below is then data_file).
 
     An xray_data.r_free_flags.test_flag_value can have been set for the
     file that was replaced.  It is removed only where the routine
@@ -3517,7 +3517,8 @@ class CommandBuilder:
     context : CommandContext
       Not changed.
     replaced : list of str
-      The data files that the locked file replaced.
+      The data files that the file now in use (the locked file, or
+      data_file) replaced.
     data_file : str, optional
       The data file now in use, when it is not the locked file.
 

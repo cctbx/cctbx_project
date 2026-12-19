@@ -258,21 +258,21 @@ def get_available_files_from_data(data):
     return files
 
 
-def put_back_replaced_rfree_locks(data, removed_cycles, kept_cycles=None):
+def put_back_replaced_rfree_locks(data, removed_cycles):
     """
-    Undo the moves of the R-free lock that removed cycles made.
+    Put the R-free lock back as it was before removed cycles changed it.
 
     A cycle that moved the lock to the data it wrote, or released it
-    (AgentSession._adopt_rewritten_data), recorded the new lock
-    (rfree_mtz_locked; None when released) and the one it replaced
-    (rfree_mtz_replaced).  Last cycle first, the lock goes back to the
-    replaced file while it is still the one that cycle set.  When a
-    removed cycle released the lock, a lock that a removed cycle took
-    afterwards (rfree_mtz_locked of a refinement) is undone first, so
-    that the replaced file comes back, unless a kept cycle ran after it
-    (that cycle used the lock).  (Here, not in agent/session.py: this module
-    imports nothing from the agent when it is loaded, so removing cycles
-    puts the lock back also where agent.session cannot be imported.)
+    (AgentSession._adopt_rewritten_data; only a cycle with a successful
+    result does), recorded the lock it found (rfree_mtz_replaced).  When
+    the last cycles are removed (remove_last_cycles), the lock becomes
+    the one the earliest of them with such a record found: a later move,
+    and a lock that a refinement took after a release, are undone with
+    it, in one removal or in several.  A lock that a refinement took is
+    not undone by removing that refinement alone, as before.  (Here, not
+    in agent/session.py: this module imports nothing from the agent when
+    it is loaded, so removing cycles puts the lock back also where
+    agent.session cannot be imported.)
 
     Parameters
     ----------
@@ -281,35 +281,22 @@ def put_back_replaced_rfree_locks(data, removed_cycles, kept_cycles=None):
     removed_cycles : list
         The removed cycle records, in the order they ran (an entry that
         is not a dict is passed over).
-    kept_cycles : list, optional
-        The cycle records kept, when cycles are removed from among them
-        (cleanup_failed_cycles); None when the last cycles are removed.
 
     Returns
     -------
     list of str
-        The files the lock was put back on, in the order it was done.
+        The file the lock was put back on, if it changed.
     """
-    put_back = []
-    cycles = [c for c in removed_cycles if isinstance(c, dict)]
-    kept_numbers = [c.get("cycle_number") or 0 for c in (kept_cycles or [])
-                    if isinstance(c, dict)]
-    for i in range(len(cycles) - 1, -1, -1):
-        cycle = cycles[i]
+    for cycle in removed_cycles:
+        if not isinstance(cycle, dict):
+            continue
         replaced = cycle.get("rfree_mtz_replaced")
-        locked = cycle.get("rfree_mtz_locked")
-        if replaced and data.get("rfree_mtz") == locked:
+        if replaced:
+            if data.get("rfree_mtz") == replaced:
+                return []
             data["rfree_mtz"] = replaced
-            put_back.append(replaced)
-        elif (not replaced and locked and data.get("rfree_mtz") == locked
-              and any(c.get("rfree_mtz_replaced") and
-                      c.get("rfree_mtz_locked") is None
-                      for c in cycles[:i])
-              and not any(number > (cycle.get("cycle_number") or 0)
-                          for number in kept_numbers)):
-            # (taken after a removed cycle released the lock)
-            data["rfree_mtz"] = None
-    return put_back
+            return [replaced]
+    return []
 
 
 def remove_last_cycles(data, n, session_dir=None):
@@ -327,8 +314,8 @@ def remove_last_cycles(data, n, session_dir=None):
     else:
         data["cycles"] = data["cycles"][:-n]
 
-    # An R-free lock that a removed cycle moved to the data it wrote
-    # goes back to the file it replaced.
+    # An R-free lock that a removed cycle moved to the data it wrote,
+    # or released, goes back to the file it was on.
     for replaced in put_back_replaced_rfree_locks(data, removed_cycles):
         print("R-free MTZ lock put back on %s" % os.path.basename(replaced))
 
@@ -599,12 +586,11 @@ def rebuild_best_files(data):
         # As when the cycle was recorded: data a program wrote in place
         # of its input (picard's picard_<cycle>_data.mtz), among the
         # recorded output files of the cycle, go with the model of the
-        # cycle.  The R-free lock stays as saved (but for a last cycle
-        # saved without its result, as when a session is loaded).  (A
+        # cycle.  The R-free lock stays as saved.  (A
         # session load also looks on disk for output files that were not
         # recorded; this simplified rebuild does not.)
         if AgentSession is not None and AgentSession.adopt_rewritten_data_in(
-                data, tracker, cycle,
+                tracker, cycle,
                 [f for f in output_files if f and os.path.exists(f)]):
             print("    -> Best data: the data written with the model of "
                   "this cycle")

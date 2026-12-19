@@ -1606,13 +1606,14 @@ def test_pipeline_names_sequence_files_left_out():
 
 
 def _picard_session(d, command_data="native.mtz", better_model=None,
-                    program=PICARD, data_key="", scanned=False):
+                    program=PICARD, data_key="", scanned=False,
+                    result="SUCCESS: done"):
   """A session with native.mtz locked for its R-free flags, then one
   cycle of program whose outputs are picard_1.1.pdb and picard_1_data.mtz
   (after the model better_model with a low R-free, if given; with
   scanned, that model is also among the cycle's output files, as when
   the client lists every file of the folder).  The command names
-  command_data, after data_key if given."""
+  command_data, after data_key if given; the cycle's result is result."""
   from agent.session import AgentSession
   os.makedirs(os.path.join(d, "sub"))
   paths = dict((n, _write(d, n)) for n in [
@@ -1634,7 +1635,7 @@ def _picard_session(d, command_data="native.mtz", better_model=None,
   session.record_decision(
     1, program=program, command="%s %s%s %s" % (
       program, data_key, paths[command_data], paths["beta.pdb"]))
-  session.record_result(1, "SUCCESS: done", output_files=[
+  session.record_result(1, result, output_files=[
     paths["picard_1.1.pdb"], paths["picard_1_data.mtz"]] + (
       [paths[better_model]] if scanned else []))
   return session, paths
@@ -1823,43 +1824,46 @@ def test_rewritten_data_replaces_the_data_chosen_before():
     finally:
       shutil.rmtree(d)
 
-    # a run interrupted after picard wrote its files and before the
-    # result was recorded: the cycle is saved without a result, and a
-    # rebuild that finds its files makes the lock move that was never
-    # made (once: a second rebuild changes nothing)
-    d = plain_tmpdir()
-    try:
-      session, p = _picard_session(d)
-      cycle = session.data["cycles"][-1]
-      session.data["rfree_mtz"] = p["native.mtz"]
-      cycle["result"] = ""
-      del cycle["rfree_mtz_locked"], cycle["rfree_mtz_replaced"]
-      session.save()
-      for attempt in (1, 2):
-        again = AgentSession(session_dir=d)
-        again._rebuild_best_files_from_cycles()
-        assert_equal(again.get_best_files_dict().get("data_mtz"),
-                     p["picard_1_data.mtz"])
-        assert_equal(again.get_rfree_mtz(), p["picard_1_data.mtz"])
-        assert_equal(again.data["cycles"][-1].get("rfree_mtz_replaced"),
-                     p["native.mtz"])
-        again.save()
-      # the client removes a cycle without a result when it starts
-      # (cleanup_failed_cycles): the lock goes back to the file it was
-      # on, and the best files are those without that cycle, also
-      # after the next load
-      again = AgentSession(session_dir=d)
-      assert_equal(again.get_rfree_mtz(), p["picard_1_data.mtz"])
-      assert_equal(again.cleanup_failed_cycles(), 1)
-      for a_session in (again, AgentSession(session_dir=d)):
-        assert_equal(a_session.data["cycles"], [])
-        assert_equal(a_session.get_rfree_mtz(), p["native.mtz"])
-        assert_equal(a_session.get_best_files_dict().get("data_mtz"),
-                     p["native.mtz"])
-        assert_true(a_session.get_best_files_dict().get("model")
-                    != p["picard_1.1.pdb"])
-    finally:
-      shutil.rmtree(d)
+    # only a cycle recorded with a successful result changes the lock.
+    # A run interrupted after picard wrote its files and before the
+    # result was recorded (the cycle is saved without a result), and a
+    # picard cycle recorded with another result: a rebuild that finds
+    # the files takes picard's data with its model and leaves the lock;
+    # a validation recorded after it does not change that; the client's
+    # cleanup when it starts (cleanup_failed_cycles) removes the picard
+    # cycle, and the lock is still the first one, also after a load
+    for command_data in ("native.mtz", "alternate.mtz"):
+      for result in ("", "IGNORED: input error", "INCOMPLETE"):
+        d = plain_tmpdir()
+        try:
+          session, p = _picard_session(d, command_data=command_data,
+                                       result=result)
+          session.save()
+          again = AgentSession(session_dir=d)
+          for attempt in (1, 2):
+            again._rebuild_best_files_from_cycles()
+            assert_equal(again.get_best_files_dict().get("data_mtz"),
+                         p["picard_1_data.mtz"], (command_data, result))
+            assert_equal(again.get_rfree_mtz(), p["native.mtz"])
+            for key in ("rfree_mtz_replaced", "rfree_mtz_locked",
+                        "rfree_mtz_note"):
+              assert_not_in(key, again.data["cycles"][-1])
+          again.start_cycle(2)
+          again.record_decision(2, program="phenix.molprobity",
+                                command="phenix.molprobity a.pdb")
+          again.record_result(2, "SUCCESS: done", output_files=[])
+          again.save()
+          again = AgentSession(session_dir=d)
+          assert_equal(again.cleanup_failed_cycles(), 1)
+          for a_session in (again, AgentSession(session_dir=d)):
+            assert_equal(len(a_session.data["cycles"]), 1)
+            assert_equal(a_session.get_rfree_mtz(), p["native.mtz"])
+            assert_equal(a_session.get_best_files_dict().get("data_mtz"),
+                         p["native.mtz"])
+            assert_true(a_session.get_best_files_dict().get("model")
+                        != p["picard_1.1.pdb"])
+        finally:
+          shutil.rmtree(d)
 
     # the same without an R-free lock: the files of the removed cycle
     # are not the best files after the cleanup
@@ -2014,23 +2018,18 @@ def test_rewritten_data_replaces_the_data_chosen_before():
           again.data, [again.data["cycles"][-1]]), [p["native.mtz"]])
         assert_equal(again.data.get("rfree_mtz"), p["native.mtz"])
         # a refinement after the release locks its output; removing both
-        # cycles puts native.mtz back; removing the refinement alone
-        # leaves its lock, as for any refinement
-        # (cleanup_failed_cycles: a kept cycle after the refinement used
-        # its lock, which then stays)
-        release = dict(again.data["cycles"][-1], rfree_mtz_locked=None,
-                       cycle_number=2)
-        refine = {"rfree_mtz_locked": "refine_001_data.mtz",
-                  "cycle_number": 3}
-        later = {"cycle_number": 4}
-        for removed, kept, kept_lock in (
-            ([release, refine], None, p["native.mtz"]),
-            ([refine], None, "refine_001_data.mtz"),
-            ([release, refine], [{"cycle_number": 1}], p["native.mtz"]),
-            ([release, refine], [later], "refine_001_data.mtz")):
+        # cycles puts native.mtz back, in one removal or in two; removing
+        # the refinement alone leaves its lock, as for any refinement
+        release = dict(again.data["cycles"][-1], rfree_mtz_locked=None)
+        refine = {"rfree_mtz_locked": "refine_001_data.mtz"}
+        for steps, kept_lock in (
+            ([[release, refine]], p["native.mtz"]),
+            ([[refine]], "refine_001_data.mtz"),
+            ([[refine], [release]], p["native.mtz"])):
           data = {"rfree_mtz": "refine_001_data.mtz"}
-          put_back_replaced_rfree_locks(data, removed, kept)
-          assert_equal(data["rfree_mtz"], kept_lock, (len(removed), kept))
+          for removed in steps:
+            put_back_replaced_rfree_locks(data, removed)
+          assert_equal(data["rfree_mtz"], kept_lock, len(steps))
       finally:
         shutil.rmtree(d)
   finally:
@@ -3810,23 +3809,26 @@ def test_removing_a_cycle_after_picard_keeps_its_data():
 
 
 def test_put_back_replaced_rfree_locks():
-  """session_tools.put_back_replaced_rfree_locks: the lock goes back,
-  last removed cycle first, only while it is still the one that cycle
-  set."""
+  """session_tools.put_back_replaced_rfree_locks: the lock becomes the
+  one that the earliest removed cycle with a record of it found."""
   from agent.session_tools import put_back_replaced_rfree_locks as put_back
   first = {"rfree_mtz_locked": "b.mtz", "rfree_mtz_replaced": "a.mtz"}
   second = {"rfree_mtz_locked": "c.mtz", "rfree_mtz_replaced": "b.mtz"}
-  # two moves undone in turn; an entry that is no cycle record is passed over
+  # two moves undone; an entry that is no cycle record is passed over
   data = {"rfree_mtz": "c.mtz"}
-  assert_equal(put_back(data, [first, None, second]), ["b.mtz", "a.mtz"])
+  assert_equal(put_back(data, [None, first, second]), ["a.mtz"])
   assert_equal(data["rfree_mtz"], "a.mtz")
-  # the lock was set again after the removed cycle: it stays
+  # a lock taken after the removed cycles' moves is undone with them
   data = {"rfree_mtz": "later.mtz"}
-  assert_equal(put_back(data, [first, second]), [])
-  assert_equal(data["rfree_mtz"], "later.mtz")
-  # only the last move is still in force
-  data = {"rfree_mtz": "b.mtz"}
-  assert_equal(put_back(data, [first]), ["a.mtz"])
+  assert_equal(put_back(data, [first, second]), ["a.mtz"])
+  assert_equal(data["rfree_mtz"], "a.mtz")
+  # only the last move is removed
+  data = {"rfree_mtz": "c.mtz"}
+  assert_equal(put_back(data, [second]), ["b.mtz"])
+  # the lock is already the one the cycle found
+  data = {"rfree_mtz": "a.mtz"}
+  assert_equal(put_back(data, [first]), [])
+  assert_equal(data["rfree_mtz"], "a.mtz")
   # a cycle that moved no lock, with and without a lock in the session
   data = {"rfree_mtz": "b.mtz"}
   assert_equal(put_back(data, [{"program": "phenix.refine"}]), [])

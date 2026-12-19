@@ -187,7 +187,8 @@ class AgentSession:
             "abort_on_red_flags": True,  # Abort on critical sanity check failures
             "abort_on_warnings": False,  # Also abort on warning-level issues
             # R-free MTZ tracking (X-ray only)
-            # Once R-free flags are generated, we must use the same MTZ for all refinements
+            # Once R-free flags are locked, all refinements use that MTZ (the
+            # lock moves or is released only after picard: _adopt_rewritten_data)
             "rfree_mtz": None,  # Path to the locked R-free MTZ
             # Cycle when the flags were first locked.  A later move of the
             # lock to data a program rewrote (_adopt_rewritten_data) does
@@ -484,8 +485,7 @@ class AgentSession:
 
             # As when the cycle was recorded: rewritten data go with the
             # model of the cycle.  The R-free lock is not touched (it and
-            # the lock moves of the cycles are saved with the session),
-            # except for a last cycle saved without its result.
+            # the lock moves of the cycles are saved with the session).
             self._adopt_rewritten_data(cycle, output_files, replay=True)
 
             # Also evaluate supplemental files discovered by _find_missing_outputs.
@@ -1295,7 +1295,9 @@ class AgentSession:
 
     def set_rfree_mtz(self, path, cycle):
         """
-        Lock the R-free MTZ. Can only be set once per session.
+        Lock the R-free MTZ when none is locked.  A lock is set once,
+        except after picard's data released it (_adopt_rewritten_data);
+        the next refinement then locks again.
 
         This should be called when phenix.refine first generates or uses
         R-free flags. Once locked, all subsequent refinements must use
@@ -1337,12 +1339,16 @@ class AgentSession:
         belongs to.  When the model of the cycle is not the best model
         nothing changes.
 
-        When the cycle's command names the locked R-free file, the
-        rewritten file holds its reflections and flags, and the lock
-        moves to it.  Otherwise the lock is released (the rewritten file
-        has the flags of the command's data, if any): the next
-        refinement keeps flags it finds in the file, or makes new ones,
-        and its output is locked as a first refinement's is.  The R-free
+        The R-free lock changes only when a cycle with a successful
+        result is recorded (a cycle without one is removed by
+        cleanup_failed_cycles when the client starts, and a rebuild from
+        saved cycles leaves the lock as saved).  When the cycle's
+        command names the locked R-free file, the rewritten file holds
+        its reflections and flags, and the lock moves to it.  Otherwise
+        the lock is released (the rewritten file has the flags of the
+        command's data, if any): the next refinement keeps flags it
+        finds in the file, or makes new ones, and its output is locked
+        as a first refinement's is.  The R-free
         record of the replaced data file is kept only when the cycle's
         command names that file.  Files are compared by resolved path,
         not by name: a model or data file of the same name in another
@@ -1355,9 +1361,7 @@ class AgentSession:
             output_files: The cycle's output files
             replay: The best files are being rebuilt from saved cycles:
                 the lock and the cycle record stay as saved (the lock
-                moved, or not, when the cycle was recorded), except for
-                a last cycle saved without its result (the run was
-                interrupted before the result was recorded)
+                moved, or not, when the cycle was recorded)
 
         Returns:
             bool: True if the best data or the lock changed
@@ -1411,22 +1415,20 @@ class AgentSession:
             path, cycle.get("cycle_number", 0),
             keep_rfree_record=current is not None
             and named_in_command(current.path))
+        # (the lock: only for a cycle recorded with a successful result,
+        # as cleanup_failed_cycles reads it, so removing the other
+        # cycles leaves no lock to put back; in a rebuild from saved
+        # cycles the lock stays as saved, and the session data are not
+        # read)
+        if replay or not str(cycle.get("result") or "").startswith("SUCCESS"):
+            return changed
         locked = self.data.get("rfree_mtz")
-        # (in a rebuild from saved cycles the lock stays as saved, except
-        # for a last cycle saved without its result, whose files are
-        # found again after an interrupted run: its lock move was never
-        # made)
-        unfinished = bool(
-            replay and self.data.get("cycles") and
-            cycle is self.data["cycles"][-1] and
-            not cycle.get("result") and
-            cycle.get("rfree_mtz_replaced") != locked)
-        if locked and locked != path and (not replay or unfinished):
+        if locked and locked != path:
             moves = named_in_command(locked)
             self.data["rfree_mtz"] = path if moves else None
             cycle["rfree_mtz_locked"] = path if moves else None
             # (put back when this cycle is removed:
-            # session_tools.remove_last_cycles, cleanup_failed_cycles)
+            # session_tools.remove_last_cycles)
             cycle["rfree_mtz_replaced"] = locked
             if moves:
                 cycle["rfree_mtz_note"] = (
@@ -1436,23 +1438,22 @@ class AgentSession:
             else:
                 cycle["rfree_mtz_note"] = (
                     "R-free MTZ lock on %s released: the model of this "
-                    "cycle belongs to %s, the data of its command; the "
-                    "next refinement keeps the R-free flags of that file "
-                    "or makes new ones"
+                    "cycle belongs to %s, which picard wrote from the "
+                    "data its command named; the next refinement keeps "
+                    "the R-free flags of that file or makes new ones"
                     % (os.path.basename(locked), os.path.basename(path)))
             changed = True
         return changed
 
     @classmethod
-    def adopt_rewritten_data_in(cls, data, best_files, cycle, output_files):
+    def adopt_rewritten_data_in(cls, best_files, cycle, output_files):
         """
         _adopt_rewritten_data for a rebuild of the best files from saved
-        session data without a session object (session_tools).
+        session data without a session object (session_tools).  The
+        R-free lock is not read or changed.
 
         Parameters
         ----------
-        data : dict
-            The saved session data.
         best_files : BestFilesTracker
             The tracker being rebuilt.
         cycle : dict
@@ -1463,10 +1464,9 @@ class AgentSession:
         Returns
         -------
         bool
-            True if the best data or the lock changed.
+            True if the best data changed.
         """
         view = cls.__new__(cls)
-        view.data = data
         view.best_files = best_files
         return view._adopt_rewritten_data(cycle, output_files, replay=True)
 
@@ -2371,9 +2371,11 @@ class AgentSession:
         Called at session start to clean up previous crashed runs.
 
         Every cycle without a successful result is removed, failed or
-        unfinished.  When a cycle is removed, an R-free lock that a
-        removed cycle moved is put back on the file it was on, and the
-        best files are rebuilt from the cycles kept.
+        unfinished.  No R-free lock is put back: picard's data change
+        the lock only for a cycle with a successful result
+        (_adopt_rewritten_data).  When a
+        cycle is removed, the best files are rebuilt from the cycles
+        kept.
 
         Returns:
             int: Number of cycles removed
@@ -2386,23 +2388,13 @@ class AgentSession:
             if c.get("program") not in ("CRASH", "")
             and c.get("result", "").startswith("SUCCESS")
         ]
-        # An R-free lock that a removed cycle moved to the data it wrote
-        # (_adopt_rewritten_data) goes back to the file it replaced.
-        try:
-            from libtbx.langchain.agent.session_tools import (
-                put_back_replaced_rfree_locks)
-        except ImportError:
-            from agent.session_tools import put_back_replaced_rfree_locks
-        put_back_replaced_rfree_locks(self.data, [
-            cycle for cycle in self.data["cycles"]
-            if not any(cycle is c for c in kept)], kept)
         self.data["cycles"] = kept
 
         removed = original_count - len(self.data["cycles"])
         if removed > 0:
             # the best files without the removed cycles' files (a load
-            # adopts the data an unfinished picard cycle wrote, with or
-            # without an R-free lock: _adopt_rewritten_data).  Before the
+            # takes the data an unfinished picard cycle wrote as the best
+            # data: _adopt_rewritten_data).  Before the
             # renumbering: a cycle's output folder is found by the number
             # it ran under (_discover_cycle_outputs).
             self._rebuild_best_files_from_cycles()
