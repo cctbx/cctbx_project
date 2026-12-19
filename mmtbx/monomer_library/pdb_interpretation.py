@@ -2871,6 +2871,7 @@ class build_chain_proxies(object):
         log,
         restraints_loading_flags=None,
         fatal_problem_max_lines=10,
+        first_conformer_own_proxies=None,
                ):
     if restraints_loading_flags is None: restraints_loading_flags={}
     self._cif = cif_output_holder()
@@ -3179,20 +3180,71 @@ class build_chain_proxies(object):
           conf_altloc=conformer.altloc, mm=mm)
         nonbonded_energy_type_registry.assign_from_monomer_mapping(
           conf_altloc=conformer.altloc, mm=mm)
-        mm.add_bond_proxies(
-          bond_simple_proxy_registry=geometry_proxy_registries.bond_simple,
-          use_neutron_distances= \
-            restraints_loading_flags.get("use_neutron_distances", None))
-        n_bond_proxies_already_assigned_to_first_conformer += \
-          mm.bond_counters.already_assigned_to_first_conformer
+        # The residue's own proxies. A later conformer of the chain skips
+        # them if the mapping has the monomer object (apply_mod() makes a
+        # copy) and the expected atoms (then without altloc) of the first
+        # conformer, and no registry has resolved a conflict: making them
+        # again would only count the bonds and find the rest registered.
+        i_seq_first = None
+        first = None
+        if (    first_conformer_own_proxies is not None
+            and residue.atoms_size() != 0):
+          i_seq_first = residue.atoms()[0].i_seq
+          first = first_conformer_own_proxies.get(i_seq_first)
+        if (    first is not None
+            and mm.monomer is first.monomer
+            and mm.expected_atoms == first.expected_atoms
+            and geometry_proxy_registries.angle.n_resolved_conflicts == 0
+            and geometry_proxy_registries.dihedral.n_resolved_conflicts == 0
+            and geometry_proxy_registries.const_dihedral.n_resolved_conflicts
+                  == 0
+            and geometry_proxy_registries.chirality.n_resolved_conflicts == 0
+            and geometry_proxy_registries.planarity.n_resolved_conflicts
+                  == 0):
+          mm.bond_counters = first.bond_counters
+          mm.angle_counters = first.angle_counters
+          mm.dihedral_counters = first.dihedral_counters
+          mm.chirality_counters = first.chirality_counters
+          mm.planarity_counters = first.planarity_counters
+          n_bond_proxies_already_assigned_to_first_conformer \
+            += mm.bond_counters.resolved
+        else:
+          mm.add_bond_proxies(
+            bond_simple_proxy_registry=geometry_proxy_registries.bond_simple,
+            use_neutron_distances= \
+              restraints_loading_flags.get("use_neutron_distances", None))
+          n_bond_proxies_already_assigned_to_first_conformer += \
+            mm.bond_counters.already_assigned_to_first_conformer
+          mm.add_angle_proxies(
+            special_position_dict=special_position_dict,
+            angle_proxy_registry=geometry_proxy_registries.angle)
+          mm.add_dihedral_proxies(
+            dihedral_function_type=dihedral_function_type,
+            special_position_dict=special_position_dict,
+            dihedral_proxy_registry=geometry_proxy_registries.dihedral,
+            const_dihedral_proxy_registry
+              =geometry_proxy_registries.const_dihedral)
+          mm.add_chirality_proxies(
+            special_position_dict=special_position_dict,
+            chirality_proxy_registry=geometry_proxy_registries.chirality,
+            chir_volume_esd=chir_volume_esd)
+          mm.add_planarity_proxies(
+            special_position_dict=special_position_dict,
+            planarity_proxy_registry=geometry_proxy_registries.planarity)
+          if (i_seq_first is not None and is_first_conformer_in_chain):
+            first_conformer_own_proxies[i_seq_first] = group_args(
+              monomer=mm.monomer,
+              expected_atoms=mm.expected_atoms,
+              bond_counters=mm.bond_counters,
+              angle_counters=mm.angle_counters,
+              dihedral_counters=mm.dihedral_counters,
+              chirality_counters=mm.chirality_counters,
+              planarity_counters=mm.planarity_counters)
         if (mm.bond_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.bond_counters.corrupt_monomer_library_definitions
         n_unresolved_non_hydrogen_bonds \
           += mm.bond_counters.unresolved_non_hydrogen
-        mm.add_angle_proxies(
-          special_position_dict=special_position_dict,
-          angle_proxy_registry=geometry_proxy_registries.angle)
         if (mm.angle_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.angle_counters.corrupt_monomer_library_definitions
@@ -3200,11 +3252,6 @@ class build_chain_proxies(object):
           += mm.angle_counters.unresolved_non_hydrogen
         n_angles_discarded_because_of_special_positions \
           += mm.angle_counters.discarded_because_of_special_positions
-        mm.add_dihedral_proxies(
-          dihedral_function_type=dihedral_function_type,
-          special_position_dict=special_position_dict,
-          dihedral_proxy_registry=geometry_proxy_registries.dihedral,
-          const_dihedral_proxy_registry=geometry_proxy_registries.const_dihedral)
         if (mm.dihedral_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.dihedral_counters.corrupt_monomer_library_definitions
@@ -3212,10 +3259,6 @@ class build_chain_proxies(object):
           += mm.dihedral_counters.unresolved_non_hydrogen
         n_dihedrals_discarded_because_of_special_positions \
           += mm.dihedral_counters.discarded_because_of_special_positions
-        mm.add_chirality_proxies(
-          special_position_dict=special_position_dict,
-          chirality_proxy_registry=geometry_proxy_registries.chirality,
-          chir_volume_esd=chir_volume_esd)
         if (mm.chirality_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.chirality_counters.corrupt_monomer_library_definitions
@@ -3225,9 +3268,6 @@ class build_chain_proxies(object):
           += mm.chirality_counters.unresolved_non_hydrogen
         n_chiralities_discarded_because_of_special_positions \
           += mm.chirality_counters.discarded_because_of_special_positions
-        mm.add_planarity_proxies(
-          special_position_dict=special_position_dict,
-          planarity_proxy_registry=geometry_proxy_registries.planarity)
         if (mm.planarity_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.planarity_counters.corrupt_monomer_library_definitions
@@ -3980,6 +4020,14 @@ class build_all_chain_proxies(linking_mixins):
           print("      Number of atoms:", chain.atoms_size(), file=log)
           print("      Number of conformers:", len(conformers), file=log)
           flush_log(log)
+        # For build_chain_proxies: what each residue's own proxies were
+        # made from in the first conformer, and their counters, by the
+        # i_seq of the residue's first atom. Not if the caller keeps the
+        # mappings: one that skipped its proxies would have the counters
+        # of the first conformer's mapping, not its own.
+        first_conformer_own_proxies = None
+        if (len(conformers) > 1 and not keep_monomer_mappings):
+          first_conformer_own_proxies = {}
         for j_conformer,conformer in enumerate(conformers):
           if (is_unique_model and log is not None):
             print('      Conformer: "%s"' % conformer.altloc, file=log)
@@ -4021,6 +4069,7 @@ class build_all_chain_proxies(linking_mixins):
               =self.params.show_max_items.fatal_problem_max_lines,
             cis_trans_specifications=cis_trans_specifications,
             apply_restraints_specifications=apply_restraints_specifications,
+            first_conformer_own_proxies=first_conformer_own_proxies,
             log=log,
             )
           self._cif.update(chain_proxies._cif)
