@@ -78,6 +78,52 @@ def test_version():
   assert TestProgram.get_version() == get_version()
   assert TestVersionProgram.get_version() == TestVersionProgram.version
 
+# -----------------------------------------------------------------------------
+def test_file_lookup_keeps_lists():
+  """Asking whether a file is assigned to a parameter leaves list-valued
+  parameters of repeated scopes as they were.
+
+  Three wavelength scopes with group 1, 2 and 2 3: after four
+  _fn_is_assigned look-ups each scope has its own group list (the first
+  one still the same object), and _params_as_dict gives [1, 2, 2, 3]."""
+  master_phil = libtbx.phil.parse("""
+wavelength
+  .multiple = True
+{
+  data = None
+    .type = path
+  group = 1
+    .type = ints
+}
+""")
+  working = libtbx.phil.parse("""
+wavelength {
+  data = first.sca
+  group = 1
+}
+wavelength {
+  data = second.sca
+  group = 2
+}
+wavelength {
+  data = third.sca
+  group = 2 3
+}
+""")
+  program = ProgramTemplate(
+    None, master_phil.fetch(working).extract(), master_phil)
+  first_group = program.params.wavelength[0].group
+  for fn in ('first.sca', 'second.sca', 'third.sca'):
+    assert program._fn_is_assigned(fn), fn
+  assert not program._fn_is_assigned('other.sca')
+  groups = [w.group for w in program.params.wavelength]
+  assert groups == [[1], [2], [2, 3]], groups
+  assert program.params.wavelength[0].group is first_group
+  assert program._params_as_dict()['wavelength.group'] == [1, 2, 2, 3]
+  groups = [w.group for w in program.params.wavelength]
+  assert groups == [[1], [2], [2, 3]], groups
+
 # =============================================================================
 if __name__ == '__main__':
   test_phil()
+  test_file_lookup_keeps_lists()

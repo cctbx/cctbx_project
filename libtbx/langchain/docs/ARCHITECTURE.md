@@ -327,6 +327,9 @@ MTZ content inspection and per-program obs_labels selection:
   returns a dict describing each column group (anomalous intensities, merged
   intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
   file is unchanged; never raises (returns None when the file cannot be read).
+- `rfree_flags_found(path, test_flag_value=None)` — whether the routine
+  phenix.refine selects its flags with finds flags in the file with that
+  test flag value; used when the locked R-free file replaces the data file.
 - `select_obs_labels_for(program, mtz_info)` — applies a per-program preference
   policy (merged for MR, anomalous for SAD) and returns the program-specific
   obs_labels string to inject, or `None` when no ambiguity exists.
@@ -348,8 +351,13 @@ File content analysis and categorization:
 - `_detect_mtz_arrays()` — detects MTZ files with multiple observation arrays
   (e.g., merged Iobs and anomalous I(+)/I(-)). Returns array labels and a
   preferred default (merged for MR, anomalous for SAD). (v115)
-- `phased_data_mtz` post-categorization — scans data_mtz files for autosol
-  output patterns and promotes to `phased_data_mtz` category. (v115)
+- `phased_data_mtz` post-categorization — a data_mtz file whose name
+  matches the `phased_data_mtz` patterns of `file_categories.yaml`, or
+  (local files) with observations and phases in its columns
+  (`mtz_inspector.mtz_facts`), is put in the `phased_data_mtz` category;
+  one found by its columns stays in data_mtz as well. A local MTZ file
+  without observations (R-free flags only, FC only) is removed from
+  data_mtz and original_data_mtz when another file holds observations.
 
 #### Agent Interface (LocalAgent/RemoteAgent)
 Both agents use identical interface, v2 JSON format, **and transport encoding**:
@@ -550,7 +558,8 @@ The decision flow follows a clean, layered architecture where each component has
 │  - Analyze program logs with domain expertise                   │
 │  - Detect crystallographic issues (twinning, stalling, etc.)    │
 │  - Inject guidance into user_advice for PLAN                    │
-│  - Can recommend STOP (sets command="STOP")                     │
+│  - Can recommend STOP: with a classified reason the run ends    │
+│    (command="STOP"); without one PLAN gets it as advice         │
 │  - Forward error_classification/failure_count to context (v115) │
 │                                                                  │
 │  NOT responsible for:                                            │
@@ -1692,7 +1701,9 @@ the last 100 lines.
 to `user_advice` as `[Expert assessment] ...`. This injects domain reasoning
 through the existing advice channel — PLAN and BUILD both see it naturally
 without any new interface. The expert presents evidence and reasoning;
-PLAN makes the final decision.
+PLAN makes the final decision. For a recommendation to stop without a
+classified reason, a fixed text (`EXPERT_STOP_ADVICE`) takes the place of
+the guidance.
 
 **Strategy memory** (`agent/strategy_memory.py`):
 
@@ -5507,7 +5518,8 @@ xray_initial → xtriage → xray_analyzed
               ↓                               │
            phaser ────────────────────────────┘
               │
-              ├── [anomalous data] → xray_mr_sad
+              ├── [anomalous data; placement not confirmed,
+              │    or MR-SAD requested] → xray_mr_sad
               │                         ↓
               │                 autosol (partpdb_file=PHASER.pdb)
               │                         ↓
@@ -5575,7 +5587,7 @@ categorization excludes pose files from `ligand_fit_output`; (3)
 | `xray_initial` | Starting point | xtriage |
 | `xray_analyzed` | After data analysis — includes `probe_placement` phase (maps to same external state) | predict_and_build, phaser, autosol, model_vs_data (probe only) |
 | `xray_has_prediction` | Have AlphaFold model | process_predicted_model |
-| `xray_mr_sad` | After phaser + anomalous data (MR-SAD) | autosol (with partpdb_file) |
+| `xray_mr_sad` | After phaser + anomalous data (MR-SAD); with a confirmed placement only if MR-SAD was asked for (otherwise `xray_refined`) | autosol (with partpdb_file) |
 | `xray_has_phases` | After experimental phasing | autobuild |
 | `xray_has_model` | Have placed model | refine |
 | `xray_refined` | After refinement **or** validation (`refine` and `validate` phases share this external state; internal `phase_info["phase"]` distinguishes them). If R-free ≥ 0.45 after MR + ≥1 refinement cycle + autobuild completed, routes back to `obtain_model` (retry with different search model). The `autobuild_done` guard (v115.05) ensures the agent tries rebuilding before concluding the MR is wrong. | refine, molprobity, autobuild, STOP |
@@ -6157,6 +6169,22 @@ locked file (F2), and the generate flag follows the file that will actually
 be refined (F1).  The locked file stays the data file; worst case you refine
 against the locked dataset instead of the one selected.  Pinned by
 `tst_rfree_lock_reconciliation.py`.
+
+The user is told of the replacement: the builder keeps one sentence for
+each file that was not used (`CommandBuilder.get_user_notes()`), and the BUILD and
+fallback nodes add it to `state["warnings"]`, which the client prints at
+every verbosity (the `BUILD:` log lines are shown at verbose only).  An
+`xray_data.r_free_flags.test_flag_value` can have been made for the
+replaced file.  It is removed from the strategy where the routine
+phenix.refine selects its flags with finds no flags in the locked file
+with the value and finds them without it
+(`mtz_inspector.rfree_flags_found`, files on this disk), and the locked
+file has one array that can be its flags, and the value works on a file
+that was replaced: phenix.refine would stop on the value, and without it
+can only take that array.  A value that works stays, since it can have been made
+for the locked file; so does every value when the locked file is not
+read (the server).
+Pinned by `tst_rfree_lock_flag_settings.py`.
 
 ### Key Files
 
@@ -7880,7 +7908,10 @@ necessary"), `wants_rebuild` is set and `refine_rebuild_placed` is selected
 instead: `refine_placed` plus a `model_rebuilding` stage
 (`[phenix.autobuild, phenix.refine]`).  Its 4-condition match
 (`{xray, has_search_model, model_is_placed, wants_rebuild}`) beats
-`refine_placed`'s 3.  Two further fixes make the stage actually run rather than
+`refine_placed`'s 3.  When the directives skip `phenix.autobuild`
+(`plan_generator.rebuild_program_is_skipped`), the rebuild words set no
+`wants_rebuild`; they mark the model as placed as before.  Two
+further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command
 builder waiver lets `phenix.autobuild` run without a sequence file when a model

@@ -107,6 +107,9 @@ class AgentState(TypedDict):
     # === EVENTS / WARNINGS ===
     events: List[Dict]            # Structured events emitted by nodes (for client display)
     warnings: List[str]           # Server-side warnings passed back to client
+    # The sentences of the last build in warnings; a new build replaces
+    # them (graph_nodes._builder_notes_to_warnings)
+    builder_notes: List[str]
 
     # === TRANSIENT WITHIN-CYCLE KEYS ===
     # These are written and read within a single cycle; they don't need round-tripping.
@@ -283,6 +286,10 @@ def create_initial_state(
 
         # Base names that perceive found for more than one file
         "names_of_several_files": [],
+
+        # The sentences the last build added to warnings
+        # (graph_nodes._builder_notes_to_warnings)
+        "builder_notes": [],
 
         # Debug
         "debug_log": []

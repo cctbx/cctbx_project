@@ -18,8 +18,8 @@ def test_000():
     Methyl HM11-13: sites and names at their CCD torsions (period 1, one per
     H; residual < 0.6 deg); reduce2 names the propeller by those torsions
     (A62b). Before, the names were 120-130 deg off.
-    PSU 748: GeoStd's v3 names since 2026-11-25 (H1' ... H5''; HO2* is still
-    its name there). H5' and H5'' are named as in U and 1_G now (before,
+    PSU 748: GeoStd's v3 names since 2026-11-25 (H1' ... H5''; HO2' since
+    2026-12-18, before HO2*). H5' and H5'' are named as in U and 1_G now (before,
     H5*1 and H5*2 the other way round); H2' and H3' at the new entry's angles
     (0.16 and 0.10 A from the old sites). H1' and H4' still sit on C2' and
     C3' (the entry has no angles for them).
@@ -132,7 +132,7 @@ HETATM   89  C6  PSU a 748     193.535 178.073 235.382  1.00 24.03           C
 HETATM   90  H4' PSU a 748     194.894 177.655 239.402  1.00 21.55           H
 HETATM   91  H3' PSU a 748     193.925 177.731 240.151  1.00 26.03           H
 HETATM   92  H2' PSU a 748     193.270 178.204 237.964  1.00 32.03           H
-HETATM   93 HO2* PSU a 748     194.584 180.563 237.706  1.00 35.69           H
+HETATM   93 HO2' PSU a 748     194.584 180.563 237.706  1.00 35.69           H
 HETATM   94  H1' PSU a 748     194.430 178.602 237.875  1.00 27.56           H
 HETATM   95 H5'' PSU a 748     194.924 175.377 240.323  1.00 17.99           H
 HETATM   96  H5' PSU a 748     195.678 174.792 238.841  1.00 17.99           H

@@ -15,7 +15,9 @@ def run():
 
 def test_000():
   '''
-  D-Leucine with an NH2.
+  D-Leucine alone: a free amino acid. GeoStd's DLE has no leaving atoms since
+  2026-12-18 (one H on N), so it gets NH3 whatever its number (before: the
+  two H of the entry's free form, then the one H of the entry).
   '''
   compare_models(pdb_str = pdb_str_000)
 
@@ -65,7 +67,9 @@ HETATM    5  CB  DLE E  12     -46.390 -10.976  13.144  1.00 43.98           C
 HETATM    6  CG  DLE E  12     -44.950 -11.415  12.889  1.00 46.65           C
 HETATM    7  CD1 DLE E  12     -44.919 -12.765  12.197  1.00 46.88           C
 HETATM    8  CD2 DLE E  12     -44.198 -10.363  12.085  1.00 48.25           C
-HETATM    9  H   DLE E  12     -46.283 -12.387  15.763  1.00 34.07           H
+HETATM    9  H1  DLE E  12     -46.785 -10.850  15.719  1.00 34.07           H
+HETATM    9  H2  DLE E  12     -47.190 -12.214  16.014  1.00 34.07           H
+HETATM    9  H3  DLE E  12     -45.855 -11.947  15.505  1.00 34.07           H
 HETATM   10  HA  DLE E  12     -47.098 -12.777  13.837  1.00 39.64           H
 HETATM   11  HB2 DLE E  12     -46.356 -10.078  13.509  1.00 43.98           H
 HETATM   12  HB3 DLE E  12     -46.844 -10.969  12.287  1.00 43.98           H
