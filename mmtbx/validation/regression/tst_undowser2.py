@@ -348,6 +348,21 @@ def exercise_his_protonation():
     for r in uz.results for wc in r.contacts]
   assert contacts == [("D", "HIS", "NE2")], contacts
 
+def exercise_input_atom_names():
+  """H added for the water clashes: the clash names the atom that has the
+  site in the input file. The water is 2.2 A from OE1 of Glu 190, which
+  IUPAC would call OE2."""
+  from mmtbx.regression import tst_reduce_switch as trs
+  import iotbx.phil
+  from mmtbx.probe import Helpers
+  probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  dm = DataManager()
+  dm.process_model_str("names", trs.input_names_str())
+  uz = undowser2.undowserlyze(probe_params, dm, keep_hydrogens=False)
+  contacts = [(wc.trg_resname, wc.trg_atom.strip())
+    for r in uz.results for wc in r.contacts]
+  assert contacts == [("GLU", "OE1")], contacts
+
 def exercise_his_at_metal():
   """H added for the water clashes: a His ring at a metal stays as in the
   input. With the ring of his_zn_str() flipped to put an N on the Zn, the
@@ -387,4 +402,5 @@ if (__name__ == "__main__"):
     exercise_verbose()
     exercise_his_protonation()
     exercise_his_at_metal()
+    exercise_input_atom_names()
     print("OK. Time: %8.3f"%(time.time()-t0))
