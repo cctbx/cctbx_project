@@ -239,7 +239,7 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
 
     * Report the rounds in the "Coding agent" section of the pull request template.
 
-  * Fill in `.github/PULL_REQUEST_TEMPLATE.md`. Describe the problem solved, not just what changed; a few lines is the norm. Keep the signatures existing callers use, and announce interface changes and other breaking changes to the other developers.
+  * Fill in `.github/PULL_REQUEST_TEMPLATE.md` and keep to the length it asks for. Describe the problem solved, not just what changed. Keep the signatures existing callers use, and announce interface changes and other breaking changes to the other developers.
 
 ### 12. Writing a command-line program
 
