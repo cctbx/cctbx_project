@@ -5,7 +5,9 @@ from libtbx.utils import null_out
 from libtbx.test_utils import approx_equal
 from mmtbx.model.restraints import get_restraints_from_model_via_grm
 
-# chem_data/geostd/e/data_EOH.cif, verbatim (QM coordinates: C-H ~1.09-1.10 A)
+# chem_data/geostd/e/data_EOH.cif (QM coordinates: C-H ~1.09-1.10 A), with the
+# X-H value_dist set to nuclear lengths, as a QMR cif had them before, so the
+# table's X-ray values can be told from the input values
 EOH_CIF = '''# electronic Ligand Builder and Optimisation Workbench (eLBOW)
 #   - a module of PHENIX version dev-svn-
 #   - file written: Thu Mar 10 06:46:49 2022
@@ -66,12 +68,12 @@ _chem_comp_bond.value_dist_esd
 _chem_comp_bond.value_dist_neutron
  EOH  C1  C2   single  1.513  0.020  1.513
  EOH  C1  O    single  1.413  0.020  1.413
- EOH  C1  H11  single  0.970  0.020  1.090
- EOH  C1  H12  single  0.970  0.020  1.090
- EOH  C2  H21  single  0.970  0.020  1.090
- EOH  C2  H22  single  0.970  0.020  1.090
- EOH  C2  H23  single  0.970  0.020  1.090
- EOH  O   HO   single  0.850  0.020  0.980
+ EOH  C1  H11  single  1.090  0.020  1.090
+ EOH  C1  H12  single  1.090  0.020  1.090
+ EOH  C2  H21  single  1.090  0.020  1.090
+ EOH  C2  H22  single  1.090  0.020  1.090
+ EOH  C2  H23  single  1.090  0.020  1.090
+ EOH  O   HO   single  0.980  0.020  0.980
 
 loop_
 _chem_comp_angle.comp_id
@@ -110,7 +112,9 @@ _chem_comp_tor.period
 '''
 XRAY = {('C1','H11'):0.97, ('C1','H12'):0.97, ('C2','H21'):0.97,
         ('C2','H22'):0.97, ('C2','H23'):0.97, ('HO','O'):0.85}
-INPUT_XRAY = dict((k, (0.85 if k == ('HO','O') else 0.97)) for k in XRAY)
+# X-H value_dist of _coval(): neither a table value nor a measured length
+COVAL_XH = 0.950
+INPUT_XRAY = dict((k, COVAL_XH) for k in XRAY)
 N_KEY = '_chem_comp_bond.value_dist_neutron'
 X_KEY = '_chem_comp_bond.value_dist'
 NUCLEUS_KEY = '_chem_comp_bond.value_dist_nucleus'
@@ -147,6 +151,13 @@ def _with_nucleus(text):
     out.append(line)
     if line.strip() == N_KEY: out.append(NUCLEUS_KEY)
   return '\n'.join(out)+'\n'
+
+def _coval(text):
+  """coval bond types, which carry no order, and X-H value_dist COVAL_XH."""
+  import re
+  text = text.replace(' single ', ' coval ')
+  return re.sub(r'^( EOH  \S+ +H\S* +coval +)\S+', r'\g<1>%.3f' % COVAL_XH,
+                text, flags=re.M)
 
 def _run(cif_text, pdb_cif_text=None):
   cif_object = iotbx.cif.reader(input_string=cif_text).model()
@@ -188,7 +199,7 @@ def test_neutron_column_added():
 def test_coval_keeps_input_xray():
   """With coval bond types no X-H can be classified: X-H value_dist keep the
   input values, value_dist_neutron gets the measured lengths."""
-  inp, out, model = _run(EOH_CIF.replace(' single ', ' coval '))
+  inp, out, model = _run(_coval(EOH_CIF))
   for pair, row in _rows(out).items():
     m = _measured(model, *pair)
     assert approx_equal(float(row[X_KEY]), INPUT_XRAY.get(pair, m), eps=1e-3)
@@ -229,14 +240,14 @@ def test_mixed_case_names():
     spelled = '_chem_comp_bond.%s\n' % name.title()
     text = text.replace('_chem_comp_bond.%s\n' % name, spelled)
     assert spelled in text
-  for bond_type, xh in [('single', XRAY), ('coval', INPUT_XRAY)]:
-    inp, out, model = _run(text.replace(' single ', ' %s ' % bond_type))
+  for cif_text, xh in [(text, XRAY), (_coval(text), INPUT_XRAY)]:
+    inp, out, model = _run(cif_text)
     pairs = list(_rows(out))
     xray = _bond_column(out, X_KEY)
     neutron = _bond_column(out, N_KEY)
     for i, pair in enumerate(pairs):
       m = _measured(model, *pair)
-      assert approx_equal(xray[i], xh.get(pair, m), eps=1e-3), bond_type
+      assert approx_equal(xray[i], xh.get(pair, m), eps=1e-3)
       assert approx_equal(neutron[i], m, eps=1e-3)
 
 if __name__ == '__main__':
