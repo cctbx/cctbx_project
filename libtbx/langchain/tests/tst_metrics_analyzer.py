@@ -366,6 +366,136 @@ def test_trend_cryoem_target_with_validation():
     print("  PASSED")
 
 
+def test_validation_of_an_earlier_model_does_not_count():
+    """The success stop needs a validation of the latest model: a
+    validation followed by a refinement does not count; one after the
+    last refinement does.  The same with the YAML evaluator (the one
+    the agent uses unless it is switched off) and without it."""
+    print("Test: validation_of_an_earlier_model_does_not_count")
+
+    xray = [
+        {"cycle": 1, "program": "phenix.refine", "r_free": 0.30},
+        {"cycle": 2, "program": "phenix.molprobity"},
+        {"cycle": 3, "program": "phenix.refine", "r_free": 0.18},
+    ]
+    cryoem = [
+        {"cycle": 1, "program": "phenix.mtriage", "resolution": 3.0},
+        {"cycle": 2, "program": "phenix.real_space_refine", "map_cc": 0.72},
+        {"cycle": 3, "program": "phenix.molprobity"},
+        {"cycle": 4, "program": "phenix.real_space_refine", "map_cc": 0.78},
+    ]
+    for use_yaml in (False, True):
+        def trend_of(history, **kw):
+            """Trend of history with the evaluator of this pass."""
+            return analyze_metrics_trend(
+                history, use_yaml_evaluator=use_yaml, **kw)
+        trend = trend_of(xray, resolution=2.0)
+        assert trend["should_stop"] == False, (use_yaml, trend)
+        trend = trend_of(
+            xray + [{"cycle": 4, "program": "phenix.molprobity"}],
+            resolution=2.0)
+        assert trend["should_stop"] == True and \
+            "SUCCESS" in trend["reason"], (use_yaml, trend)
+        # a program that does not change the model after the validation
+        trend = trend_of(
+            xray + [{"cycle": 4, "program": "phenix.model_vs_data"},
+                    {"cycle": 5, "program": "phenix.xtriage"}],
+            resolution=2.0)
+        assert trend["should_stop"] == True, (use_yaml, trend)
+
+        trend = trend_of(cryoem, experiment_type="cryoem")
+        assert trend["should_stop"] == False, (use_yaml, trend)
+        trend = trend_of(
+            cryoem + [{"cycle": 5, "program": "phenix.validation_cryoem"}],
+            experiment_type="cryoem")
+        assert trend["should_stop"] == True, (use_yaml, trend)
+
+    print("  PASSED")
+
+
+def test_failed_run_and_prediction_alone_keep_the_validation():
+    """From history entries: a failed refinement and a prediction alone
+    after the validation do not change the model, so the validation
+    still counts (as for validation_done in workflow_state); a
+    refinement that ran does not leave it standing."""
+    print("Test: failed_run_and_prediction_alone_keep_the_validation")
+
+    def entry(program, arguments, result="SUCCESS", **analysis):
+        """A history entry as the client sends it."""
+        return {"program": program, "result": result,
+                "command": "%s %s" % (program, arguments),
+                "analysis": analysis}
+    start = [
+        entry("phenix.refine", "model.pdb data.mtz", r_free=0.18),
+        entry("phenix.molprobity", "refine_001.pdb"),
+    ]
+    later = (
+        (entry("phenix.refine", "refine_001.pdb data.mtz",
+               result="FAILED: Sorry: no test set"), True),
+        ({"program": "phenix.refine", "status": "FAILED",
+          "command": "phenix.refine refine_001.pdb data.mtz"}, True),
+        (entry("phenix.predict_and_build",
+               "seq.fa data.mtz stop_after_predict=True"), True),
+        (entry("phenix.xtriage", "data.mtz"), True),
+        (entry("phenix.refine", "refine_001.pdb data.mtz"), False),
+        (entry("phenix.predict_and_build", "seq.fa data.mtz"), False),
+    )
+    for last, stops in later:
+        metrics = derive_metrics_from_history(start + [last])
+        assert metrics[-1]["changes_model"] == (not stops), (last, metrics)
+        for use_yaml in (False, True):
+            trend = analyze_metrics_trend(
+                metrics, resolution=2.0, use_yaml_evaluator=use_yaml)
+            assert trend["should_stop"] == stops, (last, use_yaml, trend)
+    # A failed refinement that reports an R-free: that figure is then
+    # the latest one, and it is not that of the model that was
+    # validated, so there is no stop
+    metrics = derive_metrics_from_history([
+        entry("phenix.refine", "model.pdb data.mtz", r_free=0.40),
+        entry("phenix.molprobity", "refine_001.pdb"),
+        entry("phenix.refine", "refine_001.pdb data.mtz",
+              result="FAILED: Sorry: out of memory", r_free=0.18)])
+    assert metrics[-1]["changes_model"] == True, metrics
+    for use_yaml in (False, True):
+        trend = analyze_metrics_trend(
+            metrics, resolution=2.0, use_yaml_evaluator=use_yaml)
+        assert trend["should_stop"] == False, (use_yaml, trend)
+    # the same for the map CC of a failed real-space refinement; one
+    # that reports none leaves the validation of the 0.78 model standing
+    for first_cc, second_cc, failed_cc, stops in (
+            (0.70, 0.72, 0.78, False), (0.72, 0.78, None, True)):
+        failed = {"map_cc": failed_cc} if failed_cc else {}
+        metrics = derive_metrics_from_history([
+            entry("phenix.mtriage", "map.mrc", resolution=3.0),
+            entry("phenix.real_space_refine", "model.pdb map.mrc",
+                  map_cc=first_cc),
+            entry("phenix.real_space_refine", "model_rsr.pdb map.mrc",
+                  map_cc=second_cc),
+            entry("phenix.validation_cryoem", "model_rsr.pdb map.mrc"),
+            entry("phenix.real_space_refine", "model_rsr.pdb map.mrc",
+                  result="FAILED: Sorry: out of memory", **failed)])
+        assert metrics[-1]["changes_model"] == (not stops), metrics
+        for use_yaml in (False, True):
+            trend = analyze_metrics_trend(
+                metrics, experiment_type="cryoem",
+                use_yaml_evaluator=use_yaml)
+            assert trend["should_stop"] == stops, (failed_cc, use_yaml, trend)
+    metrics = derive_metrics_from_history(start + [later[0][0]])
+    # the entries before: a refinement changes the model, a validation
+    # does not
+    assert [m["changes_model"] for m in metrics[:2]] == [True, False]
+    # an entry without changes_model (the graph adds one for the
+    # current cycle) is judged by its program name
+    by_name = [dict(m) for m in derive_metrics_from_history(start)]
+    by_name.append({"cycle": 3, "program": "phenix.refine", "r_free": 0.17})
+    for use_yaml in (False, True):
+        trend = analyze_metrics_trend(
+            by_name, resolution=2.0, use_yaml_evaluator=use_yaml)
+        assert trend["should_stop"] == False, (use_yaml, trend)
+
+    print("  PASSED")
+
+
 def test_dynamic_resolution_target():
     """Test dynamic R-free target based on resolution."""
     print("Test: dynamic_resolution_target")

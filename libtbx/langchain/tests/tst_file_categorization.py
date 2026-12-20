@@ -1611,7 +1611,7 @@ def test_flags_only_file_does_not_displace_phased_observations():
     for order in ([flags, phased], [phased, flags]):
       files = ws._categorize_files(order)
       assert_equal(files["phased_data_mtz"], [phased], name)
-      assert_equal(sorted(files["data_mtz"]), sorted([flags, phased]), name)
+      assert_equal(files["data_mtz"], [phased], name)
     os.remove(flags)
   ws._PHASE_COLUMN_CACHE.clear()
   other = _write_mtz(work_dir, "other.mtz", ["obs", "free"])
@@ -1679,8 +1679,9 @@ def test_resolve_style_phase_file_stays_phased():
 
 
 def test_content_does_not_move_neutral_named_files():
-  """Files whose names do not say phased are classified as before, whatever
-  their columns: anomalous data with old phase columns stay data."""
+  """Files whose names do not say phased stay data, whatever their
+  columns; those with observations and phases are also listed as
+  phased data."""
   print("Test: content_does_not_move_neutral_named_files")
   import agent.workflow_state as ws
   work_dir = _mtz_work_dir("neutral")
@@ -1691,7 +1692,7 @@ def test_content_does_not_move_neutral_named_files():
   mir = _write_mtz(work_dir, "mir.mtz", ["obs", "phim", "fom", "hl"])
   files = ws._categorize_files([native, peak, mir])
   assert_equal(sorted(files["data_mtz"]), sorted([native, peak, mir]))
-  assert_equal(files["phased_data_mtz"], [])
+  assert_equal(files["phased_data_mtz"], [peak, mir])
   print("  PASSED")
 
 
