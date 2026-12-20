@@ -608,6 +608,14 @@ _symmetry_equiv.pos_as_xyz
 def read_back(text):
   return iotbx.cif.reader(input_string="data_x\n" + text).model()["x"]
 
+def exercise_update_column_any_case():
+  # cif names ignore case: the column is replaced, not added again in another
+  # case, and keeps its own spelling
+  loop = read_back("loop_\n_a.id\n_a.Dist\n1 1.0\n2 2.0\n").get_loop("_a")
+  loop.update_column("_a.dist", ["3.0", "4.0"])
+  assert list(loop.keys()) == ["_a.id", "_a.Dist"], list(loop.keys())
+  assert list(loop["_a.DIST"]) == ["3.0", "4.0"]
+
 def exercise_loop_show_quoting():
   # one column per quoting rule of format_value, aligned and unaligned; the
   # printed text is pinned and must read back
@@ -881,6 +889,7 @@ def exercise_numeric_column_parity():
 
 if __name__ == '__main__':
   exercise_cif_model()
+  exercise_update_column_any_case()
   test_301()
   test_show_not_modify()
   exercise_loop_show_quoting()
