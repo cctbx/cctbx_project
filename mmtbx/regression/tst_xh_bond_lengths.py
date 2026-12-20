@@ -97,8 +97,9 @@ def test_orders():
   assert set(kinds.values()) == {None}, kinds
 
 def test_fallback():
-  """X other than C, N, O, S takes the fallback neutron table, X-ray =
-  neutron times the ratio; no entry gives None."""
+  """X other than C, N, O and S, or C with other than 3 or 4 neighbours,
+  takes the fallback neutron table, X-ray = neutron times the ratio; no
+  entry gives None."""
   elements, bonds, owner = _build('C C C'.split(), [(0,1,s),(1,2,t)], [3,0,1])
   rc = classify_xh_bonds(elements, bonds)
   x = [rc[b] for b in owner if owner[b] == 2][0]

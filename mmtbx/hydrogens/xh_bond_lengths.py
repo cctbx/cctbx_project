@@ -1,7 +1,8 @@
 """X-ray and neutron (nuclear) X-H bond lengths for ligands.
 
-Each X-H bond is classified from the elements and the bond types alone (no
-coordinates), so a monomer-library restraints cif can be used directly. The
+Each X-H bond is classified from the elements, the bond types and, for
+backbone N-H, the atom names (no coordinates), so a monomer-library
+restraints cif can be used directly. The
 tables are eLBOW's (elbow/scripts/add_neutron_bond_lengths.py and
 elbow/resources/*_neutron_distances.py). Used by the QMR restraints writer
 (mmtbx/model/restraints.py). mmtbx/hydrogens/reduce_hydrogen.py has its own
@@ -199,7 +200,8 @@ def _merge(*tables):
 FALLBACK_NEUTRON = _merge(_CHEMICAL_COMPONENTS, _SMILES)
 
 _UNKNOWN = object()
-# 'metal': a bond to a metal is a single bond for neighbour counts
+# 'metal' counts as a single bond, so a ligand bonded to a metal is still
+# classified
 _ORDERS = {'sing' : 1., 'doub' : 2., 'trip' : 3., 'arom' : 1.5, 'delo' : 1.5,
            'meta' : 1.}
 
@@ -252,8 +254,8 @@ def _classify(heavy, hydrogen, xh_bond, elements, orders, neighbours, names):
   kind = None
   if (names is not None and element == 'N' and n_neighbours == 2
       and names[heavy] == 'N' and names[hydrogen] == 'H'):
-    # backbone N-H of a residue in a chain (N bonded to CA and H only): the
-    # C=O is in the previous residue
+    # backbone N-H of a residue in a chain (N with two neighbours, one an H
+    # named H): the C=O is in the previous residue
     kind = 'N-H peptide'
   elif element == 'C':
     if n_neighbours == 4:

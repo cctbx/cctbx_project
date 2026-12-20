@@ -104,17 +104,19 @@ def get_restraints_from_model_via_grm(ligand_model,
                                       ):
   """Write the restraints from the geometry using the CIF object from the beginning
 
+  With ideal=False, X-H value_dist get X-ray lengths from
+  mmtbx.hydrogens.xh_bond_lengths (or keep the input value when the bond
+  can't be classified), and value_dist_neutron (added if absent) and
+  value_dist_nucleus get the actual lengths of every bond.
+
   Args:
       ligand_model (TYPE): Model object of one entity with no alt. loc.
-      ideal (bool, optional): Use the ideal distance from the proxy rather than the acutal
-          With ideal=False, X-H value_dist get X-ray lengths from
-          mmtbx.hydrogens.xh_bond_lengths (or keep the input value when the
-          bond can't be classified), and value_dist_neutron (added if absent)
-          and value_dist_nucleus get the actual lengths of every bond.
+      ideal (bool, optional): Use the ideal distance from the proxy rather
+          than the actual length.
       cartesian_coordinates (bool, optional): Update the atom loop with the hierachy coordinates
 
   Returns:
-      TYPE: CIF object
+      TYPE: CIF object of the model's restraints, edited in place
 
   Raises:
       Sorry: Description
