@@ -1049,10 +1049,20 @@ Two enforcement points in `agent/graph_nodes.py`:
 1. **AUTO-STOP suppression**: `plan_has_pending_stages` in
    session_info blocks metrics-based auto-stop.
 2. **LLM STOP override**: When the LLM returns `program=STOP`
-   but the plan has pending stages, the build node selects the
-   best program from `prefer_programs`.
+   but the plan has pending stages, the PLAN node selects the
+   best program from `prefer_programs`. Not when the user asked
+   for a stop (`user_requested_stop`) and, under that advice, a
+   program has succeeded and the user's own conditions in the
+   directives are met (the program to stop after, with a ligand it
+   fitted in a refined model; the refinement count or the targets):
+   the STOP then stands, also
+   where STOP is not among the valid programs of the step; the
+   quality floor, and a program the user named that has not run,
+   can still replace it.
 
-Contract field: `plan_has_pending_stages` (bool, default False, v4).
+Contract fields: `plan_has_pending_stages` (bool, default False, v4);
+`user_requested_stop` (bool, default False, v12), set by the client
+from the user's own advice text.
 
 #### 10g. Display Data Model (`agent/display_data_model.py`)
 

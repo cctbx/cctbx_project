@@ -243,7 +243,8 @@ class clashscore2(validation):
       optimize_his_protonation=True, # choose His H with do_flips=False
       metal_bound_amines_as_nh2=False, # metal-bound NH3+ placed as NH2
       include_symmetric_copies=False, # H placement sees symmetry mates
-      count_symmetry_clashes=False): # clashes with symmetry mates count
+      count_symmetry_clashes=False, # clashes with symmetry mates count
+      ccd_message_out=None): # the CCD reader's message in placement
     """
     Clashscore of the model in data_manager, calculated with mmtbx.probe2.
 
@@ -282,6 +283,9 @@ class clashscore2(validation):
       of their clash, as a third atom of the model does. The value can
       therefore be lower than the score with the option off.
       Every MODEL is then processed at its own coordinates.
+    ccd_message_out : file-like, optional
+      Stream for the message of the CCD reader about an entry it cannot
+      read, when H are placed. None: stdout.
 
     Raises
     ------
@@ -318,9 +322,9 @@ class clashscore2(validation):
     self.processed_master = None
     if verbose:
       if not nuclear:
-        print("\nUsing electron cloud x-H distances and vdW radii")
+        print("\nUsing electron cloud x-H distances and vdW radii", file=out)
       else:
-        print("\nUsing nuclear cloud x-H distances and vdW radii")
+        print("\nUsing nuclear cloud x-H distances and vdW radii", file=out)
     import iotbx.pdb
     from scitbx.array_family import flex
     from mmtbx.validation import utils
@@ -367,7 +371,8 @@ class clashscore2(validation):
       optimize_his_protonation=optimize_his_protonation,
       metal_bound_amines_as_nh2=metal_bound_amines_as_nh2,
       crystal_symmetry=symmetry_for_copies,
-      log=out)
+      log=out,
+      ccd_message_out=ccd_message_out)
 
     # Save the hydrogenated model for downstream use (e.g. kinemage generation)
     self.hydrogenated_model = data_manager_model
@@ -504,7 +509,7 @@ class clashscore2(validation):
         model_is_processed = False
 
       if verbose:
-        print("\nFinding clashes with mmtbx.probe2...\n")
+        print("\nFinding clashes with mmtbx.probe2...\n", file=out)
       self.probe_clashscore_manager = probe_clashscore_manager(
         nuclear=nuclear,
         fast=self.fast,
@@ -1288,7 +1293,8 @@ def check_and_add_hydrogen(
         stop_for_unknowns=True,
         optimize_his_protonation=False,
         metal_bound_amines_as_nh2=False,
-        crystal_symmetry=None):
+        crystal_symmetry=None,
+        ccd_message_out=None):
   """
   If no hydrogens present, force addition for clashscore calculation.
   Use REDUCE to add the hydrogen atoms.
@@ -1318,6 +1324,8 @@ def check_and_add_hydrogen(
     crystal_symmetry: the symmetry of the model's own cell, read before any
       box, so that H orientations and flips account for crystal contacts, as
       reduce2 does by default. None: no symmetry copies.
+    ccd_message_out: stream for the CCD reader's message in placement (None:
+      stdout).
 
   Returns:
     (model): Model with hydrogens added
@@ -1350,7 +1358,7 @@ def check_and_add_hydrogen(
     # and refinement can share it. (Imported lazily to avoid an import cycle.)
     from mmtbx.hydrogens import place_and_optimize_hydrogens
     if verbose:
-      print("\nTrimming and adding hydrogens with mmtbx.reduce2...\n")
+      print("\nTrimming and adding hydrogens with mmtbx.reduce2...\n", file=log)
     # Copies come from the original cell, so with copies a shifted model is
     # placed in its original frame and shifted back, as mmtbx.reduce2 does.
     # Without copies the default path is left as it was.
@@ -1377,14 +1385,15 @@ def check_and_add_hydrogen(
       optimize_his_protonation = optimize_his_protonation,
       metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2,
       crystal_symmetry = crystal_symmetry,
-      log             = log)
+      log             = log,
+      ccd_message_out = ccd_message_out)
     if shifted:
       data_manager_model.shift_model_and_set_crystal_symmetry(
         shift_cart=shift, crystal_symmetry=box_cs)
     return data_manager_model, True
   else:
     if verbose:
-      print("\nUsing input model H/D atoms...\n")
+      print("\nUsing input model H/D atoms...\n", file=log)
     return data_manager_model, False
 
   def show(self, out=sys.stdout, prefix=""):

@@ -58,7 +58,7 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
 
   * If a new dependency is needed, **discuss with the other developers** before adding it.
 
-### 2. Avoid code duplication
+### 2. Avoid duplicated and dead code
 
   * It is often the case that the desired functionality already exists somewhere in the cctbx. Therefore:
     
@@ -68,8 +68,18 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
     
   * Add new context independent functions into appropriate modules, not into specialized code. Example: a place for the function that calculates distance between two points is scitbx; however, it may be very tempting to inline this function into a specialized code as needed thus creating code duplication.
 
+  * The reverse holds as well: keep specialized code out of general classes. A method that serves one program or one narrow kind of work does not belong in a class that much of the code uses, such as `mmtbx.model.manager`, the `DataManager`, `ProgramTemplate`, or the PDB hierarchy: every user of the class then has to read it, and every change to the class has to keep it working. Write a function that takes the object, in the module of that work; programs that share such code can derive from a subclass of `ProgramTemplate`. A method belongs in the class when it must read or keep the private state of the class, or when users of the class in general may want it.
+
+  * Make a check, a conversion, or a fix at the earliest point that all callers pass, so that it is written once. Before adding it to one reader or entry point, look for the sibling paths that reach the same code. Example: a file can be read through `iotbx.file_reader.any_file` and through the `DataManager`.
+
   * Use constants from a central place. Example: use `math.pi` instead of defining
 `pi = 3.14` every time it is needed. Note: there are plenty of other constants available, such as `scitbx::constants::two_pi_sq`; add more as needed. (Make sure not to use an OS-dependent constant)
+
+  * Do not write the same logic twice within a change, and do not copy existing code to alter a detail: call the existing function, or extend it and call it from both places. Extending it is part of the change, not an unrelated refactoring. A few repeated lines that cannot give different results are fine where a helper would be harder to read.
+
+  * Remove what a change leaves without a use: functions, branches, arguments, options, and files, and do not keep an argument or option that is accepted and ignored, unless a caller outside cctbx still passes it (next point). Code behind an option that is off by default is not dead code: new features are often developed that way and switched on later.
+
+  * Phenix, DIALS, and users' scripts also call cctbx, so finding no caller in this repository does not prove that a public function or argument is unused. Search the projects you have access to; if nothing uses it, remove it and announce the removal as an interface change (section 11). If a caller outside cctbx still passes an argument that is now ignored, keep the argument until that caller is changed: change it, or ask its developers to.
 
 ### 3. Use the cctbx coding style
 
@@ -213,17 +223,23 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
 
       * high: a silent wrong result or data loss on any real path; a security hole; a crash, hang, error, or visibly wrong output on a common path that users or downstream code hit; an unintended interface change or a broken module dependency.
 
-      * medium: a crash, hang, error, or visibly wrong output on a narrow path; a missing regression or unit test, or one that passes without the fix or never runs; a cost such as a slowdown or duplicated functionality.
+      * medium: a crash, hang, error, or visibly wrong output on a narrow path; a missing regression or unit test, or one that passes without the fix or never runs; a cost such as a slowdown; duplicated or dead code as section 2 describes it (high if the copies already give different results, or if the dead code is a check that was meant to run); a method added to a widely used class for a narrow use, or a check, conversion, or fix made on one path when a sibling path needs it too, as section 2 describes them; help, documentation, or a pull request description that would lead its reader to a wrong decision.
 
-      * low: cosmetic problems, dead code, stale comments, other weak tests.
+      * low: cosmetic problems; a single unused import or variable; a few repeated lines that cannot give different results, or repeated setup or data in tests; stale comments that mislead nobody about behavior; other weak tests.
+
+    * A finding says first what goes wrong for a user or a developer, and when; then where and why. It makes sense to a reader who has not seen the diff.
 
     * Besides looking for bugs, it checks the change against the rules for writing one and ranks what it finds on the same scale: the change solves the stated problem and nothing more, with no code, options, files, or tests the problem does not require; each piece sits in the module where it belongs; the code reads plainly; and the tests cover the new behavior without duplicating each other.
 
+    * Before a round is complete, check that the high and medium findings of earlier rounds are still fixed: a fresh reviewer is not told about them, and a later fix can bring one back.
+
     * Fixing (after confirming) or answering the findings completes a round; the person directing the agent decides when to stop. Between the final round and opening the pull request or pushing to master, change the code only as its findings or CI failures call for (rebasing and tidying the history are fine); after that, handle CI failures and review comments as usual.
+
+    * Once the pull request is open, every push runs CI and the reviews again, so low findings alone do not justify one: fix them along with other changes, or leave them.
 
     * Report the rounds in the "Coding agent" section of the pull request template.
 
-  * Fill in `.github/PULL_REQUEST_TEMPLATE.md`. Describe the problem solved, not just what changed; a few lines is the norm. Keep the signatures existing callers use, and announce interface changes and other breaking changes to the other developers.
+  * Fill in `.github/PULL_REQUEST_TEMPLATE.md` and keep to the length it asks for. Describe the problem solved, not just what changed. Keep the signatures existing callers use, and announce interface changes and other breaking changes to the other developers.
 
 ### 12. Writing a command-line program
 
