@@ -472,7 +472,8 @@ support both "model" and "miller_array" data.
             params_dict[key] = [ params_dict[key]]
           if not isinstance(other_params_dict[key], list):
             other_params_dict[key] = [ other_params_dict[key]]
-          params_dict[key] += other_params_dict[key]
+          # a new list: params_dict[key] can be a list of self.params
+          params_dict[key] = params_dict[key] + other_params_dict[key]
     return params_dict
   def _fn_is_assigned(self, fn = None):
     """ Determine if fn is assigned to some parameter"""

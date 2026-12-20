@@ -617,7 +617,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             start_with_program, stop_after_requested); processed is the
             source for file mentions, parameters, and experiment type.
             When None or equal to user_advice, falls back to the
-            single-input prompt (backward compat).
+            single-input prompt (backward compat).  When given, it
+            alone says which resolutions the user gave
+            (validate_directives).
         original_files: optional list of input file paths/basenames
             from the user's inventory.  When provided, used as the
             PRIMARY signal for experiment-type-based after_program
@@ -677,10 +679,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         log("DIRECTIVES: User advice too short for directive extraction")
         return {}
 
+    # The text that the rules-only reader takes as the user's own:
+    # raw_advice, or without it user_advice (as the validator below)
+    rules_raw = (raw_advice if isinstance(raw_advice, str)
+                 and raw_advice.strip() else user_advice)
+
     # Skip LLM if use_rules_only is set
     if use_rules_only:
         log("DIRECTIVES: Skipping LLM (use_rules_only=True), using simple patterns")
-        return extract_directives_simple(user_advice)
+        return extract_directives_simple(user_advice, raw_advice=rules_raw)
 
     # Build the prompt
     # v116.20: use .replace() instead of .format() because the prompt template
@@ -717,7 +724,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may struggle with complex JSON extraction tasks
             if provider == "ollama":
                 log("DIRECTIVES: Falling back to simple pattern extraction for ollama")
-                return extract_directives_simple(user_advice)
+                return extract_directives_simple(user_advice, raw_advice=rules_raw)
             return {}
 
         # Log response length for debugging
@@ -735,7 +742,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may not follow JSON formatting instructions well
             if provider == "ollama":
                 log("DIRECTIVES: Trying simple pattern extraction as ollama fallback")
-                simple_directives = extract_directives_simple(user_advice)
+                simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
                 if simple_directives:
                     log("DIRECTIVES: Simple extraction found: %s" % list(simple_directives.keys()))
                     return simple_directives
@@ -743,7 +750,11 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             log("DIRECTIVES: Parsed sections: %s" % list(directives.keys()))
 
         # Validate and clean directives
-        directives = validate_directives(directives, log)
+        # (the user's own text, raw_advice, where there is one, says
+        # which resolutions are given; user_advice otherwise)
+        directives = validate_directives(
+            directives, log, user_advice=user_advice,
+            raw_advice=raw_advice)
 
         # v116.19a (Option A): narrow grounding guardrail — drop
         # LLM-fabricated after_program / prefer_programs in two cases:
@@ -828,7 +839,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # If validation stripped everything for ollama, try simple extraction
         if not directives and provider == "ollama":
             log("DIRECTIVES: Validation emptied directives, trying simple extraction")
-            simple_directives = extract_directives_simple(user_advice)
+            simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
             if simple_directives:
                 return simple_directives
 
@@ -2542,14 +2553,8 @@ def _apply_crystal_symmetry_fallback(directives, user_advice, log):
     # space_group — match: "space group P 32 2 1"  "space_group=P63"
     # ------------------------------------------------------------------
     if needs_sg:
-        _sg_pat = (
-            r'space[_ ]group'
-            r'(?:\s*[=:]\s*|\s+(?:is|of|=|:)?\s*)'
-            r'([A-Za-z][A-Za-z0-9 /_-]{1,20})'
-        )
-        sg_match = re.search(_sg_pat, user_advice, re.IGNORECASE)
-        if sg_match:
-            sg_str = sg_match.group(1).strip().rstrip('.')
+        sg_str = _space_group_in_text(user_advice)
+        if sg_str:
             # v116.15: Reject sentinel values that mean "not specified".
             # The advice preprocessor LLM emits a standardized template
             # that always includes lines like "Space group: None".  The
@@ -2790,7 +2795,236 @@ def _promote_skip_settings_to_skip_programs(directives, log=None):
             del prog_settings[prog]
 
 
-def validate_directives(directives, log=None):
+# The letters that follow a '/' in a Hermann-Mauguin symbol: one mirror
+# or glide plane (P21/c, P121/m1), or the three of the tetragonal and
+# hexagonal groups (P4/mmm, I41/amd, P63/mmc), also with blanks between
+# them (P 4/m m m, P4/mm m).
+_PLANES_AFTER_SLASH = r'(?:%s|[abcdemn])(?![A-Za-z])' % "|".join(
+    r'[ \t]*'.join(planes) for planes in (
+        "mmm", "mcc", "nbm", "nnc", "mbm", "mnc", "nmm", "ncc", "mmc",
+        "mcm", "nbc", "nnm", "mbc", "mnm", "nmc", "ncm", "amd", "acd"))
+# The words "space group" (not "space groups": no letter follows) and
+# the symbol after them (group 1).  A '/' only between a digit and
+# such letters, also with blanks on either side of it ("P 21 / c",
+# "P21 /c"); any other '/' ends the symbol ("P1 /add hydrogens").
+_SPACE_GROUP_TEXT_RE = re.compile(
+    r'space[_ ]?group(?![A-Za-z])\s*[=:]?\s*(?:(?:is|of)\s+)?'
+    r'([A-Za-z](?:(?<=[0-9])[ \t]*/[ \t]*(?=%s)'
+    r'|[A-Za-z0-9 _\-]){1,20})' % _PLANES_AFTER_SLASH,
+    re.IGNORECASE)
+
+
+def _space_group_in_text(text):
+    """Return the space-group symbol that text gives after the words
+    "space group" (str), or None.  The one reader of the three places
+    that read it from a text (extract_directives_simple,
+    _extract_crystal_symmetry_simple, _apply_crystal_symmetry_fallback).
+
+    A symbol written with brackets ("P2(1)", "P2(1)2(1)2(1)", "P4(3)":
+    an axis 2, 3, 4 or 6, then a smaller digit in brackets, its screw
+    part) is not read: the part before the bracket is another space
+    group.  A note or number in brackets is no part of the symbol
+    ("P212121 (No. 19)", "P21(4)").
+    """
+    if not text or not isinstance(text, str):
+        return None
+    m = _SPACE_GROUP_TEXT_RE.search(text)
+    if not m:
+        return None
+    bracket = re.match(r"\((\d)\)", text[m.end(1):])
+    if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
+            0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
+        return None
+    return m.group(1).strip().rstrip('.,;') or None
+
+
+# A number in a text, with its exponent if it has one ("2.5", "0.25e1";
+# the texts are read in lower case).  It starts where its digits start
+# (no digit or point before it), so that a search does not try again
+# from every digit of a long number.
+_NUMBER = r'(?<![0-9.])[0-9.]+(?:e[+-]?[0-9]+)?'
+# Wordings by which a text gives a number as the resolution (group 1 is
+# the number).  Read through _resolution_mentions_in_text, by
+# extract_directives_simple and validate_directives.
+_RESOLUTION_TEXT_PATTERNS = (
+    r'resolution\s*[=:]\s*(%(n)s)' % {"n": _NUMBER},
+    # "resolution 3.0", "resolution of 3.0", "resolution is 3.0",
+    # "resolution to 3.0"
+    r'resolution\s+(?:(?:of|is|to)\s+)?(%(n)s)'
+    % {"n": _NUMBER},
+    # "resolution limit 3.0", "resolution cutoff of 3.0"
+    r'resolution\s+(?:limit|cut-?off)\s*(?:(?:[=:]|of|is)\s*)?(%(n)s)'
+    % {"n": _NUMBER},
+    r'(%(n)s)\s*(?:angstroms?|Å|A)\s*resolution' % {"n": _NUMBER},
+)
+# A number that follows the word "wavelength" (group 1 is the number).
+# (In this pattern and in the third one above the white space is
+# written once on each path, so that a long run of it is read once.)
+_WAVELENGTH_TEXT_PATTERN = (
+    r'wavelength\s*(?:(?:[=:]|of|is)\s*)?(%(n)s)' % {"n": _NUMBER})
+# A number, with or without its unit, right before the word "wavelength"
+# ("0.9792 A wavelength"), unless a number follows that word too,
+# directly or after words such as "of about" or a unit in brackets
+# ("resolution 2.0 A wavelength 0.98", "Resolution: 1.8 A Wavelength
+# (A): 0.9795": the wavelength is the second).  The number, its
+# unit and the word are on one line: a line break ends the wording
+# ("Resolution: 2.5 A", then a line "Wavelength (A): 0.98").
+_WAVELENGTH_AFTER_NUMBER_PATTERN = (
+    r'(%(n)s)[ \t]*(?P<unit>angstroms?|Å|A)?[ \t]+wavelength\b(?!-)'
+    r'(?!(?:\s*(?:[=:~]|of|is|was|about|approximately|around|near|'
+    r'\((?:angstroms?|Å|A)\)))*'
+    r'\s*[0-9.])' % {"n": _NUMBER})
+# A measure and the word "resolution" right before a position
+# ("1.8 A resolution " before the 0.9795 of "... 0.9795 A wavelength").
+_MEASURE_THEN_RESOLUTION_BEFORE_RE = re.compile(
+    _NUMBER + r'[ \t]*(?:angstroms?|Å|A)[ \t]*resolution[ \t]+$',
+    re.IGNORECASE)
+# "a", "an" or "any" right before a mention ("do not use a resolution of").
+_ARTICLE_BEFORE_RE = re.compile(r'\b(?:a|an|any)\s+$')
+# Verbs that, after a negator, reject the resolution named next
+# ("do not set resolution to 0.98", "never apply a resolution of 0.98").
+_RESOLUTION_REJECTING_VERBS = (
+    "use", "set", "apply", "take", "cut", "truncate", "limit", "choose",
+    "pick", "want", "need")
+# Words that reject the resolution named right after them on the same
+# line ("without resolution 0.98", "no resolution cutoff of 2.0", "do
+# not use the resolution 0.98").  A "no" after ":" or "=" is an answer,
+# not a rejection ("NCS: no resolution 1.8").
+_RESOLUTION_REJECTED_DIRECTLY_RE = re.compile(
+    r"\b(?P<negator>skip(?:ping)?|without|avoid|omit|no|"
+    r"not|never|don'?t)[ \t]+"
+    r"(?:(?:run(?:ning)?|use|do)[ \t]+)?"
+    r"(?:the[ \t]+)?$")
+_ANSWER_DELIMITER_BEFORE_RE = re.compile(r"[:=][ \t]*$")
+# "or" right before a negator ("whether or not resolution 2.0 is enough").
+_OR_BEFORE_RE = re.compile(r"\bor[ \t]+$")
+# "x" right after a number, as in "2x better" (the text is in lower
+# case there).
+_FACTOR_AFTER_NUMBER_RE = re.compile(r"x(?![^\W\d_])")
+_RESOLUTION_REJECTED_BEFORE_RE = re.compile(
+    r"(?:\bnot|\bcannot|n't|\bnever|\bno|\bwithout)[ \t]+"
+    r"(?:%s)[ \t]+(?:(?:a|an|any|the)[ \t]+)?$"
+    % "|".join(_RESOLUTION_REJECTING_VERBS))
+# "change" after a negator rejects the value only in "resolution to X"
+# ("do not change resolution to 0.98"; "do not change the resolution
+# 2.0" keeps 2.0).
+_RESOLUTION_CHANGE_REJECTED_BEFORE_RE = re.compile(
+    r"(?:\bnot|\bcannot|n't|\bnever)[ \t]+"
+    r"change[ \t]+(?:(?:a|an|any|the)[ \t]+)?$")
+_RESOLUTION_TO_RE = re.compile(r"resolution\s+to\s")
+
+
+def _search_before(pattern, text, position):
+    """Search for pattern (compiled, ending in "$") in the text before
+    position, and return the match or None.
+
+    The wordings read before a number or a word end there and stay on
+    one line, so the search starts at the line of the last character
+    before position that is not white space.  It finds what a search
+    of all of text[:position] finds, in a time that grows with the
+    length of that line, not of the text."""
+    first = position
+    while first > 0 and text[first - 1].isspace():
+        first -= 1
+    first = text.rfind("\n", 0, first) + 1
+    return pattern.search(text, first, position)
+
+
+def _wavelength_number_starts(text):
+    """Return the positions in text of the numbers that are a
+    wavelength's own (a set of int): each match of
+    _WAVELENGTH_TEXT_PATTERN, and a match of
+    _WAVELENGTH_AFTER_NUMBER_PATTERN where the number has its unit or
+    a measure and the word "resolution" stand right before it."""
+    starts = set(
+        m.start(1) for m in re.finditer(
+            _WAVELENGTH_TEXT_PATTERN, text, re.IGNORECASE))
+    # A number right before the word "wavelength" is the wavelength's
+    # own where it has its unit ("high resolution 0.98 A wavelength
+    # data"), or where a measure ends right before the word
+    # "resolution" that the number follows ("1.8 A resolution 0.9795
+    # wavelength").
+    for m in re.finditer(
+            _WAVELENGTH_AFTER_NUMBER_PATTERN, text, re.IGNORECASE):
+        if (m.group("unit") or
+                _search_before(_MEASURE_THEN_RESOLUTION_BEFORE_RE,
+                               text, m.start(1))):
+            starts.add(m.start(1))
+    return starts
+
+
+def _resolution_mentions_in_text(text):
+    """Return the numbers that text gives as a resolution and the ones it
+    rejects as a resolution (two lists of float: given, rejected).
+
+    A number is a mention if it matches one of _RESOLUTION_TEXT_PATTERNS
+    and is not a wavelength's own number (the number after the word
+    "wavelength", as 0.98 in "wavelength=0.98 A resolution cutoff", or
+    right before it in "1.8 A resolution 0.9795 A wavelength").  It is rejected if the words
+    before the match reject it (as 0.98 in "do not use resolution 0.98",
+    "do not use a resolution of 0.98" and "do not set resolution to
+    0.98"), and given otherwise.  A number with an exponent is read
+    whole ("resolution=0.98e1" gives 9.8).
+    """
+    given = []
+    rejected = []
+    if not text or not isinstance(text, str):
+        return given, rejected
+    # one text for the matches and for the words before them: lower
+    # case can change the length of a text.  A typographic apostrophe
+    # is read as the plain one ("don\u2019t use resolution 0.98").
+    text = text.lower().replace("\u2019", "'")
+    wavelength_starts = _wavelength_number_starts(text)
+    for pattern in _RESOLUTION_TEXT_PATTERNS:
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            if m.start(1) in wavelength_starts:
+                continue
+            number = m.group(1)
+            # "resolution is 2x better": a factor, not a resolution
+            if _FACTOR_AFTER_NUMBER_RE.match(text, m.end(1)):
+                continue
+            try:
+                # rstrip: the number can end a sentence ("resolution 0.98.")
+                value = float(number.rstrip("."))
+            except ValueError:
+                continue
+            # (the words before an article are the ones that can reject)
+            article = _search_before(_ARTICLE_BEFORE_RE, text, m.start())
+            mention_start = article.start() if article else m.start()
+            directly = _search_before(
+                _RESOLUTION_REJECTED_DIRECTLY_RE, text, mention_start)
+            if (directly and directly.group("negator") == "no" and
+                    _search_before(_ANSWER_DELIMITER_BEFORE_RE, text,
+                                   directly.start("negator"))):
+                directly = None  # "NCS: no": an answer
+            if (directly and directly.group("negator") == "not" and
+                    _search_before(_OR_BEFORE_RE, text,
+                                   directly.start("negator"))):
+                directly = None  # "whether or not resolution 2.0 ..."
+            if (directly or
+                    _search_before(_RESOLUTION_REJECTED_BEFORE_RE, text,
+                                   m.start()) or
+                    (_RESOLUTION_TO_RE.match(m.group(0)) and
+                     _search_before(_RESOLUTION_CHANGE_REJECTED_BEFORE_RE,
+                                    text, m.start()))):
+                rejected.append(value)
+            else:
+                given.append(value)
+    return given, rejected
+
+
+# Defaults of validate_directives (in A): a resolution and a wavelength
+# closer than the first count as equal; a resolution below the second
+# looks like a wavelength.
+_RESOLUTION_WAVELENGTH_TOLERANCE = 0.01
+_WAVELENGTH_LIKE_RESOLUTION_BELOW = 1.2
+
+
+def validate_directives(
+        directives, log=None, user_advice=None,
+        resolution_wavelength_tolerance=_RESOLUTION_WAVELENGTH_TOLERANCE,
+        raw_advice=None,
+        wavelength_like_resolution_below=_WAVELENGTH_LIKE_RESOLUTION_BELOW):
     """
     Validate and clean extracted directives.
 
@@ -2799,6 +3033,25 @@ def validate_directives(directives, log=None):
     Args:
         directives: Raw extracted directives dict
         log: Optional logging function
+        user_advice: Optional text the directives were extracted from.
+            A resolution equal to a wavelength in the directives, or
+            below wavelength_like_resolution_below, is kept if the text
+            gives that value as the resolution, and removed otherwise
+            (also when no text is given).  A resolution of 0 or below
+            is always removed.
+            The resolutions that user_advice gives are read only
+            if there is no raw_advice.
+        resolution_wavelength_tolerance: two values (resolution and
+            wavelength, or resolution and a resolution in the text)
+            closer than this are taken as equal.
+        raw_advice: Optional text as the user wrote it (user_advice can
+            be a form of it that the language model wrote).  If it
+            is given, it alone decides which values the text gives as
+            the resolution.
+        wavelength_like_resolution_below: a resolution below this (in
+            A; X-ray wavelengths are in this range, few structures
+            are) is taken as a wavelength unless the text gives it as
+            the resolution.
 
     Returns:
         dict: Validated directives
@@ -2944,8 +3197,19 @@ def validate_directives(directives, log=None):
 
         # --- Sanity check: resolution vs wavelength confusion ---
         # X-ray wavelengths (0.5-2.5 Å) can be confused with resolution.
+        # A resolution equal to a wavelength in the directives is
+        # removed unless the text gives that value as the resolution.
         # Collect all wavelength values across all programs first.
         if "program_settings" in validated:
+            # The user's own text, where there is one, says alone which
+            # values are given as the resolution: user_advice can then
+            # be a text written by the language model.
+            if isinstance(raw_advice, str) and raw_advice.strip():
+                text_resolutions = _resolution_mentions_in_text(
+                    raw_advice)[0]
+            else:
+                text_resolutions = _resolution_mentions_in_text(
+                    user_advice)[0]
             all_wavelengths = set()
             for prog, settings in validated["program_settings"].items():
                 wl = settings.get("wavelength")
@@ -2957,18 +3221,30 @@ def validate_directives(directives, log=None):
                 if res is not None:
                     remove = False
                     reason = ""
+                    # A resolution is a positive number
+                    if res <= 0:
+                        _log("DIRECTIVES: Removing resolution=%.4f from %s "
+                             "(not a positive number)" % (res, prog))
+                        del settings["resolution"]
+                        continue
                     # Check if resolution matches any wavelength
                     for wl in all_wavelengths:
-                        if abs(res - wl) < 0.01:
+                        if abs(res - wl) < resolution_wavelength_tolerance:
                             remove = True
                             reason = ("matches wavelength=%.4f" % wl)
                             break
-                    # Resolution < 1.2 Å is almost certainly a wavelength
-                    # (very few structures resolve below 1.2 Å)
-                    if not remove and res < 1.2:
+                    # A value in the range of X-ray wavelengths
+                    if not remove and res < wavelength_like_resolution_below:
                         remove = True
                         reason = ("%.4f Å is in X-ray wavelength range, "
                                   "not a plausible resolution" % res)
+                    # The user's own statement of the resolution is kept
+                    if remove:
+                        for text_res in text_resolutions:
+                            if (abs(res - text_res) <
+                                    resolution_wavelength_tolerance):
+                                remove = False
+                                break
                     if remove:
                         _log("DIRECTIVES: Removing resolution=%.4f from %s "
                              "(%s)" % (res, prog, reason))
@@ -4470,7 +4746,15 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
                            original_files=original_files)
 
 
-def extract_directives_simple(user_advice, log=None):
+# Lowest resolution (A) that the rules-only reader takes from a text
+# that is not known to be the user's own
+_RULES_ONLY_RESOLUTION_FLOOR = 1.0
+
+
+def extract_directives_simple(
+        user_advice, log=None, raw_advice=None,
+        resolution_wavelength_tolerance=_RESOLUTION_WAVELENGTH_TOLERANCE,
+        wavelength_like_resolution_below=_WAVELENGTH_LIKE_RESOLUTION_BELOW):
     """
     Extract directives using simple pattern matching (no LLM).
 
@@ -4486,6 +4770,18 @@ def extract_directives_simple(user_advice, log=None):
             compatibility with the four external callers in
             ai_agent.py and run_ai_analysis.py that didn't pass
             a logger pre-H14.1.
+        raw_advice: the text as the user wrote it (str or None), where
+            user_advice is a processed text that a language model can
+            have written.  Passed to ``validate_directives``: a
+            resolution that looks like a wavelength is then kept only
+            if raw_advice gives it.  None or blank: user_advice is not
+            known to be the user's own text, and such a resolution is
+            not kept (as before this argument existed); pass the same
+            text as raw_advice where user_advice is the user's own.
+        resolution_wavelength_tolerance,
+        wavelength_like_resolution_below: as for
+            ``validate_directives``, used here for the same decisions
+            and passed on to it.
 
     Returns:
         dict: Extracted directives (limited), passed through
@@ -4521,40 +4817,68 @@ def extract_directives_simple(user_advice, log=None):
 
     advice_lower = user_advice.lower()
 
-    # Extract resolution
-    res_patterns = [
-        r'resolution\s*[=:]\s*([0-9.]+)',
-        r'resolution\s+(?:of\s+)?([0-9.]+)',  # "resolution 3.0" or "resolution of 3.0"
-        r'resolution\s+limit\s*[=:]?\s*([0-9.]+)',
-        r'([0-9.]+)\s*(?:angstrom|Å|A)\s*resolution',
-    ]
+    # Extract resolution: the first number that the text gives as a
+    # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and
+    # for each wording its matches in text order).  Not a wavelength's
+    # own number ("wavelength=0.98 A resolution cutoff") and not one
+    # that the text rejects ("do not set resolution to 0.98").
     # Note: removed overly broad patterns like "to X Å" and "X Å" standalone
     # which match wavelengths and other Angstrom values
-
-    # Also extract wavelength so we can check for confusion
+    # Without raw_advice the text can be one that a language model
+    # wrote: then, as before the change, a resolution below
+    # _RULES_ONLY_RESOLUTION_FLOOR is not taken and the validator is not
+    # given the text.
+    text_is_the_users = bool(
+        isinstance(raw_advice, str) and raw_advice.strip())
+    given_resolutions = _resolution_mentions_in_text(user_advice)[0]
+    # (a value that the validator would remove is passed over here, so
+    # that a later one the user gave is taken)
+    raw_resolutions = (_resolution_mentions_in_text(raw_advice)[0]
+                       if text_is_the_users else [])
+    # Without raw_advice, also as before the change: a resolution equal
+    # to the number after "wavelength=" or "wavelength:" is not taken.
     wavelength = None
-    wl_match = re.search(r'wavelength\s*[=:]\s*([0-9.]+)', user_advice, re.IGNORECASE)
-    if wl_match:
-        try:
-            wavelength = float(wl_match.group(1))
-        except ValueError:
-            pass
-
-    for pattern in res_patterns:
-        match = re.search(pattern, user_advice, re.IGNORECASE)
-        if match:
+    if not text_is_the_users:
+        wl_match = re.search(r'wavelength\s*[=:]\s*([0-9.]+)', user_advice,
+                             re.IGNORECASE)
+        if wl_match:
             try:
-                res = float(match.group(1))
-                if 1.0 <= res <= 20:
-                    # Skip if it matches the wavelength (likely confused)
-                    if wavelength and abs(res - wavelength) < 0.01:
-                        continue
-                    if "program_settings" not in directives:
-                        directives["program_settings"] = {}
-                    directives["program_settings"]["default"] = {"resolution": res}
-                    break
+                wavelength = float(wl_match.group(1))
             except ValueError:
                 pass
+    # With raw_advice: a value equal to a number that either text gives
+    # after the word "wavelength" is taken only if the user's text gives
+    # it as the resolution ("wavelength 1.5418 A, data to 2.1 A", and a
+    # form of it that says "Resolution: 1.5418 A").
+    wavelengths = []
+    if text_is_the_users:
+        for text in (user_advice, raw_advice):
+            for wl_match in re.finditer(
+                    _WAVELENGTH_TEXT_PATTERN, text, re.IGNORECASE):
+                try:
+                    wavelengths.append(float(wl_match.group(1).rstrip(".")))
+                except ValueError:
+                    pass
+    for res in given_resolutions:
+        if text_is_the_users:
+            in_raw = any(
+                abs(res - raw) < resolution_wavelength_tolerance
+                for raw in raw_resolutions)
+            is_wavelength = any(
+                abs(res - wl) < resolution_wavelength_tolerance
+                for wl in wavelengths)
+            acceptable = 0 < res <= 20 and (in_raw or (
+                res >= wavelength_like_resolution_below
+                and not is_wavelength))
+        else:
+            acceptable = _RULES_ONLY_RESOLUTION_FLOOR <= res <= 20 and not (
+                wavelength and
+                abs(res - wavelength) < resolution_wavelength_tolerance)
+        if acceptable:
+            if "program_settings" not in directives:
+                directives["program_settings"] = {}
+            directives["program_settings"]["default"] = {"resolution": res}
+            break
 
     # Check for anisotropic
     if "anisotropic" in advice_lower:
@@ -4593,24 +4917,8 @@ def extract_directives_simple(user_advice, log=None):
                 directives["program_settings"]["default"] = {}
             directives["program_settings"]["default"]["unit_cell"] = uc_str
 
-    # ==========================================================================
-    # SPACE GROUP EXTRACTION
-    # ==========================================================================
-    # Match: "space group P 32 2 1", "space_group=P63", "space group: C 2 2 21"
-    _sg_pattern = (
-        r'space[_ ]group'
-        r'(?:\s*[=:]\s*|\s+(?:is|of|=|:)?\s*)'
-        r'([A-Za-z][A-Za-z0-9 /_-]{1,20})'  # Herman–Mauguin symbol
-    )
-    sg_match = re.search(_sg_pattern, user_advice, re.IGNORECASE)
-    if sg_match:
-        sg_str = sg_match.group(1).strip().rstrip('.')
-        if sg_str:
-            if "program_settings" not in directives:
-                directives["program_settings"] = {}
-            if "default" not in directives["program_settings"]:
-                directives["program_settings"]["default"] = {}
-            directives["program_settings"]["default"]["space_group"] = sg_str
+    # (the space group is read further down, by
+    # _extract_crystal_symmetry_simple)
 
     # ==========================================================================
     # ASU COPY COUNT EXTRACTION
@@ -5059,7 +5367,16 @@ def extract_directives_simple(user_advice, log=None):
     # legitimately sets that key via _resolve_after_program when the
     # advice has multiple actions + stop intent, and pre-H14.1
     # validate_directives would have stripped it.
-    directives = validate_directives(directives, log)
+    tolerances = dict(
+        resolution_wavelength_tolerance=resolution_wavelength_tolerance,
+        wavelength_like_resolution_below=wavelength_like_resolution_below)
+    if text_is_the_users:
+        directives = validate_directives(directives, log,
+                                         user_advice=user_advice,
+                                         raw_advice=raw_advice,
+                                         **tolerances)
+    else:
+        directives = validate_directives(directives, log, **tolerances)
 
     return directives
 
@@ -5161,13 +5478,10 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
             break
 
     # --- space group ---
-    m = re.search(r'space[_ ]?group\s*[=:]?\s*([A-Za-z][A-Za-z0-9 _\-]{1,20})',
-                  user_advice, re.IGNORECASE)
-    if m:
-        sg = m.group(1).strip().rstrip('.,;')
-        if sg:
-            if "program_settings" not in directives:
-                directives["program_settings"] = {}
-            if "default" not in directives["program_settings"]:
-                directives["program_settings"]["default"] = {}
-            directives["program_settings"]["default"]["space_group"] = sg
+    sg = _space_group_in_text(user_advice)
+    if sg:
+        if "program_settings" not in directives:
+            directives["program_settings"] = {}
+        if "default" not in directives["program_settings"]:
+            directives["program_settings"]["default"] = {}
+        directives["program_settings"]["default"]["space_group"] = sg
