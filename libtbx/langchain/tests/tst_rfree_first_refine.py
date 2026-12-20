@@ -6,7 +6,7 @@ generate R-free flags also when the data file has them, because the
 client's per-file answer (session_info mtz_rfree_map) did not reach the
 command builder: the user's test set was replaced by a new one.
 
-Two parts:
+Three parts:
 1. The client's answer for a file (mtz_inspector.inspect_mtz,
    rfree_label) is a column named like flags that phenix.refine accepts
    as the flags of that file, asked of the routine phenix.refine uses; a
@@ -15,6 +15,12 @@ Two parts:
    a client that checks in this way (contract
    RFREE_FACTS_CHECKED_FROM_VERSION); an older client gets the command
    it got before.
+3. The map is keyed by the files' paths (mtz_inspector
+   rfree_map_for_files), and the builder takes the entry of the path of
+   the file it refines (mtz_inspector.rfree_map_entry): of two files
+   called data.mtz in different folders, the one refined decides.  The
+   fault: the map was keyed by base name, so one file's answer was used
+   for the other, and a file's own test set was replaced by a new one.
 
 The tests of part 2 run perceive -> plan -> build, and perceive ->
 fallback, in rules-only mode on dummy files.  No test needs an LLM;
@@ -265,7 +271,9 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
     current protocol version (else facts says which).  same_name: a
     second file called data.mtz is among the files, in another folder
     (True: "sub"; else the folder's name; "output": it is not among
-    the files, but an output of the phaser run in the history).  step:
+    the files, but an output of the phaser run in the history).  facts
+    may be a function of {"data": path of data.mtz, "other": path of
+    the second data.mtz or None} that gives the facts.  step:
     "build" or "fallback" (the nodes called one by one), or "graph"
     (the compiled graph; None is returned where langgraph is not
     installed)."""
@@ -311,6 +319,9 @@ def _refinement(facts, step, later=False, failed=None, directives=None,
                 outputs.append(path)
             else:
                 files.append(path)
+        if callable(facts):
+            facts = facts({"data": files[0],
+                           "other": path if same_name else None})
         info = {"experiment_type": "xray",
                 "best_files": {"model": files[3 if later else 1],
                                "data_mtz": files[0]}}
@@ -453,16 +464,28 @@ def test_flags_are_generated_when_the_file_has_none_or_is_not_known():
     assert command is None or GENERATE in command, command
 
 
+def _both_forms(names):
+    """The facts with a client's map in both forms: by base name, as an
+    older client sends it, and by path, as rfree_map_for_files makes it
+    (the path of the data file, the base names, and the key "/")."""
+    def by_path(paths):
+        the_map = dict(names)
+        the_map[paths["data"]] = names["data.mtz"]
+        the_map["/"] = None
+        return {"mtz_rfree_map": the_map}
+    return ({"mtz_rfree_map": dict(names)}, by_path)
+
+
 def test_a_locked_file_decides():
     """After the first refinement the locked file is refined and no flags
     are made, whatever the client's facts say.  (A guard: this held
     before the change too, and the map must not alter it.)"""
     for step in ("build", "fallback"):
-        for facts in ({"mtz_rfree_map": {"data.mtz": False}},
-                      {"mtz_rfree_map": {"data.mtz": True,
-                                         "refine_001_data.mtz": False}}):
-            command = _refinement(facts, step, later=True)
-            assert GENERATE not in command, (step, facts, command)
+        for names in ({"data.mtz": False},
+                      {"data.mtz": True, "refine_001_data.mtz": False}):
+            for facts in _both_forms(names):
+                command = _refinement(facts, step, later=True)
+                assert GENERATE not in command, (step, names, command)
 
 
 # What phenix.refine says when no column of the file can be used as flags
@@ -479,7 +502,6 @@ def test_flags_are_generated_after_refine_found_none():
     does not know (the command is then built as before the map was
     used).  Any other failure, known there or not (a ligand without
     restraints), does not generate them."""
-    facts = {"mtz_rfree_map": {"data.mtz": True}}
     other = ("FAILED: Sorry: Multiple equally suitable arrays of observed "
              "xray data found.\nPossible choices:\n  a.mtz:F,SIGF\n"
              "  a.mtz:I,SIGI\nPlease use scaling.input.xray_data.obs_labels"
@@ -514,66 +536,69 @@ def test_flags_are_generated_after_refine_found_none():
     for text in (in_a_path, in_a_value, model_side, no_scale,
                  "bad strategy flags", "the R-free value is high"):
         assert not _failure_is_about_rfree(text), text
-    for step in ("build", "fallback"):
-        for failed in ([_NO_FLAGS], [_NO_FLAGS, other],
-                       [_NO_FLAGS, other, other], [unknown],
-                       [other, unknown]):
-            command = _refinement(facts, step, failed=failed)
-            assert GENERATE in command, (step, failed, command)
-        # not after another failure, or after another program printed
-        # the same words
-        for failed in ([other], [model_side], [no_scale], [in_a_path],
-                       [in_a_value],
-                       [model_side, other],
-                       [("phenix.polder",
-                         "phenix.polder PHASER.1.pdb data.mtz", _NO_FLAGS)]):
-            command = _refinement(facts, step, failed=failed)
-            assert GENERATE not in command, (step, failed, command)
+    for facts in _both_forms({"data.mtz": True}):
+        for step in ("build", "fallback"):
+            for failed in ([_NO_FLAGS], [_NO_FLAGS, other],
+                           [_NO_FLAGS, other, other], [unknown],
+                           [other, unknown]):
+                command = _refinement(facts, step, failed=failed)
+                assert GENERATE in command, (step, failed, command)
+            # not after another failure, or after another program printed
+            # the same words
+            for failed in ([other], [model_side], [no_scale], [in_a_path],
+                           [in_a_value],
+                           [model_side, other],
+                           [("phenix.polder",
+                             "phenix.polder PHASER.1.pdb data.mtz",
+                             _NO_FLAGS)]):
+                command = _refinement(facts, step, failed=failed)
+                assert GENERATE not in command, (step, failed, command)
 
 
 def test_a_request_for_new_flags_is_kept_until_a_file_is_locked():
     """The user's setting for phenix.refine, as validate_directives
     leaves it."""
-    facts = {"mtz_rfree_map": {"data.mtz": True}}
-    for step in ("build", "fallback"):
-        for value in (True, "True", "True ", "yes", "on", 1):
-            asked = {"program_settings":
-                     {"phenix.refine": {"generate_rfree_flags": value}}}
-            command = _refinement(facts, step, directives=asked)
-            # written with the value as the user gave it
-            assert GENERATE[:-4] + str(value).strip() in command, \
-                (step, value, command)
-            command = _refinement(
-                facts, step, later=True, directives=asked)
-            assert not [word for word in command
-                        if word.startswith(GENERATE[:-4])], \
-                (step, value, command)
-        for asked in ({"default": {"generate_rfree_flags": True}},
-                      {"phenix.refine": {"generate_rfree_flags": True},
-                       "default": {"generate_rfree_flags": False}}):
-            command = _refinement(
-                facts, step, directives={"program_settings": asked})
-            assert GENERATE in command, (step, asked, command)
-        # the setting written as a PHIL path (directives that did not
-        # pass validate_directives, which writes the name)
-        for key in ("xray_data.r_free_flags.generate",
-                    "r_free_flags.generate"):
-            for name in ("phenix.refine", "default"):
+    for facts in _both_forms({"data.mtz": True}):
+        for step in ("build", "fallback"):
+            for value in (True, "True", "True ", "yes", "on", 1):
+                asked = {"program_settings":
+                         {"phenix.refine": {"generate_rfree_flags": value}}}
+                command = _refinement(facts, step, directives=asked)
+                # written with the value as the user gave it
+                assert GENERATE[:-4] + str(value).strip() in command, \
+                    (step, value, command)
+                command = _refinement(
+                    facts, step, later=True, directives=asked)
+                assert not [word for word in command
+                            if word.startswith(GENERATE[:-4])], \
+                    (step, value, command)
+            for asked in ({"default": {"generate_rfree_flags": True}},
+                          {"phenix.refine": {"generate_rfree_flags": True},
+                           "default": {"generate_rfree_flags": False}}):
+                command = _refinement(
+                    facts, step, directives={"program_settings": asked})
+                assert GENERATE in command, (step, asked, command)
+            # the setting written as a PHIL path (directives that did not
+            # pass validate_directives, which writes the name)
+            for key in ("xray_data.r_free_flags.generate",
+                        "r_free_flags.generate"):
+                for name in ("phenix.refine", "default"):
+                    command = _refinement(facts, step, directives={
+                        "program_settings": {name: {key: True}}})
+                    assert GENERATE in command, (step, key, name, command)
                 command = _refinement(facts, step, directives={
-                    "program_settings": {name: {key: True}}})
-                assert GENERATE in command, (step, key, name, command)
-            command = _refinement(facts, step, directives={
-                "program_settings": {"phenix.refine": {key: False}}})
-            assert GENERATE not in command, (step, key, command)
-        for other in ({"program_settings":
-                       {"phenix.refine": {"generate_rfree_flags": False},
-                        "default": {"generate_rfree_flags": True}}},
-                      {"program_settings":
-                       {"phenix.refine": {"generate_rfree_flags": False}}},
-                      {"program_settings":
-                       {"phenix.autobuild": {"generate_rfree_flags": True}}}):
-            command = _refinement(facts, step, directives=other)
-            assert GENERATE not in command, (step, other, command)
+                    "program_settings": {"phenix.refine": {key: False}}})
+                assert GENERATE not in command, (step, key, command)
+            for other in ({"program_settings":
+                           {"phenix.refine": {"generate_rfree_flags": False},
+                            "default": {"generate_rfree_flags": True}}},
+                          {"program_settings":
+                           {"phenix.refine": {"generate_rfree_flags": False}}},
+                          {"program_settings":
+                           {"phenix.autobuild":
+                            {"generate_rfree_flags": True}}}):
+                command = _refinement(facts, step, directives=other)
+                assert GENERATE not in command, (step, other, command)
 
 
 def test_an_older_client_gets_the_command_it_got_before():
@@ -633,6 +658,336 @@ def test_the_map_helper():
         info, [], ["/a/data.mtz"], ["data.mtz"]) == {}
     assert _rfree_map_for_builder(
         info, [], ["/a/data.mtz"], ["other.mtz"]) == the_map
+    # a map by path (mtz_inspector.rfree_map_for_files) is given as it
+    # is, also a key that is a file in the folder the client runs in ...
+    from agent.mtz_inspector import rfree_map_entry
+    by_path = {"data.mtz": True, "sub/data.mtz": False, "/": None}
+    info_by_path = dict(info)
+    info_by_path["mtz_rfree_map"] = by_path
+    assert _rfree_map_for_builder(
+        info_by_path, [], ["data.mtz", "sub/other.mtz"], []) == by_path
+    # ... except a bare file name that two files of the session have:
+    # under it the map holds the entry of the first file of the name
+    # (rfree_map_for_files), which may be the other file's; without it
+    # the builder has no answer for "data.mtz" and flags are generated,
+    # as before the map by path
+    for available, perceived in ((["sub/data.mtz", "data.mtz"], []),
+                                 (["data.mtz"], ["data.mtz"])):
+        given = _rfree_map_for_builder(
+            info_by_path, [], available, perceived)
+        assert given == {"sub/data.mtz": False, "/": None}, given
+        assert rfree_map_entry(given, "data.mtz") is None
+        assert rfree_map_entry(given, "sub/data.mtz") is False
+    # an entry whose key names a folder (the path of one file) is kept,
+    # also where the path as a whole is read as a base name that another
+    # file has (a Windows path on a server that splits paths at "/"
+    # only: there the other path ends in the whole first path), and
+    # where perceive left the file out (its path has /scratch/, say) but
+    # noted its name
+    unc = "\\\\fileserver\\share\\data.mtz"
+    other = "C:/archive/" + unc
+    info_unc = dict(info)
+    info_unc["mtz_rfree_map"] = {unc: True, other: False,
+                                 "data.mtz": True, "/": None}
+    for available, perceived in (([unc, other], []), ([unc, other], [unc]),
+                                 ([other], [unc])):
+        given = _rfree_map_for_builder(info_unc, [], available, perceived)
+        assert rfree_map_entry(given, unc) is True, (available, given)
+        assert rfree_map_entry(given, other) is False, (available, given)
+    # a map of an older client (no key "/") is filtered as before,
+    # whatever its keys
+    from agent.graph_nodes import _names_of_several_files
+    older_map = {unc: True, other: False}
+    info_older = dict(info)
+    info_older["mtz_rfree_map"] = older_map
+    several = set(_names_of_several_files([unc, other]))
+    assert _rfree_map_for_builder(info_older, [], [unc, other], []) == dict(
+        (key, value) for key, value in older_map.items()
+        if key not in several)
+
+
+def test_the_map_is_by_path():
+    """mtz_inspector.rfree_map_for_files: an entry for each file path,
+    and for each base name the entry an older client wrote (that of the
+    first file of the name), which an older server reads."""
+    from agent.mtz_inspector import rfree_map_for_files
+    from cctbx import crystal, miller
+    from cctbx.array_family import flex
+    symmetry = crystal.symmetry((40, 50, 60, 90, 90, 90), "P212121")
+    indices = miller.build_set(symmetry, anomalous_flag=False, d_min=3)
+    n = indices.size()
+    f_obs = indices.array(
+        data=flex.double(n, 10), sigmas=flex.double(n, 1)
+        ).set_observation_type_xray_amplitude()
+    flags = f_obs.generate_r_free_flags(
+        fraction=0.1, max_free=None, format="ccp4")
+    folder = tempfile.mkdtemp(prefix="rfree by path ")
+    try:
+        first = os.path.join(folder, "input", "data.mtz")
+        second = os.path.join(folder, "alternates", "data.mtz")
+        unique = os.path.join(folder, "input", "other.mtz")
+        upper = os.path.join(folder, "input", "UPPER.MTZ")
+        broken = os.path.join(folder, "input", "broken.mtz")
+        for path in (first, second):
+            if not os.path.isdir(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path))
+        _write_mtz(first, [(f_obs, "FOBS")])
+        _write_mtz(second, [(f_obs, "FOBS"), (flags, "FreeR_flag")])
+        _write_mtz(unique, [(f_obs, "FOBS"), (flags, "FreeR_flag")])
+        _write_mtz(upper, [(f_obs, "FOBS")])
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("not an MTZ file\n")
+        model = os.path.join(folder, "input", "model.pdb")
+        the_map = rfree_map_for_files(
+            [first, model, second, unique, upper, broken, first, None])
+        assert the_map == {first: False, second: True, unique: True,
+                           upper: False, broken: None, "data.mtz": False,
+                           "other.mtz": True, "UPPER.MTZ": False,
+                           "/": None}, the_map
+        # the base names as the client before the map by path wrote them
+        # (phenix ai_agent.py, v120.2): the first file of each name, if
+        # it could be inspected
+        from agent.mtz_inspector import inspect_mtz
+
+        def older_client(paths):
+            seen = set()
+            older = {}
+            for path in paths:
+                path = str(path)
+                if not path.lower().endswith(".mtz"):
+                    continue
+                name = os.path.basename(path)
+                if name in seen:
+                    continue
+                seen.add(name)
+                info = inspect_mtz(path)
+                if info is not None:
+                    older[name] = bool(info.get("rfree_label"))
+            return older
+        def names_of(the_map):
+            return dict((key, value) for key, value in the_map.items()
+                        if key != "/" and key == os.path.basename(key))
+        for paths in ([first, second], [second, first],
+                      [broken, first, unique], [model, upper, second],
+                      [first, second, unique, upper, broken]):
+            the_map = rfree_map_for_files(paths)
+            assert names_of(the_map) == older_client(paths), (
+                paths, the_map)
+        # (the session keeps the first file of a name: an older server
+        # then reads that file's answer)
+        assert rfree_map_for_files([second, first])["data.mtz"] is True
+        # a path that is a bare file name (a file typed in the folder the
+        # client runs in): under that name, the entry of the first file of
+        # the name, as the older client wrote it
+        here = os.getcwd()
+        os.chdir(os.path.dirname(second))
+        try:
+            for paths in ([first, "data.mtz"], ["data.mtz", first],
+                          [broken, "broken.mtz"], ["data.mtz"]):
+                the_map = rfree_map_for_files(paths)
+                assert names_of(the_map) == older_client(paths), (
+                    paths, the_map)
+            assert rfree_map_for_files([first, "data.mtz"]) == {
+                first: False, "data.mtz": False, "/": None}
+        finally:
+            os.chdir(here)
+        # one file under two spellings: as typed (relative to the
+        # folder the program runs in) and as an absolute path
+        try:
+            typed = os.path.relpath(unique)
+        except ValueError:
+            # (on Windows, a folder on another drive)
+            typed = None
+        if typed:
+            assert typed != unique
+            assert rfree_map_for_files([typed, unique]) == {
+                typed: True, unique: True, "other.mtz": True, "/": None}
+        again = os.path.join(folder, "input", ".", "other.mtz")
+        assert rfree_map_for_files([unique, again]) == {
+            unique: True, again: True, "other.mtz": True, "/": None}
+        # and through a link in another folder
+        if hasattr(os, "symlink"):
+            linked = os.path.join(folder, "alternates", "other.mtz")
+            try:
+                os.symlink(unique, linked)
+            except (OSError, NotImplementedError):
+                linked = None
+            if linked:
+                assert rfree_map_for_files([unique, linked]) == {
+                    unique: True, linked: True, "other.mtz": True,
+                    "/": None}
+        assert rfree_map_for_files([model]) == {}
+        assert rfree_map_for_files(None) == {}
+        # inspect_mtz keeps its answers by real path: the answer for
+        # "a/link/../data.mtz" (the file b/data.mtz, one value only in
+        # its flags, not accepted) is not used for a/data.mtz, which has
+        # flags, also when the two have the same size and time
+        a = os.path.join(folder, "a")
+        b = os.path.join(folder, "b")
+        os.makedirs(a)
+        os.makedirs(os.path.join(b, "sub"))
+        try:
+            os.symlink(os.path.join(b, "sub"), os.path.join(a, "link"))
+            linked_folder = True
+        except (AttributeError, OSError, NotImplementedError):
+            linked_folder = False
+        if linked_folder:
+            in_a = os.path.join(a, "data.mtz")
+            in_b = os.path.join(b, "data.mtz")
+            one_value = flags.customized_copy(data=flex.int(n, 0))
+            _write_mtz(in_b, [(f_obs, "FOBS"), (one_value, "FreeR_flag")])
+            _write_mtz(in_a, [(f_obs, "FOBS"), (flags, "FreeR_flag")])
+            assert os.path.getsize(in_a) == os.path.getsize(in_b)
+            same_time = os.stat(in_a).st_mtime_ns
+            os.utime(in_b, ns=(same_time, same_time))
+            through = os.path.join(a, "link", "..", "data.mtz")
+            assert os.path.abspath(through) == in_a
+            assert inspect_mtz(through)["rfree_label"] is None
+            assert inspect_mtz(in_a)["rfree_label"] == "FreeR_flag"
+            the_map = rfree_map_for_files([through, in_a])
+            assert the_map[through] is False and the_map[in_a] is True
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_the_map_lookup():
+    """mtz_inspector.rfree_map_entry and rfree_map_is_by_path: in a map
+    by path (it has the key "/"), the entry of the path as the client
+    wrote it, nothing else; a map of an older client looked up by base
+    name as before."""
+    from agent.mtz_inspector import (
+        RFREE_MAP_BY_PATH, rfree_map_entry, rfree_map_is_by_path)
+    assert RFREE_MAP_BY_PATH == "/"
+    by_path = {"/w/input/data.mtz": False, "/w/alt/data.mtz": True,
+               "/w/input/other.mtz": True, "/w/input/broken.mtz": None,
+               "other.mtz": True, "/": None}
+    assert rfree_map_is_by_path(by_path)
+    assert rfree_map_entry(by_path, "/w/input/data.mtz") is False
+    assert rfree_map_entry(by_path, "/w/alt/data.mtz") is True
+    assert rfree_map_entry(by_path, "/w/input/broken.mtz") is None
+    assert rfree_map_entry(by_path, "/w/input/other.mtz") is True
+    # a path written in another way has no entry, and a path that has
+    # no entry is not answered by its base name
+    for path in ("/w/input/./other.mtz", "/w//input/data.mtz",
+                 "/w/elsewhere/other.mtz", "./other.mtz", "/", ""):
+        assert rfree_map_entry(by_path, path) is None, path
+    # a key that is a file in the client's folder, written so
+    assert rfree_map_entry({"data.mtz": True, "/": None}, "data.mtz") is True
+    # paths of a client on Windows, as it wrote them
+    windows = {"C:\\work\\data.mtz": True, "D:\\old\\data.mtz": False,
+               "/": None}
+    assert rfree_map_entry(windows, "C:\\work\\data.mtz") is True
+    assert rfree_map_entry(windows, "D:\\old\\data.mtz") is False
+    assert rfree_map_entry(windows, "C:/work/data.mtz") is None
+    # a map of an older client: base names only, looked up as before
+    # (the base name as this system reads the path), whatever its names
+    older = {"data.mtz": True, "other.mtz": False}
+    assert not rfree_map_is_by_path(older)
+    assert rfree_map_entry(older, "/work/data.mtz") is True
+    assert rfree_map_entry(older, "/work/third.mtz") is None
+    for path in ("C:\\work\\other.mtz", "C:\\b\\data.mtz", "data.mtz"):
+        assert rfree_map_entry(older, path) is \
+            older.get(os.path.basename(path)), path
+    for name in ("weird\\name.mtz", "C:extra.mtz", "C:\\x.mtz",
+                 "\\\\x.mtz", "a:b.mtz"):
+        older_names = {"data.mtz": True, name: False}
+        assert not rfree_map_is_by_path(older_names), name
+        assert rfree_map_entry(older_names, "/work/data.mtz") is True
+    # without the key "/", a map is one of an older client, whatever
+    # its keys
+    unmarked = {"/w/data.mtz": True, "data.mtz": False}
+    assert not rfree_map_is_by_path(unmarked)
+    assert rfree_map_entry(unmarked, "/w/data.mtz") is False
+    assert not rfree_map_is_by_path({})
+    assert rfree_map_entry({}, "/work/data.mtz") is None
+    # a server older than the map looks up the base name of the path as
+    # it splits it.  From a client on Windows (map below as
+    # rfree_map_for_files writes it there), a server that splits at "\"
+    # reads the base-name entry, as from an older client; one that
+    # splits at "/" only takes the whole path for the base name and now
+    # finds that file's own entry, where an older client's map gave none
+    import ntpath
+    import posixpath
+    path = "C:\\work\\data.mtz"
+    new_map = {path: True, "data.mtz": True, "/": None}
+    older_map = {"data.mtz": True}
+    for the_map in (new_map, older_map):
+        assert the_map.get(ntpath.basename(path)) is True
+    assert older_map.get(posixpath.basename(path)) is None
+    assert new_map.get(posixpath.basename(path)) is True
+
+
+def test_a_file_is_found_by_its_path():
+    """The fault: of two files called data.mtz in different folders, the
+    entry of one was used for the other (the map was keyed by base
+    name), so flags were generated for a file that has them and replaced
+    its test set.  With the map by path, the entry of the file that is
+    refined decides, also when perceive leaves the other file out or it
+    is only an output of an earlier run."""
+    def by_path(data, other):
+        def facts(paths):
+            the_map = {paths["data"]: data, paths["other"]: other,
+                       "/": None}
+            return {"mtz_rfree_map": the_map}
+        return facts
+    for step in ("build", "fallback"):
+        for same_name in (True, "scratch", "output"):
+            sub = "sub" if same_name is True else same_name
+            other_word = os.path.join("FOLDER", sub, "data.mtz")
+            for data, other in ((True, False), (False, True)):
+                command = _refinement(by_path(data, other), step,
+                                      same_name=same_name)
+                refined_has_flags = other if other_word in command \
+                    else data
+                assert (GENERATE in command) == (not refined_has_flags), (
+                    step, same_name, data, other, command)
+        # the data file has no entry: neither the entry of another
+        # spelling of its path nor the base name entry, about the other
+        # file, answers for it (the builder looks up paths only), so
+        # nothing is known, as for a file that the client did not list
+        def spelled(paths):
+            data = paths["data"]
+            again = os.path.join(os.path.dirname(data), ".", "data.mtz")
+            return {"mtz_rfree_map": {again: True, paths["other"]: False,
+                                      "/": None}}
+        command = _refinement(spelled, step, same_name="scratch")
+        assert GENERATE in command, (step, command)
+        def other_only(paths):
+            return {"mtz_rfree_map": {paths["other"]: True,
+                                      "data.mtz": True, "/": None}}
+        for same_name in ("output", "scratch"):
+            command = _refinement(other_only, step, same_name=same_name)
+            assert GENERATE in command, (step, same_name, command)
+        # also where no other file of the session has the name (the
+        # graph keeps the base name entry): the builder reads paths only
+        def name_only(paths):
+            return {"mtz_rfree_map": {"data.mtz": True, "/": None}}
+        command = _refinement(name_only, step)
+        assert GENERATE in command, (step, command)
+    # and in the compiled graph (not run where langgraph is not
+    # installed)
+    command = _refinement(by_path(True, False), "graph",
+                          same_name="scratch")
+    assert command is None or GENERATE not in command, command
+    # paths of a client on Windows, as the builder reads them
+    from agent.command_builder import CommandBuilder, CommandContext
+    windows = {"C:\\work\\data.mtz": True, "D:\\old\\data.mtz": False,
+               "/": None}
+    builder = CommandBuilder()
+    for path, has_flags in (("C:\\work\\data.mtz", True),
+                            ("D:\\old\\data.mtz", False),
+                            ("E:\\data.mtz", None)):
+        context = CommandContext(experiment_type="xray",
+                                 mtz_rfree_map=windows)
+        assert builder._input_mtz_rfree_state(
+            {"data_mtz": path}, context) is has_flags, path
+    # the map of an older POSIX client with a backslash in a file name
+    # is looked up by base name, as before
+    context = CommandContext(
+      experiment_type="xray",
+      mtz_rfree_map={"data.mtz": True, "weird\\name.mtz": False})
+    assert builder._input_mtz_rfree_state(
+      {"data_mtz": "/w/data.mtz"}, context) is True
 
 
 def run_all_tests():
@@ -648,6 +1003,8 @@ def run_all_tests():
               "iotbx not available")
     else:
         test_a_file_has_flags_when_refine_accepts_them()
+        test_the_map_is_by_path()
+    test_the_map_lookup()
     test_no_new_flags_when_the_data_file_has_them()
     test_flags_are_generated_when_the_file_has_none_or_is_not_known()
     test_a_locked_file_decides()
@@ -655,6 +1012,7 @@ def run_all_tests():
     test_a_request_for_new_flags_is_kept_until_a_file_is_locked()
     test_an_older_client_gets_the_command_it_got_before()
     test_the_map_helper()
+    test_a_file_is_found_by_its_path()
 
 
 if __name__ == "__main__":

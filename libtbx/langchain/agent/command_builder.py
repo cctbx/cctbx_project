@@ -210,13 +210,15 @@ class CommandContext:
   # compatibility (same rule as mtz_inspection above).
   input_mtz_has_rfree: Optional[bool] = None
 
-  # v120.2: per-file R-free map {mtz_basename: bool}, client-extracted for every
-  # local MTZ (original inputs AND intermediate outputs, e.g. PHASER.1.mtz).
-  # The generate guard looks up the SELECTED data MTZ's basename here, giving a
-  # per-file answer that is identical server- and client-side (the map travels in
-  # session_info).  This supersedes the original-input-only input_mtz_has_rfree
-  # scalar for the actually-refined file.  None/absent -> fall back to the scalar
-  # / lock.  Appended at the END for positional-construction compatibility.
+  # v120.2: per-file R-free map, client-extracted for every local MTZ (original
+  # inputs AND intermediate outputs, e.g. PHASER.1.mtz): {mtz path: bool or
+  # None} (mtz_inspector.rfree_map_for_files); older clients send
+  # {mtz_basename: bool}.  The generate guard looks up the SELECTED data MTZ
+  # here (mtz_inspector.rfree_map_entry), giving a per-file answer that is
+  # identical server- and client-side (the map travels in session_info).  This
+  # supersedes the original-input-only input_mtz_has_rfree scalar for the
+  # actually-refined file.  None/absent -> fall back to the scalar / lock.
+  # Appended at the END for positional-construction compatibility.
   mtz_rfree_map: Optional[Dict[str, Any]] = None
 
   def file_preferences(self) -> Dict[str, Any]:
@@ -2948,9 +2950,12 @@ class CommandBuilder:
     client does all inspection up front (ai_agent.py) and ships the results.
 
     Detection sources, in order:
-      0. context.mtz_rfree_map[basename(selected data_mtz)] — the PER-FILE answer
-         for the file actually being refined (covers intermediate outputs like
-         PHASER.1.mtz, which the original-input scalar does not).  Authoritative.
+      0. context.mtz_rfree_map — the PER-FILE answer for the file actually
+         being refined (covers intermediate outputs like PHASER.1.mtz, which
+         the original-input scalar does not).  Authoritative.  The entry of
+         the file's path (mtz_inspector.rfree_map_entry); in a map of a
+         client older than mtz_inspector.rfree_map_for_files, whose keys
+         are base names, the entry of the file's base name.
       1. context.input_mtz_has_rfree — the original-input scalar (tri-state).
          Used only as a fallback when the selected file is not in the map.
       2. context.mtz_inspection — precomputed inspection, POSITIVE ONLY (a
@@ -2968,8 +2973,11 @@ class CommandBuilder:
     # Source 0: per-file map lookup for the file actually being refined.
     rfree_map = getattr(context, "mtz_rfree_map", None)
     if isinstance(rfree_map, dict) and data_mtz:
-      import os as _os
-      entry = rfree_map.get(_os.path.basename(str(data_mtz)))
+      try:
+        from libtbx.langchain.agent.mtz_inspector import rfree_map_entry
+      except ImportError:
+        from agent.mtz_inspector import rfree_map_entry
+      entry = rfree_map_entry(rfree_map, str(data_mtz))
       if entry is not None:
         return bool(entry)
 

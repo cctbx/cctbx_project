@@ -1107,8 +1107,12 @@ The scalar `input_mtz_has_rfree` is **tri-state** (`True` = the original input M
 has an R-free array, `False` = confirmed none, `None` = undetermined), and `False`
 is a *meaningful* value distinct from `None`: a truthy guard would drop a
 confirmed-`False` and flip the generate decision.  v120.2 adds
-`mtz_rfree_map` — a `{basename: bool}` map covering every local MTZ the client
-could inspect (inputs **and** intermediate outputs like `PHASER.1.mtz`) — because
+`mtz_rfree_map` — a map covering every local MTZ the client sees (inputs
+**and** intermediate outputs like `PHASER.1.mtz`), keyed by the file's path
+as the client sends it (and by each base name, with the answer an older
+client sent, for older servers; the key `/`,
+`mtz_inspector.RFREE_MAP_BY_PATH`, marks the map; clients before
+`mtz_inspector.rfree_map_for_files` send base names only) — because
 the scalar describes only the original input, while refinement often runs on a
 derived output (see the "R-free generate guard" subsection).  An empty map is also
 meaningful (distinct from absent).  Every hop therefore uses an explicit
@@ -7000,7 +7004,12 @@ MTZ it can see each cycle — original inputs **and** intermediate outputs like
 `PHASER.1.mtz` — via `mtz_inspector.inspect_mtz` (which opens the file with
 iotbx and reports the R-free column that phenix.refine accepts; its answer for
 a file is kept while the file is unchanged), and ships a per-file map
-`mtz_rfree_map = {basename: bool}` in `session_info`.  (A scalar
+`mtz_rfree_map` in `session_info` (`mtz_inspector.rfree_map_for_files`): one
+entry per file path (`True`/`False`, or `None` when the file could not be
+inspected), so two files of one name in different folders each have their own
+answer, and one entry per base name, with the answer of the first file of
+that name as clients before the map by path sent it, for older servers that
+look up base names.  (A scalar
 `input_mtz_has_rfree`, computed from the original input only, is also shipped; it
 predates the map and is insufficient on its own because the refined
 file is often a derived output, not the original input.  The graph does not
@@ -7010,8 +7019,10 @@ pass it to the builder: see Plumbing below.)
 `CommandBuilder._input_mtz_rfree_state(files, context)` returns a **tri-state**
 (`True` / `False` / `None`) from sources that are **all `session_info`-borne**, so
 the answer is byte-identical on server and local:
-(0) `context.mtz_rfree_map[basename(selected data_mtz)]` — the per-file answer for
-the file actually being refined (authoritative);
+(0) `context.mtz_rfree_map`, entry of the selected data MTZ's path
+(`mtz_inspector.rfree_map_entry`; the base name only in a map of an older
+client, keyed by base names) — the per-file answer for the file actually
+being refined (authoritative);
 (1) `context.input_mtz_has_rfree` — the original-input scalar, used only when the
 selected file is absent from the map (the builder reads it when a caller
 sets it; the graph's two builder contexts do not);
@@ -7041,8 +7052,9 @@ true in the directives (under phenix.refine, else under `default`); a
 session in which phenix.refine has stopped with `rfree_flags_missing`, or has
 failed in a way `recoverable_errors.yaml` does not know with one of the reader's
 messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
-`contract.RFREE_FACTS_CHECKED_FROM_VERSION`; and a base name that two
-different files of the session have (see Plumbing below for the last three).
+`contract.RFREE_FACTS_CHECKED_FROM_VERSION`; and an entry under a base
+name that two different files of the session have (the map of an older
+client is keyed by base names; see Plumbing below for the last three).
 The strip also takes out the request written as
 a PHIL path (`xray_data.r_free_flags.generate` and the other spellings that
 `ProgramRegistry.strategy_flag_for_dotted_key`, the rule `build_command`
@@ -7079,10 +7091,16 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  An entry is not used when two files of
-the session have its name; perceive notes those names before it leaves files
-out (`names_of_several_files`, declared in `AgentState` so that it reaches
-BUILD and fallback).  `mtz_rfree_map` and `input_mtz_has_rfree` are
+path) is kept while nothing is locked.  An entry under a base name (the
+whole map of an older client; in a map keyed by paths,
+`mtz_inspector.rfree_map_is_by_path`, the older client's entry for the name)
+is not used when two files of the session have the name; perceive notes
+those names before it leaves files out
+(`names_of_several_files`, declared in `AgentState` so that it reaches BUILD
+and fallback).  In a map keyed by paths, an entry whose key names a folder
+(the path of one file) stays even where the server reads the whole path as
+such a name (a Windows path on a server that splits paths at `/` only).
+`mtz_rfree_map` and `input_mtz_has_rfree` are
 registered in `contract.py` (protocol v8).  Because the decision depends on no
 filesystem state, LocalAgent and RemoteAgent produce identical commands by
 construction.

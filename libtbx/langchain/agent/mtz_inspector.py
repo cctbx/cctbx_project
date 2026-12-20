@@ -82,10 +82,11 @@ def inspect_mtz(mtz_path):
     Returns ``None`` when the file is missing/unreadable, when cctbx
     isn't importable, or when the file isn't an MTZ.  Never raises.
 
-    The answer for a file is kept (by absolute path, size and time of
+    The answer for a file is kept (by real path, size and time of
     change) and returned as a copy; a file written again with the same
     size within the resolution of the file system's times returns the
-    earlier answer.
+    earlier answer.  By the real path, two spellings of one file share
+    the answer, and "a/link/../data.mtz" is not taken for "a/data.mtz".
 
     Args:
       mtz_path: str or pathlib.Path.  The MTZ file to inspect.
@@ -101,7 +102,7 @@ def inspect_mtz(mtz_path):
     # (a file that could not be read is tried again at the next call)
     try:
         stat = os.stat(mtz_path)
-        key = (os.path.abspath(mtz_path), stat.st_size, stat.st_mtime_ns)
+        key = (os.path.realpath(mtz_path), stat.st_size, stat.st_mtime_ns)
     except (OSError, ValueError):
         return None
     if key not in _INSPECTED:
@@ -112,8 +113,130 @@ def inspect_mtz(mtz_path):
     return _copy_info(_INSPECTED[key])
 
 
-# Answers of inspect_mtz by (absolute path, size, time of change).
+# Answers of inspect_mtz by (real path, size, time of change).
 _INSPECTED = {}
+
+
+# The key that marks a map of rfree_map_for_files (a map by path): no
+# base name is "/", so a map of an older client, keyed by base names, does
+# not have it, and a server that looks up base names never reads it.
+RFREE_MAP_BY_PATH = "/"
+
+
+def rfree_map_for_files(paths):
+    """Whether each MTZ file of a list has R-free flags, by path.
+
+    This is the map the client sends as session_info["mtz_rfree_map"]
+    (agent/contract.py); command_builder._input_mtz_rfree_state reads
+    the entry of the file that phenix.refine is given (rfree_map_entry).
+
+    Each MTZ file (name ending in .mtz, in any letter case) gets an
+    entry under its path exactly as it is in the list (the client lists
+    the session's files as it keeps them, and the file the server
+    refines is one of those strings): True or False from inspect_mtz
+    (rfree_label set or not), or None when the file could not be
+    inspected.  Two files of the same name in different folders get an
+    entry each.
+
+    Each base name also gets the entry that a client older than this
+    map wrote for it: the answer of the first file of that name in the
+    list, if that file could be inspected.  A server older than this map
+    looks files up by base name, and it reads under each base name the
+    answer such a client sent.  Where it takes a whole path of the
+    client for the base name (a Windows path on a server that splits
+    paths at "/" only), it finds that file's own entry, where such a
+    client's map had none.  (Where two files of the session have the
+    name, its graph leaves the name out; where the session keeps only
+    the first file of a name, the answer is that file's.)  So a path
+    that is a bare file name has, under that name, the entry of the
+    first file of the name, as from such a client.  A server that reads
+    this map looks up paths only (rfree_map_entry).
+
+    The key RFREE_MAP_BY_PATH (value None) marks the map as one by path.
+
+    Parameters
+    ----------
+    paths : list
+      File paths; entries that are not MTZ file names are skipped.
+
+    Returns
+    -------
+    dict
+      {path: bool or None, base name: bool, RFREE_MAP_BY_PATH: None};
+      empty when there is no MTZ file.
+    """
+    rfree_map = {}
+    first_of_name = {}
+    for path in paths or []:
+        path = str(path)
+        if not path.lower().endswith(".mtz") or path in rfree_map:
+            continue
+        try:
+            info = inspect_mtz(path)
+        except Exception:
+            info = None
+        rfree_map[path] = (None if info is None
+                           else bool(info.get("rfree_label")))
+        first_of_name.setdefault(os.path.basename(path), rfree_map[path])
+    for name, entry in first_of_name.items():
+        if entry is None:
+            rfree_map.pop(name, None)
+        else:
+            rfree_map[name] = entry
+    if rfree_map:
+        rfree_map[RFREE_MAP_BY_PATH] = None
+    return rfree_map
+
+
+def rfree_map_is_by_path(rfree_map):
+    """Whether a client's mtz_rfree_map is keyed by file path.
+
+    Parameters
+    ----------
+    rfree_map : dict
+      A client's mtz_rfree_map.
+
+    Returns
+    -------
+    bool
+      True for a map of rfree_map_for_files (it has the key
+      RFREE_MAP_BY_PATH); False for a map of an older client, keyed by
+      base names only.
+    """
+    return RFREE_MAP_BY_PATH in rfree_map
+
+
+def rfree_map_entry(rfree_map, path):
+    """The entry of a client's mtz_rfree_map for one file.
+
+    Reads the file system of neither side: the server and the client
+    give the same answer from the same map.
+
+    In a map of rfree_map_for_files (rfree_map_is_by_path) the entry of
+    the path, written exactly as the client listed it, is used.  Nothing
+    else is: a path written in another way has no entry, and the base
+    name is not looked up (its entry, if any, is about the first listed
+    file of that name, which is not necessarily this file).
+
+    A map of an older client is keyed by base names only; it is looked
+    up as before this change, by the base name of the path as this
+    system reads it.
+
+    Parameters
+    ----------
+    rfree_map : dict
+      {path or base name: bool or None}
+    path : str
+      The file.
+
+    Returns
+    -------
+    bool or None
+      None when the map has no answer for the file.
+    """
+    if not rfree_map_is_by_path(rfree_map):
+        return rfree_map.get(os.path.basename(path))
+    return rfree_map.get(path)
 
 
 def _copy_info(info):
