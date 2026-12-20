@@ -11,9 +11,11 @@
 #include <scitbx/boost_python/utils.h>
 #include <scitbx/array_family/shared.h>
 #include <scitbx/boost_python/container_conversions.h>
+#include <scitbx/boost_python/sequence_iterator.h>
 #include <scitbx/array_family/boost_python/ref_from_array.h>
 #include <scitbx/misc/positive_getitem_index.h>
 #include <scitbx/error.h>
+#include <type_traits>
 
 namespace scitbx { namespace af { namespace boost_python {
 
@@ -126,6 +128,14 @@ namespace scitbx { namespace af { namespace boost_python {
         .def("extend", extend)
         .def("reserve", reserve)
       ;
+      // Where __getitem__ returns a reference a loop may modify the
+      // elements in place: those arrays keep the sequence protocol.
+      if (std::is_same<GetitemReturnValuePolicy,
+            boost::python::return_value_policy<
+              boost::python::copy_non_const_reference> >::value) {
+        result.def("__iter__",
+          scitbx::boost_python::sequence_iterator<w_t>::iter);
+      }
 
       scitbx::boost_python::container_conversions::from_python_sequence<
         w_t,

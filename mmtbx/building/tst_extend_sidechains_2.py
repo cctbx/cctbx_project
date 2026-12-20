@@ -357,8 +357,44 @@ def exercise_do_not_move_if_complete():
   xyz2 = pdb_h_completed.atoms().extract_xyz()
   assert approx_equal(flex.max(flex.sqrt((xyz1 - xyz2).dot())),0.0)
 
+def exercise_selection():
+  """
+  Two lysines (chains A and B), each without NZ: only a residue with all
+  of its atoms in the selection is completed.
+  """
+  pdb_str = pdb_str2_bad + pdb_str2_bad.replace(" A   7 ", " B   7 ")
+  def run(selection_string):
+    pdb_h = iotbx.pdb.input(
+      source_info=None, lines=pdb_str).construct_hierarchy()
+    xyz_start = pdb_h.atoms().extract_xyz()
+    selection = None
+    if(selection_string is not None):
+      selection = pdb_h.atom_selection_cache().selection(selection_string)
+    n_extended = extend_sidechains.extend_protein_model(
+      pdb_hierarchy = pdb_h,
+      mon_lib_srv   = mon_lib_srv,
+      add_hydrogens = False,
+      selection     = selection)
+    n_atoms = [chain.atoms().size() for chain in pdb_h.chains()]
+    if(n_extended == 0):
+      assert approx_equal(pdb_h.atoms().extract_xyz(), xyz_start)
+    return n_extended, n_atoms
+  # nothing selected: nothing is rebuilt
+  assert run("chain C") == (0, [8, 8]), run("chain C")
+  # one residue selected: only that one
+  assert run("chain A") == (1, [9, 8]), run("chain A")
+  assert run("chain B") == (1, [8, 9]), run("chain B")
+  # a residue with only some of its atoms selected is left as it is
+  for name in ["N", "CA", "CE"]: # first, middle and last atom of chain B
+    selection_string = "chain A or name %s" % name
+    assert run(selection_string) == (1, [9, 8]), run(selection_string)
+  # everything selected, or no selection given: both
+  assert run("all") == (2, [9, 9]), run("all")
+  assert run(None) == (2, [9, 9]), run(None)
+
 if(__name__ == "__main__"):
   exercise_do_not_move_if_complete()
+  exercise_selection()
   #
   for i, t in enumerate([
      (pdb_str0_bad, pdb_str0_good, None, None),

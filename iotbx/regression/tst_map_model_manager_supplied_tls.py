@@ -922,7 +922,7 @@ def check_uncertainty_info(sfi_list):
      the anisotropy of the uncertainties (bb_b_cart_as_u_cart) is None (it
      was fitted to undefined values and came out as zeros), and every
      flex.double in each si and overall_si is finite and is the same
-     in a copy (deepcopy and pickle; non-finite values do not survive)'''
+     in a copy (deepcopy and pickle)'''
   import copy, math, pickle
   assert sfi_list, "analyze_anisotropy not called"
   for sfi in sfi_list:

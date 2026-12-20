@@ -14,7 +14,9 @@ try:
         EVENT_VERBOSITY,
         verbosity_index,
     )
+    from libtbx.langchain.agent.graph_state import STOP_REASON_CODES
 except ImportError:
+    from agent.graph_state import STOP_REASON_CODES
     from agent.event_log import (
         EventType,
         Verbosity,
@@ -172,14 +174,17 @@ class EventFormatter:
 
         if error:
             lines.append("CYCLE %s: ERROR - %s" % (cycle_number or "?", error))
-        elif expert_stop:
-            # Expert recommended stopping — always show.
-            # Use the analysis text directly (stop_reason
-            # has an "expert:" prefix which would double up).
+        elif (expert_stop and not program and
+              stop_reason in STOP_REASON_CODES):
+            # Expert recommended stopping, and the cycle ended in
+            # the THINK node (no program was selected; the reason
+            # is a classified code).  A recommendation that became
+            # advice for the PLAN node is not the expert's STOP:
+            # the cycle then runs a program, or stops for the PLAN
+            # node's own reason.
             reason = (
                 expert_stop.get("analysis", "")[:80]
                 or stop_reason
-                or "expert recommendation"
             )
             lines.append(
                 "CYCLE %s: STOP (expert: %s)"

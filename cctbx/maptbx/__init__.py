@@ -1176,7 +1176,7 @@ class spherical_variance_around_point(object):
     self.radius = radius
     assert n_points >= 2, n_points
     sphere_points = scitbx.math.saff_kuijlaars_spiral(
-      n_points) + site_cart
+      n_points) * radius + site_cart
     map_values = flex.double()
     for point in sphere_points :
       site_frac = unit_cell.fractionalize(site_cart = point)

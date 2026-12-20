@@ -1267,6 +1267,64 @@ def exercise_probe_dots_unrestrained_ligand():
   print("  exercise_probe_dots_unrestrained_ligand: OK")
 
 
+def exercise_probe_dots_ccd_ligand():
+  """A ligand known only from the CCD (TPT) is in the dots, with H added or
+  kept: probe2 gets the dictionary reduce2 generates for it."""
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.regression import tst_clashscore2_ccd_ligand as ccd
+  from iotbx import pdb
+  if not ccd.available(): return
+  for keep_hydrogens in (False, True):
+    hierarchy = pdb.input(source_info=None,
+      lines=ccd.pdb_str).construct_hierarchy()
+    dots = make_probe_dots(hierarchy, keep_hydrogens=keep_hydrogens)
+    assert "@caption probe2" in dots, keep_hydrogens
+    assert "@text" not in dots, (keep_hydrogens, dots[dots.index("@text"):])
+    assert " tpt " in dots.lower(), keep_hydrogens
+  print("  exercise_probe_dots_ccd_ligand: OK")
+
+
+def exercise_probe_dots_ccd_ligand_and_dropped_residue():
+  """A residue without restraints (UNL) next to TPT: only UNL is left out of
+  the dots, with H added or kept."""
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.regression import tst_clashscore2_ccd_ligand as ccd
+  from iotbx import pdb
+  if not ccd.available(): return
+  unl = """\
+HETATM   90  C1  UNL B   1      60.000  60.000  60.000  1.00 30.00           C
+HETATM   91  C2  UNL B   1      61.500  60.000  60.000  1.00 30.00           C
+HETATM   92  O1  UNL B   1      62.200  61.200  60.000  1.00 30.00           O
+"""
+  for keep_hydrogens in (False, True):
+    hierarchy = pdb.input(source_info=None,
+      lines=ccd.pdb_str.replace("END\n", unl + "END\n")).construct_hierarchy()
+    dots = make_probe_dots(hierarchy, keep_hydrogens=keep_hydrogens)
+    note = dots[dots.index("@text"):].splitlines()
+    assert len(note) == 2 and note[1].endswith(": UNL B 1"), (
+      keep_hydrogens, note)
+    assert "@caption probe2" in dots, keep_hydrogens
+    assert " tpt " in dots[:dots.index("@text")].lower(), keep_hydrogens
+  print("  exercise_probe_dots_ccd_ligand_and_dropped_residue: OK")
+
+
+def exercise_probe_dots_his_protonation():
+  """H added for the dots: the protonation of each His is chosen. His A, B
+  and C keep the ring H that have a sulfate O; His D gets no HE2, which
+  would clash with the water 2.0 A from its NE2."""
+  import re
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.regression.tst_reduce_switch import his_water_str
+  from iotbx import pdb
+  hierarchy = pdb.input(source_info=None,
+    lines=his_water_str()).construct_hierarchy()
+  dots = make_probe_dots(hierarchy)
+  ring_h = sorted(set(re.findall(r"\{ (HD1|HE2) HIS +1 +([A-D])\}", dots)))
+  assert ring_h == [("HD1", "A"), ("HD1", "C"), ("HE2", "B"), ("HE2", "C")], \
+    ring_h
+  print("  exercise_probe_dots_his_protonation: OK")
+
+
 def exercise_run_with_ligand_cif():
   """cif= restraints reach the probe dots, so the ligand is not omitted."""
   import tempfile, shutil
@@ -1482,6 +1540,9 @@ def run():
   exercise_ribbon_rendering()
   exercise_ribbon_in_kinemage()
   exercise_probe_dots_unrestrained_ligand()
+  exercise_probe_dots_ccd_ligand()
+  exercise_probe_dots_ccd_ligand_and_dropped_residue()
+  exercise_probe_dots_his_protonation()
   exercise_run_with_ligand_cif()
   exercise_run_missing_file()
   exercise_run_vdw_dots()

@@ -2187,7 +2187,7 @@ class find_segment:
   def get_used_residues_list(self,end_buffer=1):
     """Just return a list of used residues in this find_segment object"""
     used_residues=[]
-    if hasattr(self,'segment_dict'):
+    if hasattr(self,'segment_start_end_dict'):
       for i in self.segment_start_end_dict.keys():
         for j in range(
              i+end_buffer,self.segment_start_end_dict[i]+1-end_buffer):

@@ -498,6 +498,9 @@ def _SymmetryCopyBonds(originals, copies, neighborLists, crossBonds, unitCell):
         originalBonds.append((p, c))
   return copyNeighbors, originalBonds
 
+# the public name (mmtbx.programs.probe2 takes symmetry copies as targets)
+SymmetryCopyBonds = _SymmetryCopyBonds
+
 # vertices visited by the cut searches of one count: ~1 s of Python
 _CLIQUE_WORK_MAX_STEPS = 5000000
 # _CliqueSearchWork() gave up: its cut searches alone passed _CLIQUE_WORK_MAX_STEPS
@@ -828,10 +831,30 @@ class Optimizer(object):
 
     # Find the single-hydrogen rotators.
     # Dorothee provided this faster approach that uses the riding_h_manager.
+    # Not the H of an atom covalently bonded to a symmetry mate (the N of a
+    # peptide closed across symmetry): the parameterization does not see the
+    # mate, the H is no rotator and keeps the position placement gave it.
+    from cctbx.geometry_restraints.linking_class import linking_class
+    metalOriginID = linking_class()['metal coordination']
+    bondedToMate = set()
+    if asuProxies.size() > 0:
+      asuMappings = model.get_restraints_manager().geometry.pair_proxies(
+        ).bond_proxies.asu_mappings()
+      unitCell = model.crystal_symmetry().unit_cell()
+      sitesFrac = unitCell.fractionalize(model.get_sites_cart())
+      for bp in asuProxies:
+        if bp.origin_id == metalOriginID: continue
+        rt = asuMappings.get_rt_mx_ji(pair = bp)
+        if rt.is_unit_mx(): continue
+        # an atom on a special position is its own mate: an ordinary bond
+        siteFrac = sitesFrac[bp.j_seq]
+        if unitCell.distance(siteFrac, rt * siteFrac) < 0.5: continue
+        bondedToMate.add(bp.i_seq)
+        bondedToMate.add(bp.j_seq)
     rotatableHydrogens = flex.size_t()
     for p in h_parameterization:
       if p is not None:
-        if p.htype  == 'alg1b':
+        if p.htype  == 'alg1b' and p.a0 not in bondedToMate:
           rotatableHydrogens.append(p.ih)
 
     self._infoString += _ReportTiming(self._verbosity, "select rotatable hydrogens")
@@ -922,12 +945,13 @@ class Optimizer(object):
 
     ################################################################################
     # Release what only the search used: the OptimizerC with its dot cache, the Movers
-    # (and the dictionaries and lists keyed by them), the interaction graph, the
-    # excluded atoms, the dot scorer and the spatial query. The getters return the
-    # strings and lists filled in above. Kept, they stay alive while the caller
-    # finalizes and writes the model (4wsc: ~400 MB).
+    # (and the dictionaries and lists keyed by them), the metals carried across passes,
+    # the interaction graph, the excluded atoms, the dot scorer and the spatial query.
+    # The getters return the strings and lists filled in above. Kept, they stay alive
+    # while the caller finalizes and writes the model (4wsc: ~400 MB).
     self._optimizerOf = {}
     self._movers = []
+    self._blankHydrogenMetals = {}
     self._envMovers = set()
     self._envISeqs = set()
     self._moverInfo = {}
@@ -960,6 +984,8 @@ class Optimizer(object):
 
     # Clear the Movers list for each model.  _PlaceMovers() makes a new one for each alternate.
     self._movers = []
+    # i_seq: the metals the passes so far gave the rotator of a Hydrogen without altloc.
+    self._blankHydrogenMetals = {}
     self._copyPassNotes = []
     # i_seq: (atom, [(alt, deleted)]) for the H of each pass; _deleteMes is reset per pass.
     passDeletions = {}
@@ -2684,6 +2710,9 @@ class Optimizer(object):
         kind = 'HisFlip'
       stateSet = False
       try:
+        hisMetals = []
+        if place is not None:
+          hisMetals = self._HisMetals(a)
         for b in inQuery:
           self._spatialQuery.remove(b)
         try:
@@ -2691,7 +2720,8 @@ class Optimizer(object):
             m = Movers.MoverAmideFlip(a, "CA", passNeighborLists, self._nonFlipPreference)
           else:
             m = Movers.MoverHisFlip(a, passNeighborLists, self._extraAtomInfo,
-              self._nonFlipPreference)
+              self._nonFlipPreference, nearbyMetals = hisMetals,
+              preferenceMagnitude = self._preferenceMagnitude)
         finally:
           for b in inQuery:
             self._spatialQuery.add(b)
@@ -2809,6 +2839,58 @@ class Optimizer(object):
 
   ##################################################################################
   # Placement
+
+  def _HisMetals(self, ne2):
+    """The metals of this pass that a ring H of a His Mover built on ne2 can come
+    within Movers.MetalRepulsionDistance of (in every state the ring H lie within
+    3.3 A of NE2), symmetry copies included, none below minOccupancy.
+    :return: list of atoms.
+    """
+    metals = []
+    reach = Movers.MetalRepulsionDistance + 3.3
+    for n in self._spatialQuery.neighbors(ne2.xyz, 0.0, reach):
+      if (n.element.strip().upper() in reduce_hydrogen.METAL_ELEMENTS and
+          n.occ >= self._minOccupancy):
+        metals.append(n)
+    return metals
+
+  def _RingNitrogenIon(self, nitro, nitroPos):
+    """The positive ion, none below minOccupancy, at the ionic-bond distance
+    from a His ring Nitrogen at nitroPos (the two van der Waals radii, from
+    0.55 A less to 0.25 A more).
+    :return: the ion, or None.
+    """
+    myRad = self._extraAtomInfo.getMappingFor(nitro).vdwRadius
+    minDist = myRad
+    maxDist = 0.25 + myRad + self._maximumVDWRadius
+    for n in self._spatialQuery.neighbors(nitroPos, minDist, maxDist):
+      if n.element_is_positive_ion() and n.occ >= self._minOccupancy:
+        dist = (Helpers.rvec3(nitroPos) - Helpers.rvec3(n.xyz)).length()
+        expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
+        self._infoString += _VerboseCheck(self._verbosity, 5,'Checking His ring N at '+str(nitroPos)+
+          ' against '+n.name.strip()+' at '+str(n.xyz)+' dist = '+str(dist)+', expected = '+
+          str(expected)+'; N rad = '+str(myRad)+', '+n.name.strip()+' rad = '+
+          str(self._extraAtomInfo.getMappingFor(n).vdwRadius)+'\n')
+        if dist >= (expected - 0.55) and dist <= (expected + 0.25):
+          return n
+    return None
+
+  def _LockRingNitrogen(self, nitro, nitroPos, hydro, resNameAndID, deleteAtoms):
+    """The ion lock-down of one His ring Nitrogen: with an ion bound to it at
+    nitroPos (_RingNitrogenIon()), the Nitrogen becomes an acceptor and its
+    Hydrogen hydro goes into deleteAtoms.
+    :return: the ion, or None.
+    """
+    n = self._RingNitrogenIon(nitro, nitroPos)
+    if n is not None:
+      self._infoString += _VerboseCheck(self._verbosity, 1,'Not adding Hydrogen to '+
+        resNameAndID+nitro.name+' and marking as an acceptor '+
+        '(ionic bond to '+n.name.strip()+')\n')
+      extra = self._extraAtomInfo.getMappingFor(nitro)
+      extra.isAcceptor = True
+      self._extraAtomInfo.setMappingFor(nitro, extra)
+      deleteAtoms.append(hydro)
+    return n
 
   def _PlaceMovers(self, atoms, rotatableHydrogenIDs, bondedNeighborLists, hParameters,
                     addFlipMovers, alt):
@@ -2998,13 +3080,16 @@ class Optimizer(object):
       # @todo Is there a more general way than looking for specific names?
       elif aName == 'NE2' and resName == 'HIS':
         hisNE2 = a    # a is reused below
+        hist = None
         try:
           # Get a potential Mover and test both of its Nitrogens in the original and flipped
           # locations.  If one or both of them are near enough to be ionically bound to an
           # ion, then we remove the Hydrogen(s) and lock the Histidine at that orientation
           # rather than inserting the Mover into the list of those to be optimized.
           # @todo Consider checking both configurations to see if either one has two bonds.
-          hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference)
+          hisMetals = self._HisMetals(a)
+          hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference,
+            nearbyMetals = hisMetals, preferenceMagnitude = self._preferenceMagnitude)
 
           # Find the four positions to check for Nitrogen ionic bonds
           # The two atoms are NE2 (0th atom with its Hydrogen at atom 1) and
@@ -3020,32 +3105,19 @@ class Optimizer(object):
           # See if any are close enough to a positive ion to be ionically bonded.
           # If any are, record whether it is the original or
           # the flipped configuration.  Check the original configuration first.
-          # Check out to the furthest distance of any atom's VdW radius.
-          myRad = self._extraAtomInfo.getMappingFor(a).vdwRadius
-          minDist = myRad
-          maxDist = 0.25 + myRad + self._maximumVDWRadius
           bondedConfig = None
           bondedIon = None
           for i,pos in enumerate([ne2Orig, nd1Orig, ne2Flip, nd1Flip]):
-            neighbors = self._spatialQuery.neighbors(pos, minDist, maxDist)
-            for n in neighbors:
-              if n.element_is_positive_ion():
-                dist = (Helpers.rvec3(pos) - Helpers.rvec3(n.xyz)).length()
-                expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
-                self._infoString += _VerboseCheck(self._verbosity, 5,'Checking Histidine '+str(i)+' against '+n.name.strip()+' at '+str(n.xyz)+' from '+str(pos)+
-                  ' dist = '+str(dist)+', expected = '+str(expected)+'; N rad = '+str(myRad)+
-                  ', '+n.name.strip()+' rad = '+str(self._extraAtomInfo.getMappingFor(n).vdwRadius)+'\n')
-                if dist >= (expected - 0.55) and dist <= (expected + 0.25):
-                  # The first two elements in the enumeration come from Histidine configuration 0
-                  # and the second two from configuration flippedConfig, so we figure out which one we
-                  # should be in.
-                  bondedConfig = (i // 2) * flippedConfig
-                  bondedIon = n
-                  bondedPos = i
-                  bondedDist = dist
-                  self._infoString += _VerboseCheck(self._verbosity, 5,'Found ionic bond in coarse configuration '+str(bondedConfig)+'\n')
-                  break
-            if bondedConfig is not None:
+            n = self._RingNitrogenIon(a, pos)
+            if n is not None:
+              # The first two elements in the enumeration come from Histidine configuration 0
+              # and the second two from configuration flippedConfig, so we figure out which one we
+              # should be in.
+              bondedConfig = (i // 2) * flippedConfig
+              bondedIon = n
+              bondedPos = i
+              bondedDist = (Helpers.rvec3(pos) - Helpers.rvec3(n.xyz)).length()
+              self._infoString += _VerboseCheck(self._verbosity, 5,'Found ionic bond in coarse configuration '+str(bondedConfig)+'\n')
               # We want the first configuration that is found, so we don't flip if we don't need to.
               break
 
@@ -3085,29 +3157,10 @@ class Optimizer(object):
             # NOTE that we must check the position of the atom in its coarse configuration rather
             # than its FixUp configuration because that is the location that we use to determine if
             # we have an ionic bond.
-            def _modifyIfNeeded(nitro, coarseNitroPos, hydro):
-              # Helper function to check and change things for one of the Nitrogens.
-              result = ""
-              myRad = self._extraAtomInfo.getMappingFor(nitro).vdwRadius
-              minDist = myRad
-              maxDist = 0.25 + myRad + self._maximumVDWRadius
-              neighbors = self._spatialQuery.neighbors(coarseNitroPos, minDist, maxDist)
-              for n in neighbors:
-                if n.element_is_positive_ion():
-                  dist = (Helpers.rvec3(coarseNitroPos) - Helpers.rvec3(n.xyz)).length()
-                  expected = myRad + self._extraAtomInfo.getMappingFor(n).vdwRadius
-                  if dist >= (expected - 0.55) and dist <= (expected + 0.25):
-                    result += _VerboseCheck(self._verbosity, 1,'Not adding Hydrogen to '+resNameAndID+nitro.name+' and marking as an acceptor '+
-                      '(ionic bond to '+n.name.strip()+')\n')
-                    extra = self._extraAtomInfo.getMappingFor(nitro)
-                    extra.isAcceptor = True
-                    self._extraAtomInfo.setMappingFor(nitro, extra)
-                    deleteAtoms.append(hydro)
-                    break
-              return result
-
-            self._infoString += _modifyIfNeeded(fixUp.atoms[0], coarsePositions[0], fixUp.atoms[1])
-            self._infoString += _modifyIfNeeded(fixUp.atoms[4], coarsePositions[4], fixUp.atoms[5])
+            self._LockRingNitrogen(fixUp.atoms[0], coarsePositions[0], fixUp.atoms[1],
+              resNameAndID, deleteAtoms)
+            self._LockRingNitrogen(fixUp.atoms[4], coarsePositions[4], fixUp.atoms[5],
+              resNameAndID, deleteAtoms)
 
             self._infoString += _VerboseCheck(self._verbosity, 1,"Set MoverHisFlip on "+resNameAndID+" to state "+str(bondedConfig)+"\n")
             # 'a' was reused by the loop above
@@ -3120,7 +3173,7 @@ class Optimizer(object):
             # Flipping the ring could break that bond, so do not add a flip Mover.
             # Hydrogen placement puts a Hydrogen on both ring Nitrogens, so remove
             # the one on each bonded Nitrogen and mark that Nitrogen as an acceptor
-            # (as the ion lock-down does in _modifyIfNeeded); otherwise the Hydrogen
+            # (as the ion lock-down does in _LockRingNitrogen); otherwise the Hydrogen
             # is left dangling on an atom that is already bonded to its partner.
             self._infoString += _VerboseCheck(self._verbosity, 1,"Did not add MoverHisFlip to "+resNameAndID+
               " (bond outside standard ring connectivity)\n")
@@ -3150,7 +3203,8 @@ class Optimizer(object):
               else:
                 enabledFlips = 1
               hist = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo, self._nonFlipPreference,
-                enabledFlips, s.fixedUp)
+                enabledFlips, s.fixedUp, nearbyMetals = hisMetals,
+                preferenceMagnitude = self._preferenceMagnitude)
               self._movers.append(hist)
               hisStateAcceptors.update(_HisAcceptorsInAnyState(hist))
               self._infoString += _VerboseCheck(self._verbosity, 1,"Added MoverHisPlace "+str(len(self._movers))+" to "+resNameAndID+"\n")
@@ -3167,7 +3221,8 @@ class Optimizer(object):
           elif self._chooseHis:
             # Flips off: the unflipped states only (HD1, HE2 or both), no fix-up.
             place = Movers.MoverHisFlip(a, bondedNeighborLists, self._extraAtomInfo,
-              self._nonFlipPreference, 1)
+              self._nonFlipPreference, 1, nearbyMetals = hisMetals,
+              preferenceMagnitude = self._preferenceMagnitude)
             self._movers.append(place)
             hisStateAcceptors.update(_HisAcceptorsInAnyState(place))
             self._infoString += _VerboseCheck(self._verbosity, 1,"Added MoverHisPlace "+str(len(self._movers))+" to "+resNameAndID+"\n")
@@ -3175,7 +3230,34 @@ class Optimizer(object):
             self._flipCandidates.append((alt, a, place, ionOnlyFlipped))
         except Exception as e:
           self._infoString += _VerboseCheck(self._verbosity, 0,"Did not add MoverHisFlip to "+resNameAndID+": "+str(e)+"\n")
-          if self._reconcileHisCharges:
+          # No Mover could be built (a ring atom in a link, say): the ion lock-down still
+          # removes the Hydrogen of a ring Nitrogen bound to an ion, in the modelled
+          # orientation, if the other ring Nitrogen keeps an H, is bound to an ion of
+          # its own or has a bond outside the ring (a crosslink); otherwise the His
+          # keeps its one ring H.
+          lockedIon = None
+          if hist is None:
+            letter, partial, ring = _HisRing(hisNE2, bondedNeighborLists)
+            if 'ND1' in ring:
+              ions = {}
+              for n in ('NE2', 'ND1'):
+                ions[n] = self._RingNitrogenIon(ring[n], ring[n].xyz)
+              for n, h, other, otherH in (('NE2', 'HE2', 'ND1', 'HD1'),
+                                          ('ND1', 'HD1', 'NE2', 'HE2')):
+                if ions[n] is None or h not in ring:
+                  continue
+                heavy = [x for x in bondedNeighborLists[ring[other]]
+                  if not x.element_is_hydrogen()]
+                if otherH in ring or ions[other] is not None or len(heavy) > 2:
+                  lockedIon = self._LockRingNitrogen(ring[n], ring[n].xyz, ring[h],
+                    resNameAndID, deleteAtoms)
+                else:
+                  self._infoString += _VerboseCheck(self._verbosity, 1,'Keeping Hydrogen on '+
+                    resNameAndID+ring[n].name+' (ionic bond to '+ions[n].name.strip()+
+                    '): its one ring H\n')
+          if lockedIon is not None:
+            self._hisNoMover[(alt, hisNE2.i_seq)] = 'ion lock (' + lockedIon.name.strip() + ')'
+          elif self._reconcileHisCharges:
             why = 'failed: ' + str(e)
             try:
               nd1 = [x for x in hisNE2.parent().atoms() if x.name.strip() == 'ND1'] or \
@@ -3262,6 +3344,13 @@ class Optimizer(object):
           # O-H & N-H bond len == 1.0, S-H bond len == 1.3
           XHbondlen = Movers.NominalXHBondLength(neighbor)
           candidates = []
+          # Metals in the search above (4 A from the neighbor) that the Hydrogen can
+          # come within Movers.MetalRepulsionDistance of on its bond
+          # (MetalFloorDistance is shorter); symmetry copies included, none below
+          # minOccupancy (the scoring leaves those out). The rotator keeps its
+          # Hydrogen off them.
+          nearbyMetals = []
+          xhLength = (Helpers.rvec3(a.xyz) - Helpers.rvec3(neighbor.xyz)).length()
           for n in nearby:
             # We don't count bonded atoms.
             if not n in bonded:
@@ -3270,6 +3359,10 @@ class Optimizer(object):
               d = (Helpers.rvec3(neighbor.xyz) - Helpers.rvec3(n.xyz)).length()
               if d <= XHbondlen + self._extraAtomInfo.getMappingFor(n).vdwRadius + polarHydrogenRadius:
                 candidates.append(n)
+              nElement = n.element.strip().upper()
+              if (nElement in reduce_hydrogen.METAL_ELEMENTS and n.occ >= self._minOccupancy and
+                  d <= Movers.MetalRepulsionDistance + xhLength):
+                nearbyMetals.append(n)
 
           # See if each candidate atom is a potential acceptor or a flip partner from
           # Histidine or NH2 flips (which may be moved into that atom's position during a flip).
@@ -3289,10 +3382,23 @@ class Optimizer(object):
             if acceptor or flipPartner:
               potentialAcceptors.append(c)
 
+          # A Hydrogen without altloc keeps the pose of the last pass that owns its
+          # residue (the last pass, for a residue without altlocs), which does not
+          # hold the metals of the other altlocs; it also avoids the metals that the
+          # earlier passes of this model gave it.
+          if a.parent().altloc.strip() == '':
+            sites = set(tuple(m.xyz) for m in nearbyMetals)
+            for m in self._blankHydrogenMetals.get(a.i_seq, []):
+              if tuple(m.xyz) not in sites:
+                sites.add(tuple(m.xyz))
+                nearbyMetals.append(m)
+            self._blankHydrogenMetals[a.i_seq] = nearbyMetals
+
           oldXYZ = a.xyz
           self._movers.append(Movers.MoverSingleHydrogenRotator(a, bondedNeighborLists, self._extraAtomInfo,
                                                                 hParameters, potentialAcceptors,
-                                                                potentialTouches))
+                                                                potentialTouches, nearbyMetals = nearbyMetals,
+                                                                preferenceMagnitude = self._preferenceMagnitude))
           # The constructor turned the Hydrogen to its starting orientation; move its
           # spatial-query entry along with it.
           newXYZ = a.xyz

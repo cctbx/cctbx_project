@@ -267,6 +267,83 @@ def exercise_undowser_json(probe_params):
   assert uz_dict['summary_results']["   1"]["num_outliers"] == 7, "tst_undowser2 json summary output total number of water clashes changed, now: "+str(uz_dict['summary_results']["   1"]["num_outliers"])
   assert uz_dict['summary_results']["   1"]["num_waters"] == 7, "tst_undowser2 json summary output total number of waters changed"
 
+def exercise_ccd_ligand():
+  # TPT is known only from the CCD: probe2 needs the dictionary reduce2 generates,
+  # with H added here or kept (it stopped with "Found Hydrogen with no neigbors")
+  from mmtbx.regression import tst_clashscore2_ccd_ligand as ccd
+  if not ccd.available(): return
+  import iotbx.phil
+  from mmtbx.probe import Helpers
+  # the probe scope, as the program passes it: adding H reads it
+  probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  for keep_hydrogens in (False, True):
+    dm = DataManager()
+    dm.process_model_str("tpt", ccd.pdb_str)
+    uz = undowser2.undowserlyze(probe_params, dm, keep_hydrogens=keep_hydrogens)
+    contacts = [(r.resname.strip(), wc.trg_resname.strip(), wc.trg_atom.strip())
+      for r in uz.results for wc in r.contacts]
+    assert contacts == [("HOH", "TPT", "H14")], (keep_hydrogens, contacts)
+  # FCO: the CCD reader's message is not in the JSON on stdout
+  from mmtbx.programs import undowser2 as program
+  result = ccd.program_output(program.Program, "keep_hydrogens=True", "json=True")
+  if result is not None:
+    assert json.loads(result[0])["summary_results"][""]["num_waters"] == 1
+    assert "Could not read CCD entry FCO" in result[1], result[1]
+
+def exercise_his_protonation():
+  """H added for the water clashes: the protonation of each His is chosen
+  (the model that probe2 gets). The water 2.0 A from NE2 of His D clashes
+  with that N."""
+  from mmtbx.regression import tst_reduce_switch as trs
+  import iotbx.phil
+  from mmtbx.probe import Helpers
+  probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  s = trs.his_water_str()
+  dm = DataManager()
+  dm.process_model_str("his", s)
+  seen = []
+  manager = undowser2.probe_undowser_manager
+  run_probe = manager.run_probe_undowser
+  def record(self, data_manager, hydrogenated_model, **kw):
+    seen.append(trs._ring_h_and_heavy_shift(hydrogenated_model,
+      trs.model_from_str(s)))
+    return run_probe(self, data_manager, hydrogenated_model, **kw)
+  manager.run_probe_undowser = record
+  try:
+    uz = undowser2.undowserlyze(probe_params, dm, keep_hydrogens=False)
+  finally:
+    manager.run_probe_undowser = run_probe
+  assert len(seen) == 1, seen
+  ring_h, shift = seen[0]
+  assert ring_h == {"A": "HD1", "B": "HE2", "C": "HD1+HE2", "D": "HD1"}, ring_h
+  assert shift < 1.e-3, shift
+  contacts = [(wc.trg_chain, wc.trg_resname, wc.trg_atom.strip())
+    for r in uz.results for wc in r.contacts]
+  assert contacts == [("D", "HIS", "NE2")], contacts
+
+def exercise_his_at_metal():
+  """H added for the water clashes: a His ring at a metal stays as in the
+  input. With the ring of his_zn_str() flipped to put an N on the Zn, the
+  water 2.8 A out from the input NE2 would clash with HE1."""
+  from mmtbx.regression import tst_reduce_switch as trs
+  import iotbx.phil
+  from mmtbx.probe import Helpers
+  from scitbx import matrix
+  probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  xyz = dict((n, matrix.col(x)) for n, x in trs._his_atoms)
+  cen = sum([xyz[n] for n in ("CG", "ND1", "CD2", "CE1", "NE2")],
+    matrix.col((0, 0, 0))) / 5
+  p = xyz["NE2"] + 2.8 * (xyz["NE2"] - cen).normalize()
+  water = "HETATM  900  O   HOH A 301    %8.3f%8.3f%8.3f  1.00 10.00           O"
+  dm = DataManager()
+  dm.process_model_str("his_zn", trs.his_zn_str().replace("END\n",
+    water % tuple(p) + "\nEND\n"))
+  uz = undowser2.undowserlyze(probe_params, dm, keep_hydrogens=False)
+  assert uz.water_count == 1, uz.water_count
+  contacts = [(wc.trg_resname, wc.trg_atom.strip(), wc.mingap)
+    for r in uz.results for wc in r.contacts]
+  assert contacts == [], contacts
+
 if (__name__ == "__main__"):
   if (not libtbx.env.has_module(name="probe")):
     print("Skipping exercise_undowser(): probe not configured")
@@ -279,4 +356,7 @@ if (__name__ == "__main__"):
     t0 = time.time()
     exercise_undowser(probe_params)
     exercise_undowser_json(probe_params)
+    exercise_ccd_ligand()
+    exercise_his_protonation()
+    exercise_his_at_metal()
     print("OK. Time: %8.3f"%(time.time()-t0))

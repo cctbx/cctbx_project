@@ -360,6 +360,7 @@ def exercise_atom():
   else: raise Exception_expected
   #
   atoms = pdb.hierarchy.af_shared_atom()
+  assert hasattr(atoms, "__iter__")
   atoms.reset_serial()
   atoms.reset_i_seq()
   atoms.reset_tmp()

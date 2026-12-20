@@ -3691,6 +3691,8 @@ class build_all_chain_proxies(linking_mixins):
         restraints_loading_flags=None,
                 ):
     self._cif = cif_output_holder()
+    # MARKED_FOR_DELETION_OLEG
+    # Reason: sub-optimal place to store this kind of information.
     # Proposal: use origin id in proxies.
     self.pdb_link_records = {}
     # END_MARKED_FOR_DELETION_OLEG

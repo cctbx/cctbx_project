@@ -249,6 +249,33 @@ def any_file(file_name,
 
 
 
+def is_blank_file(file_name):
+  """
+  Tell if a file is empty or holds only ASCII white space.
+
+  Parameters
+  ----------
+  file_name : str
+      Path of the file to check.
+
+  Returns
+  -------
+  bool
+      True if the file holds no other bytes.
+
+  Raises
+  ------
+  OSError
+      If the file cannot be read.
+  """
+  with open(file_name, "rb") as fh:
+    while True:
+      chunk = fh.read(65536)
+      if (len(chunk) == 0):
+        return True
+      if (len(chunk.strip()) != 0):
+        return False
+
 class any_file_input(object):
   """
   Container for file data of any supported type.  Usually obtained via the
@@ -312,7 +339,8 @@ class any_file_input(object):
             # XXX we need to be a little careful about what extensions we
             # do this for - they are not necessarily all unambiguous!
             if ((raise_sorry_if_not_expected_format) and
-                (file_ext in [".pdb",".mtz",".cif",".sca",".xml",".phil"])):
+                (file_ext in [".pdb",".mtz",".cif",".mmcif",".sca",".xml",
+                             ".phil"])):
               raise Sorry("File format error:\n" + str(e))
             self._errors[file_type] = str(e)
             self._file_type = None
@@ -428,15 +456,16 @@ class any_file_input(object):
           else:
             pdb_inp = iotbx.cif.reader(file_path=self.file_name,
               strict=False)
-            # mmCIF atom table and no restraints: a model that did not parse
+            # mmCIF atom names and no restraints: a model that did not parse
             from iotbx.file_io.detection import _cif_model_datatypes
             cif_model = pdb_inp.model()
-            has_atom_table = False
+            has_atom_id = False
             for block in cif_model.values():
               for key in block.keys():
-                if key.lower().startswith("_atom_site."):
-                  has_atom_table = True
-            if (has_atom_table and
+                if key.lower() in ["_atom_site.label_atom_id",
+                                   "_atom_site.auth_atom_id"]:
+                  has_atom_id = True
+            if (has_atom_id and
                 "restraint" not in _cif_model_datatypes(cif_model)):
               raise Sorry("%s: %s" % (self.file_name, e)) from None
             self._file_type = "cif"
@@ -477,6 +506,8 @@ class any_file_input(object):
     tmp = []
     for o in self._file_object:
       if(len(o)!=0): tmp.append(o)
+    if (len(tmp) == 0):
+      raise ValueError("No sequence data found in file.")
     self._file_object = tmp
     self._file_type = "seq"
 
@@ -553,6 +584,12 @@ class any_file_input(object):
     self._file_type = "ncs"
 
   def try_all_types(self):
+    # a blank file has no type: several readers accept one (CIF, text)
+    try :
+      if is_blank_file(self.file_name):
+        return
+    except OSError :
+      pass # the readers below fail on a file that cannot be read
     for filetype in self.valid_types :
       if (filetype in self._tried_types) : continue
       read_method = getattr(self, "_try_as_%s" % filetype)

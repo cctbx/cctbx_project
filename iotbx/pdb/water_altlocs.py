@@ -16,13 +16,17 @@ below 1 and a blank altloc:
    labelled, the residue as a whole;
 3. water (unlabelled partial) - an atom of a residue in conformers: the water
    takes the one conformer label the residue does not have at that atom
-   (a water next to OG B of a Ser in A and B becomes A); a residue with
-   three or more labels is reported for manual work.
+   (a water next to OG B of a Ser in A and B becomes A; when it also
+   overlaps an alternate that has this label, it takes the first label
+   free at its site, so two waters that overlap each other and the same
+   OG B become A and C); a residue with three or more labels is reported
+   for manual work.
 Metal ions are never alternates of a water: a water 2.1 A from a partial Mg
 coordinates it. Overlaps of a water with a blank partial atom of anything else (a protein
 atom at 0.5 without labels) are reported, not labelled. The overlap graph of
-1 and 2 is coloured per connected component with the fewest labels (A, B,
-C, ...), ligands first, then by occupancy, keeping labels already present.
+1 and 2, with the waters of 3 as nodes, is coloured per connected component
+with the fewest labels (A, B, C, ...): the waters of 3 first (with their
+label when it is free), then ligands, then by occupancy.
 """
 from __future__ import absolute_import, division, print_function
 from cctbx.eltbx import chemical_elements
@@ -84,7 +88,10 @@ def run(hierarchy, crystal_symmetry=None, distance_cutoff=DISTANCE_CUTOFF):
   def node(atom):
     if _is_water(atom): return ("w", atom.i_seq)
     return ("r", atom.parent().memory_id())
-  edges, owner, forced, manual = {}, {}, {}, []
+  # edges: pairs that cannot be present together; forced: per water, the
+  # label it takes from a residue in two conformers; excluded: the labels of
+  # the conformer atoms it overlaps
+  edges, owner, forced, excluded, manual = {}, {}, {}, {}, []
   def report(line):
     if line not in manual: manual.append(line)
   def connect(a, b):
@@ -111,6 +118,7 @@ def run(hierarchy, crystal_symmetry=None, distance_cutoff=DISTANCE_CUTOFF):
         others = [l for l in own if l != x.parent().altloc]
         if len(others) == 1:
           forced.setdefault(w.i_seq, set()).add(others[0])
+          excluded.setdefault(w.i_seq, set()).add(x.parent().altloc)
         else:
           report("%s overlaps %s %s (residue altlocs %s): choose its altloc"
             % (_label(w), x.name.strip(), _label(x), "".join(own)))
@@ -118,13 +126,20 @@ def run(hierarchy, crystal_symmetry=None, distance_cutoff=DISTANCE_CUTOFF):
         report("%s (occ %.2f) overlaps blank partial %s %s (occ %.2f): label "
           "them" % (_label(w), w.occ, x.name.strip(), _label(x), x.occ))
   labelled = {}
+  # A water with one forced label is a node of the overlap graph with that
+  # label preferred: alone it takes it; two such waters that also overlap
+  # each other cannot both have it (below).
+  preferred = {}
   for i, letters in sorted(forced.items()):
     if len(letters) == 1:
-      atoms[i].parent().altloc = list(letters)[0]
-      labelled[i] = list(letters)[0]
+      n = node(atoms[i])
+      preferred[n] = list(letters)[0]
+      owner[n] = atoms[i]
+      edges.setdefault(n, set())
     else:
       report("%s would need altlocs %s: choose one" % (
         _label(atoms[i]), "".join(sorted(letters))))
+      excluded.pop(i, None)
   seen = set()
   for start in sorted(edges):
     if start in seen: continue
@@ -136,18 +151,22 @@ def run(hierarchy, crystal_symmetry=None, distance_cutoff=DISTANCE_CUTOFF):
       component.append(n)
       stack.extend(edges[n])
     colour = {}
-    for n in sorted(component, key=lambda n: (n[0] != "r", -owner[n].occ,
-                                              owner[n].i_seq)):
-      if owner[n].parent().altloc.strip():
-        colour[n] = LETTERS.index(owner[n].parent().altloc)
-        continue
+    # The waters with a preferred label first: they are constraints for
+    # the rest.
+    for n in sorted(component, key=lambda n: (
+        n not in preferred, n[0] != "r", -owner[n].occ, owner[n].i_seq)):
       used = set(colour.get(m) for m in edges[n] if m in colour)
+      if n[0] == "w":
+        for letter in excluded.get(n[1], ()):
+          used.add(LETTERS.index(letter))
       c = 0
-      while c in used: c += 1
+      if n in preferred: c = LETTERS.index(preferred[n])
+      if c in used:
+        c = 0
+        while c in used: c += 1
       colour[n] = c
     for n, c in colour.items():
       a = owner[n]
-      if a.parent().altloc.strip(): continue
       a.parent().altloc = LETTERS[c]
       labelled[a.i_seq] = LETTERS[c]
   out = [(_label(atoms[i]), labelled[i]) for i in sorted(labelled)]

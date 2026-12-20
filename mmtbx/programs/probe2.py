@@ -825,6 +825,7 @@ Note:
       self._contactRecords.append(
         (self._build_contact_records(sourceAtoms, targetSet, spatialQuery, phantomsQuery, bondedNeighborLists),
          list(sourceAtoms)))
+      self._contactRecordCopies.append({c.i_seq: c for c in self._symmetryCopyOf})
       return
     db = self._build_contact_records(sourceAtoms, targetSet, spatialQuery, phantomsQuery,
                                      bondedNeighborLists, keep_dots=True)
@@ -889,7 +890,12 @@ Note:
                     (probeExt.ContactDB_TARGET if a in targetSet else 0))
       ch = ag.parent().parent()
       model[i] = code(codes[0], ch.parent().id)
-      chain[i] = code(codes[1], ch.id)
+      copied = self._symmetryCopyOf.get(a)
+      if copied is None:
+        chain[i] = code(codes[1], ch.id)
+      else:
+        # A symmetry copy is in a chain of its own per operator: a mate of chain A is not chain A.
+        chain[i] = code(codes[1], (ch.id, copied[1].as_xyz()))
       group[i] = code(codes[2], ag.memory_id())
       alt[i] = 0 if ag.altloc in ('', ' ') else code(codes[3], ag.altloc)
     by_iseq = {a.i_seq: nbrs for a, nbrs in bondedNeighborLists.items()}
@@ -1849,9 +1855,16 @@ Note:
     '''This is a hack to let another program harness probe2 without having to write a
     new model file for it to read. After initializing probe2, but before calling
     run(), call this function to override the model that it should use.
-    :param processed: When True, restraints were already made with
-    getPdbInterpretationParams() and run() will not process the model again, which
-    lets a caller reuse one interpretation across the models of an ensemble.
+    :param processed: When True, run() uses the restraints that the model has, made with
+    getPdbInterpretationParams(), and does not process the model again (it does when
+    the model has none). With symmetry copies run() makes them again for a model that
+    reports a shift (shift_cart() is not None, also when the shift is zero): such a
+    model may have been processed in a box, and restraints made in a box have no bonds
+    across symmetry. Without symmetry copies processed=True lets a caller reuse one
+    interpretation across the models of an ensemble. With copies
+    (overrideSymmetryCopies()) the restraints have to be made from the coordinates of
+    the MODEL that is given: a bond across symmetry depends on them, so the restraints
+    of one MODEL do not serve another.
     run() can add Phantom Hydrogens to the hierarchy (waters with no explicit H),
     so each run needs its own deep copy.
     '''
@@ -1860,11 +1873,126 @@ Note:
 
 # ------------------------------------------------------------------------------
 
+  def overrideSymmetryCopies(self, symmetryCopies):
+    '''Give run() symmetry copies of atoms near the model, to score contacts with
+    symmetry mates.
+
+    Call before run(). Without this call, or with None, run() does what it does
+    without copies.
+
+    The copies have to be made from the model that is given to probe2, in the frame of
+    its cell, which has to be the cell of its geometry restraints: they have the bonds
+    across symmetry. The cells are compared to round-off (the same space group, lengths
+    within 1e-5 of their value, angles within 0.001 degree). A cell that went through a
+    PDB file is rounded to 0.001 A and can be refused against one that did not
+    (30.00010 A against 30.000 A passes, 30.00045 A does not). A model in a box has the
+    box as that cell, whatever cell it is written with.
+
+    Restraints given as processed (overrideModel(model, processed=True)) must have been
+    made with the model in the cell of the copies: the bonds across symmetry are found
+    when the restraints are made and do not follow a later change of the cell. They
+    must also have been made from this model's coordinates: a bond across symmetry
+    depends on them, so the restraints of one MODEL of an ensemble do not serve
+    another. Both are the caller's duty (a model read with one cell, processed, and
+    given another cell with set_crystal_symmetry() reports no shift). run() makes the
+    restraints again only for a model that reports a shift (shift_cart() is not None,
+    also when it is zero), because such a model may have been processed in a box.
+
+    What the caller gets: a copy has the radius, the donor, acceptor and ion status,
+    the atom class and the water, het, main-chain and side-chain flags of its original,
+    and the alternate-location letter (the rules for letters are those inside a model).
+    It is bonded as its original is, bonds across symmetry included. The copy of a
+    water Oxygen without Hydrogens gets Phantom Hydrogens. A copy blocks dots like any
+    atom, and it is a target wherever its original is one (approaches self, once and
+    both). It is never a source, and it is not counted or selected. Two copies of one
+    atom under two operators are two targets.
+
+    The contacts between atoms of the model can change too, because the model is then
+    seen in its crystal: a copy takes the dots that are nearer to it, and a water of the
+    model can get a Phantom Hydrogen that points at an acceptor of a mate. The
+    approaches surface and count_atoms have no targets: there the copies block dots,
+    the waters of the model can get more Phantom Hydrogens, and count_atoms counts
+    those.
+
+    What the caller does not get: a copy in the output. The kinemage, raw and JSON
+    outputs show a copy with the labels of its original. The contact records
+    (output.contact_records=True) tell a copy from its original, with
+    getContactRecordCopies() and getSymmetryCopyOf(); so do the dots that run()
+    returns, whose target is the copy.
+
+    Parameters
+    ----------
+    symmetryCopies : object or None
+      What mmtbx.hydrogens.reduce_hydrogen.symmetry_copies() returns for the hierarchy
+      of the model that run() works on (the one given to overrideModel()). How far the
+      copies reach is the caller's choice. They may be made before or after the model
+      is processed: run() sets the element and the charge of a copy to those of its
+      original. run() also renumbers the i_seq of the copy atoms, so a caller must not
+      rely on them between calls.
+
+    Raises
+    ------
+    Sorry
+      Not here, in run(): for a model that carries a shift that is not zero
+      (model.shift_cart()), for a hierarchy with several MODELs (in every approach and
+      whatever the selections say), and when the cell of the copies is not the cell of
+      the geometry restraints.
+    '''
+    self._symmetryCopies = symmetryCopies
+
+  def getSymmetryCopyOf(self):
+    '''The symmetry copies of the last run() with their originals.
+
+    Returns
+    -------
+    dict
+      {copy atom: (original atom, rt_mx)}, the copy being the original moved by rt_mx
+      (fractional, in the cell of the copies given to overrideSymmetryCopies()). A
+      Phantom Hydrogen on a copied water maps to the original water Oxygen. Empty
+      without copies.
+    '''
+    return getattr(self, '_symmetryCopyOf', {})
+
+  def getContactRecordCopies(self):
+    '''The symmetry copies of the last run() by the number the contact records use.
+
+    A contact record names its target by i_seq, and this is the map from that number
+    to the copy.
+
+    Returns
+    -------
+    list of dict
+      For each entry of the contact records, in their order: {i_seq: copy atom} of the
+      copies that were there. A target of a record whose i_seq is in it is that copy
+      (see getSymmetryCopyOf()), every other atom of a record is an atom of the model.
+      Without copies every entry is empty; there the Phantom Hydrogens of the MODELs of
+      a run (approach self) can share an i_seq: the sources of an entry tell which one
+      is meant.
+    '''
+    return getattr(self, '_contactRecordCopies', [])
+
+  def _withCopies(self, atomSet):
+    '''atomSet with the copies (and their Phantom Hydrogens) of its atoms: the targets.'''
+    if len(self._symmetryCopyOf) == 0:
+      return atomSet
+    ret = set(atomSet)
+    for c, (o, rt) in self._symmetryCopyOf.items():
+      if o in atomSet:
+        ret.add(c)
+    return ret
+
+# ------------------------------------------------------------------------------
+
   def run(self):
     # String that will be output to the specified file.
     outString = ''
     # Unlike the per-model dot results, contact records accumulate across models.
     self._contactRecords = []
+    # Symmetry copies (see overrideSymmetryCopies()): {copy: (original, rt_mx)} of this
+    # run, and the copies of each entry of the contact records.
+    self._symmetryCopyOf = {}
+    self._contactRecordCopies = []
+    symmetryCopies = getattr(self, '_symmetryCopies', None)
 
     if (self.params.output.add_kinemage_keyword and not self.params.output.count_dots
         and self.params.output.format == 'kinemage'):
@@ -1876,6 +2004,14 @@ Note:
     if not hasattr(self, 'model'):
       # Get our model.
       self.model = self.data_manager.get_model()
+
+    if symmetryCopies is not None:
+      shift = self.model.shift_cart()
+      if shift is not None and max(abs(x) for x in shift) > 0:
+        raise Sorry("probe2 cannot score symmetry copies of a model that carries a shift (shift_cart): "+
+                    "the operators and the bonds across symmetry belong to the frame of the cell.")
+      if self.model.get_hierarchy().models_size() > 1:
+        raise Sorry("probe2 scores symmetry copies for a model with one MODEL.")
 
     ################################################################################
     # Get the bonding information we'll need to exclude our bonded neighbors.
@@ -1889,6 +2025,10 @@ Note:
     # re-processing, which re-reads the monomer library and re-interprets the model.
     alreadyProcessed = ( getattr(self, '_modelAlreadyProcessed', False)
       and (self.model.get_restraints_manager() is not None) )
+    if symmetryCopies is not None and self.model.shift_cart() is not None:
+      # Restraints made while the model was in a box keep their bonds when it is shifted
+      # back: the bonds across symmetry would be missing. Make them here.
+      alreadyProcessed = False
     try:
       if not alreadyProcessed:
         self.model.process(make_restraints=True, pdb_interpretation_params=p,
@@ -1913,9 +2053,38 @@ Note:
       except Exception as e:
         raise Sorry("Could not get bonding information for input file: " + str(e))
 
+    if symmetryCopies is not None:
+      # The cell of the copies must be the one of the restraints, which have the bonds
+      # across symmetry, to round-off: 0.25 A in 30 A already moves a contact with a
+      # mate. (The cell a boxed model is written with is not that cell.)
+      cell = geometry.crystal_symmetry
+      if cell is None or not cell.is_similar_symmetry(symmetryCopies.crystal_symmetry,
+          relative_length_tolerance=1e-5, absolute_angle_tolerance=1e-3):
+        raise Sorry("probe2 was given symmetry copies made for another cell than the cell of the model "+
+                    "and of its restraints.")
+
     ################################################################################
     # Get the bonding information we'll need to exclude our bonded neighbors.
     self._allBondedNeighborLists = Helpers.getBondedNeighborLists(allAtoms, bondProxies, asu)
+
+    ################################################################################
+    # Symmetry copies: i_seq above the model's (the Phantom Hydrogens follow them), and
+    # the bonds across symmetry with their operator (j moved by rt_mx_ji is bonded to i),
+    # as mmtbx.reduce.Optimizers.Optimizer has them.
+    copyMaxISeq = None
+    crossBonds = []
+    if symmetryCopies is not None:
+      copyMaxISeq = Helpers.getMaxISeq(self.model)
+      for mi in sorted(symmetryCopies.models):
+        for c, o, rt in symmetryCopies.models[mi]:
+          copyMaxISeq += 1
+          probeExt.set_atom_i_seq(c, copyMaxISeq)
+      if asu is not None and asu.size() > 0:
+        asuMappings = geometry.pair_proxies().bond_proxies.asu_mappings()
+        for bp in asu:
+          rt = asuMappings.get_rt_mx_ji(pair = bp)
+          if not rt.is_unit_mx():
+            crossBonds.append((bp.i_seq, bp.j_seq, rt))
 
     ################################################################################
     # Get the extra atom information needed to score all of the atoms in the model.
@@ -2112,6 +2281,39 @@ Note:
         selectedAtomsIncludingKept = all_selected_atoms
 
       ################################################################################
+      # Symmetry copies of the atoms that are there: extra atom info, atom class and flags
+      # of their originals, bonded neighbors, into the spatial query. They are in no
+      # source or target set: _withCopies() adds them to the targets.
+      passCopies = []
+      if symmetryCopies is not None:
+        originals = {a.i_seq: a for a in selectedAtomsIncludingKept}
+        for mi in sorted(symmetryCopies.models):
+          for c, o, rt in symmetryCopies.models[mi]:
+            if o.i_seq in originals:
+              passCopies.append((c, o, rt))
+      if len(passCopies) > 0:
+        from mmtbx.reduce.Optimizers import SymmetryCopyBonds
+        for c, o, rt in passCopies:
+          self._symmetryCopyOf[c] = (o, rt)
+          # a copy made before the processing has the element and charge as read
+          c.set_element(o.element)
+          c.set_charge(o.charge)
+          self._extraAtomInfo.setMappingFor(c, probeExt.ExtraAtomInfo(self._extraAtomInfo.getMappingFor(o)))
+          self._atomClasses[c] = self._atomClasses[o]
+          self._inWater[c] = self._inWater[o]
+          self._inHet[c] = self._inHet[o]
+          self._inMainChain[c] = self._inMainChain[o]
+          self._inSideChain[c] = self._inSideChain[o]
+        copyNeighbors, crossNeighbors = SymmetryCopyBonds(originals, passCopies, bondedNeighborLists,
+          crossBonds, symmetryCopies.crystal_symmetry.unit_cell())
+        bondedNeighborLists.update(copyNeighbors)
+        for a, b in crossNeighbors:
+          if b not in bondedNeighborLists[a]:
+            bondedNeighborLists[a].append(b)
+        for c, o, rt in passCopies:
+          self._spatialQuery.add(c)
+
+      ################################################################################
       # Add Phantom hydrogens to waters and mark
       # the water oxygens as not being donors in atoms that are in the source or target selection.
       # Also clear the donor status of all N, O, S atoms because we have explicit hydrogen donors.
@@ -2136,6 +2338,8 @@ Note:
       # Check all selected atoms to see if we need to add Phantom Hydrogens to them.
       # Don't add Phantom Hydrogens to atoms that are not selected, even if they are kept.
       maxISeq = Helpers.getMaxISeq(self.model)
+      if copyMaxISeq is not None:
+        maxISeq = copyMaxISeq
       for a in all_selected_atoms:
 
         # Ignore Hydrogens whose parameters are out of bounds.
@@ -2231,9 +2435,36 @@ Note:
                   p.name, alt, resName, chainID, resID, iCode,
                   p.xyz[0], p.xyz[1], p.xyz[2])
 
+      # Phantom Hydrogens on the copies of waters, as on the waters of the model: on the copy
+      # of a selected water Oxygen that has no Hydrogens. They are copies too (targets only).
+      if len(passCopies) > 0:
+        selectedSet = set(all_selected_atoms)
+        for c, o, rt in passCopies:
+          if (o in selectedSet and self._inWater[o] and o.element == 'O' and
+              len(bondedNeighborLists[o]) == 0):
+            newPhantoms = Helpers.getPhantomHydrogensFor(maxISeq, c, self._spatialQuery, self._extraAtomInfo,
+                            0.0, True, adjustedHydrogenRadius, placedHydrogenDistance)
+            maxISeq += len(newPhantoms)
+            for p in newPhantoms:
+              phantomHydrogens.append(p)
+              self._spatialQuery.add(p)
+              self._extraAtomInfo.setMappingFor(p, probeExt.ExtraAtomInfo(adjustedHydrogenRadius, False, True, True))
+              self._atomClasses[p] = self._atomClasses[c]
+              self._inWater[p] = self._inWater[c]
+              self._inMainChain[p] = self._inMainChain[c]
+              self._inSideChain[p] = self._inSideChain[c]
+              self._inHet[p] = self._inHet[c]
+              bondedNeighborLists[p] = [c]
+              self._symmetryCopyOf[p] = (o, rt)
+
       # Fix up the donor status for all of the atoms now that we've added the final explicit
       # Phantom Hydrogens.
       Helpers.fixupExplicitDonors(selectedAtomsIncludingKept, bondedNeighborLists, self._extraAtomInfo)
+      # The copies take the final extra atom info of their originals, and the final atom
+      # class: a water Hydrogen may have been set to 'ignore' above.
+      for c, o, rt in passCopies:
+        self._extraAtomInfo.setMappingFor(c, probeExt.ExtraAtomInfo(self._extraAtomInfo.getMappingFor(o)))
+        self._atomClasses[c] = self._atomClasses[o]
 
       ################################################################################
       # Add ionic bonds to the bonded-neighbor list so that we won't count interactions
@@ -2241,6 +2472,10 @@ Note:
       # Histidine rings around Cu or Zn).  Do this after we've added the Phantom Hydrogens
       # so that we don't see ionic bonds in the Phantom-Hydrogen addition code checks.
       Helpers.addIonicBonds(bondedNeighborLists, selectedAtomsIncludingKept, self._spatialQuery, self._extraAtomInfo)
+      # The same from the ions among the copies (to atoms of the model and to other copies).
+      if len(passCopies) > 0:
+        Helpers.addIonicBonds(bondedNeighborLists, [c for c, o, rt in passCopies], self._spatialQuery,
+          self._extraAtomInfo)
 
       # Make a query structure to return the Phantom Hydrogens (if there are any)
       self._phantomHydrogensSpatialQuery = Helpers.createSpatialQuery(phantomHydrogens, self.params.probe)
@@ -2408,7 +2643,7 @@ Note:
         make_sub_header('Find self-intersection dots', out=self.logger)
 
         # Generate dots for the source atom set against itself.
-        self._generate_interaction_dots(self._source_atoms_sorted, source_atoms,
+        self._generate_interaction_dots(self._source_atoms_sorted, self._withCopies(source_atoms),
           self._spatialQuery, self._phantomHydrogensSpatialQuery, bondedNeighborLists)
 
         # Generate our report
@@ -2419,7 +2654,7 @@ Note:
         make_sub_header('Find single-direction intersection dots', out=self.logger)
 
         # Generate dots for the source atom set against the target atom set.
-        self._generate_interaction_dots(self._source_atoms_sorted, target_atoms,
+        self._generate_interaction_dots(self._source_atoms_sorted, self._withCopies(target_atoms),
           self._spatialQuery, self._phantomHydrogensSpatialQuery, bondedNeighborLists)
 
         # Generate our report
@@ -2449,7 +2684,7 @@ Note:
         # =================== First direction ========================
 
         # Generate dots for the source atom set against the target atom set.
-        self._generate_interaction_dots(self._source_atoms_sorted, target_atoms,
+        self._generate_interaction_dots(self._source_atoms_sorted, self._withCopies(target_atoms),
           self._spatialQuery, self._phantomHydrogensSpatialQuery, bondedNeighborLists)
 
         # Count the dots if we've been asked to do so.
@@ -2484,7 +2719,7 @@ Note:
         self._clear_results();
 
         # Generate dots for the target atom set against the source atom set.
-        self._generate_interaction_dots(self._target_atoms_sorted, source_atoms,
+        self._generate_interaction_dots(self._target_atoms_sorted, self._withCopies(source_atoms),
           self._spatialQuery, self._phantomHydrogensSpatialQuery, bondedNeighborLists)
 
         # Count the dots if we've been asked to do so.

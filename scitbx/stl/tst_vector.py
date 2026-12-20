@@ -65,9 +65,23 @@ def exercise_set_unsigned():
   v[0].clear()
   assert v[0].size() == 0
 
+def exercise_iteration():
+  a = vector.unsigned([4, 5])
+  assert list(a) == [4, 5]
+  class first_only(vector.unsigned):
+    def __getitem__(self, i):
+      if (i > 0): raise IndexError
+      return vector.unsigned.__getitem__(self, i)
+  assert list(first_only([4, 5])) == [4]
+  assert type(iter(a)) is not type(iter(first_only([4])))
+  # __getitem__ returns a reference to the element: no __iter__, so that
+  # a loop can modify the elements in place
+  assert not hasattr(vector.set_unsigned, "__iter__")
+
 def exercise():
   exercise_unsigned()
   exercise_set_unsigned()
+  exercise_iteration()
   print("OK")
 
 if (__name__ == "__main__"):

@@ -581,8 +581,10 @@ jobs:
           path: ~/conda_pkgs_dir
           key: ${{ runner.os }}-conda-cache-${{ hashFiles('.\\modules\\cctbx_project\\libtbx\\auto_build\\conda_envs') }}
 
-      # a download can end early without an error, and then unzip fails: try
-      # each artifact up to 3 times, waiting 30 s and then 60 s in between
+      # a download can end early without an error, and then the extraction
+      # fails: try each artifact up to 3 times, waiting 30 s and then 60 s in
+      # between. The images have no unzip; the tar of Windows (bsdtar) reads
+      # zip files and keeps the file times, as unzip does.
       - name: Download chem_data, phenix_examples, phenix_regression
         shell: cmd
         run: |
@@ -607,7 +609,7 @@ jobs:
             --definitions 4 ^
             --artifact-name %1 ^
             --local-filename %1.zip
-          if not errorlevel 1 unzip %1.zip
+          if not errorlevel 1 %SystemRoot%\System32\tar.exe -xf %1.zip
           if not errorlevel 1 (
             del %1.zip
             exit /b 0

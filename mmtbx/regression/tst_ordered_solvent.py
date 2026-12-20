@@ -405,7 +405,7 @@ def get_fmodel(model_true, model, d_min):
   fmodel.update_all_scales()
   return fmodel
 
-def get_manager_stub(model, fmodel, params):
+def get_manager_stub(model, fmodel, params, use_neutron_distances=None):
   """ manager without running the pipeline, to call its steps directly """
   o = ordered_solvent.manager.__new__(ordered_solvent.manager)
   o.model, o.fmodel, o.params, o.log = model, fmodel, params, null_out()
@@ -416,6 +416,7 @@ def get_manager_stub(model, fmodel, params):
   o.water_state = ordered_solvent.water_state()
   o.model_size_init = model.size()
   o.is_neutron_scat_table = False
+  o.use_neutron_distances = use_neutron_distances
   o.ma = libtbx.log.manager(log = o.log)
   return o
 
@@ -580,6 +581,45 @@ def exercise_build_h_ideal():
   o._build_h()
   assert o.model.size() == size
 
+def exercise_build_h_neutron_distances():
+  """
+  X-ray scattering table and use_neutron_distances=True: H built for water
+  get the nuclear O-H distance, positions and restraints. Water with H that
+  is added to the model again (chain assignment) keeps it.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  w1 = water_with_h(1, matrix.col((5,5,5)), matrix.col((5,5,0)), chain="A")
+  w2 = water_with_h(2, matrix.col((14,5,5)), matrix.col((14,5,0)), chain="S")
+  model_true = get_model_h(w1 + w2, cryst1=cryst1)
+  model = get_model_h(
+    [l for l in w1 if l[76:78].strip() != "H"] + w2, cryst1=cryst1)
+  pip = model.get_default_pdb_interpretation_params()
+  pip.pdb_interpretation.use_neutron_distances = True
+  model.process(make_restraints=True, pdb_interpretation_params=pip)
+  for m in [model_true, model]:
+    m.setup_scattering_dictionaries(scattering_table="n_gaussian")
+  fmodel = get_fmodel(model_true, model, d_min=0.9)
+  params = ordered_solvent.master_params().extract()
+  params.add_hydrogens.min_angle = 60
+  o = get_manager_stub(model, fmodel, params, use_neutron_distances = True)
+  o._get_maps()
+  size = model.size()
+  o._build_h()
+  assert o.model.size() == size + 2
+  def check():
+    geometry = water_h_geometry(o.model)
+    assert len(geometry) == 2
+    n_built = 0
+    for w in geometry:
+      assert approx_equal(w.distances_ideal, [0.98, 0.98], 1.e-4)
+      if(approx_equal(w.distances, [0.98, 0.98], 1.e-4, out=None)):
+        n_built += 1
+    assert n_built == 1, n_built
+  check()
+  o._assign_chains()
+  assert o.model.size() == size + 2
+  check()
+
 def exercise_build_h_misplaced(with_restraints):
   """
   H of water that are not in density are moved to difference map peaks, and
@@ -722,6 +762,7 @@ def run():
   exercise_build_h()
   exercise_ideal_water_h_sites()
   exercise_build_h_ideal()
+  exercise_build_h_neutron_distances()
   exercise_build_h_misplaced(with_restraints = False)
   exercise_build_h_misplaced(with_restraints = True)
   exercise_refine_new_water()
