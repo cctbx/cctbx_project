@@ -1763,6 +1763,753 @@ _chem_comp_plane_atom.dist_esd
  TY2  plan-3  OXT   0.020
 """
 
+# 30F, 6GL, PHA and YWF as GeoStd had them from 2026-12-18 to 2026-12-19:
+# peptide entries whose amine N has no H (the leaving atoms removed, the
+# amide H with them). For the rule for dictionaries that lack this H
+# (terminal_nh3.amine_without_h(), the no_h_in_dictionary record).
+# Source: github.com/phenix-project/geostd, 3/data_30F.cif at revision
+# e228f6efaf
+cif_30f_no_h = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ 30F  30F  '(2Z)-2-amino-3-selanylprop-2-enoic acid'  peptide  8  6  .  2022-03-10  2023-10-30
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Added dihedrals for adding hydrogens : 2023-10-30
+Updated atom names : 2026-12-18
+Removed OXT atom : 2026-11-26
+Removed H2 atom : 2026-12-18
+;
+
+data_comp_30F
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ 30F  C    C   C    0   0.396   2.3920  -0.1900  -0.0365
+ 30F  CA   C   C    0   0.195   0.9086   0.2063   0.1372
+ 30F  C09  C   C1   0  -0.570  -0.0179  -0.7593   0.3067
+ 30F  O    O   O    0  -0.579   2.6777  -1.3905   0.0881
+ 30F  SE2  SE  SE   0  -0.204  -1.8603  -0.3910   0.5984
+ 30F  N    N   NH2  0  -0.825   0.6816   1.5443   0.1250
+ 30F  H13  H   H    0   0.254   0.2973  -1.7915   0.3446
+ 30F  H1   H   H    0   0.179  -2.3582  -0.7253  -0.7326
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ 30F  SE2  C09  single  1.901  0.020  1.901
+ 30F  C09  CA   double  1.349  0.020  1.349
+ 30F  N    CA   single  1.357  0.020  1.357
+ 30F  CA   C    single  1.545  0.020  1.545
+ 30F  C    O    deloc   1.240  0.020  1.240
+ 30F  C09  H13  single  0.930  0.020  1.086
+ 30F  SE2  H1   single  1.444  0.020  1.444
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ 30F  O    C    CA   117.27  3.000
+ 30F  N    CA   C09  126.30  3.000
+ 30F  N    CA   C    114.36  3.000
+ 30F  C09  CA   C    119.33  3.000
+ 30F  H13  C09  SE2  117.55  3.000
+ 30F  H13  C09  CA   119.22  3.000
+ 30F  SE2  C09  CA   123.11  3.000
+ 30F  H1   SE2  C09   98.41  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ 30F  Var_01  SE2  C09  CA   C    177.51   0.0  2
+ 30F  Var_02  O    C    CA   C09   -5.23  30.0  2
+ 30F  Var_04  H1   SE2  C09  CA   104.23  30.0  3
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ 30F  plan-1  C    0.020
+ 30F  plan-1  CA   0.020
+ 30F  plan-1  O    0.020
+ 30F  plan-2  C    0.020
+ 30F  plan-2  CA   0.020
+ 30F  plan-2  C09  0.020
+ 30F  plan-2  SE2  0.020
+ 30F  plan-2  N    0.020
+ 30F  plan-2  H13  0.020
+
+"""
+
+# Source: github.com/phenix-project/geostd, 6/data_6GL.cif at revision
+# e228f6efaf
+cif_6gl_no_h = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ 6GL  6GL  5-(phosphonooxy)-L-norvaline  L-peptide  19  12  .  2016-04-22  2023-10-30
+;
+CIF prepared directly in eLBOW
+Added dihedrals for adding hydrogens : 2023-10-30
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Removed OXT atom : 2026-11-26
+Phosphate dianion P-O and angles from Mogul : 2026-11-29
+Removed H2 atom : 2026-12-18
+;
+
+data_comp_6GL
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ 6GL  PBN  P  P      0  .   3.3327  -0.0770  -0.1585
+ 6GL  OP1  O  O      0  .   2.9393  -1.1290  -1.1647
+ 6GL  OP2  O  OP    -1  .   3.6389   1.2773  -0.7481
+ 6GL  OD   O  O2     0  .   1.8682   0.2050   0.7196
+ 6GL  CD   C  CH2    0  .   0.7576   0.4787  -0.0427
+ 6GL  CG   C  CH2    0  .  -0.4716  -0.2715   0.4984
+ 6GL  CB   C  CH2    0  .  -1.7697   0.2204  -0.1082
+ 6GL  CA   C  CH1    0  .  -3.0150  -0.4961   0.4428
+ 6GL  C    C  C      0  .  -4.2918   0.2657  -0.0238
+ 6GL  O    O  O      0  .  -4.8381  -0.0499  -1.1253
+ 6GL  N    N  NH2    0  .  -3.0955  -1.9173   0.1321
+ 6GL  H10  H  HCH2   0  .   0.5136   1.5857  -0.0032
+ 6GL  H11  H  HCH2   0  .   0.9316   0.1926  -1.1184
+ 6GL  H12  H  HCH2   0  .  -0.3254  -1.3630   0.2960
+ 6GL  H13  H  HCH2   0  .  -0.5073  -0.1456   1.6111
+ 6GL  H14  H  HCH2   0  .  -1.8896   1.3143   0.1078
+ 6GL  H15  H  HCH2   0  .  -1.7337   0.1040  -1.2224
+ 6GL  H16  H  HCH1   0  .  -2.9765  -0.4230   1.5695
+ 6GL  OP3  O  OP    -1  .   4.2690  -0.5336   0.9319
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ 6GL  OP1  PBN  deloc   1.514  0.020  1.514
+ 6GL  N    CA   single  1.457  0.020  1.457
+ 6GL  CB   CA   single  1.539  0.020  1.539
+ 6GL  CB   CG   single  1.515  0.020  1.515
+ 6GL  CD   CG   single  1.538  0.020  1.538
+ 6GL  CD   OD   single  1.375  0.020  1.375
+ 6GL  PBN  OD   single  1.623  0.020  1.623
+ 6GL  PBN  OP2  deloc   1.514  0.020  1.514
+ 6GL  CA   C    single  1.558  0.020  1.558
+ 6GL  C    O    deloc   1.269  0.020  1.269
+ 6GL  CD   H10  single  0.970  0.020  1.090
+ 6GL  CD   H11  single  0.970  0.020  1.090
+ 6GL  CG   H12  single  0.970  0.020  1.090
+ 6GL  CG   H13  single  0.970  0.020  1.090
+ 6GL  CB   H14  single  0.970  0.020  1.090
+ 6GL  CB   H15  single  0.970  0.020  1.090
+ 6GL  CA   H16  single  0.970  0.020  1.090
+ 6GL  PBN  OP3  deloc   1.514  0.020  1.514
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ 6GL  OP3  PBN  OD   104.98  3.000
+ 6GL  OP3  PBN  OP2  113.04  3.000
+ 6GL  OD   PBN  OP2  105.91  3.000
+ 6GL  OP3  PBN  OP1  113.34  3.000
+ 6GL  OP2  PBN  OP1  112.41  3.000
+ 6GL  OD   PBN  OP1  106.36  3.000
+ 6GL  CD   OD   PBN  118.56  3.000
+ 6GL  H11  CD   H10  108.32  3.000
+ 6GL  H11  CD   CG   109.60  3.000
+ 6GL  H10  CD   CG   106.96  3.000
+ 6GL  H11  CD   OD   110.75  3.000
+ 6GL  H10  CD   OD   110.41  3.000
+ 6GL  CG   CD   OD   110.70  3.000
+ 6GL  H13  CG   H12  107.05  3.000
+ 6GL  H13  CG   CB   109.50  3.000
+ 6GL  H12  CG   CB   110.86  3.000
+ 6GL  H13  CG   CD   108.66  3.000
+ 6GL  H12  CG   CD   107.91  3.000
+ 6GL  CB   CG   CD   112.68  3.000
+ 6GL  H15  CB   H14  107.23  3.000
+ 6GL  H15  CB   CA   109.48  3.000
+ 6GL  H14  CB   CA   107.39  3.000
+ 6GL  H15  CB   CG   109.68  3.000
+ 6GL  H14  CB   CG   109.35  3.000
+ 6GL  CA   CB   CG   113.51  3.000
+ 6GL  H16  CA   N    106.13  3.000
+ 6GL  H16  CA   C    107.15  3.000
+ 6GL  N    CA   C    111.58  3.000
+ 6GL  H16  CA   CB   107.42  3.000
+ 6GL  C    CA   CB   109.16  3.000
+ 6GL  N    CA   CB   115.00  3.000
+ 6GL  O    C    CA   119.40  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ 6GL  Var_01  CG   CD   OD  PBN   137.54  30.0  1
+ 6GL  Var_02  CB   CG   CD  OD    167.52  30.0  3
+ 6GL  Var_03  CA   CB   CG  CD   -178.73  30.0  1
+ 6GL  Var_04  OP3  PBN  OD  CD   -172.12  30.0  3
+ 6GL  Var_05  H16  CA   CB  CG     52.97  30.0  3
+
+loop_
+_chem_comp_chir.comp_id
+_chem_comp_chir.id
+_chem_comp_chir.atom_id_centre
+_chem_comp_chir.atom_id_1
+_chem_comp_chir.atom_id_2
+_chem_comp_chir.atom_id_3
+_chem_comp_chir.volume_sign
+ 6GL  chir_01  CA  N  CB  C  negativ
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ 6GL  plan-1  CA  0.020
+ 6GL  plan-1  C   0.020
+ 6GL  plan-1  O   0.020
+
+"""
+
+# Source: github.com/phenix-project/geostd, p/data_PHA.cif at revision
+# e228f6efaf
+cif_pha_no_h = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ PHA  PHA  (2S)-2-amino-3-phenylpropanal  L-peptide  20  11  .  2019-03-22  2024-04-11
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Added dihedrals for adding hydrogens : 2026-11-26
+Removed H2 atom : 2026-12-18
+;
+
+data_comp_PHA
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ PHA  N    N  NH2   0  -0.790  -14.8478  21.6596  23.8005
+ PHA  CA   C  CH1   0  -0.207  -15.1465  21.0725  25.0910
+ PHA  C    C  C1    0   0.185  -13.8317  20.7296  25.7526
+ PHA  O    O  O     0  -0.371  -13.6125  19.7361  26.3960
+ PHA  CB   C  CH2   0  -0.525  -16.1353  19.9002  25.0972
+ PHA  CG   C  CR6   0   0.132  -17.4754  20.3021  24.5512
+ PHA  CD1  C  CR16  0  -0.301  -18.4191  20.9187  25.3714
+ PHA  CD2  C  CR16  0  -0.316  -17.7920  20.1074  23.2083
+ PHA  CE1  C  CR16  0  -0.238  -19.6455  21.3273  24.8662
+ PHA  CE2  C  CR16  0  -0.238  -19.0182  20.5141  22.6976
+ PHA  CZ   C  CR16  0  -0.271  -19.9493  21.1264  23.5253
+ PHA  HA   H  HCH1  0   0.278  -15.5568  21.8786  25.7164
+ PHA  HC   H  H     0   0.202  -13.0530  21.4998  25.5989
+ PHA  HB2  H  HCH2  0   0.251  -15.7207  19.0808  24.5036
+ PHA  HB3  H  HCH2  0   0.251  -16.2484  19.5277  26.1177
+ PHA  HD1  H  HCR6  0   0.245  -18.1925  21.0765  26.4199
+ PHA  HD2  H  HCR6  0   0.246  -17.0743  19.6228  22.5566
+ PHA  HE1  H  HCR6  0   0.251  -20.3666  21.7997  25.5211
+ PHA  HE2  H  HCR6  0   0.251  -19.2461  20.3500  21.6520
+ PHA  HZ   H  HCR6  0   0.251  -20.9062  21.4422  23.1299
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ PHA  N    CA   single    1.458  0.019  1.458
+ PHA  CA   C    single    1.525  0.021  1.525
+ PHA  CA   CB   single    1.530  0.020  1.530
+ PHA  CA   HA   single    0.970  0.020  0.970
+ PHA  C    O    double    1.231  0.020  1.231
+ PHA  C    HC   single    0.930  0.020  1.080
+ PHA  CB   CG   single    1.502  0.020  1.502
+ PHA  CB   HB2  single    0.970  0.020  1.090
+ PHA  CB   HB3  single    0.970  0.020  1.090
+ PHA  CG   CD1  aromatic  1.394  0.020  1.394
+ PHA  CG   CD2  aromatic  1.393  0.020  1.393
+ PHA  CD1  CE1  aromatic  1.388  0.020  1.388
+ PHA  CD1  HD1  single    0.930  0.020  1.080
+ PHA  CD2  CE2  aromatic  1.389  0.020  1.389
+ PHA  CD2  HD2  single    0.930  0.020  1.080
+ PHA  CE1  CZ   aromatic  1.389  0.020  1.389
+ PHA  CE1  HE1  single    0.930  0.020  1.080
+ PHA  CE2  CZ   aromatic  1.388  0.020  1.388
+ PHA  CE2  HE2  single    0.930  0.020  1.080
+ PHA  CZ   HZ   single    0.930  0.020  1.080
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ PHA  HA   CA   CB   109.00  3.000
+ PHA  HA   CA   C    109.00  3.000
+ PHA  CB   CA   C    110.10  1.900
+ PHA  HA   CA   N    110.00  3.000
+ PHA  CB   CA   N    110.50  1.700
+ PHA  C    CA   N    111.00  2.800
+ PHA  HC   C    O    121.38  3.000
+ PHA  HC   C    CA   113.19  3.000
+ PHA  O    C    CA   120.80  1.700
+ PHA  HB3  CB   HB2  106.91  3.000
+ PHA  HB3  CB   CG   109.79  3.000
+ PHA  HB2  CB   CG   109.97  3.000
+ PHA  HB3  CB   CA   109.34  3.000
+ PHA  HB2  CB   CA   109.03  3.000
+ PHA  CG   CB   CA   111.67  3.000
+ PHA  CD2  CG   CD1  118.36  3.000
+ PHA  CD2  CG   CB   121.05  3.000
+ PHA  CD1  CG   CB   120.56  3.000
+ PHA  HD1  CD1  CE1  119.59  3.000
+ PHA  HD1  CD1  CG   119.47  3.000
+ PHA  CE1  CD1  CG   120.95  3.000
+ PHA  HD2  CD2  CE2  119.63  3.000
+ PHA  HD2  CD2  CG   119.44  3.000
+ PHA  CE2  CD2  CG   120.93  3.000
+ PHA  HE1  CE1  CZ   120.08  3.000
+ PHA  HE1  CE1  CD1  119.80  3.000
+ PHA  CZ   CE1  CD1  120.12  3.000
+ PHA  HE2  CE2  CZ   120.11  3.000
+ PHA  HE2  CE2  CD2  119.76  3.000
+ PHA  CZ   CE2  CD2  120.13  3.000
+ PHA  HZ   CZ   CE2  120.25  3.000
+ PHA  HZ   CZ   CE1  120.24  3.000
+ PHA  CE2  CZ   CE1  119.51  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ PHA  CONST_01  CZ   CE1  CD1  CG     0.00   0.0  0
+ PHA  CONST_02  CZ   CE2  CD2  CG     0.00   0.0  0
+ PHA  CONST_03  CE2  CD2  CG   CD1    0.00   0.0  0
+ PHA  CONST_04  CE2  CZ   CE1  CD1    0.00   0.0  0
+ PHA  CONST_05  CE1  CD1  CG   CD2    0.00   0.0  0
+ PHA  CONST_06  CE1  CZ   CE2  CD2    0.00   0.0  0
+ PHA  CONST_07  CE1  CD1  CG   CB   180.00   0.0  0
+ PHA  CONST_08  CE2  CD2  CG   CB   180.00   0.0  0
+ PHA  Var_01    HE1  CE1  CD1  CG   180.00  10.0  1
+ PHA  Var_02    CD1  CG   CB   CA   -83.75  30.0  2
+ PHA  Var_03    HE2  CE2  CD2  CG   180.00  10.0  1
+ PHA  Var_04    HD2  CD2  CG   CD1  180.00  10.0  1
+ PHA  Var_05    HZ   CZ   CE1  CD1  180.00  10.0  1
+ PHA  Var_06    HD1  CD1  CG   CD2  180.00  10.0  1
+ PHA  Var_07    HA   CA   CB   CG    60.08  30.0  1
+ PHA  Var_08    HC   C    CA   N     40.10  30.0  3
+
+loop_
+_chem_comp_chir.comp_id
+_chem_comp_chir.id
+_chem_comp_chir.atom_id_centre
+_chem_comp_chir.atom_id_1
+_chem_comp_chir.atom_id_2
+_chem_comp_chir.atom_id_3
+_chem_comp_chir.volume_sign
+ PHA  chir_01  CA  N  C  CB  positiv
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ PHA  plan-1  CB   0.020
+ PHA  plan-1  CG   0.020
+ PHA  plan-1  CD1  0.020
+ PHA  plan-1  CD2  0.020
+ PHA  plan-1  CE1  0.020
+ PHA  plan-1  CE2  0.020
+ PHA  plan-1  CZ   0.020
+ PHA  plan-1  HD1  0.020
+ PHA  plan-1  HD2  0.020
+ PHA  plan-1  HE1  0.020
+ PHA  plan-1  HE2  0.020
+ PHA  plan-1  HZ   0.020
+ PHA  plan-2  CA   0.020
+ PHA  plan-2  C    0.020
+ PHA  plan-2  O    0.020
+ PHA  plan-2  HC   0.020
+
+"""
+
+# Source: github.com/phenix-project/geostd, y/data_YWF.cif at revision
+# e228f6efaf
+cif_ywf_no_h = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ YWF  YWF  'gamma-aminobutenoic acid'  peptide  10  6  .  2024-07-12  2024-08-02
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Removed H2 atom : 2026-12-18
+Removed OXT atom : 2026-11-26
+;
+
+data_comp_YWF
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ YWF  N    N  NH2   0  -0.796  12.1396   1.2117  21.3499
+ YWF  CD   C  CH2   0  -0.334  11.2286   0.0750  21.2784
+ YWF  CB   C  C1    0  -0.179  11.6223  -0.9709  22.2720
+ YWF  CG   C  C1    0  -0.408  10.8140  -1.4952  23.1896
+ YWF  C    C  C     0   0.384  11.2309  -2.5632  24.1807
+ YWF  O    O  O     0  -0.600  12.4054  -2.9799  24.1217
+ YWF  HA2  H  HCH2  0   0.203  10.1707   0.3371  21.4160
+ YWF  HA1  H  HCH2  0   0.226  11.3123  -0.3486  20.2722
+ YWF  HB2  H  H     0   0.225  12.6535  -1.3097  22.2196
+ YWF  HG2  H  H     0   0.208   9.7848  -1.1463  23.2478
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ YWF  CD  N    single  1.458  0.020  1.458
+ YWF  CD  CB   single  1.495  0.020  1.495
+ YWF  CB  CG   double  1.331  0.020  1.331
+ YWF  O   C    deloc   1.248  0.020  1.248
+ YWF  CD  HA2  single  0.970  0.020  1.090
+ YWF  CD  HA1  single  0.970  0.020  1.090
+ YWF  CB  HB2  single  0.930  0.020  1.080
+ YWF  CG  HG2  single  0.930  0.020  1.080
+ YWF  CG  C    single  1.515  0.020  1.515
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ YWF  HA1  CD  HA2  106.32  3.000
+ YWF  HA1  CD  CB   108.65  3.000
+ YWF  HA2  CD  CB   109.70  3.000
+ YWF  HA1  CD  N    107.39  3.000
+ YWF  HA2  CD  N    114.17  3.000
+ YWF  CB   CD  N    110.38  3.000
+ YWF  HB2  CB  CG   119.14  3.000
+ YWF  HB2  CB  CD   115.84  3.000
+ YWF  CG   CB  CD   125.02  3.000
+ YWF  HG2  CG  C    116.82  3.000
+ YWF  C    CG  CB   124.16  3.000
+ YWF  HG2  CG  CB   119.02  3.000
+ YWF  O    C   CG   117.61  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ YWF  Var_01  C    CG  CB  CD   179.49   0.0  2
+ YWF  Var_02  CG   CB  CD  N    126.16  30.0  3
+ YWF  Var_03  O    C   CG  CB    -0.50  30.0  2
+ YWF  Var_04  HG2  CG  CB  CD    -0.58   0.0  2
+ YWF  Var_05  HB2  CB  CG  C     -0.63   0.0  2
+ YWF  Var_07  HA2  CD  CB  CG    -0.50  30.0  1
+ YWF  Var_08  HA1  CD  CB  CG  -116.34  30.0  1
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ YWF  plan-1  CG   0.020
+ YWF  plan-1  C    0.020
+ YWF  plan-1  O    0.020
+ YWF  plan-2  CD   0.020
+ YWF  plan-2  CB   0.020
+ YWF  plan-2  CG   0.020
+ YWF  plan-2  C    0.020
+ YWF  plan-2  HB2  0.020
+ YWF  plan-2  HG2  0.020
+
+"""
+
+NO_H_DICTIONARIES = (('30F', cif_30f_no_h), ('6GL', cif_6gl_no_h),
+  ('PHA', cif_pha_no_h), ('YWF', cif_ywf_no_h))
+
+# 6GL with H18 on N again (GeoStd since 2026-12-19).
+# Source: github.com/phenix-project/geostd, 6/data_6GL.cif at revision
+# 29c1808911
+cif_6gl_h18 = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ 6GL  6GL  5-(phosphonooxy)-L-norvaline  L-peptide  20  12  .  2016-04-22  2023-10-30
+;
+CIF prepared directly in eLBOW
+Added dihedrals for adding hydrogens : 2023-10-30
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Removed OXT atom : 2026-11-26
+Phosphate dianion P-O and angles from Mogul : 2026-11-29
+Removed H2 atom : 2026-12-18
+;
+
+data_comp_6GL
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ 6GL  PBN  P  P      0  .   3.3327  -0.0770  -0.1585
+ 6GL  OP1  O  O      0  .   2.9393  -1.1290  -1.1647
+ 6GL  OP2  O  OP    -1  .   3.6389   1.2773  -0.7481
+ 6GL  OD   O  O2     0  .   1.8682   0.2050   0.7196
+ 6GL  CD   C  CH2    0  .   0.7576   0.4787  -0.0427
+ 6GL  CG   C  CH2    0  .  -0.4716  -0.2715   0.4984
+ 6GL  CB   C  CH2    0  .  -1.7697   0.2204  -0.1082
+ 6GL  CA   C  CH1    0  .  -3.0150  -0.4961   0.4428
+ 6GL  C    C  C      0  .  -4.2918   0.2657  -0.0238
+ 6GL  O    O  O      0  .  -4.8381  -0.0499  -1.1253
+ 6GL  N    N  NH2    0  .  -3.0955  -1.9173   0.1321
+ 6GL  H10  H  HCH2   0  .   0.5136   1.5857  -0.0032
+ 6GL  H11  H  HCH2   0  .   0.9316   0.1926  -1.1184
+ 6GL  H12  H  HCH2   0  .  -0.3254  -1.3630   0.2960
+ 6GL  H13  H  HCH2   0  .  -0.5073  -0.1456   1.6111
+ 6GL  H14  H  HCH2   0  .  -1.8896   1.3143   0.1078
+ 6GL  H15  H  HCH2   0  .  -1.7337   0.1040  -1.2224
+ 6GL  H16  H  HCH1   0  .  -2.9765  -0.4230   1.5695
+ 6GL  H18  H  HNH2   0  .  -3.6432  -2.0309  -0.7040
+ 6GL  OP3  O  OP    -1  .   4.2690  -0.5336   0.9319
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ 6GL  OP1  PBN  deloc   1.514  0.020  1.514
+ 6GL  N    CA   single  1.457  0.020  1.457
+ 6GL  CB   CA   single  1.539  0.020  1.539
+ 6GL  CB   CG   single  1.515  0.020  1.515
+ 6GL  CD   CG   single  1.538  0.020  1.538
+ 6GL  CD   OD   single  1.375  0.020  1.375
+ 6GL  PBN  OD   single  1.623  0.020  1.623
+ 6GL  PBN  OP2  deloc   1.514  0.020  1.514
+ 6GL  CA   C    single  1.558  0.020  1.558
+ 6GL  C    O    deloc   1.269  0.020  1.269
+ 6GL  CD   H10  single  0.970  0.020  1.090
+ 6GL  CD   H11  single  0.970  0.020  1.090
+ 6GL  CG   H12  single  0.970  0.020  1.090
+ 6GL  CG   H13  single  0.970  0.020  1.090
+ 6GL  CB   H14  single  0.970  0.020  1.090
+ 6GL  CB   H15  single  0.970  0.020  1.090
+ 6GL  CA   H16  single  0.970  0.020  1.090
+ 6GL  N    H18  single  0.890  0.020  1.040
+ 6GL  PBN  OP3  deloc   1.514  0.020  1.514
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ 6GL  OP3  PBN  OD   104.98  3.000
+ 6GL  OP3  PBN  OP2  113.04  3.000
+ 6GL  OD   PBN  OP2  105.91  3.000
+ 6GL  OP3  PBN  OP1  113.34  3.000
+ 6GL  OP2  PBN  OP1  112.41  3.000
+ 6GL  OD   PBN  OP1  106.36  3.000
+ 6GL  CD   OD   PBN  118.56  3.000
+ 6GL  H11  CD   H10  108.32  3.000
+ 6GL  H11  CD   CG   109.60  3.000
+ 6GL  H10  CD   CG   106.96  3.000
+ 6GL  H11  CD   OD   110.75  3.000
+ 6GL  H10  CD   OD   110.41  3.000
+ 6GL  CG   CD   OD   110.70  3.000
+ 6GL  H13  CG   H12  107.05  3.000
+ 6GL  H13  CG   CB   109.50  3.000
+ 6GL  H12  CG   CB   110.86  3.000
+ 6GL  H13  CG   CD   108.66  3.000
+ 6GL  H12  CG   CD   107.91  3.000
+ 6GL  CB   CG   CD   112.68  3.000
+ 6GL  H15  CB   H14  107.23  3.000
+ 6GL  H15  CB   CA   109.48  3.000
+ 6GL  H14  CB   CA   107.39  3.000
+ 6GL  H15  CB   CG   109.68  3.000
+ 6GL  H14  CB   CG   109.35  3.000
+ 6GL  CA   CB   CG   113.51  3.000
+ 6GL  H16  CA   N    106.13  3.000
+ 6GL  H16  CA   C    107.15  3.000
+ 6GL  N    CA   C    111.58  3.000
+ 6GL  H16  CA   CB   107.42  3.000
+ 6GL  C    CA   CB   109.16  3.000
+ 6GL  N    CA   CB   115.00  3.000
+ 6GL  O    C    CA   119.40  3.000
+ 6GL  H18  N    CA   108.51  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ 6GL  Var_01  CG   CD   OD  PBN   137.54  30.0  1
+ 6GL  Var_02  CB   CG   CD  OD    167.52  30.0  3
+ 6GL  Var_03  CA   CB   CG  CD   -178.73  30.0  1
+ 6GL  Var_04  OP3  PBN  OD  CD   -172.12  30.0  3
+ 6GL  Var_05  H16  CA   CB  CG     52.97  30.0  3
+ 6GL  Var_06  H18  N    CA  CB    -94.10  30.0  3
+
+loop_
+_chem_comp_chir.comp_id
+_chem_comp_chir.id
+_chem_comp_chir.atom_id_centre
+_chem_comp_chir.atom_id_1
+_chem_comp_chir.atom_id_2
+_chem_comp_chir.atom_id_3
+_chem_comp_chir.volume_sign
+ 6GL  chir_01  CA  N  CB  C  negativ
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ 6GL  plan-1  CA  0.020
+ 6GL  plan-1  C   0.020
+ 6GL  plan-1  O   0.020
+
+"""
+
 OLD_DICTIONARIES = (('0A0', cif_0a0), ('01W', cif_01w), ('004', cif_004),
   ('CTE', cif_cte), ('0AA', cif_0aa), ('BB8', cif_bb8), ('MH8', cif_mh8),
   ('TY2', cif_ty2))
@@ -1842,7 +2589,8 @@ def test_2kz_carbon_h():
 
 def test_n_form():
   # entries without their leaving atoms (GeoStd since 2026-12-18): a
-  # primary amine with at most one H, an imine N without H, and an N with
+  # primary amine with one H (none in 30F, 6GL, PHA, YWF from 2026-12-18 to
+  # 2026-12-19: same form), an imine N without H, and an N with
   # CA and a second carbon without H: 'proline' where mod_NH2 fits (the
   # second carbon is CD, HN1 and HN2 are free: HYP, DPR), else 'secondary'
   # (2MT CD1, IPG CN, 66E C1; SAR, MLE: HN1, HN2 on CN; BG5 HN2 on N2, ZYK
@@ -1862,10 +2610,24 @@ def test_n_form():
       terminal_nh3.n_form(mon, nh2))
   old = server()
   assert terminal_nh3.n_form(old.get_comp_comp_id_direct('0A0'), nh2) is None
+  # a peptide entry whose amine N has no H: the four entries as GeoStd had
+  # them from 2026-12-18 to 2026-12-19 (a user's dictionary or an older
+  # GeoStd can be so), in a server of their own; the controls from the
+  # library as it is
+  lack = mmtbx.monomer_library.server.server()
+  for comp, text in NO_H_DICTIONARIES:
+    lack.process_cif_object(cif_object=iotbx.cif.reader(
+      input_string=text).model(), file_name=comp + '_no_h.cif')
   for comp, lacking in (('30F', True), ('6GL', True), ('PHA', True),
       ('YWF', True), ('DNE', False), ('HYP', False), ('MH6', False)):
-    mon = srv.get_comp_comp_id_direct(comp)
+    mon = (lack if lacking else srv).get_comp_comp_id_direct(comp)
+    if lacking: assert terminal_nh3.n_h_names(mon) == [], comp
     assert terminal_nh3.amine_without_h(mon) is lacking, comp
+  # the old entries stay in that server: a new one has the installed ones
+  fresh = mmtbx.monomer_library.server.server()
+  for comp, text in NO_H_DICTIONARIES:
+    assert (terminal_nh3.n_h_names(fresh.get_comp_comp_id_direct(comp)) ==
+      terminal_nh3.n_h_names(srv.get_comp_comp_id_direct(comp))), comp
 
 def test_scy():
   # H2 on N in the dictionary: mod_NH3 still applies and replaces it. Without

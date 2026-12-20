@@ -116,8 +116,9 @@ def peptide_group(monomer):
 
 def amine_without_h(monomer):
   """A peptide entry whose N has one heavy neighbour, by a single bond, and
-  no H (30F, 6GL, PHA; YWF: N-CD): in a chain its amide H is not in the
-  dictionary."""
+  no H: in a chain its amide H is not in the dictionary. For dictionaries
+  that lack this H (a user's, an older GeoStd): GeoStd had 30F, 6GL, PHA
+  and YWF (N-CD) so from 2026-12-18 to 2026-12-19."""
   if not peptide_group(monomer): return False
   t = _types(monomer)
   nb = _neighbours(monomer, 'N')
