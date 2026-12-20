@@ -7494,8 +7494,9 @@ class place_hydrogens():
     An N that ends without H, one not_placed record each; no H is added
     without restraints.
     no_h_in_dictionary: a peptide entry whose N has one heavy neighbour and
-    no H (terminal_nh3.amine_without_h(): 30F, 6GL, PHA, YWF), in a chain or
-    at a chain start that got no NH3.
+    no H (terminal_nh3.amine_without_h(): a dictionary that lacks the H, as
+    GeoStd's 30F, 6GL, PHA, YWF from 2026-12-18 to 2026-12-19), in a chain
+    or at a chain start that got no NH3.
     no_terminal_form: an amine N with CA and a second carbon that no
     modification fits (n_form() 'secondary': SAR, 2MT), where chain-start
     placement came to it (place_n_terminal_propeller()); not if the bond

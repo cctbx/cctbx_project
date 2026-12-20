@@ -13,6 +13,7 @@ import os
 import iotbx.cif
 import iotbx.pdb
 import mmtbx.model
+import mmtbx.monomer_library.server
 from libtbx.utils import null_out
 from scitbx import matrix
 from scitbx.array_family import flex
@@ -21,6 +22,7 @@ from six.moves import cStringIO as StringIO
 from iotbx.cli_parser import run_program
 from mmtbx.hydrogens import reduce_hydrogen
 from mmtbx.programs import reduce2
+from mmtbx.monomer_library import terminal_nh3
 from mmtbx.regression import reduce2_neutron_utils as u
 from mmtbx.hydrogens import tst_add_hydrogen_11 as t11
 from mmtbx.hydrogens import tst_add_hydrogen_16 as t16
@@ -567,8 +569,9 @@ def test_tertiary_amide():
     [('', 'A', '10', '', 'HYP', '', 'H', 'N', 'tertiary_amide', '')],
     ['  HYP A 10: H on N'])
 
-# GLY - 6GL - GLY (6GL: GeoStd's ideal heavy atoms): the entry has no H on
-# its primary amine N (the leaving atoms removed, 2026-12-18)
+# GLY - 6GL - GLY (6GL: GeoStd's ideal heavy atoms). From 2026-12-18 to
+# 2026-12-19 GeoStd's entry had no H on its primary amine N (the leaving
+# atoms removed); since then H18. The tests supply either entry as text
 pdb_6gl_chain = """\
 CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
 ATOM      1  N   GLY A   1      17.234  14.988  21.319  1.00 20.00           N
@@ -594,10 +597,19 @@ ATOM     20  O   GLY A   3      15.234  23.955  21.287  1.00 20.00           O
 END
 """
 
+def installed_6gl_n_h():
+  """the H on N of 6GL in a new monomer library server"""
+  srv = mmtbx.monomer_library.server.server()
+  return terminal_nh3.n_h_names(srv.get_comp_comp_id_direct('6GL'))
+
+@t23.old_library({'6GL': tml.cif_6gl_no_h})
 def test_no_h_in_dictionary():
-  # a peptide entry whose N has one heavy neighbour and no H: in a chain the
-  # amide H cannot be placed (no restraints) and is listed; at a chain start
-  # the NH3 is built (terminal_nh3) and nothing is listed
+  # a peptide entry whose N has one heavy neighbour and no H (a user's
+  # dictionary or an older GeoStd; here 6GL as GeoStd had it from 2026-12-18
+  # to 2026-12-19): in a chain the amide H cannot be placed (no restraints)
+  # and is listed; at a chain start the NH3 is built (terminal_nh3) and
+  # nothing is listed
+  assert installed_6gl_n_h() == [] # the entry of this test
   o = place(pdb_6gl_chain)
   assert n_h(o, '6GL') == [], n_h(o, '6GL')
   check(o, 'no_h_in_dictionary',
@@ -609,6 +621,57 @@ def test_no_h_in_dictionary():
   o = place(start)
   assert len(n_h(o, '6GL')) == 3, n_h(o, '6GL')
   assert records(o, 'no_h_in_dictionary') == [], records(o)
+
+def n_h_bonds(model, resname):
+  """[(H name, ideal length)] of the bond restraints N-H of resname"""
+  atoms = model.get_hierarchy().atoms()
+  result = []
+  for p in model.get_restraints_manager().geometry.pair_proxies(
+      ).bond_proxies.simple:
+    a, b = [atoms[i] for i in p.i_seqs]
+    if a.element.strip().upper() in ('H', 'D'): a, b = b, a
+    if (a.name.strip() == 'N' and a.parent().resname.strip() == resname and
+        b.element.strip().upper() in ('H', 'D')):
+      result.append((b.name.strip(), round(p.distance_ideal, 3)))
+  return sorted(result)
+
+@t23.old_library({'6GL': tml.cif_6gl_h18})
+def test_h_in_dictionary_again():
+  # 6GL with the H on N that GeoStd gives it since 2026-12-19 (H18; the
+  # entry as text, whatever GeoStd is installed): in a chain exactly H18 on
+  # N, restrained at 0.89 A, and no record; at a chain start NH3 with H18
+  # and two computed names, which reads back
+  assert installed_6gl_n_h() == ['H18']
+  o = place(pdb_6gl_chain)
+  assert n_h(o, '6GL') == ['H18'], n_h(o, '6GL')
+  assert records(o, 'no_h_in_dictionary') == [], records(o)
+  assert n_h_bonds(o.get_model(), '6GL') == [('H18', 0.89)], n_h_bonds(
+    o.get_model(), '6GL')
+  start = '\n'.join(l for l in pdb_6gl_chain.splitlines()
+    if 'GLY A   1' not in l).replace('6GL A   2', '6GL A   1').replace(
+    'GLY A   3', 'GLY A   2')
+  o = place(start)
+  assert n_h(o, '6GL') == ['H18', 'HN3', 'HNT'], n_h(o, '6GL')
+  assert records(o, 'no_h_in_dictionary') == [], records(o)
+  # read back: every N-H restrained, riding H set up
+  m = mmtbx.model.manager(model_input=iotbx.pdb.input(source_info=None,
+    lines=o.get_model().model_as_pdb().splitlines()), log=null_out())
+  m.process(make_restraints=True)
+  assert [name for name, d in n_h_bonds(m, '6GL')] == ['H18', 'HN3', 'HNT'], \
+    n_h_bonds(m, '6GL')
+  m.setup_riding_h_manager()
+  para = m.get_riding_h_manager().h_parameterization
+  assert not [a.name for a in m.get_hierarchy().atoms()
+    if a.element.strip() == 'H' and para[a.i_seq] is None]
+
+def test_6gl_entries_do_not_leak():
+  # the entries the two tests above supply are gone after each: a new
+  # server gives the installed 6GL again
+  installed = installed_6gl_n_h()
+  test_no_h_in_dictionary()
+  assert installed_6gl_n_h() == installed, installed_6gl_n_h()
+  test_h_in_dictionary_again()
+  assert installed_6gl_n_h() == installed, installed_6gl_n_h()
 
 def test_tertiary_amide_library():
   # the library as it is: no H on the N of HYP in a chain
@@ -1042,6 +1105,8 @@ if (__name__ == "__main__"):
   test_tertiary_amide()
   test_tertiary_amide_library()
   test_no_h_in_dictionary()
+  test_h_in_dictionary_again()
+  test_6gl_entries_do_not_leak()
   test_link()
   test_esterified_o()
   test_link_angle()
