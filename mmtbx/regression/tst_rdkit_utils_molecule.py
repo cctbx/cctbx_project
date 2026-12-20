@@ -1200,19 +1200,155 @@ def exercise_file_first():
     r.charge_notes
   assert r.differences['bonds'] == [], r.differences
 
+# GeoStd MH6 as it was until 2026-12-18: with H on the imine N
+# Source: github.com/phenix-project/geostd, m/data_MH6.cif at revision
+# 9003636d67
+cif_mh6_old = """\
+data_comp_list
+loop_
+_chem_comp.id
+_chem_comp.three_letter_code
+_chem_comp.name
+_chem_comp.group
+_chem_comp.number_atoms_all
+_chem_comp.number_atoms_nh
+_chem_comp.desc_level
+_chem_comp.initial_date
+_chem_comp.modified_date
+_chem_comp.source
+ MH6  MH6  '(2E)-3-hydroxy-2-iminopropanoic acid'  peptide  10  6  .  2022-03-22  2024-03-08
+;
+Directly from eLBOW using geometry from QM method PBEh-3c with CPCM solvent model
+Validated by Mogul as PERFECT
+Added dihedrals for adding hydrogens : 2024-03-08
+Removed OXT atom : 2026-11-26
+;
+
+data_comp_MH6
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.type_energy
+_chem_comp_atom.charge
+_chem_comp_atom.partial_charge
+_chem_comp_atom.x
+_chem_comp_atom.y
+_chem_comp_atom.z
+ MH6  N    N  N     0  -0.566   0.4747   1.5940   0.0308
+ MH6  CA   C  C     0   0.007   0.2616   0.3473   0.0181
+ MH6  C    C  C     0   0.385  -1.1795  -0.1875   0.0217
+ MH6  CB   C  CH2   0  -0.197   1.3462  -0.6987   0.0066
+ MH6  OG   O  OH1   0  -0.678   2.6042  -0.0726  -0.0235
+ MH6  O    O  O     0  -0.592  -1.2778  -1.4292   0.0758
+ MH6  H    H  H     0   0.328   1.4774   1.7780   0.0306
+ MH6  HB2  H  HCH2  0   0.220   1.2231  -1.3341   0.8923
+ MH6  HB3  H  HCH2  0   0.218   1.1914  -1.3523  -0.8610
+ MH6  HG   H  HOH1  0   0.463   3.2816  -0.7535   0.0006
+
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+_chem_comp_bond.value_dist_esd
+_chem_comp_bond.value_dist_neutron
+ MH6  N   CA   double  1.265  0.020  1.265
+ MH6  CA  C    single  1.537  0.020  1.537
+ MH6  CA  CB   single  1.507  0.020  1.507
+ MH6  C   O    deloc   1.247  0.020  1.247
+ MH6  CB  OG   single  1.406  0.020  1.406
+ MH6  N   H    single  0.860  0.020  1.020
+ MH6  CB  HB2  single  0.970  0.020  1.090
+ MH6  CB  HB3  single  0.970  0.020  1.090
+ MH6  OG  HG   single  0.850  0.020  0.980
+
+loop_
+_chem_comp_angle.comp_id
+_chem_comp_angle.atom_id_1
+_chem_comp_angle.atom_id_2
+_chem_comp_angle.atom_id_3
+_chem_comp_angle.value_angle
+_chem_comp_angle.value_angle_esd
+ MH6  H    N   CA   110.10  3.000
+ MH6  CB   CA  C    115.68  3.000
+ MH6  CB   CA  N    124.27  3.000
+ MH6  C    CA  N    120.05  3.000
+ MH6  O    C   CA   114.87  3.000
+ MH6  HB3  CB  HB2  106.11  3.000
+ MH6  HB3  CB  OG   112.00  3.000
+ MH6  HB2  CB  OG   112.07  3.000
+ MH6  HB3  CB  CA   108.55  3.000
+ MH6  HB2  CB  CA   108.37  3.000
+ MH6  OG   CB  CA   109.58  3.000
+ MH6  HG   OG  CB   108.35  3.000
+
+loop_
+_chem_comp_tor.comp_id
+_chem_comp_tor.id
+_chem_comp_tor.atom_id_1
+_chem_comp_tor.atom_id_2
+_chem_comp_tor.atom_id_3
+_chem_comp_tor.atom_id_4
+_chem_comp_tor.value_angle
+_chem_comp_tor.value_angle_esd
+_chem_comp_tor.period
+ MH6  Var_01  O   C   CA  N   -176.58  30.0  2
+ MH6  Var_02  OG  CB  CA  N     -1.54  30.0  3
+ MH6  Var_03  H   N   CA  C    179.73   0.0  2
+ MH6  Var_04  HG  OG  CB  CA   178.05  30.0  3
+
+loop_
+_chem_comp_plane_atom.comp_id
+_chem_comp_plane_atom.plane_id
+_chem_comp_plane_atom.atom_id
+_chem_comp_plane_atom.dist_esd
+ MH6  plan-1  CA  0.020
+ MH6  plan-1  C   0.020
+ MH6  plan-1  O   0.020
+ MH6  plan-2  N   0.020
+ MH6  plan-2  CA  0.020
+ MH6  plan-2  C   0.020
+ MH6  plan-2  CB  0.020
+ MH6  plan-2  H   0.020
+"""
+
 def exercise_peptide_ends():
   '''
   A peptide restraint file whose unlinked N or C has a valence open gets a cap for
   the absent neighbour residue: GeoStd 4GJ (N-CA and N-H single, no H2) alone:
-  capped N, ok; GeoStd MH6 (imine N=CA, no H2): no cap on N, ok. Without a
-  terminal OXT (GeoStd amino acids since phenix-project/geostd#1) the C is
-  capped as well (MH6: C only).
+  capped N, ok; MH6 with the imine N=CA and its H (cif_mh6_old; GeoStd's entry
+  until 2026-12-18): no cap on N, ok. Without a terminal OXT (GeoStd amino acids
+  since phenix-project/geostd#1) the C is capped as well (MH6: C only).
+  GeoStd's MH6 as it is: N capped exactly when the entry has no H on N.
   '''
   from mmtbx.monomer_library import server
   geostd = server.server().geostd_path
-  for code, n_capped in (('4GJ', True), ('MH6', False)):
+  def library(code):
     with open(os.path.join(geostd, code[0].lower(), 'data_%s.cif' % code)) as fh:
-      text = fh.read()
+      return fh.read()
+  def h_on_n(text):
+    # the H or D (by element) bonded to N, the bond row either way round
+    block = iotbx.cif.reader(input_string=text).model()['comp_MH6']
+    element = dict(zip(block['_chem_comp_atom.atom_id'],
+      [e.strip().upper() for e in block['_chem_comp_atom.type_symbol']]))
+    found = []
+    for a, b in zip(block['_chem_comp_bond.atom_id_1'],
+        block['_chem_comp_bond.atom_id_2']):
+      for x, y in ((a, b), (b, a)):
+        if x == 'N' and element[y] in ('H', 'D'): found.append(y)
+    assert len(found) <= 1, found
+    return found
+  mh6 = library('MH6')
+  row = ' MH6  N   H    single'
+  assert cif_mh6_old.count(row) == 1
+  reversed_row = cif_mh6_old.replace(row, ' MH6  H   N    single')
+  assert h_on_n(cif_mh6_old) == h_on_n(reversed_row) == ['H']
+  for code, text, n_capped in (('4GJ', library('4GJ'), True),
+      ('MH6', cif_mh6_old, not h_on_n(cif_mh6_old)),
+      ('MH6', reversed_row, not h_on_n(reversed_row)),
+      ('MH6', mh6, not h_on_n(mh6))):
     model = get_model(pdb_from_cif(code, text), cifs=((code, text),))
     r = build(model)
     assert r.ok, (code, r.reason)

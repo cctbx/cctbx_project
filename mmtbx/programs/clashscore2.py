@@ -9,6 +9,7 @@ It accepts mmtbx.probe parameters for existing scripts, but does not use them.
 from __future__ import absolute_import, division, print_function
 
 import os
+import sys
 from mmtbx.validation.clashscore2 import clashscore2
 from libtbx.program_template import ProgramTemplate
 from datetime import datetime
@@ -38,6 +39,7 @@ Options:
   do_flips=False            Do flips when adding Hs, overides keep_hydrogens
   optimize_his_protonation=True  Choose His protonation when not flipping
   ignore_missing_restraints=False  Continue if restraints for a residue are missing
+  count_symmetry_clashes=False  Also count the clashes with symmetry mates
 
 Example:
 
@@ -100,6 +102,28 @@ Example:
             get no hydrogens added, but their heavy atoms still take part in \
             the contact analysis.
 
+  count_symmetry_clashes = False
+    .type = bool
+    .short_caption = Count clashes with symmetry mates
+    .help = Also count the clashes with symmetry mates, one per contact in \
+            the crystal. They are listed with the other clashes, each with \
+            the symmetry operation of its second atom after the overlap. A \
+            contact of an atom with its own image under an \
+            operation that is its own inverse (a twofold axis, a mirror, an \
+            inversion centre) is shared by two asymmetric units and counts \
+            one half. Its line in the list is marked [weight 0.5]. A \
+            contact with a mate is left out when the occupancies of the two \
+            atoms sum to 1 or less, whatever their altlocs. The \
+            clashscore then includes them, and the score \
+            of the clashes inside the model, as they are seen in the \
+            crystal, is given as well. H that are added are placed with \
+            the mates in view. Without a unit cell no mates are counted. \
+            Not with fast or condensed_probe. The mates are the copies of residues \
+            with an atom within 3.6 A of the model, as mmtbx.reduce2 takes \
+            them. Not seen: two atoms with radii above about 2.0 A (Xe, Kr) \
+            that are 3.6 to 3.9 A apart across a contact, with nothing else \
+            of their residues within 3.6 A.
+
   clash_cutoff = -0.4
     .type = float
     .help = '''dummy variable for MolProbity, will be removed after MP update'''
@@ -129,6 +153,9 @@ Example:
     if self.params.do_flips : self.params.keep_hydrogens = False
     self.info_json = {"model_name":self.data_manager.get_default_model_name(),
                       "time_analyzed": str(datetime.now())}
+    # with json=True stdout is the JSON alone: the log goes to stderr
+    out, ccd_message_out = self.logger, None
+    if self.params.json: out = ccd_message_out = sys.stderr
     self.results = clashscore2(
       self.params.probe,
       data_manager=self.data_manager,
@@ -136,13 +163,15 @@ Example:
       condensed_probe = self.params.condensed_probe,
       keep_hydrogens=self.params.keep_hydrogens,
       nuclear=self.params.nuclear,
-      out=self.logger,
+      out=out,
       verbose=self.params.verbose and not quiet,
       b_factor_cutoff=self.params.b_factor_cutoff,
       do_flips=self.params.do_flips,
       save_probe_output=self.params.save_probe_output,
       ignore_missing_restraints=self.params.ignore_missing_restraints,
-      optimize_his_protonation=self.params.optimize_his_protonation)
+      optimize_his_protonation=self.params.optimize_his_protonation,
+      count_symmetry_clashes=self.params.count_symmetry_clashes,
+      ccd_message_out=ccd_message_out)
     if self.params.json:
       print(self.results.as_JSON(self.info_json))
     elif self.params.verbose:

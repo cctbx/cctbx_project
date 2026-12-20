@@ -37,6 +37,10 @@ class AgentState(TypedDict):
     # === SESSION CONTEXT (Persists across API calls) ===
     history: List[Dict]           # The "Backpack" of completed cycles
     available_files: List[str]    # The Client's file list
+    # Base names that more than one file has (set by perceive before it
+    # leaves files out; read by build and fallback for the R-free map).
+    # A key that is not declared here does not pass from node to node.
+    names_of_several_files: List[str]
     cycle_number: int             # Current Cycle (1, 2, ...)
     max_cycles: int               # Safety limit (e.g., 20)
     user_advice: str              # User instructions/preferences
@@ -103,6 +107,9 @@ class AgentState(TypedDict):
     # === EVENTS / WARNINGS ===
     events: List[Dict]            # Structured events emitted by nodes (for client display)
     warnings: List[str]           # Server-side warnings passed back to client
+    # The sentences of the last build in warnings; a new build replaces
+    # them (graph_nodes._builder_notes_to_warnings)
+    builder_notes: List[str]
 
     # === TRANSIENT WITHIN-CYCLE KEYS ===
     # These are written and read within a single cycle; they don't need round-tripping.
@@ -276,6 +283,13 @@ def create_initial_state(
         # or None.  THINK sets this to force a stop with a classified reason.
         # Code must be in STOP_REASON_CODES (graph_state.py).
         "think_stop_override": None,
+
+        # Base names that perceive found for more than one file
+        "names_of_several_files": [],
+
+        # The sentences the last build added to warnings
+        # (graph_nodes._builder_notes_to_warnings)
+        "builder_notes": [],
 
         # Debug
         "debug_log": []

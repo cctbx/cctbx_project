@@ -7635,6 +7635,13 @@ class map_model_manager(object):
       Calculates local Fourier Shell Correlations to estimate local resolution
       Creates map with smoothed local resolution
 
+      With a model, unless both half maps map_id_1 and map_id_2 are
+      present (and with is_model_based and is_external_based not set),
+      the map map_id is compared with a map
+      calculated from the model model_id (default: the model of this
+      manager). The calculated map is kept in this manager as 'model_map',
+      or as 'model_map_for_local_fsc' if map_id is 'model_map'.
+
       Optionally estimates scale factors vs resolution at each point in map
       to apply to yield a locally-scaled map (return_scale_factors = True).
 
@@ -7644,19 +7651,23 @@ class map_model_manager(object):
 
     # Checks
     assert self.get_map_manager_by_id(map_id)
+    if model_id is not None:
+      model = self.get_model_by_id(model_id)
+    else:
+      model = self.model()
     if ( (is_model_based is None) and (is_external_based is None) and
-       self.model() and (not
+       model and (not
               (self.get_map_manager_by_id(map_id_1) and
               self.get_map_manager_by_id(map_id_2)) )):
          is_model_based = True # default to model-based if no info
-         if model_id is not None:
-           model = self.get_model_by_id(model_id)
-         else:
-           model = self.model()
-         assert model is not None
-         self.generate_map(map_id = 'model_map')
-         map_id_1 = 'map_manager'
-         map_id_2 = 'model_map'
+         # the calculated map is stored as 'model_map', unless that is the
+         #  map to compare it with
+         model_map_id = 'model_map'
+         if map_id == model_map_id:
+           model_map_id = 'model_map_for_local_fsc'
+         self.generate_map(model = model, map_id = model_map_id)
+         map_id_1 = map_id
+         map_id_2 = model_map_id
 
     assert ( ( is_model_based or is_external_based) or
       (self.get_map_manager_by_id(map_id_1) and
@@ -8459,8 +8470,13 @@ class map_model_manager(object):
       model in this object.
     Optionally apply selection_string to both models before doing the
      mapping
-    Then extract map from other to cover map in this object,
-    Fill in with zero where undefined if wrapping is False.
+    Then extract map from other to cover map in this object. If the map
+    of other wraps, its values are taken periodically; if not, the map of
+    other is padded with zeros where it is not defined before it is
+    interpolated, so the result goes to zero there; within a few grid
+    points of the edge the interpolation can overshoot (values below zero
+    or above those of the map). The map manager returned has wrapping
+    False.
 
     Allow specification of working_rt (applies to working coordinates in
       other and self), or absolute_rt_info (applies to absolute, original
@@ -8520,7 +8536,7 @@ class map_model_manager(object):
       n_real_2           = self.map_manager().map_data().focus(),
       rotation_matrix    = r_inv.elems,
       translation_vector = t_inv.elems,
-      wrapping           = False)
+      wrapping           = other_to_use.map_manager().wrapping())
 
     new_mm = self.map_manager().customized_copy(
       map_data = superposed_map_data)
@@ -8529,34 +8545,33 @@ class map_model_manager(object):
 
   def _get_bounds_of_rotated_corners(self, other, rt_info):
     '''
-    Return info object with lower_bounds and upper_bounds in this map
-    corresponding to the lowest and highest values of coordinates obtained
-     by applying the inverse of rt_info to the corners of the map in other.
+    Return (lower_bounds, upper_bounds) in the grid of other that enclose
+    the corners of this map after applying the inverse of rt_info, with a
+    margin of at least one grid point.
     '''
 
     r_inv = rt_info.r.inverse()
     t_inv = -r_inv*rt_info.t
 
-    self_all = self.map_data().all()
     other_all = other.map_data().all()
-    uc = self.crystal_symmetry().unit_cell().parameters()[:3]
-    other_uc = other.crystal_symmetry().unit_cell().parameters()[:3]
-    other_xyz_list = flex.vec3_double()
-    for i in [0,self_all[0]]:
-      x = uc[0]*i/self_all[0]
-      for j in [0,self_all[1]]:
-        y = uc[1]*j/self_all[1]
-        for k in [0,self_all[2]]:
-          z = uc[2]*k/self_all[2]
-          xyz = col((x,y,z))
-          other_xyz_list.append(r_inv * xyz + t_inv)
-    min_xyz=other_xyz_list.min()
-    max_xyz=other_xyz_list.max()
+    uc = self.crystal_symmetry().unit_cell()
+    other_uc = other.crystal_symmetry().unit_cell()
+    # Corners of this map (Cartesian), moved to other, as fractional
+    #  coordinates in other. Correct for any cell angles.
+    other_frac_list = flex.vec3_double()
+    for i in [0,1]:
+      for j in [0,1]:
+        for k in [0,1]:
+          xyz = col(uc.orthogonalize((i,j,k)))
+          other_frac_list.append(
+            other_uc.fractionalize(r_inv * xyz + t_inv))
+    min_frac=other_frac_list.min()
+    max_frac=other_frac_list.max()
     # Bounds at least one beyond any point that could be asked for
-    new_low_ijk =tuple([int(-2+xx * ii/aa) for xx, ii,aa in zip(
-        min_xyz,other_all, other_uc)])
-    new_high_ijk =tuple([int(2+xx * ii/aa) for xx, ii, aa in zip(
-        max_xyz,other_all,other_uc)])
+    new_low_ijk =tuple([int(-2+xx * ii) for xx, ii in zip(
+        min_frac,other_all)])
+    new_high_ijk =tuple([int(2+xx * ii) for xx, ii in zip(
+        max_frac,other_all)])
     return new_low_ijk,new_high_ijk
 
 

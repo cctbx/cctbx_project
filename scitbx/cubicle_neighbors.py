@@ -10,7 +10,8 @@ def __cubicles_max_memory_allocation_set():
   from libtbx.introspection import machine_memory_info
   m = machine_memory_info().memory_total()
   if (m is None): m = 1000000000
-  l = 2**(8*bp.sizeof_void_ptr-1)-1
+  m //= 2
+  l = 2**(8*bp.c_sizeof("long"))-1 # C unsigned long: 4 bytes on Windows
   if (m > l): m = l
-  cubicles_max_memory_allocation_set(number_of_bytes=m//2)
+  cubicles_max_memory_allocation_set(number_of_bytes=m)
 __cubicles_max_memory_allocation_set()

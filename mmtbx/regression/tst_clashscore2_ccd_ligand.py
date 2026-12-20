@@ -1,4 +1,3 @@
-from __future__ import absolute_import, division, print_function
 '''
 clashscore2 on a ligand that reduce2 describes from the CCD (TPT, not in the
 monomer library or GeoStd): probe2's model has the bonds of the dictionary
@@ -7,7 +6,6 @@ that placement generates, whether clashscore2 adds the H or keeps them.
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +15,7 @@ import mmtbx.model
 from io import StringIO
 from iotbx.cli_parser import run_program
 from iotbx.data_manager import DataManager
+from libtbx import easy_run
 from libtbx.utils import null_out
 from mmtbx.chemical_components import get_cif_filename
 from mmtbx.hydrogens import reduce_hydrogen
@@ -80,8 +79,15 @@ HETATM 9003  H2  HOH L 601      33.270   5.000  44.760  1.00 30.00           H
 END
 '''
 
-def available():
-  if not os.path.isfile(get_cif_filename('TPT')):
+def pdb_str_without_ligand_h():
+  '''
+  pdb_str with no H on TPT; the water has its H, so the model has H to keep
+  '''
+  return ''.join(l + '\n' for l in pdb_str.splitlines()
+    if l[76:78].strip() != 'H' and not l.startswith('END')) + water_h
+
+def available(name='TPT'):
+  if not os.path.isfile(get_cif_filename(name)):
     print('Skipping: no CCD'); return False
   try: import rdkit # import dependency
   except ImportError:
@@ -107,9 +113,9 @@ def placement_bonds():
   names = set(a.name.strip() for a in o.get_model().get_hierarchy().atoms())
   return set(b for b in bonds if b <= names)
 
-def run_clashscore2(keep_hydrogens):
+def run_clashscore2(keep_hydrogens, model_str=pdb_str):
   dm = DataManager()
-  dm.process_model_str('model', pdb_str)
+  dm.process_model_str('model', model_str)
   probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract()
   return clashscore2.clashscore2(probe_parameters=probe_params.probe,
     data_manager=dm, keep_hydrogens=keep_hydrogens, keep_processed_model=True,
@@ -138,10 +144,6 @@ def check(keep_hydrogens):
   clashes = [sorted((a.resname.strip(), a.name.strip())
     for a in c.atoms_info) for c in cs.results]
   assert clashes == [[('HOH', 'O'), ('TPT', 'H14')]], clashes
-  for c in cs.results:
-    a, b = c.atoms_info
-    if a.resname.strip() == b.resname.strip() == 'TPT':
-      assert frozenset((a.name.strip(), b.name.strip())) not in expected
   # probe2's model has the bonds of placement's dictionary
   bonds = ligand_bonds(cs.processed_model)
   assert bonds == expected, (sorted(map(sorted, bonds ^ expected)))
@@ -170,6 +172,34 @@ def test_same_clashes():
   assert ids(added) == ids(kept)
   assert added.get_clashscore() == kept.get_clashscore()
 
+def test_no_clash_inside_ligand():
+  '''
+  TPT without H, the H of the input (those of the water) kept: it finished
+  before too, but with no bonds in TPT its bonded atoms were 52 clashes.
+  '''
+  cs = run_clashscore2(keep_hydrogens=True,
+    model_str=pdb_str_without_ligand_h())
+  inside = [c.id_str() for c in cs.results
+    if [a.resname.strip() for a in c.atoms_info] == ['TPT', 'TPT']]
+  assert not inside, (len(inside), inside[:3])
+
+def test_other_import_error():
+  '''
+  With RDKit there, an ImportError from the CCD lookup is not swallowed
+  '''
+  def broken(model, ccd_message_out=None):
+    raise ImportError('not RDKit')
+  original = reduce_hydrogen.add_ccd_restraint_objects
+  reduce_hydrogen.add_ccd_restraint_objects = broken
+  try:
+    clashscore2.restraint_objects_with_ccd(fco_model())
+  except ImportError as e:
+    assert str(e) == 'not RDKit', e
+  else:
+    raise AssertionError('the ImportError was swallowed')
+  finally:
+    reduce_hydrogen.add_ccd_restraint_objects = original
+
 def test_no_rdkit():
   '''
   Without RDKit there is no CCD reader. A model that keeps its H needed none
@@ -180,27 +210,23 @@ import sys
 sys.path[:0] = %r
 sys.modules["rdkit"] = None
 from mmtbx.regression import tst_clashscore2_ccd_ligand as t
-t.pdb_str = "".join(l + chr(10) for l in t.pdb_str.splitlines()
-  if l[76:78].strip() != "H" and not l.startswith("END")) + t.water_h
-cs = t.run_clashscore2(keep_hydrogens=True)
+cs = t.run_clashscore2(keep_hydrogens=True,
+  model_str=t.pdb_str_without_ligand_h())
 assert "mmtbx.ligands.rdkit_utils" not in sys.modules
 print("clashscore", cs.get_clashscore() is not None)
 """ % ([p for p in sys.path if p],)
-  result = subprocess.run([sys.executable, "-c", code], capture_output=True,
-    universal_newlines=True)
-  assert result.returncode == 0, result.stderr[-2000:]
-  assert "clashscore True" in result.stdout.splitlines(), result.stdout[-500:]
+  result = easy_run.fully_buffered([sys.executable, "-c", code],
+    use_shell_in_subprocess=False)
+  assert result.return_code == 0, "\n".join(result.stderr_lines)
+  assert "clashscore True" in result.stdout_lines, result.stdout_lines
 
 def fco_reader_reset():
   '''
   The CCD reader prints its message once per process and residue name: make
   the next FCO lookup print it. False without the CCD or RDKit.
   '''
-  if not os.path.isfile(get_cif_filename('FCO')):
-    print('Skipping: no CCD'); return False
-  try: from mmtbx.ligands import rdkit_utils
-  except ImportError:
-    print('Skipping: no RDKit'); return False
+  if not available('FCO'): return False
+  from mmtbx.ligands import rdkit_utils
   rdkit_utils.ccd_read_errors.pop('FCO', None)
   return True
 
@@ -331,9 +357,11 @@ if __name__ == '__main__':
   test_json_stdout()
   test_working_directory_untouched()
   test_message_stream()
-  test_overlapping_calls()
   if available():
+    test_overlapping_calls()
     test_adds_h()
     test_keeps_h()
     test_same_clashes()
+    test_no_clash_inside_ligand()
+    test_other_import_error()
   print('OK')
