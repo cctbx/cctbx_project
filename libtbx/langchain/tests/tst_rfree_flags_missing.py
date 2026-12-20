@@ -30,6 +30,10 @@ import importlib.util
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)                       # .../libtbx/langchain
+# (the builder reads the map with agent.mtz_inspector when libtbx is not
+# installed)
+if _ROOT not in sys.path:
+  sys.path.insert(0, _ROOT)
 _AGENT = os.path.join(_ROOT, "agent")
 _KNOWLEDGE = os.path.join(_ROOT, "knowledge")
 

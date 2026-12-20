@@ -216,8 +216,8 @@ SESSION_INFO_FIELDS = [
 
     # --- v8: per-file R-free map (v120.2) --------------------------------
     ("mtz_rfree_map", None, 8,
-     "Dict {mtz_basename: bool} giving, for every LOCAL MTZ the client could "
-     "inspect (original inputs AND intermediate outputs like PHASER.1.mtz), "
+     "Dict {mtz path: bool or None} giving, for every LOCAL MTZ the client "
+     "sees (original inputs AND intermediate outputs like PHASER.1.mtz), "
      "whether it contains an R-free flag array (from version 11, "
      "RFREE_FACTS_CHECKED_FROM_VERSION: flags that phenix.refine accepts; "
      "the graph gives the map to the builder only for such clients, while "
@@ -226,10 +226,18 @@ SESSION_INFO_FIELDS = [
      "Extracted CLIENT-side by "
      "ai_agent.py each cycle (the server cannot read client paths, so this is "
      "how server and local builds stay identical).  command_builder's R-free "
-     "guard looks up the SELECTED data MTZ's basename here for a per-file, "
+     "guard looks up the SELECTED data MTZ's path here for a per-file, "
      "parity-safe answer; this supersedes the original-input-only scalar "
-     "input_mtz_has_rfree for the actually-refined file.  None/absent when no "
-     "local MTZ was inspectable."),
+     "input_mtz_has_rfree for the actually-refined file.  None as an entry: "
+     "the file could not be inspected.  The paths are written as the "
+     "client keeps the session's files; the key '/' "
+     "(mtz_inspector.RFREE_MAP_BY_PATH, value None) "
+     "tells such a map from one of a client before "
+     "mtz_inspector.rfree_map_for_files, which sends base names only.  "
+     "Each base name is a key too, with the answer such a client sent "
+     "(that of the first file of the name), for servers that look up "
+     "base names.  None/absent when the client sees "
+     "no MTZ."),
 
     # --- v9: the client tells the server what it ran ------------------------
     # log_content is "Log text from previous command".  The dispatching
