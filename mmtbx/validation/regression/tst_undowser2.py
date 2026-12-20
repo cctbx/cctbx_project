@@ -290,6 +290,33 @@ def exercise_ccd_ligand():
     assert json.loads(result[0])["summary_results"][""]["num_waters"] == 1
     assert "Could not read CCD entry FCO" in result[1], result[1]
 
+def exercise_verbose():
+  """verbose=True: the progress lines of adding or keeping the H are
+  printed, as the line on the x-H distances is."""
+  import sys
+  from six.moves import cStringIO as StringIO
+  from mmtbx.regression import tst_clashscore2_json_stdout as tjs
+  import iotbx.phil
+  from mmtbx.probe import Helpers
+  probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  for pdb_str, keep_hydrogens, line in ((tjs.no_h, False, tjs.ADDING),
+      (tjs.with_h, True, tjs.KEPT)):
+    for verbose in (True, False):
+      dm = DataManager()
+      dm.process_model_str("1", pdb_str)
+      out = sys.stdout
+      sys.stdout = StringIO()
+      try:
+        uz = undowser2.undowserlyze(probe_params, dm, verbose=verbose,
+          keep_hydrogens=keep_hydrogens)
+        printed = sys.stdout.getvalue().splitlines()
+      finally:
+        sys.stdout = out
+      assert uz.water_count == 1, uz.water_count
+      for expected in (tjs.ELECTRON, line):
+        assert printed.count(expected) == int(verbose), (expected, printed)
+      if not verbose: assert printed == [], printed
+
 def exercise_his_protonation():
   """H added for the water clashes: the protonation of each His is chosen
   (the model that probe2 gets). The water 2.0 A from NE2 of His D clashes
@@ -357,6 +384,7 @@ if (__name__ == "__main__"):
     exercise_undowser(probe_params)
     exercise_undowser_json(probe_params)
     exercise_ccd_ligand()
+    exercise_verbose()
     exercise_his_protonation()
     exercise_his_at_metal()
     print("OK. Time: %8.3f"%(time.time()-t0))
