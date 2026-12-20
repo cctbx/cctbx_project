@@ -701,15 +701,29 @@ stage completes (e.g., after resolve_cryo_em in a
    `should_stop` is cleared and the LLM/rules
    selector runs normally.
 
-2. **LLM STOP override** (build): When the LLM
+2. **LLM STOP override** (plan node): When the LLM
    returns `program=STOP` but
    `plan_has_pending_stages` is True, the node
    selects the best available program from
    `prefer_programs` in the plan's current stage
-   directives.
+   directives (`program_instead_of_stop`). Not when
+   `user_requested_stop` is True and, under that advice,
+   a program has succeeded and the user's own conditions
+   in the directives are met (the program to stop after,
+   with a ligand it fitted in a refined model; the
+   refinement count or the targets:
+   `user_stop_condition_pending`,
+   `session_info_for_stop`): the user asked for
+   a stop ("refine twice, then stop"), so the LLM's
+   STOP stands, also where STOP is not among the
+   valid programs of the step (`stop_stands_for_user`);
+   the quality floor, and a program the
+   user named that has not run, can still replace it.
 
-**Contract field:** `plan_has_pending_stages`
-(bool, default False, v4).
+**Contract fields:** `plan_has_pending_stages`
+(bool, default False, v4); `user_requested_stop`
+(bool, default False, v12), set by the client from
+the user's own advice text.
 
 ### 3f-b. Dotted PHIL Passthrough (v114.2)
 
@@ -1831,7 +1845,7 @@ All done flags are defined in programs.yaml under `done_tracking.flag`. Common f
 | `resolve_cryo_em_done` | resolve_cryo_em completes | cryo-EM workflow |
 | `map_sharpening_done` | map_sharpening completes | cryo-EM workflow |
 | `map_to_model_done` | map_to_model completes | cryo-EM workflow |
-| `validation_done` | molprobity/validation completes | Internal tracking |
+| `validation_done` | molprobity/validation completes; cleared by a later successful run that changes the model | Internal tracking |
 
 **Note:** `refine_count` and `rsr_count` only count SUCCESSFUL runs (not failed ones).
 
@@ -2774,7 +2788,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 87 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
@@ -2790,9 +2804,11 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
-| `tst_command_builder.py` | 22 | Unified command generation, MR-SAD partpdb_file |
-| `tst_rfree_generate_guard.py` | 13 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
-| `tst_rfree_lock_reconciliation.py` | 10 | F1/F2 (v120.3–v120.4): a flagless or unverifiable data file selected over the locked R-free MTZ is reconciled back to it; flagged files and the lock-as-slot case are untouched |
+| `tst_command_builder.py` | 31 | Unified command generation, MR-SAD partpdb_file |
+| `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
+| `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
+| `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
+| `tst_rfree_lock_flag_settings.py` | 9 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read |
 | `tst_input_mtz_has_rfree_plumbing.py` | 4 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
 | `tst_event_system.py` | 13 | Event logging system |
 | `tst_program_registration.py` | 13 | Program registry tests |
@@ -2810,6 +2826,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_template.py` | 5 | Template builder |
+| `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
@@ -3621,7 +3638,7 @@ The server returns a `history_record` dict. `output_node()` guarantees these fie
 
 ### The `warnings` Deprecation Channel
 
-The `warnings` field provides a server→client communication channel for non-fatal advisories. Currently it's used for protocol version deprecation:
+The `warnings` field provides a server→client communication channel for non-fatal advisories. It is used for protocol version deprecation, and for what the command builder has to tell the user (`CommandBuilder.get_user_notes()`: a data file replaced by the locked R-free file, a setting removed with it):
 
 - **Server side** (`perceive()` via `get_deprecation_warnings()`): Automatically appends a warning when `client_protocol_version < CURRENT_PROTOCOL_VERSION`.
 - **Response builder** (`run_ai_agent.py`): passes `final_state["warnings"]` to `create_response()` **and** `create_stop_response()`. Both are required — a value in `state["warnings"]` that is not passed here never leaves the server.
@@ -3636,8 +3653,9 @@ Defined in `agent/contract.py`:
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `CURRENT_PROTOCOL_VERSION` | `9` | What the latest client sends |
+| `CURRENT_PROTOCOL_VERSION` | `12` | What the latest client sends |
 | `MIN_SUPPORTED_PROTOCOL_VERSION` | `1` | Oldest client the server accepts |
+| `RFREE_FACTS_CHECKED_FROM_VERSION` | `11` | First client whose R-free facts say that phenix.refine accepts the flags; the graph gives `mtz_rfree_map` to the builder only for such a client |
 
 The client imports `CURRENT_PROTOCOL_VERSION` from contract.py via `_get_protocol_version()` in `ai_agent.py`, so bumping the constant updates the value the client *reports* automatically.
 
@@ -5714,11 +5732,12 @@ result once, and ships a tri-state fact `input_mtz_has_rfree`
 `CommandBuilder._input_mtz_rfree_state(files, context)` reads, in order: the client
 fact (authoritative, works server-side); `context.mtz_inspection` positive-only; and
 `inspect_mtz` of the selected data MTZ **only when `files_local`** (so a server read
-can't masquerade as a confident False).  The decision is three-valued: generate only
-when state is `False`; strip/suppress when `rfree_mtz` is locked, state is `True`, or
-state is `None` (undetermined → conservative, since silently overwriting a test set
-is worse than a recoverable `rfree_flags_missing` error).  Field registered in
-`contract.py` (v7).  Pinned by `tst_rfree_generate_guard.py` and
+can't masquerade as a confident False).  This was later changed: since v120.1 an
+undetermined state with nothing locked generates, since v120.2 the per-file
+`mtz_rfree_map` is read first, and from protocol 11
+(`RFREE_FACTS_CHECKED_FROM_VERSION`) the graph gives that map to the builder and
+an entry means phenix.refine accepts the file's flags.  The current rules are in
+ARCHITECTURE.md ("R-free generate guard").  Field registered in `contract.py` (v7).  Pinned by `tst_rfree_generate_guard.py` and
 `tst_input_mtz_has_rfree_plumbing.py`.
 
 ---
@@ -6050,7 +6069,8 @@ Supports 5 modes: `rules_only`, `llm`, `llm_think`,
 1. Create `tests/tst_your_module.py`
 2. Use assert helpers from `tests/tst_utils.py`
 3. Add a `run_tests()` or `run_all_tests()` function
-4. Register in `tests/run_all_tests.py`
+4. Register in `tests/run_all_tests.py` and in
+   `tests/cctbx_test_list.py` (the list that `libtbx/run_tests.py` runs)
 5. Guard any file reads outside `agent/`/`knowledge/`
    with `os.path.isfile()`
 

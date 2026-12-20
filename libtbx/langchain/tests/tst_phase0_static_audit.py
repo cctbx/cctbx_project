@@ -22,8 +22,12 @@ AGENT_DIR = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), 'agent')
 TESTS_DIR = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), 'tests')
-FINDINGS_DIR = os.path.join(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))), 'findings')
+
+
+def _findings_dir():
+    """Folder for the findings file: under the current working directory
+    at the time of writing, not a fixed place in the source tree."""
+    return os.path.join(os.getcwd(), 'findings')
 
 
 def get_py_files(directory):
@@ -360,8 +364,9 @@ def run_audit():
     print("Phase 0 overall: %s" % findings['status'])
 
     # Write findings
-    os.makedirs(FINDINGS_DIR, exist_ok=True)
-    findings_path = os.path.join(FINDINGS_DIR,
+    findings_dir = _findings_dir()
+    os.makedirs(findings_dir, exist_ok=True)
+    findings_path = os.path.join(findings_dir,
                                  'phase_0_static_audit.yaml')
     # Write as simple YAML-like format (no pyyaml dependency)
     with open(findings_path, 'w', encoding='utf-8') as f:

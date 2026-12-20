@@ -375,6 +375,36 @@ def exercise_misc():
   assert (approx_equal(stats.min, -0.75, eps=0.15))
   assert (approx_equal(stats.mean, 1.35, eps=0.1))
   assert (approx_equal(stats.standard_deviation, 3.25, eps=0.1))
+  # the radius is used: on a sphere of radius 0.5 A around the atom the
+  # density is higher than at 1 A, and at 2 A it is near the solvent level
+  means = {}
+  for radius in [0.5, 1., 2.]:
+    stats = maptbx.spherical_variance_around_point(
+      real_map=real_map,
+      unit_cell=structure.unit_cell(),
+      site_cart=(5.,5.,5.),
+      radius=radius)
+    assert stats.radius == radius
+    means[radius] = stats.mean
+  assert means[0.5] > means[1.] + 5, means
+  assert abs(means[2.]) < 1.5, means
+  # and the sample points are at that distance from the site
+  import os, tempfile
+  handle, points_file = tempfile.mkstemp(suffix=".pdb")
+  os.close(handle)
+  try:
+    maptbx.spherical_variance_around_point(real_map=real_map,
+      unit_cell=structure.unit_cell(), site_cart=(5.,5.,5.), radius=2.,
+      write_sphere_points_to_pdb_file=points_file)
+    with open(points_file) as f:
+      lines = f.readlines()
+  finally:
+    os.remove(points_file)
+  assert len(lines) == 40, len(lines)
+  for line in lines:
+    xyz = [float(line[30+8*i:38+8*i]) for i in range(3)]
+    distance = math.sqrt(sum((x-5.)**2 for x in xyz))
+    assert approx_equal(distance, 2., eps=1.e-3), line
   # test principal_axes_of_inertia
   # XXX d_min=2.01 to get consistent behavior across platforms
   fc = structure.structure_factors(d_min=2.01).f_calc()

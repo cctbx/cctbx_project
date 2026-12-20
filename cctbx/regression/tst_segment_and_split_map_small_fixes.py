@@ -1,10 +1,14 @@
 """
 Small fixes in cctbx.maptbx.segment_and_split_map, one test function per
-fix. Each function fails without its fix. Files are written in the current
-folder, under names that start with tst_ssm_small_, and in ./segmented_maps
-only when that is absent (it is then removed); output of an earlier run is
-removed first. Function names given on the command line run only
-those functions.
+fix, and the tests of cctbx.maptbx.refine_sharpening (residual_target,
+reached through segment_and_split_map; nearest lattice points; removed
+arguments; a sharpening run with each residual target). Each function
+fails without its fix; tst_refine_sharpening_runs and tst_record_b_iso
+guard code that was only tidied. Files are written in the current folder,
+under names that start with tst_ssm_small_, and in ./segmented_maps only
+when that is absent (it is then removed); output of an earlier run is
+removed first. Function names given on the command line run only those
+functions.
 """
 import math
 import os
@@ -489,10 +493,333 @@ def tst_magnification_map():
     m_out.data.as_double().as_1d() - m_in.data.as_double().as_1d()))
   assert difference < 1.e-6, "density changed by up to %s" % difference
 
+def tst_helical_z_restriction():
+  """restrict_z_distance_for_helical_symmetry is a distance in A along z: the
+  number of grid points kept on each side of the middle follows from the
+  spacing along z of the grid planes (cell edge c over the number of points
+  if c is along z; less if c is tilted), not from the angle gamma."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  from libtbx import group_args
+  from cctbx.maptbx.segment_and_split_map import \
+    get_bounds_for_helical_symmetry
+  params = group_args(map_modification = group_args(
+    restrict_z_distance_for_helical_symmetry = 20.))
+  n_z = 200
+  box = group_args(
+    map_data = flex.double(flex.grid(50, 50, n_z)),
+    map_box = flex.double(flex.grid(50, 50, n_z//2)), # (not used for this)
+    gridding_first = (0, 0, 0),
+    gridding_last = (49, 49, n_z - 1))
+  for c, beta, gamma in [(90., 90., 90.), (200., 90., 90.),
+      (200., 90., 120.), (50., 90., 90.),
+      (180., 30., 90.), (200., 60., 120.)]: # the last two: c tilted from z
+    crystal_symmetry = crystal.symmetry((50., 50., c, 90., beta, gamma), "P1")
+    lower_bounds, upper_bounds = get_bounds_for_helical_symmetry(
+      params, box = box, crystal_symmetry = crystal_symmetry)
+    # alpha is 90: planes of constant z index are this far apart
+    cb, sg = math.cos(math.radians(beta)), math.sin(math.radians(gamma))
+    n_each_side = int(0.5 + 20./((c/n_z)*math.sqrt(1 - cb**2/sg**2)))
+    z_middle = (n_z - 1)//2
+    expected = (max(0, z_middle - n_each_side),
+      min(n_z - 1, z_middle + n_each_side))
+    assert (lower_bounds[2], upper_bounds[2]) == expected, (
+      c, beta, gamma, lower_bounds[2], upper_bounds[2], expected)
+    assert lower_bounds[:2] == [0, 0] and upper_bounds[:2] == [49, 49]
+
+def tst_optimizer_returns_its_best_map():
+  """optimize_b_blur_or_d_cut_or_b_iso returns the map that goes with the
+  settings it returns: when it finds better settings than the starting
+  ones, the returned map is the one made with them (and carries their
+  b_iso), not the starting map."""
+  from scitbx.array_family import flex
+  from libtbx.utils import null_out
+  from cctbx.maptbx import segment_and_split_map as ssm
+  from copy import deepcopy
+  mm, map_coeffs = get_sharpening_test_map()
+  crystal_symmetry = mm.crystal_symmetry()
+  f_array, phases = ssm.map_coeffs_as_fp_phi(map_coeffs)
+  original_b_iso = ssm.get_b_iso(f_array, d_min = 3.)
+  si = get_sharpening_test_info(mm, b_iso = original_b_iso, b_sharpen = 0.)
+  start_map_and_b = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = si, crystal_symmetry = crystal_symmetry,
+    out = null_out())
+  si = ssm.score_map(map_data = start_map_and_b.map_data,
+    sharpening_info_obj = si, out = null_out())
+  start_score = si.score
+  new_si, new_map_and_b = ssm.optimize_b_blur_or_d_cut_or_b_iso(
+    optimization_target = 'b_iso', local_best_si = si,
+    local_best_map_and_b = start_map_and_b, si_id_list = [],
+    si_score_list = [], delta_b = 20., original_b_iso = original_b_iso,
+    f_array = f_array, phases = phases, out = null_out())
+  # the optimizer improved on the start (otherwise this test shows nothing)
+  assert new_si.score > start_score + 1, (new_si.score, start_score)
+  assert abs(new_si.b_iso - original_b_iso) > 10, (new_si.b_iso,
+    original_b_iso)
+  # the returned map has the returned score and the returned b_iso
+  score_of_returned_map = ssm.score_map(map_data = new_map_and_b.map_data,
+    sharpening_info_obj = deepcopy(new_si), out = null_out()).score
+  assert abs(score_of_returned_map - new_si.score) < 1.e-6, (
+    score_of_returned_map, new_si.score)
+  assert abs(new_map_and_b.final_b_iso - new_si.b_iso) < 1.e-3, (
+    new_map_and_b.final_b_iso, new_si.b_iso)
+  assert abs(new_map_and_b.starting_b_iso - original_b_iso) < 1.e-3
+  # and it is the map that these settings give
+  expected = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = deepcopy(new_si),
+    crystal_symmetry = crystal_symmetry, out = null_out())
+  cc = flex.linear_correlation(new_map_and_b.map_data.as_1d(),
+    expected.map_data.as_1d()).coefficient()
+  assert cc > 0.9999, cc
+  # a best trial with no sharpening (the map as it is) also carries its
+  # b_iso: start 20 above the b_iso of the map, one cycle, one step each way
+  # (b_iso of the map as a whole number, so that the trial has b_sharpen 0
+  # exactly on any platform)
+  whole_b_iso = float(round(original_b_iso))
+  si = ssm.sharpening_info(crystal_symmetry = crystal_symmetry,
+    n_real = mm.map_data().all(), resolution = 3.,
+    sharpening_method = 'b_iso', sharpening_target = 'kurtosis',
+    b_iso = whole_b_iso + 20., b_sharpen = -20., n_bins = 20,
+    k_sharpen = 0, b_blur_hires = 200., wrapping = False)
+  si.solvent_fraction = None
+  si.sa_percent = 30.
+  si.max_regions_to_test = 30
+  si.region_weight = 20.
+  start_map_and_b = ssm.apply_sharpening(f_array = f_array, phases = phases,
+    sharpening_info_obj = si, crystal_symmetry = crystal_symmetry,
+    out = null_out())
+  si = ssm.score_map(map_data = start_map_and_b.map_data,
+    sharpening_info_obj = si, out = null_out())
+  new_si, new_map_and_b = ssm.optimize_b_blur_or_d_cut_or_b_iso(
+    optimization_target = 'b_iso', local_best_si = si,
+    local_best_map_and_b = start_map_and_b, si_id_list = [],
+    si_score_list = [], delta_b = 20., original_b_iso = whole_b_iso,
+    f_array = f_array, phases = phases, n_cycle_optimize = 1, n_range = 1,
+    out = null_out())
+  assert new_si.b_sharpen == 0, new_si.b_sharpen
+  assert new_map_and_b.final_b_iso is not None
+  assert new_map_and_b.final_b_iso == whole_b_iso, (
+    new_map_and_b.final_b_iso, whole_b_iso)
+
+def tst_resolution_dependent_target_model():
+  """Resolution-dependent sharpening (refine_sharpening.run, as called from
+  segment_and_split_map) with residual_target = model, which has no route,
+  stops with a Sorry that names the targets that can be used."""
+  from libtbx.utils import Sorry, null_out
+  import cctbx.maptbx.segment_and_split_map as ssm
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  params = ssm.master_phil.extract()
+  params.map_modification.residual_target = "model"
+  params.crystal_info.resolution = 3.
+  info = ssm.sharpening_info()
+  info.update_with_params(params = params, solvent_fraction = 0.5)
+  try:
+    refine_sharpening(map_coeffs = None, sharpening_info_obj = info,
+      out = null_out())
+  except Sorry as e:
+    message = str(e)
+  else:
+    message = None
+  assert message == "residual_target must be kurtosis or adjusted_sa", \
+    message
+
+def tst_nearest_lattice_points():
+  """get_nearest_lattice_points gives back the indices that the
+  reciprocal-space vectors were made from, in any cell."""
+  from cctbx import uctbx
+  from cctbx.array_family import flex
+  from cctbx.maptbx.refine_sharpening import get_nearest_lattice_points
+  indices = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (3, -2, 5), (-4, 7, 1),
+    (2, 2, -6)]
+  for parameters in [
+      (30, 40, 50, 90, 90, 90),    # orthogonal
+      (30, 40, 50, 90, 110, 90),   # monoclinic
+      (40, 40, 50, 90, 90, 120),   # hexagonal
+      (30, 40, 50, 80, 95, 105)]:  # triclinic
+    unit_cell = uctbx.unit_cell(parameters)
+    vectors = flex.vec3_double(
+      [unit_cell.reciprocal_space_vector(h) for h in indices])
+    found = get_nearest_lattice_points(unit_cell, vectors)
+    assert list(found) == indices, (parameters, list(found))
+  # vectors that are not at lattice points: no lattice point within three
+  # indices of the one found is nearer (rounding each index separately is
+  # not enough in a skew cell)
+  from scitbx import matrix
+  import itertools
+  fractional = [(0.49, -0.49, 0), (0.45, 0.45, 0.3), (-2.4, 1.45, 3.55),
+    (0.3, 0.2, -0.1), (5.5, -3.48, 0.51), (0.4, 0.45, 0)]
+  for parameters in [
+      (30, 40, 50, 90, 90, 90),
+      (30, 30, 40, 90, 90, 60),
+      (30, 300, 40, 90, 90, 60), # nearest up to three indices from rounded
+      (40, 40, 50, 90, 90, 120),
+      (30, 40, 50, 80, 95, 105),
+      (30, 40, 50, 65, 115, 70)]:
+    unit_cell = uctbx.unit_cell(parameters)
+    f_transpose = matrix.sqr(unit_cell.fractionalization_matrix()).transpose()
+    vectors = flex.vec3_double([f_transpose*matrix.col(u) for u in fractional])
+    found = get_nearest_lattice_points(unit_cell, iter(vectors))
+    assert found.size() == vectors.size()
+    for s, h in zip(vectors, found):
+      def dist(index):
+        return (f_transpose*matrix.col(index) - matrix.col(s)).length()
+      d_found = dist(h)
+      for offset in itertools.product(range(-3, 4), repeat = 3):
+        other = tuple(a + b for a, b in zip(h, offset))
+        assert d_found <= dist(other) + 1.e-9, (parameters, s, h, other)
+  # two points at the same distance to within rounding error (here
+  # (1, 0, 0) and (0, 0, 0)): the one from rounding each index is given
+  unit_cell = uctbx.unit_cell((30, 30, 40, 90, 90, 60))
+  f_transpose = matrix.sqr(unit_cell.fractionalization_matrix()).transpose()
+  vectors = flex.vec3_double([f_transpose*matrix.col((0.6 - 1.e-12, 0.2, 0))])
+  found = get_nearest_lattice_points(unit_cell, vectors)
+  assert list(found) == [(1, 0, 0)], list(found)
+
+def get_sharpening_test_map():
+  """A small generated map and its map coefficients"""
+  from libtbx.utils import null_out
+  from iotbx.map_model_manager import map_model_manager
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(n_residues = 10, d_min = 3., box_cushion = 3)
+  mm = mmm.map_manager()
+  return mm, mm.map_as_fourier_coefficients(d_min = 3.)
+
+def get_sharpening_test_info(mm, b_iso, b_sharpen):
+  """A sharpening_info for the map of get_sharpening_test_map: b_iso
+  sharpening scored by the kurtosis alone"""
+  import cctbx.maptbx.segment_and_split_map as ssm
+  si = ssm.sharpening_info(crystal_symmetry = mm.crystal_symmetry(),
+    n_real = mm.map_data().all(), resolution = 3.,
+    sharpening_method = "b_iso", sharpening_target = "kurtosis",
+    b_iso = b_iso, b_sharpen = b_sharpen, n_bins = 20, k_sharpen = 10,
+    b_blur_hires = 200., wrapping = False)
+  si.solvent_fraction = None # the score is then the kurtosis alone
+  si.sa_percent = 30.
+  si.max_regions_to_test = 30
+  si.region_weight = 20.
+  return si
+
+def tst_refine_sharpening_removed_arguments():
+  """refine_sharpening.run and refinery do not have the four arguments that
+  were removed (rmsd, fraction_complete, target_sthol2,
+  target_scale_factors)."""
+  import inspect
+  from cctbx.maptbx.refine_sharpening import run, refinery
+  for name in ("rmsd", "fraction_complete", "target_sthol2",
+      "target_scale_factors"):
+    for function in (run, refinery):
+      assert name not in inspect.signature(function).parameters, \
+        "%s has the argument %s" % (function.__name__, name)
+
+def tst_refine_sharpening_runs():
+  """refine_sharpening.run with each residual_target that it offers sharpens
+  a map (it calls refinery twice): the amplitudes change."""
+  from libtbx.utils import null_out
+  from cctbx.maptbx.refine_sharpening import run as refine_sharpening
+  from scitbx.array_family import flex
+  mm, coeffs = get_sharpening_test_map()
+  starting = flex.abs(coeffs.data())
+  for target in ("kurtosis", "adjusted_sa"):
+    amplitudes, phases = refine_sharpening(map_coeffs = coeffs,
+      resolution = 3., residual_target = target, solvent_fraction = .5,
+      n_bins = 10, n_real = mm.map_data().all(), d_min_ratio = .833,
+      out = null_out())
+    assert amplitudes.size() == coeffs.size(), (target, amplitudes.size())
+    assert phases.size() == coeffs.size(), (target, phases.size())
+    # the relative change is about 0.95 for kurtosis and 0.33 for
+    # adjusted_sa (0 without refinement)
+    change = flex.sum(flex.abs(amplitudes.data() - starting)) / \
+      flex.sum(starting)
+    print(target, "relative change of amplitudes %.3f" % change)
+    assert change > 0.05, (target, change)
+
+def tst_record_b_iso():
+  """run_sharpen_and_score records the starting and final b_iso of its map,
+  and map_and_b_object.record_b_iso sets values only where they are not
+  yet set (None and zero count as not set)."""
+  from libtbx.utils import null_out
+  import cctbx.maptbx.segment_and_split_map as ssm
+  mm, coeffs = get_sharpening_test_map()
+  f_array, phases = ssm.map_coeffs_as_fp_phi(coeffs)
+  original_b = ssm.get_b_iso(f_array, d_min = 3.)
+  si = get_sharpening_test_info(mm, b_iso = original_b - 20.,
+    b_sharpen = 20.)
+  result = ssm.run_sharpen_and_score(f_array = f_array, phases = phases,
+    local_si = si, crystal_symmetry = mm.crystal_symmetry(),
+    original_b_iso = original_b, m = "b_iso", return_bsi = True,
+    out = null_out())
+  assert result.local_map_and_b.starting_b_iso == original_b, (
+    result.local_map_and_b.starting_b_iso, original_b)
+  assert abs(result.local_map_and_b.final_b_iso - (original_b - 20.)) < 0.01, (
+    result.local_map_and_b.final_b_iso, original_b)
+  for start, final, expected in ((None, None, (10., 20.)),
+      (0, 0, (10., 20.)), (5., None, (5., 20.)), (None, 7., (10., 7.)),
+      (5., 7., (5., 7.))):
+    map_and_b = ssm.map_and_b_object(starting_b_iso = start,
+      final_b_iso = final)
+    map_and_b.record_b_iso(10., 20.)
+    assert (map_and_b.starting_b_iso, map_and_b.final_b_iso) == expected, (
+      start, final, map_and_b.starting_b_iso, map_and_b.final_b_iso)
+
+def tst_fraction_complete_removed():
+  """The option fraction_complete of auto-sharpening, which was accepted and
+  not used, is removed: auto_sharpen_map_or_map_coeffs refuses it and
+  sharpening_info does not have it. Its parameter is deprecated: a command
+  line that sets it still runs auto_sharpen and is read by
+  segment_and_split_map, each giving a deprecation warning, and the
+  parameter listing with the default value does not show it."""
+  import warnings
+  from libtbx.phil import PhilDeprecationWarning
+  import cctbx.maptbx.segment_and_split_map as ssm
+  from cctbx.maptbx import auto_sharpen
+  error = ""
+  try:
+    ssm.auto_sharpen_map_or_map_coeffs(fraction_complete = 0.5)
+  except TypeError as e: # the keyword is refused before the function runs
+    error = str(e)
+  except AssertionError: # the function ran (and stopped: no resolution)
+    pass
+  assert "fraction_complete" in error, (
+    "auto_sharpen_map_or_map_coeffs takes fraction_complete", error)
+  mm, _ = get_sharpening_test_map()
+  def run_auto_sharpen(args, log):
+    return auto_sharpen.run(args = args + ["resolution = 3",
+      "auto_sharpen_methods = no_sharpening"], map_data = mm.map_data(),
+      crystal_symmetry = mm.crystal_symmetry(), write_output_files = False,
+      return_map_data_only = True, out = log)
+  for args in ([], ["fraction_complete = 0.5"]):
+    for name, get in (
+        ("auto_sharpen", lambda log: run_auto_sharpen(args, log)),
+        ("segment_and_split_map", lambda log: ssm.get_params(args,
+          return_params_only = True, out = log))):
+      log = StringIO()
+      with warnings.catch_warnings(record = True) as caught:
+        warnings.simplefilter("always")
+        result = get(log)
+      messages = [str(w.message) for w in caught
+        if issubclass(w.category, PhilDeprecationWarning)]
+      expected = ["map_modification.fraction_complete is deprecated - "
+        "not recommended for use."] if args else []
+      assert messages == expected, (name, args, messages)
+      assert "not recognised" not in log.getvalue(), (name, args,
+        log.getvalue())
+      if not args: # not in the parameter listing auto_sharpen prints
+        assert "fraction_complete" not in log.getvalue(), (name,
+          log.getvalue())
+      if name == "segment_and_split_map": # params of a sharpening_info
+        si = ssm.sharpening_info()
+        si.update_with_params(params = result,
+          crystal_symmetry = mm.crystal_symmetry())
+        assert not hasattr(si, "fraction_complete"), args
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
-  tst_magnification_map]
+  tst_magnification_map, tst_helical_z_restriction,
+  tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
+  tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
+  tst_refine_sharpening_runs, tst_record_b_iso,
+  tst_fraction_complete_removed]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

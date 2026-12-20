@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -329,6 +330,200 @@ class CommandContext:
 # COMMAND BUILDER
 # =============================================================================
 
+# A strategy key selects an array of the X-ray data file by its label
+# when its name ends with one of these PHIL names (as
+# command_postprocessor reads label settings: by the last component) ...
+DATA_LABEL_KEY_ENDINGS = ("obs_labels", "labels", "labels.name")
+# ... and what stands before that is nothing (a short name) or ends with
+# one of these scopes.  A label in another scope belongs to another
+# input (experimental_phases.labels, neutron_data.labels) or to the
+# R-free flags (xray_data.r_free_flags.label).
+DATA_LABEL_SCOPES = ("xray_data", "miller_array")
+
+
+# Settings of the R-free flags that hold for one file only: the PHIL
+# names in the scope r_free_flags (xray_data.r_free_flags.label,
+# xray_data.r_free_flags.test_flag_value, with or without the scopes
+# before).
+XRAY_FLAG_SCOPE = ("xray_data", "r_free_flags")
+
+
+def _xray_flag_setting_name(key):
+  """Return the last part of a strategy key in the scope of the R-free
+  flags of the X-ray data (XRAY_FLAG_SCOPE; with or without scopes
+  before it), in lower case: "test_flag_value", "file_name", ...  None
+  for another key (also for the flags of the neutron data).
+
+  Parameters
+  ----------
+  key : str
+    A strategy key (dotted PHIL path).
+
+  Returns
+  -------
+  str or None
+  """
+  if not isinstance(key, str):
+    return None
+  parts = key.strip().lower().split(".")
+  if len(parts) >= 3 and tuple(parts[-3:-1]) == XRAY_FLAG_SCOPE:
+    return parts[-1]
+  return None
+
+
+def _whole_number(value):
+  """Return value as an int when it is a whole number as phenix.refine
+  reads one ("3", "3." and "3.0" are 3), else None (also for nan, inf
+  and what is no number).
+
+  Parameters
+  ----------
+  value : object
+    A strategy value.
+
+  Returns
+  -------
+  int or None
+  """
+  try:
+    number = float(str(value).strip().strip("'\"").strip())
+    if number != int(number):
+      return None
+    return int(number)
+  except (TypeError, ValueError, OverflowError):
+    return None
+
+
+def _switch_is_off(text):
+  """Say whether a PHIL switch value is off, read as phenix.refine reads
+  it (a libtbx.phil bool: "False", "no", "off", "0" and "None" are off,
+  in any case).
+
+  Parameters
+  ----------
+  text : str
+    The value as written.
+
+  Returns
+  -------
+  bool or None
+    True when it is off (False or None), False when it is on (also
+    Auto), None when it cannot be read or libtbx.phil is missing.
+  """
+  try:
+    import libtbx.phil
+  except ImportError:
+    return None
+  try:
+    master = libtbx.phil.parse("switch = None\n  .type = bool")
+    value = master.fetch(
+      libtbx.phil.parse("switch = %s" % text)).extract().switch
+  except Exception:
+    return None
+  return value is None or value is False
+
+
+def _test_flag_values_that_cannot_work(strategy, flags_found, lock_file,
+                                       flag_array_count,
+                                       found_in_replaced):
+  """Return the keys of the xray_data.r_free_flags.test_flag_value
+  settings in strategy that stop phenix.refine on the locked file and
+  without which it finds the flags.
+
+  Nothing is returned (nothing is judged) when the value is not a whole
+  number, when it is given twice with different values, and when the
+  strategy also has xray_data.r_free_flags.file_name that names
+  another file than lock_file (nothing is assumed then),
+  .disable_suitability_test or .ignore_r_free_flags.  The label
+  setting is not looked at: phenix.refine does not select the flags
+  with it (get_fmodel of iotbx/data_manager/common.py sets the label
+  to None before it asks for the flags).
+
+  Parameters
+  ----------
+  strategy : dict
+    The strategy.
+  flags_found : callable
+    Called with a test flag value (int) or None; returns True, False
+    or None, as mtz_inspector.rfree_flags_found answers for the locked
+    file.
+  lock_file : str
+    The absolute path of the locked file.
+  flag_array_count : callable
+    Called without arguments; returns the number of arrays of the
+    locked file that can be its flags
+    (mtz_inspector.rfree_flag_array_count).  A value is
+    returned only when that number is 1: with more, phenix.refine
+    without the value could take another array than the session's.
+  found_in_replaced : callable
+    Called with the test flag value (int); returns True when flags are
+    found with it in a data file that the locked file replaced.  A
+    value is returned only then: the value was made for that
+    file.  A value that fits neither file is left to stop phenix.refine.
+
+  Returns
+  -------
+  list of str
+    Strategy keys, sorted.
+  """
+  keys = []
+  number = None
+  for key in strategy:
+    name = _xray_flag_setting_name(key)
+    if name in ("file_name", "disable_suitability_test",
+                "ignore_r_free_flags"):
+      text = str(strategy[key]).strip().strip("'\"")
+      # (not set: empty or None; a switch that is off as
+      # libtbx.phil reads it; a file name that is the locked file
+      # itself)
+      if text.lower() in ("", "none"):
+        continue
+      if name == "file_name":
+        if os.path.abspath(text) == lock_file:
+          continue
+      elif _switch_is_off(text) is True:
+        continue
+      return []
+    elif name == "test_flag_value":
+      value = _whole_number(strategy[key])
+      if value is None or (keys and value != number):
+        return []
+      number = value
+      keys.append(key)
+  # (with one flag array, flags_found(None) is not always True: the
+  # routine can take a value that no reflection has)
+  if (keys and flags_found(number) is False
+      and flags_found(None) is True
+      and flag_array_count() == 1
+      and found_in_replaced(number) is True):
+    return sorted(keys)
+  return []
+
+
+def _is_data_label_key(key):
+  """True if the strategy key is a setting that selects an array of the
+  X-ray data file by its label (DATA_LABEL_KEY_ENDINGS,
+  DATA_LABEL_SCOPES).
+
+  Args:
+    key: a strategy key (short name or dotted PHIL path)
+
+  Returns:
+    bool
+  """
+  if not isinstance(key, str):
+    return False
+  parts = key.strip().lower().split(".")
+  for ending in DATA_LABEL_KEY_ENDINGS:
+    ending_parts = ending.split(".")
+    if parts[-len(ending_parts):] != ending_parts:
+      continue
+    scope = parts[:-len(ending_parts)]
+    if not scope or scope[-1] in DATA_LABEL_SCOPES:
+      return True
+  return False
+
+
 class CommandBuilder:
   """
     Single entry point for all command generation.
@@ -482,6 +677,98 @@ class CommandBuilder:
     # _recovery_file_is_available(): answers for one _available_paths set
     self._recovery_available_for = None
     self._recovery_available = {}
+    # What the last build() has to tell the user (get_user_notes())
+    self._user_notes = []
+    # The settings the last build() removed, as (kind, key, value)
+    # (without_removed_settings())
+    self._removed_settings = []
+
+  def get_user_notes(self):
+    """Return what the last build() has to tell the user: sentences
+    about a data file that was not used and about settings that were
+    removed, for a place the user reads at every verbosity (the build
+    log lines are shown at verbose only).
+
+    Returns
+    -------
+    list of str
+      A copy; empty when there is nothing to tell.
+    """
+    return list(self._user_notes)
+
+  def without_removed_settings(self, command, added):
+    """Take out of command what a later step added that the last
+    build() removed because the locked R-free flag file became the data
+    file: the BUILD and fallback nodes add settings from the user's
+    advice after build() (command_postprocessor.postprocess_command),
+    and the advice can write them with other scopes.
+
+    An added setting is taken out when it repeats a removed one: a test
+    flag value (xray_data.r_free_flags.test_flag_value with any scopes
+    before it) with the number removed; a label of the X-ray data
+    (_is_data_label_key) whose labels are all among the labels removed
+    (a part of them: the advice step can keep only the first label of a
+    list).  Another value stays: it was not judged here.  What
+    build() put in the command stays, also a label it filled in for the
+    locked file.
+
+    Parameters
+    ----------
+    command : str
+      The command after the later step.
+    added : list of str
+      The tokens that step added (split at white space).
+
+    Returns
+    -------
+    tuple of (str, list of str)
+      The command, and the added tokens that are still in it.
+    """
+    if not self._removed_settings or not command:
+      return command, added
+    for key in sorted(set(token.split("=", 1)[0] for token in added
+                          if "=" in token)):
+      pattern = re.compile(
+        r"(^|\s+)%s=(\"[^\"]*\"|'[^']*'|\S+)(?=\s|$)" % re.escape(key))
+      def repeat(match):
+        """Return "" for a repeat of a removed setting, else the text
+        matched (a re.sub replacement)."""
+        value = match.group(2).strip("'\"")
+        if self._is_removed_setting(key, value):
+          return ""
+        return match.group(0)
+      command = pattern.sub(repeat, command)
+    tokens = set(command.split())
+    return command, [token for token in added if token in tokens]
+
+  def _is_removed_setting(self, key, value):
+    """Say whether key=value is a setting the last build() removed
+    (without_removed_settings()).
+
+    Parameters
+    ----------
+    key : str
+      The setting's name as written.
+    value : str
+      Its value, without quotes.
+
+    Returns
+    -------
+    bool
+    """
+    for kind, removed_key, removed_value in self._removed_settings:
+      if kind == "test_flag_value":
+        if (_xray_flag_setting_name(key) == "test_flag_value"
+            and _whole_number(value) is not None
+            and _whole_number(value) == _whole_number(removed_value)):
+          return True
+      elif kind == "labels" and _is_data_label_key(key):
+        # (labels are parted by commas or spaces)
+        labels = [part for part in re.split(r"[,\s]+", value) if part]
+        removed_labels = re.split(r"[,\s]+", removed_value)
+        if labels and all(part in removed_labels for part in labels):
+          return True
+    return False
 
   def get_prerequisite(self):
     """
@@ -538,6 +825,8 @@ class CommandBuilder:
     self._selection_details = {}
     self._prerequisite_program = None
     self._prerequisite_reason = None
+    self._user_notes = []
+    self._removed_settings = []
 
     # Build basename lookup for _file_is_available() — enables server
     # execution where os.path.exists() would always return False.
@@ -584,44 +873,117 @@ class CommandBuilder:
       return None
 
     # 1.5 R-free lock reconciliation (v120.3; v120.4 widened to undetermined).
-    # If an R-free MTZ is locked and available but the data slot holds a file that
-    # is NOT confirmed to carry R-free flags, prefer the locked flag-carrying file
-    # to preserve R-free continuity.  "Not confirmed flagged" means the probe is
-    # False (flagless) OR None (unverifiable — e.g. a raw scalepack input that
-    # inspect_mtz, being ccp4_mtz-only by design, cannot read; p9-sad AIAgent_95).
+    # If an R-free MTZ is locked and available but the data slot holds another
+    # file, use the locked flag-carrying file to preserve R-free continuity.
+    # The probe of the other file may be False (flagless), None (unverifiable:
+    # e.g. a raw scalepack input that inspect_mtz, being ccp4_mtz-only by
+    # design, cannot read; p9-sad AIAgent_95) or True (the probe finds R-free
+    # flags recorded).  In the last case too the first R-free flag file is kept,
+    # so that the test set does not change, and a warning names both files.
+    # A list in the slot that holds any other file is replaced by a list with
+    # the locked file alone, with the warning, which names every file dropped.
+    # Observation labels in the strategy were made for the file that is
+    # replaced: after the strategy is built they are kept if the locked file
+    # is found to have them and removed if it is found not to; if it cannot
+    # be read they are removed only after a flagged file or a list
+    # (_drop_labels_of_replaced_data, below).
+    # The lock counts as available whenever it is set: build() registers
+    # its name above.  The test of that below is a guard only.
     # Runs BEFORE _apply_invariants so the generate decision (F1, below) sees the
-    # reconciled file.  Keeps the selected file ONLY on positive evidence it is
-    # flagged (probe is True), so a genuinely flagged alternative is never
-    # overridden; everything else falls back to the known-flagged lock.  This is
-    # fail-safe: you never lose R-free flags — worst case you refine against the
-    # locked dataset instead of an unverifiable one (accepted trade-off vs a
-    # transient probe glitch on a real flagged file).  abspath (not basename)
+    # reconciled file.  You never lose R-free flags; you refine against the
+    # locked dataset instead of the one selected (the data slot, the
+    # observation labels and an R-free flag setting that cannot work on
+    # the locked file are changed, nothing else, so a model or another
+    # setting that needs the other dataset can fail).
+    # abspath (not basename)
     # guards "same file" and is checked BEFORE the probe, so the lock is never
     # reconciled to itself — two different files can share a basename across cycle
     # dirs.  The probe is normalized to the "data_mtz" key because
     # _input_mtz_rfree_state only reads data_mtz/hkl_file (a raw "data" key would
     # read as undetermined).
+    _replaced_by_lock = []  # data files that the locked file replaced
+    _replaced_as_given = []  # the same, by the names they were given
+    _flag_settings_to_check = False
+    _flagged_slots = []  # slots that held a file recorded as flagged, or a list
+    # Inspection of the locked file, used in place of context.mtz_inspection
+    # for the rest of this build when the data file is replaced (the context
+    # is not changed: its inspection is of the file first selected)
+    self._lock_inspection = None
+    self._lock_inspection_in_use = False
+    self._data_replaced_by_lock = False
+
+    def _data_file(_files):
+      # the file the program reads its observations from: data_mtz, else
+      # hkl_file, else data; the first of a list
+      _f = (_files.get("data_mtz") or _files.get("hkl_file")
+            or _files.get("data"))
+      if isinstance(_f, (list, tuple)):
+        _f = _f[0] if _f else None
+      return os.path.abspath(str(_f)) if _f else None
+    _data_file_selected = _data_file(files)
+    _data_slot_selected = ([_s for _s in ("data_mtz", "hkl_file", "data")
+                            if files.get(_s)] or [None])[0]
     if (program == "phenix.refine" and context.rfree_mtz
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
       for _slot in ("data_mtz", "hkl_file", "data"):
         _sel = files.get(_slot)
-        if not _sel or isinstance(_sel, (list, tuple)):
+        _in_list = isinstance(_sel, (list, tuple))
+        _dropped = []
+        # (the names as they were given, for the user: on the server
+        # the paths are the client's, and abspath would change them)
+        _given = []
+        if _in_list:
+          _given = [str(f) for f in _sel
+                    if f and os.path.abspath(str(f)) != _lock_abs]
+          _dropped = [os.path.abspath(f) for f in _given]
+          _sel = _dropped[0] if _dropped else None
+        if not _sel:
           continue
         if os.path.abspath(str(_sel)) == _lock_abs:
           continue
         _state = self._input_mtz_rfree_state({"data_mtz": _sel}, context)
-        if _state is not True:
-          files[_slot] = context.rfree_mtz
-          self._record_selection(_slot, context.rfree_mtz,
-                                 "rfree_lock_reconcile")
+        files[_slot] = [context.rfree_mtz] if _in_list else context.rfree_mtz
+        self._record_selection(_slot, context.rfree_mtz,
+                               "rfree_lock_reconcile")
+        _replaced_by_lock.extend(
+          _dropped or [os.path.abspath(str(_sel))])
+        if _state is True or _in_list:
+          _flagged_slots.append(_slot)
+          if not _dropped:
+            _dropped = [os.path.abspath(str(_sel))]
+          self._log(context,
+              "BUILD: WARNING - %s not used: the locked R-free flag "
+              "file, %s, is kept for %s so that the test set does not change"
+              % (", ".join(_dropped), _lock_abs, _slot))
+        else:
           self._log(context,
               "BUILD: reconciled %s -> locked R-free MTZ (%s was %s)"
               % (_slot, os.path.basename(str(_sel)),
                  "flagless" if _state is False else "unverified"))
+        # one sentence for each file (true also where the locked file
+        # was the first of a list already)
+        _given = _given or [str(_sel)]
+        _replaced_as_given.extend(_given)
+        for _not_used in _given:
+          self._user_notes.append(
+            "%s: %s was not used as a data file. %s, which has the R-free "
+            "flags of this session, is the data file"
+            % (program, _not_used, str(context.rfree_mtz)))
 
     # 2. Build strategy (and track sources)
     strategy = self._build_strategy(program, context)
+    # Only if the file the observations are read from has changed (a second
+    # entry of a list or another slot may have been dropped while the locked
+    # file was the data file already: the labels are then its own)
+    if _replaced_by_lock and _data_file(files) != _data_file_selected:
+      strategy = self._drop_labels_of_replaced_data(
+        program, strategy, context, _replaced_by_lock,
+        drop_if_not_read=(_data_slot_selected in _flagged_slots),
+        replaced_as_given=_replaced_as_given)
+      # (looked at after step 3.7, which makes file names in the
+      # strategy the paths of the available files)
+      _flag_settings_to_check = True
     strategy_sources = {}
     if context.llm_strategy:
       for k in context.llm_strategy:
@@ -723,6 +1085,10 @@ class CommandBuilder:
               os.path.join(
                 os.path.dirname(available_files[0]),
                 val))
+
+    if _flag_settings_to_check:
+      strategy = self._drop_flag_settings_of_replaced_data(
+        strategy, context, _replaced_by_lock)
 
     # 4. Assemble final command (provenance is logged inside registry.build_command)
     command = self._assemble_command(program, files, strategy,
@@ -2310,6 +2676,8 @@ class CommandBuilder:
                  f"BUILD: Recovery label {param_name}={selected_label} "
                  f"overrides existing {strategy[param_name]}")
           strategy[param_name] = selected_label
+          self._one_label_after_lock(program, strategy, context,
+                                     [param_name])
 
           self._log(context,
                f"BUILD: Applied data label for {program}: "
@@ -2324,6 +2692,8 @@ class CommandBuilder:
                      f"BUILD: Recovery flag {key}={value} "
                      f"overrides existing {strategy[key]}")
               strategy[key] = value
+            self._one_label_after_lock(program, strategy, context,
+                                       list(flags.keys()))
 
             self._log(context,
                  f"BUILD: Applied recovery flags for "
@@ -2337,6 +2707,222 @@ class CommandBuilder:
         self._log(context,
              f"BUILD: No match for {recovery_base} in selected files")
 
+    return strategy
+
+  def _one_label_after_lock(self, program, strategy, context, set_keys):
+    """In a build in which the locked R-free file replaced the data file:
+    when a recovery has set one of the two label settings (obs_labels, or
+    the label parameter of the program) and not the other, remove the
+    other one if it was kept from before, with a warning, so that the two
+    cannot disagree.  Other builds are not changed.
+
+    Args:
+      program: program name
+      strategy: strategy dict, changed in place
+      context: CommandContext (for the log)
+      set_keys: the strategy keys that the recovery has just set
+    """
+    if not getattr(self, "_data_replaced_by_lock", False):
+      return
+    name = (self._get_data_label_parameters().get(program)
+            or {}).get("parameter")
+    if not name or name == "obs_labels":
+      return
+    for new, old in ((name, "obs_labels"), ("obs_labels", name)):
+      if new in set_keys and old not in set_keys and old in strategy:
+        self._log(context,
+            "BUILD: WARNING - %s=%s not used: the recovery label %s=%s is "
+            "used for the locked R-free flag file"
+            % (old, strategy[old], new, strategy[new]))
+        del strategy[old]
+
+  def _drop_labels_of_replaced_data(self, program, strategy, context,
+                                    replaced, drop_if_not_read=True,
+                                    replaced_as_given=None):
+    """Remove observation labels that were set for a data file that the
+    locked R-free flag file has replaced (R-free lock reconciliation).
+
+    The labels in the strategy (from the LLM or the user) and the MTZ
+    inspection in the context were made for the file that was selected.
+    The locked file is inspected (None if it cannot be read here, as on
+    the server); that inspection is used for the rest of the build
+    (self._lock_inspection; the context is not changed).  A label that the
+    inspection lists for one array (matched as the programs match a
+    label: a column name before a part of the label string, as written
+    before without regard to case) is kept.  One that it does not list
+    is removed, with
+    a warning, and the program chooses the data array (a recovery for the
+    locked file, applied after this, can still set its label; the
+    automatic obs_labels fill is then left out if the program's label
+    parameter is set, and when a recovery sets one of the two label
+    settings the other, if kept, is removed, so that two cannot disagree).
+    When the
+    locked file cannot be read, the labels are removed only if
+    drop_if_not_read (the replaced file was recorded as having R-free
+    flags, the case in which the file was kept before); for a flagless or
+    unverified file that was replaced by the locked file before too, they
+    stay as they did, with a warning that they could not be checked.
+
+    Args:
+      program: program name
+      strategy: strategy dict from _build_strategy
+      context: CommandContext (not changed)
+      replaced: paths of the data files that were replaced
+      drop_if_not_read: remove the labels when the locked file cannot be
+        inspected
+      replaced_as_given: the same files by the names they were given, for
+        the sentence to the user (default: replaced)
+
+    Returns:
+      the strategy dict, without the label settings that were removed
+    """
+    self._data_replaced_by_lock = True
+    inspection = None
+    if context.files_local:
+      try:
+        try:
+          from libtbx.langchain.agent.mtz_inspector import inspect_mtz
+        except ImportError:
+          from agent.mtz_inspector import inspect_mtz
+        inspection = inspect_mtz(str(context.rfree_mtz))
+      except Exception:
+        inspection = None
+    # Not read, after a flagless or unverified file: the inspection in the
+    # context goes on being used for the automatic fill, as before
+    self._lock_inspection = inspection
+    self._lock_inspection_in_use = bool(inspection) or drop_if_not_read
+    arrays = set()  # the label strings of the data arrays
+    for value in (inspection or {}).values():
+      if isinstance(value, list):
+        for labels in value:
+          arrays.add(str(labels))
+    keys = ["obs_labels"]
+    label_config = self._get_data_label_parameters().get(program)
+    if label_config and label_config.get("parameter"):
+      keys.append(label_config["parameter"])
+    # every other setting that selects a data array by its label
+    # ("labels", "xray_data.labels", "refinement.input.xray_data.labels")
+    keys.extend(sorted(
+      key for key in strategy
+      if key not in keys and _is_data_label_key(key)))
+    for key in keys:
+      if key not in strategy:
+        continue
+      value = str(strategy[key]).strip().strip("'\"")
+      # kept: a label that selects one array of the locked file by the
+      # rule of iotbx.reflection_file_utils.label_table (scores: 0 not in
+      # the label string; 1 in it when case is not regarded; 2 in it as
+      # written; 3 also a column name).  The highest score must belong to
+      # one array; what fits two arrays alike selects none.
+      scores = []
+      for labels in arrays:
+        if not value or value.lower() not in labels.lower():
+          scores.append(0)
+        elif value not in labels:
+          scores.append(1)
+        elif value in labels.split(","):
+          scores.append(3)
+        else:
+          scores.append(2)
+      if scores and max(scores) > 0 and scores.count(max(scores)) == 1:
+        continue
+      if not inspection and not drop_if_not_read:
+        self._log(context,
+            "BUILD: WARNING - %s=%s kept, not checked: the locked R-free "
+            "flag file, %s, is the data file in place of %s, and its labels "
+            "could not be read"
+            % (key, value, os.path.abspath(str(context.rfree_mtz)),
+               ", ".join(replaced)))
+        continue
+      del strategy[key]
+      self._removed_settings.append(("labels", key, value))
+      self._user_notes.append(
+          "%s=%s was not used: it was set for %s, and %s, which has the "
+          "R-free flags of this session, is the data file"
+          % (key, value, ", ".join(replaced_as_given or replaced),
+             str(context.rfree_mtz)))
+      self._log(context,
+          "BUILD: WARNING - %s=%s not used: it was set for %s, and the "
+          "locked R-free flag file, %s, is the data file (%s)"
+          % (key, value, ", ".join(replaced),
+             os.path.abspath(str(context.rfree_mtz)),
+             "the label is not in that file" if inspection
+             else "its labels could not be read"))
+    return strategy
+
+  def _drop_flag_settings_of_replaced_data(self, strategy, context,
+                                           replaced):
+    """Remove a test flag value that cannot work on the locked file,
+    after it became the data file in place of another.
+
+    An xray_data.r_free_flags.test_flag_value can have been set for the
+    file that was replaced.  It is removed only where the routine
+    phenix.refine selects its flags with (mtz_inspector.rfree_flags_found;
+    files on this disk) finds no flags in the locked file with the
+    value and finds them without it
+    (_test_flag_values_that_cannot_work), and the locked file has one
+    array that can be its flags: phenix.refine would stop ("No array of
+    R-free flags found"), and without the value it can only take that
+    array.  The value must also work on a file that was replaced (it
+    was made for that file); one that fits neither file stays.  A value that works stays (it can
+    have been set for the locked file), and so does every value when
+    the locked file cannot be read.  Each removal is logged and told to
+    the user (get_user_notes()).
+
+    Parameters
+    ----------
+    strategy : dict
+      The strategy; a removed key is deleted from it.
+    context : CommandContext
+      Not changed.
+    replaced : list of str
+      The data files that the locked file replaced.
+
+    Returns
+    -------
+    dict
+      The strategy.
+    """
+    if not context.files_local:
+      return strategy
+    lock_file = os.path.abspath(str(context.rfree_mtz))
+    try:
+      try:
+        from libtbx.langchain.agent.mtz_inspector import (
+          rfree_flags_found, rfree_flag_array_count, read_flag_server)
+      except ImportError:
+        from agent.mtz_inspector import (
+          rfree_flags_found, rfree_flag_array_count, read_flag_server)
+      # the locked file is read once, and only if a value is judged
+      lock_read = []
+      def lock_server():
+        if not lock_read:
+          lock_read.append(read_flag_server(str(context.rfree_mtz)))
+        return lock_read[0]
+      removed = _test_flag_values_that_cannot_work(
+        strategy,
+        lambda number: rfree_flags_found(
+          str(context.rfree_mtz), test_flag_value=number,
+          server=lock_server()),
+        lock_file=lock_file,
+        flag_array_count=lambda: rfree_flag_array_count(
+          str(context.rfree_mtz), server=lock_server()),
+        found_in_replaced=lambda number: any(
+          rfree_flags_found(str(path), test_flag_value=number) is True
+          for path in replaced))
+    except Exception:
+      return strategy
+    for key in removed:
+      value = str(strategy.pop(key)).strip()
+      self._removed_settings.append(("test_flag_value", key, value))
+      self._log(context,
+                "BUILD: WARNING - %s=%s not used: with it phenix.refine "
+                "finds no R-free flags in the locked R-free flag file, "
+                "%s, which is the data file" % (key, value, lock_file))
+      self._user_notes.append(
+        "%s=%s was not used: the R-free flags of this session are in %s, "
+        "and phenix.refine finds no flags there with this value"
+        % (key, value, str(context.rfree_mtz)))
     return strategy
 
   # =========================================================================
@@ -2515,6 +3101,14 @@ class CommandBuilder:
               select_obs_labels_for, has_ambiguous_arrays,
             )
           mtz_info = getattr(context, "mtz_inspection", None)
+          if getattr(self, "_lock_inspection_in_use", False):
+            # the data file is the locked R-free file, not the one inspected
+            mtz_info = self._lock_inspection
+          if getattr(self, "_data_replaced_by_lock", False):
+            _label = (self._get_data_label_parameters().get(program)
+                      or {}).get("parameter")
+            if _label and _label in strategy:
+              mtz_info = None  # a label is set already: no second choice
           if has_ambiguous_arrays(mtz_info):
             labels = select_obs_labels_for(program, mtz_info)
             if labels:
@@ -2591,7 +3185,9 @@ class CommandBuilder:
     #   2. First refine succeeds, second refine gets generate=True
     #      (AF_POMGNT2) → rfree_mtz is locked after cycle 1, skipped
     # When rfree_mtz is NOT set, this is either the first refinement
-    # or all previous refinements failed — generate=True is correct.
+    # or all previous refinements failed — generate=True is correct,
+    # unless the selected data file is known to have flags (see the
+    # decision below).
     #
     # v118.F2: removed `context.experiment_type == "xray"` guard.
     # phenix.refine is intrinsically an xray-only program; no cryoem
@@ -2613,9 +3209,10 @@ class CommandBuilder:
       # refinement of flagless data (e.g. an MR/phaser output, beta_blip_P3221) —
       # phenix.refine then aborts on "No array of R-free flags found".
       #
-      # The decision keys off the lock state AND the tri-state file probe:
-      #   rfree_mtz locked            -> strip   (flags exist, locked from output)
-      #   state is True               -> strip   (positive evidence flags in file)
+      # The decision keys off the selected data file and the tri-state probe:
+      #   it is the locked rfree_mtz  -> strip   (flags locked from output)
+      #   state is True               -> strip   (positive evidence flags in file),
+      #     unless the user asked for new flags and nothing is locked
       #   state is False              -> generate (positive evidence: no flags)
       #   state is None (UNDETERMINED) and nothing locked -> GENERATE
       #     This is the safe default for an unlocked (first) refinement: when we
@@ -2627,20 +3224,38 @@ class CommandBuilder:
       #     while still stripping on POSITIVE evidence of existing flags, which is
       #     what prevents the overwrite.
       #
-      # rfree_mtz locked short-circuits the probe (avoids a per-cycle inspection).
       # F1 (v120.3): base the decision on the ACTUALLY-SELECTED data file, not on
       # whether a lock merely exists.  The old "lock short-circuits the probe"
       # optimization stripped generate for a flagless file selected OVER the lock
       # (file_preference overriding the lock — beta_blip AIAgent_55 refine_003).
-      # In the live refine path F2 (above) reconciles such a not-confirmed-flagged
-      # slot (flagless or unverified) back to the flagged lock before we get here,
+      # In the live refine path F2 (above) puts the locked file in the slot in
+      # place of any other file before we get here,
       # so this normally sees the flag file and strips.  F1 is the per-file-correct
       # decision and defense-in-depth: for any path where a flagless file still
       # reaches the slot it ADDS generate instead of aborting.  mtz_rfree_map makes
-      # the probe a free dict lookup; the lock is consulted only as the
-      # undetermined-case fallback below.
+      # the probe a free dict lookup.  Order: the locked file itself in the data
+      # slot is flagged; otherwise the probe decides; the existence of a lock
+      # is the fallback when the probe is undetermined.
       rfree_state = self._input_mtz_rfree_state(files, context)
-      if rfree_state is None and context.rfree_mtz:
+      # The locked file itself in the data slot: it is the R-free flag file,
+      # whatever the per-file map or the original-input scalar say (the map
+      # may not list it, and the scalar is about another file).  The data
+      # slot is the one the probe reads (data_mtz, else hkl_file; first of a
+      # list), else "data".
+      _locked_selected = False
+      if context.rfree_mtz:
+        _sel = files.get("data_mtz") or files.get("hkl_file") or \
+          files.get("data")
+        if isinstance(_sel, (list, tuple)):
+          _sel = _sel[0] if _sel else None
+        if _sel and os.path.abspath(str(_sel)) == \
+            os.path.abspath(str(context.rfree_mtz)):
+          _locked_selected = True
+      if _locked_selected:
+        rfree_state = True
+        _why = ("selected data MTZ is the locked R-free MTZ: %s"
+                % os.path.basename(str(context.rfree_mtz)))
+      elif rfree_state is None and context.rfree_mtz:
         # Undetermined (old client / no per-file map) AND a lock exists: keep the
         # historical safe assumption that the locked file carries flags.
         rfree_state = True
@@ -2651,25 +3266,69 @@ class CommandBuilder:
       else:
         _why = "selected data MTZ confirmed/assumed flagless"
 
-      if rfree_state is True:
+      # The user's own request for a new test set (a directive's setting
+      # for phenix.refine) is kept while no file is locked, as it was
+      # before the per-file map reached this decision.
+      _asked = False
+      if not context.rfree_mtz and isinstance(context.directives, dict):
+        # the program's own settings come before "default", as in
+        # _build_strategy
+        for _name in ("phenix.refine", "default"):
+          _settings = (context.directives.get("program_settings") or {}
+                       ).get(_name)
+          if not isinstance(_settings, dict):
+            continue
+          # the setting by its name, else written as a PHIL path (the
+          # spellings the registry matches to the flag, as in the strip
+          # below)
+          _values = []
+          if "generate_rfree_flags" in _settings:
+            _values.append(_settings["generate_rfree_flags"])
+          for _key in _settings:
+            if isinstance(_key, str) and \
+                self._registry.strategy_flag_for_dotted_key(
+                    program, _key) == "generate_rfree_flags":
+              _values.append(_settings[_key])
+          if _values:
+            # the spellings PHIL reads as true
+            _asked = str(_values[0]).strip().lower() in (
+                "true", "yes", "on", "1")
+            break
+
+      if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
         if strategy.get("generate_rfree_flags"):
           del strategy["generate_rfree_flags"]
           self._log(context,
               "BUILD: Stripped generate_rfree_flags (%s)" % _why)
+        # The same request written as a PHIL path (the spelling the prompts
+        # give, xray_data.r_free_flags.generate) becomes generate_rfree_flags
+        # only later, in program_registry.build_command; take it out here
+        # too, with the registry's own matching.
+        for _key in list(strategy):
+          if (isinstance(_key, str) and strategy.get(_key)
+              and self._registry.strategy_flag_for_dotted_key(program, _key)
+              == "generate_rfree_flags"):
+            _value = strategy.pop(_key)
+            self._log(context, "BUILD: Stripped %s=%s (%s)"
+                      % (_key, _value, _why))
       else:
         # rfree_state is False (confirmed no flags) OR None (undetermined, and
-        # nothing locked): this is a first refinement that needs a test set, so
-        # generate.  Add the flag if the LLM/hints didn't.
+        # nothing locked), or the user asked for new flags: this is a first
+        # refinement that needs a test set, so generate.  Add the flag if the
+        # LLM/hints didn't.
         if "generate_rfree_flags" not in strategy:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"
                      if rfree_state is False
+                     else "the user asked for new flags" if _asked
                      else "R-free status undetermined and no rfree_mtz locked")
           self._log(context,
               "BUILD: First refinement - will generate "
-              "R-free flags (no rfree_mtz locked, %s)" % _detail)
+              "R-free flags (%s, %s)" % (
+              "the locked rfree_mtz is not the data file"
+              if context.rfree_mtz else "no rfree_mtz locked", _detail))
 
     # predict_and_build: resolution is required for building (stop_after_predict=False)
     # If no resolution available, must use stop_after_predict=True (prediction only)

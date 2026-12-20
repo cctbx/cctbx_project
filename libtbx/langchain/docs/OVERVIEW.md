@@ -691,9 +691,9 @@ Tracks the best file of each type across cycles:
   - `data_mtz`: Locks after R-free flags are first generated or supplied
     (consistency for refinement; if the input MTZ already carries an R-free
     array the agent keeps it rather than regenerating — see ARCHITECTURE.md
-    "R-free generate guard").  A flagless or unverifiable file later selected
-    over the lock (e.g. a `data_mtz` preference for the raw input) is reconciled
-    back to it — see ARCHITECTURE.md "R-free Lock Reconciliation — F1 / F2"
+    "R-free generate guard").  In a phenix.refine command, any other data
+    file later selected over the lock (e.g. a `data_mtz` preference for the
+    raw input) is replaced by it — see ARCHITECTURE.md "R-free Lock Reconciliation — F1 / F2"
   - `map_coeffs_mtz`: Always prefers most recent (maps improve with refinement)
 - Provides `best_files["model"]`, `best_files["data_mtz"]`, `best_files["map_coeffs_mtz"]` to CommandBuilder
 - **Supplemental file discovery**: Session load (`_rebuild_best_files_from_cycles`)
@@ -1046,10 +1046,20 @@ Two enforcement points in `agent/graph_nodes.py`:
 1. **AUTO-STOP suppression**: `plan_has_pending_stages` in
    session_info blocks metrics-based auto-stop.
 2. **LLM STOP override**: When the LLM returns `program=STOP`
-   but the plan has pending stages, the build node selects the
-   best program from `prefer_programs`.
+   but the plan has pending stages, the PLAN node selects the
+   best program from `prefer_programs`. Not when the user asked
+   for a stop (`user_requested_stop`) and, under that advice, a
+   program has succeeded and the user's own conditions in the
+   directives are met (the program to stop after, with a ligand it
+   fitted in a refined model; the refinement count or the targets):
+   the STOP then stands, also
+   where STOP is not among the valid programs of the step; the
+   quality floor, and a program the user named that has not run,
+   can still replace it.
 
-Contract field: `plan_has_pending_stages` (bool, default False, v4).
+Contract fields: `plan_has_pending_stages` (bool, default False, v4);
+`user_requested_stop` (bool, default False, v12), set by the client
+from the user's own advice text.
 
 #### 10g. Display Data Model (`agent/display_data_model.py`)
 
@@ -1645,7 +1655,10 @@ critical bugs that existing unit tests missed.
 | S9 | LLM Perturbation | 17 | Filename/program/parameter/truncation/empty resilience |
 
 Phases S6–S8 are skipped in `--quick` mode. All phases produce machine-readable
-findings in `findings/`. See `docs/PHASE_REVIEW_REPORT.md` for review details.
+findings in `findings/` under the current working directory. Run from a
+scratch folder, the tests leave the source tree as it was. Run from
+`libtbx/langchain`, as the commands under Running Tests are, they go to
+`libtbx/langchain/findings/`, which git ignores. See `docs/PHASE_REVIEW_REPORT.md` for review details.
 
 **Additional test files (not in run_all_tests.py):**
 - tst_template.py (template builder), tst_utils.py (assert helpers)
@@ -2104,7 +2117,7 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 ├── run_build_db.py             # CLI: Build RAG documentation database
 ├── run_inspect_db.py           # CLI: Inspect RAG database contents
 ├── run_query_docs.py           # CLI: Query PHENIX documentation
-├── findings/                   # Generated static-audit reports
+├── findings/                   # Generated static-audit reports (only when the tests are run from here; ignored by git)
 │   ├── phase_0_static_audit.yaml                 # Static audit
 │   ├── phase_1_contract_gaps.yaml                # Contract gaps
 │   ├── phase_2_path_divergences.yaml             # Path divergences

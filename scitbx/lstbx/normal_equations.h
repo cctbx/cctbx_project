@@ -79,15 +79,18 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
     }
 
     /// Add the equation \f$ A_{i.} x = b_i \f$ with the given weight
+    /** a_row must not share storage with the normal matrix or the right
+        hand side of this object.
+     */
     void add_equation(scalar_t b_i,
                       af::const_ref<scalar_t> const &a_row,
                       scalar_t w)
     {
-      scalar_t *p = normal_matrix_.begin();
-      for (int i=0; i<n_parameters(); ++i)  {
-        right_hand_side_[i] += w * a_row[i] * b_i;
-        for (int j=i; j<n_parameters(); ++j) *p++ += w * a_row[i] * a_row[j];
-      }
+      int const n = n_parameters();
+      scalar_t const *a = a_row.begin();
+      matrix::symmetric_packed_u_rank_1_update(n, normal_matrix_.begin(), a, w);
+      scalar_t *rhs = right_hand_side_.begin();
+      for (int i=0; i<n; ++i) rhs[i] += w * a[i] * b_i;
     }
 
     /// Add the equations A x = b with the given weights
@@ -255,7 +258,9 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
     }
 
     /// Add the linearisation of the equation \f$r_i(x) = 0\f$
-    /** with the given weight */
+    /** with the given weight. grad_r must not share storage with the
+        normal matrix or the right hand side of step_equations().
+     */
     void add_equation(scalar_t r,
                       af::const_ref<scalar_t> const &grad_r,
                       scalar_t w)
