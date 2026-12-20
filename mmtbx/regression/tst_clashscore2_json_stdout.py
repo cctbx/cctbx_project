@@ -32,19 +32,25 @@ PROBE = 'Finding clashes with mmtbx.probe2...'
 READER = 'Could not read CCD entry FCO: '
 SORRY = 'Sorry: Restraints were not found for the following residues: FCO'
 
-def run(command, name, model_str, *args):
+def run_text(command, name, model_str, *args):
   '''
-  (return code, stdout, stderr lines) of the command on the model with
-  json=True. The command runs in a temporary directory with the model file.
+  (return code, stdout, stderr lines) of the command on the model. The
+  command runs in a temporary directory with the model file.
   '''
   file_name = name + '.pdb'
   with tempfile.TemporaryDirectory(
       prefix='tst_clashscore2_json_stdout_') as tmp:
     with open(os.path.join(tmp, file_name), 'w') as f: f.write(model_str)
     result = easy_run.fully_buffered(' '.join(
-      [command, file_name, 'json=True'] + list(args)), cwd=tmp)
+      [command, file_name] + list(args)), cwd=tmp)
   return (result.return_code, '\n'.join(result.stdout_lines),
     [l.rstrip() for l in result.stderr_lines])
+
+def run(command, name, model_str, *args):
+  '''
+  The same with json=True
+  '''
+  return run_text(command, name, model_str, 'json=True', *args)
 
 def starting(messages, start):
   return [l for l in messages if l.startswith(start)]
@@ -88,6 +94,20 @@ def test_nuclear():
   check('mmtbx.clashscore2', 'nuclear', no_h, ('nuclear=True',),
     (NUCLEAR, ADDING, ADDED, PROBE), (ELECTRON,))
 
+def test_text_mode():
+  '''
+  Without json=True the lines stay on stdout, before the result
+  '''
+  code, printed, messages = run_text('mmtbx.clashscore2', 'text', no_h)
+  assert code == 0, (code, messages)
+  printed = [l.rstrip() for l in printed.splitlines()]
+  for line in (ELECTRON, ADDING, ADDED, PROBE):
+    assert printed.count(line) == 1, (line, printed)
+    assert line not in messages, (line, messages)
+  assert len(starting(printed, 'clashscore = ')) == 1, printed
+  assert printed.index(PROBE) < printed.index(
+    starting(printed, 'clashscore = ')[0]), printed
+
 def test_ccd_reader_message():
   '''
   FCO: the CCD reader cannot use its entry, and placement asks it first
@@ -130,6 +150,7 @@ if __name__ == '__main__':
   test_h_kept()
   test_h_trimmed_and_added()
   test_nuclear()
+  test_text_mode()
   test_undowser2()
   if ccd.available('FCO'):
     test_ccd_reader_message()

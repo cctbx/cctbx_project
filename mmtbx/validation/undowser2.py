@@ -186,7 +186,7 @@ These categories are general suggestions. Check your electron density; trust you
       keep_hydrogens=keep_hydrogens,
       do_flips = do_flips,
       optimize_his_protonation=True,
-      log=null_out(),
+      log=sys.stdout if verbose else null_out(),
       ccd_message_out=ccd_message_out)
 
     # First we must rebuild the model from the new hierarchy so that the copy can succeed.

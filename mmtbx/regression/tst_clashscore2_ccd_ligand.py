@@ -225,11 +225,8 @@ def fco_reader_reset():
   The CCD reader prints its message once per process and residue name: make
   the next FCO lookup print it. False without the CCD or RDKit.
   '''
-  if not os.path.isfile(get_cif_filename('FCO')):
-    print('Skipping: no CCD'); return False
-  try: from mmtbx.ligands import rdkit_utils
-  except ImportError:
-    print('Skipping: no RDKit'); return False
+  if not available('FCO'): return False
+  from mmtbx.ligands import rdkit_utils
   rdkit_utils.ccd_read_errors.pop('FCO', None)
   return True
 
