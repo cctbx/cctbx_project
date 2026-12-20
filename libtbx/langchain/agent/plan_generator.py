@@ -440,13 +440,19 @@ def _build_context(data_characteristics=None,
   # rather than plain refine_placed (which only refines + validates).  Like
   # polder, rebuilding a model implies it is already placed.  Keyed on explicit
   # rebuild words so a plain "refine" request still gets refine_placed.
+  # A rebuild word in a rejection ("Do not run autobuilding") is found
+  # here too; when the directives say to skip the rebuild program, the
+  # rebuild stage could not be carried out, so no rebuild is wanted.
+  # The model is taken as placed either way, as before.
   _rebuild_keywords = (
     "rebuild", "re-build", "autobuild", "auto-build",
     "build the model", "model building", "model rebuilding",
   )
+  _rebuild_skipped = rebuild_program_is_skipped(directives)
   if any(w in advice for w in _rebuild_keywords):
     ctx["model_is_placed"] = True
-    ctx["wants_rebuild"] = True
+    if not _rebuild_skipped:
+      ctx["wants_rebuild"] = True
 
   # Also check directives for placement signals
   d = directives or {}
@@ -468,7 +474,8 @@ def _build_context(data_characteristics=None,
                if isinstance(c, str) else "")
     if any(w in c_lower for w in _rebuild_keywords):
       ctx["model_is_placed"] = True
-      ctx["wants_rebuild"] = True
+      if not _rebuild_skipped:
+        ctx["wants_rebuild"] = True
       break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})
@@ -578,6 +585,41 @@ _MODEL_CIF_MARKERS = re.compile(
   r'^\d[a-z0-9]{3}\.cif$',
   re.IGNORECASE,
 )
+
+
+# The program of the model_rebuilding stage of the plan templates
+# (refine_rebuild_placed is the one chosen by rebuild words)
+REBUILD_PROGRAM = "phenix.autobuild"
+
+
+def rebuild_program_is_skipped(directives):
+  """True if the directives say to skip REBUILD_PROGRAM
+  (workflow_preferences.skip_programs).  The rebuild words of the text
+  then choose no rebuild plan (refine_rebuild_placed): its rebuild stage
+  could not be carried out.  Other plans that have such a stage
+  (mr_refine) can still be chosen.
+
+  Args:
+    directives: the directives dict or None.
+
+  Returns:
+    bool
+  """
+  return _program_is_skipped(directives, REBUILD_PROGRAM)
+
+
+def _program_is_skipped(directives, program):
+  """True if program is in workflow_preferences.skip_programs of the
+  directives (a dict or None)."""
+  wf = (directives or {}).get("workflow_preferences", {})
+  if not isinstance(wf, dict):
+    return False
+  skip = wf.get("skip_programs", [])
+  if not isinstance(skip, (list, tuple)):
+    return False
+  return any(
+    isinstance(p, str) and p.strip().lower() == program
+    for p in skip)
 
 
 def _is_ligand_cif(basename, has_pdb_model):

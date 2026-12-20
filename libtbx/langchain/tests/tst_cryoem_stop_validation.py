@@ -320,9 +320,10 @@ def test_phenix_model_vs_data_NOT_a_cryoem_validation():
                 "Cryo-EM: model_vs_data does not count as cryo-EM validation")
 
 
-def test_validation_at_any_history_position_counts():
-    """Validation done EARLIER in history (not the latest cycle) still counts.
-    This matches the X-ray behaviour (any/all in history)."""
+def test_validation_of_an_earlier_model_does_not_count():
+    """A validation followed by a refinement is of an earlier model: it
+    does not count (as on the X-ray path).  One with only programs after
+    it that do not change the model does."""
     history = [
         _rsr(0.62),
         _molprobity(),       # Validation in the middle
@@ -330,8 +331,12 @@ def test_validation_at_any_history_position_counts():
         _rsr(0.78),
     ]
     r = analyze_metrics_trend(history, experiment_type="cryoem")
+    assert_false(r.get("should_stop"),
+                 "Validation of an earlier model: should_stop must be False")
+    r = analyze_metrics_trend(history + [_molprobity()],
+                              experiment_type="cryoem")
     assert_true(r.get("should_stop"),
-                "Validation earlier in history still counts: should_stop must be True")
+                "Validation of the latest model: should_stop must be True")
 
 
 def test_consecutive_count_includes_non_rsr_separator():
@@ -345,9 +350,9 @@ def test_consecutive_count_includes_non_rsr_separator():
         _rsr(0.78),
     ]
     r = analyze_metrics_trend(history, experiment_type="cryoem")
-    # Validation IS done, so should_stop=True for the SUCCESS branch
-    assert_true(r.get("should_stop"),
-                "After validation, single RSR with CC>0.70: should_stop must be True (SUCCESS)")
+    # The validation is of the model before the last RSR: no SUCCESS stop
+    assert_false(r.get("should_stop"),
+                 "RSR after the validation: should_stop must be False")
     # And consecutive_rsr should be 1 (only the last entry)
     assert_eq(r.get("consecutive_rsr"), 1,
               "consecutive_rsr should be 1 (broken by molprobity)")

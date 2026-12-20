@@ -182,6 +182,7 @@ These categories are general suggestions. Check your electron density; trust you
       verbose=verbose,
       keep_hydrogens=keep_hydrogens,
       do_flips = do_flips,
+      optimize_his_protonation=True,
       log=null_out())
 
     # First we must rebuild the model from the new hierarchy so that the copy can succeed.
