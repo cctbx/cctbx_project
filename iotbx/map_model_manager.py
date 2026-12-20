@@ -8470,8 +8470,13 @@ class map_model_manager(object):
       model in this object.
     Optionally apply selection_string to both models before doing the
      mapping
-    Then extract map from other to cover map in this object,
-    Fill in with zero where undefined if wrapping is False.
+    Then extract map from other to cover map in this object. If the map
+    of other wraps, its values are taken periodically; if not, the map of
+    other is padded with zeros where it is not defined before it is
+    interpolated, so the result goes to zero there; within a few grid
+    points of the edge the interpolation can overshoot (values below zero
+    or above those of the map). The map manager returned has wrapping
+    False.
 
     Allow specification of working_rt (applies to working coordinates in
       other and self), or absolute_rt_info (applies to absolute, original
@@ -8531,7 +8536,7 @@ class map_model_manager(object):
       n_real_2           = self.map_manager().map_data().focus(),
       rotation_matrix    = r_inv.elems,
       translation_vector = t_inv.elems,
-      wrapping           = False)
+      wrapping           = other_to_use.map_manager().wrapping())
 
     new_mm = self.map_manager().customized_copy(
       map_data = superposed_map_data)

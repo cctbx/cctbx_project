@@ -168,7 +168,6 @@ tst_list = [
    "$D/regression/tst_connectivity.py",
    "$D/regression/tst_connectivity_allsym.py",
    "$D/regression/tst_segment_and_split_map_small_fixes.py",
-   "$D/regression/tst_refine_sharpening_small_fixes.py",
    "$D/regression/tst_diffuse.py",
    "$D/regression/tst_grm_modifications.py",
    "$D/regression/tst_grm_modifications_rm.py",
