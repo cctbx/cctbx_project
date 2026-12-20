@@ -214,10 +214,36 @@ def test_no_type_symbol():
     m = _measured(model, *pair)
     assert approx_equal(float(row[X_KEY]), XRAY.get(pair, m), eps=1e-3)
 
+def _bond_column(cif_model, name):
+  """The one column of the bond loop that is name, in any case."""
+  loop = cif_model['comp_EOH'].get_loop('_chem_comp_bond')
+  keys = [key for key in loop.keys() if key.lower() == name]
+  assert len(keys) == 1, keys
+  return [float(value) for value in loop[name]]
+
+def test_mixed_case_names():
+  """cif names ignore case: a bond type and a value_dist_neutron spelled
+  otherwise are read, and the neutron column updated, not added again."""
+  text = EOH_CIF
+  for name in ['type', 'value_dist_neutron']:
+    spelled = '_chem_comp_bond.%s\n' % name.title()
+    text = text.replace('_chem_comp_bond.%s\n' % name, spelled)
+    assert spelled in text
+  for bond_type, xh in [('single', XRAY), ('coval', INPUT_XRAY)]:
+    inp, out, model = _run(text.replace(' single ', ' %s ' % bond_type))
+    pairs = list(_rows(out))
+    xray = _bond_column(out, X_KEY)
+    neutron = _bond_column(out, N_KEY)
+    for i, pair in enumerate(pairs):
+      m = _measured(model, *pair)
+      assert approx_equal(xray[i], xh.get(pair, m), eps=1e-3), bond_type
+      assert approx_equal(neutron[i], m, eps=1e-3)
+
 if __name__ == '__main__':
   test_columns()
   test_neutron_column_added()
   test_coval_keeps_input_xray()
   test_nucleus_column_follows_neutron()
   test_no_type_symbol()
+  test_mixed_case_names()
   print("OK")

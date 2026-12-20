@@ -372,16 +372,23 @@ def classify_xh_bonds_from_cif(comp_block, atom_elements=None):
   bonds, pairs = [], []
   bond_loop = comp_block.get_loop_or_row('_chem_comp_bond')
   if bond_loop is not None:
-    type_key = None
+    # by column: cif names ignore case, and so does a loop, but not the keys
+    # of its rows
+    atom_ids_1 = bond_loop['_chem_comp_bond.atom_id_1']
+    atom_ids_2 = bond_loop['_chem_comp_bond.atom_id_2']
+    types = None
     for key in ['_chem_comp_bond.type', '_chem_comp_bond.value_order']:
       if key in bond_loop:
-        type_key = key
+        types = bond_loop[key]
         break
-    for row in bond_loop.iterrows():
-      a1 = row['_chem_comp_bond.atom_id_1'].strip()
-      a2 = row['_chem_comp_bond.atom_id_2'].strip()
+    for k in range(len(atom_ids_1)):
+      a1 = atom_ids_1[k].strip()
+      a2 = atom_ids_2[k].strip()
       if a1 not in index or a2 not in index: continue
-      bonds.append((index[a1], index[a2], row[type_key] if type_key else None))
+      order = None
+      if types is not None:
+        order = types[k]
+      bonds.append((index[a1], index[a2], order))
       pairs.append(tuple(sorted((a1, a2))))
   rc = classify_xh_bonds(elements, bonds, names)
   return dict((pairs[k], value) for k, value in rc.items())

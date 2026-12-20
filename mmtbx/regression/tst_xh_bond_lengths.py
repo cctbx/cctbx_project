@@ -200,8 +200,9 @@ def _block(type_key='type', single='single', deuterium=False, no_type=False,
 
 def test_from_cif():
   """Classification from a comp block: H-first and unknown-atom rows,
-  value_order instead of type, deuterium, no type column, and no
-  type_symbol (nothing, or elements from atom_elements)."""
+  value_order instead of type, a type name in another case, deuterium, no
+  type column, and no type_symbol (nothing, or elements from
+  atom_elements)."""
   rc = classify_xh_bonds_from_cif(_block())
   assert set(rc) == {('C1','H11'),('C1','H12'),('C2','H21'),('C2','H22'),
                      ('C2','H23'),('HO','O')}, sorted(rc)
@@ -210,6 +211,8 @@ def test_from_cif():
   assert rc[('HO','O')] == XHLength(OHX, 0.85, 0.98)
   block = _block(type_key='value_order', single='SING')
   assert classify_xh_bonds_from_cif(block) == rc
+  # cif names ignore case
+  assert classify_xh_bonds_from_cif(_block(type_key='Type')) == rc
   assert classify_xh_bonds_from_cif(_block(deuterium=True)) == rc
   assert classify_xh_bonds_from_cif(_block(no_type=True)) == rc
   no_types = _block(no_type_symbol=True)
