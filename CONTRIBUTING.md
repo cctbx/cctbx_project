@@ -77,9 +77,9 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
 
   * Do not write the same logic twice within a change, and do not copy existing code to alter a detail: call the existing function, or extend it and call it from both places. Extending it is part of the change, not an unrelated refactoring. A few repeated lines that cannot give different results are fine where a helper would be harder to read.
 
-  * Remove what a change leaves without a use: functions, branches, arguments, options, and files, and do not keep an argument or option that is accepted and ignored. Code behind an option that is off by default is not dead code: new features are often developed that way and switched on later.
+  * Remove what a change leaves without a use: functions, branches, arguments, options, and files, and do not keep an argument or option that is accepted and ignored, unless a caller outside cctbx still passes it (next point). Code behind an option that is off by default is not dead code: new features are often developed that way and switched on later.
 
-  * Phenix, DIALS, and users' scripts also call cctbx, so finding no caller in this repository does not prove that a public function or argument is unused. Search the projects you have access to; if nothing uses it, remove it and announce the removal as an interface change (section 11).
+  * Phenix, DIALS, and users' scripts also call cctbx, so finding no caller in this repository does not prove that a public function or argument is unused. Search the projects you have access to; if nothing uses it, remove it and announce the removal as an interface change (section 11). If a caller outside cctbx still passes an argument that is now ignored, keep the argument until that caller is changed: change it, or ask its developers to.
 
 ### 3. Use the cctbx coding style
 

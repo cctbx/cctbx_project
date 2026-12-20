@@ -21,9 +21,12 @@ Where the two differ, this file governs.
   where the cause is, with no new abstractions, options, files, or tests
   the problem does not require. Extending an existing function instead of
   copying it, and removing what your change leaves unused, are part of
-  the change. Do not bundle unrelated changes into one commit or pull
-  request, and do not propose unrelated refactoring; improve neighboring
-  code only where it affects the work at hand.
+  the change; before removing anything public, search the other projects
+  you have access to for callers, as `CONTRIBUTING.md`, "Avoid
+  duplicated and dead code", describes. Do not bundle unrelated changes
+  into one commit or pull request, and do not propose unrelated
+  refactoring; improve neighboring code only where it affects the work
+  at hand.
 - **Put code where it belongs.** Before adding a check or a fix to one
   entry point, look for sibling paths that reach the same code; if they
   need it too, make it once, where all of them pass. Do not add a method
