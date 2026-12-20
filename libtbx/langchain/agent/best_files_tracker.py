@@ -170,9 +170,10 @@ def uses_cycle_outputs(program, result, programs=None):
     result = str(result or "")
     if "FAILED" in result.upper():
         return False
-    if program and any(True for _entry in _rewritten_data_entries(
-            _program_definitions(programs), program)):
-        return result.startswith("SUCCESS")
+    if program:
+        for _entry in _rewritten_data_entries(
+                _program_definitions(programs), program):
+            return result.startswith("SUCCESS")
     return True
 
 

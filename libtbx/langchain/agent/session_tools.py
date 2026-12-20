@@ -531,7 +531,8 @@ def rebuild_best_files(data):
         # Skip failed cycles (and a picard cycle without a successful
         # result)
         if not uses_cycle_outputs(program, result):
-            print(f"  Cycle {cycle_num} ({program}): SKIPPED (failed)")
+            print(f"  Cycle {cycle_num} ({program}): SKIPPED (failed or "
+                  "not successful)")
             continue
 
         # Determine stage from program name

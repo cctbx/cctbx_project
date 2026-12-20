@@ -58,8 +58,11 @@ client gets Phaser and one sequence file, as before.
   becomes the best `data_mtz` (only the files of a picard cycle with a
   successful result are evaluated, `uses_cycle_outputs` in
   `best_files_tracker`: without one, model, data and lock stay as they
-  were); when the cycle is recorded, an R-free lock moves to it when picard's
-  command named the locked file, and is released when it named other
+  were.  Known limit: the files of such a cycle stay in the list of
+  available files for the rest of that run, as the files of any failed
+  cycle do on master, so a later command can still be given one of
+  them); when the cycle is recorded, an R-free lock moves to it if picard's
+  command named the locked file, and is released if it named other
   data (the next refinement keeps that file's flags or makes new ones)
   (`AgentSession._adopt_rewritten_data`, when a cycle is recorded and when the
   best files are rebuilt from saved cycles;

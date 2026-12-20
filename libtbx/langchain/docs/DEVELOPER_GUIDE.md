@@ -3633,7 +3633,7 @@ The client calls `decide_next_step()` with these arguments:
 | `client_protocol_version` | `1` | v3 | Protocol version of the sending client |
 | `client_capabilities` | `[]` | v11 | Capability names the client declares (`voyager_mr`, `merge_sequence_files`) |
 
-(The fields of versions 4 to 9 and 12 are in `agent/contract.py`; version 10 is not used.)
+(This table leaves out the fields of versions 4 to 9 and 12; all fields are in `agent/contract.py`. Version 10 is not used.)
 
 ### Server → Client (Response)
 

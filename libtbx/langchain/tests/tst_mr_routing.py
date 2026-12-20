@@ -1737,8 +1737,8 @@ def test_rewritten_data_replaces_the_data_chosen_before():
       assert_equal(again.get_best_files_dict().get("data_mtz"),
                    p["picard_1_data.mtz"])
       assert_equal(again.get_rfree_mtz(), p["picard_1_data.mtz"])
-      # removing the picard cycle puts the lock back on the file it
-      # replaced, with the best files
+      # the cycle records the file the lock was on (removing the cycle
+      # puts the lock back there: below)
       from agent.session_tools import remove_last_cycles
       assert_equal(again.data["cycles"][-1].get("rfree_mtz_replaced"),
                    p["native.mtz"])

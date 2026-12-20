@@ -190,11 +190,12 @@ class AgentSession:
             # Once R-free flags are locked, all refinements use that MTZ (the
             # lock moves or is released only after picard: _adopt_rewritten_data)
             "rfree_mtz": None,  # Path to the locked R-free MTZ
-            # Cycle of the lock in force.  A later move of the
-            # lock to data a program rewrote (_adopt_rewritten_data) does
-            # not change it: that move is in the record of its cycle
-            # (rfree_mtz_locked, rfree_mtz_replaced, rfree_mtz_note).  A
-            # lock taken after a release does.
+            # Cycle at which set_rfree_mtz last took a lock (shown in its
+            # "already locked" message).  Not changed when picard's data
+            # move or release the lock (_adopt_rewritten_data: that is in
+            # the record of its cycle, rfree_mtz_locked,
+            # rfree_mtz_replaced, rfree_mtz_note), nor when removing
+            # cycles puts a lock back (session_tools.remove_last_cycles).
             "rfree_mtz_locked_at_cycle": None,
             "rfree_resolution": None,  # Resolution at which R-free flags were generated (if limited)
             # User directives extracted from project_advice
