@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.26.7"
+version = "3.27.0"
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -52,7 +52,15 @@ n_terminal_charge = *residue_one first_in_chain all_chain_starts no_charge
   .help = Mode for placing H3 at terminal nitrogen: residue_one (resseq 1),\
           first_in_chain (first residue of each chain), all_chain_starts\
           (first residue of each chain and each residue after a chain\
-          break), no_charge.
+          break), no_charge. For a modified amino acid whose dictionary has\
+          no leaving atoms, with nothing bonded to its N and no peptide\
+          residue after it, the residue number does not matter: a primary\
+          amine N gets NH3, a proline-like N gets HN1 and HN2, an imine N\
+          gets HN, and other secondary amines are listed. With no_charge\
+          the H of the dictionary stay. A metal on the N comes first where\
+          its group can be built (see metal_bound_amines_as_nh2). With a\
+          neutron_option that writes D, these residues keep the H of the\
+          dictionary and are listed.
 na_terminal_h = *chain_ends all_unlinked_ends
   .type = choice(multi=False)
   .short_caption = Terminal hydroxyl H of nucleic acids
@@ -1316,8 +1324,20 @@ NOTES:
   placed with the lone pair at the metal (metal_bound_amines_as_nh2). In a peptide-like
   residue, all but one dictionary H on N are left out only where a bond restraint joins
   that N to a C of another residue (a peptide bond): SAM, SAH or a free modified amino
-  acid keep both H. At a chain start, n_terminal_charge decides the H on N, and the H on
-  OXT is never added.
+  acid whose dictionary still has both H keep them. At a chain start, n_terminal_charge
+  decides the H on N, and the H on OXT is never added.
+
+  Free amino acids: for a modified amino acid whose dictionary has no leaving atoms,
+  with nothing bonded to its N and no peptide residue after it, the residue number does
+  not matter. A primary amine N gets NH3, a proline-like N (HYP) gets HN1 and HN2, an
+  imine N gets HN; other secondary amines (SAR) get no H and are listed. At a chain start
+  HYP and the imine get the same H. With n_terminal_charge=no_charge the H of the
+  dictionary stay and the residue is listed. A metal on the N comes first where its group
+  can be built (NH2). Where N, CA or C is missing, NH3 is not built: the N keeps the H of
+  its dictionary and supplied H, and is listed. With a neutron_option that writes D
+  (all_d, hd_and_d, all_hd, hd_and_h) these terminal forms are not built, because the
+  model reader does not know their D names for such a residue: the H of the dictionary
+  stay and each such N is listed.
 
   Note that the program also takes probe Phil arguments; run with --show_defaults to see
   all Phil arguments.
@@ -1469,7 +1489,9 @@ NOTES:
       mon_lib_srv=self.model.get_mon_lib_srv(),
       na_terminal_h=self.params.na_terminal_h,
       metal_bound_amines_as_nh2=self.params.metal_bound_amines_as_nh2,
-      protonation_states=self._protonation.states
+      protonation_states=self._protonation.states,
+      # D of these forms are not known to pdb_interpretation
+      new_terminal_forms=self.params.neutron_option in ('none', 'all_h')
     )
     reduce_add_h_obj.supplied_h_hint = self._RebuildHint()
     # the CCD objects of _PrepareRestraints() are not a user's CIF

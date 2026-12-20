@@ -77,6 +77,58 @@ def n_ca_single(monomer):
     return b.value_dist >= N_CA_SINGLE_MIN
   return False
 
+def n_form(monomer, mod_nh2):
+  """The N of a peptide entry that has no leaving atoms (GeoStd since
+  2026-12-18, as GLY): 'amine' (CA its one heavy neighbour, by a single
+  bond, at most one H), 'imine' (N=CA, no H), or, with CA and one more C
+  and no H: 'proline' where mod_nh2 (the library's NH2: HN1, HN2 with
+  H-N-CA and H-N-CD) fits, the other carbon CD and neither name on another
+  atom (HYP, DPR), else 'secondary' (2MT: CD1; SAR: HN1, HN2 on CN). None
+  otherwise: an entry with its free-form H (two H on a primary amine N, one
+  on an imine or a proline-like N), an acylated N (BNN, SC2: the other
+  carbon has a double-bonded O), or not a peptide."""
+  if not monomer.is_peptide(): return None
+  t = _types(monomer)
+  nb = _neighbours(monomer, 'N')
+  heavy = [x for x in nb if t.get(x) not in ('H', 'D')]
+  n_h = len(nb) - len(heavy)
+  if heavy == ['CA']:
+    if n_ca_single(monomer): return 'amine' if n_h <= 1 else None
+    return 'imine' if n_h == 0 else None
+  if not (len(heavy) == 2 and 'CA' in heavy and n_h == 0 and
+      n_ca_single(monomer) and [t.get(x) for x in heavy] == ['C', 'C']):
+    return None
+  other = [x for x in heavy if x != 'CA'][0]
+  for b in monomer.bond_list:
+    if other not in (b.atom_id_1, b.atom_id_2): continue
+    x = b.atom_id_2 if b.atom_id_1 == other else b.atom_id_1
+    if t.get(x) == 'O' and (b.type or '').strip().lower() in (
+        'double', 'doub', 'deloc', 'aromatic', 'arom'):
+      return None
+  if other == 'CD' and not mod_takes_name(monomer, mod_nh2): return 'proline'
+  return 'secondary'
+
+def peptide_group(monomer):
+  """A peptide by the group of its entry (L-peptide, D-peptide, peptide):
+  also one without the backbone names (YWF: no CA; HT7: a beta-amino
+  acid)."""
+  return 'peptide' in (monomer.chem_comp.group or '').lower()
+
+def amine_without_h(monomer):
+  """A peptide entry whose N has one heavy neighbour, by a single bond, and
+  no H: in a chain its amide H is not in the dictionary. For dictionaries
+  that lack this H (a user's, an older GeoStd): GeoStd had 30F, 6GL, PHA
+  and YWF (N-CD) so from 2026-12-18 to 2026-12-19."""
+  if not peptide_group(monomer): return False
+  t = _types(monomer)
+  nb = _neighbours(monomer, 'N')
+  if len(nb) != 1 or t.get(nb[0]) in ('H', 'D'): return False
+  if nb[0] == 'CA': return n_ca_single(monomer)
+  for b in monomer.bond_list:
+    if set([b.atom_id_1, b.atom_id_2]) == set(['N', nb[0]]):
+      return (b.type or '').strip().lower() in ('single', 'sing')
+  return False
+
 def applies(monomer):
   """Whether a terminus of this monomer is built and restrained here:
   a peptide whose N has one heavy neighbour, CA, by a single bond
@@ -125,7 +177,8 @@ def n_h_values(monomer, mod_nh3=None):
   """The one N-H value set (x-ray, esd, neutron) of all three terminal N-H,
   and whether it is the dictionary's own: the dictionary's N-H if every N-H
   on N has the same ideal, esd and neutron value (a consistent custom CIF
-  keeps its values); otherwise mod_NH3's (TSY 0.86/0.89; NPH without a
+  keeps its values), and there are at least two (a lone N-H is the amide's,
+  2KZ 0.86); otherwise mod_NH3's (TSY 0.86/0.89; NPH without a
   neutron value: its neutron column repeats the x-ray 0.86, shorter than
   XRAY_N_H_MAX)."""
   hs = n_h_names(monomer)
@@ -133,7 +186,7 @@ def n_h_values(monomer, mod_nh3=None):
     for b in monomer.bond_list
     if 'N' in (b.atom_id_1, b.atom_id_2) and
       set([b.atom_id_1, b.atom_id_2]) & set(hs))
-  if len(own) == 1:
+  if len(own) == 1 and len(hs) > 1:
     x = list(own)[0]
     # no neutron value: missing, or an x-ray length repeated (NPH 0.86);
     # one nuclear length in both columns (1.03/1.03) is kept

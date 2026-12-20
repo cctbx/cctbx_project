@@ -343,8 +343,9 @@ def run_all_tests():
         print("  (all divergences are whitelisted/expected)")
 
     # Write findings
-    findings_dir = os.path.join(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))), 'findings')
+    # Under the current working directory, not a fixed place in the
+    # source tree
+    findings_dir = os.path.join(os.getcwd(), 'findings')
     os.makedirs(findings_dir, exist_ok=True)
     findings_path = os.path.join(
         findings_dir, 'phase_2_path_divergences.yaml')

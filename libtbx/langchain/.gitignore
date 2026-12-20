@@ -1,0 +1,3 @@
+# Findings files of the audit tests (tests/tst_phase[0-9]_*.py) when they
+# are run from this folder
+/findings/

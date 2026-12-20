@@ -19,9 +19,11 @@ Where the two differ, this file governs.
   problem, ask what broke before writing code.
 - **One problem per change, in the smallest contained diff.** Solve it
   where the cause is, with no new abstractions, options, files, or tests
-  the problem does not require. Do not bundle unrelated changes into one
-  commit or pull request, and do not propose unrelated refactoring;
-  improve neighboring code only where it affects the work at hand.
+  the problem does not require. Extending an existing function instead of
+  copying it, and removing what your change leaves unused, are part of
+  the change. Do not bundle unrelated changes into one commit or pull
+  request, and do not propose unrelated refactoring; improve neighboring
+  code only where it affects the work at hand.
 - **Use test-driven development.** For a bug, write the regression test
   that reproduces it and watch it fail before touching the code; for a
   feature, write the test for the behavior you are adding first. Then

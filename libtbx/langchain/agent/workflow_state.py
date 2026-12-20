@@ -959,13 +959,21 @@ def _categorize_files(available_files, ligand_hints=None, files_local=True):
 
     # ── Post-categorization: phased_data_mtz (v115.08) ─────
     # Content-based promotion: check ALL data_mtz files for phase
-    # columns (iotbx Tier 1 + ASCII heuristic Tier 2).  Promoted
-    # files are moved from data_mtz to phased_data_mtz atomically
-    # (no file exists in both categories).  Runs after BOTH the
+    # columns (the MTZ arrays; the ASCII heuristic for a file that
+    # is not a readable MTZ, or not on this disk).  Promoted
+    # files are moved from data_mtz to phased_data_mtz atomically;
+    # one found by its columns alone is added and stays in data_mtz
+    # (see _resolve_phased_promotions).  Runs after BOTH the
     # YAML and hardcoded paths to handle:
     #   - YAML path: pattern-matched files need removal from data_mtz
     #   - Hardcoded path: content-based detection + promotion
-    _resolve_phased_promotions(files)
+    _resolve_phased_promotions(files, use_content=files_local)
+
+    # An MTZ file found to hold no observations (R-free flags only, FC
+    # only) is not offered as the data file when another MTZ file is
+    # found to hold them.  Not done for files that are not on this disk.
+    if files_local:
+        _drop_mtz_without_observations(files)
 
     # ── Post-categorization: ignored_formats (v115.08) ─────────
     # Detect known file formats that the agent recognizes but
@@ -1484,82 +1492,62 @@ def _categorize_files_hardcoded(available_files, ligand_hints=None, files_local=
     return files
 
 
-def _mtz_has_phase_columns(filepath):
-    """Return True if the MTZ file contains experimental phase columns.
+def _mtz_facts(filepath):
+    """Return mtz_inspector.mtz_facts() for filepath, or None.
 
-    Checks for PHIB (type 'P') or Hendrickson-Lattman coefficients
-    (type 'A') using iotbx.  Falls back to label-name heuristics if
-    iotbx is unavailable (e.g. in unit-test environments).
+    None when the file is not here (for example on the client), is not
+    an MTZ file, or iotbx is not available.
 
-    Used by the phased_data_mtz categorisation to prevent a correctly-
-    named but wrong-content file from replacing one crash (missing file)
-    with another (missing labels inside autobuild).
+    The answer is kept in _PHASE_COLUMN_CACHE under
+    (absolute path, mtime, "facts").
 
     Never raises.
     """
-    if not filepath or not os.path.isfile(filepath):
-        return False
     try:
-        # Primary path: iotbx miller array column types
+        abs_path = os.path.abspath(filepath)
+        mtime = os.path.getmtime(abs_path)
+    except (OSError, TypeError, ValueError):
+        return None
+    key = (abs_path, mtime, "facts")
+    if key in _PHASE_COLUMN_CACHE:
+        return _PHASE_COLUMN_CACHE[key]
+    try:
         try:
-            from iotbx.reflection_file_reader import any_reflection_file
+            from libtbx.langchain.agent.mtz_inspector import mtz_facts
         except ImportError:
-            from iotbx import reflection_file_reader
-            any_reflection_file = reflection_file_reader.any_reflection_file
-
-        reader = any_reflection_file(filepath)
-        if reader is None:
-            return False
-        for ma in reader.as_miller_arrays():
-            # type_string() returns one char: P=phase, A=HL coefficients
-            type_str = ""
-            try:
-                type_str = ma.info().type_string()
-            except Exception:
-                pass
-            if type_str in ('P', 'A'):
-                return True
-        return False
-
+            from agent.mtz_inspector import mtz_facts
+        result = mtz_facts(abs_path)
     except Exception:
-        pass
+        result = None
+    _PHASE_COLUMN_CACHE[key] = result
+    return result
 
-    # Fallback: direct mtz object column types
-    try:
-        from iotbx import mtz as _iotbx_mtz
-        obj = _iotbx_mtz.object(filepath)
-        for col in obj.columns():
-            if col.type() in ('P', 'A'):
-                return True
-        return False
-    except Exception:
-        pass
 
-    # Last resort: raw label-name heuristic on ALL mtz columns.
-    # _read_mtz_array_labels() returns only F/I arrays, so it would
-    # never find PHIB/FOM (which are phase columns, not obs arrays).
-    # Instead, iterate every column via iotbx.mtz.object directly.
-    _PHASE_LABEL_SUBSTRINGS = (
-        'PHIB', 'PHIM', 'FOM', 'FOMM',
-        'HLA', 'HLB', 'HLC', 'HLD',
-    )
-    try:
-        from iotbx import mtz as _iotbx_mtz2
-        obj2 = _iotbx_mtz2.object(filepath)
-        for col in obj2.columns():
-            label_up = col.label().upper()
-            if any(p in label_up for p in _PHASE_LABEL_SUBSTRINGS):
-                return True
-    except Exception:
-        pass
+def _mtz_has_phase_columns(filepath):
+    """Return True if the MTZ file holds observations and phases.
 
-    return False
+    Observations and phases are as mtz_inspector.mtz_facts() describes
+    them: for example FP,SIGFP with PHIB or with HLA..HLD.  False for a
+    file with phases and no observations, for observations with map
+    coefficients only (FWT,PHWT; FC,PHIC), and for a file that is not
+    here, is not an MTZ file, or cannot be read because iotbx is not
+    available.
+
+    Used by _resolve_phased_promotions() to add a data file to
+    phased_data_mtz.
+
+    Never raises.
+    """
+    facts = _mtz_facts(filepath)
+    return bool(facts and facts["observations"] and facts["phases"])
 
 
 # ── Module-level cache for phase-column detection (v115.08) ────────
 # Persists across cycles within the same process.  Same pattern as
 # _load_done_tracking_configs() which caches YAML parsing at module
-# level.  Key: (absolute_path, mtime) — absolute path prevents
+# level.  Key: (absolute_path, mtime) for the phase columns and
+# (absolute_path, mtime, what) with what "facts", "without" or
+# "no_amplitudes" for the other answers — absolute path prevents
 # cross-directory collisions in long-running processes; mtime ensures
 # re-check when programs overwrite files (e.g. phenix.refine produces
 # a new MTZ each cycle).
@@ -1624,6 +1612,23 @@ def _mtz_without_phase_columns(filepath):
 def _mtz_without_observations(filepath):
     """Return True if filepath is a readable MTZ with no observations.
 
+    True only when iotbx reads the file as MTZ and it has no amplitude or
+    intensity array with sigmas and no anomalous one: for example a file
+    with R-free flags only, or with calculated amplitudes only (FC).
+    False for every other case: a file with observations, a file that is
+    not here (for example on the client), not an MTZ file, iotbx not
+    available.
+
+    Never raises.
+    """
+    facts = _mtz_facts(filepath)
+    return facts is not None and not facts["observations"]
+
+
+def _mtz_without_amplitude_columns(filepath):
+    """Return True if filepath is a readable MTZ with no amplitude or
+    intensity column.
+
     True only when iotbx reads the file as MTZ and none of its columns has
     type 'F', 'G' (amplitudes), 'J' or 'K' (intensities): for example a
     file with R-free flags only.  False for every other case: a file with
@@ -1631,16 +1636,16 @@ def _mtz_without_observations(filepath):
     not an MTZ file, iotbx not available.
 
     The answer is kept in _PHASE_COLUMN_CACHE under
-    (absolute path, mtime, "no_observations").
+    (absolute path, mtime, "no_amplitudes").
 
     Never raises.
     """
     try:
         abs_path = os.path.abspath(filepath)
         mtime = os.path.getmtime(abs_path)
-    except (OSError, TypeError):
+    except (OSError, TypeError, ValueError):
         return False
-    key = (abs_path, mtime, "no_observations")
+    key = (abs_path, mtime, "no_amplitudes")
     if key in _PHASE_COLUMN_CACHE:
         return _PHASE_COLUMN_CACHE[key]
     try:
@@ -1653,6 +1658,88 @@ def _mtz_without_observations(filepath):
         result = False
     _PHASE_COLUMN_CACHE[key] = result
     return result
+
+
+def _phased_by_name(filepath):
+    """Return True if the name rules for phased_data_mtz match filepath.
+
+    The rules are the patterns and excludes of phased_data_mtz in
+    file_categories.yaml, matched as _categorize_files_yaml() matches
+    them.  False when that file cannot be loaded: the hardcoded
+    categorizer puts no file in phased_data_mtz by its name.
+
+    Never raises.
+    """
+    try:
+        basename = os.path.basename(filepath).lower()
+        rule = (_load_category_rules() or {}).get("phased_data_mtz") or {}
+        for pattern in rule.get("excludes", []):
+            if _match_pattern(basename, pattern):
+                return False
+        for pattern in rule.get("patterns", []):
+            if _match_pattern(basename, pattern):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _mtz_with_observations(filepath):
+    """Return True if filepath is a readable MTZ found to hold
+    observations (see mtz_inspector.mtz_facts).  False for a file
+    without them and for a file that cannot be inspected.
+
+    Never raises.
+    """
+    facts = _mtz_facts(filepath)
+    return facts is not None and facts["observations"]
+
+
+def _mtz_flags_beside_other_arrays(filepath):
+    """Return True if filepath is a readable MTZ that has R-free flags
+    and an array that is not an integer array (see
+    mtz_inspector.mtz_facts).  Never raises.
+    """
+    facts = _mtz_facts(filepath)
+    return bool(facts is not None and facts["rfree_flags"]
+                and not facts["flags_only"])
+
+
+def _drop_mtz_without_observations(
+        files, categories=("data_mtz", "original_data_mtz")):
+    """Take MTZ files that hold no observations out of the data lists.
+
+    A readable MTZ found to hold no observations (R-free flags only, FC
+    only, non-anomalous amplitudes without sigmas) leaves the lists
+    named in categories only when a file in data_mtz is found to hold
+    observations.  Given alone, or beside files that cannot be
+    inspected, it stays where it was.  Files that cannot be inspected
+    stay.  So does a file that has R-free flags beside other arrays
+    (amplitudes without sigmas and the flags that go with them): its
+    flags can be the only ones.
+
+    Never raises.
+    """
+    try:
+        have_data = len([
+            f for f in files.get("data_mtz") or []
+            if _mtz_with_observations(f)]) > 0
+        for category in categories:
+            if category not in files or not have_data:
+                continue
+            kept = []
+            for f in files[category] or []:
+                if (_mtz_without_observations(f) and
+                        not _mtz_flags_beside_other_arrays(f)):
+                    logger.debug(
+                        "CATEGORIZE: %s holds no observations; "
+                        "removed from %s", os.path.basename(f), category)
+                else:
+                    kept.append(f)
+            files[category] = kept
+    except Exception:
+        pass  # Must not break categorization
+    return files
 
 
 # ── Tier 2: ASCII header heuristic for .hkl/.sca files (v115.08) ──
@@ -1700,20 +1787,29 @@ def _ascii_phase_heuristic(filepath):
     return False
 
 
-def _resolve_phased_promotions(files):
-    """Promote data_mtz files with phase columns to phased_data_mtz.
+def _resolve_phased_promotions(files, use_content=True):
+    """List data_mtz files with observations and phases in
+    phased_data_mtz as well.
 
-    Replaces the old marker-gated promotion loop (v115.07 Fix I3).
-    Now content-based: every file in data_mtz is checked for actual
-    phase columns, regardless of filename.
+    Every file in data_mtz is checked, regardless of filename:
+      - MTZ content (_has_phase_columns_cached: observations and
+        phases): the file is added to phased_data_mtz and stays in
+        data_mtz, also when the function is called again on its own
+        result.  A file whose name matches the phased_data_mtz rules
+        (_phased_by_name) is treated as below, whatever its content.
+      - ASCII header heuristic, for a file that is not a readable MTZ
+        (.hkl without iotbx headers): the file is added to
+        phased_data_mtz and removed from data_mtz when other data
+        files remain.
 
-    Two-tier detection:
-      Tier 1: iotbx column-type check (P or A types) — cached
-      Tier 2: ASCII header heuristic (for .hkl without iotbx headers)
+    Files in phased_data_mtz that were not added by MTZ content (the
+    name rules put them there, or the heuristic did) leave data_mtz
+    when other data files remain (category exclusivity, below).
 
-    Atomic: each promoted file is added to phased_data_mtz AND removed
-    from data_mtz in a single pass.  No file exists in both categories
-    after this function returns.
+    With use_content=False (files that are not on this disk) the MTZ
+    facts are not used: no file is added by MTZ content, the ASCII
+    heuristic is tried for every file, and a file counts as other data
+    unless _mtz_without_amplitude_columns() is True for it.
 
     Never raises.
     """
@@ -1727,14 +1823,25 @@ def _resolve_phased_promotions(files):
         f for f in files["phased_data_mtz"]
         if not _mtz_without_phase_columns(f)]
 
+    if use_content:
+        _no_observations = _mtz_without_observations
+    else:
+        _no_observations = _mtz_without_amplitude_columns
     to_promote = []
+    _phased_by_content = []
     for f in files.get("data_mtz", []):
-        # Tier 1: iotbx content check (cached)
-        if _has_phase_columns_cached(f):
-            to_promote.append(f)
-            continue
-        # Tier 2: ASCII header heuristic (for .hkl/.sca files)
-        if _ascii_phase_heuristic(f):
+        # MTZ content (cached): added to phased_data_mtz.  A file whose
+        # name says phased is left to category exclusivity; any other
+        # file stays in data_mtz and is added at the end.
+        if use_content and _has_phase_columns_cached(f):
+            if not _phased_by_name(f):
+                _phased_by_content.append(f)
+            elif f not in files["phased_data_mtz"]:
+                files["phased_data_mtz"].append(f)
+        # ASCII header heuristic (for .hkl/.sca files); a readable MTZ
+        # is decided by its content above
+        elif ((not use_content or _mtz_facts(f) is None) and
+              _ascii_phase_heuristic(f)):
             to_promote.append(f)
 
     # Atomic: promote + remove in one pass.
@@ -1754,7 +1861,7 @@ def _resolve_phased_promotions(files):
     ]
     _can_remove = len([
         f for f in _non_promoted_data
-        if not _mtz_without_observations(f)]) > 0
+        if not _no_observations(f)]) > 0
 
     for f in to_promote:
         if f not in files["phased_data_mtz"]:
@@ -1785,14 +1892,17 @@ def _resolve_phased_promotions(files):
     # the .hkl), enforce exclusivity — but ONLY when other data
     # files remain.  Same rationale as above: programs like
     # phenix.refine only look in data_mtz.
+    # A file added by MTZ content is exempt, also when an earlier call
+    # has already put it in phased_data_mtz.
     _phased_set = set(files.get("phased_data_mtz", []))
+    _phased_set.difference_update(_phased_by_content)
     if _phased_set:
         _data_after_removal = [
             f for f in files.get("data_mtz", [])
             if f not in _phased_set
         ]
         if len([f for f in _data_after_removal
-                if not _mtz_without_observations(f)]) > 0:
+                if not _no_observations(f)]) > 0:
             _before = len(files.get("data_mtz", []))
             files["data_mtz"] = _data_after_removal
             _removed = _before - len(files["data_mtz"])
@@ -1806,6 +1916,12 @@ def _resolve_phased_promotions(files):
                     pass  # Logging unavailable in test envs
         # else: all data_mtz files are phased — keep them in
         # both categories so refine/phaser can find data.
+
+    # Files phased by their MTZ content are added only: they stay in
+    # data_mtz.
+    for f in _phased_by_content:
+        if f not in files["phased_data_mtz"]:
+            files["phased_data_mtz"].append(f)
 
     return files
 
@@ -2285,7 +2401,9 @@ def _analyze_history(history):
         if "predict_and_build" in combined:
             if not _is_failed_result(result):
                 info["predict_done"] = True
-                if "stop_after_predict=true" not in combined and "stop_after_predict=True" not in combined:
+                # (a prediction alone, stop_after_predict=true, is read
+                # as for validation_done below)
+                if not _prediction_alone(cmd):
                     info["predict_full_done"] = True
                     # refine_count is NOT incremented here; the agent should
                     # run a separate phenix.refine step on the p&b output.
@@ -2298,6 +2416,17 @@ def _analyze_history(history):
                 info["needs_post_ligandfit_refine"] = True
             elif "refine" in combined and "real_space" not in combined:
                 info["needs_post_ligandfit_refine"] = False
+
+        # A validation counts for the model it was run on.  A later
+        # successful step that changes the model (_changes_model) clears
+        # validation_done, so that the later model is validated before
+        # the workflow is complete.  A failure can be given in the
+        # entry's status when its result is empty (_run_failed).
+        if info.get("validation_done"):
+            _status = entry.get("status") if isinstance(entry, dict) else ""
+            if (not _run_failed(result, _status) and
+                    _changes_model(prog, cmd)):
+                info["validation_done"] = False
 
     # =========================================================================
     # Placement probe detection (Tier 3 post-processing)
@@ -2502,6 +2631,150 @@ def _analyze_history(history):
             info["validation_done"] = False
 
     return info
+
+
+def _run_failed(result, status, success_statuses=("SUCCESS",)):
+    """
+    Check if a history entry is a failed run, from its result or, if
+    the result is empty, from its status.
+
+    Args:
+        result: Result text of the entry (read by _is_failed_result)
+        status: Status of the entry, read only if result is empty
+        success_statuses: A status that starts with one of these
+            (the status is put in upper case before the comparison;
+            give these in upper case) is a success; any other status
+            that is not empty is a failure
+
+    Returns:
+        bool: True if the run failed; False if result and status are
+        both empty
+    """
+    if result:
+        return _is_failed_result(result)
+    if status:
+        return not str(status).upper().startswith(tuple(success_statuses))
+    return False
+
+
+def _program_and_arguments(program, command):
+    """Return the program of a history entry as "phenix.X" and the
+    words of its command (lower case, quotes removed, without dashes
+    before and punctuation after), or (None, []) if there is neither.
+
+    The program is read from its name, or from the first word of the
+    command if the entry has no program name.  The command is split as
+    a shell splits it, so a word or a value can be quoted.
+    """
+    import shlex
+    def split(text):
+        try:
+            return shlex.split(text)
+        except ValueError:  # a quote that is not closed
+            return text.split()
+    words = split(program or command)
+    if not words:
+        return None, []
+    # (a path written with backslashes: split as a shell splits it,
+    # the first word has lost them, so it is taken as written.  Not
+    # where the backslash is the shell's own, before a blank:
+    # /opt/my\ tools/phenix.refine.  A first word that is all in
+    # quotes and has a blank, "C:\Program Files\Phenix\phenix.refine",
+    # is taken up to its closing quote, if its file name has no blank
+    # and no backslash stands before that quote)
+    text = (program or command).lstrip()
+    first = text.split()[0]
+    if "\\" in first and first[:1] in ("'", '"'):
+        end = text.find(first[:1], 1)
+        if (end > 0 and text[end - 1] != "\\" and
+                not text[end + 1:end + 2].strip() and not re.search(
+                r"\s", os.path.basename(text[1:end].replace("\\", "/")))):
+            first = text[:end + 1]
+    if "\\" in first and not first.endswith("\\"):
+        words[0] = first.strip("\"'").replace("\\", "/")
+    name = os.path.basename(words[0])
+    if not name.startswith("phenix."):
+        name = "phenix." + name
+    arguments = [
+        word.replace('"', "").replace("'", "").lower()
+        .lstrip("-").rstrip(",;.")
+        for word in words[1:] + split(command)]
+    return name, arguments
+
+
+def _has_no_model_argument(name, arguments, no_model_arguments):
+    """True if name is a program of no_model_arguments (pairs of
+    program and argument) and arguments has its argument, with or
+    without a scope before it (as the command builder writes it:
+    predict_and_build.stop_after_predict=true)."""
+    for no_model_program, argument in no_model_arguments:
+        if name != no_model_program:
+            continue
+        wanted_name, _, wanted_value = argument.partition("=")
+        for word in arguments:
+            # the first "=" ends the name: text inside a value is
+            # no argument
+            word_name, _, word_value = word.partition("=")
+            if word_value == wanted_value and (
+                    word_name == wanted_name or
+                    word_name.endswith("." + wanted_name)):
+                return True
+    return False
+
+
+def _prediction_alone(command, no_model_arguments=(
+        ("phenix.predict_and_build", "stop_after_predict=true"),)):
+    """True if command (lower case) is a phenix.predict_and_build run
+    that stops after the prediction."""
+    name, arguments = _program_and_arguments(
+        "phenix.predict_and_build", command)
+    return _has_no_model_argument(name, arguments, no_model_arguments)
+
+
+def _changes_model(program, command="",
+                   categories=("refinement", "model_building"),
+                   programs=("phenix.pdbtools",),
+                   no_model_arguments=(
+                       ("phenix.predict_and_build",
+                        "stop_after_predict=true"),)):
+    """
+    Check if a history entry is a run that changes the model.
+
+    The program is read from its name, or from the first word of the
+    command if the entry has no program name.  The command is split as
+    a shell splits it, so a word or a value can be quoted.
+
+    Args:
+        program: Lowercase program name from a history entry, with or
+            without a folder and the "phenix." prefix
+        command: Lowercase command of the entry
+        categories: Categories in programs.yaml whose programs change
+            the model
+        programs: Programs that change the model and are not in one of
+            the categories
+        no_model_arguments: Pairs (program, argument): a run of the
+            program with the argument (lowercase, a whole word of the
+            command with or without a scope before it, quotes removed)
+            makes no new model (a prediction alone)
+
+    Returns:
+        bool: True if the program is in programs or is in programs.yaml
+        with one of the categories, and the command has no argument of
+        no_model_arguments for the program
+    """
+    name, arguments = _program_and_arguments(program, command)
+    if name is None:
+        return False
+    if _has_no_model_argument(name, arguments, no_model_arguments):
+        return False
+    if name in programs:
+        return True
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import load_programs
+    except ImportError:
+        from knowledge.yaml_loader import load_programs
+    defn = load_programs().get(name)
+    return isinstance(defn, dict) and defn.get("category") in categories
 
 
 # =============================================================================
