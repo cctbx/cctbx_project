@@ -259,7 +259,8 @@ def test_symmetry_contact():
   assert [l for l in lines if l.startswith(
     '  Symmetry copies (fixed environment): model 1,')], lines
   assert ho_to_asp(h) < 2.0, ho_to_asp(h)
-  assert sym_hbonds(r) == [(['A EOH 1 HO', 'B ASP 1 OD2 (-x+1,y,-z+1)'],
+  # OD1 as in the input: its mate is 2.65 A from the EOH O (OD2: 3.50 A)
+  assert sym_hbonds(r) == [(['A EOH 1 HO', 'B ASP 1 OD1 (-x+1,y,-z+1)'],
     '-x+1,y,-z+1')], sym_hbonds(r)
   r, log, h_off = run_vl('tst_validate_ligands_5_nocopies', pdb_eoh_asp,
     ['include_symmetric_copies=False', 'interactions=True'])

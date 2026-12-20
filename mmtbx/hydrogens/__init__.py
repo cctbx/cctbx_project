@@ -668,6 +668,47 @@ def flipped_residues(before, after):
       result.append(key + ('His' if resname == 'HIS' else 'amide',))
   return result
 
+def _name_symmetric_atoms_as_input(model, renames):
+  """Give the atoms that placement's processing renamed to the IUPAC
+  convention their input names again, so that validation names an atom as
+  the supplied file does. The H and D bonded to an atom of a pair (the
+  restraints of placement, so also in another atom group) and named after
+  it go with it: HH11 and DH12 after NH1 become HH21 and DH22, HD1 after CD1
+  becomes HD2, and 1HH1 (the digit first) becomes 1HH2.
+  model: the placed model, with its restraints.
+  renames: place_hydrogens.renamed_symmetric_atoms."""
+  from mmtbx.hydrogens.hd_exchange import residue_parts
+  pairs = dict(((r.residue, r.altloc), r.pairs) for r in renames)
+  if not pairs: return
+  hierarchy = model.get_hierarchy()
+  parts = residue_parts(hierarchy)
+  atoms = hierarchy.atoms()
+  bonded = model.get_restraints_manager().geometry.shell_sym_tables[
+    0].full_simple_connectivity()
+  new_names = {} # by i_seq, set together: an H is renamed once
+  for ag in hierarchy.atom_groups():
+    model_id = ag.parent().parent().parent().id.strip()
+    key = ((model_id,) + parts[ag.memory_id()][1:], ag.altloc)
+    for first, second in pairs.get(key, []):
+      if first[0] in "HD": continue # a supplied H or D: by its parent's bond
+      for atom in ag.atoms():
+        name = atom.name.strip()
+        if name not in (first, second): continue
+        other = second if name == first else first
+        new_names[atom.i_seq] = atom.name.replace(name, other)
+        for i_seq in bonded[atom.i_seq]:
+          h = atoms[i_seq]
+          h_name = h.name.strip()
+          if not h.element_is_hydrogen(): continue
+          if (len(h_name) == 4 and h_name[0] in "123" and h_name[1] in "HD"
+              and h_name[2:] == name[1:]): # 1HH1, 2DD1: the digit first
+            new_names[i_seq] = h.name.replace(h_name, h_name[:2] + other[1:])
+          elif h_name[1:].startswith(name[1:]):
+            new_names[i_seq] = h.name.replace(h_name,
+              h_name[0] + other[1:] + h_name[len(name):])
+  for i_seq, name in new_names.items():
+    atoms[i_seq].name = name
+
 def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
       probe_phil, raise_on_missing, log, optimize_his_protonation=False,
       metal_bound_amines_as_nh2=False, crystal_symmetry=None, report=None,
@@ -702,6 +743,7 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
     raise Sorry("Restraints were not found for the following residues:" +
                 "".join(" " + r for r in missed))
   model = o.get_model()
+  _name_symmetric_atoms_as_input(model, o.renamed_symmetric_atoms)
   # Optimize H orientations (and flips if do_flips) on the freshly placed model:
   # it already carries restraints from place_hydrogens. ORDER MATTERS -- the
   # re-process afterwards drops restraints, so it must come AFTER the Optimizer
@@ -765,6 +807,9 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     not found for some residues (no H placed there). Set False for best-effort
     callers (e.g. the MolProbity kinemage view) that prefer to produce results
     for the rest of the structure rather than fail on a few problem residues.
+  The atoms keep their input names: unlike the mmtbx.reduce2 program, the
+  returned model does not have the names of symmetric atoms (Glu OE1/OE2,
+  Arg NH1/NH2, the ring of Phe and Tyr, ...) exchanged to IUPAC.
   :param optimize_his_protonation: With do_flips=False, still choose each His
     ring protonation (HD1, HE2 or both) in its input orientation, without
     flipping any His ring or Asn/Gln amide. When False (default), every His

@@ -1325,6 +1325,23 @@ def exercise_probe_dots_his_protonation():
   print("  exercise_probe_dots_his_protonation: OK")
 
 
+def exercise_probe_dots_input_atom_names():
+  """H added for the dots: an atom is named as in the input file. The bad
+  overlap of Glu 190 with OG1 of Thr 232 is at its OE2 there, which IUPAC
+  would call OE1. Without the water, which is at the other O."""
+  import re
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.regression.tst_reduce_switch import input_names_str
+  from iotbx import pdb
+  hierarchy = pdb.input(source_info=None, lines=[l for l in
+    input_names_str().splitlines() if "HOH" not in l]).construct_hierarchy()
+  dots = make_probe_dots(hierarchy)
+  # hotpink: the spikes of a bad overlap
+  names = set(re.findall(r"\{ (OE[12]) GLU 190 +A\}hotpink", dots))
+  assert names == set(["OE2"]), names
+  print("  exercise_probe_dots_input_atom_names: OK")
+
+
 def exercise_run_with_ligand_cif():
   """cif= restraints reach the probe dots, so the ligand is not omitted."""
   import tempfile, shutil
@@ -1543,6 +1560,7 @@ def run():
   exercise_probe_dots_ccd_ligand()
   exercise_probe_dots_ccd_ligand_and_dropped_residue()
   exercise_probe_dots_his_protonation()
+  exercise_probe_dots_input_atom_names()
   exercise_run_with_ligand_cif()
   exercise_run_missing_file()
   exercise_run_vdw_dots()
