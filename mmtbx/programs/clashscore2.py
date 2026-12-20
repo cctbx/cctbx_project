@@ -9,6 +9,7 @@ It accepts mmtbx.probe parameters for existing scripts, but does not use them.
 from __future__ import absolute_import, division, print_function
 
 import os
+import sys
 from mmtbx.validation.clashscore2 import clashscore2
 from libtbx.program_template import ProgramTemplate
 from datetime import datetime
@@ -152,6 +153,9 @@ Example:
     if self.params.do_flips : self.params.keep_hydrogens = False
     self.info_json = {"model_name":self.data_manager.get_default_model_name(),
                       "time_analyzed": str(datetime.now())}
+    # with json=True stdout is the JSON alone: the log goes to stderr
+    out, ccd_message_out = self.logger, None
+    if self.params.json: out = ccd_message_out = sys.stderr
     self.results = clashscore2(
       self.params.probe,
       data_manager=self.data_manager,
@@ -159,14 +163,15 @@ Example:
       condensed_probe = self.params.condensed_probe,
       keep_hydrogens=self.params.keep_hydrogens,
       nuclear=self.params.nuclear,
-      out=self.logger,
+      out=out,
       verbose=self.params.verbose and not quiet,
       b_factor_cutoff=self.params.b_factor_cutoff,
       do_flips=self.params.do_flips,
       save_probe_output=self.params.save_probe_output,
       ignore_missing_restraints=self.params.ignore_missing_restraints,
       optimize_his_protonation=self.params.optimize_his_protonation,
-      count_symmetry_clashes=self.params.count_symmetry_clashes)
+      count_symmetry_clashes=self.params.count_symmetry_clashes,
+      ccd_message_out=ccd_message_out)
     if self.params.json:
       print(self.results.as_JSON(self.info_json))
     elif self.params.verbose:

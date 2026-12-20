@@ -2855,11 +2855,7 @@ class refinery:
     tol=0.01,
     max_iterations=20,
     n_real=None,
-    target_sthol2=None,
-    target_scale_factors=None,
     d_min_ratio=None,
-    rmsd=None,
-    fraction_complete=None,
     dummy_run=False):
 
     self.ma=ma
@@ -2976,11 +2972,7 @@ def run(map_coeffs=None,
   eps=None,
   wrapping=False,
   n_real=False,
-  target_sthol2=None,
-  target_scale_factors=None,
   d_min_ratio=None,
-  rmsd=None,
-  fraction_complete=None,
   normalize_amplitudes_in_resdep=None,
   out=sys.stdout):
 
@@ -2996,8 +2988,6 @@ def run(map_coeffs=None,
     residual_target=sharpening_info_obj.residual_target
     resolution=sharpening_info_obj.resolution
     d_min_ratio=sharpening_info_obj.d_min_ratio
-    rmsd=sharpening_info_obj.rmsd
-    fraction_complete=sharpening_info_obj.fraction_complete
     eps=sharpening_info_obj.eps
     n_bins=sharpening_info_obj.n_bins
     normalize_amplitudes_in_resdep= \
@@ -3048,11 +3038,7 @@ def run(map_coeffs=None,
     fraction_occupied=fraction_occupied,
     wrapping=wrapping,
     n_real=n_real,
-    target_sthol2=target_sthol2,
-    target_scale_factors=target_scale_factors,
     d_min_ratio=d_min_ratio,
-    rmsd=rmsd,
-    fraction_complete=fraction_complete,
     eps=eps)
 
 
@@ -3077,11 +3063,7 @@ def run(map_coeffs=None,
     fraction_occupied=fraction_occupied,
     wrapping=wrapping,
     n_real=n_real,
-    target_sthol2=target_sthol2,
-    target_scale_factors=target_scale_factors,
     d_min_ratio=d_min_ratio,
-    rmsd=rmsd,
-    fraction_complete=fraction_complete,
     eps=eps)
 
   starting_normalized_result=refined.show_result(out=out)
