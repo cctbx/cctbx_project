@@ -7097,7 +7097,10 @@ whole map of an older client; in a map keyed by paths,
 is not used when two files of the session have the name; perceive notes
 those names before it leaves files out
 (`names_of_several_files`, declared in `AgentState` so that it reaches BUILD
-and fallback).  `mtz_rfree_map` and `input_mtz_has_rfree` are
+and fallback).  In a map keyed by paths, an entry whose key names a folder
+(the path of one file) stays even where the server reads the whole path as
+such a name (a Windows path on a server that splits paths at `/` only).
+`mtz_rfree_map` and `input_mtz_has_rfree` are
 registered in `contract.py` (protocol v8).  Because the decision depends on no
 filesystem state, LocalAgent and RemoteAgent produce identical commands by
 construction.

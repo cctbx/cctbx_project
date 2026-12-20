@@ -141,13 +141,16 @@ def rfree_map_for_files(paths):
     Each base name also gets the entry that a client older than this
     map wrote for it: the answer of the first file of that name in the
     list, if that file could be inspected.  A server older than this map
-    looks files up by base name, and it reads the same answers as from
-    such a client.  (Where two files of the session have the name, its
-    graph leaves the name out; where the session keeps only the first
-    file of a name, the answer is that file's.)  So a path that is a bare
-    file name has, under that name, the entry of the first file of the
-    name, as from such a client.  A server that reads this map looks up
-    paths only (rfree_map_entry).
+    looks files up by base name, and it reads under each base name the
+    answer such a client sent.  Where it takes a whole path of the
+    client for the base name (a Windows path on a server that splits
+    paths at "/" only), it finds that file's own entry, where such a
+    client's map had none.  (Where two files of the session have the
+    name, its graph leaves the name out; where the session keeps only
+    the first file of a name, the answer is that file's.)  So a path
+    that is a bare file name has, under that name, the entry of the
+    first file of the name, as from such a client.  A server that reads
+    this map looks up paths only (rfree_map_entry).
 
     The key RFREE_MAP_BY_PATH (value None) marks the map as one by path.
 
@@ -186,9 +189,20 @@ def rfree_map_for_files(paths):
 
 
 def rfree_map_is_by_path(rfree_map):
-    """True for a map of rfree_map_for_files (it has the key
-    RFREE_MAP_BY_PATH); False for a map of an older client, keyed by base
-    names only."""
+    """Whether a client's mtz_rfree_map is keyed by file path.
+
+    Parameters
+    ----------
+    rfree_map : dict
+      A client's mtz_rfree_map.
+
+    Returns
+    -------
+    bool
+      True for a map of rfree_map_for_files (it has the key
+      RFREE_MAP_BY_PATH); False for a map of an older client, keyed by
+      base names only.
+    """
     return RFREE_MAP_BY_PATH in rfree_map
 
 

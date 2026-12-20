@@ -261,7 +261,11 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
     where under a base name is the older client's entry, that of the
     first file of the name).  The other entries of a current client's
     map are keyed by the files' paths, and the builder looks up the path
-    of the file it refines (mtz_inspector.rfree_map_entry).
+    of the file it refines (mtz_inspector.rfree_map_entry).  An entry
+    of such a map whose key names a folder is one file's own answer and
+    stays, also where this system reads the whole path as a base name
+    that several files have (a Windows path on a server that splits
+    paths at "/" only), and also for a file that perceive left out.
 
     Parameters
     ----------
@@ -310,8 +314,18 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
         return rfree_map
     several = set(_names_of_several_files(available_files))
     several.update(names_of_several_files or [])
-    return dict((name, value) for name, value in rfree_map.items()
-                if name not in several)
+    import ntpath
+    from libtbx.langchain.agent.mtz_inspector import rfree_map_is_by_path
+    by_path = rfree_map_is_by_path(rfree_map)
+    given = {}
+    for key, value in rfree_map.items():
+        # (in a map by path, a key that names a folder is the path of one
+        # file, not a base name; ntpath splits at "/" and at "\", so this
+        # holds for a client on any system)
+        is_path = by_path and ntpath.basename(key) != key
+        if is_path or key not in several:
+            given[key] = value
+    return given
 
 # Global LLM instance - initialized on first use
 _llm = None

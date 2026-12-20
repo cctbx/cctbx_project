@@ -678,13 +678,38 @@ def test_the_map_helper():
         assert given == {"sub/data.mtz": False, "/": None}, given
         assert rfree_map_entry(given, "data.mtz") is None
         assert rfree_map_entry(given, "sub/data.mtz") is False
+    # an entry whose key names a folder (the path of one file) is kept,
+    # also where the path as a whole is read as a base name that another
+    # file has (a Windows path on a server that splits paths at "/"
+    # only: there the other path ends in the whole first path), and
+    # where perceive left the file out (its path has /scratch/, say) but
+    # noted its name
+    unc = "\\\\fileserver\\share\\data.mtz"
+    other = "C:/archive/" + unc
+    info_unc = dict(info)
+    info_unc["mtz_rfree_map"] = {unc: True, other: False,
+                                 "data.mtz": True, "/": None}
+    for available, perceived in (([unc, other], []), ([unc, other], [unc]),
+                                 ([other], [unc])):
+        given = _rfree_map_for_builder(info_unc, [], available, perceived)
+        assert rfree_map_entry(given, unc) is True, (available, given)
+        assert rfree_map_entry(given, other) is False, (available, given)
+    # a map of an older client (no key "/") is filtered as before,
+    # whatever its keys
+    from agent.graph_nodes import _names_of_several_files
+    older_map = {unc: True, other: False}
+    info_older = dict(info)
+    info_older["mtz_rfree_map"] = older_map
+    several = set(_names_of_several_files([unc, other]))
+    assert _rfree_map_for_builder(info_older, [], [unc, other], []) == dict(
+        (key, value) for key, value in older_map.items()
+        if key not in several)
 
 
 def test_the_map_is_by_path():
     """mtz_inspector.rfree_map_for_files: an entry for each file path,
     and for each base name the entry an older client wrote (that of the
-    first file of the name), so that an older server reads the same
-    answers as before."""
+    first file of the name), which an older server reads."""
     from agent.mtz_inspector import rfree_map_for_files
     from cctbx import crystal, miller
     from cctbx.array_family import flex
@@ -875,6 +900,21 @@ def test_the_map_lookup():
     assert rfree_map_entry(unmarked, "/w/data.mtz") is False
     assert not rfree_map_is_by_path({})
     assert rfree_map_entry({}, "/work/data.mtz") is None
+    # a server older than the map looks up the base name of the path as
+    # it splits it.  From a client on Windows (map below as
+    # rfree_map_for_files writes it there), a server that splits at "\"
+    # reads the base-name entry, as from an older client; one that
+    # splits at "/" only takes the whole path for the base name and now
+    # finds that file's own entry, where an older client's map gave none
+    import ntpath
+    import posixpath
+    path = "C:\\work\\data.mtz"
+    new_map = {path: True, "data.mtz": True, "/": None}
+    older_map = {"data.mtz": True}
+    for the_map in (new_map, older_map):
+        assert the_map.get(ntpath.basename(path)) is True
+    assert older_map.get(posixpath.basename(path)) is None
+    assert new_map.get(posixpath.basename(path)) is True
 
 
 def test_a_file_is_found_by_its_path():
