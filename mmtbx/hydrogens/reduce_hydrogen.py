@@ -4614,6 +4614,13 @@ class place_hydrogens():
     a coordinating NH3+ becomes NH2 (convert_metal_bound_amines()); False
     here, reduce2 passes its option (on by default)
 
+  new_terminal_forms : bool
+    False: the terminal forms of entries without leaving atoms
+    (terminal_nh3.n_form(): NH3 on a free amino acid, HN1 HN2, HN) are not
+    built; the dictionary placement stays and each such N is listed. reduce2
+    passes False with a neutron_option that writes D: pdb_interpretation
+    does not know these D (D1 D2 D3, DN1 DN2, DN) on such a residue
+
   protonation_states : dict or None
     {protonation_key(): state of PROTONATION_STATES}: the H expected on
     those residues follow the state, and no rule here removes the H the
@@ -4635,7 +4642,8 @@ class place_hydrogens():
                mon_lib_srv           = None,
                na_terminal_h         = False,
                metal_bound_amines_as_nh2 = False,
-               protonation_states    = None):
+               protonation_states    = None,
+               new_terminal_forms    = True):
     self.model                 = model
     # True while _run() works on the model it built (see _select_model());
     # a flag, so that no superseded model is kept alive
@@ -4657,11 +4665,13 @@ class place_hydrogens():
     self.print_time            = print_time
     self.mon_lib_srv           = mon_lib_srv
     self.metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2
+    self.new_terminal_forms = new_terminal_forms
     # metal-bound chain starts (C1c), by residue_key(): what n_terminal_charge
     # alone places ('NH3', '1 H') where the propeller built NH3; and those
     # left unchanged (reason given)
     self._chain_start_sites = dict()
     self._chain_start_unchanged = set()
+    self._metal_not_built = set()
     # their labels, those with a line from the conversion, and why one was
     # not judged there
     self._chain_start_label = dict()
@@ -7052,12 +7062,21 @@ class place_hydrogens():
     imine = [ag for ag in rg.atom_groups() if self._imine(ag) and
       self._n_form(ag) != 'imine']
     all_imine = len(imine) == len(rg.atom_groups())
+    def d_unknown(ag):
+      # an entry without its H on N that would get HN (new_terminal_forms)
+      return (self._entry_n_form(ag) == 'imine' and (
+        get_class(name=resname) == 'common_amino_acid' or
+        outgoing_peptide_bond(rg, next_rg) == 'bonded' or
+        self._free_amino_acid(rg, next_rg, entry=True)))
     def list_imine(ags):
       for ag in ags:
         # by the conformer's own residue name (N may be blank or ALA's)
         label = 'N %s %s %s' % (ag.resname.strip(), rg.parent().id.strip(),
           rg.resseq.strip() + rg.icode.strip())
         if ag.altloc: label += ' conformer %s' % ag.altloc
+        if d_unknown(ag):
+          self._terminal_d_unknown(label, 'HN')
+          continue
         self.chain_start_kept.append('%s: N=CA not a single bond in the '
           'dictionary (imine N): terminal conversion not supported; '
           'dictionary placement retained' % label)
@@ -7079,7 +7098,9 @@ class place_hydrogens():
           'placement retained' % (
           label, ', '.join(b.strip() for b in bonds) or 'no heavy atom'))
       return False
-    if all_imine:
+    if all_imine and all(d_unknown(ag) for ag in imine):
+      self._terminal_d_unknown(label, 'HN')
+    elif all_imine:
       self.chain_start_kept.append('%s: N=CA not a single bond in the '
         'dictionary (imine N): terminal conversion not supported; '
         'dictionary placement retained' % label)
@@ -7279,6 +7300,17 @@ class place_hydrogens():
                 ', '.join(without))
             unchanged('; '.join(text))
           continue
+        # NH3 is built from N, CA and C of one conformer: where it cannot
+        # be, nothing is removed and the site is not marked
+        # (a blank N: a conformer that completes it is enough)
+        built, lacking = _nh3_groups(rg, n)
+        if not (built if alt == '' else
+            [ag for ag in built if ag.altloc == alt]):
+          self._metal_not_built.add(key)
+          unchanged('no %s in the model (NH3 needs N, CA and C of one '
+            'conformer)' % ([name for x, name in lacking if x == alt] or
+            [name for x, name in lacking] or ['C'])[0])
+          continue
         todo.append((alt, n, key))
       for alt, n, key in todo:
         rg_key = (m.id, rg.parent().id, rg.resseq, rg.icode)
@@ -7328,6 +7360,18 @@ class place_hydrogens():
       return None
 
   def _n_form(self, ag):
+    # the form that placement acts on: _entry_n_form(), None where the new
+    # terminal forms are not built (new_terminal_forms)
+    if not self.new_terminal_forms: return None
+    return self._entry_n_form(ag)
+
+  def _terminal_d_unknown(self, label, form):
+    # new_terminal_forms=False: the N that would have got form
+    self.chain_start_kept.append('%s: terminal H on N not placed (%s): this '
+      'neutron_option writes them as D, which the model reader does not '
+      'know for this residue; the dictionary placement stays' % (label, form))
+
+  def _entry_n_form(self, ag):
     # terminal_nh3.n_form() of ag's residue; None for a standard amino acid
     if get_class(name=ag.resname) == 'common_amino_acid': return None
     mon = self._monomer(ag)
@@ -7344,7 +7388,7 @@ class place_hydrogens():
       if mon is not None and terminal_nh3.peptide_group(mon): return True
     return False
 
-  def _free_amino_acid(self, rg, next_rg, prev_rg=None):
+  def _free_amino_acid(self, rg, next_rg, prev_rg=None, entry=False):
     '''
     A free amino acid, not a chain break: every conformer of rg is a peptide
     entry without its leaving atoms (_n_form()), no peptide residue follows
@@ -7352,9 +7396,12 @@ class place_hydrogens():
     and, with prev_rg, no C of prev_rg is within peptide bond distance of
     its N. Its entry has no free form, so it is a terminus under every
     n_terminal_charge but no_charge, whatever its number.
+    entry: by the form of the entry (_entry_n_form()), also where the new
+    terminal forms are not built.
     '''
     ags = rg.atom_groups()
-    if not all(self._n_form(ag) for ag in ags): return False
+    form = self._entry_n_form if entry else self._n_form
+    if not all(form(ag) for ag in ags): return False
     if next_rg is not None and self._peptide_residue(next_rg): return False
     if prev_rg is not None:
       for ag in ags:
@@ -7362,7 +7409,7 @@ class place_hydrogens():
         if n is not None and _bonded_previous_c(n, prev_rg): return False
     return True
 
-  def _free_amino_acids(self, m):
+  def _free_amino_acids(self, m, entry=False):
     # the residue groups of model m that are free amino acids
     result = []
     for chain in m.chains():
@@ -7372,9 +7419,26 @@ class place_hydrogens():
             get_class(name=ag.resname) != 'common_amino_acid'
             for ag in rg.atom_groups()): continue
         if self._free_amino_acid(rg, rgl[i+1] if i+1 < len(rgl) else None,
-            rgl[i-1] if i > 0 else None):
+            rgl[i-1] if i > 0 else None, entry=entry):
           result.append(rg)
     return result
+
+  def _list_unbuilt_free(self, m, model_atoms, model_sites):
+    # new_terminal_forms=False: the free amino acids of model m, which stay
+    # as the dictionary places them; listed where the form could be built
+    forms = {'amine': 'NH3', 'proline': 'HN1 HN2', 'imine': 'HN'}
+    for rg in self._free_amino_acids(m, entry=True):
+      ags = [ag for ag in rg.atom_groups() if ag.get_atom('N') is not None]
+      for ag in ags:
+        n, form = ag.get_atom('N'), self._entry_n_form(ag)
+        if form == 'secondary':
+          self._no_terminal_form.add((m.id, rg.parent().id, rg.resseq,
+            rg.icode))
+        if (form not in forms or
+            _bonded_to_other_residue(n, rg, model_atoms, model_sites) or
+            (form == 'amine' and not _nh3_groups(rg, n)[0])): continue
+        self._terminal_d_unknown(self._start_label(n, rg,
+          ag.altloc if len(ags) > 1 else None), forms[form])
 
   def _list_free_amino_acids(self, pdb_hierarchy):
     # n_terminal_charge=no_charge: a free amino acid without its leaving
@@ -7382,10 +7446,12 @@ class place_hydrogens():
     # Not for an N conformer that the metal path made NH2
     # (place_metal_bound_chain_starts())
     for m in pdb_hierarchy.models():
-      for rg in self._free_amino_acids(m):
+      for rg in self._free_amino_acids(m, entry=True):
         ags = [ag for ag in rg.atom_groups() if ag.get_atom('N') is not None]
+        # (nor for one it could not build: that has its own line)
         left = [ag for ag in ags
-          if (residue_key(rg), ag.altloc) not in self._chain_start_sites]
+          if (residue_key(rg), ag.altloc) not in self._chain_start_sites
+          and (residue_key(rg), ag.altloc) not in self._metal_not_built]
         for ag in left[:1] if len(left) == len(ags) else left:
           self.chain_start_kept.append('%s: free amino acid, '
             'n_terminal_charge=no_charge: no terminal H added; N has %s' % (
@@ -7432,16 +7498,26 @@ class place_hydrogens():
     at a chain start that got no NH3.
     no_terminal_form: an amine N with CA and a second carbon that no
     modification fits (n_form() 'secondary': SAR, 2MT), where chain-start
-    placement came to it (place_n_terminal_propeller()).
+    placement came to it (place_n_terminal_propeller()); not if the bond
+    restraints join the N to a C of another residue.
     '''
     lacking = {}
     atoms = self.model.get_hierarchy().atoms()
     with_h = set()
+    # N bonded to a C of another residue (an N-methyl residue 1 of a cyclic
+    # or acylated peptide: a tertiary amide)
+    acylated = set()
     # by the bond restraints: new H are not at their sites yet
     for p in self.model.get_restraints_manager().geometry.pair_proxies(
         ).bond_proxies.simple:
       for i, j in (p.i_seqs, p.i_seqs[::-1]):
         if atoms[j].element.strip().upper() in ('H', 'D'): with_h.add(i)
+        elif (atoms[j].element.strip().upper() == 'C' and
+            atoms[i].name.strip() == 'N' and
+            atoms[i].parent().parent().memory_id() !=
+              atoms[j].parent().parent().memory_id() and
+            _compatible(atoms[i], atoms[j])):
+          acylated.add(i)
     for ag in self.model.get_hierarchy().atom_groups():
       n = ag.get_atom('N')
       if (n is None or n.i_seq in with_h or
@@ -7455,8 +7531,8 @@ class place_hydrogens():
       rg = ag.parent()
       if lacking[resname]:
         self._not_placed(n, 'no_h_in_dictionary', 'N', h_name='H')
-      elif (rg.parent().parent().id, rg.parent().id, rg.resseq,
-          rg.icode) in self._no_terminal_form:
+      elif n.i_seq not in acylated and (rg.parent().parent().id,
+          rg.parent().id, rg.resseq, rg.icode) in self._no_terminal_form:
         self._not_placed(n, 'no_terminal_form', 'N', h_name='H')
 
   def _imine(self, ag):
@@ -7672,6 +7748,8 @@ class place_hydrogens():
         for rg in self._free_amino_acids(m):
           free.add(rg.memory_id())
           if rg.memory_id() not in listed: rgs_list.append(rg)
+        if not self.new_terminal_forms:
+          self._list_unbuilt_free(m, model_atoms, model_sites)
       def not_one(rg):
         return (self.n_terminal_charge == 'residue_one' and
           rg.resseq_as_int() != 1 and rg.memory_id() not in free)
@@ -7716,9 +7794,13 @@ class place_hydrogens():
         elif self._n_form(ag) == 'proline':
           heavies = 3
           proline_like.add(rgs.memory_id())
-        elif self._n_form(ag) == 'secondary':
+        elif self._entry_n_form(ag) == 'secondary':
           self._no_terminal_form.add((m.id, rgs.parent().id, rgs.resseq,
             rgs.icode))
+        elif (not self.new_terminal_forms and
+            self._entry_n_form(ag) == 'proline' and
+            not _bonded_to_other_residue(n, rgs, model_atoms, model_sites)):
+          self._terminal_d_unknown(self._start_label(n, rgs), 'HN1 HN2')
         if len(bonds) >= heavies:
           unchanged(n, rgs, 'more heavy neighbours in the dictionary (%s)' %
             ', '.join(bonds))
