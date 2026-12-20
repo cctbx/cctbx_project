@@ -68,6 +68,10 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
     
   * Add new context independent functions into appropriate modules, not into specialized code. Example: a place for the function that calculates distance between two points is scitbx; however, it may be very tempting to inline this function into a specialized code as needed thus creating code duplication.
 
+  * The reverse holds as well: keep specialized code out of general classes. A method that serves one program or one narrow kind of work does not belong in a class that much of the code uses, such as `mmtbx.model.manager`, the `DataManager`, `ProgramTemplate`, or the PDB hierarchy: every user of the class then has to read it, and every change to the class has to keep it working. Write a function that takes the object, in the module of that work; programs that share such code can derive from a subclass of `ProgramTemplate`. A method belongs in the class when it must read or keep the private state of the class, or when users of the class in general may want it.
+
+  * Make a check, a conversion, or a fix at the earliest point that all callers pass, so that it is written once. Before adding it to one reader or entry point, look for the sibling paths that reach the same code. Example: a file can be read through `iotbx.file_reader.any_file` and through the `DataManager`.
+
   * Use constants from a central place. Example: use `math.pi` instead of defining
 `pi = 3.14` every time it is needed. Note: there are plenty of other constants available, such as `scitbx::constants::two_pi_sq`; add more as needed. (Make sure not to use an OS-dependent constant)
 
@@ -219,7 +223,7 @@ The Computational Crystallography Toolbox (cctbx) is a large code base under act
 
       * high: a silent wrong result or data loss on any real path; a security hole; a crash, hang, error, or visibly wrong output on a common path that users or downstream code hit; an unintended interface change or a broken module dependency.
 
-      * medium: a crash, hang, error, or visibly wrong output on a narrow path; a missing regression or unit test, or one that passes without the fix or never runs; a cost such as a slowdown; duplicated or dead code as section 2 describes it (high if the copies already give different results, or if the dead code is a check that was meant to run); help, documentation, or a pull request description that would lead its reader to a wrong decision.
+      * medium: a crash, hang, error, or visibly wrong output on a narrow path; a missing regression or unit test, or one that passes without the fix or never runs; a cost such as a slowdown; duplicated or dead code as section 2 describes it (high if the copies already give different results, or if the dead code is a check that was meant to run); a method added to a widely used class for a narrow use, or a check, conversion, or fix made on one path when a sibling path needs it too, as section 2 describes them; help, documentation, or a pull request description that would lead its reader to a wrong decision.
 
       * low: cosmetic problems; a single unused import or variable; a few repeated lines that cannot give different results, or repeated setup or data in tests; stale comments that mislead nobody about behavior; other weak tests.
 
