@@ -31,10 +31,10 @@ except Exception:
 
 try:
     from libtbx.langchain.agent.best_files_tracker import (
-        BestFilesTracker, is_picard_model_name)
+        BestFilesTracker, is_picard_model_name, uses_cycle_outputs)
 except Exception:
     from agent.best_files_tracker import (
-        BestFilesTracker, is_picard_model_name)
+        BestFilesTracker, is_picard_model_name, uses_cycle_outputs)
 
 
 # ---------------------------------------------------------------------------
@@ -190,10 +190,11 @@ class AgentSession:
             # Once R-free flags are locked, all refinements use that MTZ (the
             # lock moves or is released only after picard: _adopt_rewritten_data)
             "rfree_mtz": None,  # Path to the locked R-free MTZ
-            # Cycle when the flags were first locked.  A later move of the
+            # Cycle of the lock in force.  A later move of the
             # lock to data a program rewrote (_adopt_rewritten_data) does
             # not change it: that move is in the record of its cycle
-            # (rfree_mtz_locked, rfree_mtz_replaced, rfree_mtz_note).
+            # (rfree_mtz_locked, rfree_mtz_replaced, rfree_mtz_note).  A
+            # lock taken after a release does.
             "rfree_mtz_locked_at_cycle": None,
             "rfree_resolution": None,  # Resolution at which R-free flags were generated (if limited)
             # User directives extracted from project_advice
@@ -377,8 +378,9 @@ class AgentSession:
             result = cycle.get("result", "")
             metrics = cycle.get("metrics", {})
 
-            # Skip failed cycles
-            if "FAILED" in result.upper():
+            # Skip failed cycles (and a picard cycle without a successful
+            # result)
+            if not uses_cycle_outputs(program, result):
                 continue
 
             # Discover output files — tries stored paths first, then falls
@@ -1339,10 +1341,12 @@ class AgentSession:
         belongs to.  When the model of the cycle is not the best model
         nothing changes.
 
-        The R-free lock changes only when a cycle with a successful
-        result is recorded (a cycle without one is removed by
-        cleanup_failed_cycles when the client starts, and a rebuild from
-        saved cycles leaves the lock as saved).  When the cycle's
+        Only the files of a cycle with a successful result are looked at
+        (best_files_tracker.uses_cycle_outputs: a picard cycle without
+        one changes neither the best files nor the lock, in the run and
+        after cleanup_failed_cycles has removed it), and the R-free lock
+        changes only when the cycle is recorded (a rebuild from saved
+        cycles leaves the lock as saved).  When the cycle's
         command names the locked R-free file, the rewritten file holds
         its reflections and flags, and the lock moves to it.  Otherwise
         the lock is released (the rewritten file has the flags of the
@@ -1415,12 +1419,11 @@ class AgentSession:
             path, cycle.get("cycle_number", 0),
             keep_rfree_record=current is not None
             and named_in_command(current.path))
-        # (the lock: only for a cycle recorded with a successful result,
-        # as cleanup_failed_cycles reads it, so removing the other
-        # cycles leaves no lock to put back; in a rebuild from saved
-        # cycles the lock stays as saved, and the session data are not
-        # read)
-        if replay or not str(cycle.get("result") or "").startswith("SUCCESS"):
+        # (the lock: in a rebuild from saved cycles it stays as saved,
+        # and the session data are not read.  This cycle has a
+        # successful result, uses_cycle_outputs: cleanup_failed_cycles
+        # does not remove it, and has no lock to put back)
+        if replay:
             return changed
         locked = self.data.get("rfree_mtz")
         if locked and locked != path:
@@ -2042,7 +2045,7 @@ class AgentSession:
                         cycle["resolution_note"] = f"Program reports {resolution:.2f}Å (session: {current:.2f}Å)"
 
         # Update best files tracker with output files from successful cycles
-        if output_files and "FAILED" not in result.upper():
+        if output_files and uses_cycle_outputs(program, result):
             model_stage = self._infer_stage_from_program(program)
 
             # Check if this is an X-ray refinement program (produces MTZ with R-free flags)
@@ -2392,9 +2395,7 @@ class AgentSession:
 
         removed = original_count - len(self.data["cycles"])
         if removed > 0:
-            # the best files without the removed cycles' files (a load
-            # takes the data an unfinished picard cycle wrote as the best
-            # data: _adopt_rewritten_data).  Before the
+            # the best files without the removed cycles' files.  Before the
             # renumbering: a cycle's output folder is found by the number
             # it ran under (_discover_cycle_outputs).
             self._rebuild_best_files_from_cycles()

@@ -55,8 +55,10 @@ client gets Phaser and one sequence file, as before.
   when the model a picard cycle wrote becomes the model in use (chosen
   in that cycle; the data file is the one written with it,
   `model_pattern`), that file
-  becomes the best `data_mtz`; when the cycle is recorded with a
-  successful result, an R-free lock moves to it when picard's
+  becomes the best `data_mtz` (only the files of a picard cycle with a
+  successful result are evaluated, `uses_cycle_outputs` in
+  `best_files_tracker`: without one, model, data and lock stay as they
+  were); when the cycle is recorded, an R-free lock moves to it when picard's
   command named the locked file, and is released when it named other
   data (the next refinement keeps that file's flags or makes new ones)
   (`AgentSession._adopt_rewritten_data`, when a cycle is recorded and when the
@@ -104,14 +106,15 @@ client gets Phaser and one sequence file, as before.
   Phaser's exclusion of picard runs is read the same way
   (`exclude_program_markers`).
 - When the last cycles are removed (`session_tools.remove_last_cycles`)
-  and a picard cycle that changed the lock is among them, the
-  R-free lock becomes the one that cycle found (`rfree_mtz_replaced`
-  in the cycle record), also when a refinement removed before it or
-  with it took a new lock after picard released the old one.
+  and picard cycles that changed the lock are among them, the
+  R-free lock becomes the one the earliest of them found
+  (`rfree_mtz_replaced` in the cycle record), also when a later
+  refinement took a new lock after picard released the old one,
+  whether it is removed in the same removal or was in an earlier one.
   `AgentSession.cleanup_failed_cycles`, which the client calls when
   it starts, removes every cycle without a successful result, failed
-  or unfinished; such a cycle never changed the lock, so the lock
-  stays.  The start-up cleanup now also rebuilds the
+  or unfinished; such a picard cycle never changed the lock, so the
+  cleanup puts no lock back.  The start-up cleanup now also rebuilds the
   best files, for every client, after any restart that removes a
   cycle.  When a later cycle is
   removed and the picard cycle stays, the best files saved by the
@@ -492,7 +495,7 @@ are the values above.
   before).
 - New public names: `capability_list`, `read_whole_from_command`,
   `VALIDATED_FILE_NAME` (`command_builder`); `is_picard_model_name`,
-  `replaces_input_data`, `rewritten_data_of_model`,
+  `replaces_input_data`, `rewritten_data_of_model`, `uses_cycle_outputs`,
   `BestFilesTracker.adopt_rewritten_data` (`best_files_tracker`);
   `AgentSession.adopt_rewritten_data_in` (`session`);
   `put_back_replaced_rfree_locks` (`session_tools`).

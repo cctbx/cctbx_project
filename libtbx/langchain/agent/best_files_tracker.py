@@ -143,6 +143,39 @@ def replaces_input_data(path, program=None, programs=None):
                for entry in _rewritten_data_entries(programs, program))
 
 
+def uses_cycle_outputs(program, result, programs=None):
+    """
+    Say whether the output files of a cycle are evaluated as best files.
+
+    Not those of a failed cycle (FAILED in its result), as before.  For
+    a program that writes data in place of its input (an output marked
+    replaces_input_data in knowledge/programs.yaml: picard), only those
+    of a cycle with a successful result, the test by which
+    AgentSession.cleanup_failed_cycles keeps a cycle: such a cycle's
+    model, its data and the R-free lock change together or not at all.
+
+    Parameters
+    ----------
+    program : str
+        The program of the cycle.
+    result : str
+        The recorded result of the cycle.
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+    """
+    result = str(result or "")
+    if "FAILED" in result.upper():
+        return False
+    if program and any(True for _entry in _rewritten_data_entries(
+            _program_definitions(programs), program)):
+        return result.startswith("SUCCESS")
+    return True
+
+
 def is_picard_model_name(basename):
     """
     Say whether a file name is that of a model written by picard.

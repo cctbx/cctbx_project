@@ -461,10 +461,12 @@ def rebuild_best_files(data):
     implementation is in Session._rebuild_best_files_from_cycles().
     """
     try:
-        from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+        from libtbx.langchain.agent.best_files_tracker import (
+            BestFilesTracker, uses_cycle_outputs)
     except ImportError:
         try:
-            from agent.best_files_tracker import BestFilesTracker
+            from agent.best_files_tracker import (
+                BestFilesTracker, uses_cycle_outputs)
         except ImportError:
             print("Warning: Could not import BestFilesTracker, skipping best_files rebuild")
             return
@@ -526,8 +528,9 @@ def rebuild_best_files(data):
         metrics = cycle.get("metrics", {})
         output_files = cycle.get("output_files", [])
 
-        # Skip failed cycles
-        if "FAILED" in result.upper():
+        # Skip failed cycles (and a picard cycle without a successful
+        # result)
+        if not uses_cycle_outputs(program, result):
             print(f"  Cycle {cycle_num} ({program}): SKIPPED (failed)")
             continue
 
