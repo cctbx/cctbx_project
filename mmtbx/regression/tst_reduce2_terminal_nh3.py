@@ -25,6 +25,7 @@ from mmtbx.regression import tst_reduce2_not_placed as tnp
 from mmtbx.regression import tst_reduce2_chain_start_ligands as tcs
 from mmtbx.regression import tst_monomer_library_terminal_nh3 as tml
 from mmtbx.regression import tst_reduce2_free_form_h as tff
+from mmtbx.hydrogens import tst_add_hydrogen_11 as t11
 
 pdb_2kz = """\
 CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
@@ -826,6 +827,15 @@ def test_following_ligand():
   n = rg.atom_groups()[0].get_atom('N')
   assert sorted(a.name.strip() for a in rg.atoms() if is_hd(a) and
     a.distance(n) < 1.3) == ['H'], [a.name for a in rg.atoms()]
+  # under no_charge the bonded DNE 2 is not listed as a free amino acid
+  # (the bond to the previous residue); the unbonded DNE 5 is
+  _, description, _ = run('ALA_DNE_end_no_charge', text,
+    'n_terminal_charge=no_charge')
+  assert 'free amino acid' not in description, description
+  _, description, _ = run('DNE_free5_no_charge',
+    free(geostd_peptide('DNE'), 5), 'n_terminal_charge=no_charge')
+  assert FREE_KEPT in [l.strip() for l in description.splitlines()], \
+    description
 
 def without_atoms(pdb_str, names, altloc=None):
   """pdb_str without the HETATM atoms named names (of conformer altloc)"""
@@ -846,6 +856,9 @@ def bonded_h_of_n(fn):
   return dict((a.parent().altloc, sorted(atoms[i].name.strip()
     for i in bonded.get(a.i_seq, []) if is_hd(atoms[i])))
     for a in first_rg(m.get_hierarchy()).atoms() if a.name.strip() == 'N'), m
+
+ALA_GLY = ('CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1\n' +
+  tnp.ref_ala_gly + 'END\n')
 
 NOT_BUILT = ('N %s A 5%s: terminal H not built: no %s in the model%s (NH3 '
   'needs N, CA and C of one conformer); the H of the dictionary and '
@@ -896,6 +909,40 @@ def test_incomplete_residue():
     h, description, _ = run(comp + '_free5', whole)
     assert h_on_n(h) == ['H1', 'H2', 'H3'], (comp, h_on_n(h))
     assert 'terminal H not built' not in description, description
+  # a standard chain start, ALA 1 before GLY 2, without its C: the amide H
+  # of the entry (bonded to N, riding), no H1-H3, the line. A supplied
+  # amide H stays. Complete: NH3, no line
+  ala = ALA_GLY
+  part = '\n'.join(l for l in ala.splitlines()
+    if l[12:20] != ' C   ALA') + '\n'
+  line = (NOT_BUILT % ('ALA', '', 'C', '')).replace('A 5', 'A 1')
+  _, _, first = run('ALA_no_c', part)
+  with open(first) as f:
+    l = [l for l in f.read().splitlines() if l[12:16] == ' H  ' and
+      l[17:20] == 'ALA'][0]
+  site = tuple(float(l[i:i+8]) for i in (30, 38, 46))
+  supplied = '\n'.join(x for y in part.splitlines()
+    for x in ([l, y] if y[12:20] == ' N   ALA' else [y])) + '\n'
+  for key, text, args in (('ALA_no_c', part, ()),
+      ('ALA_no_c_supplied', supplied, ('keep_existing_H=True',))):
+    h, description, out = run(key, text, *args)
+    assert h_on_n(h) == ['H'], (key, h_on_n(h))
+    assert line in [x.strip() for x in description.splitlines()], (key,
+      description)
+    on_n, m = bonded_h_of_n(out)
+    assert on_n == {'': ['H']}, (key, on_n)
+    assert unrestrained_h(m) == [], (key, unrestrained_h(m))
+    m.setup_riding_h_manager()
+    para = m.get_riding_h_manager().h_parameterization
+    hs = [a for a in first_rg(m.get_hierarchy()).atoms() if is_hd(a) and
+      a.name.strip() == 'H']
+    assert len(hs) == 1 and para[hs[0].i_seq] is not None, key
+    if args:
+      kept = [a for a in first_rg(h).atoms() if a.name.strip() == 'H']
+      assert kept[0].xyz == site, (key, kept[0].xyz, site)
+  h, description, _ = run('ALA_start', ala)
+  assert h_on_n(h) == ['H1', 'H2', 'H3'], h_on_n(h)
+  assert 'terminal H not built' not in description, description
   pdb_str = geostd_peptide('DNE')
   if pdb_str is None: return
   whole = free(pdb_str, 5)
@@ -946,6 +993,129 @@ def test_metal_on_free_residue():
   assert not [l for l in lines if 'metal-bound' in l], description
   assert h_on_n(h) == ['H'], h_on_n(h)
 
+METAL_NOT_BUILT = ('N %s A 5: metal-bound chain start, unchanged: no C in '
+  'the model (NH3 needs N, CA and C of one conformer)')
+
+def test_metal_on_incomplete_residue():
+  # Cu on the N of a free DNE or DLE without C, O, OXT under no_charge: the
+  # metal path cannot build NH3 there and leaves the one H of the entry
+  # (also a supplied one), with one line. Complete: NH2 (H2, H3)
+  for comp in ('DNE', 'DLE'):
+    whole = free(geostd_peptide(comp), 5)
+    cu = ('HETATM   99 CU    CU A  14    %8.3f%8.3f%8.3f  1.00 20.00'
+      '          CU' % tuple(tff.cu_on_n(whole, comp)))
+    part = before_end(without_atoms(whole, ('C', 'O', 'OXT')), cu)
+    nc = 'n_terminal_charge=no_charge'
+    h, description, out = run(comp + '_cu_part', part, nc)
+    lines = [l.strip() for l in description.splitlines()]
+    assert h_on_n(h) == ['H'], (comp, h_on_n(h))
+    assert METAL_NOT_BUILT % comp in lines, description
+    assert not [l for l in lines if 'free amino acid' in l or
+      'placed as NH2' in l], description
+    on_n, m = bonded_h_of_n(out)
+    assert on_n == {'': ['H']}, (comp, on_n)
+    assert unrestrained_h(m) == [], (comp, unrestrained_h(m))
+    # a supplied H stays
+    with open(out) as f:
+      l = [l for l in f.read().splitlines() if l[12:16] == ' H  '][0]
+    h, description, _ = run(comp + '_cu_part_supplied',
+      part.replace(cu, l + '\n' + cu), nc, 'keep_existing_H=True')
+    assert h_on_n(h) == ['H'], (comp, h_on_n(h))
+    # the metal option off: the one H and the line of the free amino acid
+    h, description, _ = run(comp + '_cu_part_off', part, nc,
+      'metal_bound_amines_as_nh2=False')
+    assert h_on_n(h) == ['H'], (comp, h_on_n(h))
+    assert (FREE_KEPT.replace('DNE', comp) in
+      [l.strip() for l in description.splitlines()]), description
+    # complete: NH2
+    h, description, _ = run(comp + '_cu_whole', before_end(whole, cu), nc)
+    assert h_on_n(h) == ['H2', 'H3'], (comp, h_on_n(h))
+    assert (METAL_START.replace('DNE', comp) in
+      [l.strip() for l in description.splitlines()]), description
+  # N blank, the rest in A and B, B without C, O, OXT, Cu blank: conformer
+  # A completes the group: the site is still built, in group A (the
+  # conversion to NH2 does not judge this mixed site; H1 stays)
+  whole = free(geostd_peptide('DNE'), 5)
+  cu = ('HETATM   99 CU    CU A  14    %8.3f%8.3f%8.3f  1.00 20.00'
+    '          CU' % tuple(tff.cu_on_n(whole, 'DNE')))
+  shared = before_end(without_atoms(tnp.split_ab(whole,
+    lambda l: l[12:16] == ' N  '), ('C', 'O', 'OXT'), altloc='B'), cu)
+  h, description, _ = run('DNE_cu_shared_n', shared,
+    'n_terminal_charge=no_charge')
+  assert set(['H2', 'H3']) <= set(h_on_n(h, 'A')), h_on_n(h, 'A')
+  assert 'unchanged: no C' not in description, description
+
+def test_acylated_n():
+  # SAR 1 with its N bonded to the C of an ACE (a tertiary amide, three
+  # carbon neighbours; as an N-methyl residue of a cyclic peptide): not
+  # listed under "No terminal form". ACE in the same chain or in another.
+  # A free SAR, numbered 1 or 5, is listed
+  src = t11.pdb_str_002.splitlines()
+  sar = [l.replace('SAR C   7', 'SAR A   1') for l in src
+    if l.startswith('HETATM') and ' SAR C   7' in l][:5]
+  ace = [l.replace('ABA C   6', 'ACE A   2').replace(' CA ', ' CH3')
+    for l in src if l.startswith('HETATM') and ' ABA C   6' in l and
+    l[12:16].strip() in ('CA', 'C', 'O')][:3]
+  assert len(sar) == 5 and len(ace) == 3, (sar, ace)
+  model = lambda lines: '\n'.join(['CRYST1   80.000   80.000   80.000  90.00'
+    '  90.00  90.00 P 1'] + lines + ['END']) + '\n'
+  for label, lines, listed in (
+      ('SAR_ACE', sar + ace, False),
+      ('SAR_ACE_chain_b', sar + [l.replace('ACE A', 'ACE B') for l in ace],
+        False),
+      ('SAR_free1', sar, True),
+      ('SAR_free5', [l.replace('A   1', 'A   5') for l in sar], True)):
+    h, description, out = run(label, model(lines))
+    assert h_on_n(h) == [], (label, h_on_n(h))
+    assert (NO_FORM in description) == listed, (label, description)
+    if not listed:
+      # the bond is in the restraints of the written model
+      m, _ = reread(out)
+      atoms = m.get_hierarchy().atoms()
+      n = [a for a in atoms if a.name.strip() == 'N'][0]
+      assert sorted(atoms[i].name.strip() for i in partners(m)[n.i_seq]
+        ) == ['C', 'CA', 'CN'], label
+
+D_UNKNOWN = ('N %s A %d: terminal H on N not placed (%s): this '
+  'neutron_option writes them as D, which the model reader does not know '
+  'for this residue; the dictionary placement stays')
+
+def test_neutron_read_back():
+  # every written model reads back, with restraints and riding H: where a
+  # neutron option would write a terminal form of an entry without leaving
+  # atoms as D (D1 D2 D3 on a free DNE, DN1 DN2 on HYP, DN on HHI), which
+  # pdb_interpretation does not know, the dictionary placement stays and
+  # the N is listed. all_h writes no D and keeps the forms; ALA is unchanged
+  nh3 = ['H1', 'H2', 'H3']
+  for comp, resseq, pdb_str, form, written, kept in (
+      ('DNE', 5, free(geostd_peptide('DNE'), 5), 'NH3', nh3, ['H']),
+      ('HYP', 1, geostd_peptide('HYP'), 'HN1 HN2', ['HN1', 'HN2'], []),
+      ('HHI', 1, geostd_peptide('HHI'), 'HN', ['HN'], []),
+      ('ALA', 1, ALA_GLY, None, nh3, nh3)):
+    for option in ('all_h',) + NEUTRON:
+      label = 'read_back_%s_%s' % (comp, option)
+      h, description, out = run(label, pdb_str, 'neutron_option=' + option)
+      m, _ = reread(out)
+      m.setup_riding_h_manager()
+      para = m.get_riding_h_manager().h_parameterization
+      atoms = m.get_hierarchy().atoms()
+      bonded = partners(m)
+      on_n = [atoms[i] for a in first_rg(m.get_hierarchy()).atoms()
+        if a.name.strip() == 'N' for i in bonded.get(a.i_seq, [])
+        if is_hd(atoms[i])]
+      expected = written if option == 'all_h' else kept
+      assert h_forms(a.name.strip() for a in on_n) == expected, (label,
+        [a.name for a in on_n])
+      assert not [a for a in on_n if para[a.i_seq] is None], label
+      assert unrestrained_h(m) == [], (label, unrestrained_h(m))
+      listed = form is not None and option != 'all_h'
+      lines = [l.strip() for l in description.splitlines()]
+      if listed:
+        assert D_UNKNOWN % (comp, resseq, form) in lines, (label, description)
+      else:
+        assert 'which the model reader does not know' not in description, (
+          label, description)
+
 def test_lone_h_lengths():
   # 2KZ has a lone H on N (0.86/1.02, the amide's): the three N-H of its
   # terminus are mod_NH3's, 0.89 (X-ray) and 1.04 (neutron); 0A0 (old
@@ -956,6 +1126,12 @@ def test_lone_h_lengths():
     assert h_on_n(h) == ['H', 'H3', 'HN3'], (label, h_on_n(h))
     assert n_h_lengths(h) == [length] * 3, (label, n_h_lengths(h))
     check_reread(label, out, '2KZ')
+  # LPH (one N-H of 0.868/1.013) and NC1 (0.86/1.02), at a chain start
+  for comp in ('LPH', 'NC1'):
+    for args, length in (((), 0.89), (('neutron_option=all_h',), 1.04)):
+      h, _, _ = run(comp + ('_all_h' if args else '_xray'),
+        geostd_peptide(comp), *args)
+      assert n_h_lengths(h) == [length] * 3, (comp, args, n_h_lengths(h))
 
 def side_chain_split(pdb_str, split=(' CG ', ' OD1', ' OD2')):
   """residue 1 with only the atoms in split in A and B (B turned 35 deg
@@ -1241,6 +1417,9 @@ if __name__ == '__main__':
   test_following_ligand()
   test_incomplete_residue()
   test_metal_on_free_residue()
+  test_metal_on_incomplete_residue()
+  test_acylated_n()
+  test_neutron_read_back()
   test_lone_h_lengths()
   test_blank_n_ca()
   test_supplied_computed_name()
