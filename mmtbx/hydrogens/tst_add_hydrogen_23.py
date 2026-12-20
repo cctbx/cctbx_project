@@ -6,6 +6,7 @@ its target on a first run and on a keep_existing_H rerun. Fragment: 9eor G 2-3.
 """
 from __future__ import absolute_import, division, print_function
 import os
+import tempfile
 import iotbx.cif
 import iotbx.pdb
 import mmtbx.model
@@ -287,37 +288,47 @@ _chem_comp_plane_atom.dist_esd
  HT7  plan-2  OXT  0.020
 """
 
-def old_ht7_library(f):
-  '''f with cif_ht7_old in the place of the library's HT7: the monomer
-  library server gets it where it reads geostd/h/data_HT7.cif, and
+def old_library(texts):
+  '''Decorator: f with the dictionaries texts ({residue name: CIF text};
+  <name>_pH_low for a low-pH entry) in the place of the library's: the
+  monomer library server gets the text where it reads
+  geostd/<x>/data_<name>.cif, and
   reduce_hydrogen._dictionary_sites() (which reads that file again for the
-  ideal sites) a copy of it, so HT7 is a library entry as before (no
-  restraint file, not user-defined).'''
-  def wrapper(*args, **kw):
-    from mmtbx.monomer_library import server
-    read_cif = server.read_cif
-    sites = reduce_hydrogen._dictionary_sites
-    def read_old(file_name):
-      if os.path.basename(file_name) == 'data_HT7.cif':
-        return iotbx.cif.reader(input_string=cif_ht7_old, strict=False).model()
-      return read_cif(file_name=file_name)
-    def sites_old(source_info, resname):
-      if (source_info and source_info.startswith('file:') and
-          os.path.basename(source_info[5:].strip()) == 'data_HT7.cif'):
-        fn = os.path.abspath('tst_add_hydrogen_23_old_data_HT7.cif')
-        with open(fn, 'w') as out:
-          out.write(cif_ht7_old)
-        source_info = 'file: ' + fn
-      return sites(source_info, resname)
-    server.read_cif = read_old
-    reduce_hydrogen._dictionary_sites = sites_old
-    try:
-      return f(*args, **kw)
-    finally:
-      server.read_cif = read_cif
-      reduce_hydrogen._dictionary_sites = sites
-  wrapper.__name__ = f.__name__
-  return wrapper
+  ideal sites) a copy of it in a temporary directory, so the residue is a
+  library entry as before (no restraint file, not user-defined).'''
+  files = dict(('data_%s.cif' % comp, text) for comp, text in texts.items())
+  def decorate(f):
+    def wrapper(*args, **kw):
+      from mmtbx.monomer_library import server
+      read_cif = server.read_cif
+      sites = reduce_hydrogen._dictionary_sites
+      def read_old(file_name):
+        text = files.get(os.path.basename(file_name))
+        if text is not None:
+          return iotbx.cif.reader(input_string=text, strict=False).model()
+        return read_cif(file_name=file_name)
+      def sites_old(source_info, resname):
+        if source_info and source_info.startswith('file:'):
+          base = os.path.basename(source_info[5:].strip())
+          if base in files:
+            with tempfile.TemporaryDirectory() as d:
+              fn = os.path.join(d, base)
+              with open(fn, 'w') as out:
+                out.write(files[base])
+              return sites('file: ' + fn, resname)
+        return sites(source_info, resname)
+      server.read_cif = read_old
+      reduce_hydrogen._dictionary_sites = sites_old
+      try:
+        return f(*args, **kw)
+      finally:
+        server.read_cif = read_cif
+        reduce_hydrogen._dictionary_sites = sites
+    wrapper.__name__ = f.__name__
+    return wrapper
+  return decorate
+
+old_ht7_library = old_library({'HT7': cif_ht7_old})
 
 def ht7_cif(extra_bond=None, resname='HT7'):
   '''The old geostd HT7 dictionary (cif_ht7_old) as a user CIF, called
@@ -501,7 +512,34 @@ def test_two_candidates():
   assert 'HN1' not in names and 'HA2' not in names, names
   assert [l for l in o.site_labels_no_para if 'HN1' in l], o.site_labels_no_para
 
+def test_old_library_leaves_files_alone():
+  # old_library writes nothing into the working directory: a file with the
+  # name it used there before keeps its bytes, also when the test body raises
+  name = 'tst_add_hydrogen_23_old_data_HT7.cif'
+  planted = b'pre-existing test note\n'
+  class Stop(Exception): pass
+  @old_ht7_library
+  def body(fail):
+    place()
+    if fail: raise Stop()
+  cwd = os.getcwd()
+  with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    try:
+      for fail in (False, True):
+        with open(name, 'wb') as f:
+          f.write(planted)
+        try: body(fail)
+        except Stop: assert fail
+        else: assert not fail
+        with open(name, 'rb') as f:
+          assert f.read() == planted
+        assert os.listdir(d) == [name], os.listdir(d)
+    finally:
+      os.chdir(cwd)
+
 if (__name__ == "__main__"):
+  test_old_library_leaves_files_alone()
   test_beta_amino_acid()
   test_neutron_length()
   test_supplied_angle()

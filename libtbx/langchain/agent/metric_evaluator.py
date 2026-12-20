@@ -49,6 +49,34 @@ except ImportError:
 from libtbx.langchain.utils.run_utils import _safe_float
 
 
+def _latest_model_validated(metrics_history, validation_programs):
+    """
+    Check if the latest model has been validated.
+
+    This is the rule of the hardcoded analysis
+    (metrics_analyzer._validated_since_last_model_change), so that the
+    automatic stop is the same with and without the YAML evaluator.
+
+    Args:
+        metrics_history: List of metrics dicts from
+            derive_metrics_from_history()
+        validation_programs: Names of the programs that validate
+
+    Returns:
+        bool: True if a run of one of validation_programs is in
+        metrics_history with no later run of a program that changes
+        the model.
+    """
+    try:
+        from libtbx.langchain.agent.metrics_analyzer import (
+            _validated_since_last_model_change)
+    except ImportError:
+        from agent.metrics_analyzer import (
+            _validated_since_last_model_change)
+    return _validated_since_last_model_change(
+        metrics_history, validation_programs)
+
+
 class MetricEvaluator:
     """
     YAML-driven metric evaluation.
@@ -388,11 +416,10 @@ class MetricEvaluator:
         target = self.get_target("r_free", resolution) or 0.25
         success_threshold = target - 0.02
 
-        # Check for validation
-        validation_done = any(
-            m.get("program") in ("phenix.molprobity", "phenix.model_vs_data")
-            for m in metrics_history
-        )
+        # Check for validation (of the latest model: see
+        # _latest_model_validated)
+        validation_done = _latest_model_validated(
+            metrics_history, ("phenix.molprobity", "phenix.model_vs_data"))
 
         # SUCCESS check
         if latest_r_free < success_threshold:
@@ -493,10 +520,10 @@ class MetricEvaluator:
         # The X-ray equivalent (line 403-419) already checks validation_done;
         # this restores symmetry.  Accepts both phenix.molprobity (general
         # cryo-EM validation) and phenix.validation_cryoem (cryo-EM-specific).
-        validation_done = any(
-            m.get("program") in ("phenix.molprobity", "phenix.validation_cryoem")
-            for m in metrics_history
-        )
+        # The validation must be of the latest model (_latest_model_validated).
+        validation_done = _latest_model_validated(
+            metrics_history,
+            ("phenix.molprobity", "phenix.validation_cryoem"))
 
         # SUCCESS check
         if latest_cc > target:
