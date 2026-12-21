@@ -305,7 +305,7 @@ def test_other_programs_as_before():
     with open(path, encoding="utf-8") as f:
         programs = yaml.safe_load(f)
     assert programs["phenix.refine"]["ambiguous_bare_parameters"] == \
-        ["labels"]
+        ["labels", "generate"]
     for program in ("phenix.phaser", "phenix.xtriage", "phenix.autosol",
                     "phenix.autobuild", "phenix.real_space_refine"):
         assert "ambiguous_bare_parameters" not in programs[program], program
@@ -340,7 +340,8 @@ def test_ambiguous_bare_parameters_reads_the_entry():
     assert f({}) == frozenset()
     assert f(None) == frozenset()
     from knowledge.yaml_loader import get_program
-    assert f(get_program("phenix.refine")) == frozenset(["labels"])
+    assert f(get_program("phenix.refine")) == \
+        frozenset(["labels", "generate"])
     assert f(get_program("phenix.phaser")) == frozenset()
 
 

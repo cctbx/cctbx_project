@@ -658,9 +658,9 @@ def _load_prog_allowlist(program_name):
     the bare form should never appear on the command line.
 
   The program's ``ambiguous_bare_parameters`` (phenix.refine:
-  ``labels``) are then taken out of the set, whatever their source
-  (a universal key, a literal key of the command template, a PHIL
-  leaf or a strategy key).
+  ``labels``, ``generate``) are then taken out of the set, whatever
+  their source (a universal key, a literal key of the command
+  template, a PHIL leaf or a strategy key).
 
   Returns:
     tuple: (allowlist_set_or_None, strategy_flags_dict)
