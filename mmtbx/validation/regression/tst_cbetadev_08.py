@@ -143,6 +143,23 @@ def exercise_segids():
   flat = conformers([r for r in js['flat_results'] if r['outlier']])
   assert set(new) <= set(flat), flat
 
+def exercise_outlier_selection():
+  # outlier_selection gives the outliers' CB atoms
+  # with CG after CB, as in most files
+  cg = '''
+ATOM    101  CG AGLU A  12       7.900  24.900  31.300  0.50  8.00           C
+ATOM    101  CG BGLU A  12       7.900  24.900  31.300  0.50  8.00           C'''
+  h = iotbx.pdb.input(source_info=None,
+    lines=(pdb_template % (cb_new + cg)).splitlines()).construct_hierarchy()
+  c = cbetadev.cbetadev(h, out=null_out(), quiet=True,
+                        apply_phi_psi_correction=True,
+                        phi_psi_correction_strength=1.)
+  sel = c.outlier_selection()
+  assert len(sel) == c.n_outliers > 0, (len(sel), c.n_outliers)
+  atoms = h.atoms()
+  assert [atoms[i].name for i in sel] == [' CB ']*len(sel), \
+    [atoms[i].name for i in sel]
+
 def exercise_old_pickle():
   # results pickled before n_fit and the residue in the outlier lists
   from libtbx import group_args
@@ -166,6 +183,7 @@ def run():
   exercise_both_conformers_new()
   exercise_two_models()
   exercise_segids()
+  exercise_outlier_selection()
   exercise_old_pickle()
   print('OK')
 
