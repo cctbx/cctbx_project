@@ -933,6 +933,12 @@ namespace cctbx { namespace geometry_restraints {
       The result is that of process() for each proxy in turn, for the
       case that all of them are new.
 
+      Proxies can depend on where the atoms are: a bond is not made
+      between atoms that are too far apart, and a dihedral gets another
+      ideal value if its angle in the model is far from the one it has
+      here. add_to_at_sites() adds the proxies only if the sites of the
+      atoms make no such difference.
+
       The proxies keep their order and their parameters. Symmetry
       operations of bond proxies are not kept. No two proxies for one
       registry may be for the same atoms.
@@ -989,6 +995,70 @@ namespace cctbx { namespace geometry_restraints {
         int source_n_expected_atoms)
       {
         CCTBX_ASSERT(i_seqs.size() == n_atoms_);
+        return add_checked(
+          bond_simple, angle, dihedral, const_dihedral, chirality,
+          planarity, i_seqs, bond_source_labels,
+          bond_source_n_expected_atoms, source_labels,
+          source_n_expected_atoms);
+      }
+
+      //! add_to() if the sites of the atoms leave the proxies as they are.
+      /*! All the proxies, bonds too, get the one source. Nothing is
+          added either if a bond is longer than bond_distance_max, or if
+          the dihedral number i_dihedral, with its atoms in the order it
+          was given, has a delta whose absolute value is above
+          dihedral_abs_delta_max. i_dihedral: proxy_table::npos() for no
+          such test.
+       */
+      bool
+      add_to_at_sites(
+        bond_simple_proxy_registry& bond_simple,
+        angle_proxy_registry& angle,
+        dihedral_proxy_registry& dihedral,
+        dihedral_proxy_registry& const_dihedral,
+        chirality_proxy_registry& chirality,
+        planarity_proxy_registry& planarity,
+        af::const_ref<std::size_t> const& i_seqs,
+        std::string const& source_labels,
+        int source_n_expected_atoms,
+        af::const_ref<scitbx::vec3<double> > const& sites_cart,
+        double bond_distance_max,
+        std::size_t i_dihedral,
+        double dihedral_abs_delta_max)
+      {
+        CCTBX_ASSERT(i_seqs.size() == n_atoms_);
+        for(std::size_t i=0;i<bond_simple_.proxies.size();i++) {
+          geometry_restraints::bond b(
+            sites_cart, bond_simple_.for_atoms(i, i_seqs));
+          if (b.distance_model > bond_distance_max) return false;
+        }
+        if (i_dihedral != proxy_table::npos()) {
+          CCTBX_ASSERT(i_dihedral < dihedral_.proxies.size());
+          geometry_restraints::dihedral d(
+            sites_cart, dihedral_.for_atoms(i_dihedral, i_seqs));
+          if (std::fabs(d.delta) > dihedral_abs_delta_max) return false;
+        }
+        return add_checked(
+          bond_simple, angle, dihedral, const_dihedral, chirality,
+          planarity, i_seqs, source_labels, source_n_expected_atoms,
+          source_labels, source_n_expected_atoms);
+      }
+
+    private:
+      bool
+      add_checked(
+        bond_simple_proxy_registry& bond_simple,
+        angle_proxy_registry& angle,
+        dihedral_proxy_registry& dihedral,
+        dihedral_proxy_registry& const_dihedral,
+        chirality_proxy_registry& chirality,
+        planarity_proxy_registry& planarity,
+        af::const_ref<std::size_t> const& i_seqs,
+        std::string const& bond_source_labels,
+        int bond_source_n_expected_atoms,
+        std::string const& source_labels,
+        int source_n_expected_atoms)
+      {
         CCTBX_ASSERT(&dihedral != &const_dihedral);
         std::vector<std::size_t> atoms(i_seqs.begin(), i_seqs.end());
         std::sort(atoms.begin(), atoms.end());
@@ -1013,7 +1083,6 @@ namespace cctbx { namespace geometry_restraints {
         return true;
       }
 
-    private:
       template <typename KindType>
       struct part
       {
@@ -1050,22 +1119,30 @@ namespace cctbx { namespace geometry_restraints {
           }
         }
 
+        // proxy number i for the atoms i_seqs, not sorted
+        proxy_t
+        for_atoms(
+          std::size_t i,
+          af::const_ref<std::size_t> const& i_seqs) const
+        {
+          proxy_t const& proxy = proxies[i];
+          std::vector<std::size_t> buffer;
+          for(std::size_t k=0;k<proxy.i_seqs.size();k++) {
+            buffer.push_back(i_seqs[proxy.i_seqs[k]]);
+          }
+          i_seqs_t proxy_i_seqs;
+          detail::assign_i_seqs(proxy_i_seqs, buffer);
+          return proxy_t(proxy_i_seqs, proxy);
+        }
+
         bool
         all_new(
           proxy_registry<KindType> const& registry,
           af::const_ref<std::size_t> const& i_seqs)
         {
           sorted.clear();
-          std::vector<std::size_t> buffer;
-          i_seqs_t proxy_i_seqs;
           for(std::size_t i=0;i<proxies.size();i++) {
-            proxy_t const& proxy = proxies[i];
-            buffer.clear();
-            for(std::size_t k=0;k<proxy.i_seqs.size();k++) {
-              buffer.push_back(i_seqs[proxy.i_seqs[k]]);
-            }
-            detail::assign_i_seqs(proxy_i_seqs, buffer);
-            sorted.push_back(KindType::copy(proxy_i_seqs, proxy));
+            sorted.push_back(KindType::sorted(for_atoms(i, i_seqs)));
             if (registry.find(sorted.back()) != proxy_table::npos()) {
               return false;
             }
