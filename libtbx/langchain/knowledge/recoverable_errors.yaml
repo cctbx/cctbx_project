@@ -352,6 +352,8 @@ data_label_parameters:
     parameter: "miller_array.labels.name"
   phenix.phaser:
     parameter: "phaser.hklin.labin"
+  phenix.voyager.picard:
+    parameter: "phasertng.labin.labels"
   phenix.autosol:
     parameter: "autosol.input.xray_data.obs_labels"
   phenix.model_vs_data:

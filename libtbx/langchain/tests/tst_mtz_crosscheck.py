@@ -43,6 +43,9 @@ def _mock_libtbx():
         if mod not in sys.modules:
             sys.modules[mod] = MockModule()
     sys.modules['libtbx.langchain.agent.file_utils'] = importlib.import_module('agent.file_utils')
+    # workflow_state imports is_picard_model_name from here when loaded
+    sys.modules['libtbx.langchain.agent.best_files_tracker'] = \
+        importlib.import_module('agent.best_files_tracker')
 
 _mock_libtbx()
 
