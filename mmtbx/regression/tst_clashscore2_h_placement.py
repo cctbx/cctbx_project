@@ -4,7 +4,9 @@ from iotbx.data_manager import DataManager
 from mmtbx import hydrogens as reduce_switch
 from mmtbx.regression.tst_reduce_switch import (
   model_from_str, pdb_str, _his_fragment_str, _ring_h_and_heavy_shift,
-  _hg_to_asp, input_names_str)
+  _hg_to_asp)
+from mmtbx.regression.tst_validation_input_atom_names import (
+  input_names_str, input_names_h_parents)
 
 def test_clashscore2_places_h_with_reduce2_defaults():
   """check_and_add_hydrogen places H with reduce2's own probe settings, not
@@ -191,14 +193,10 @@ def test_clashscore2_names_atoms_as_the_input():
     keep_hydrogens=False, out=null_out())
   assert _ring_h_and_heavy_shift(cs.hydrogenated_model,
     model_from_str(s))[1] < 1.e-3
-  sites = dict(((a.parent().parent().resseq_as_int(), a.name.strip()), a)
-    for a in model_from_str(s).get_hierarchy().atoms())
   listed = [tuple((int(a.resseq), a.name.strip()) for a in r.atoms_info)
     for r in cs.results]
   assert ((190, "OE2"), (232, "OG1")) in listed, listed
   assert ((190, "OE1"), (401, "O")) in listed, listed       # the water
-  d = sites[190, "OE2"].distance(sites[232, "OG1"])
-  assert abs(d - 2.282) < 0.001, d
   print("test_clashscore2_names_atoms_as_the_input OK")
 
 # Lys 28 to Pro 30 of chain C of 1hlq, names as deposited (the ring of Tyr
@@ -249,19 +247,11 @@ def test_clashscore2_names_h_as_the_input_parent():
   cs = clashscore2.clashscore2(
     probe_parameters=reduce_switch.default_probe_phil(), data_manager=dm,
     keep_hydrogens=False, keep_processed_model=True, out=null_out())
-  model = cs.processed_model
-  atoms = model.get_atoms()
-  bonded = model.get_restraints_manager().geometry.shell_sym_tables[
-    0].full_simple_connectivity()
-  found = {}
-  for a in atoms:
-    if a.parent().resname != "TYR" or not a.element_is_hydrogen(): continue
-    if a.name.strip() not in ("HD1", "HD2", "HE1", "HE2"): continue
-    parent, = [atoms[i] for i in bonded[a.i_seq]]
-    found[a.parent().altloc, a.name.strip()] = (parent.name.strip(),
-      round(a.distance(parent), 2))
-  expected = dict(((altloc, "H" + x), ("C" + x, 0.93)) for altloc in "AB"
-    for x in ("D1", "D2", "E1", "E2"))
+  found = dict((key[1:], [(parent, round(d, 2)) for parent, d in bonds])
+    for key, bonds in input_names_h_parents(cs.processed_model,
+      residues=(29,)).items() if key[3] in ("HD1", "HD2", "HE1", "HE2"))
+  expected = dict(((altloc, "H", "H" + x), [("C" + x, 0.93)])
+    for altloc in "AB" for x in ("D1", "D2", "E1", "E2"))
   assert found == expected, found
   listed = sorted(tuple(a.id_str() for a in r.atoms_info) for r in cs.results
     if any(int(a.resseq) == 401 for a in r.atoms_info))

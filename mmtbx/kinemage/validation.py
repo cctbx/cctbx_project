@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 import os
+import copy
 from iotbx import pdb
 from mmtbx import monomer_library
 from mmtbx.validation.rotalyze import rotalyze
@@ -18,7 +19,7 @@ from libtbx.utils import Sorry, Usage
 from libtbx.str_utils import show_string
 
 def get_master_phil():
-  return iotbx.phil.parse(
+  master = iotbx.phil.parse(
     input_string="""
       kinemage {
         pdb = None
@@ -56,6 +57,9 @@ def get_master_phil():
     """,
     process_includes=True,
   )
+  # the default here: the atom names of the file, as for several MODELs
+  return master.fetch(source=iotbx.phil.parse(
+    "kinemage.pdb_interpretation.flip_symmetric_amino_acids=False"))
 
 def build_name_hash(pdb_hierarchy):
   i_seq_name_hash = dict()
@@ -1452,6 +1456,8 @@ def build_kinemage_from_model(
     p.pdb_interpretation.allow_polymer_cross_special_position = True
     p.pdb_interpretation.clash_guard.nonbonded_distance_threshold = None
     p.pdb_interpretation.proceed_with_excessive_length_bonds = True
+    # the atom names the model came with
+    p.pdb_interpretation.flip_symmetric_amino_acids = False
     model.process(make_restraints=True, pdb_interpretation_params=p,
                   plain_pairs_radius=0.01)
 
@@ -1755,7 +1761,8 @@ def run(args, pdb_interpretation_params=None):
     #pdb_int_work_params = pdb_interpretation.master_params.extract()
     pdb_int_work_params = work_params.kinemage.pdb_interpretation
   else:
-    pdb_int_work_params = pdb_interpretation_params
+    # a copy: the caller's object is not changed
+    pdb_int_work_params = copy.deepcopy(pdb_interpretation_params)
   pdb_int_work_params.clash_guard.nonbonded_distance_threshold = None
   processed_pdb_file = pdb_interpretation.process(
         mon_lib_srv=mon_lib_srv,
