@@ -76,4 +76,9 @@ tst_list = [
   "$D/langchain/tests/tst_validation_inspector_peaks_rscc.py",
   "$D/langchain/tests/tst_yaml_config.py",
   "$D/langchain/tests/tst_yaml_tools.py",
+  "$D/langchain/tests/tst_after_program_fill_from_raw.py",
+  "$D/langchain/tests/tst_file_categorizer.py",
+  "$D/langchain/tests/tst_h17_strip_executor.py",
+  "$D/langchain/tests/tst_input_mtz_has_rfree_plumbing.py",
+  "$D/langchain/tests/tst_provider_error_classification.py",
   ]

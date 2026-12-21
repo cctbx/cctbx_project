@@ -17,19 +17,24 @@ import sys
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Mock libtbx imports
-if 'libtbx' not in sys.modules:
+# The agent modules import each other as libtbx.langchain.agent.<name>:
+# make those names load from this tree.  The real libtbx is kept when it
+# is there, because cctbx (used to write the MTZ files) needs it.
+if 'libtbx.langchain' not in sys.modules:
   import types
   _base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-  libtbx = types.ModuleType('libtbx')
-  libtbx.__path__ = [_base_dir]
+  try:
+    import libtbx
+  except ImportError:
+    libtbx = types.ModuleType('libtbx')
+    libtbx.__path__ = [_base_dir]
+    sys.modules['libtbx'] = libtbx
   libtbx.langchain = types.ModuleType('libtbx.langchain')
   libtbx.langchain.__path__ = [_base_dir]
   libtbx.langchain.agent = types.ModuleType('libtbx.langchain.agent')
   libtbx.langchain.agent.__path__ = [os.path.join(_base_dir, 'agent')]
   libtbx.langchain.knowledge = types.ModuleType('libtbx.langchain.knowledge')
   libtbx.langchain.knowledge.__path__ = [os.path.join(_base_dir, 'knowledge')]
-  sys.modules['libtbx'] = libtbx
   sys.modules['libtbx.langchain'] = libtbx.langchain
   sys.modules['libtbx.langchain.agent'] = libtbx.langchain.agent
   sys.modules['libtbx.langchain.knowledge'] = libtbx.langchain.knowledge
@@ -1470,6 +1475,11 @@ def _write_mtz(work_dir, name, contents, scale=1.0):
   return path
 
 
+# One entry for each test skipped because cctbx is not available (see
+# run_all_tests).
+_SKIPPED = []
+
+
 def _mtz_work_dir(name):
   """New empty folder under the current directory, or None (after a SKIP
   message) when cctbx is not available to write MTZ files."""
@@ -1477,6 +1487,7 @@ def _mtz_work_dir(name):
     from cctbx import miller  # noqa: F401
   except ImportError:
     print("  SKIP (cctbx unavailable)")
+    _SKIPPED.append(name)
     return None
   import atexit
   import shutil
@@ -1517,6 +1528,19 @@ def _model_and_sequence(work_dir, model_name):
   with open(sequence, "w", encoding="utf-8") as f:
     f.write(">a\nMKVLAAGIVGLLLAQ\n")
   return model, sequence
+
+
+def test_stand_in_libtbx_only_without_the_real_one():
+  """The stand-in libtbx of this file is in place only where the real
+  libtbx cannot be imported; otherwise the MTZ tests below are skipped
+  although cctbx is there."""
+  print("Test: stand_in_libtbx_only_without_the_real_one")
+  import importlib.machinery
+  stand_in = getattr(sys.modules["libtbx"], "__file__", None) is None
+  real = importlib.machinery.PathFinder.find_spec("libtbx") is not None
+  assert_true(not (stand_in and real),
+    "the stand-in libtbx hides a libtbx that can be imported")
+  print("  PASSED")
 
 
 def test_mtz_without_phase_columns():
@@ -1704,7 +1728,13 @@ def test_content_does_not_move_neutral_named_files():
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""
   from tests.tst_utils import run_tests_with_fail_fast
-  run_tests_with_fail_fast()
+  del _SKIPPED[:]
+  try:
+    run_tests_with_fail_fast()
+  finally:
+    if _SKIPPED:
+      print("%d of the tests above were SKIPPED, not passed (cctbx "
+            "unavailable)" % len(_SKIPPED))
 
 
 if __name__ == "__main__":
