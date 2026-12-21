@@ -26,13 +26,13 @@ P plus that of every other label already borrowing it, less
 OCCUPANCY_TOLERANCE. The occupancy of a label in a residue group is the
 smallest occupancy among its non-hydrogen atoms. If not exactly one
 candidate passes, the case is ambiguous and Sorry is raised, unless the
-candidates' labels offer different atoms of the name (an H, a D, or
-both): which one conformer X has is not known, and that gap stays open
-until a borrow by another conformer decides it, as the conformers are
+candidates are all H or D and their labels offer different ones (an H, a
+D, or both): which one conformer X has is not known, and that gap stays
+open until a borrow by another conformer decides it, as the conformers are
 completed again while a pass borrows more. Where it stays open, no
-conformer of the residue group takes an atom of that name: which ones
-took it would depend on their order. Gaps that stay open are reported as
-truncations. Borrowing never crosses residue groups.
+conformer of that residue in the residue group takes an atom of that name:
+which ones took it would depend on their order. Gaps that stay open are
+reported as truncations. Borrowing never crosses residue groups.
 An H and a D count as one atom name when their names match once the
 leading D of the D atom's name (after any spaces and digits) is read as H:
 H21 and D21, HD21 and DD21, or an HD21 of element H and one of element D.
@@ -228,8 +228,9 @@ def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated,
     ties, left_open):
   """Fill the gaps of the conformer of atom_group; record accepted atoms in
   borrows (dict keyed by (label, resname, name)), open gaps in truncated
-  and the normalized names of gaps the H/D rule leaves open in ties; gaps
-  of the normalized names in left_open are not filled"""
+  and the (resname, normalized name) of gaps the H/D rule leaves open in
+  ties; gaps whose (resname, normalized name) is in left_open are not
+  filled"""
   x = atom_group.altloc
   rx = atom_group.resname
   in_x = [a for ag in rg.atom_groups() if ag.altloc == ""
@@ -254,7 +255,7 @@ def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated,
   while (accepted):
     accepted = False
     for name in sorted(gaps):
-      if (name in left_open): continue
+      if ((rx, name) in left_open): continue
       passing = [] # (label, atom, distance, nearest bonded anchor)
       for ag in sources:
         for atom in ag.atoms():
@@ -295,14 +296,18 @@ def _complete_conformer(rg, labels, occ_r, atom_group, borrows, truncated,
           if (occ_of[p] >= need):
             budget_passing.append(p)
         if (len(budget_passing) != 1):
-          # labels that offer different atoms (an H, a D, or both): which
-          # one conformer X has is not known, its gap stays open
+          # candidates all H or D, the labels offering different ones (an
+          # H, a D, or both): which one conformer X has is not known, its
+          # gap stays open
           offers = set()
+          only_h_and_d = True
           for p in labels_passing:
-            offers.add(tuple(sorted(set([a.element.strip().upper()
-              for a in by_label[p]]))))
-          if (len(offers) > 1):
-            ties.add(name)
+            elements = set([a.element.strip().upper() for a in by_label[p]])
+            for element in elements:
+              if (element not in ("H", "D")): only_h_and_d = False
+            offers.add(tuple(sorted(elements)))
+          if (len(offers) > 1 and only_h_and_d):
+            ties.add((rx, name))
             continue
           listed, atom_names = [], []
           for p, atom, d, anchor in passing:
@@ -548,9 +553,9 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
   Raises
   ------
   Sorry
-    If a gap can be filled from more than one label, all of them offering
-    the same atoms of its name (an H, a D, or both), and occupancies do
-    not tell which one; if one label has two atoms of one written name
+    If a gap can be filled from more than one label and occupancies do not
+    tell which one, unless the candidates are all H or D and the labels
+    offer different ones; if one label has two atoms of one written name
     (duplicate labels) that fill a gap; or if the occupancy of an atom
     must be split between labels whose occupancies are all zero.
   """
@@ -582,8 +587,8 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     borrows = {}
     # again while a pass borrows more: a borrow by a later conformer can
     # settle a gap an H and a D left open in an earlier one. A name whose
-    # gap they still leave open is borrowed by no conformer, as which ones
-    # took it would depend on their order
+    # gap they still leave open is borrowed by no conformer of its
+    # residue, as which ones took it would depend on their order
     left_open = set()
     while (True):
       n_borrowed = sum([len(b.borrowers) for b in borrows.values()])
@@ -599,7 +604,7 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       if (len(ties) == 0): break
       left_open |= ties
       for key in list(borrows.keys()):
-        if (normalized_name(borrows[key].atom) in left_open):
+        if ((key[1], normalized_name(borrows[key].atom)) in left_open):
           del borrows[key]
     truncated.extend(rg_truncated)
     if (len(borrows) > 0):
