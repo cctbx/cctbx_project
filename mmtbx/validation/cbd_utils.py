@@ -145,8 +145,10 @@ def choose_strength(deviations, dihedrals, corrections, user_strength=None,
   correction. fitted is the least-squares strength sum(v.c)/sum(|c|**2),
   pulled the same with the prior; applied is pulled limited to 0..1, or 0 if
   that would raise the mean deviation, or user_strength if given. Residues
-  with a deviation of max_fit_deviation or more are left out."""
+  with a deviation of max_fit_deviation or more are left out of the fit and
+  the check, so n counts the residues corrected and n_fit those fitted."""
   from libtbx import group_args
+  n_corrected = len(corrections)
   keep = [i for i, d in enumerate(deviations) if d < max_fit_deviation]
   deviations = [deviations[i] for i in keep]
   dihedrals = [dihedrals[i] for i in keep]
@@ -162,7 +164,8 @@ def choose_strength(deviations, dihedrals, corrections, user_strength=None,
     fitted = svc/scc
     m = scc/n
     pulled = (svc + prior_weight*prior_strength*m)/(scc + prior_weight*m)
-  rc = group_args(n=n,
+  rc = group_args(n=n_corrected,
+                  n_fit=n,
                   fitted=fitted,
                   pulled=pulled,
                   applied=0.,
