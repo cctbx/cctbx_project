@@ -246,6 +246,7 @@ class cbetadev(validation):
     self.phi_psi_correction = None
     if apply_phi_psi_correction:
       self.phi_psi_correction = {}
+    multi_model = (pdb_hierarchy.models_size() > 1)
     for model in pdb_hierarchy.models():
       if model.id not in self.n_total_by_model:
         self.n_total_by_model[model.id] = 0
@@ -362,10 +363,14 @@ class cbetadev(validation):
           conformer_id = r.rg.id_str()
           if altchar.strip():
             conformer_id = '%s %s' % (conformer_id.rstrip(), altchar)
+          # named as in flat_results
+          ids = dict(model_id=model.id, chain_id=r.chain_id,
+                     resname=residue.resname, resseq=residue.resseq,
+                     icode=residue.icode, altloc=altchar)
           if start and not finish:
-            outliers_removed.append([conformer_id, r.phi_psi])
+            outliers_removed.append([conformer_id, r.phi_psi, ids])
           elif not start and finish:
-            new_outliers.append([conformer_id, r.phi_psi])
+            new_outliers.append([conformer_id, r.phi_psi, ids])
           if display_phi_psi_correction and (start or finish):
             c = r.correction
             cbd_utils.show_phi_psi_correction(residue, r.phi_psi,
@@ -406,23 +411,22 @@ class cbetadev(validation):
           if (collect_ideal):
             self.beta_ideal[key] = betaxyz
     if apply_phi_psi_correction and not quiet:
-      outln = '  '
-      for rg_id_str, phi_psi in new_outliers:
-        outln += '%s, ' % rg_id_str.strip()
-      outlo = '  '
-      for rg_id_str, phi_psi in outliers_removed:
-        outlo += '%s, ' % rg_id_str.strip()
+      def outlier_list(entries):
+        rc = '  '
+        for conformer_id, phi_psi, ids in entries:
+          if multi_model: rc += 'model "%s" ' % ids['model_id'].strip()
+          rc += '%s, ' % conformer_id.strip()
+        return rc[:-2]
       print('''
   Outliers removed : %5d %s
   New outliers     : %5d %s
   Num. of outliers : %5d
   Num. of residues : %5d
-  ''' % (len(outliers_removed), outlo[:-2],
-         len(new_outliers), outln[:-2],
+  ''' % (len(outliers_removed), outlier_list(outliers_removed),
+         len(new_outliers), outlier_list(new_outliers),
          self.n_outliers,
          total_residues,
         ), file=out)
-      multi_model = (len(self.phi_psi_correction) > 1)
       for model_id, s in self.phi_psi_correction.items():
         model_label = ''
         if multi_model: model_label = ' model "%s"' % model_id.strip()
@@ -639,9 +643,10 @@ class cbetadev(validation):
           })
         s = (getattr(self, 'phi_psi_correction', None) or {}).get(model_id)
         if s is not None:
+          # results pickled before n_fit counted only the fitted residues
           summary_results[model_id].update({
             "phi_psi_correction_residues" : s.n,
-            "phi_psi_correction_fit_residues" : s.n_fit,
+            "phi_psi_correction_fit_residues" : getattr(s, 'n_fit', s.n),
             "phi_psi_correction_fitted_strength" : s.fitted,
             "phi_psi_correction_applied_strength" : s.applied,
             "phi_psi_correction_user_set" : s.user_set,
@@ -649,6 +654,13 @@ class cbetadev(validation):
             "phi_psi_correction_region" :
               getattr(self, 'phi_psi_correction_region', 'all'),
           })
+          for key, entries in [
+              ("phi_psi_correction_outliers_removed", self.outliers_removed),
+              ("phi_psi_correction_new_outliers", self.new_outliers)]:
+            # older pickles have entries without the residue
+            if all(len(e) == 3 for e in entries):
+              summary_results[model_id][key] = [
+                e[2] for e in entries if e[2]["model_id"] == model_id]
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 
@@ -730,9 +742,11 @@ def format_correction_summary(model_label, s):
   if s.fitted is None: fitted = 'n/a'
   else: fitted = '%.2f' % s.fitted
   not_fitted = ''
-  if s.n_fit < s.n:
+  # records pickled before n_fit counted only the fitted residues
+  n_fit = getattr(s, 'n_fit', s.n)
+  if n_fit < s.n:
     not_fitted = (', %d with a deviation of %g Angstrom or more not in the fit'
-                  % (s.n - s.n_fit, cbd_utils.max_fit_deviation))
+                  % (s.n - n_fit, cbd_utils.max_fit_deviation))
   rc = [head + 'fitted %s, applied %.2f%s (%d residues%s)' % (
     fitted, s.applied, user, s.n, not_fitted)]
   if s.fitted is not None and s.fitted < 0:
