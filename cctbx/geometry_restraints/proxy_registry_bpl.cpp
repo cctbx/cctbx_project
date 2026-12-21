@@ -415,6 +415,24 @@ namespace {
       .def_readonly("is_conflicting", &registry_process_result::is_conflicting)
       .add_property("conflict_source_labels", conflict_source_labels)
     ;
+    class_<proxy_template>("proxy_template", no_init)
+      .def(init<
+        af::const_ref<std::size_t> const&,
+        af::const_ref<bond_simple_proxy> const&,
+        af::const_ref<angle_proxy> const&,
+        af::const_ref<dihedral_proxy> const&,
+        af::const_ref<dihedral_proxy> const&,
+        af::const_ref<chirality_proxy> const&,
+        af::const_ref<planarity_proxy> const&>((
+          arg("i_seqs"), arg("bond_simple"), arg("angle"), arg("dihedral"),
+          arg("const_dihedral"), arg("chirality"), arg("planarity"))))
+      .def("add_to", &proxy_template::add_to, (
+        arg("bond_simple"), arg("angle"), arg("dihedral"),
+        arg("const_dihedral"), arg("chirality"), arg("planarity"),
+        arg("i_seqs"), arg("bond_source_labels"),
+        arg("bond_source_n_expected_atoms"), arg("source_labels"),
+        arg("source_n_expected_atoms")))
+    ;
     {
       typedef registry_wrappers<bond_simple_registry_kind> w;
       class_<w::w_t> c = w::wrap("bond_simple_proxy_registry");

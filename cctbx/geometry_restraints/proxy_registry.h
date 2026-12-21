@@ -17,6 +17,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace cctbx { namespace geometry_restraints {
@@ -145,6 +146,28 @@ namespace cctbx { namespace geometry_restraints {
     bool is_conflicting;
     //! If is_conflicting: of the registered proxy and of the new one.
     af::tiny<std::string, 2> conflict_source_labels;
+  };
+
+  //! A label and an atom count as the source of proxies.
+  /*! Keeps a reference to the label.
+   */
+  struct registry_source
+  {
+    registry_source(std::string const& labels, int n_expected_atoms)
+    :
+      labels_(labels),
+      n_expected_atoms_(n_expected_atoms)
+    {}
+
+    std::string const&
+    labels() const { return labels_; }
+
+    int
+    n_expected_atoms() const { return n_expected_atoms_; }
+
+    private:
+      std::string const& labels_;
+      int n_expected_atoms_;
   };
 
   namespace detail {
@@ -599,6 +622,15 @@ namespace cctbx { namespace geometry_restraints {
         return result;
       }
 
+      //! Adds a sorted proxy for which find() gives proxy_table::npos().
+      template <typename SourceType>
+      void
+      append_new(proxy_t const& sorted_proxy, SourceType const& source)
+      {
+        KindType::key(sorted_proxy, key_);
+        add_new(sorted_proxy, source);
+      }
+
       //! Adds the proxy, sorted, unless one for its atoms is present.
       /*! If one is present and differs (is_conflicting() of the kind,
           with the tolerance), the two are in conflict. The conflict is
@@ -892,6 +924,174 @@ namespace cctbx { namespace geometry_restraints {
     }
     return std::make_pair(i_entry, angle_sign);
   }
+
+  //! Proxies of a group of atoms, to be made for other groups of atoms.
+  /*! Holds the proxies that the registries got for one group of atoms,
+      such as a residue, with positions in the group in the place of the
+      i_seqs. add_to() gives the registries the same proxies for another
+      group: each position stands for the atom at that position there.
+      The result is that of process() for each proxy in turn, for the
+      case that all of them are new.
+
+      The proxies keep their order and their parameters. Symmetry
+      operations of bond proxies are not kept. No two proxies for one
+      registry may be for the same atoms.
+   */
+  class proxy_template
+  {
+    public:
+      /*! i_seqs: the atoms of the group the proxies were made for, each
+          once; the proxies have no other atoms.
+       */
+      proxy_template(
+        af::const_ref<std::size_t> const& i_seqs,
+        af::const_ref<bond_simple_proxy> const& bond_simple,
+        af::const_ref<angle_proxy> const& angle,
+        af::const_ref<dihedral_proxy> const& dihedral,
+        af::const_ref<dihedral_proxy> const& const_dihedral,
+        af::const_ref<chirality_proxy> const& chirality,
+        af::const_ref<planarity_proxy> const& planarity)
+      :
+        n_atoms_(i_seqs.size())
+      {
+        std::unordered_map<std::size_t, std::size_t> positions;
+        for(std::size_t i=0;i<i_seqs.size();i++) {
+          CCTBX_ASSERT(positions.insert(std::make_pair(i_seqs[i], i)).second);
+        }
+        bond_simple_.set(bond_simple, positions);
+        angle_.set(angle, positions);
+        dihedral_.set(dihedral, positions);
+        const_dihedral_.set(const_dihedral, positions);
+        chirality_.set(chirality, positions);
+        planarity_.set(planarity, positions);
+      }
+
+      //! Adds all the proxies for the atoms i_seqs, or none.
+      /*! None, and the result is false, if a registry has a proxy for
+          the atoms of one of the proxies: then the proxies have to go
+          through process() one by one. i_seqs: one atom per position,
+          each once. dihedral and const_dihedral must be different
+          registry objects.
+          The bonds have a source of their own.
+       */
+      bool
+      add_to(
+        bond_simple_proxy_registry& bond_simple,
+        angle_proxy_registry& angle,
+        dihedral_proxy_registry& dihedral,
+        dihedral_proxy_registry& const_dihedral,
+        chirality_proxy_registry& chirality,
+        planarity_proxy_registry& planarity,
+        af::const_ref<std::size_t> const& i_seqs,
+        std::string const& bond_source_labels,
+        int bond_source_n_expected_atoms,
+        std::string const& source_labels,
+        int source_n_expected_atoms)
+      {
+        CCTBX_ASSERT(i_seqs.size() == n_atoms_);
+        CCTBX_ASSERT(&dihedral != &const_dihedral);
+        std::vector<std::size_t> atoms(i_seqs.begin(), i_seqs.end());
+        std::sort(atoms.begin(), atoms.end());
+        CCTBX_ASSERT(
+          std::adjacent_find(atoms.begin(), atoms.end()) == atoms.end());
+        if (!(   bond_simple_.all_new(bond_simple, i_seqs)
+              && angle_.all_new(angle, i_seqs)
+              && dihedral_.all_new(dihedral, i_seqs)
+              && const_dihedral_.all_new(const_dihedral, i_seqs)
+              && chirality_.all_new(chirality, i_seqs)
+              && planarity_.all_new(planarity, i_seqs))) {
+          return false;
+        }
+        bond_simple_.add(bond_simple, registry_source(
+          bond_source_labels, bond_source_n_expected_atoms));
+        registry_source source(source_labels, source_n_expected_atoms);
+        angle_.add(angle, source);
+        dihedral_.add(dihedral, source);
+        const_dihedral_.add(const_dihedral, source);
+        chirality_.add(chirality, source);
+        planarity_.add(planarity, source);
+        return true;
+      }
+
+    private:
+      template <typename KindType>
+      struct part
+      {
+        typedef typename KindType::proxy_t proxy_t;
+        typedef typename proxy_t::i_seqs_type i_seqs_t;
+
+        std::vector<proxy_t> proxies; // their i_seqs are positions
+        std::vector<proxy_t> sorted; // made by all_new() for add()
+
+        void
+        set(
+          af::const_ref<proxy_t> const& source,
+          std::unordered_map<std::size_t, std::size_t> const& positions)
+        {
+          std::vector<std::size_t> buffer;
+          i_seqs_t i_seqs;
+          for(std::size_t i=0;i<source.size();i++) {
+            buffer.clear();
+            for(std::size_t k=0;k<source[i].i_seqs.size();k++) {
+              std::unordered_map<std::size_t, std::size_t>::const_iterator
+                p = positions.find(source[i].i_seqs[k]);
+              CCTBX_ASSERT(p != positions.end());
+              buffer.push_back(p->second);
+            }
+            detail::assign_i_seqs(i_seqs, buffer);
+            proxies.push_back(proxy_t(i_seqs, source[i]));
+          }
+          proxy_table table;
+          proxy_table::key_t key;
+          for(std::size_t i=0;i<proxies.size();i++) {
+            KindType::key(KindType::sorted(proxies[i]), key);
+            CCTBX_ASSERT(table.find(key) == proxy_table::npos());
+            table.append(key, i);
+          }
+        }
+
+        bool
+        all_new(
+          proxy_registry<KindType> const& registry,
+          af::const_ref<std::size_t> const& i_seqs)
+        {
+          sorted.clear();
+          std::vector<std::size_t> buffer;
+          i_seqs_t proxy_i_seqs;
+          for(std::size_t i=0;i<proxies.size();i++) {
+            proxy_t const& proxy = proxies[i];
+            buffer.clear();
+            for(std::size_t k=0;k<proxy.i_seqs.size();k++) {
+              buffer.push_back(i_seqs[proxy.i_seqs[k]]);
+            }
+            detail::assign_i_seqs(proxy_i_seqs, buffer);
+            sorted.push_back(KindType::copy(proxy_i_seqs, proxy));
+            if (registry.find(sorted.back()) != proxy_table::npos()) {
+              return false;
+            }
+          }
+          return true;
+        }
+
+        void
+        add(
+          proxy_registry<KindType>& registry,
+          registry_source const& source) const
+        {
+          for(std::size_t i=0;i<sorted.size();i++) {
+            registry.append_new(sorted[i], source);
+          }
+        }
+      };
+
+      std::size_t n_atoms_;
+      part<bond_simple_registry_kind> bond_simple_;
+      part<angle_registry_kind> angle_;
+      part<dihedral_registry_kind> dihedral_;
+      part<dihedral_registry_kind> const_dihedral_;
+      part<chirality_registry_kind> chirality_;
+      part<planarity_registry_kind> planarity_;
+  };
 
 }} // namespace cctbx::geometry_restraints
 

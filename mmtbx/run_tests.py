@@ -534,6 +534,7 @@ general_tests = [
   "$D/regression/tst_arginine_geometry.py",
   "$D/regression/tst_water_protonation.py",
   "$D/regression/pdb_interpretation/tst_conformers.py",
+  "$D/regression/pdb_interpretation/tst_residue_templates.py",
   ]
 
 molprobity_tests = [

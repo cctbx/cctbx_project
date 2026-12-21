@@ -179,6 +179,8 @@ def compare_with_all_proxies(lines=pdb_str, with_log=True,
   logs = {}
   geo_strs = {}
   constructor = pdb_interpretation.add_angle_proxies.__init__
+  templates_type = pdb_interpretation.residue_proxy_templates
+  add_or_record = templates_type.add_or_record
   for keep_monomer_mappings in [False, True]:
     calls = []
     def counting_constructor(self, **keyword_args):
@@ -187,15 +189,23 @@ def compare_with_all_proxies(lines=pdb_str, with_log=True,
         m_i = keyword_args["m_i"]
         calls.append((m_i.conf_altloc, m_i.pdb_residue.resseq_as_int()))
       constructor(self, **keyword_args)
+    def counting_add_or_record(self, mm):
+      # proxies taken from those of an earlier residue count as built
+      result = add_or_record(self, mm)
+      if (result is None):
+        calls.append((mm.conf_altloc, mm.pdb_residue.resseq_as_int()))
+      return result
     log = None
     if (with_log): log = StringIO()
     pdb_interpretation.add_angle_proxies.__init__ = counting_constructor
+    templates_type.add_or_record = counting_add_or_record
     try:
       geo_strs[keep_monomer_mappings] = process_and_show(
         keep_monomer_mappings=keep_monomer_mappings, lines=lines, log=log,
         resseq_to_empty=resseq_to_empty)
     finally:
       pdb_interpretation.add_angle_proxies.__init__ = constructor
+      templates_type.add_or_record = add_or_record
     own_angles[keep_monomer_mappings] = calls
     logs[keep_monomer_mappings] = []
     if (with_log):
