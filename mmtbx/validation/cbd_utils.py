@@ -1,6 +1,5 @@
 from __future__ import division
-import math
-from math import pi, sin, cos, atan2, sqrt
+from math import pi, sin, cos, atan2, sqrt, radians, degrees
 
 from mmtbx.conformation_dependent_library.cdl_utils import round_to_ten
 from mmtbx.validation import mean_devs_PRO_phi_psi
@@ -31,52 +30,6 @@ class radial_deviation:
   def __repr__(self):
     #return u'%0.2f \u2220 %6.1f' % (self.r, self.t/pi*180)
     return "'%4.1f/_%6.1f'" % (self.r*100, self.t/pi*180)
-
-  def __add__(self, other):
-    r = sqrt(self.r**2 + other.r**2 + 2*self.r*other.r*cos(other.t-self.t))
-    numer = other.r * sin(other.t-self.t)
-    denom = self.r + other.r * cos(other.t-self.t)
-    t = self.t + atan2(numer, denom)
-    t = atan2(sin(t), cos(t)) # wrap to (-pi, pi] to match dihedral_angle
-    new = radial_deviation(0,0)
-    new.r = r
-    new.t = t
-    return new
-
-  def __sub__(self, other):
-    new = radial_deviation(0,0)
-    new.r = other.r
-    new.t = other.t + pi
-    return self.__add__(new)
-
-  def __truediv__(self, other):
-    if type(other)==type(1):
-      self.r/=other
-      return self
-    else:
-      assert 0
-
-  def __cmp__(self, other):
-    if self.r<other.r: return -1
-    return 1
-
-  def __eq__(self, other):
-    return self.r == other.r
-
-  def __ne__(self, other):
-    return self.r != other.r
-
-  def __lt__(self, other):
-    return self.r < other.r
-
-  def __le__(self, other):
-    return self.r <= other.r
-
-  def __gt__ (self, other):
-    return self.r > other.r
-
-  def __ge__(self, other):
-    return self.r >= other.r
 
 def get_table_resname(resname, use_parent_for_modified_residues=False):
   """Residue name used to choose the phi/psi table: the name itself for
@@ -134,10 +87,10 @@ def in_positive_phi_region(phi):
 def apply_correction(deviation, dihedral, correction, strength):
   """(deviation, dihedral in degrees) of v - strength*c, where v is the
   deviation vector and c the correction (x, y) in Angstrom."""
-  t = math.radians(dihedral)
+  t = radians(dihedral)
   x = deviation*cos(t) - strength*correction[0]
   y = deviation*sin(t) - strength*correction[1]
-  return sqrt(x*x + y*y), math.degrees(atan2(y, x))
+  return sqrt(x*x + y*y), degrees(atan2(y, x))
 
 def choose_strength(deviations, dihedrals, corrections, user_strength=None,
                     prior_weight=prior_weight):
@@ -156,7 +109,7 @@ def choose_strength(deviations, dihedrals, corrections, user_strength=None,
   n = len(corrections)
   svc = scc = 0.
   for d, t, c in zip(deviations, dihedrals, corrections):
-    t = math.radians(t)
+    t = radians(t)
     svc += d*cos(t)*c[0] + d*sin(t)*c[1]
     scc += c[0]*c[0] + c[1]*c[1]
   fitted = pulled = None
@@ -212,16 +165,3 @@ def show_phi_psi_correction(residue, phi_psi, current, correction, rc, units=100
    )
   )
   plt.show()
-
-if __name__ == '__main__':
-  # tests
-  v1 = radial_deviation(1,0)
-  v2 = radial_deviation(-1,0)
-  print(v1,v2)
-  print(v1-v2)
-  v1 = radial_deviation(1,1)
-  print(v1)
-  v1 = radial_deviation(1,1, input_in_radians=True)
-  print(v1)
-  v1 = radial_deviation(1,1, input_in_cartesian=True)
-  print(v1)
