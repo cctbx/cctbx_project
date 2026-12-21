@@ -122,6 +122,7 @@ def exercise_summary_and_json():
     assert v['phi_psi_correction_user_set'] is True
     assert v['phi_psi_correction_check_failed'] is False
     assert v['phi_psi_correction_residues'] == 6
+    assert v['phi_psi_correction_fit_residues'] == 6
   # no correction, no fields
   js = json.loads(run_cbetadev(h).as_JSON())['summary_results']
   for v in js.values():
@@ -209,7 +210,8 @@ def exercise_two_model_summary():
 def exercise_format_summary():
   from libtbx import group_args
   def rec(**kw):
-    d = dict(n=412, fitted=0.31, pulled=0.31, applied=0.31, user_set=False,
+    d = dict(n=412, n_fit=412, fitted=0.31, pulled=0.31, applied=0.31,
+             user_set=False,
              check_failed=False, mean_uncorrected=0.061, mean_corrected=0.058)
     d.update(kw)
     return group_args(**d)
@@ -221,6 +223,12 @@ def exercise_format_summary():
     '(412 residues)']
   assert f('', rec(n=0, fitted=None, pulled=None, applied=0.)) == [
     '  Correction strength : no residues with a correction']
+  assert f('', rec(n_fit=409)) == [
+    '  Correction strength : fitted 0.31, applied 0.31 (412 residues, 3 of '
+    '2 Angstrom or more not in the fit)']
+  assert f('', rec(n_fit=0, fitted=None, pulled=None, applied=0.)) == [
+    '  Correction strength : fitted n/a, applied 0.00 (412 residues, 412 of '
+    '2 Angstrom or more not in the fit)']
   lines = f('', rec(fitted=-0.42, pulled=-0.3, applied=0.))
   assert lines[1] == ('  WARNING: fitted strength -0.42 is below 0; the C-beta '
     'offsets in this model run against the high-resolution phi/psi pattern')

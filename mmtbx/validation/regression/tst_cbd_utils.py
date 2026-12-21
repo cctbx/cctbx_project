@@ -127,7 +127,8 @@ def exercise_gross_deviation_not_fitted():
   corrections.append((0.05, 0.))
   s = cbd_utils.choose_strength(devs, dihedrals, corrections)
   assert abs(s.fitted - 0.6) < 0.01, s.fitted
-  assert s.n == 3000, s.n
+  # it is still corrected, so it counts as corrected but not as fitted
+  assert s.n == 3001 and s.n_fit == 3000, (s.n, s.n_fit)
 
 def exercise_positive_phi_region():
   # by table bin: a phi rounds to the nearest 10 degrees first

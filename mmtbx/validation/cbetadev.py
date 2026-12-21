@@ -630,6 +630,7 @@ class cbetadev(validation):
         if s is not None:
           summary_results[model_id].update({
             "phi_psi_correction_residues" : s.n,
+            "phi_psi_correction_fit_residues" : s.n_fit,
             "phi_psi_correction_fitted_strength" : s.fitted,
             "phi_psi_correction_applied_strength" : s.applied,
             "phi_psi_correction_user_set" : s.user_set,
@@ -711,8 +712,12 @@ def format_correction_summary(model_label, s):
   if s.user_set: user = ' (user set)'
   if s.fitted is None: fitted = 'n/a'
   else: fitted = '%.2f' % s.fitted
-  rc = [head + 'fitted %s, applied %.2f%s (%d residues)' % (
-    fitted, s.applied, user, s.n)]
+  not_fitted = ''
+  if s.n_fit < s.n:
+    not_fitted = ', %d of %g Angstrom or more not in the fit' % (
+      s.n - s.n_fit, cbd_utils.max_fit_deviation)
+  rc = [head + 'fitted %s, applied %.2f%s (%d residues%s)' % (
+    fitted, s.applied, user, s.n, not_fitted)]
   if s.fitted is not None and s.fitted < 0:
     rc.append('  WARNING%s: fitted strength %.2f is below 0; the C-beta '
               'offsets in this model run against the high-resolution '
