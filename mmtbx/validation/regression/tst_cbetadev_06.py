@@ -127,6 +127,31 @@ def exercise_summary_and_json():
   for v in js.values():
     assert not [k for k in v if k.startswith('phi_psi_correction')]
 
+def ideal_cb_sites(**kwds):
+  # {(chain id, resseq): ideal CB site} for the fragment
+  c = run_cbetadev(get_hierarchy(), collect_ideal=True, **kwds)
+  return dict(((r.chain_id, r.resseq), c.beta_ideal[r.id_str()])
+              for r in c.results)
+
+def set_cb_sites(model, sites):
+  for chain in model.chains():
+    for rg in chain.residue_groups():
+      for atom in rg.atoms():
+        if atom.name == ' CB ':
+          atom.xyz = sites[(chain.id, rg.resseq)]
+
+def exercise_cb_on_ideal_site():
+  # a CB exactly on its ideal site has no deviation direction; its dihedral
+  # is 0, so the old output and the correction can use it
+  h = get_hierarchy()
+  set_cb_sites(h.only_model(), ideal_cb_sites())
+  c = run_cbetadev(h)
+  assert [r.dihedral_NABB for r in c.results] == [0.]*len(c.results)
+  c.show_old_output(out=null_out(), verbose=True)
+  c = run_cbetadev(h, apply_phi_psi_correction=True)
+  s = only_strength(c)
+  assert s.n == 6 and s.check_failed and s.applied == 0., s
+
 def exercise_format_summary():
   from libtbx import group_args
   def rec(**kw):
@@ -177,6 +202,7 @@ def run():
   exercise_no_correctable_residues()
   exercise_altlocs()
   exercise_summary_and_json()
+  exercise_cb_on_ideal_site()
   exercise_format_summary()
   exercise_program_option()
   print('OK')

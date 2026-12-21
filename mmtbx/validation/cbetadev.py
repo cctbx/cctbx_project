@@ -694,6 +694,8 @@ class calculate_ideal_and_deviation(object):
         self.deviation = abs(col(resCB.xyz) - betaxyz)
         self.dihedral = dihedral_angle(
           sites=[resN.xyz,resCA.xyz,betaxyz.elems,resCB.xyz], deg=True)
+        # a CB on its ideal site has no direction
+        if self.dihedral is None: self.dihedral = 0.
         self.ideal = betaxyz.elems
 
 def format_correction_summary(model_label, s):
