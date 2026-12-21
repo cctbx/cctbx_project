@@ -562,11 +562,12 @@ def _session_with_best_model(name):
   model. The name contains overall_best so that the model is tracked when
   the tests are started below a folder named tmp (the tracker skips paths
   that contain /tmp/ unless the file name marks a valuable output)."""
+  import atexit
   import shutil
-  work_dir = os.path.join(os.getcwd(), "tst_session_summary_" + name)
-  if os.path.isdir(work_dir):
-    shutil.rmtree(work_dir)
-  os.makedirs(work_dir)
+  # a folder no other run has, removed when the process ends
+  work_dir = tempfile.mkdtemp(
+    prefix="tst_session_summary_%s_" % name, dir=os.getcwd())
+  atexit.register(shutil.rmtree, work_dir, True)
   best = os.path.join(work_dir, "overall_best_refine_001.pdb")
   other = os.path.join(work_dir, "other.pdb")
   for path in (best, other):
@@ -608,19 +609,13 @@ def test_validation_of_another_model_leaves_best_model_metrics():
   assert not session._validated_another_model(
     {"program": "phenix.refine", "command": "phenix.refine %s" % other})
   # a model file that cannot be read: the result is recorded as before
-  # (same size as the best model, so that the contents have to be read)
-  if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
-    locked = os.path.join(os.path.dirname(best), "locked.pdb")
-    with open(best, encoding="utf-8") as f:
-      text = f.read()
-    with open(locked, "w", encoding="utf-8") as f:
-      f.write(text[:-2] + "X\n")
-    os.chmod(locked, 0)
-    try:
-      _validate(session, 4, "phenix.molprobity %s" % locked, "9.99")
-    finally:
-      os.chmod(locked, 0o644)
-    assert session.data["cycles"][-1]["metrics"]["clashscore"] == 9.99
+  from unittest import mock
+  with mock.patch("filecmp.cmp",
+      side_effect=PermissionError(13, "Permission denied")) as compare:
+    _validate(session, 4, "phenix.molprobity %s" % other, "9.99")
+  assert compare.call_count == 1, compare.call_count
+  assert session.data["cycles"][-1]["metrics"]["clashscore"] == 9.99
+  assert entry.metrics.get("clashscore") == 9.99, entry.metrics
   print("  PASSED")
 
 
@@ -684,6 +679,27 @@ def test_summary_metrics_come_from_the_latest_cycles():
   final = session._extract_final_metrics(session.data["cycles"], "xray")
   assert final["r_free"] == 0.28, final
   assert final["clashscore"] == 13.43, final
+  print("  PASSED")
+
+
+def test_validation_without_a_best_model_is_recorded():
+  """A validation run before any model is tracked records its own
+  result and does not fail."""
+  print("Test: validation_without_a_best_model_is_recorded")
+  import atexit
+  import shutil
+  work_dir = tempfile.mkdtemp(
+    prefix="tst_session_summary_no_best_", dir=os.getcwd())
+  atexit.register(shutil.rmtree, work_dir, True)
+  model = os.path.join(work_dir, "model.pdb")
+  with open(model, "w", encoding="utf-8") as f:
+    f.write("CRYST1 model\n")
+  session = AgentSession(session_dir=work_dir)
+  session.data["experiment_type"] = "xray"
+  assert not session.best_files.best.get("model")
+  _validate(session, 1, "phenix.molprobity %s" % model, "13.43")
+  assert session.data["cycles"][0]["metrics"]["clashscore"] == 13.43
+  assert not session._validated_another_model(session.data["cycles"][0])
   print("  PASSED")
 
 

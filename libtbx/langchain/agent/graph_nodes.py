@@ -254,9 +254,18 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
       restraints for one, says nothing about the flags and does not
       cost them.)
 
-    An entry is left out when two different files of the session have
-    its name (the map is by file base name, and says nothing on which
-    of them the client read).
+    An entry whose key is a base name that two different files of the
+    session have is left out: it says nothing on which of them the
+    client read (in a map of an older client, keyed by base names; and
+    in a map of a current client, mtz_inspector.rfree_map_for_files,
+    where under a base name is the older client's entry, that of the
+    first file of the name).  The other entries of a current client's
+    map are keyed by the files' paths, and the builder looks up the path
+    of the file it refines (mtz_inspector.rfree_map_entry).  An entry
+    of such a map whose key names a folder is one file's own answer and
+    stays, also where this system reads the whole path as a base name
+    that several files have (a Windows path on a server that splits
+    paths at "/" only), and also for a file that perceive left out.
 
     Parameters
     ----------
@@ -274,7 +283,7 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
     Returns
     -------
     dict or None
-      The map {file base name: bool or None}, or None.
+      The map {file path or base name: bool or None}, or None.
     """
     if session_info.get("rfree_mtz"):
         return None
@@ -305,8 +314,18 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
         return rfree_map
     several = set(_names_of_several_files(available_files))
     several.update(names_of_several_files or [])
-    return dict((name, value) for name, value in rfree_map.items()
-                if name not in several)
+    import ntpath
+    from libtbx.langchain.agent.mtz_inspector import rfree_map_is_by_path
+    by_path = rfree_map_is_by_path(rfree_map)
+    given = {}
+    for key, value in rfree_map.items():
+        # (in a map by path, a key that names a folder is the path of one
+        # file, not a base name; ntpath splits at "/" and at "\", so this
+        # holds for a client on any system)
+        is_path = by_path and ntpath.basename(key) != key
+        if is_path or key not in several:
+            given[key] = value
+    return given
 
 # Global LLM instance - initialized on first use
 _llm = None
@@ -955,8 +974,8 @@ def perceive(state):
     history = state.get("history", [])
     # Base names that more than one file of the session has, taken before
     # files are left out below (an output with a name already seen, a
-    # file in a temporary folder): the client's per-file facts are by
-    # base name, and the file the client read may be one that is left
+    # file in a temporary folder): the client's entries under a base
+    # name are for one file of that name, which may be one that is left
     # out (_rfree_map_for_builder).
     files_and_outputs = list(available_files or [])
     for entry in history or []:

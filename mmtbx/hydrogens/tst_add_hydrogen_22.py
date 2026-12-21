@@ -129,9 +129,10 @@ def placed():
 def h_names(hs, chain):
   return sorted(h[1] for h in hs if h[0] == chain)
 
-def uncached(residue, names, mon_lib_srv, cache):
+def uncached(residue, names, mon_lib_srv, cache, ccd_message_out=None):
   return reduce_hydrogen.mon_lib_query(residue=residue,
-    mon_lib_srv=mon_lib_srv, raise_sorry=False)
+    mon_lib_srv=mon_lib_srv, raise_sorry=False,
+    ccd_message_out=ccd_message_out)
 
 def test_same_with_and_without_cache():
   saved = reduce_hydrogen._mon_lib_query_cached

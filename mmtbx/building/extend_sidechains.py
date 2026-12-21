@@ -10,6 +10,8 @@ import mmtbx.monomer_library
 master_params = """
 selection = None
   .type = atom_selection
+  .help = Only residues with all of their atoms in this selection are \
+    extended. Default (None or an empty string): all residues.
 build_hydrogens = Auto
   .type = bool
 max_atoms_missing = None
@@ -367,7 +369,9 @@ class prefilter(object):
 class extend_and_refine(object):
   """
   Run the combined sidechain extension and real-space fitting, and optionally
-  write final model and map coefficients.
+  write final model and map coefficients.  If params.selection (an atom
+  selection string) is set and not empty, only residues with all of their
+  atoms selected are extended.
   """
   def __init__(self,
       pdb_hierarchy,
@@ -392,10 +396,20 @@ class extend_and_refine(object):
       fmodel=fmodel,
       out=out)
     n_atoms_start = xray_structure.sites_cart().size()
+    selection = None
+    if (params.selection is not None) and (params.selection.strip() != ""):
+      # with the symmetry, as in mmtbx.model.manager, so that selections by
+      # distance (within, residues_within) are accepted
+      from cctbx import crystal
+      sps = crystal.special_position_settings(
+        crystal_symmetry=xray_structure.crystal_symmetry())
+      selection = pdb_hierarchy.atom_selection_cache(
+        special_position_settings=sps).selection(params.selection)
     self.n_extended = extend_protein_model(
       pdb_hierarchy=pdb_hierarchy,
       add_hydrogens=params.build_hydrogens,
-      mon_lib_srv = mmtbx.monomer_library.server.server())
+      mon_lib_srv = mmtbx.monomer_library.server.server(),
+      selection=selection)
     print("  %d sidechains extended." % self.n_extended, file=out)
     if (self.n_extended > 0) and (not params.skip_rsr):
       pdb_hierarchy, xray_structure = refit_residues(

@@ -2901,11 +2901,8 @@ class map_manager(map_reader, write_ccp4_map):
       #    map_data with origin at (0,0,0).  Our ncs_object is also
       #    relative to this same origin
 
-      xyz = self.crystal_symmetry().unit_cell().orthogonalize(
-        tuple([ 0.5*(lb+ub) / n for lb, ub, n in zip(
-         lower_bounds,
-         upper_bounds,
-         self.map_data().all())]))
+      xyz = self.grid_units_to_cart(tuple([0.5*(lb+ub) for lb, ub in zip(
+        lower_bounds, upper_bounds)]))
       target_site = flex.vec3_double((xyz,))
       ncs_object = self.ncs_object()
       if existing_xyz_list.size() > 0 :

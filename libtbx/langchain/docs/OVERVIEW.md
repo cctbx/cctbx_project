@@ -1034,6 +1034,9 @@ When placement is confirmed:
 2. `valid_programs` filtered: phaser, autosol, predict_and_build removed
 3. Plan fast-forward: MR/phasing stages (and model_rebuilding if
    R-free < 0.35) marked "skipped" (⊘)
+   Exception to 2 and 3: for a requested MR-SAD, after a successful
+   Phaser run and before any AutoSol run, autosol stays valid and the
+   `experimental_phasing` stage is not skipped
 4. Conflict warning if user advice mentions MR/phaser
 5. Dock keywords ("dock", "docking") in advice cancel "refine" →
    "placed" assumption (v114.2)
@@ -1418,7 +1421,8 @@ phenix.ai_agent original_files="data.mtz seq.fa"
 - Multi-phase plan generated at session start from templates
 - Gate evaluation after each cycle (advance/retreat/skip/stop)
 - Model placement gate: detects when model fits data and
-  suppresses destructive programs (phaser, autosol)
+  suppresses destructive programs (phaser, autosol; autosol is
+  kept for a requested MR-SAD after Phaser, see 10f)
 - Hypothesis testing with verification latency
 - Per-cycle expert assessment and stage transition summaries
 - Two LLM calls per cycle when THINK engages (expert reasoning + program selection)

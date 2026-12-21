@@ -1179,6 +1179,22 @@ def test_exclude_markers_prevent_false_matches():
     print("  test_exclude_markers_prevent_false_matches PASSED")
 
 
+def test_program_list_has_no_removed_programs():
+    """VALID_PHENIX_PROGRAMS does not list two programs that have no
+    command (phenix.density_modify_cryo_em, phenix.analyze_log)."""
+    import phenix_knowledge
+    listed = phenix_knowledge.VALID_PHENIX_PROGRAMS
+    for name in ("phenix.density_modify_cryo_em", "phenix.analyze_log"):
+        assert name not in listed, (
+            "%s is in VALID_PHENIX_PROGRAMS (%d names)" % (name, len(listed)))
+    # the neighbours in the list are kept
+    for name in ("phenix.analyze_alt_conf", "phenix.density_outside_model",
+                 "phenix.resolve_cryo_em"):
+        assert name in listed, (
+            "%s is not in VALID_PHENIX_PROGRAMS (%d names)" % (name, len(listed)))
+    print("  test_program_list_has_no_removed_programs PASSED")
+
+
 # ===================================================================
 # Runner
 # ===================================================================

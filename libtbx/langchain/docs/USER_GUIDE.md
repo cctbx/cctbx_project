@@ -577,7 +577,9 @@ automatically skip any pending MR or phasing phases:
 ```
 
 This prevents the agent from destroying a good model
-by running unnecessary molecular replacement.
+by running unnecessary molecular replacement. If you
+asked for MR-SAD, the phasing step is kept: after
+Phaser has placed the model, AutoSol still runs.
 
 If you chose **Advanced** or lower, you won't see the
 plan header — the agent still works correctly, it

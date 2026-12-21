@@ -9,6 +9,7 @@ and it also takes mmtbx.probe parameters.
 from __future__ import absolute_import, division, print_function
 
 import os
+import sys
 from mmtbx.validation.undowser2 import undowserlyze
 from libtbx.program_template import ProgramTemplate
 from datetime import datetime
@@ -65,7 +66,9 @@ Example:
       data_manager=self.data_manager,
       keep_hydrogens=self.params.keep_hydrogens,
       nuclear=self.params.nuclear,
-      outliers_only=self.params.outliers_only,)
+      outliers_only=self.params.outliers_only,
+      # with json=True stdout is the JSON alone
+      ccd_message_out=sys.stderr if self.params.json else None)
     if self.params.json:
       print(self.results.as_JSON(), file=self.logger)
     else:

@@ -304,6 +304,51 @@ def test_phaser_prefers_merged():
     assert_false(needs_anom)
 
 
+def test_needs_anomalous_with_experiment_type_none():
+    """experiment_type None (the session default) is treated as no
+    experiment type."""
+    analyzer = create_analyzer()
+    # the context that phenix.ai_agent builds before the experiment type is set
+    context = {"project_advice": "", "history": [], "experiment_type": None}
+    needs_anom = analyzer._needs_anomalous_data("phenix.xtriage", context)
+    assert_false(needs_anom,
+                 "xtriage, experiment_type None: got %r" % (needs_anom,))
+    context["experiment_type"] = "SAD"
+    needs_anom = analyzer._needs_anomalous_data("phenix.xtriage", context)
+    assert_true(needs_anom,
+                "xtriage, experiment_type SAD: got %r" % (needs_anom,))
+    # the recovery is found with experiment_type None
+    log = """
+    Multiple equally suitable arrays of observed xray data found.
+
+    Possible choices:
+      /data/lyso.mtz:IMEAN_CuKa,SIGIMEAN_CuKa
+      /data/lyso.mtz:I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-)
+
+    Please use scaling.input.xray_data.obs_labels
+    to specify an unambiguous substring of the target label.
+    """
+    context["experiment_type"] = None
+    recovery = analyzer.analyze(log_text=log, program="phenix.xtriage",
+                                context=context, session=MockSession({}))
+    assert_not_none(recovery, "no recovery with experiment_type None")
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa",
+                 "choice with experiment_type None")
+
+
+def test_needs_anomalous_with_project_advice_none():
+    """project_advice None is treated as empty advice."""
+    analyzer = create_analyzer()
+    needs_anom = analyzer._needs_anomalous_data(
+        "phenix.xtriage", {"project_advice": None})
+    assert_false(needs_anom,
+                 "xtriage, project_advice None: got %r" % (needs_anom,))
+    needs_anom = analyzer._needs_anomalous_data(
+        "phenix.xtriage", {"project_advice": None, "experiment_type": "sad"})
+    assert_true(needs_anom,
+                "xtriage, advice None, type sad: got %r" % (needs_anom,))
+
+
 # =============================================================================
 # LABEL RESOLUTION TESTS
 # =============================================================================
