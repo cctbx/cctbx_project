@@ -274,16 +274,18 @@ def exercise_program_option():
               args=[file_name, 'apply_phi_psi_correction=True',
                     'phi_psi_correction_strength=1'],
               logger=null_out())
-  try:
-    run_program(program_class=cbetadev_program.Program,
-                args=[file_name, 'apply_phi_psi_correction=True',
-                      'phi_psi_correction_strength=1.5'],
-                logger=null_out())
-  except RuntimeError as e:
-    # PHIL's range check
-    assert 'greater than the maximum allowed value' in str(e), str(e)
-  else:
-    raise AssertionError('strength 1.5 accepted')
+  # out of range: a Sorry, not a PHIL traceback
+  for strength in ['1.5', '-0.1']:
+    try:
+      run_program(program_class=cbetadev_program.Program,
+                  args=[file_name, 'apply_phi_psi_correction=True',
+                        'phi_psi_correction_strength=%s' % strength],
+                  logger=null_out())
+    except Sorry as e:
+      assert str(e) == ('phi_psi_correction_strength must be between 0 and '
+                        '1, not %s' % float(strength)), str(e)
+    else:
+      raise AssertionError('strength %s accepted' % strength)
 
 def run():
   exercise_strength_record()
