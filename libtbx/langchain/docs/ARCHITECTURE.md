@@ -1579,6 +1579,8 @@ The additions are all in the between-cycle loop in `ai_agent.py`:
 - Model placement gate: detects when model fits data (CC > 0.3 or
   R-free < 0.50) and locks `model_is_placed` — suppresses
   destructive programs and fast-forwards plan past MR/phasing stages.
+  Requested MR-SAD is the exception: at its `experimental_phasing`
+  step `phenix.autosol` is kept, and that plan stage is not skipped.
 
 *At session finalization:*
 - `generate_final_report()` / `generate_stopped_report()` — LLM call.
@@ -4535,7 +4537,7 @@ Picking the same default for both would force the user to
 override one program or the other.  The table records the
 canonical choice per program.
 
-**Three-tier test layering** (8 tests in `tst_obs_labels_auto_fill.py`):
+**Three-tier test layering** (`tst_obs_labels_auto_fill.py`):
 - §A: Policy unit tests (pure functions, no I/O — always run)
 - §B: MTZ inspector tests (cctbx-dependent, gracefully skip
   in sandbox)

@@ -39,17 +39,15 @@ _PROJECT_ROOT = os.path.dirname(_HERE)
 
 
 def _find_ai_agent_py():
-    """Find phenix/programs/ai_agent.py across common PHENIX layouts."""
-    tried = []
+    """Find phenix/programs/ai_agent.py across common PHENIX layouts.
+    None when it is not found."""
     cand = os.path.join(_PROJECT_ROOT, "phenix", "programs",
                         "ai_agent.py")
-    tried.append(cand)
     if os.path.exists(cand):
         return cand
     cand = os.path.normpath(os.path.join(
         _PROJECT_ROOT, "..", "..", "..",
         "phenix", "phenix", "programs", "ai_agent.py"))
-    tried.append(cand)
     if os.path.exists(cand):
         return cand
     try:
@@ -60,20 +58,22 @@ def _find_ai_agent_py():
             for sub in ("phenix/programs/ai_agent.py",
                         "programs/ai_agent.py"):
                 cand = os.path.join(phenix_dist, sub)
-                tried.append(cand)
                 if os.path.exists(cand):
                     return cand
-    except Exception as e:
-        tried.append("libtbx.env_config: %s" % e)
+    except Exception:
+        pass  # no libtbx environment: the other places are looked at
     phenix_env = os.environ.get("PHENIX")
     if phenix_env:
         cand = os.path.join(
             phenix_env, "modules", "phenix", "phenix",
             "programs", "ai_agent.py")
-        tried.append(cand)
         if os.path.exists(cand):
             return cand
     return None  # phenix is not present (a cctbx-only installation)
+
+
+# Returned by a test that could not run; counted apart from the passes.
+_SKIPPED = "skipped"
 
 
 # --- Source-level invariants -----------------------------------------------
@@ -89,7 +89,7 @@ def test_canonical_cc_key_is_recognized():
     ai_agent_py = _find_ai_agent_py()
     if ai_agent_py is None:
         print("  SKIP (phenix/programs/ai_agent.py is not present)")
-        return
+        return _SKIPPED
     with open(ai_agent_py, encoding='utf-8') as f:
         source = f.read()
 
@@ -113,7 +113,7 @@ def test_fallback_structure_model_uses_canonical_cc_key():
     ai_agent_py = _find_ai_agent_py()
     if ai_agent_py is None:
         print("  SKIP (phenix/programs/ai_agent.py is not present)")
-        return
+        return _SKIPPED
     with open(ai_agent_py, encoding='utf-8') as f:
         source = f.read()
 
@@ -309,17 +309,20 @@ def run_all_tests(verbose=False):
     ]
     passed = 0
     failed = 0
+    skipped = 0
     for t in tests:
         try:
-            t()
-            passed += 1
+            if t() == _SKIPPED:
+                skipped += 1
+            else:
+                passed += 1
         except AssertionError as e:
             print("  FAIL: %s" % e)
             failed += 1
         except Exception as e:
             print("  FAIL: %s: %s" % (type(e).__name__, e))
             failed += 1
-    print("\n%d passed, %d failed" % (passed, failed))
+    print("\n%d passed, %d failed, %d skipped" % (passed, failed, skipped))
     return failed == 0
 
 

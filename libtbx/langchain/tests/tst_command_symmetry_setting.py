@@ -72,6 +72,15 @@ def test_no_data_file_to_compare():
   check_setting(missing, "P 21 21 2", True)
 
 def run_all_tests():
+  try:
+    # what write_mtz and the comparison use; a source tree of cctbx
+    # without its compiled extensions also ends here
+    from cctbx import crystal, miller  # noqa: F401
+    from cctbx.array_family import flex  # noqa: F401
+    from iotbx import mtz  # noqa: F401
+  except ImportError:
+    print("  SKIP (cctbx or iotbx unavailable)")
+    return
   for test in (test_other_setting_of_same_number,
       test_same_setting_other_spelling, test_same_setting_in_other_file,
       test_other_number, test_no_data_file_to_compare):

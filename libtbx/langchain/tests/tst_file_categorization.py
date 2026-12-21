@@ -1478,13 +1478,14 @@ def _mtz_work_dir(name):
   except ImportError:
     print("  SKIP (cctbx unavailable)")
     return None
+  import atexit
   import shutil
+  import tempfile
   import agent.workflow_state as ws
   ws._PHASE_COLUMN_CACHE.clear()
-  work_dir = os.path.join(os.getcwd(), "tst_file_categorization_" + name)
-  if os.path.isdir(work_dir):
-    shutil.rmtree(work_dir)
-  os.makedirs(work_dir)
+  work_dir = tempfile.mkdtemp(
+    prefix="tst_file_categorization_%s_" % name, dir=os.getcwd())
+  atexit.register(shutil.rmtree, work_dir, True)
   return work_dir
 
 
