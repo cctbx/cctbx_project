@@ -14,14 +14,6 @@ def process_bonds(gpr, bond, atom_dict, atom1, atom2, name1, name2, neutron1, ne
   bond_counters = [0,0]
   i_seqs = [atom1.i_seq, atom2.i_seq]
   i_seqs.sort()
-  k=0
-  l=1
-  bond_table_entry = gpr.bond_simple.table[i_seqs[k]]
-  if ( not bond_table_entry or
-       i_seqs[l] not in gpr.bond_simple.table[i_seqs[k]]):
-    k=1
-    l=0
-    bond_table_entry = gpr.bond_simple.table[i_seqs[k]]
   found_proxy=False
   for i, simple_proxy in enumerate(gpr.bond_simple.proxies):
     if simple_proxy.i_seqs==tuple(i_seqs):

@@ -13,6 +13,7 @@ namespace cctbx { namespace geometry_restraints { namespace boost_python {
   void wrap_planarity();
   void wrap_parallelity();
   void wrap_ncs_copy_lookup();
+  void wrap_proxy_registry();
   void wrap_motif();
 
 namespace {
@@ -30,6 +31,7 @@ namespace {
     wrap_planarity();
     wrap_parallelity();
     wrap_ncs_copy_lookup();
+    wrap_proxy_registry();
     wrap_motif();
   }
 

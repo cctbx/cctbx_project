@@ -17,4 +17,5 @@ env_bpl.SharedLibrary(
     "planarity_bpl.cpp",
     "parallelity_bpl.cpp",
     "ncs_copy_lookup_bpl.cpp",
+    "proxy_registry_bpl.cpp",
     "motif_bpl.cpp"])
