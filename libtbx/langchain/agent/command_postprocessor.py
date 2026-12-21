@@ -599,7 +599,7 @@ def ambiguous_bare_parameters(program_def):
   -------
   frozenset of str
     ambiguous_bare_parameters of the entry, lower case
-    (phenix.refine: "labels"); empty when there is none.  The entry
+    (phenix.refine: "labels", "generate"); empty when there is none.  The entry
     is a list of words (yaml_tools reports any other form); here a
     single word written without the list is taken as that word, and
     anything else that is not a word is passed over.
