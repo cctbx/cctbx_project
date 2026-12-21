@@ -1328,18 +1328,133 @@ def exercise_probe_dots_his_protonation():
 def exercise_probe_dots_input_atom_names():
   """H added for the dots: an atom is named as in the input file. The bad
   overlap of Glu 190 with OG1 of Thr 232 is at its OE2 there, which IUPAC
-  would call OE1. Without the water, which is at the other O."""
-  import re
-  from mmtbx.kinemage.validation import make_probe_dots
-  from mmtbx.regression.tst_reduce_switch import input_names_str
+  would call OE1. Without the water, which is at the other O. The same from
+  the command line, for one MODEL and for two."""
+  import re, tempfile, shutil
+  from mmtbx.kinemage.validation import make_probe_dots, run
+  from mmtbx.regression.tst_validation_input_atom_names import input_names_str
   from iotbx import pdb
-  hierarchy = pdb.input(source_info=None, lines=[l for l in
-    input_names_str().splitlines() if "HOH" not in l]).construct_hierarchy()
-  dots = make_probe_dots(hierarchy)
-  # hotpink: the spikes of a bad overlap
-  names = set(re.findall(r"\{ (OE[12]) GLU 190 +A\}hotpink", dots))
-  assert names == set(["OE2"]), names
+  lines = [l for l in input_names_str().splitlines() if "HOH" not in l]
+  atoms = [l for l in lines if l.startswith("ATOM")]
+  two = [lines[0]]
+  for i_model in (1, 2):
+    two += ["MODEL %8d" % i_model] + atoms + ["ENDMDL"]
+  two.append("END")
+  def names(kin):
+    # hotpink: the spikes of a bad overlap
+    return set(re.findall(r"\{ (OE[12]) GLU 190 +A\}hotpink", kin))
+  dots = make_probe_dots(pdb.input(source_info=None,
+    lines=lines).construct_hierarchy())
+  assert names(dots) == set(["OE2"]), names(dots)
+  tmp = tempfile.mkdtemp()
+  try:
+    for n_models, text in ((1, lines), (2, two)):
+      pdb_file = os.path.join(tmp, "names_%d.pdb" % n_models)
+      out = os.path.join(tmp, "names_%d.kin" % n_models)
+      with open(pdb_file, "w") as f:
+        f.write("\n".join(text) + "\n")
+      run([pdb_file, "out_file=%s" % out])
+      with open(out) as f:
+        found = names(f.read())
+      assert found == set(["OE2"]), (n_models, found)
+  finally:
+    shutil.rmtree(tmp)
   print("  exercise_probe_dots_input_atom_names: OK")
+
+
+def _input_names_lines():
+  """The 5cvr cut without its water: the file has OE2 of Glu A 190 at
+  _OE2_SITE, which IUPAC would call OE1; its bad overlap is with OG1 of
+  Thr 232."""
+  from mmtbx.regression.tst_validation_input_atom_names import input_names_str
+  return [l for l in input_names_str().splitlines() if "HOH" not in l]
+
+_OE2_SITE = (-0.259, 7.224, -36.731)
+
+def _spike_names(kin):
+  # hotpink: the spikes of a bad overlap
+  import re
+  return set(re.findall(r"\{ (OE[12]) GLU 190 +A\}hotpink", kin))
+
+def exercise_run_flip_symmetric_amino_acids():
+  """run() on one MODEL: the names of the file by default, IUPAC names when
+  kinemage.pdb_interpretation.flip_symmetric_amino_acids=True is given, on
+  the command line or in a parameter object, which run() does not change."""
+  import tempfile, shutil
+  from mmtbx.kinemage.validation import run, get_master_phil
+  option = "kinemage.pdb_interpretation.flip_symmetric_amino_acids="
+  def params(flip):
+    p = get_master_phil().extract().kinemage.pdb_interpretation
+    if flip is not None:
+      p.flip_symmetric_amino_acids = flip
+    return p
+  assert params(None).flip_symmetric_amino_acids is False
+  guard = params(None).clash_guard.nonbonded_distance_threshold
+  assert guard is not None
+  tmp = tempfile.mkdtemp()
+  try:
+    pdb_file = os.path.join(tmp, "names.pdb")
+    with open(pdb_file, "w") as f:
+      f.write("\n".join(_input_names_lines()) + "\n")
+    for label, args, flip, expected in (
+        ("default", [], None, "OE2"),
+        ("on", [option + "True"], None, "OE1"),
+        ("off", [option + "False"], None, "OE2"),
+        ("object_default", [], "default", "OE2"),
+        ("object_on", [], True, "OE1"),
+        ("object_off", [], False, "OE2")):
+      p = None
+      if flip is not None:
+        p = params(None if flip == "default" else flip)
+        flip = p.flip_symmetric_amino_acids
+      out = os.path.join(tmp, label + ".kin")
+      run([pdb_file, "out_file=%s" % out] + args, pdb_interpretation_params=p)
+      with open(out) as f:
+        found = _spike_names(f.read())
+      assert found == set([expected]), (label, found)
+      if p is not None:
+        assert p.flip_symmetric_amino_acids is flip, label
+        assert p.clash_guard.nonbonded_distance_threshold == guard, label
+  finally:
+    shutil.rmtree(tmp)
+  print("  exercise_run_flip_symmetric_amino_acids: OK")
+
+
+def exercise_build_kinemage_from_model_input_atom_names():
+  """build_kinemage_from_model() on a model without restraints: the atom at
+  a site keeps the name the model came with, in the model, in the drawing
+  and on the spikes. With dots made before, and with H added before and the
+  dots made by the builder."""
+  from mmtbx.kinemage.validation import build_kinemage_from_model
+  from mmtbx.kinemage.validation import make_probe_dots
+  from mmtbx.hydrogens import add_hydrogens
+  from libtbx.utils import null_out
+  import mmtbx.model
+  from iotbx import pdb
+  def model():
+    return mmtbx.model.manager(model_input=pdb.input(source_info=None,
+      lines=_input_names_lines()), log=null_out())
+  def at_site(m):
+    return [a.name.strip() for a in m.get_hierarchy().atoms()
+      if max(abs(x - y) for x, y in zip(a.xyz, _OE2_SITE)) < 1.e-3]
+  def drawn(kin):
+    # the bond CD - O at the site, in the drawing of the side chain
+    lines = [l for l in kin.splitlines()
+      if l.rstrip().endswith("L %.3f %.3f %.3f" % _OE2_SITE) and " cd " in l]
+    assert len(lines) == 1, lines
+    return lines[0].split("{")[2].split()[0]
+  m = model()
+  dots = make_probe_dots(m.get_hierarchy())
+  assert _spike_names(dots) == set(["OE2"])
+  with_h = add_hydrogens(model(), old=False, log=null_out())
+  for label, m, dots in (("dots given", m, dots), ("H given", with_h, None)):
+    assert m.get_restraints_manager() is None, label
+    assert at_site(m) == ["OE2"], (label, at_site(m))
+    kin = build_kinemage_from_model(m, probe_dots_kin=dots)
+    assert at_site(m) == ["OE2"], (label, at_site(m))
+    assert drawn(kin) == "oe2", (label, drawn(kin))
+    assert _spike_names(kin) == set(["OE2"]), (label, _spike_names(kin))
+  print("  exercise_build_kinemage_from_model_input_atom_names: OK")
 
 
 def exercise_run_with_ligand_cif():
@@ -1561,6 +1676,8 @@ def run():
   exercise_probe_dots_ccd_ligand_and_dropped_residue()
   exercise_probe_dots_his_protonation()
   exercise_probe_dots_input_atom_names()
+  exercise_run_flip_symmetric_amino_acids()
+  exercise_build_kinemage_from_model_input_atom_names()
   exercise_run_with_ligand_cif()
   exercise_run_missing_file()
   exercise_run_vdw_dots()

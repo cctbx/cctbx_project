@@ -247,7 +247,45 @@ def sym_hbonds(result):
   return [(e['labels'][1:], e['symop']) for e in lig['entries']
     if e['type'] == 'hbond' and e['symop']]
 
+def in_temporary_directory(function):
+  """Runs function in a new directory, which is removed afterwards."""
+  import functools, shutil, tempfile
+  @functools.wraps(function)
+  def wrapper(*args, **kwds):
+    cwd = os.getcwd()
+    tmp = tempfile.mkdtemp()
+    try:
+      os.chdir(tmp)
+      return function(*args, **kwds)
+    finally:
+      os.chdir(cwd)
+      shutil.rmtree(tmp)
+  return wrapper
+
+def eoh_cif_file():
+  """GeoStd's restraints file of EOH, or None without GeoStd."""
+  import libtbx.load_env
+  return libtbx.env.find_in_repositories(
+    relative_path='chem_data/geostd/e/data_EOH.cif', test=os.path.isfile)
+
+@in_temporary_directory
 def test_symmetry_contact():
+  """symmetry_contact() writes no file into the directory it is called in:
+  three files with the names of its outputs keep their bytes."""
+  names = ['tst_validate_ligands_5_copies_cif' + suffix for suffix in
+    ('.pdb', '_newH.cif', '_ligand_interactions.json')]
+  for name in names:
+    with open(name, 'wb') as fh:
+      fh.write(b'not of this test\n')
+  symmetry_contact()
+  assert sorted(os.listdir('.')) == sorted(names), os.listdir('.')
+  for name in names:
+    with open(name, 'rb') as fh:
+      assert fh.read() == b'not of this test\n', name
+  print('test_symmetry_contact OK')
+
+@in_temporary_directory
+def symmetry_contact():
   """The EOH HO H-bonds to the Asp mate with the copies (default), also in
   the interaction profile; not with include_symmetric_copies=False, and not
   with map input, where no copies are used: there the HO keeps the
@@ -262,6 +300,23 @@ def test_symmetry_contact():
   # OD1 as in the input: its mate is 2.65 A from the EOH O (OD2: 3.50 A)
   assert sym_hbonds(r) == [(['A EOH 1 HO', 'B ASP 1 OD1 (-x+1,y,-z+1)'],
     '-x+1,y,-z+1')], sym_hbonds(r)
+  # the same with a restraints file, also in the model that is written
+  hierarchies = [h]
+  eoh_cif = eoh_cif_file()
+  if eoh_cif is None:
+    print('test_symmetry_contact: no GeoStd data_EOH.cif, the run with a '
+      'restraints file is skipped')
+  else:
+    r_cif, _, h_cif = run_vl('tst_validate_ligands_5_copies_cif',
+      pdb_eoh_asp, ['interactions=True', eoh_cif, 'save_reduce2_model=True'])
+    assert sym_hbonds(r_cif) == sym_hbonds(r), sym_hbonds(r_cif)
+    hierarchies += [h_cif, iotbx.pdb.input(
+      'tst_validate_ligands_5_copies_cif_newH.cif').construct_hierarchy()]
+  for name in ('OD1', 'OD2'):
+    xyz = atom(iotbx.pdb.input(lines=pdb_eoh_asp.split('\n'),
+      source_info=None).construct_hierarchy(), 'B', '1', name).xyz
+    for hierarchy in hierarchies:
+      assert approx_xyz(atom(hierarchy, 'B', '1', name).xyz, xyz, 1.e-3), name
   r, log, h_off = run_vl('tst_validate_ligands_5_nocopies', pdb_eoh_asp,
     ['include_symmetric_copies=False', 'interactions=True'])
   lines = section(log)
@@ -278,7 +333,39 @@ def test_symmetry_contact():
     ho_torsion(h_map), ho_torsion(h_off))
   assert abs(ho_torsion(h) - ho_torsion(h_off)) > 10, (
     ho_torsion(h), ho_torsion(h_off))
-  print('test_symmetry_contact OK')
+
+@in_temporary_directory
+def test_supplied_h_atom_names():
+  """H supplied and run_reduce2=False: the atoms are named as in the input,
+  with and without a restraints file. OD1 of the Asp is the O whose mate
+  accepts the H-bond of the EOH; IUPAC would call it OD2."""
+  opt = ['interactions=True', 'save_reduce2_model=True']
+  run_vl('seed', pdb_eoh_asp, opt)
+  inp = iotbx.pdb.input('seed_newH.cif')
+  sites = dict((name, atom(iotbx.pdb.input(lines=pdb_eoh_asp.split('\n'),
+    source_info=None).construct_hierarchy(), 'B', '1', name).xyz)
+    for name in ('OD1', 'OD2'))
+  assert sites['OD1'] == (7.554, 24.272, 13.319), sites
+  supplied = inp.construct_hierarchy().as_pdb_string(
+    crystal_symmetry=inp.crystal_symmetry())
+  assert ' HO ' in supplied
+  runs = [('supplied', [])]
+  eoh_cif = eoh_cif_file()
+  if eoh_cif is None:
+    print('test_supplied_h_atom_names: no GeoStd data_EOH.cif, the run with '
+      'a restraints file is skipped')
+  else:
+    runs.append(('supplied_cif', [eoh_cif]))
+  for prefix, files in runs:
+    r, _, h = run_vl(prefix, supplied, opt + ['run_reduce2=False'] + files)
+    written = iotbx.pdb.input(prefix + '_newH.cif').construct_hierarchy()
+    for name in ('OD1', 'OD2'):
+      for hierarchy in (h, written):
+        assert approx_xyz(atom(hierarchy, 'B', '1', name).xyz, sites[name],
+          1.e-3), (prefix, name)
+    assert sym_hbonds(r) == [(['A EOH 1 HO', 'B ASP 1 OD1 (-x+1,y,-z+1)'],
+      '-x+1,y,-z+1')], (prefix, sym_hbonds(r))
+  print('test_supplied_h_atom_names OK')
 
 def test_metal_amine():
   """His A 1 on Cu A 301: NH2 with the default, listed; NH3+ with
@@ -412,6 +499,7 @@ def test_1avd_defaults():
 if __name__ == '__main__':
   test_asn_flip()
   test_symmetry_contact()
+  test_supplied_h_atom_names()
   test_metal_amine()
   test_all_off()
   test_flip_label()

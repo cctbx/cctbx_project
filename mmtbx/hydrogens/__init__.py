@@ -809,7 +809,10 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     for the rest of the structure rather than fail on a few problem residues.
   The atoms keep their input names: unlike the mmtbx.reduce2 program, the
   returned model does not have the names of symmetric atoms (Glu OE1/OE2,
-  Arg NH1/NH2, the ring of Phe and Tyr, ...) exchanged to IUPAC.
+  Arg NH1/NH2, the ring of Phe and Tyr, ...) exchanged to IUPAC. These are
+  the names of the model as it is given: a caller that wants the names of
+  its file must not have processed the model with flip_symmetric_amino_acids
+  on before.
   :param optimize_his_protonation: With do_flips=False, still choose each His
     ring protonation (HD1, HE2 or both) in its input orientation, without
     flipping any His ring or Asn/Gln amide. When False (default), every His

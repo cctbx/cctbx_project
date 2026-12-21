@@ -352,12 +352,12 @@ def exercise_input_atom_names():
   """H added for the water clashes: the clash names the atom that has the
   site in the input file. The water is 2.2 A from OE1 of Glu 190, which
   IUPAC would call OE2."""
-  from mmtbx.regression import tst_reduce_switch as trs
+  from mmtbx.regression.tst_validation_input_atom_names import input_names_str
   import iotbx.phil
   from mmtbx.probe import Helpers
   probe_params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
   dm = DataManager()
-  dm.process_model_str("names", trs.input_names_str())
+  dm.process_model_str("names", input_names_str())
   uz = undowser2.undowserlyze(probe_params, dm, keep_hydrogens=False)
   contacts = [(wc.trg_resname, wc.trg_atom.strip())
     for r in uz.results for wc in r.contacts]
