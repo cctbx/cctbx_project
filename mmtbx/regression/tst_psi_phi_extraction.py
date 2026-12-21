@@ -479,5 +479,83 @@ def exercise_phi_psi_extraction():
            len(proxies),
            )
 
+def split_residue(lines, resseq, altlocs):
+  """Give every atom of a residue one copy per letter in altlocs."""
+  result = []
+  for line in lines:
+    if line.startswith('ATOM') and int(line[22:26]) == resseq:
+      for i, altloc in enumerate(altlocs):
+        x = float(line[30:38]) + 0.1*i
+        result.append(
+          line[:16] + altloc + line[17:30] + '%8.3f' % x + line[38:])
+    else:
+      result.append(line)
+  return result
+
+def exercise_neighbours_without_common_altloc():
+  # the altlocs of residues 3, 4 and 5, then the altlocs of the first and last
+  # residue in each triplet
+  for altlocs, expected in [
+      # neighbours with a common letter, or only one with letters
+      (('AB', '', 'AB'), [('A', 'A'), ('B', 'B')]),
+      (('AB', '', 'BC'), [('B', 'B')]),
+      (('AB', '', ''),   [('A', ''), ('B', '')]),
+      # no common letter
+      (('B', '', 'C'),   [('B', 'C')]),
+      (('D', '', 'AB'),  [('D', 'A'), ('D', 'B')]),
+      (('AB', '', 'D'),  [('A', 'D'), ('B', 'D')]),
+      (('AB', '', 'CD'), [('A', 'C'), ('B', 'D')]),
+      # the middle residue is split too, so no conformer links both sides
+      (('A', 'AB', 'B'), []),
+      ]:
+    lines = rec_3_residues.splitlines()
+    for resseq, letters in zip((3, 4, 5), altlocs):
+      if letters: lines = split_residue(lines, resseq, letters)
+    hierarchy = iotbx.pdb.input(
+      source_info=None, lines=lines).construct_hierarchy()
+    for cdl_class in (False, True):
+      found = []
+      for three in generate_protein_threes(
+          hierarchy=hierarchy, geometry=None, cdl_class=cdl_class):
+        assert [r.resseq_as_int() for r in three] == [3, 4, 5]
+        phi_atoms, psi_atoms = three.get_phi_psi_atoms()
+        assert None not in three.get_phi_psi_angles()
+        found.append((phi_atoms[0].parent().altloc,
+                      psi_atoms[-1].parent().altloc))
+      assert found == expected, '%s: %s != %s' % (altlocs, found, expected)
+
+def exercise_joined_triplet_leaves_others():
+  # residue 4 of 1yjp has neighbours with altlocs B and C
+  lines = split_residue(pdb_1yjp.splitlines(), 3, 'B')
+  lines = split_residue(lines, 5, 'C')
+  hierarchy = iotbx.pdb.input(
+    source_info=None, lines=lines).construct_hierarchy()
+  # the joined triplet comes once, after the others and with no start or end
+  linked = [
+    ((1, 2, 3), True, None), ((2, 3, 4), None, True),  # altloc B
+    ((4, 5, 6), True, None), ((5, 6, 7), None, True),  # altloc C
+    ((3, 4, 5), None, None)]
+  omega = [
+    ((1, 2), True, None), ((1, 2, 3), None, None), ((2, 3, 4), None, True),
+    ((6, 7), True, True),
+    ((1, 2), True, None), ((4, 5), None, None), ((4, 5, 6), None, None),
+    ((5, 6, 7), None, True),
+    ((3, 4, 5), None, None)]
+  for kwds, expected in [
+      ({}, linked),
+      ({'cdl_class':True}, linked),
+      ({'cdl_class':True, 'omega_cdl':True}, omega),
+      ]:
+    found = [(tuple(r.resseq_as_int() for r in three), three.start, three.end)
+             for three in generate_protein_threes(
+               hierarchy=hierarchy, geometry=None, **kwds)]
+    assert found == expected, '%s: %s' % (kwds, found)
+  # non-linked residues are next to each other already
+  for three in generate_protein_threes(
+      hierarchy=hierarchy, geometry=None, include_non_linked=True):
+    assert [r.resseq_as_int() for r in three] != [3, 4, 5]
+
 if (__name__ == "__main__"):
   exercise_phi_psi_extraction()
+  exercise_neighbours_without_common_altloc()
+  exercise_joined_triplet_leaves_others()

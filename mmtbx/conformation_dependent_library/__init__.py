@@ -107,6 +107,53 @@ def get_restraint_values(threes,
     restraint_values = cdl_database[res_type_group][key]
   return restraint_values
 
+def _backbone_key(residue):
+  """Identify a residue by its N, CA and C atoms, whatever its conformer."""
+  ids = {}
+  for atom in residue.atoms():
+    if atom.name in (' N  ', ' CA ', ' C  '):
+      ids[atom.name] = atom.memory_id()
+  return tuple(sorted(ids.values()))
+
+def _links_without_common_conformer(links):
+  """
+  Find residues linked to both neighbours, but never in the same conformer.
+
+  A conformer has the atoms of one altloc letter (and those with none), so if
+  the neighbours of a residue have no letter in common, e.g. A/B and C/D, no
+  conformer has all three residues.
+
+  Parameters
+  ----------
+  links : list of list of tuple
+      For each conformer of a chain, the pairs of linked residues.
+
+  Returns
+  -------
+  list of tuple
+      The previous, middle and next residue of each triplet no conformer has.
+      The n-th conformer of the previous residue goes with the n-th of the
+      next one; if one side has fewer, its last conformer is repeated.
+  """
+  before, after, complete = {}, {}, set()
+  for conformer_links in links:
+    ends = set()
+    for first, second in conformer_links:
+      key = _backbone_key(first)
+      if key in ends: complete.add(key)
+      after.setdefault(key, []).append(second)
+      key = _backbone_key(second)
+      ends.add(key)
+      before.setdefault(key, []).append((first, second))
+  result = []
+  for key in before:
+    if key in complete or key not in after: continue
+    previous, following = before[key], after[key]
+    for i in range(max(len(previous), len(following))):
+      first, middle = previous[min(i, len(previous)-1)]
+      result.append((first, middle, following[min(i, len(following)-1)]))
+  return result
+
 def generate_residue_tuples(hierarchy,
                             geometry,
                             length,
@@ -161,7 +208,11 @@ def generate_residue_tuples(hierarchy,
     if verbose: print('model: "%s"' % model.id)
     for chain in model.chains():
       if verbose: print('chain: "%s"' % chain.id)
-      for conformer in chain.conformers():
+      # residues need their conformer, so keep all to the end of the chain
+      conformers = chain.conformers()
+      links = []
+      for conformer in conformers:
+        links.append([])
         if verbose: print('  conformer: altloc="%s"' % (
           conformer.altloc))
         while threes: del threes[0]
@@ -183,6 +234,8 @@ def generate_residue_tuples(hierarchy,
             if len(threes)>length: del threes[0]
           else:
             threes.append(residue)
+            if length==3 and len(threes)>1:
+              links[-1].append((threes[-2], threes[-1]))
           if len(threes)!=length:
             if omega_cdl:
               if len(threes)==length-1:
@@ -216,6 +269,16 @@ def generate_residue_tuples(hierarchy,
             elif threes[1] != list_of_threes[i+1][0]:
               threes.end = True
               list_of_threes[i+1].start = True
+          yield threes
+      if length==3:
+        for residues in _links_without_common_conformer(links):
+          threes = LinkedResidues(geometry,
+                                  registry=registry,
+                                  length=length,
+                                  allow_poly_ca=allow_poly_ca,
+                                  )
+          threes.conformer = residues[1].parent().altloc
+          for residue in residues: threes.append(residue)
           yield threes
       threes = LinkedResidues(geometry,
                               registry=registry,
