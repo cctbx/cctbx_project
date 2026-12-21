@@ -377,8 +377,8 @@ class cbetadev(validation):
           if altchar.strip():
             conformer_id = '%s %s' % (conformer_id.rstrip(), altchar)
           if multi_model:
-            conformer_id = 'model %s %s' % (model.id.strip(),
-                                            conformer_id.strip())
+            conformer_id = 'model "%s" %s' % (model.id.strip(),
+                                              conformer_id.strip())
           if start and not finish:
             outliers_removed.append([conformer_id, r.phi_psi, model.id])
           elif not start and finish:

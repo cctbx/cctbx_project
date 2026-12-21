@@ -105,19 +105,19 @@ def exercise_two_models():
                         apply_phi_psi_correction=True,
                         phi_psi_correction_strength=1.)
   assert [x[0] for x in c.outliers_removed] == [
-    'model 1 A  12 A', 'model 1 A  12 B'], c.outliers_removed
+    'model "1" A  12 A', 'model "1" A  12 B'], c.outliers_removed
   assert [x[0] for x in c.new_outliers] == [
-    'model 2 A  12 A', 'model 2 A  12 B'], c.new_outliers
+    'model "2" A  12 A', 'model "2" A  12 B'], c.new_outliers
   text = out.getvalue()
-  assert ('Outliers removed :     2   model 1 A  12 A, model 1 A  12 B'
+  assert ('Outliers removed :     2   model "1" A  12 A, model "1" A  12 B'
           in text), text
   js = json.loads(c.as_JSON())['summary_results']
   assert js['   1']['phi_psi_correction_outliers_removed'] == [
-    'model 1 A  12 A', 'model 1 A  12 B'], js['   1']
+    'model "1" A  12 A', 'model "1" A  12 B'], js['   1']
   assert js['   1']['phi_psi_correction_new_outliers'] == []
   assert js['   2']['phi_psi_correction_outliers_removed'] == []
   assert js['   2']['phi_psi_correction_new_outliers'] == [
-    'model 2 A  12 A', 'model 2 A  12 B'], js['   2']
+    'model "2" A  12 A', 'model "2" A  12 B'], js['   2']
 
 def exercise_outlier_selection():
   # outlier_selection gives the outliers' CB atoms
