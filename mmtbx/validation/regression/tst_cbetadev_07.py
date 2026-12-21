@@ -139,6 +139,17 @@ def exercise_program_json():
   assert r.return_code == 0, '\n'.join(r.stderr_lines)
   js = json.loads('\n'.join(r.stdout_lines))
   assert js['summary_results']['']['phi_psi_correction_region'] == 'all'
+  # the deviation statistics are text, so they can't go with the JSON
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import cbetadev as cbetadev_program
+  try:
+    run_program(program_class=cbetadev_program.Program,
+                args=[fn, 'json=True', 'show_deviation_stats=True'],
+                logger=null_out())
+  except Sorry as e:
+    assert 'show_deviation_stats' in str(e) and 'json' in str(e), str(e)
+  else:
+    raise AssertionError('Sorry not raised')
 
 def run():
   exercise_only_positive_residue_changes()

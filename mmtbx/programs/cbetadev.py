@@ -120,6 +120,9 @@ Example:
     if (self.params.cbetadev.display_phi_psi_correction and
         not self.params.cbetadev.apply_phi_psi_correction):
       raise Sorry('display_phi_psi_correction requires apply_phi_psi_correction')
+    if self.params.json and self.params.cbetadev.show_deviation_stats:
+      raise Sorry('show_deviation_stats prints text, so it cannot be used '
+                  'with json')
     if (self.params.cbetadev.use_parent_for_modified_residues and
         not (self.params.cbetadev.apply_phi_psi_correction or
              self.params.cbetadev.mahalanobis_z_score)):
