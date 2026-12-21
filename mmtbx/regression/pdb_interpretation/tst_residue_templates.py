@@ -130,9 +130,9 @@ def process(lines, keep_monomer_mappings, peptide_link={}, cis=None,
     note(how, self, [mm], result is None, result)
     return result
   def add_or_record_link_noting_how(self, m_i, m_j):
-    unresolved, registries = add_or_record_link(self, m_i=m_i, m_j=m_j)
-    note(how_links, self, [m_i, m_j], unresolved is not None, registries)
-    return unresolved, registries
+    counts, registries = add_or_record_link(self, m_i=m_i, m_j=m_j)
+    note(how_links, self, [m_i, m_j], counts is not None, registries)
+    return counts, registries
   pdb_inp = iotbx.pdb.input(source_info=None, lines=lines)
   params = pdb_interpretation.master_params.extract()
   # equal chains are both to be interpreted
