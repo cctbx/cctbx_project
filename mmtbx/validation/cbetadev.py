@@ -298,6 +298,7 @@ class cbetadev(validation):
                         use_parent_for_modified_residues),
                     phi_psi, dev, dihedralNABB)
                 if (apply_phi_psi_correction and phi_psi and
+                    result.has_direction and
                     (not positive_only or
                      cbd_utils.in_positive_phi_region(phi_psi[0]))):
                   correction = cbd_utils.get_correction_vector(
@@ -648,11 +649,13 @@ class cbetadev(validation):
     return data
 
 class calculate_ideal_and_deviation(object):
-  __slots__ = ["deviation", "ideal", "dihedral", "chiral_volume"]
+  __slots__ = ["deviation", "ideal", "dihedral", "chiral_volume",
+               "has_direction"]
   def __init__(self, relevant_atoms, resname):
     assert (resname != "GLY")
     from cctbx.geometry_restraints import chirality
     self.deviation = None
+    self.has_direction = True
     self.ideal = None
     self.dihedral = None
     self.chiral_volume = None
@@ -696,6 +699,12 @@ class calculate_ideal_and_deviation(object):
         self.deviation = abs(col(resCB.xyz) - betaxyz)
         self.dihedral = dihedral_angle(
           sites=[resN.xyz,resCA.xyz,betaxyz.elems,resCB.xyz], deg=True)
+        # undefined for a CB on its ideal site or on the CA
+        if self.dihedral is None:
+          self.dihedral = 0.
+          # on the ideal site the deviation is a zero vector, otherwise its
+          # direction is unknown
+          self.has_direction = (self.deviation < 1e-6)
         self.ideal = betaxyz.elems
 
 def format_correction_summary(model_label, s):
