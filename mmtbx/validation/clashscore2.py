@@ -99,16 +99,6 @@ def _atom_index_by_key(hierarchy):
     ret[key] = i
   return ret
 
-def _deep_copy_with_selection_support(model):
-  """Deep-copy a processed model manager, keeping model.selection() working:
-  deep_copy() drops the monomer mappings that selection keywords like
-  "backbone" need, and the copy's identical atom layout keeps the original's
-  valid."""
-  work = model.deep_copy()
-  work._all_monomer_mappings = model._all_monomer_mappings
-  work.get_atom_selection_cache()
-  return work
-
 def _gather_atom_parameters(key_to_index, hierarchy):
   """Collect the coordinates, occupancies, and B factors of the atoms in the
   given single-model hierarchy, ordered by the master's atom indices.  Returns
@@ -155,7 +145,7 @@ def _copy_of_master_with_atoms_from(processed_master, key_to_index, hierarchy):
   data = _gather_atom_parameters(key_to_index, hierarchy)
   if data is None:
     return None
-  work = _deep_copy_with_selection_support(processed_master)
+  work = processed_master.deep_copy()
   _apply_atom_parameters(work, *data)
   return work
 
@@ -521,8 +511,7 @@ class clashscore2(validation):
             self.processed_model = work_model_manager
           if _hierarchy_contains_waters(work_model_manager.get_hierarchy()):
             # probe2 adds Phantom Hydrogens: the kept model stays pristine.
-            work_model_manager = _deep_copy_with_selection_support(
-              work_model_manager)
+            work_model_manager = work_model_manager.deep_copy()
       elif processed_master is None:
         # Build a model manager for this submodel and try to process it into
         # the master whose restraints later models will reuse.
@@ -1224,7 +1213,7 @@ class probe_clashscore_manager(object):
     # pristine copy for the second (save_probe_output) run.
     pristine_model = None
     if self.save_probe_output and processed:
-      pristine_model = _deep_copy_with_selection_support(hydrogenated_model)
+      pristine_model = hydrogenated_model.deep_copy()
 
     # Construct override parameters and then run probe2 using them and delete the resulting
     # temporary file.  The parse is cached, so all models of an ensemble share it.

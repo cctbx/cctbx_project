@@ -126,8 +126,27 @@ def exercise_2():
   # print model.get_master_hierarchy().as_pdb_string()
   assert list(model.get_master_selection()).count(True) == 15
 
+def exercise_3():
+  """Expanding a processed model drops its interpreted residues, which are
+  those of the first copy: the keyword protein then selects all copies, from
+  the residue names, on the model and on its deep copy."""
+  inp = iotbx.pdb.input(source_info=None, lines=pdb_str_1)
+  model = mmtbx.model.manager(
+      model_input = inp,
+      expand_with_mtrix = False,
+      log = null_out())
+  model.process(make_restraints=True)
+  n_atoms = model.size()
+  assert model.selection("protein").count(True) == n_atoms
+  model.expand_with_MTRIX_records()
+  assert model.size() == 3 * n_atoms, (model.size(), n_atoms)
+  for m in [model, model.deep_copy()]:
+    n_protein = m.selection("protein").count(True)
+    assert n_protein == m.size(), (n_protein, m.size())
+
 if (__name__ == "__main__"):
   exercise_1()
   exercise_2()
+  exercise_3()
   print(format_cpu_times())
   print("OK")
