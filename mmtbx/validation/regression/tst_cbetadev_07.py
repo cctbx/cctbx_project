@@ -109,9 +109,7 @@ def exercise_json_and_summary():
 def exercise_program_option():
   from iotbx.cli_parser import run_program
   from mmtbx.programs import cbetadev as cbetadev_program
-  import os, tempfile
-  d = tempfile.mkdtemp()
-  fn = os.path.join(d, 'frag.pdb')
+  fn = 'tst_cbetadev_07_option.pdb'
   with open(fn, 'w') as f: f.write(pdb_str)
   try:
     run_program(program_class=cbetadev_program.Program,
@@ -126,6 +124,60 @@ def exercise_program_option():
                     'cbetadev.phi_psi_correction_region=positive'],
               logger=null_out())
 
+def exercise_program_json():
+  # json=True prints only the JSON, so stdout parses with the correction on
+  from libtbx import easy_run
+  fn = 'tst_cbetadev_07_json.pdb'
+  with open(fn, 'w') as f: f.write(pdb_str)
+  r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
+                              'apply_phi_psi_correction=True' % fn)
+  # the job banner goes to stderr, the results to stdout
+  assert r.return_code == 0, '\n'.join(r.stderr_lines)
+  js = json.loads('\n'.join(r.stdout_lines))
+  assert js['summary_results']['']['phi_psi_correction_region'] == 'all'
+  # json only applies to text output; kinemage output keeps the summary
+  r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
+                              'output=kin apply_phi_psi_correction=True' % fn)
+  assert r.return_code == 0, '\n'.join(r.stderr_lines)
+  assert [l for l in r.stdout_lines if l.startswith('  Outliers removed :')], \
+    r.stdout_lines[:10]
+  # so do the statistics, which can't go with the JSON itself
+  r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
+                              'output=kin show_deviation_stats=True' % fn)
+  assert r.return_code == 0, '\n'.join(r.stderr_lines)
+  assert '  Projected C-beta deviation statistics (Angstrom)' in \
+    r.stdout_lines, r.stdout_lines[:10]
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import cbetadev as cbetadev_program
+  try:
+    run_program(program_class=cbetadev_program.Program,
+                args=[fn, 'json=True', 'show_deviation_stats=True'],
+                logger=null_out())
+  except Sorry as e:
+    assert 'show_deviation_stats' in str(e) and 'json' in str(e), str(e)
+  else:
+    raise AssertionError('Sorry not raised')
+
+def exercise_quiet_no_cbeta_notes():
+  # with no C-beta to plot or describe, quiet keeps the notes out of the output
+  gly = """\
+ATOM      1  N   GLY A   1       1.000   1.000   1.000  1.00 10.00           N
+ATOM      2  CA  GLY A   1       2.400   1.000   1.000  1.00 10.00           C
+ATOM      3  C   GLY A   1       2.900   2.400   1.000  1.00 10.00           C
+ATOM      4  O   GLY A   1       2.200   3.400   1.000  1.00 10.00           O
+"""
+  h = iotbx.pdb.input(source_info=None, lines=gly).construct_hierarchy()
+  out = io.StringIO()
+  cbetadev.cbetadev(h, out=out, quiet=True, plot_deviation_histogram=True,
+                    show_deviation_stats=True)
+  assert out.getvalue() == '', out.getvalue()
+  out = io.StringIO()
+  cbetadev.cbetadev(h, out=out, quiet=False, plot_deviation_histogram=True,
+                    show_deviation_stats=True)
+  assert 'No values for the histogram' in out.getvalue(), out.getvalue()
+  assert 'No C-beta deviations for statistics' in out.getvalue(), \
+    out.getvalue()
+
 def run():
   exercise_only_positive_residue_changes()
   exercise_strength_from_region_residues()
@@ -133,6 +185,8 @@ def run():
   exercise_bad_region()
   exercise_json_and_summary()
   exercise_program_option()
+  exercise_program_json()
+  exercise_quiet_no_cbeta_notes()
   print('OK')
 
 if __name__ == '__main__':

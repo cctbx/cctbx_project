@@ -23,6 +23,7 @@ Options:
   model=input_file      input PDB file
   output=text, kin, or bullseye    select type of output
   json=False            Outputs results as JSON compatible dictionary
+                        (with output=text only)
   outliers_only=False   suppress non-outlier results
 
 Example:
@@ -34,7 +35,8 @@ Example:
   include scope mmtbx.validation.molprobity_cmdline_phil_str
     json = False
       .type = bool
-      .help = Prints results as JSON format dictionary
+      .help = Prints results as JSON format dictionary instead of text. Has \
+              no effect with output=kin or bullseye.
     cbetadev {
       output = *text kin bullseye
         .type = choice
@@ -119,6 +121,10 @@ Example:
     if (self.params.cbetadev.display_phi_psi_correction and
         not self.params.cbetadev.apply_phi_psi_correction):
       raise Sorry('display_phi_psi_correction requires apply_phi_psi_correction')
+    if (self.params.json and self.params.cbetadev.output == 'text' and
+        self.params.cbetadev.show_deviation_stats):
+      raise Sorry('show_deviation_stats prints text, so it cannot be used '
+                  'with json')
     if (self.params.cbetadev.use_parent_for_modified_residues and
         not (self.params.cbetadev.apply_phi_psi_correction or
              self.params.cbetadev.mahalanobis_z_score)):
@@ -149,7 +155,8 @@ Example:
       show_deviation_stats=self.params.cbetadev.show_deviation_stats,
       plot_deviation_histogram=self.params.cbetadev.plot_deviation_histogram,
       out=self.logger,
-      quiet=False)
+      # json replaces only the text output
+      quiet=(self.params.json and self.params.cbetadev.output == 'text'))
     if self.params.cbetadev.output == "kin":
       self.logger.write(self.results.as_kinemage())
     elif self.params.cbetadev.output == "bullseye":

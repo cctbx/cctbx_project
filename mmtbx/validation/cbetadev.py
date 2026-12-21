@@ -447,7 +447,8 @@ class cbetadev(validation):
       self.percent_outliers = None
 
     if show_deviation_stats and not self.deviations:
-      print('\n  No C-beta deviations for statistics\n', file=out)
+      if not quiet:
+        print('\n  No C-beta deviations for statistics\n', file=out)
     elif show_deviation_stats:
       from mmtbx.validation.describe import describe, print_stats
       print('\n  Projected C-beta deviation statistics (Angstrom)\n', file=out)
@@ -467,7 +468,8 @@ class cbetadev(validation):
         title = 'C-beta deviations'
         xlabel = 'Deviation (Angstrom)'
       if not values:
-        print('\n  No values for the histogram\n', file=out)
+        if not quiet:
+          print('\n  No values for the histogram\n', file=out)
       else:
         from mmtbx.validation.describe import plot_histogram
         plot_histogram(values, bins=20, title=title, xlabel=xlabel)
