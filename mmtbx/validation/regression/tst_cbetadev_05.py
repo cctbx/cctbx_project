@@ -109,10 +109,31 @@ def exercise_summary():
     if not quiet:
       assert 'Num. of residues :    16' in out.getvalue(), out.getvalue()
 
+def exercise_neighbour_of_split_residue():
+  # SER 12 C split into A and B, B moved 0.4 A; ILE 13 has no altloc, and
+  # its phi/psi come from the first conformer, as its deviation does
+  lines = []
+  for line in pdb_str.splitlines():
+    if line[12:16] == ' C  ' and line[22:26] == '  12':
+      a = line[:16] + 'A' + line[17:54] + '  0.70' + line[60:]
+      x = float(line[30:38]) + 0.4
+      b = line[:16] + 'B' + line[17:30] + '%8.3f' % x + line[38:54] + \
+          '  0.30' + line[60:]
+      lines += [a, b]
+    else:
+      lines.append(line)
+  split = iotbx.pdb.input(source_info=None, lines=lines).construct_hierarchy()
+  def phi_psi_13(h):
+    (v,) = [v for k, v in cbetadev.get_phi_psi_next_dict(h).items()
+            if 'ILEC1  13' in k]
+    return v[0]
+  assert approx_equal(phi_psi_13(split), phi_psi_13(get_hierarchy()))
+
 def run():
   exercise_frame()
   exercise_ideal_xyz()
   exercise_summary()
+  exercise_neighbour_of_split_residue()
   print('OK')
 
 if __name__ == '__main__':

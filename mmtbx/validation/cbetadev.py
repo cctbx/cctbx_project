@@ -97,6 +97,9 @@ def get_phi_psi_next_dict(pdb_hierarchy):
           is_alt_conf = atom.parent().altloc
           break
     id_str = '|%s:%s|' % (three[1].id_str(), is_alt_conf)
+    # a residue without altlocs next to a split one is in a three for each
+    # conformer; keep the first, the conformer its deviation comes from
+    if id_str in rc: continue
     rc[id_str] = (phi_psi_angles, three[2].resname)
   return rc
 
