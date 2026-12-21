@@ -2326,6 +2326,8 @@ class add_dihedral_proxies(object):
         ):
     self.counters = counters
     self.chem_link_id = chem_link_id
+    # i_seqs of the dihedrals compared with the model to tell cis from trans
+    self.i_seqs_compared_with_model = []
     if (chem_link_id not in ["TRANS", "PTRANS", "NMTRANS"]):
       sites_cart = None
     if (m_j is None):
@@ -2450,6 +2452,7 @@ class add_dihedral_proxies(object):
             r = geometry_restraints.dihedral(
               sites_cart=sites_cart,
               proxy=proxy)
+            self.i_seqs_compared_with_model.append(i_seqs)
             if ( not peptide_link_params.apply_all_trans and
                  abs(r.delta) > 180-peptide_link_params.cis_threshold):
               self.chem_link_id = self.chem_link_id.replace("TRANS", "CIS")
@@ -2873,7 +2876,7 @@ class recording_registry(object):
 
 class residue_proxy_templates(object):
   """
-  The proxies that residues make from their monomers, for reuse.
+  The proxies that residues and the links between them make, for reuse.
 
   Two residues with the same monomer object and the same expected atoms,
   in the same order, make the same bond, angle, dihedral, chirality and
@@ -2892,17 +2895,42 @@ class residue_proxy_templates(object):
   found a registry to have one of its proxies: two proxies of that
   residue can be for the same atoms, which a template must not have.
 
+  The same holds for the proxies of the link of two residues, by the
+  link and the monomers and expected atoms of both. A link makes its
+  proxies itself also if it modifies a residue, has a bond longer than
+  link_distance_cutoff, or is a cis peptide; the templates are of links
+  without those, and with at most one dihedral compared with the model.
+
   The counters of a template are shared by the mappings that use it.
 
   Parameters
   ----------
   geometry_proxy_registries : geometry_restraints_proxy_registries
   special_position_dict : special_position_dict
+  sites_cart : flex.vec3_double
+  link_distance_cutoff : float
+  peptide_link_params : libtbx.phil.scope_extract
+      The peptide_link scope of the pdb_interpretation parameters.
+  link_recordings : bool
+      False for no templates of links: every link makes its proxies. For
+      cis/trans specifications, and if link_distance_cutoff or
+      cis_threshold is None: a template is compared with both at each
+      use.
   """
 
-  def __init__(self, geometry_proxy_registries, special_position_dict):
+  def __init__(self,
+        geometry_proxy_registries,
+        special_position_dict,
+        sites_cart,
+        link_distance_cutoff,
+        peptide_link_params,
+        link_recordings):
     self.registries = geometry_proxy_registries
     self.special_position_dict = special_position_dict
+    self.sites_cart = sites_cart
+    self.link_distance_cutoff = link_distance_cutoff
+    self.peptide_link_params = peptide_link_params
+    self.link_recordings = link_recordings
     self.templates = {}
 
   def _recording_registries(self, key, i_seqs):
@@ -3000,6 +3028,114 @@ class residue_proxy_templates(object):
         chirality_counters=mm.chirality_counters,
         planarity_counters=mm.planarity_counters)
     self.templates[recording.key] = template
+
+  def add_or_record_link(self, m_i, m_j):
+    """
+    Add the proxies of the link of two residues, if a template exists.
+
+    Parameters
+    ----------
+    m_i, m_j : monomer_mapping
+        The residues; the link is m_i.lib_link.
+
+    Returns
+    -------
+    unresolved : tuple of int or None
+        None if the proxies were not added. Otherwise what the link adds
+        to the numbers of unresolved chain links, link angles, link
+        dihedrals, link chiralities and link planarities.
+    registries : object
+        If the proxies were not added, the registries the link has to
+        make them with: the registries themselves, or recording
+        registries, to be given to keep_link() afterwards.
+    """
+    registries = self.registries
+    link = m_i.lib_link
+    if (   not self.link_recordings
+        or not m_i.is_first_conformer_in_chain
+        or m_i.monomer_is_own_copy
+        or m_j.monomer_is_own_copy
+        or link.chem_link.mod_id_1 not in [None, ""]
+        or link.chem_link.mod_id_2 not in [None, ""]):
+      return None, registries
+    i_seqs = flex.size_t(
+        [atom.i_seq for atom in m_i.expected_atoms.values()]
+      + [atom.i_seq for atom in m_j.expected_atoms.values()])
+    if (self.special_position_dict.involves_special_positions(i_seqs)):
+      return None, registries
+    key = (link, m_i.monomer, tuple(m_i.expected_atoms),
+           m_j.monomer, tuple(m_j.expected_atoms))
+    if (key not in self.templates):
+      return None, self._recording_registries(key=key, i_seqs=i_seqs)
+    template = self.templates[key]
+    if (template is None): return None, registries
+    source = source_info_server(m_i=m_i, m_j=m_j)
+    if (not template.proxies.add_to_at_sites(
+          bond_simple=registries.bond_simple,
+          angle=registries.angle,
+          dihedral=registries.dihedral,
+          const_dihedral=registries.const_dihedral,
+          chirality=registries.chirality,
+          planarity=registries.planarity,
+          i_seqs=i_seqs,
+          source_labels=source.labels(),
+          source_n_expected_atoms=source.n_expected_atoms(),
+          sites_cart=self.sites_cart,
+          bond_distance_max=self.link_distance_cutoff,
+          i_dihedral=template.i_dihedral,
+          dihedral_abs_delta_max=180-self.peptide_link_params.cis_threshold)):
+      return None, registries
+    return template.unresolved, registries
+
+  def keep_link(self,
+        recording,
+        link,
+        dihedrals,
+        n_broken_bonds,
+        unresolved_before,
+        unresolved_after):
+    """
+    Keep the proxies a link has made into recording registries.
+
+    Nothing is kept of a link with a broken bond, a cis peptide or more
+    than one dihedral compared with the model: the next link of its kind
+    records again. If a registry had one of the proxies, no link of its
+    kind gets a template.
+
+    Parameters
+    ----------
+    recording : object
+        The registries add_or_record_link() returned for the link.
+    link : object
+        The link the proxies were made from.
+    dihedrals : add_dihedral_proxies
+        What made the dihedrals of the link.
+    n_broken_bonds : int
+        The number of link bonds longer than link_distance_cutoff.
+    unresolved_before, unresolved_after : tuple of int
+        The numbers of unresolved chain links, link angles, link
+        dihedrals, link chiralities and link planarities before and
+        after the link made its proxies.
+    """
+    proxies = self._proxy_template(recording)
+    if (proxies is None):
+      self.templates[recording.key] = None
+      return
+    compared = dihedrals.i_seqs_compared_with_model
+    if (   n_broken_bonds != 0
+        or dihedrals.chem_link_id != link.chem_link.id
+        or len(compared) > 1):
+      return
+    i_dihedral = None
+    if (len(compared) == 1 and not self.peptide_link_params.apply_all_trans):
+      dihedral_proxies = recording.dihedral.proxies
+      i_dihedral = [dihedral_proxies[i].i_seqs
+        for i in range(dihedral_proxies.size())].index(tuple(compared[0]))
+    self.templates[recording.key] = group_args(
+      proxies=proxies,
+      i_dihedral=i_dihedral,
+      unresolved=tuple([after - before
+        for before,after in zip(unresolved_before, unresolved_after)]))
 
 class build_chain_proxies(object):
 
@@ -3212,10 +3348,32 @@ class build_chain_proxies(object):
             m_i=prev_mm,
             m_j=mm,
             )
+          link_unresolved = None
+          link_registries = geometry_proxy_registries
+          if (prev_mm.lib_link is not None
+              and proxy_templates is not None):
+            link_unresolved, link_registries \
+              = proxy_templates.add_or_record_link(m_i=prev_mm, m_j=mm)
           if (prev_mm.lib_link is None):
             link_ids[None] += 1
             mm_pairs_not_linked.append((prev_mm, mm))
+          elif (link_unresolved is not None):
+            n_unresolved_chain_links += link_unresolved[0]
+            n_unresolved_chain_link_angles += link_unresolved[1]
+            n_unresolved_chain_link_dihedrals += link_unresolved[2]
+            n_unresolved_chain_link_chiralities += link_unresolved[3]
+            n_unresolved_chain_link_planarities += link_unresolved[4]
+            link_ids[prev_mm.lib_link.chem_link.id] += 1
+            if peptide_link_params.apply_peptide_plane:
+              link_ids["peptide plane"] += 1
           else:
+            link = prev_mm.lib_link
+            link_unresolved_before = (
+              n_unresolved_chain_links,
+              n_unresolved_chain_link_angles,
+              n_unresolved_chain_link_dihedrals,
+              n_unresolved_chain_link_chiralities,
+              n_unresolved_chain_link_planarities)
             def within_linking_cutoff():
               result = True
               if(prev_mm.lib_link is None): return result
@@ -3246,7 +3404,7 @@ class build_chain_proxies(object):
               m_i=prev_mm,
               m_j=mm,
               bond_list=prev_mm.lib_link.bond_list,
-              bond_simple_proxy_registry=geometry_proxy_registries.bond_simple,
+              bond_simple_proxy_registry=link_registries.bond_simple,
               sites_cart=sites_cart,
               distance_cutoff=link_distance_cutoff)
             n_bond_proxies_already_assigned_to_first_conformer += \
@@ -3260,7 +3418,7 @@ class build_chain_proxies(object):
               m_i=prev_mm,
               m_j=mm,
               angle_list=prev_mm.lib_link.angle_list,
-              angle_proxy_registry=geometry_proxy_registries.angle,
+              angle_proxy_registry=link_registries.angle,
               special_position_dict=special_position_dict,
               broken_bond_i_seq_pairs=broken_bond_i_seq_pairs)
             n_unresolved_chain_link_angles \
@@ -3272,8 +3430,8 @@ class build_chain_proxies(object):
               tor_list=prev_mm.lib_link.tor_list,
               dihedral_function_type=dihedral_function_type,
               peptide_link_params=peptide_link_params,
-              dihedral_proxy_registry=geometry_proxy_registries.dihedral,
-              const_dihedral_proxy_registry=geometry_proxy_registries.const_dihedral,
+              dihedral_proxy_registry=link_registries.dihedral,
+              const_dihedral_proxy_registry=link_registries.const_dihedral,
               special_position_dict=special_position_dict,
               sites_cart=sites_cart,
               chem_link_id=prev_mm.lib_link.chem_link.id,
@@ -3283,12 +3441,13 @@ class build_chain_proxies(object):
             n_unresolved_chain_link_dihedrals \
               += link_resolution.counters.unresolved_non_hydrogen
             link_ids[link_resolution.chem_link_id] += 1
+            link_dihedrals = link_resolution
             link_resolution = add_chirality_proxies(
               counters=counters(label="link_chirality"),
               m_i=prev_mm,
               m_j=mm,
               chir_list=prev_mm.lib_link.chir_list,
-              chirality_proxy_registry=geometry_proxy_registries.chirality,
+              chirality_proxy_registry=link_registries.chirality,
               special_position_dict=special_position_dict,
               chir_volume_esd=chir_volume_esd,
               lib_link=prev_mm.lib_link,
@@ -3301,7 +3460,7 @@ class build_chain_proxies(object):
                 m_i=prev_mm,
                 m_j=mm,
                 plane_list=prev_mm.lib_link.get_planes(),
-                planarity_proxy_registry=geometry_proxy_registries.planarity,
+                planarity_proxy_registry=link_registries.planarity,
                 special_position_dict=special_position_dict,
                 broken_bond_i_seq_pairs=broken_bond_i_seq_pairs)
             _add_planarity_proxies()
@@ -3318,6 +3477,19 @@ class build_chain_proxies(object):
               link_ids["peptide plane"] += 1
               n_unresolved_chain_link_planarities \
                 += link_resolution.counters.unresolved_non_hydrogen
+            if (link_registries is not geometry_proxy_registries):
+              proxy_templates.keep_link(
+                recording=link_registries,
+                link=link,
+                dihedrals=link_dihedrals,
+                n_broken_bonds=len(broken_bond_i_seq_pairs),
+                unresolved_before=link_unresolved_before,
+                unresolved_after=(
+                  n_unresolved_chain_links,
+                  n_unresolved_chain_link_angles,
+                  n_unresolved_chain_link_dihedrals,
+                  n_unresolved_chain_link_chiralities,
+                  n_unresolved_chain_link_planarities))
 
       if (mm.monomer is not None):
         if (mm._is_unusual()):
@@ -4175,7 +4347,14 @@ class build_all_chain_proxies(linking_mixins):
     if (not keep_monomer_mappings):
       proxy_templates = residue_proxy_templates(
         geometry_proxy_registries=self.geometry_proxy_registries,
-        special_position_dict=self.special_position_dict)
+        special_position_dict=self.special_position_dict,
+        sites_cart=self.sites_cart,
+        link_distance_cutoff=self.params.link_distance_cutoff,
+        peptide_link_params=self.params.peptide_link,
+        link_recordings=(
+              not cis_trans_specifications
+          and self.params.link_distance_cutoff is not None
+          and self.params.peptide_link.cis_threshold is not None))
     for i_model,model in enumerate(models):
       if (log is not None):
         print('  Model: "%s"' % model.id, file=log)

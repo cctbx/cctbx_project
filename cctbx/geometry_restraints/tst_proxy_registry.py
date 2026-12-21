@@ -909,6 +909,82 @@ def exercise_proxy_template():
     chirality=gr.shared_chirality_proxy(),
     planarity=gr.shared_planarity_proxy())
 
+def exercise_proxy_template_at_sites():
+  "proxy_template.add_to_at_sites(): only if the sites change no proxy"
+  gr = geometry_restraints
+  # atoms 0-3 in a plane, 0 and 3 on the same side: the dihedral is 0
+  sites_cart = flex.vec3_double([
+    (1,1,0), (0,1,0), (0,0,0), (1,0,0),
+    # the same with atom 7 on the other side: 180
+    (1,1,0), (0,1,0), (0,0,0), (-1,0,0)])
+  bond = gr.bond_simple_proxy(i_seqs=(2,1), distance_ideal=1.5, weight=4)
+  dihedrals = [
+    gr.dihedral_proxy(i_seqs=(1,2,3,0), angle_ideal=10, weight=1),
+    gr.dihedral_proxy(i_seqs=(3,2,1,0), angle_ideal=170, weight=3,
+      periodicity=1)]
+  template = gr.proxy_template(
+    i_seqs=flex.size_t([0,1,2,3]),
+    bond_simple=gr.shared_bond_simple_proxy([bond]),
+    angle=gr.shared_angle_proxy(),
+    dihedral=gr.shared_dihedral_proxy(dihedrals),
+    const_dihedral=gr.shared_dihedral_proxy(),
+    chirality=gr.shared_chirality_proxy(),
+    planarity=gr.shared_planarity_proxy())
+  def add(registries, atoms, bond_distance_max, i_dihedral,
+          dihedral_abs_delta_max):
+    return template.add_to_at_sites(
+      bond_simple=registries.bond_simple,
+      angle=registries.angle,
+      dihedral=registries.dihedral,
+      const_dihedral=registries.const_dihedral,
+      chirality=registries.chirality,
+      planarity=registries.planarity,
+      i_seqs=flex.size_t(atoms),
+      source_labels="a + b",
+      source_n_expected_atoms=9,
+      sites_cart=sites_cart,
+      bond_distance_max=bond_distance_max,
+      i_dihedral=i_dihedral,
+      dihedral_abs_delta_max=dihedral_abs_delta_max)
+  def expected(atoms):
+    result = six_registries()
+    source = source_info("a + b", 9)
+    result.bond_simple.process(source, gr.bond_simple_proxy(
+      i_seqs=(atoms[2], atoms[1]), distance_ideal=1.5, weight=4))
+    for p in dihedrals:
+      result.dihedral.process(source, gr.dihedral_proxy(
+        i_seqs=[atoms[i] for i in p.i_seqs], proxy=p))
+    return registries_state(result)
+  empty = registries_state(six_registries())
+  # the bond 1-2 has the length 1
+  for bond_distance_max, added in ((1, True), (0.99, False)):
+    registries = six_registries()
+    assert add(registries, [0,1,2,3], bond_distance_max, None, 0) == added
+    assert registries_state(registries) == (
+      expected([0,1,2,3]) if added else empty)
+  # the second dihedral: ideal 170, in the model 0 (atoms 0-3) or 180
+  # (atoms 4-7), so delta is 170 or -10; the first one is not looked at
+  for atoms, max_delta, added in (([0,1,2,3], 170, True),
+                                  ([0,1,2,3], 169.9, False),
+                                  ([4,5,6,7], 10, True),
+                                  ([4,5,6,7], 9.9, False)):
+    registries = six_registries()
+    assert add(registries, atoms, 2, 1, max_delta) == added
+    assert registries_state(registries) == (
+      expected(atoms) if added else empty)
+  # the first dihedral: ideal 10, 0 in the model
+  registries = six_registries()
+  assert not add(registries, [0,1,2,3], 2, 0, 9.9)
+  assert add(registries, [0,1,2,3], 2, 0, 10)
+  # one source for bonds and the others
+  assert list(registries.bond_simple.source_labels) == ["a + b"]
+  assert list(registries.bond_simple.source_n_expected_atoms) == [9]
+  # a proxy that is present: nothing added, as with add_to()
+  assert not add(registries, [0,1,2,3], 2, None, 0)
+  try: add(six_registries(), [0,1,2,3], 2, 2, 180)
+  except RuntimeError: pass
+  else: raise Exception_expected
+
 def run(args):
   assert len(args) == 0
   exercise_ncs_copy_lookup()
@@ -923,6 +999,7 @@ def run(args):
   exercise_parallelity_registry()
   exercise_pickle()
   exercise_proxy_template()
+  exercise_proxy_template_at_sites()
   exercise_expand_with_ncs_bond()
   exercise_expand_with_ncs_angle()
   exercise_expand_with_ncs_dihedral_chirality()

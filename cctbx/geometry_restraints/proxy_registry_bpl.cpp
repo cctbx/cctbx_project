@@ -404,6 +404,32 @@ namespace {
     return bp::make_tuple(bp::object(), result.second);
   }
 
+  // i_dihedral: None for no dihedral to test
+  bool
+  proxy_template_add_to_at_sites(
+    proxy_template& self,
+    bond_simple_proxy_registry& bond_simple,
+    angle_proxy_registry& angle,
+    dihedral_proxy_registry& dihedral,
+    dihedral_proxy_registry& const_dihedral,
+    chirality_proxy_registry& chirality,
+    planarity_proxy_registry& planarity,
+    af::const_ref<std::size_t> const& i_seqs,
+    std::string const& source_labels,
+    int source_n_expected_atoms,
+    af::const_ref<scitbx::vec3<double> > const& sites_cart,
+    double bond_distance_max,
+    bp::object const& i_dihedral,
+    double dihedral_abs_delta_max)
+  {
+    std::size_t i = proxy_table::npos();
+    if (!i_dihedral.is_none()) i = bp::extract<std::size_t>(i_dihedral)();
+    return self.add_to_at_sites(
+      bond_simple, angle, dihedral, const_dihedral, chirality, planarity,
+      i_seqs, source_labels, source_n_expected_atoms, sites_cart,
+      bond_distance_max, i, dihedral_abs_delta_max);
+  }
+
   void
   wrap_all()
   {
@@ -432,6 +458,12 @@ namespace {
         arg("i_seqs"), arg("bond_source_labels"),
         arg("bond_source_n_expected_atoms"), arg("source_labels"),
         arg("source_n_expected_atoms")))
+      .def("add_to_at_sites", proxy_template_add_to_at_sites, (
+        arg("bond_simple"), arg("angle"), arg("dihedral"),
+        arg("const_dihedral"), arg("chirality"), arg("planarity"),
+        arg("i_seqs"), arg("source_labels"), arg("source_n_expected_atoms"),
+        arg("sites_cart"), arg("bond_distance_max"), arg("i_dihedral"),
+        arg("dihedral_abs_delta_max")))
     ;
     {
       typedef registry_wrappers<bond_simple_registry_kind> w;
