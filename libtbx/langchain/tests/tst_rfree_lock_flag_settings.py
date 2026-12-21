@@ -89,7 +89,8 @@ def _file_note(paths, name):
 def _build(paths, selected, strategy=None, lock="lock", files_local=True):
   """Run build() for phenix.refine with the data slot holding
   paths[selected] (a name, or a list of names for a list in the slot)
-  and the lock paths[lock].  Returns (command, log lines, the builder)."""
+  and the lock paths[lock] (lock None: no file is locked).  Returns
+  (command, log lines, the builder)."""
   from agent.command_builder import CommandBuilder, CommandContext
   builder = CommandBuilder()
   if isinstance(selected, list):
@@ -101,7 +102,7 @@ def _build(paths, selected, strategy=None, lock="lock", files_local=True):
   rmap = {"lock.mtz": True, "lock20.mtz": True, "other.mtz": True,
           "noflags.mtz": False, "two.mtz": True}
   state = {"session_info": {"experiment_type": "xray",
-                            "rfree_mtz": paths[lock],
+                            "rfree_mtz": paths[lock] if lock else None,
                             "mtz_rfree_map": rmap},
            "files_local": files_local}
   if strategy:
@@ -554,6 +555,7 @@ def test_advice_does_not_bring_new_flags_beside_the_lock():
       # (the locked file in place of another, and chosen itself)
       for selected in ("other", "lock"):
         for scope, value in (("data_manager.fmodel.", "True"),
+                             ("data_manager.fmodel.", "Auto"),
                              ("refinement.input.", "True"),
                              ("refinement.input.", "yes"),
                              ("REFINEMENT.INPUT.", "TRUE")):
@@ -588,6 +590,11 @@ def test_advice_does_not_bring_new_flags_beside_the_lock():
         command = node(state).get("command") or ""
         assert_true(command and "generate=True" not in command.split(),
                     "bare, locked %s: got: %r" % (locked, command))
+        # (a guard: without a lock the builder itself writes the
+        # request, scoped, as it did before)
+        assert_equal("xray_data.r_free_flags.generate=True"
+                     in command.split(), not locked,
+                     "bare, locked %s: got: %r" % (locked, command))
       for setting in (
           "refinement.input.%s=False" % generate,
           "refinement.input.neutron_data.r_free_flags.generate=True"):
@@ -602,6 +609,35 @@ def test_advice_does_not_bring_new_flags_beside_the_lock():
         assert_false(any("no new ones are made" in w
                          for w in (result.get("warnings") or [])),
                      "%s: warnings=%r" % (setting, result.get("warnings")))
+    # the same request twice in the command: taken out, one sentence
+    setting = "data_manager.fmodel.%s=True" % generate
+    command, _logs, builder = _build(paths, "other")
+    command, kept = builder.without_removed_settings(
+      "%s %s %s" % (command, setting, setting), [setting])
+    assert_true("generate=" not in command and not kept,
+                "twice: got: %r" % command)
+    assert_equal(len([note for note in builder.get_user_notes()
+                      if "no new ones are made" in note]), 1,
+                 "twice: notes=%r" % builder.get_user_notes())
+  _with_files(check)
+
+
+def test_advice_for_new_flags_stays_without_a_lock():
+  """Without a locked file, on data that has R-free flags, build()
+  makes no new flags, and a request for new flags that the user's
+  advice adds afterwards (a PHIL path) stays in the command with no
+  sentence for the user: only a lock takes it out."""
+  setting = "data_manager.fmodel.xray_data.r_free_flags.generate=True"
+  def check(paths):
+    """Build without a lock, then add the setting as the nodes do."""
+    command, _logs, builder = _build(paths, "lock", lock=None)
+    assert_true("lock.mtz" in command and "generate" not in command,
+                "got: %r" % command)
+    command, kept = builder.without_removed_settings(
+      command + " " + setting, [setting])
+    assert_true(setting in command.split(), "got: %r" % command)
+    assert_equal(kept, [setting])
+    assert_equal(builder.get_user_notes(), [])
   _with_files(check)
 
 

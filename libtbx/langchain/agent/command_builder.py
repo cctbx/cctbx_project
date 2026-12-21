@@ -833,7 +833,7 @@ class CommandBuilder:
     (a part of them: the advice step can keep only the first label of a
     list); a request for new R-free flags written as a PHIL path (the
     paths the registry matches to generate_rfree_flags, with a value
-    PHIL reads as true), when build() decided for a locked file that
+    PHIL reads as true, or Auto), when build() decided for a locked file that
     none are made: the user is told (get_user_notes()).  Another value
     stays: it was not judged here.  What build() put in the command
     stays, also a label it filled in for the locked file.
@@ -905,9 +905,14 @@ class CommandBuilder:
         removed_labels = re.split(r"[,\s]+", removed_value)
         if labels and all(part in removed_labels for part in labels):
           return removed
-      elif kind == "generate" and _phil_true(value):
-        # (removed_key is the program; the registry's own matching of
-        # a PHIL path to the flag, as in build())
+      elif kind == "generate" and (
+          _switch_is_off(value) is False
+          or _phil_true(value) or str(value).strip().lower() == "auto"):
+        # (on as phenix.refine reads it: true, or Auto, for which it
+        # makes new flags too; the words are for when libtbx.phil is
+        # missing.  removed_key is the program; the registry's own
+        # matching of a PHIL path to the flag, on the name in lower
+        # case)
         if self._registry.strategy_flag_for_dotted_key(
             removed_key, key.lower()) == "generate_rfree_flags":
           return removed
