@@ -2,6 +2,7 @@ from __future__ import absolute_import, division, print_function
 import mmtbx.model
 import iotbx.pdb
 from libtbx.test_utils import show_diff
+from libtbx.utils import null_out
 
 tst_pdb_str = """\
 ATOM  18920  N   PHE L   2     201.672 235.270 272.436  1.00 33.60           N
@@ -68,5 +69,38 @@ TER
 END
 """)
 
+def exercise_2():
+  """Removing alternative conformations from a processed model resets it as
+  reset_after_changing_hierarchy() does: no restraints and no interpreted
+  residues of the old hierarchy are left. The keyword protein is then
+  answered from residue names, and the model can be copied and processed
+  again. A call that removes nothing leaves a processed model as it is."""
+  inp = iotbx.pdb.input(lines=tst_pdb_str, source_info=None)
+  model = mmtbx.model.manager(model_input = inp, log = null_out())
+  model.add_crystal_symmetry_if_necessary()
+  model.process(make_restraints=True)
+  for m in [model.deep_copy(), model]:
+    n_removed = m.remove_alternative_conformations(
+      always_keep_one_conformer=False)
+    assert n_removed > 0, n_removed
+    assert m.get_restraints_manager() is None
+    sel = m.selection("protein")
+    assert sel.size() == sel.count(True) == m.size(), (
+      sel.size(), sel.count(True), m.size())
+    assert m.deep_copy().size() == m.size()
+    # processed again: the bonds of PHE, SER, PRO and two peptide links
+    m.process(make_restraints=True)
+    geometry = m.get_restraints_manager().geometry
+    n_bonds = geometry.pair_proxies().bond_proxies.simple.size()
+    assert n_bonds == 25, n_bonds
+    # nothing is left to remove
+    n_removed = m.remove_alternative_conformations(
+      always_keep_one_conformer=False)
+    assert n_removed == 0, n_removed
+    assert m.get_restraints_manager() is not None
+    n_backbone = m.selection("backbone").count(True)
+    assert n_backbone == 12, n_backbone
+
 if __name__ == '__main__':
   exercise_1()
+  exercise_2()

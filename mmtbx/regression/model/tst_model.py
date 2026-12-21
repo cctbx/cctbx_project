@@ -1616,15 +1616,19 @@ ATOM    305  CD1 ILE A  20      21.947   6.045   5.765  1.00 12.70           C
   assert n_h == 1, n_h
   assert m_box.get_ss_annotation() is not m4.get_ss_annotation()
   assert m_box.model_as_pdb().count("HELIX") == 1, m_box.model_as_pdb()
-  # remove_alternative_conformations() re-sorts atoms without resetting
-  # i_seqs; select() and the annotation pruning must stay purely positional
+  # select() and the annotation pruning must stay purely positional: here
+  # atoms are removed and re-sorted in the hierarchy without resetting
+  # i_seqs (remove_alternative_conformations() resets them)
   alt_str = pdb_str.replace(
     "ATOM    266  CA  THR A  18      13.581   6.907   6.105  1.00  4.76           C",
     "ATOM    266  CA ATHR A  18      13.581   6.907   6.105  0.50  4.76           C\n"
     "ATOM    266  CA BTHR A  18      13.681   6.907   6.105  0.50  4.76           C")
   m3 = mmtbx.model.manager(model_input = iotbx.pdb.input(
     source_info=None, lines=good_h_str+alt_str))
-  m3.remove_alternative_conformations(always_keep_one_conformer=True)
+  m3.get_hierarchy().remove_alt_confs(always_keep_one_conformer=True)
+  m3.get_hierarchy().sort_atoms_in_place()
+  m3.update_xrs()
+  m3._atom_selection_cache = None
   i_seqs = list(m3.get_hierarchy().atoms().extract_i_seq())
   assert i_seqs != sorted(i_seqs), i_seqs # precondition for this check
   m_sel = m3.select(m3.selection("not name CB"))

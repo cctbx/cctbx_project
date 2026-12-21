@@ -331,8 +331,6 @@ def validate_ligand_buffer_models(ligand_model, buffer_model, qmr, log=None):
   '''
   validate models before allowing QM
   '''
-  assert buffer_model.restraints_manager_available()
-  #
   if not ligand_model.has_hd():
     for atom_group in ligand_model.get_hierarchy().atom_groups():
       if qmr.ignore_lack_of_h_on_ligand:
@@ -404,6 +402,8 @@ def get_ligand_buffer_models(model, qmr, verbose=False, write_steps=False, log=N
     altloc=altloc.replace('"','')
     altloc=altloc.replace("'",'')
   if 0: retain_only_one_alternative_conformation(buffer_model, altloc)
+  # before the removal, which unsets the restraints if it removes atoms
+  assert buffer_model.restraints_manager_available()
   buffer_model.remove_alternative_conformations(always_keep_one_conformer=True,
                                                 altloc_to_keep=altloc)
   if write_steps: write_pdb_file(buffer_model, 'post_remove_altloc.pdb', None)

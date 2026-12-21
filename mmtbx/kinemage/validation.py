@@ -432,15 +432,14 @@ def _master_with_atoms_of(processed_master, hierarchy, in_place):
   in_place writes into the master itself, else into a copy. None when the atoms
   do not correspond one-to-one."""
   from mmtbx.validation.clashscore2 import (
-    _apply_atom_parameters, _atom_index_by_key, _deep_copy_with_selection_support,
-    _gather_atom_parameters)
+    _apply_atom_parameters, _atom_index_by_key, _gather_atom_parameters)
   data = _gather_atom_parameters(
     _atom_index_by_key(processed_master.get_hierarchy()), hierarchy)
   if data is None:
     return None
   work = processed_master
   if not in_place:
-    work = _deep_copy_with_selection_support(processed_master)
+    work = processed_master.deep_copy()
   _apply_atom_parameters(work, *data)
   return work
 
@@ -611,11 +610,10 @@ def make_probe_dots_from_model(model_manager, per_model=False,
 
   hierarchy = model_manager.get_hierarchy()
   if processed and len(hierarchy.models()) == 1:
-    from mmtbx.validation.clashscore2 import (
-      _deep_copy_with_selection_support, _hierarchy_contains_waters)
+    from mmtbx.validation.clashscore2 import _hierarchy_contains_waters
     work = model_manager
     if _hierarchy_contains_waters(hierarchy):
-      work = _deep_copy_with_selection_support(model_manager)
+      work = model_manager.deep_copy()
     section = _run_probe2_kinemage(
       work, approach=approach, source_selection=source_selection,
       target_selection=target_selection, vdw_dots=vdw_dots, processed=True,
@@ -1397,8 +1395,7 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
   master = master_params = None
   if processed_master is not None:
     # one private copy for all MODELs: the caller's master is not written into
-    from mmtbx.validation.clashscore2 import _deep_copy_with_selection_support
-    master = _deep_copy_with_selection_support(processed_master)
+    master = processed_master.deep_copy()
     master_params = _for_the_kinemage(copy.deepcopy(
       processed_master.get_current_pdb_interpretation_params()), True)
 

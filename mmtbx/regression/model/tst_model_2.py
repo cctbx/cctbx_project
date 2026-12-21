@@ -4,6 +4,7 @@ from mmtbx.rotamer import nqh
 import libtbx.load_env
 import iotbx.pdb
 import os
+import pickle
 import tempfile
 import time
 from libtbx.utils import null_out
@@ -704,8 +705,88 @@ def exercise_select_preserves_stop_for_unknowns():
   assert m_false.deep_copy().get_stop_for_unknowns() is False, \
     "deep_copy() must preserve stop_for_unknowns=False onto the copied model"
 
+def get_two_chain_processed_model(make_restraints=True):
+  """pdb_str_1 as chain A and, behind it, its first two residues as chain B:
+  an atom added to chain A shifts the atoms of chain B. Chain B has an atom
+  that its residue is not expected to have."""
+  inp = iotbx.pdb.input(lines=pdb_str_1, source_info=None)
+  h = inp.construct_hierarchy()
+  chain_b = h.only_model().chains()[0].detached_copy()
+  chain_b.id = "B"
+  chain_b.remove_residue_group(chain_b.residue_groups()[-1])
+  chain_b.atoms().set_xyz(chain_b.atoms().extract_xyz() + (20, 0, 0))
+  atom_group = chain_b.residue_groups()[0].atom_groups()[0]
+  unexpected = atom_group.atoms()[0].detached_copy()
+  unexpected.name = " XX "
+  unexpected.xyz = (unexpected.xyz[0] + 1.5, ) + unexpected.xyz[1:]
+  atom_group.append_atom(unexpected)
+  h.only_model().append_chain(chain_b)
+  model = mmtbx.model.manager(
+    model_input=None,
+    pdb_hierarchy=h,
+    crystal_symmetry=inp.crystal_symmetry(),
+    stop_for_unknowns=False,
+    log=null_out())
+  model.process(make_restraints=make_restraints)
+  return model
+
+def exercise_deep_copy_selection_keywords():
+  """deep_copy() of a processed model answers the selection keywords that
+  need the interpreted residues (backbone, sidechain) as the model does,
+  from atoms of its own. A change of the hierarchy in place drops the
+  interpreted residues: protein is then answered from the residue names,
+  and backbone not at all until the model is processed again."""
+  from iotbx.pdb.atom_selection import AtomSelectionError
+  model = get_two_chain_processed_model()
+  keywords = ["protein", "backbone", "sidechain"]
+  expected = [model.selection(k) for k in keywords]
+  for k, e in zip(keywords, expected):
+    assert 0 < e.count(True) <= model.size(), (k, e.count(True))
+  copy = model.deep_copy()
+  def assert_same(m, selections):
+    for k, e in zip(keywords, selections):
+      s = m.selection(k)
+      assert s.size() == e.size(), (k, s.size(), e.size())
+      n_differ = (s == e).count(False)
+      assert n_differ == 0, (k, s.count(True), e.count(True), n_differ)
+  assert_same(copy, expected)
+  # add_terminal_oxt() adds an OXT to each chain; the one of chain A goes
+  # before the atoms of chain B. The copy still selects as before.
+  n_atoms = model.size()
+  model.add_terminal_oxt()
+  assert model.size() == n_atoms + 2, (model.size(), n_atoms)
+  assert_same(copy, expected)
+  # the model has no interpreted residues any more: protein is all atoms
+  # with OXT, from the residue names
+  n_protein = model.selection("protein").count(True)
+  assert n_protein == model.size(), (n_protein, model.size())
+  try:
+    model.selection("backbone")
+  except AtomSelectionError:
+    pass
+  else:
+    raise AssertionError("backbone must not be answered after the change")
+  try:
+    model.sel_backbone()
+  except AssertionError as e:
+    assert str(e).count("process()") == 1, str(e)
+  else:
+    raise AssertionError("sel_backbone() must fail after the change")
+  # atoms removed behind the model, without
+  # reset_after_changing_hierarchy(): it can still be copied
+  model = get_two_chain_processed_model(make_restraints=False)
+  chain_b = model.get_hierarchy().only_model().chains()[1]
+  chain_b.remove_residue_group(chain_b.residue_groups()[-1])
+  model.get_hierarchy().atoms().reset_i_seq()
+  model.update_xrs()
+  assert model.deep_copy().size() == model.size()
+  # a pickled model has no interpreted residues, as before
+  unpickled = pickle.loads(pickle.dumps(copy))
+  assert unpickled._all_monomer_mappings is None
+
 if (__name__ == "__main__"):
   t0 = time.time()
+  exercise_deep_copy_selection_keywords()
   exercise_select_preserves_stop_for_unknowns()
   exercise_altlocs_present()
   exercise_macromolecule_plus_hetatms_by_chain_selections()

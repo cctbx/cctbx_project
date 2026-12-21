@@ -1159,6 +1159,30 @@ class monomer_mapping_summary(slots_getstate_setstate):
   def summary(self):
     return self
 
+  def with_atoms(self, atoms):
+    """
+    Copy of this summary with its atoms taken from another hierarchy.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+        Atoms in which atoms[a.i_seq] is the counterpart of each atom a of
+        this summary, such as all atoms of a copy of the model's hierarchy.
+
+    Returns
+    -------
+    monomer_mapping_summary
+        Each atom a of this summary is replaced by atoms[a.i_seq];
+        everything else is shared with this summary.
+    """
+    result = monomer_mapping_summary()
+    for key in monomer_mapping_summary.__slots__:
+      setattr(result, key, getattr(self, key))
+    for key in ["expected_atoms", "unexpected_atoms", "duplicate_atoms",
+                "ignored_atoms"]:
+      setattr(result, key, [atoms[a.i_seq] for a in getattr(self, key)])
+    return result
+
   def __getstate__(self):
     sdict = super(monomer_mapping_summary, self).__getstate__()
     # The atom arrays have no pickling implemented so convert them to lists of
