@@ -4,6 +4,7 @@
 #include <cctbx/error.h>
 #include <cctbx/import_scitbx_af.h>
 #include <scitbx/array_family/shared.h>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -25,6 +26,27 @@ namespace cctbx { namespace geometry_restraints {
     std::size_t i_seq;
     af::shared<std::size_t> master_iselection;
   };
+
+  namespace detail {
+
+    //! array[i]; an IndexError in Python if there is none.
+    template <typename ArrayType>
+    typename ArrayType::value_type&
+    checked_element(ArrayType& array, std::size_t i)
+    {
+      if (i >= array.size()) throw std::out_of_range("Index out of range.");
+      return array[i];
+    }
+
+    template <typename ArrayType>
+    typename ArrayType::value_type const&
+    checked_element(ArrayType const& array, std::size_t i)
+    {
+      if (i >= array.size()) throw std::out_of_range("Index out of range.");
+      return array[i];
+    }
+
+  } // namespace detail
 
   //! Atoms of NCS copies by the atoms of their NCS masters.
   /*! A group is the selection of a master and the selections of its

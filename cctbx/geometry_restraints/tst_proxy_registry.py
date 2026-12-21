@@ -3,6 +3,8 @@ from cctbx import geometry_restraints
 from cctbx.array_family import flex
 from libtbx import group_args
 from libtbx.test_utils import Exception_expected
+from six.moves import cStringIO as StringIO
+import pickle
 import sys
 
 class source_info_server(object):
@@ -51,14 +53,10 @@ def exercise_ncs_copy_lookup():
   else: raise Exception_expected
 
 def proxy_table(table):
-  "dicts and their keys as lists; a flex.size_t key as (type name, values)"
-  def key(k):
-    if isinstance(k, (int, tuple)): return k
-    return (type(k).__name__, list(k))
+  "dicts as lists, in insertion order"
   if isinstance(table, list):
-    return [[(key(k), v) for k, v in d.items()] for d in table]
-  return [(k, [(key(k2), v) for k2, v in d.items()])
-    for k, d in table.items()]
+    return [list(d.items()) for d in table]
+  return [(k, list(d.items())) for k, d in table.items()]
 
 def ncs_example():
   """
@@ -205,10 +203,8 @@ def exercise_expand_with_ncs_planarity():
     ([0, 1, 2, 3], [1.0, 2.0, 3.0, 4.0], 1),
     ([4, 5, 6, 7], [1.0, 2.0, 3.0, 4.0], 1),
     ([10, 11, 12, 13], [1.0, 3.0, 2.0, 4.0], 1)]
-  # the entries of the copies have a flex.size_t as key, not a tuple
-  assert proxy_table(r.table) == [
-    (0, [((1, 2, 3), 0)]), (4, [(("size_t", [5, 6, 7]), 1)]),
-    (10, [(("size_t", [11, 12, 13]), 1)])]
+  # no entries for the copies
+  assert proxy_table(r.table) == [(0, [((1, 2, 3), 0)])]
   assert list(r.source_labels) == ["p0123", "p0123", "p0123"]
   assert list(r.source_n_expected_atoms) == [4, 4, 4]
 
@@ -257,9 +253,493 @@ def exercise_expand_with_ncs_unsorted_proxy():
     ([4, 5, 6, 7], [4.0, 2.0, 3.0, 1.0]),
     ([10, 11, 12, 13], [4.0, 3.0, 2.0, 1.0])]
 
+def result_of(process_result):
+  return (process_result.is_new, process_result.is_conflicting,
+    process_result.conflict_source_labels)
+
+def exercise_process():
+  "process(): a new proxy, the same again, a conflict, a resolved conflict"
+  angle_proxy = geometry_restraints.angle_proxy
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=False)
+  assert r.table is None
+  assert r.source_labels is None
+  assert r.source_n_expected_atoms is None
+  r.initialize_table()
+  assert r.table == {}
+  res = r.process(source_info("a", 4), angle_proxy(
+    i_seqs=(7,2,4), angle_ideal=110, weight=1, slack=3, origin_id=2))
+  assert result_of(res) == (True, False, None)
+  p = r.proxies[0]
+  assert (p.i_seqs, p.angle_ideal, p.weight, p.slack, p.origin_id) == (
+    (4,2,7), 110, 1, 3, 2)
+  # the central atom is the key of the outer dict
+  assert r.table == {2: {(4, 7): 0}}
+  # the other direction, the ideal value within the tolerance
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=110+5e-7, weight=1))
+  assert result_of(res) == (False, False, None)
+  assert r.proxies.size() == 1
+  assert r.proxies[0].angle_ideal == 110
+  # a full turn away is the same angle
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=110-360, weight=1))
+  assert result_of(res) == (False, False, None)
+  # another ideal value, the same number of expected atoms
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=111, weight=1))
+  assert result_of(res) == (False, True, ("a", "b"))
+  assert r.n_resolved_conflicts == 0
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=110, weight=1.1))
+  assert result_of(res) == (False, True, ("a", "b"))
+  # not beyond a wider tolerance
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=111, weight=1), tolerance=2)
+  assert result_of(res) == (False, False, None)
+  # the source with fewer expected atoms gives way
+  res = r.process(source_info("c", 3), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=111, weight=1))
+  assert result_of(res) == (False, False, None)
+  assert r.n_resolved_conflicts == 1
+  assert r.proxies[0].angle_ideal == 110
+  assert list(r.source_labels) == ["a"]
+  assert list(r.source_n_expected_atoms) == [4]
+  # the source with more expected atoms takes the place
+  res = r.process(source_info("d", 5), angle_proxy(
+    i_seqs=(7,2,4), angle_ideal=111, weight=1))
+  assert result_of(res) == (False, False, None)
+  assert r.n_resolved_conflicts == 2
+  assert r.proxies.size() == 1
+  assert (r.proxies[0].i_seqs, r.proxies[0].angle_ideal) == ((4,2,7), 111)
+  assert list(r.source_labels) == ["a, d"]
+  assert list(r.source_n_expected_atoms) == [5]
+  # strict: a conflict whatever the numbers of expected atoms
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=True)
+  r.initialize_table()
+  r.process(source_info("a", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=110, weight=1))
+  res = r.process(source_info("d", 5), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=111, weight=1))
+  assert result_of(res) == (False, True, ("a", "d"))
+  assert r.n_resolved_conflicts == 0
+  assert r.proxies[0].angle_ideal == 110
+  # replace_in_place: the parameters go to the proxy that is present
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(7,2,4), angle_ideal=120, weight=2, slack=3, origin_id=1),
+    replace_in_place=True)
+  assert result_of(res) == (False, False, None)
+  p = r.proxies[0]
+  assert (p.i_seqs, p.angle_ideal, p.weight, p.slack, p.origin_id) == (
+    (4,2,7), 120, 2, 3, 0)
+  assert list(r.source_labels) == ["a"]
+
+def exercise_many_proxies():
+  "many proxies with atoms in common: each one is found as itself"
+  n = 300
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=False)
+  r.initialize_table()
+  for k in range(n):
+    res = r.process(source_info("s", 3), geometry_restraints.angle_proxy(
+      i_seqs=(1+k, 0, 1001+(7*k)%n), angle_ideal=100, weight=1))
+    assert res.is_new
+  assert r.proxies.size() == n
+  for k in range(n):
+    assert r.lookup_i_proxy((1001+(7*k)%n, 0, 1+k)) == k
+    assert r.lookup_i_proxy((1+k, 0, 2000)) is None
+  assert list(r.table.keys()) == [0]
+  assert list(r.table[0].values()) == list(range(n))
+
+def exercise_initialize_and_discard_table():
+  "the table is made again for each model; the proxies stay"
+  angle_proxy = geometry_restraints.angle_proxy
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=False)
+  r.initialize_table()
+  r.process(source_info("a", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=110, weight=1))
+  labels = r.source_labels
+  r.initialize_table()
+  assert r.table == {}
+  assert r.source_labels.size() == 0
+  assert r.source_n_expected_atoms.size() == 0
+  assert list(labels) == ["a"]
+  assert r.proxies.size() == 1
+  res = r.process(source_info("b", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=120, weight=1))
+  assert result_of(res) == (True, False, None)
+  assert r.table == {2: {(4, 7): 1}}
+  assert list(r.source_labels) == ["b"]
+  # a conflict with it: its label is looked up with the index of the
+  # proxy (a defect of the Python classes, kept)
+  try: r.process(source_info("c", 4), angle_proxy(
+    i_seqs=(4,2,7), angle_ideal=130, weight=1))
+  except IndexError as e: assert str(e) == "Index out of range."
+  else: raise Exception_expected
+  r.discard_table()
+  assert r.table is None
+  assert r.source_labels is None
+  assert r.source_n_expected_atoms is None
+  assert [p.i_seqs for p in r.proxies] == [(4,2,7), (4,2,7)]
+
+def exercise_table_copy_no_table_and_silent_conflicts():
+  """
+  registry.table is a copy; calls that need the table raise RuntimeError
+  without one; a weight conflict prints nothing.
+  """
+  angle_proxy = geometry_restraints.angle_proxy
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=False)
+  p = angle_proxy(i_seqs=(4,2,7), angle_ideal=110, weight=1)
+  for call in (
+        lambda: r.process(source_info("a", 4), p),
+        lambda: r.add_if_not_duplicated(proxy=p),
+        lambda: r.lookup_i_proxy((4,2,7))):
+    try: call()
+    except RuntimeError as e:
+      assert str(e) == "proxy registry without a table: call initialize_table()"
+    else: raise Exception_expected
+  assert r.proxies.size() == 0
+  r.initialize_table()
+  r.table[5] = {}
+  assert r.table == {}
+  planarity = geometry_restraints.planarity_proxy_registry(
+    strict_conflict_handling=True)
+  parallelity = geometry_restraints.parallelity_proxy_registry(
+    strict_conflict_handling=True)
+  def planarity_proxy(weight):
+    return geometry_restraints.planarity_proxy(
+      i_seqs=flex.size_t([0,1,2]), weights=flex.double([1,1,weight]))
+  def parallelity_proxy(weight):
+    return geometry_restraints.parallelity_proxy(
+      i_seqs=flex.size_t([0,1,2]), j_seqs=flex.size_t([3,4,5]), weight=weight)
+  out = StringIO()
+  stdout, sys.stdout = sys.stdout, out
+  try:
+    for r, proxy in ((planarity, planarity_proxy),
+                     (parallelity, parallelity_proxy)):
+      r.initialize_table()
+      assert r.process(source_info("a", 4), proxy(1)).is_new
+      assert r.process(source_info("b", 4), proxy(2)).is_conflicting
+  finally:
+    sys.stdout = stdout
+  assert out.getvalue() == ""
+
+def exercise_add_if_not_duplicated():
+  "add_if_not_duplicated(): a proxy without a source"
+  r = geometry_restraints.dihedral_proxy_registry(
+    strict_conflict_handling=False)
+  r.initialize_table()
+  p = geometry_restraints.dihedral_proxy(
+    i_seqs=(5,1,2,3), angle_ideal=60, weight=1)
+  assert r.add_if_not_duplicated(proxy=p)
+  assert not r.add_if_not_duplicated(proxy=p)
+  assert [(q.i_seqs, q.angle_ideal) for q in r.proxies] == [((3,1,2,5), -60)]
+  assert r.table == {3: {(1, 2, 5): 0}}
+  assert r.source_labels.size() == 0
+  assert r.source_n_expected_atoms.size() == 0
+  r = geometry_restraints.chirality_proxy_registry(
+    strict_conflict_handling=False)
+  r.initialize_table()
+  p = geometry_restraints.chirality_proxy(
+    i_seqs=(0,3,2,1), volume_ideal=2.5, both_signs=False, weight=1,
+    origin_id=0)
+  assert r.add_if_not_duplicated(proxy=p)
+  assert not r.add_if_not_duplicated(proxy=p)
+  assert r.table == {0: {(1, 2, 3): 0}}
+  r = geometry_restraints.planarity_proxy_registry(
+    strict_conflict_handling=False)
+  r.initialize_table()
+  p = geometry_restraints.planarity_proxy(
+    i_seqs=flex.size_t([6,1,3,2]), weights=flex.double([1,2,3,4]))
+  assert r.add_if_not_duplicated(proxy=p)
+  assert not r.add_if_not_duplicated(proxy=p)
+  assert r.table == {1: {(2, 3, 6): 0}}
+  assert list(r.proxies[0].weights) == [2, 4, 3, 1]
+  # a plane of the first atoms of that one, and one that starts with it
+  for i_seqs in ([1,2,3], [1,2,3,6,7]):
+    p = geometry_restraints.planarity_proxy(
+      i_seqs=flex.size_t(i_seqs), weights=flex.double([1]*len(i_seqs)))
+    assert r.add_if_not_duplicated(proxy=p)
+    assert not r.add_if_not_duplicated(proxy=p)
+  assert r.table == {1: {(2, 3, 6): 0, (2, 3): 1, (2, 3, 6, 7): 2}}
+  try: r.add_if_not_duplicated(proxy=geometry_restraints.planarity_proxy(
+    i_seqs=flex.size_t([6,1]), weights=flex.double([1,2])))
+  except AssertionError: pass
+  else: raise Exception_expected
+
+def exercise_bond_registry():
+  "the bond registry: table by first atom, is_proxy_set, replace_in_place"
+  bond_simple_proxy = geometry_restraints.bond_simple_proxy
+  r = geometry_restraints.bond_simple_proxy_registry(
+    n_seq=4, strict_conflict_handling=False)
+  assert r.n_seq == 4
+  r.initialize_table()
+  assert r.table == [{}, {}, {}, {}]
+  res = r.process(source_info("a", 4), bond_simple_proxy(
+    i_seqs=(3,1), distance_ideal=1.5, weight=4, origin_id=1))
+  assert result_of(res) == (True, False, None)
+  assert r.table == [{}, {3: 0}, {}, {}]
+  res = r.process(source_info("b", 4), bond_simple_proxy(
+    i_seqs=(1,3), distance_ideal=1.5+5e-7, weight=4))
+  assert result_of(res) == (False, False, None)
+  assert r.is_proxy_set(i_seqs=[1,3])
+  assert not r.is_proxy_set(i_seqs=[3,1])
+  assert not r.is_proxy_set(i_seqs=(1,2))
+  res = r.process(source_info("b", 4), bond_simple_proxy(
+    i_seqs=(1,3), distance_ideal=1.6, weight=4))
+  assert result_of(res) == (False, True, ("a", "b"))
+  res = r.process(source_info("b", 4), bond_simple_proxy(
+    i_seqs=(1,3), distance_ideal=1.5, weight=5))
+  assert result_of(res) == (False, True, ("a", "b"))
+  # replace_in_place: the parameters, not the origin; no conflict
+  res = r.process(source_info("b", 4), bond_simple_proxy(
+    i_seqs=(1,3), distance_ideal=1.6, weight=5, slack=0.1, limit=2,
+    top_out=True, origin_id=2), replace_in_place=True)
+  assert result_of(res) == (False, False, None)
+  p = r.proxies[0]
+  assert (p.i_seqs, p.distance_ideal, p.weight, p.slack, p.limit, p.top_out,
+          p.origin_id) == ((1,3), 1.6, 5, 0.1, 2, True, 1)
+  assert list(r.source_labels) == ["a"]
+  res = r.process(source_info("c", 4), bond_simple_proxy(
+    i_seqs=(2,0), distance_ideal=1.3, weight=1), replace_in_place=True)
+  assert result_of(res) == (True, False, None)
+  assert r.table == [{2: 1}, {3: 0}, {}, {}]
+  assert list(r.source_labels) == ["a", "c"]
+  # an atom outside the table
+  for call in (
+        lambda: r.process(source_info("d", 4), bond_simple_proxy(
+          i_seqs=(4,5), distance_ideal=1.3, weight=1)),
+        lambda: r.is_proxy_set(i_seqs=(4,5))):
+    try: call()
+    except IndexError as e: assert str(e) == "list index out of range"
+    else: raise Exception_expected
+  assert r.proxies.size() == 2
+  # a proxy appended or assigned through registry.proxies is in the registry
+  q = bond_simple_proxy(i_seqs=(0,1), distance_ideal=1.2, weight=2)
+  r.proxies.append(q)
+  assert r.proxies.size() == 3
+  r.proxies[0] = q
+  assert [p.distance_ideal for p in r.proxies] == [1.2, 1.3, 1.2]
+  # pdb_interpretation frees the bond proxies this way
+  r.proxies = None
+  assert r.proxies is None
+  try: r.process(source_info("d", 4), bond_simple_proxy(
+    i_seqs=(0,3), distance_ideal=1.3, weight=1))
+  except AttributeError as e:
+    assert str(e) == "'NoneType' object has no attribute 'size'"
+  else: raise Exception_expected
+
+def exercise_atoms_in_table():
+  "atoms_in_table() of the bond registry: the atoms of its bonds"
+  bond_simple_proxy = geometry_restraints.bond_simple_proxy
+  r = geometry_restraints.bond_simple_proxy_registry(
+    n_seq=4, strict_conflict_handling=False)
+  r.initialize_table()
+  assert list(r.atoms_in_table()) == [False, False, False, False]
+  r.process(source_info("a", 4), bond_simple_proxy(
+    i_seqs=(3,1), distance_ideal=1.5, weight=4))
+  assert list(r.atoms_in_table()) == [False, True, False, True]
+  r.process(source_info("c", 4), bond_simple_proxy(
+    i_seqs=(2,0), distance_ideal=1.3, weight=1))
+  assert list(r.atoms_in_table()) == [True, True, True, True]
+
+def exercise_conflict_rules():
+  "what counts as a conflict for dihedrals, chiralities and planarities"
+  def conflict(registry_type, p1, p2, **kw):
+    r = registry_type(strict_conflict_handling=True)
+    r.initialize_table()
+    r.process(source_info("a", 4), p1)
+    return r.process(source_info("b", 4), p2, **kw).is_conflicting
+  dihedral_proxy = geometry_restraints.dihedral_proxy
+  r = geometry_restraints.dihedral_proxy_registry
+  def d(angle_ideal, weight=1, periodicity=0):
+    return dihedral_proxy(i_seqs=(0,1,2,3), angle_ideal=angle_ideal,
+      weight=weight, periodicity=periodicity)
+  assert not conflict(r, d(60), d(60))
+  assert conflict(r, d(60), d(61))
+  assert conflict(r, d(60), d(60, weight=2))
+  assert conflict(r, d(60), d(60, periodicity=1))
+  # the period is 360/periodicity, and 360 if the periodicity is negative
+  assert not conflict(r, d(60, periodicity=3), d(180, periodicity=3))
+  assert conflict(r, d(60, periodicity=-3), d(180, periodicity=-3))
+  assert not conflict(r, d(60, periodicity=-3), d(420, periodicity=-3))
+  # an infinite difference of the ideal values: the error of math.fmod()
+  inf = float("inf")
+  for p1, p2 in ((d(60), d(inf)), (d(-inf), d(60)), (d(inf), d(-inf))):
+    try: conflict(r, p1, p2)
+    except ValueError as e: assert str(e) == "math domain error"
+    else: raise Exception_expected
+  a = geometry_restraints.angle_proxy
+  try: conflict(geometry_restraints.angle_proxy_registry,
+    a(i_seqs=(0,1,2), angle_ideal=110, weight=1),
+    a(i_seqs=(0,1,2), angle_ideal=inf, weight=1))
+  except ValueError as e: assert str(e) == "math domain error"
+  else: raise Exception_expected
+  # replace_in_place
+  r = r(strict_conflict_handling=True)
+  r.initialize_table()
+  r.process(source_info("a", 4), dihedral_proxy(
+    i_seqs=(0,1,2,3), angle_ideal=60, weight=1, origin_id=1))
+  r.process(source_info("b", 4), dihedral_proxy(
+    i_seqs=(3,2,1,0), angle_ideal=70, weight=2, periodicity=3,
+    alt_angle_ideals=[80.], limit=5, top_out=True, slack=4, origin_id=2),
+    replace_in_place=True)
+  p = r.proxies[0]
+  assert (p.i_seqs, p.angle_ideal, p.weight, p.periodicity,
+          p.alt_angle_ideals, p.limit, p.top_out, p.slack, p.origin_id) == (
+    (0,1,2,3), 70, 2, 3, (80,), 5, True, 4, 1)
+  #
+  chirality_proxy = geometry_restraints.chirality_proxy
+  r = geometry_restraints.chirality_proxy_registry
+  def c(volume_ideal, weight=1):
+    return chirality_proxy(i_seqs=(0,1,2,3), volume_ideal=volume_ideal,
+      both_signs=False, weight=weight, origin_id=0)
+  assert not conflict(r, c(2.5), c(2.5))
+  assert conflict(r, c(2.5), c(2.6))
+  assert conflict(r, c(2.5), c(2.5, weight=2))
+  assert not conflict(r, c(2.5), c(2.6), tolerance=0.2)
+  #
+  planarity_proxy = geometry_restraints.planarity_proxy
+  r = geometry_restraints.planarity_proxy_registry
+  def p(w):
+    return planarity_proxy(
+      i_seqs=flex.size_t([0,1,2,3]), weights=flex.double([2500,2500,2500,w]))
+  assert not conflict(r, p(2500), p(2500))
+  assert conflict(r, p(2500), p(2501))
+  # a difference above the tolerance that is lost when it is added to
+  # 1e10 times the weight is no conflict
+  assert not conflict(r, p(2500), p(2500.001))
+  assert conflict(r, p(2500), p(2500.01))
+  r = r(strict_conflict_handling=True)
+  r.initialize_table()
+  try: r.process(source_info("a", 4), planarity_proxy(
+    i_seqs=flex.size_t(), weights=flex.double()))
+  except AssertionError: pass
+  else: raise Exception_expected
+
+def exercise_parallelity_registry():
+  "the parallelity registry: two planes in either order"
+  parallelity_proxy = geometry_restraints.parallelity_proxy
+  def p(i_seqs, j_seqs, weight=0.05):
+    return parallelity_proxy(i_seqs=flex.size_t(i_seqs),
+      j_seqs=flex.size_t(j_seqs), weight=weight, target_angle_deg=10,
+      slack=2, limit=3, top_out=True, origin_id=1)
+  r = geometry_restraints.parallelity_proxy_registry(
+    strict_conflict_handling=False)
+  assert r.table is None
+  r.initialize_table()
+  assert r.table == {}
+  res = r.process(source_info("a", 4), p([3,1,2], [7,5,6,4]))
+  assert result_of(res) == (True, False, None)
+  q = r.proxies[0]
+  assert (list(q.i_seqs), list(q.j_seqs), q.weight, q.target_angle_deg,
+          q.slack, q.limit, q.top_out, q.origin_id) == (
+    [1,2,3], [4,5,6,7], 0.05, 10, 2, 3, True, 1)
+  assert r.table == {((1,2,3), (4,5,6,7)): 0}
+  # the same planes, also exchanged
+  for i_seqs, j_seqs in (([1,2,3], [4,5,6,7]), ([4,5,6,7], [1,2,3])):
+    res = r.process(source_info("b", 4), p(i_seqs, j_seqs))
+    assert result_of(res) == (False, False, None)
+    res = r.process(source_info("b", 4), p(i_seqs, j_seqs, weight=0.1))
+    assert result_of(res) == (False, True, ("a", "b"))
+    assert not r.add_if_not_duplicated(proxy=p(i_seqs, j_seqs))
+  # other planes with the same atoms in all
+  res = r.process(source_info("c", 5), p([1,2,3,4], [5,6,7]))
+  assert result_of(res) == (True, False, None)
+  # the source with more expected atoms takes the place
+  res = r.process(source_info("d", 5), p([4,5,6,7], [1,2,3], weight=0.1))
+  assert result_of(res) == (False, False, None)
+  assert r.n_resolved_conflicts == 1
+  q = r.proxies[0]
+  assert (list(q.i_seqs), list(q.j_seqs), q.weight) == (
+    [4,5,6,7], [1,2,3], 0.1)
+  assert list(r.source_labels) == ["a, d", "c"]
+  assert list(r.source_n_expected_atoms) == [5, 5]
+  assert r.add_if_not_duplicated(proxy=p([8,9,10], [1,2,3]))
+  assert r.table == {((1,2,3), (4,5,6,7)): 0, ((1,2,3,4), (5,6,7)): 1,
+    ((8,9,10), (1,2,3)): 2}
+  assert list(r.table.values()) == [0, 1, 2]
+  assert r.source_labels.size() == 2
+  l = pickle.loads(pickle.dumps(r, pickle.HIGHEST_PROTOCOL))
+  assert l.table == r.table
+  assert not l.add_if_not_duplicated(proxy=p([1,2,3], [10,9,8]))
+  # a plane of two atoms, which a proxy can have only if one of its
+  # arrays is resized after it was made
+  for shrink_j in (False, True):
+    i_seqs, j_seqs = flex.size_t([1,2,3]), flex.size_t([4,5,6])
+    q = parallelity_proxy(i_seqs=i_seqs, j_seqs=j_seqs, weight=0.05)
+    (j_seqs if shrink_j else i_seqs).resize(2)
+    for call in (lambda: r.process(source_info("e", 4), q),
+                 lambda: r.add_if_not_duplicated(proxy=q)):
+      try: call()
+      except AssertionError: pass
+      else: raise Exception_expected
+  assert r.proxies.size() == 3
+  # NCS expansion: nothing to do without proxies
+  example = ncs_example()
+  r = geometry_restraints.parallelity_proxy_registry(
+    strict_conflict_handling=False)
+  r.initialize_table()
+  r.expand_with_ncs(example.nrgl, example.masters_and_rest_iselection)
+  assert r.proxies.size() == 0
+  assert r.table == {}
+  # and an error with one (a defect of the Python class, kept)
+  r.process(source_info("a", 4), p([3,1,2], [0,5,6]))
+  try: r.expand_with_ncs(example.nrgl, example.masters_and_rest_iselection)
+  except AttributeError as e: assert "sort_i_seqs" in str(e)
+  else: raise Exception_expected
+
+def exercise_pickle():
+  "a pickled registry: its attributes, proxies, table and source arrays"
+  r = geometry_restraints.bond_simple_proxy_registry(
+    n_seq=4, strict_conflict_handling=True)
+  r.initialize_table()
+  r.process(source_info("a", 4), geometry_restraints.bond_simple_proxy(
+    i_seqs=(3,1), distance_ideal=1.5, weight=4))
+  r.process(source_info("b", 5), geometry_restraints.bond_simple_proxy(
+    i_seqs=(1,2), distance_ideal=1.4, weight=4))
+  r.n_resolved_conflicts = 3
+  l = pickle.loads(pickle.dumps(r, pickle.HIGHEST_PROTOCOL))
+  assert (l.n_seq, l.strict_conflict_handling, l.n_resolved_conflicts) == (
+    4, True, 3)
+  assert l.table == [{}, {3: 0, 2: 1}, {}, {}]
+  assert list(l.table[1].items()) == [(3, 0), (2, 1)]
+  assert [(p.i_seqs, p.distance_ideal) for p in l.proxies] == [
+    ((1,3), 1.5), ((1,2), 1.4)]
+  assert list(l.source_labels) == ["a", "b"]
+  assert list(l.source_n_expected_atoms) == [4, 5]
+  assert l.is_proxy_set(i_seqs=(1,2))
+  res = l.process(source_info("c", 4), geometry_restraints.bond_simple_proxy(
+    i_seqs=(1,2), distance_ideal=1.3, weight=4))
+  assert result_of(res) == (False, True, ("b", "c"))
+  r = geometry_restraints.planarity_proxy_registry(
+    strict_conflict_handling=False)
+  l = pickle.loads(pickle.dumps(r, pickle.HIGHEST_PROTOCOL))
+  assert l.table is None
+  assert l.proxies.size() == 0
+  assert not l.strict_conflict_handling
+  # the proxy of an entry is not the one with the number of the entry
+  r = geometry_restraints.angle_proxy_registry(strict_conflict_handling=False)
+  for angle_ideal in (110, 120):
+    r.initialize_table()
+    r.process(source_info("a", 4), geometry_restraints.angle_proxy(
+      i_seqs=(4,2,7), angle_ideal=angle_ideal, weight=1))
+  l = pickle.loads(pickle.dumps(r, pickle.HIGHEST_PROTOCOL))
+  assert l.table == {2: {(4, 7): 1}}
+  assert l.lookup_i_proxy((7,2,4)) == 1
+  assert [p.angle_ideal for p in l.proxies] == [110, 120]
+
 def run(args):
   assert len(args) == 0
   exercise_ncs_copy_lookup()
+  exercise_process()
+  exercise_many_proxies()
+  exercise_initialize_and_discard_table()
+  exercise_table_copy_no_table_and_silent_conflicts()
+  exercise_add_if_not_duplicated()
+  exercise_bond_registry()
+  exercise_atoms_in_table()
+  exercise_conflict_rules()
+  exercise_parallelity_registry()
+  exercise_pickle()
   exercise_expand_with_ncs_bond()
   exercise_expand_with_ncs_angle()
   exercise_expand_with_ncs_dihedral_chirality()
@@ -305,6 +785,10 @@ def run(args):
   assert r.lookup_i_proxy((3,7,2,4)) == (0, -1)
   assert r.lookup_i_proxy((5,2,3,8)) == (1, 1)
   assert r.lookup_i_proxy((6,3,1,9)) == (2, -1)
+  # no proxy for these atoms: (None, sign)
+  assert r.lookup_i_proxy((3,2,7,5)) == (None, 1)
+  assert r.lookup_i_proxy((5,2,7,3)) == (None, -1)
+  assert r.lookup_i_proxy((1,2,7,5)) == (None, 1)
   #
   print("OK")
 
