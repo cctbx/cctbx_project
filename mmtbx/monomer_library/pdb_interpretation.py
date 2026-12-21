@@ -3914,20 +3914,50 @@ class selection_manager(object):
                all_monomer_mappings,
                pdb_hierarchy,
                special_position_settings,
-               atom_selection_cache):
+               atom_selection_cache,
+               monomer_mapping_i_seqs=None):
     self.all_monomer_mappings      = all_monomer_mappings
+    self.monomer_mapping_i_seqs    = monomer_mapping_i_seqs
     self.sites_cart                = pdb_hierarchy.atoms().extract_xyz()
     self.special_position_settings = special_position_settings
     self.size                      = self.sites_cart.size()
     self.atom_selection_cache      = atom_selection_cache
     self.pdb_hierarchy             = pdb_hierarchy
 
+  def expand_to_model(self, flags):
+    """
+    Flags of the atoms of the model from flags of the interpreted atoms.
+
+    When restraints were copied to NCS copies, all_monomer_mappings has
+    the atoms of the model without the copies, numbered from 0, and
+    monomer_mapping_i_seqs has, for each atom of the model, the i_seq of
+    the atom that stands for it there.
+
+    Parameters
+    ----------
+    flags : flex.bool
+        As long as the model, set at the i_seq that the atoms have in
+        all_monomer_mappings.
+
+    Returns
+    -------
+    flex.bool
+        One flag per atom of the model; an atom of a copy has the flag of
+        its atom in the master, and an atom added to the model after it
+        was interpreted has False. Without monomer_mapping_i_seqs, flags
+        itself.
+    """
+    if (self.monomer_mapping_i_seqs is None): return flags
+    result = flags.select(self.monomer_mapping_i_seqs)
+    result.resize(self.size, False)
+    return result
+
   def sel_classification(self, classification):
     result = flex.bool(self.size, False)
     for summary in self.all_monomer_mappings:
       if (summary.classification == classification):
         result.set_selected(summary.all_associated_i_seqs(), True)
-    return result
+    return self.expand_to_model(result)
 
   def sel_backbone_or_sidechain(self, backbone_flag, sidechain_flag):
     result = flex.bool(self.size, False)
@@ -3951,7 +3981,7 @@ class selection_manager(object):
             result[atom.i_seq] = backbone_flag
           else:
             result[atom.i_seq] = sidechain_flag
-    return result
+    return self.expand_to_model(result)
 
   def sel_backbone(self):
     return self.sel_backbone_or_sidechain(True, False)
@@ -3968,7 +3998,7 @@ class selection_manager(object):
                 in ["P", "O1P", "O2P", "O3'", "O5'",
                          "OP1", "OP2", "O3*", "O5*"]):
             result[atom.i_seq] = True
-    return result
+    return self.expand_to_model(result)
 
   def sel_ribose(self):
     result = flex.bool(self.size, False)
@@ -3979,7 +4009,7 @@ class selection_manager(object):
                 in ["O4'", "C1'", "C2'", "C3'", "C4'", "C5'", "O2'",
                     "O4*", "C1*", "C2*", "C3*", "C4*", "C5*", "O2*"]):
             result[atom.i_seq] = True
-    return result
+    return self.expand_to_model(result)
 
   def sel_within(self, radius, primary_selection):
     assert radius > 0
@@ -4329,6 +4359,7 @@ class build_all_chain_proxies(linking_mixins):
     self.conformation_dependent_restraints_list = []
     model_type_indices = [-1] * len(models)
     self.all_monomer_mappings = []
+    self.monomer_mapping_i_seqs = None
     # self.scattering_type_registry = scattering_type_registry(
     #   # XXX should be same as in pdb_inp.xray_structure_simple
     #   scattering_types=self.pdb_atoms.extract_element(strip=True),
@@ -4693,6 +4724,17 @@ class build_all_chain_proxies(linking_mixins):
         new_cystein_sulphur_i_seqs.extend(flatten_copies)
       self.cystein_sulphur_i_seqs = flex.size_t(
         sorted(new_cystein_sulphur_i_seqs))
+      # all_monomer_mappings stay those of the reduced hierarchy. For each
+      # atom of the full one, the i_seq of the atom interpreted for it:
+      i_seqs = flex.size_t(self.pdb_atoms.size(), 0)
+      i_seqs.set_selected(
+        master_and_rest_iselection,
+        flex.size_t_range(master_and_rest_iselection.size()))
+      for g in nrgl:
+        master_i_seqs = i_seqs.select(g.master_iselection)
+        for c in g.copies:
+          i_seqs.set_selected(c.iselection, master_i_seqs)
+      self.monomer_mapping_i_seqs = i_seqs
 
       # self.scattering_type_registry._show()
     # STOP()
@@ -4803,7 +4845,8 @@ class build_all_chain_proxies(linking_mixins):
       all_monomer_mappings      = self.all_monomer_mappings,
       pdb_hierarchy             = self.pdb_hierarchy,
       special_position_settings = self.special_position_settings,
-      atom_selection_cache      = None)
+      atom_selection_cache      = None,
+      monomer_mapping_i_seqs    = self.monomer_mapping_i_seqs)
     self._check_for_capitalised_element()
 
   def _check_for_capitalised_element(self):

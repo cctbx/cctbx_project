@@ -820,6 +820,7 @@ class manager(object):
 
     self.link_records_in_pdb_format = None # Nigel's stuff up to refactoring
     self._all_monomer_mappings = None
+    self._monomer_mapping_i_seqs = None
     self._missing_atoms_records = None # see _get_missing_atoms_records()
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
@@ -2070,7 +2071,8 @@ class manager(object):
       all_monomer_mappings      = self._all_monomer_mappings,
       pdb_hierarchy             = self.get_hierarchy(),
       special_position_settings = sp,
-      atom_selection_cache      = self._atom_selection_cache)
+      atom_selection_cache      = self._atom_selection_cache,
+      monomer_mapping_i_seqs    = self._monomer_mapping_i_seqs)
 
   def selection(self, string, optional=True):
     if(self._all_monomer_mappings is None):
@@ -2129,6 +2131,7 @@ class manager(object):
     self.unset_restraints_manager() # no longer applies
     self.unset_ncs_constraints_groups()
     self._all_monomer_mappings = None # no longer applies
+    self._monomer_mapping_i_seqs = None
     self._missing_atoms_records = None # no longer applies
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
@@ -2698,6 +2701,7 @@ class manager(object):
     if(xray_structure_all.scatterers().size()==0):
       raise Sorry("Empty xray_structure.")
     self._all_monomer_mappings = acp.all_monomer_mappings
+    self._monomer_mapping_i_seqs = acp.monomer_mapping_i_seqs
     self._site_symmetry_table = acp.site_symmetry_table()
     self._xray_structure = xray_structure_all
 
@@ -4798,6 +4802,11 @@ class manager(object):
     """
     result = self.select(selection = flex.bool(self.size(), True))
     if(self._all_monomer_mappings is not None):
+      if(self._monomer_mapping_i_seqs is not None):
+        # the residues are of the model without its NCS copies: not its atoms
+        result._all_monomer_mappings = self._all_monomer_mappings
+        result._monomer_mapping_i_seqs = self._monomer_mapping_i_seqs
+        return result
       atoms = result.get_hierarchy().atoms()
       try:
         result._all_monomer_mappings = [
@@ -6126,6 +6135,7 @@ class manager(object):
     self._update_atom_selection_cache()
     self.restraints_manager = None
     self._all_monomer_mappings = None # as reset_after_changing_hierarchy()
+    self._monomer_mapping_i_seqs = None
 
   def _biomt_mtrix_container_is_good(self, records_container):
     if(records_container is None): return False
