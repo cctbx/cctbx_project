@@ -2805,8 +2805,8 @@ class _():
     :returns: group_args with shared, copied, distributed, truncated,
       inconsistent, changed and the details report_lines needs (see
       iotbx.pdb.altloc_completion.run)
-    :raises Sorry: if an atom could come from more than one conformer,
-      all offering the same atoms of its name (where they offer different
+    :raises Sorry: if an atom could come from more than one conformer
+      (where the candidates are all H or D and the labels offer different
       ones, the gap is left open), or if one label has two atoms of one
       written name (duplicate labels) that would fill a gap (see
       iotbx.pdb.altloc_completion.run)
