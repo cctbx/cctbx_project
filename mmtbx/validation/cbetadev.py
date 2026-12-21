@@ -74,9 +74,6 @@ def classify_ca_chirality(resname, chiral_volume):
   if res_class == "d_amino_acid" and chiral_volume < 0: return "inverted"
   return None
 
-def get_phi_psi_dict(pdb_hierarchy):
-  return dict((k, v[0]) for k, v in get_phi_psi_next_dict(pdb_hierarchy).items())
-
 def get_phi_psi_next_dict(pdb_hierarchy):
   """{id_str: (phi_psi, next_resname)}; the next residue picks the pre-PRO
   correction tables."""

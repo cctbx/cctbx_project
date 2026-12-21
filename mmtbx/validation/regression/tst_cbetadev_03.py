@@ -139,7 +139,8 @@ def tst_02():
   """
   Modified and D-amino acids get phi/psi, so their neighbours do too.
   """
-  phi_psi = cbetadev.get_phi_psi_dict(get_hierarchy())
+  phi_psi = dict((k, v[0]) for k, v in
+                 cbetadev.get_phi_psi_next_dict(get_hierarchy()).items())
   resseqs = set([key.split()[2] for key in phi_psi])
   # every residue except the two chain ends
   assert resseqs == set([str(i) for i in range(2, 11)]), resseqs
