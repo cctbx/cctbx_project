@@ -380,9 +380,9 @@ class cbetadev(validation):
             conformer_id = 'model %s %s' % (model.id.strip(),
                                             conformer_id.strip())
           if start and not finish:
-            outliers_removed.append([conformer_id, r.phi_psi])
+            outliers_removed.append([conformer_id, r.phi_psi, model.id])
           elif not start and finish:
-            new_outliers.append([conformer_id, r.phi_psi])
+            new_outliers.append([conformer_id, r.phi_psi, model.id])
           if display_phi_psi_correction and (start or finish):
             c = r.correction
             cbd_utils.show_phi_psi_correction(residue, r.phi_psi,
@@ -424,11 +424,11 @@ class cbetadev(validation):
             self.beta_ideal[key] = betaxyz
     if apply_phi_psi_correction and not quiet:
       outln = '  '
-      for rg_id_str, phi_psi in new_outliers:
-        outln += '%s, ' % rg_id_str.strip()
+      for entry in new_outliers:
+        outln += '%s, ' % entry[0].strip()
       outlo = '  '
-      for rg_id_str, phi_psi in outliers_removed:
-        outlo += '%s, ' % rg_id_str.strip()
+      for entry in outliers_removed:
+        outlo += '%s, ' % entry[0].strip()
       print('''
   Outliers removed : %5d %s
   New outliers     : %5d %s
@@ -662,6 +662,11 @@ class cbetadev(validation):
             "phi_psi_correction_check_failed" : s.check_failed,
             "phi_psi_correction_region" :
               getattr(self, 'phi_psi_correction_region', 'all'),
+            "phi_psi_correction_outliers_removed" :
+              [e[0].strip() for e in self.outliers_removed
+               if e[2] == model_id],
+            "phi_psi_correction_new_outliers" :
+              [e[0].strip() for e in self.new_outliers if e[2] == model_id],
           })
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)

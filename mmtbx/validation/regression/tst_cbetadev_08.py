@@ -1,5 +1,5 @@
 from __future__ import absolute_import, division, print_function
-import io
+import io, json
 from libtbx.utils import null_out
 import iotbx.pdb
 from mmtbx.validation import cbetadev
@@ -76,6 +76,9 @@ def exercise_both_conformers_removed():
   text = out.getvalue()
   assert 'Outliers removed :     2   A  12 A, A  12 B' in text, text
   assert 'New outliers     :     0' in text, text
+  (js,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert js['phi_psi_correction_outliers_removed'] == ['A  12 A', 'A  12 B']
+  assert js['phi_psi_correction_new_outliers'] == []
 
 def exercise_both_conformers_new():
   out = io.StringIO()
@@ -108,6 +111,13 @@ def exercise_two_models():
   text = out.getvalue()
   assert ('Outliers removed :     2   model 1 A  12 A, model 1 A  12 B'
           in text), text
+  js = json.loads(c.as_JSON())['summary_results']
+  assert js['   1']['phi_psi_correction_outliers_removed'] == [
+    'model 1 A  12 A', 'model 1 A  12 B'], js['   1']
+  assert js['   1']['phi_psi_correction_new_outliers'] == []
+  assert js['   2']['phi_psi_correction_outliers_removed'] == []
+  assert js['   2']['phi_psi_correction_new_outliers'] == [
+    'model 2 A  12 A', 'model 2 A  12 B'], js['   2']
 
 def exercise_outlier_selection():
   # outlier_selection gives the outliers' CB atoms
