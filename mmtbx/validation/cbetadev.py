@@ -194,8 +194,8 @@ class cbeta(residue):
 class cbetadev(validation):
   __slots__ = validation.__slots__ + ["beta_ideal","_outlier_i_seqs","stats",
                                       'percent_outliers', 'new_outliers', 'outliers_removed',
-                                      'deviations', 'mahalanobis', 'ca_chirality',
-                                      'phi_psi_correction',
+                                      'deviations', 'mahalanobis',
+                                      'ca_chirality', 'phi_psi_correction',
                                       'phi_psi_correction_region']
   program_description = "Analyze protein sidechain C-beta deviation"
   output_header = "pdb:alt:res:chainID:resnum:dev:dihedralNABB:Occ:ALT:"

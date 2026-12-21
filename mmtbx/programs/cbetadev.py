@@ -113,7 +113,8 @@ Example:
     self.data_manager.has_models(raise_sorry=True)
     if (self.params.cbetadev.phi_psi_correction_strength is not None and
         not self.params.cbetadev.apply_phi_psi_correction):
-      raise Sorry('phi_psi_correction_strength requires apply_phi_psi_correction')
+      raise Sorry('phi_psi_correction_strength requires '
+                  'apply_phi_psi_correction')
     if (self.params.cbetadev.phi_psi_correction_region != 'all' and
         not self.params.cbetadev.apply_phi_psi_correction):
       raise Sorry('phi_psi_correction_region requires apply_phi_psi_correction')
@@ -143,7 +144,8 @@ Example:
       pdb_hierarchy=hierarchy,
       outliers_only=self.params.outliers_only,
       apply_phi_psi_correction=self.params.cbetadev.apply_phi_psi_correction,
-      phi_psi_correction_strength=self.params.cbetadev.phi_psi_correction_strength,
+      phi_psi_correction_strength=
+        self.params.cbetadev.phi_psi_correction_strength,
       phi_psi_correction_region=self.params.cbetadev.phi_psi_correction_region,
       display_phi_psi_correction=self.params.cbetadev.display_phi_psi_correction,
       use_parent_for_modified_residues=self.params.cbetadev.use_parent_for_modified_residues,
