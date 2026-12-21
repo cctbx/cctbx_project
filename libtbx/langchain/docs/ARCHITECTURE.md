@@ -653,7 +653,7 @@ The decision flow follows a clean, layered architecture where each component has
 - Program definitions with input/output specifications
 - `strategy_flags` — valid PHIL parameters per program (used by phil_validator)
 - `input_priorities` — file category preferences per input slot
-- `obs_labels` for multi-array MTZ handling (xtriage, autosol, phaser, predict_and_build)
+- `obs_labels` for multi-array MTZ handling (`auto_fill_obs_labels`: phaser, voyager.picard, refine)
 - `ligand_cif` optional input for refine
 - Autosol output typed as `phased_data_mtz` (not `data_mtz`)
 - Invariants (rules that must be satisfied): auto_fill_resolution for
@@ -4516,12 +4516,26 @@ and returns the program-specific obs_labels string to inject
 (or None when no ambiguity exists).
 
 **Layer 3 — YAML invariant + builder hook**: `programs.yaml`
-declares `auto_fill_obs_labels: true` on xtriage, autosol,
-phaser, and predict_and_build.
-`command_builder._apply_invariants()` reads the flag, calls
-`inspect_mtz()` on the relevant `data_mtz` input, calls
+declares `auto_fill_obs_labels: true` on phaser,
+voyager.picard and refine.
+`command_builder._apply_invariants()` reads the flag, takes the
+inspection in use (`_inspection_in_use`: after a replaced data
+file, the one made of the file now used, when that file could be
+read or the replaced one was recorded as having R-free flags;
+else the one in the context, which `CommandContext.from_state`
+sets and the graph's BUILD node does not), calls
 `select_obs_labels_for()`, and injects the result into the
-command before execution.
+command before execution.  Nothing is injected when `obs_labels`
+is set already; when an error recovery has chosen one of the
+file's data arrays with the program's own label parameter
+(`data_label_parameters` in `recoverable_errors.yaml`); or, in a
+build in which the data file was replaced, when that parameter
+is set.  When the inspection shows that a recovery's label
+selects one data array (or the data file was replaced), the
+other label setting made earlier (`obs_labels`, or the label
+parameter) is removed, so that the command names one array.
+Otherwise (no inspection, and the data file not replaced) a
+setting made earlier stays.
 
 **Why a separate inspector module, not a method on
 CommandBuilder**: `inspect_mtz()` is a

@@ -449,7 +449,8 @@ def test_classify_array_bare_free_label():
 # has_ambiguous_arrays).  When command_builder.py is modified, this
 # simulator must be updated in lockstep.  Test §D validates the YAML
 # config that drives the builder, so the two layers can't drift
-# silently.
+# silently.  (The builder's own gate, with a recovery's label, is
+# tested through build() in test_no_fill_beside_a_recovery_label.)
 # =====================================================================
 
 def _simulate_auto_fill_obs_labels(program, strategy, context_mtz_info,
@@ -832,6 +833,194 @@ def test_command_context_mtz_inspection_at_end_of_fields():
     print("  PASS: test_command_context_mtz_inspection_at_end_of_fields")
 
 
+_FILL_FOLDER = os.path.join(os.sep, "data", "fill")
+
+
+def _build_with_inspection(program, recovery=None, strategy=None,
+                           builder=None, folder=_FILL_FOLDER,
+                           inspection=True, recovery_for="data.mtz"):
+    """Run the builder's build() for program on a data file with
+    several arrays, with no R-free flag file locked.
+
+    Parameters
+    ----------
+    program : str
+        The program to build a command for.
+    recovery : dict, optional
+        The recovery of the session for the file recovery_for.
+    strategy : dict, optional
+        Settings as the LLM gives them.
+    builder : CommandBuilder, optional
+        The builder to use (default: a new one).
+    folder : str, optional
+        The folder of the model and the data file.
+    inspection : bool or dict, optional
+        False: the context has no inspection of the data file.  A
+        dict: that inspection.
+    recovery_for : str, optional
+        The name of the file in folder that the recovery is for.
+
+    Returns
+    -------
+    tuple of (str, list of str)
+        The command, and the lines the builder logged.
+    """
+    from agent.command_builder import CommandBuilder, CommandContext
+    model = os.path.join(folder, "model.pdb")
+    data = os.path.join(folder, "data.mtz")
+    files = {"model": model, "data_mtz": data}
+    if builder is None:
+        builder = CommandBuilder()
+    builder._select_files = lambda program, available, context: dict(files)
+    state = {"session_info": {"experiment_type": "xray"}}
+    if recovery:
+        state["session_info"]["recovery_strategies"] = {
+            os.path.join(folder, recovery_for): recovery}
+    if strategy:
+        state["strategy"] = dict(strategy)
+    context = CommandContext.from_state(state)
+    logs = []
+    context.log = logs.append
+    if isinstance(inspection, dict):
+        context.mtz_inspection = inspection
+    else:
+        context.mtz_inspection = _af_exov_mtz_info() if inspection else None
+    command = builder.build(program, [model, data], context)
+    return command, logs
+
+
+def test_no_fill_beside_a_recovery_label():
+    """A build without a locked R-free flag file: when a recovery for
+    the data file has chosen one of its data arrays with the label
+    parameter of the program, the command names that array alone.
+    obs_labels is not filled in beside it, an obs_labels from the
+    strategy is removed, and the recovery's label replaces a value the
+    strategy had for the parameter, also without an inspection and
+    with "labin" in a folder name.  A recovery that set obs_labels
+    takes an earlier value of the parameter out in the same way
+    (phenix.phaser then has obs_labels once).  The fill is made without
+    a recovery, with one for another file, with a recovery label that
+    is no data array of the file (experimental phases), and with the
+    parameter set in the strategy only (phenix.phaser's command does
+    not carry that setting), also beside a recovery that sets
+    something else.  An obs_labels from the strategy stays without a
+    recovery and with a phases label.  One builder used twice starts
+    anew."""
+    from agent.command_builder import CommandBuilder
+    info = _af_exov_mtz_info()
+    for program, name, flag in (
+            ("phenix.refine", "miller_array.labels.name",
+             'xray_data.labels="%s"'),
+            ("phenix.phaser", "phaser.hklin.labin",
+             "phaser.xray_data.obs_labels=%s")):
+        chosen = select_obs_labels_for(program, info)
+        filled = flag % chosen
+        # (the recovery's array: one the fill does not choose)
+        array = [labels for labels in info["merged_amplitudes"]
+                 + info["merged_intensities"] if labels != chosen][0]
+        column = array.split(",")[0]
+        label = "%s=%s" % (name, column)
+        phases = {"selected_label": "HLA"}
+        for kw in ({},
+                   {"strategy": {name: "FTOXD3"}},
+                   {"recovery": phases},
+                   {"recovery": {"selected_label": column},
+                    "recovery_for": "other.mtz"},
+                   {"strategy": {name: "FTOXD3"},
+                    "recovery": {"selected_label": column},
+                    "recovery_for": "other.mtz"},
+                   {"strategy": {name: "FTOXD3"},
+                    "recovery": {"flags": {"use_hl_if_present": "False"}}}):
+            command, logs = _build_with_inspection(program, **kw)
+            assert command and filled in command.split() \
+                and label not in command, \
+                "%s %r: the fill is expected: got: %r" \
+                % (program, kw, command)
+            if program == "phenix.phaser":
+                # (its command does not carry the strategy's value)
+                assert "FTOXD3" not in command, \
+                    "%s %r: got: %r" % (program, kw, command)
+        # an obs_labels from the strategy (not the fill's array) stays
+        for kw in ({}, {"recovery": phases}):
+            command, logs = _build_with_inspection(
+                program, strategy={"obs_labels": array}, **kw)
+            assert command and flag % array in command.split() \
+                and chosen not in command, \
+                "%s %r: obs_labels is expected: got: %r" \
+                % (program, kw, command)
+        # a phases label that is a part of a data column's name
+        # ("HLA" in "F_HLA") is no choice of that array
+        named = dict(info)
+        named["merged_intensities"] = ["I_HLA,SIGI_HLA"]
+        for strategy in (None, {"obs_labels": named["merged_amplitudes"][0]}):
+            command, logs = _build_with_inspection(
+                program, recovery=phases, strategy=strategy,
+                inspection=named)
+            assert command and flag % (
+                strategy or {}).get("obs_labels", select_obs_labels_for(
+                    program, named)) in command.split(), \
+                "%s, part of a column name, %r: got: %r" \
+                % (program, strategy, command)
+        for recovery in ({"selected_label": column},
+                         {"selected_label": column.lower()},
+                         {"selected_label": "'%s'" % column},
+                         {"flags": {name: column}}):
+            for kw in ({}, {"strategy": {name: "FTOXD3"}},
+                       {"strategy": {"obs_labels": chosen}},
+                       {"folder": os.path.join(os.sep, "data", "labin")},
+                       {"folder": os.path.join(os.sep, "data",
+                                               "my labin=1")}):
+                command, logs = _build_with_inspection(
+                    program, recovery=recovery, **kw)
+                tokens = (command or "").split()
+                assert [token for token in tokens
+                        if token.lower().replace("'", "")
+                        == label.lower()], \
+                    "%s %r %r: got: %r" % (program, recovery, kw, command)
+                assert "FTOXD3" not in command and chosen not in command \
+                    and "obs_labels" not in command \
+                    and "xray_data.labels" not in command, \
+                    "%s %r %r: a second label: %r" \
+                    % (program, recovery, kw, command)
+                if "obs_labels" in kw.get("strategy", {}):
+                    assert [line for line in logs if line.startswith(
+                        "BUILD: WARNING - obs_labels=%s not used: the "
+                        "recovery label %s" % (chosen, name))], \
+                        "%s %r: no warning: %r" % (program, recovery, logs)
+        # a recovery that set obs_labels: the earlier value of the
+        # parameter is taken out (phenix.phaser: obs_labels is there
+        # once; phenix.refine's second token is not looked at)
+        command, logs = _build_with_inspection(
+            program, recovery={"flags": {"obs_labels": array}},
+            strategy={name: chosen.split(",")[0]})
+        tokens = (command or "").split()
+        assert flag % array in tokens and name not in command \
+            and (program == "phenix.refine" or len(
+                [token for token in tokens if "labels" in token]) == 1), \
+            "%s, obs_labels recovery: got: %r" % (program, command)
+        # no inspection: the recovery's label still replaces the value
+        command, logs = _build_with_inspection(
+            program, recovery={"selected_label": column},
+            strategy={name: "FTOXD3"}, inspection=False)
+        assert command and label in command.split() \
+            and "FTOXD3" not in command, \
+            "%s, no inspection: got: %r" % (program, command)
+    # one builder, a build with the recovery and then one without it
+    builder = CommandBuilder()
+    command, logs = _build_with_inspection(
+        "phenix.phaser", recovery={"selected_label": "IMEAN"},
+        builder=builder)
+    assert "phaser.hklin.labin=IMEAN" in command.split(), \
+        "got: %r" % command
+    command, logs = _build_with_inspection(
+        "phenix.phaser", strategy={"phaser.hklin.labin": "IMEAN"},
+        builder=builder)
+    assert "phaser.xray_data.obs_labels=%s" % select_obs_labels_for(
+        "phenix.phaser", info) in command.split(), \
+        "second build: got: %r" % command
+    print("  PASS: test_no_fill_beside_a_recovery_label")
+
+
 # =====================================================================
 # Runner
 # =====================================================================
@@ -856,6 +1045,7 @@ def run_all_tests():
     test_obs_labels_invariant_does_not_block_single_array_builds()
     # §E: Regression guards (v119.H16.2)
     test_command_context_mtz_inspection_at_end_of_fields()
+    test_no_fill_beside_a_recovery_label()
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from __future__ import absolute_import, division, print_function
 import fnmatch
 import os
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -619,6 +620,56 @@ def _test_flag_values_that_cannot_work(strategy, flags_found, lock_file,
   return []
 
 
+def _label_selects_one_array(label, inspection, columns=False):
+  """Say whether label selects one data array of an inspected MTZ
+  file, by the rule of iotbx.reflection_file_utils.label_table.
+
+  Each array's label string (as "FOBS,SIGFOBS") gets a score: 0 when
+  label is not in it; 1 when it is in it without regard to case; 2
+  when it is in it as written; 3 when it is also a column name.  The
+  highest score must belong to one array: what fits two arrays alike
+  selects none.
+
+  Parameters
+  ----------
+  label : str
+    A label as a setting gives it; quotes around it are not regarded.
+  inspection : dict or None
+    The inspection (mtz_inspector.inspect_mtz): its lists hold the
+    label strings of the data arrays.
+  columns : bool, optional
+    True: label counts for an array only when each of its parts
+    (between commas) is a column name of the array, without regard
+    to case.  A part of a column name ("HLA" in "F_HLA") then
+    selects nothing.
+
+  Returns
+  -------
+  bool
+  """
+  label = str(label).strip().strip("'\"")
+  arrays = set()
+  for value in (inspection or {}).values():
+    if isinstance(value, list):
+      for labels in value:
+        arrays.add(str(labels))
+  scores = []
+  for labels in arrays:
+    if not label or label.lower() not in labels.lower():
+      scores.append(0)
+    elif columns and not set(label.lower().split(",")).issubset(
+        labels.lower().split(",")):
+      scores.append(0)
+    elif label not in labels:
+      scores.append(1)
+    elif label in labels.split(","):
+      scores.append(3)
+    else:
+      scores.append(2)
+  return bool(scores) and max(scores) > 0 \
+    and scores.count(max(scores)) == 1
+
+
 def _is_data_label_key(key):
   """True if the strategy key is a setting that selects an array of the
   X-ray data file by its label (DATA_LABEL_KEY_ENDINGS,
@@ -787,6 +838,9 @@ class CommandBuilder:
     self._registry = ProgramRegistry()
     # Track file selection details for event logging
     self._selection_details = {}
+    # The program's label parameter, when a recovery set it in the
+    # last build() (_apply_recovery_strategies), else None
+    self._recovery_label_key = None
     # Track prerequisite program needed (set when build blocked by missing input)
     self._prerequisite_program = None
     self._prerequisite_reason = None
@@ -1188,6 +1242,7 @@ class CommandBuilder:
     self._lock_inspection = None
     self._lock_inspection_in_use = False
     self._data_replaced_by_lock = False
+    self._recovery_label_key = None
 
     def _data_file(_files):
       # the file the program reads its observations from: data_mtz, else
@@ -1295,6 +1350,10 @@ class CommandBuilder:
     for k in strategy:
       if k not in pre_recovery_keys:
         strategy_sources[k] = "recovery"
+    # (a recovery's label that replaced a value from another source is
+    # the recovery's too: it is then added to the command below)
+    if self._recovery_label_key in strategy:
+      strategy_sources[self._recovery_label_key] = "recovery"
 
     # 3. Apply invariants (may modify files and strategy)
     pre_invariant_keys = set(strategy.keys())
@@ -1413,9 +1472,19 @@ class CommandBuilder:
       for key, value in strategy.items():
         if strategy_sources.get(key) != "recovery":
           continue
-        # Check if already in command (key or leaf name)
+        # Check if already in command: a setting whose name has the
+        # key's leaf in it.  The values and the file paths of the
+        # command are not looked at: a quoted path is one argument,
+        # and a setting's name is a PHIL path (words and dots).
         leaf = key.split(".")[-1] if "." in key else key
-        if key in command or leaf in command:
+        try:
+          arguments = shlex.split(command)
+        except ValueError:
+          arguments = command.split()
+        names = [argument.split("=", 1)[0] for argument in arguments
+                 if "=" in argument]
+        if any(leaf in name for name in names
+               if re.match(r"[\w.]+$", name)):
           continue
         # Append as key=value
         token = '%s=%s' % (key, value)
@@ -3349,8 +3418,9 @@ class CommandBuilder:
                  f"BUILD: Recovery label {param_name}={selected_label} "
                  f"overrides existing {strategy[param_name]}")
           strategy[param_name] = selected_label
-          self._one_label_after_lock(program, strategy, context,
-                                     [param_name])
+          self._recovery_label_key = param_name
+          self._one_label_after_recovery(program, strategy, context,
+                                         [param_name])
 
           self._log(context,
                f"BUILD: Applied data label for {program}: "
@@ -3365,8 +3435,12 @@ class CommandBuilder:
                      f"BUILD: Recovery flag {key}={value} "
                      f"overrides existing {strategy[key]}")
               strategy[key] = value
-            self._one_label_after_lock(program, strategy, context,
-                                       list(flags.keys()))
+            _label = (self._get_data_label_parameters().get(program)
+                      or {}).get("parameter")
+            if _label in flags:
+              self._recovery_label_key = _label
+            self._one_label_after_recovery(program, strategy, context,
+                                           list(flags.keys()))
 
             self._log(context,
                  f"BUILD: Applied recovery flags for "
@@ -3382,31 +3456,67 @@ class CommandBuilder:
 
     return strategy
 
-  def _one_label_after_lock(self, program, strategy, context, set_keys):
-    """In a build in which the locked R-free file, or the data written
-    with the model, replaced the data file: when a recovery has set one of the two label settings (obs_labels, or
-    the label parameter of the program) and not the other, remove the
-    other one if it was kept from before, with a warning, so that the two
-    cannot disagree.  Other builds are not changed.
+  def _inspection_in_use(self, context):
+    """Return the MTZ inspection that this build uses: the one made
+    of the file that replaced the data file
+    (_drop_labels_of_replaced_data), else the one in the context.
+    After a flagless or unverified file was replaced by one that
+    could not be read, the context's inspection, of the file first
+    selected, goes on being used, as before.
 
-    Args:
-      program: program name
-      strategy: strategy dict, changed in place
-      context: CommandContext (for the log)
-      set_keys: the strategy keys that the recovery has just set
+    Parameters
+    ----------
+    context : CommandContext
+
+    Returns
+    -------
+    dict or None
     """
-    if not getattr(self, "_data_replaced_by_lock", False):
-      return
+    if getattr(self, "_lock_inspection_in_use", False):
+      return self._lock_inspection
+    return getattr(context, "mtz_inspection", None)
+
+  def _one_label_after_recovery(self, program, strategy, context,
+                                set_keys):
+    """When a recovery has set one of the two label settings
+    (obs_labels, or the label parameter of the program) and not the
+    other, remove the other one if it was kept from before, with a
+    warning, so that the two cannot disagree.
+
+    This is done in a build in which the locked R-free file, or the
+    data written with the model, replaced the data file; and in any
+    build when the recovery's label selects one data array of the
+    file's inspection by its column names (a recovery's label for
+    experimental phases selects none, and the other setting stays).
+
+    Parameters
+    ----------
+    program : str
+      The program name.
+    strategy : dict
+      The strategy, changed in place.
+    context : CommandContext
+      For the log and the inspection.
+    set_keys : list of str
+      The strategy keys that the recovery has just set.
+    """
     name = (self._get_data_label_parameters().get(program)
             or {}).get("parameter")
     if not name or name == "obs_labels":
       return
+    replaced = getattr(self, "_data_replaced_by_lock", False)
     for new, old in ((name, "obs_labels"), ("obs_labels", name)):
       if new in set_keys and old not in set_keys and old in strategy:
+        # (no file was replaced: the inspection in use is the context's)
+        if not replaced and not _label_selects_one_array(
+            strategy[new], self._inspection_in_use(context),
+            columns=True):
+          continue
         self._log(context,
             "BUILD: WARNING - %s=%s not used: the recovery label %s=%s is "
-            "used for the data file that replaced the one selected"
-            % (old, strategy[old], new, strategy[new]))
+            "used for the data file%s"
+            % (old, strategy[old], new, strategy[new],
+               " that replaced the one selected" if replaced else ""))
         del strategy[old]
 
   def _drop_labels_of_replaced_data(self, program, strategy, context,
@@ -3471,11 +3581,6 @@ class CommandBuilder:
     # context goes on being used for the automatic fill, as before
     self._lock_inspection = inspection
     self._lock_inspection_in_use = bool(inspection) or drop_if_not_read
-    arrays = set()  # the label strings of the data arrays
-    for value in (inspection or {}).values():
-      if isinstance(value, list):
-        for labels in value:
-          arrays.add(str(labels))
     keys = ["obs_labels"]
     label_config = self._get_data_label_parameters().get(program)
     if label_config and label_config.get("parameter"):
@@ -3489,22 +3594,8 @@ class CommandBuilder:
       if key not in strategy:
         continue
       value = str(strategy[key]).strip().strip("'\"")
-      # kept: a label that selects one array of the locked file by the
-      # rule of iotbx.reflection_file_utils.label_table (scores: 0 not in
-      # the label string; 1 in it when case is not regarded; 2 in it as
-      # written; 3 also a column name).  The highest score must belong to
-      # one array; what fits two arrays alike selects none.
-      scores = []
-      for labels in arrays:
-        if not value or value.lower() not in labels.lower():
-          scores.append(0)
-        elif value not in labels:
-          scores.append(1)
-        elif value in labels.split(","):
-          scores.append(3)
-        else:
-          scores.append(2)
-      if scores and max(scores) > 0 and scores.count(max(scores)) == 1:
+      # kept: a label that selects one array of the locked file
+      if _label_selects_one_array(value, inspection):
         continue
       if not inspection and not drop_if_not_read:
         self._log(context,
@@ -3788,8 +3879,12 @@ class CommandBuilder:
       #
       # The injection fires only when ALL of:
       #   1. invariant declares auto_fill_obs_labels: true (YAML)
-      #   2. obs_labels NOT already in strategy (user/LLM didn't set it)
-      #   3. context.mtz_inspection populated with is_multi_array=True
+      #   2. obs_labels NOT already in strategy (user/LLM didn't set it),
+      #      and a recovery did not choose a data array with the label
+      #      parameter of the program (data_label_parameters in
+      #      recoverable_errors.yaml)
+      #   3. the inspection in use (_inspection_in_use) reports
+      #      is_multi_array=True
       #   4. the policy returns a non-None label string for this program
       #
       # All four gates must pass.  Single-array MTZs skip silently.
@@ -3806,16 +3901,23 @@ class CommandBuilder:
             from agent.mtz_inspector import (
               select_obs_labels_for, has_ambiguous_arrays,
             )
-          mtz_info = getattr(context, "mtz_inspection", None)
-          if getattr(self, "_lock_inspection_in_use", False):
-            # the data file is the locked R-free file or the data written
-            # with the model, not the one inspected
-            mtz_info = self._lock_inspection
-          if getattr(self, "_data_replaced_by_lock", False):
-            _label = (self._get_data_label_parameters().get(program)
-                      or {}).get("parameter")
-            if _label and _label in strategy:
-              mtz_info = None  # a label is set already: no second choice
+          mtz_info = self._inspection_in_use(context)
+          # No fill when the program's label parameter is set: by
+          # anyone in a build in which the data file was replaced, or
+          # (any build) by a recovery that chose one of the file's data
+          # arrays.  A recovery's label for experimental phases, which
+          # is none of them, does not stop the fill; nor does a label
+          # parameter set only by the LLM: some programs (phenix.phaser)
+          # leave that setting out of the command, and the fill is then
+          # the only label.
+          _label = (self._get_data_label_parameters().get(program)
+                    or {}).get("parameter")
+          if _label and _label in strategy and (
+              getattr(self, "_data_replaced_by_lock", False)
+              or (_label == self._recovery_label_key
+                  and _label_selects_one_array(
+                    strategy[_label], mtz_info, columns=True))):
+            mtz_info = None  # a label is set already: no second choice
           if has_ambiguous_arrays(mtz_info):
             labels = select_obs_labels_for(program, mtz_info)
             if labels:
