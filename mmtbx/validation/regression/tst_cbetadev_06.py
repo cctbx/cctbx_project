@@ -243,6 +243,25 @@ def exercise_gross_deviation_counted():
   assert v['phi_psi_correction_residues'] == 6
   assert v['phi_psi_correction_fit_residues'] == 5
 
+def exercise_bad_options():
+  # the program relies on the library to refuse these
+  h = get_hierarchy()
+  for kwds, text in [
+      (dict(apply_phi_psi_correction=True, phi_psi_correction_strength=-0.1),
+       'between 0 and 1'),
+      (dict(apply_phi_psi_correction=True, phi_psi_correction_strength=1.1),
+       'between 0 and 1'),
+      (dict(phi_psi_correction_strength=0.5),
+       'phi_psi_correction_strength requires apply_phi_psi_correction'),
+      (dict(phi_psi_correction_region='positive'),
+       'phi_psi_correction_region requires apply_phi_psi_correction')]:
+    try:
+      run_cbetadev(h, **kwds)
+    except Sorry as e:
+      assert text in str(e), (kwds, str(e))
+    else:
+      raise AssertionError('Sorry not raised for %s' % kwds)
+
 def exercise_format_summary():
   from libtbx import group_args
   def rec(**kw):
@@ -291,6 +310,18 @@ def exercise_program_option():
               args=[file_name, 'apply_phi_psi_correction=True',
                     'phi_psi_correction_strength=1'],
               logger=null_out())
+  # out of range: a Sorry, not a PHIL traceback
+  for strength in ['1.5', '-0.1']:
+    try:
+      run_program(program_class=cbetadev_program.Program,
+                  args=[file_name, 'apply_phi_psi_correction=True',
+                        'phi_psi_correction_strength=%s' % strength],
+                  logger=null_out())
+    except Sorry as e:
+      assert str(e) == ('phi_psi_correction_strength must be between 0 and '
+                        '1, not %s' % float(strength)), str(e)
+    else:
+      raise AssertionError('strength %s accepted' % strength)
 
 def run():
   exercise_strength_record()
@@ -305,6 +336,7 @@ def run():
   exercise_fitted_strength_applied()
   exercise_two_model_summary()
   exercise_gross_deviation_counted()
+  exercise_bad_options()
   exercise_format_summary()
   exercise_program_option()
   print('OK')

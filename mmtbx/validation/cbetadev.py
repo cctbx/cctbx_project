@@ -213,6 +213,17 @@ class cbetadev(validation):
     if phi_psi_correction_region not in ('all', 'positive'):
       raise Sorry('phi_psi_correction_region must be all or positive, not %s'
                   % phi_psi_correction_region)
+    if not apply_phi_psi_correction:
+      if phi_psi_correction_strength is not None:
+        raise Sorry('phi_psi_correction_strength requires '
+                    'apply_phi_psi_correction')
+      if phi_psi_correction_region != 'all':
+        raise Sorry('phi_psi_correction_region requires '
+                    'apply_phi_psi_correction')
+    if (phi_psi_correction_strength is not None and
+        not 0 <= phi_psi_correction_strength <= 1):
+      raise Sorry('phi_psi_correction_strength must be between 0 and 1, '
+                  'not %s' % phi_psi_correction_strength)
     self.phi_psi_correction_region = phi_psi_correction_region
     positive_only = (phi_psi_correction_region == 'positive')
     self._outlier_i_seqs = flex.size_t()
