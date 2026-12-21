@@ -104,7 +104,8 @@ _chem_mod_tor.new_period
 TSTASN add tst C CA CB CG 60.0 15.0 3
 """
 
-def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty):
+def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty,
+      peptide_link):
   """
   Process a model and list its restraints.
 
@@ -117,6 +118,8 @@ def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty):
   log : file-like or None
   resseq_to_empty : int or None
       The number of a residue whose atoms are removed from its atom group.
+  peptide_link : dict
+      Values for parameters of the peptide_link scope.
 
   Returns
   -------
@@ -124,6 +127,12 @@ def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty):
       The restraints, as geometry_restraints.manager.show_sorted() writes
       them.
   """
+  params = pdb_interpretation.master_params.extract()
+  # equal chains are both to be interpreted
+  params.use_ncs_to_build_restraints = False
+  for name, value in peptide_link.items():
+    assert hasattr(params.peptide_link, name)
+    setattr(params.peptide_link, name, value)
   mon_lib_srv = monomer_library.server.server()
   mon_lib_srv.process_cif_object(
     cif_object=iotbx.cif.reader(input_string=mod_cif_str).model())
@@ -137,6 +146,7 @@ def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty):
   processed = pdb_interpretation.process(
     mon_lib_srv=mon_lib_srv,
     ener_lib=monomer_library.server.ener_lib(),
+    params=params,
     pdb_hierarchy=hierarchy,
     crystal_symmetry=pdb_inp.crystal_symmetry(),
     keep_monomer_mappings=keep_monomer_mappings,
@@ -151,7 +161,7 @@ def process_and_show(keep_monomer_mappings, lines, log, resseq_to_empty):
   return geo_str.getvalue()
 
 def compare_with_all_proxies(lines=pdb_str, with_log=True,
-      resseq_to_empty=None):
+      resseq_to_empty=None, peptide_link={}, chain_id="A", only_in_a=[]):
   """
   Process a model with the skip of repeated proxies and without it, and
   compare the restraints and the log.
@@ -164,49 +174,77 @@ def compare_with_all_proxies(lines=pdb_str, with_log=True,
       False processes without a log.
   resseq_to_empty : int or None
       The number of a residue whose atoms are removed from its atom group.
+  peptide_link : dict
+      Values for parameters of the peptide_link scope.
+  chain_id : str
+      The chain that the returned lists are of.
+  only_in_a : list of int
+      The numbers of the residues that conformer B does not have.
 
   Returns
   -------
   own_proxies_in_b : list of int
       The numbers of the residues that built their own proxies in
       conformer B, with the skip.
+  links_in_b : list of int
+      The numbers of the residues that built their link to the previous
+      residue in conformer B, with the skip.
   geo_str : str
       The restraints.
   log_lines : list of str
       The log, without the lines that give a time.
   """
   own_angles = {}
+  link_angles = {}
   logs = {}
   geo_strs = {}
   constructor = pdb_interpretation.add_angle_proxies.__init__
   templates_type = pdb_interpretation.residue_proxy_templates
   add_or_record = templates_type.add_or_record
+  add_or_record_link = templates_type.add_or_record_link
+  def where(mm):
+    return (mm.pdb_residue.parent().parent().id, mm.conf_altloc,
+      mm.pdb_residue.resseq_as_int())
+  def in_conformer(calls, altloc):
+    return [resseq for chain,conformer,resseq in calls
+      if (chain, conformer) == (chain_id, altloc)]
   for keep_monomer_mappings in [False, True]:
     calls = []
+    link_calls = []
     def counting_constructor(self, **keyword_args):
       # the proxies of a residue itself have no second mapping
       if (keyword_args["m_j"] is None):
-        m_i = keyword_args["m_i"]
-        calls.append((m_i.conf_altloc, m_i.pdb_residue.resseq_as_int()))
+        calls.append(where(keyword_args["m_i"]))
+      else:
+        link_calls.append(where(keyword_args["m_j"]))
       constructor(self, **keyword_args)
     def counting_add_or_record(self, mm):
       # proxies taken from those of an earlier residue count as built
       result = add_or_record(self, mm)
       if (result is None):
-        calls.append((mm.conf_altloc, mm.pdb_residue.resseq_as_int()))
+        calls.append(where(mm))
+      return result
+    def counting_add_or_record_link(self, m_i, m_j):
+      # so do those taken from an earlier link
+      result = add_or_record_link(self, m_i=m_i, m_j=m_j)
+      if (result[0] is not None):
+        link_calls.append(where(m_j))
       return result
     log = None
     if (with_log): log = StringIO()
     pdb_interpretation.add_angle_proxies.__init__ = counting_constructor
     templates_type.add_or_record = counting_add_or_record
+    templates_type.add_or_record_link = counting_add_or_record_link
     try:
       geo_strs[keep_monomer_mappings] = process_and_show(
         keep_monomer_mappings=keep_monomer_mappings, lines=lines, log=log,
-        resseq_to_empty=resseq_to_empty)
+        resseq_to_empty=resseq_to_empty, peptide_link=peptide_link)
     finally:
       pdb_interpretation.add_angle_proxies.__init__ = constructor
       templates_type.add_or_record = add_or_record
+      templates_type.add_or_record_link = add_or_record_link
     own_angles[keep_monomer_mappings] = calls
+    link_angles[keep_monomer_mappings] = link_calls
     logs[keep_monomer_mappings] = []
     if (with_log):
       for line in log.getvalue().splitlines():
@@ -214,27 +252,31 @@ def compare_with_all_proxies(lines=pdb_str, with_log=True,
           logs[keep_monomer_mappings].append(line)
   assert not show_diff(geo_strs[False], geo_strs[True])
   assert not show_diff("\n".join(logs[False]), "\n".join(logs[True]))
-  residues_a = sorted(set(
-    [resseq for altloc,resseq in own_angles[True] if altloc == "A"]))
-  in_b = [resseq for altloc,resseq in own_angles[True] if altloc == "B"]
-  assert in_b == residues_a
+  residues_a = sorted(set(in_conformer(own_angles[True], "A")))
+  assert in_conformer(own_angles[True], "B") == [
+    resseq for resseq in residues_a if resseq not in only_in_a]
+  links_a = in_conformer(link_angles[True], "A")
+  assert len(links_a) > 0
   for keep_monomer_mappings in [False, True]:
-    assert [resseq for altloc,resseq in own_angles[keep_monomer_mappings]
-      if altloc == "A"] == residues_a
-  own_proxies_in_b = [
-    resseq for altloc,resseq in own_angles[False] if altloc == "B"]
-  return own_proxies_in_b, geo_strs[False], logs[False]
+    assert in_conformer(
+      own_angles[keep_monomer_mappings], "A") == residues_a
+    assert in_conformer(link_angles[keep_monomer_mappings], "A") == links_a
+  return (in_conformer(own_angles[False], "B"),
+    in_conformer(link_angles[False], "B"), geo_strs[False], logs[False])
 
 def exercise_conformers():
   """
   In the second conformer the residues without altloc atoms do not build
   their own proxies again, except TYR 7, which the constructor modifies
-  (OXT): its monomer is a copy. Restraints and log, with the counts that
-  the residues take over from the first conformer, are those of building
-  all proxies.
+  (OXT): its monomer is a copy. A link is not built again between two
+  residues that do not build their own. Restraints and log, with the
+  counts that the residues and links take over from the first conformer,
+  are those of building all proxies.
   """
-  own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies()
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies()
   assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [4, 5, 7]
   # 54 bonds per conformer, 5 of them with an altloc atom of GLN 4
   assert log_lines.count(
     "          bond proxies already assigned to first conformer: 49") == 1
@@ -246,6 +288,33 @@ def exercise_conformers():
                "          Unresolved non-hydrogen planarities: 4"]:
     assert log_lines.count(line) == 2, line
 
+def link_with_n_ca_c(link, value_angle, value_angle_esd):
+  """
+  A copy of a link with one more angle: N-CA-C of its first residue.
+
+  Parameters
+  ----------
+  link : object
+      A link of the monomer library.
+  value_angle, value_angle_esd : float
+
+  Returns
+  -------
+  object
+  """
+  angle = copy.copy(link.angle_list[0])
+  angle.atom_1_comp_id = 1
+  angle.atom_2_comp_id = 1
+  angle.atom_3_comp_id = 1
+  angle.atom_id_1 = "N"
+  angle.atom_id_2 = "CA"
+  angle.atom_id_3 = "C"
+  angle.value_angle = value_angle
+  angle.value_angle_esd = value_angle_esd
+  result = copy.copy(link)
+  result.angle_list = list(link.angle_list) + [angle]
+  return result
+
 def exercise_resolved_conflict():
   """
   After a registry has resolved a conflict, a proxy can meet another one
@@ -253,33 +322,26 @@ def exercise_resolved_conflict():
   conflict: the link GLN 5 - ASN 6 is given an N-CA-C angle of GLN 5,
   which replaces the residue's own and conflicts with it once more in
   the second conformer. Then for each registry, by starting its count of
-  resolved conflicts at 1.
+  resolved conflicts at 1. Every link is built again too.
   """
   all_residues = list(range(1, 15))
+  all_links = list(range(2, 8))
   get_lib_link = pdb_interpretation.get_lib_link
   def get_lib_link_with_angle(mon_lib_srv, m_i, m_j, **keyword_args):
     result = get_lib_link(
       mon_lib_srv=mon_lib_srv, m_i=m_i, m_j=m_j, **keyword_args)
     if (    m_j.pdb_residue.resseq_as_int() == 6
         and not keyword_args.get("include_peptide_plane", False)):
-      angle = copy.copy(result.angle_list[0])
-      angle.atom_1_comp_id = 1
-      angle.atom_2_comp_id = 1
-      angle.atom_3_comp_id = 1
-      angle.atom_id_1 = "N"
-      angle.atom_id_2 = "CA"
-      angle.atom_id_3 = "C"
-      angle.value_angle = 100.
-      angle.value_angle_esd = 3.
-      result = copy.copy(result)
-      result.angle_list = list(result.angle_list) + [angle]
+      result = link_with_n_ca_c(result, 100., 3.)
     return result
   pdb_interpretation.get_lib_link = get_lib_link_with_angle
   try:
-    own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies()
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies()
   finally:
     pdb_interpretation.get_lib_link = get_lib_link
   assert own_proxies_in_b == all_residues
+  assert links_in_b == all_links
   assert log_lines.count(
     "  Number of resolved angle restraint conflicts: 2") == 1
   registries_type = pdb_interpretation.geometry_restraints_proxy_registries
@@ -291,8 +353,10 @@ def exercise_resolved_conflict():
         registries_constructor(self, **keyword_args)
         getattr(self, name).n_resolved_conflicts = 1
       registries_type.__init__ = registries_with_conflict
-      own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies()
+      own_proxies_in_b, links_in_b, geo_str, log_lines = \
+        compare_with_all_proxies()
       assert own_proxies_in_b == all_residues, name
+      assert links_in_b == all_links, name
   finally:
     registries_type.__init__ = registries_constructor
 
@@ -301,6 +365,7 @@ def exercise_link_with_modification():
   A link to the previous residue can modify a mapping (the glycosidic
   links of the monomer library do). Here the link GLN 5 - ASN 6 is given,
   in the second conformer, a modification that adds a torsion to ASN 6.
+  The link is another object than in the first conformer and is built;
   ASN 6 then builds its own proxies there, and the torsion is new.
   """
   get_lib_link = pdb_interpretation.get_lib_link
@@ -314,14 +379,17 @@ def exercise_link_with_modification():
       result.chem_link = copy.copy(result.chem_link)
       result.chem_link.mod_id_2 = "TSTASN"
     return result
-  own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies()
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies()
   n_dihedrals = geo_str.count("\ndihedral pdb=")
   pdb_interpretation.get_lib_link = get_lib_link_with_modification
   try:
-    own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies()
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies()
   finally:
     pdb_interpretation.get_lib_link = get_lib_link
   assert own_proxies_in_b == [4, 6, 7]
+  assert links_in_b == [4, 5, 6, 7]
   assert geo_str.count("\ndihedral pdb=") == n_dihedrals + 1
 
 def exercise_library_change_between_conformers():
@@ -329,8 +397,8 @@ def exercise_library_change_between_conformers():
   A monomer library file can be read between two conformers and change
   how atom names are understood. Here ND2 of ASN 2 is named XD2, and XD2
   becomes a synonym of ND2 when the second conformer starts: ASN 2 has
-  another expected atom there, builds its own proxies, and gets the
-  angles with that atom.
+  another expected atom there, builds its own proxies and its links,
+  and gets the angles with that atom.
   """
   lines = pdb_str.replace(" ND2 ASN A   2 ", " XD2 ASN A   2 ")
   assert lines != pdb_str
@@ -343,24 +411,199 @@ def exercise_library_change_between_conformers():
   pdb_interpretation.monomer_mapping.__init__ \
     = constructor_after_a_library_change
   try:
-    own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies(
-      lines=lines)
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies(lines=lines)
   finally:
     pdb_interpretation.monomer_mapping.__init__ = mapping_constructor
   assert own_proxies_in_b == [2, 4, 7]
+  assert links_in_b == [2, 3, 4, 5, 7]
   assert geo_str.count('pdb=" XD2 ASN A   2 "') > 0
 
 def exercise_residue_without_atoms():
   """
   An atom group whose atoms were all removed gives a residue without
   atoms, which has a mapping but no first atom to find it by. It is
-  processed as before (without a log: the log of such a model raises).
+  processed as before, and so are the links to it and from it (without
+  a log: the log of such a model raises).
   """
-  own_proxies_in_b, geo_str, log_lines = compare_with_all_proxies(
-    with_log=False, resseq_to_empty=5)
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(with_log=False, resseq_to_empty=5)
   assert own_proxies_in_b == [4, 5, 7]
+  assert links_in_b == [4, 5, 6, 7]
   assert geo_str.count('GLN A   5 "') == 0
   assert geo_str.count('GLN A   4 "') > 0
+
+def without(text):
+  """
+  The model without some of its atoms.
+
+  Parameters
+  ----------
+  text : str
+      What the lines of these atoms have, as in a PDB file.
+
+  Returns
+  -------
+  str
+      The model in PDB format.
+  """
+  return "".join([line for line in pdb_str.splitlines(True)
+    if line.find(text) < 0])
+
+def exercise_link_counts():
+  """
+  A link that is not built again in the second conformer is counted
+  there as in the first: the links to ASN 2, ASN 3 and ASN 6. Here with
+  an atom of the link to ASN 3 missing, and with peptide planes.
+  """
+  for lines,peptide_link,counts in [
+        (without(" C   ASN A   2 "), {},
+          ["Unresolved chain links: 1",
+           "Unresolved chain link angles: 3",
+           "Unresolved chain link dihedrals: 4",
+           "bond proxies already assigned to first conformer: 46"]),
+        (pdb_str, dict(apply_peptide_plane=True),
+          ["Link IDs: {'TRANS': 6, 'peptide plane': 6, None: 7}"])]:
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies(lines=lines, peptide_link=peptide_link)
+    assert own_proxies_in_b == [4, 7]
+    assert links_in_b == [4, 5, 7]
+    for line in counts:
+      n = 2
+      if (line.startswith("bond proxies")): n = 1
+      assert log_lines.count("          " + line) == n, line
+
+def exercise_link_without_template():
+  """
+  A link with a bond too long and a cis peptide leave no proxies for
+  like links, and are built again in the second conformer. Here without
+  ASN 2, so that GLY 1 and ASN 3 are too far apart, and with every
+  peptide taken as cis.
+  """
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(lines=without(" ASN A   2 "))
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [3, 4, 5, 7]
+  assert log_lines.count("          Chain breaks: 1") == 2
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(peptide_link=dict(cis_threshold=179.9))
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [2, 3, 4, 5, 6, 7]
+  assert log_lines.count("          Link IDs: {'CIS': 6, None: 7}") == 2
+
+def two_chains(gap_before=None):
+  """
+  The model with a second chain B that is a copy of chain A, 40 A away.
+
+  Parameters
+  ----------
+  gap_before : int or None
+      The number of the residue of chain B from which on the chain is 10 A
+      further away.
+
+  Returns
+  -------
+  str
+      The model in PDB format.
+  """
+  lines = pdb_str.splitlines()
+  result = lines[:1]
+  for chain_id in "AB":
+    for line in lines[1:]:
+      z = float(line[46:54])
+      if (chain_id == "B"):
+        z += 40
+        if (gap_before is not None and int(line[22:26]) >= gap_before):
+          z += 10
+      result.append("%s%s%s%8.3f%s" % (
+        line[:21], chain_id, line[22:46], z, line[54:]))
+    result.append("TER")
+  return "\n".join(result)
+
+def exercise_link_of_second_chain():
+  """
+  In the first conformer of a second chain, a copy, the links take their
+  proxies from those of the first chain. The second conformer does not
+  build them again between residues that do not build their own. With a
+  gap between ASN 2 and ASN 3, that link does not take the proxies of the
+  first chain, and is built in both conformers.
+  """
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(lines=two_chains(), chain_id="B")
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [4, 5, 7]
+  assert log_lines.count(
+    "          bond proxies already assigned to first conformer: 49") == 2
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(lines=two_chains(gap_before=3), chain_id="B")
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [3, 4, 5, 7]
+  assert log_lines.count("          Chain breaks: 1") == 2
+
+def exercise_other_previous_residue():
+  """
+  With ASN 2 in the first conformer only, ASN 3 follows GLY 1 in the
+  second. Both are as in the first conformer, but their link is not one
+  of the first conformer: it is built, with a bond too long.
+  """
+  own_proxies_in_b, links_in_b, geo_str, log_lines = \
+    compare_with_all_proxies(
+      lines=pdb_str.replace(" ASN A   2 ", "AASN A   2 "), only_in_a=[2])
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [3, 4, 5, 7]
+  assert log_lines.count("          Chain breaks: 1") == 1
+
+def exercise_other_monomer_object():
+  """
+  A residue whose mapping has another monomer object in the second
+  conformer than in the first, here a copy for ASN 3, builds its own
+  proxies and its link to ASN 2 (the link of GLN 4 to it is built in
+  any case).
+  """
+  mapping_constructor = pdb_interpretation.monomer_mapping.__init__
+  def constructor_with_a_copy(self, **keyword_args):
+    mapping_constructor(self, **keyword_args)
+    if (    not keyword_args["is_first_conformer_in_chain"]
+        and keyword_args["pdb_residue"].resseq_as_int() == 3):
+      self.monomer = copy.copy(self.monomer)
+  pdb_interpretation.monomer_mapping.__init__ = constructor_with_a_copy
+  try:
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies()
+  finally:
+    pdb_interpretation.monomer_mapping.__init__ = mapping_constructor
+  assert own_proxies_in_b == [3, 4, 7]
+  assert links_in_b == [3, 4, 5, 7]
+
+def exercise_link_proxy_present():
+  """
+  A link is built again if one of its proxies was not new in the first
+  conformer. Here the link GLN 5 - ASN 6 has the N-CA-C angle of GLN 5
+  with the values of the residue's own.
+  """
+  get_lib_link = pdb_interpretation.get_lib_link
+  links = {}
+  def get_lib_link_with_angle(mon_lib_srv, m_i, m_j, **keyword_args):
+    result = get_lib_link(
+      mon_lib_srv=mon_lib_srv, m_i=m_i, m_j=m_j, **keyword_args)
+    if (   m_j.pdb_residue.resseq_as_int() != 6
+        or keyword_args.get("include_peptide_plane", False)):
+      return result
+    if (result not in links):
+      own = [a for a in m_i.monomer.angle_list
+        if (a.atom_id_1, a.atom_id_2, a.atom_id_3) == ("N", "CA", "C")]
+      assert len(own) == 1
+      links[result] = link_with_n_ca_c(
+        result, own[0].value_angle, own[0].value_angle_esd)
+    return links[result]
+  pdb_interpretation.get_lib_link = get_lib_link_with_angle
+  try:
+    own_proxies_in_b, links_in_b, geo_str, log_lines = \
+      compare_with_all_proxies()
+  finally:
+    pdb_interpretation.get_lib_link = get_lib_link
+  assert own_proxies_in_b == [4, 7]
+  assert links_in_b == [4, 5, 6, 7]
 
 def run():
   exercise_conformers()
@@ -368,6 +611,12 @@ def run():
   exercise_link_with_modification()
   exercise_library_change_between_conformers()
   exercise_residue_without_atoms()
+  exercise_link_counts()
+  exercise_link_without_template()
+  exercise_link_of_second_chain()
+  exercise_other_previous_residue()
+  exercise_other_monomer_object()
+  exercise_link_proxy_present()
   print("OK")
 
 if (__name__ == "__main__"):
