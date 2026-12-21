@@ -246,6 +246,7 @@ class cbetadev(validation):
     self.phi_psi_correction = None
     if apply_phi_psi_correction:
       self.phi_psi_correction = {}
+    multi_model = (pdb_hierarchy.models_size() > 1)
     for model in pdb_hierarchy.models():
       if model.id not in self.n_total_by_model:
         self.n_total_by_model[model.id] = 0
@@ -361,6 +362,9 @@ class cbetadev(validation):
           conformer_id = r.rg.id_str()
           if altchar.strip():
             conformer_id = '%s %s' % (conformer_id.rstrip(), altchar)
+          if multi_model:
+            conformer_id = 'model %s %s' % (model.id.strip(),
+                                            conformer_id.strip())
           if start and not finish:
             outliers_removed.append([conformer_id, r.phi_psi])
           elif not start and finish:
@@ -421,7 +425,6 @@ class cbetadev(validation):
          self.n_outliers,
          total_residues,
         ), file=out)
-      multi_model = (len(self.phi_psi_correction) > 1)
       for model_id, s in self.phi_psi_correction.items():
         model_label = ''
         if multi_model: model_label = ' model "%s"' % model_id.strip()

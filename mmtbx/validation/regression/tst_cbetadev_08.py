@@ -89,9 +89,30 @@ def exercise_both_conformers_new():
   text = out.getvalue()
   assert 'New outliers     :     2   A  12 A, A  12 B' in text, text
 
+def exercise_two_models():
+  # the same residue in two models is told apart by its model id
+  lines = []
+  for i, cb_lines in enumerate([cb_removed, cb_new]):
+    model = [l for l in (pdb_template % cb_lines).splitlines()
+             if l.strip() and l != 'END']
+    lines += ['MODEL     %4d' % (i+1)] + model + ['ENDMDL']
+  h = iotbx.pdb.input(source_info=None, lines=lines).construct_hierarchy()
+  out = io.StringIO()
+  c = cbetadev.cbetadev(h, out=out, quiet=False,
+                        apply_phi_psi_correction=True,
+                        phi_psi_correction_strength=1.)
+  assert [x[0] for x in c.outliers_removed] == [
+    'model 1 A  12 A', 'model 1 A  12 B'], c.outliers_removed
+  assert [x[0] for x in c.new_outliers] == [
+    'model 2 A  12 A', 'model 2 A  12 B'], c.new_outliers
+  text = out.getvalue()
+  assert ('Outliers removed :     2   model 1 A  12 A, model 1 A  12 B'
+          in text), text
+
 def run():
   exercise_both_conformers_removed()
   exercise_both_conformers_new()
+  exercise_two_models()
   print('OK')
 
 if __name__ == '__main__':
