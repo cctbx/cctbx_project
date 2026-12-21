@@ -58,19 +58,54 @@ def test_load_decision_config():
 
 
 def test_extract_workflow_states():
-    """Test extracting workflow states from code."""
+    """The workflow states are the steps of knowledge/workflows.yaml."""
     print("Test: extract_workflow_states")
 
-    from agent.docs_tools import extract_workflow_states
+    from agent import docs_tools, generate_logic_doc
 
-    states = extract_workflow_states()
+    for module in (docs_tools, generate_logic_doc):
+        tag = module.__name__
+        states = module.extract_workflow_states()
+        assert isinstance(states, list), "%s: got %r" % (tag, type(states))
+        by_name = {}
+        for s in states:
+            assert sorted(s.keys()) == [
+                "name", "reason", "type", "valid_programs"], (
+                "%s: keys %r" % (tag, sorted(s.keys())))
+            by_name[(s["type"], s["name"])] = s
+        types = sorted(set([s["type"] for s in states]))
+        assert types == ["cryoem", "xray"], "%s: types %r" % (tag, types)
 
-    assert states is not None, "Should return states list"
-    assert isinstance(states, list), "Should return list"
+        # a step with a plain program name
+        s = by_name.get(("xray", "analyze"))
+        assert s is not None, "%s: no xray analyze in %r" % (
+            tag, sorted(by_name.keys()))
+        assert s["valid_programs"] == ["phenix.xtriage"], (
+            "%s: xray analyze programs %r" % (tag, s["valid_programs"]))
+        assert s["reason"].startswith("Analyze data quality"), (
+            "%s: xray analyze reason %r" % (tag, s["reason"]))
+        # a step with programs given as entries with conditions
+        s = by_name.get(("xray", "obtain_model"))
+        assert s is not None, "%s: no xray obtain_model" % tag
+        for prog in ("phenix.predict_and_build", "phenix.phaser"):
+            assert prog in s["valid_programs"], (
+                "%s: %s not in obtain_model programs %r" % (
+                    tag, prog, s["valid_programs"]))
+        s = by_name.get(("cryoem", "analyze"))
+        assert s is not None, "%s: no cryoem analyze" % tag
+        assert "phenix.mtriage" in s["valid_programs"], (
+            "%s: cryoem analyze programs %r" % (tag, s["valid_programs"]))
+        # a step without programs
+        s = by_name.get(("xray", "complete"))
+        assert s is not None, "%s: no xray complete" % tag
+        assert s["valid_programs"] == [], (
+            "%s: xray complete programs %r" % (tag, s["valid_programs"]))
 
-    # States may be empty if the regex doesn't match the current code structure
-    # This is expected behavior - the function tries its best
-    print(f"  Found {len(states)} workflow states")
+        # the states reach the generated document
+        doc = module.generate_markdown({}, states, [], {}, [])
+        for row in ("| analyze | phenix.xtriage | Analyze data quality",
+                    "| analyze | phenix.mtriage, phenix.map_symmetry | "):
+            assert row in doc, "%s: %r not in the document" % (tag, row)
 
     print("  PASSED")
 

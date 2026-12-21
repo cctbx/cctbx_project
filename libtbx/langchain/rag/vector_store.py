@@ -59,7 +59,8 @@ def create_and_persist_db(
     add_batch_size: int = 200,
     pause_between_batches: float = 2.0,
     max_attempts: int = 6,
-    max_backoff: float = 60.0
+    max_backoff: float = 60.0,
+    close_client: bool = False
 ):
     """
     Build a Chroma vector store with batching to avoid SQLite limits and API rate limits.
@@ -72,10 +73,17 @@ def create_and_persist_db(
         pause_between_batches: Seconds to wait between batches
         max_attempts: Maximum retry attempts per batch
         max_backoff: Maximum backoff time in seconds
+        close_client: Close the database client also when a vector store
+            is returned (for callers that do not use the store), so that
+            this process lets go of the files of the database
 
     Returns:
-        Chroma vector store, or None if creation failed.  (The return-type
-        annotation is omitted so that this module can be imported in
+        Chroma vector store, or None if creation failed.  When None is
+        returned or an exception is raised, the database client made
+        here is closed first, if it has close().  A returned store has
+        its client open unless close_client is true; with a closed
+        client, open the stored database again to query it.  (The
+        return-type annotation is omitted so that this module can be imported in
         environments where chromadb / langchain_chroma is unavailable —
         see docs/DEVELOPER_GUIDE.md "Optional dependency handling".)
 
@@ -106,8 +114,30 @@ def create_and_persist_db(
             unique_docs.append(d)
 
     client = chromadb_mod.PersistentClient(path=db_dir)
+    vectorstore = None
+    try:
+        vectorstore = _add_docs_to_new_store(
+            Chroma, client, embeddings, unique_docs, db_dir, add_batch_size,
+            pause_between_batches, max_attempts, max_backoff)
+        return vectorstore
+    finally:
+        # Release the files of the database that this process has open
+        # (chromadb clients without close() are left as they are).
+        close = getattr(client, "close", None)
+        if (vectorstore is None or close_client) and close is not None:
+            close()
 
-    vectorstore = Chroma(
+
+def _add_docs_to_new_store(
+    chroma_class, client, embeddings, unique_docs, db_dir, add_batch_size,
+    pause_between_batches, max_attempts, max_backoff
+):
+    """Make the vector store on client and add unique_docs in batches.
+
+    Returns the vector store, or None if the provider refused (API key
+    not allowed from this server, or quota exceeded).
+    """
+    vectorstore = chroma_class(
         client=client,
         collection_name="docs",
         embedding_function=embeddings,

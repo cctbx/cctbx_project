@@ -164,6 +164,35 @@ def test_shared_imports_are_guarded():
         for u in unguarded: print("    WARNING: %s" % u)
     print("  PASS (warning-only for now)")
 
+def test_log_extraction_imports_as_package_and_by_bare_name():
+    """log_extraction imports as libtbx.langchain.log_extraction (without
+    libtbx/langchain on sys.path) and as log_extraction (with it)."""
+    from libtbx import easy_run
+    # the package import, in a new process: folders from which the bare name
+    # log_extraction can be imported (the current folder, PYTHONPATH) are
+    # taken off sys.path and the top folder of this source tree is added
+    top = os.path.dirname(os.path.dirname(_PROJECT_ROOT))
+    code = ("import os, sys; "
+            "sys.path[:] = [p for p in sys.path if not os.path.isdir("
+            "os.path.join(p or os.getcwd(), 'log_extraction'))]; "
+            "sys.path.insert(0, sys.argv[1]); "
+            "import libtbx.langchain.log_extraction as m; "
+            "print('IMPORTED', m.__file__, m.scan.__name__)")
+    result = easy_run.fully_buffered([sys.executable, "-c", code, top])
+    expected = "IMPORTED %s scan" % os.path.join(
+        _PROJECT_ROOT, "log_extraction", "__init__.py")
+    assert_true(result.return_code == 0 and expected in result.stdout_lines,
+                "import libtbx.langchain.log_extraction: return code %s, "
+                "stdout %r, stderr %r" % (result.return_code,
+                    result.stdout_lines, result.stderr_lines[-2:]))
+    # the bare name, in this process (libtbx/langchain is on sys.path)
+    import log_extraction
+    structure = log_extraction.scan(
+        "phenix.refine\nFinal R-work = 0.20, R-free = 0.25\n")
+    assert_true(isinstance(structure, log_extraction.LogStructure),
+                "log_extraction.scan returned %r" % type(structure))
+    print("  PASSED: log_extraction imports both ways")
+
 def run_all_tests():
     run_tests_with_fail_fast()
 

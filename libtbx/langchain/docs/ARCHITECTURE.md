@@ -1808,8 +1808,6 @@ under the 3500-char limit.
 | ID | What | Priority |
 |----|------|----------|
 | F4 | Real-structure test suite (10-20 structures) | 1 — Highest |
-| F1 | Ligand RSCC computation (stub in place) | 2 |
-| F2 | Difference density peak search (stub in place) | 3 |
 | F3 | Filename → metadata file selection migration | 4 |
 | F5 | KB tag derivation tuning after test suite | 5 |
 | F6 | Persist validation reports in session state | Optional |
@@ -3126,7 +3124,8 @@ also drives telemetry, audit every downstream consumer of
 that variable to verify the source-change doesn't
 invalidate the telemetry's comparison semantics.
 
-K_H7's `test_telemetry_independence_from_extracted_files`
+`check_telemetry_independence` in phenix_regression
+(`ai_tools/tst_advice_file_scan_source_pins.py`)
 pins this property at the source level — a future refactor
 that accidentally reverts to reusing `extracted_files` is
 caught immediately.

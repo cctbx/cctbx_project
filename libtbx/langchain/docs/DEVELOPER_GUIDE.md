@@ -505,7 +505,7 @@ PERCEIVE and PLAN. It is controlled by
   `validation_inspector.py`: Ramachandran, rotamer
   outliers, clashscore, bonds/angles, model contents
   (chains, ligands, waters, ions), difference peaks
-  (F2 with KD-tree), ligand RSCC (F1 with Z-score).
+  (with `mmtbx.find_peaks`), ligand RSCC (with Z-score).
 
 - **Expert knowledge base**: 56 entries in
   `expert_knowledge_base_v2.yaml`, matched by
@@ -2798,7 +2798,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
-| `tst_error_analyzer.py` | 43 | Error recovery system |
+| `tst_error_analyzer.py` | 55 | Error recovery system |
 | `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
@@ -2835,7 +2835,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_utils.py` | 2 | Assert helpers |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
 | `tst_audit_fixes.py` | 230 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
-| `tst_hardcoded_cleanup.py` | 36 | Hardcoded categorizer cleanup tests |
+| `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**
 
@@ -3921,7 +3921,7 @@ Frozen fixture tests against real old-client payloads:
 | `client_v1/cryoem_initial.json` | v1 | 4 (missing 9) | Cryo-EM first cycle with half-maps |
 | `client_v3/xray_ligandfit.json` | v3 | 13 (complete) | Same X-ray scenario, full fields |
 
-### `tests/tst_shared_code_imports.py` — 4 tests
+### `tests/tst_shared_code_imports.py` — 5 tests
 
 Import safety for shared `agent/` modules:
 
@@ -3931,6 +3931,7 @@ Import safety for shared `agent/` modules:
 | `test_agent_imports_reference_known_modules` | Import of `agent.X` where X doesn't exist in PHENIX |
 | `test_server_only_has_llm_imports` | Sanity check: `graph_nodes.py` should have LLM imports |
 | `test_shared_imports_are_guarded` | Top-level unguarded intra-agent imports (warning-level) |
+| `test_log_extraction_imports_as_package_and_by_bare_name` | `log_extraction` fails to import as `libtbx.langchain.log_extraction` |
 
 ### Running All Tests
 
@@ -3938,7 +3939,7 @@ Import safety for shared `agent/` modules:
 cd /path/to/agent_debug
 PYTHONPATH=. python tests/tst_contract_compliance.py      # 10 tests
 PYTHONPATH=. python tests/tst_old_client_compat.py        # 6 tests
-PYTHONPATH=. python tests/tst_shared_code_imports.py      # 4 tests
+PYTHONPATH=. python tests/tst_shared_code_imports.py      # 5 tests
 PYTHONPATH=. python tests/tst_audit_fixes.py              # 31 tests (pre-existing)
 ```
 
@@ -3985,7 +3986,7 @@ The protocol version system provides a deprecation lifecycle:
 
 - [ ] `tst_contract_compliance.py` passes (10 tests)
 - [ ] `tst_old_client_compat.py` passes (6 tests)
-- [ ] `tst_shared_code_imports.py` passes (4 tests)
+- [ ] `tst_shared_code_imports.py` passes (5 tests)
 - [ ] `tst_audit_fixes.py` passes (31 tests)
 - [ ] Manual test: one cycle with current PHENIX client against new server
 
@@ -4015,7 +4016,7 @@ The protocol version system provides a deprecation lifecycle:
 | `programs/ai_agent.py` | Client: sends `client_protocol_version`, handles `warnings` |
 | `tests/tst_contract_compliance.py` | 10 static analysis + contract tests |
 | `tests/tst_old_client_compat.py` | 6 frozen fixture tests |
-| `tests/tst_shared_code_imports.py` | 4 import safety tests |
+| `tests/tst_shared_code_imports.py` | 5 import safety tests |
 | `tests/tst_utils.py` | Test infrastructure (assert helpers, test runner) |
 | `tests/fixtures/client_v1/` | 2 frozen old-client payloads |
 | `tests/fixtures/client_v3/` | 1 frozen current-client payload |
