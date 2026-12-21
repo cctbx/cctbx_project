@@ -692,7 +692,10 @@ class manager(Base_geometry):
 
     if isinstance(selection, flex.size_t):
       isel = selection
-      bsel = flex.bool(n_atoms_in_target_model, isel)
+      # every selected atom is an atom of the target model
+      assert n_atoms_in_target_model >= 0, n_atoms_in_target_model
+      assert isel.size() == 0 or flex.max(isel) < n_atoms_in_target_model, (
+        flex.max(isel), n_atoms_in_target_model)
       sites_cart=pdb_hierarchy.atoms().extract_xyz()
       assert not reference_is_average_alt_confs
     else:
@@ -712,10 +715,20 @@ class manager(Base_geometry):
       # print >> self.log, "*** Restraining %d atoms to initial coordinates ***" % \
       #     new_selection.size()
       isel = new_selection.iselection()
-    if exclude_outliers:
+    if exclude_outliers and pdb_hierarchy is not None:
+      # Atom k of pdb_hierarchy is the reference of atom isel[k]; its i_seq
+      # can be that of a larger hierarchy, so number the atoms of a copy.
+      ref_hierarchy = pdb_hierarchy.deep_copy()
+      ref_hierarchy.atoms().reset_i_seq()
+      keep = exclude_outliers_from_reference_restraints_selection(
+          pdb_hierarchy=ref_hierarchy,
+          restraints_selection=flex.bool(sites_cart.size(), True))
+      isel = isel.select(keep)
+      sites_cart = sites_cart.select(keep)
+    elif exclude_outliers:
       new_selection = exclude_outliers_from_reference_restraints_selection(
-          pdb_hierarchy=pdb_hierarchy if pdb_hierarchy is not None else all_chain_proxies.pdb_hierarchy,
-          restraints_selection=new_selection if all_chain_proxies is not None else bsel)
+          pdb_hierarchy=all_chain_proxies.pdb_hierarchy,
+          restraints_selection=new_selection)
       isel = new_selection.iselection()
     if reference_is_average_alt_confs:
       isel = asel
