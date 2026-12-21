@@ -207,6 +207,23 @@ def exercise_two_model_summary():
   assert js['   2']['phi_psi_correction_check_failed'] is True
   assert js['   2']['phi_psi_correction_applied_strength'] == 0.
 
+def exercise_gross_deviation_counted():
+  # a CB 2.5 A off is corrected but not fitted, and both counts say so
+  h = get_hierarchy()
+  for atom in h.atoms():
+    if atom.name == ' CB ' and atom.parent().parent().resseq == '  13':
+      x, y, z = atom.xyz
+      atom.xyz = (x + 2.5, y, z)
+  out = io.StringIO()
+  c = run_cbetadev(h, out=out, quiet=False, apply_phi_psi_correction=True)
+  s = only_strength(c)
+  assert (s.n, s.n_fit) == (6, 5), (s.n, s.n_fit)
+  assert '(6 residues, 1 of 2 Angstrom or more not in the fit)' in \
+    out.getvalue(), out.getvalue()
+  (v,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert v['phi_psi_correction_residues'] == 6
+  assert v['phi_psi_correction_fit_residues'] == 5
+
 def exercise_bad_options():
   # the library refuses what the program refuses
   h = get_hierarchy()
@@ -298,6 +315,7 @@ def run():
   exercise_cb_on_ideal_site()
   exercise_fitted_strength_applied()
   exercise_two_model_summary()
+  exercise_gross_deviation_counted()
   exercise_bad_options()
   exercise_format_summary()
   exercise_program_option()
