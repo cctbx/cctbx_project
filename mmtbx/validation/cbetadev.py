@@ -75,8 +75,22 @@ def classify_ca_chirality(resname, chiral_volume):
   return None
 
 def get_phi_psi_next_dict(pdb_hierarchy):
-  """{id_str: (phi_psi, next_resname)}; the next residue picks the pre-PRO
-  correction tables."""
+  """Collect phi/psi and the next residue name for each protein residue.
+
+  Modified and D-amino acids are included so their neighbours get phi/psi.
+  A residue without altlocs next to a split one takes the first conformer.
+
+  Parameters
+  ----------
+  pdb_hierarchy : iotbx.pdb.hierarchy.root
+    Model to analyse.
+
+  Returns
+  -------
+  dict
+    {'|<residue id_str>:<altloc or blank>|': (phi_psi, next_resname)}; the
+    next residue name picks the pre-PRO correction tables.
+  """
   rc = {}
   # include modified and D-amino acids so their neighbours get phi/psi;
   # modified residues are only corrected themselves with
@@ -714,8 +728,20 @@ class calculate_ideal_and_deviation(object):
         self.ideal = betaxyz.elems
 
 def format_correction_summary(model_label, s):
-  """Summary lines for one model's phi/psi correction strength s, from
-  cbd_utils.choose_strength."""
+  """Format the phi/psi correction strength of one model for the summary.
+
+  Parameters
+  ----------
+  model_label : str
+    Text after "Correction strength", such as ' model "2"', or ''.
+  s : libtbx.group_args
+    Strength record from cbd_utils.choose_strength.
+
+  Returns
+  -------
+  list of str
+    The strength line, then any warning or not-applied lines.
+  """
   head = '  Correction strength%s : ' % model_label
   if not s.n:
     return [head + 'no residues with a correction']

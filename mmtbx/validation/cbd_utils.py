@@ -44,8 +44,23 @@ def get_table_resname(resname, use_parent_for_modified_residues=False):
   return get_aa_parent(resname)
 
 def get_correction_table(table_resname, next_resname):
-  """The table for a residue: PRO whatever follows, otherwise VAL/THR/ILE or
-  the others, each split by whether the next residue is PRO."""
+  """Choose the mean deviation table for a residue.
+
+  PRO has one table whatever follows; other residues use the VAL/THR/ILE or
+  the others table, each split by whether the next residue is PRO.
+
+  Parameters
+  ----------
+  table_resname : str
+    Residue name from get_table_resname.
+  next_resname : str or None
+    Name of the following residue.
+
+  Returns
+  -------
+  dict
+    {(phi, psi): (r in Angstrom, t in radians)} for 10 degree bins.
+  """
   if table_resname == 'PRO': return tables['PRO']
   if table_resname in ['VAL', 'THR', 'ILE']: name = 'VAL_THR_ILE'
   else: name = 'others'
@@ -56,9 +71,26 @@ def get_correction_vector(resname,
                           next_resname,
                           phi_psi,
                           use_parent_for_modified_residues=False):
-  """Mean deviation vector (x, y) in Angstrom for the residue's (phi, psi)
-  bin, in the (deviation, dihedral_NABB) polar plane, or None if the residue
-  isn't corrected or its bin has no entry."""
+  """Look up the mean C-beta deviation for a residue's (phi, psi) bin.
+
+  Parameters
+  ----------
+  resname : str
+    Residue name.
+  next_resname : str or None
+    Name of the following residue, which selects the pre-PRO tables.
+  phi_psi : tuple of float
+    (phi, psi) in degrees.
+  use_parent_for_modified_residues : bool
+    Use the parent amino acid's table for a modified residue.
+
+  Returns
+  -------
+  tuple of float or None
+    Mean deviation (x, y) in Angstrom in the (deviation, dihedral_NABB)
+    polar plane, or None if the residue isn't corrected or its bin has no
+    entry.
+  """
   resname = get_table_resname(resname,
     use_parent_for_modified_residues=use_parent_for_modified_residues)
   if resname is None: return None
@@ -81,12 +113,40 @@ positive_phi_bins = (0, 150)
 positive_prior_weight = 10
 
 def in_positive_phi_region(phi):
-  """True if phi falls in a table bin of the positive phi region."""
+  """Test whether phi falls in a table bin of the positive phi region.
+
+  Parameters
+  ----------
+  phi : float
+    Phi in degrees.
+
+  Returns
+  -------
+  bool
+    True for the bins from positive_phi_bins[0] to positive_phi_bins[1].
+  """
   return positive_phi_bins[0] <= round_to_ten(phi) <= positive_phi_bins[1]
 
 def apply_correction(deviation, dihedral, correction, strength):
-  """(deviation, dihedral in degrees) of v - strength*c, where v is the
-  deviation vector and c the correction (x, y) in Angstrom."""
+  """Subtract a scaled correction from a C-beta deviation vector.
+
+  Parameters
+  ----------
+  deviation : float
+    Deviation in Angstrom.
+  dihedral : float
+    dihedral_NABB in degrees.
+  correction : tuple of float
+    Correction (x, y) in Angstrom, from get_correction_vector.
+  strength : float
+    Scale applied to the correction.
+
+  Returns
+  -------
+  tuple of float
+    (deviation in Angstrom, dihedral in degrees) of v - strength*c, where v
+    is the deviation vector and c the correction.
+  """
   t = radians(dihedral)
   x = deviation*cos(t) - strength*correction[0]
   y = deviation*sin(t) - strength*correction[1]
@@ -94,12 +154,34 @@ def apply_correction(deviation, dihedral, correction, strength):
 
 def choose_strength(deviations, dihedrals, corrections, user_strength=None,
                     prior_weight=prior_weight):
-  """Correction strength for one model from its residues that have a
-  correction. fitted is the least-squares strength sum(v.c)/sum(|c|**2),
-  pulled the same with the prior; applied is pulled limited to 0..1, or 0 if
-  that would raise the mean deviation, or user_strength if given. Residues
-  with a deviation of max_fit_deviation or more are left out of the fit and
-  the check, so n counts the residues corrected and n_fit those fitted."""
+  """Fit the correction strength for one model.
+
+  fitted is the least-squares strength sum(v.c)/sum(|c|**2), and pulled the
+  same with the prior. applied is pulled limited to 0..1, or 0 if that would
+  raise the mean deviation, or user_strength if given. Residues with a
+  deviation of max_fit_deviation or more are left out of the fit and the
+  check.
+
+  Parameters
+  ----------
+  deviations : list of float
+    Deviations in Angstrom of the model's residues that have a correction.
+  dihedrals : list of float
+    Their dihedral_NABB in degrees.
+  corrections : list of tuple of float
+    Their corrections (x, y) in Angstrom.
+  user_strength : float or None
+    Strength to apply instead of the fitted one.
+  prior_weight : float
+    Number of residues the prior counts as.
+
+  Returns
+  -------
+  libtbx.group_args
+    n (residues corrected), n_fit (residues fitted), fitted, pulled,
+    applied, user_set, check_failed, mean_uncorrected and mean_corrected
+    (over the fitted residues, in Angstrom).
+  """
   from libtbx import group_args
   n_corrected = len(corrections)
   keep = [i for i, d in enumerate(deviations) if d < max_fit_deviation]
