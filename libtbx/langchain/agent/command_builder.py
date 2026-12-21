@@ -475,6 +475,21 @@ def _xray_flag_setting_name(key):
   return None
 
 
+def _phil_true(value):
+  """Say whether value is a spelling PHIL reads as true.
+
+  Parameters
+  ----------
+  value : object
+    A setting's value.
+
+  Returns
+  -------
+  bool
+  """
+  return str(value).strip().lower() in ("true", "yes", "on", "1")
+
+
 def _whole_number(value):
   """Return value as an int when it is a whole number as phenix.refine
   reads one ("3", "3." and "3.0" are 3), else None (also for nan, inf
@@ -783,15 +798,17 @@ class CommandBuilder:
     self._recovery_available = {}
     # What the last build() has to tell the user (get_user_notes())
     self._user_notes = []
-    # The settings the last build() removed, as (kind, key, value)
-    # (without_removed_settings())
+    # The settings the last build() removed, as (kind, key, value), and
+    # ("generate", program, locked file) when it decided that no new
+    # R-free flags are made (without_removed_settings())
     self._removed_settings = []
 
   def get_user_notes(self):
     """Return what the last build() has to tell the user: sentences
     about a data file that was not used and about settings that were
-    removed, for a place the user reads at every verbosity (the build
-    log lines are shown at verbose only).
+    removed (by build(), or by without_removed_settings() after it),
+    for a place the user reads at every verbosity (the build log lines
+    are shown at verbose only).
 
     Returns
     -------
@@ -801,20 +818,25 @@ class CommandBuilder:
     return list(self._user_notes)
 
   def without_removed_settings(self, command, added):
-    """Take out of command what a later step added that the last
-    build() removed because the locked R-free flag file became the data
-    file: the BUILD and fallback nodes add settings from the user's
-    advice after build() (command_postprocessor.postprocess_command),
-    and the advice can write them with other scopes.
+    """Take out of command what a later step added against the last
+    build(): a setting it removed when the locked R-free flag file
+    became the data file, or a request for new R-free flags when it
+    decided for a locked file that none are made.  The BUILD and
+    fallback nodes add settings from the user's advice after build()
+    (command_postprocessor.postprocess_command), and the advice can
+    write them with other scopes.
 
     An added setting is taken out when it repeats a removed one: a test
     flag value (xray_data.r_free_flags.test_flag_value with any scopes
     before it) with the number removed; a label of the X-ray data
     (_is_data_label_key) whose labels are all among the labels removed
     (a part of them: the advice step can keep only the first label of a
-    list).  Another value stays: it was not judged here.  What
-    build() put in the command stays, also a label it filled in for the
-    locked file.
+    list); a request for new R-free flags written as a PHIL path (the
+    paths the registry matches to generate_rfree_flags, with a value
+    PHIL reads as true), when build() decided for a locked file that
+    none are made: the user is told (get_user_notes()).  Another value
+    stays: it was not judged here.  What build() put in the command
+    stays, also a label it filled in for the locked file.
 
     Parameters
     ----------
@@ -838,16 +860,26 @@ class CommandBuilder:
         """Return "" for a repeat of a removed setting, else the text
         matched (a re.sub replacement)."""
         value = match.group(2).strip("'\"")
-        if self._is_removed_setting(key, value):
-          return ""
-        return match.group(0)
+        removed = self._removed_setting_repeated(key, value)
+        if removed is None:
+          return match.group(0)
+        if removed[0] == "generate":
+          note = ("%s=%s was not used: the R-free flags of this session "
+                  "are in %s, and no new ones are made"
+                  % (key, value, removed[2]))
+          if note not in self._user_notes:
+            self._user_notes.append(note)
+        return ""
       command = pattern.sub(repeat, command)
     tokens = set(command.split())
     return command, [token for token in added if token in tokens]
 
-  def _is_removed_setting(self, key, value):
-    """Say whether key=value is a setting the last build() removed
-    (without_removed_settings()).
+  def _removed_setting_repeated(self, key, value):
+    """Return the record of the last build() that key=value goes
+    against (without_removed_settings()): (kind, key, value) of a
+    setting removed that it repeats, kind "test_flag_value" or
+    "labels"; or ("generate", the program, the locked file) when it
+    asks for new R-free flags.  None when there is none.
 
     Parameters
     ----------
@@ -858,21 +890,28 @@ class CommandBuilder:
 
     Returns
     -------
-    bool
+    tuple or None
     """
-    for kind, removed_key, removed_value in self._removed_settings:
+    for removed in self._removed_settings:
+      kind, removed_key, removed_value = removed
       if kind == "test_flag_value":
         if (_xray_flag_setting_name(key) == "test_flag_value"
             and _whole_number(value) is not None
             and _whole_number(value) == _whole_number(removed_value)):
-          return True
+          return removed
       elif kind == "labels" and _is_data_label_key(key):
         # (labels are parted by commas or spaces)
         labels = [part for part in re.split(r"[,\s]+", value) if part]
         removed_labels = re.split(r"[,\s]+", removed_value)
         if labels and all(part in removed_labels for part in labels):
-          return True
-    return False
+          return removed
+      elif kind == "generate" and _phil_true(value):
+        # (removed_key is the program; the registry's own matching of
+        # a PHIL path to the flag, as in build())
+        if self._registry.strategy_flag_for_dotted_key(
+            removed_key, key.lower()) == "generate_rfree_flags":
+          return removed
+    return None
 
   def get_prerequisite(self):
     """
@@ -3953,14 +3992,17 @@ class CommandBuilder:
                     program, _key) == "generate_rfree_flags":
               _values.append(_settings[_key])
           if _values:
-            # the spellings PHIL reads as true
-            _asked = str(_values[0]).strip().lower() in (
-                "true", "yes", "on", "1")
+            _asked = _phil_true(_values[0])
             break
 
       if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
+        if context.rfree_mtz:
+          # (the user's advice is added to the command after build(),
+          # and can ask for new flags too: without_removed_settings())
+          self._removed_settings.append(
+            ("generate", program, str(context.rfree_mtz)))
         if strategy.get("generate_rfree_flags"):
           del strategy["generate_rfree_flags"]
           self._log(context,

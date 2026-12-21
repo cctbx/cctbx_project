@@ -6193,6 +6193,16 @@ that was replaced: phenix.refine would stop on the value, and without it
 can only take that array.  A value that works stays, since it can have been made
 for the locked file; so does every value when the locked file is not
 read (the server).
+
+The user's advice is added to the command after the builder
+(`postprocess_command`), so the nodes then take out what repeats a
+setting the builder removed (`CommandBuilder.without_removed_settings()`).
+That covers a request for new R-free flags written as a PHIL path
+(`...xray_data.r_free_flags.generate=True`) when the builder decided for a
+locked file that none are made: the setting is not added, and the user is
+told.  Without a lock this step changes nothing.  A bare
+`generate=...` is never added to a phenix.refine command: phenix.refine
+stops on it as ambiguous (`ambiguous_bare_parameters`).
 Pinned by `tst_rfree_lock_flag_settings.py`.
 
 ### Key Files

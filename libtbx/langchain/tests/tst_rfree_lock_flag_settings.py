@@ -1,6 +1,7 @@
 """
 Tests for what the command builder does and says when the locked R-free
-flag file becomes the data file of phenix.refine in place of another:
+flag file becomes the data file of phenix.refine in place of another
+(the last point also when it is chosen itself):
 
 - the user is told which file was not used (get_user_notes(), which the
   BUILD node puts in state["warnings"]; the build log is shown at verbose
@@ -8,7 +9,9 @@ flag file becomes the data file of phenix.refine in place of another:
 - an xray_data.r_free_flags.test_flag_value with which phenix.refine
   finds no flags in the locked file, and without which it finds them,
   is removed; every other one stays, and so does every value when the
-  locked file cannot be read.
+  locked file cannot be read;
+- a request for new R-free flags in the user's advice is not added to
+  the command while a file is locked, and the user is told.
 
 The MTZ files are written by the tests; the tests that need them skip
 without cctbx.
@@ -530,6 +533,75 @@ def test_advice_does_not_bring_a_removed_setting_back():
       assert_true("FOBS_X" not in command and
                   "refinement.input.xray_data.labels=FOBS" in command,
                   "other labels: got: %r" % command)
+  _with_files(check)
+
+
+def test_advice_does_not_bring_new_flags_beside_the_lock():
+  """A request for new R-free flags in the user's advice, written as a
+  PHIL path, is not added to the command while a file is locked: the
+  builder decided that no new test set is made (with the path through
+  data_manager phenix.refine makes one; the path through
+  refinement.input it does not accept).  The user is told.  The
+  request written as false stays (it asks for no new flags), and so
+  does the same setting of the neutron data.  A bare generate=True,
+  on which phenix.refine stops as ambiguous, is never added."""
+  from agent import graph_nodes
+  generate = "xray_data.r_free_flags.generate"
+  def check(paths):
+    """Run the cases on the files in paths."""
+    for node in (graph_nodes._build_with_new_builder,
+                 graph_nodes._fallback_with_new_builder):
+      # (the locked file in place of another, and chosen itself)
+      for selected in ("other", "lock"):
+        for scope, value in (("data_manager.fmodel.", "True"),
+                             ("refinement.input.", "True"),
+                             ("refinement.input.", "yes"),
+                             ("REFINEMENT.INPUT.", "TRUE")):
+          setting = "%s%s=%s" % (scope, generate, value)
+          if scope.isupper():
+            setting = setting.upper()
+          state = _node_state(paths)
+          state["directives"] = {
+            "file_preferences": {"data_mtz": paths[selected]}}
+          state["user_advice"] = "Please use " + setting
+          result = node(state)
+          command = result.get("command") or ""
+          assert_true("lock.mtz" in command
+                      and "generate=" not in command.lower()
+                      and not result.get("last_injected_params"),
+                      "%s, %s selected: got: %r (%r)"
+                      % (setting, selected, command,
+                         result.get("last_injected_params")))
+          note = ("%s was not used: the R-free flags of this session "
+                  "are in %s, and no new ones are made"
+                  % (setting, paths["lock"]))
+          assert_equal((result.get("warnings") or []).count(note), 1,
+                       "%s: warnings=%r"
+                       % (setting, result.get("warnings")))
+      for locked in (True, False):
+        state = _node_state(paths)
+        state["directives"] = {
+          "file_preferences": {"data_mtz": paths["other"]}}
+        if not locked:
+          del state["session_info"]["rfree_mtz"]
+        state["user_advice"] = "Please use generate=True"
+        command = node(state).get("command") or ""
+        assert_true(command and "generate=True" not in command.split(),
+                    "bare, locked %s: got: %r" % (locked, command))
+      for setting in (
+          "refinement.input.%s=False" % generate,
+          "refinement.input.neutron_data.r_free_flags.generate=True"):
+        state = _node_state(paths)
+        state["directives"] = {
+          "file_preferences": {"data_mtz": paths["other"]}}
+        state["user_advice"] = "Please use " + setting
+        result = node(state)
+        command = result.get("command") or ""
+        assert_true("lock.mtz" in command and setting in command.split(),
+                    "%s: got: %r" % (setting, command))
+        assert_false(any("no new ones are made" in w
+                         for w in (result.get("warnings") or [])),
+                     "%s: warnings=%r" % (setting, result.get("warnings")))
   _with_files(check)
 
 
