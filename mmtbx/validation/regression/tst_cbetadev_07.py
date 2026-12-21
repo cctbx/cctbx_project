@@ -109,9 +109,7 @@ def exercise_json_and_summary():
 def exercise_program_option():
   from iotbx.cli_parser import run_program
   from mmtbx.programs import cbetadev as cbetadev_program
-  import os, tempfile
-  d = tempfile.mkdtemp()
-  fn = os.path.join(d, 'frag.pdb')
+  fn = 'tst_cbetadev_07_option.pdb'
   with open(fn, 'w') as f: f.write(pdb_str)
   try:
     run_program(program_class=cbetadev_program.Program,
@@ -129,9 +127,7 @@ def exercise_program_option():
 def exercise_program_json():
   # json=True prints only the JSON, so stdout parses with the correction on
   from libtbx import easy_run
-  import os, tempfile
-  d = tempfile.mkdtemp()
-  fn = os.path.join(d, 'frag.pdb')
+  fn = 'tst_cbetadev_07_json.pdb'
   with open(fn, 'w') as f: f.write(pdb_str)
   r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
                               'apply_phi_psi_correction=True' % fn)
