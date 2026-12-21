@@ -1,7 +1,8 @@
 from __future__ import division
 # Phi/Psi corrections in Angstrom and Radians
-# Built by build_tables.py from Top2018: VAL/THR/ILE before PRO, 10 degree bins,
-# shrinkage to the 3x3 neighbourhood mean with k = 30. Comment: bin count.
+# Mean C-beta deviations from Top2018 (Williams et al., Protein Sci.
+# 2022): VAL/THR/ILE before PRO, 10 degree bins, shrinkage to the
+# 3x3 neighbourhood mean with k = 30. Comment: bin count.
 mean_devs = {
   (-180, 140) : (0.018393, 0.370108), # 1
   (-180, 150) : (0.022136, 0.437955), # 1
