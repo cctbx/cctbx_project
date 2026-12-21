@@ -171,6 +171,56 @@ def _hierarchy_contains_waters(hierarchy):
       return True
   return False
 
+def _shifted_back(model, for_mates=False):
+  """For a model that carries a shift (a program cut it into a box in
+  memory; it keeps the cell of the crystal): a copy at its place in the
+  crystal, with that cell, and what _shifted_forth() needs to undo it.
+  Symmetry copies are made from the cell of the crystal. Without a shift,
+  or with a shift of zero: the model itself and None.
+  for_mates: for counting the clashes with mates, where the working cell
+  must not be taken for the crystal's. Then a copy also for a recorded
+  shift of zero, whatever the two cells are (H placement would drop the
+  original one). A model whose original cell allows no contacts (none, or
+  the CRYST1 1 1 1 placeholder) gets the box that a model without a cell
+  gets, is moved back in it, and has the placeholder as its original
+  cell, which get_output_crystal_symmetry() reads. On the path that
+  counts symmetry clashes the placeholder never becomes the working
+  cell: restraints would be rebuilt in it."""
+  shift = model.shift_cart()
+  if shift is None:
+    return model, None
+  moved = tuple(shift) != (0, 0, 0)
+  original = None # as shift_model_and_set_crystal_symmetry() chooses it
+  no_crystal = False
+  if for_mates:
+    from mmtbx.hydrogens import reduce_hydrogen
+    original = model.unit_cell_crystal_symmetry()
+    no_crystal = reduce_hydrogen.contact_symmetry(original) is None
+  elif not moved:
+    return model, None
+  box_symmetry = model.crystal_symmetry()
+  model = model.deep_copy()
+  if not no_crystal:
+    model.shift_model_back()
+  else:
+    # the box first: the move needs a working cell
+    model.add_crystal_symmetry_if_necessary(force=True)
+    if moved:
+      model.shift_model_and_set_crystal_symmetry(undo_shift_cart=True)
+    if original is None:
+      from cctbx import crystal
+      original = crystal.symmetry((1, 1, 1, 90, 90, 90), "P 1")
+    model.set_unit_cell_crystal_symmetry(original)
+  return model, (tuple(shift), box_symmetry, original)
+
+def _shifted_forth(model, box):
+  """model, which is at its place in the crystal, moved into the box of
+  _shifted_back(), in place."""
+  shift, box_symmetry, original = box
+  model.shift_model_and_set_crystal_symmetry(
+    shift_cart=shift, crystal_symmetry=box_symmetry,
+    unit_cell_crystal_symmetry=original)
+
 def restraint_objects_with_ccd(model):
   """Add CCD dictionaries to the restraint objects of a model for probe2.
 
@@ -263,6 +313,18 @@ class clashscore2(validation):
       A contact with a mate is left out when the occupancies of the two
       atoms sum to 1 or less, whatever their altlocs: the two need not be
       there together.
+      A model that carries a shift (shift_cart: a program cut it into a box
+      in memory) is counted at its place in the crystal, on a copy; the
+      model that was given is not changed. The clashes, operators and
+      scores are those of the model without the shift. The clash points
+      (xyz) and hydrogenated_model are in the frame of the model that was
+      given, as are the dots of save_probe_output; processed_model and
+      processed_master are in the frame of the crystal, with its cell.
+      The crystal is the original cell of the model
+      (unit_cell_crystal_symmetry), never the box: a boxed model without
+      an original cell, or with the CRYST1 1 1 1 placeholder, has no mates,
+      and the hydrogenated_model of it has the placeholder as its original
+      cell.
       H that are placed are placed with the mates in view. The mates are those of
       mmtbx.reduce2 (reduce_hydrogen.symmetry_copies()): the copies of
       residues with an atom within 3.6 A of the model. Known limit: two atoms
@@ -290,9 +352,8 @@ class clashscore2(validation):
     Raises
     ------
     Sorry
-      With count_symmetry_clashes: for a model that carries a shift that is
-      not zero, for a MODEL that has no restraints after it is processed, and
-      with fast, condensed_probe or
+      With count_symmetry_clashes: for a MODEL that has no restraints after
+      it is processed, and with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
     """
     validation.__init__(self)
@@ -334,6 +395,7 @@ class clashscore2(validation):
     # before the box below. A box gives none: its cushion keeps images beyond
     # the copy distance.
     symmetry_for_copies = None
+    box = None # of a shifted model that is counted in the crystal
     if count_symmetry_clashes:
       # Only the contact records tell a copy from its original.
       no_records = [name for name, value in (("fast", fast),
@@ -343,10 +405,10 @@ class clashscore2(validation):
       if no_records:
         raise Sorry("count_symmetry_clashes cannot be combined with %s." %
                     " or ".join(no_records))
-      shift = data_manager_model.shift_cart()
-      if shift is not None and max(abs(x) for x in shift) > 0:
-        raise Sorry("count_symmetry_clashes: a model that carries a shift "
-          "(shift_cart) is not supported yet.")
+      # probe2 takes copies only for a model without a shift: a shifted
+      # model is counted at its place in the crystal, on a copy.
+      data_manager_model, box = _shifted_back(data_manager_model,
+        for_mates=True)
     if include_symmetric_copies or count_symmetry_clashes:
       from mmtbx.hydrogens import reduce_hydrogen
       symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(
@@ -542,6 +604,14 @@ class clashscore2(validation):
         self.clashscore = self.probe_clashscore_manager.clashscore
         self.clashscore_b_cutoff = self.probe_clashscore_manager.\
                                    clashscore_b_cutoff
+    if box is not None:
+      # what is reported as coordinates, in the frame of the caller
+      _shifted_forth(self.hydrogenated_model, box)
+      for clashes in self.list_dict.values():
+        for c in clashes:
+          c.xyz = tuple(round(x + d, 3) for x, d in zip(c.xyz, box[0]))
+      if save_probe_output:
+        self.probe_clashscore_manager.shift_saved_dots(box[0])
 
   def __setstate__(self, state):
     # A result pickled before count_symmetry_clashes has none of its
@@ -852,6 +922,14 @@ class probe_clashscore_manager(object):
       if k not in new_hbond_hash:
         temp.append(v.as_clash_obj(self.use_segids))
     return temp
+
+  def shift_saved_dots(self, shift):
+    """The dots of save_probe_output (probe_json), moved by shift."""
+    saved = json.loads(self.probe_json)
+    for dot in saved["flat_results"]:
+      for key in ("loc", "spike"):
+        dot[key] = [round(x + d, 3) for x, d in zip(dot[key], shift)]
+    self.probe_json = json.dumps(saved)
 
   def process_json_probe_output(self, probe_json):
     new_clash_hash = {}
@@ -1362,13 +1440,9 @@ def check_and_add_hydrogen(
     # Copies come from the original cell, so with copies a shifted model is
     # placed in its original frame and shifted back, as mmtbx.reduce2 does.
     # Without copies the default path is left as it was.
-    shift = data_manager_model.shift_cart()
-    shifted = (crystal_symmetry is not None and shift is not None
-               and tuple(shift) != (0, 0, 0))
-    if shifted:
-      box_cs = data_manager_model.crystal_symmetry()
-      data_manager_model = data_manager_model.deep_copy()
-      data_manager_model.shift_model_back()
+    box = None
+    if crystal_symmetry is not None:
+      data_manager_model, box = _shifted_back(data_manager_model)
     data_manager_model = place_and_optimize_hydrogens(
       model           = data_manager_model,
       do_flips        = do_flips,
@@ -1387,9 +1461,8 @@ def check_and_add_hydrogen(
       crystal_symmetry = crystal_symmetry,
       log             = log,
       ccd_message_out = ccd_message_out)
-    if shifted:
-      data_manager_model.shift_model_and_set_crystal_symmetry(
-        shift_cart=shift, crystal_symmetry=box_cs)
+    if box is not None:
+      _shifted_forth(data_manager_model, box)
     return data_manager_model, True
   else:
     if verbose:
