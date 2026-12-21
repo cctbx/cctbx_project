@@ -292,9 +292,10 @@ def check_for_peptide_links(atom1,
     else:
       other = atom_group1
     #
-    # only for AA to other
+    # only for AA to other, SEC or PYL
     #
-    if linking_utils.get_class(other.resname) not in ["other"]:
+    if (linking_utils.get_class(other.resname) not in ["other"] and
+        other.resname not in ["SEC", "PYL"]):
       return None
     # sulfur bridge
     key = "SS"
