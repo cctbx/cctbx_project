@@ -126,6 +126,20 @@ def exercise_program_option():
                     'cbetadev.phi_psi_correction_region=positive'],
               logger=null_out())
 
+def exercise_program_json():
+  # json=True prints only the JSON, so stdout parses with the correction on
+  from libtbx import easy_run
+  import os, tempfile
+  d = tempfile.mkdtemp()
+  fn = os.path.join(d, 'frag.pdb')
+  with open(fn, 'w') as f: f.write(pdb_str)
+  r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
+                              'apply_phi_psi_correction=True' % fn)
+  # the job banner goes to stderr, the results to stdout
+  assert r.return_code == 0, '\n'.join(r.stderr_lines)
+  js = json.loads('\n'.join(r.stdout_lines))
+  assert js['summary_results']['']['phi_psi_correction_region'] == 'all'
+
 def run():
   exercise_only_positive_residue_changes()
   exercise_strength_from_region_residues()
@@ -133,6 +147,7 @@ def run():
   exercise_bad_region()
   exercise_json_and_summary()
   exercise_program_option()
+  exercise_program_json()
   print('OK')
 
 if __name__ == '__main__':

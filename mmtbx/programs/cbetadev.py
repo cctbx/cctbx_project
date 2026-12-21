@@ -149,7 +149,7 @@ Example:
       show_deviation_stats=self.params.cbetadev.show_deviation_stats,
       plot_deviation_histogram=self.params.cbetadev.plot_deviation_histogram,
       out=self.logger,
-      quiet=False)
+      quiet=self.params.json)
     if self.params.cbetadev.output == "kin":
       self.logger.write(self.results.as_kinemage())
     elif self.params.cbetadev.output == "bullseye":
