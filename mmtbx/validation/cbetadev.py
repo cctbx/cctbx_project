@@ -321,7 +321,7 @@ class cbetadev(validation):
                                           residue=residue,
                                           relevant_atoms=relevant_atoms,
                                           resCB=resCB,
-                                          i_seq=atom.i_seq,
+                                          i_seq=resCB.i_seq,
                                           altchar=altchar,
                                           result=result,
                                           phi_psi=phi_psi,
