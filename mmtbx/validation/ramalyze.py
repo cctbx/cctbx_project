@@ -195,6 +195,7 @@ class ramalyze(validation):
     output_list = []
     count_keys = set()
     uniqueness_keys = set()
+    altloc_keys = set()
     r = ramachandran_eval.RamachandranEval()
     ##if use_segids:
     ##      chain_id = utils.get_segid_as_chainid(chain=chain)
@@ -245,6 +246,14 @@ class ramalyze(validation):
           markup = self.as_markup_for_kinemage(c_alphas)
         else:
           markup = None
+        altloc = get_altloc_from_three(three)
+        # e.g. neighbours D and A/B give two results for D: use A or B instead
+        # for the second, as the JSON would add up results with the same altloc
+        altloc_key = (model_id, main_residue.parent().parent().id,
+                      main_residue.resid())
+        if altloc and altloc_key + (altloc,) in altloc_keys:
+          altloc = psi_atoms[-1].parent().altloc or altloc
+        altloc_keys.add(altloc_key + (altloc,))
         result = ramachandran(
           model_id=main_residue.parent().parent().parent().id,
           chain_id=main_residue.parent().parent().id,
@@ -252,7 +261,7 @@ class ramalyze(validation):
           icode=main_residue.icode,
           resname=main_residue.resname,
           #altloc=main_residue.parent().altloc,
-          altloc=get_altloc_from_three(three),
+          altloc=altloc,
           segid=None, # XXX ???
           phi=phi,
           psi=psi,

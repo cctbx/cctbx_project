@@ -308,12 +308,41 @@ def exercise_ramalyze_pdb_vs_cif():
   assert from_pdb['summary_results'] == from_cif['summary_results'], \
     "ramalyze summary results differ between pdb and cif input"
 
+def exercise_neighbours_without_common_altloc():
+  """
+  A residue between altlocs D and A/B has two results, each with its own
+  altloc; with the same one the hierarchical JSON would add them up.
+  """
+  import iotbx.pdb
+  from mmtbx.regression.tst_psi_phi_extraction import pdb_1yjp, \
+    split_residue
+  for first, last, expected in [
+      ('D', 'AB', ['D', 'B']),
+      ('AB', 'D', ['A', 'B']),
+      ('AB', 'CD', ['A', 'B']),
+      ('AB', 'AB', ['A', 'B']),
+      ]:
+    lines = split_residue(pdb_1yjp.splitlines(), 3, first)
+    lines = split_residue(lines, 5, last)
+    hierarchy = iotbx.pdb.input(
+      source_info=None, lines=lines).construct_hierarchy()
+    r = ramalyze.ramalyze(pdb_hierarchy=hierarchy, outliers_only=False)
+    results = [x for x in r.results if x.resseq_as_int() == 4]
+    assert sorted(x.altloc for x in results) == sorted(expected), \
+      '%s %s: %s' % (first, last, [x.altloc for x in results])
+    residue = json.loads(r.as_JSON())['hierarchical_results']['']['A']['   4 ']
+    assert sorted(residue) == sorted(expected), sorted(residue)
+    for x in results:
+      assert approx_equal(residue[x.altloc]['psi'], x.psi)
+      assert approx_equal(residue[x.altloc]['score'], x.score)
+
 if (__name__ == "__main__"):
   t0=time.time()
   exercise_ramalyze()
   exercise_favored_regions()
   exercise_constants()
   exercise_ramalyze_pdb_vs_cif()
+  exercise_neighbours_without_common_altloc()
   rm_dict = exercise_ramalyze_json()
   rm_dict_cif = exercise_ramalyze_json(test_mmcif=True)
   # Both are None when phenix_regression is absent. The format-equivalence check above
