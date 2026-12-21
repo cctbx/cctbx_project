@@ -106,6 +106,7 @@ tst_list_base = [
   "$D/pdb/tst_extract_rfactors_resolutions_sigma.py",
   "$D/pdb/modified_aa_names.py",
   "$D/pdb/modified_rna_dna_names.py",
+  "$D/regression/tst_modified_residues.py",
   "$D/regression/secondary_structure/tst_sheet.py",
   "$D/regression/secondary_structure/tst_annotation.py",
   "$D/regression/secondary_structure/tst_annotation_long.py",

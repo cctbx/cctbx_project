@@ -360,7 +360,13 @@ namespace iotbx { namespace pdb { namespace common_residue_names {
     const char** names)
   {
     if (name_set.size() != 0) return;
-    for(const char** n=names; *n; n++) name_set.insert(std::string(*n));
+    for(const char** n=names; *n; n++){
+      std::string val(*n);
+      if (val.size()<3){
+        val.insert(0,3-val.size(),' ');
+      }
+      name_set.insert(val);
+    }
   }
 
   inline
