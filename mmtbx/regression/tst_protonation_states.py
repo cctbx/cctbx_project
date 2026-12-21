@@ -772,10 +772,11 @@ PCA = PRO_RING + [("OE", "O", (-2.2, -0.3, 0.4))]
 
 
 def exercise_what_the_first_n_is_bonded_to():
-  # in a ring: NH2+ is usual for a hydroxyproline as for a proline
+  # in a ring: NH2+ is usual for a hydroxyproline as for a proline (its H
+  # named as by the library's NH2: GeoStd's HYP has no H on N to add to)
   od1 = ("OD1", "O", (-2.6, 2.6, 0.4))
   for resname, more in (("PRO", []), ("HYP", [od1])):
-    assert chain_start(resname, PRO_RING + more, ["H2", "H3"]) == [
+    assert chain_start(resname, PRO_RING + more, ["HN1", "HN2"]) == [
       ("N-terminus: NH2+", False, True)], resname
   # an amide in its own residue (a pyroglutamate, a formyl-methionine): its
   # one H completes it, as under a cap
