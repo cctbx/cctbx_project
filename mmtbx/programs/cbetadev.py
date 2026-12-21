@@ -47,9 +47,10 @@ Example:
                 VAL/THR/ILE and other residues, with VAL/THR/ILE and others \
                 split by whether a PRO follows.
       phi_psi_correction_strength = None
-        .type = float(value_min=0)
-        .help = Strength of the phi/psi correction, 1 = full. If not set, a \
-                strength between 0 and 1 is fitted for each model, and no \
+        .type = float(value_min=0, value_max=1)
+        .help = Strength of the phi/psi correction, 0 to 1, 1 = full. If \
+                not set, a strength between 0 and 1 is fitted for each \
+                model, and no \
                 correction is applied to a model whose mean deviation it \
                 would raise. Requires apply_phi_psi_correction.
       phi_psi_correction_region = *all positive
