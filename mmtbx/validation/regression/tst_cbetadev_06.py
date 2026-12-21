@@ -152,6 +152,60 @@ def exercise_cb_on_ideal_site():
   s = only_strength(c)
   assert s.n == 6 and s.check_failed and s.applied == 0., s
 
+def get_two_model_hierarchy():
+  # model 1 with each CB on its fully corrected ideal site, so the deviations
+  # are the table corrections and correcting helps; model 2 with each CB on
+  # its uncorrected ideal site, where any correction raises the deviations
+  h = get_hierarchy(n_models=2)
+  set_cb_sites(h.models()[0], ideal_cb_sites(apply_phi_psi_correction=True,
+                                             phi_psi_correction_strength=1.))
+  set_cb_sites(h.models()[1], ideal_cb_sites())
+  return h
+
+def exercise_fitted_strength_applied():
+  # without a user strength each model gets its own fitted strength, limited
+  # to 0..1, and a model the correction would make worse gets none
+  h = get_two_model_hierarchy()
+  base = run_cbetadev(h)
+  full = run_cbetadev(h, apply_phi_psi_correction=True,
+                      phi_psi_correction_strength=1.)
+  fitted = run_cbetadev(h, apply_phi_psi_correction=True)
+  s1 = fitted.phi_psi_correction['   1']
+  s2 = fitted.phi_psi_correction['   2']
+  assert 0 < s1.applied < 1 and not s1.check_failed, s1
+  assert s2.applied == 0. and s2.check_failed, s2
+  n = 0
+  for b, f, r in zip(base.results, full.results, fitted.results):
+    assert b.id_str() == f.id_str() == r.id_str()
+    if r.model_id == '   2':
+      assert r.deviation == b.deviation
+      continue
+    tb, tf = radians(b.dihedral_NABB), radians(f.dihedral_NABB)
+    c = (b.deviation*cos(tb) - f.deviation*cos(tf),
+         b.deviation*sin(tb) - f.deviation*sin(tf))
+    if abs(c[0]) + abs(c[1]) < 1e-9: continue
+    n += 1
+    assert approx_equal((r.deviation, r.dihedral_NABB),
+      cbd_utils.apply_correction(b.deviation, b.dihedral_NABB, c, s1.applied),
+      eps=1e-6)
+  assert n == 6, n
+
+def exercise_two_model_summary():
+  h = get_two_model_hierarchy()
+  out = io.StringIO()
+  c = run_cbetadev(h, out=out, quiet=False, apply_phi_psi_correction=True)
+  text = out.getvalue()
+  s1 = c.phi_psi_correction['   1']
+  assert ('Correction strength model "1" : fitted %.2f, applied %.2f' %
+          (s1.fitted, s1.applied)) in text, text
+  assert 'Correction not applied model "2"' in text, text
+  assert text.count('Correction not applied') == 1, text
+  js = json.loads(c.as_JSON())['summary_results']
+  assert js['   1']['phi_psi_correction_check_failed'] is False
+  assert js['   1']['phi_psi_correction_applied_strength'] == s1.applied
+  assert js['   2']['phi_psi_correction_check_failed'] is True
+  assert js['   2']['phi_psi_correction_applied_strength'] == 0.
+
 def exercise_format_summary():
   from libtbx import group_args
   def rec(**kw):
@@ -203,6 +257,8 @@ def run():
   exercise_altlocs()
   exercise_summary_and_json()
   exercise_cb_on_ideal_site()
+  exercise_fitted_strength_applied()
+  exercise_two_model_summary()
   exercise_format_summary()
   exercise_program_option()
   print('OK')
