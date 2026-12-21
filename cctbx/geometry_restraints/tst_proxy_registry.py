@@ -727,6 +727,188 @@ def exercise_pickle():
   assert l.lookup_i_proxy((7,2,4)) == 1
   assert [p.angle_ideal for p in l.proxies] == [110, 120]
 
+REGISTRIES = ("bond_simple", "angle", "dihedral", "const_dihedral",
+  "chirality", "planarity")
+
+def six_registries():
+  gr = geometry_restraints
+  result = group_args(
+    bond_simple=gr.bond_simple_proxy_registry(
+      n_seq=20, strict_conflict_handling=False),
+    angle=gr.angle_proxy_registry(strict_conflict_handling=False),
+    dihedral=gr.dihedral_proxy_registry(strict_conflict_handling=False),
+    const_dihedral=gr.dihedral_proxy_registry(strict_conflict_handling=False),
+    chirality=gr.chirality_proxy_registry(strict_conflict_handling=False),
+    planarity=gr.planarity_proxy_registry(strict_conflict_handling=False))
+  for name in REGISTRIES: getattr(result, name).initialize_table()
+  return result
+
+def registries_state(registries):
+  "everything the six registries hold, for a comparison"
+  def fields(p):
+    result = []
+    for name in ("i_seqs", "distance_ideal", "angle_ideal", "volume_ideal",
+                 "both_signs", "weight", "weights", "periodicity",
+                 "alt_angle_ideals", "slack", "limit", "top_out",
+                 "origin_id"):
+      value = getattr(p, name, None)
+      if name in ("i_seqs", "weights") and value is not None:
+        value = list(value)
+      result.append(value)
+    return result
+  result = []
+  for name in REGISTRIES:
+    r = getattr(registries, name)
+    result.append((name, [fields(p) for p in r.proxies], proxy_table(r.table)
+      if name == "bond_simple" else sorted(proxy_table(r.table)),
+      list(r.source_labels), list(r.source_n_expected_atoms)))
+  return result
+
+def exercise_proxy_template():
+  "proxy_template: the proxies of one group of atoms made for another"
+  gr = geometry_restraints
+  # as process() got them for the atoms 10, 12, 11, 13; not sorted
+  group = [10, 12, 11, 13]
+  proxies = group_args(
+    bond_simple=[
+      gr.bond_simple_proxy(i_seqs=(12,10), distance_ideal=1.5, weight=4,
+        slack=0.1, limit=2, top_out=True, origin_id=1),
+      gr.bond_simple_proxy(i_seqs=(11,12), distance_ideal=1.3, weight=9)],
+    angle=[gr.angle_proxy(
+      i_seqs=(11,12,10), angle_ideal=110, weight=2, slack=1, origin_id=2)],
+    dihedral=[gr.dihedral_proxy(
+      i_seqs=(13,11,12,10), angle_ideal=60, weight=3, periodicity=3,
+      alt_angle_ideals=[70., -80.], limit=5, top_out=True, slack=4,
+      origin_id=1)],
+    const_dihedral=[gr.dihedral_proxy(
+      i_seqs=(10,12,11,13), angle_ideal=170, weight=0, periodicity=0)],
+    chirality=[gr.chirality_proxy(
+      i_seqs=(12,13,11,10), volume_ideal=2.5, both_signs=False, weight=5,
+      origin_id=1)],
+    planarity=[gr.planarity_proxy(
+      i_seqs=flex.size_t([13,10,12,11]), weights=flex.double([1,2,3,4]),
+      origin_id=1)])
+  def for_atoms(proxy, atoms):
+    i_seqs = [atoms[group.index(i)] for i in proxy.i_seqs]
+    if isinstance(proxy, gr.bond_simple_proxy):
+      return gr.bond_simple_proxy(i_seqs=i_seqs,
+        distance_ideal=proxy.distance_ideal, weight=proxy.weight,
+        slack=proxy.slack, limit=proxy.limit, top_out=proxy.top_out,
+        origin_id=proxy.origin_id)
+    if isinstance(proxy, gr.planarity_proxy):
+      i_seqs = flex.size_t(i_seqs)
+    return type(proxy)(i_seqs=i_seqs, proxy=proxy)
+  def process_one_by_one(registries, atoms, labels, n_expected_atoms):
+    for name in REGISTRIES:
+      source = source_info(labels, n_expected_atoms)
+      if name == "bond_simple":
+        source = source_info("bond " + labels, 2 * n_expected_atoms)
+      for proxy in getattr(proxies, name):
+        res = getattr(registries, name).process(
+          source, for_atoms(proxy, atoms))
+        assert res.is_new
+  template = gr.proxy_template(
+    i_seqs=flex.size_t(group),
+    bond_simple=gr.shared_bond_simple_proxy(proxies.bond_simple),
+    angle=gr.shared_angle_proxy(proxies.angle),
+    dihedral=gr.shared_dihedral_proxy(proxies.dihedral),
+    const_dihedral=gr.shared_dihedral_proxy(proxies.const_dihedral),
+    chirality=gr.shared_chirality_proxy(proxies.chirality),
+    planarity=gr.shared_planarity_proxy(proxies.planarity))
+  def add(registries, atoms, labels, n_expected_atoms):
+    return template.add_to(
+      bond_simple=registries.bond_simple,
+      angle=registries.angle,
+      dihedral=registries.dihedral,
+      const_dihedral=registries.const_dihedral,
+      chirality=registries.chirality,
+      planarity=registries.planarity,
+      i_seqs=flex.size_t(atoms),
+      bond_source_labels="bond " + labels,
+      bond_source_n_expected_atoms=2 * n_expected_atoms,
+      source_labels=labels,
+      source_n_expected_atoms=n_expected_atoms)
+  # the own atoms, then atoms in another order of their i_seqs: the
+  # sorting of each proxy differs, and with it signs of ideal values
+  expected = six_registries()
+  made = six_registries()
+  for atoms, labels, n in ((group, "a", 4), ([3,2,7,5], "b", 5),
+                           ([1,4,0,6], "c", 6)):
+    process_one_by_one(expected, atoms, labels, n)
+    assert add(made, atoms, labels, n)
+    assert registries_state(made) == registries_state(expected)
+  assert [p.i_seqs for p in made.dihedral.proxies] == [
+    (10,11,12,13), (3,2,7,5), (1,0,4,6)]
+  assert [p.angle_ideal for p in made.dihedral.proxies] == [-60, 60, -60]
+  assert [p.volume_ideal for p in made.chirality.proxies] == [-2.5, 2.5, 2.5]
+  assert list(made.planarity.source_labels) == ["a", "b", "c"]
+  assert list(made.planarity.source_n_expected_atoms) == [4, 5, 6]
+  assert list(made.bond_simple.source_labels) == [
+    "bond a", "bond a", "bond b", "bond b", "bond c", "bond c"]
+  assert list(made.bond_simple.source_n_expected_atoms) == [
+    8, 8, 10, 10, 12, 12]
+  # each proxy has its own weights
+  made.planarity.proxies[0].weights[0] = 99
+  assert [p.weights[0] for p in made.planarity.proxies] == [99, 3, 4]
+  assert list(proxies.planarity[0].weights) == [1, 2, 3, 4]
+  # if one proxy is present in a registry nothing is added
+  for name in REGISTRIES:
+    registries = six_registries()
+    getattr(registries, name).process(
+      source_info("x", 4), for_atoms(getattr(proxies, name)[-1], [3,2,7,5]))
+    before = registries_state(registries)
+    assert not add(registries, [3,2,7,5], "b", 5)
+    assert registries_state(registries) == before
+    assert add(registries, [1,4,0,6], "c", 6)
+  # a group of another size, an atom twice
+  for atoms in ([3,2,7], [3,2,7,3]):
+    try: add(six_registries(), atoms, "b", 5)
+    except RuntimeError: pass
+    else: raise Exception_expected
+  # a proxy with an atom that is not in the group
+  try: gr.proxy_template(
+    i_seqs=flex.size_t([10,12,11]),
+    bond_simple=gr.shared_bond_simple_proxy(proxies.bond_simple),
+    angle=gr.shared_angle_proxy(),
+    dihedral=gr.shared_dihedral_proxy(proxies.dihedral),
+    const_dihedral=gr.shared_dihedral_proxy(),
+    chirality=gr.shared_chirality_proxy(),
+    planarity=gr.shared_planarity_proxy())
+  except RuntimeError: pass
+  else: raise Exception_expected
+  # an atom twice in the group
+  try: gr.proxy_template(
+    i_seqs=flex.size_t([10,12,11,10]),
+    bond_simple=gr.shared_bond_simple_proxy(),
+    angle=gr.shared_angle_proxy(),
+    dihedral=gr.shared_dihedral_proxy(),
+    const_dihedral=gr.shared_dihedral_proxy(),
+    chirality=gr.shared_chirality_proxy(),
+    planarity=gr.shared_planarity_proxy())
+  except RuntimeError: pass
+  else: raise Exception_expected
+  # two proxies for the same atoms
+  try: gr.proxy_template(
+    i_seqs=flex.size_t(group),
+    bond_simple=gr.shared_bond_simple_proxy(),
+    angle=gr.shared_angle_proxy([proxies.angle[0], gr.angle_proxy(
+      i_seqs=(10,12,11), angle_ideal=100, weight=1)]),
+    dihedral=gr.shared_dihedral_proxy(),
+    const_dihedral=gr.shared_dihedral_proxy(),
+    chirality=gr.shared_chirality_proxy(),
+    planarity=gr.shared_planarity_proxy())
+  except RuntimeError: pass
+  else: raise Exception_expected
+  # the same dihedral in both dihedral registries is no such pair
+  gr.proxy_template(
+    i_seqs=flex.size_t(group),
+    bond_simple=gr.shared_bond_simple_proxy(),
+    angle=gr.shared_angle_proxy(),
+    dihedral=gr.shared_dihedral_proxy(proxies.dihedral),
+    const_dihedral=gr.shared_dihedral_proxy(proxies.dihedral),
+    chirality=gr.shared_chirality_proxy(),
+    planarity=gr.shared_planarity_proxy())
+
 def run(args):
   assert len(args) == 0
   exercise_ncs_copy_lookup()
@@ -740,6 +922,7 @@ def run(args):
   exercise_conflict_rules()
   exercise_parallelity_registry()
   exercise_pickle()
+  exercise_proxy_template()
   exercise_expand_with_ncs_bond()
   exercise_expand_with_ncs_angle()
   exercise_expand_with_ncs_dihedral_chirality()
