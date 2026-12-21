@@ -157,6 +157,22 @@ def exercise_program_json():
   else:
     raise AssertionError('Sorry not raised')
 
+def exercise_quiet_histogram_note():
+  # with no C-beta to plot, quiet keeps the note out of the output
+  gly = """\
+ATOM      1  N   GLY A   1       1.000   1.000   1.000  1.00 10.00           N
+ATOM      2  CA  GLY A   1       2.400   1.000   1.000  1.00 10.00           C
+ATOM      3  C   GLY A   1       2.900   2.400   1.000  1.00 10.00           C
+ATOM      4  O   GLY A   1       2.200   3.400   1.000  1.00 10.00           O
+"""
+  h = iotbx.pdb.input(source_info=None, lines=gly).construct_hierarchy()
+  out = io.StringIO()
+  cbetadev.cbetadev(h, out=out, quiet=True, plot_deviation_histogram=True)
+  assert out.getvalue() == '', out.getvalue()
+  out = io.StringIO()
+  cbetadev.cbetadev(h, out=out, quiet=False, plot_deviation_histogram=True)
+  assert 'No values for the histogram' in out.getvalue(), out.getvalue()
+
 def run():
   exercise_only_positive_residue_changes()
   exercise_strength_from_region_residues()
@@ -165,6 +181,7 @@ def run():
   exercise_json_and_summary()
   exercise_program_option()
   exercise_program_json()
+  exercise_quiet_histogram_note()
   print('OK')
 
 if __name__ == '__main__':

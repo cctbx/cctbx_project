@@ -495,7 +495,8 @@ class cbetadev(validation):
         title = 'C-beta deviations'
         xlabel = 'Deviation (Angstrom)'
       if not values:
-        print('\n  No values for the histogram\n', file=out)
+        if not quiet:
+          print('\n  No values for the histogram\n', file=out)
       else:
         from mmtbx.validation.describe import plot_histogram
         plot_histogram(values, bins=20, title=title, xlabel=xlabel)
