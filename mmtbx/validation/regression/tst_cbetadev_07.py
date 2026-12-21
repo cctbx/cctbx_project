@@ -139,6 +139,12 @@ def exercise_program_json():
   assert r.return_code == 0, '\n'.join(r.stderr_lines)
   js = json.loads('\n'.join(r.stdout_lines))
   assert js['summary_results']['']['phi_psi_correction_region'] == 'all'
+  # json only applies to text output; kinemage output keeps the summary
+  r = easy_run.fully_buffered('molprobity.cbetadev "%s" json=True '
+                              'output=kin apply_phi_psi_correction=True' % fn)
+  assert r.return_code == 0, '\n'.join(r.stderr_lines)
+  assert [l for l in r.stdout_lines if l.startswith('  Outliers removed :')], \
+    r.stdout_lines[:10]
   # the deviation statistics are text, so they can't go with the JSON
   from iotbx.cli_parser import run_program
   from mmtbx.programs import cbetadev as cbetadev_program
