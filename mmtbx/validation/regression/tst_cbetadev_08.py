@@ -136,11 +136,29 @@ ATOM    101  CG BGLU A  12       7.900  24.900  31.300  0.50  8.00           C''
   assert [atoms[i].name for i in sel] == [' CB ']*len(sel), \
     [atoms[i].name for i in sel]
 
+def exercise_old_pickle():
+  # results pickled before n_fit and the model id in the outlier lists
+  from libtbx import group_args
+  c = run_cbetadev(cb_removed)
+  (model_id,) = c.phi_psi_correction.keys()
+  s = c.phi_psi_correction[model_id]
+  old = dict(s.__dict__)
+  del old['n_fit']
+  c.phi_psi_correction[model_id] = group_args(**old)
+  c.outliers_removed = [e[:2] for e in c.outliers_removed]
+  (js,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert js['phi_psi_correction_fit_residues'] == js[
+    'phi_psi_correction_residues']
+  assert js['phi_psi_correction_outliers_removed'] == ['A  12 A', 'A  12 B']
+  lines = cbetadev.format_correction_summary('', c.phi_psi_correction[model_id])
+  assert 'not in the fit' not in lines[0], lines
+
 def run():
   exercise_both_conformers_removed()
   exercise_both_conformers_new()
   exercise_two_models()
   exercise_outlier_selection()
+  exercise_old_pickle()
   print('OK')
 
 if __name__ == '__main__':

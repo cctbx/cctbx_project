@@ -654,9 +654,14 @@ class cbetadev(validation):
           })
         s = (getattr(self, 'phi_psi_correction', None) or {}).get(model_id)
         if s is not None:
+          # results pickled before n_fit counted only the fitted residues,
+          # and their outlier lists have no model id
+          def model_ids(entries):
+            return [e[0].strip() for e in entries
+                    if len(e) < 3 or e[2] == model_id]
           summary_results[model_id].update({
             "phi_psi_correction_residues" : s.n,
-            "phi_psi_correction_fit_residues" : s.n_fit,
+            "phi_psi_correction_fit_residues" : getattr(s, 'n_fit', s.n),
             "phi_psi_correction_fitted_strength" : s.fitted,
             "phi_psi_correction_applied_strength" : s.applied,
             "phi_psi_correction_user_set" : s.user_set,
@@ -664,10 +669,8 @@ class cbetadev(validation):
             "phi_psi_correction_region" :
               getattr(self, 'phi_psi_correction_region', 'all'),
             "phi_psi_correction_outliers_removed" :
-              [e[0].strip() for e in self.outliers_removed
-               if e[2] == model_id],
-            "phi_psi_correction_new_outliers" :
-              [e[0].strip() for e in self.new_outliers if e[2] == model_id],
+              model_ids(self.outliers_removed),
+            "phi_psi_correction_new_outliers" : model_ids(self.new_outliers),
           })
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
@@ -756,9 +759,11 @@ def format_correction_summary(model_label, s):
   if s.fitted is None: fitted = 'n/a'
   else: fitted = '%.2f' % s.fitted
   not_fitted = ''
-  if s.n_fit < s.n:
+  # records pickled before n_fit counted only the fitted residues
+  n_fit = getattr(s, 'n_fit', s.n)
+  if n_fit < s.n:
     not_fitted = ', %d of %g Angstrom or more not in the fit' % (
-      s.n - s.n_fit, cbd_utils.max_fit_deviation)
+      s.n - n_fit, cbd_utils.max_fit_deviation)
   rc = [head + 'fitted %s, applied %.2f%s (%d residues%s)' % (
     fitted, s.applied, user, s.n, not_fitted)]
   if s.fitted is not None and s.fitted < 0:
