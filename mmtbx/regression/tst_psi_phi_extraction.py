@@ -555,7 +555,54 @@ def exercise_joined_triplet_leaves_others():
       hierarchy=hierarchy, geometry=None, include_non_linked=True):
     assert [r.resseq_as_int() for r in three] != [3, 4, 5]
 
+def exercise_chain_breaks_in_different_conformers():
+  # residues 3 and 5 are both A/B; 3B and 5A are too far away from residue 4.
+  # No conformer has all three linked, but A and B must not be mixed.
+  lines = split_residue(pdb_1yjp.splitlines(), 3, 'AB')
+  lines = split_residue(lines, 5, 'AB')
+  hierarchy = iotbx.pdb.input(
+    source_info=None, lines=lines).construct_hierarchy()
+  for atom in hierarchy.atoms():
+    atom_group = atom.parent()
+    resseq = atom_group.parent().resseq_as_int()
+    if (resseq, atom_group.altloc) in [(3, 'B'), (5, 'A')]:
+      x, y, z = atom.xyz
+      atom.xyz = (x, y+5, z)
+  for three in generate_protein_threes(hierarchy=hierarchy, geometry=None):
+    assert three[1].resseq_as_int() != 4, three
+
+def exercise_restraints_without_common_altloc():
+  # the same coordinates, so residue 4 has the same restraints for neighbours
+  # A and A, which are in one conformer, as for B and C, which are not
+  import mmtbx.model
+  from libtbx.utils import null_out
+  from mmtbx.rotamer.rotamer_eval import find_rotarama_data_dir
+  if find_rotarama_data_dir(optional=True) is None:
+    print('Skipping exercise_restraints_without_common_altloc: no chem_data')
+    return
+  results = []
+  for first, last in [('A', 'A'), ('B', 'C')]:
+    lines = split_residue(pdb_1yjp.splitlines(), 3, first)
+    lines = split_residue(lines, 5, last)
+    model = mmtbx.model.manager(
+      model_input=iotbx.pdb.input(source_info=None, lines=lines),
+      log=null_out())
+    params = model.get_default_pdb_interpretation_params()
+    params.pdb_interpretation.ramachandran_plot_restraints.enabled = True
+    model.process(pdb_interpretation_params=params, make_restraints=True)
+    geometry = model.get_restraints_manager().geometry
+    atoms = model.get_hierarchy().atoms()
+    angles = {}
+    for proxy in geometry.angle_proxies:
+      if atoms[proxy.i_seqs[1]].parent().parent().resseq_as_int() == 4:
+        angles[tuple(proxy.i_seqs)] = (proxy.angle_ideal, proxy.weight)
+    assert angles
+    results.append((angles, geometry.ramachandran_manager.get_n_proxies()))
+  assert results[0] == results[1], results
+
 if (__name__ == "__main__"):
   exercise_phi_psi_extraction()
   exercise_neighbours_without_common_altloc()
   exercise_joined_triplet_leaves_others()
+  exercise_chain_breaks_in_different_conformers()
+  exercise_restraints_without_common_altloc()

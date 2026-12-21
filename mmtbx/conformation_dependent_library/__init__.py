@@ -115,13 +115,26 @@ def _backbone_key(residue):
       ids[atom.name] = atom.memory_id()
   return tuple(sorted(ids.values()))
 
+def _backbone_altlocs(residue, names):
+  """
+  Altlocs in the whole residue group of the first of the named atoms found.
+  """
+  for name in names:
+    for atom in residue.atoms():
+      if atom.name == name:
+        return set(other.parent().altloc
+                   for other in atom.parent().parent().atoms()
+                   if other.name == name)
+  return set()
+
 def _links_without_common_conformer(links):
   """
   Find residues linked to both neighbours, but never in the same conformer.
 
   A conformer has the atoms of one altloc letter (and those with none), so if
   the neighbours of a residue have no letter in common, e.g. A/B and C/D, no
-  conformer has all three residues.
+  conformer has all three residues. If they do have a common letter, the links
+  are missing because of a chain break and the residues are left apart.
 
   Parameters
   ----------
@@ -149,6 +162,9 @@ def _links_without_common_conformer(links):
   for key in before:
     if key in complete or key not in after: continue
     previous, following = before[key], after[key]
+    # CA is for CA-only models
+    if (_backbone_altlocs(previous[0][0], (' C  ', ' CA ')) &
+        _backbone_altlocs(following[0], (' N  ', ' CA '))): continue
     for i in range(max(len(previous), len(following))):
       first, middle = previous[min(i, len(previous)-1)]
       result.append((first, middle, following[min(i, len(following)-1)]))
