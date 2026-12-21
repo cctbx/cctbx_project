@@ -319,13 +319,10 @@ def _notices(state):
           if event.get("notice_kind") == "llm_unavailable"]
 
 
-def test_llm_notice_once_in_an_invoke():
-  """Two failed plans in one invoke leave one "LLM unavailable" notice,
-  and the rules-based plan is used both times."""
-  print("Test: llm_notice_once_in_an_invoke")
-  if StateGraph is None:
-    print("  SKIPPED (langgraph not available)")
-    return
+def _run_failed_plans(count):
+  """Run count plan nodes that all fail, in one invoke of a graph with the
+  agent's state.  Returns the final state and the number of times the
+  rules-based plan was used."""
   rules_plans = []
   def rules_plan(state):
     rules_plans.append(1)
@@ -336,19 +333,31 @@ def test_llm_notice_once_in_an_invoke():
   graph_nodes._mock_plan = rules_plan
   try:
     workflow = StateGraph(AgentState)
-    workflow.add_node("plan_1", failed_plan)
-    workflow.add_node("plan_2", failed_plan)
-    workflow.set_entry_point("plan_1")
-    workflow.add_edge("plan_1", "plan_2")
-    workflow.add_edge("plan_2", END)
+    names = ["plan_%d" % (i + 1) for i in range(count)]
+    for name in names:
+      workflow.add_node(name, failed_plan)
+    workflow.set_entry_point(names[0])
+    for name, next_name in zip(names, names[1:] + [END]):
+      workflow.add_edge(name, next_name)
     final = workflow.compile().invoke(
       {"provider": "google", "events": [], "debug_log": []})
   finally:
     graph_nodes._mock_plan = saved
+  return final, len(rules_plans)
+
+
+def test_llm_notice_once_in_an_invoke():
+  """Two failed plans in one invoke leave one "LLM unavailable" notice,
+  and the rules-based plan is used both times."""
+  print("Test: llm_notice_once_in_an_invoke")
+  if StateGraph is None:
+    print("  SKIPPED (langgraph not available)")
+    return
+  final, rules_plans = _run_failed_plans(2)
   assert len(_notices(final)) == 1, len(_notices(final))
   assert final.get("llm_notice_emitted_this_invoke") is True
   # no stop is added: both failed plans went on to the rules-based plan
-  assert len(rules_plans) == 2, rules_plans
+  assert rules_plans == 2, rules_plans
   assert not final.get("stop"), final.get("stop")
   assert not (final.get("intent") or {}).get("stop"), final.get("intent")
   print("  PASSED")
@@ -361,28 +370,8 @@ def test_three_failed_plans_do_not_stop():
   if StateGraph is None:
     print("  SKIPPED (langgraph not available)")
     return
-  rules_plans = []
-  def rules_plan(state):
-    rules_plans.append(1)
-    return state
-  def failed_plan(state):
-    return graph_nodes._handle_llm_failure(state, "connection refused")
-  saved = graph_nodes._mock_plan
-  graph_nodes._mock_plan = rules_plan
-  try:
-    workflow = StateGraph(AgentState)
-    names = ["plan_1", "plan_2", "plan_3"]
-    for name in names:
-      workflow.add_node(name, failed_plan)
-    workflow.set_entry_point(names[0])
-    workflow.add_edge(names[0], names[1])
-    workflow.add_edge(names[1], names[2])
-    workflow.add_edge(names[2], END)
-    final = workflow.compile().invoke(
-      {"provider": "google", "events": [], "debug_log": []})
-  finally:
-    graph_nodes._mock_plan = saved
-  assert len(rules_plans) == 3, rules_plans
+  final, rules_plans = _run_failed_plans(3)
+  assert rules_plans == 3, rules_plans
   assert not (final.get("intent") or {}).get("stop"), final.get("intent")
   assert len(_notices(final)) == 1, len(_notices(final))
   print("  PASSED")
