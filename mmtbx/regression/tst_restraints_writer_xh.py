@@ -4,6 +4,7 @@ import iotbx.cif, iotbx.pdb, mmtbx.model
 from libtbx.utils import null_out
 from libtbx.test_utils import approx_equal
 from mmtbx.model.restraints import get_restraints_from_model_via_grm
+from mmtbx.monomer_library import server
 
 # chem_data/geostd/e/data_EOH.cif (QM coordinates: C-H ~1.09-1.10 A), with the
 # X-H value_dist set to nuclear lengths, as a QMR cif had them before, so the
@@ -234,7 +235,8 @@ def _bond_column(cif_model, name):
 
 def test_mixed_case_names():
   """cif names ignore case: a bond type and a value_dist_neutron spelled
-  otherwise are read, and the neutron column updated, not added again."""
+  otherwise are read, and the neutron column updated, not added again. The
+  monomer library finds the neutron lengths in the written cif."""
   text = EOH_CIF
   for name in ['type', 'value_dist_neutron']:
     spelled = '_chem_comp_bond.%s\n' % name.title()
@@ -249,6 +251,11 @@ def test_mixed_case_names():
       m = _measured(model, *pair)
       assert approx_equal(xray[i], xh.get(pair, m), eps=1e-3)
       assert approx_equal(neutron[i], m, eps=1e-3)
+    mon_lib_srv = server.server()
+    mon_lib_srv.process_cif_object(out)
+    for bond in mon_lib_srv.get_comp_comp_id_direct('EOH').bond_list:
+      m = _measured(model, bond.atom_id_1, bond.atom_id_2)
+      assert approx_equal(bond.value_dist_neutron, m, eps=1e-3)
 
 if __name__ == '__main__':
   test_columns()

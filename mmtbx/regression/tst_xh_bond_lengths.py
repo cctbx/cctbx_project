@@ -120,7 +120,7 @@ def test_metal_bonds():
 
 def test_none_cases():
   """A bridging H and an H-H bond get None."""
-  rc = classify_xh_bonds(['B','B','H'], [(0,2,s),(1,2,s)])
+  rc = classify_xh_bonds(['O','O','H'], [(0,2,s),(1,2,s)])
   assert rc == {0: None, 1: None}, rc
   assert classify_xh_bonds(['H','H'], [(0,1,s)]) == {0: None}
 
@@ -222,6 +222,38 @@ def test_from_cif():
               'H22':'H', 'H23':'H', 'HO':'H'}
   assert classify_xh_bonds_from_cif(no_types, atom_elements=elements) == rc
 
+ACID_CIF = '''data_comp_ACY
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+ACY C C
+ACY O O
+ACY OXT O
+ACY CH3 C
+ACY HXT H
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.TYPEKEY
+_chem_comp_bond.value_dist
+ACY C O double 1.208
+ACY C OXT single 1.342
+ACY C CH3 single 1.507
+ACY OXT HXT single 0.850
+'''
+
+def test_from_cif_bond_orders():
+  """The bond orders are read from the cif: O-H is carboxyl only if the C=O
+  is known to be double."""
+  for type_key in ['type', 'Type', 'value_order']:
+    text = ACID_CIF.replace('TYPEKEY', type_key)
+    block = iotbx.cif.reader(input_string=text).model()['comp_ACY']
+    rc = classify_xh_bonds_from_cif(block)
+    assert rc == {('HXT','OXT'): XHLength('O-H carboxyl', 0.82, 1.05)}, (
+      type_key, rc)
+
 if __name__ == '__main__':
   test_table()
   test_molecules()
@@ -231,4 +263,5 @@ if __name__ == '__main__':
   test_none_cases()
   test_backbone_name_rule()
   test_from_cif()
+  test_from_cif_bond_orders()
   print("OK")

@@ -205,10 +205,12 @@ def get_restraints_from_model_via_grm(ligand_model,
         for column in ['_chem_comp_bond.value_dist_neutron',
                        '_chem_comp_bond.value_dist_nucleus',
                        ]:
-          if column in loop:
+          present = column in loop
+          if present and column not in loop.keys():
+            # spelled in another case, which the monomer library doesn't read
+            del loop[column]
+          if present or column=='_chem_comp_bond.value_dist_neutron':
             loop.update_column(column, neutron_values)
-          elif column=='_chem_comp_bond.value_dist_neutron':
-            loop.add_column(column, neutron_values)
     elif key=='_chem_comp_angle':
       values = []
       for row in loop.iterrows():
