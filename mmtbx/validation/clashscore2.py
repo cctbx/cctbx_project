@@ -209,7 +209,7 @@ def _shifted_back(model, for_mates=False):
       model.shift_model_and_set_crystal_symmetry(undo_shift_cart=True)
     if original is None:
       from cctbx import crystal
-      original = crystal.symmetry((1, 1, 1, 90, 90, 90), "P 1")
+      original = crystal.unit_crystal_symmetry()
     model.set_unit_cell_crystal_symmetry(original)
   return model, (tuple(shift), box_symmetry, original)
 
@@ -220,6 +220,15 @@ def _shifted_forth(model, box):
   model.shift_model_and_set_crystal_symmetry(
     shift_cart=shift, crystal_symmetry=box_symmetry,
     unit_cell_crystal_symmetry=original)
+
+def _shift_saved_dots(probe_json, shift):
+  """The dots of save_probe_output (the JSON text of probe2), moved by
+  shift."""
+  saved = json.loads(probe_json)
+  for dot in saved["flat_results"]:
+    for key in ("loc", "spike"):
+      dot[key] = [round(x + d, 3) for x, d in zip(dot[key], shift)]
+  return json.dumps(saved)
 
 def restraint_objects_with_ccd(model):
   """Add CCD dictionaries to the restraint objects of a model for probe2.
@@ -611,7 +620,8 @@ class clashscore2(validation):
         for c in clashes:
           c.xyz = tuple(round(x + d, 3) for x, d in zip(c.xyz, box[0]))
       if save_probe_output:
-        self.probe_clashscore_manager.shift_saved_dots(box[0])
+        manager = self.probe_clashscore_manager
+        manager.probe_json = _shift_saved_dots(manager.probe_json, box[0])
 
   def __setstate__(self, state):
     # A result pickled before count_symmetry_clashes has none of its
@@ -922,14 +932,6 @@ class probe_clashscore_manager(object):
       if k not in new_hbond_hash:
         temp.append(v.as_clash_obj(self.use_segids))
     return temp
-
-  def shift_saved_dots(self, shift):
-    """The dots of save_probe_output (probe_json), moved by shift."""
-    saved = json.loads(self.probe_json)
-    for dot in saved["flat_results"]:
-      for key in ("loc", "spike"):
-        dot[key] = [round(x + d, 3) for x, d in zip(dot[key], shift)]
-    self.probe_json = json.dumps(saved)
 
   def process_json_probe_output(self, probe_json):
     new_clash_hash = {}
