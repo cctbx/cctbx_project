@@ -181,6 +181,10 @@ _PROGRAM_KEY_METRICS = {
     ("tfz", "TFZ"),
     ("llg", "LLG"),
   ],
+  "phenix.voyager.picard": [
+    ("tfz", "TFZ"),
+    ("picard_r_factor", "R (%)"),
+  ],
   "phenix.autosol": [
     ("fom", "FOM"),
     ("bayes_cc", "BAYES-CC"),

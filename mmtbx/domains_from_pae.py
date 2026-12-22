@@ -272,8 +272,12 @@ def weights_from_distance_matrix(distance_model, distance_power):
     return 1 / numpy_matrix ** distance_power
 
 
-def cluster_as_selection(c, first_resno=None):
+def cluster_as_selection(c, first_resno=None, residue_numbers=None):
     # first_resno is residue number for selections corresponding to index of zero
+    # residue_numbers (optional, instead of first_resno): the residue number
+    #   of the residue with each index, for numbering with gaps. The numbers
+    #   are to increase (each larger than the one before): ranges are made
+    #   from the numbers of the first and last index of each run
     c = sorted(c)
     ranges = get_indices_as_ranges(c)
     selection_string = ""
@@ -282,8 +286,12 @@ def cluster_as_selection(c, first_resno=None):
     else:
         offset = 0
     for r in ranges:
-        r_start = r.start + offset
-        r_end = r.end + offset
+        if residue_numbers is not None:
+            r_start = residue_numbers[r.start]
+            r_end = residue_numbers[r.end]
+        else:
+            r_start = r.start + offset
+            r_end = r.end + offset
         if not selection_string:
             selection_string = "(resseq %s:%s)" % (r_start, r_end)
         else:
@@ -311,7 +319,8 @@ def get_domain_selections_from_pae_matrix(pae_matrix=None,
                                           weight_by_ca_ca_distance=None,
                                           distance_power=None,
                                           distance_model=None,
-                                          first_resno=None):
+                                          first_resno=None,
+                                          residue_numbers=None):
     if library is None:
         library = 'networkx'
     if library == 'networkx':
@@ -322,6 +331,9 @@ def get_domain_selections_from_pae_matrix(pae_matrix=None,
         raise Sorry('Unrecognised library "%s"!', library)
 
     # first_resno is residue number of residue with index of zero
+    # residue_numbers (optional, instead of first_resno): the residue number
+    #   of the residue with each index of the matrix, one for each row, each
+    #   larger than the one before
 
     if pae_matrix is None:
         pae_matrix = parse_pae_file(pae_file)
@@ -344,7 +356,8 @@ def get_domain_selections_from_pae_matrix(pae_matrix=None,
                       key=lambda c: c[0])
     selections = []
     for c in clusters:
-        selections.append(cluster_as_selection(c, first_resno=first_resno))
+        selections.append(cluster_as_selection(c, first_resno=first_resno,
+                                               residue_numbers=residue_numbers))
     return selections
 
 

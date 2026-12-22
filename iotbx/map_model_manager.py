@@ -3854,7 +3854,9 @@ class map_model_manager(object):
         boundary = 3, return_as_new_model=False):
     '''
      Remove all the atoms in the model that are well outside the map (more
-     than boundary). Boundary can be negative (remove inside box near edges)
+     than boundary A beyond a face of the cell of the model's
+     crystal_symmetry). Boundary can be negative (remove inside box near
+     edges)
     '''
     assert boundary is not None
 
@@ -3866,7 +3868,7 @@ class map_model_manager(object):
 
     sites_frac = model.get_sites_frac()
     bf_a, bf_b, bf_c = model.crystal_symmetry().unit_cell(
-        ).fractionalize((boundary, boundary, boundary))
+        ).buffer_shifts_frac(boundary)
     ub_a, ub_b, ub_c  = (1+bf_a, 1+bf_b, 1+bf_c)
     x,y,z = sites_frac.parts()
     s = (

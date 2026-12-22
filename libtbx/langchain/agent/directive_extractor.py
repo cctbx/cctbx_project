@@ -1529,6 +1529,7 @@ VALID_PROGRAMS = {
     "phenix.autosol",
     "phenix.autobuild",
     "phenix.phaser",
+    "phenix.voyager.picard",
     "phenix.molprobity",
     "phenix.predict_and_build",
     "phenix.process_predicted_model",
@@ -2069,6 +2070,10 @@ def _program_name_variants(program):
     variants = [program]
     if suffix != program:
         variants.append(suffix)
+    # picard is written as "picard" alone (phenix.voyager.picard), or
+    # by the name of its package ("Voyager", "phasertng")
+    if program == "phenix.voyager.picard":
+        variants.extend(["picard", "voyager", "phasertng"])
     # underscored → spaces
     spaced = suffix.replace("_", " ")
     if spaced != suffix and spaced not in variants:
@@ -3094,6 +3099,14 @@ def validate_directives(
                 if not isinstance(settings, dict):
                     continue
 
+                # picard has no settings of its own in directives: it
+                # takes those given for phenix.phaser
+                # (command_builder._build_strategy)
+                if prog == "phenix.voyager.picard":
+                    _log("DIRECTIVES: Ignoring settings for %s (it takes "
+                         "the settings given for phenix.phaser)" % prog)
+                    continue
+
                 # v118.B2: Heal/drop namespaced PHIL keys BEFORE
                 # type-validation.  Translates known near-misses
                 # (e.g. data_manager.r_free_flags.generate ->
@@ -3588,6 +3601,12 @@ def _fix_multi_step_workflow_conflict(directives, log):
             r'build',
             r'validate',
         ],
+        "phenix.voyager.picard": [
+            r'refine',
+            r'ligand',
+            r'build',
+            r'validate',
+        ],
     }
 
     downstream_patterns = intermediate_programs.get(after_program, [])
@@ -3818,6 +3837,9 @@ def _fix_program_name(name):
         # Phasing
         "autosol": "phenix.autosol",
         "phaser": "phenix.phaser",
+        "picard": "phenix.voyager.picard",
+        "voyager.picard": "phenix.voyager.picard",
+        "phasertng.picard": "phenix.voyager.picard",
 
         # Model building - X-ray
         "autobuild": "phenix.autobuild",

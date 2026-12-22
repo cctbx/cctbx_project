@@ -992,6 +992,9 @@ class StructurePlan(object):
         if prog not in ps:
           ps[prog] = {}
         ps[prog].update(settings)
+    # phenix.voyager.picard has no settings of its own in directives: it
+    # takes those given for phenix.phaser (command_builder._build_strategy)
+    ps.pop("phenix.voyager.picard", None)
     if ps:
       result["program_settings"] = ps
 

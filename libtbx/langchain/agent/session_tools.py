@@ -258,6 +258,47 @@ def get_available_files_from_data(data):
     return files
 
 
+def put_back_replaced_rfree_locks(data, removed_cycles):
+    """
+    Put the R-free lock back as it was before removed cycles changed it.
+
+    A cycle that moved the lock to the data it wrote, or released it
+    (AgentSession._adopt_rewritten_data; only a cycle with a successful
+    result does), recorded the lock it found (rfree_mtz_replaced).  When
+    the last cycles are removed (remove_last_cycles), the lock becomes
+    the one the earliest of them with such a record found: a later move,
+    and a lock that a refinement took after a release, are undone with
+    it, in one removal or in several.  A lock that a refinement took is
+    not undone by removing that refinement alone, as before.  (Here, not
+    in agent/session.py: this module imports nothing from the agent when
+    it is loaded, so removing cycles puts the lock back also where
+    agent.session cannot be imported.)
+
+    Parameters
+    ----------
+    data : dict
+        The session data; its rfree_mtz is changed in place.
+    removed_cycles : list
+        The removed cycle records, in the order they ran (an entry that
+        is not a dict is passed over).
+
+    Returns
+    -------
+    list of str
+        The file the lock was put back on, if it changed.
+    """
+    for cycle in removed_cycles:
+        if not isinstance(cycle, dict):
+            continue
+        replaced = cycle.get("rfree_mtz_replaced")
+        if replaced:
+            if data.get("rfree_mtz") == replaced:
+                return []
+            data["rfree_mtz"] = replaced
+            return [replaced]
+    return []
+
+
 def remove_last_cycles(data, n, session_dir=None):
     """Remove last N cycles from session and update active_files.json and best_files."""
     original_count = len(data.get("cycles", []))
@@ -265,11 +306,18 @@ def remove_last_cycles(data, n, session_dir=None):
         print("Nothing to remove (n=%d)" % n)
         return data, 0
 
+    removed_cycles = data.get("cycles", [])[-n:] if n < original_count \
+        else list(data.get("cycles", []))
     if n >= original_count:
         print("Removing all %d cycles" % original_count)
         data["cycles"] = []
     else:
         data["cycles"] = data["cycles"][:-n]
+
+    # An R-free lock that a removed cycle moved to the data it wrote,
+    # or released, goes back to the file it was on.
+    for replaced in put_back_replaced_rfree_locks(data, removed_cycles):
+        print("R-free MTZ lock put back on %s" % os.path.basename(replaced))
 
     # Renumber remaining cycles
     for i, cycle in enumerate(data["cycles"]):
@@ -413,13 +461,22 @@ def rebuild_best_files(data):
     implementation is in Session._rebuild_best_files_from_cycles().
     """
     try:
-        from libtbx.langchain.agent.best_files_tracker import BestFilesTracker
+        from libtbx.langchain.agent.best_files_tracker import (
+            BestFilesTracker, uses_cycle_outputs)
     except ImportError:
         try:
-            from agent.best_files_tracker import BestFilesTracker
+            from agent.best_files_tracker import (
+                BestFilesTracker, uses_cycle_outputs)
         except ImportError:
             print("Warning: Could not import BestFilesTracker, skipping best_files rebuild")
             return
+    try:
+        from libtbx.langchain.agent.session import AgentSession
+    except ImportError:
+        try:
+            from agent.session import AgentSession
+        except ImportError:
+            AgentSession = None
 
     # Create a fresh tracker
     tracker = BestFilesTracker()
@@ -471,9 +528,11 @@ def rebuild_best_files(data):
         metrics = cycle.get("metrics", {})
         output_files = cycle.get("output_files", [])
 
-        # Skip failed cycles
-        if "FAILED" in result.upper():
-            print(f"  Cycle {cycle_num} ({program}): SKIPPED (failed)")
+        # Skip failed cycles (and a picard cycle without a successful
+        # result)
+        if not uses_cycle_outputs(program, result):
+            print(f"  Cycle {cycle_num} ({program}): SKIPPED (failed or "
+                  "not successful)")
             continue
 
         # Determine stage from program name
@@ -527,6 +586,18 @@ def rebuild_best_files(data):
                 updated = tracker.evaluate_file(f, cycle=cycle_num, metrics=file_metrics, stage=file_stage)
                 if updated:
                     print(f"    -> Updated best: {os.path.basename(f)} (stage={file_stage})")
+
+        # As when the cycle was recorded: data a program wrote in place
+        # of its input (picard's picard_<cycle>_data.mtz), among the
+        # recorded output files of the cycle, go with the model of the
+        # cycle.  The R-free lock stays as saved.  (A
+        # session load also looks on disk for output files that were not
+        # recorded; this simplified rebuild does not.)
+        if AgentSession is not None and AgentSession.adopt_rewritten_data_in(
+                tracker, cycle,
+                [f for f in output_files if f and os.path.exists(f)]):
+            print("    -> Best data: the data written with the model of "
+                  "this cycle")
 
     # Update the session data with the rebuilt tracker
     data["best_files"] = tracker.to_dict()

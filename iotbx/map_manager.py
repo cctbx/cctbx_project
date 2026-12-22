@@ -2536,7 +2536,8 @@ class map_manager(map_reader, write_ccp4_map):
      present.  The boxes may not be the same size but will tile to exactly
      cover the existing part of the map.
      Approximately target_for_boxes will be returned (may be fewer or greater)
-     Also return boxes with cushion of box_cushion
+     Also return boxes with cushion of box_cushion (in A, measured from
+       each face of the box)
      If get_unique_set_for_boxes is set, try to use map symmetry to identify
        duplicates and set ncs_object
      If target_xyz_center_list is set, return one box around each of these
@@ -2548,9 +2549,8 @@ class map_manager(map_reader, write_ccp4_map):
     '''
     assert self.origin_is_zero()
     cushion_nx_ny_nz = tuple([int(0.5 + x * n) for x,n in
-       zip(self.crystal_symmetry().unit_cell().fractionalize(
-        (box_cushion,box_cushion,box_cushion)),
-        self.map_data().all())])
+       zip(self.crystal_symmetry().unit_cell().buffer_shifts_frac(
+        box_cushion), self.map_data().all())])
     from cctbx.maptbx.box import get_boxes_to_tile_map
     box_info = get_boxes_to_tile_map(
        target_for_boxes = target_for_boxes,

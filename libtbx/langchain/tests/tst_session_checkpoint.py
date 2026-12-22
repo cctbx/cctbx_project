@@ -1,15 +1,21 @@
 """
 Tests for AgentSession.save(): a save that fails part-way must leave the
-previous session file (the checkpoint) readable and unchanged.
+previous session file (the checkpoint) readable and unchanged, except
+where the file had to be written in place and its previous bytes could
+not be put back.
 
 Run with: python tests/tst_session_checkpoint.py
 """
 
+import atexit
+import contextlib
 import errno
+import io
 import os
 import shutil
 import stat
 import sys
+import tempfile
 from unittest import mock
 
 # Add parent directory to path for imports
@@ -24,11 +30,11 @@ from agent.session import AgentSession
 
 
 def _new_work_dir(name):
-    """Make an empty directory for one test under the current directory."""
-    work_dir = os.path.join(os.getcwd(), "tst_session_checkpoint_" + name)
-    if os.path.isdir(work_dir):
-        shutil.rmtree(work_dir)
-    os.makedirs(work_dir)
+    """Make an empty directory for one test under the current directory,
+    with a name no other run has; it is removed when the process ends."""
+    work_dir = tempfile.mkdtemp(
+        prefix="tst_session_checkpoint_%s_" % name, dir=os.getcwd())
+    atexit.register(shutil.rmtree, work_dir, True)
     return work_dir
 
 
@@ -146,16 +152,11 @@ def test_unserializable_data_in_read_only_directory_keeps_checkpoint():
     finally:
         os.chmod(work_dir, 0o755)
     assert_equal(_read(session.session_file), good_bytes)
-    # and with the rename refused
-    with mock.patch("os.replace", side_effect=PermissionError(13, "in use")):
-        session.save()
-    assert_equal(_read(session.session_file), good_bytes)
     assert_equal(os.listdir(work_dir), ["agent_session.json"])
 
 
 def test_temporary_file_is_made_beside_the_session_file():
     """A rename is atomic only within one folder."""
-    import tempfile
     work_dir = _new_work_dir("beside")
     session, good_bytes = _saved_session(work_dir)
     session.data["cycles"].append({"cycle_number": 2})
@@ -215,10 +216,17 @@ def test_save_when_rename_stays_refused_keeps_previous_checkpoint():
     def refuse(source, target):
         refused.append(target)
         raise PermissionError(13, "in use")
-    with mock.patch("os.replace", side_effect=refuse):
-        session.save()
+    printed = io.StringIO()
+    with mock.patch("time.sleep") as sleep:
+        with mock.patch("os.replace", side_effect=refuse):
+            with contextlib.redirect_stdout(printed):
+                session.save()
     assert_equal(written_in_place, [])
     assert_equal(len(refused), 5)
+    # a wait between two tries, none after the last
+    assert_equal(sleep.call_args_list, [mock.call(0.1)] * 4)
+    assert_true("the previous file is kept" in printed.getvalue())
+    assert_true(session.session_file in printed.getvalue())
     assert_equal(_read(session.session_file), good_bytes)
     reloaded = AgentSession(session_dir=work_dir)
     assert_equal(reloaded.data["rfree_mtz"], "/data/first_rfree.mtz")
@@ -240,10 +248,72 @@ def test_no_temporary_file_then_short_write_keeps_previous_checkpoint():
         f.flush()
         raise OSError(28, "No space left on device")
     session._write_text = short_write
+    real_fsync = os.fsync
+    synced = []
+    def fsync(fd):
+        synced.append(os.fstat(fd).st_size)
+        return real_fsync(fd)
+    printed = io.StringIO()
     with mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "no")):
-        session.save()
+        with mock.patch("os.fsync", side_effect=fsync):
+            with contextlib.redirect_stdout(printed):
+                session.save()
     assert_equal(_read(session.session_file), good_bytes)
     assert_equal(len(AgentSession(session_dir=work_dir).data["cycles"]), 1)
+    # the bytes written back were flushed, then synced to disk
+    assert_equal(synced, [len(good_bytes)])
+    # the failed save is reported
+    assert_true("Could not save session file" in printed.getvalue())
+
+
+def test_no_temporary_file_and_unreadable_checkpoint_reports_failure():
+    """No temporary file can be made, the previous bytes cannot be read
+    and the write in place fails: nothing can be written back; the
+    failure is reported and save() returns."""
+    work_dir = _new_work_dir("no_temp_unreadable")
+    session, good_bytes = _saved_session(work_dir)
+    session.data["cycles"].append({"cycle_number": 2})
+    partial = []
+    def short_write(f, text):
+        partial.append(text[:12])
+        f.write(text[:12])
+        f.flush()
+        raise OSError(28, "No space left on device")
+    session._write_text = short_write
+    real_open = open
+    def open_but_not_for_reading(path, mode="r", *args, **kwargs):
+        if mode == "rb":
+            raise PermissionError(13, "cannot read")
+        return real_open(path, mode, *args, **kwargs)
+    printed = io.StringIO()
+    with mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "no")):
+        with mock.patch("builtins.open", side_effect=open_but_not_for_reading):
+            with contextlib.redirect_stdout(printed):
+                session.save()
+    assert_true("Could not save session file" in printed.getvalue())
+    assert_equal(len(partial), 1)
+    # the short write is left as it is (a text-mode newline is the
+    # platform's line ending on disk)
+    assert_equal(_read(session.session_file),
+      partial[0].replace("\n", os.linesep).encode("utf-8"))
+
+
+def test_write_text_flushes_before_it_syncs():
+    """_write_text: the text is written, flushed from Python's buffer and
+    then synced to disk, in that order."""
+    session = AgentSession(session_dir=_new_work_dir("write_text"))
+    calls = []
+    class Recorder(object):
+        def write(self, text):
+            calls.append(("write", text))
+        def flush(self):
+            calls.append(("flush",))
+        def fileno(self):
+            return 77
+    with mock.patch("os.fsync",
+                    side_effect=lambda fd: calls.append(("fsync", fd))):
+        session._write_text(Recorder(), "text")
+    assert_equal(calls, [("write", "text"), ("flush",), ("fsync", 77)])
 
 
 def test_load_ignores_leftover_temporary_file():

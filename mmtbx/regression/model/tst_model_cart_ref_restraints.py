@@ -4,6 +4,7 @@ import libtbx.load_env
 from libtbx.utils import format_cpu_times
 from libtbx.test_utils import approx_equal
 import iotbx.pdb
+from scitbx.array_family import flex
 from six.moves import range
 
 # 1yjp
@@ -350,12 +351,83 @@ def exercise_adopting_coord_restraints_water():
   # for p in rcp:
   #   print p.i_seqs, p.ref_sites, p.weight
 
+def exercise_adopting_coord_restraints_rotamer_outlier():
+  """
+  With exclude_outliers=True (the default) the atoms of a rotamer outlier
+  of the reference model get no restraint; every other non-hydrogen atom
+  gets one, to the site of the same atom in the reference model. Before
+  the fix this raised AssertionError in add_coordinate_restraints.
+  """
+  from mmtbx.validation.rotalyze import rotalyze
+  # ASN A 2 side chain turned by 60 degrees about CA-CB: a rotamer outlier
+  new_xyz = {" CG ": (-7.335, 2.707, 0.578), " OD1": (-8.554, 2.508, 0.713),
+             " ND2": (-6.832, 3.695, -0.169)}
+  def with_outlier(s):
+    lines = []
+    for l in s.splitlines():
+      if l[12:16] in new_xyz and l[17:26] == "ASN A   2":
+        l = l[:30] + "%8.3f%8.3f%8.3f" % new_xyz[l[12:16]] + l[54:]
+      lines.append(l)
+    return "\n".join(lines) + "\n"
+  def get_model(s):
+    m = mmtbx.model.manager(
+      model_input=iotbx.pdb.input(lines=s, source_info=None))
+    m.process(make_restraints=True)
+    return m
+  ref = get_model(with_outlier(pdb_str))
+  ref_h = get_model(with_outlier(pdb_str_h))
+  outliers = [r.id_str() for r in rotalyze(
+    pdb_hierarchy=ref.get_hierarchy(), outliers_only=True).results]
+  assert outliers == [" A   2  ASN"], outliers
+  # model without H to reference with H, model with H to reference
+  # without H, model to itself
+  for model, ref_model in [(get_model(pdb_str), ref_h),
+                           (get_model(pdb_str_h), ref),
+                           (ref, ref)]:
+    model.set_reference_coordinate_restraints(ref_model=ref_model)
+    rcp = model.get_restraints_manager().geometry.\
+      reference_coordinate_proxies
+    atoms = model.get_hierarchy().atoms()
+    ref_xyz = dict((a.id_str(), a.xyz)
+      for a in ref_model.get_hierarchy().atoms())
+    expected = [a.i_seq for a in atoms
+      if a.element.strip() != "H" and a.parent().parent().resseq_as_int() != 2]
+    i_seqs = [p.i_seqs[0] for p in rcp]
+    assert i_seqs == expected, "restrained %s, expected %s" % (
+      i_seqs, expected)
+    for p in rcp:
+      a = atoms[p.i_seqs[0]]
+      assert approx_equal(p.ref_sites, ref_xyz[a.id_str()], out=None), (
+        "%s restrained to %s, reference %s" % (
+          a.id_str(), p.ref_sites, ref_xyz[a.id_str()]))
+  # the selection has to fit in the target model (n_atoms_in_target_model)
+  model = get_model(pdb_str)
+  hierarchy = model.get_hierarchy()
+  n_atoms = hierarchy.atoms_size()
+  geometry = model.get_restraints_manager().geometry
+  for n_selected, n_atoms_in_target_model, accepted in (
+      (n_atoms, n_atoms, True), (n_atoms, n_atoms - 1, False),
+      (n_atoms, 0, False), (0, 0, True), (0, -1, False)):
+    selection = flex.size_t(range(n_selected))
+    geometry.remove_reference_coordinate_restraints_in_place()
+    try:
+      geometry.add_reference_coordinate_restraints_in_place(
+        pdb_hierarchy=hierarchy.select(selection), selection=selection,
+        exclude_outliers=False,
+        n_atoms_in_target_model=n_atoms_in_target_model)
+    except AssertionError:
+      assert not accepted, (n_selected, n_atoms_in_target_model)
+    else:
+      assert accepted, (n_selected, n_atoms_in_target_model)
+      assert geometry.get_n_reference_coordinate_proxies() == n_selected
+
 def run():
   if (not libtbx.env.has_module("reduce")):
     print("Reduce not installed.")
     return
   exercise_adopting_coord_restraints()
   exercise_adopting_coord_restraints_water()
+  exercise_adopting_coord_restraints_rotamer_outlier()
 
   print(format_cpu_times())
 

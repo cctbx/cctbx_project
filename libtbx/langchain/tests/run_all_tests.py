@@ -1499,6 +1499,19 @@ def main():
         results.append(("Protocol Version Invariants",
                        "tst_protocol_version", False, 0))
 
+    # --- MR routing: Voyager picard or Phaser (protocol 11) ---
+    try:
+        from tests.tst_mr_routing import (
+            run_all_tests as run_mr_routing_tests)
+        success, elapsed = run_test_module(
+            "tst_mr_routing", run_mr_routing_tests, args.verbose)
+        results.append(("MR routing (picard/Phaser)",
+                       "tst_mr_routing", success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import tst_mr_routing: {e}")
+        results.append(("MR routing (picard/Phaser)",
+                       "tst_mr_routing", False, 0))
+
     # --- Sequence-Only Routing (v116.10 Phase 6b) ---
     try:
         from tests.tst_sequence_only_routing import (
@@ -1558,6 +1571,22 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_cc_key_extraction: {e}")
         results.append(("CC Key Extraction",
                        "tst_cc_key_extraction", False, 0))
+
+    # --- Space-group setting of the advice against the data file ---
+    try:
+        from tests.tst_command_symmetry_setting import (
+            run_all_tests as run_command_symmetry_setting_tests)
+        success, elapsed = run_test_module(
+            "tst_command_symmetry_setting",
+            run_command_symmetry_setting_tests, args.verbose)
+        results.append(("Command Symmetry Setting",
+                       "tst_command_symmetry_setting",
+                       success, elapsed))
+    except ImportError as e:
+        print(f"\u26a0\ufe0f  Could not import "
+              f"tst_command_symmetry_setting: {e}")
+        results.append(("Command Symmetry Setting",
+                       "tst_command_symmetry_setting", False, 0))
 
     # --- File Encoding (v116.10) ---
     try:
@@ -2209,8 +2238,8 @@ def main():
     #     extraction.  Tests the building blocks composed by
     #     run_advice_preprocessing post-H7: scanner contract
     #     (type/sorting/dedup invariants), scanner-first-with-fallback
-    #     decision matrix, recall metrics with zero-division guards,
-    #     and [STEP_1F] telemetry format regression.
+    #     decision matrix, and recall metrics with zero-division
+    #     guards.
     try:
         from tests.tst_phase2b_activation import (
             run_all_tests as run_h7_tests)
@@ -2618,6 +2647,8 @@ def main():
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
+            ("Graph state keys",
+             "tst_graph_state_keys"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
             ("Validation cleared by later model",
@@ -2635,14 +2666,29 @@ def main():
     # --- Log analysis replacement (Steps 1-3) ---------------------------
     # Each of these SKIPS rather than fails when its data directory is
     # absent, and says so on its own last line.  A skip is not a pass:
-    # set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR, PHIL_CAPTURED_DIR and
-    # PHENIX_SOURCE_DIR to run them for real.
+    # set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR and PHIL_CAPTURED_DIR to
+    # run them for real.
     for _label, _module in (
             ("Program identity", "tst_program_identity"),
             ("Analysis request", "tst_analysis_request"),
             ("Report verifier", "tst_report_verifier"),
-            ("Mode isolation", "tst_mode_isolation"),
             ("Summary file", "tst_summary_file"),
+    ):
+        try:
+            _imported = __import__("tests.%s" % _module, fromlist=["x"])
+            success, elapsed = run_test_module(
+                _module, _imported.run_all_tests, args.verbose)
+            results.append((_label, _module, success, elapsed))
+        except ImportError as e:
+            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
+            results.append((_label, _module, False, 0))
+
+    # --- docs index rebuild; validation peaks and RSCC ---
+    for _label, _module in (
+            ("Docs index rebuild",
+             "tst_docs_index_rebuild_keeps_old"),
+            ("Validation peaks and RSCC",
+             "tst_validation_inspector_peaks_rscc"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])

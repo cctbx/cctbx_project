@@ -47,13 +47,14 @@ HOW TO ADD A NEW RESPONSE FIELD
 # v120: bumped 5 -> 6 for plan_current_unrun_lead_program (Option 2a), then
 # 6 -> 7 for input_mtz_has_rfree (client-extracted R-free presence), then
 # 7 -> 8 for mtz_rfree_map (per-file R-free map, v120.2 parity fix).
-# 9 -> 11: no new field.  From 11 the client's R-free facts
+# 9 -> 11: from 11 the client's R-free facts
 # (mtz_rfree_map, input_mtz_has_rfree) say that phenix.refine accepts the
 # file's flags (mtz_inspector._flags_refine_accepts); older clients say
-# that a column is named like flags.  (10 is reserved for pull request
-# #1406, open at the same time.  A client that sends 10 is treated like
-# an older client: its map is not used.  If #1406 is merged after this
-# change, it keeps the number that stands here.)
+# that a column is named like flags.  11 also has client_capabilities
+# (Voyager picard molecular replacement, sequence-file merging), which
+# is read from any client that sends it, whatever its version.  (10 was
+# reserved for the client_capabilities change and is not used: a client
+# that sends 10 is treated like an older client, its map is not used.)
 # 11 -> 12 for user_requested_stop.
 CURRENT_PROTOCOL_VERSION = 12
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
@@ -216,8 +217,8 @@ SESSION_INFO_FIELDS = [
 
     # --- v8: per-file R-free map (v120.2) --------------------------------
     ("mtz_rfree_map", None, 8,
-     "Dict {mtz_basename: bool} giving, for every LOCAL MTZ the client could "
-     "inspect (original inputs AND intermediate outputs like PHASER.1.mtz), "
+     "Dict {mtz path: bool or None} giving, for every LOCAL MTZ the client "
+     "sees (original inputs AND intermediate outputs like PHASER.1.mtz), "
      "whether it contains an R-free flag array (from version 11, "
      "RFREE_FACTS_CHECKED_FROM_VERSION: flags that phenix.refine accepts; "
      "the graph gives the map to the builder only for such clients, while "
@@ -226,10 +227,18 @@ SESSION_INFO_FIELDS = [
      "Extracted CLIENT-side by "
      "ai_agent.py each cycle (the server cannot read client paths, so this is "
      "how server and local builds stay identical).  command_builder's R-free "
-     "guard looks up the SELECTED data MTZ's basename here for a per-file, "
+     "guard looks up the SELECTED data MTZ's path here for a per-file, "
      "parity-safe answer; this supersedes the original-input-only scalar "
-     "input_mtz_has_rfree for the actually-refined file.  None/absent when no "
-     "local MTZ was inspectable."),
+     "input_mtz_has_rfree for the actually-refined file.  None as an entry: "
+     "the file could not be inspected.  The paths are written as the "
+     "client keeps the session's files; the key '/' "
+     "(mtz_inspector.RFREE_MAP_BY_PATH, value None) "
+     "tells such a map from one of a client before "
+     "mtz_inspector.rfree_map_for_files, which sends base names only.  "
+     "Each base name is a key too, with the answer such a client sent "
+     "(that of the first file of the name), for servers that look up "
+     "base names.  None/absent when the client sees "
+     "no MTZ."),
 
     # --- v9: the client tells the server what it ran ------------------------
     # log_content is "Log text from previous command".  The dispatching
@@ -250,6 +259,22 @@ SESSION_INFO_FIELDS = [
 
     ("log_cycle",              None,  9,
      "Cycle number that produced log_content (int or None)"),
+
+    # --- Protocol 11: what the client can run ---------------------------------------
+    # The protocol version cannot gate a new program: the client takes
+    # CURRENT_PROTOCOL_VERSION from the cctbx it is installed with, so a
+    # client with new cctbx and old phenix would claim support it lacks.
+    # The capability list is produced by phenix code (programs/ai_agent.py)
+    # that also contains the support itself.
+    #   "voyager_mr": the client stages inputs for phenix.voyager.picard and
+    #                 recognises its results (see agent/mr_routing.py).
+    #   "merge_sequence_files": the client merges several seq_file=
+    #                 arguments into one file, for a program that reads one
+    #                 (multiple_with_capability in programs.yaml).
+    # Default []: an old client gets the programs it always had.
+    ("client_capabilities",    [],    11,
+     "List of capability names the client supports (list of str); "
+     "[] for clients that predate this field"),
 
     # --- v12: the user asked for a stop -------------------------------------
     # "Refine twice, then stop": the stop is in the user's own words but
