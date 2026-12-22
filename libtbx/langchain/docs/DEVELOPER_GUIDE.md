@@ -2819,6 +2819,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
+| `tst_builder_context.py` | 5 | What the graph gives the command builder: the facts of a run that reach it in build, for a prerequisite program and in fallback, and the fields that stay at their default (`rfree_resolution`, `model_hetatm_residues`, `input_mtz_has_rfree`, `mtz_inspection`; also `recovery_strategies` in fallback and for a prerequisite) |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
