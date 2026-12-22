@@ -238,6 +238,7 @@ _finalize_session(session)
 | Expert reasoning | `agent/thinking_agent.py` | `expert_think()` |
 | Program selection | `agent/graph_nodes.py` | `plan()` |
 | Command assembly | `agent/command_builder.py` | `build_command()` |
+| MR program choice (Phaser or Voyager picard) | `agent/mr_routing.py` | `mr_program()`, `gate_mr_programs()` |
 | File tracking | `agent/best_files_tracker.py` | `BestFilesTracker` |
 | Gate evaluation | `agent/gate_evaluator.py` | `GateEvaluator.evaluate()` |
 | Session storage | `agent/session.py` | `AgentSession` |
@@ -1780,7 +1781,7 @@ phenix.new_program:
 | `done_tracking.flag` | Names the workflow done flag (e.g., `xtriage_done`) |
 | `done_tracking.strategy` | `"set_flag"` (default), `"run_once"` (filter after first run), or `"count"` (increment counter) |
 | `done_tracking.count_field` | Counter name for `strategy: "count"` (e.g., `"refine_count"`) — must be in ALLOWED_COUNT_FIELDS |
-| `done_tracking.history_detection` | YAML-driven done-flag setting (markers, exclude_markers, alt_markers, success_flag) |
+| `done_tracking.history_detection` | YAML-driven done-flag setting (markers, exclude_markers, alt_markers, success_flag; program_markers and exclude_program_markers are looked for only in the name of the program that ran, not in the file and folder names of its command) |
 | `gui_app_id` | wxGUI2 app_id for project History (fallback when PHIL unavailable) |
 | `gui_app_id_cryoem` | Cryo-EM variant app_id if the program uses a different GUI window |
 | `stop_directive_patterns` | Regex patterns for matching user stop-condition directives |
@@ -1792,6 +1793,13 @@ phenix.new_program:
 | `prefer_patterns` | Prefer files matching these words (same word-boundary semantics) |
 | `require_best_files_only` | Only fill this slot from `best_files`, skip extension-scan fallback (e.g., ligandfit's `map_coeffs_mtz`) |
 | `auto_fill` | Set to `false` to prevent auto-fill; slot only filled if LLM/user assigns a file |
+| `multiple_with_capability` | An input that takes every eligible file for a client that declares the named capability (`merge_sequence_files`); any other client keeps the one file |
+| `collect_all_categories` | Categories from which an input gets every file, after the file chosen as usual (picard's search models) |
+| `chosen_file_alone` | A file the user chose (`file_preferences`) is given alone: no other files are added to the input |
+| `only_listed_categories` | The input takes only files of its listed categories (AutoBuild's `map_file`); with `only_listed_with_capability`, a file the LLM or an error recovery names from outside them is refused only for a client with that capability |
+| `also_listed_patterns` | Words in a file's name by which a file in no category counts as listed |
+| `holds_map_coefficients` | The input holds map coefficients: data a program wrote with a model are not put in it |
+| `replaces_input_data`, `model_pattern` | An output file that takes the place of the data file in use when the model written with it (named by `model_pattern`) becomes the model in use (picard's `picard_<cycle>_data.mtz`) |
 
 ---
 
@@ -1836,6 +1844,8 @@ All done flags are defined in programs.yaml under `done_tracking.flag`. Common f
 | `process_predicted_done` | process_predicted_model succeeds | cryo-EM workflow |
 | `phaser_done` | phaser completes MR | X-ray workflow |
 | `phaser_count` | Count of successful phaser runs | Internal tracking |
+| `picard_done` | Voyager picard completes MR | X-ray workflow |
+| `mr_done` | Either MR program has completed (`phaser_done` or `picard_done`; computed in `build_context`, not a flag of programs.yaml) | X-ray workflow (`not_done: mr`) |
 | `dock_done` | dock_in_map completes | cryo-EM workflow |
 | `autobuild_done` | autobuild succeeds | X-ray workflow |
 | `autobuild_denmod_done` | autobuild maps_only completes | X-ray workflow (before ligandfit) |
@@ -2808,7 +2818,8 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
-| `tst_command_builder.py` | 31 | Unified command generation, MR-SAD partpdb_file |
+| `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
+| `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
@@ -3548,7 +3559,7 @@ This applies to every kind of change:
 
 | Change type | Safe? | Why |
 |-------------|-------|-----|
-| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge; client never reads it |
+| `programs.yaml` — add program, change conditions, edit flags | **Yes** | Server-side knowledge. The client also reads its own copy: which output files replace the input data (`replaces_input_data`, `model_pattern`) when it records a cycle, the `log_detection` markers (picard's included), the output-file patterns, and the GUI app ids; a change to any of these reaches a user only with the client's next update |
 | `workflows.yaml` — reorder steps, change conditions | **Yes** | Server-side workflow; client never reads it |
 | `command_builder.py` — change file selection, dedup logic | **Yes** | Runs on server only; client receives the final command string |
 | `graph_nodes.py` — change planning, validation, guards | **Yes** | Runs on server only |
@@ -3631,6 +3642,9 @@ The client calls `decide_next_step()` with these arguments:
 | `unplaced_model_cell` | `None` | v3 | Pre-extracted CRYST1 cell `[a,b,c,α,β,γ]` |
 | `model_hetatm_residues` | `None` | v3 | Pre-extracted HETATM data `[[chain,resseq,resname],...]` |
 | `client_protocol_version` | `1` | v3 | Protocol version of the sending client |
+| `client_capabilities` | `[]` | v11 | Capability names the client declares (`voyager_mr`, `merge_sequence_files`) |
+
+(This table leaves out the fields of versions 4 to 9 and 12; all fields are in `agent/contract.py`. Version 10 is not used.)
 
 ### Server → Client (Response)
 
@@ -5652,7 +5666,7 @@ replacement run. For full cycle-by-cycle detail see
 1. **Data analysis** — `phenix.xtriage` runs first because `xtriage_done=False`.
    No anomalous signal → MR pathway. Twinning check passes.
 
-2. **Model placement** — `phenix.phaser` (MR). `_has_placed_model()` uses
+2. **Model placement** — `phenix.phaser` (MR; `phenix.voyager.picard` for a client that declares `voyager_mr`). `_has_placed_model()` uses
    unit cell comparison (Tier 1) — placed model detected when cell matches.
    Subsequent cycles gate refinement on placement status.
 
@@ -5681,7 +5695,7 @@ Based on file categories:
 
 | Category | Update Rule | Used By |
 |----------|-------------|---------|
-| `data_mtz` | First with R-free **locks forever** | phenix.refine, phenix.phaser |
+| `data_mtz` | First with R-free **locks**. After a successful picard cycle whose model is in use, the lock moves to picard's data file if picard's command named the locked file, and is released otherwise. The cycle records the old lock (`rfree_mtz_replaced`), and removing the last cycles restores it. A picard cycle without a successful result changes neither the best files nor the lock. The new data file keeps the R-free record of the file it replaces only when picard's command named that file | phenix.refine, phenix.phaser, phenix.voyager.picard |
 | `map_coeffs_mtz` | **Most recent wins** | phenix.ligandfit |
 
 This prevents refinement from using its own output maps as input data.
@@ -5761,7 +5775,7 @@ ARCHITECTURE.md ("R-free generate guard").  Field registered in `contract.py` (v
 The agent would:
 1. See error in log
 2. If anomalous signal detected: try `phenix.autosol`
-3. If template available: try `phenix.phaser`
+3. If template available: try MR (`phenix.phaser`, or `phenix.voyager.picard` for a client that declares `voyager_mr`)
 4. Eventually STOP with error if no path forward
 
 ### What if user provides a pre-built model?
@@ -5769,7 +5783,7 @@ The agent would:
 If `model.pdb` is provided alongside `data.mtz`:
 - File categorization checks filename patterns
 - If looks refined: skip to refinement phase
-- If looks like template: use phaser to place it
+- If looks like template: use MR (Phaser or picard, as above) to place it
 
 ### What if ambiguous data arrays?
 
@@ -5957,6 +5971,7 @@ consulted]` in the Expert Assessment output.
 | phenix.xtriage | analysis | xray |
 | phenix.mtriage | analysis | cryoem |
 | phenix.phaser | model_building | xray |
+| phenix.voyager.picard | model_building | xray |
 | phenix.autosol | model_building | xray |
 | phenix.autobuild | model_building | xray |
 | phenix.predict_and_build | model_building | xray, cryoem |
@@ -6034,7 +6049,7 @@ python tests/run_all_tests.py --pattern "plan"
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |
 | tst_thinking_defense | 55 | Source code contracts |
-| tst_display_data_model | 41 | DDM properties, HTML report generation |
+| tst_display_data_model | 42 | DDM properties, HTML report generation |
 | tst_scenario_tracer | 57 | End-to-end scenario testing (see below) |
 
 **Scenario tracer** (`tests/tst_scenario_tracer.py`):

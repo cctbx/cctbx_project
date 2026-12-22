@@ -44,6 +44,216 @@ def is_half_map(basename):
 # DATA CLASSES
 # =============================================================================
 
+def _program_definitions(programs=None):
+    """
+    The program definitions to look in: those given, or else those of
+    knowledge/programs.yaml.
+
+    Parameters
+    ----------
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    dict or None
+        None when the definitions of knowledge/programs.yaml cannot be
+        loaded.
+    """
+    if programs is not None:
+        return programs
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import load_programs
+    except ImportError:
+        try:
+            from knowledge.yaml_loader import load_programs
+        except ImportError:
+            return None
+    try:
+        return load_programs()
+    except Exception:
+        return None
+
+
+def _rewritten_data_entries(programs, program=None):
+    """
+    The output entries, in program definitions, for data a program
+    writes in place of its input: those marked replaces_input_data that
+    have a pattern.
+
+    Parameters
+    ----------
+    programs : dict
+        Program definitions (_program_definitions).
+    program : str, optional
+        Only this program's outputs (default: every program's).
+
+    Yields
+    ------
+    dict
+        One entry at a time, in the order of the definitions (a caller
+        that stops at its first match does not look at the entries after
+        it).
+    """
+    for name_of_program, definition in (programs or {}).items():
+        if not isinstance(definition, dict):
+            continue
+        if program is not None and name_of_program != program:
+            continue
+        outputs = definition.get("outputs")
+        files = outputs.get("files") if isinstance(outputs, dict) else None
+        for entry in files or []:
+            if (isinstance(entry, dict) and entry.get("replaces_input_data")
+                    and entry.get("pattern")):
+                yield entry
+
+
+def replaces_input_data(path, program=None, programs=None):
+    """
+    True for a file named like data a program writes in place of its input.
+
+    That is a file whose name matches the pattern of a program output
+    marked replaces_input_data in knowledge/programs.yaml
+    (phenix.voyager.picard writes picard_<cycle>_data.mtz, the data of
+    its model's crystal in the space group it chose).  The name alone
+    does not say which program wrote the file: the session adopts such a
+    file only among the outputs of a cycle of that program
+    (AgentSession._adopt_rewritten_data).
+
+    Parameters
+    ----------
+    path : str
+        A data file.
+    program : str, optional
+        Only this program's outputs are looked at (default: every
+        program's).
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+    """
+    import fnmatch
+    programs = _program_definitions(programs)
+    if programs is None:
+        return False
+    name = os.path.basename(str(path)).lower()
+    return any(fnmatch.fnmatch(name, str(entry["pattern"]).lower())
+               for entry in _rewritten_data_entries(programs, program))
+
+
+def uses_cycle_outputs(program, result, programs=None):
+    """
+    Say whether the output files of a cycle are evaluated as best files.
+
+    Not those of a failed cycle (FAILED in its result), as before.  For
+    a program that writes data in place of its input (an output marked
+    replaces_input_data in knowledge/programs.yaml: picard), only those
+    of a cycle with a successful result, the test by which
+    AgentSession.cleanup_failed_cycles keeps a cycle: such a cycle's
+    model, its data and the R-free lock change together or not at all.
+
+    Parameters
+    ----------
+    program : str
+        The program of the cycle.
+    result : str
+        The recorded result of the cycle.
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+    """
+    result = str(result or "")
+    if "FAILED" in result.upper():
+        return False
+    if program:
+        for _entry in _rewritten_data_entries(
+                _program_definitions(programs), program):
+            return result.startswith("SUCCESS")
+    return True
+
+
+def is_picard_model_name(basename):
+    """
+    Say whether a file name is that of a model written by picard.
+
+    The client names picard's model picard_<cycle>.<n>.pdb: a cycle
+    number of one to three digits and a one-digit solution number, as
+    the patterns of knowledge/file_categories.yaml (phaser_output) take
+    it.  Any other file with picard in its name (a search model
+    picard_search.pdb) is not picard output.
+
+    Parameters
+    ----------
+    basename : str
+        The file name, without its folder (case is ignored).
+
+    Returns
+    -------
+    bool
+    """
+    import re
+    return re.match(r"picard_[0-9]{1,3}\.[0-9]\.pdb$",
+                    str(basename).lower()) is not None
+
+
+def rewritten_data_of_model(data_path, model_path, program=None,
+                            programs=None):
+    """
+    True if a rewritten data file is the one written with a model.
+
+    The output entry of the data file in knowledge/programs.yaml (marked
+    replaces_input_data) may carry model_pattern, the name of the model
+    written with it, where {tag} stands for the text the "*" of the
+    entry's pattern matched in the data file's name
+    (picard_2_data.mtz, pattern picard_*_data.mtz, model_pattern
+    picard_{tag}.*.pdb: the models picard_2.<n>.pdb).  The two files must
+    also be in one folder.
+
+    Parameters
+    ----------
+    data_path, model_path : str
+    program : str, optional
+        The program of knowledge/programs.yaml that wrote them (default:
+        any program with such an output entry).
+    programs : dict, optional
+        Program definitions (default: knowledge/programs.yaml).
+
+    Returns
+    -------
+    bool
+        False also when the entry has no model_pattern: which model the
+        data belong to is then not known.
+    """
+    import fnmatch
+    import re
+    programs = _program_definitions(programs)
+    if programs is None:
+        return False
+    if os.path.dirname(os.path.abspath(str(data_path))) != \
+            os.path.dirname(os.path.abspath(str(model_path))):
+        return False
+    data_name = os.path.basename(str(data_path)).lower()
+    model_name = os.path.basename(str(model_path)).lower()
+    for entry in list(_rewritten_data_entries(programs, program)):
+        if not entry.get("model_pattern"):
+            continue
+        pattern = str(entry["pattern"]).lower()
+        found = re.match("^%s$" % "(.*)".join(
+            re.escape(piece) for piece in pattern.split("*")), data_name)
+        if found is None:
+            continue
+        tag = found.group(1) if found.groups() else ""
+        if fnmatch.fnmatch(model_name, str(entry["model_pattern"]).lower(
+                ).replace("{tag}", tag)):
+            return True
+    return False
+
+
 class BestFileEntry:
     """
     Represents the current best file for a category.
@@ -183,7 +393,9 @@ class BestFilesTracker:
     The tracker uses a scoring system based on:
         - Processing stage (refined > docked > predicted, etc.)
         - Quality metrics (R-free, map_cc, clashscore)
-        - Special rules (data_mtz: earliest with R-free flags wins forever)
+        - Special rules (data_mtz: earliest with R-free flags wins; the
+          data a program writes in its place with the model in use take
+          its place: adopt_rewritten_data)
         - Special rules (map_coeffs_mtz: most recent wins - maps improve)
 
     Scoring configuration is loaded from knowledge/metrics.yaml.
@@ -401,7 +613,7 @@ class BestFilesTracker:
                     },
                 },
                 "special_rules": {
-                    "lock_on_rfree": True,      # Earliest with R-free wins forever
+                    "lock_on_rfree": True,      # Earliest with R-free wins (adopt_rewritten_data can move it)
                 },
             },
             # MAP_COEFFS_MTZ: Calculated map coefficients for ligand fitting
@@ -553,7 +765,8 @@ class BestFilesTracker:
         # Calculate score
         score = self._calculate_score(path, category, stage, metrics)
 
-        # Special handling for data_mtz: earliest with R-free flags wins forever
+        # Special handling for data_mtz: earliest with R-free flags wins
+        # (it is not replaced by scoring; adopt_rewritten_data can move it)
         if category == "data_mtz":
             return self._evaluate_data_mtz(path, cycle, metrics, stage, score)
 
@@ -817,7 +1030,7 @@ class BestFilesTracker:
                 stage = "refined"
             elif 'rsr_' in basename or '_rsr' in basename or 'real_space_refined' in basename:
                 stage = "rsr_output"
-            elif 'phaser' in basename:
+            elif 'phaser' in basename or is_picard_model_name(basename):
                 stage = "phaser_output"
             elif 'autobuild' in basename or 'overall_best' in basename:
                 stage = "autobuild_output"
@@ -867,9 +1080,10 @@ class BestFilesTracker:
 
     def _evaluate_data_mtz(self, path, cycle, metrics, stage, score):
         """
-        Special data_mtz evaluation: earliest with R-free flags wins forever.
+        Special data_mtz evaluation: earliest with R-free flags wins.
 
-        Once we have a data MTZ with R-free flags, we lock to it and never change.
+        Once we have a data MTZ with R-free flags, we lock to it; it is not
+        replaced by scoring (adopt_rewritten_data can move it).
         This ensures consistent R-free statistics throughout refinement.
 
         IMPORTANT: Resolution-limited R-free flags are NOT locked, as they
@@ -914,6 +1128,53 @@ class BestFilesTracker:
             return True
 
         return False
+
+    def adopt_rewritten_data(self, path, cycle, keep_rfree_record=False):
+        """
+        Make a data file the best data_mtz in place of the current one,
+        locked or not.
+
+        For data a program wrote in place of its input, with the model
+        that belongs to it (AgentSession._adopt_rewritten_data decides
+        when; picard's data in the space group it chose).  The ordinary
+        rule (_evaluate_data_mtz) never replaces locked data.
+
+        Parameters
+        ----------
+        path : str
+            The rewritten data file.
+        cycle : int
+            The cycle that wrote it.
+        keep_rfree_record : bool
+            True when the file holds the reflections and flags of the
+            file it replaces: that file's R-free record
+            (has_rfree_flags, rfree_resolution_limited, rfree_resolution)
+            is kept.
+
+        Returns
+        -------
+        bool
+            True if the best data_mtz changed.
+        """
+        category = "data_mtz"
+        current = self.best.get(category)
+        if current is not None and current.path == path:
+            return False
+        metrics = {}
+        if keep_rfree_record and current is not None:
+            for key in ("has_rfree_flags", "rfree_resolution_limited",
+                        "rfree_resolution"):
+                if key in (current.metrics or {}):
+                    metrics[key] = current.metrics[key]
+        stage = self._classify_stage(path, category)
+        score = self._calculate_score(path, category, stage, metrics)
+        self._update_best(
+            path, category, stage, score, metrics, cycle,
+            "Data rewritten for the model of this cycle (replaces %s)" % (
+                os.path.basename(current.path) if current is not None
+                else "no earlier data file"),
+            old_entry=current)
+        return True
 
     def _evaluate_map_coeffs_mtz(self, path, cycle, metrics, stage, score):
         """
@@ -1266,7 +1527,7 @@ class BestFilesTracker:
                 return "autobuild_output"
             if 'placed' in basename or 'dock' in basename:
                 return "docked"
-            if 'phaser' in basename:
+            if 'phaser' in basename or is_picard_model_name(basename):
                 return "phaser_output"
             if basename.endswith('.cif') and 'refine' in basename:
                 return "model_cif"

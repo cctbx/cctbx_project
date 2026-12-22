@@ -13,6 +13,7 @@ from cctbx import sgtbx
 from cctbx.eltbx import covalent_radii
 from cctbx.geometry_restraints.auto_linking_types import iterate_covalent
 from cctbx.geometry_restraints.linking_class import linking_class
+from iotbx.pdb.altloc_completion import normalized_name
 
 get_class = iotbx.pdb.common_residue_names_get_class
 
@@ -24,12 +25,6 @@ def canonical_resname(resname):
   if get_class(name=resname) == "common_water":
     return "HOH"
   return resname
-
-def normalized_name(atom):
-  """D atoms only: the first D becomes H (DD21 -> HD21, 1DB -> 1HB)"""
-  if atom.element.strip().upper() == "D":
-    return atom.name.replace("D", "H", 1)
-  return atom.name
 
 def _index_by_memory_id(objects, target):
   for i, o in enumerate(objects):
