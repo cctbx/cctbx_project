@@ -589,6 +589,95 @@ def test_new_gridding_of_full_map_not_p1():
     assert not mm.is_full_size()
     assert not mm.wrapping()
 
+def test_unique_boxes_non_orthogonal_cell():
+  # get_boxes_to_tile_map with get_unique_set_for_boxes: boxes related by
+  # the map symmetry are returned once, whatever the cell angles.
+  # A 32^3 map has a two-fold axis along z through the centre of the cell.
+  # 8 boxes (2 x 2 x 2) tile the map and the two-fold relates them in
+  # pairs, so 4 are unique. The centre of a box (the middle of its grid
+  # points, bounds included) and the image of the centre of its mate are
+  # one grid unit apart along x and y (under 2.2 A here) and more than
+  # 15 A from any other box; they are matched within the resolution, 3 A.
+  from cctbx import crystal
+  from mmtbx.ncs.ncs import ncs
+  from scitbx import matrix
+  from scitbx.array_family import flex
+  n_real = (32, 32, 32)
+  for cell in ((40, 40, 40, 90, 90, 90), (40, 40, 40, 90, 90, 60),
+      (40, 50, 60, 90, 90, 110)):
+    cs = crystal.symmetry(cell, "P1")
+    centre = matrix.col(cs.unit_cell().orthogonalize((0.5, 0.5, 0.5)))
+    identity = matrix.sqr((1, 0, 0, 0, 1, 0, 0, 0, 1))
+    two_fold = matrix.sqr((-1, 0, 0, 0, -1, 0, 0, 0, 1))
+    ncs_object = ncs()
+    ncs_object.ncs_from_import(
+      rot_list = [identity, two_fold],
+      trans_list = [matrix.col((0, 0, 0)), centre - two_fold * centre])
+    mm = map_manager(map_data = flex.double(flex.grid(n_real), 1.0),
+      unit_cell_grid = n_real, unit_cell_crystal_symmetry = cs,
+      wrapping = False, ncs_object = ncs_object)
+    mm.set_resolution(3)
+    box_info = mm.get_boxes_to_tile_map(target_for_boxes = 8,
+      box_cushion = 0)
+    assert len(box_info.lower_bounds_list) == 8
+    unique_box_info = mm.get_boxes_to_tile_map(target_for_boxes = 8,
+      box_cushion = 0, get_unique_set_for_boxes = True)
+    n_unique = len(unique_box_info.lower_bounds_list)
+    assert n_unique == 4, \
+      "test_unique_boxes_non_orthogonal_cell: cell %s: %s unique boxes" %(
+      str(cell), n_unique)
+
+def test_binary_filter_wrapping():
+  """binary_filter takes the neighbours periodically for a wrapping map, so
+  a slab through the periodic boundary is kept; for a map that does not
+  wrap the outermost layer of grid points is set to zero."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  n = (6, 6, 6)
+  cs = crystal.symmetry((6, 6, 6, 90, 90, 90), "P1")
+  slab = flex.double(flex.grid(n), 0.)
+  for i in (5, 0, 1):  # three planes, across the boundary at i = 0
+    for j in range(n[1]):
+      for k in range(n[2]):
+        slab[i, j, k] = 1.
+  points = [(i, j, k) for i in range(n[0]) for j in range(n[1])
+    for k in range(n[2])]
+  for wrapping in (True, False):
+    mm = map_manager(map_data = slab.deep_copy(), unit_cell_grid = n,
+      unit_cell_crystal_symmetry = cs, wrapping = wrapping)
+    assert mm.wrapping() == wrapping
+    mm.binary_filter(threshold = 0.5)
+    result = mm.map_data()
+    if wrapping:  # periodic: at least 18 of 27 neighbours are 1 in the slab
+      expected = [p for p in points if p[0] in (5, 0, 1)]
+    else:  # border zero; inside, only plane i = 1 has 18 of 27
+      expected = [p for p in points if p[0] == 1 and
+        1 <= p[1] <= n[1] - 2 and 1 <= p[2] <= n[2] - 2]
+    found = [p for p in points if result[p] == 1.]
+    assert found == expected, "wrapping %s: %d points are 1, expected %d" % (
+      wrapping, len(found), len(expected))
+    assert flex.sum(result.as_1d()) == len(expected), wrapping
+  # a non-cubic map with values varying along every axis, against the
+  # mean over the 27 periodic neighbours worked out point by point
+  import random
+  random.seed(17)
+  n = (5, 6, 7)
+  cs = crystal.symmetry((5, 6, 7, 90, 90, 90), "P1")
+  values = flex.double(flex.grid(n), 0.)
+  for p in [(i, j, k) for i in range(n[0]) for j in range(n[1])
+      for k in range(n[2])]:
+    values[p] = random.random()
+  mm = map_manager(map_data = values.deep_copy(), unit_cell_grid = n,
+    unit_cell_crystal_symmetry = cs, wrapping = True)
+  mm.binary_filter(threshold = 0.5)
+  result = mm.map_data()
+  for i in range(n[0]):
+    for j in range(n[1]):
+      for k in range(n[2]):
+        mean = sum(values[(i+a) % n[0], (j+b) % n[1], (k+c) % n[2]]
+          for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1))/27.
+        assert result[i, j, k] == (1. if mean >= 0.5 else 0.), (i, j, k)
+
 if (__name__  ==  '__main__'):
   test_01()
   test_add_shifted_model_to_unshifted_map()
@@ -596,4 +685,6 @@ if (__name__  ==  '__main__'):
   test_03()
   test_gridding_as_list()
   test_new_gridding_of_full_map_not_p1()
+  test_unique_boxes_non_orthogonal_cell()
+  test_binary_filter_wrapping()
   print ("OK")

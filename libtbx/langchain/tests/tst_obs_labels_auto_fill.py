@@ -20,7 +20,7 @@ Three layers of test:
         ``_apply_invariants()`` branch)
   - §D: YAML config validation
 
-8 tests, all required to pass for ship.
+All tests are required to pass for ship.
 """
 from __future__ import absolute_import, division, print_function
 
@@ -192,16 +192,20 @@ def test_has_ambiguous_arrays_gating():
 
 
 def test_policy_table_covers_intended_programs():
-    """The policy table should contain exactly the 2 programs targeted
-    by H16: refine, phaser.  Regression guard against accidental
-    policy additions/removals.
+    """The policy table should contain exactly 3 programs: the 2
+    targeted by H16 (refine, phaser) and voyager.picard.  Regression
+    guard against accidental policy additions/removals.
 
     autosol and autobuild are deliberately EXCLUDED — both have
     program-specific label conventions outside the agent's current
     comma-pair handling.  Adding them risks malformed PHIL.  If
     they're added, the test must be updated in lockstep with verified
-    format support."""
-    expected = {"refine", "phaser"}
+    format support.
+
+    voyager.picard (v122) was added after checking its format on real
+    picard: phasertng.labin.labels=FB,SIGFB read FB from a two-array
+    MTZ, and without it picard chose an array itself."""
+    expected = {"refine", "phaser", "voyager.picard"}
     actual = set(_PROGRAM_PREFERENCES.keys())
     assert actual == expected, (
         "Policy table programs mismatch.\n"
@@ -387,6 +391,52 @@ def test_inspect_mtz_bare_free_label():
             "%s: expected R-free label %r, got %r"
             % (name, expected, info["rfree_label"]))
     print("  PASS: test_inspect_mtz_bare_free_label")
+
+
+def test_classify_array_bare_free_label():
+    """_classify_array itself: a column labelled just FREE is the R-free
+    array only when iotbx scores its values as flags.  (inspect_mtz also
+    passes a file's flags through a later check, so this is tested on
+    the arrays.)"""
+    try:
+        from cctbx import crystal, miller
+        from cctbx.array_family import flex
+        from agent.mtz_inspector import _classify_array
+    except ImportError:
+        print("  SKIP: test_classify_array_bare_free_label "
+              "(cctbx unavailable)")
+        return
+
+    symmetry = crystal.symmetry(
+        unit_cell=(30, 40, 50, 90, 90, 90), space_group_symbol="P1")
+    indices = miller.build_set(
+        crystal_symmetry=symmetry, anomalous_flag=False, d_min=10)
+    n = indices.size()
+
+    def labelled(array, label):
+        return array.set_info(miller.array_info(labels=[label]))
+
+    valid_flags = miller.array(
+        indices, data=flex.int([int(i % 10 != 0) for i in range(n)]))
+    constant = miller.array(indices, data=flex.int(n, 0))
+    amplitudes = miller.array(
+        indices, data=flex.double(n, 100), sigmas=flex.double(n, 5),
+    ).set_observation_type_xray_amplitude()
+
+    for array, label, expected in (
+            (valid_flags, "FREE", ("rfree", "FREE")),
+            (valid_flags, "Free", ("rfree", "Free")),
+            # values that iotbx does not score as flags
+            (constant, "FREE", None),
+            # observations in a column that happens to be called FREE
+            # stay observations
+            (amplitudes, "FREE", ("merged_amplitudes", "FREE")),
+            # only the label FREE itself
+            (valid_flags, "FREEDOM", None),
+            (valid_flags, "QUALITY", None)):
+        got = _classify_array(labelled(array, label))
+        assert got == expected, (label, got, expected)
+    print("  PASS: test_classify_array_bare_free_label")
 
 
 # =====================================================================
@@ -769,7 +819,8 @@ def test_command_context_mtz_inspection_at_end_of_fields():
     # (c) Only the documented v120/v120.2 fields may follow, in order.
     #     A new/undocumented field or a reordering trips this.  When adding
     #     a CommandContext field, append it here in lockstep.
-    _expected_tail = ["input_mtz_has_rfree", "mtz_rfree_map"]
+    _expected_tail = ["input_mtz_has_rfree", "mtz_rfree_map",
+                      "client_capabilities"]
     assert field_names[_i + 1:] == _expected_tail, (
         "Unexpected CommandContext field(s) after mtz_inspection.\n"
         "  Expected tail: %r\n"
@@ -795,6 +846,7 @@ def run_all_tests():
     test_inspect_mtz_none_paths_graceful()
     test_inspect_mtz_with_real_cctbx()
     test_inspect_mtz_bare_free_label()
+    test_classify_array_bare_free_label()
     # §C: Builder simulation
     test_builder_simulation_injects_on_ambiguous_mtz()
     test_builder_simulation_respects_user_override_and_skips_single_array()

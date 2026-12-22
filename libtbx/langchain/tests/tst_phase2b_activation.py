@@ -1,9 +1,12 @@
 """K_H7: Phase 2B activation tests (v119.H7).
 
 Sandbox-only suite for Phase 2B activation in
-phenix_ai/run_ai_analysis.py.  Tests the building blocks the
-production code composes, plus the contract invariants the
-plan guarantees.
+phenix_ai/run_ai_analysis.py (a phenix file).  Tests the building
+blocks the production code composes, plus the contract invariants
+the plan guarantees.  The three checks that read the text of
+run_ai_analysis.py are in phenix_regression
+(ai_tools/tst_advice_file_scan_source_pins.py), where that file is
+present.
 
   §A  scan_files_in_advice contract                  4 tests
       (decision-matrix shape: scanner picks files;
@@ -14,13 +17,10 @@ plan guarantees.
   §C  recall metrics                                 3 tests
       (zero-division guards; happy-path math; perfect
       overlap)
-  §D  integration smoke                              5 tests
-      (mock realism helper; production marker format
-      regression; partial-overlap math; production
-      decision-structure regression; telemetry
-      independence from extracted_files post-H7)
+  §D  integration smoke                              2 tests
+      (mock realism helper; partial-overlap math)
 
-Total: 15 tests.  No libtbx dependency — all tests use either
+Total: 12 tests.  No libtbx dependency — all tests use either
 direct calls to raw_advice_scanner (sandbox-importable as
 agent.raw_advice_scanner) or pure-Python recall computation.
 
@@ -375,68 +375,6 @@ def test_mock_helper_satisfies_scanner_invariants():
     print("  PASS: test_mock_helper_satisfies_scanner_invariants")
 
 
-def test_marker_format_includes_new_recall_keys():
-    """The post-H7 production [STEP_1F] marker format includes both
-    new recall keys.
-
-    Regression guard: if a future refactor accidentally removes
-    one of the recall fields from the production marker string,
-    this test catches it without needing a live LLM run.
-
-    Strategy: grep the production source for the marker format
-    string to verify both new fields are present.  This is more
-    robust than building a parallel marker locally and asserting
-    on the local copy (which would only catch typos in the test
-    itself, not production-code regressions).
-    """
-    import os
-    here = os.path.dirname(os.path.abspath(__file__))
-    repo_root = os.path.dirname(here)
-    src_path = os.path.join(
-        repo_root, "phenix_ai", "run_ai_analysis.py")
-
-    if not os.path.isfile(src_path):
-        print("  SKIP: cannot locate phenix_ai/run_ai_analysis.py")
-        return
-
-    with open(src_path, encoding="utf-8") as f:
-        src = f.read()
-
-    # Both new field names must appear in the production marker
-    # string.  These are field-name literals embedded in a
-    # format-string passed to the % operator.
-    assert "scanner_recall_against_llm=" in src, (
-        "Production marker missing scanner_recall_against_llm "
-        "field literal in run_ai_analysis.py")
-    assert "llm_recall_against_scanner=" in src, (
-        "Production marker missing llm_recall_against_scanner "
-        "field literal in run_ai_analysis.py")
-
-    # The format string should use %.4f for both recall values
-    # (per plan rev 2.2; consistent decimal-place formatting for
-    # log-parser ergonomics).
-    assert "scanner_recall_against_llm=%.4f" in src, (
-        "scanner_recall_against_llm not formatted as %%.4f")
-    assert "llm_recall_against_scanner=%.4f" in src, (
-        "llm_recall_against_scanner not formatted as %%.4f")
-
-    # Pre-H7 fields must still be present (no accidental removal).
-    for required in ("preprocessor_mode=%s",
-                      "scanner_version=%s",
-                      "llm_files=%s", "regex_files=%s",
-                      "in_llm_only=%s", "in_regex_only=%s"):
-        assert required in src, (
-            "Production marker missing pre-H7 field %r" % required)
-
-    # The computation must use the case-insensitive key sets
-    # (consistent with how pre-H7 set-difference is computed).
-    assert "_intersection_keys = _llm_keys & _regex_keys" in src, (
-        "Recall numerator must use _llm_keys & _regex_keys "
-        "(case-insensitive intersection); pin avoids drift to a "
-        "different intersection definition.")
-    print("  PASS: test_marker_format_includes_new_recall_keys")
-
-
 def test_partial_overlap_realistic_case():
     """Realistic case: scanner finds 4 files, LLM found 3 of them,
     LLM also found one the scanner missed.
@@ -456,122 +394,6 @@ def test_partial_overlap_realistic_case():
     assert abs(llm_recall - 0.75) < 1e-9, (
         "llm_recall expected 0.75; got %s" % llm_recall)
     print("  PASS: test_partial_overlap_realistic_case")
-
-
-def test_production_decision_structure_present():
-    """Pin the production code's scanner-first-with-fallback
-    decision structure as a source-level invariant.
-
-    The K_H7 §B tests use _simulate_h7_extraction to verify the
-    decision logic.  But _simulate_h7_extraction is a separate
-    code path that mirrors production.  If production diverges
-    (refactored to a different structure), §B's coverage no
-    longer protects production.
-
-    This test grep's the actual production source to verify the
-    expected structure is present.  It catches refactors that
-    accidentally drop the fallback path.
-    """
-    import os
-    here = os.path.dirname(os.path.abspath(__file__))
-    repo_root = os.path.dirname(here)
-    src_path = os.path.join(
-        repo_root, "phenix_ai", "run_ai_analysis.py")
-
-    if not os.path.isfile(src_path):
-        print("  SKIP: cannot locate phenix_ai/run_ai_analysis.py")
-        return
-
-    with open(src_path, encoding="utf-8") as f:
-        src = f.read()
-
-    # Scanner-first call must be present (Q2-strict: None hint)
-    assert "extracted_files = scan_files_in_advice(raw_advice, None)" in src, (
-        "Production must call scan_files_in_advice(raw_advice, None) "
-        "for the H7 primary extraction.  A refactor to file_list "
-        "hint or different argument order would break the consumer "
-        "contract documented in programs/ai_agent.py:8142.")
-
-    # Fallback to LLM extraction must be present
-    assert "extract_files_from_processed_advice" in src, (
-        "Production must retain extract_files_from_processed_advice "
-        "as the fallback path; dropping it would lose defense-in-depth "
-        "against scanner failures.")
-
-    # Scanner import must use libtbx → relative fallback (Gemini rev 2)
-    assert "from libtbx.langchain.agent.raw_advice_scanner import" in src
-    assert "from agent.raw_advice_scanner import scan_files_in_advice" in src, (
-        "Production scanner import must mirror libtbx → relative "
-        "fallback pattern.  Bare libtbx import would silently fail "
-        "in non-PHENIX environments.")
-
-    # LLM-extractor fallback must ALSO use libtbx → relative
-    # (the Gemini rev 2 critical fix)
-    assert "from libtbx.langchain.agent.advice_preprocessor import" in src
-    assert "from agent.advice_preprocessor import" in src, (
-        "Production LLM-fallback import must mirror libtbx → "
-        "relative pattern (Gemini rev 2 critical fix); a bare "
-        "libtbx import in the fallback would silently fail and "
-        "be swallowed by the outer except handler.")
-
-    print("  PASS: test_production_decision_structure_present")
-
-
-def test_telemetry_independence_from_extracted_files():
-    """The [STEP_1F] block must compute LLM extraction INDEPENDENTLY
-    of extracted_files, post-H7.
-
-    Pre-H7 the [STEP_1F] block consumed `extracted_files` as the
-    LLM's view, because extracted_files WAS the LLM's output.
-    Post-H7 extracted_files is scanner-derived, so the [STEP_1F]
-    block must call extract_files_from_processed_advice itself
-    to obtain the LLM view for comparison.
-
-    Without this, the [STEP_1F] block would compare scanner-output
-    to scanner-output and the recall numbers would always be
-    inflated (close to 1.0) — defeating the telemetry's purpose
-    of detecting scanner-vs-LLM drift.
-
-    This test pins the property by checking that the production
-    code in run_ai_analysis.py does NOT use `extracted_files` as
-    the input to _step_1f_normalize for llm_normalized.
-    """
-    import os
-    here = os.path.dirname(os.path.abspath(__file__))
-    repo_root = os.path.dirname(here)
-    src_path = os.path.join(
-        repo_root, "phenix_ai", "run_ai_analysis.py")
-
-    if not os.path.isfile(src_path):
-        print("  SKIP: cannot locate phenix_ai/run_ai_analysis.py")
-        return
-
-    with open(src_path, encoding="utf-8") as f:
-        src = f.read()
-
-    # The post-H7 code must call extract_files_from_processed_advice
-    # INSIDE the [STEP_1F] block (in addition to the fallback path)
-    # to compute the LLM extraction independently for telemetry.
-    # Look for the dedicated _llm_extracted variable that the H7
-    # fix introduces.
-    assert "_llm_extracted = extract_files_from_processed_advice(" in src, (
-        "Post-H7 [STEP_1F] block must extract LLM files "
-        "independently for telemetry (not reuse extracted_files, "
-        "which is now scanner-derived).  Look for _llm_extracted "
-        "assignment in the [STEP_1F] try block.")
-
-    # And the normalization must use _llm_extracted, not extracted_files
-    assert "llm_normalized = _step_1f_normalize(_llm_extracted)" in src, (
-        "llm_normalized must come from _llm_extracted, not "
-        "extracted_files (post-H7 extracted_files is scanner-derived).")
-
-    # Sanity: extracted_files is still used for its own purposes
-    # (returned to caller, used in debug_log) — just not as the
-    # LLM-comparison axis for telemetry.
-    assert "extracted_files = scan_files_in_advice(" in src, (
-        "Scanner-first switch should still be present")
-
-    print("  PASS: test_telemetry_independence_from_extracted_files")
 
 
 # =====================================================================
@@ -595,12 +417,9 @@ def run_all_tests():
     test_recall_zero_division_empty_llm()
     test_recall_zero_division_empty_regex()
 
-    # §D: integration smoke (5)
+    # §D: integration smoke (2)
     test_mock_helper_satisfies_scanner_invariants()
-    test_marker_format_includes_new_recall_keys()
     test_partial_overlap_realistic_case()
-    test_production_decision_structure_present()
-    test_telemetry_independence_from_extracted_files()
 
 
 if __name__ == "__main__":

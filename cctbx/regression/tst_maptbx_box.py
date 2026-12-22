@@ -423,7 +423,237 @@ def exercise_boxes_around_several_centers():
       assert tuple(lb[1:]) == (16, 16) and tuple(ub[1:]) == (44, 44)
   print ("OK")
 
+def exercise_cushion_in_skew_cells():
+  """box_cushion is a distance in A, whatever the cell angles are.
+
+  Boxes are cut around a model, a mask and density in orthogonal and skew
+  cells. On every side of each box the distance from the model (or mask,
+  or density) to the face of the box is at least the cushion and not more
+  than the cushion plus two grid steps (plus the two grid steps that
+  around_density adds; 2 A on this 1 A grid)."""
+  from cctbx import crystal, uctbx
+  from cctbx.maptbx import box as box_module
+  import mmtbx.utils
+  from libtbx.utils import null_out
+  cushion = 5.
+  n = (60, 60, 60)
+  def empty_map(cell, n, block = None):
+    map_data = flex.double(flex.grid(n), 0.)
+    if block:
+      for i in range(block[0], block[1] + 1):
+        for j in range(block[0], block[1] + 1):
+          for k in range(block[0], block[1] + 1):
+            map_data[i, j, k] = 1.
+    return map_manager(map_data = map_data, unit_cell_grid = n,
+      unit_cell_crystal_symmetry = crystal.symmetry(cell, "P1"),
+      wrapping = False)
+  def check(label, cell, first, last, frac_min, frac_max, extra = 0.,
+      cushion = cushion):
+    # distances in A from the content to the faces of the box
+    r = uctbx.unit_cell(cell).reciprocal_parameters()[:3]
+    for i in range(3):
+      step = 1./(r[i]*n[i])
+      for margin in [(frac_min[i] - first[i]/n[i])/r[i],
+                     (last[i]/n[i] - frac_max[i])/r[i]]:
+        assert margin > cushion - 1.e-6, (label, cell, i, margin)
+        assert margin < cushion + extra + 2*step + 1.e-6, (
+          label, cell, i, margin)
+  for gamma in [90, 60, 40, 120]:
+    cell = (60, 60, 60, 90, 90, gamma)
+    unit_cell = uctbx.unit_cell(cell)
+    sites_frac = flex.vec3_double([(0.45, 0.45, 0.45), (0.55, 0.55, 0.55)])
+    frac_min, frac_max = sites_frac.min(), sites_frac.max()
+    mm = empty_map(cell, n)
+    model = mmtbx.model.manager.from_sites_cart(
+      unit_cell.orthogonalize(sites_frac),
+      crystal_symmetry = mm.crystal_symmetry())
+    info = box_module.get_bounds_around_model(map_manager = mm,
+      model = model, box_cushion = cushion)
+    check("around_model", cell, info.lower_bounds, info.upper_bounds,
+      frac_min, frac_max)
+    block = (27, 33)
+    block_min, block_max = (block[0]/n[0],)*3, (block[1]/n[0],)*3
+    box = box_module.around_mask(empty_map(cell, n),
+      empty_map(cell, n, block), box_cushion = cushion, log = null_out())
+    check("around_mask", cell, box.gridding_first, box.gridding_last,
+      block_min, block_max)
+    box = box_module.around_density(empty_map(cell, n, block),
+      box_cushion = cushion, get_half_height_width = False,
+      log = null_out())
+    check("around_density", cell, box.gridding_first, box.gridding_last,
+      block_min, block_max, extra = 2.)
+    box = mmtbx.utils.extract_box_around_model_and_map(
+      xray_structure = model.get_xray_structure(),
+      map_data = empty_map(cell, n).map_data(), box_cushion = cushion)
+    check("extract_box_around_model_and_map", cell, box.gridding_first,
+      box.gridding_last, frac_min, frac_max)
+  # one atom in a very skew cell: there is a box, with the atom inside it
+  cell = (60, 60, 60, 90, 90, 30)
+  mm = empty_map(cell, n)
+  model = mmtbx.model.manager.from_sites_cart(
+    uctbx.unit_cell(cell).orthogonalize(flex.vec3_double([(0.5, 0.5, 0.5)])),
+    crystal_symmetry = mm.crystal_symmetry())
+  info = box_module.get_bounds_around_model(map_manager = mm, model = model,
+    box_cushion = 10.)
+  check("one atom", cell, info.lower_bounds, info.upper_bounds,
+    (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), cushion = 10.)
+  box_module.around_model(mm.deep_copy(), model.deep_copy(), 10.,
+    log = null_out())
+
+def exercise_stay_inside_on_each_axis():
+  """stay_inside_current_map limits the bounds on each axis by the number
+  of grid points along that axis.
+
+  A box that is already inside the map is not changed. The bounds are the
+  model plus cushion rounded outwards to grid points. Without wrapping, a
+  model whose cushion starts one grid step or more past the end of the
+  short first axis has its lower bound above its upper bound on that axis,
+  as one whose cushion ends one grid step or more before the start has its
+  upper bound below its lower bound, and around_model stops for both; a
+  model across the start of an axis has its lower bound at 0. A model
+  outside the map whose rounded bounds still reach the map gets a box of
+  the planes they cover. With wrapping, a model past the end still gets a
+  box one plane thick. The wrapping argument of around_model, if given,
+  counts instead of the map's own."""
+  from cctbx import crystal
+  from cctbx.maptbx.box import get_bounds_around_model, around_model
+  from libtbx.utils import null_out
+  n = (80, 60, 20)
+  mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+    unit_cell_grid = n,
+    unit_cell_crystal_symmetry = crystal.symmetry(
+      (80, 60, 20, 90, 90, 90), "P1"),
+    wrapping = False)
+  model = mmtbx.model.manager.from_sites_cart(
+    flex.vec3_double([(60., 40., 8.), (64., 44., 12.)]),
+    crystal_symmetry = mm.crystal_symmetry())
+  free = get_bounds_around_model(map_manager = mm, model = model,
+    box_cushion = 3.)
+  inside = get_bounds_around_model(map_manager = mm, model = model,
+    box_cushion = 3., stay_inside_current_map = True)
+  # the box is inside the map, and beyond the last axis's 20 points on x, y
+  assert min(free.lower_bounds) >= 0
+  assert [u < m for u, m in zip(free.upper_bounds, n)] == [True]*3
+  assert free.lower_bounds[0] > 20 and free.lower_bounds[1] > 20
+  assert inside.lower_bounds == free.lower_bounds, inside.lower_bounds
+  assert inside.upper_bounds == free.upper_bounds, inside.upper_bounds
+  # the first axis is the short one: a model beyond its end, and one
+  #  across its start (coordinates between grid planes, so that the bounds
+  #  do not depend on rounding)
+  n = (20, 60, 80)
+  mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+    unit_cell_grid = n,
+    unit_cell_crystal_symmetry = crystal.symmetry(
+      (20, 60, 80, 90, 90, 90), "P1"),
+    wrapping = False)
+  for x, expected_x in ((30.5, (27, 19)), (-2.5, (0, 5))):
+    model = mmtbx.model.manager.from_sites_cart(
+      flex.vec3_double([(x, 30.5, 40.5), (x + 4., 34.5, 44.5)]),
+      crystal_symmetry = mm.crystal_symmetry())
+    free = get_bounds_around_model(map_manager = mm, model = model,
+      box_cushion = 3.)
+    inside = get_bounds_around_model(map_manager = mm, model = model,
+      box_cushion = 3., stay_inside_current_map = True)
+    assert (inside.lower_bounds[0], inside.upper_bounds[0]) == expected_x, (
+      x, inside.lower_bounds, inside.upper_bounds)
+    assert (free.lower_bounds[0], free.upper_bounds[0]) != expected_x
+    assert inside.lower_bounds[1:] == free.lower_bounds[1:] == [27, 37]
+    assert inside.upper_bounds[1:] == free.upper_bounds[1:] == [38, 48]
+  # around_model (planes 0 to 19 on x, model x to x + 4, cushion 3): a
+  #  cushion that starts a grid step or more past the last plane (23.5:
+  #  from 20.5) or ends a grid step or more before the first (-12.5: at
+  #  -5.5) stops; one that starts or ends within a grid step of the last
+  #  plane (22.5: from 19.5) or the first (-7.5: at -0.5) gives that
+  #  plane, and one that reaches further in (19.6: from 16.6; -5.5: to 1.5)
+  #  gives the planes its rounded bounds cover. A map that wraps keeps the
+  #  box past the last plane as before. The wrapping argument (None: the
+  #  map's own) decides, not the map's wrapping.
+  for x, wrapping, wrapping_argument, n_x in (
+      (30.5, False, None, None), (23.5, False, None, None),
+      (-12.5, False, None, None), (22.5, False, None, 1),
+      (-7.5, False, None, 1), (19.6, False, None, 4),
+      (-5.5, False, None, 3), (30.5, True, None, 1),
+      (30.5, False, True, 1), (30.5, True, False, None)):
+    mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+      unit_cell_grid = n,
+      unit_cell_crystal_symmetry = crystal.symmetry(
+        (20, 60, 80, 90, 90, 90), "P1"),
+      wrapping = wrapping)
+    model = mmtbx.model.manager.from_sites_cart(
+      flex.vec3_double([(x, 30.5, 40.5), (x + 4., 34.5, 44.5)]),
+      crystal_symmetry = mm.crystal_symmetry())
+    try:
+      box = around_model(mm, model, 3., stay_inside_current_map = True,
+        wrapping = wrapping_argument, log = null_out())
+      result = box.map_manager().map_data().all()[0]
+    except AssertionError as e:
+      assert str(e).startswith("Sorry, model is entirely outside box"), (
+        x, wrapping, wrapping_argument, str(e))
+      result = None
+    assert result == n_x, (x, wrapping, wrapping_argument, result, n_x)
+
+def exercise_distance_from_cell_faces_in_skew_cells():
+  """remove_model_outside_map(boundary) and the box_cushion of
+  map_manager.get_boxes_to_tile_map are distances from the faces of the
+  cell, also in a cell that is not orthogonal.
+
+  In a hexagonal cell (axis a) and a triclinic cell (axis b), atoms 2.5 A
+  and 3.5 A outside each face on that axis: boundary 3 keeps those 2.5 A
+  out and removes those 3.5 A out. Atoms 2.5 A and 3.5 A inside: boundary
+  -3 removes those 2.5 A in and keeps those 3.5 A in. In the same cells,
+  the 3 A cushion of each tiling box, in grid points, is within half a grid
+  step of 3 A on every axis, below the box and above it (a side of a box
+  at the edge of the map is not compared)."""
+  from cctbx import crystal, uctbx
+  from libtbx.utils import null_out
+  for cell, axis, n in (((60, 60, 100, 90, 90, 120), 0, (60, 60, 100)),
+      ((40, 50, 60, 70, 80, 100), 1, (40, 50, 60))):
+    unit_cell = uctbx.unit_cell(cell)
+    r = unit_cell.reciprocal_parameters()[:3] # 1 / distance between faces
+    mm = map_manager(map_data = flex.double(flex.grid(n), 0.),
+      unit_cell_grid = n, wrapping = False,
+      unit_cell_crystal_symmetry = crystal.symmetry(cell, "P1"))
+    for boundary, kept_distances in ((3., (2.5,)), (-3., (-3.5,))):
+      sites_frac = flex.vec3_double()
+      for d in (2.5, 3.5) if boundary > 0 else (-2.5, -3.5):
+        for face in (0, 1):  # d A outside the face (inside if negative)
+          site = [0.5, 0.5, 0.5]
+          site[axis] = face + (d if face else -d) * r[axis]
+          sites_frac.append(site)
+      model = mmtbx.model.manager.from_sites_cart(
+        unit_cell.orthogonalize(sites_frac),
+        crystal_symmetry = mm.crystal_symmetry())
+      mmm = map_model_manager(map_manager = mm, model = model,
+        log = null_out())
+      kept = mmm.remove_model_outside_map(model = model, boundary = boundary,
+        return_as_new_model = True)
+      # (face, distance inside the cell from that face) of each atom kept:
+      #  the atom at each of the two faces
+      kept_d = sorted([(int(f[axis] > 0.5),
+        round(min(f[axis], 1 - f[axis]) / r[axis], 3))
+        for f in unit_cell.fractionalize(kept.get_sites_cart())])
+      assert kept_d == [(face, round(-d, 3)) for d in kept_distances
+        for face in (0, 1)], (cell, boundary, kept_d)
+    info = mm.get_boxes_to_tile_map(target_for_boxes = 8, box_cushion = 3.)
+    n_compared = 0
+    for lower, lower_with_cushion, upper, upper_with_cushion in zip(
+        info.lower_bounds_list, info.lower_bounds_with_cushion_list,
+        info.upper_bounds_list, info.upper_bounds_with_cushion_list):
+      for i in range(3):
+        step = 1. / (n[i] * r[i])  # A between grid planes
+        for at_edge, n_cushion in (
+            (lower[i] == 0, lower[i] - lower_with_cushion[i]),
+            (upper[i] == n[i] - 1, upper_with_cushion[i] - upper[i])):
+          if not at_edge:
+            n_compared += 1
+            assert abs(n_cushion * step - 3.) <= step / 2 + 1.e-6, (
+              cell, i, n_cushion, step)
+    assert n_compared >= 12, n_compared
+
 if (__name__  ==  "__main__"):
+  exercise_cushion_in_skew_cells()
+  exercise_stay_inside_on_each_axis()
+  exercise_distance_from_cell_faces_in_skew_cells()
   exercise_box_overlapping_map_by_one_plane()
   exercise_boxes_around_requested_centers()
   exercise_boxes_around_several_centers()

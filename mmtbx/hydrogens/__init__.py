@@ -671,12 +671,13 @@ def flipped_residues(before, after):
 def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
       probe_phil, raise_on_missing, log, optimize_his_protonation=False,
       metal_bound_amines_as_nh2=False, crystal_symmetry=None, report=None,
-      input_crystal_symmetry='from_model'):
+      input_crystal_symmetry='from_model', ccd_message_out=None):
   """Placement + orientation/flip optimization, without the final
   interpretation-only re-process.  Raises Sorry after placement (before
   optimizing) when restraints are missing and raise_on_missing is set.
-  metal_bound_amines_as_nh2, crystal_symmetry, report and
-  input_crystal_symmetry: see place_and_optimize_hydrogens()."""
+  metal_bound_amines_as_nh2, crystal_symmetry, report,
+  input_crystal_symmetry and ccd_message_out: see
+  place_and_optimize_hydrogens()."""
   from mmtbx.hydrogens import reduce_hydrogen
   from mmtbx.reduce import Optimizers
   o = reduce_hydrogen.place_hydrogens(
@@ -688,7 +689,8 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
                                     # raise below on missed residues; the param
                                     # applies to the post-optimization reprocess.
     keep_existing_H       = keep_existing_H,
-    metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2)
+    metal_bound_amines_as_nh2 = metal_bound_amines_as_nh2,
+    ccd_message_out       = ccd_message_out)
   # the symmetry of the metal contacts
   o.input_crystal_symmetry = input_crystal_symmetry
   o.run()
@@ -755,7 +757,7 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
       keep_existing_H=False, probe_phil=None, stop_for_unknowns=False,
       raise_on_missing=True, log=None, optimize_his_protonation=False,
       metal_bound_amines_as_nh2=False, crystal_symmetry=None, report=None,
-      input_crystal_symmetry='from_model'):
+      input_crystal_symmetry='from_model', ccd_message_out=None):
   """Add H with reduce2 in-process: place_hydrogens then Optimizers.Optimizer.
   Mirrors mmtbx.validation.clashscore2.check_and_add_hydrogen.
 
@@ -792,7 +794,9 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     symmetry_copies, one line per model on the copies used or why none.
     With do_flips=False a His can still be flipped, so that a ring N binds a
     metal ion (the Optimizer's ion lock-down); it is then in flips too. With
-    optimize_his_protonation=True it is not flipped, and nothing is."""
+    optimize_his_protonation=True it is not flipped, and nothing is.
+  :param ccd_message_out: stream for the message of the CCD reader about an
+    entry it cannot read (None: stdout)."""
   from mmtbx.hydrogens import reduce_hydrogen
   if log is None: log = sys.stdout
   if probe_phil is None: probe_phil = default_probe_phil()
@@ -821,7 +825,7 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
         sub, do_flips, nuclear, keep_existing_H, probe_phil,
         raise_on_missing, log, optimize_his_protonation,
         metal_bound_amines_as_nh2, crystal_symmetry, report,
-        input_crystal_symmetry)
+        input_crystal_symmetry, ccd_message_out)
       sub_model = sub.get_hierarchy().models()[0].detached_copy()
       sub_model.id = m.id
       combined.append_model(sub_model)
@@ -837,7 +841,7 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
       model, do_flips, nuclear, keep_existing_H, probe_phil,
       raise_on_missing, log, optimize_his_protonation,
       metal_bound_amines_as_nh2, crystal_symmetry, report,
-      input_crystal_symmetry)
+      input_crystal_symmetry, ccd_message_out)
 
   # Re-process for output safety (avoids a pair_proxies crash when writing
   # mmCIF).  Interpretation-only, which stays linear in the model count.
@@ -885,12 +889,16 @@ def hierarchy_with_hydrogens(pdb_hierarchy, crystal_symmetry,
 def add_hydrogens(model, old=None, do_flips=False, nuclear=False,
                   keep_existing_H=False, probe_phil=None, log=None):
   """Central reduce1/reduce2 switch. old=None -> use_old_reduce().
-  Returns a model with hydrogens either way."""
+  Returns a model with hydrogens either way. With reduce2 and do_flips=False
+  the protonation of each His is chosen in its input orientation
+  (optimize_his_protonation of place_and_optimize_hydrogens()), unless
+  keep_existing_H=True: the choice could take away a ring H of the input."""
   if old is None: old = use_old_reduce()
   if not old:
     return place_and_optimize_hydrogens(
       model=model, do_flips=do_flips, nuclear=nuclear,
-      keep_existing_H=keep_existing_H, probe_phil=probe_phil, log=log)
+      keep_existing_H=keep_existing_H, probe_phil=probe_phil, log=log,
+      optimize_his_protonation=not keep_existing_H)
   return _add_hydrogens_reduce1(
     model=model, do_flips=do_flips, nuclear=nuclear, log=log)
 

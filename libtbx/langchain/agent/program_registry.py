@@ -46,6 +46,30 @@ from libtbx.langchain.knowledge.yaml_loader import (
 
 
 
+def _slot_takes_list(slot_name, slot_def, list_slots):
+    """
+    Say whether a list of files for this input is written out in full.
+
+    True for a slot with ``multiple: true``, and for a slot the caller
+    named in list_slots (the command builder names a slot with
+    ``multiple_with_capability`` only for a client that declared the
+    capability).  For any other slot the first file of a list is used.
+
+    Parameters
+    ----------
+    slot_name : str
+    slot_def : dict
+        The input's definition in programs.yaml.
+    list_slots : collection of str or None
+
+    Returns
+    -------
+    bool
+    """
+    return bool(slot_def.get("multiple") or
+                (list_slots and slot_name in list_slots))
+
+
 def _quote_if_needed(path):
     """Quote a file path if it contains spaces (for shell-safe command assembly).
 
@@ -295,7 +319,26 @@ class ProgramRegistry:
                 "categories": categories,
                 "prefer_subcategories": prefer_subcategories,
                 "fallback_categories": fallback_categories,
-                "exclude_categories": exclude_categories
+                "exclude_categories": exclude_categories,
+                # only files in these categories, also when the LLM or a
+                # recovery names one (command_builder)
+                "only_listed_categories": bool(
+                    slot_priorities.get("only_listed_categories", False)),
+                # ... and only for a client that declared this capability
+                "only_listed_with_capability": slot_priorities.get(
+                    "only_listed_with_capability"),
+                # ... and a file in no category whose name has one of
+                # these words counts as listed
+                "also_listed_patterns": list(
+                    slot_priorities.get("also_listed_patterns", [])),
+                # multiple slot: every file in these categories is passed,
+                # after the one chosen as usual (command_builder)
+                "collect_all_categories": list(
+                    slot_priorities.get("collect_all_categories", [])),
+                # multiple slot: a file the user chose (file_preferences)
+                # is passed alone (command_builder)
+                "chosen_file_alone": bool(
+                    slot_priorities.get("chosen_file_alone", False)),
             }
         else:
             # Legacy JSON doesn't have this feature
@@ -442,6 +485,41 @@ class ProgramRegistry:
             prog = self._json_templates.get(program_name, {})
             return prog.get("strategy_flags", {})
 
+    def strategy_flag_for_dotted_key(self, program_name, key):
+        """
+        Get the strategy flag that a dotted PHIL path stands for.
+
+        LLMs sometimes write the PHIL path (e.g.
+        "xray_data.r_free_flags.generate") instead of the flag name
+        ("generate_rfree_flags").
+
+        Parameters
+        ----------
+        program_name : str
+            Name of the program.
+        key : str
+            Strategy key as written.
+
+        Returns
+        -------
+        str or None
+            The first flag whose path is the key, ends with "." + key,
+            or is the end of the key after a dot; None for a key without
+            a dot, a key that is a flag name, or a key that matches no
+            flag.
+        """
+        strategy_defs = self.get_strategy_flags(program_name)
+        if '.' not in key or key in strategy_defs:
+            return None
+        for sf_name, sf_def in strategy_defs.items():
+            sf_path = sf_def.get("flag", "").replace(
+                "={value}", "").replace("={}", "")
+            if sf_path and (key == sf_path
+                            or key.endswith("." + sf_path)
+                            or sf_path.endswith("." + key)):
+                return sf_name
+        return None
+
     def get_defaults(self, program_name):
         """
         Get default parameter values.
@@ -481,7 +559,8 @@ class ProgramRegistry:
             return []
 
     def build_command(self, program_name, files, strategy=None, log=None,
-                      file_sources=None, strategy_sources=None):
+                      file_sources=None, strategy_sources=None,
+                      list_slots=None):
         """
         Build a command string.
 
@@ -494,6 +573,10 @@ class ProgramRegistry:
                          (e.g., {"model": "llm_selected", "data_mtz": "best_files"})
             strategy_sources: Optional dict mapping strategy keys to source strings
                              (e.g., {"resolution": "invariant", "nproc": "llm_strategy"})
+            list_slots: Optional names of inputs without ``multiple: true``
+                        whose list of files is written out in full (one
+                        flag for each file); for any other such input
+                        the first file of a list is used
 
         Returns:
             str: Complete command string
@@ -531,7 +614,7 @@ class ProgramRegistry:
                     # Get the flag for this input
                     slot_def = all_inputs.get(slot_name, {})
                     flag = slot_def.get("flag", "")
-                    is_multiple = slot_def.get("multiple", False)
+                    is_multiple = _slot_takes_list(slot_name, slot_def, list_slots)
 
                     if is_multiple and isinstance(file_path, list):
                         # Multiple files - add flag prefix to each
@@ -561,7 +644,7 @@ class ProgramRegistry:
                     slot_def = all_inputs.get(slot_name, {})
                     flag = slot_def.get("flag", "")
                     if flag and file_path:
-                        is_multiple = slot_def.get("multiple", False)
+                        is_multiple = _slot_takes_list(slot_name, slot_def, list_slots)
                         if is_multiple and isinstance(file_path, list):
                             for fp in file_path:
                                 cmd += " %s%s" % (flag, _quote_if_needed(fp))
@@ -659,29 +742,15 @@ class ProgramRegistry:
             # Pre-pass: resolve dotted PHIL paths to
             # strategy flag names. LLMs sometimes use
             # raw PHIL paths (e.g.
-            # "refinement.input.experimental_phases.use")
+            # "xray_data.r_free_flags.generate")
             # instead of the flag name
-            # ("ignore_experimental_phases").
+            # ("generate_rfree_flags").
             resolved_renames = {}
             for key in list(strategy.keys()):
-                if '.' in key and key not in strategy_defs:
-                    for sf_name, sf_def in (
-                      strategy_defs.items()
-                    ):
-                        sf_flag = sf_def.get("flag", "")
-                        sf_path = sf_flag.replace(
-                            "={value}", ""
-                        ).replace("={}", "")
-                        if sf_path and (
-                          key == sf_path
-                          or key.endswith(
-                            "." + sf_path)
-                          or sf_path.endswith(
-                            "." + key)
-                        ):
-                            resolved_renames[key] = (
-                                sf_name)
-                            break
+                sf_name = self.strategy_flag_for_dotted_key(
+                    program_name, key)
+                if sf_name:
+                    resolved_renames[key] = sf_name
             for old_key, new_key in (
               resolved_renames.items()
             ):

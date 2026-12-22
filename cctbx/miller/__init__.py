@@ -3162,7 +3162,7 @@ class array(set):
     assert self.binner() is not None
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       array_sel = self.select(sel)
       d_max_bin, d_min_bin = self.binner().bin_d_range(i_bin)
       results.append(array_sel.anomalous_completeness(
@@ -3223,7 +3223,7 @@ class array(set):
       return math.sqrt(2 * mean_sq_diff / mean_sum_sq)
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).anomalous_signal())
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
 
@@ -3335,7 +3335,7 @@ class array(set):
         return return_fail
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).measurability(cutoff=cutoff,
                                                     return_fail=return_fail))
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
@@ -3387,7 +3387,7 @@ class array(set):
       return flex.mean_sq(self.data()) / mean_data_sq
     result = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       result.append(self.select(sel).second_moment())
     return binned_data(binner=self.binner(), data=result, data_fmt="%7.4f")
 
@@ -3407,7 +3407,7 @@ class array(set):
       return mean_data
     result = []
     for i_bin in obs.binner().range_all():
-      sel = obs.binner().selection(i_bin)
+      sel = obs.binner().array_indices(i_bin)
       result.append(obs.select(sel).wilson_plot())
     return binned_data(binner=obs.binner(), data=result, data_fmt="%7.4f")
 
@@ -3432,7 +3432,7 @@ class array(set):
         return 0
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).i_over_sig_i(return_fail=return_fail) )
 
     return binned_data(binner=self.binner(),
@@ -3460,7 +3460,7 @@ class array(set):
         return return_fail
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).mean_of_intensity_divided_by_epsilon(
         return_fail=return_fail) )
     return binned_data(binner=self.binner(),
@@ -3480,7 +3480,7 @@ class array(set):
 
     result = []
     for i_bin in self.binner().range_all():
-      sel =  self.binner().selection(i_bin)
+      sel =  self.binner().array_indices(i_bin)
       result.append(self.select(sel).mean_of_squared_sigma_divided_by_epsilon(
         return_fail=return_fail) )
     return binned_data(binner=self.binner(),
@@ -3613,7 +3613,7 @@ class array(set):
         return flex.sum(flex.abs(o - c)) / flex.sum(o)
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       results.append(self.select(sel).r1_factor(
         other.select(sel), scale_factor, assume_index_matching))
     return binned_data(binner=self.binner(), data=results, data_fmt="%7.4f")
@@ -3804,7 +3804,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       data.append(self.select(sel).mean(
         use_multiplicities=use_multiplicities,
         squared=squared,
@@ -3818,11 +3818,18 @@ class array(set):
       squared=True)
 
   def sum(self, use_binning=False, use_multiplicities=False, squared=False):
+    """size() times mean() with the same arguments: the sum of the data
+    (of their squares if squared), or with use_multiplicities size() times
+    the multiplicity-weighted mean. The integer 0 for an array with no
+    reflections; with use_binning, a binned_data object whose data has one
+    such value for each bin in range_used() (None for an empty bin; the
+    bins outside the resolution range hold the mean)."""
     mean = self.mean(
       use_binning=use_binning,
       use_multiplicities=use_multiplicities,
       squared=squared)
     if not use_binning:
+      if (mean is None): return 0 # no reflections
       return self.size() * mean
     else:
       counts = self.binner().counts()
@@ -3886,7 +3893,7 @@ class array(set):
     max_n = 0
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       data_sel = self.data().select(sel)
       n = data_sel.count(data_value_to_count)
       if (count_not_equal): n = data_sel.size() - n
@@ -3970,7 +3977,7 @@ class array(set):
     epsilons = self.epsilons().data().as_double()
     mean_f_sq_over_epsilon = flex.double()
     for i_bin in self.binner().range_used():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       sel_f_sq = flex.pow2(self.data().select(sel))
       if (sel_f_sq.size() > 0):
         sel_epsilons = epsilons.select(sel)
@@ -4002,7 +4009,7 @@ class array(set):
     epsilons = self.epsilons().data().as_double()
     mean_f_sq_over_epsilon = flex.double()
     for i_bin in self.binner().range_used():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       sel_f_sq = self.data().select(sel)
       if (sel_f_sq.size() > 0):
         sel_epsilons = epsilons.select(sel)
@@ -4094,10 +4101,13 @@ class array(set):
 
   def merge_equivalents(self, algorithm="gaussian",
                         incompatible_flags_replacement=None,
-                        use_internal_variance=True):
+                        use_internal_variance=True, presorted=False):
     """
     Given a non-unique array, merge the symmetry-related reflections (keeping
-    anomalous flag).
+    anomalous flag).  If presorted is True, the caller guarantees that the
+    indices are already in the asymmetric unit, with equivalent reflections
+    adjacent (e.g. sorted by packed_indices); this is only used for
+    flex.double data.
 
     :returns: a merge_equivalents object, from which the merged array may \
     be extracted by calling the array() method.
@@ -4105,7 +4115,7 @@ class array(set):
     return merge_equivalents(
       self, algorithm,
       incompatible_flags_replacement=incompatible_flags_replacement,
-      use_internal_variance=use_internal_variance)
+      use_internal_variance=use_internal_variance, presorted=presorted)
 
   def as_non_anomalous_array(self):
     """
@@ -4327,7 +4337,7 @@ class array(set):
     lhs.use_binning_of(self)
     data = []
     for i_bin in self.binner().range_all():
-      sel = lhs.binner().selection(i_bin)
+      sel = lhs.binner().array_indices(i_bin)
       correlation = flex.linear_correlation(
         lhs.data().select(sel),
         other.data().select(sel))
@@ -5304,7 +5314,7 @@ class array(set):
              / flex.sum(weights * flex.pow2(calc))
     results = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       weights_sel = None
       if weights is not None:
         weights_sel = weights.select(sel)
@@ -5608,7 +5618,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       bin_array = self.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
@@ -5617,7 +5627,8 @@ class array(set):
           n_trials=n_trials, return_n_refl=return_n_refl))
     return binned_data(binner=self.binner(), data=data, data_fmt="%6.3f")
 
-  def cc_one_half_sigma_tau(self, use_binning=False, return_n_refl=False):
+  def cc_one_half_sigma_tau(self, use_binning=False, return_n_refl=False,
+                            presorted=False):
     """
     Calculation of CC1/2 by the 'sigma-tau' method, avoiding the random
     assignment into half-datasets of the above method.
@@ -5634,7 +5645,7 @@ class array(set):
       intensities_copy = self.customized_copy(
         sigmas=flex.double(self.size(), 1))
       merging_internal = intensities_copy.merge_equivalents(
-        use_internal_variance=True)
+        use_internal_variance=True, presorted=presorted)
       merged = merging_internal.array().select(
         merging_internal.redundancies().data() > 1
       )
@@ -5652,7 +5663,7 @@ class array(set):
     assert self.binner() is not None
     data = []
     for i_bin in self.binner().range_all():
-      sel = self.binner().selection(i_bin)
+      sel = self.binner().array_indices(i_bin)
       bin_array = self.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
@@ -5660,14 +5671,19 @@ class array(set):
         data.append(bin_array.cc_one_half_sigma_tau(return_n_refl=return_n_refl))
     return binned_data(binner=self.binner(), data=data, data_fmt="%6.3f")
 
-  def half_dataset_anomalous_correlation(self, use_binning=False, return_n_pairs=False, return_split_datasets=False):
+  def half_dataset_anomalous_correlation(self, use_binning=False, return_n_pairs=False, return_split_datasets=False, presorted=False):
     """
     Calculate the correlation of the anomalous differences of two randomly
-    assigned half-datasets (starting from unmerged data).
+    assigned half-datasets (starting from unmerged data).  If presorted is
+    True, the array must already be anomalous and in the ASU, with equivalent
+    reflections adjacent (e.g. sorted by packed_indices).
     """
     assert self.is_xray_intensity_array()
-    tmp_array = self.customized_copy(anomalous_flag=True).map_to_asu()
-    tmp_array = tmp_array.sort("packed_indices")
+    if presorted:
+      tmp_array = self
+    else:
+      tmp_array = self.customized_copy(anomalous_flag=True).map_to_asu()
+      tmp_array = tmp_array.sort("packed_indices")
     if (not use_binning):
       split_datasets = split_unmerged(
         unmerged_indices=tmp_array.indices(),
@@ -5697,7 +5713,7 @@ class array(set):
     tmp_array.use_binning_of(other=self)
     data = []
     for i_bin in tmp_array.binner().range_all():
-      sel = tmp_array.binner().selection(i_bin)
+      sel = tmp_array.binner().array_indices(i_bin)
       bin_array = tmp_array.select(sel)
       if (bin_array.size() == 0):
         data.append(None)
@@ -5711,19 +5727,24 @@ class array(set):
     """
     return self.half_dataset_anomalous_correlation(*args, **kwds)
 
-  def r_anom(self):
+  def r_anom(self, presorted=False):
     """Calculate R_anom, which measures the agreement between Friedel mates.
     Unlike CC_anom and various other R-factors (such as R_pim, which it is
-    usually compared to), this requires merged data.
+    usually compared to), this requires merged data.  If presorted is True,
+    the array must already be anomalous and in the ASU, with equivalent
+    reflections adjacent (e.g. sorted by packed_indices).
 
     .. math::
       R_{anom} = \\dfrac{\\sum_{hkl}{|I_{hkl} - I_{-h,-k,-l}|}}{\\sum_{hkl}{\\left \\langle I_{hkl} \\right \\rangle}}
     """
     assert self.is_xray_intensity_array()
-    tmp_array = self.customized_copy(
-      anomalous_flag=True).map_to_asu()
-    if (not tmp_array.is_unique_set_under_symmetry()):
-      tmp_array = tmp_array.merge_equivalents().array()
+    if presorted:
+      tmp_array = self.merge_equivalents(presorted=True).array()
+    else:
+      tmp_array = self.customized_copy(
+        anomalous_flag=True).map_to_asu()
+      if (not tmp_array.is_unique_set_under_symmetry()):
+        tmp_array = tmp_array.merge_equivalents().array()
     d_ano = tmp_array.anomalous_differences()
     # XXX this appears to be consistent with the published descriptions, but
     # I need to confirm that this is what other programs do too
@@ -6147,10 +6168,13 @@ class merge_equivalents(object):
   """
   def __init__(self, miller_array, algorithm="gaussian",
                incompatible_flags_replacement=None,
-               use_internal_variance=True):
+               use_internal_variance=True, presorted=False):
     """
     :param miller_array: a non-unique array of experimental data
     :param algorithm: merging method (options are "gaussian" or "shelx")
+    :param presorted: skip the mapping to the ASU and the sorting; indices
+      must already be in the ASU, with equivalent reflections adjacent (e.g.
+      sorted by packed_indices) (flex.double data only)
     """
     assert algorithm in ["gaussian", "shelx"]
     self._r_linear = None
@@ -6188,8 +6212,12 @@ class merge_equivalents(object):
       if hasattr(merge_ext, "n_incompatible_flags"):
         self.n_incompatible_flags = merge_ext.n_incompatible_flags
     elif (isinstance(miller_array.data(), flex.double) ):
-      asu_set = set.map_to_asu(miller_array)
-      perm = asu_set.sort_permutation(by_value="packed_indices")
+      if presorted:
+        asu_set = miller_array
+        perm = flex.size_t_range(miller_array.size())
+      else:
+        asu_set = set.map_to_asu(miller_array)
+        perm = asu_set.sort_permutation(by_value="packed_indices")
       if (miller_array.sigmas() is not None):
         if algorithm == "gaussian":
           merge_ext = ext.merge_equivalents_obs(

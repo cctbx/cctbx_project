@@ -432,7 +432,9 @@ class around_model(with_bounds):
   Bounds:
     if model_can_be_outside_bounds, allow model to be outside the bounds
     if stay_inside_current_map, adjust bounds to not go outside current map
-      in the case that bounds are entirely outside current map, use current map
+      in the case that the bounds on an axis are entirely outside current
+      map, stop with "Sorry, model is entirely outside box" (with wrapping,
+      a model past the last plane of an axis gets a box one plane thick)
     Note: stay_inside_current_map applies to all boxing in this method
       because it is a normal part of the boxing process (in other boxing it
         only applies to cubic boxing which can cause a box to go outside the
@@ -489,7 +491,8 @@ class around_model(with_bounds):
       map_manager = map_manager,
       model = model,
       box_cushion = box_cushion,
-      stay_inside_current_map = stay_inside_current_map)
+      stay_inside_current_map = stay_inside_current_map,
+      wrapping = wrapping)
     from scitbx.matrix import col
     if flex.double(col(info.upper_bounds) - col(info.lower_bounds)
         ).min_max_mean().min < -0.5:  # nothing there
@@ -860,7 +863,8 @@ class around_mask(with_bounds):
 
     # Increase range of bounds by box_cushion
     cs = map_manager.crystal_symmetry()
-    cushion = flex.double(cs.unit_cell().fractionalize((box_cushion, )*3))
+    # fractional shifts for a cushion of box_cushion A from each face
+    cushion = flex.double(cs.unit_cell().buffer_shifts_frac(box_cushion))
     all_orig = map_manager.map_data().all()
     self.gridding_first = [max(0, ifloor(gf-c*n)) for c, gf, n in zip(
        cushion, self.gridding_first, all_orig)]
@@ -1003,7 +1007,8 @@ class around_density(with_bounds):
     frac_min = (x_min, y_min, z_min)
     frac_max = (x_max, y_max, z_max)
     cs = map_manager.crystal_symmetry()
-    cushion = flex.double(cs.unit_cell().fractionalize((box_cushion, )*3))
+    # fractional shifts for a cushion of box_cushion A from each face
+    cushion = flex.double(cs.unit_cell().buffer_shifts_frac(box_cushion))
     all_orig = map_data.all()
     self.gridding_first = [max(0, ifloor((f-c)*n)) for c, f, n in zip(
        cushion, frac_min, all_orig)]
@@ -1556,12 +1561,20 @@ def get_bounds_around_model(
       model = None,
       box_cushion = None,
       stay_inside_current_map = None,
+      wrapping = None,
      ):
     '''
       Calculate the lower and upper bounds to box around a model
       Allow bounds to go outside the available box unless
         stay_inside_current_map (this has to be dealt with at the boxing stage)
+      With stay_inside_current_map, the upper bound on an axis is below the
+        lower bound if the model plus cushion ends one grid step or more
+        before the first plane, or (without wrapping) starts one grid
+        step or more past the last plane
+      wrapping: None (default) is the wrapping of map_manager
     '''
+    if wrapping is None:
+      wrapping = map_manager.wrapping()
 
     # get items needed to do the shift
     cs = map_manager.crystal_symmetry()
@@ -1569,8 +1582,8 @@ def get_bounds_around_model(
     sites_cart = model.get_sites_cart()
     sites_frac = uc.fractionalize(sites_cart)
     map_data = map_manager.map_data()
-    # convert box_cushion into fractional vector
-    cushion_frac = flex.double(uc.fractionalize((box_cushion, )*3))
+    # fractional shifts for a cushion of box_cushion A from each face
+    cushion_frac = flex.double(uc.buffer_shifts_frac(box_cushion))
     # find fractional corners
     frac_min = sites_frac.min()
     frac_max = sites_frac.max()
@@ -1581,9 +1594,15 @@ def get_bounds_around_model(
 
     lower_bounds = [ifloor(f*n) for f, n in zip(frac_min, all_orig)]
     upper_bounds = [ iceil(f*n) for f, n in zip(frac_max, all_orig)]
-    n = all_orig[-1]
     if stay_inside_current_map:
-      lower_bounds = [ min(n-1,max (0,lb)) for lb in lower_bounds]
+      lower_bounds = [ max (0,lb) for lb in lower_bounds]
+      if wrapping:
+        # With wrapping the lower bound is clipped as before. Without it,
+        #  bounds (model plus cushion, rounded outwards to grid points) that
+        #  start past the last plane are left with the lower bound above
+        #  the upper bound, so that around_model stops, as it does for
+        #  bounds that end before the first plane
+        lower_bounds = [ min(n-1,lb) for lb,n in zip(lower_bounds,all_orig)]
       upper_bounds = [ min (ub, n-1) for ub,n in zip(upper_bounds,all_orig)]
     return group_args(
       lower_bounds = lower_bounds,

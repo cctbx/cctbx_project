@@ -15,7 +15,9 @@ History / why per-file:
 
 v120.2 (per-file + parity): the decision is about the SPECIFIC data MTZ being
 refined.  The client inspects every local MTZ it can see (inputs AND outputs)
-and ships a per-file map `mtz_rfree_map` {basename: bool} in session_info.
+and ships a per-file map `mtz_rfree_map` in session_info ({basename: bool};
+by file path since mtz_inspector.rfree_map_for_files, tested in
+tst_rfree_first_refine.py; the maps here are keyed by base name).
 `CommandBuilder._input_mtz_rfree_state(files, context)` is TRI-STATE:
   True  -> flags exist  (strip/suppress generate -- prevents overwrite)
   False -> flags absent (generate -- genuine first refinement)
@@ -24,8 +26,9 @@ and ships a per-file map `mtz_rfree_map` {basename: bool} in session_info.
            a flagless MR/phaser output)
 Sources, in order, ALL session_info-borne (so the answer is IDENTICAL on the
 server and the client -- the builder never reads the filesystem):
-  (0) context.mtz_rfree_map[basename(selected data_mtz)] -- per-file answer for
-      the file actually being refined (authoritative);
+  (0) context.mtz_rfree_map, entry of the selected data_mtz (its base name in
+      these maps) -- per-file answer for the file actually being refined
+      (authoritative);
   (1) context.input_mtz_has_rfree -- original-input scalar fallback;
   (2) context.mtz_inspection -- precomputed inspection, POSITIVE ONLY.
 
@@ -39,6 +42,9 @@ import os
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# (the method reads the map with agent.mtz_inspector when libtbx is not
+# installed)
+sys.path.insert(0, os.path.dirname(_HERE))
 
 
 def _load_helper():
@@ -90,7 +96,7 @@ class _Ctx(object):
     self.mtz_inspection = mtz_inspection
     # v120: client-extracted tri-state scalar fact (original-input fallback).
     self.input_mtz_has_rfree = input_mtz_has_rfree
-    # v120.2: per-file map {basename: bool} — the authoritative per-file source.
+    # v120.2: per-file map (here {basename: bool}) — the authoritative source.
     self.mtz_rfree_map = mtz_rfree_map
     # files_local retained for ctor parity; the v120.2 helper no longer reads
     # the filesystem at all (parity: identical server and local), so this no

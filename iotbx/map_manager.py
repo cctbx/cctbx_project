@@ -1377,7 +1377,9 @@ class map_manager(map_reader, write_ccp4_map):
   def binary_filter(self, threshold = 0.5):
     '''
       Apply a binary filter to the map (value at pixel i,j,k=1 if average
-      of all 27 pixels within 1 of this one is > threshold, otherwise 0)
+      of all 27 pixels within 1 of this one is >= threshold, otherwise 0)
+      If wrapping is True the neighbours are taken periodically; otherwise
+      the outermost layer of grid points is set to zero.
       Changes and overwrites contents of this map_manager.
     '''
 
@@ -1386,7 +1388,15 @@ class map_manager(map_reader, write_ccp4_map):
     map_data=self.map_data()
 
     from cctbx.maptbx import binary_filter
-    bf=binary_filter(map_data,threshold).result()
+    if self.wrapping():
+      # pad one periodic layer, filter, and cut the padding off again
+      from cctbx import maptbx
+      n = map_data.all()
+      padded = maptbx.copy(map_data, (-1, -1, -1), n).shift_origin()
+      bf = binary_filter(padded, threshold).result()
+      bf = maptbx.copy(bf, (1, 1, 1), n).shift_origin()
+    else:
+      bf=binary_filter(map_data,threshold).result()
     self.set_map_data(map_data = bf)  # replace map data
 
   def randomize(self,
@@ -2526,7 +2536,8 @@ class map_manager(map_reader, write_ccp4_map):
      present.  The boxes may not be the same size but will tile to exactly
      cover the existing part of the map.
      Approximately target_for_boxes will be returned (may be fewer or greater)
-     Also return boxes with cushion of box_cushion
+     Also return boxes with cushion of box_cushion (in A, measured from
+       each face of the box)
      If get_unique_set_for_boxes is set, try to use map symmetry to identify
        duplicates and set ncs_object
      If target_xyz_center_list is set, return one box around each of these
@@ -2538,9 +2549,8 @@ class map_manager(map_reader, write_ccp4_map):
     '''
     assert self.origin_is_zero()
     cushion_nx_ny_nz = tuple([int(0.5 + x * n) for x,n in
-       zip(self.crystal_symmetry().unit_cell().fractionalize(
-        (box_cushion,box_cushion,box_cushion)),
-        self.map_data().all())])
+       zip(self.crystal_symmetry().unit_cell().buffer_shifts_frac(
+        box_cushion), self.map_data().all())])
     from cctbx.maptbx.box import get_boxes_to_tile_map
     box_info = get_boxes_to_tile_map(
        target_for_boxes = target_for_boxes,
@@ -2891,11 +2901,8 @@ class map_manager(map_reader, write_ccp4_map):
       #    map_data with origin at (0,0,0).  Our ncs_object is also
       #    relative to this same origin
 
-      xyz = tuple([ a * 0.5*(lb+ub-1) / n for a, lb, ub, n in zip(
-         self.crystal_symmetry().unit_cell().parameters()[:3],
-         lower_bounds,
-         upper_bounds,
-         self.map_data().all())])
+      xyz = self.grid_units_to_cart(tuple([0.5*(lb+ub) for lb, ub in zip(
+        lower_bounds, upper_bounds)]))
       target_site = flex.vec3_double((xyz,))
       ncs_object = self.ncs_object()
       if existing_xyz_list.size() > 0 :

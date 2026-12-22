@@ -691,7 +691,8 @@ def test_H02_graph_state_field_count():
   print("Test: H02_graph_state_field_count")
   # Count fields in the TypedDict
   annotations = getattr(AgentState, '__annotations__', {})
-  expected = 45
+  expected = 49   # 45, names_of_several_files, builder_notes,
+                  # files_local, llm_notice_emitted_this_invoke
   actual = len(annotations)
   assert_equal(actual, expected,
     "AgentState has %d fields, expected %d. "

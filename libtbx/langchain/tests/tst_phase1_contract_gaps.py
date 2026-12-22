@@ -18,7 +18,13 @@ import sys
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(BASE_DIR, 'tests')
-FINDINGS_DIR = os.path.join(BASE_DIR, 'findings')
+
+
+def _findings_dir():
+    """Folder for the findings file: under the current working directory
+    at the time of writing, not a fixed place in the source tree."""
+    return os.path.join(os.getcwd(), 'findings')
+
 
 # Key modules to analyze (highest boundary-crossing risk)
 KEY_MODULES = [
@@ -343,8 +349,9 @@ def run_analysis():
     findings['never_raises_gaps'] = never_raises_untested
 
     # Write findings
-    os.makedirs(FINDINGS_DIR, exist_ok=True)
-    findings_path = os.path.join(FINDINGS_DIR,
+    findings_dir = _findings_dir()
+    os.makedirs(findings_dir, exist_ok=True)
+    findings_path = os.path.join(findings_dir,
                                  'phase_1_contract_gaps.yaml')
     with open(findings_path, 'w', encoding='utf-8') as f:
         f.write("# Phase 1: Contract Gaps Findings\n")

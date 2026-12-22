@@ -160,6 +160,13 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("log_cycle") is not None:
             session_state["log_cycle"] = session_info["log_cycle"]
 
+        # Protocol 11: capabilities of this client (e.g. "voyager_mr").  Copied
+        # again on the server side in phenix_ai/run_ai_agent.py.
+        # (a list of names; anything else is no capability)
+        _capabilities = session_info.get("client_capabilities")
+        if _capabilities and isinstance(_capabilities, (list, tuple)):
+            session_state["client_capabilities"] = list(_capabilities)
+
         # Thinking agent (v113): accumulated scientific understanding
         if session_info.get("strategy_memory"):
             session_state["strategy_memory"] = session_info["strategy_memory"]
@@ -185,6 +192,10 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("plan_has_pending_stages"):
             session_state[
                 "plan_has_pending_stages"] = True
+        # The user asked for a stop: an LLM STOP is then
+        # not replaced by another program
+        if session_info.get("user_requested_stop"):
+            session_state["user_requested_stop"] = True
 
         # Plan next-stage programs (v114.1) and the current ACTIVE stage's
         # un-run lead program (v120 Option 2a).  Both let PERCEIVE inject

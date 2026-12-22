@@ -1321,6 +1321,35 @@ def test_direct_read_sequence():
     shutil.rmtree(tmp)
   print('test_direct_read_sequence OK')
 
+def test_direct_read_sequence_blank():
+  '''A file without any sequence is not a sequence file: read_file raises
+  Sorry and the DataManager does not keep it.'''
+  from iotbx.file_io import read_file
+  from iotbx.data_manager import DataManager
+  from libtbx.utils import Sorry
+  import tempfile, shutil
+  tmp = tempfile.mkdtemp()
+  try:
+    for txt in ['', '\n  \n']:
+      p = os.path.join(tmp, 'blank.fa')
+      with open(p, 'w') as f:
+        f.write(txt)
+      try:
+        read_file(p, file_type='sequence')
+        raise AssertionError('expected Sorry')
+      except Sorry:
+        pass
+      dm = DataManager()
+      try:
+        dm.process_sequence_file(p)
+        raise AssertionError('expected Sorry')
+      except Sorry:
+        pass
+      assert dm.get_sequence_names() == []
+  finally:
+    shutil.rmtree(tmp)
+  print('test_direct_read_sequence_blank OK')
+
 def test_direct_read_sequence_gaps_fall_back():
   '''A gapped (alignment) sequence is rejected by the direct reader and routes to
   the any_file fallback as a clean Sorry (any_file reads gaps as "aln", not seq).'''
@@ -1416,6 +1445,7 @@ if __name__ == '__main__':
   test_direct_read_ncs_spec()
   test_direct_read_ncs_spec_wrong_type_falls_back()
   test_direct_read_sequence()
+  test_direct_read_sequence_blank()
   test_direct_read_sequence_gaps_fall_back()
   test_any_file_fallback_engages()
   test_read_file_restraint_engines()

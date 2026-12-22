@@ -13,7 +13,7 @@ extend it, and docs/EXTRACTOR_REQUIREMENTS_v2.md for the spec.
 
 from __future__ import absolute_import, division, print_function
 
-from log_extraction.log_structure_extractor import (      # noqa: F401
+from .log_structure_extractor import (      # noqa: F401
   scan,
   LogStructure,
   Section, Phase, Stage, Cycle, Decision, ControlSkip, Exclusion,

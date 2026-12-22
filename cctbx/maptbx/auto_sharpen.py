@@ -81,10 +81,11 @@ map_modification_phil_str = """
 
      fraction_complete = None
        .type = float
-       .short_caption = Completeness model
-       .help = Completness of model (if supplied).  Used to \
-             estimate correct part \
-             of model-based map. If None, estimated from max(FSC).
+       .short_caption = Completeness model (deprecated)
+       .help = Deprecated: has no effect. Still read, so that command \
+             lines and parameter files that set it run. A value other \
+             than None gives a deprecation warning.
+       .deprecated = True
 
      auto_sharpen = True
        .type = bool
@@ -1141,7 +1142,6 @@ def run(args=None,params=None,
         rmsd_resolution_factor=params.map_modification.rmsd_resolution_factor,
         b_sol=params.map_modification.b_sol,
         k_sol=params.map_modification.k_sol,
-        fraction_complete=params.map_modification.fraction_complete,
         seq_file=params.input_files.seq_file,
         ncs_copies=ncs_copies,
         n_residues=n_residues,

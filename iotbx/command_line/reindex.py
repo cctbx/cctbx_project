@@ -6,7 +6,6 @@ from __future__ import absolute_import, division, print_function
 
 import libtbx.phil
 from libtbx.utils import Usage, Sorry
-import string
 import os
 import sys
 
@@ -65,12 +64,17 @@ Change-of-basis operator: h,k,l or x,y,z or
     labels.extend(array.info().labels)
     array = array.change_basis(cb_op=cb_op)
     new_arrays.append(array)
+  # Temporary labels, replaced below. Each contains its root label, so a
+  # prefix found in no input label keeps them different from all of those.
+  prefix = "tmp"
+  while any(prefix in label for label in labels):
+    prefix += "_"
   mtz_out = new_arrays[0].as_mtz_dataset(
-    column_root_label="A")
+    column_root_label="%s0" % prefix)
   for i, array in enumerate(new_arrays[1:]):
     mtz_out.add_miller_array(
       miller_array=array,
-      column_root_label="%s" % string.ascii_uppercase[i+1])
+      column_root_label="%s%d" % (prefix, i+1))
   mtz_obj = mtz_out.mtz_object()
   for i, column in enumerate(mtz_obj.columns()):
     column.set_label(labels[i])

@@ -88,6 +88,7 @@ templates:
 
       - id: molecular_replacement
         programs: [phenix.phaser,
+                   phenix.voyager.picard,
                    phenix.predict_and_build]
         max_cycles: 1
         description: "Find MR solution"
@@ -714,6 +715,7 @@ templates:
 
       - id: molecular_replacement
         programs: [phenix.phaser,
+                   phenix.voyager.picard,
                    phenix.predict_and_build]
         max_cycles: 1
         description: "Place model into data"
