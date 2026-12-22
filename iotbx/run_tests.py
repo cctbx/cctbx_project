@@ -94,6 +94,7 @@ tst_list_base = [
   "$D/pdb/tst_hierarchy_atom_sort.py",
   "$D/pdb/tst_hierarchy_flip_symmetric.py",
   "$D/pdb/tst_hierarchy_flip_symmetric_2.py",
+  "$D/pdb/tst_hierarchy_flip_symmetric_h_d.py",
   "$D/pdb/tst_hierarchy_reconcile_altlocs.py",
   "$D/pdb/tst_altloc_completion.py",
   "$D/pdb/tst_water_altlocs.py",

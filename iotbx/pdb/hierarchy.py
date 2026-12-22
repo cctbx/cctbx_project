@@ -2849,7 +2849,8 @@ class _():
   def flip_symmetric_amino_acids(self, swapped_pairs=None):
     """
     Rename symmetric atoms of Arg, Asp, Glu, Phe, Tyr, Val and Leu to the IUPAC
-    convention by exchanging the sites of each pair.
+    convention by exchanging the sites of each pair. Their H and D go with
+    them, also those of Arg, Val and Leu named with the digit first (1HD1).
 
     The test and the pairs are taken per conformer: the blank atoms and all atom
     groups of one altloc, as in residue_group.conformers(). A conformer flips
@@ -2858,7 +2859,13 @@ class _():
     conformer, and a blank atom only if every conformer agrees; otherwise the
     residue is not flipped and named in the result. So an acid with one H and
     residues whose conformers disagree stay non-IUPAC. A residue where no
-    conformer has all test atoms is left silently.
+    conformer has all test atoms is left silently. A pair of H or D whose two
+    atoms differ in element (HD11 a D, HD21 an H) counts as not complete: the
+    element stays with the name, so an exchange would put the D on the site
+    of the H. Where the element of such an atom is empty, its name gives the
+    isotope. If such a pair keeps reversed branch names of a Val or Leu from
+    being corrected, the chiral volume at CB or CG can have the sign opposite
+    to the restraint target.
 
     Dihedral conformers whose two namings score within 30 deg of each other, so
     with a naming that is close to arbitrary, correspond if, for all their
@@ -2956,6 +2963,11 @@ class _():
         if a1[0]=='H' and a2[0]=='H':
           adds.append(['D%s'%a1[1:], 'D%s'%a2[1:]])
       item['pairs']+=adds
+    # the H and D of Arg, Val and Leu named with the digit first: 1HD1 for
+    # HD11 (four characters; the names of Asp, Glu, Phe, Tyr have three)
+    for code in ('ARG', 'VAL', 'LEU'):
+      data[code]['pairs'] += [[a1[3]+a1[:3], a2[3]+a2[:3]]
+        for a1, a2 in data[code]['pairs'] if len(a1)==4 and a1[0] in 'HD']
 
     def find_atom(groups, name):
       # The atom and whether it is blank. Not atom.parent(): select() shares
@@ -3006,6 +3018,7 @@ class _():
       pairs = []
       heavy_pairs = []
       incomplete = other_than_acid_h = has_blank = spans = False
+      h_and_d = False
       for name1, name2 in flip_data["pairs"]:
         atom1, blank1 = find_atom(groups, name1)
         atom2, blank2 = find_atom(groups, name2)
@@ -3014,8 +3027,16 @@ class _():
           incomplete = True
           if name1 not in flip_data.get("acid_h", []): other_than_acid_h = True
           continue
+        # an empty element: the name of the pair gives the isotope
+        e1 = atom1.element.strip().upper() or name1.lstrip("123")[0]
+        e2 = atom2.element.strip().upper() or name2.lstrip("123")[0]
+        if set([e1, e2]) == set(["H", "D"]):
+          # the element stays with the name: the isotopes would change sites
+          incomplete = other_than_acid_h = h_and_d = True
+          continue
         pairs.append((atom1, atom2))
-        if name1[0] not in "HD": heavy_pairs.append((atom1, atom2))
+        if name1.lstrip("123")[0] not in "HD":
+          heavy_pairs.append((atom1, atom2))
         if blank1 or blank2: has_blank = True
         if blank1 != blank2: spans = True
       return group_args(altloc=groups[0].altloc, flip_it=flip_it,
@@ -3023,7 +3044,8 @@ class _():
         score=score, score_exchanged=score_exchanged,
         pairs=pairs, heavy_pairs=heavy_pairs,
         protonated=incomplete and not other_than_acid_h,
-        incomplete=incomplete, has_blank=has_blank, spans=spans)
+        incomplete=incomplete, h_and_d=h_and_d, has_blank=has_blank,
+        spans=spans)
     def naming_is_close(row):
       # Empirical naming tolerance. Over 333 files, without this limit, the two
       # namings differ by <= 10.5 deg for near-identical Phe decided together
@@ -3118,6 +3140,7 @@ class _():
       return result
     def incomplete_reason(row):
       if row.protonated: return "protonated acid (one H on the O pair)"
+      if row.h_and_d: return "H and D would swap sites"
       return "not complete"
     def no_dihedral_reason(row):
       in_altloc = ""
