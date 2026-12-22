@@ -240,6 +240,26 @@ def _shift_saved_dots(probe_json, shift):
       dot[key] = _moved_by(dot[key], shift)
   return json.dumps(saved)
 
+def _note_owner(owners, key, owner):
+  """owners[key] is owner, or -1 once two different ones have the key"""
+  if key not in owners:
+    owners[key] = owner
+  elif owners[key] != owner:
+    owners[key] = -1
+
+class _named_atoms(object):
+  """What reduce_hydrogen.mon_lib_query() reads of an atom group: the
+  residue name and the atom names. For a part of an atom group."""
+  def __init__(self, resname, names):
+    self.resname = resname
+    self.names = names
+
+  def atoms(self):
+    return self
+
+  def extract_name(self):
+    return self.names
+
 class _unrestrained_residues(object):
   """
   The residues of one MODEL without restraints, and which of them an atom
@@ -258,9 +278,7 @@ class _unrestrained_residues(object):
     return len(self.residues) - 1
 
   def add_atom(self, label, name, altloc, index):
-    key = label + (name.strip(), altloc.strip())
-    if self.atoms.setdefault(key, index) != index:
-      self.atoms[key] = -1
+    _note_owner(self.atoms, label + (name.strip(), altloc.strip()), index)
 
   def inside(self, atom_1, atom_2):
     """
@@ -274,6 +292,24 @@ class _unrestrained_residues(object):
     if found[0] < 0 or found[0] != found[1]:
       return None
     return found[0]
+
+  def without_clashes_inside(self, clashes, atoms_of=None):
+    """
+    (the clashes that are not between two atoms of one of these residues,
+    the number left out per residue index). atoms_of: the two atoms
+    (atom_info) of a clash; None: its atoms_info. The clashes with symmetry
+    mates are not in clashes.
+    """
+    kept = []
+    left_out = {}
+    for c in clashes:
+      index = self.inside(*(c.atoms_info if atoms_of is None
+        else atoms_of(c)))
+      if index is None:
+        kept.append(c)
+      else:
+        left_out[index] = left_out.get(index, 0) + 1
+    return kept, left_out
 
   def with_counts(self, left_out):
     """residues with num_clashes_left_out (left_out: by index), by label"""
@@ -308,28 +344,39 @@ def residue_groups_with_the_same_labels(hierarchy):
       for which, rg in enumerate(rgs):
         for ag in rg.atom_groups():
           for name in ag.atoms().extract_name():
-            key = (ag.resname, name, ag.altloc)
-            if atoms.setdefault(key, which) != which:
-              atoms[key] = -1
+            _note_owner(atoms, (ag.resname, name, ag.altloc), which)
     result.append(same)
   return result
 
-def residues_without_restraints(model, same_labels=None):
+def residues_without_restraints(model, same_labels):
   """
-  The residues of the model that have no restraints: no entry in the
-  library and none in the restraint objects of the model, where
-  restraint_objects_with_ccd() has put the dictionaries from the CCD. The
-  question placement asks (reduce_hydrogen.mon_lib_query()), without the
-  CCD reader.
+  The residues of the model that have no restraints, by the lookup of
+  placement (reduce_hydrogen.mon_lib_query()): the library with the
+  restraint objects of the model, then the CCD; nothing for UNL. So a
+  residue is reported here exactly when placement stops for it or, with
+  ignore_missing_restraints, leaves it without H. Without RDKit there is no
+  CCD reader, and the library alone answers.
   probe2 leaves out the contacts of atoms up to three bonds apart (four with
-  H); such a residue has no bonds of its own, so its bonded atoms are clashes.
+  H). When it has no bonds for a residue, the bonded atoms of the residue
+  can come out as clashes. So the clashes inside the residues that placement
+  treats as without restraints, UNL among them, are left out. The number
+  reported is what clashscore2 left out after probe2's own exclusions.
 
-  The library is asked per atom group, once per residue name and atom names
-  (the names can choose the entry, as in
-  reduce_hydrogen._mon_lib_query_cached()). A residue is the atom groups of
+  Restraint objects reach this through the data manager of a Python caller
+  (DataManager.add_restraint()).
+
+  UNL: the clashes inside one UNL residue are left out also when restraint
+  objects for UNL are given, because different unidentified ligands can
+  share that name. Its clashes with other residues and with symmetry mates
+  stay. To use the restraints of a ligand, give it its component id in the
+  model and in the CIF.
+
+  The lookup is per atom group, once per residue name and atom names (the
+  names can choose the entry: reduce_hydrogen._mon_lib_query_cached()). A
+  residue is the atom groups of
   one residue name in one residue group: its alternate conformations are
   one residue, and two residue groups with the same labels are two. It is
-  without restraints only if the library knows none of its atom groups.
+  without restraints only if the lookup finds none of its atom groups.
 
   A limit: two residue groups of the input that have the same labels and
   also share an atom name (possible with different segids) cannot be told
@@ -342,11 +389,10 @@ def residues_without_restraints(model, same_labels=None):
   model : mmtbx.model.manager
     The model that is scored, after restraint_objects_with_ccd(model).
   same_labels : list
-    residue_groups_with_the_same_labels() of the hierarchy as it was given,
-    when the model has been through placement: a residue group that
-    placement joined from several is taken apart again by the atoms of each
-    (an atom that was in none of them, or in more than one, is in no
-    residue). None: the residue groups of the model as they are.
+    residue_groups_with_the_same_labels() of the hierarchy as it was
+    given: a residue group that placement joined from several is taken
+    apart again by the atoms of each (an atom that was in none of them, or
+    in more than one, is in no residue).
 
   Returns
   -------
@@ -357,13 +403,16 @@ def residues_without_restraints(model, same_labels=None):
   from scitbx.array_family import flex
   mon_lib_srv = model.get_mon_lib_srv()
   reduce_hydrogen.load_restraint_objects_into_server(model, mon_lib_srv)
-  answers = {}
+  with_ccd = importlib.util.find_spec('rdkit') is not None
+  cache = {} # of _mon_lib_query_cached()
   def known(resname, names):
-    key = (resname, tuple(names))
-    if key not in answers:
-      answers[key] = mon_lib_srv.get_comp_comp_id_and_atom_name_interpretation(
+    part = _named_atoms(resname, names)
+    if with_ccd:
+      return reduce_hydrogen._mon_lib_query_cached(part, names, mon_lib_srv,
+        cache, ccd_message_out=sys.stderr)[0] is not None
+    return resname != 'UNL' and \
+      mon_lib_srv.get_comp_comp_id_and_atom_name_interpretation(
         residue_name=resname, atom_names=names)[0] is not None
-    return answers[key]
   def residues_of(rg, same):
     # per residue: (label, which residue group of the input (None: not
     # known), residue name, [(altloc, atom names)]), in the order of the atoms
@@ -386,9 +435,7 @@ def residues_without_restraints(model, same_labels=None):
       for (which, resname), groups in parts.items()]
   result = {}
   for i_model, m in enumerate(model.get_hierarchy().models()):
-    same = {}
-    if same_labels is not None and i_model < len(same_labels):
-      same = same_labels[i_model]
+    same = same_labels[i_model]
     found = _unrestrained_residues()
     index_of = {} # (residue group, which of the input, residue name) -> index
     for chain in m.chains():
@@ -496,9 +543,11 @@ class clashscore2(validation):
       False: when H are placed, a residue without restraints stops the run
       (Sorry). True: it goes on, and the residue gets no H.
       Either way, when a model with such a residue is scored (also with its
-      own H kept): probe2 has no bonds of its own for the residue, so the
-      clashes between two of its atoms are left out of the list and of every
-      score. residues_without_restraints has, per MODEL that has such
+      own H kept): when probe2 has no bonds for a residue, its bonded atoms
+      can come out as clashes, so the clashes between two atoms of a residue
+      that placement treats as without restraints (UNL among them) are left
+      out of the list and of every score, after probe2's own exclusions.
+      residues_without_restraints has, per MODEL that has such
       residues, a list of dict(chain_id, resseq, icode, resname,
       num_clashes_left_out); the summary and the JSON (num_clashes_left_out,
       residues_without_restraints) say so. This is so with H added and with
@@ -912,16 +961,16 @@ class clashscore2(validation):
     """
     for k in sorted(self.residues_without_restraints):
       residues = self.residues_without_restraints[k]
-      names = ["%s %s %s%s" % (r["resname"], r["chain_id"], r["resseq"],
-        r["icode"]) for r in residues]
+      # a blank chain id is left out: FCO 499
+      names = [" ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
+        else [r["resname"]]) + [r["resseq"] + r["icode"]]) for r in residues]
       if len(names) > 20:
         names = names[:20] + ["and %d more" % (len(names) - 20)]
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "Residues without restraints: " +
         ", ".join(names), file=out)
-      print(prefix + "  clashes inside them, not listed and not counted (no "
-        "bonds for probe2): %d" % sum(
-          r["num_clashes_left_out"] for r in residues), file=out)
+      print(prefix + "  clashes inside them, not listed and not counted: %d"
+        % sum(r["num_clashes_left_out"] for r in residues), file=out)
       print(prefix + "  no H are added to them: their clashes with other "
         "residues are incomplete", file=out)
 
@@ -1402,9 +1451,8 @@ class probe_clashscore_manager(object):
 
   def get_condensed_clashes(self, probe_json, residues=None):
     # residues: _unrestrained_residues or None; the clashes inside one of
-    # them are not counted, their number per residue goes to left_out
-    left_out = {}
-    inside = {}
+    # them are not counted
+    atoms = {} # of each clash: its two atoms (atom_info)
     clashes = set() # [(src, targ), (src, targ)]
     hbonds = [] # (src, targ), (targ, src)
     lines = json.loads(probe_json)["flat_results"]
@@ -1418,8 +1466,7 @@ class probe_clashscore_manager(object):
           targString = atom_info_to_string(info.targAtom)
           if (srcString, targString) not in clashes and (targString, srcString) not in clashes:
             clashes.add((srcString, targString))
-            inside[(srcString, targString)] = None if residues is None \
-              else residues.inside(info.srcAtom, info.targAtom)
+            atoms[(srcString, targString)] = (info.srcAtom, info.targAtom)
             # print (srcAtom, targAtom)
       elif info.type == 'hb':
         srcString = atom_info_to_string(info.srcAtom)
@@ -1428,37 +1475,21 @@ class probe_clashscore_manager(object):
         hbonds.append((targString, srcString))
         prev_line = l
     hbonds_set = set(hbonds)
-    n_clashes = 0
-    # print "clashes", len(clashes)
-    # print "hbonds", len(hbonds)
-    for clash in clashes:
-      if clash not in hbonds_set:
-        if inside[clash] is not None:
-          left_out[inside[clash]] = left_out.get(inside[clash], 0) + 1
-          continue
-        n_clashes += 1
-      # else:
-        # print "skipping", clash
+    found = [clash for clash in clashes if clash not in hbonds_set]
+    found, left_out = self._without_clashes_inside(found, residues,
+      atoms_of=lambda clash: atoms[clash])
     self._set_residues_without_restraints(residues, left_out)
-    return n_clashes
+    return len(found)
 
-  def _without_clashes_inside(self, clashes, residues):
+  def _without_clashes_inside(self, clashes, residues, atoms_of=None):
     """
     clashes without those between two atoms of one residue of residues
-    (_unrestrained_residues or None), and the number left out per residue.
-    The clashes with symmetry mates are not in clashes.
+    (_unrestrained_residues or None), and the number left out per residue
+    (_unrestrained_residues.without_clashes_inside()).
     """
     if residues is None:
       return clashes, {}
-    kept = []
-    left_out = {}
-    for c in clashes:
-      key = residues.inside(c.atoms_info[0], c.atoms_info[1])
-      if key is None:
-        kept.append(c)
-      else:
-        left_out[key] = left_out.get(key, 0) + 1
-    return kept, left_out
+    return residues.without_clashes_inside(clashes, atoms_of=atoms_of)
 
   def _set_residues_without_restraints(self, residues, left_out):
     self.residues_without_restraints = [] if residues is None \
@@ -1541,8 +1572,10 @@ class probe_clashscore_manager(object):
     dots, output = p2.run()
     probe_json = output
     del dots
-    # A residue without restraints has no bonds of its own for probe2: the
-    # clashes inside it are left out of the list and of every score.
+    # When probe2 has no bonds for a residue, its bonded atoms can come out
+    # as clashes: the clashes inside the residues that placement treats as
+    # without restraints (UNL among them) are left out of the list and of
+    # every score. This is after probe2's own exclusions.
     residues = self.no_restraints
     if not use_records:
       os.unlink(tempName)
