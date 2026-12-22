@@ -647,6 +647,8 @@ molprobity_tests = [
   "$D/regression/tst_clashscore2_symmetry_clashes.py",
   "$D/regression/tst_clashscore2_symmetry_boxes.py",
   "$D/regression/tst_clashscore2_symmetry_shifted_model.py",
+  "$D/regression/tst_clashscore2_unrestrained_residue.py",
+  "$D/regression/tst_clashscore2_unrestrained_residue_2.py",
   "$D/regression/tst_altloc_chain_break.py",
   "$D/regression/ncs/tst_geometry_minimization_ncs_constraints.py",
   "$D/regression/tst_clashes.py",
