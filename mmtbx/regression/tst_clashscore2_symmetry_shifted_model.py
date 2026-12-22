@@ -14,7 +14,8 @@ from libtbx.test_utils import approx_equal
 from libtbx.utils import null_out
 from mmtbx.probe import Helpers
 from mmtbx.validation import clashscore2 as cs2
-from mmtbx.validation.regression.tst_probe2_symmetry_copies import f2_str
+from mmtbx.validation.regression.tst_probe2_symmetry_copies import (
+  f2_str, atom_line, with_atoms)
 from mmtbx.regression.tst_clashscore2_symmetry_clashes import (
   MATE, TWOFOLD, pair, cys_ensemble, mates, operator, lines_of, counted,
   cl_crystal, conformer)
@@ -33,8 +34,6 @@ def score(text, shift=None, width=45, original=None, box=None, **kw):
   params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
   kw.setdefault("keep_hydrogens", True)
   return cs2.clashscore2(params, data_manager=dm, out=null_out(), **kw)
-
-_runs = {}
 
 SHIFT = (10., 20., 30.)
 
@@ -70,7 +69,7 @@ def listed(result):
     c.overlap, c.max_b_factor, c.probe_type, c.outlier) for c in v])
     for k, v in result.list_dict.items())
 
-def assert_as_unshifted(plain, shifted):
+def assert_as_unshifted(plain, shifted, shift=SHIFT):
   """The clashes, their operators and weights and the scores of the
   shifted model are those of the model in the crystal; the clash points are
   in the frame of the caller."""
@@ -83,26 +82,46 @@ def assert_as_unshifted(plain, shifted):
     c.id_str() for c in plain.results]
   for key in plain.list_dict:
     for a, b in zip(plain.list_dict[key], shifted.list_dict[key]):
-      assert max(abs(y - x - d) for x, y, d in zip(a.xyz, b.xyz, SHIFT)) \
+      assert max(abs(y - x - d) for x, y, d in zip(a.xyz, b.xyz, shift)) \
         < 2.e-3, (a.xyz, b.xyz)
   for a, b in zip(plain.as_coot_data(), shifted.as_coot_data()):
     assert a[:3] == b[:3] and max(abs(y - x - d)
-      for x, y, d in zip(a[3], b[3], SHIFT)) < 2.e-3, (a, b)
+      for x, y, d in zip(a[3], b[3], shift)) < 2.e-3, (a, b)
   assert json.loads(shifted.as_JSON())["flat_results"] and [
     (d.get("target_symop"), d.get("weight")) for d in
     json.loads(shifted.as_JSON())["flat_results"]] == [
     (d.get("target_symop"), d.get("weight")) for d in
     json.loads(plain.as_JSON())["flat_results"]]
 
+def saved_dots(result):
+  return json.loads(result.probe_clashscore_manager.probe_json)[
+    "flat_results"]
+
+def assert_saved_dots_shifted(plain, shifted, case):
+  """save_probe_output: the saved dots of a shifted model are in the frame
+  of the caller, as the model with H and the clash points are. Each loc
+  and spike is that of the model in the crystal plus the shift; nothing
+  else of a dot differs."""
+  u, v = saved_dots(plain), saved_dots(shifted)
+  assert len(u) == len(v) > 0
+  for a, b in zip(u, v):
+    for key in ("loc", "spike"):
+      assert max(abs(y - x - d) for x, y, d in zip(a[key], b[key], SHIFT)) \
+        < 2.e-3, (case, key, a[key], b[key])
+    assert dict((k, a[k]) for k in a if k not in ("loc", "spike")) == \
+      dict((k, b[k]) for k in b if k not in ("loc", "spike")), (a, b)
+
 def test_shifted_model():
   """A model that a program cut into a box in memory carries a shift and
   the cell of the crystal. Its clashes with mates are those of the model in
   the crystal, with the same operators and scores; the clash points are
-  shifted, as the model is. H kept and H added."""
-  plain, shifted = shifted_and_not(f2_str, b_factor_cutoff=40)
+  shifted, as the model is, and the saved dots. H kept and H added."""
+  plain, shifted = shifted_and_not(f2_str, b_factor_cutoff=40,
+    save_probe_output=True)
   assert len(mates(plain.list_dict[''])) == 1
   assert operator(mates(plain.list_dict[''])[0]) == MATE
   assert_as_unshifted(plain, shifted)
+  assert_saved_dots_shifted(plain, shifted, "H kept")
   assert len(mates(shifted.list_dict[''])) == 1
   assert approx_equal(shifted.clashscore, 1000. / 29, eps=1.e-6)
   # two MODELs, the clash in the second: its point too is in the frame of
@@ -126,17 +145,77 @@ def test_shifted_model():
   assert p.crystal_symmetry().unit_cell().parameters()[0] == 30.
   assert approx_equal(p.get_sites_cart().as_double(),
     plain.processed_model.get_sites_cart().as_double(), eps=1.e-6)
+  assert approx_equal(shifted.processed_master.get_sites_cart().as_double(),
+    plain.processed_master.get_sites_cart().as_double(), eps=1.e-6)
   # H added, with the mates in view: Ser OG and Asp OD2 of the mate stay
   # 2.14 A apart
-  plain, shifted = shifted_and_not(f2_str, keep_hydrogens=False)
+  plain, shifted = shifted_and_not(f2_str, keep_hydrogens=False,
+    save_probe_output=True)
   assert len(mates(plain.list_dict[''])) >= 1, lines_of(plain.list_dict[''])
   assert_as_unshifted(plain, shifted)
+  assert_saved_dots_shifted(plain, shifted, "H added")
   assert approx_equal(
     shifted.hydrogenated_model.get_sites_cart().as_double(),
     (plain.hydrogenated_model.get_sites_cart() + SHIFT).as_double(),
     eps=1.e-3)
   assert tuple(shifted.hydrogenated_model.shift_cart()) == SHIFT
   print("test_shifted_model OK")
+
+# f2 and three atoms of an Ala 18 A from the twofold of the clash
+f2_far_ala = with_atoms(f2_str,
+  atom_line(40, " N", "ALA", "D", (29.45, 10, 28), "N"),
+  atom_line(41, " CA", "ALA", "D", (28, 10, 28), "C"),
+  atom_line(42, " CB", "ALA", "D", (27.5, 11.4, 28.3), "C"))
+
+def boxed_with_restraints(text, cushion=5.):
+  """The model of text with restraints, then cut into a tight P 1 box in
+  memory with CA of Ala D at its centre: (data manager, shift). In the
+  fractional coordinates of the box this atom is on a twofold of the
+  crystal's space group, which is what stopped the move back."""
+  dm = DataManager(["model"])
+  dm.process_model_str("model", text)
+  model = dm.get_model()
+  model.process(make_restraints=True)
+  centre, = [a.xyz for a in model.get_hierarchy().atoms()
+    if a.name == " CA " and a.parent().resname == "ALA"]
+  sites = model.get_sites_cart()
+  half = [max(c - lo, hi - c) + cushion
+    for c, lo, hi in zip(centre, sites.min(), sites.max())]
+  shift = tuple(h - c for h, c in zip(half, centre))
+  model.shift_model_and_set_crystal_symmetry(shift_cart=shift,
+    crystal_symmetry=crystal.symmetry(
+      tuple(2 * h for h in half) + (90, 90, 90), "P 1"))
+  assert model.get_restraints_manager() is not None
+  return dm, shift
+
+def test_boxed_model_that_has_restraints():
+  """A model in P 1 2 1 that was processed with restraints and then cut
+  into a tight P 1 box: counted as the same model without the box. The
+  restraints of the model the caller gave stay. With the mates counted,
+  and with the mates only in view of the H placement."""
+  params = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  for kw in (dict(keep_hydrogens=True, count_symmetry_clashes=True),
+             dict(keep_hydrogens=False, count_symmetry_clashes=True),
+             dict(keep_hydrogens=False, include_symmetric_copies=True)):
+    plain = score(f2_far_ala, **kw)
+    dm, shift = boxed_with_restraints(f2_far_ala)
+    model = dm.get_model()
+    before = model_state(model)
+    grm = model.get_restraints_manager()
+    shifted = cs2.clashscore2(params, data_manager=dm, out=null_out(), **kw)
+    assert model_state(model) == before, kw
+    assert model.get_restraints_manager() is grm, kw
+    if kw.get("count_symmetry_clashes"):
+      assert len(mates(plain.list_dict[''])) == 1, kw
+      assert_as_unshifted(plain, shifted, shift)
+    else:
+      assert listed(shifted) == listed(plain), kw
+      assert shifted.clashscore == plain.clashscore, kw
+    assert approx_equal(
+      shifted.hydrogenated_model.get_sites_cart().as_double(),
+      (plain.hydrogenated_model.get_sites_cart() + shift).as_double(),
+      eps=1.e-3), kw
+  print("test_boxed_model_that_has_restraints OK")
 
 def test_shifted_model_own_image_and_occupancy():
   """Shifted as in the crystal: an atom with its own image across the
@@ -224,33 +303,10 @@ def test_zero_shift_with_a_cell_near_the_working_cell():
           case, cells_of(h))
   print("test_zero_shift_with_a_cell_near_the_working_cell OK")
 
-def saved_dots(result):
-  return json.loads(result.probe_clashscore_manager.probe_json)[
-    "flat_results"]
-
-def test_shifted_model_saved_dots():
-  """save_probe_output: the saved dots of a shifted model are in the frame
-  of the caller, as the model with H and the clash points are. Each loc
-  and spike is that of the model in the crystal plus the shift; nothing
-  else of a dot differs."""
-  for keep in (True, False):
-    plain, shifted = shifted_and_not(f2_str, keep_hydrogens=keep,
-      save_probe_output=True)
-    assert_as_unshifted(plain, shifted)
-    u, v = saved_dots(plain), saved_dots(shifted)
-    assert len(u) == len(v) > 0
-    for a, b in zip(u, v):
-      for key in ("loc", "spike"):
-        assert max(abs(y - x - d) for x, y, d in zip(a[key], b[key], SHIFT)) \
-          < 2.e-3, (keep, key, a[key], b[key])
-      assert dict((k, a[k]) for k in a if k not in ("loc", "spike")) == \
-        dict((k, b[k]) for k in b if k not in ("loc", "spike")), (a, b)
-  print("test_shifted_model_saved_dots OK")
-
 if __name__ == "__main__":
   test_shifted_model()
+  test_boxed_model_that_has_restraints()
   test_shifted_model_own_image_and_occupancy()
   test_zero_shift_with_another_cell()
   test_zero_shift_with_a_cell_near_the_working_cell()
-  test_shifted_model_saved_dots()
   print("OK")

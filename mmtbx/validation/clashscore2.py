@@ -200,6 +200,11 @@ def _shifted_back(model, for_mates=False):
     return model, None
   box_symmetry = model.crystal_symmetry()
   model = model.deep_copy()
+  if model.get_restraints_manager() is not None:
+    # The move would rebuild them in the cell of the crystal, which can
+    # fail for a model in a tight box. Nothing here uses them: the model
+    # is interpreted again.
+    model.unset_restraints_manager()
   if not no_crystal:
     model.shift_model_back()
   else:
@@ -221,13 +226,18 @@ def _shifted_forth(model, box):
     shift_cart=shift, crystal_symmetry=box_symmetry,
     unit_cell_crystal_symmetry=original)
 
+def _moved_by(xyz, shift):
+  """A point of the output (a clash point, a dot) moved by shift, with the
+  three decimals probe2 writes."""
+  return [round(x + d, 3) for x, d in zip(xyz, shift)]
+
 def _shift_saved_dots(probe_json, shift):
   """The dots of save_probe_output (the JSON text of probe2), moved by
   shift."""
   saved = json.loads(probe_json)
   for dot in saved["flat_results"]:
     for key in ("loc", "spike"):
-      dot[key] = [round(x + d, 3) for x, d in zip(dot[key], shift)]
+      dot[key] = _moved_by(dot[key], shift)
   return json.dumps(saved)
 
 def restraint_objects_with_ccd(model):
@@ -618,7 +628,7 @@ class clashscore2(validation):
       _shifted_forth(self.hydrogenated_model, box)
       for clashes in self.list_dict.values():
         for c in clashes:
-          c.xyz = tuple(round(x + d, 3) for x, d in zip(c.xyz, box[0]))
+          c.xyz = tuple(_moved_by(c.xyz, box[0]))
       if save_probe_output:
         manager = self.probe_clashscore_manager
         manager.probe_json = _shift_saved_dots(manager.probe_json, box[0])
