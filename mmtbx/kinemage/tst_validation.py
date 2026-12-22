@@ -1326,37 +1326,27 @@ def exercise_probe_dots_his_protonation():
 
 
 def exercise_probe_dots_input_atom_names():
-  """H added for the dots: an atom is named as in the input file. The bad
-  overlap of Glu 190 with OG1 of Thr 232 is at its OE2 there, which IUPAC
-  would call OE1. Without the water, which is at the other O. The same from
-  the command line, for one MODEL and for two."""
-  import re, tempfile, shutil
-  from mmtbx.kinemage.validation import make_probe_dots, run
-  from mmtbx.regression.tst_validation_input_atom_names import input_names_str
-  from iotbx import pdb
-  lines = [l for l in input_names_str().splitlines() if "HOH" not in l]
+  """H added for the dots of two MODELs, from the command line: an atom is
+  named as in the input file. One MODEL: in
+  exercise_run_flip_symmetric_amino_acids."""
+  import tempfile, shutil
+  from mmtbx.kinemage.validation import run
+  lines = _input_names_lines()
   atoms = [l for l in lines if l.startswith("ATOM")]
   two = [lines[0]]
   for i_model in (1, 2):
     two += ["MODEL %8d" % i_model] + atoms + ["ENDMDL"]
   two.append("END")
-  def names(kin):
-    # hotpink: the spikes of a bad overlap
-    return set(re.findall(r"\{ (OE[12]) GLU 190 +A\}hotpink", kin))
-  dots = make_probe_dots(pdb.input(source_info=None,
-    lines=lines).construct_hierarchy())
-  assert names(dots) == set(["OE2"]), names(dots)
   tmp = tempfile.mkdtemp()
   try:
-    for n_models, text in ((1, lines), (2, two)):
-      pdb_file = os.path.join(tmp, "names_%d.pdb" % n_models)
-      out = os.path.join(tmp, "names_%d.kin" % n_models)
-      with open(pdb_file, "w") as f:
-        f.write("\n".join(text) + "\n")
-      run([pdb_file, "out_file=%s" % out])
-      with open(out) as f:
-        found = names(f.read())
-      assert found == set(["OE2"]), (n_models, found)
+    pdb_file = os.path.join(tmp, "names_2.pdb")
+    out = os.path.join(tmp, "names_2.kin")
+    with open(pdb_file, "w") as f:
+      f.write("\n".join(two) + "\n")
+    run([pdb_file, "out_file=%s" % out])
+    with open(out) as f:
+      found = _spike_names(f.read())
+    assert found == set(["OE2"]), found
   finally:
     shutil.rmtree(tmp)
   print("  exercise_probe_dots_input_atom_names: OK")

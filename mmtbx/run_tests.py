@@ -664,6 +664,9 @@ molprobity_tests = [
   "$D/validation/regression/tst_experimental.py",
   "$D/validation/regression/tst_cablam_2.py",
   "$D/kinemage/tst_validation.py",
+  "$D/kinemage/tst_validation_names.py",
+  "$D/kinemage/tst_validation_names_2.py",
+  "$D/kinemage/tst_validation_names_3.py",
   # automatic linking
   ["$D/monomer_library/tst_metal_coordination.py", "1"],
   ["$D/monomer_library/tst_metal_coordination.py", "2"],

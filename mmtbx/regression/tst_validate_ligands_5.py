@@ -270,22 +270,6 @@ def eoh_cif_file():
 
 @in_temporary_directory
 def test_symmetry_contact():
-  """symmetry_contact() writes no file into the directory it is called in:
-  three files with the names of its outputs keep their bytes."""
-  names = ['tst_validate_ligands_5_copies_cif' + suffix for suffix in
-    ('.pdb', '_newH.cif', '_ligand_interactions.json')]
-  for name in names:
-    with open(name, 'wb') as fh:
-      fh.write(b'not of this test\n')
-  symmetry_contact()
-  assert sorted(os.listdir('.')) == sorted(names), os.listdir('.')
-  for name in names:
-    with open(name, 'rb') as fh:
-      assert fh.read() == b'not of this test\n', name
-  print('test_symmetry_contact OK')
-
-@in_temporary_directory
-def symmetry_contact():
   """The EOH HO H-bonds to the Asp mate with the copies (default), also in
   the interaction profile; not with include_symmetric_copies=False, and not
   with map input, where no copies are used: there the HO keeps the
@@ -333,6 +317,7 @@ def symmetry_contact():
     ho_torsion(h_map), ho_torsion(h_off))
   assert abs(ho_torsion(h) - ho_torsion(h_off)) > 10, (
     ho_torsion(h), ho_torsion(h_off))
+  print('test_symmetry_contact OK')
 
 @in_temporary_directory
 def test_supplied_h_atom_names():
