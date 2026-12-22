@@ -2,7 +2,9 @@
 Automatic peptide links between SEC or PYL and the standard amino acids that
 its backbone is bonded to, if it has its own chain ID
 """
+import os
 import iotbx.pdb
+import libtbx.load_env
 import mmtbx.model
 from libtbx.utils import null_out
 
@@ -60,6 +62,11 @@ def exercise(resname):
   assert result == expected, "%s: %s != %s" % (resname, result, expected)
 
 if __name__ == "__main__":
-  for resname in ["SEC", "PYL"]:
-    exercise(resname)
+  if libtbx.env.find_in_repositories(
+      relative_path="chem_data/geostd/s/data_SEC.cif",
+      test=os.path.isfile) is None:
+    print("chem_data missing, skipping test")
+  else:
+    for resname in ["SEC", "PYL"]:
+      exercise(resname)
   print("OK")
