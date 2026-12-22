@@ -70,6 +70,9 @@ def print_restraints(db):
 def check_other_in_database(metal, other):
   sub = database.get(metal.name.strip(), None)
   if sub is None: return False
+  # keys such as ('ZN', 'SG') hold the metal's own name: an atom of that
+  # name is another metal, not a ligand
+  if other.name.strip()==metal.name.strip(): return False
   for key, item in sub.items():
     for atoms in item:
       if other.name.strip() in atoms: return True
