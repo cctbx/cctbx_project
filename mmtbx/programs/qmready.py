@@ -359,7 +359,9 @@ available: approach=place and neutron_option.
       print("phenix.qmready: added OP3 to %d 5' phosphate(s) that lacked it"
         % n_op3, file=self.logger)
     # residues with partial alternative conformations: borrow the atoms
-    # their conformers lack from each other. An ambiguous borrow is a Sorry.
+    # their conformers lack from each other. An ambiguous borrow is a
+    # Sorry, except where the candidates are all H or D and the labels
+    # offer different ones, which leaves the gap open.
     # A blank atom of a microheterogeneity site (1ejg N of Pro A / Ser B, C
     # 22) goes into every conformer of the site: without its own N a Ser
     # conformer gets no H on it and a charge of -1

@@ -73,6 +73,26 @@ def test_record_restore():
       assert v[(resseq, name, "", element)] == (1.0, b), (option, v)
     assert not [k for k in v if k[2] != ""], v
     assert "Values restored from the input: 3" in description
+  # an H and a D both written HD21 (ASN A 2 of 1YJP) are one pair: both
+  # kept with their values, also with approach=add, keep_existing_H=True
+  lines = []
+  for line in pdb_1yjp_h().splitlines():
+    if (line[12:26] == "HD21 ASN A   2"):
+      for altloc, occ, b, element in (("A", 0.3, 15.0, " H"),
+                                      ("B", 0.7, 25.0, " D")):
+        lines.append("%s%s%s%6.2f%6.2f%s%s" % (line[:16], altloc,
+          line[17:54], occ, b, line[66:76], element))
+    else:
+      lines.append(line)
+  src = "\n".join(lines) + "\n"
+  assert src.count("HD21AASN A   2") == 1 and src.count("HD21BASN A   2") == 1
+  for approach in (["approach=optimize"],
+                   ["approach=add", "keep_existing_H=True"]):
+    fn, log, description = run_reduce2("tst_r2n_d_input_rec_hd21_" +
+      approach[0][9:], src, approach + ["neutron_option=hd_and_h"])
+    v = hd_values(fn)
+    assert v.get(("2", "HD21", "A", "H")) == (0.3, 15.0), (approach, v)
+    assert v.get(("2", "DD21", "B", "D")) == (0.7, 25.0), (approach, v)
 
 def test_pair_sum_note():
   # 4: report, don't repair. Ser at 0.6 whose pairs have H + D = 1 (0.5 +

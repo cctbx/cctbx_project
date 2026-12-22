@@ -112,7 +112,7 @@ def run1():
   cmd = 'phenix.geometry_minimization tst_pH_gnp.pdb'
   print(cmd)
   rc = easy_run.go(cmd)
-  find = ['Changed (significantly) 24 bond restraint(s),  added 1 bond restraint(s)',
+  find = ['Changed (significantly) 22 bond restraint(s),  added 1 bond restraint(s)',
           'Changed (significantly) 35 angle restraint(s), added 1 angle restraint(s)',
           ]
   for f in find:

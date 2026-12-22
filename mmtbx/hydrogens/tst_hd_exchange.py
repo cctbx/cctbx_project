@@ -453,7 +453,8 @@ def test_rekey_records():
   assert hd_exchange.rekey_records(records, renames[:1] * 2) == records
 
 def test_name_normalization():
-  # 18c: only D atoms are renamed, first D only
+  # 18c: only D atoms are renamed, only a D that begins the name after any
+  # digits
   h = iotbx.pdb.input(source_info=None, lines="""\
 ATOM      1 HD21 ASN A   1       1.000   1.000   1.000  0.50 20.00           H
 ATOM      2 DD21 ASN A   1       1.000   1.000   1.000  0.50 20.00           D
@@ -468,6 +469,12 @@ ATOM      5 HD22 ASN A   1       3.000   1.000   1.000  1.00 20.00           H
   sk = dict((n, hd_exchange.site_key(a, "")) for n, a in atoms.items())
   assert sk["HD21"] == sk["DD21"] and sk["1HB "] == sk["1DB "]
   assert len(set(sk.values())) == 3
+  # an HD21 of element D is keyed with the HD21 of element H, not as HH21
+  hd = iotbx.pdb.input(source_info=None, lines=[
+    "ATOM      6 HD21 ASN A   1       1.000   1.000   1.000  0.50 20.00"
+    "           D"]).construct_hierarchy()
+  key = hd_exchange.site_key(hd.atoms()[0], "")
+  assert key == sk["HD21"], (key, sk["HD21"])
 
 def test_repeated_labels():
   # 16 (identity): two models with identical labels
