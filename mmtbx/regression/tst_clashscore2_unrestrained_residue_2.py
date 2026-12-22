@@ -1,0 +1,120 @@
+from __future__ import absolute_import, division, print_function
+import json
+from mmtbx.regression.tst_clashscore2_unrestrained_residue import (
+  N6_CLASHES, ala, atom_names, cryst1, fco, fco_2, has_rdkit, left_out, rna,
+  run_class, water, x1_named_a)
+
+'''
+clashscore2 on residues without restraints (see
+tst_clashscore2_unrestrained_residue.py): two residue groups of the input
+with the same chain, number and insertion code.
+'''
+
+def test_same_labels_in_two_residue_groups():
+  '''Two residue groups of the input with the same chain, number and name
+  on both sides of a TER are two residues: the clash between them (N1 with
+  C3, 2.46 A) is listed, and each has its own count. As with different
+  numbers; without the TER they are one residue. Also when H are placed:
+  placement joins the two into one residue group.'''
+  def fragment(text, names, segid='    '):
+    return ''.join(l.replace('FCO', 'UNL')[:72] + segid + l[76:] + '\n'
+      for l in text.splitlines() if l[12:16].strip() in names)
+  left = ala + fragment(fco, ('C1', 'N1'))
+  right = fragment(fco_2, ('C3', 'O3'))
+  same = right.replace('L 500', 'L 499')
+  two = ([('C3', 'N1')], [('UNL', 'L', '499', 1), ('UNL', 'L', '499', 1)])
+  rows = [ # model, keep_hydrogens, atoms scored, (clashes, left out)
+    (left + 'TER\n' + same + water, True, 9, two),
+    (left + 'TER\n' + right + water, True, 9,
+      ([('C3', 'N1')], [('UNL', 'L', '499', 1), ('UNL', 'L', '500', 1)])),
+    (left + same + water, True, 9, ([], [('UNL', 'L', '499', 3)]))]
+  if has_rdkit():
+    rows += [
+      (left + 'TER\n' + same + water, False, 16, two),
+      # no H in the input: they are placed, whatever keep_hydrogens says
+      (left + 'TER\n' + same, True, 16, two),
+      (ala + fragment(fco, ('C1', 'N1'), 'SEG1') + 'TER\n' + fragment(fco_2,
+        ('C3', 'O3'), 'SEG2').replace('L 500', 'L 499') + water, False, 16,
+        two),
+      (left + 'TER\n' + right + water, False, 16,
+        ([('C3', 'N1')], [('UNL', 'L', '499', 1), ('UNL', 'L', '500', 1)])),
+      (left + same + water, False, 16, ([], [('UNL', 'L', '499', 3)]))]
+  for body, keep, n_atoms, (pairs, expected) in rows:
+    cs = run_class(cryst1 + body + 'END\n', keep_hydrogens=keep,
+      ignore_missing_restraints=True)
+    assert atom_names(cs) == pairs, (atom_names(cs), pairs, body)
+    assert left_out(cs) == expected, (left_out(cs), expected, body)
+    assert abs(cs.get_clashscore() - 1000. * len(pairs) / n_atoms) < 1.e-6, \
+      (cs.get_clashscore(), n_atoms, body)
+
+def test_labels_that_do_not_tell_the_residue_group():
+  '''Two residue groups with the same labels and an atom of the same name
+  (in other columns: with the same columns the model is refused): a clash
+  with that atom is kept, because the labels do not say which group it is
+  in. With the two in different alternate conformations the labels do say
+  it. A residue with restraints that has the labels of one without keeps
+  its clashes.'''
+  def fragment(text, names, rename={}, altloc=' '):
+    lines = [l.replace('FCO', 'UNL') for l in text.splitlines()
+      if l[12:16].strip() in names]
+    return ''.join(l[:12] + rename.get(l[12:16], l[12:16]) + altloc + l[17:]
+      + '\n' for l in lines)
+  # N1 on both sides of the TER: C1 - N1, N1 - N1 (2.46 A) and N1 - O3
+  left = fragment(fco, ('C1', 'N1'))
+  right = fragment(fco_2, ('C3', 'O3'), {' C3 ': 'N1  '}).replace(
+    'L 500', 'L 499')
+  cs = run_class(cryst1 + left + 'TER\n' + right + water + 'END\n',
+    keep_hydrogens=True, ignore_missing_restraints=True)
+  assert atom_names(cs) == [('C1', 'N1'), ('N1', 'N1'), ('N1', 'O3')], \
+    atom_names(cs)
+  assert left_out(cs) == [('UNL', 'L', '499', 0), ('UNL', 'L', '499', 0)], \
+    left_out(cs)
+  # C1 and N1 in A, and the same names 6 A away in B
+  left = fragment(fco, ('C1', 'N1'), altloc='A')
+  right = fragment(fco_2, ('C1', 'N1'), altloc='B').replace('L 500', 'L 499')
+  cs = run_class(cryst1 + left + 'TER\n' + right + water + 'END\n',
+    keep_hydrogens=True, ignore_missing_restraints=True)
+  assert atom_names(cs) == [], atom_names(cs)
+  assert left_out(cs) == [('UNL', 'L', '499', 1), ('UNL', 'L', '499', 1)], \
+    left_out(cs)
+  # the nucleotide A R 1 and, after a TER, a one-atom group A R 1
+  cs = run_class(cryst1 + rna + 'TER\n' + x1_named_a.replace('B   2',
+    'R   1') + water + 'END\n', keep_hydrogens=True,
+    ignore_missing_restraints=True)
+  assert atom_names(cs) == N6_CLASHES, atom_names(cs)
+  assert left_out(cs) == [('A', 'R', '1', 0)], left_out(cs)
+
+def piece(text, names, segid, rename=False):
+  '''the atoms in names of text as UNL L 499 with the segid; rename: C3 is
+  called N1, in the same columns, with the element N'''
+  out = []
+  for l in text.splitlines():
+    if l[12:16].strip() not in names: continue
+    l = l.replace('L 500', 'L 499').replace('FCO', 'UNL')
+    if rename and l[12:16] == ' C3 ': l = l[:12] + ' N1 ' + l[16:76] + ' N'
+    out.append(l[:72] + segid + l[76:] + '\n')
+  return ''.join(out)
+
+def test_double_n1():
+  '''Two UNL L 499 with SEG1 and SEG2 on both sides of a TER, and the same
+  atom name N1 in the same columns in both (the segids let the model
+  through); H placed. No clash with an N1 can be put into one residue: C1
+  with N1, N1 with N1 and N1 with O3 are all listed, nothing is left out.'''
+  if not has_rdkit(): return
+  first = piece(fco, ('C1', 'N1'), 'SEG1')
+  second = piece(fco_2, ('C3', 'O3'), 'SEG2', rename=True)
+  cs = run_class(cryst1 + ala + first + 'TER\n' + second + water + 'END\n',
+    keep_hydrogens=False, ignore_missing_restraints=True)
+  assert atom_names(cs) == [('C1', 'N1'), ('N1', 'N1'), ('N1', 'O3')], \
+    atom_names(cs)
+  assert abs(cs.get_clashscore() - 187.5) < 1.e-6, cs.get_clashscore()
+  # the JSON as it is written, not sorted
+  records = json.loads(cs.as_JSON())['summary_results']['']\
+    ['residues_without_restraints']
+  assert [r['num_clashes_left_out'] for r in records] == [0, 0], records
+
+if __name__ == '__main__':
+  test_same_labels_in_two_residue_groups()
+  test_labels_that_do_not_tell_the_residue_group()
+  test_double_n1()
+  print('OK')
