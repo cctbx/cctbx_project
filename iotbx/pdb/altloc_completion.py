@@ -3,6 +3,15 @@ Complete the conformers of residues with partial alternative conformations,
 so that every conformer label of a residue has all of the residue's atoms.
 Implementation of iotbx.pdb.hierarchy.root.complete_altlocs.
 
+Completion is done per residue (iotbx.pdb.conformers.residues() given no
+bonds, so that parts of a residue number under two names are one residue
+only where their residue groups are next to each other) in each residue
+group: one that holds two residues of one number (an ALA 1 and an ACE 1
+read from mmCIF) completes each with its own labels, blank atoms and
+hydrogen-only labels. Below, except where a site is defined, a residue
+group means the atom groups of one residue in it, and at a site each
+residue name is called a residue of the site.
+
 Conformer labels of a residue group are the altloc labels with at least one
 non-hydrogen atom; hydrogen-only labels (e.g. neutron H/D exchange sites)
 are not conformers and neither borrow nor lend atoms. Conformer X of a
@@ -45,10 +54,12 @@ summed occupancy is what the label has to give and what the check for
 inconsistent occupancies below compares. Two atoms of one written name in
 one label (duplicate atom labels) that could fill a gap raise Sorry.
 
-A microheterogeneity site is the exception: the consecutive residue
-groups of a chain with the same residue number and insertion code, when
-they have more than one residue name (1EJG: Pro A 22 and Ser B, C 22; two
-residue groups as read from a PDB file, one from mmCIF). A blank atom
+A microheterogeneity site is the exception: in a residue of
+iotbx.pdb.conformers.residues() given no bonds, the consecutive residue
+groups that hold it under more than one residue name (1EJG: Pro A 22 and
+Ser B, C 22; two residue groups as read from a PDB file, one from
+mmCIF). Two residues of one number are no site (an ALA 1 and an ACE 1
+each with atoms without an altloc, a SER 1 and a water 1). A blank atom
 there belongs to every conformer of the site, but it carries one residue
 name, so the conformers of the other residue do not have it (the N of
 Ser B and C: no N-H bond in the restraints, no H on N, a charge of -1
@@ -154,6 +165,8 @@ def conformer_labels(residue_group):
   Parameters
   ----------
   residue_group : iotbx.pdb.hierarchy.residue_group
+    Or iotbx.pdb.conformers.residue_atom_groups, the atom groups of one
+    residue in it.
 
   Returns
   -------
@@ -176,6 +189,8 @@ def label_occupancy(residue_group, label):
   Parameters
   ----------
   residue_group : iotbx.pdb.hierarchy.residue_group
+    Or iotbx.pdb.conformers.residue_atom_groups, the atom groups of one
+    residue in it.
   label : str
     Altloc label.
 
@@ -391,23 +406,67 @@ def _blank_atom_group(rg, resname):
   rg.insert_atom_group(0, ag)
   return ag
 
+def _sites(grouped):
+  """{(index in grouped, index in its chain of the site's first residue
+  group): list of iotbx.pdb.conformers.residue_atom_groups, the residue's
+  atom groups in each residue group of the site} of the microheterogeneity
+  sites (microheterogeneity_sites()) of the residues of grouped
+  (iotbx.pdb.conformers.residues())"""
+  from iotbx.pdb.conformers import residue_atom_groups
+  result = {}
+  for k, groups in enumerate(grouped):
+    if (len(set([ag.resname for ag, i_seqs in groups])) < 2): continue
+    ids = []
+    for ag, i_seqs in groups:
+      if (ag.parent().memory_id() not in ids):
+        ids.append(ag.parent().memory_id())
+    chain_rgs = list(groups[0][0].parent().parent().residue_groups())
+    places = sorted([j for j, rg in enumerate(chain_rgs)
+                     if rg.memory_id() in ids])
+    # the runs of consecutive residue groups of the residue
+    runs = []
+    for j in places:
+      if (len(runs) > 0 and j == runs[-1][-1] + 1):
+        runs[-1].append(j)
+      else:
+        runs.append([j])
+    for run in runs:
+      parts = []
+      names = set()
+      for j in run:
+        rg = chain_rgs[j]
+        part = residue_atom_groups(rg, [ag for ag, i_seqs in groups
+          if ag.parent().memory_id() == rg.memory_id()])
+        parts.append(part)
+        names.update([ag.resname for ag in part.atom_groups()])
+      if (len(names) > 1):
+        result[(k, run[0])] = parts
+  return result
+
 def microheterogeneity_sites(hierarchy):
-  """Microheterogeneity sites: lists of the consecutive residue groups of
-  a chain with the same residue number and insertion code (one or more),
-  with more than one residue name"""
+  """
+  The residue groups of each site where one residue has more than one name.
+
+  A site is, in a residue of iotbx.pdb.conformers.residues() given no
+  bonds, the consecutive residue groups that hold it under more than one
+  residue name. Two residues of one number are no site (an ALA 1 and an
+  ACE 1 each with atoms without an altloc, a SER 1 and a water 1).
+
+  Parameters
+  ----------
+  hierarchy : iotbx.pdb.hierarchy.root
+
+  Returns
+  -------
+  list
+    The residue groups that hold each site, one list per site; they can
+    also hold atom groups of another residue of the number (a water).
+  """
+  from iotbx.pdb.conformers import residues
+  sites = _sites(residues(hierarchy, {}))
   result = []
-  def add(rgs):
-    if (len(set([ag.resname for rg in rgs
-                 for ag in rg.atom_groups()])) < 2): return
-    result.append(rgs)
-  for chain in hierarchy.chains():
-    rgs = []
-    for rg in chain.residue_groups():
-      if (len(rgs) > 0 and rgs[0].resid() != rg.resid()):
-        add(rgs)
-        rgs = []
-      rgs.append(rg)
-    if (len(rgs) > 0): add(rgs)
+  for key in sorted(sites):
+    result.append([part.rg for part in sites[key]])
   return result
 
 class _distribution(object):
@@ -421,27 +480,29 @@ class _distribution(object):
 def _same_residue(rg_a, ag_a, rg_b, ag_b):
   return rg_a.memory_id() == rg_b.memory_id() and ag_a.resname == ag_b.resname
 
-def _plan_site(rgs, truncated):
-  """The blank atoms of the residue groups rgs of a microheterogeneity
-  site to copy into the conformers of the site; open gaps go to truncated.
-  A residue of the site is the atom groups of one residue group with one
-  residue name. Returns (list of _distribution, {label: occupancy})."""
-  members = [] # (residue group, atom group) of the conformers
-  for rg in rgs:
-    labels = conformer_labels(rg)
-    for ag in rg.atom_groups():
-      if (ag.altloc in labels): members.append((rg, ag))
+def _plan_site(parts, truncated):
+  """The blank atoms of a microheterogeneity site, parts the site's atom
+  groups in each of its residue groups (_sites()), to copy into the
+  conformers of the site; open gaps go to truncated. A residue of the site
+  is the atom groups of one residue group with one residue name. Returns
+  (list of _distribution, {label: occupancy})."""
+  members = [] # (part, atom group) of the conformers
+  for part in parts:
+    labels = conformer_labels(part)
+    for ag in part.atom_groups():
+      if (ag.altloc in labels): members.append((part, ag))
   labels = [ag.altloc for rg, ag in members]
   if (len(set(labels)) != len(labels)): return [], {}
   occ_r = {}
-  for rg, ag in members:
-    occ_r[ag.altloc] = label_occupancy(rg, ag.altloc)
+  for part, ag in members:
+    occ_r[ag.altloc] = label_occupancy(part, ag.altloc)
   result = []
-  for rg in rgs:
-    for blank_ag in rg.atom_groups():
+  for part in parts:
+    for blank_ag in part.atom_groups():
       if (blank_ag.altloc != ""): continue
       blank = list(blank_ag.atoms())
-      own = [ag for r, ag in members if _same_residue(r, ag, rg, blank_ag)]
+      own = [ag for p, ag in members
+             if _same_residue(p.rg, ag, part.rg, blank_ag)]
       if (len(blank) == 0 or len(own) == 0): continue
       plans = dict([(a.name, _distribution(a)) for a in blank])
       # a blank H whose name a conformer of another residue holds already
@@ -449,9 +510,9 @@ def _plan_site(rgs, truncated):
       # that no conformer holds two atoms of its name
       held_by_others = dict([(a.name, False) for a in blank])
       open_gaps = []
-      for other_rg, ag in members:
-        if (_same_residue(other_rg, ag, rg, blank_ag)): continue
-        in_x = [a for g in other_rg.atom_groups()
+      for other, ag in members:
+        if (_same_residue(other.rg, ag, part.rg, blank_ag)): continue
+        in_x = [a for g in other.atom_groups()
           if g.altloc == "" and g.resname == ag.resname for a in g.atoms()]
         in_x.extend(ag.atoms())
         names_in_x = set([normalized_name(a) for a in in_x])
@@ -495,14 +556,14 @@ def _plan_site(rgs, truncated):
         result.append(plan)
   return result, occ_r
 
-def _distribute_site_atoms(hierarchy, truncated, inconsistent):
-  """Copy the blank atoms of microheterogeneity sites into the conformers
-  of the sites (module docstring); the hierarchy is edited. Returns the
-  list of (source residue id, atom name, target residue id, target label,
-  occupancy of the copy)."""
+def _distribute_site_atoms(sites, truncated, inconsistent):
+  """Copy the blank atoms of microheterogeneity sites (as _sites() gives
+  them) into the conformers of the sites (module docstring); the
+  hierarchy is edited. Returns the list of (source residue id, atom name,
+  target residue id, target label, occupancy of the copy)."""
   planned = []
-  for rgs in microheterogeneity_sites(hierarchy):
-    plans, occ_r = _plan_site(rgs, truncated)
+  for parts in sites:
+    plans, occ_r = _plan_site(parts, truncated)
     for plan in plans:
       weights = [occ_r[y] for y, ag in plan.receivers]
       if (sum(weights) == 0):
@@ -533,7 +594,8 @@ def _distribute_site_atoms(hierarchy, truncated, inconsistent):
 
 def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
   """
-  Complete partial alternative conformations of every residue group.
+  Complete partial alternative conformations of every residue
+  (iotbx.pdb.conformers.residues()) in each residue group.
 
   Parameters
   ----------
@@ -580,30 +642,51 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
     must be split between labels whose occupancies are all zero.
   """
   if (log is None): log = null_out()
-  plans = [] # (rg, share_labels, occ_r, borrows)
+  plans = [] # (residue_atom_groups, share_labels, occ_r, borrows)
   truncated = []
   inconsistent = []
   # first: the copies are atoms of their conformers in what follows.
   # check_only: on a copy, which is then the one examined
+  from iotbx.pdb.conformers import residue_atom_groups, residues
   distributed = []
-  if (microheterogeneity):
-    if (check_only and len(microheterogeneity_sites(hierarchy)) > 0):
+  # per residue: a residue group can hold two residues of one number (an
+  # ALA 1 and an ACE 1 read from mmCIF), each with its own labels
+  grouped = residues(hierarchy, {})
+  sites = _sites(grouped)
+  if (microheterogeneity and len(sites) > 0):
+    if (check_only):
       hierarchy = hierarchy.deep_copy()
-    distributed = _distribute_site_atoms(hierarchy, truncated=truncated,
+      grouped = residues(hierarchy, {})
+      sites = _sites(grouped)
+    distributed = _distribute_site_atoms(
+      [sites[k] for k in sorted(sites)], truncated=truncated,
       inconsistent=inconsistent)
+    # the distribution moves and removes atoms
+    grouped = residues(hierarchy, {})
+  residue_of = {}
+  for k, groups in enumerate(grouped):
+    for ag, i_seqs in groups:
+      residue_of[ag.memory_id()] = k
   # a blank atom is in every conformer of its microheterogeneity site: an
   # atom is shared only where every other label of the site borrows it
   site_labels = {}
-  for rgs in microheterogeneity_sites(hierarchy):
-    union = set()
-    for rg in rgs:
-      union.update(conformer_labels(rg))
-    for rg in rgs:
-      site_labels[rg.memory_id()] = union
+  for site in _sites(grouped):
+    k = site[0]
+    site_labels[k] = set(conformer_labels(
+      residue_atom_groups(None, [ag for ag, i_seqs in grouped[k]])))
+  parts = [] # (residue index, residue_atom_groups) in hierarchy order
   for rg in hierarchy.residue_groups():
-    labels = conformer_labels(rg)
+    by_residue = {}
+    for ag in rg.atom_groups():
+      k = residue_of[ag.memory_id()]
+      if (k not in by_residue):
+        by_residue[k] = residue_atom_groups(rg, [])
+        parts.append((k, by_residue[k]))
+      by_residue[k].atom_groups().append(ag)
+  for k, residue in parts:
+    labels = conformer_labels(residue)
     if (len(labels) < 2): continue
-    occ_r = dict([(label, label_occupancy(rg, label)) for label in labels])
+    occ_r = dict([(label, label_occupancy(residue, label)) for label in labels])
     borrows = {}
     # again while a pass borrows more: a borrow by a later conformer can
     # settle a gap an H and a D left open in an earlier one. A name whose
@@ -614,9 +697,9 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       n_borrowed = sum([len(b.borrowers) for b in borrows.values()])
       ties = set()
       rg_truncated = []
-      for ag in rg.atom_groups():
+      for ag in residue.atom_groups():
         if (ag.altloc not in labels): continue
-        _complete_conformer(rg=rg, labels=labels, occ_r=occ_r,
+        _complete_conformer(rg=residue, labels=labels, occ_r=occ_r,
           atom_group=ag, borrows=borrows, truncated=rg_truncated, ties=ties,
           left_open=left_open)
       if (sum([len(b.borrowers) for b in borrows.values()]) != n_borrowed):
@@ -628,28 +711,28 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
           del borrows[key]
     truncated.extend(rg_truncated)
     if (len(borrows) > 0):
-      share_labels = site_labels.get(rg.memory_id(), set(labels))
-      plans.append((rg, share_labels, occ_r, borrows))
-  for rg, share_labels, occ_r, borrows in plans:
+      share_labels = site_labels.get(k, set(labels))
+      plans.append((residue, share_labels, occ_r, borrows))
+  for residue, share_labels, occ_r, borrows in plans:
     for b in borrows.values():
-      if (_is_shared(rg, share_labels, b)):
+      if (_is_shared(residue, share_labels, b)):
         continue # shared: occupancy kept, nothing to split
       borrower_labels = [y for y, ag_y in b.borrowers]
       if (sum([occ_r[y] for y in [b.source_label] + borrower_labels]) == 0):
         raise Sorry("all conformers of residue \"%s\" have zero occupancy; "
           "cannot split" % b.residue_id)
   shared, shared_needed_by, copied = [], [], []
-  for rg, share_labels, occ_r, borrows in plans:
+  for residue, share_labels, occ_r, borrows in plans:
     for b in borrows.values():
       atom, p, rg_id = b.atom, b.source_label, b.residue_id
       name = atom.name.strip()
       borrower_labels = [y for y, ag_y in b.borrowers]
-      if (_is_shared(rg, share_labels, b)):
+      if (_is_shared(residue, share_labels, b)):
         shared.append((rg_id, name, p))
         shared_needed_by.append(sorted(borrower_labels))
         if (check_only): continue
         ag_p = atom.parent()
-        blank = _blank_atom_group(rg, ag_p.resname)
+        blank = _blank_atom_group(residue.rg, ag_p.resname)
         moved = atom.detached_copy()
         ag_p.remove_atom(atom)
         blank.append_atom(moved)
@@ -657,7 +740,7 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       weights = [occ_r[p]] + [occ_r[y] for y in borrower_labels]
       total = atom.occ
       site_occ = b.name_occ
-      for a in _hydrogen_only_atoms(rg, share_labels, atom):
+      for a in _hydrogen_only_atoms(residue, share_labels, atom):
         site_occ += a.occ
       if (abs(sum(weights) - site_occ) > OCCUPANCY_TOLERANCE and
           rg_id not in inconsistent):
@@ -672,8 +755,8 @@ def run(hierarchy, check_only=False, log=None, microheterogeneity=True):
       if (not check_only): atom.set_occ(total * weights[0] / sum(weights))
     # only after every edit: a later copy may still go into such a group
     if (not check_only):
-      for ag in rg.atom_groups():
-        if (ag.atoms_size() == 0): rg.remove_atom_group(ag)
+      for ag in residue.rg.atom_groups():
+        if (ag.atoms_size() == 0): residue.rg.remove_atom_group(ag)
   changed = len(shared) + len(copied) + len(distributed) > 0
   if (changed and not check_only):
     hierarchy.atoms_reset_serial()
