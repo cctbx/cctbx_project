@@ -206,7 +206,7 @@ def test_map_resolution_bonus():
 # =============================================================================
 
 def test_data_mtz_rfree_locks():
-    """Test that first data_mtz with R-free flags locks forever."""
+    """Test that first data_mtz with R-free flags locks (scoring never replaces it)."""
     print("Test: data_mtz_rfree_locks")
 
     tracker = BestFilesTracker()
@@ -1205,7 +1205,7 @@ def test_best_files_respects_exclude_patterns():
 
 
 def test_data_mtz_rfree_flag_locking():
-    """Test that first data_mtz with R-free flags locks forever."""
+    """Test that first data_mtz with R-free flags locks (scoring never replaces it)."""
     print("Test: data_mtz_rfree_flag_locking")
 
     tracker = BestFilesTracker()
