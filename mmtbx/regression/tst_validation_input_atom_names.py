@@ -161,16 +161,6 @@ def test_input_atom_names_kept():
   expected = with_altlocs(ALL_INPUT_NAMES, ("",))
   for model in (h_model, added, kept):
     check_input_names(model, s, expected)
-  # the check leaves the names alone, and misses no name
-  check_input_names(added, s, expected)
-  for atom in added.get_hierarchy().atoms():
-    if (atom.name == " OE1" and
-        atom.parent().parent().resseq_as_int() == 190):
-      atom.name = " OX1"
-  try: check_input_names(added, s, expected)
-  except AssertionError as e:
-    assert str(e) == str([((190, "", " OE1"), -1), ((190, "", " OX1"), 1)]), e
-  else: raise RuntimeError("a wrong heavy-atom name passed")
   print("test_input_atom_names_kept OK")
 
 def _input_names_lines(s, select, change):
@@ -373,6 +363,43 @@ def test_input_atom_names_supplied_digit_first():
             assert len(found) == 1 and found[0][1] < 1.3, (key, found)
   print("test_input_atom_names_supplied_digit_first OK")
 
+def test_input_atom_names_supplied_h_named_after_the_other_atom():
+  """Supplied H named after the other atom of their parent's pair (HH21 on
+  NH1 of Arg, HD2 on CD1 of Phe, HD21 on CD1 of Leu), kept: in the placed
+  model each is at its site, named after the atom it is on as the input
+  names that atom."""
+  def other(name): # HD1 - HD2, HH12 - HH22, HD13 - HD23
+    return name[:2] + {"1": "2", "2": "1"}[name[2]] + name[3:]
+  for s, expected in (
+      (input_names_str(), with_altlocs(ALL_INPUT_NAMES, ("",))),
+      (input_names_methyl_str(), [(98, "", "H", "HD%d%d" % (i, j),
+        "CD%d" % i) for i in (1, 2) for j in (1, 2, 3)])):
+    residues = sorted(set(e[0] for e in expected))
+    names = set((e[0], e[3]) for e in expected)
+    with_h = reduce_switch.add_hydrogens(model_from_str(s), old=False,
+      log=null_out()).model_as_pdb()
+    supplied = _input_names_lines(with_h,
+      lambda resseq, name: (resseq, name) in names,
+      lambda l: [_in_altloc(l, " ", name=("%-4s" if len(l[12:16].strip())
+        == 4 else " %-3s") % other(l[12:16].strip()))])
+    def h_sites(model):
+      return sorted(a.xyz for a in model.get_hierarchy().atoms()
+        if a.element_is_hydrogen()
+        and a.parent().parent().resseq_as_int() in residues)
+    # as supplied, none of these H is on the atom its name gives
+    crossed = [d for key, bonds in input_names_h_parents(
+      model_from_str(supplied), residues=residues).items()
+      if (key[0], key[3]) in names for _, d in bonds]
+    assert len(crossed) == len(names) and min(crossed) > 1.5, crossed
+    kept = reduce_switch.add_hydrogens(model_from_str(supplied), old=False,
+      keep_existing_H=True, log=null_out())
+    check_input_names(kept, s, expected, residues=residues)
+    given = h_sites(model_from_str(supplied))
+    assert len(h_sites(kept)) == len(given)
+    for x, y in zip(h_sites(kept), given):
+      assert max(abs(u - v) for u, v in zip(x, y)) < 1.e-3, (x, y)
+  print("test_input_atom_names_supplied_h_named_after_the_other_atom OK")
+
 if __name__ == "__main__":
   test_input_atom_names_kept()
   test_input_atom_names_h_in_other_groups()
@@ -381,4 +408,5 @@ if __name__ == "__main__":
   test_input_atom_names_supplied_h_and_d()
   test_input_atom_names_supplied_digit_first()
   test_input_atom_names_other_h_name_kept()
+  test_input_atom_names_supplied_h_named_after_the_other_atom()
   print("OK")

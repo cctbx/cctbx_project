@@ -257,6 +257,15 @@ def test_clashscore2_names_h_as_the_input_parent():
     if any(int(a.resseq) == 401 for a in r.atoms_info))
   assert listed == [(" C  29 ATYR  HD2", " C 401  HOH  O  "),
     (" C  29 BTYR  HD2", " C 401  HOH  O  ")], listed
+  # the H stay where placement with IUPAC names puts them: the hydroxyl H
+  # is 1.58 A away when the ring is placed under the input names
+  hh = dict((a.parent().altloc, a.xyz)
+    for a in cs.processed_model.get_hierarchy().atoms()
+    if a.name.strip() == "HH" and a.parent().parent().resseq_as_int() == 29)
+  assert sorted(hh) == ["A", "B"], sorted(hh)
+  for altloc, xyz in hh.items():
+    assert max(abs(x - y) for x, y in zip(xyz, (29.789, 4.445, 19.826))) \
+      < 0.01, (altloc, xyz)
   print("test_clashscore2_names_h_as_the_input_parent OK")
 
 if __name__ == "__main__":

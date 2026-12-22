@@ -690,7 +690,6 @@ def _name_symmetric_atoms_as_input(model, renames):
     model_id = ag.parent().parent().parent().id.strip()
     key = ((model_id,) + parts[ag.memory_id()][1:], ag.altloc)
     for first, second in pairs.get(key, []):
-      if first[0] in "HD": continue # a supplied H or D: by its parent's bond
       for atom in ag.atoms():
         name = atom.name.strip()
         if name not in (first, second): continue
