@@ -4520,10 +4520,12 @@ declares `auto_fill_obs_labels: true` on phaser,
 voyager.picard and refine.
 `command_builder._apply_invariants()` reads the flag, takes the
 inspection in use (`_inspection_in_use`: after a replaced data
-file, the one made of the file now used, when that file could be
-read or the replaced one was recorded as having R-free flags;
-else the one in the context, which `CommandContext.from_state`
-sets and the graph's BUILD node does not), calls
+file, the one made of the file now used, or none when that file
+could not be read; only when the locked R-free flag file replaced
+a flagless or unverified file and could not be read does the
+context's inspection go on being used; without a replacement,
+the one in the context, which `CommandContext.from_state` sets
+and the graph's BUILD node does not), calls
 `select_obs_labels_for()`, and injects the result into the
 command before execution.  Nothing is injected when `obs_labels`
 is set already; when an error recovery has chosen one of the

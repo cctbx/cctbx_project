@@ -3457,12 +3457,15 @@ class CommandBuilder:
     return strategy
 
   def _inspection_in_use(self, context):
-    """Return the MTZ inspection that this build uses: the one made
-    of the file that replaced the data file
-    (_drop_labels_of_replaced_data), else the one in the context.
-    After a flagless or unverified file was replaced by one that
-    could not be read, the context's inspection, of the file first
-    selected, goes on being used, as before.
+    """Return the MTZ inspection that this build uses.
+
+    After a replaced data file (_drop_labels_of_replaced_data) it is
+    the one made of the file now used, or None when that file could
+    not be read.  Only when the locked R-free flag file replaced a
+    flagless or unverified file and could not be read does the
+    context's inspection, of the file first selected, go on being
+    used, as before.  Without a replacement it is the one in the
+    context.
 
     Parameters
     ----------
