@@ -524,7 +524,7 @@ def _files_are_local(available_files, sample_size=3):
 
     Args:
         available_files: List of file paths
-        sample_size: Number of files to sample (default 3)
+        sample_size: Number of files to sample (default 3); None for all
 
     Returns:
         bool: True if at least one file exists on disk
@@ -536,6 +536,32 @@ def _files_are_local(available_files, sample_size=3):
         if f and os.path.exists(f):
             return True
     return False
+
+
+def _files_build_may_read(available_files, session_info):
+    """
+    The paths build and fallback may read from disk: the available files,
+    the locked R-free flag file and the best files of the session.
+
+    Args:
+        available_files: List of file paths
+        session_info: The session_info of the state (dict or None)
+
+    Returns:
+        list: The paths (str), in that order
+    """
+    info = session_info if isinstance(session_info, dict) else {}
+    best_files = info.get("best_files")
+    if not isinstance(best_files, dict):
+        best_files = {}
+    paths = list(available_files or [])
+    paths.append(info.get("rfree_mtz"))
+    for value in best_files.values():  # a path or a list of paths
+        if isinstance(value, (list, tuple)):
+            paths.extend(value)
+        else:
+            paths.append(value)
+    return [p for p in paths if isinstance(p, str) and p]
 
 
 def _filter_intermediate_files(available_files):
@@ -1031,8 +1057,12 @@ def perceive(state):
     if available_files is not state.get("available_files"):
         state = {**state, "available_files": available_files}
 
-    # Store disk-access flag for downstream nodes (build, validate)
-    state = {**state, "files_local": files_local}
+    # Disk-access flag for build and fallback: False only when none of
+    # the files they may read is on this machine.  (The sample above can
+    # miss files that are here; build must still check those.)
+    state = {**state, "files_local": files_local or _files_are_local(
+        _files_build_may_read(available_files, state.get("session_info")),
+        sample_size=None)}
 
     # Detect experiment type for proper trend analysis
     # PRIORITY: Use session's locked experiment_type first, then detect from files
@@ -4405,6 +4435,11 @@ def _build_with_new_builder(state):
     # The copy of categorized_files is only made when there are overrides to
     # apply, avoiding an unnecessary dict copy on the common (no-override) path.
     _think_overrides = state.get("think_file_overrides") or {}
+    # A file that think put in after perceive looked may be on this
+    # machine when no other is.
+    _files_local = state.get("files_local", True) or _files_are_local(
+        _files_build_may_read([], {"best_files": _think_overrides}),
+        sample_size=None)
     if _think_overrides:
         _categorized_files = dict(workflow_state.get("categorized_files", {}))
         for _cat, _path in _think_overrides.items():
@@ -4496,7 +4531,7 @@ def _build_with_new_builder(state):
             state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=log_wrapper,
-        files_local=state.get("files_local", True),
+        files_local=_files_local,
         client_capabilities=session_info.get("client_capabilities", []),
     )
 
@@ -4555,6 +4590,7 @@ def _build_with_new_builder(state):
                     llm_strategy=None,
                     directives=context.directives,
                     log=prereq_log_wrapper,
+                    files_local=context.files_local,
                     # (no prerequisite has a slot that depends on a
                     # capability today; passed on so that one would)
                     client_capabilities=context.client_capabilities,
@@ -5090,6 +5126,7 @@ def _fallback_with_new_builder(state):
             state.get("names_of_several_files")),
         directives=state.get("directives", {}),
         log=_fallback_log,
+        files_local=state.get("files_local", True),
         client_capabilities=session_info.get("client_capabilities", []),
     )
 
