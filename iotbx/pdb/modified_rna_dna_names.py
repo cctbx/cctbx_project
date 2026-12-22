@@ -7,7 +7,7 @@ procedure:
   phenix.python elbow/elbow/scripts/process_amino_acid_parentage_from_chemical_componts.py
 
 This file is intended to be generated monthly.
-The date of file generation: Mon Nov 30 09:33:25 2026
+The date of file generation: Fri Dec 18 15:33:29 2026
 """
 from __future__ import absolute_import, division, print_function
 
@@ -260,6 +260,7 @@ lookup = {
   "P9G" : "?",
   "PBT" : "?",
   "PDU" : "?",
+  "Q5P" : "?",
   "QBT" : "?",
   "QRV" : "?",
   "RCE" : "?",

@@ -736,8 +736,14 @@ def dipeptide_water_out(option):
   return _dipeptide_water_out[option]
 
 def h_name(name, element):
-  """the H name of an H or D (first D -> H for D)"""
-  return name.replace("D", "H", 1) if element == "D" else name
+  """the H name of an H or D, as iotbx.pdb.altloc_completion.normalized_name
+  gives it (DD21 -> HD21; an HD21 of element D stays HD21)"""
+  from iotbx.pdb import hierarchy
+  from iotbx.pdb.altloc_completion import normalized_name
+  atom = hierarchy.atom()
+  atom.set_name(name)
+  atom.set_element(element)
+  return normalized_name(atom)
 
 def all_atoms(src, is_file=True):
   """{(resseq, name, altloc, element): (occupancy, B, xyz)}"""

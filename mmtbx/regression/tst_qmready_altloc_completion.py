@@ -171,7 +171,19 @@ def test_multi_source_copies():
         if a.element.strip() != "H") == ["C", "CA", "N", "O"]
 
 def test_ambiguous_sorry():
-  check_sorry(multi_source_model(0.45), "tst_r2ac_3", [],
+  """CB of A and of B are both bonded to conformer D, and occupancies do
+  not tell which it takes: the run stops, also where the CB of B has no
+  element (columns 77-78 blank)"""
+  model = multi_source_model(0.45)
+  check_sorry(model, "tst_r2ac_3", [],
+    "Cannot complete conformer D", "ASN", "CB", "altloc A", "altloc B")
+  lines = []
+  for line in model.splitlines():
+    if (line.startswith("ATOM") and line[12:17] == " CB B"):
+      line = line[:76] + "  " + line[78:]
+    lines.append(line)
+  assert "\n".join(lines) != model.rstrip("\n")
+  check_sorry("\n".join(lines) + "\n", "tst_r2ac_3b", [],
     "Cannot complete conformer D", "ASN", "CB", "altloc A", "altloc B")
 
 def truncated_model():
