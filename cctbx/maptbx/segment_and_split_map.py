@@ -599,7 +599,10 @@ master_phil = iotbx.phil.parse("""
        .type = bool
        .help = Use soft mask (smooth change from inside to outside with radius\
              based on resolution of map). Required if you use half-map \
-             sharpening without a model, otherwise optional.
+             sharpening without a model, otherwise optional. The mask \
+             around the molecule comes from Phenix (phenix.autosol). \
+             Without Phenix that mask is not applied and the log says \
+             so. Boxes cut from the map still get soft edges.
        .short_caption = Soft mask
 
      use_weak_density = False
@@ -5712,8 +5715,10 @@ def get_params(args, map_data = None, crystal_symmetry = None,
         map_data = map_data, crystal_symmetry = crystal_symmetry,
         half_map_data_list = half_map_data_list,
         out = out)
-      print("\nSolvent fraction from soft mask procedure: %7.2f (not used)\n" %(
-        soft_mask_solvent_fraction), file = out)
+      if soft_mask_solvent_fraction is not None: # None: no mask obtained
+        print(
+          "\nSolvent fraction from soft mask procedure: %7.2f (not used)\n" %(
+          soft_mask_solvent_fraction), file = out)
     shifted_ncs_object = box.ncs_object
     if not shifted_ncs_object or shifted_ncs_object.max_operators()<2:
       from mmtbx.ncs.ncs import ncs
@@ -5865,6 +5870,9 @@ def get_and_apply_soft_mask_to_maps(
   Then apply the soft mask around the macromolecular region.
   Returns: mask_data, map_data, half_map_data_list,
     solvent_fraction, smoothed_mask_data, original_map_data.
+  If no mask is obtained (always without phenix), mask_data,
+    solvent_fraction and smoothed_mask_data are None and the maps are
+    returned as they came.
   """
 
   smoothed_mask_data = None
