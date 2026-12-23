@@ -7,16 +7,16 @@
 # Reduce2, hydrogen placement, and riding hydrogens
 /mmtbx/reduce/                                  @dcliebschner @russell-taylor
 /mmtbx/hydrogens/                               @dcliebschner
-# in mmtbx/hydrogens/ but not mine (no owner): Pavel
-/mmtbx/hydrogens/capping.py
-/mmtbx/hydrogens/lone_parent_h.py
-/mmtbx/hydrogens/xh_mapper.py
-/mmtbx/hydrogens/tst.py
-/mmtbx/hydrogens/tst_capping*.py
-/mmtbx/hydrogens/tst_riding_free_h.py
-/mmtbx/hydrogens/tst_riding_minimization.py
-/mmtbx/hydrogens/tst_fit_rotatable2.py
-/mmtbx/hydrogens/tst_xh_mapper.py
+# in mmtbx/hydrogens/ but not mine: Pavel
+/mmtbx/hydrogens/capping.py                     @pafonine
+/mmtbx/hydrogens/lone_parent_h.py               @pafonine
+/mmtbx/hydrogens/xh_mapper.py                   @pafonine
+/mmtbx/hydrogens/tst.py                         @pafonine
+/mmtbx/hydrogens/tst_capping*.py                @pafonine
+/mmtbx/hydrogens/tst_riding_free_h.py           @pafonine
+/mmtbx/hydrogens/tst_riding_minimization.py     @pafonine
+/mmtbx/hydrogens/tst_fit_rotatable2.py          @pafonine
+/mmtbx/hydrogens/tst_xh_mapper.py               @pafonine
 # Nigel
 /mmtbx/hydrogens/specialised_hydrogen_atoms.py
 /mmtbx/hydrogens/neutron_utils.py
@@ -90,6 +90,7 @@
 /mmtbx/refinement/tst_fit_rotamers.py           @pafonine
 /mmtbx/refinement/tst_group*.py                 @pafonine
 /mmtbx/refinement/tst_minimization_riding_h.py  @pafonine
+/mmtbx/refinement/tst_misc.py                   @pafonine
 /mmtbx/refinement/tst_occupancies.py            @pafonine
 /mmtbx/refinement/tst_occupancy_selections.py   @pafonine
 /mmtbx/refinement/tst_real_space_simple.py      @pafonine
@@ -100,6 +101,228 @@
 /mmtbx/refinement/weights.py                    @pafonine
 /mmtbx/refinement/weights_params.py             @pafonine
 /mmtbx/refinement/wrappers.py                   @pafonine
+
+# Folders maintained as a whole
+/mmtbx/atomic_environment_vectors/              @pafonine
+/mmtbx/building/ligands/                        @pafonine
+/mmtbx/bulk_solvent/                            @pafonine
+/mmtbx/density_modification/                    @pafonine
+/mmtbx/ias/                                     @pafonine
+/mmtbx/idealized_aa_residues/                   @pafonine
+/mmtbx/max_lik/                                 @pafonine
+/mmtbx/real_space/                              @pafonine
+/mmtbx/regression/real_space_refine_chain/      @pafonine
+/mmtbx/regression/tls/data_tls_analysis/        @pafonine
+/mmtbx/regression/tncs/                         @pafonine
+/mmtbx/rsr/                                     @pafonine
+# license and build files in these folders: no owner
+/mmtbx/bulk_solvent/LICENSE.txt
+/mmtbx/bulk_solvent/SConscript
+/mmtbx/max_lik/LICENSE.txt
+/mmtbx/rsr/SConscript
+
+# Other mmtbx files, listed one by one (these folders have several
+# authors)
+# mmtbx (top level)
+/mmtbx/__init__.py                              @pafonine
+/mmtbx/arrays.py                                @pafonine
+/mmtbx/find_peaks.py                            @pafonine
+/mmtbx/grow_density.py                          @pafonine
+/mmtbx/map_tools.py                             @pafonine
+/mmtbx/model_vs_data.py                         @pafonine
+/mmtbx/pdbtools.py                              @pafonine
+/mmtbx/real_space_correlation.py                @pafonine
+/mmtbx/resolve_resources.py                     @pafonine
+/mmtbx/run_tests.py                             @pafonine
+# mmtbx/building
+/mmtbx/building/alt_conf_search.py              @pafonine
+/mmtbx/building/split_into_conformers.py        @pafonine
+/mmtbx/building/tst_extend_sidechains_2.py      @pafonine
+/mmtbx/building/tst_split_into_conformers.py    @pafonine
+# mmtbx/command_line
+/mmtbx/command_line/angle.py                    @pafonine
+/mmtbx/command_line/density_modification.py     @pafonine
+/mmtbx/command_line/development_aev.py          @pafonine
+/mmtbx/command_line/development_fem.py          @pafonine
+/mmtbx/command_line/dynamics.py                 @pafonine
+/mmtbx/command_line/f000.py                     @pafonine
+/mmtbx/command_line/fake_f_obs.py               @pafonine
+/mmtbx/command_line/find_peaks_holes.py         @pafonine
+/mmtbx/command_line/find_tls_groups.py          @pafonine
+/mmtbx/command_line/fmodel.py                   @pafonine
+/mmtbx/command_line/fobs_minus_fobs_map.py      @pafonine
+/mmtbx/command_line/geometry_minimization.py    @pafonine
+/mmtbx/command_line/grow_density.py             @pafonine
+/mmtbx/command_line/hbond.py                    @pafonine
+/mmtbx/command_line/helix_sheet_recs_as_pdb_files.py @pafonine
+/mmtbx/command_line/map_comparison.py           @pafonine
+/mmtbx/command_line/map_to_model_histogram.py   @pafonine
+/mmtbx/command_line/map_to_structure_factors.py @pafonine
+/mmtbx/command_line/maps.py                     @pafonine
+/mmtbx/command_line/mask.py                     @pafonine
+/mmtbx/command_line/maximum_entropy_map.py      @pafonine
+/mmtbx/command_line/model_map.py                @pafonine
+/mmtbx/command_line/model_model_distances.py    @pafonine
+/mmtbx/command_line/model_vs_data.py            @pafonine
+/mmtbx/command_line/model_vs_map.py             @pafonine
+/mmtbx/command_line/models_as_chains.py         @pafonine
+/mmtbx/command_line/mtz2map.py                  @pafonine
+/mmtbx/command_line/pdbtools.py                 @pafonine
+/mmtbx/command_line/qmready.py                  @pafonine
+/mmtbx/command_line/r_factor_statistics.py      @pafonine
+/mmtbx/command_line/rank_scale_map.py           @pafonine
+/mmtbx/command_line/real_space_correlation.py   @pafonine
+/mmtbx/command_line/real_space_diff_map.py      @pafonine
+/mmtbx/command_line/reciprocal_space_arrays.py  @pafonine
+/mmtbx/command_line/rigid_bond_test.py          @pafonine
+/mmtbx/command_line/split_into_conformers.py    @pafonine
+/mmtbx/command_line/tls.py                      @pafonine
+/mmtbx/command_line/tls_analysis.py             @pafonine
+/mmtbx/command_line/tls_as_xyz.py               @pafonine
+# mmtbx/examples
+/mmtbx/examples/f_model_manager.py              @pafonine
+/mmtbx/examples/refine_uaniso_data_only.py      @pafonine
+/mmtbx/examples/refine_xyz_biso_data_only.py    @pafonine
+# mmtbx/masks
+/mmtbx/masks/__init__.py                        @pafonine
+/mmtbx/masks/tst_mask_params.py                 @pafonine
+/mmtbx/masks/tst_masks.py                       @pafonine
+# mmtbx/model
+/mmtbx/model/model.py                           @pafonine
+/mmtbx/model/statistics.py                      @pafonine
+/mmtbx/model/utils.py                           @pafonine
+# mmtbx/monomer_library
+/mmtbx/monomer_library/idealized_aa.py          @pafonine
+/mmtbx/monomer_library/tst_idealized_aa.py      @pafonine
+/mmtbx/monomer_library/tst_neutron_distance.py  @pafonine
+/mmtbx/monomer_library/tst_nonbonded_h_bond_shrink.py @pafonine
+/mmtbx/monomer_library/tst_pdb_interpretation_3.py @pafonine
+/mmtbx/monomer_library/tst_pdb_interpretation_microheterogeneity.py @pafonine
+# mmtbx/nci
+/mmtbx/nci/d_HA_and_a_DHA_high_res.pkl          @pafonine
+/mmtbx/nci/d_HA_and_a_DHA_high_res_p3.pkl       @pafonine
+/mmtbx/nci/hbond.py                             @pafonine
+/mmtbx/nci/tst_hbond.py                         @pafonine
+# mmtbx/ncs
+/mmtbx/ncs/tncs.h                               @pafonine
+/mmtbx/ncs/tncs.py                              @pafonine
+/mmtbx/ncs/tncs_ext.cpp                         @pafonine
+# mmtbx/polygon
+/mmtbx/polygon/__init__.py                      @pafonine
+/mmtbx/polygon/tst.py                           @pafonine
+/mmtbx/polygon/tst_polygon_data.py              @pafonine
+# mmtbx/programs
+/mmtbx/programs/hbond.py                        @pafonine
+/mmtbx/programs/mask.py                         @pafonine
+/mmtbx/programs/pdbtools.py                     @pafonine
+/mmtbx/programs/qmready.py                      @pafonine
+/mmtbx/programs/split_into_conformers.py        @pafonine
+# mmtbx/regression
+/mmtbx/regression/discamb/tst_fmodel_fd_discamb.py @pafonine
+/mmtbx/regression/model/tst_model.py            @pafonine
+/mmtbx/regression/model/tst_model_2.py          @pafonine
+/mmtbx/regression/model/tst_model_add_terminal_op3.py @pafonine
+/mmtbx/regression/model/tst_model_add_terminal_oxt.py @pafonine
+/mmtbx/regression/model/tst_model_atom_completeness.py @pafonine
+/mmtbx/regression/model/tst_model_get_vdw_radii.py @pafonine
+/mmtbx/regression/model/tst_model_pairs_within.py @pafonine
+/mmtbx/regression/model/tst_model_regularize_geometry.py @pafonine
+/mmtbx/regression/model/tst_model_restraints_scale.py @pafonine
+/mmtbx/regression/model/tst_restrain_selection_to_self_or_neighbors.py @pafonine
+/mmtbx/regression/tls/tst_formula_t_S_10_vs_11_2igd.py @pafonine
+/mmtbx/regression/tls/tst_formula_t_S_10_vs_11_4muy.py @pafonine
+/mmtbx/regression/tls/tst_get_t_scheme.py       @pafonine
+/mmtbx/regression/tls/tst_tls.py                @pafonine
+/mmtbx/regression/tls/tst_tls_analysis.py       @pafonine
+/mmtbx/regression/tls/tst_tls_as_xyz.py         @pafonine
+/mmtbx/regression/tls/tst_tls_refinement_fft.py @pafonine
+/mmtbx/regression/tls/tst_u_tls_vs_u_ens_00.py  @pafonine
+/mmtbx/regression/tls/tst_u_tls_vs_u_ens_01.py  @pafonine
+/mmtbx/regression/tls/tst_u_tls_vs_u_ens_02.py  @pafonine
+/mmtbx/regression/tls/tst_u_tls_vs_u_ens_03.py  @pafonine
+/mmtbx/regression/tls/tst_u_tls_vs_u_ens_04.py  @pafonine
+/mmtbx/regression/tst_add_h_to_water.py         @pafonine
+/mmtbx/regression/tst_adp_restraints.py         @pafonine
+/mmtbx/regression/tst_alt_conf_search.py        @pafonine
+/mmtbx/regression/tst_alt_conf_search_segments.py @pafonine
+/mmtbx/regression/tst_alt_conf_search_waters.py @pafonine
+/mmtbx/regression/tst_altloc_chain_break.py     @pafonine
+/mmtbx/regression/tst_angle.py                  @pafonine
+/mmtbx/regression/tst_clashes.py                @pafonine
+/mmtbx/regression/tst_examples.py               @pafonine
+/mmtbx/regression/tst_fmodel.py                 @pafonine
+/mmtbx/regression/tst_fmodel_2.py               @pafonine
+/mmtbx/regression/tst_fmodel_and_dm.py          @pafonine
+/mmtbx/regression/tst_fmodel_fd.py              @pafonine
+/mmtbx/regression/tst_fmodel_misc.py            @pafonine
+/mmtbx/regression/tst_fmodel_mosaic.py          @pafonine
+/mmtbx/regression/tst_fmodel_no_cryst1.py       @pafonine
+/mmtbx/regression/tst_fmodel_optimize_mask.py   @pafonine
+/mmtbx/regression/tst_fmodel_squeeze.py         @pafonine
+/mmtbx/regression/tst_geo_vs_map.py             @pafonine
+/mmtbx/regression/tst_geometry_statistics_nproc.py @pafonine
+/mmtbx/regression/tst_grm_plain_pair_sym_table.py @pafonine
+/mmtbx/regression/tst_helix_sheet_recs_as_pdb_files.py @pafonine
+/mmtbx/regression/tst_map_type_parser.py        @pafonine
+/mmtbx/regression/tst_mask_radii_default.py     @pafonine
+/mmtbx/regression/tst_metal_link_1.py           @pafonine
+/mmtbx/regression/tst_ml_estimate.py            @pafonine
+/mmtbx/regression/tst_mmtbx_refinement_wrappers.py @pafonine
+/mmtbx/regression/tst_mmtbx_refinement_wrappers_2.py @pafonine
+/mmtbx/regression/tst_model_map.py              @pafonine
+/mmtbx/regression/tst_models_to_from_chains.py  @pafonine
+/mmtbx/regression/tst_mosaic_programs.py        @pafonine
+/mmtbx/regression/tst_mtz2map.py                @pafonine
+/mmtbx/regression/tst_ordered_solvent.py        @pafonine
+/mmtbx/regression/tst_ordered_solvent_altlocs.py @pafonine
+/mmtbx/regression/tst_ordered_solvent_chains.py @pafonine
+/mmtbx/regression/tst_ordered_solvent_options.py @pafonine
+/mmtbx/regression/tst_ordered_solvent_restraints.py @pafonine
+/mmtbx/regression/tst_ordered_solvent_special.py @pafonine
+/mmtbx/regression/tst_pdbtools.py               @pafonine
+/mmtbx/regression/tst_qmready.py                @pafonine
+/mmtbx/regression/tst_qmready_altloc_charge.py  @pafonine
+/mmtbx/regression/tst_qmready_altloc_completion.py @pafonine
+/mmtbx/regression/tst_qmready_capping.py        @pafonine
+/mmtbx/regression/tst_qmready_capping_timing.py @pafonine
+/mmtbx/regression/tst_qmready_charge.py         @pafonine
+/mmtbx/regression/tst_qmready_keep_h.py         @pafonine
+/mmtbx/regression/tst_qmready_regularize.py     @pafonine
+/mmtbx/regression/tst_qmready_water_altlocs.py  @pafonine
+/mmtbx/regression/tst_rank_scale_map.py         @pafonine
+/mmtbx/regression/tst_real_space_correlation.py @pafonine
+/mmtbx/regression/tst_replace_site_symmetry.py  @pafonine
+/mmtbx/regression/tst_rigid_bond_test.py        @pafonine
+/mmtbx/regression/tst_sampled_model_density.py  @pafonine
+/mmtbx/regression/tst_scattering_table_in_box.py @pafonine
+/mmtbx/regression/tst_squeeze_programs.py       @pafonine
+/mmtbx/regression/tst_unrestrained_qbr_fsr.py   @pafonine
+/mmtbx/regression/tst_utils.py                  @pafonine
+# mmtbx/rotamer
+/mmtbx/rotamer/fit.h                            @pafonine
+/mmtbx/rotamer/fit_ext.cpp                      @pafonine
+/mmtbx/rotamer/nqh.py                           @pafonine
+/mmtbx/rotamer/tst_rotamer_eval.py              @pafonine
+# mmtbx/tls
+/mmtbx/tls/analysis.py                          @pafonine
+/mmtbx/tls/command_line.py                      @pafonine
+/mmtbx/tls/ladp.py                              @pafonine
+/mmtbx/tls/perm10.py                            @pafonine
+/mmtbx/tls/perm11.py                            @pafonine
+/mmtbx/tls/perm12.py                            @pafonine
+/mmtbx/tls/perm13.py                            @pafonine
+/mmtbx/tls/perm14.py                            @pafonine
+/mmtbx/tls/perm15.py                            @pafonine
+/mmtbx/tls/tls.h                                @pafonine
+/mmtbx/tls/tls_as_xyz.py                        @pafonine
+/mmtbx/tls/tls_ext.cpp                          @pafonine
+/mmtbx/tls/tools.py                             @pafonine
+# mmtbx/utils
+/mmtbx/utils/rotatable_bonds.py                 @pafonine
+/mmtbx/utils/tst_switch_rotamers.py             @pafonine
+# mmtbx/validation
+/mmtbx/validation/geo_vs_map.py                 @pafonine
+/mmtbx/validation/regression/tst_molprobity_3.py @pafonine
 
 # Ligand validation and ligand interactions
 /mmtbx/**/validate_ligands*                     @dcliebschner
