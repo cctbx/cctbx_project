@@ -1,8 +1,11 @@
 /libtbx/                                        @bkpoon @olegsobolev
 /libtbx/langchain/                              @terwill
 
+# Probe2
+/mmtbx/probe/                                   @russell-taylor
+/mmtbx/**/probe2*                               @russell-taylor
 # Reduce2, hydrogen placement, and riding hydrogens
-/mmtbx/reduce/                                  @dcliebschner
+/mmtbx/reduce/                                  @dcliebschner @russell-taylor
 /mmtbx/hydrogens/                               @dcliebschner
 # in mmtbx/hydrogens/ but not mine (no owner): Pavel
 /mmtbx/hydrogens/capping.py
@@ -20,13 +23,12 @@
 # Kristoffer
 /mmtbx/hydrogens/water_protonation.py
 # old
-/mmtbx/**/probe2*                               @russell-taylor
 /mmtbx/hydrogens/build_hydrogens.py
 /mmtbx/**/reduce2*                              @dcliebschner @russell-taylor
-/mmtbx/**/tst_reduce2*                          @dcliebschner
-/mmtbx/regression/tst_reduce.py                 @dcliebschner
-/mmtbx/regression/tst_reduce_custom_bond.py     @dcliebschner
-/mmtbx/regression/tst_reduce_switch.py          @dcliebschner
+/mmtbx/**/tst_reduce2*                          @dcliebschner @russell-taylor
+/mmtbx/regression/tst_reduce.py                 @dcliebschner @russell-taylor
+/mmtbx/regression/tst_reduce_custom_bond.py     @dcliebschner @russell-taylor
+/mmtbx/regression/tst_reduce_switch.py          @dcliebschner @russell-taylor
 /mmtbx/**/debug_riding.py                       @dcliebschner
 /mmtbx/regression/model/tst_*h_riding*.py       @dcliebschner
 /mmtbx/monomer_library/terminal_nh3.py          @dcliebschner
