@@ -152,6 +152,48 @@ def exercise_second_zn():
               metal_bonds(pdb_string_7uho_zn_pair)]
   assert resnames == ['HIS'] * 3, resnames
 
+def exercise_other_ligands():
+  """
+  Ligand atoms of other residues: an NE2 of Gln gets the Zn-N value for
+  other residues, 2.03 +- 0.25 A; an SG of element Se, for which
+  bondlength_defaults has no Zn value, gets 2.30 +- 0.03 A.
+  """
+  import iotbx.pdb
+  from libtbx.test_utils import approx_equal
+  from mmtbx.conformation_dependent_library import metal_coordination_library
+  pdb_str = """\
+HETATM    1 ZN    ZN A 401     -36.179  -4.406  15.125  1.00 20.00          ZN
+ATOM      2  NE2 GLN A 101     -36.179  -6.806  15.125  1.00 20.00           N
+HETATM    3 SG   XSG A 601     -36.179  -4.406  17.525  1.00 20.00          SE
+"""
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
+  hierarchy = pdb_inp.construct_hierarchy()
+  atoms = hierarchy.atoms()
+  bonds = metal_coordination_library._default_bonds(
+    {'metal': atoms[0], 'others': [atoms[1], atoms[2]]})
+  assert len(bonds) == 2, bonds
+  for p, (distance_ideal, sigma) in zip(bonds, [(2.03, 0.25), (2.3, 0.03)]):
+    assert approx_equal(p.distance_ideal, distance_ideal)
+    assert approx_equal(p.weight, 1/sigma**2)
+
+def exercise_incomplete_sites():
+  """
+  Zn sites with fewer than four Cys/His ligands (Zn L1000 and L1001 of the
+  Zn3 cluster above, three Cys each; Zn A 401 of 7UHO, three His): each
+  Zn-ligand bond gets the value of its ligand, Zn-S(Cys) 2.31 +- 0.10 and
+  Zn-N(His) 2.03 +- 0.05, not 2.30 +- 0.03 for all (#1301). Zn L1002, with
+  five SG within 3 A, matches no entry and gets no bonds.
+  """
+  from libtbx.test_utils import approx_equal
+  expected = {'CYS': (2.31, 0.10), 'HIS': (2.03, 0.05)}
+  for pdb_str, n_bonds in [(pdb_string, 6), (pdb_string_7uho, 3)]:
+    bonds = metal_bonds(pdb_str)
+    assert len(bonds) == n_bonds, bonds
+    for resname, distance_ideal, weight in bonds:
+      ideal, sigma = expected[resname]
+      assert approx_equal(distance_ideal, ideal), resname
+      assert approx_equal(weight, 1/sigma**2), resname
+
 def main():
   with open('tst_mcl_02.pdb', 'w') as f:
     f.write(pdb_string)
@@ -165,4 +207,6 @@ if __name__ == '__main__':
   rc = main()
   assert not rc
   exercise_second_zn()
+  exercise_other_ligands()
+  exercise_incomplete_sites()
   print('OK')

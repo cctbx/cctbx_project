@@ -158,16 +158,39 @@ def _angle_generator(atoms):
      yield a1, atoms['metal'], a2
 
 def _default_bonds(atoms,
-                   distance_ideal=2.3,
-                   sigma=0.03,
+                   distance_ideal=None,
+                   sigma=None,
                    origin_id_key='metal coordination',
                    ):
+  """Return bond proxies from the metal to each of its ligands.
+
+  Parameters
+  ----------
+  atoms : dict
+    'metal': the metal atom; 'others': the list of its ligand atoms.
+  distance_ideal, sigma : float, optional
+    Ideal length and sigma (A) of every bond. Give both, or give neither to
+    take each bond from bondlength_defaults.run() (2.3 +- 0.03 A where it
+    has no value).
+  origin_id_key : str
+    Origin of the proxies.
+
+  Returns
+  -------
+  list of cctbx.geometry_restraints.bond_simple_proxy
+  """
+  from mmtbx.monomer_library import bondlength_defaults
   tmp = []
   for a1, a2 in _bond_generator(atoms):
+    bond_ideal, bond_sigma = distance_ideal, sigma
+    if bond_ideal is None:
+      bond_ideal, bond_sigma = bondlength_defaults.run(a1, a2)
+    if bond_ideal is None: # a ligand element without a value
+      bond_ideal, bond_sigma = 2.3, 0.03
     p = geometry_restraints.bond_simple_proxy(
       i_seqs=[a1.i_seq, a2.i_seq],
-      distance_ideal=distance_ideal,
-      weight=1.0/sigma**2,
+      distance_ideal=bond_ideal,
+      weight=1.0/bond_sigma**2,
       slack=0,
       top_out=False,
       limit=1,
@@ -176,7 +199,7 @@ def _default_bonds(atoms,
   return tmp
 
 def _default_bonds_zn(atoms):
-  return _default_bonds(atoms) # defaults to ZN
+  return _default_bonds(atoms) # each bond from bondlength_defaults
 
 def _default_bonds_mg_nuc(atoms):
   return _default_bonds(atoms,
