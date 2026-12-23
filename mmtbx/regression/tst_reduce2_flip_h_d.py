@@ -136,8 +136,7 @@ def d_and_parents(text, bonded):
       heavy = [a for a in atoms if a.element.strip().upper() not in "HD"]
       parent = min(heavy, key = atom.distance)
     assert atom.distance(parent) < 1.2, (atom.quote(), atom.distance(parent))
-    result.append((atom.parent().resname,
-      tuple(round(x, 2) for x in parent.xyz)))
+    result.append((atom.parent().resname, parent.xyz))
   return sorted(result)
 
 def d_sites(model):
@@ -174,7 +173,11 @@ def test_d_keeps_its_parent():
         keep_existing_H=True, nuclear=True, log=null_out())
       text = model.model_as_pdb()
       found = d_and_parents(text, bonded=True)
-      assert found == expected, (case, call, found, expected)
+      assert [key[0] for key in found] == [key[0] for key in expected], (
+        case, call, found, expected)
+      for (_, xyz_1), (_, xyz_2) in zip(found, expected):
+        assert max(abs(a - b) for a, b in zip(xyz_1, xyz_2)) < 0.005, (
+          case, call, found, expected)
 
 if __name__ == "__main__":
   test_d_keeps_its_parent()
