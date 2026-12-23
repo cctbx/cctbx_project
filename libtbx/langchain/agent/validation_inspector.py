@@ -196,6 +196,11 @@ def _contents_and_ligand_conformers(hierarchy):
   its residue group). Uses the atom.hetero flag as the
   primary discriminator for ligand detection.
 
+  For a hierarchy with several models, the residues and
+  waters counted and the ions are those of the first
+  model; the chains and the ligands are those of all
+  models (the RSCC list is made over all models).
+
   Returns (contents, ligand_conformers).  contents is a
   dict:
     chains: list of chain IDs
@@ -239,7 +244,12 @@ def _contents_and_ligand_conformers(hierarchy):
   # share one
   seen_ligands = {}
 
-  for chain_obj in hierarchy.chains():
+  # (chain, whether it is of the first model)
+  chains_of_models = [
+    (chain_obj, i_model == 0)
+    for i_model, model_obj in enumerate(hierarchy.models())
+    for chain_obj in model_obj.chains()]
+  for chain_obj, in_first_model in chains_of_models:
     cid = chain_obj.id.strip()
     if cid and cid not in chains:
       chains.append(cid)
@@ -264,16 +274,19 @@ def _contents_and_ligand_conformers(hierarchy):
         n_atoms = len(atoms)
 
         if resname in _WATER:
-          water_count += 1
+          if in_first_model:
+            water_count += 1
         elif (resname in _IONS and n_atoms <= 2
               and resname not in n_ligand):
-          ions.append({
-            "name": resname,
-            "chain": cid,
-            "resid": resid,
-          })
+          if in_first_model:
+            ions.append({
+              "name": resname,
+              "chain": cid,
+              "resid": resid,
+            })
         elif resname in _STD_AA or resname in _STD_NA:
-          residue_count += 1
+          if in_first_model:
+            residue_count += 1
         elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
           ligand_conformers.update(n_ligand.get(resname, ()))
@@ -296,7 +309,7 @@ def _contents_and_ligand_conformers(hierarchy):
           # e.g. ACE, NH2 caps, buffer artifacts
           # Count as residue if not HETATM
           is_het = any(a.hetero for a in atoms)
-          if not is_het:
+          if not is_het and in_first_model:
             residue_count += 1
 
   return {

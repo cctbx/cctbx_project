@@ -407,6 +407,8 @@ def run_all_tests():
       test_ion_name_with_a_ligand_sized_conformer_is_a_ligand)
     test("a ligand's size is that of its largest conformer anywhere",
       test_ligand_size_is_that_of_its_largest_conformer_anywhere)
+    test("counts and ions are those of the first model",
+      test_counts_and_ions_are_those_of_the_first_model)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -1493,6 +1495,85 @@ def test_ligand_size_is_that_of_its_largest_conformer_anywhere():
     _split_ring_lines(NUCLEOTIDE_CENTER, 4, 0, resseq=202))
     + "\nEND\n")
   assert found == [("BNZ", "L", 201, 6), ("BNZ", "L", 202, 4)], found
+
+
+def test_counts_and_ions_are_those_of_the_first_model():
+  """For a file with several models, the model summary counts the
+  residues and the waters and lists the ions of the first model only:
+  the same model written twice has them once.  Ligands and chains are
+  listed over all models, as the RSCC list is."""
+  whole = _ligand_text(RING_CENTER)
+  zinc = ("HETATM  300 ZN    ZN L 301      10.000  15.000  14.000"
+          "  1.00 20.00          ZN")
+  ring = [("BNZ", "L", 201, 6)]
+
+  def one(waters=(8,), with_zinc=True, with_ring=True, chains="AB",
+          more=()):
+    """The lines of one model: the strands of the given chains, the
+    ring, the waters of these numbers, the zinc and more lines."""
+    lines = [line for line in whole.splitlines()
+             if line.startswith(("ATOM", "HETATM"))
+             and line[21] in chains + ("L" if with_ring else "")]
+    lines.extend(_water_line(n, *WATERS[n]) for n in waters)
+    if with_zinc:
+      lines.append(zinc)
+    lines.extend(more)
+    return "\n".join(lines)
+
+  def summary(*models):
+    """The model and its summary, as (residues, waters, ions,
+    ligands), for a file of these models (no MODEL records for one)."""
+    lines = [CRYST1_P1]
+    for i, lines_of_model in enumerate(models):
+      if len(models) > 1:
+        lines.append("MODEL     %4d" % (i + 1))
+      lines.append(lines_of_model)
+      if len(models) > 1:
+        lines.append("ENDMDL")
+    model = _model("\n".join(lines) + "\nEND\n")
+    assert len(model.get_hierarchy().models()) == len(models)
+    contents = vi._inspect_model(model)
+    return model, contents, (
+      contents["residue_count"], contents["waters"],
+      [(d["name"], d["chain"], d["resid"]) for d in contents["ions"]],
+      [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+       for d in contents["ligands"]])
+
+  # One model: two strands of seven residues, a water, a zinc, the ring
+  model, contents_of_one, found = summary(one())
+  assert found == (14, 1, [("ZN", "L", 301)], ring), found
+  # The same model two and three times: the same summary
+  for n_models in (2, 3):
+    model, contents, found = summary(*[one()] * n_models)
+    assert contents == contents_of_one, (n_models, contents)
+  # A residue that is not a standard one, of three atoms in ATOM
+  # records, is counted as a residue: once for two models as well
+  small = _ring_lines(NUCLEOTIDE_CENTER, hetatm=False, chain="A")[:3]
+  for n_models in (1, 2):
+    model, contents, found = summary(*[one(more=small)] * n_models)
+    assert found == (15, 1, [("ZN", "L", 301)], ring), (n_models, found)
+  # Models that differ: the counts and ions are those of the first
+  full = one(waters=(8, 9))
+  less = one(waters=(), with_zinc=False, chains="A")
+  model, contents, found = summary(full, less)
+  assert found == (14, 2, [("ZN", "L", 301)], ring), found
+  model, contents, found = summary(less, full)
+  assert found == (7, 0, [], ring), found
+  model, contents, found = summary(less, full, full)
+  assert found == (7, 0, [], ring), found
+  # A ligand of a later model only is listed, as in the RSCC list;
+  # so is its chain
+  mtz = _write_ligand_mtz(_model(whole), with_map_coefficients=True)
+  no_chain_l = one(with_ring=False, with_zinc=False)
+  for models, ions in (((no_chain_l, one()), []),
+                       ((one(), no_chain_l), [("ZN", "L", 301)])):
+    model, contents, found = summary(*models)
+    assert found == (14, 1, ions, ring), found
+    assert contents["chains"] == ["A", "B", "L"], contents
+    result = _silent(vi._validate_data_model_inner, model, mtz, mtz)
+    rscc = [(e["name"], e["chain"], e["resid"])
+            for e in result["ligand_rscc"]]
+    assert rscc == [("BNZ", "L", 201)], rscc
 
 
 def test_results_reach_report_and_structure_model():
