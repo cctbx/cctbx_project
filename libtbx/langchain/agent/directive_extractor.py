@@ -4818,13 +4818,17 @@ def extract_directives_simple(
     # Classify intent (v115).
     # The intent controls stopping behavior downstream.
     intent_result = None
+    # MR as a word, not within a file name ("MR.pdb", "map.mrc");
+    # None without the intent classifier (MR is then not read)
+    mr_as_a_word = None
     try:
         try:
             from libtbx.langchain.agent.intent_classifier \
-                import classify_intent
+                import classify_intent, MR_AS_A_WORD
         except ImportError:
             from agent.intent_classifier \
-                import classify_intent
+                import classify_intent, MR_AS_A_WORD
+        mr_as_a_word = MR_AS_A_WORD
         intent_result = classify_intent(user_advice)
     except Exception:
         pass  # intent_classifier not available
@@ -5187,8 +5191,10 @@ def extract_directives_simple(
         (r'(?:check|look)\s+for\s+twin', 'phenix.xtriage'),
         (r'analyze.*(?:data\s+quality|reflection)', 'phenix.xtriage'),
         # Phaser/MR testing
-        (r'(?:run|try|test).*(?:phaser|molecular\s+replacement|MR)', 'phenix.phaser'),
-        (r'(?:test|check).*MR\s+solution', 'phenix.phaser'),
+        (r'(?:run|try|test).*(?:phaser|molecular\s+replacement%s)'
+         % ("|" + mr_as_a_word if mr_as_a_word else ""),
+         'phenix.phaser'),
+        (r'(?:test|check).*\bMR\s+solution', 'phenix.phaser'),
         # Mtriage analysis
         (r'(?:run|check).*mtriage', 'phenix.mtriage'),
         (r'analyze.*map\s+quality', 'phenix.mtriage'),

@@ -8133,6 +8133,14 @@ Intent is integrated into `directive_extractor.py` for both LLM and
 rules paths. When intent is `task`, plan generation in `ai_agent.py`
 is skipped (no multi-stage plan for a single xtriage run).
 
+The letters MR are read as molecular replacement only where they are
+a word of their own and not part of a file name: in "refine MR.pdb",
+"validate 1abc-MR.pdb" and "build into map.mrc" they are not
+(`MR_AS_A_WORD` in `intent_classifier.py`, used by the task alias, by
+the method constraints and by the tutorial patterns of
+`extract_directives_simple`). Nor are they in a longer word ("the nmr
+solution").
+
 ### Multi-Array MTZ Handling
 
 When an MTZ file contains both merged (Iobs) and anomalous (I(+)/I(-))

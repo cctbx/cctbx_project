@@ -37,6 +37,21 @@ TASK = "task"
 TUTORIAL = "tutorial"
 
 # ================================================================
+# "MR" as a word
+# ================================================================
+
+# Right after the letters MR: they are not part of a file name
+# ("MR.pdb", "1abc-MR.pdb", "MR-1.mtz", "results/MR.pdb": what is left
+# of the run of non-blank characters holds a dot and then a letter or
+# a digit).  "run MR." and "do MR (model.pdb)" are not file names.
+# Not seen: a quoted name with a blank after the MR ("MR model.pdb").
+NOT_IN_A_FILE_NAME = r"(?!\S*\.\w)"
+# MR as a word for molecular replacement (the texts are matched without
+# regard to case).  Read here and by the tutorial patterns of
+# directive_extractor.extract_directives_simple.
+MR_AS_A_WORD = r"\bMR\b" + NOT_IN_A_FILE_NAME
+
+# ================================================================
 # Program name patterns (for task detection)
 # ================================================================
 
@@ -48,7 +63,7 @@ _PROGRAM_ALIASES = {
     ],
     "phenix.phaser": [
         r"phaser", r"molecular\s+replacement\b",
-        r"\bMR\b",
+        MR_AS_A_WORD,
     ],
     "phenix.refine": [
         r"\brefine\b", r"refinement",
@@ -147,8 +162,8 @@ _METHOD_CONSTRAINTS = [
         r"(?:use|try)\s+molecular\s+replacement",
         # MR alone — but not MR-SAD (already matched above)
         r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+MR(?![- ]?SAD)\b",
-        r"(?:use|try)\s+MR(?![- ]?SAD)\b",
+        r"\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME,
+        r"(?:use|try)\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME,
     ]),
     ("sad_phasing", [
         r"(?:solve|determine).*(?:with|using|by|via)"
@@ -402,8 +417,12 @@ def _detect_task(advice_lower):
         # 1b: Check "phenix.X" directly after trigger
         pm = re.match(r"phenix\.(\w+)", rest)
         if pm:
-            from agent.directive_extractor import (
-                _fix_program_name)
+            try:
+                from libtbx.langchain.agent.directive_extractor \
+                    import _fix_program_name
+            except ImportError:
+                from agent.directive_extractor import (
+                    _fix_program_name)
             fixed = _fix_program_name(pm.group(0))
             if fixed:
                 return fixed
