@@ -596,6 +596,14 @@ def test_build_f2_labels_of_the_replaced_file_are_dropped():
   assert_true("IA" in cmd and "FA" not in cmd, "got: %s" % cmd)
   assert_false(any("[OBS_LABELS] injected" in m for m in logs),
                "logs=%r" % logs)
+  # the same with no inspection in the context: the file was replaced,
+  # so obs_labels goes although no inspection shows what IA selects
+  cmd, logs = _build_with_files(
+    CB, CC, {"model": model, "data_mtz": BETA}, RMAP,
+    strategy={"obs_labels": "FA"},
+    recovery={LOCK: {"selected_label": "IA"}})
+  assert_true(cmd, "no command was built; logs=%r" % logs)
+  assert_true("IA" in cmd and "FA" not in cmd, "got: %s" % cmd)
 
 
 def test_build_f2_labels_that_the_locked_file_has_are_kept():

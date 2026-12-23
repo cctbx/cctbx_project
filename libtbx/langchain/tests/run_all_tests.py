@@ -2648,6 +2648,8 @@ def main():
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
+            ("Graph state keys",
+             "tst_graph_state_keys"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
             ("Validation cleared by later model",

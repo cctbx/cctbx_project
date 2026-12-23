@@ -9679,7 +9679,10 @@ def get_solvent_fraction_from_low_res_mask(
       mask_resolution = None,
       out = sys.stdout):
   """Estimate solvent fraction using volume of a low-resolution mask"""
-  overall_mask, max_in_sd_map, sd_map = get_overall_mask(map_data = map_data,
+  # get_overall_mask needs the origin at (0,0,0); a box cut from a map keeps
+  #  its position in the map as its origin
+  overall_mask, max_in_sd_map, sd_map = get_overall_mask(
+    map_data = map_data.shift_origin(),
     fraction_of_max_mask_threshold = fraction_of_max_mask_threshold,
     use_solvent_content_for_threshold = use_solvent_content_for_threshold,
     mask_padding_fraction = mask_padding_fraction,

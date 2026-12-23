@@ -41,6 +41,9 @@ class AgentState(TypedDict):
     # leaves files out; read by build and fallback for the R-free map).
     # A key that is not declared here does not pass from node to node.
     names_of_several_files: List[str]
+    # False when none of the files build and fallback may read is on this
+    # machine's disk (set by perceive); they then read no file
+    files_local: bool
     cycle_number: int             # Current Cycle (1, 2, ...)
     max_cycles: int               # Safety limit (e.g., 20)
     user_advice: str              # User instructions/preferences
@@ -115,6 +118,9 @@ class AgentState(TypedDict):
     # These are written and read within a single cycle; they don't need round-tripping.
     _prev_valid_programs: List[str]  # Loop detection: valid_programs from previous PERCEIVE
     prerequisite_for: Optional[str]  # When set, this cycle is a prerequisite run for the named program
+    # True once the "LLM unavailable" notice is in events, so that a second
+    # failed plan of the same invoke adds no second notice
+    llm_notice_emitted_this_invoke: bool
 
     # === DEBUG ===
     debug_log: List[str]          # Accumulated debug messages
