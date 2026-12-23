@@ -702,6 +702,10 @@ ATOM      2  CA  LEU     2       1.118  -9.777   0.735  1.00  0.00
   assert get_class(name="2MA") == "modified_rna_dna"
   assert get_class(name="B8N") == "modified_rna_dna"
   assert get_class(name="HOH") == "common_water"
+  assert get_class(name="DOD") == "common_water"
+  # an inhibitor in the Chemical Component Dictionary, not heavy water
+  assert get_class(name="OD2") == "other"
+  assert "OD2" not in pdb.common_residue_names_water
   assert get_class(name="SO4") == "common_small_molecule"
   assert get_class(name="CL ") == "common_element"
   assert get_class(name="ABC") == "other", '%s != %s' % (get_class(name="ABC"), 'other')

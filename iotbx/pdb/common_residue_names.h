@@ -141,7 +141,6 @@ namespace iotbx { namespace pdb { namespace common_residue_names {
     "H2O",
     "OH2",
     "DOD",
-    "OD2",
     "WAT",
     0
   };
