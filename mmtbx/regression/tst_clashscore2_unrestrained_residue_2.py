@@ -1,12 +1,13 @@
 import json
 from mmtbx.regression.tst_clashscore2_unrestrained_residue import (
-  N6_CLASHES, ala, atom_names, cryst1, fco, fco_2, from_ccd, has_rdkit,
-  left_out, rna, run_class, water, x1_named_a)
+  N6_CLASHES, ala, atom_names, check_restraints_of_the_user, cryst1, fco,
+  fco_2, from_ccd, has_rdkit, left_out, rna, run_class, water, x1_named_a)
 
 '''
 clashscore2 on residues without restraints (see
 tst_clashscore2_unrestrained_residue.py): two residue groups of the input
-with the same chain, number and insertion code.
+with the same chain, number and insertion code. And a residue that only a
+restraint file of the user knows, in the interpreter of the test.
 '''
 
 def test_same_labels_in_two_residue_groups():
@@ -138,9 +139,16 @@ def test_two_models_with_the_same_labels():
   assert cs.clash_dict[first] == 0, cs.clash_dict
   assert abs(cs.clash_dict[second] - 62.5) < 1.e-6, cs.clash_dict
 
+def test_restraints_of_the_user():
+  '''A residue that only a restraint file of the user knows, in this
+  interpreter: with RDKit the lookup of placement answers. Without RDKit:
+  test_library_alone() of tst_clashscore2_unrestrained_residue.py.'''
+  check_restraints_of_the_user()
+
 if __name__ == '__main__':
   test_same_labels_in_two_residue_groups()
   test_labels_that_do_not_tell_the_residue_group()
   test_double_n1()
   test_two_models_with_the_same_labels()
+  test_restraints_of_the_user()
   print('OK')
