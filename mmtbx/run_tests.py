@@ -465,6 +465,7 @@ general_tests = [
   "$D/regression/tst_rdkit_utils_molecule.py",
   #
   "$D/regression/tst_cis_trans_peptide_link.py",
+  "$D/regression/tst_sec_pyl_peptide_link.py",
   "$D/regression/tst_apply_cif_restraints.py",
   "$D/regression/tst_multi_residue_class.py",
   "$D/regression/tst_superpose.py",
