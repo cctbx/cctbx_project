@@ -1692,10 +1692,10 @@ phenix.new_program:
     strategy: "run_once"       # "set_flag" (default) | "run_once" | "count"
     # count_field: "new_count" # Required when strategy: "count"
     history_detection:         # Auto-set done flag from history
-      markers: ["new_program"] # Strings to match (substring, OR logic)
-      # exclude_markers: ["other_thing"]  # Reject match if present (checked FIRST)
-      # alt_markers: ["alt_name"]  # Alt match (with alt_requires, AND logic)
-      # alt_requires: ["special_flag"]
+      markers: ["new_program"] # Looked for in the entry's program name (substring, OR logic)
+      # exclude_markers: ["other_thing"]  # Reject match if in that name (checked FIRST)
+      # alt_markers: ["alt_name"]  # Alt match in that name (with alt_requires, AND logic)
+      # alt_requires: ["special_flag"]  # Looked for in the whole command
 
   # GUI app_id: maps to wxGUI2 window for project History (optional)
   gui_app_id: "NewProgram"           # From wxGUI2/Programs/__init__.params
@@ -2834,7 +2834,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_summary_display.py` | 12 | Summary formatting |
 | `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
-| `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
+| `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_docs_tools.py` | 8 | Documentation generation |

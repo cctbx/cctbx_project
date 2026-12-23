@@ -2113,15 +2113,19 @@ def _load_done_tracking_configs():
       - flag: done flag name (e.g., 'dock_done')
       - strategy: 'set_flag' (default), 'run_once', or 'count'
       - count_field: counter name for strategy='count' (e.g., 'refine_count')
-      - markers: list of strings to match in combined text (OR logic,
-                 substring matching)
-      - exclude_markers: list of strings that reject a match (checked FIRST)
+      - markers: list of strings to match (OR logic, substring
+                 matching) in the entry's program name, or in the
+                 combined text if the entry has no program name
+      - exclude_markers: list of strings that reject a match (checked
+                 FIRST), looked for in the same place
       - program_markers, exclude_program_markers: as markers and
         exclude_markers, but looked for only in the name of the program
         that ran (_program_identity), not in the file names of the command
-      - alt_markers: optional list of alternate marker strings
+      - alt_markers: optional list of alternate marker strings, looked
+                     for where markers are
       - alt_requires: optional list of strings that must ALL be present
-                      alongside alt_markers (AND logic)
+                      in the combined text alongside alt_markers (AND
+                      logic)
       - success_flag: optional additional flag set on success
 
     Validates count_field against ALLOWED_COUNT_FIELDS at load time to
@@ -2211,7 +2215,7 @@ def _program_identity(program, command):
     return ("%s %s" % (program or "", first)).strip().lower()
 
 
-def _set_done_flags(info, combined, result, identity=None):
+def _set_done_flags(info, combined, result, identity=None, program=None):
     """Set done flags from YAML history_detection for all strategies.
 
     Handles: set_flag, run_once, and count strategies.
@@ -2225,9 +2229,15 @@ def _set_done_flags(info, combined, result, identity=None):
         identity: The program that ran (_program_identity), for
             program_markers and exclude_program_markers; None reads
             them in combined, as markers and exclude_markers
+        program: The entry's program name, lower case, if it has one.
+            The markers are then looked for in it and not in the
+            command, so that a file or folder named after a program,
+            in the command of another program, is not a run of it.
+            None or empty reads them in combined.
     """
     if identity is None:
         identity = combined
+    named = program or combined
     if _is_failed_result(result):
         return  # All strategies require success
 
@@ -2239,19 +2249,19 @@ def _set_done_flags(info, combined, result, identity=None):
             continue
 
         # Exclude markers take precedence — checked FIRST
-        if any(m in combined for m in config["exclude_markers"]):
+        if any(m in named for m in config["exclude_markers"]):
             continue
         if any(m in identity
                for m in config.get("exclude_program_markers") or []):
             continue
 
         # Check primary markers (OR logic, substring matching)
-        matched = any(m in combined for m in config["markers"]) or any(
+        matched = any(m in named for m in config["markers"]) or any(
             m in identity for m in config.get("program_markers") or [])
 
-        # Check alt_markers with alt_requires (AND logic)
+        # Check alt_markers with alt_requires (the arguments, AND logic)
         if not matched and config["alt_markers"] and config["alt_requires"]:
-            if (any(m in combined for m in config["alt_markers"]) and
+            if (any(m in named for m in config["alt_markers"]) and
                     all(r in combined for r in config["alt_requires"])):
                 matched = True
 
@@ -2438,8 +2448,11 @@ def _analyze_history(history):
 
         # Handles: set_flag, run_once, and count strategies.
         # Covers all programs with history_detection in programs.yaml.
+        # Where the entry names its program, that name says which
+        # program ran, and the files of its command do not.
         _set_done_flags(info, combined, result,
-                        identity=_program_identity(prog, cmd))
+                        identity=_program_identity(prog, cmd),
+                        program=prog)
 
         # The ONE remaining Python-only case: predict_and_build cascade.
         # When predict runs fully, it sets predict_full_done.
@@ -2450,7 +2463,7 @@ def _analyze_history(history):
         # phenix.refine still in valid_programs) and also triggered the file
         # selector to pick intermediate multi-model PDBs from PredictAndBuild
         # subdirectories instead of the correct overall_best output.
-        if "predict_and_build" in combined:
+        if "predict_and_build" in (prog or combined):
             if not _is_failed_result(result):
                 info["predict_done"] = True
                 # (a prediction alone, stop_after_predict=true, is read
@@ -2494,11 +2507,20 @@ def _analyze_history(history):
     if history:
         _seen_refine_or_dock = False
         for _entry in history:
+            if isinstance(_entry, str):
+                # A line of text is a run, as in the first pass.  It
+                # has no result and no metrics, so it is no probe, but
+                # it can be the refinement or docking before one.
+                if _refines_or_docks(_entry.lower()):
+                    _seen_refine_or_dock = True
+                continue
             if not isinstance(_entry, dict):
                 continue
             _eprog  = (_entry.get("program") or "").lower()
             _ecmd   = (_entry.get("command") or "").lower()
-            _ecomb  = _eprog + " " + _ecmd
+            # (the program name where the entry has one: the files of
+            # its command do not say which program ran)
+            _ecomb  = _eprog or _ecmd
             _result = _entry.get("result", "")
 
             if _is_failed_result(_result):
@@ -2579,10 +2601,7 @@ def _analyze_history(history):
                 continue   # Ignore failed cycles for remaining detection
 
             # Once refinement or docking has run, anything after is validation
-            if ("refine" in _ecomb and "real_space" not in _ecomb and
-                    "model_vs_data" not in _ecomb):
-                _seen_refine_or_dock = True
-            if "dock_in_map" in _ecomb or "real_space_refine" in _ecomb:
+            if _refines_or_docks(_ecomb):
                 _seen_refine_or_dock = True
 
             # model_vs_data before any refine → X-ray placement probe
@@ -2707,6 +2726,22 @@ def _run_failed(result, status, success_statuses=("SUCCESS",)):
     if status:
         return not str(status).upper().startswith(tuple(success_statuses))
     return False
+
+
+def _refines_or_docks(ran):
+    """True if the text names a refinement or a docking: the steps
+    after which model_vs_data and map_correlations are validations and
+    not placement probes.
+
+    Args:
+        ran: What a history entry says was run, lower case.
+
+    Returns:
+        bool
+    """
+    return (("refine" in ran and "real_space" not in ran and
+             "model_vs_data" not in ran) or
+            "dock_in_map" in ran or "real_space_refine" in ran)
 
 
 def _program_and_arguments(program, command):

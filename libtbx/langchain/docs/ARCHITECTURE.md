@@ -445,6 +445,24 @@ done_tracking:           get_program_done_flag_map()  ← ALL programs
                  (_set_done_flags)   (context building)
 ```
 
+A history entry is a run of a program by the program it names, not by
+the files it was given.  Where the entry has a program name, the
+markers of a `history_detection` rule (`markers`, `exclude_markers`,
+`alt_markers`) are looked for in that name and not in the command;
+only `alt_requires` is read in the command, because it names an
+argument (`maps_only`).  So `phenix.molprobity refine_001.pdb` after
+one refinement leaves `refine_count` at 1, and the limit of three
+refinements is reached after three refinements, however many
+validations of a refined model were run between them.  The same
+reading decides `predict_done` and the placement probe.  An entry with
+no program name (a command only, or one line of text) is read as
+before, in the whole command; a docking or refinement written as one
+line of text comes before a later probe as any other does.
+`needs_post_ligandfit_refine` is also still read in the whole command:
+a later command that names a refined model ends the wait for a
+refinement after ligandfit, and one that names a ligandfit folder
+starts it again.
+
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
 - `get_trackable_programs()`: Programs with `strategy: "run_once"` (filtered from valid list after completion)
