@@ -10,12 +10,12 @@ from mmtbx.refinement import tst_weights_normalization_riding_h as t
 #-----------------------------------------------------------------------------
 # H in the calculation of the refinement target weights
 # (mmtbx.refinement.weights):
-# - X-ray scattering tables: H do not take part. They are removed from the
-#   restraints and have zero occupancy in the structure factors, which gives
-#   the gradients of the model without H;
+# - X-ray scattering tables: H do not take part, the gradients are those of
+#   the model without H;
 # - electron table: H take part in the coordinate weight, as for neutron;
-# - TAAM structure factors: the atoms keep the scattering factors they have
-#   in the model with H.
+# - TAAM structure factors: H stay in the structure factors at zero
+#   occupancy, so that the other atoms keep the scattering factors they
+#   have in the model with H.
 #-----------------------------------------------------------------------------
 
 def get_fmodel(model, algorithm):
@@ -186,8 +186,17 @@ def exercise_taam():
     xrs.select(flex.size_t_range(n)).structure_factors(
       d_min=3, algorithm="taam")
   fm = fmodel.deep_copy()
-  weights.update_fmodel_h_at_zero_occupancy(fmodel=fm,
-    xray_structure_all=xrs, xray_structure=xrs.select(~hd), selection=~hd)
+  xrs_flagged = xrs.deep_copy_scatterers()
+  xrs_flagged.scatterers().flags_set_grads(state=False)
+  xrs_flagged.scatterers().flags_set_grad_site(
+    iselection=flex.size_t_range(xrs.scatterers().size()))
+  weights.update_fmodel_h_excluded(fmodel=fm,
+    xray_structure=xrs_flagged.select(~hd), xray_structure_all=xrs_flagged,
+    selection=~hd)
+  # gradients are calculated for the atoms that take part only
+  grad_site = flex.bool(
+    [sc.flags.grad_site() for sc in fm.xray_structure.scatterers()])
+  assert grad_site.all_eq(~hd)
   occ = fm.xray_structure.scatterers().extract_occupancies()
   assert occ.select(hd).all_eq(0)
   assert occ.select(~hd).all_eq(1)
