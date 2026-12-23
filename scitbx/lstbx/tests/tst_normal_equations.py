@@ -63,13 +63,15 @@ def exercise_linear_normal_equations_sparse_accumulation():
         a[:, j] = col
       b = flex.random_double(200)
       w = flex.random_double(200)
-      eqs.add_equations(right_hand_side=b, design_matrix=a, weights=w)
+      negate = batch == 1
+      eqs.add_equations(right_hand_side=b, design_matrix=a, weights=w,
+                        negate_right_hand_side=negate)
       k = 0
       for i in range(n):
         for j in range(i, n):
           expected_matrix[k] += sparse.weighted_dot(a.col(i), w, a.col(j))
           k += 1
-      expected_rhs += a.transpose() * (w * b)
+      expected_rhs += a.transpose() * (w * b) * (-1 if negate else 1)
     assert approx_equal(
       eqs.normal_matrix_packed_u(), expected_matrix, eps=1e-12), n
     assert approx_equal(eqs.right_hand_side(), expected_rhs, eps=1e-12), n

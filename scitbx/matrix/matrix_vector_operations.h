@@ -80,7 +80,9 @@ namespace scitbx { namespace matrix {
     for (int i=0; i<n; ++i) {
       T alpha_x_i = alpha * x[i];
       for (int j=i; j<n; ++j) {
-        *a++ += alpha_x_i * x[j];
+        // not fused with the add by compilers that contract within a statement
+        T product = alpha_x_i * x[j];
+        *a++ += product;
       }
     }
   }

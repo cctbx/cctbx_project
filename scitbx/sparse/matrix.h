@@ -9,6 +9,7 @@
 #include <scitbx/array_family/versa.h>
 #include <scitbx/array_family/accessors/packed_matrix.h>
 #include <scitbx/array_family/accessors/mat_grid.h>
+#include <scitbx/matrix/matrix_vector_operations.h>
 #include <scitbx/sparse/vector.h>
 #include <scitbx/sparse/util.h>
 #include <scitbx/sparse/operators.h>
@@ -564,8 +565,8 @@ public:
     next_in_col.reserve(n);
     for (index_type j=0; j<n; ++j) next_in_col.push_back(col(j).begin());
 
-    // The filled part of the copy fits a 256 KB L2 cache, also when its rows
-    // end part-way in cache lines, and small matrices allocate little
+    // Bounding the non-zeroes and the slots of a chunk limits how much of the
+    // cache the copy takes; small matrices allocate little
     index_type nnz = non_zeroes();
     index_type slots = std::min<index_type>(
       65536, std::max<index_type>(4096, nnz));
@@ -635,16 +636,9 @@ public:
           }
         }
         for (index_type r=run_begin; r<run_end; ++r) {
-          value_type w_k = w[k0 + r];
-          value_type const *v = row_vals.data() + r*n;
-          value_type *block = run_block.data();
-          for (index_type a=0; a<run_nnz; ++a) {
-            value_type w_k_v_a = w_k*v[a];
-            for (index_type b=a; b<run_nnz; ++b) {
-              value_type product = w_k_v_a*v[b];
-              *block++ += product;
-            }
-          }
+          scitbx::matrix::symmetric_packed_u_rank_1_update(
+            int(run_nnz), run_block.data(), row_vals.data() + r*n,
+            w[k0 + r]);
         }
         for (index_type a=0; a<run_nnz; ++a) {
           value_type *result_row = packed_result.begin()
