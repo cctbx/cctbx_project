@@ -2815,7 +2815,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_file_categorization.py` | 26 | File type detection (including denmod_mtz) |
 | `tst_api_schema.py` | 26 | API request/response validation |
 | `tst_decision_flow.py` | 21 | Directive flow architecture |
-| `tst_metrics_analyzer.py` | 23 | Metric extraction and trends |
+| `tst_metrics_analyzer.py` | 24 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |

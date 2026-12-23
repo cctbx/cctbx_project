@@ -964,7 +964,7 @@ def perceive(state):
                 analysis = {}
             analysis["r_work"] = last_r_work
 
-    # 3. Append current cycle metrics if we have useful data
+    # 3. Add the figures of the current log, if it has any
     if analysis and any(v is not None for k, v in analysis.items() if k != "program"):
         current_metrics = {
             "cycle": len(metrics_history) + 1,
@@ -976,18 +976,29 @@ def perceive(state):
             "resolution": analysis.get("resolution"),
             "map_cc": analysis.get("map_cc"),
         }
-        # The log is that of the last history entry when the client says
-        # so (log_program).  That entry then tells whether the run
-        # changed the model, as for the entries before it.  Without it
-        # the entry is judged by its program name
+        # The client sends the run that just ended twice: as the last
+        # history entry and as the log.  The log is that entry's when
+        # the client says so (log_program).  The run then keeps the one
+        # entry made from the history above, with the log's figures
+        # where the log has them: a second entry made the trend, the
+        # plateau rule and the sanity check compare the run with itself.
+        # The history entry tells whether the run changed the model, as
+        # for the entries before it.  Without the client's word an
+        # entry is added for the log and is judged by its program name
         # (_validated_since_last_model_change).
         if (_log_program and history and isinstance(history[-1], dict)
                 and history[-1].get("program") == _log_program):
-            current_metrics["changes_model"] = _entry_changes_model(
+            last_metrics = metrics_history[-1]
+            for key in ("r_free", "r_work", "tfz", "llg", "resolution",
+                        "map_cc"):
+                if current_metrics[key] is not None:
+                    last_metrics[key] = current_metrics[key]
+            last_metrics["changes_model"] = _entry_changes_model(
                 history[-1],
-                reports_metrics=(current_metrics["r_free"] is not None or
-                                 current_metrics["map_cc"] is not None))
-        metrics_history.append(current_metrics)
+                reports_metrics=(last_metrics["r_free"] is not None or
+                                 last_metrics["map_cc"] is not None))
+        else:
+            metrics_history.append(current_metrics)
 
     # 4. Analyze metrics trend
     # Resolve the data resolution through the shared resolver (see

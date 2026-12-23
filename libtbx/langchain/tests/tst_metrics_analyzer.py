@@ -503,7 +503,8 @@ def test_failed_run_and_prediction_alone_keep_the_validation():
     print("  PASSED")
 
 
-def _perceive(history, log_text, log_program, experiment_type="xray"):
+def _perceive_state(history, log_text, log_program,
+                    experiment_type="xray", available_files=()):
     """
     Run the perceive node on a request.
 
@@ -514,16 +515,29 @@ def _perceive(history, log_text, log_program, experiment_type="xray"):
             last history entry when the client has confirmed that the
             log is that entry's, else None
         experiment_type: session_info["experiment_type"]
+        available_files: The client's files
+
+    Returns:
+        dict: The state that perceive returns
+    """
+    return graph_nodes.perceive({
+        "history": history, "log_text": log_text,
+        "available_files": list(available_files),
+        "cycle_number": len(history) + 1,
+        "max_cycles": 20, "user_advice": "",
+        "session_info": {"log_program": log_program,
+                         "experiment_type": experiment_type}})
+
+
+def _perceive(history, log_text, log_program, experiment_type="xray"):
+    """
+    Run the perceive node on a request (_perceive_state).
 
     Returns:
         tuple: (last entry of metrics_history, metrics_trend)
     """
-    state = graph_nodes.perceive({
-        "history": history, "log_text": log_text,
-        "available_files": [], "cycle_number": len(history) + 1,
-        "max_cycles": 20, "user_advice": "",
-        "session_info": {"log_program": log_program,
-                         "experiment_type": experiment_type}})
+    state = _perceive_state(history, log_text, log_program,
+                            experiment_type)
     return state["metrics_history"][-1], state["metrics_trend"]
 
 
@@ -623,6 +637,201 @@ def test_entry_of_the_current_log_says_if_it_changed_the_model():
                                 "phenix.real_space_refine", "cryoem")
         assert last.get("changes_model") is changes, (log_text, last)
         assert trend["should_stop"] == (not changes), (log_text, trend)
+
+    print("  PASSED")
+
+
+def _events(state, event_type):
+    """The events of one type that perceive left in the state."""
+    return [e for e in state.get("events", [])
+            if e.get("type") == event_type]
+
+
+def test_last_run_is_one_entry():
+    """The client sends the run that just ended twice: as the last
+    history entry and as the log.  When it says that the log is that
+    entry's (log_program), the metric history has one entry for the
+    run, with the figures of the log where the log has them.  So the
+    trend, the plateau stop and the warnings about a jump compare the
+    run with the one before it, not with itself."""
+    print("Test: last_run_is_one_entry")
+
+    def entry(number, program, arguments, **analysis):
+        """A history entry as the client sends it."""
+        return {"cycle_number": number, "program": program,
+                "result": "SUCCESS: done",
+                "command": "%s %s" % (program, arguments),
+                "analysis": analysis}
+
+    def refine(number, r_free=None):
+        """A refinement; without r_free the client read no figures."""
+        if r_free is None:
+            return entry(number, "phenix.refine", "model.pdb data.mtz")
+        return entry(number, "phenix.refine", "model.pdb data.mtz",
+                     r_free=r_free, r_work=r_free - 0.04)
+
+    def molprobity(number):
+        return entry(number, "phenix.molprobity", "model.pdb")
+
+    # a resolution line that both readers of a log take (the one of
+    # phenix_ai.log_parsers and the fallback in graph_nodes)
+    only_resolution = "Resolution range: 30.0 2.0\n"
+
+    def refine_log(r_free):
+        return (only_resolution +
+                "Final R-work = %.4f, R-free = %.4f\n"
+                % (r_free - 0.04, r_free))
+
+    def figures(state, key="r_free"):
+        return [(m["cycle"], m["program"], m[key])
+                for m in state["metrics_history"]]
+    xtriage = entry(1, "phenix.xtriage", "data.mtz", resolution=2.0)
+    folder = os.path.join(os.getcwd(), "tst_metrics_analyzer_no_such")
+    files = [os.path.join(folder, name)
+             for name in ("data.mtz", "model.pdb", "seq.fa")]
+
+    # two refinements, the log is the second one's
+    history = [xtriage, refine(2, 0.35), refine(3, 0.30)]
+    state = _perceive_state(history, refine_log(0.30), "phenix.refine",
+                            available_files=files)
+    assert figures(state) == [
+        (1, "phenix.xtriage", None), (2, "phenix.refine", 0.35),
+        (3, "phenix.refine", 0.30)], figures(state)
+    trend = state["metrics_trend"]
+    assert trend["r_free_trend"] == [0.35, 0.30], trend
+    assert trend["consecutive_refines"] == 2, trend
+    assert abs(trend["improvement_rate"] - 100 * 0.05 / 0.35) < 1.e-6, \
+        trend
+    assert "improving" in trend["trend_summary"], trend
+    # the event gives the figure of the run before, not this run's
+    extracted = _events(state, "metrics_extracted")[-1]
+    assert extracted["r_free"] == 0.30, extracted
+    assert extracted["r_free_prev"] == 0.35, extracted
+    assert _events(state, "metrics_trend")[-1]["cycles_analyzed"] == 3
+
+    # where the client's figure and the log's differ, the log's is the
+    # run's (as it was the latest one before); a figure that only one
+    # of them has is kept
+    history = [xtriage, refine(2, 0.35),
+               entry(3, "phenix.refine", "model.pdb data.mtz",
+                     r_free=0.31, tfz=9.5)]
+    state = _perceive_state(history, refine_log(0.30), "phenix.refine")
+    last = state["metrics_history"][-1]
+    assert len(state["metrics_history"]) == 3, figures(state)
+    assert (last["r_free"], last["r_work"], last["tfz"],
+            last["resolution"]) == (0.30, 0.26, 9.5, 2.0), last
+    assert state["metrics_trend"]["r_free_trend"] == [0.35, 0.30]
+    # the client read no figures, the log has them
+    state = _perceive_state([xtriage, refine(2, 0.35), refine(3)],
+                            refine_log(0.30), "phenix.refine")
+    assert figures(state)[1:] == [
+        (2, "phenix.refine", 0.35), (3, "phenix.refine", 0.30)], \
+        figures(state)
+    assert state["metrics_trend"]["consecutive_refines"] == 2
+
+    # the figures of molecular replacement are taken from the log too
+    state = _perceive_state(
+        [xtriage, entry(2, "phenix.phaser", "model.pdb data.mtz", tfz=8.0)],
+        "SOLU SET TFZ=14.2 LLG=310\n", "phenix.phaser")
+    last = state["metrics_history"][-1]
+    assert len(state["metrics_history"]) == 2, figures(state)
+    assert (last["cycle"], last["tfz"], last["llg"]) == (2, 14.2, 310.0), \
+        last
+
+    # a failed run with an R-free, from the client or from the log, may
+    # have changed the model (the entry's changes_model is set from the
+    # figures of both)
+    failed = dict(refine(3, 0.33), result="FAILED: Sorry: stopped")
+    for log_text in (only_resolution, refine_log(0.33)):
+        state = _perceive_state([xtriage, refine(2, 0.35), failed],
+                                log_text, "phenix.refine")
+        last = state["metrics_history"][-1]
+        assert (last["cycle"], last["r_free"], last["changes_model"]) == \
+            (3, 0.33, True), last
+    failed = dict(refine(3), result="FAILED: Sorry: stopped")
+    state = _perceive_state([xtriage, refine(2, 0.35), failed],
+                            only_resolution, "phenix.refine")
+    assert state["metrics_history"][-1]["changes_model"] is False
+
+    # R-free got worse: the trend says so
+    state = _perceive_state([xtriage, refine(2, 0.30), refine(3, 0.32)],
+                            refine_log(0.32), "phenix.refine")
+    trend = state["metrics_trend"]
+    assert trend["r_free_trend"] == [0.30, 0.32], trend
+    assert trend["improvement_rate"] < -2.0, trend
+    assert "WORSENING" in trend["trend_summary"], trend
+    assert trend["recommendation"] == "consider_stopping", trend
+
+    # a jump of R-free is a warning of the sanity check
+    state = _perceive_state([xtriage, refine(2, 0.25), refine(3, 0.45)],
+                            refine_log(0.45), "phenix.refine",
+                            available_files=files)
+    warnings = _events(state, "sanity_check")[-1]["warnings"]
+    assert [w for w in warnings
+            if w.startswith("R-free jumped from 0.250 to 0.450")], warnings
+
+    # the plateau stop takes three stalled improvements (metrics.yaml,
+    # plateau.cycles), that is four refinements; the last one is not
+    # compared with itself to make a third
+    stalled = [xtriage, refine(2, 0.3000), refine(3, 0.2995),
+               molprobity(4), refine(5, 0.2992)]
+    trend = _perceive_state(stalled, refine_log(0.2992),
+                            "phenix.refine")["metrics_trend"]
+    assert trend["r_free_trend"] == [0.3000, 0.2995, 0.2992], trend
+    assert trend["should_stop"] == False, trend
+    stalled = stalled + [molprobity(6), refine(7, 0.2990)]
+    trend = _perceive_state(stalled, refine_log(0.2990),
+                            "phenix.refine")["metrics_trend"]
+    assert trend["should_stop"] == True and \
+        "PLATEAU" in trend["reason"], trend
+
+    # the same for the map CC of real-space refinements
+    cryoem = [
+        entry(1, "phenix.mtriage", "map.mrc", resolution=3.0),
+        entry(2, "phenix.real_space_refine", "model.pdb map.mrc",
+              map_cc=0.75),
+        entry(3, "phenix.real_space_refine", "model.pdb map.mrc",
+              map_cc=0.41, llg=120.0),
+    ]
+    maps = [os.path.join(folder, name)
+            for name in ("map.mrc", "model.pdb", "seq.fa")]
+    state = _perceive_state(cryoem, "CC_mask  : 0.4000\n",
+                            "phenix.real_space_refine", "cryoem",
+                            available_files=maps)
+    assert figures(state, "map_cc")[1:] == [
+        (2, "phenix.real_space_refine", 0.75),
+        (3, "phenix.real_space_refine", 0.40)], figures(state, "map_cc")
+    trend = state["metrics_trend"]
+    assert trend["map_cc_trend"] == [0.75, 0.40], trend
+    assert trend["consecutive_rsr"] == 2, trend
+    assert state["metrics_history"][-1]["llg"] == 120.0
+    warnings = _events(state, "sanity_check")[-1]["warnings"]
+    assert [w for w in warnings
+            if w.startswith("Map CC dropped from 0.75 to 0.40")], warnings
+
+    # A client that does not say whose log it is (older than protocol
+    # 9, or its history and its log file disagree), or names another
+    # program than the last entry's: an entry is added for the log, as
+    # before.
+    history = [xtriage, refine(2, 0.35), refine(3, 0.30)]
+    for log_program in (None, "phenix.autobuild"):
+        state = _perceive_state(history, refine_log(0.30), log_program)
+        assert len(state["metrics_history"]) == 4, figures(state)
+        assert state["metrics_history"][-1]["cycle"] == 4
+        assert state["metrics_history"][-1]["r_free"] == 0.30
+        assert state["metrics_history"][-2]["r_free"] == 0.30
+        assert "changes_model" not in state["metrics_history"][-1]
+    # and when the history is empty or ends with a line of text
+    state = _perceive_state([], refine_log(0.30), "phenix.refine")
+    assert figures(state) == [(1, "phenix.refine", 0.30)], figures(state)
+    state = _perceive_state(history + ["phenix.refine ran"],
+                            refine_log(0.30), "phenix.refine")
+    assert len(state["metrics_history"]) == 5, figures(state)
+    # a log without figures adds nothing and changes nothing
+    state = _perceive_state(history, "", "phenix.refine")
+    assert figures(state)[1:] == [
+        (2, "phenix.refine", 0.35), (3, "phenix.refine", 0.30)], \
+        figures(state)
 
     print("  PASSED")
 
