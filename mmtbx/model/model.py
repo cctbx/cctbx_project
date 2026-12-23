@@ -5306,7 +5306,7 @@ class manager(object):
         altloc_to_keep=altloc_to_keep)
     self._pdb_hierarchy.sort_atoms_in_place()
     i_seqs = self._pdb_hierarchy.atoms().extract_i_seq()
-    if(i_seqs.all_eq(flex.size_t_range(i_seqs.size()))):
+    if(i_seqs.all_eq(flex.size_t_range(n_old_atoms))):
       # the same atoms in the same order: only labels can have changed
       self._pdb_hierarchy.atoms_reset_serial()
       self.update_xrs()
