@@ -692,6 +692,13 @@ ATOM      2  CA  LEU     2       1.118  -9.777   0.735  1.00  0.00
   assert "2MA" in pdb.common_residue_names_modified_rna_dna
   assert "CD " in pdb.common_residue_names_ccp4_mon_lib_rna_dna
   assert "HOH" in pdb.common_residue_names_water
+  # the names of MD programs only when asked for
+  assert pdb.water_residue_names() == set(pdb.common_residue_names_water)
+  assert pdb.water_residue_names(include_md=True) == set(
+    pdb.common_residue_names_water) | {"TIP", "TIP3", "SOL"}
+  for name in ("TIP", "TIP3", "SOL"):
+    assert name not in pdb.common_residue_names_water
+    assert pdb.common_residue_names_get_class(name=name) == "other"
   assert "SO4" in pdb.common_residue_names_small_molecule
   assert " FE" in pdb.common_residue_names_element
   get_class = pdb.common_residue_names_get_class
