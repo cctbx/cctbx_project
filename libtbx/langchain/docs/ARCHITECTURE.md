@@ -8176,6 +8176,27 @@ program rejected in such a phrase stays, as before. What goes
 on the skip list (`skip_programs`) is a separate list of patterns in
 `extract_directives_simple` and is not changed by this rule.
 
+The space group is read from the text by one function,
+`_space_group_in_text` in `directive_extractor.py`, for the rules-only
+path and for the fall-back of the language-model path. It returns what
+follows the words "space group" up to the next stop. A setting written
+onto the symbol, with no blank after the ':', is returned with it if
+cctbx (`sgtbx`) reads the two together ("R3:R" is not "R3", which is
+the hexagonal setting); any other ':' ends the symbol ("C2: R factor").
+
+Words after a symbol, with no stop between, are returned with it as
+they stand ("P212121 and refine th", "P21 is wrong", "P41212 or
+P43212"): they may say more about the symbol than that it holds, and
+the reader does not judge them. The rules-only path drops such a value
+(`_looks_like_space_group`), so the space group of "space group
+P212121 and refine the model" is not used there; with a comma or a
+full stop after the symbol it is. The fall-back of the language-model
+path keeps such a value only if a symbol stands at its start
+(`_starts_with_space_group`; "not stated" and "determination with
+xtriage" are no space group), and the command builder cuts what is
+kept to the longest leading part that cctbx reads. Without cctbx the
+fall-back keeps every value, as before.
+
 ### Multi-Array MTZ Handling
 
 When an MTZ file contains both merged (Iobs) and anomalous (I(+)/I(-))

@@ -2802,7 +2802,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 93 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |

@@ -1014,8 +1014,8 @@ def test_extract_directives_simple_space_group_with_glide():
         got_number = sgtbx.space_group_info(sg).type().number()
         assert_equal(got_number, number,
                      "space group number of %r from %r" % (sg, advice))
-    # a symbol with '/' followed by a blank and another word gives no
-    # space group (before the change: the symbol cut at the '/')
+    # a symbol with '/' followed by a blank and another word than "and"
+    # gives no space group (once: the symbol cut at the '/')
     assert_equal(
         _space_group_from_text("space group P21/c and resolution 2.0"),
         None, "symbol with '/' followed by words")
@@ -1067,6 +1067,246 @@ def test_extract_directives_simple_space_group_with_glide():
         got = (filled.get("program_settings") or {}).get(
             "default", {}).get("space_group")
         assert_equal(got, expected, "fall-back, %r" % advice)
+
+
+def _space_group_after_model(advice, reply):
+    """Space group of extract_directives for the advice when the
+    language model's answer is reply (a dict; no model is called)."""
+    import json
+    import agent.directive_extractor as extractor
+    real_call = extractor._call_llm
+    extractor._call_llm = (
+        lambda prompt, provider, model, log: json.dumps(reply))
+    try:
+        directives = extractor.extract_directives(
+            advice, log_func=lambda line: None)
+    finally:
+        extractor._call_llm = real_call
+    return ((directives or {}).get("program_settings") or {}).get(
+        "default", {}).get("space_group")
+
+
+def test_words_after_a_space_group_leave_it_unread_as_before():
+    """Words after a symbol, with no stop between, are no part of this
+    change: the rules-only path gives no space group, and the fall-back
+    of the language-model path stores the text as it stands, which the
+    command builder then cuts.  (Reading the symbol before "and" was
+    tried and left out: "P41212 and use its enantiomorph instead".)"""
+    for advice in (
+            "space group P212121 and refine the model",
+            "space group P 21 21 21 and then run phaser",
+            "space group P41212 and its enantiomorph are both possible",
+            "space group P41212 and use its enantiomorph instead",
+            "space group P212121 and the unit cell are incorrect",
+            'space group P21 and use "C2" instead',
+            "space group P21 and run_2 are both wrong",
+            "space group P21 and refine, then try P1",
+            "do not use space group P21 and refine",
+            "space group P41212 or P43212",
+            "space group P21 is wrong",
+            "space group P1 for xtriage",
+            "space group P212121 with 2 copies",
+            "space group P212121 then refine",
+            "space group P4 2 copies",
+            "space group P21 and refine:R",
+            # from a tutorial of the project
+            "noting that the space group P2 with a 2-fold along the a-axis"):
+        assert_equal(_space_group_from_text(advice), None,
+                     "space group from %r" % advice)
+    # with a stop after the symbol it is read, as before
+    for advice, expected in (
+            ("space group P212121, and refine the model", "P212121"),
+            ("space group P212121. Refine the model", "P212121"),
+            ("space group P212121; refine", "P212121")):
+        assert_equal(_space_group_from_text(advice), expected,
+                     "space group from %r" % advice)
+    for advice, expected in (
+            ("space group P212121 and refine the model",
+             "P212121 and refine th"),
+            ("Use space group P 32 2 1 for refinement.",
+             "P 32 2 1 for refineme"),
+            ("space group P41212 or P43212", "P41212 or P43212")):
+        assert_equal(_space_group_after_model(advice, {}), expected,
+                     "model path, %r" % advice)
+
+
+def test_space_group_setting_is_kept():
+    """A setting written onto a symbol belongs to it ("R3:R" was read
+    as "R3", which is the hexagonal setting); any other ':' ends the
+    symbol, as before."""
+    from cctbx import sgtbx
+    for advice, expected, setting in (
+            ("space group R3:H", "R3:H", "R 3 :H"),
+            ("space group R3:R", "R3:R", "R 3 :R"),
+            # blanks before the ':' are not kept
+            ("space group R 3 :H", "R 3:H", "R 3 :H"),
+            ("space group R3 :R", "R3:R", "R 3 :R"),
+            ("space group R3" + " " * 16 + ":R", "R3:R", "R 3 :R"),
+            ("space group P 4  /  n" + " " * 9 + ":1", "P 4 / n:1",
+             "P 4/n :1"),
+            # a symbol that is as long as it may be is not lost when
+            # its setting is added
+            ("space group P4" + " " * 20 + "/n:2", "P4 /n:2", "P 4/n :2"),
+            ("space group P4" + " " * 20 + "/n", "P4" + " " * 20 + "/n",
+             "P 4/n :2"),
+            ("space group r3:r", "r3:r", "R 3 :R"),
+            ("space_group=R32:R", "R32:R", "R 3 2 :R"),
+            ("space group R32:R, refine", "R32:R", "R 3 2 :R"),
+            ("space group R3c:H", "R3c:H", "R 3 c :H"),
+            ("space group R-3:R", "R-3:R", "R -3 :R"),
+            ("The space group is R3:R.", "R3:R", "R 3 :R"),
+            ("space group R3:R and refine", "R3:R", "R 3 :R"),
+            ("space group R3:R and its cell", "R3:R", "R 3 :R"),
+            ("space group P 4/n :1", "P 4/n:1", "P 4/n :1"),
+            ("space group R3", "R3", "R 3 :H"),
+            ("space group H3", "H3", "R 3 :H"),
+            # no setting: the ':' ends the symbol, as before
+            ("space group R3: R", "R3", "R 3 :H"),
+            ("space group R3: R factor is high", "R3", "R 3 :H"),
+            ("space group R3, not R32:R", "R3", "R 3 :H"),
+            ("space group R3:Rfree is high", "R3", "R 3 :H"),
+            ("space group R3:R2 is the file", "R3", "R 3 :H"),
+            ("space group C2: R factor is high", "C2", "C 1 2 1"),
+            ("space group P4: H atoms are riding", "P4", "P 4"),
+            ("space group P1: refine", "P1", "P 1"),
+            ("space group P21:Refine", "P21", "P 1 21 1"),
+            ("space group P1:H", "P1", "P 1"),
+            ("space group P2: see P2(1)", "P2", "P 1 2 1"),
+            ("space group P21:2 copies", "P21", "P 1 21 1"),
+            ("space group: P21", "P21", "P 1 21 1")):
+        got = _space_group_from_text(advice)
+        assert_equal(got, expected, "space group from %r" % advice)
+        assert_equal(str(sgtbx.space_group_info(got)), setting,
+                     "setting of %r from %r" % (got, advice))
+    for advice in ("space group P: unspecified", "space group P:H",
+                   "space group P2(1):H"):
+        assert_equal(_space_group_from_text(advice), None,
+                     "space group from %r" % advice)
+    for advice, expected in (
+            ("space group R3:R, refine", "R3:R"),
+            ("space group R3:R and refine", "R3:R")):
+        assert_equal(_space_group_after_model(advice, {}), expected,
+                     "model path, %r" % advice)
+
+
+def test_words_that_are_no_space_group_give_none():
+    """Where no symbol follows the words "space group", the language-
+    model path gets no space group ("not stated" and "determination"
+    became the space group of the run), and says so in its log.  The
+    rules-only path drops such words, as before."""
+    from agent.directive_extractor import _apply_crystal_symmetry_fallback
+    lines = []
+    _apply_crystal_symmetry_fallback(
+        {}, "The space group is not stated.", lines.append)
+    assert_equal(
+        [line for line in lines if "space_group" in line],
+        ["DIRECTIVES: Regex fallback ignored space_group='not stated' "
+         "(no space-group symbol at its start)"])
+    # a placeholder is still named as one in the log, as before
+    lines = []
+    _apply_crystal_symmetry_fallback({}, "Space group: None", lines.append)
+    assert_equal(
+        [line for line in lines if "space_group" in line],
+        ["DIRECTIVES: Regex fallback ignored space_group='None' "
+         "(sentinel value, not a real space group)"])
+    lines = []
+    extract_directives_simple(
+        "The space group is not stated.", log=lines.append)
+    assert_equal(
+        [line for line in lines if "space_group" in line],
+        ["DIRECTIVES: Dropping invalid space_group value: 'not stated'"])
+    for advice in (
+            "The space group is not stated. Solve the structure.",
+            "space group not stated",
+            "Space group determination with xtriage",
+            "the space group changed",
+            "What could be the true space group if twinning has led to "
+            "the wrong conclusion",
+            "Enter an explicit Output space group under Output options",
+            "space group and unit cell are in the file",
+            "Space group: None"):
+        filled = _apply_crystal_symmetry_fallback(
+            {}, advice, lambda line: None)
+        got = (filled.get("program_settings") or {}).get(
+            "default", {}).get("space_group")
+        assert_equal(got, None, "fall-back, %r" % advice)
+        assert_equal(_space_group_from_text(advice), None,
+                     "rules-only, %r" % advice)
+    assert_equal(
+        _space_group_after_model(
+            "The space group is not stated. Solve the structure.",
+            {"program_settings": {"default": {
+                "space_group": "not stated"}}}),
+        None, "model path, a model that answers 'not stated'")
+    # a symbol cctbx does not know is passed on as before (the command
+    # builder decides)
+    for advice, expected in (
+            ("space group P21 c", "P21 c"),
+            ("space group P21 c: H atoms are riding", "P21 c"),
+            ("space group P 21 21", "P 21 21")):
+        filled = _apply_crystal_symmetry_fallback(
+            {}, advice, lambda line: None)
+        got = (filled.get("program_settings") or {}).get(
+            "default", {}).get("space_group")
+        assert_equal(got, expected, "fall-back, %r" % advice)
+
+
+def test_space_group_without_cctbx_is_read_as_before():
+    """Where cctbx cannot be asked, the reader gives what it gave
+    before: the text up to the next stop, and no setting."""
+    import agent.directive_extractor as extractor
+    real_reads = extractor._cctbx_reads_space_group
+    extractor._cctbx_reads_space_group = lambda symbol: None
+    try:
+        for advice, expected in (
+                ("space group P212121 and refine the model",
+                 "P212121 and refine th"),
+                ("space group R3:R", "R3"),
+                ("space group R 3 :H", "R 3"),
+                ("space group R3:R and refine", "R3"),
+                ("space group P: unspecified", None),
+                ("space group not stated", "not stated"),
+                ("space group and unit cell", "and unit cell"),
+                ("space group P21/c", "P21/c"),
+                ("space group P2(1)", None),
+                ("The space group is P 32 2 1.", "P 32 2 1")):
+            assert_equal(extractor._space_group_in_text(advice), expected,
+                         "without cctbx, %r" % advice)
+            filled = extractor._apply_crystal_symmetry_fallback(
+                {}, advice, lambda line: None)
+            assert_equal(
+                (filled.get("program_settings") or {}).get(
+                    "default", {}).get("space_group"),
+                expected, "fall-back without cctbx, %r" % advice)
+        # a placeholder is not stored, as before
+        filled = extractor._apply_crystal_symmetry_fallback(
+            {}, "Space group: None", lambda line: None)
+        assert_equal(filled, {}, "fall-back without cctbx, a placeholder")
+    finally:
+        extractor._cctbx_reads_space_group = real_reads
+    # the same where the import of cctbx itself fails
+    import sys
+    missing = object()
+    real_cctbx = sys.modules.get("cctbx", missing)
+    sys.modules["cctbx"] = None
+    try:
+        assert_equal(
+            extractor._cctbx_reads_space_group("P 21 21 21"), None)
+        assert_equal(extractor._space_group_in_text("space group R3:R"),
+                     "R3")
+        filled = extractor._apply_crystal_symmetry_fallback(
+            {}, "space group not stated", lambda line: None)
+        assert_equal(
+            filled["program_settings"]["default"]["space_group"],
+            "not stated", "fall-back with no cctbx to import")
+    finally:
+        if real_cctbx is missing:
+            del sys.modules["cctbx"]
+        else:
+            sys.modules["cctbx"] = real_cctbx
+    assert_equal(extractor._cctbx_reads_space_group("P 21 21 21"), True)
+    assert_equal(extractor._cctbx_reads_space_group("P 21 21"), False)
+    assert_equal(extractor._cctbx_reads_space_group("not stated"), False)
 
 
 def test_extract_directives_simple_space_group_after_is():

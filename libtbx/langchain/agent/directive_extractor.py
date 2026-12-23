@@ -2573,13 +2573,18 @@ def _apply_crystal_symmetry_fallback(directives, user_advice, log):
             # with a meaningless space_group="None" entry.  Real space-
             # group symbols (P 32 2 1, P63, C2, etc.) never collide with
             # these natural-language placeholders.
-            if sg_str and not _is_symmetry_sentinel(sg_str):
+            if _is_symmetry_sentinel(sg_str):
+                log("DIRECTIVES: Regex fallback ignored space_group=%r "
+                    "(sentinel value, not a real space group)" % sg_str)
+            elif not _starts_with_space_group(sg_str):
+                # "the space group is not stated", "space group
+                # determination": words, with no symbol at their start
+                log("DIRECTIVES: Regex fallback ignored space_group=%r "
+                    "(no space-group symbol at its start)" % sg_str)
+            else:
                 _ensure_default()["space_group"] = sg_str
                 log("DIRECTIVES: Regex fallback extracted "
                     "space_group=%s" % sg_str)
-            elif sg_str:
-                log("DIRECTIVES: Regex fallback ignored space_group=%r "
-                    "(sentinel value, not a real space group)" % sg_str)
 
     return directives
 
@@ -2822,6 +2827,34 @@ _SPACE_GROUP_TEXT_RE = re.compile(
     r'([A-Za-z](?:(?<=[0-9])[ \t]*/[ \t]*(?=%s)'
     r'|[A-Za-z0-9 _\-]){1,20})' % _PLANES_AFTER_SLASH,
     re.IGNORECASE)
+# A setting written onto the symbol, with no blank after the ':'
+# ("R3:H", "R 3 :R", "P 4/n :2").  Whether it is one, cctbx is asked.
+# A blank before the ':' is part of the symbol's match.
+_SPACE_GROUP_SETTING_RE = re.compile(r':[A-Za-z0-9]+')
+
+
+def _cctbx_reads_space_group(symbol):
+    """True if cctbx reads symbol as a space group, False if it does
+    not, None if cctbx is not there to ask."""
+    try:
+        from cctbx import sgtbx
+    except ImportError:
+        return None
+    try:
+        sgtbx.space_group_info(symbol).group()
+    except Exception:
+        return False
+    return True
+
+
+def _starts_with_space_group(typed):
+    """False if cctbx reads neither typed nor any leading words of it
+    as a space group ("not stated", "determination in the"); True
+    otherwise, and where cctbx is not there to ask."""
+    words = typed.split()
+    return any(
+        _cctbx_reads_space_group(" ".join(words[:count])) is not False
+        for count in range(1, len(words) + 1))
 
 
 def _space_group_in_text(text):
@@ -2835,6 +2868,16 @@ def _space_group_in_text(text):
     part) is not read: the part before the bracket is another space
     group.  A note or number in brackets is no part of the symbol
     ("P212121 (No. 19)", "P21(4)").
+
+    A setting written onto the symbol is returned with it if cctbx
+    reads the two together ("R3:R"; "R3" alone is the hexagonal
+    setting), with single blanks in the symbol and none before the
+    ':' ("R 3  :H" gives "R 3:H"); any other ':' ends the symbol.
+    Words after a symbol are returned with it, as they stand
+    ("P212121 and refine th", "P21 is wrong", "P41212 or P43212"):
+    they may say more about the symbol than that it holds, this
+    function does not judge them, and the callers decide what to do
+    with such a value.
     """
     if not text or not isinstance(text, str):
         return None
@@ -2845,7 +2888,15 @@ def _space_group_in_text(text):
     if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
             0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
         return None
-    return m.group(1).strip().rstrip('.,;') or None
+    typed = m.group(1).strip().rstrip('.,;')
+    setting = _SPACE_GROUP_SETTING_RE.match(text, m.end(1))
+    if setting:
+        # runs of blanks in the symbol are not kept, so that the setting
+        # does not make the value longer than the symbol alone may be
+        with_setting = " ".join(typed.split()) + setting.group()
+        if _cctbx_reads_space_group(with_setting):
+            return with_setting
+    return typed or None
 
 
 # A number in a text, with its exponent if it has one ("2.5", "0.25e1";
