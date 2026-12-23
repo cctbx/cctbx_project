@@ -91,6 +91,13 @@ def run():
                ]
   omegalyze += [True]*3
   omegalyze += [False]*16
+  # the omega of residues 1 and 2 of each triple
+  refine_omega_cdl = [True,  # -44
+                      False, # 86
+                      True,  # -22
+                      False, # -180
+                      True,  # 9
+                      ]
   from mmtbx.conformation_dependent_library import generate_protein_threes
   for i, threes in enumerate(generate_protein_threes(pdb_hierarchy,
                                         geometry_restraints_manager,
@@ -105,6 +112,8 @@ def run():
     print('  conf    %s' % threes.is_pure_main_conf())
     assert threes.cis_group()==refine[i], '%s!=%s' % (threes.cis_group(), refine[i])
     assert threes.cis_group(limit=30)==omegalyze[i]
+    cis = threes.cis_group(omega_cdl=True)
+    assert cis==refine_omega_cdl[i], '%s!=%s' % (cis, refine_omega_cdl[i])
 
   for j in range(0,181,10):
     i+=1
