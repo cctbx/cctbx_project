@@ -1505,10 +1505,12 @@ phenix.refine:
   # the value is a file name followed by array labels
   # (labels=/work/data.mtz:IOBS).  Another value that looks like a file
   # name is kept (labels=data.mtz), as for any bare word.  A dotted
-  # name (xray_data.labels=...) is not such a word.
+  # name (xray_data.labels=...) is not such a word.  "generate=..."
+  # is ambiguous in the same way (the R-free flags of several kinds of
+  # data).
   # Read by ambiguous_bare_parameters in agent/command_postprocessor.py,
   # which agent/program_registry.py calls too.
-  ambiguous_bare_parameters: [labels]
+  ambiguous_bare_parameters: [labels, generate]
 
   inputs:
     required:

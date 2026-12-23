@@ -272,12 +272,21 @@ def _missing_atoms_records(acp, mon_lib_srv=None, link_bond_counts=None):
   NCS shortcut was used (use_ncs_to_build_restraints): only master copy is
   interpreted, using temporary hierarchy.
   """
+  import bisect
   atoms = acp.pdb_hierarchy.atoms()
   sites_cart = atoms.extract_xyz()
   get_class = iotbx.pdb.common_residue_names_get_class
+  r = 2.5
+  x = sites_cart.parts()[0]
+  by_x = (x == x).iselection()
+  by_x = by_x.select(flex.sort_permutation(x.select(by_x)))
+  x_by_x = x.select(by_x)
   def sg_is_bonded(sg):
-    d2 = (sites_cart - sg.xyz).dot()
-    for i in (d2 < 2.5**2).iselection():
+    x0 = sg.xyz[0]
+    near = by_x[
+      bisect.bisect_left(x_by_x, x0-r):bisect.bisect_right(x_by_x, x0+r)]
+    d2 = (sites_cart.select(near) - sg.xyz).dot()
+    for i in near.select(d2 < r**2):
       a = atoms[i]
       if(a.element.strip().upper() in ["H", "D"]): continue
       if(get_class(name=a.parent().resname) == "common_water"): continue

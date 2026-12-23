@@ -196,30 +196,32 @@ def tst_ppm_occupancy_marking():
       stop_if_no_residues_obtained = False,
       keep_all_if_no_residues_obtained = True)
 
+def ppm_ca_model(n, low):
+  """Model of n CA atoms in blocks of 400 residues, each a compact box of
+  atoms 3.8 A apart, boxes 60 A apart. Residues in low have pLDDT 30,
+  the others 95."""
+  import iotbx.pdb
+  import mmtbx.model
+  lines = []
+  for i in range(n):
+    k = i % 400
+    x, y, z = k % 8, (k // 8) % 8, k // 64
+    if (k // 8) % 2: x = 7 - x
+    if (k // 64) % 2: y = 7 - y
+    lines.append("ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f  1.00%6.2f"
+      "           C" % (i + 1, i + 1, 3.8 * x + 60 * (i // 400), 3.8 * y,
+      3.8 * z, 30 if i + 1 in low else 95))
+  return mmtbx.model.manager(model_input = iotbx.pdb.input(
+    lines = lines, source_info = None), log = io.StringIO())
+
 def tst_ppm_chunks_after_trimming():
   """With default settings, chunks are made of the residues kept after
   low-confidence residues are removed, so a removed stretch does not leave
   a chunk without residues or neighbouring chunks without shared residues.
   The model here without a gap gets the same chunks as before."""
-  import iotbx.pdb
-  import mmtbx.model
   from iotbx.phil import parse
   from mmtbx.process_predicted_model import master_phil_str, \
     process_predicted_model, get_residue_ranges_for_chunks
-  def ca_model(n, low):
-    # blocks of 400 residues, each a compact box of CA atoms 3.8 A apart,
-    #  boxes 60 A apart; residues in low have pLDDT 30, others 95
-    lines = []
-    for i in range(n):
-      k = i % 400
-      x, y, z = k % 8, (k // 8) % 8, k // 64
-      if (k // 8) % 2: x = 7 - x
-      if (k // 64) % 2: y = 7 - y
-      lines.append("ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f  1.00%6.2f"
-        "           C" % (i + 1, i + 1, 3.8 * x + 60 * (i // 400), 3.8 * y,
-        3.8 * z, 30 if i + 1 in low else 95))
-    return mmtbx.model.manager(model_input = iotbx.pdb.input(
-      lines = lines, source_info = None), log = io.StringIO())
   p = parse(master_phil_str).extract().process_predicted_model
   def chunks(m):
     return get_residue_ranges_for_chunks(model = m,
@@ -227,12 +229,12 @@ def tst_ppm_chunks_after_trimming():
       last_resno = m.last_resseq_as_int(), chunk_size = p.chunk_size,
       overlap_size = p.overlap_size)
   # control: no gap, chunks as before
-  result = chunks(ca_model(1600, ()))
+  result = chunks(ppm_ca_model(1600, ()))
   assert result == [[1, 600], [401, 1000], [801, 1400], [1001, 1600]], result
   # 2400 residues; 801-1600 are removed by the default pLDDT cutoff
   low = set(range(801, 1601))
   kept = [r for r in range(1, 2401) if r not in low]
-  m = ca_model(2400, low)
+  m = ppm_ca_model(2400, low)
   trimmed = m.select(m.selection("not resseq 801:1600"))
   info = process_predicted_model(m, parse(master_phil_str).extract(),
     log = io.StringIO())
@@ -251,6 +253,29 @@ def tst_ppm_chunks_after_trimming():
   # chunks start and end on kept residues, and neighbours share kept ones
   result = chunks(trimmed)
   assert result == [[1, 600], [401, 1800], [1601, 2200], [1801, 2400]], result
+
+def tst_ppm_output_to_log():
+  """A run of process_predicted_model with a log writes nothing to
+  standard output: get_residue_ranges_for_chunks prints nothing, and the
+  crossover and cluster messages are in the log. The model of 1600
+  residues is split in chunks, and both branches of the loop in
+  get_residue_ranges_for_chunks are taken."""
+  import contextlib
+  from iotbx.phil import parse
+  from libtbx.test_utils import show_diff
+  from mmtbx.process_predicted_model import master_phil_str, \
+    process_predicted_model
+  log = io.StringIO()
+  printed = io.StringIO()
+  with contextlib.redirect_stdout(printed):
+    process_predicted_model(ppm_ca_model(1600, ()),
+      parse(master_phil_str).extract(), log = log)
+  assert not show_diff(printed.getvalue(), "")
+  # a function whose caller does not pass log on prints to its default,
+  #  the sys.stdout bound at import, which redirect_stdout does not
+  #  replace: so check that the messages are in the log
+  for text in ("Found overlap at", "Unique values in info 1", "Clusters: "):
+    assert text in log.getvalue(), text
 
 def tst_ppm_minimum_plddt():
   """An explicit minimum_plddt sets the confidence cutoff when maximum_rmsd
@@ -462,7 +487,7 @@ def tst_ppm_residue_at_cutoff():
 
 TESTS = [tst_find_ss_records_file, tst_ppm_chunk_labels,
   tst_ppm_occupancy_marking, tst_ppm_chunks_after_trimming,
-  tst_ppm_minimum_plddt, tst_ppm_minimum_plddt_scale,
+  tst_ppm_output_to_log, tst_ppm_minimum_plddt, tst_ppm_minimum_plddt_scale,
   tst_ppm_residue_at_cutoff]
 
 def run(args):

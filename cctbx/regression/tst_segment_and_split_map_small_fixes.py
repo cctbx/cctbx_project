@@ -181,8 +181,8 @@ def tst_sharpen_only():
   mmm = map_model_manager()
   mmm.generate_map(d_min = 3)
   # a box, so that the map file has an origin of (5, 5, 5) and a grid
-  #  smaller than its unit_cell_grid; solvent_content is given because
-  #  estimating it without phenix needs an origin of (0, 0, 0)
+  #  smaller than its unit_cell_grid; solvent_content is given so that
+  #  the result does not depend on how it would be estimated
   with_bounds(mmm.map_manager(), lower_bounds = (5, 5, 5),
     upper_bounds = (24, 34, 26)).map_manager().write_map(map_file)
   log = StringIO()
@@ -812,6 +812,51 @@ def tst_fraction_complete_removed():
           crystal_symmetry = mm.crystal_symmetry())
         assert not hasattr(si, "fraction_complete"), args
 
+def tst_box_solvent_fraction_without_phenix():
+  """Without phenix, the solvent fraction of a box that local sharpening
+  cuts out (select_box_map_data; the box keeps its position in the map as
+  its origin) comes from the low-resolution mask of the box, as it does for
+  the same box with its origin at (0, 0, 0)."""
+  from libtbx.utils import null_out
+  from iotbx.map_model_manager import map_model_manager
+  import cctbx.maptbx.segment_and_split_map as ssm
+  mmm = map_model_manager(log = null_out())
+  mmm.generate_map(d_min = 3)
+  mm = mmm.map_manager()
+  params = ssm.master_phil.extract()
+  params.crystal_info.resolution = 3.
+  params.map_modification.soft_mask = False
+  si = ssm.sharpening_info(n_real = mm.map_data().all())
+  si.update_with_params(params = params, solvent_fraction = 0.5)
+  si.crystal_symmetry = mm.crystal_symmetry()
+  si.box_size = [20, 20, 20]
+  si.box_center = (20., 20., 20.)
+  si.box_in_auto_sharpen = True
+  # phenix (iterated_solvent_fraction) cannot be imported here
+  saved = dict((k, v) for k, v in sys.modules.items()
+    if k == "phenix" or k.startswith("phenix."))
+  for k in saved:
+    del sys.modules[k]
+  sys.modules["phenix"] = None
+  try:
+    result = ssm.select_box_map_data(si = si, map_data = mm.map_data(),
+      out = null_out())
+  finally:
+    del sys.modules["phenix"]
+    sys.modules.update(saved)
+  box_map, box_crystal_symmetry, box_info = result[1], result[4], result[5]
+  assert box_info is not None, "no box"
+  assert box_map.origin() != (0, 0, 0), \
+    "box origin %s: not a box away from the origin" % str(box_map.origin())
+  expected = ssm.get_solvent_fraction_from_low_res_mask(
+    crystal_symmetry = box_crystal_symmetry,
+    map_data = box_map.shift_origin(),
+    fraction_of_max_mask_threshold = si.fraction_of_max_mask_threshold,
+    mask_resolution = si.resolution, out = null_out())
+  assert box_info.solvent_fraction == expected, \
+    "box solvent fraction %s, expected %s" % (box_info.solvent_fraction,
+    expected)
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
@@ -819,7 +864,8 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_optimizer_returns_its_best_map, tst_resolution_dependent_target_model,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
-  tst_fraction_complete_removed]
+  tst_fraction_complete_removed,
+  tst_box_solvent_fraction_without_phenix]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

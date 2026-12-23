@@ -599,7 +599,7 @@ def ambiguous_bare_parameters(program_def):
   -------
   frozenset of str
     ambiguous_bare_parameters of the entry, lower case
-    (phenix.refine: "labels"); empty when there is none.  The entry
+    (phenix.refine: "labels", "generate"); empty when there is none.  The entry
     is a list of words (yaml_tools reports any other form); here a
     single word written without the list is taken as that word, and
     anything else that is not a word is passed over.
@@ -658,9 +658,9 @@ def _load_prog_allowlist(program_name):
     the bare form should never appear on the command line.
 
   The program's ``ambiguous_bare_parameters`` (phenix.refine:
-  ``labels``) are then taken out of the set, whatever their source
-  (a universal key, a literal key of the command template, a PHIL
-  leaf or a strategy key).
+  ``labels``, ``generate``) are then taken out of the set, whatever
+  their source (a universal key, a literal key of the command
+  template, a PHIL leaf or a strategy key).
 
   Returns:
     tuple: (allowlist_set_or_None, strategy_flags_dict)

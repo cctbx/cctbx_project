@@ -414,8 +414,22 @@ TER
   # ncs_obj.show(format='spec')
   assert len(spec.ncs_groups()) ==1
 
+def test_get_copy_iseqs():
+  "get_copy_iseqs finds the copies of the second of two groups"
+  from mmtbx.ncs.ncs_restraints_group_list import \
+    class_ncs_restraints_group_list, NCS_restraint_group, NCS_copy
+  nrgl = class_ncs_restraints_group_list()
+  for master, copies in [([0,1,2], [[3,4,5]]), ([20,21], [[23,22], [9,8]])]:
+    g = NCS_restraint_group(flex.size_t(master))
+    for c in copies:
+      g.append_copy(NCS_copy(flex.size_t(c), rot=None, tran=None))
+    nrgl.append(g)
+  nrgl.setup_sets()
+  assert nrgl.get_copy_iseqs([21, 20]) == [[22, 23], [8, 9]]
+
 def run_tests():
   test_transform_update()
+  test_get_copy_iseqs()
   test_check_for_max_rmsd()
   test_center_of_coordinates_shift()
   test_ncs_selection()

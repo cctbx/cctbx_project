@@ -692,16 +692,29 @@ ATOM      2  CA  LEU     2       1.118  -9.777   0.735  1.00  0.00
   assert "2MA" in pdb.common_residue_names_modified_rna_dna
   assert "CD " in pdb.common_residue_names_ccp4_mon_lib_rna_dna
   assert "HOH" in pdb.common_residue_names_water
+  # the names of MD programs only when asked for
+  assert pdb.water_residue_names() == set(pdb.common_residue_names_water)
+  assert pdb.water_residue_names(include_md=True) == set(
+    pdb.common_residue_names_water) | {"TIP", "TIP3", "SOL"}
+  for name in ("TIP", "TIP3", "SOL"):
+    assert name not in pdb.common_residue_names_water
+    assert pdb.common_residue_names_get_class(name=name) == "other"
   assert "SO4" in pdb.common_residue_names_small_molecule
   assert " FE" in pdb.common_residue_names_element
   get_class = pdb.common_residue_names_get_class
   assert get_class(name="ALA") == "common_amino_acid"
+  assert get_class(name="SEC") == "modified_amino_acid"
+  assert get_class(name="PYL") == "modified_amino_acid"
   assert get_class(name="0AF") == "modified_amino_acid"
   assert get_class(name="TRQ") == "modified_amino_acid"
   assert get_class(name="  U") == "common_rna_dna"
   assert get_class(name="2MA") == "modified_rna_dna"
   assert get_class(name="B8N") == "modified_rna_dna"
   assert get_class(name="HOH") == "common_water"
+  assert get_class(name="DOD") == "common_water"
+  # an inhibitor in the Chemical Component Dictionary, not heavy water
+  assert get_class(name="OD2") == "other"
+  assert "OD2" not in pdb.common_residue_names_water
   assert get_class(name="SO4") == "common_small_molecule"
   assert get_class(name="CL ") == "common_element"
   assert get_class(name="ABC") == "other", '%s != %s' % (get_class(name="ABC"), 'other')
@@ -1127,6 +1140,65 @@ def get_phenix_regression_pdb_file_names():
   assert len(result) != 0
   return result
 
+def exercise_scatterers_from_atoms():
+  """
+  scatterers_from_atoms() on six atoms with b or uij, occupancy, fp, fdp and
+  charges: labels, sites, u_iso or u_star with their flags, and the
+  scattering types (exact label, with the charge where that gives a label,
+  the substitute for a symbol that is no exact label); sizes must match.
+  """
+  from cctbx import adptbx, uctbx
+  hierarchy = pdb.input(source_info=None, lines="""\
+ATOM      1  N   GLY A   1       1.000   2.000   3.000  0.50 20.00           N
+ATOM      2 ZN    ZN A   2       4.000   5.000   6.000  1.00 30.00          ZN2+
+ANISOU    2 ZN    ZN A   2     1000   2000   3000    100    200    300      ZN2+
+ATOM      3  C1  LIG A   3       7.000   8.000   9.000  1.00 40.00           C1-
+ATOM      4  O1  LIG A   3       7.500   8.000   9.000  1.00 40.00           O1-
+ATOM      5  X1  UNL A   4       1.500   2.500   3.500  1.00 50.00           X
+ATOM      6 CL    CL A   5       2.500   3.500   4.500  1.00 60.00          CL
+""").construct_hierarchy()
+  atoms = hierarchy.atoms() # kept with their parents, for the labels
+  atoms[0].set_fp(1.5)
+  atoms[0].set_fdp(0.5)
+  unit_cell = uctbx.unit_cell((10,20,30,90,90,90))
+  sites_frac = unit_cell.fractionalize(atoms.extract_xyz())
+  # "Ox" is no exact label (a non-exact match would give "O")
+  # registry symbols are often upper case ("CL" gives "Cl")
+  scattering_types = flex.std_string(["N", "ZN", "C", "O", "Ox", "CL"])
+  scatterers = pdb.scatterers_from_atoms(
+    atoms=atoms,
+    sites_frac=sites_frac,
+    scattering_types=scattering_types,
+    unit_cell=unit_cell,
+    unknown_scattering_type_substitute="X")
+  assert [sc.label for sc in scatterers] == [a.id_str() for a in atoms]
+  assert scatterers[0].label == 'pdb=" N   GLY A   1 "'
+  # C with charge 1- has no charged label and stays C
+  assert [sc.scattering_type for sc in scatterers] == [
+    "N", "Zn2+", "C", "O1-", "X", "Cl"]
+  assert list(scatterers.extract_sites()) == list(sites_frac)
+  assert list(scatterers.extract_occupancies()) == [0.5, 1, 1, 1, 1, 1]
+  assert (scatterers[0].fp, scatterers[0].fdp) == (1.5, 0.5)
+  for i, sc in enumerate(scatterers):
+    if (i == 1):
+      assert sc.flags.use_u_aniso() and not sc.flags.use_u_iso()
+      assert sc.u_star == adptbx.u_cart_as_u_star(unit_cell, atoms[1].uij)
+      assert sc.u_iso == -1
+    else:
+      assert sc.flags.use_u_iso() and not sc.flags.use_u_aniso()
+      assert sc.u_iso == adptbx.b_as_u(atoms[i].b)
+      assert sc.u_star == (-1,)*6
+  for name, bad in [
+      ("sites_frac", flex.vec3_double(4)),
+      ("scattering_types", flex.std_string(4))]:
+    args = dict(atoms=atoms, sites_frac=sites_frac,
+      scattering_types=scattering_types, unit_cell=unit_cell,
+      unknown_scattering_type_substitute="X")
+    args[name] = bad
+    try: pdb.scatterers_from_atoms(**args)
+    except RuntimeError: pass
+    else: raise Exception_expected
+
 def exercise(args):
   phenix_regression_pdb_file_names = get_phenix_regression_pdb_file_names()
   forever = "--forever" in args
@@ -1139,6 +1211,7 @@ def exercise(args):
     exercise_pdb_input()
     exercise_input_pickling()
     exercise_xray_structure_simple()
+    exercise_scatterers_from_atoms()
     if (not forever): break
   print(format_cpu_times())
 

@@ -1653,7 +1653,7 @@ def split_model_into_compact_units_by_chunks(
 
   # Find crossover points between each block that minimizes
   #   crossing over between parts of a domain
-  crossover_points_list = find_crossover_points(info_list)
+  crossover_points_list = find_crossover_points(info_list, log = log)
 
   # Assemble into full list. Crossover is residue number of last residue
   new_regions_list = []
@@ -1742,15 +1742,16 @@ def get_new_numbers(unique_numbers, used_numbers, keep_zeros = True):
       new_numbers.append(max_n)
   return new_numbers
 
-def find_crossover_points(info_list):
+def find_crossover_points(info_list, log = sys.stdout):
   # Try to find crossover points between each block that minimizes
   #   crossing over between parts of a domain
   crossover_points_list = []
   for info_1, info_2 in zip(info_list, info_list[1:]):
-    crossover_points_list.append(find_one_crossover_point(info_1, info_2))
+    crossover_points_list.append(
+      find_one_crossover_point(info_1, info_2, log = log))
   return crossover_points_list
 
-def find_one_crossover_point(info_1, info_2):
+def find_one_crossover_point(info_1, info_2, log = sys.stdout):
   # Try to find crossover points between blocks info_1 and info_2 that
   #  minimizes crossing over between parts of a domain at least on one of
   # the two chains
@@ -1800,8 +1801,9 @@ def find_one_crossover_point(info_1, info_2):
         best_crossover = crossover
 
   # Here everything is distinct
-  print("Found overlap at %s" %(best_crossover))
-  print("Found overlap at %s" %(best_crossover - info_1.first_resno ))
+  print("Found overlap at %s" %(best_crossover), file = log)
+  print("Found overlap at %s" %(best_crossover - info_1.first_resno ),
+    file = log)
   crossover_info = get_crossover_info(info_1, info_2, best_crossover)
   unique_regions_1a = crossover_info.unique_regions_1a
   unique_regions_1b = crossover_info.unique_regions_1b
@@ -1810,7 +1812,7 @@ def find_one_crossover_point(info_1, info_2):
 
   print("Unique values in info 1: (%s), (%s)  info 2: (%s), (%s)" %(
     str(unique_regions_1a),str(unique_regions_1b),
-    str(unique_regions_2a),str(unique_regions_2b),))
+    str(unique_regions_2a),str(unique_regions_2b),), file = log)
   return best_crossover
 
 def get_crossover_info(info_1, info_2, crossover):
@@ -1863,13 +1865,11 @@ def get_residue_ranges_for_chunks(model = None,
     if len(resno_list) < 2*chunk_size and len(resno_list) > chunk_size:
       c = resno_list[:chunk_size]
       resno_list = resno_list[-chunk_size:] # take last chunk_size
-      print(len(resno_list))
     else: # usual
       c = resno_list[:chunk_size]
       resno_list = resno_list[chunk_size-overlap_size:]
       if len(resno_list) < chunk_size: # we are done
         resno_list = ""
-      print(len(resno_list))
     chunks.append([c[0], c[-1]])
   return chunks
 
@@ -2035,7 +2035,7 @@ def get_map_and_d_min(m_ca_or_p, d_min = None,
     map_data = box_mmm.map_manager().map_data()
 
     #  Get a connectivity analysis of this map data
-    co_info = get_best_co(map_data)
+    co_info = get_best_co(map_data, log = log)
     if not co_info:
       continue
     n = len(co_info.sorted_by_volume)
@@ -2584,7 +2584,7 @@ def assign_all_points(co_info, map_data, log = sys.stdout):
   co_info.id_list = id_list
   return co_info
 
-def get_best_co(map_data, min_cutoff = 0.5):
+def get_best_co(map_data, min_cutoff = 0.5, log = sys.stdout):
   max_value = map_data.as_1d().min_max_mean().max
   avg_value = map_data.as_1d().min_max_mean().mean
 
@@ -2602,7 +2602,8 @@ def get_best_co(map_data, min_cutoff = 0.5):
      cutoff = threshold
   if max_clusters is None:
     return None
-  print("Clusters: %s   Threshold: %.2f " %(max_clusters, cutoff))
+  print("Clusters: %s   Threshold: %.2f " %(max_clusters, cutoff),
+    file = log)
   co, sorted_by_volume, min_b, max_b  = get_co(
       map_data, threshold = cutoff , wrapping = False)
   return group_args(

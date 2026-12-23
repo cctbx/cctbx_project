@@ -4,6 +4,7 @@ import iotbx.pdb
 import mmtbx.model
 import libtbx.load_env
 from libtbx.test_utils import show_diff, assert_lines_in_text
+from libtbx.test_utils import Exception_expected
 from six.moves import cStringIO as StringIO
 
 pdb_str1 = """\
@@ -505,6 +506,119 @@ List of CYS excluded from plausible disulfide bonds:
     assert_lines_in_text(log_ncs, "Number of disulfides: simple=3, symmetry=0")
     assert not show_diff(geom_ncs, geom_no_ncs)
 
+def exercise_05():
+  """An exact NCS copy that is not the whole of its chain. Restraints are
+  then not copied, and all chains get their own. Two cases: chain B is
+  chain A and one more residue; chain B is a copy of chain A, and a
+  second chain with id A follows it."""
+  from mmtbx.regression import model_1yjp
+  from cctbx import crystal
+  from scitbx import matrix
+  for case in ["longer copy", "second chain A"]:
+    h = iotbx.pdb.input(
+      source_info=None, lines=model_1yjp).construct_hierarchy()
+    h = h.select(h.atom_selection_cache().selection("protein"))
+    model = h.only_model()
+    chain_a = model.chains()[0]
+    chain_b = chain_a.detached_copy()
+    chain_b.id = "B"
+    chain_b.atoms().set_xyz(
+      chain_b.atoms().extract_xyz() + matrix.col((30, 0, 0)))
+    model.append_chain(chain_b)
+    if case == "longer copy":
+      chain_a.remove_residue_group(chain_a.residue_groups()[-1])
+    else:
+      chain_a2 = iotbx.pdb.hierarchy.chain(id="A")
+      rg = chain_a.residue_groups()[0].detached_copy()
+      rg.resseq = 101
+      chain_a2.append_residue_group(rg)
+      chain_a2.atoms().set_xyz(
+        chain_a2.atoms().extract_xyz() + matrix.col((0, 30, 0)))
+      model.append_chain(chain_a2)
+    h.atoms().reset_serial()
+    lines = h.as_pdb_string(crystal_symmetry=crystal.symmetry(
+      (100, 100, 100, 90, 90, 90), "P1"))
+    geom_ncs, log_ncs = get_geometry_stats(lines, True)
+    geom_no_ncs, log_no_ncs = get_geometry_stats(lines, False)
+    assert log_ncs.find("Restraints were copied for chains") < 0, case
+    assert not show_diff(geom_ncs, geom_no_ncs)
+
+def exercise_06():
+  "A model of water only in two chains: the NCS search has no atoms."
+  lines = """\
+CRYST1  100.000  100.000  100.000  90.00  90.00  90.00 P 1
+HETATM    1  O   HOH A   1      10.000  10.000  10.000  1.00 20.00           O
+HETATM    2  O   HOH B   2      20.000  20.000  20.000  1.00 20.00           O
+"""
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=lines)
+  m = mmtbx.model.manager(model_input=pdb_inp, log=StringIO())
+  m.process(make_restraints=True)
+  assert m.get_restraints_manager() is not None
+
+cif_str_07 = """\
+data_test
+_cell.length_a 400
+_cell.length_b 400
+_cell.length_c 400
+_cell.angle_alpha 90
+_cell.angle_beta 90
+_cell.angle_gamma 90
+_symmetry.space_group_name_H-M 'P 1'
+loop_
+  _atom_site.group_PDB
+  _atom_site.id
+  _atom_site.label_atom_id
+  _atom_site.label_alt_id
+  _atom_site.label_comp_id
+  _atom_site.auth_asym_id
+  _atom_site.auth_seq_id
+  _atom_site.pdbx_PDB_ins_code
+  _atom_site.Cartn_x
+  _atom_site.Cartn_y
+  _atom_site.Cartn_z
+  _atom_site.occupancy
+  _atom_site.B_iso_or_equiv
+  _atom_site.type_symbol
+  _atom_site.pdbx_formal_charge
+  _atom_site.label_asym_id
+  _atom_site.label_entity_id
+  _atom_site.label_seq_id
+  _atom_site.pdbx_PDB_model_num
+  ATOM 1 N . GLY A 34 ? 125.208 211.886 175.417 1.0 0.0 N ? A ? 1 1
+  ATOM 2 CA . GLY A 34 ? 125.035 211.123 174.168 1.0 0.0 C ? A ? 1 1
+  ATOM 3 C . GLY A 34 ? 126.386 210.806 173.507 1.0 0.0 C ? A ? 1 1
+  ATOM 4 O . GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 5 O A GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 6 OXT A GLY A 34 ? 128.504 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 7 N . GLY B 34 ? 251.532 143.432 175.422 1.0 0.0 N ? B ? 1 1
+  ATOM 8 CA . GLY B 34 ? 252.120 143.948 174.173 1.0 0.0 C ? B ? 1 1
+  ATOM 9 C . GLY B 34 ? 251.212 144.998 173.512 1.0 0.0 C ? B ? 1 1
+  ATOM 10 O . GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 11 O A GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 12 OXT A GLY B 34 ? 251.186 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 13 N . ALA C 34 ? 189.583 273.076 175.423 1.0 0.0 N ? C ? 1 1
+  ATOM 14 CA . ALA C 34 ? 188.804 273.006 174.173 1.0 0.0 C ? C ? 1 1
+  ATOM 15 C . ALA C 34 ? 188.920 271.622 173.510 1.0 0.0 C ? C ? 1 1
+  ATOM 16 O . ALA C 34 ? 189.986 271.004 173.508 1.0 0.0 O ? C ? 1 1
+  ATOM 17 CB . ALA C 34 ? 187.350 273.350 174.450 1.0 0.0 C ? C ? 1 1
+"""
+
+def exercise_07():
+  """
+  An error in making the selection strings of the NCS groups is not
+  lost. Chains A and B have a residue whose altloc atom group repeats an
+  atom name of the blank-altloc group (O) and then has a new one (OXT);
+  chain C is another residue, so that the search runs in full. Making
+  the strings raises IndexError for such a residue, and
+  pdb_interpretation, which does not need the strings, raises it all the
+  same.
+  """
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=cif_str_07.splitlines())
+  m = mmtbx.model.manager(model_input=pdb_inp, log=StringIO())
+  try: m.process(make_restraints=True)
+  except IndexError as e: assert str(e) == "Index out of range."
+  else: raise Exception_expected
+
 if(__name__ == "__main__"):
   if libtbx.env.find_in_repositories(relative_path="chem_data") is None:
     print("Skipping exercise_01(): chem_data directory not available")
@@ -513,4 +627,7 @@ if(__name__ == "__main__"):
     exercise_02()
     exercise_03()
     exercise_04()
+    exercise_05()
+    exercise_06()
+    exercise_07()
     print('OK')

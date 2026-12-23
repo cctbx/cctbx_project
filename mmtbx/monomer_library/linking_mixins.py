@@ -292,9 +292,10 @@ def check_for_peptide_links(atom1,
     else:
       other = atom_group1
     #
-    # only for AA to other
+    # only for AA to other, SEC or PYL
     #
-    if linking_utils.get_class(other.resname) not in ["other"]:
+    if (linking_utils.get_class(other.resname) not in ["other"] and
+        other.resname not in ["SEC", "PYL"]):
       return None
     # sulfur bridge
     key = "SS"
@@ -465,7 +466,18 @@ class linking_mixins(object):
     peptide_closure_params = {}
     peptide_closure_report = []
 
-    atom_classes = [linking_utils.get_classes(a) for a in atoms]
+    # get_classes() reads only the atom's element, its atom group and the
+    # residue group above it: one call per atom group and element, the
+    # result shared by those atoms and only read
+    atom_classes = []
+    for ag in self.pdb_hierarchy.atom_groups():
+      by_element = {}
+      for a in ag.atoms():
+        classes = by_element.get(a.element)
+        if classes is None:
+          classes = linking_utils.get_classes(a)
+          by_element[a.element] = classes
+        atom_classes.append(classes)
     atoms_in_first_last_rgs = {}
     for c in self.pdb_hierarchy.chains():
       for i in [0,-1]:
@@ -498,10 +510,27 @@ class linking_mixins(object):
       heavy = [j for j in initial_pair_asu_table_table[atom.i_seq].keys()
                if not atoms[j].element_is_hydrogen()]
       return len(heavy) + n_links.get(atom.i_seq, 0) < valence
+    # Pairs that the loop below rejects before it changes or prints
+    # anything are left out up front: bonded already, with a hydrogen, or
+    # in one residue group (simple proxies only). With include or exclude
+    # selections or verbose output nothing is left out: the loop acts on
+    # such pairs then.
+    skip = None
+    if not (include_selections or exclude_selections or verbose):
+      rg_index = flex.size_t()
+      for i_rg, rg in enumerate(self.pdb_hierarchy.residue_groups()):
+        rg_index.resize(rg_index.size() + rg.atoms_size(), i_rg)
+      skip = geometry_restraints.nonbonded_pairs_excluded(
+        sorted_asu_proxies = nonbonded_proxies,
+        bond_asu_table     = bond_asu_table,
+        excluded_atoms     = flex.bool(
+          [a.element_is_hydrogen() for a in atoms]),
+        groups             = rg_index)
     for ii, item in enumerate(nonbonded_proxies.sorted_value_proxies_generator(
         by_value="delta",
         sites_cart=sites_cart,
-        cutoff=max_bonded_cutoff)):
+        cutoff=max_bonded_cutoff,
+        skip=skip)):
       i_seq, j_seq, distance, sym_op, rt_mx_ji, proxy = item
       #
       # include & exclude selection
