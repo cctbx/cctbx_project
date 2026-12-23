@@ -17,6 +17,12 @@ metal_defaults = {
       "HOH" : [2.07, 0.05],
       "ASP" : [2.07, 0.10],
       },
+    # Mg-N(His): median of chlorophyll Mg-N(His) in X-ray entries at 2.0 A
+    # or better (#1300); DFT agrees (Heimdal et al., J. Biol. Inorg. Chem.
+    # 12 (2007) 49-61)
+    "N" : {
+      "HIS" : [2.20, 0.05],
+      },
     },
   "K" : {
     "O" : {
