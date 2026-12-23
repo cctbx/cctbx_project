@@ -667,15 +667,19 @@ def test_a_rejected_program_is_not_the_task_or_the_stop():
         for key in ("after_program", "start_with_program",
                     "stop_after_requested", "max_refine_cycles"):
             assert_true(key not in stop, "%s: %r" % (text, stop))
-    # the four of the design note, whole
+    # the four of the design note, whole: the rejected program is on
+    # the skip list where the skip list reads it
+    # (tst_directive_extractor.py), and nothing else is set
+    def skip(program):
+        return {"workflow_preferences": {"skip_programs": [program]}}
     assert_equal(_reading("don't run autosol"),
-                 ((SOLVE, None, None), {}))
+                 ((SOLVE, None, None), skip("phenix.autosol")))
     assert_equal(_reading("skip molecular replacement"),
                  ((SOLVE, None, None), {}))
     assert_equal(_reading("without xtriage"),
-                 ((SOLVE, None, None), {}))
+                 ((SOLVE, None, None), skip("phenix.xtriage")))
     assert_equal(_reading("don't run phenix.autosol"),
-                 ((SOLVE, None, None), {}))
+                 ((SOLVE, None, None), skip("phenix.autosol")))
     # a program that has no alias in the classifier's table
     assert_equal(_reading("run phenix.model_vs_data")[0],
                  (TASK, "phenix.model_vs_data", None))
@@ -706,7 +710,7 @@ def test_a_rejected_program_is_not_the_task_or_the_stop():
     assert_equal(
         _reading("add the ligand, do not include polder")[1]
         ["workflow_preferences"]["prefer_programs"], ["phenix.ligandfit"])
-    # the skip list is written as before
+    # the skip list (tst_directive_extractor.py)
     assert_equal(_reading("skip xtriage"), ((SOLVE, None, None), {
         "workflow_preferences": {"skip_programs": ["phenix.xtriage"]}}))
     assert_equal(_reading("do not use phaser"), ((SOLVE, None, None), {
@@ -714,7 +718,7 @@ def test_a_rejected_program_is_not_the_task_or_the_stop():
     assert_equal(
         _reading("Do not run autobuilding or ligand fitting."),
         ((SOLVE, None, None), {"workflow_preferences": {
-            "skip_programs": ["phenix.autobuild"]}}))
+            "skip_programs": ["phenix.autobuild", "phenix.ligandfit"]}}))
 
 
 def test_no_other_program_takes_the_place_of_a_rejected_one():
@@ -819,7 +823,8 @@ def test_a_stop_asked_for_is_not_after_a_rejected_step():
         ((SOLVE, None, None), {"workflow_preferences": {
             "skip_programs": ["phenix.phaser", "phenix.xtriage"]}}))
     assert_equal(_reading("without xtriage or refinement"),
-                 ((SOLVE, None, None), {}))
+                 ((SOLVE, None, None), {"workflow_preferences": {
+                     "skip_programs": ["phenix.xtriage"]}}))
 
 
 def test_a_program_rejected_once_and_asked_for_once_is_the_task():

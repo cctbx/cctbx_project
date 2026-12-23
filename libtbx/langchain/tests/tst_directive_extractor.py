@@ -1117,6 +1117,230 @@ def test_unit_cell_in_valid_settings():
     assert_equal(VALID_SETTINGS["space_group"], str)
 
 
+# =============================================================================
+# THE SKIP LIST
+# =============================================================================
+
+def _skipped(text):
+    """The skip list that the text gives without a language model."""
+    preferences = extract_directives_simple(text).get(
+        "workflow_preferences") or {}
+    return preferences.get("skip_programs")
+
+
+def test_advice_that_only_rejects_programs_fills_the_skip_list():
+    """Where the advice does nothing but reject programs, those of
+    the skip rows go on the skip list."""
+    for text, skipped in (
+            # as before, by the patterns
+            ("skip autobuild", ["phenix.autobuild"]),
+            ("avoid ligandfit", ["phenix.ligandfit"]),
+            ("no ligand fitting", ["phenix.ligandfit"]),
+            ("don't run xtriage", ["phenix.xtriage"]),
+            ("do not use the phaser", ["phenix.phaser"]),
+            ("skip validation", ["phenix.molprobity"]),
+            ("skip the molprobity", ["phenix.molprobity"]),
+            ("no map sharpening", ["phenix.map_sharpening"]),
+            ("avoid resolve", ["phenix.resolve_cryo_em"]),
+            ("skip mtriage", ["phenix.mtriage"]),
+            ("no real-space refinement", ["phenix.real_space_refine"]),
+            ("skip autobuild and avoid ligandfit",
+             ["phenix.autobuild", "phenix.ligandfit"]),
+            # autosol
+            ("skip autosol", ["phenix.autosol"]),
+            ("Do not run autosol.", ["phenix.autosol"]),
+            ("don\u2019t run autosol", ["phenix.autosol"]),
+            ("Please do not run autosol!", ["phenix.autosol"]),
+            ("no autosol;", ["phenix.autosol"]),
+            ("never try the autosol", ["phenix.autosol"]),
+            # "without", "never", and a verb after the rejecting word
+            ("without xtriage", ["phenix.xtriage"]),
+            ("without molprobity", ["phenix.molprobity"]),
+            ("without map sharpening", ["phenix.map_sharpening"]),
+            ("never run mtriage", ["phenix.mtriage"]),
+            ("skip running xtriage", ["phenix.xtriage"]),
+            ("avoid using autobuild", ["phenix.autobuild"]),
+            ("never check for twinning or run autosol", None),
+            ("never check for twinning or autosol", ["phenix.autosol"]),
+            # the full name
+            ("skip phenix.xtriage", ["phenix.xtriage"]),
+            ("don't run phenix.autosol.", ["phenix.autosol"]),
+            ("never run phenix.resolve_cryo_em",
+             ["phenix.resolve_cryo_em"]),
+            ("without resolve_cryo_em", ["phenix.resolve_cryo_em"]),
+            # a list; what a pattern finds comes first
+            ("Do not run autobuilding or ligand fitting.",
+             ["phenix.autobuild", "phenix.ligandfit"]),
+            ("do not run MR or autobuilding", ["phenix.autobuild"]),
+            ("never run a refinement nor any autosol",
+             ["phenix.autosol"]),
+            ("skip xtriage, autosol, or the refinement",
+             ["phenix.xtriage", "phenix.autosol"]),
+            ("Skip autosol and autobuild.",
+             ["phenix.autobuild", "phenix.autosol"]),
+            ("without mtriage,autosol , and molprobity",
+             ["phenix.molprobity", "phenix.mtriage", "phenix.autosol"]),
+            ("no phaser, autobuild or ligandfit",
+             ["phenix.phaser", "phenix.autobuild", "phenix.ligandfit"]),
+            # several sentences, each a rejection
+            ("Never run autosol. Without mtriage!  never run\n"
+             "  molprobity; no autobuild.",
+             ["phenix.autobuild", "phenix.molprobity", "phenix.mtriage",
+              "phenix.autosol"]),
+            ("never run autosol\n\nwithout mtriage",
+             ["phenix.mtriage", "phenix.autosol"]),
+            # ... also as the items of a list
+            ("- Do not run autosol\n- never run mtriage",
+             ["phenix.mtriage", "phenix.autosol"]),
+            ("1. Skip autosol.\n2) never run mtriage\n3. No molprobity.",
+             ["phenix.molprobity", "phenix.mtriage", "phenix.autosol"]),
+            ("* without mtriage\n\u2022 never run autosol",
+             ["phenix.mtriage", "phenix.autosol"]),
+            # blanks and line breaks inside a sentence and around it
+            ("\n  Never\n run   autosol \n", ["phenix.autosol"]),
+            ("never run autosol" + " " * 300 + ",\tmtriage",
+             ["phenix.mtriage", "phenix.autosol"]),
+            ("Never run mtriage." + " " * 300 + "Never run autosol.",
+             ["phenix.mtriage", "phenix.autosol"])):
+        assert_equal(_skipped(text), skipped, text)
+
+
+def test_advice_that_says_more_adds_nothing_to_the_skip_list():
+    """Advice that says anything beyond the rejection of programs is
+    left to the patterns of before: a program on the skip list is
+    left out of the whole run, and words around a rejection can
+    limit it, deny it or put it off.  (autosol has no pattern of
+    before, and "without" and "never run" are read by this rule
+    only.)"""
+    for text in (
+            # another sentence, before or after, or another item
+            "Solve the structure. Do not run autosol.",
+            "Never run autosol. Refine the model.",
+            "Do not run autosol. Unless there is anomalous signal.",
+            "Never run autosol. Later, run autosol on the new data.",
+            "Ignore this: never run autosol.",
+            "Ignore the old advice, e.g. never run autosol.",
+            "Use these data.\n\nnever run autosol",
+            "- Do not run autosol\n- Refine the model",
+            "Only if the anomalous signal is absent:\n"
+            "- Do not run autosol.",
+            "Only if the signal is absent:\n1. Do not run autosol.\n"
+            "2. Never run mtriage.",
+            "Refine the model; never run autobuild.",
+            "If the build fails, refine; never run autobuild.",
+            # a delay, a limit, a condition
+            "Don't run autosol until xtriage finishes",
+            "Don't run autosol or autobuild until xtriage finishes;"
+            " then run both.",
+            "Don't run autosol or mtriage until later.",
+            "skip autosol for now", "never run autosol twice",
+            "do not run autosol with this wavelength",
+            "If the build fails, do not run autosol.",
+            "if the data are weak go on without autobuild",
+            # more is asked for, not less
+            "Don't just run autosol; build and refine afterwards",
+            "do not only run autosol", "never just run autosol",
+            # the rejection is denied, or is a part of a requirement
+            "Never avoid autosol", "do not skip autosol",
+            "never skip autosol or mtriage",
+            "Do not stop without running MolProbity",
+            "Don't stop without mtriage",
+            "Do not run phenix.refine without mtriage.",
+            "Avoid proceeding without running MolProbity.",
+            "Nothing should be done without mtriage.",
+            "never refine without mtriage",
+            "I do not want to go on without autobuild",
+            # a question
+            "Should we skip autosol?", "Skip autosol?",
+            "Should we skip autosol and run phenix.refine?",
+            # something else is done in the same sentence
+            "refine without autobuild", "We work without autobuild here",
+            "Solve the structure but do not run autosol",
+            "don't run autosol, just run xtriage",
+            "run autosol without the heavy-atom search",
+            "no, run autosol", "never mind, run autosol",
+            # a line that is wrapped is one sentence
+            "Do not stop\nwithout autobuild.",
+            "The run must not go on\nwithout mtriage",
+            # the name of a parameter, a file or a folder
+            "skip autosol.lambda", "never run autosol.lambda=0.98",
+            "refine without autobuild.rebuild_in_place",
+            "without autobuild_1.pdb", "Do not use phenix.autosol.log.",
+            "never run phenix.autosol.log", "never use phenix.autosol_1",
+            "never use AutoBuild_run_1_/overall_best.pdb",
+            # other things than programs in the list, or no list
+            "never run autosol or anything like it",
+            "never run autosol or anything", "never run autosol mtriage",
+            "never run autosol or fit the wrong ligand",
+            "without mtriage, the old map or the new one",
+            "never run autosol,", "never run , autosol",
+            "never run autosol or", "never run autosol and and mtriage",
+            "never run", "never", "never run autosol..",
+            # the common words, Phaser and molecular replacement are
+            # read by the patterns of before only
+            "without validation", "without the refinement",
+            "never refine", "never run resolve", "without resolve",
+            "skip density modification",
+            "never run phaser", "without phaser", "skip phenix.phaser",
+            "skip molecular replacement", "never run MR",
+            "Do not use phenix.voyager.picard or phenix.phaser",
+            "run xtriage, autosol and autobuild", "refine the model",
+            "no twinning", "1.", "-", ""):
+        assert_equal(_skipped(text), None, text)
+    # ... and the patterns of before still read what they did
+    assert_equal(
+        _skipped("Solve the structure. Do not run xtriage."),
+        ["phenix.xtriage"])
+    assert_equal(
+        _skipped("Do not run autobuilding, ligand fitting, MR, "
+                 "validation-only steps, or any other step."),
+        ["phenix.autobuild"])
+
+
+def test_the_patterns_of_before_are_read_as_before():
+    """The patterns still read as they did, wrongly too (a skip that
+    is denied or limited, a rejecting word inside another word,
+    another program's name): pinned until they are replaced."""
+    for text, skipped in (
+            ("skip phaser", ["phenix.phaser"]),
+            ("refine, no autobuild", ["phenix.autobuild"]),
+            ("do not skip xtriage", ["phenix.xtriage"]),
+            ("don't run xtriage until the data are merged",
+             ["phenix.xtriage"]),
+            ("Do not skip Phaser", ["phenix.phaser"]),
+            ("piano xtriage", ["phenix.xtriage"]),
+            ("Avoid phasertng.picard; use Phaser", ["phenix.phaser"])):
+        assert_equal(_skipped(text), skipped, text)
+
+
+def test_a_long_list_of_names_is_read_in_no_time():
+    """The rule reads a list of names once, from left to right: a
+    list that does not end as it should costs no more than one that
+    does."""
+    import time
+    try:
+        from libtbx.langchain.agent.intent_classifier \
+            import only_rejects_programs
+    except ImportError:
+        from agent.intent_classifier import only_rejects_programs
+    start = time.time()
+    for text, only_rejects in (
+            ("no " + ",".join(["autosol"] * 24) + "?", False),
+            ("no " + ", ".join(["autosol"] * 3000) + "?", False),
+            ("no " + " or ".join(["auto sol"] * 3000) + " at all", False),
+            ("no " + ", ".join(["autosol"] * 3000) + ".", True),
+            ("never run autosol. " * 3000, True),
+            ("never run autosol. " * 3000 + "refine.", False),
+            ("no autosol" + " " * 100000 + ", mtriage", True),
+            ("no autosol" + "," * 100000, False),
+            ("no autosol" + " or " * 50000, False),
+            ("no " + "auto" * 100000, False),
+            ("no autosol" + "\n" * 100000 + "no mtriage", True),
+            ("", False), (" \n \n", False), ("1.", False), ("-", False)):
+        assert_equal(only_rejects_programs(text), only_rejects, text[:40])
+    assert_true(time.time() - start < 10, "the rule is slow")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     run_tests_with_fail_fast()

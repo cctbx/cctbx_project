@@ -63,13 +63,15 @@ MR_AS_A_WORD = r"\bMR\b" + NOT_IN_A_FILE_NAME
 _REJECTING_WORD = re.compile(
     r"\b(?:skip|no|without|avoid|never)\b"
     r"|\bdon['\u2019]?t\b|\bdo\s+not\b")
-_REJECTION = (
-    r"(?:" + _REJECTING_WORD.pattern + r")\s+"
-    r"(?:(?:just\s+|only\s+)?"
+_REJECTING_VERB = (
     r"(?:run(?:ning)?|us(?:e|ing)|do(?:ing)?|try(?:ing)?"
     r"|check(?:ing)?(?:\s+for)?|calculat(?:e|ing)|analyz(?:e|ing)"
     r"|comput(?:e|ing)|generat(?:e|ing)|perform(?:ing)?"
-    r"|includ(?:e|ing)|attempt(?:ing)?)"
+    r"|includ(?:e|ing)|attempt(?:ing)?)")
+_REJECTION = (
+    r"(?:" + _REJECTING_WORD.pattern + r")\s+"
+    r"(?:(?:just\s+|only\s+)?"
+    + _REJECTING_VERB +
     r"\s+)?"
     r"(?:the\s+|a\s+|any\s+)?")
 _REJECTED_BEFORE = re.compile(_REJECTION)
@@ -223,6 +225,77 @@ _PROGRAM_ALIASES = {
         r"ensemble.?refin",
     ],
 }
+
+# ================================================================
+# Advice that only rejects programs
+# ================================================================
+
+# The skip list asks for more than rejected_at: a program on it is
+# left out of the whole run, and no rule knows what the words around
+# a rejection do to it ("don't run autosol until xtriage finishes",
+# "do not stop without running molprobity", "e.g. never run autosol",
+# "Never run autosol. Unless the signal is strong.").  So the skip
+# list is read from a rejection only where the advice says nothing
+# else: each sentence of it rejects programs, and calls each by a name
+# of the table above ("Do not run autosol.", "skip phenix.xtriage",
+# "no phaser, autobuild or ligand fitting").
+
+# Where one sentence ends: after ".", "!", "?" or ";" and a blank, at
+# an empty line, and before a list item.  (Since every sentence has to
+# be a rejection, a cut in a wrong place makes nothing read wrongly.)
+_SENTENCE_BREAK = re.compile(
+    r"(?<=[.!?;])\s+|\n\s*\n"
+    r"|\n(?=[ \t]*(?:[-*\u2022]|\d+[.)])[ \t])")
+_LIST_MARK = re.compile(r"[-*\u2022]|\d+[.)]")
+# How a rejection starts (the blanks of the sentence are single)
+_REJECTION_ALONE = re.compile(
+    r"(?:(?:[-*\u2022]|\d+[.)]) ?)?(?:please )?"
+    r"(?:" + _REJECTING_WORD.pattern + r") "
+    r"(?:" + _REJECTING_VERB + r" )?")
+# ... what stands between two programs of its list
+_BETWEEN_PROGRAMS = re.compile(r" ?, ?(?:(?:or|nor|and) )?| (?:or|nor|and) ")
+# ... and a program as it may be called there: by its full name, or by
+# a name of _PROGRAM_ALIASES that is a fixed phrase (not
+# "fit.*ligand"), with the letters that end the word ("autobuilding")
+_NAMED_PROGRAM = re.compile(
+    r"(?:(?:the|a|any) )?(?:"
+    + "|".join(re.escape(program) for program in sorted(_PROGRAM_ALIASES))
+    + "|(?:"
+    + "|".join(sorted(
+        set(alias for aliases in _PROGRAM_ALIASES.values()
+            for alias in aliases if ".*" not in alias),
+        key=lambda alias: (-len(alias), alias)))
+    + r")[a-z]*)", re.IGNORECASE)
+
+
+def _only_rejects(sentence):
+    """Say whether a sentence (lower case, single blanks) is nothing
+    but a rejection of programs it names: "do not run autosol.",
+    "without xtriage or refinement"."""
+    start = _REJECTION_ALONE.match(sentence)
+    if not start:
+        return False
+    programs = sentence[start.end():]
+    if programs[-1:] in (".", "!", ";"):
+        programs = programs[:-1].rstrip()
+    return all(_NAMED_PROGRAM.fullmatch(program)
+               for program in _BETWEEN_PROGRAMS.split(programs))
+
+
+def only_rejects_programs(advice_lower):
+    """Say whether the lower-case advice says nothing but which
+    programs to leave out: each of its sentences is a rejection of
+    programs it names.  Which programs is for the caller to say, by
+    the names it finds in the advice."""
+    rejections = 0
+    for sentence in _SENTENCE_BREAK.split(advice_lower):
+        sentence = " ".join(sentence.split())
+        if not sentence or _LIST_MARK.fullmatch(sentence):
+            continue
+        if not _only_rejects(sentence):
+            return False
+        rejections += 1
+    return rejections > 0
 
 # ================================================================
 # Task trigger patterns

@@ -4695,6 +4695,44 @@ def _program_is_rejected(advice_lower, program, found_by=()):
         return False
 
 
+# Programs that the reading without a language model puts on the skip
+# list (workflow_preferences.skip_programs) where the advice does
+# nothing but reject programs (_advice_only_rejects): what the advice
+# calls the program, and the program.  They are the programs that
+# skip_program_patterns in extract_directives_simple finds by a name
+# of their own, and autosol.  Not among them:
+# - "refine", "validation" and "resolve" alone, which those patterns
+#   also read: they are common words;
+# - Phaser, and molecular replacement by any other name: a skip of
+#   Phaser decides the routing of molecular replacement
+#   (agent/mr_routing.py).
+_SKIP_ROWS_BY_RULE = (
+    (r"autobuild", "phenix.autobuild"),
+    (r"ligand\s*fit", "phenix.ligandfit"),
+    (r"molprobity", "phenix.molprobity"),
+    (r"mtriage", "phenix.mtriage"),
+    (r"xtriage", "phenix.xtriage"),
+    (r"map.?sharpening", "phenix.map_sharpening"),
+    (r"resolve.?cryo", "phenix.resolve_cryo_em"),
+    (r"autosol", "phenix.autosol"),
+)
+
+
+def _advice_only_rejects(advice_lower):
+    """The intent classifier's only_rejects_programs; False without
+    the classifier (the skip list is then read by the patterns
+    alone)."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier \
+                import only_rejects_programs
+        except ImportError:
+            from agent.intent_classifier import only_rejects_programs
+        return only_rejects_programs(advice_lower)
+    except Exception:
+        return False
+
+
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
 _ASKS_TO_SKIP_VALIDATION = re.compile(r"(?:skip|no|don'?t)\s+validat")
@@ -5197,6 +5235,19 @@ def extract_directives_simple(
                 directives["workflow_preferences"]["skip_programs"] = []
             if program not in directives["workflow_preferences"]["skip_programs"]:
                 directives["workflow_preferences"]["skip_programs"].append(program)
+
+    # ... and, where the advice does nothing but reject programs, the
+    # ones the patterns do not read ("Do not run autosol.", "without
+    # xtriage", "skip phenix.xtriage", "no autobuild or ligand
+    # fitting")
+    if _advice_only_rejects(advice_lower):
+        for name, program in _SKIP_ROWS_BY_RULE:
+            if re.search(name, advice_lower):
+                skipped = directives.setdefault(
+                    "workflow_preferences", {}).setdefault(
+                        "skip_programs", [])
+                if program not in skipped:
+                    skipped.append(program)
 
     # Check for stop conditions
     if "stop" in advice_lower or "skip" in advice_lower or "don't" in advice_lower or "no valid" in advice_lower:

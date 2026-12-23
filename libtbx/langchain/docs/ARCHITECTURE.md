@@ -8172,9 +8172,43 @@ the phrases that only the stop patterns of the rules-only path read
 ("determine the symmetry", "improve the map") name a program in that
 path only; with a language model a program is named by its names and
 by the keywords of the steps, and a stop that the model puts after a
-program rejected in such a phrase stays, as before. What goes
-on the skip list (`skip_programs`) is a separate list of patterns in
-`extract_directives_simple` and is not changed by this rule.
+program rejected in such a phrase stays, as before.
+
+**The skip list of the rules-only path.** What goes on the skip list
+(`workflow_preferences.skip_programs`) is read in
+`extract_directives_simple` in two steps. The first is a list of
+patterns (`skip_program_patterns`: "skip", "no", "avoid", "don't run",
+"do not use", then the name), unchanged. The second only adds to the
+list, and does not use the rule above. A program on the skip list is
+left out of the whole run, and this reading is merged into every run,
+so a wrong skip costs more than a wrong stop; and no rule knows what
+the words around a rejection do to it ("don't run autosol until
+xtriage finishes", "do not stop without running MolProbity", "Never
+run autosol. Unless the signal is strong."). So the second step reads
+the advice only where it says nothing else (`only_rejects_programs`
+in `intent_classifier.py`): each of its sentences is a rejection of
+programs, each called by a name the classifier knows. "Do not run
+autosol.", "without xtriage", "skip phenix.xtriage", "Do not run
+autobuilding or ligand fitting." and a list of such items are read;
+"Solve the structure. Do not run autosol." is not, and is left to the
+language model. The sentence is read from left to right once (a
+rejecting word, a verb or none, names with "," "or" "and" between
+them), so a long or odd list costs no time.
+
+Of the programs such advice names, those of `_SKIP_ROWS_BY_RULE` in
+`directive_extractor.py` go on the list: the programs the patterns
+find by a name of their own (autobuild, ligand fitting, MolProbity,
+mtriage, xtriage, map sharpening, resolve_cryo_em) and autosol, which
+no pattern read. Left to the patterns alone:
+
+- "refine", "validation" and "resolve" alone, which are common words;
+- Phaser, and molecular replacement by any other name: a skip of Phaser
+  decides the routing of molecular replacement (`mr_routing.py`).
+
+The faults of the patterns stay where they were: they read a denied or
+limited skip as a skip ("do not skip xtriage", "don't run xtriage
+until the data are merged") and find a rejecting word inside another
+word ("piano xtriage").
 
 ### Multi-Array MTZ Handling
 
