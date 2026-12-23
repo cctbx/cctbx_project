@@ -10,6 +10,7 @@ when that is absent (it is then removed); output of an earlier run is
 removed first. Function names given on the command line run only those
 functions.
 """
+import contextlib
 import math
 import os
 import random
@@ -812,6 +813,21 @@ def tst_fraction_complete_removed():
           crystal_symmetry = mm.crystal_symmetry())
         assert not hasattr(si, "fraction_complete"), args
 
+@contextlib.contextmanager
+def phenix_not_importable():
+  """Inside the block phenix (iterated_solvent_fraction) cannot be imported;
+  afterwards the phenix modules that were loaded are back."""
+  saved = dict((k, v) for k, v in sys.modules.items()
+    if k == "phenix" or k.startswith("phenix."))
+  for k in saved:
+    del sys.modules[k]
+  sys.modules["phenix"] = None
+  try:
+    yield
+  finally:
+    sys.modules.pop("phenix", None)
+    sys.modules.update(saved)
+
 def tst_box_solvent_fraction_without_phenix():
   """Without phenix, the solvent fraction of a box that local sharpening
   cuts out (select_box_map_data; the box keeps its position in the map as
@@ -832,18 +848,9 @@ def tst_box_solvent_fraction_without_phenix():
   si.box_size = [20, 20, 20]
   si.box_center = (20., 20., 20.)
   si.box_in_auto_sharpen = True
-  # phenix (iterated_solvent_fraction) cannot be imported here
-  saved = dict((k, v) for k, v in sys.modules.items()
-    if k == "phenix" or k.startswith("phenix."))
-  for k in saved:
-    del sys.modules[k]
-  sys.modules["phenix"] = None
-  try:
+  with phenix_not_importable():
     result = ssm.select_box_map_data(si = si, map_data = mm.map_data(),
       out = null_out())
-  finally:
-    del sys.modules["phenix"]
-    sys.modules.update(saved)
   box_map, box_crystal_symmetry, box_info = result[1], result[4], result[5]
   assert box_info is not None, "no box"
   assert box_map.origin() != (0, 0, 0), \
@@ -857,6 +864,35 @@ def tst_box_solvent_fraction_without_phenix():
     "box solvent fraction %s, expected %s" % (box_info.solvent_fraction,
     expected)
 
+def tst_run_without_phenix_soft_mask():
+  """Without phenix no soft mask is obtained (it comes from
+  iterated_solvent_fraction); segment_and_split_map with soft_mask = True
+  and density_select = True (the defaults) says so in the log and goes on
+  without masking the map."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.segment_and_split_map import run
+  map_file = PREFIX + "no_phenix_soft_mask.ccp4"
+  out_dir = PREFIX + "no_phenix_soft_mask_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mmm.map_manager().write_map(map_file)
+  log = StringIO()
+  with phenix_not_importable():
+    result = run(["map_file = %s" % map_file,
+      "resolution = 3", "solvent_content = 0.5", "auto_sharpen = False",
+      "soft_mask = True", "output_directory = %s" % out_dir], out = log)
+  ncs_group_obj, tracking_data = result[0], result[2]
+  text = log.getvalue()
+  assert "Unable to get mask...skipping" in text, \
+    "no line on the missing mask in the log:\n" + text[-500:]
+  assert "Solvent fraction from soft mask procedure" not in text, \
+    "a soft-mask solvent fraction in the log:\n" + text[-500:]
+  assert ncs_group_obj is not None and tracking_data is not None, \
+    (ncs_group_obj, tracking_data)
+  info_file = os.path.join(out_dir, "segment_and_split_map_info.pkl")
+  assert os.path.isfile(info_file), "no %s" % info_file
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
@@ -865,7 +901,8 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
   tst_fraction_complete_removed,
-  tst_box_solvent_fraction_without_phenix]
+  tst_box_solvent_fraction_without_phenix,
+  tst_run_without_phenix_soft_mask]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
