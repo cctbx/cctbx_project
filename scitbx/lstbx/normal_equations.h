@@ -112,12 +112,14 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
       if (optimise_for_tall_matrix) {
         normal_matrix_ += a.this_transpose_times_diagonal_times_this_packed_u(
           w).const_ref();
+        add_to_right_hand_side(a.transpose_times((w * b).const_ref()),
+                               negate_right_hand_side);
       } else {
-        normal_matrix_ += sparse::upper_diagonal_of(
-          a.transpose().this_times_diagonal_times_this_transpose(w));
+        update_matrix(
+          a.transpose().this_times_diagonal_times_this_transpose(w),
+          a.transpose_times((w * b).const_ref()),
+          negate_right_hand_side);
       }
-      add_to_right_hand_side(a.transpose_times((w * b).const_ref()),
-                             negate_right_hand_side);
     }
 
     // Add directly to the normal matrix equation

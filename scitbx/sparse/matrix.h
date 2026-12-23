@@ -9,7 +9,6 @@
 #include <scitbx/array_family/versa.h>
 #include <scitbx/array_family/accessors/packed_matrix.h>
 #include <scitbx/array_family/accessors/mat_grid.h>
-#include <scitbx/matrix/matrix_vector_operations.h>
 #include <scitbx/sparse/vector.h>
 #include <scitbx/sparse/util.h>
 #include <scitbx/sparse/operators.h>
@@ -506,8 +505,8 @@ public:
       the packed triangle of the result (n(n+1)/2 values), the row-major copy
       of a chunk and the dense block of the widest run. The copy has room for
       n_cols() (row, column) slots per row: 64k slots in all, or as many as
-      the matrix has non-zeroes if that is fewer but at least 4k, and never
-      less than one row.
+      the matrix has non-zeroes if that is fewer but at least 4k. A chunk
+      has no more rows than hold 4k non-zeroes on average, and at least one.
    */
   matrix
   this_transpose_times_diagonal_times_this(af::const_ref<value_type> const &w)
@@ -556,21 +555,23 @@ public:
       return packed_result;
     }
     compact();
-    // Offset of row i in an upper triangle of an m x m matrix packed by
-    // rows, as af::packed_u_accessor computes it, in index_type
-    auto row_start = [](index_type i, index_type m) {
-      return i*m - i*(i + 1)/2;
+    // Added to a column index, gives the element of row i of an m x m
+    // upper triangle packed by rows
+    auto row_start = [](index_type i, index_type m) -> index_type {
+      return af::packed_u_accessor(m)(i, 0);
     };
     std::vector<const_row_iterator> next_in_col;
     next_in_col.reserve(n);
     for (index_type j=0; j<n; ++j) next_in_col.push_back(col(j).begin());
 
-    // Bounding the chunk's slots keeps the copy in cache, and keeps it no
-    // larger than the matrix, so that small matrices allocate little
+    // The filled part of the copy fits a 256 KB L2 cache, also when its rows
+    // end part-way in cache lines, and small matrices allocate little
+    index_type nnz = non_zeroes();
     index_type slots = std::min<index_type>(
-      65536, std::max<index_type>(4096, non_zeroes()));
+      65536, std::max<index_type>(4096, nnz));
+    index_type mean_row_nnz = 1 + nnz/std::max<index_type>(1, n_rows());
     index_type chunk = std::max<index_type>(1, std::min<index_type>(
-      n_rows(), slots/n));
+      n_rows(), std::min<index_type>(slots/n, 4096/mean_row_nnz)));
     std::vector<index_type> row_nnz(chunk), row_cols(chunk*n);
     std::vector<value_type> row_vals(chunk*n), run_block;
 
@@ -607,7 +608,8 @@ public:
           if (!std::equal(run_cols, run_cols + run_nnz, cols)) break;
         }
 
-        // Step 3
+        // Step 3. Each product is a statement of its own, so that compilers
+        // that fuse a multiply and an add within one round it separately
         if (run_end == run_begin + 1) {
           value_type w_k = w[k0 + run_begin];
           value_type const *v = row_vals.data() + run_begin*n;
@@ -616,7 +618,8 @@ public:
             value_type *result_row = packed_result.begin()
                                    + row_start(run_cols[a], n);
             for (index_type b=a; b<run_nnz; ++b) {
-              result_row[run_cols[b]] += w_k_v_a*v[b];
+              value_type product = w_k_v_a*v[b];
+              result_row[run_cols[b]] += product;
             }
           }
           continue;
@@ -632,9 +635,16 @@ public:
           }
         }
         for (index_type r=run_begin; r<run_end; ++r) {
-          scitbx::matrix::symmetric_packed_u_rank_1_update(
-            int(run_nnz), run_block.data(), row_vals.data() + r*n,
-            w[k0 + r]);
+          value_type w_k = w[k0 + r];
+          value_type const *v = row_vals.data() + r*n;
+          value_type *block = run_block.data();
+          for (index_type a=0; a<run_nnz; ++a) {
+            value_type w_k_v_a = w_k*v[a];
+            for (index_type b=a; b<run_nnz; ++b) {
+              value_type product = w_k_v_a*v[b];
+              *block++ += product;
+            }
+          }
         }
         for (index_type a=0; a<run_nnz; ++a) {
           value_type *result_row = packed_result.begin()

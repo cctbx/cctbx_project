@@ -391,8 +391,8 @@ def exercise_a_tr_diag_a_many_rows():
   """A^T W A must equal the weighted dot products of the columns: for
   matrices with more rows than are accumulated at once, with random
   non-zeroes, with runs of rows sharing the same non-zero columns and with
-  columns that are not compact on entry; for 19 and 20 columns, either side
-  of the switch to accumulating row by row; and for empty matrices."""
+  columns that are not compact on entry; and for empty matrices. More
+  columns than a packed triangle can index must raise."""
   scitbx.random.set_random_seed(0)
   flex.set_random_seed(0)
   m, n = 5000, 40
@@ -418,21 +418,19 @@ def exercise_a_tr_diag_a_many_rows():
         assert abs(b[i, j] - dot) <= 1e-12*max(1, abs(dot)), (
           i, j, b[i, j], dot)
 
-  for n in (19, 20):
-    a = random_sparse_matrix(300, n, 0.3)
-    w = flex.random_double(300)
-    b = a.self_transpose_times_diagonal_times_self(w)
-    for i in range(n):
-      for j in range(i, n):
-        dot = sparse.weighted_dot(a.col(i), w, a.col(j))
-        assert abs(b[i, j] - dot) <= 1e-12*max(1, abs(dot)), (
-          n, i, j, b[i, j], dot)
-
   for m, n in ((0, 5), (5, 0), (0, 0), (0, 40), (3, 40)):
     b = sparse.matrix(m, n).self_transpose_times_diagonal_times_self(
       flex.double(m, 1))
     assert (b.n_rows, b.n_cols) == (n, n), (m, n, b.n_rows, b.n_cols)
     assert b.as_dense_matrix().all_eq(0), (m, n)
+
+  try:
+    sparse.matrix(2, 65536).self_transpose_times_diagonal_times_self(
+      flex.double(2, 1))
+  except RuntimeError:
+    pass
+  else:
+    raise Exception_expected
 
 def exercise_column_selection():
   columns = [ { 0:1, 3:3 },

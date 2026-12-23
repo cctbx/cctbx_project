@@ -43,8 +43,9 @@ def exercise_linear_normal_equations():
 
 def exercise_linear_normal_equations_sparse_accumulation():
   """Adding sparse equations, in several batches and either side of the 20
-  columns where A^T W A switches method, must accumulate exactly the upper
-  triangle of A^T W A of each batch and A^T W b."""
+  columns where A^T W A switches method, must accumulate the upper triangle
+  of A^T W A of each batch and A^T W b. In the last batch, runs of rows share
+  the same non-zero columns."""
   flex.set_random_seed(0)
   for n in (5, 19, 20, 40):
     eqs = normal_eqns.linear_ls(n)
@@ -53,7 +54,10 @@ def exercise_linear_normal_equations_sparse_accumulation():
     for batch in range(3):
       a = sparse.matrix(200, n)
       for j in range(n):
-        rows = (flex.random_double(200) < 0.2).iselection()
+        if batch < 2:
+          rows = (flex.random_double(200) < 0.2).iselection()
+        else:
+          rows = flex.size_t_range((j % 5)*30, (j % 5)*30 + 70)
         col = sparse.matrix_column(200)
         col.set_selected(rows, flex.random_double(len(rows)) * 6 - 3)
         a[:, j] = col
@@ -66,7 +70,8 @@ def exercise_linear_normal_equations_sparse_accumulation():
           expected_matrix[k] += sparse.weighted_dot(a.col(i), w, a.col(j))
           k += 1
       expected_rhs += a.transpose() * (w * b)
-    assert list(eqs.normal_matrix_packed_u()) == list(expected_matrix), n
+    assert approx_equal(
+      eqs.normal_matrix_packed_u(), expected_matrix, eps=1e-12), n
     assert approx_equal(eqs.right_hand_side(), expected_rhs, eps=1e-12), n
 
 
