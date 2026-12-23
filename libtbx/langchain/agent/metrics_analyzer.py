@@ -337,10 +337,12 @@ def _validated_since_last_model_change(metrics_history,
         metrics_history with no later run that changes the model.  A
         validation of an earlier model does not count.  A run changes
         the model if its entry says so (changes_model, set by
-        derive_metrics_from_history: not a prediction alone, and not
-        a failed run unless it reports R-free or map CC, which may then
-        not be those of the validated model); an entry without it is
-        judged by the program name (workflow_state._changes_model: a
+        derive_metrics_from_history, and by graph_nodes.perceive for
+        the entry it adds from the current log when the client names
+        that log's program: not a prediction alone, and not a failed
+        run unless it reports R-free or map CC, which may then not be
+        those of the validated model); an entry without it is judged
+        by the program name (workflow_state._changes_model: a
         refinement, a model-building program or phenix.pdbtools).
     """
     try:

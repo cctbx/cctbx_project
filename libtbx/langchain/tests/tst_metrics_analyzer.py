@@ -31,6 +31,12 @@ except ImportError:
         format_trend_for_prompt
     )
 
+# Imported here, not inside a test: a failed import must fail the run.
+try:
+    from libtbx.langchain.agent import graph_nodes
+except ImportError:
+    from agent import graph_nodes
+
 
 def test_empty_history():
     """Test with empty history."""
@@ -484,14 +490,139 @@ def test_failed_run_and_prediction_alone_keep_the_validation():
     # the entries before: a refinement changes the model, a validation
     # does not
     assert [m["changes_model"] for m in metrics[:2]] == [True, False]
-    # an entry without changes_model (the graph adds one for the
-    # current cycle) is judged by its program name
+    # an entry without changes_model (the graph adds one from the
+    # current log when the client does not name its program) is judged
+    # by its program name
     by_name = [dict(m) for m in derive_metrics_from_history(start)]
     by_name.append({"cycle": 3, "program": "phenix.refine", "r_free": 0.17})
     for use_yaml in (False, True):
         trend = analyze_metrics_trend(
             by_name, resolution=2.0, use_yaml_evaluator=use_yaml)
         assert trend["should_stop"] == False, (use_yaml, trend)
+
+    print("  PASSED")
+
+
+def _perceive(history, log_text, log_program, experiment_type="xray"):
+    """
+    Run the perceive node on a request.
+
+    Args:
+        history: History entries as the client sends them
+        log_text: Log of the last run
+        log_program: session_info["log_program"]: the program of the
+            last history entry when the client has confirmed that the
+            log is that entry's, else None
+        experiment_type: session_info["experiment_type"]
+
+    Returns:
+        tuple: (last entry of metrics_history, metrics_trend)
+    """
+    state = graph_nodes.perceive({
+        "history": history, "log_text": log_text,
+        "available_files": [], "cycle_number": len(history) + 1,
+        "max_cycles": 20, "user_advice": "",
+        "session_info": {"log_program": log_program,
+                         "experiment_type": experiment_type}})
+    return state["metrics_history"][-1], state["metrics_trend"]
+
+
+def test_entry_of_the_current_log_says_if_it_changed_the_model():
+    """perceive adds an entry for the log of the last run.  When the
+    client says the log is the last history entry's (log_program), the
+    entry says whether that run changed the model, by the rule for the
+    entries before it; so a failed run or a prediction alone after a
+    validation does not put the stop off by a cycle.  Without that word
+    of the client the entry is judged by its program name, as before."""
+    print("Test: entry_of_the_current_log_says_if_it_changed_the_model")
+
+    def entry(program, arguments, result="SUCCESS", **analysis):
+        """A history entry as the client sends it."""
+        return {"program": program, "result": result,
+                "command": "%s %s" % (program, arguments),
+                "analysis": analysis}
+    start = [
+        entry("phenix.xtriage", "data.mtz", resolution=2.0),
+        entry("phenix.refine", "model.pdb data.mtz", r_free=0.18,
+              r_work=0.15),
+        entry("phenix.molprobity", "refine_001.pdb"),
+    ]
+    failed = entry("phenix.refine", "refine_001.pdb data.mtz",
+                   result="FAILED: Sorry: no test set")
+    only_resolution = "Resolution range: 30.0 - 2.0\nSorry: no test set\n"
+    with_r_free = ("Resolution range: 30.0 - 2.0\n"
+                   "Final R-work = 0.1500, R-free = 0.1700\n")
+
+    # a failed refinement that reports no R-free: the validated model
+    # is still the latest one
+    last, trend = _perceive(start + [failed], only_resolution,
+                            "phenix.refine")
+    assert last.get("changes_model") is False, last
+    assert trend["should_stop"] == True and \
+        "SUCCESS" in trend["reason"], trend
+    # the same request from a client that does not name the log's
+    # program: the entry is as before (judged by the program name the
+    # server reads from the log)
+    last, trend = _perceive(start + [failed], only_resolution, None)
+    assert "changes_model" not in last, last
+    # the same when the last entry has no program name either
+    last, trend = _perceive(
+        start + [{"result": "FAILED: Sorry: no test set"}],
+        only_resolution, None)
+    assert "changes_model" not in last, last
+    # the client names a program that is not the last entry's (no
+    # client does): that entry is not used, and by its name the
+    # program changes the model, so there is no stop yet
+    last, trend = _perceive(start + [failed], only_resolution,
+                            "phenix.autobuild")
+    assert "changes_model" not in last, last
+    assert trend["should_stop"] == False, trend
+    # no history at all, whatever the client names
+    last, trend = _perceive([], only_resolution, "phenix.refine")
+    assert "changes_model" not in last, last
+    # a history that ends with a line of text has no entry to read
+    last, trend = _perceive(start + ["phenix.refine failed"],
+                            only_resolution, "phenix.refine")
+    assert "changes_model" not in last, last
+    assert trend["should_stop"] == False, trend
+    # a failed refinement whose log has an R-free: that figure is now
+    # the latest one and is not the validated model's
+    last, trend = _perceive(start + [failed], with_r_free, "phenix.refine")
+    assert last.get("changes_model") is True and \
+        last["r_free"] == 0.17, last
+    assert trend["should_stop"] == False, trend
+    # a refinement that ran: a new model, to be validated
+    last, trend = _perceive(
+        start + [entry("phenix.refine", "refine_001.pdb data.mtz")],
+        with_r_free, "phenix.refine")
+    assert last.get("changes_model") is True, last
+    assert trend["should_stop"] == False, trend
+    # a prediction alone makes no new model of the structure
+    last, trend = _perceive(
+        start + [entry("phenix.predict_and_build",
+                       "seq.fa data.mtz stop_after_predict=True")],
+        only_resolution, "phenix.predict_and_build")
+    assert last.get("changes_model") is False, last
+    assert trend["should_stop"] == True, trend
+
+    # the map CC of a failed real-space refinement is read the same way
+    cryoem = [
+        entry("phenix.mtriage", "map.mrc", resolution=3.0),
+        entry("phenix.real_space_refine", "model.pdb map.mrc",
+              map_cc=0.72),
+        entry("phenix.real_space_refine", "model_rsr.pdb map.mrc",
+              map_cc=0.78),
+        entry("phenix.validation_cryoem", "model_rsr.pdb map.mrc"),
+        entry("phenix.real_space_refine", "model_rsr.pdb map.mrc",
+              result="FAILED: Sorry: out of memory"),
+    ]
+    for log_text, changes in (
+            ("Resolution: 3.0\nCC_mask  : 0.80\n", True),
+            ("Resolution: 3.0\nSorry: out of memory\n", False)):
+        last, trend = _perceive(cryoem, log_text,
+                                "phenix.real_space_refine", "cryoem")
+        assert last.get("changes_model") is changes, (log_text, last)
+        assert trend["should_stop"] == (not changes), (log_text, trend)
 
     print("  PASSED")
 

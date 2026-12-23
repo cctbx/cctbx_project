@@ -35,6 +35,7 @@ from libtbx.langchain.agent.metrics_analyzer import (
     derive_metrics_from_history,
     analyze_metrics_trend,
     get_latest_resolution,
+    _entry_changes_model,
 )
 from libtbx.langchain.utils.run_utils import _coerce_resolution
 
@@ -975,6 +976,17 @@ def perceive(state):
             "resolution": analysis.get("resolution"),
             "map_cc": analysis.get("map_cc"),
         }
+        # The log is that of the last history entry when the client says
+        # so (log_program).  That entry then tells whether the run
+        # changed the model, as for the entries before it.  Without it
+        # the entry is judged by its program name
+        # (_validated_since_last_model_change).
+        if (_log_program and history and isinstance(history[-1], dict)
+                and history[-1].get("program") == _log_program):
+            current_metrics["changes_model"] = _entry_changes_model(
+                history[-1],
+                reports_metrics=(current_metrics["r_free"] is not None or
+                                 current_metrics["map_cc"] is not None))
         metrics_history.append(current_metrics)
 
     # 4. Analyze metrics trend
