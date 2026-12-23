@@ -111,7 +111,8 @@ def check_input_names(model, input_str, expected, nuclear=False,
   def heavy(m):
     return [a for a in m.get_hierarchy().atoms()
       if not a.element_is_hydrogen()]
-  input_atoms = heavy(model_from_str(input_str))
+  input_model = model_from_str(input_str) # held: atoms need their model
+  input_atoms = heavy(input_model)
   counts = Counter(key(a) for a in heavy(model))
   counts.subtract(Counter(key(a) for a in input_atoms))
   differ = sorted((k, n) for k, n in counts.items() if n != 0)
