@@ -207,8 +207,11 @@ def exercise_chlorophyll_mg_his():
   """
   At default settings the Mg of a chlorophyll is linked to the NE2 of its
   His with the Mg-N(His) value of the metal table, 2.20 +- 0.05 A (#1300).
+  Mg with the N of another residue, Lys NZ, gets the non-protein value
+  built from it, 2.20 +- 0.25 A.
   """
   from libtbx.test_utils import approx_equal
+  from mmtbx.monomer_library import bondlength_defaults
   pdb_inp = iotbx.pdb.input(lines=pdb_str_cla, source_info=None)
   m = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
   m.process(make_restraints=True)
@@ -223,6 +226,14 @@ def exercise_chlorophyll_mg_his():
   assert len(links) == 1, links
   assert approx_equal(links[0].distance_ideal, 2.20)
   assert approx_equal(links[0].weight, 1/0.05**2)
+  lys_str = """\
+ATOM      1  NZ  LYS A   1       0.000   0.000   0.000  1.00 20.00           N
+HETATM    2 MG    MG A 501       2.200   0.000   0.000  1.00 20.00          MG
+"""
+  lys_hierarchy = iotbx.pdb.input(source_info=None,
+                                  lines=lys_str).construct_hierarchy()
+  nz, mg_atom = lys_hierarchy.atoms()
+  assert approx_equal(bondlength_defaults.run(nz, mg_atom), [2.20, 0.25])
 
 def exercise_metal_without_value():
   """
