@@ -8,6 +8,7 @@ Run with: python3 tests/tst_intent_classifier.py
 """
 
 from __future__ import absolute_import, division, print_function
+import json
 import os
 import sys
 
@@ -482,6 +483,573 @@ def test_mr_as_a_word_is_molecular_replacement():
                  (SOLVE_CONSTRAINED, None, "mr_sad"))
 
 
+# ===========================================================
+# A rejected program is not the task, the stop or the start.
+# The text is read as before; then what names a rejected program
+# is taken out, and nothing is put in its place.
+# ===========================================================
+
+REJECTIONS = (
+    # text, the program it rejects
+    ("don't run autosol", "phenix.autosol"),
+    ("do not run autosol", "phenix.autosol"),
+    ("skip autosol", "phenix.autosol"),
+    ("skip molecular replacement", "phenix.phaser"),
+    ("no molecular replacement", "phenix.phaser"),
+    ("no MR", "phenix.phaser"),
+    ("skip xtriage", "phenix.xtriage"),
+    ("without xtriage", "phenix.xtriage"),
+    ("without phaser", "phenix.phaser"),
+    ("do not use phaser", "phenix.phaser"),
+    ("avoid autobuild", "phenix.autobuild"),
+    ("never run phaser", "phenix.phaser"),
+    ("skip running xtriage", "phenix.xtriage"),
+    ("don't check for twinning", "phenix.xtriage"),
+    ("don't just run phaser", "phenix.phaser"),
+    ("Do not run autobuilding", "phenix.autobuild"),
+    ("skip the refinement", "phenix.refine"),
+    ("solve the structure but do not run autosol", "phenix.autosol"),
+    # a list of rejected programs, joined by "or"
+    ("Do not run MR or autobuilding.", "phenix.autobuild"),
+    ("Do not run autobuilding or ligand fitting.", "phenix.ligandfit"),
+    ("no phaser, autobuild or ligandfit", "phenix.autobuild"),
+    ("skip xtriage, phaser, or the refinement", "phenix.refine"),
+    # the program's full name
+    ("don't run phenix.autosol", "phenix.autosol"),
+    ("skip phenix.xtriage", "phenix.xtriage"),
+    ("Do not use phenix.voyager.picard or phenix.phaser",
+     "phenix.phaser"),
+)
+
+
+def test_the_rule_for_a_rejection():
+    """rejected_at: the words right before a name reject it, alone
+    or in a list joined by "or"; a denied rejection does not."""
+    from agent.intent_classifier import rejected_at
+    cases = (
+        ("skip xtriage", "xtriage", True),
+        ("without the refinement", "refinement", True),
+        ("avoid using phaser", "phaser", True),
+        ("do not compute a polder map", "polder", True),
+        ("do not just run phaser", "phaser", True),
+        ("don\u2019t run autosol", "autosol", True),
+        ("do not run mr or autobuilding", "mr", True),
+        ("do not run mr or autobuilding", "autobuild", True),
+        ("no phaser, autobuild or ligandfit", "autobuild", True),
+        ("no phaser, autobuild or ligandfit", "ligandfit", True),
+        # denied
+        ("do not skip xtriage", "xtriage", False),
+        ("never skip phaser or xtriage", "xtriage", False),
+        # other words in between, or no rejecting word
+        ("no need to run xtriage", "xtriage", False),
+        ("not phaser", "phaser", False),
+        ("i know phaser", "phaser", False),
+        ("piano xtriage", "xtriage", False),
+        ("casino refinement", "refinement", False),
+        # no list: a comma alone, "and", another sentence, a long item
+        ("no phaser. autosol or autobuild is fine", "autobuild", False),
+        ("no phenix.phaser or phenix.autobuild", "autobuild", True),
+        ("no phenix.phaser, phenix.autobuild or phenix.ligandfit",
+         "autobuild", True),
+        ("no phaser, refine the model", "refine", False),
+        ("skip xtriage and refine", "refine", False),
+        ("don't run autosol, just run xtriage", "xtriage", False),
+        ("skip phaser; run autosol or autobuild", "autobuild", False),
+        ("no phaser. autosol or autobuild is fine", "autosol", False),
+        ("skip w x y z or phaser", "phaser", False),
+        # the rejection is of the other program
+        ("run phaser or autosol", "autosol", False),
+        # the full name of a program
+        ("don't run phenix.autosol", "autosol", True),
+        ("do not use phenix.voyager.picard or phenix.phaser",
+         "phaser", True),
+        ("run phenix.refine, no phenix.autobuild", "refine", False),
+        ("run phenix.refine, no phenix.autobuild", "autobuild", True),
+        # too far back
+        ("skip " + "x, " * 80 + "or phaser", "phaser", False),
+    )
+    for text, name, rejected in cases:
+        assert_equal(rejected_at(text, text.index(name)), rejected,
+                     "%s at %s" % (text[:60], name))
+    # only the text right before the name is read: the same after
+    # a long text
+    long_text = "the data are fine and the model is built. " * 30
+    for text, name, rejected in cases:
+        assert_equal(
+            rejected_at(long_text + text, len(long_text) + text.index(name)),
+            rejected, "after a long text: %s at %s" % (text[:60], name))
+    # a long list that ends as no list is read at once (with "or"
+    # allowed as a word of a listed thing this one took about 15
+    # seconds, and longer ones minutes)
+    import time
+    text = "skip " + "x or " * 34 + "y and phaser"
+    started = time.time()
+    assert_equal(rejected_at(text, text.index("phaser")), False)
+    seconds = time.time() - started
+    assert_true(seconds < 2, "%.1f s to read one list" % seconds)
+    # the "or" of a list is looked for right after the name only,
+    # and is not seen in a word cut off where the reading ends
+    start = "no phaser, autobuild"
+    for text, rejected in (
+            (start + ", resolve or ligandfit", True),
+            (start + " " + "x" * 170 + " or ligandfit", True),
+            (start + " " + "x" * 190 + " or ligandfit", False),
+            # the reading ends 200 characters after the name starts:
+            # here between "or" and "ganism"
+            (start + ", abcdefg" * 20 + ", abcdef or" + "ganism", False)):
+        assert_equal(rejected_at(text, text.index("autobuild")),
+                     rejected, text[:60])
+    # ... so that the time to read a name does not grow with the
+    # text: 500 names of a text of 20000 such lists take about 0.2 s
+    # (15 s or more with the look to the end of the text)
+    from agent.intent_classifier import program_is_rejected
+    line = "skip phaser, phaser,\n"
+    text = line * 20000 + "or phaser"
+    second = [len(line) * i + line.index("phaser,\n")
+              for i in range(0, 20000, 40)]
+    started = time.time()
+    read = [rejected_at(text, place) for place in second]
+    seconds = time.time() - started
+    assert_true(seconds < 5, "%.1f s to read 500 names" % seconds)
+    # the second name of a line is one of a list only near the "or"
+    assert_equal(set(read), set([False]))
+    assert_equal(rejected_at(text, text.rindex("phaser,\n")), True)
+    assert_equal(rejected_at(text, text.rindex("phaser")), True)
+    assert_equal(rejected_at(text, text.index("phaser")), True)
+    assert_equal(program_is_rejected(text, "phenix.phaser"), False)
+
+
+def test_a_program_is_rejected_if_each_place_that_names_it_is():
+    """program_is_rejected: the text names the program, and rejects
+    it at every place where one of its names starts.  What a reader
+    found it by counts only where the text names it by no name."""
+    from agent.intent_classifier import program_is_rejected
+    for text, program, rejected in (
+            ("skip xtriage", "phenix.xtriage", True),
+            ("refine the model", "phenix.xtriage", False),
+            ("no phaser now; run phaser later", "phenix.phaser", False),
+            ("no phaser now; no phaser later", "phenix.phaser", True),
+            # two names at one place, and one inside the other
+            ("don't run phenix.autosol", "phenix.autosol", True),
+            ("skip molecular replacement", "phenix.phaser", True),
+            # a program with no alias, by its own name
+            ("don't run phenix.model_vs_data", "phenix.model_vs_data",
+             True),
+            # a name found twice by one alias ("fit.*ligand")
+            ("do not fit the ligand; fit the ligand later",
+             "phenix.ligandfit", False)):
+        assert_equal(program_is_rejected(text, program), rejected, text)
+    symmetry = r"(?:find|determine).*symmetry"
+    for text, found_by, rejected in (
+            ("we do not determine the symmetry", (symmetry,), True),
+            ("we determine the symmetry", (symmetry,), False),
+            ("do not find it; determine the symmetry", (symmetry,), False),
+            ("we do not determine the symmetry", (), False)):
+        assert_equal(
+            program_is_rejected(text, "phenix.map_symmetry", found_by),
+            rejected, text)
+    # a name in the text: what the program was found by is not asked
+    # (the pattern starts at "run", which nothing rejects)
+    assert_equal(program_is_rejected(
+        "don't just run phaser", "phenix.phaser", (r"run.*phaser",)), True)
+
+
+def test_a_rejected_program_is_not_the_task_or_the_stop():
+    """A program the text rejects ("skip X", "no X", "without X",
+    "avoid X", "never run X", "don't run X", "do not use X") is not
+    the task, and the agent is not told to stop after it, to start
+    with it, or to stop after one refinement because of it."""
+    for text, program in REJECTIONS:
+        intent, directives = _reading(text)
+        assert_true(intent[0] != TASK and intent[1] is None,
+                    "%s: %r" % (text, (intent,)))
+        stop = directives.get("stop_conditions", {})
+        for key in ("after_program", "start_with_program",
+                    "stop_after_requested", "max_refine_cycles"):
+            assert_true(key not in stop, "%s: %r" % (text, stop))
+    # the four of the design note, whole
+    assert_equal(_reading("don't run autosol"),
+                 ((SOLVE, None, None), {}))
+    assert_equal(_reading("skip molecular replacement"),
+                 ((SOLVE, None, None), {}))
+    assert_equal(_reading("without xtriage"),
+                 ((SOLVE, None, None), {}))
+    assert_equal(_reading("don't run phenix.autosol"),
+                 ((SOLVE, None, None), {}))
+    # a program that has no alias in the classifier's table
+    assert_equal(_reading("run phenix.model_vs_data")[0],
+                 (TASK, "phenix.model_vs_data", None))
+    assert_equal(_reading("don't run phenix.model_vs_data"),
+                 ((SOLVE, None, None), {}))
+    # density modification, which has its own patterns
+    denmod = {"stop_conditions": {
+        "after_program": "phenix.resolve_cryo_em",
+        "skip_validation": True, "stop_after_requested": True}}
+    assert_equal(_reading("run density modification")[1], denmod)
+    assert_equal(_reading("no denmod now; denmod at the end")[1], denmod)
+    for text in ("skip density modification", "without denmod",
+                 "don't run density modification",
+                 "do not improve the map"):
+        assert_equal(_reading(text), ((SOLVE, None, None), {}), text)
+    # ... found by one of these patterns and by no name
+    assert_equal(_reading("improve this map")[1], denmod)
+    assert_equal(_reading("do not improve this map")[1], {})
+    # a preferred program, found by a pattern and by no name
+    assert_equal(_reading("add the ligand")[1]["workflow_preferences"]
+                 ["prefer_programs"], ["phenix.ligandfit"])
+    assert_true("prefer_programs" not in _reading(
+        "do not add the ligand")[1].get("workflow_preferences", {}))
+    assert_equal(_reading("include polder")[1]["workflow_preferences"],
+                 {"prefer_programs": ["phenix.polder"]})
+    assert_equal(_reading("do not include polder"),
+                 ((SOLVE, None, None), {}))
+    assert_equal(
+        _reading("add the ligand, do not include polder")[1]
+        ["workflow_preferences"]["prefer_programs"], ["phenix.ligandfit"])
+    # the skip list is written as before
+    assert_equal(_reading("skip xtriage"), ((SOLVE, None, None), {
+        "workflow_preferences": {"skip_programs": ["phenix.xtriage"]}}))
+    assert_equal(_reading("do not use phaser"), ((SOLVE, None, None), {
+        "workflow_preferences": {"skip_programs": ["phenix.phaser"]}}))
+    assert_equal(
+        _reading("Do not run autobuilding or ligand fitting."),
+        ((SOLVE, None, None), {"workflow_preferences": {
+            "skip_programs": ["phenix.autobuild"]}}))
+
+
+def test_no_other_program_takes_the_place_of_a_rejected_one():
+    """A text that rejects the program it seemed to ask for names no
+    task: the program that would be found next is not taken."""
+    for text, skipped in (("no phaser, refine the model", "phenix.phaser"),
+                          ("never refine, just validate", None)):
+        intent, directives = _reading(text)
+        assert_equal(intent, (SOLVE, None, None), text)
+        assert_true("stop_conditions" not in directives,
+                    "%s: %r" % (text, directives))
+        if skipped:
+            assert_equal(directives, {"workflow_preferences": {
+                "skip_programs": [skipped]}}, text)
+    # ... nor is the stop of a pattern: refine was the task here,
+    # and the pattern "sharpen.*map" is found
+    text = "sharpen the map, no refinement"
+    assert_equal(classify_intent(text)["rejected_task"], "phenix.refine")
+    assert_equal(_reading(text), ((SOLVE, None, None), {
+        "workflow_preferences": {
+            "skip_programs": ["phenix.real_space_refine"]}}))
+    assert_equal(_reading("sharpen the map")[1]["stop_conditions"]
+                 ["after_program"], "phenix.map_sharpening")
+    # the classifier says which program was rejected, and only then
+    assert_equal(classify_intent("don't run autosol")["rejected_task"],
+                 "phenix.autosol")
+    for text in ("sharpen the map", "run phaser without refinement",
+                 "do not skip xtriage", "", None):
+        assert_true("rejected_task" not in classify_intent(text),
+                    repr(text))
+    # what the user says of the validation is kept ("validation" is
+    # a name of the rejected task here)
+    for text in ("skip validation", "solve the structure, skip validation"):
+        assert_equal(_reading(text)[1]["stop_conditions"],
+                     {"skip_validation": True}, text)
+    # ... also where a rejected stop is taken out
+    for text, kept in (
+            ("refine without autobuild and stop, skip validation",
+             {"skip_validation": True}),
+            ("refine without autobuild and stop", {})):
+        assert_equal(_reading(text)[1]["stop_conditions"], dict(
+            kept, start_with_program="phenix.refine"), text)
+
+
+def test_a_rejection_adds_no_stop():
+    """A run that went on before goes on: where the text asks for one
+    step and rejects another, the agent is told to start with the
+    first as before, not to stop after it."""
+    for text, program in (
+            ("run phaser without refinement", "phenix.phaser"),
+            ("run refinement, no autobuild or ligandfit", "phenix.refine"),
+            ("run xtriage; avoid running phaser", "phenix.xtriage")):
+        intent, directives = _reading(text)
+        assert_equal(intent, (TASK, program, None), text)
+        assert_equal(directives["stop_conditions"],
+                     {"start_with_program": program}, text)
+    # ... and a text read as before the rule
+    assert_equal(_reading("refine the model, no autobuild"), (
+        (TASK, "phenix.refine", None), {
+            "stop_conditions": {
+                "after_program": "phenix.refine", "skip_validation": True,
+                "stop_after_requested": True},
+            "workflow_preferences": {
+                "skip_programs": ["phenix.autobuild"]}}))
+
+
+def test_a_stop_asked_for_is_not_after_a_rejected_step():
+    """Where the text itself says to stop: the stop is after its last
+    step as before; if that step is rejected, the stop is after no
+    step (after the step before, it would end a run that went on).
+    Likewise the program to start with: the first step as before, or
+    none if that step is rejected."""
+    stop_after = lambda program: {
+        "after_program": program, "skip_validation": True,
+        "stop_after_requested": True}
+    for text, stop in (
+            ("don't run autosol, just run xtriage",
+             stop_after("phenix.xtriage")),
+            ("avoid xtriage, run phaser, refine and stop",
+             stop_after("phenix.refine")),
+            ("skip xtriage. refine and stop", stop_after("phenix.refine")),
+            ("don't run autobuild; refine and stop",
+             stop_after("phenix.refine")),
+            ("refine without autobuild and stop",
+             {"start_with_program": "phenix.refine"}),
+            ("refine, don't run autobuild, then stop",
+             {"start_with_program": "phenix.refine"}),
+            ("avoid xtriage, refine, don't run autobuild, then stop",
+             None),
+            ("run xtriage and refine without autobuild, then stop",
+             {"start_with_program": "phenix.xtriage"}),
+            # a step that only a keyword of the steps names (autosol)
+            ("run xtriage without experimental phasing and stop",
+             {"start_with_program": "phenix.xtriage"})):
+        assert_equal(_reading(text)[1].get("stop_conditions"), stop, text)
+    # every step rejected
+    assert_equal(_reading("don't run xtriage and stop"), (
+        (SOLVE, None, None),
+        {"workflow_preferences": {"skip_programs": ["phenix.xtriage"]}}))
+    assert_equal(
+        _reading("don't run xtriage, don't run phaser, then stop"),
+        ((SOLVE, None, None), {"workflow_preferences": {
+            "skip_programs": ["phenix.phaser", "phenix.xtriage"]}}))
+    assert_equal(_reading("without xtriage or refinement"),
+                 ((SOLVE, None, None), {}))
+
+
+def test_a_program_rejected_once_and_asked_for_once_is_the_task():
+    """A text that names a program twice, once rejected: the other
+    mention makes it the task, or the step to start with."""
+    assert_equal(_reading("no autobuild first. autobuild later")[0],
+                 (TASK, "phenix.autobuild", None))
+    assert_equal(_reading("no phaser now; run phaser later")[0],
+                 (TASK, "phenix.phaser", None))
+    text = "avoid xtriage first; run xtriage later; refine; autobuild"
+    assert_equal(_reading(text)[1]["stop_conditions"],
+                 {"start_with_program": "phenix.xtriage"})
+    text = "avoid refinement first; run xtriage; refinement last"
+    assert_equal(_reading(text)[1]["stop_conditions"],
+                 {"start_with_program": "phenix.refine"})
+    # ... rejected each time: not the step to start with, and no
+    # other step is put in its place
+    text = "avoid xtriage; refine; autobuild"
+    assert_true("stop_conditions" not in _reading(text)[1])
+
+
+def test_texts_that_are_not_rejections_are_read_as_before():
+    """Controls: the rule looks only at the words right before the
+    program.  These readings are the ones before the rule."""
+    stop_after = lambda program: {"stop_conditions": {
+        "after_program": program, "skip_validation": True,
+        "stop_after_requested": True}}
+    # a denied rejection asks for the program
+    for text in ("do not skip xtriage", "don't skip xtriage",
+                 "never skip xtriage"):
+        assert_equal(_reading(text)[0], (TASK, "phenix.xtriage", None),
+                     text)
+    # words between the rejection and the program: not seen
+    assert_equal(_reading("there is no need to run xtriage"), (
+        (TASK, "phenix.xtriage", None), stop_after("phenix.xtriage")))
+    # the rejection is of something else
+    assert_equal(_reading("run phaser without refinement")[0],
+                 (TASK, "phenix.phaser", None))
+    assert_equal(_reading("run xtriage, no questions"), (
+        (TASK, "phenix.xtriage", None), stop_after("phenix.xtriage")))
+    assert_equal(_reading("refine without hydrogens"), (
+        (TASK, "phenix.refine", None), stop_after("phenix.refine")))
+    # only the first "run" is looked at when it is not a rejection:
+    # the later "run xtriage" of a long text makes no task
+    text = ("run the whole workflow on these data, then run xtriage"
+            " again to check the result for the structure")
+    assert_equal(_reading(text)[0], (SOLVE, None, None))
+
+
+def test_steps_that_reject_a_program_do_not_start_with_it():
+    """In a text of steps, a rejected program is not the program to
+    start with."""
+    text = ("Step 1: do not run xtriage.\n"
+            "Step 2: refine the model against the data.\n"
+            "Step 3: stop.")
+    intent, directives = _reading(text)
+    assert_equal(intent, (TUTORIAL, None, None))
+    stop = directives.get("stop_conditions", {})
+    assert_true(stop.get("start_with_program") != "phenix.xtriage",
+                repr(stop))
+    assert_true(stop.get("after_program") != "phenix.xtriage",
+                repr(stop))
+    assert_equal(directives["workflow_preferences"],
+                 {"skip_programs": ["phenix.xtriage"]})
+    # a program named in two words
+    rest = ("\nStep 2: refine the model against the data."
+            "\nStep 3: run autobuild.")
+    assert_equal(_reading("Step 1: run molecular replacement." + rest)[1],
+                 {"stop_conditions": {"start_with_program": "phenix.phaser"}})
+    assert_equal(
+        _reading("Step 1: avoid molecular replacement." + rest)[1], {})
+
+
+def test_a_tutorial_text_does_not_stop_after_a_rejected_program():
+    """A text read as a tutorial keeps the stop that its patterns
+    give, but not a stop after a program it rejects."""
+    lines = "In this tutorial we look at the data.\n%s\nThe model is m.pdb."
+    stop_after_phaser = {"stop_conditions": {
+        "after_program": "phenix.phaser", "skip_validation": True,
+        "stop_after_requested": True}}
+    assert_equal(_reading(lines % "This is a test with phaser."),
+                 ((TUTORIAL, None, None), stop_after_phaser))
+    assert_equal(_reading(lines % "This is run without phaser."),
+                 ((TUTORIAL, None, None), {}))
+    assert_equal(_reading(lines % "This is run without using phaser."),
+                 ((TUTORIAL, None, None), {}))
+    # named twice, rejected once: still the stop
+    assert_equal(
+        _reading(lines % "This is a test with phaser. Later without phaser."),
+        ((TUTORIAL, None, None), stop_after_phaser))
+    # a pattern that names the program by none of its aliases
+    assert_equal(
+        _reading(lines % "We determine the symmetry.")[1]["stop_conditions"]
+        ["after_program"], "phenix.map_symmetry")
+    assert_equal(_reading(lines % "We do not determine the symmetry."),
+                 ((TUTORIAL, None, None), {}))
+    assert_equal(
+        _reading(lines % "Do not run it twice; determine the symmetry.")
+        [1]["stop_conditions"]["after_program"], "phenix.map_symmetry")
+    # the program of a later pattern does not take the place of a
+    # rejected one (the run went on before, and goes on), also where
+    # that program is no step of the workflow
+    assert_equal(
+        _reading(lines % "We do not run xtriage."
+                         " We determine the symmetry."),
+        ((TUTORIAL, None, None), {"workflow_preferences": {
+            "skip_programs": ["phenix.xtriage"]}}))
+    # two rejected steps are still two steps: no stop, as before
+    assert_equal(
+        _reading(lines % "We determine the symmetry,"
+                         " without xtriage or refinement."),
+        ((TUTORIAL, None, None), {}))
+    assert_equal(
+        _reading(lines % "We check the data without xtriage."
+                         " This is a test with phaser."),
+        ((TUTORIAL, None, None), {}))
+
+
+def test_a_rejected_program_is_no_stop_with_a_language_model():
+    """With a language model (a stand-in here), the classified intent
+    is laid over what the model returns: a rejected program is not
+    made the stop point there, whether or not the model put it on the
+    skip list.  A program asked for still is."""
+    import agent.directive_extractor as de
+    replies = ('{}', '{"workflow_preferences": {"skip_programs":'
+                     ' ["phenix.autosol"]}}')
+    real = de._call_llm
+    read = {}
+    try:
+        for reply in replies:
+            de._call_llm = (
+                lambda prompt, provider, model, log, reply=reply: reply)
+            for text in ("don't run autosol",
+                         "Solve the structure. Do not run autosol.",
+                         "run autosol"):
+                read[(reply, text)] = de.extract_directives(
+                    text, provider="openai", log_func=lambda x: None)
+    finally:
+        de._call_llm = real
+    skip = {"workflow_preferences": {"skip_programs": ["phenix.autosol"]}}
+    assert_equal(read[(replies[0], "don't run autosol")], {})
+    assert_equal(read[(replies[1], "don't run autosol")], skip)
+    assert_equal(
+        read[(replies[1], "Solve the structure. Do not run autosol.")],
+        dict(skip, intent="solve"))
+    for reply in replies:
+        assert_equal(
+            read[(reply, "run autosol")]["stop_conditions"],
+            {"after_program": "phenix.autosol", "skip_validation": True,
+             "stop_after_requested": True})
+
+
+def test_what_a_language_model_returns_for_a_rejected_program_is_struck():
+    """The stop point, the program to start with and a preferred
+    program that the model (a stand-in here) returns are taken out
+    where the text rejects that program, and kept where it asks for
+    it."""
+    import agent.directive_extractor as de
+
+    def stop_after(program):
+        return {"stop_conditions": {
+            "after_program": program, "skip_validation": True,
+            "stop_after_requested": True}}
+
+    def read(text, reply):
+        real = de._call_llm
+        de._call_llm = (
+            lambda prompt, provider, model, log: json.dumps(reply))
+        try:
+            return de.extract_directives(
+                text, provider="openai", log_func=lambda x: None)
+        finally:
+            de._call_llm = real
+
+    for text, reply in (
+            ("Look at the model, then stop. We work %s autobuild here.",
+             stop_after("phenix.autobuild")),
+            ("Look at the model. We work %s autobuild here.",
+             {"stop_conditions": {
+                 "start_with_program": "phenix.autobuild"}}),
+            ("Look at the model. We work %s autobuild here.",
+             {"workflow_preferences": {
+                 "prefer_programs": ["phenix.autobuild"]}})):
+        assert_equal(read(text % "without", reply), {}, text)
+        assert_equal(read(text % "with", reply), reply, text)
+    # what is no program name is left as it is, and nothing is raised
+    for odd in ({"stop_conditions": {"after_program": ["phenix.autobuild"]}},
+                {"stop_conditions": {"start_with_program": {"a": 1}}},
+                {"workflow_preferences": {"prefer_programs": [
+                    ["phenix.autobuild"], 3, None]}}):
+        struck = json.loads(json.dumps(odd))
+        de._strike_rejected_programs(struck, "without autobuild")
+        assert_equal(struck, odd)
+    # ... and a stop that the model puts after another program,
+    # where the text's own task is rejected: before, the stop after
+    # the task took its place; now there is none, whether or not
+    # the text asks for a stop in words
+    reply = stop_after("phenix.map_sharpening")
+    assert_equal(read("sharpen the map, no refinement", reply), {})
+    assert_equal(read("skip phaser, then stop", reply), {})
+    assert_equal(read("sharpen the map", reply),
+                 dict(reply, intent="task"))
+    # ... and no other reading of the intent applies: before, a text
+    # read as a task got no method preference, so it gets none now
+    assert_equal(read("solve by SAD", {})["workflow_preferences"],
+                 {"method_constraint": "sad_phasing"})
+    assert_equal(read("don't run autobuild; solve by SAD", {}),
+                 {"intent": "solve_constrained"})
+    # that the validation is skipped stays where the text asks for
+    # it, as before, also if the model does not say so ("validation"
+    # is a name of the rejected task here)
+    assert_equal(read("skip validation", {}),
+                 {"stop_conditions": {"skip_validation": True}})
+    # A limit, as before: a phrase that only a stop pattern of the
+    # rules path reads names no program here, so that the model's
+    # stop after a program rejected in such a phrase stays
+    text = "We do not determine the symmetry, then stop."
+    reply = stop_after("phenix.map_symmetry")
+    assert_equal(read(text, reply), reply)
+    assert_equal(_reading(text)[1], {})
+    # a stop that the steps of the text give is kept, as before
+    reply = stop_after("phenix.refine")
+    assert_equal(read("skip xtriage. refine and stop", reply), reply)
+    # that the validation is skipped is kept if the text asks for it
+    assert_equal(
+        read("We work without autobuild here, and stop. Skip validation.",
+             stop_after("phenix.autobuild")),
+        {"stop_conditions": {"skip_validation": True}})
+
+
 def test_directives_are_read_without_the_classifier():
     """Where the intent classifier cannot be imported, the directives
     are still read and nothing is raised (as before MR_AS_A_WORD was
@@ -502,7 +1070,9 @@ def test_directives_are_read_without_the_classifier():
                 "test phaser for this structure",
                 "test molecular replacement for this structure",
                 "test MR for this structure",
-                "check the MR solution"))
+                "check the MR solution",
+                "don't run autosol",
+                "Step 1: do not run xtriage.\nStep 2: refine."))
     finally:
         for name in names:
             del sys.modules[name]
@@ -512,7 +1082,13 @@ def test_directives_are_read_without_the_classifier():
         "test molecular replacement for this structure":
             stop_after_phaser,
         "test MR for this structure": {},
-        "check the MR solution": stop_after_phaser})
+        "check the MR solution": stop_after_phaser,
+        # the rule for a rejected program is not there either
+        "don't run autosol": {},
+        "Step 1: do not run xtriage.\nStep 2: refine.": {
+            "stop_conditions": {"start_with_program": "phenix.xtriage"},
+            "workflow_preferences": {
+                "skip_programs": ["phenix.xtriage"]}}})
     # and with it again
     assert_equal(extract_directives_simple("test MR for this structure"),
                  stop_after_phaser)

@@ -2609,7 +2609,14 @@ def test_command_values_keep_windows_paths():
 
 
 # Advice and its rule-based directives before picard was added (see
-# test_rule_based_advice_without_picard_is_read_as_before)
+# test_rule_based_advice_without_picard_is_read_as_before).
+# Twelve values were changed later, with the rule that a rejected
+# program is not the task (intent_classifier.rejected_at): nine texts
+# that reject Phaser lost the skip_validation left over from Phaser
+# having been taken for the task, and three ("Do not use picard or
+# Phaser", "Do not use phenix.phaser", "Do not use
+# phenix.voyager.picard or phenix.phaser") lost their stop after
+# Phaser.
 AS_BEFORE_PICARD = (
   ("Avoid phasertng.picard; use Phaser",
    {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
@@ -2622,15 +2629,15 @@ AS_BEFORE_PICARD = (
   ("Do not use 'picard'",
    {}),
   ("Do not use PhaserTNG",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Do not use phasertng or picard or phaser",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Do not use phenix.voyager.picard or phenix.phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Do not use picard",
    {}),
   ("Do not use picard or Phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Do not use the new picard; fit ATP",
    {'workflow_preferences': {'model_is_placed': True}}),
   ("Don't use `picard` for MR",
@@ -2664,19 +2671,19 @@ AS_BEFORE_PICARD = (
   ("Run picard, then stop",
    {}),
   ("Skip Phaser; skip picard",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip Voyager",
    {}),
   ("Skip phaser_voyager",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip phaser_voyager/model.pdb",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip phasertng.mtz",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip phasertng.picard",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip phasertng.picard.pdb",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip phenix.voyager.picard and phenix.phaser",
    {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Solve by MR with Voyager and build the model",
@@ -2694,7 +2701,7 @@ AS_BEFORE_PICARD = (
   ("avoid \"picard\"",
    {}),
   ("avoid phaser-voyager",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("avoid the picard",
    {}),
   ("avoid voyager.sdf",
@@ -2756,7 +2763,7 @@ AS_BEFORE_PICARD = (
   ("Do not skip picard",
    {}),
   ("Do not use phenix.phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Don\u2019t use picard",
    {}),
   ("Fit ATP into the picard solution",

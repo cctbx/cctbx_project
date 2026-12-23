@@ -8141,6 +8141,41 @@ the method constraints and by the tutorial patterns of
 `extract_directives_simple`). Nor are they in a longer word ("the nmr
 solution").
 
+A program that the text rejects is not what the user asked for. A
+program is rejected where a rejecting word stands right before its
+name ("skip xtriage", "no autobuild", "without phaser", "avoid",
+"never run", "don't run", "do not use"; also before its full name,
+"don't run phenix.autosol"), alone or in a list joined by "or" ("do
+not run MR or autobuilding"), at every place where the text names it.
+A denied rejection ("do not skip xtriage") is not one, and a program
+that is also named outside a rejection is read as before. The rule is
+`rejected_at` and `program_is_rejected` in `intent_classifier.py`.
+
+The directives are worked out as they were before rejections were
+read, and the rule is then applied at the end, by one function.
+`classify_intent` reads a text whose task is a rejected program once
+more as a text that names no task, and says which program was rejected
+(`rejected_task`); that second reading is the intent the directives
+carry. For such a text the stop is first put after the rejected task,
+as it always was (`_stop_after_rejected_task`), so that it takes the
+place of any other stop and the steps that follow run unchanged.
+`_strike_rejected_programs` in `directive_extractor.py`, called at the
+end of both the rules-only and the language-model path, then takes out
+of the directives what names a rejected program: the stop point with
+the flags that came with it (`skip_validation` stays if the text
+itself asks to skip the validation), the program to start with, and
+preferred programs. Nothing is put in their place ("refine without
+autobuild and stop" gets no stop after autobuild, and none after refine
+either), so the directives are those of before, less what names a
+rejected program: no run stops where it did not stop before. A limit:
+the phrases that only the stop patterns of the rules-only path read
+("determine the symmetry", "improve the map") name a program in that
+path only; with a language model a program is named by its names and
+by the keywords of the steps, and a stop that the model puts after a
+program rejected in such a phrase stays, as before. What goes
+on the skip list (`skip_programs`) is a separate list of patterns in
+`extract_directives_simple` and is not changed by this rule.
+
 ### Multi-Array MTZ Handling
 
 When an MTZ file contains both merged (Iobs) and anomalous (I(+)/I(-))

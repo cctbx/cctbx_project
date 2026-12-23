@@ -52,6 +52,110 @@ NOT_IN_A_FILE_NAME = r"(?!\S*\.\w)"
 MR_AS_A_WORD = r"\bMR\b" + NOT_IN_A_FILE_NAME
 
 # ================================================================
+# A rejected program
+# ================================================================
+
+# What the text names is rejected where a rejecting word stands
+# right before it: "skip xtriage", "no autobuild", "without phaser", "avoid
+# the refinement", "never run autosol", "don't run autosol", "do not
+# use phaser", "skip running xtriage".  Other words between the two
+# ("no need to run xtriage") are not seen.
+_REJECTING_WORD = re.compile(
+    r"\b(?:skip|no|without|avoid|never)\b"
+    r"|\bdon['\u2019]?t\b|\bdo\s+not\b")
+_REJECTION = (
+    r"(?:" + _REJECTING_WORD.pattern + r")\s+"
+    r"(?:(?:just\s+|only\s+)?"
+    r"(?:run(?:ning)?|us(?:e|ing)|do(?:ing)?|try(?:ing)?"
+    r"|check(?:ing)?(?:\s+for)?|calculat(?:e|ing)|analyz(?:e|ing)"
+    r"|comput(?:e|ing)|generat(?:e|ing)|perform(?:ing)?"
+    r"|includ(?:e|ing)|attempt(?:ing)?)"
+    r"\s+)?"
+    r"(?:the\s+|a\s+|any\s+)?")
+_REJECTED_BEFORE = re.compile(_REJECTION)
+# One thing of a list of rejected things (up to three words), and
+# such a list up to the place where its next thing is named:
+# "do not run MR or " (autobuilding), "no phaser, " (autobuild or
+# ligandfit).  "or" is never a word of a thing, so that a list can
+# be divided in one way only (the time to read it then grows with
+# its length, not with the number of ways).  A period stands only
+# inside a word ("phenix.refine"): a list ends with its sentence.
+_LISTED_WORD = r"(?!(?:or|nor)\b)[\w\-]+(?:\.[\w\-]+)*"
+_LISTED = _LISTED_WORD + r"(?:\s+" + _LISTED_WORD + r"){0,2}"
+_REJECTED_LIST_BEFORE = re.compile(
+    _REJECTION
+    + r"(?:" + _LISTED
+    + r"\s*(?:,\s*(?:(?:or|nor)\s+)?|\s(?:or|nor)\s+)(?:the\s+)?)+")
+# A list is taken for one only if "or" or "nor" joins it: right
+# before the thing named, or after it ("no phaser, refine the model"
+# is no list).  The word after "or" is asked for, so that "or" is
+# not seen in a word cut off where the reading ends.
+_OR_BEFORE = re.compile(r"\b(?:or|nor)\s+(?:the\s+)?$")
+_OR_AFTER = re.compile(
+    _LISTED + r"\s*(?:,\s*" + _LISTED + r"\s*)*,?\s*\b(?:or|nor)\s+\w")
+# ... unless the rejecting word is itself denied: "do not skip
+# xtriage"
+_DENIED_BEFORE = re.compile(
+    r"(?:\bdon['\u2019]?t|\bnot|\bnever)\s+$")
+# How far back from the name a rejecting word is looked for, and
+# how far after it the "or" of a list (characters; a list of
+# rejected things is shorter)
+_REJECTION_LOOK_BACK = 200
+# "phenix." and what else stands before a name in its full form
+# ("phenix.voyager." before "picard")
+_FULL_NAME_BEFORE = re.compile(r"\bphenix\.(?:[\w\-]+\.)*$")
+
+
+def rejected_at(advice_lower, position):
+    """Say whether what is named at this position of the lower-case
+    text is rejected by the words right before it, alone or as one
+    of a list joined by "or".  The last rejecting word that reaches
+    the name decides.  A name in its full form ("phenix.autosol")
+    is taken from where that form starts."""
+    # Only the text right before the name (twice the look back, so
+    # that a word at its start is seen whole) and right after it
+    # is read: the time does not grow with the length of the text.
+    first = max(0, position - 2 * _REJECTION_LOOK_BACK)
+    before = advice_lower[first:position]
+    full = _FULL_NAME_BEFORE.search(before)
+    if full:
+        position = first + full.start()
+        before = before[:full.start()]
+    words = list(_REJECTING_WORD.finditer(
+        before, max(0, len(before) - _REJECTION_LOOK_BACK)))
+    for word in reversed(words):
+        start = word.start()
+        if not _REJECTED_BEFORE.fullmatch(before, start) and not (
+                _REJECTED_LIST_BEFORE.fullmatch(before, start)
+                and (_OR_BEFORE.search(before)
+                     or _OR_AFTER.match(
+                         advice_lower, position,
+                         position + _REJECTION_LOOK_BACK))):
+            continue
+        return not _DENIED_BEFORE.search(before[:start])
+    return False
+
+
+def program_is_rejected(advice_lower, program, found_by=()):
+    """Say whether the lower-case text names this program and
+    rejects it each time it names it.  It names it by one of its
+    aliases or by its own name; where it names it by none of
+    these, by one of found_by (regular expressions: what a reader
+    of the text found the program by, such as "determine the
+    symmetry" for map symmetry).  Every place where a name starts
+    counts."""
+    def places(names):
+        return set(
+            m.start() for name in names
+            for m in re.finditer(
+                "(?=(?:%s))" % name, advice_lower, re.IGNORECASE))
+    mentions = places(tuple(_PROGRAM_ALIASES.get(program, ())) + (
+        re.escape(program.lower()),)) or places(found_by)
+    return bool(mentions) and all(
+        rejected_at(advice_lower, position) for position in mentions)
+
+
+# ================================================================
 # Program name patterns (for task detection)
 # ================================================================
 
@@ -259,9 +363,25 @@ def classify_intent(user_advice):
             method_constraint: str or None — for
                 solve_constrained, the method to use.
             reason: str — human-readable explanation.
+            rejected_task: str — only where the text seemed to
+                ask for one program and rejects it ("don't run
+                autosol"): that program.  The other keys then
+                say how the text is read without it.
 
     Never raises.
     """
+    result = _classify(user_advice, _detect_task)
+    task = result["task_program"]
+    if (result["intent"] == TASK and task
+            and program_is_rejected(user_advice.lower(), task)):
+        result = _classify(user_advice, lambda advice_lower: None)
+        result["rejected_task"] = task
+    return result
+
+
+def _classify(user_advice, find_task):
+    """classify_intent, given the function that finds the task
+    program in the lower-case text."""
     # --- No advice → solve ---
     if not user_advice:
         return _result(
@@ -327,7 +447,7 @@ def classify_intent(user_advice):
             "(%d steps)" % step_count)
 
     # --- 1. Check for single-program task (highest priority) ---
-    task_prog = _detect_task(advice_lower)
+    task_prog = find_task(advice_lower)
     if task_prog:
         # Before declaring this a single-step task, check for
         # pipeline indicators.  "Sharpen the map, then build a

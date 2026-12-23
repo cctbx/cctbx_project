@@ -860,6 +860,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # "Stop Condition: None" correctly.
         _has_explicit_stop = _is_stop_after_requested(user_advice)
 
+        if _stop_after_rejected_task(directives, intent_result):
+            # no other reading of the intent applies
+            _intent = None
+
         if _intent == "task":
             _task_prog = (
                 directives.get("intent", {})
@@ -953,6 +957,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _apply_workflow_intent_fallback(
             directives, user_advice.lower(),
             original_files=original_files)
+        _strike_rejected_programs(directives, user_advice.lower())
 
         return directives
 
@@ -4676,6 +4681,94 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _program_is_rejected(advice_lower, program, found_by=()):
+    """The intent classifier's program_is_rejected; False without
+    the classifier (the text is then read as before)."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier \
+                import program_is_rejected
+        except ImportError:
+            from agent.intent_classifier import program_is_rejected
+        return program_is_rejected(advice_lower, program, found_by)
+    except Exception:
+        return False
+
+
+# "skip validation", "don't validate", "no validation": the text
+# itself asks that the validation is skipped
+_ASKS_TO_SKIP_VALIDATION = re.compile(r"(?:skip|no|don'?t)\s+validat")
+
+
+def _stop_after_rejected_task(directives, intent_result):
+    """Where the text seemed to ask for one program and rejects it
+    ("sharpen the map, no refinement"), put the stop after that
+    program, where it was put before rejections were read, and
+    return True.  It takes the place of any other stop (a
+    pattern's, a language model's), as it did.
+    _strike_rejected_programs then takes this stop out: the
+    directives are those of before, less what names a rejected
+    program."""
+    task = (intent_result or {}).get("rejected_task")
+    if not task:
+        return False
+    directives.setdefault("stop_conditions", {}).update(
+        after_program=task, skip_validation=True,
+        stop_after_requested=True)
+    return True
+
+
+def _strike_rejected_programs(directives, advice_lower, found_by=None):
+    """Take out of the directives what names a program that the
+    text rejects: the stop point ("refine without autobuild and
+    stop": no stop after autobuild) with what came with it, the
+    program to start with and the preferred programs.  Nothing is
+    put in their place, so a run stops nowhere that it did not
+    stop before.
+
+    The text is read first as it always was; this is the one place
+    where a rejection takes effect on the directives.  A program is
+    named in the text by its names in the intent classifier or, if
+    by none of them, by what this module found it by: the keywords
+    of the _ACTION_TABLE entries that give it, and the patterns in
+    found_by (program -> the stop patterns that found it)."""
+    def rejected(program):
+        if not isinstance(program, str):
+            # not a program name (from a language model)
+            return False
+        names = list((found_by or {}).get(program, ()))
+        for info in _ACTION_TABLE.values():
+            if program in (info.get("xray"), info.get("cryoem")):
+                names.extend(
+                    re.escape(keyword) for keyword in info["keywords"])
+        return _program_is_rejected(advice_lower, program, names)
+
+    sc = directives.get("stop_conditions") or {}
+    struck = []
+    if sc.get("after_program") and rejected(sc["after_program"]):
+        # the stop point and the two flags that came with it (to
+        # skip the validation: unless the text itself asks for that)
+        struck = ["after_program", "stop_after_requested"]
+        if not _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+            struck.append("skip_validation")
+    if (sc.get("start_with_program")
+            and rejected(sc["start_with_program"])):
+        struck.append("start_with_program")
+    for key in struck:
+        sc.pop(key, None)
+    if struck and not sc:
+        del directives["stop_conditions"]
+    preferences = directives.get("workflow_preferences") or {}
+    preferred = preferences.get("prefer_programs")
+    if preferred and any(rejected(p) for p in preferred):
+        preferences["prefer_programs"] = [
+            p for p in preferred if not rejected(p)]
+        if not preferences["prefer_programs"]:
+            del preferences["prefer_programs"]
+            if not preferences:
+                del directives["workflow_preferences"]
+
+
 def _apply_workflow_intent_fallback(directives, advice_lower,
                                     original_files=None):
     """Apply deterministic workflow intent patterns to directives.
@@ -5125,7 +5218,7 @@ def extract_directives_simple(
                 directives["stop_conditions"]["max_refine_cycles"] = 1
 
         # "skip validation" or "don't validate" or "no validation"
-        if re.search(r"(?:skip|no|don'?t)\s+validat", advice_lower):
+        if _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
             directives["stop_conditions"]["skip_validation"] = True
 
         # Clean up empty stop_conditions
@@ -5241,10 +5334,15 @@ def extract_directives_simple(
             and intent_result.get("intent")
             == "tutorial"))
 
+    # program -> the patterns below that found it (for
+    # _strike_rejected_programs)
+    _found_by = {}
+
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
             if re.search(pattern, advice_lower,
                          re.IGNORECASE):
+                _found_by.setdefault(program, []).append(pattern)
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 if "after_program" not in directives.get(
@@ -5287,6 +5385,9 @@ def extract_directives_simple(
                 # classifier may override.
                 directives["stop_conditions"]["stop_after_requested"] = True
                 directives["stop_conditions"]["_set_by_pattern"] = True
+                _found_by.setdefault(
+                    directives["stop_conditions"]["after_program"],
+                    []).append(pattern)
                 break
 
     # ── Intent-driven stop behavior (v115) ──────────────────────
@@ -5294,6 +5395,10 @@ def extract_directives_simple(
     # Runs AFTER all pattern extraction so it can override.
     _intent = (
         directives.get("intent") or {}).get("intent")
+
+    if _stop_after_rejected_task(directives, intent_result):
+        # no other reading of the intent applies
+        _intent = None
 
     if _intent == "task":
         # Task: single program, stop after.
@@ -5352,6 +5457,7 @@ def extract_directives_simple(
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
     _apply_workflow_intent_fallback(directives, advice_lower)
+    _strike_rejected_programs(directives, advice_lower, _found_by)
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)
