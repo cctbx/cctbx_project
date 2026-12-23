@@ -2809,7 +2809,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_error_analyzer.py` | 55 | Error recovery system |
-| `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
+| `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
 | `tst_file_categorization.py` | 49 | File type detection (including denmod_mtz) |
@@ -2837,7 +2837,6 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
-| `tst_docs_tools.py` | 8 | Documentation generation |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_template.py` | 5 | Template builder |
@@ -2846,7 +2845,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_utils.py` | 2 | Assert helpers |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
 | `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
-| `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
+| `tst_hardcoded_cleanup.py` | 36 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**
 

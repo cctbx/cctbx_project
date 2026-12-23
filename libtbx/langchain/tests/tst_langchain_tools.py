@@ -2,11 +2,11 @@
 Comprehensive unit tests for the libtbx.langchain modules.
 
 Tests cover:
-- Core module (LLM setup, types)
+- Core module (LLM setup)
 - Analysis module (summarization, state extraction)
 - RAG module (document loading, retrieval)
-- Knowledge module (programs, prompts)
-- Agent module (memory, planning)
+- Knowledge module (prompts)
+- Agent module (planning)
 - Utils module (text processing)
 
 Requires: libtbx (PHENIX environment) + langchain_core
@@ -110,30 +110,6 @@ class TestCoreModule(unittest.TestCase):
         """Test that core module imports work."""
         from libtbx.langchain.core.llm import get_llm_and_embeddings
         self.assertIsNotNone(get_llm_and_embeddings)
-
-    def test_types_agent_plan(self):
-        """Test AgentPlan dataclass."""
-        from libtbx.langchain.core.types import AgentPlan
-        plan = AgentPlan(
-            program="phenix.refine",
-            strategy="Run refinement",
-            commands=["phenix.refine model.pdb data.mtz"],
-            reasoning="Model needs refinement"
-        )
-        self.assertEqual(plan.program, "phenix.refine")
-        self.assertEqual(len(plan.commands), 1)
-
-    def test_types_validation_result(self):
-        """Test ValidationResult dataclass."""
-        from libtbx.langchain.core.types import ValidationResult
-        result = ValidationResult(
-            is_valid=False,
-            error_message="Invalid parameter",
-            original_command="phenix.refine bad_param=True",
-            fixed_command="phenix.refine good_param=True"
-        )
-        self.assertFalse(result.is_valid)
-        self.assertIn("Invalid", result.error_message)
 
 
 @_skip_if_deps_missing
@@ -254,20 +230,8 @@ class TestKnowledgeModule(unittest.TestCase):
 
     def test_imports(self):
         """Test that knowledge module imports work."""
-        from libtbx.langchain.knowledge.phenix_programs import get_phenix_program_list
         from libtbx.langchain.knowledge.prompts import get_strategic_planning_prompt
-        self.assertIsNotNone(get_phenix_program_list)
         self.assertIsNotNone(get_strategic_planning_prompt)
-
-    def test_get_phenix_program_list(self):
-        """Test that program list contains expected programs."""
-        from libtbx.langchain.knowledge.phenix_programs import get_phenix_program_list
-        programs = get_phenix_program_list()
-        self.assertIsInstance(programs, list)
-        self.assertGreater(len(programs), 0)
-        # All should start with phenix.
-        for prog in programs:
-            self.assertTrue(prog.startswith('phenix.'))
 
     def test_get_strategic_planning_prompt(self):
         """Test strategic planning prompt content."""
@@ -304,45 +268,7 @@ class TestAgentModule(unittest.TestCase):
     def test_imports(self):
         """Test that agent module imports work."""
         from libtbx.langchain.agent.planner import extract_output_files
-        from libtbx.langchain.agent.memory import load_learned_memory
         self.assertIsNotNone(extract_output_files)
-        self.assertIsNotNone(load_learned_memory)
-
-    def test_get_memory_file_path(self):
-        """Test memory file path generation."""
-        from libtbx.langchain.agent.memory import get_memory_file_path
-        path = get_memory_file_path("./test_db")
-        self.assertIn("phenix_learned_memory.json", path)
-
-    def test_load_save_learned_memory(self):
-        """Test loading and saving learned memory."""
-        from libtbx.langchain.agent.memory import load_learned_memory, save_learned_memory
-
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
-            temp_path = f.name
-
-        try:
-            # Test saving
-            test_memory = {"phenix.refine": ["Use full PHIL paths"]}
-            save_learned_memory(test_memory, temp_path)
-
-            # Test loading
-            loaded = load_learned_memory(temp_path)
-            self.assertEqual(loaded, test_memory)
-        finally:
-            os.unlink(temp_path)
-
-    def test_load_nonexistent_memory(self):
-        """Test loading memory from nonexistent file returns empty dict."""
-        from libtbx.langchain.agent.memory import load_learned_memory
-        result = load_learned_memory("/nonexistent/path/memory.json")
-        self.assertEqual(result, {})
-
-    def test_get_run_history_empty_dir(self):
-        """Test get_run_history with nonexistent directory."""
-        from libtbx.langchain.agent.memory import get_run_history
-        result = get_run_history("/nonexistent/directory")
-        self.assertEqual(result, [])
 
     def test_extract_output_files(self):
         """Test extracting output files from summary."""
