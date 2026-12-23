@@ -183,7 +183,9 @@ def test_picard_command():
                              "blip.pdb beta.seq blip.seq"), cmd)
   assert_in("phasertng.threads.number=8", cmd)
   # picard must not refine atoms against a test set it picks itself
-  assert_in("phasertng.macxref.macrocycle=off", cmd)
+  # (in the form the picard before and after the Voyager changes takes)
+  assert_in("phasertng.macxref.protocol=off", cmd)
+  assert_not_in("macrocycle", cmd)
   # Phaser is unchanged: first model only
   cmd = r.build_command(PHASER, {"data_mtz": "data.mtz",
                                  "model": ["beta.pdb", "blip.pdb"]}, {})
@@ -1493,6 +1495,34 @@ def test_picard_log_metrics():
   assert_equal(m.get("picard_r_factor"), 41.83)
   assert_equal(m.get("space_group"), "P3221")
   assert_not_in("llg", m)
+  # the picard after the Voyager changes prints no "Best Solution:"
+  # line: the three come from the client's summary line, which wins
+  # when both are there, unless it has "?" for a value
+  later = ("    Exit Code: 0\nPICARD SELECTED SOLUTION: status=solved "
+           "zscore=33.52 packs=? complete=? poses=2 llg=1225.00 "
+           "rfactor=28.95 space_group=P3221 model=picard_1.1.pdb\n")
+  m = extract_metrics_for_program(later, PICARD)
+  assert_equal((m.get("tfz"), m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (33.52, 1225.0, 28.95, "P3221"))
+  both = _PICARD_LOG + (
+    "PICARD SELECTED SOLUTION: status=solved zscore=31.29 poses=2 "
+    "llg=-1840.31 rfactor=? space_group=? model=picard_1.1.pdb\n")
+  m = extract_metrics_for_program(both, PICARD)
+  assert_equal((m.get("tfz"), m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (31.29, -1840.31, 41.83, "P3221"))
+  assert_not_in("llg", m)
+  # a summary line's own values overrule the log line's
+  m = extract_metrics_for_program(_PICARD_LOG + later, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor")),
+               (1225.0, 28.95))
+  # only the last summary line is read: what it lacks is not taken from
+  # the summary line of a run before it
+  last = later.replace("llg=1225.00 rfactor=28.95 space_group=P3221",
+                       "llg=? rfactor=? space_group=P3121")
+  assert_equal(last.count("?"), 4)
+  m = extract_metrics_for_program(later + last, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (None, None, "P3121"))
   # a picard with no selected solution reports no tfz
   m = extract_metrics_for_program("LOOP INFO tfz=3.2 llg=40\n", PICARD)
   assert_not_in("tfz", m)
@@ -3174,7 +3204,10 @@ def test_picard_tfz_of_the_last_selected_solution():
   for last_value, first_value in (
       ("zscore=12.50", "zscore=1.50"), ("LLG = 612", "LLG = -20"),
       ("R-factor = 41.83/", "R-factor = 60.00/"),
-      ("sg = P3221", "sg = P3121")):
+      ("sg = P3221", "sg = P3121"),
+      # (the client's summary line has the space group too and, as the
+      # later line, is the one read)
+      ("space_group=P3221", "space_group=P3121")):
     assert_equal(first.count(last_value), 1, last_value)
     first = first.replace(last_value, first_value)
   log = first + _PICARD_LOG
