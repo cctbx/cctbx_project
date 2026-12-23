@@ -191,7 +191,9 @@ def _contents_and_ligand_conformers(hierarchy):
   residues, ligands (a conformer of >3 atoms, one at
   least as HETATM; conformers as conformer.residues()
   of the hierarchy has them), waters,
-  and common ions. Uses the atom.hetero flag as the
+  and common ions (an atom group of at most two atoms
+  with an ion's name, unless that name is a ligand's in
+  its residue group). Uses the atom.hetero flag as the
   primary discriminator for ligand detection.
 
   Returns (contents, ligand_conformers).  contents is a
@@ -199,7 +201,9 @@ def _contents_and_ligand_conformers(hierarchy):
     chains: list of chain IDs
     residue_count: int (protein + nucleic acid)
     ligands: list of {name, chain, resid, n_atoms}
-      (n_atoms: those of its largest such conformer)
+      (one entry per name, chain and resid; n_atoms:
+      those of the largest such conformer among all that
+      share the entry, in any model)
     waters: int
     ions: list of {name, chain, resid}
     has_hetatm: bool
@@ -230,9 +234,10 @@ def _contents_and_ligand_conformers(hierarchy):
     "A", "T", "G", "C", "U",
   ])
 
-  # Track ligand (name, chain, resid) to avoid dupes
-  # from alt confs
-  seen_ligands = set()
+  # The entry of each ligand by (name, chain, resid):
+  # alternate conformers, models and segments of a chain
+  # share one
+  seen_ligands = {}
 
   for chain_obj in hierarchy.chains():
     cid = chain_obj.id.strip()
@@ -260,7 +265,8 @@ def _contents_and_ligand_conformers(hierarchy):
 
         if resname in _WATER:
           water_count += 1
-        elif resname in _IONS and n_atoms <= 2:
+        elif (resname in _IONS and n_atoms <= 2
+              and resname not in n_ligand):
           ions.append({
             "name": resname,
             "chain": cid,
@@ -272,14 +278,18 @@ def _contents_and_ligand_conformers(hierarchy):
           # Non-standard, multi-atom -> ligand candidate
           ligand_conformers.update(n_ligand.get(resname, ()))
           key = (resname, cid, resid)
-          if resname in n_ligand and key not in seen_ligands:
-            seen_ligands.add(key)
-            ligands.append({
-              "name": resname,
-              "chain": cid,
-              "resid": resid,
-              "n_atoms": max(n_ligand[resname].values()),
-            })
+          if resname in n_ligand:
+            n_largest = max(n_ligand[resname].values())
+            if key not in seen_ligands:
+              seen_ligands[key] = {
+                "name": resname,
+                "chain": cid,
+                "resid": resid,
+                "n_atoms": n_largest,
+              }
+              ligands.append(seen_ligands[key])
+            elif n_largest > seen_ligands[key]["n_atoms"]:
+              seen_ligands[key]["n_atoms"] = n_largest
         else:
           # Small non-standard (<=3 atoms in a conformer,
           # not ion)

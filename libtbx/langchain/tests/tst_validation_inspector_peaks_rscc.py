@@ -403,6 +403,10 @@ def run_all_tests():
       test_nucleotide_is_no_ligand)
     test("RSCC lists the ligands of the model summary",
       test_rscc_lists_the_ligands_of_the_model_summary)
+    test("an ion's name with a ligand-sized conformer is a ligand",
+      test_ion_name_with_a_ligand_sized_conformer_is_a_ligand)
+    test("a ligand's size is that of its largest conformer anywhere",
+      test_ligand_size_is_that_of_its_largest_conformer_anywhere)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -1368,6 +1372,127 @@ def test_rscc_lists_the_ligands_of_the_model_summary():
   assert in_place > 0.9 and moved_out < in_place - 0.3, copies
   lowest = result["ligand_rscc"][0]["rscc"]
   assert abs(lowest - moved_out) < 0.001, (lowest, copies)
+
+
+def test_ion_name_with_a_ligand_sized_conformer_is_a_ligand():
+  """A residue with a metal ion's name (CO here) is listed as ions,
+  one entry per atom group of at most two atoms, unless it is a ligand
+  by the one rule: a conformer of more than three atoms, one at least
+  in a HETATM record.  Then it is a ligand in the model summary and in
+  the RSCC list, whether its atoms are split into alternate conformers
+  or not."""
+  whole = _ligand_text(RING_CENTER)
+  ring = ("BNZ", "L", 201)
+  cobalt = ("CO", "L", 301)
+
+  def lists(shared, split, hetatm=True):
+    """The summary's ligands (with size) and ions, and the RSCC list,
+    with a residue CO of shared atoms and split more in each of the
+    conformers A and B."""
+    lines = [line[:17] + " CO" + line[20:] for line in _split_ring_lines(
+      NUCLEOTIDE_CENTER, shared, split, resseq=301, hetatm=hetatm)]
+    model = _model(whole.replace("END\n", "\n".join(lines) + "\nEND\n"))
+    sizes = sorted(set(
+      len(residue.atoms())
+      for rg in model.get_hierarchy().residue_groups()
+      if rg.atom_groups()[0].resname.strip() == "CO"
+      for conformer in rg.conformers()
+      for residue in conformer.residues()))
+    contents = vi._inspect_model(model)
+    mtz = _write_ligand_mtz(model, with_map_coefficients=True)
+    result = _silent(vi._validate_data_model_inner, model, mtz, mtz)
+    return (
+      sizes,
+      [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+       for d in contents["ligands"]],
+      [(d["name"], d["chain"], d["resid"]) for d in contents["ions"]],
+      [(e["name"], e["chain"], e["resid"]) for e in result["ligand_rscc"]])
+
+  # Two atoms and two more in each of A and B: three atom groups of
+  # two atoms, conformers of four.  A ligand in both lists, no ion
+  sizes, ligands, ions, rscc = lists(2, 2)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,), cobalt + (4,)], ligands
+  assert ions == [], ions
+  assert rscc == [ring, cobalt], rscc
+  # The same four atoms in one conformer: a ligand in both lists
+  sizes, ligands, ions, rscc = lists(4, 0)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,), cobalt + (4,)], ligands
+  assert ions == [] and rscc == [ring, cobalt], (ions, rscc)
+  # Conformers of two atoms, and of three: ions, one entry per atom
+  # group, and no ligand
+  for shared, split, size in ((1, 1, 2), (1, 2, 3)):
+    sizes, ligands, ions, rscc = lists(shared, split)
+    assert sizes == [size], (shared, split, sizes)
+    assert ligands == [ring + (6,)], (shared, split, ligands)
+    assert ions == [cobalt] * 3, (shared, split, ions)
+    assert rscc == [ring], (shared, split, rscc)
+  # One atom group of three atoms: neither an ion nor a ligand
+  sizes, ligands, ions, rscc = lists(3, 0)
+  assert sizes == [3], sizes
+  assert ligands == [ring + (6,)] and ions == [], (ligands, ions)
+  assert rscc == [ring], rscc
+  # Conformers of four atoms in ATOM records are no ligand's: ions
+  sizes, ligands, ions, rscc = lists(2, 2, hetatm=False)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,)], ligands
+  assert ions == [cobalt] * 3, ions
+  assert rscc == [ring], rscc
+
+
+def test_ligand_size_is_that_of_its_largest_conformer_anywhere():
+  """n_atoms of a ligand of the model summary is the size of its
+  largest ligand conformer among all that share its entry (name,
+  chain, number): in whichever model, segment of the chain or
+  insertion code that conformer is, and in whichever order."""
+  whole = _ligand_text(RING_CENTER)
+  ring = _ring_lines(RING_CENTER)
+  body = "\n".join(
+    line for line in whole.splitlines()
+    if not line.startswith(("CRYST1", "END")))
+
+  def with_ring(n_atoms):
+    return body.replace("\n".join(ring), "\n".join(ring[:n_atoms]))
+
+  def ligands(pdb_text, n_models=1):
+    model = _model(pdb_text)
+    assert len(model.get_hierarchy().models()) == n_models
+    return [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+            for d in vi._inspect_model(model)["ligands"]]
+
+  # Models that hold the ligand at different sizes
+  for sizes in ((4, 6), (6, 4), (4, 6, 5), (5, 4), (6, 6)):
+    lines = [CRYST1_P1]
+    for i, n_atoms in enumerate(sizes):
+      lines.extend(
+        ["MODEL     %4d" % (i + 1), with_ring(n_atoms), "ENDMDL"])
+    found = ligands("\n".join(lines) + "\nEND\n", n_models=len(sizes))
+    assert found == [("BNZ", "L", 201, max(sizes))], (sizes, found)
+  # A model in which it is no ligand (three atoms) does not count
+  lines = [CRYST1_P1, "MODEL        1", with_ring(3), "ENDMDL",
+           "MODEL        2", with_ring(5), "ENDMDL"]
+  found = ligands("\n".join(lines) + "\nEND\n", n_models=2)
+  assert found == [("BNZ", "L", 201, 5)], found
+  # One model.  A second ligand with the same name, chain and number
+  # shares the entry: in a second segment of chain L (after chain M),
+  # or with an insertion code
+  zinc = ("HETATM  300 ZN    ZN M 301      10.000  15.000  14.000"
+          "  1.00 20.00          ZN")
+  for first, second in ((4, 6), (6, 4)):
+    one = CRYST1_P1 + "\n" + with_ring(first) + "\n"
+    other = _ring_lines(NUCLEOTIDE_CENTER)[:second]
+    found = ligands(one + "\n".join(["TER", zinc, "TER"] + other)
+                    + "\nEND\n")
+    assert found == [("BNZ", "L", 201, 6)], (first, second, found)
+    found = ligands(one + "\n".join(
+      line[:26] + "A" + line[27:] for line in other) + "\nEND\n")
+    assert found == [("BNZ", "L", 201, 6)], (first, second, found)
+  # Another ligand keeps its own size
+  found = ligands(CRYST1_P1 + "\n" + with_ring(6) + "\n" + "\n".join(
+    _split_ring_lines(NUCLEOTIDE_CENTER, 4, 0, resseq=202))
+    + "\nEND\n")
+  assert found == [("BNZ", "L", 201, 6), ("BNZ", "L", 202, 4)], found
 
 
 def test_results_reach_report_and_structure_model():
