@@ -238,11 +238,18 @@ def exercise_side_chains():
   assert side_chain_state("TYR", set(), bonded=["OH"]) is None
   assert side_chain_state("TYR", {"HH"}, bonded=["OH"]) == (
     "Tyr HH with its O bonded", True, False)
+  # a ring N at a metal has no H: the other N's is usual
+  assert side_chain_state("HIS", {"HD1"}, metal=["NE2"]) == (
+    "His HD1", False, True)
+  assert side_chain_state("HIS", set(), metal=["NE2"]) == (
+    "His, no HD1 or HE2", True, False)
+  for on, n in (("HE2", "NE2"), ("HD1", "ND1")):
+    for h in ({on}, {"HD1", "HE2"}):
+      assert side_chain_state("HIS", h, metal=[n]) == (
+        "His %s with its N at a metal" % on, True, False)
   # both ring N at metals (an imidazolate)
-  assert side_chain_state("HIS", set(), metal=True) == (
+  assert side_chain_state("HIS", set(), metal=["ND1", "NE2"]) == (
     "His between two metals, no ring H", False, True)
-  assert side_chain_state("HIS", {"HE2"}, metal=True) == (
-    "His HE2", False, True)
   assert side_chain_state("SER", set()) is None
   # a Cys by what its sulphur does
   assert side_chain_state("CYS", {"HG"}) is None
@@ -250,9 +257,9 @@ def exercise_side_chains():
   assert side_chain_state("CYS", set(), bonded=["SG"]) is None
   assert side_chain_state("CYS", {"HG"}, bonded=["SG"]) == (
     "Cys SH with its S bonded", True, False)     # an S with three bonds
-  assert side_chain_state("CYS", set(), metal=True) == (
+  assert side_chain_state("CYS", set(), metal=["SG"]) == (
     "Cys thiolate at a metal", False, True)
-  assert side_chain_state("CYS", {"HG"}, metal=True) == (
+  assert side_chain_state("CYS", {"HG"}, metal=["SG"]) == (
     "Cys SH at a metal", True, True)
   # a side chain cut short before the atom that carries the H says nothing
   short = {"N", "CA", "C", "O", "CB", "CG"}
@@ -373,7 +380,7 @@ def exercise_assign_states():
   # a Cys at a metal is usual: left out, but not counted as not read
   cys = [r("D CYS %d" % i, "CYS", AA | {"SG"}, {"H"}, True, True)
          for i in (1, 2)]
-  s = assign_states([cys], metal=["D CYS 1"], placed_h_only=True)
+  s = assign_states([cys], metal={"D CYS 1": ["SG"]}, placed_h_only=True)
   assert s.states == {} and s.not_read == {"CYS": 1}
   # one His with a ring H is enough for all of them to be read
   his = [r("E HIS %d" % i, "HIS", AA | {"ND1", "NE2"}, h, True, True)
@@ -641,6 +648,14 @@ def exercise_metals():
     add_residue(h, [atom_line("HETATM", element, element, "Z", 1,
                               (x + distance, y, z), element)])
     assert states_of(h)["A 42 CYS"] == [state, C_SIDE], (element, distance)
+  # nor one in another conformer than the S
+  h = fragment(without_58=True)
+  x, y, z = atoms_of(h, 42)["SG"].xyz
+  atoms_of(h, 42)["SG"].parent().altloc = "A"
+  add_residue(h, [atom_line("HETATM", "CU", "CU", "Z", 1, (x + 2.2, y, z),
+                            "CU")])
+  atoms_of(h, 1)["CU"].parent().altloc = "B"
+  assert states_of(h)["A 42 CYS"] == [THIOLATE, C_SIDE]
 
 
 def exercise_first_conformer():
@@ -839,7 +854,49 @@ def exercise_his_and_tyr_bonded():
                 "C") for n, d in (("C8M", r), ("C8", r + 1.5))])
     texts = [x for x in states_of(h)[key] if not x[0].startswith("Break")]
     assert texts == ([] if expected is None else [expected]), texts
-  # at a zinc alone, then between it and a copper
+  # at a zinc: the H of the other N is usual, one on the same N an error
+  for name, before, gone, expected in (
+      ("NE2", "CG", ["HE2"], ("His HD1", False, True)),
+      ("NE2", "CG", ["HD1"], ("His HE2 with its N at a metal", True, False)),
+      ("ND1", "CD2", [], ("His HD1 with its N at a metal", True, False))):
+    h = fragment()
+    without(h, 57, *gone)
+    add_residue(h, [atom_line("HETATM", "ZN", "ZN", "Z", 1,
+                              beyond(h, 57, name, before, 2.0), "ZN")])
+    assert states_of(h)["A 57 HIS"][1] == expected, states_of(h)["A 57 HIS"]
+  # a metal counts in the conformer of the N and of its H, or in all (the
+  # restraints bond a zinc, not a copper or a cadmium)
+  at_it = ("His HE2 with its N at a metal", True, False)
+  for his, he2, metals, expected in (
+      ("A", "A", [("ZN", "A")], at_it),
+      ("A", "A", [("ZN", "B")], ("His HE2", False, True)),
+      ("A", "A", [("CU", "")], at_it),
+      ("A", "A", [("CU", "B"), ("CD", "A")], at_it),
+      ("", "", [("CU", "B")], at_it),
+      ("", "A", [("CU", "B")], ("His HE2", False, True)),
+      ("", "A", [("ZN", "B")], ("His HE2", False, True)),
+      ("", "A", [("ZN", "A")], at_it)):
+    h = fragment()
+    without(h, 57, "HD1")
+    atom = atoms_of(h, 57)
+    ag = atom["NE2"].parent()
+    ag.altloc = his
+    if he2 != his:
+      other = ag.detached_copy()
+      for a in list(other.atoms()):
+        if a.name.strip() != "HE2":
+          other.remove_atom(a)
+      other.altloc = he2
+      ag.remove_atom(atom["HE2"])
+      ag.parent().append_atom_group(other)
+    place = beyond(h, 57, "NE2", "CG", 2.0)
+    for i, (element, altloc) in enumerate(metals):
+      add_residue(h, [atom_line("HETATM", element, element, "Z", i + 1,
+                                place, element)])
+      atoms_of(h, i + 1)[element].parent().altloc = altloc
+    s = states_of(h)["A 57 HIS"]
+    assert s[1] == expected, (his, he2, metals, s)
+  # without ring H at a zinc alone, then between it and a copper
   h = fragment()
   without(h, 57, "HD1", "HE2")
   add_residue(h, [atom_line("HETATM", "ZN", "ZN", "Z", 1,
@@ -952,10 +1009,11 @@ def exercise_atoms():
   assert side("LYS", {"HZ1", "HZ2"}).atoms == ("NZ",)
   assert side("ARG", {"HE", "HH12", "HH21", "HH22"}).atoms == ("NH1",)
   assert side("ARG", {"HH11", "HH12"}).atoms == ("NE", "NH2")
+  assert side("HIS", {"HD1", "HE2"}, metal=["NE2"]).atoms == ("NE2",)
   assert side("TYR", set()).atoms == ("OH",)
   assert side("CYS", set()).atoms == ("SG",)
   assert side("CYS", {"HG"}, bonded=["SG"]).atoms == ("SG",)
-  assert side("CYS", set(), metal=True).atoms == ("SG",)
+  assert side("CYS", set(), metal=["SG"]).atoms == ("SG",)
   n_end = protonation_states.n_end_state
   assert n_end({"H"}).atoms == ("N",)
   assert n_end({"H2", "H3"}, n_heavy=2, at_break=True).atoms == ("N",)

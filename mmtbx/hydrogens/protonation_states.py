@@ -68,15 +68,16 @@ def _on(names, table=H_ON):
   return tuple(out)
 
 
-def side_chain_state(resname, h, bonded=(), metal=False, heavy=None):
+def side_chain_state(resname, h, bonded=(), metal=(), heavy=None):
   """
   The state of a side chain.
 
   Not usable for QM: a His with neither ring H (unless a ring N is bonded,
   or both are at metals), a Lys with one H or none on an NZ that is not
   bonded, an Arg missing more than one of its H; and, errors in the model,
-  an Asp or Glu with an H on both O, and a Cys, Lys, His or Tyr with an H
-  too many on an atom that is bonded.
+  an Asp or Glu with an H on both O, a Cys, Lys, His or Tyr with an H too
+  many on an atom that is bonded, and a His with an H on a ring N that is at
+  a metal.
 
   Parameters
   ----------
@@ -89,8 +90,8 @@ def side_chain_state(resname, h, bonded=(), metal=False, heavy=None):
     disulphide or on a covalent ligand, which has no HG; a Lys N (a Schiff
     base, an isopeptide), which has one H or two, or none as an imine; a
     His ring N or a Tyr O, which has no H.
-  metal : bool, optional
-    Whether a Cys S, or both ring N of a His, are bound to a metal.
+  metal : container of str, optional
+    The names of its atoms bound to a metal: a Cys S, a His ring N.
   heavy : set of str, optional
     The names of its heavy atoms, to pass over a side chain cut short of
     the atoms that carry the hydrogens.
@@ -111,6 +112,9 @@ def side_chain_state(resname, h, bonded=(), metal=False, heavy=None):
     for n in on:
       if H_ON[n] in bonded:
         return state("His %s with its N bonded" % n, True, False, _on([n]))
+      if H_ON[n] in metal:
+        return state("His %s with its N at a metal" % n, True, False,
+                     _on([n]))
     if bonded:
       return state("His+ bonded (%s)" % on[0], True, True, ring) if on else \
         state("His bonded, no ring H", False, True, ring)
@@ -118,7 +122,7 @@ def side_chain_state(resname, h, bonded=(), metal=False, heavy=None):
       return state("His+ (HD1, HE2)", True, True, ring)
     if on:                                           # either is usual
       return state("His " + on[0], False, True, _on(on))
-    if metal:
+    if set(ring) <= set(metal):
       return state("His between two metals, no ring H", False, True, ring)
     return state("His, no HD1 or HE2", True, False, ring)
   if resname in ACID_H:
@@ -267,7 +271,7 @@ def is_amino_acid(heavy):
   return {"N", "CA", "C"} <= set(heavy)
 
 
-def assign_states(chains, bonded=None, metal=(), placed_h_only=False):
+def assign_states(chains, bonded=None, metal=None, placed_h_only=False):
   """
   The protonation states of the amino acids of some chains.
 
@@ -283,8 +287,8 @@ def assign_states(chains, bonded=None, metal=(), placed_h_only=False):
   bonded : dict, optional
     {key: names}: of a Cys, Lys, His or Tyr, those of S, NZ, the ring N or
     OH that are bonded to another residue (a disulphide, a covalent ligand).
-  metal : container, optional
-    The keys of the Cys whose S, and of the His whose two ring N, are bound
+  metal : dict, optional
+    {key: names}: of a Cys or His, those of S or the ring N that are bound
     to a metal.
   placed_h_only : bool, optional
     Read a kind (a residue name, or the chain starts as "N-terminus") only
@@ -305,6 +309,7 @@ def assign_states(chains, bonded=None, metal=(), placed_h_only=False):
   result = group_args(has_h=False, states=OrderedDict(),
                       not_read=OrderedDict())
   bonded = bonded or {}
+  metal = metal or {}
   rows = []
   placed = set()
   for chain in chains:
@@ -334,8 +339,8 @@ def assign_states(chains, bonded=None, metal=(), placed_h_only=False):
       part = n_end_state(r.h, n_heavy=r.n_heavy, at_break=n_break)
       parts.append(part if n_break else read("N-terminus", part))
     parts.append(read(r.resname, side_chain_state(
-      r.resname, r.h, bonded=bonded.get(r.key, ()), metal=r.key in metal,
-      heavy=r.heavy)))
+      r.resname, r.h, bonded=bonded.get(r.key, ()),
+      metal=metal.get(r.key, ()), heavy=r.heavy)))
     if c_end:
       parts.append(c_end_state(r.heavy, r.h, at_break=c_break))
     parts = [p for p in parts if p is not None]
@@ -403,11 +408,12 @@ def from_model(model, placed_h_only=False):
   molecule as GOL, another amino acid's side chain but for a disulphide;
   or anything on a Tyr O that has its HH) is read as not bonded. An N in an
   amide of its own residue (a pyroglutamate, a formyl-methionine) is linked,
-  as under a cap. A metal at a Cys S or a His N is also looked for
-  within S_METAL in the model, not in its symmetry mates, as by default the
-  restraints bond few metals but zinc. A lone amino acid (bonded at neither
-  end) given as HETATM is a ligand and is passed over; one given as ATOM is
-  read, as residues cut out around a site are written so.
+  as under a cap. A metal at a Cys S or a His N is also looked for within
+  S_METAL in the model, but not in another conformer or in its symmetry
+  mates, as by default the restraints bond few metals but zinc. A lone amino
+  acid (bonded at neither end) given as HETATM is a ligand and is passed
+  over; one given as ATOM is read, as residues cut out around a site are
+  written so.
 
   Parameters
   ----------
@@ -425,7 +431,8 @@ def from_model(model, placed_h_only=False):
   from cctbx.eltbx.chemical_elements import metals_upper_set
   all_metals = metals_upper_set()
   hierarchy = model.get_hierarchy()
-  elements = [a.element.strip().upper() for a in hierarchy.atoms()]
+  atoms_all = hierarchy.atoms()
+  elements = [a.element.strip().upper() for a in atoms_all]
   own, other = _bonds(model)
   first = hierarchy.models()[0]
   metals = [a for a in first.atoms() if elements[a.i_seq] in all_metals]
@@ -433,20 +440,26 @@ def from_model(model, placed_h_only=False):
   def partners(atom):
     return [elements[j] for j in other.get(atom.i_seq, ())]
 
-  def at_metal(atom):
-    return any(e in all_metals for e in partners(atom)) or any(
-      atom.distance(m) <= S_METAL for m in metals)
-  bonded, metal = {}, set()
+  def at_metal(atom, h_atom):
+    # a metal in another conformer than the atom or its H is never there
+    # with them
+    altlocs = set(a.parent().altloc.strip() for a in (atom, h_atom) if a)
+    near = [atoms_all[j] for j in other.get(atom.i_seq, ())
+            if elements[j] in all_metals]
+    near.extend(m for m in metals if atom.distance(m) <= S_METAL)
+    return any(len((altlocs | {m.parent().altloc.strip()}) - {""}) <= 1
+               for m in near)
+  bonded, metal = {}, {}
   chains = OrderedDict()
   for chain in first.chains():
     for rg in chain.residue_groups():
       ags = list(_first_conformer(rg))
       resname = ags[0].resname.strip()
       atoms = [a for ag in ags for a in ag.atoms()]
-      heavy, h = {}, set()
+      heavy, h = {}, {}
       for name, a in zip(_names(resname, atoms), atoms):
         if elements[a.i_seq] in ("H", "D"):
-          h.add(name)
+          h[name] = a
         else:
           heavy[name] = a
       if not is_amino_acid(heavy):
@@ -468,9 +481,9 @@ def from_model(model, placed_h_only=False):
       elif resname in ("HIS", "LYS", "TYR"):
         bonded[key] = [n for n in carriers
                        if COVALENT.intersection(partners(heavy[n]))]
-      if resname in ("CYS", "HIS") and all(
-          at_metal(heavy[n]) for n in carriers):
-        metal.add(key)
+      if resname in ("CYS", "HIS"):
+        metal[key] = [n for n, on in zip(CARRIERS[resname], PLACED[resname])
+                      if n in heavy and at_metal(heavy[n], h.get(on))]
       chains.setdefault(chain.id, []).append(residue_info(
         key, resname, frozenset(heavy), frozenset(h), n_linked, c_linked,
         len(on_n) or 1))      # 0: a residue without restraints
