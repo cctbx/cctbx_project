@@ -628,7 +628,8 @@ phenix.phaser:
 #     files into one;
 #   - it exits 0 even when it fails ("Exit Code: <n> : <message>" in the
 #     log): the client decides success from the log and the database;
-#   - its result is <database>/best.1.coordinates.pdb: the client copies it
+#   - its result is <database>/best.1.coordinates.pdb (from phasertng
+#     03c280597 on, best.1.<solution id>.coordinates.pdb): the client copies it
 #     to picard_<cycle>.1.pdb and appends one summary line
 #     "PICARD SELECTED SOLUTION: ..." read by log_parsing below;
 #   - it may choose another space group: the client then also writes
@@ -721,11 +722,14 @@ phenix.voyager.picard:
     # then be biased.  The step itself must still run: picard exports only
     # solutions found in xref folders (phasertng run/runTREE.py,
     # rfactor_from_walk), so use_xref=False gives no best.1 at all.
-    # macrocycle=off runs it with no atom refined (beta-blip, 2026-12-06:
-    # exported, LLG 611.5 and R 41.83 %, the same as before the step).
-    # The step still refines sigma-A against its test set, which does
-    # not change the model.
-    phasertng.macxref.macrocycle: "off"
+    # protocol=off runs it with no atom refined; the step still refines
+    # sigma-A against its test set, which does not change the model.
+    # protocol=off, not macrocycle=off: picard from phasertng 03c280597
+    # on (the Voyager changes) has no macxref.macrocycle, and the picard
+    # before it gives the same result with either (beta-blip with the
+    # phenix_examples models, 2026-12-22: z-score 31.29, R 41.66/45.59,
+    # LLG -1840 with both).
+    phasertng.macxref.protocol: "off"
 
   # Only the flags below reach picard.  It accepts no phenix-style short
   # names: copies (ncopies, component_copies) are found by picard itself
@@ -796,22 +800,28 @@ phenix.voyager.picard:
       extract: last
       display_name: "TFZ (picard zscore)"
       summary_format: "TFZ: {value:.1f}"
+    # LLG, R-factor and space group: from the client's last summary line
+    # (the client reads them from picard's result files, and writes the
+    # line after picard's log; an earlier summary line in the log, of a
+    # run before a retry, is not read), else from picard's own "Best
+    # Solution:" line, which the picard after the Voyager changes
+    # (phasertng 03c280597) does not print.
     picard_llg:
       # picard's LLG can be negative for a correct solution: not the
       # Phaser "llg" metric and not used in any gate.
-      pattern: 'Best Solution:\s+R-factor\s*=\s*[0-9.]+/[0-9.]+\s+LLG\s*=\s*(-?[0-9]+)'
+      pattern: '(?:PICARD SELECTED SOLUTION:(?![\s\S]*PICARD SELECTED SOLUTION:).*\bllg=|Best Solution:\s+R-factor\s*=\s*[0-9.]+/[0-9.]+\s+LLG\s*=\s*)(-?[0-9]+(?:\.[0-9]+)?)'
       type: float
       extract: last
       display_name: "LLG (picard)"
       summary_format: "LLG: {value:.0f}"
     picard_r_factor:
-      pattern: 'Best Solution:\s+R-factor\s*=\s*([0-9.]+)/'
+      pattern: '(?:PICARD SELECTED SOLUTION:(?![\s\S]*PICARD SELECTED SOLUTION:).*\brfactor=|Best Solution:\s+R-factor\s*=\s*)([0-9]+(?:\.[0-9]+)?)'
       type: float
       extract: last
       display_name: "R-factor (picard, %)"
       summary_format: "R: {value:.1f}%"
     space_group:
-      pattern: 'Best Solution:.*\bsg\s*=\s*(\S+)'
+      pattern: '(?:PICARD SELECTED SOLUTION:(?![\s\S]*PICARD SELECTED SOLUTION:).*\bspace_group=|Best Solution:.*\bsg\s*=\s*)([^\s?]\S*)'
       type: string
       extract: last
       display_name: "Space Group"
