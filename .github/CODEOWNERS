@@ -20,8 +20,9 @@
 # Kristoffer
 /mmtbx/hydrogens/water_protonation.py
 # old
+/mmtbx/**/probe2*                               @russell-taylor
 /mmtbx/hydrogens/build_hydrogens.py
-/mmtbx/**/reduce2*                              @dcliebschner
+/mmtbx/**/reduce2*                              @dcliebschner @russell-taylor
 /mmtbx/**/tst_reduce2*                          @dcliebschner
 /mmtbx/regression/tst_reduce.py                 @dcliebschner
 /mmtbx/regression/tst_reduce_custom_bond.py     @dcliebschner
