@@ -171,11 +171,12 @@ HETATM19522 MG   CLA a 835     300.343 238.102 252.541  1.00 80.18          MG
 END
 """
 
-def run():
+def run(model_str=pdb_str, element="FE"):
   """
-  Check metal linking (make sure CE1 is not included).
+  Check metal linking (make sure CE1 is not included), and return the
+  links of the metal.
   """
-  pdb_inp = iotbx.pdb.input(lines=pdb_str, source_info=None)
+  pdb_inp = iotbx.pdb.input(lines=model_str, source_info=None)
   params = mmtbx.model.manager.get_default_pdb_interpretation_params()
   params.pdb_interpretation.automatic_linking.link_metals=True
   m = mmtbx.model.manager(
@@ -185,7 +186,7 @@ def run():
   grm = m.get_restraints_manager()
   ph = m.get_hierarchy()
   atoms = list(ph.atoms())
-  assert atoms[73].element.strip().upper() == "FE"
+  assert atoms[73].element.strip().upper() == element
   bond_proxies_simple, asu = grm.geometry.get_all_bond_proxies(
     sites_cart = ph.atoms().extract_xyz())
   expected_link_atoms = ['NE2', "OE2", "O", "O", "O"]
@@ -200,6 +201,7 @@ def run():
       else:      linked_atoms_found.append(a2)
   linked_atoms_found.sort()
   assert expected_link_atoms == linked_atoms_found, '%s != %s' % (expected_link_atoms, linked_atoms_found)
+  return [p for p in bond_proxies_simple if 73 in p.i_seqs]
 
 def exercise_chlorophyll_mg_his():
   """
@@ -222,8 +224,34 @@ def exercise_chlorophyll_mg_his():
   assert approx_equal(links[0].distance_ideal, 2.20)
   assert approx_equal(links[0].weight, 1/0.05**2)
 
+def exercise_metal_without_value():
+  """
+  The Fe site of run() with a Ni, a metal the metal table has no value
+  for, is linked to the same five atoms with sigma 0.25, not 0.01 (#1300).
+  bondlength_defaults.run() gives Ni with Se of Sec sigma 0.25 in either
+  order, and Se of Sec with SG of Cys, a pair without a metal, 0.01.
+  """
+  from libtbx.test_utils import approx_equal
+  from mmtbx.monomer_library import bondlength_defaults
+  ni_str = pdb_str.replace("FE    FE", "NI    NI").replace(
+    "          Fe\n", "          Ni\n")
+  for p in run(model_str=ni_str, element="NI"):
+    assert approx_equal(p.weight, 1/0.25**2)
+  se_str = """\
+ATOM      1  SG  CYS A  27       0.000   0.000   0.000  1.00 20.00           S
+HETATM    2 SE   SEC A 123       2.000   0.000   0.000  1.00 20.00          SE
+HETATM    3 NI    NI A 501       4.400   0.000   0.000  1.00 20.00          NI
+"""
+  se_hierarchy = iotbx.pdb.input(source_info=None,
+                                 lines=se_str).construct_hierarchy()
+  sg, se, ni_atom = se_hierarchy.atoms()
+  assert approx_equal(bondlength_defaults.run(sg, se)[1], 0.01)
+  assert approx_equal(bondlength_defaults.run(se, ni_atom)[1], 0.25)
+  assert approx_equal(bondlength_defaults.run(ni_atom, se)[1], 0.25)
+
 if (__name__ == "__main__"):
   t0 = time.time()
   run()
   exercise_chlorophyll_mg_his()
+  exercise_metal_without_value()
   print("Time: %6.3f"%(time.time()-t0))
