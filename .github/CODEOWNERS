@@ -116,6 +116,7 @@
 /mmtbx/bulk_solvent/LICENSE.txt
 /mmtbx/bulk_solvent/SConscript
 /mmtbx/max_lik/LICENSE.txt
+/mmtbx/max_lik/SConscript
 /mmtbx/rsr/SConscript
 
 # Other mmtbx files, listed one by one (these folders have several
