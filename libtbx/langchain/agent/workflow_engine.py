@@ -52,6 +52,21 @@ def _mr_done(context):
                 or context.get("picard_done"))
 
 
+def program_ran(context, done_flag):
+    """True when the done flag says that the program ran.
+
+    build_context also sets the done flag of a program the user skips
+    (skip_programs), so that the workflow moves on past its step, and
+    lists such a flag in context["done_by_skip"].  A flag set that way
+    is not evidence of what the program would have produced (phases
+    from autosol, an analysis of the data).
+    """
+    if not context:
+        return False
+    return bool(context.get(done_flag)) and done_flag not in (
+        context.get("done_by_skip") or ())
+
+
 class WorkflowEngine:
     """
     Interprets workflow definitions from YAML.
@@ -235,6 +250,8 @@ class WorkflowEngine:
 
             # Filled in below once has_placed_model and cell_mismatch are known.
             "placement_uncertain": False,
+            # Done flags that a skip set, not the history (program_ran)
+            "done_by_skip": [],
         }
 
         # =====================================================================
@@ -330,6 +347,7 @@ class WorkflowEngine:
                     done_flag = program_to_done_flag.get(prog)
                     if done_flag and not context.get(done_flag):
                         context[done_flag] = True
+                        context["done_by_skip"].append(done_flag)
         else:
             context["use_mr_sad"] = False
             context["wants_validation_only"] = False
@@ -1130,18 +1148,22 @@ class WorkflowEngine:
         # has done work, we are demonstrably past the analyze step.
         # Done flags reflect history; file-presence flags reflect on-disk
         # evidence (covers session resumption where history was lost).
+        # A skipped program has not run (program_ran), so only a skip
+        # of xtriage itself passes the analysis.
         past_analysis = (
             context.get("xtriage_done") or
             # Downstream programs whose completion proves analysis is past
-            context.get("refine_done", False) or
-            _mr_done(context) or
-            context.get("autobuild_done", False) or
-            context.get("autosol_done", False) or
+            program_ran(context, "refine_done") or
+            context.get("mr_done") or
+            program_ran(context, "phaser_done") or
+            program_ran(context, "picard_done") or
+            program_ran(context, "autobuild_done") or
+            program_ran(context, "autosol_done") or
             context.get("autosol_attempted", False) or
-            context.get("ligandfit_done", False) or
-            context.get("rsr_done", False) or
-            context.get("dock_done", False) or
-            context.get("predict_done", False) or
+            program_ran(context, "ligandfit_done") or
+            program_ran(context, "rsr_done") or
+            program_ran(context, "dock_done") or
+            program_ran(context, "predict_done") or
             context.get("predict_full_done", False) or
             # File-presence fallback: a positioned model on disk proves
             # placement happened (covers session resumption)
@@ -1179,7 +1201,9 @@ class WorkflowEngine:
                     "Model processed, need phaser")
 
         # Step 2c: After autosol, need autobuild
-        if context.get("autosol_done") and not context.get("autobuild_done") and not context.get("has_refined_model"):
+        if (program_ran(context, "autosol_done")
+                and not context.get("autobuild_done")
+                and not context.get("has_refined_model")):
             return self._make_step_result(steps, "build_from_phases",
                 "Experimental phasing complete, need autobuild")
 
@@ -1353,15 +1377,15 @@ class WorkflowEngine:
         # and has_optimized_full_map as file-presence fallback for session resumption.
         past_analysis = (
             context.get("mtriage_done") or
-            context.get("resolve_cryo_em_done", False) or
-            context.get("map_sharpening_done", False) or
-            context.get("map_symmetry_done", False) or
-            context.get("dock_done", False) or
-            context.get("rsr_done", False) or
-            context.get("map_to_model_done", False) or
-            context.get("autobuild_done", False) or
-            context.get("refine_done", False) or
-            context.get("predict_done", False) or
+            program_ran(context, "resolve_cryo_em_done") or
+            program_ran(context, "map_sharpening_done") or
+            program_ran(context, "map_symmetry_done") or
+            program_ran(context, "dock_done") or
+            program_ran(context, "rsr_done") or
+            program_ran(context, "map_to_model_done") or
+            program_ran(context, "autobuild_done") or
+            program_ran(context, "refine_done") or
+            program_ran(context, "predict_done") or
             # File-presence fallback: if an optimized map exists,
             # some analysis/processing program must have run
             context.get("has_optimized_full_map", False)
@@ -3305,7 +3329,7 @@ class WorkflowEngine:
             _ab_ctx = context  # already built above
             _phasing_satisfied = (
                 _ab_ctx.get("phaser_done") or
-                _ab_ctx.get("autosol_done") or
+                program_ran(_ab_ctx, "autosol_done") or
                 _ab_ctx.get("has_placed_model_from_history")
             )
             if not _phasing_satisfied:

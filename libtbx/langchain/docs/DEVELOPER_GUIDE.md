@@ -2817,7 +2817,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_decision_flow.py` | 21 | Directive flow architecture |
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
-| `tst_directives_integration.py` | 16 | End-to-end directive tests |
+| `tst_directives_integration.py` | 21 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
