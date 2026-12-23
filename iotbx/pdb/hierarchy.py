@@ -2865,7 +2865,11 @@ class _():
     of the H. Where the element of such an atom is empty, its name gives the
     isotope. If such a pair keeps reversed branch names of a Val or Leu from
     being corrected, the chiral volume at CB or CG can have the sign opposite
-    to the restraint target.
+    to the restraint target. A conformer with a recognized pair of H and D
+    stays at its input sites. If its own test asks for a flip, the result gives
+    the reason. The result also names it when another conformer flips and
+    leaves heavy pairs that matched by name crossed. The joint decision below
+    is unchanged.
 
     Dihedral conformers whose two namings score within 30 deg of each other, so
     with a naming that is close to arbitrary, correspond if, for all their
@@ -3194,6 +3198,7 @@ class _():
           else:
             to_swap = rows
         else:
+          h_and_d_kept = []
           for row in rows:
             in_altloc = ""
             if row.altloc.strip()!="": in_altloc = " in altloc %s" % row.altloc
@@ -3207,6 +3212,13 @@ class _():
                 reasons.append("%s%s" % (incomplete_reason(row), in_altloc))
               else:
                 to_swap.append(row)
+            elif row.h_and_d:
+              h_and_d_kept.append(
+                (row, "%s%s" % (incomplete_reason(row), in_altloc)))
+          # heavy pairs that match a flipping conformer by name end crossed
+          for kept, reason in h_and_d_kept:
+            if any(assignment(kept, other) is False for other in to_swap):
+              reasons.append(reason)
         model_id = ""
         if self.models_size() > 1:
           model_id = "MODEL %s " % rg.parent().parent().id.strip()

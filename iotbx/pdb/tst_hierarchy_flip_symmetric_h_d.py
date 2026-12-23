@@ -1,8 +1,10 @@
 """flip_symmetric_amino_acids() and the H and D of a pair: names with the
 digit first (1HD1 for HD11), and a pair of one H and one D."""
 import iotbx.pdb
+from iotbx.pdb import tst_hierarchy_flip_symmetric as flip_tests
 from iotbx.pdb.tst_hierarchy_flip_symmetric import (
-  rows_of, split, flip, assert_swapped, assert_only_swapped)
+  rows_of, split, exchange, flip, assert_swapped, assert_only_swapped,
+  pdb_1us0_phe_276)
 
 # the pair of the residue, the H on each of its atoms and how many
 PAIR_H = {"LEU": ("CD", "HD", 3), "VAL": ("CG", "HG", 3),
@@ -12,17 +14,8 @@ def element_by_name(name, altloc):
   return name.lstrip("123")[0]
 
 def make(code, rows, element=element_by_name):
-  """Hierarchy of one residue; element(name, altloc) gives the element."""
-  lines = []
-  for i, (name, altloc, xyz) in enumerate(rows):
-    label = name if len(name) == 4 else " %-3s" % name
-    occ = 1.0 if altloc == "" else 0.5
-    lines.append(
-      "ATOM  %5d %s%1s%3s A  11    %8.3f%8.3f%8.3f%6.2f%6.2f          %2s" % (
-      i + 1, label, altloc or " ", code, xyz[0], xyz[1], xyz[2], occ,
-      20 + i, element(name, altloc)))
-  return iotbx.pdb.input(source_info=None,
-    lines="\n".join(lines)).construct_hierarchy()
+  """Hierarchy of one residue; the digits of 1HD1 are not its element."""
+  return flip_tests.make(code, rows, element=element)
 
 def with_pair_h(code, isotope="H", digit_first=lambda atom, altloc: True,
     altlocs=False):
@@ -257,6 +250,99 @@ def exercise_empty_element():
           assert renamed(hierarchy) == [], case
           assert [s[:2] for s in state()] == [s[:2] for s in before], case
 
+def phe_276(occ_a, occ_b, d=(), shift_b=0., occ_c=None):
+  """Phe A 276 of 1us0 (A and B correspond) with HD1 and HD2 in both
+  altlocs, 1 A from CD1 and CD2; d: (name, altloc) of those that are D.
+  shift_b: B moved along y. occ_c: a third altloc C, the sites of A 0.01 A
+  away with the names of the ring pairs exchanged."""
+  occ = {"A": occ_a, "B": occ_b, "C": occ_c}
+  atoms = []
+  for line in pdb_1us0_phe_276.splitlines():
+    name, altloc = line[12:16].strip(), line[16]
+    xyz = [float(line[i:i + 8]) for i in (30, 38, 46)]
+    if altloc == "B": xyz[1] += shift_b
+    atoms.append((name, altloc, xyz))
+    if name in ("CD1", "CD2"):
+      atoms.append(("H" + name[1:], altloc, [xyz[0], xyz[1], xyz[2] + 1]))
+  if occ_c is not None:
+    other = {"1": "2", "2": "1"}
+    for name, altloc, xyz in list(atoms):
+      if altloc != "A": continue
+      if name[1:] in ("D1", "D2", "E1", "E2"): name = name[:2] + other[name[2]]
+      atoms.append((name, "C", [xyz[0] + 0.01, xyz[1], xyz[2]]))
+  lines = []
+  for i, (name, altloc, xyz) in enumerate(atoms):
+    lines.append(
+      "ATOM  %5d  %-3s%s%s%8.3f%8.3f%8.3f%6.2f%6.2f          %2s" % (
+      i + 1, name, altloc, "PHE A 276    ", xyz[0], xyz[1], xyz[2],
+      occ[altloc], 10., "D" if (name, altloc) in d else name[0]))
+  return iotbx.pdb.input(source_info=None,
+    lines="\n".join(lines)).construct_hierarchy()
+
+def exercise_h_and_d_beside_a_flipped_altloc():
+  """Altlocs A and B of a Phe match by name. With HD1 of B a D, B stays
+  and A flips alone: the heavy pairs end crossed, and the result names B."""
+  line = ('Residue "A PHE  276": H and D would swap sites in altloc B'
+    ' - not flipped')
+  def ring(altloc):
+    return [(altloc, n + "1", n + "2") for n in ("CD", "CE", "HD")]
+  for occ_a, occ_b in ((0.38, 0.62), (0.62, 0.38)):
+    case = (occ_a, occ_b)
+    hierarchy = phe_276(occ_a, occ_b, d=[("HD1", "B")])
+    where = isotope_sites(hierarchy)
+    assert len([s for s in where if s[1] == "D"]) == 1, where
+    before, after, info = flip(hierarchy)
+    assert_only_swapped(before, after, ring("A"))
+    assert isotope_sites(hierarchy) == where, case
+    assert info.count(line) == 1, (case, info)
+    assert "decided together" not in info, (case, info)
+    assert "Time to flip 1 residue(s)" in info, (case, info)
+    # a second call: no conformer flips, so no line
+    before, after, info = flip(hierarchy)
+    assert_only_swapped(before, after, [])
+    assert info == "", (case, info)
+  # controls, all H: decided together, no line
+  for occ_a, occ_b, swapped in ((0.38, 0.62, []),
+                                (0.62, 0.38, ring("A") + ring("B"))):
+    before, after, info = flip(phe_276(occ_a, occ_b))
+    assert_only_swapped(before, after, swapped)
+    assert "altlocs A, B correspond, decided together" in info, info
+    assert "H and D" not in info, info
+  # B moved 2 A along y: no clear mapping of the pairs, so no line
+  hierarchy = phe_276(0.38, 0.62, d=[("HD1", "B")], shift_b=2.)
+  before, after, info = flip(hierarchy)
+  assert_only_swapped(before, after, ring("A"))
+  assert "Residue" not in info and "Time to flip 1 residue(s)" in info, info
+  # a third altloc C on the sites of A, named as A will be: only B ends
+  # crossed with A
+  hierarchy = phe_276(0.38, 0.31, d=[("HD1", "B"), ("HD1", "C")], occ_c=0.31)
+  where = isotope_sites(hierarchy)
+  assert len([s for s in where if s[1] == "D"]) == 2, where
+  before, after, info = flip(hierarchy)
+  assert_only_swapped(before, after, ring("A"))
+  assert isotope_sites(hierarchy) == where
+  assert info.count(line) == 1 and info.count("H and D") == 1, info
+
+def exercise_h_and_d_in_an_altloc_named_by_iupac():
+  """Leu and Val in A and B, B named by IUPAC with a D on its first branch,
+  A reversed: A flips, the names then match, and the result has no line."""
+  for code in ("LEU", "VAL"):
+    heavy, h, n = PAIR_H[code]
+    names = [(heavy + "1", heavy + "2")] + [
+      ("%s1%d" % (h, k), "%s2%d" % (h, k)) for k in range(1, n + 1)]
+    rows = with_pair_h(code, altlocs=True,
+      digit_first=lambda atom, altloc: False)
+    for name1, name2 in names: exchange(rows, "B", name1, name2)
+    hierarchy = make(code, rows, element=lambda name, altloc:
+      "D" if (name, altloc) == (h + "11", "B") else name[0])
+    where = isotope_sites(hierarchy)
+    assert len([s for s in where if s[1] == "D"]) == 1, where
+    before, after, info = flip(hierarchy)
+    assert_only_swapped(before, after, [("A",) + pair for pair in names])
+    assert isotope_sites(hierarchy) == where, code
+    assert "H and D" not in info, (code, info)
+    assert "Time to flip 1 residue(s)" in info, (code, info)
+
 if __name__ == "__main__":
   exercise_h_named_with_the_digit_first()
   exercise_digit_first_h_are_no_heavy_pairs()
@@ -264,4 +350,6 @@ if __name__ == "__main__":
   exercise_pair_of_h_and_d_in_one_altloc()
   exercise_ring_pair_of_h_and_d()
   exercise_empty_element()
+  exercise_h_and_d_beside_a_flipped_altloc()
+  exercise_h_and_d_in_an_altloc_named_by_iupac()
   print("OK")
