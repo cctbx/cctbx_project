@@ -1785,7 +1785,7 @@ phenix.new_program:
 | `gui_app_id` | wxGUI2 app_id for project History (fallback when PHIL unavailable) |
 | `gui_app_id_cryoem` | Cryo-EM variant app_id if the program uses a different GUI window |
 | `stop_directive_patterns` | Regex patterns for matching user stop-condition directives |
-| `ambiguous_bare_parameters` | Words that are ambiguous for the program without a scope (phenix.refine: `labels`); a bare `word=value` is not added to its commands from advice or a strategy, and is removed from them, also when the value is a file name followed by array labels (`labels=/work/data.mtz:IOBS`); another value that looks like a file name is kept (`labels=data.mtz`) |
+| `ambiguous_bare_parameters` | Words that are ambiguous for the program without a scope (phenix.refine: `labels`, `generate`); a bare `word=value` is not added to its commands from advice or a strategy, and is removed from them, also when the value is a file name followed by array labels (`labels=/work/data.mtz:IOBS`); another value that looks like a file name is kept (`labels=data.mtz`) |
 | `log_parsing:` | Patterns used by log_parsers.py AND session.py for metric extraction |
 | `log_parsing.*.display_name` | Used in session summary display |
 | `log_parsing.*.summary_format` | Format string for summary display |
@@ -2812,7 +2812,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
-| `tst_file_categorization.py` | 26 | File type detection (including denmod_mtz) |
+| `tst_file_categorization.py` | 49 | File type detection (including denmod_mtz) |
 | `tst_api_schema.py` | 26 | API request/response validation |
 | `tst_decision_flow.py` | 21 | Directive flow architecture |
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
@@ -2823,8 +2823,8 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
-| `tst_rfree_lock_flag_settings.py` | 9 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read |
-| `tst_input_mtz_has_rfree_plumbing.py` | 4 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
+| `tst_rfree_lock_flag_settings.py` | 15 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read; the advice does not bring back a removed setting, nor add a request for new R-free flags (`...r_free_flags.generate=True` or `=Auto`) while a file is locked; without a lock that request stays |
+| `tst_input_mtz_has_rfree_plumbing.py` | 7 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
 | `tst_event_system.py` | 13 | Event logging system |
 | `tst_program_registration.py` | 13 | Program registry tests |
 | `tst_integration.py` | 13 | End-to-end workflow tests |
@@ -2845,7 +2845,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
-| `tst_audit_fixes.py` | 230 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
+| `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
 | `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**

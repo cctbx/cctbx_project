@@ -1233,6 +1233,7 @@ class monomer_mapping(slots_getstate_setstate):
     "mon_lib_srv",
     "monomer",
     "monomer_atom_dict",
+    "monomer_is_own_copy",
     "pdb_atoms",
     "pdb_residue",
     "pdb_residue_id_str",
@@ -1284,6 +1285,9 @@ class monomer_mapping(slots_getstate_setstate):
           user_supplied_restraints_directory=user_supplied_restraints_directory,
           user_supplied_pre_post=user_supplied_pre_post,
           )
+    # True once apply_mod() has replaced the monomer by a modified copy,
+    # which no other mapping has
+    self.monomer_is_own_copy = False
     if (self.atom_name_interpretation is None):
       self.mon_lib_names = None
     else:
@@ -1743,6 +1747,7 @@ Please contact cctbx@cci.lbl.gov for more information.""" % (id, id, h))
     self._track_dels(dels=mod_mon.skipped_deletes)
     mod_mon.classification = self.monomer.classification
     self.monomer = mod_mon
+    self.monomer_is_own_copy = True
     if (    mod_mod_id.chem_mod.name is not None
         and mod_mod_id.chem_mod.name.lower().find("terminus") >= 0):
       self.is_terminus = True # AD HOC manipulation
@@ -2321,6 +2326,8 @@ class add_dihedral_proxies(object):
         ):
     self.counters = counters
     self.chem_link_id = chem_link_id
+    # i_seqs of the dihedrals compared with the model to tell cis from trans
+    self.i_seqs_compared_with_model = []
     if (chem_link_id not in ["TRANS", "PTRANS", "NMTRANS"]):
       sites_cart = None
     if (m_j is None):
@@ -2445,6 +2452,7 @@ class add_dihedral_proxies(object):
             r = geometry_restraints.dihedral(
               sites_cart=sites_cart,
               proxy=proxy)
+            self.i_seqs_compared_with_model.append(i_seqs)
             if ( not peptide_link_params.apply_all_trans and
                  abs(r.delta) > 180-peptide_link_params.cis_threshold):
               self.chem_link_id = self.chem_link_id.replace("TRANS", "CIS")
@@ -2836,6 +2844,309 @@ class conformer_i_seq(dict):
       rc.append(item)
     return rc
 
+class recording_registry(object):
+  """
+  A stand-in for a proxy registry that keeps the proxies it passes on.
+
+  Parameters
+  ----------
+  registry : cctbx.geometry_restraints proxy registry
+  recording : object
+      Its all_new attribute is set to False if the registry had a proxy
+      for the atoms of one that is passed on.
+
+  Attributes
+  ----------
+  proxies : shared proxy array
+      The proxies given to process(), as they were given.
+  """
+
+  def __init__(self, registry, recording):
+    self.registry = registry
+    self.recording = recording
+    self.proxies = type(registry.proxies)()
+
+  def process(self, source_info, proxy, **keyword_args):
+    "process() of the registry; the proxy is kept"
+    result = self.registry.process(
+      source_info=source_info, proxy=proxy, **keyword_args)
+    self.proxies.append(proxy)
+    if (not result.is_new): self.recording.all_new = False
+    return result
+
+class residue_proxy_templates(object):
+  """
+  The proxies that residues and the links between them make, for reuse.
+
+  Two residues with the same monomer object and the same expected atoms,
+  in the same order, make the same bond, angle, dihedral, chirality and
+  planarity proxies for their own atoms, apart from the i_seqs. The first
+  one makes them as ever, into recording registries, and they are kept as
+  a template (cctbx.geometry_restraints.proxy_template); the others get
+  them from the template in one call.
+
+  A residue makes its proxies itself, and leaves no template, if it is
+  not in the first conformer of its chain (there, a bond of atoms without
+  altloc is counted and not made), has an atom on a special position
+  (angle, dihedral, chirality and planarity proxies with such an atom are
+  left out), or has a monomer object of its own (a modified copy, which a
+  key would keep alive). So does a residue for which a registry already
+  has one of the proxies of the template, and all residues like one that
+  found a registry to have one of its proxies: two proxies of that
+  residue can be for the same atoms, which a template must not have.
+
+  The same holds for the proxies of the link of two residues, by the
+  link and the monomers and expected atoms of both. A link makes its
+  proxies itself also if it modifies a residue, has a bond longer than
+  link_distance_cutoff, or is a cis peptide; the templates are of links
+  without those, and with at most one dihedral compared with the model.
+
+  The counters of a template are shared by the mappings that use it.
+
+  Parameters
+  ----------
+  geometry_proxy_registries : geometry_restraints_proxy_registries
+  special_position_dict : special_position_dict
+  sites_cart : flex.vec3_double
+  link_distance_cutoff : float
+  peptide_link_params : libtbx.phil.scope_extract
+      The peptide_link scope of the pdb_interpretation parameters.
+  link_recordings : bool
+      False for no templates of links: every link makes its proxies. For
+      cis/trans specifications, and if link_distance_cutoff or
+      cis_threshold is None: a template is compared with both at each
+      use.
+  """
+
+  def __init__(self,
+        geometry_proxy_registries,
+        special_position_dict,
+        sites_cart,
+        link_distance_cutoff,
+        peptide_link_params,
+        link_recordings):
+    self.registries = geometry_proxy_registries
+    self.special_position_dict = special_position_dict
+    self.sites_cart = sites_cart
+    self.link_distance_cutoff = link_distance_cutoff
+    self.peptide_link_params = peptide_link_params
+    self.link_recordings = link_recordings
+    self.templates = {}
+
+  def _recording_registries(self, key, i_seqs):
+    registries = self.registries
+    result = group_args(key=key, i_seqs=i_seqs, all_new=True)
+    result.bond_simple = recording_registry(registries.bond_simple, result)
+    result.angle = recording_registry(registries.angle, result)
+    result.dihedral = recording_registry(registries.dihedral, result)
+    result.const_dihedral = recording_registry(
+      registries.const_dihedral, result)
+    result.chirality = recording_registry(registries.chirality, result)
+    result.planarity = recording_registry(registries.planarity, result)
+    return result
+
+  def _proxy_template(self, recording):
+    "None if a registry had one of the proxies"
+    if (not recording.all_new): return None
+    return geometry_restraints.proxy_template(
+      i_seqs=recording.i_seqs,
+      bond_simple=recording.bond_simple.proxies,
+      angle=recording.angle.proxies,
+      dihedral=recording.dihedral.proxies,
+      const_dihedral=recording.const_dihedral.proxies,
+      chirality=recording.chirality.proxies,
+      planarity=recording.planarity.proxies)
+
+  def add_or_record(self, mm):
+    """
+    Add the own proxies of a residue, if a template of them exists.
+
+    Parameters
+    ----------
+    mm : monomer_mapping
+        Gets the counters of the template if the proxies are added.
+
+    Returns
+    -------
+    None or object
+        None if the proxies were added. Otherwise the registries the
+        residue has to make them with: the registries themselves, or
+        recording registries, which go to keep() afterwards.
+    """
+    registries = self.registries
+    if (not mm.is_first_conformer_in_chain or mm.monomer_is_own_copy):
+      return registries
+    i_seqs = flex.size_t([atom.i_seq for atom in mm.expected_atoms.values()])
+    if (self.special_position_dict.involves_special_positions(i_seqs)):
+      return registries
+    key = (mm.monomer, tuple(mm.expected_atoms))
+    if (key not in self.templates):
+      return self._recording_registries(key=key, i_seqs=i_seqs)
+    template = self.templates[key]
+    if (template is None): return registries
+    bond_source = source_info_server(m_i=mm, m_j=mm)
+    source = source_info_server(m_i=mm, m_j=None)
+    if (not template.proxies.add_to(
+          bond_simple=registries.bond_simple,
+          angle=registries.angle,
+          dihedral=registries.dihedral,
+          const_dihedral=registries.const_dihedral,
+          chirality=registries.chirality,
+          planarity=registries.planarity,
+          i_seqs=i_seqs,
+          bond_source_labels=bond_source.labels(),
+          bond_source_n_expected_atoms=bond_source.n_expected_atoms(),
+          source_labels=source.labels(),
+          source_n_expected_atoms=source.n_expected_atoms())):
+      return registries
+    mm.bond_counters = template.bond_counters
+    mm.angle_counters = template.angle_counters
+    mm.dihedral_counters = template.dihedral_counters
+    mm.chirality_counters = template.chirality_counters
+    mm.planarity_counters = template.planarity_counters
+    return None
+
+  def keep(self, mm, recording):
+    """
+    Keep the proxies a residue has made into recording registries.
+
+    Parameters
+    ----------
+    mm : monomer_mapping
+        The residue, with its counters.
+    recording : object
+        What add_or_record() returned for mm.
+    """
+    template = None
+    proxies = self._proxy_template(recording)
+    if (proxies is not None):
+      template = group_args(
+        proxies=proxies,
+        bond_counters=mm.bond_counters,
+        angle_counters=mm.angle_counters,
+        dihedral_counters=mm.dihedral_counters,
+        chirality_counters=mm.chirality_counters,
+        planarity_counters=mm.planarity_counters)
+    self.templates[recording.key] = template
+
+  def add_or_record_link(self, m_i, m_j):
+    """
+    Add the proxies of the link of two residues, if a template exists.
+
+    Parameters
+    ----------
+    m_i, m_j : monomer_mapping
+        The residues; the link is m_i.lib_link.
+
+    Returns
+    -------
+    template : object or None
+        None if the proxies were not added. Otherwise the template they
+        are from, as keep_link() returned it.
+    registries : object
+        If the proxies were not added, the registries the link has to
+        make them with: the registries themselves, or recording
+        registries, to be given to keep_link() afterwards.
+    """
+    registries = self.registries
+    link = m_i.lib_link
+    if (   not self.link_recordings
+        or not m_i.is_first_conformer_in_chain
+        or m_i.monomer_is_own_copy
+        or m_j.monomer_is_own_copy
+        or link.chem_link.mod_id_1 not in [None, ""]
+        or link.chem_link.mod_id_2 not in [None, ""]):
+      return None, registries
+    i_seqs = flex.size_t(
+        [atom.i_seq for atom in m_i.expected_atoms.values()]
+      + [atom.i_seq for atom in m_j.expected_atoms.values()])
+    if (self.special_position_dict.involves_special_positions(i_seqs)):
+      return None, registries
+    key = (link, m_i.monomer, tuple(m_i.expected_atoms),
+           m_j.monomer, tuple(m_j.expected_atoms))
+    if (key not in self.templates):
+      return None, self._recording_registries(key=key, i_seqs=i_seqs)
+    template = self.templates[key]
+    if (template is None): return None, registries
+    source = source_info_server(m_i=m_i, m_j=m_j)
+    if (not template.proxies.add_to_at_sites(
+          bond_simple=registries.bond_simple,
+          angle=registries.angle,
+          dihedral=registries.dihedral,
+          const_dihedral=registries.const_dihedral,
+          chirality=registries.chirality,
+          planarity=registries.planarity,
+          i_seqs=i_seqs,
+          source_labels=source.labels(),
+          source_n_expected_atoms=source.n_expected_atoms(),
+          sites_cart=self.sites_cart,
+          bond_distance_max=self.link_distance_cutoff,
+          i_dihedral=template.i_dihedral,
+          dihedral_abs_delta_max=180-self.peptide_link_params.cis_threshold)):
+      return None, registries
+    return template, registries
+
+  def keep_link(self,
+        recording,
+        link,
+        dihedrals,
+        n_broken_bonds,
+        unresolved_before,
+        unresolved_after):
+    """
+    Keep the proxies a link has made into recording registries.
+
+    Nothing is kept of a link with a broken bond, a cis peptide or more
+    than one dihedral compared with the model: the next link of its kind
+    records again. If a registry had one of the proxies, no link of its
+    kind gets a template.
+
+    Parameters
+    ----------
+    recording : object
+        The registries add_or_record_link() returned for the link.
+    link : object
+        The link the proxies were made from.
+    dihedrals : add_dihedral_proxies
+        What made the dihedrals of the link.
+    n_broken_bonds : int
+        The number of link bonds longer than link_distance_cutoff.
+    unresolved_before, unresolved_after : tuple of int
+        The numbers of unresolved chain links, link angles, link
+        dihedrals, link chiralities and link planarities before and
+        after the link made its proxies.
+
+    Returns
+    -------
+    object or None
+        The template, if one is kept: with the link, unresolved (the
+        differences of unresolved_after and unresolved_before) and
+        n_bonds (the number of bond proxies).
+    """
+    proxies = self._proxy_template(recording)
+    if (proxies is None):
+      self.templates[recording.key] = None
+      return None
+    compared = dihedrals.i_seqs_compared_with_model
+    if (   n_broken_bonds != 0
+        or dihedrals.chem_link_id != link.chem_link.id
+        or len(compared) > 1):
+      return None
+    i_dihedral = None
+    if (len(compared) == 1 and not self.peptide_link_params.apply_all_trans):
+      dihedral_proxies = recording.dihedral.proxies
+      i_dihedral = [dihedral_proxies[i].i_seqs
+        for i in range(dihedral_proxies.size())].index(tuple(compared[0]))
+    template = group_args(
+      proxies=proxies,
+      i_dihedral=i_dihedral,
+      link=link,
+      unresolved=tuple([after - before
+        for before,after in zip(unresolved_before, unresolved_after)]),
+      n_bonds=recording.bond_simple.proxies.size())
+    self.templates[recording.key] = template
+    return template
+
 class build_chain_proxies(object):
 
   def __init__(self,
@@ -2871,6 +3182,8 @@ class build_chain_proxies(object):
         log,
         restraints_loading_flags=None,
         fatal_problem_max_lines=10,
+        first_conformer_own_proxies=None,
+        proxy_templates=None,
                ):
     if restraints_loading_flags is None: restraints_loading_flags={}
     self._cif = cif_output_holder()
@@ -2919,6 +3232,7 @@ class build_chain_proxies(object):
     mm = None
     prev_mm = None
     prev_prev_mm = None
+    prev_first = None
     pdb_residues = conformer.residues()
     #
     for i_residue,residue in enumerate(pdb_residues):
@@ -2974,6 +3288,13 @@ class build_chain_proxies(object):
         else:
           self._cif.cif["comp_%s" % residue.resname.strip()] = mm.monomer.cif_object
       #
+      i_seq_first = None
+      first = None
+      if (    first_conformer_own_proxies is not None
+          and residue.atoms_size() != 0):
+        i_seq_first = residue.atoms()[0].i_seq
+        first = first_conformer_own_proxies.get(i_seq_first)
+      link_template = None
       if mm.monomer is not None:
         atom_dict = mm.monomer.atom_dict()
         for i, atom in enumerate(residue.atoms()):
@@ -3045,10 +3366,44 @@ class build_chain_proxies(object):
             m_i=prev_mm,
             m_j=mm,
             )
+          link_registries = geometry_proxy_registries
+          # prev_first is the record of the previous residue if that
+          # one did not make its own proxies again in this conformer: no
+          # registry has resolved a conflict then.
+          if (    first is not None
+              and first.link_template is not None
+              and first.link_template.link is prev_mm.lib_link
+              and prev_first is not None
+              and first.previous is prev_first
+              and mm.monomer is first.monomer
+              and mm.expected_atoms == first.expected_atoms):
+            link_template = first.link_template
+            n_bond_proxies_already_assigned_to_first_conformer \
+              += link_template.n_bonds
+          elif (prev_mm.lib_link is not None
+                and proxy_templates is not None):
+            link_template, link_registries \
+              = proxy_templates.add_or_record_link(m_i=prev_mm, m_j=mm)
           if (prev_mm.lib_link is None):
             link_ids[None] += 1
             mm_pairs_not_linked.append((prev_mm, mm))
+          elif (link_template is not None):
+            n_unresolved_chain_links += link_template.unresolved[0]
+            n_unresolved_chain_link_angles += link_template.unresolved[1]
+            n_unresolved_chain_link_dihedrals += link_template.unresolved[2]
+            n_unresolved_chain_link_chiralities += link_template.unresolved[3]
+            n_unresolved_chain_link_planarities += link_template.unresolved[4]
+            link_ids[prev_mm.lib_link.chem_link.id] += 1
+            if peptide_link_params.apply_peptide_plane:
+              link_ids["peptide plane"] += 1
           else:
+            link = prev_mm.lib_link
+            link_unresolved_before = (
+              n_unresolved_chain_links,
+              n_unresolved_chain_link_angles,
+              n_unresolved_chain_link_dihedrals,
+              n_unresolved_chain_link_chiralities,
+              n_unresolved_chain_link_planarities)
             def within_linking_cutoff():
               result = True
               if(prev_mm.lib_link is None): return result
@@ -3079,7 +3434,7 @@ class build_chain_proxies(object):
               m_i=prev_mm,
               m_j=mm,
               bond_list=prev_mm.lib_link.bond_list,
-              bond_simple_proxy_registry=geometry_proxy_registries.bond_simple,
+              bond_simple_proxy_registry=link_registries.bond_simple,
               sites_cart=sites_cart,
               distance_cutoff=link_distance_cutoff)
             n_bond_proxies_already_assigned_to_first_conformer += \
@@ -3093,7 +3448,7 @@ class build_chain_proxies(object):
               m_i=prev_mm,
               m_j=mm,
               angle_list=prev_mm.lib_link.angle_list,
-              angle_proxy_registry=geometry_proxy_registries.angle,
+              angle_proxy_registry=link_registries.angle,
               special_position_dict=special_position_dict,
               broken_bond_i_seq_pairs=broken_bond_i_seq_pairs)
             n_unresolved_chain_link_angles \
@@ -3105,8 +3460,8 @@ class build_chain_proxies(object):
               tor_list=prev_mm.lib_link.tor_list,
               dihedral_function_type=dihedral_function_type,
               peptide_link_params=peptide_link_params,
-              dihedral_proxy_registry=geometry_proxy_registries.dihedral,
-              const_dihedral_proxy_registry=geometry_proxy_registries.const_dihedral,
+              dihedral_proxy_registry=link_registries.dihedral,
+              const_dihedral_proxy_registry=link_registries.const_dihedral,
               special_position_dict=special_position_dict,
               sites_cart=sites_cart,
               chem_link_id=prev_mm.lib_link.chem_link.id,
@@ -3116,12 +3471,13 @@ class build_chain_proxies(object):
             n_unresolved_chain_link_dihedrals \
               += link_resolution.counters.unresolved_non_hydrogen
             link_ids[link_resolution.chem_link_id] += 1
+            link_dihedrals = link_resolution
             link_resolution = add_chirality_proxies(
               counters=counters(label="link_chirality"),
               m_i=prev_mm,
               m_j=mm,
               chir_list=prev_mm.lib_link.chir_list,
-              chirality_proxy_registry=geometry_proxy_registries.chirality,
+              chirality_proxy_registry=link_registries.chirality,
               special_position_dict=special_position_dict,
               chir_volume_esd=chir_volume_esd,
               lib_link=prev_mm.lib_link,
@@ -3134,7 +3490,7 @@ class build_chain_proxies(object):
                 m_i=prev_mm,
                 m_j=mm,
                 plane_list=prev_mm.lib_link.get_planes(),
-                planarity_proxy_registry=geometry_proxy_registries.planarity,
+                planarity_proxy_registry=link_registries.planarity,
                 special_position_dict=special_position_dict,
                 broken_bond_i_seq_pairs=broken_bond_i_seq_pairs)
             _add_planarity_proxies()
@@ -3151,6 +3507,19 @@ class build_chain_proxies(object):
               link_ids["peptide plane"] += 1
               n_unresolved_chain_link_planarities \
                 += link_resolution.counters.unresolved_non_hydrogen
+            if (link_registries is not geometry_proxy_registries):
+              link_template = proxy_templates.keep_link(
+                recording=link_registries,
+                link=link,
+                dihedrals=link_dihedrals,
+                n_broken_bonds=len(broken_bond_i_seq_pairs),
+                unresolved_before=link_unresolved_before,
+                unresolved_after=(
+                  n_unresolved_chain_links,
+                  n_unresolved_chain_link_angles,
+                  n_unresolved_chain_link_dihedrals,
+                  n_unresolved_chain_link_chiralities,
+                  n_unresolved_chain_link_planarities))
 
       if (mm.monomer is not None):
         if (mm._is_unusual()):
@@ -3179,20 +3548,74 @@ class build_chain_proxies(object):
           conf_altloc=conformer.altloc, mm=mm)
         nonbonded_energy_type_registry.assign_from_monomer_mapping(
           conf_altloc=conformer.altloc, mm=mm)
-        mm.add_bond_proxies(
-          bond_simple_proxy_registry=geometry_proxy_registries.bond_simple,
-          use_neutron_distances= \
-            restraints_loading_flags.get("use_neutron_distances", None))
-        n_bond_proxies_already_assigned_to_first_conformer += \
-          mm.bond_counters.already_assigned_to_first_conformer
+        # The residue's own proxies. A later conformer of the chain skips
+        # them if the mapping has the monomer object (apply_mod() makes a
+        # copy) and the expected atoms (then without altloc) of the first
+        # conformer, and no registry has resolved a conflict: making them
+        # again would only count the bonds and find the rest registered.
+        if (    first is not None
+            and mm.monomer is first.monomer
+            and mm.expected_atoms == first.expected_atoms
+            and geometry_proxy_registries.angle.n_resolved_conflicts == 0
+            and geometry_proxy_registries.dihedral.n_resolved_conflicts == 0
+            and geometry_proxy_registries.const_dihedral.n_resolved_conflicts
+                  == 0
+            and geometry_proxy_registries.chirality.n_resolved_conflicts == 0
+            and geometry_proxy_registries.planarity.n_resolved_conflicts
+                  == 0):
+          mm.bond_counters = first.bond_counters
+          mm.angle_counters = first.angle_counters
+          mm.dihedral_counters = first.dihedral_counters
+          mm.chirality_counters = first.chirality_counters
+          mm.planarity_counters = first.planarity_counters
+          n_bond_proxies_already_assigned_to_first_conformer \
+            += mm.bond_counters.resolved
+        else:
+          first = None
+          registries = geometry_proxy_registries
+          if (proxy_templates is not None):
+            registries = proxy_templates.add_or_record(mm)
+          if (registries is not None):
+            mm.add_bond_proxies(
+              bond_simple_proxy_registry=registries.bond_simple,
+              use_neutron_distances= \
+                restraints_loading_flags.get("use_neutron_distances", None))
+            mm.add_angle_proxies(
+              special_position_dict=special_position_dict,
+              angle_proxy_registry=registries.angle)
+            mm.add_dihedral_proxies(
+              dihedral_function_type=dihedral_function_type,
+              special_position_dict=special_position_dict,
+              dihedral_proxy_registry=registries.dihedral,
+              const_dihedral_proxy_registry=registries.const_dihedral)
+            mm.add_chirality_proxies(
+              special_position_dict=special_position_dict,
+              chirality_proxy_registry=registries.chirality,
+              chir_volume_esd=chir_volume_esd)
+            mm.add_planarity_proxies(
+              special_position_dict=special_position_dict,
+              planarity_proxy_registry=registries.planarity)
+            if (registries is not geometry_proxy_registries):
+              proxy_templates.keep(mm, registries)
+          n_bond_proxies_already_assigned_to_first_conformer += \
+            mm.bond_counters.already_assigned_to_first_conformer
+          if (i_seq_first is not None and is_first_conformer_in_chain):
+            first = group_args(
+              monomer=mm.monomer,
+              expected_atoms=mm.expected_atoms,
+              bond_counters=mm.bond_counters,
+              angle_counters=mm.angle_counters,
+              dihedral_counters=mm.dihedral_counters,
+              chirality_counters=mm.chirality_counters,
+              planarity_counters=mm.planarity_counters,
+              previous=prev_first,
+              link_template=link_template)
+            first_conformer_own_proxies[i_seq_first] = first
         if (mm.bond_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.bond_counters.corrupt_monomer_library_definitions
         n_unresolved_non_hydrogen_bonds \
           += mm.bond_counters.unresolved_non_hydrogen
-        mm.add_angle_proxies(
-          special_position_dict=special_position_dict,
-          angle_proxy_registry=geometry_proxy_registries.angle)
         if (mm.angle_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.angle_counters.corrupt_monomer_library_definitions
@@ -3200,11 +3623,6 @@ class build_chain_proxies(object):
           += mm.angle_counters.unresolved_non_hydrogen
         n_angles_discarded_because_of_special_positions \
           += mm.angle_counters.discarded_because_of_special_positions
-        mm.add_dihedral_proxies(
-          dihedral_function_type=dihedral_function_type,
-          special_position_dict=special_position_dict,
-          dihedral_proxy_registry=geometry_proxy_registries.dihedral,
-          const_dihedral_proxy_registry=geometry_proxy_registries.const_dihedral)
         if (mm.dihedral_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.dihedral_counters.corrupt_monomer_library_definitions
@@ -3212,10 +3630,6 @@ class build_chain_proxies(object):
           += mm.dihedral_counters.unresolved_non_hydrogen
         n_dihedrals_discarded_because_of_special_positions \
           += mm.dihedral_counters.discarded_because_of_special_positions
-        mm.add_chirality_proxies(
-          special_position_dict=special_position_dict,
-          chirality_proxy_registry=geometry_proxy_registries.chirality,
-          chir_volume_esd=chir_volume_esd)
         if (mm.chirality_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.chirality_counters.corrupt_monomer_library_definitions
@@ -3225,9 +3639,6 @@ class build_chain_proxies(object):
           += mm.chirality_counters.unresolved_non_hydrogen
         n_chiralities_discarded_because_of_special_positions \
           += mm.chirality_counters.discarded_because_of_special_positions
-        mm.add_planarity_proxies(
-          special_position_dict=special_position_dict,
-          planarity_proxy_registry=geometry_proxy_registries.planarity)
         if (mm.planarity_counters.corrupt_monomer_library_definitions > 0):
           corrupt_monomer_library_definitions[mm.residue_name] \
             += mm.planarity_counters.corrupt_monomer_library_definitions
@@ -3260,6 +3671,7 @@ class build_chain_proxies(object):
       prev_prev_mm = prev_mm
       prev_mm = mm
       prev_mm.lib_link = None
+      prev_first = first
     # ========================
     # End of residue loop for i_residue,residue in enumerate(pdb_residues):
     # ========================
@@ -3917,7 +4329,9 @@ class build_all_chain_proxies(linking_mixins):
           ncs_phil_groups             = None,
           hierarchy                   = self.pdb_hierarchy.deep_copy(),
           params                      = ncs_params.ncs_search,
-          log                         = null_out())
+          log                         = null_out(),
+          # only iselections and operators of the groups are used here
+          update_str_selections       = False)
       nrgl = ncs_obj.get_ncs_restraints_group_list()
       f_nrgl = nrgl.filter_ncs_restraints_group_list(self.pdb_hierarchy, ncs_obj)
       # print("Found NCS")
@@ -3956,6 +4370,20 @@ class build_all_chain_proxies(linking_mixins):
       n_seq=self.pdb_atoms.size(),
       strict_conflict_handling=strict_conflict_handling)
 
+    # Not if the caller keeps the mappings: those of residues that take
+    # their proxies from a template share its counters.
+    proxy_templates = None
+    if (not keep_monomer_mappings):
+      proxy_templates = residue_proxy_templates(
+        geometry_proxy_registries=self.geometry_proxy_registries,
+        special_position_dict=self.special_position_dict,
+        sites_cart=self.sites_cart,
+        link_distance_cutoff=self.params.link_distance_cutoff,
+        peptide_link_params=self.params.peptide_link,
+        link_recordings=(
+              not cis_trans_specifications
+          and self.params.link_distance_cutoff is not None
+          and self.params.peptide_link.cis_threshold is not None))
     for i_model,model in enumerate(models):
       if (log is not None):
         print('  Model: "%s"' % model.id, file=log)
@@ -3978,6 +4406,15 @@ class build_all_chain_proxies(linking_mixins):
           print("      Number of atoms:", chain.atoms_size(), file=log)
           print("      Number of conformers:", len(conformers), file=log)
           flush_log(log)
+        # For build_chain_proxies: what each residue's own proxies and
+        # its link to the previous residue were made from in the first
+        # conformer, and their counters, by the i_seq of the residue's
+        # first atom. Not if the caller keeps the mappings: one that
+        # skipped its proxies would have the counters of the first
+        # conformer's mapping, not its own.
+        first_conformer_own_proxies = None
+        if (len(conformers) > 1 and not keep_monomer_mappings):
+          first_conformer_own_proxies = {}
         for j_conformer,conformer in enumerate(conformers):
           if (is_unique_model and log is not None):
             print('      Conformer: "%s"' % conformer.altloc, file=log)
@@ -4019,6 +4456,8 @@ class build_all_chain_proxies(linking_mixins):
               =self.params.show_max_items.fatal_problem_max_lines,
             cis_trans_specifications=cis_trans_specifications,
             apply_restraints_specifications=apply_restraints_specifications,
+            first_conformer_own_proxies=first_conformer_own_proxies,
+            proxy_templates=proxy_templates,
             log=log,
             )
           self._cif.update(chain_proxies._cif)
@@ -6118,8 +6557,7 @@ class build_all_chain_proxies(linking_mixins):
 
   def extract_xray_structure(self, unknown_scattering_type_substitute = "?"):
     from cctbx import xray
-    from cctbx import adptbx
-    from itertools import count
+    from iotbx.pdb import hierarchy, scatterers_from_atoms
     assert self.special_position_settings is not None
     result = xray.structure(
       special_position_settings=self.special_position_settings)
@@ -6132,44 +6570,26 @@ class build_all_chain_proxies(linking_mixins):
     # if (scattering_types is None):
     #   assert 0 # Never used, the function is not defined:
     #   scattering_types = self.get_element_symbols(strip_symbols=True)
-    site_symmetry_ops = None
-    for i_seq,atom,site_frac,scattering_type in zip(
-          count(),
-          self.pdb_atoms,
-          sites_frac,
-          scattering_types):
-      assert atom.i_seq == i_seq, "%d != %d" % (atom.i_seq, i_seq)
-      from cctbx.eltbx.xray_scattering import get_standard_label
-      scattering_type = get_standard_label(
-        label=scattering_type, exact=True, optional=True)
-      if (scattering_type is not None):
-        charge = atom.charge_tidy(strip=True)
-        if (charge is not None and len(charge) != 0):
-          scattering_type_with_charge = get_standard_label(
-            label=scattering_type+charge, exact=False, optional=True)
-          if (scattering_type_with_charge is not None):
-            scattering_type = scattering_type_with_charge
-      if (scattering_type is None):
-        if (unknown_scattering_type_substitute is None):
+    atoms = hierarchy.af_shared_atom(self.pdb_atoms) # a list after unpickling
+    i_seqs = atoms.extract_i_seq()
+    bad = (i_seqs != flex.size_t_range(i_seqs.size())).iselection()
+    assert bad.size() == 0, "%d != %d" % (i_seqs[bad[0]], bad[0])
+    substitute = unknown_scattering_type_substitute
+    scatterers = scatterers_from_atoms(
+      atoms                              = atoms,
+      sites_frac                         = sites_frac,
+      scattering_types                   = scattering_types,
+      unit_cell                          = result.unit_cell(),
+      unknown_scattering_type_substitute =
+        "" if substitute is None else substitute)
+    if (substitute is None):
+      for atom, scatterer in zip(atoms, scatterers):
+        if (scatterer.scattering_type == ""):
           raise RuntimeError("Unknown scattering type: %s" %
             atom.format_atom_record(cut_after_label_columns=True))
-        scattering_type = unknown_scattering_type_substitute
-      if (not atom.uij_is_defined()):
-        u = adptbx.b_as_u(atom.b)
-      else:
-        u = adptbx.u_cart_as_u_star(result.unit_cell(), atom.uij)
-      if (site_symmetry_table is not None):
-        site_symmetry_ops = site_symmetry_table.get(i_seq=i_seq)
-      result.add_scatterer(
-        scatterer=xray.scatterer(
-          label=atom.id_str(),
-          site=site_frac,
-          u=u,
-          occupancy=atom.occ,
-          scattering_type=scattering_type,
-          fp=atom.fp,
-          fdp=atom.fdp),
-        site_symmetry_ops=site_symmetry_ops)
+    result.add_scatterers(
+      scatterers          = scatterers,
+      site_symmetry_table = site_symmetry_table)
     return result
 
 def show_residue_groups(residue_groups, log, prefix, max_items):

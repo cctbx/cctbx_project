@@ -81,10 +81,6 @@ class NCS_restraint_group(object):
       result &= sc == oc
     return result
 
-  def setup_selection_set(self):
-    self.set_master_iselection = set(self.master_iselection)
-    self.list_master_iselection = list(self.master_iselection)
-
   def get_iselections_list(self):
     """
     Returns all iselections in the group in one list
@@ -250,8 +246,18 @@ class class_ncs_restraints_group_list(list):
     return result
 
   def setup_sets(self):
+    """
+    Make copy_lookup, which get_copy_iseqs() and the expand_with_ncs() of
+    the proxy registries use. To be called again after a change of the
+    selections. With copy_lookup the list cannot be pickled or passed to
+    copy.deepcopy(); its deep_copy() works and leaves copy_lookup out.
+    """
+    from cctbx.geometry_restraints import ncs_copy_lookup
+    self.copy_lookup = ncs_copy_lookup()
     for g in self:
-      g.setup_selection_set()
+      self.copy_lookup.add_group(master_iselection=g.master_iselection)
+      for c in g.copies:
+        self.copy_lookup.add_copy(copy_iselection=c.iselection)
 
   def get_copy_iseqs(self, iseqs):
     """get iseqs from copies for proxy. E.g. for bond:
@@ -261,26 +267,13 @@ class class_ncs_restraints_group_list(list):
         iseqs (iterable): iseqs of original proxy
 
     Returns:
-        [[3,4], [5,6], [7,8]]
+        [[3,4], [5,6], [7,8]]: one list per copy of the master that has
+        iseqs[0]; [] if no master has it.
+
+    Needs setup_sets() first. AssertionError if a master has iseqs[0] and
+    not all the others.
     """
-    result = []
-    # self.setup_sets()
-    # print("iseqs in get_copy_iseqs:", iseqs)
-    for gr in self:
-      if iseqs[0] in gr.set_master_iselection:
-        # check the rest are in:
-        for iseq in iseqs[1:]:
-          assert iseq in gr.set_master_iselection, "%d, %s" % (iseq, gr.set_master_iselection)
-        # now iterate over input iseqs and populate the result
-        for i in range(gr.get_number_of_copies()):
-          result.append([])
-        for in_iseq in iseqs:
-          # find the index:
-          iseq_idex = gr.list_master_iselection.index(in_iseq)
-          for i, c in enumerate(gr.copies):
-            result[i].append(c.iselection[iseq_idex])
-        return result
-    return result
+    return self.copy_lookup.copy_i_seqs(iseqs)
 
   def get_n_groups(self):
     return len(self)
@@ -349,23 +342,25 @@ class class_ncs_restraints_group_list(list):
     model idealization), the chain can get a big gap in place where NCS ends.
     This leads to undesired artefacts in refinement.
     """
-    def whole_chain_in_ncs(whole_h, master_iselection):
-      m_c_id = whole_h.atoms()[master_iselection[0]].parent().parent().parent().id
-      atoms_in_chain = 0
+    def whole_chain_in_ncs(iselection):
+      c_id = whole_atoms[iselection[0]].parent().parent().parent().id
+      return n_atoms_in_chains.get(c_id, 0) <= iselection.size()
+    if len(self) > 0:
+      # Made once: with a million atoms each takes milliseconds, and there
+      # can be hundreds of copies. Not made without groups: ncs_obj may
+      # have no usable hierarchy then.
+      whole_atoms = whole_h.atoms()
+      n_atoms_in_chains = {}
       for chain in ncs_obj.truncated_hierarchy.only_model().chains():
-        if chain.id == m_c_id:
-          atoms_in_chain += chain.atoms_size()
-      if atoms_in_chain <= master_iselection.size():
-        return True
-      else:
-        return False
+        n_atoms_in_chains[chain.id] = \
+          n_atoms_in_chains.get(chain.id, 0) + chain.atoms_size()
     n_gr_to_remove = []
     for i, ncs_gr in enumerate(self):
-      if not whole_chain_in_ncs(whole_h, ncs_gr.master_iselection):
+      if not whole_chain_in_ncs(ncs_gr.master_iselection):
         n_gr_to_remove.append(i)
         continue
       for c in ncs_gr.copies:
-        if not whole_chain_in_ncs(whole_h, c.iselection):
+        if not whole_chain_in_ncs(c.iselection):
           n_gr_to_remove.append(i)
           break
     result = self.deep_copy()

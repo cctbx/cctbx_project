@@ -119,8 +119,14 @@ namespace {
   void
   wrap_all()
   {
+    using namespace boost::python;
     nonbonded_sorted_asu_proxies_base_wrappers::wrap();
     nonbonded_sorted_asu_proxies_wrappers::wrap();
+    def("nonbonded_pairs_excluded", nonbonded_pairs_excluded, (
+      arg("sorted_asu_proxies"),
+      arg("bond_asu_table"),
+      arg("excluded_atoms"),
+      arg("groups")));
   }
 
 } // namespace <anonymous>

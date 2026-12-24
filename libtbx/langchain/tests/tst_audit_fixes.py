@@ -109,6 +109,29 @@ KNOWLEDGE_DIR = os.path.join(
 )
 
 
+def _home_test_dir(prefix):
+    """Make a new, empty folder in the home folder and return its path.
+
+    The folder is in the home folder because BestFilesTracker takes a
+    file below /tmp/ for an intermediate file
+    (BestFilesTracker._is_intermediate_file).  Its name is new on each
+    call: removing it removes nothing of the user's, and two runs at once
+    do not share it.  A run that is killed leaves a folder ~/_test_*
+    behind.
+
+    Parameters
+    ----------
+    prefix : str
+        Start of the folder's name.
+
+    Returns
+    -------
+    str
+        Path of the new folder.  The caller removes it.
+    """
+    return tempfile.mkdtemp(prefix=prefix, dir=os.path.expanduser('~'))
+
+
 def _load_programs():
     with open(os.path.join(KNOWLEDGE_DIR, "programs.yaml"), encoding='utf-8') as f:
         return yaml.safe_load(f)
@@ -9065,8 +9088,7 @@ def test_s5j_content_guard_ligand_and_model_slots():
     rather than "not _pdb_is_small_molecule" to avoid rejecting unreadable
     or non-existent files.
     """
-    test_dir = os.path.join(os.path.expanduser('~'), '_test_content_guard')
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = _home_test_dir('_test_content_guard_')
 
     try:
         # Create a protein PDB (has many ATOM records — realistic refined model)
@@ -9111,6 +9133,39 @@ def test_s5j_content_guard_ligand_and_model_slots():
     finally:
         import shutil
         shutil.rmtree(test_dir, ignore_errors=True)
+
+
+def test_s5j_folder_of_the_user_in_home_is_kept():
+    """A folder in the home folder with the name that
+    test_s5j_content_guard_ligand_and_model_slots once used, and the file
+    in it, are still there after that test, and nothing else is left."""
+    print("  Test: s5j_folder_of_the_user_in_home_is_kept")
+    import shutil
+    home = tempfile.mkdtemp(prefix="tst_audit_fixes_home_")
+    saved = dict((k, os.environ.get(k)) for k in ("HOME", "USERPROFILE"))
+    try:
+        os.environ["HOME"] = home
+        os.environ["USERPROFILE"] = home
+        assert_true(
+            os.path.samefile(os.path.expanduser('~'), home),
+            "the home folder of this test is in use")
+        users_dir = os.path.join(home, '_test_content_guard')
+        os.makedirs(users_dir)
+        users_file = os.path.join(users_dir, 'mine.txt')
+        with open(users_file, 'w', encoding='utf-8') as f:
+            f.write("a file of the user\n")
+        test_s5j_content_guard_ligand_and_model_slots()
+        assert_true(os.path.isfile(users_file),
+            "the user's file is kept")
+        assert_equal(os.listdir(home), ['_test_content_guard'])
+        print("  PASSED")
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def test_s5j_refine_cif_excluded_from_ligand_slot():
@@ -9160,10 +9215,7 @@ def test_s5j_session_rebuild_map_coeffs():
     """
     import json
 
-    # Use /home/claude as base to avoid /tmp/ triggering the intermediate
-    # file filter in BestFilesTracker._is_intermediate_file.
-    test_dir = os.path.join(os.path.expanduser('~'), '_test_session_rebuild')
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = _home_test_dir('_test_session_rebuild_')
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9222,8 +9274,7 @@ def test_s5j_session_rebuild_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = os.path.join(os.path.expanduser('~'), '_test_session_supplemental')
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = _home_test_dir('_test_session_supplemental_')
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9289,8 +9340,7 @@ def test_s5j_record_result_discovers_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = os.path.join(os.path.expanduser('~'), '_test_record_result_supp')
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = _home_test_dir('_test_record_result_supp_')
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'model.pdb')
@@ -9359,8 +9409,7 @@ def test_s5j_duplicate_detection_different_model_not_duplicate():
     """
     import json
 
-    test_dir = os.path.join(os.path.expanduser('~'), '_test_dup_detection')
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = _home_test_dir('_test_dup_detection_')
     try:
         session_file = os.path.join(test_dir, 'session.json')
         session_data = {

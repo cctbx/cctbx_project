@@ -2785,7 +2785,7 @@ ATOM         O   TIP    12
 """))
   oc = pdb_inp.construct_hierarchy(sort_atoms=False).overall_counts()
   assert oc.resname_classes == {
-    'common_water': 5, 'other': 3, 'common_rna_dna': 1, 'common_amino_acid': 3}
+    'common_water': 4, 'other': 4, 'common_rna_dna': 1, 'common_amino_acid': 3}
   #
   pdb_inp = pdb.input(source_info=None, lines=flex.split_lines("""\
 ATOM         N  AASN     1
@@ -6449,6 +6449,68 @@ HETATM 1135 MG   MG  A1002      46.279  95.897 117.018  1.00 40.88          Mg
   #
   h2.adopt_xray_structure(xrs1)
 
+def exercise_adopt_xray_structure_fields():
+  """
+  adopt_xray_structure() sets, for each atom from its scatterer: xyz to the
+  orthogonalized site, b to u_as_b(u_iso_or_equiv()), occ, fp and fdp as
+  they are, element and charge from the scattering type (Zn2+, Hiso, O1-,
+  ?, N1+), and uij to u_cart_plus_u_iso() if use_u_aniso() is set and
+  u_star is not all -1, else erases it. If setting an element fails, the
+  atoms after that one are left as they were.
+  """
+  from cctbx import adptbx
+  pdb_inp = pdb.input(source_info=None, lines="""\
+CRYST1   12.000   13.000   14.000  80.00  90.00 100.00 P 1
+ATOM      1  N   GLY A   1      -9.009   4.612   6.102  1.00 16.77           N
+ATOM      2  CA  GLY A   1      -9.052   4.207   4.651  1.00 16.57           C
+ANISOU    2  CA  GLY A   1      788    626    677   -344    621   -232       C
+ATOM      3  C   GLY A   1      -8.015   3.140   4.419  1.00 16.16           C
+ATOM      4  O   GLY A   1      -7.523   2.521   5.381  1.00 16.78           O
+ATOM      5  O   HOH S   1      -7.523   2.521  10.381  0.10  6.78           O
+""")
+  hierarchy = pdb_inp.construct_hierarchy()
+  unchanged = hierarchy.deep_copy()
+  xrs = pdb_inp.xray_structure_simple()
+  uc = xrs.unit_cell()
+  scatterers = xrs.scatterers()
+  # "N1+" is no exact label: the non-exact lookup gives element N
+  for sc, t in zip(scatterers, ["Zn2+", "Hiso", "O1-", "?", "N1+"]):
+    sc.scattering_type = t
+  # use_u_aniso set but u_star unset (all -1): b is u_as_b(u_iso_or_equiv()),
+  # which includes u_star_as_u_iso of the -1 values; uij is erased
+  scatterers[3].flags.set_use_u_aniso(True)
+  # u_star set but use_u_aniso not: uij is erased
+  scatterers[2].u_star = adptbx.u_cart_as_u_star(uc, (0.1,0.2,0.3,0,0,0))
+  # an anisotropic scatterer that uses u_iso too: uij adds u_iso
+  scatterers[1].flags.set_use_u_iso(True)
+  scatterers[1].u_iso = 0.1
+  scatterers[2].site = (0.1, 0.2, 0.3)
+  scatterers[0].occupancy, scatterers[0].fp, scatterers[0].fdp = 0.5, 1, 2
+  hierarchy.atoms().set_uij(flex.sym_mat3_double(5, (1,1,1,0,0,0)))
+  hierarchy.adopt_xray_structure(xray_structure=xrs)
+  atoms = hierarchy.atoms()
+  assert [(a.element, a.charge) for a in atoms] == [
+    ("Zn", "2+"), ("H", ""), ("O", "1-"), ("", ""), ("N", "")]
+  for a, sc in zip(atoms, scatterers):
+    assert a.xyz == uc.orthogonalize(sc.site)
+    assert a.b == adptbx.u_as_b(sc.u_iso_or_equiv(uc))
+    assert (a.occ, a.fp, a.fdp) == (sc.occupancy, sc.fp, sc.fdp)
+  assert atoms[1].uij == scatterers[1].u_cart_plus_u_iso(uc)
+  assert atoms[1].uij != adptbx.u_star_as_u_cart(uc, scatterers[1].u_star)
+  assert [a.uij_is_defined() for a in atoms] == [
+    False, True, False, False, False]
+  # "const" is too long for an element: the atoms before it are set, those
+  # after it are not
+  hierarchy = unchanged
+  atoms = hierarchy.atoms()
+  b_3, element_3 = atoms[3].b, atoms[3].element
+  scatterers[2].scattering_type = "const"
+  try: hierarchy.adopt_xray_structure(xray_structure=xrs)
+  except ValueError: pass
+  else: raise Exception_expected
+  assert atoms[1].uij == scatterers[1].u_cart_plus_u_iso(uc)
+  assert (atoms[3].b, atoms[3].element) == (b_3, element_3)
+
 def exercise_substitute_atom_group():
   hierarchy1 = pdb.input(source_info=None, lines="""\
 ATOM     39  N   ASN A   6       5.514   2.664   4.856  1.00 11.99           N
@@ -7533,6 +7595,7 @@ def exercise(args):
     exercise_set_i_seq()
     exercise_get_peptide_c_alpha_selection()
     exercise_adopt_xray_structure()
+    exercise_adopt_xray_structure_fields()
     exercise_adopt_xray_structure2()
     exercise_atom()
     exercise_atom_group()

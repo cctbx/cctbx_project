@@ -3,6 +3,7 @@ from libtbx import unpicklable
 from libtbx.test_utils import Exception_expected
 from libtbx import Auto
 from six.moves import cStringIO as StringIO
+import os
 import sys
 from six.moves import range, zip
 
@@ -77,9 +78,61 @@ def exercise_simple_parallel_keeps_falsy_results(nproc, **kw):
   assert result_list == [0, False, [], "", 7], result_list
   assert result_list[1] is False
 
+def exercise_start_method_set_before_import():
+  """
+  pool_map works when the start method of multiprocessing is set before
+  libtbx.easy_mp is imported (by the program, or in a child made by
+  "spawn").  A new Python sets each available method, imports easy_mp and
+  runs pool_map three times.  With fixed_func the results come back (the pool
+  forks, as fixed_func needs), and with maxtasksperchild=1 every task has
+  a process of its own.  With func the workers are of the kind that the
+  method set makes.  The method is still as set afterwards.
+  """
+  import multiprocessing
+  try:
+    import multiprocessing.synchronize # ImportError: platform without sem_open
+  except ImportError as e:
+    print("Skipping exercise_start_method_set_before_import: %s" % e)
+    return
+  from libtbx import easy_run
+  file_name = "start_method_set_before_import.py"
+  with open(file_name, "w") as f:
+    f.write("""\
+import multiprocessing
+import os
+import sys
+def process_id(x):
+  return os.getpid()
+def kind_of_process(x):
+  return type(multiprocessing.current_process()).__name__
+if (__name__ == "__main__"):
+  method = sys.argv[1]
+  multiprocessing.set_start_method(method)
+  from libtbx import easy_mp
+  print(easy_mp.pool_map(processes=2, fixed_func=abs, args=[-1, -2, -3]))
+  ids = easy_mp.pool_map(processes=2, fixed_func=process_id, args=range(6),
+    maxtasksperchild=1, chunksize=1)
+  print(len(set(ids)))
+  kinds = easy_mp.pool_map(processes=2, func=kind_of_process, args=[1, 2])
+  print(kinds == [multiprocessing.get_context(method).Process.__name__]*2)
+  print(multiprocessing.get_start_method())
+""")
+  try:
+    for method in multiprocessing.get_all_start_methods():
+      result = easy_run.fully_buffered(command='"%s" %s %s' % (
+        sys.executable, file_name, method))
+      assert result.return_code == 0, (method, result.stderr_lines)
+      assert result.stdout_lines == ["[1, 2, 3]", "6", "True", method], (
+        method, result.stdout_lines)
+  finally:
+    os.remove(file_name)
+
 def exercise(exercise_fail):
   exercise_func_wrapper_sub_directories()
   exercise_simple_parallel_keeps_falsy_results(nproc=1)
+  if (sys.platform != "win32"): # pool_map makes no pool on Windows
+    # before the skip: its new Python imports easy_mp alone (no OpenMP)
+    exercise_start_method_set_before_import()
   from libtbx import easy_mp
   mp_problem = easy_mp.detect_problem()
   if (mp_problem is not None):

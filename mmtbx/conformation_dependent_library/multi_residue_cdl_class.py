@@ -1,5 +1,4 @@
 from __future__ import absolute_import, division, print_function
-import copy
 
 from scitbx.math import dihedral_angle
 from libtbx.utils import Sorry
@@ -35,6 +34,13 @@ class ThreeProteinResiduesWithCDL(ThreeProteinResidues):
     return atoms
 
   def cis_group(self, limit=45, omega_cdl=False):
+    if len(self)==3 and all(r is not None for r in self):
+      # only the omega that is tested: residues 0 and 1, or 1 and 2 for
+      # omega-CDL. Skipping the other hides no error: get_omega_value
+      # returns None for missing atoms or a degenerate dihedral.
+      i = 2 if omega_cdl else 1
+      omega = get_omega_value(self[i], self[i-1])
+      return self._define_omega_a_la_duke_using_limit(omega, limit=limit)=='cis'
     omegas = self.get_omega_values()
     assert omegas
     if omega_cdl: del omegas[0]
@@ -186,9 +192,7 @@ class ThreeProteinResiduesWithCDL(ThreeProteinResidues):
     def _get_angle_proxy(names):
       angle_proxy = cdl_proxies.get(tuple(names), None)
       if angle_proxy is None:
-        rnames = copy.deepcopy(names)
-        rnames.reverse()
-        angle_proxy = cdl_proxies.get(tuple(rnames), None)
+        angle_proxy = cdl_proxies.get(tuple(reversed(names)), None)
       return angle_proxy
     def _get_i_seqs(names):
       for j in range(len(names)):

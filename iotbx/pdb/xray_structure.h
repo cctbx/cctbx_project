@@ -191,6 +191,106 @@ namespace iotbx { namespace pdb {
       }
   };
 
+  //! Scatterers of hierarchy atoms, given their scattering types.
+  /*! sites_frac and scattering_types have one entry per atom (RuntimeError
+      otherwise). Scatterer i: label atoms[i].id_str(), site sites_frac[i],
+      u_iso from b if uij is not defined, otherwise u_star from uij, and
+      occupancy, fp and fdp of the atom. Its scattering type is the standard
+      label that scattering_types[i] matches exactly (case and blanks
+      ignored: "CL" gives "Cl"). If the atom has a charge,
+      get_standard_label(type + charge, exact=false) replaces it where that
+      finds a label: the charged label where the tables have one, else the
+      label itself (TX and const become T and Co). If scattering_types[i]
+      matches no standard label, the type is
+      unknown_scattering_type_substitute.
+   */
+  inline
+  af::shared<cctbx::xray::scatterer<> >
+  scatterers_from_atoms(
+    af::const_ref<hierarchy::atom> const& atoms,
+    af::const_ref<scitbx::vec3<double> > const& sites_frac,
+    af::const_ref<std::string> const& scattering_types,
+    cctbx::uctbx::unit_cell const& unit_cell,
+    std::string const& unknown_scattering_type_substitute)
+  {
+    using cctbx::eltbx::xray_scattering::get_standard_label;
+    IOTBX_ASSERT(sites_frac.size() == atoms.size());
+    IOTBX_ASSERT(scattering_types.size() == atoms.size());
+    af::shared<cctbx::xray::scatterer<> > result(
+      (af::reserve(atoms.size())));
+    for(std::size_t i=0;i<atoms.size();i++) {
+      hierarchy::atom const& atom = atoms[i];
+      boost::optional<std::string> scattering_type = get_standard_label(
+        scattering_types[i], /*exact*/ true, /*optional*/ true);
+      if (scattering_type) {
+        boost::optional<std::string> charge = atom.charge_tidy(
+          /*strip*/ true);
+        if (charge && charge->size() != 0) {
+          boost::optional<std::string> with_charge = get_standard_label(
+            *scattering_type + *charge, /*exact*/ false, /*optional*/ true);
+          if (with_charge) scattering_type = with_charge;
+        }
+      }
+      std::string const& type = (
+        scattering_type ? *scattering_type
+                        : unknown_scattering_type_substitute);
+      cctbx::fractional<> site(sites_frac[i]);
+      hierarchy::atom_data const& data = *atom.data;
+      if (!atom.uij_is_defined()) {
+        result.push_back(cctbx::xray::scatterer<>(
+          atom.id_str(), site, cctbx::adptbx::b_as_u(data.b), data.occ,
+          type, data.fp, data.fdp));
+      }
+      else {
+        result.push_back(cctbx::xray::scatterer<>(
+          atom.id_str(), site,
+          cctbx::adptbx::u_cart_as_u_star(unit_cell, data.uij), data.occ,
+          type, data.fp, data.fdp));
+      }
+    }
+    return result;
+  }
+
+  //! Sets atom parameters from scatterers, for adopt_xray_structure().
+  /*! In place, for atom i from scatterer i: xyz (the orthogonalized site),
+      occ, b (u_as_b of u_iso_or_equiv), uij (u_cart_plus_u_iso if
+      use_u_aniso() is set and u_star is not all -1, else erased), fp and
+      fdp; element and charge from elements[i] and charges[i]. All arrays
+      have one entry per atom (RuntimeError otherwise). An element or charge
+      of more than two characters raises ValueError: the atoms before i are
+      then set, atom i up to its element, the atoms after it not at all.
+   */
+  inline
+  void
+  atoms_adopt_scatterers(
+    af::const_ref<hierarchy::atom> const& atoms,
+    af::const_ref<cctbx::xray::scatterer<> > const& scatterers,
+    cctbx::uctbx::unit_cell const& unit_cell,
+    af::const_ref<std::string> const& elements,
+    af::const_ref<std::string> const& charges)
+  {
+    IOTBX_ASSERT(scatterers.size() == atoms.size());
+    IOTBX_ASSERT(elements.size() == atoms.size());
+    IOTBX_ASSERT(charges.size() == atoms.size());
+    for(std::size_t i=0;i<atoms.size();i++) {
+      cctbx::xray::scatterer<> const& sc = scatterers[i];
+      hierarchy::atom_data& data = *atoms[i].data;
+      data.xyz = unit_cell.orthogonalize(sc.site);
+      data.occ = sc.occupancy;
+      data.b = cctbx::adptbx::u_as_b(sc.u_iso_or_equiv(&unit_cell));
+      if (sc.flags.use_u_aniso() && !sc.u_star.const_ref().all_eq(-1)) {
+        data.uij = sc.u_cart_plus_u_iso(&unit_cell);
+      }
+      else {
+        atoms[i].uij_erase();
+      }
+      data.fp = sc.fp;
+      data.fdp = sc.fdp;
+      data.element.replace_with(elements[i].c_str());
+      data.charge.replace_with(charges[i].c_str());
+    }
+  }
+
 }} // namespace iotbx::pdb
 
 #endif // IOTBX_PDB_XRAY_STRUCTURE_H
