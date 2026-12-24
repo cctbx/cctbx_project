@@ -12,6 +12,12 @@ node writes without a declaration is gone at the next node.
   - llm_notice_emitted_this_invoke: a failed plan sets it, so that a
     second failed plan of the same invoke (validate can send the graph
     back to plan) adds no second "LLM unavailable" notice.
+  - no count is kept from one call of a node to the next: a failed
+    plan gives the rules-based plan whatever count the state brings,
+    and perceive stops for no count of unchanged valid programs.  (The
+    two counts that were written, llm_consecutive_failures and
+    _stuck_count, were never there to be read: a count of failed plans
+    was not declared, and perceive runs once in an invoke.)
   - every other top-level key that agent/graph_nodes.py writes as
     {**state, "key": ...}, dict(state, key=...), state["key"] = ... or
     state.update({"key": ...}) is declared, or is in NOT_CARRIED below
@@ -45,14 +51,6 @@ except ImportError:
 # each.  (Whether the caller of the graph gets what it needs is not
 # tested here.)
 NOT_CARRIED = {
-  # perceive reads the count it finds, which is never there: perceive
-  # runs once in an invoke and the caller does not supply the key
-  "_stuck_count": "read by perceive only",
-  # read by the plan node only.  The count starts again at each plan
-  # call, so the stop after three failures in one invoke is not reached
-  # and the rules-based plan is used each time.  Declaring the key would
-  # add that stop.
-  "llm_consecutive_failures": "read by plan only",
   # no node reads these
   "clear_force_retry": "no reader in the graph",
   "last_injected_params": "no reader in the graph",
@@ -377,6 +375,95 @@ def test_three_failed_plans_do_not_stop():
   print("  PASSED")
 
 
+def _failure_lines(state):
+  return [line for line in state.get("debug_log") or []
+          if "LLM failure" in line]
+
+
+def test_failed_plans_are_not_counted():
+  """A failed plan gives the rules-based plan and no stop, whatever
+  count of earlier failures the state brings; it writes no count."""
+  print("Test: failed_plans_are_not_counted")
+  rules_plans = []
+  def rules_plan(state):
+    rules_plans.append(1)
+    return state
+  saved = graph_nodes._mock_plan
+  graph_nodes._mock_plan = rules_plan
+  try:
+    for brought in ({}, {"llm_consecutive_failures": 7}):
+      state = dict(_state(CLIENT_FILES), **brought)
+      out = graph_nodes._handle_llm_failure(state, "connection refused")
+      assert not out.get("stop"), out.get("stop")
+      assert not (out.get("intent") or {}).get("stop"), out.get("intent")
+      assert _failure_lines(out) == ["PLAN: LLM failure"], \
+        _failure_lines(out)
+      assert len(_notices(out)) == 1, _notices(out)
+      assert ("llm_consecutive_failures" in out) == bool(brought), out
+      assert out.get("llm_consecutive_failures") == \
+        brought.get("llm_consecutive_failures")
+  finally:
+    graph_nodes._mock_plan = saved
+  assert rules_plans == [1, 1], rules_plans
+  print("  PASSED")
+
+
+def test_perceive_keeps_no_count_of_valid_programs():
+  """perceive gives the same programs and no stop when the state brings
+  the same valid programs and a count; it writes neither."""
+  print("Test: perceive_keeps_no_count_of_valid_programs")
+  first = graph_nodes.perceive(_state(CLIENT_FILES))
+  programs = first["workflow_state"]["valid_programs"]
+  assert [p for p in programs if p != "STOP"], programs
+  assert not first.get("stop"), first.get("stop_reason")
+  for key in ("_prev_valid_programs", "_stuck_count"):
+    assert key not in first, key
+  again = graph_nodes.perceive(dict(
+    _state(CLIENT_FILES), _prev_valid_programs=list(programs),
+    _stuck_count=9))
+  assert not again.get("stop"), again.get("stop_reason")
+  assert again.get("command") == first.get("command"), again.get("command")
+  assert again["workflow_state"]["valid_programs"] == programs
+  assert again["_stuck_count"] == 9, again["_stuck_count"]
+  assert again["_prev_valid_programs"] == programs
+  assert not [line for line in again.get("debug_log") or []
+              if "STUCK" in line]
+  print("  PASSED")
+
+
+def _loop_warnings(state):
+  return [line.split(" \u2014 ", 1)[1].split(" is in valid_programs")[0]
+          for line in state.get("debug_log") or []
+          if "PERCEIVE: LOOP WARNING" in line]
+
+
+def test_dead_end_warning_is_still_logged():
+  """perceive names each valid program whose done flag is already set,
+  in sorted order and never STOP; it does not stop for it."""
+  print("Test: dead_end_warning_is_still_logged")
+  normal = graph_nodes.perceive(_state(CLIENT_FILES))
+  assert _loop_warnings(normal) == [], _loop_warnings(normal)
+  real = graph_nodes.detect_workflow_state
+  def with_done_flags(**kwargs):
+    found = real(**kwargs)
+    return dict(
+      found,
+      valid_programs=["phenix.xtriage", "STOP", "phenix.refine",
+                      "phenix.autobuild"],
+      context=dict(found.get("context") or {}, xtriage_done=True,
+                   refine_done=True, autobuild_done=False,
+                   STOP_done=True))
+  graph_nodes.detect_workflow_state = with_done_flags
+  try:
+    out = graph_nodes.perceive(_state(CLIENT_FILES))
+  finally:
+    graph_nodes.detect_workflow_state = real
+  assert _loop_warnings(out) == ["phenix.refine", "phenix.xtriage"], \
+    _loop_warnings(out)
+  assert not out.get("stop"), out.get("stop_reason")
+  print("  PASSED")
+
+
 def test_written_keys_are_declared_or_listed():
   """A key a node writes is declared in AgentState or listed in
   NOT_CARRIED with its reason; nothing is in both."""
@@ -433,6 +520,9 @@ def run_all_tests():
   test_scan_finds_the_ways_keys_are_written()
   test_llm_notice_once_in_an_invoke()
   test_three_failed_plans_do_not_stop()
+  test_failed_plans_are_not_counted()
+  test_perceive_keeps_no_count_of_valid_programs()
+  test_dead_end_warning_is_still_logged()
   test_written_keys_are_declared_or_listed()
   print("=" * 60)
   print("ALL GRAPH STATE KEY TESTS PASSED")
