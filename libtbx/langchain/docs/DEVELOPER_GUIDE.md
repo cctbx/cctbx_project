@@ -2806,7 +2806,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
-| `tst_directive_validator.py` | 48 | Intent validation and modification |
+| `tst_directive_validator.py` | 50 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_error_analyzer.py` | 55 | Error recovery system |
 | `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
