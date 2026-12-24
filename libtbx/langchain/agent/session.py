@@ -25,11 +25,6 @@ from datetime import datetime
 
 # Handle both PHENIX and standalone imports
 try:
-    from langchain_core.prompts import PromptTemplate
-except Exception:
-    PromptTemplate = None  # Will be mocked if needed
-
-try:
     from libtbx.langchain.agent.best_files_tracker import (
         BestFilesTracker, is_picard_model_name, uses_cycle_outputs)
 except Exception:

@@ -13,6 +13,7 @@ Run with:
     PYTHONPATH=. python tests/tst_shared_code_imports.py
 """
 
+import ast
 import os
 import re
 import sys
@@ -71,6 +72,54 @@ FORBIDDEN_IN_SHARED = [
     "httpx",
 ]
 
+def _forbidden_imports(source, filename="<text>"):
+    """Return (line, name) for each import statement that imports a
+    forbidden package.
+
+    Only the import statements are read ("import a.b" and "from a
+    import b", which is a.b), wherever they stand: one of several
+    names after a comma, a name split between "from" and "import"
+    (from google import genai), an import inside try or a function.
+    A name is forbidden if it starts with an entry of
+    FORBIDDEN_IN_SHARED ("langchain" is also langchain_core).  The
+    agent's own modules (libtbx.langchain...) start with none, and a
+    relative import is the agent's own.
+
+    Not seen: a module that is imported in any other way (a call of
+    importlib.import_module or __import__ under any name, text that
+    is executed).
+    """
+    found = []
+    for node in ast.walk(ast.parse(source, filename)):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module] + [
+                "%s.%s" % (node.module, alias.name)
+                for alias in node.names]
+        for name in names:
+            if any(name.startswith(f) for f in FORBIDDEN_IN_SHARED):
+                found.append((node.lineno, name))
+                break
+    return sorted(found)
+
+
+def _forbidden_imports_in(names):
+    """Return "file:line  name" for each forbidden import in the
+    named modules of agent/, each of which must be there."""
+    violations = []
+    for name in names:
+        filepath = os.path.join(_PROJECT_ROOT, "agent", name)
+        assert_true(os.path.exists(filepath), "not found: " + name)
+        with open(filepath, encoding='utf-8') as f:
+            source = f.read()
+        violations.extend(
+            "%s:%d  %s" % (name, lineno, imported)
+            for lineno, imported in _forbidden_imports(source, name))
+    return violations
+
+
 KNOWN_AGENT_MODULES = {
     "advice_preprocessor", "best_files_tracker", "command_builder",
     "command_postprocessor", "contract", "event_log", "file_utils",
@@ -95,25 +144,77 @@ def _get_shared_file_paths():
 # Test Functions
 # ---------------------------------------------------------------------------
 
+def test_the_import_scanner_reads_every_form():
+    """The scanner behind the two tests below sees an import
+    statement in every form it can be written in, and takes the
+    agent's own modules, and words in a comment or a string, for
+    none.  A module imported by a call is not seen."""
+    for source, expected in (
+            ("import openai", [(1, "openai")]),
+            ("import json, openai", [(1, "openai")]),
+            ("import  openai.types as t", [(1, "openai.types")]),
+            ("from google import genai", [(1, "google.genai")]),
+            ("from google import auth, generativeai",
+             [(1, "google.generativeai")]),
+            ("from langchain_core.prompts import PromptTemplate",
+             [(1, "langchain_core.prompts")]),
+            ("import os\ntry:\n    from langchain_core.prompts import (\n"
+             "        PromptTemplate)\nexcept Exception:\n"
+             "    PromptTemplate = None",
+             [(3, "langchain_core.prompts")]),
+            ("import openai  # libtbx.langchain", [(1, "openai")]),
+            ("def f():\n    import anthropic", [(2, "anthropic")]),
+            ("import langgraph.graph\nimport openai",
+             [(1, "langgraph.graph"), (2, "openai")]),
+            # none of these is an import of a forbidden package
+            ("from libtbx.langchain.agent import session", []),
+            ("import libtbx.langchain.knowledge.yaml_loader", []),
+            ("from agent.best_files_tracker import BestFilesTracker",
+             []),
+            ("from google import protobuf", []),
+            ("from . import openai", []),
+            ("from .openai import chat", []),
+            ("from wrapper import openai", []),
+            ("# import openai\ntext = 'import openai'", []),
+            # the stated limit: only import statements are read
+            ("import importlib\nm = importlib.import_module('httpx')",
+             []),
+            ("m = __import__('tiktoken')", []),
+            ("def import_module(name):\n    return name\n"
+             "label = import_module('openai')", []),
+            ("import json, os\nfrom datetime import datetime", [])):
+        assert_true(_forbidden_imports(source) == expected,
+                    "%r: %r" % (source, _forbidden_imports(source)))
+    # a module of a list that is not there is a failure, not a module
+    # with no forbidden import
+    try:
+        _forbidden_imports_in(["no_such_module.py"])
+    except AssertionError as error:
+        assert_true("not found: no_such_module.py" in str(error),
+                    str(error))
+    else:
+        assert_true(False, "a module that is not there was passed over")
+    print("  PASSED: the import scanner reads every form")
+
+def test_no_forbidden_imports_in_client_only():
+    """The modules that run only on the client (in PHENIX, where
+    no language-model package need be installed) import none of
+    them either: session.py had a leftover import of
+    langchain_core.prompts that nothing used."""
+    violations = _forbidden_imports_in(CLIENT_ONLY_MODULES)
+    assert_true(not violations,
+                "Forbidden import(s) in client-only modules:\n  %s"
+                % "\n  ".join(violations))
+    print("  PASSED: No forbidden imports in %d client-only modules"
+          % len(CLIENT_ONLY_MODULES))
+
 def test_no_forbidden_imports_in_shared():
-    violations = []
-    for filepath in _get_shared_file_paths():
-        basename = os.path.basename(filepath)
-        with open(filepath, encoding='utf-8') as f:
-            for lineno, line in enumerate(f, 1):
-                stripped = line.strip()
-                if stripped.startswith("#") or not (stripped.startswith("from ") or stripped.startswith("import ")):
-                    continue
-                if "libtbx.langchain" in stripped:
-                    continue
-                for forbidden in FORBIDDEN_IN_SHARED:
-                    pattern = r'(?:from|import)\s+' + re.escape(forbidden)
-                    if re.search(pattern, stripped):
-                        violations.append("%s:%d  %s" % (basename, lineno, stripped[:100]))
-    if violations:
-        msg = "Found %d forbidden import(s) in shared modules:\n  %s" % (len(violations), "\n  ".join(violations))
-        assert_true(False, msg)
-    print("  PASSED: No forbidden imports in %d shared modules" % len(SHARED_MODULES))
+    violations = _forbidden_imports_in(SHARED_MODULES)
+    assert_true(not violations,
+                "Found %d forbidden import(s) in shared modules:\n  %s"
+                % (len(violations), "\n  ".join(violations)))
+    print("  PASSED: No forbidden imports in %d shared modules"
+          % len(SHARED_MODULES))
 
 def test_agent_imports_reference_known_modules():
     unknown = []

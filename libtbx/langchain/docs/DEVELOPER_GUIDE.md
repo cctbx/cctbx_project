@@ -3934,12 +3934,14 @@ Frozen fixture tests against real old-client payloads:
 | `client_v1/cryoem_initial.json` | v1 | 4 (missing 9) | Cryo-EM first cycle with half-maps |
 | `client_v3/xray_ligandfit.json` | v3 | 13 (complete) | Same X-ray scenario, full fields |
 
-### `tests/tst_shared_code_imports.py` — 5 tests
+### `tests/tst_shared_code_imports.py` — 7 tests
 
-Import safety for shared `agent/` modules:
+Import safety for shared and client-only `agent/` modules:
 
 | Test | What it catches |
 |------|----------------|
+| `test_the_import_scanner_reads_every_form` | The scanner of the two tests below: an import after a comma, split between `from` and `import`, inside `try` or a function; the agent's own modules are none; a module imported by a call is not seen |
+| `test_no_forbidden_imports_in_client_only` | LLM SDKs in the client-only modules (`session.py`, `best_files_tracker.py`) |
 | `test_no_forbidden_imports_in_shared` | LLM SDKs (langchain, openai, anthropic) in shared code |
 | `test_agent_imports_reference_known_modules` | Import of `agent.X` where X doesn't exist in PHENIX |
 | `test_server_only_has_llm_imports` | Sanity check: `graph_nodes.py` should have LLM imports |
@@ -3952,7 +3954,7 @@ Import safety for shared `agent/` modules:
 cd /path/to/agent_debug
 PYTHONPATH=. python tests/tst_contract_compliance.py      # 10 tests
 PYTHONPATH=. python tests/tst_old_client_compat.py        # 6 tests
-PYTHONPATH=. python tests/tst_shared_code_imports.py      # 5 tests
+PYTHONPATH=. python tests/tst_shared_code_imports.py      # 7 tests
 PYTHONPATH=. python tests/tst_audit_fixes.py              # 31 tests (pre-existing)
 ```
 
@@ -3999,7 +4001,7 @@ The protocol version system provides a deprecation lifecycle:
 
 - [ ] `tst_contract_compliance.py` passes (10 tests)
 - [ ] `tst_old_client_compat.py` passes (6 tests)
-- [ ] `tst_shared_code_imports.py` passes (5 tests)
+- [ ] `tst_shared_code_imports.py` passes (7 tests)
 - [ ] `tst_audit_fixes.py` passes (31 tests)
 - [ ] Manual test: one cycle with current PHENIX client against new server
 
@@ -4029,7 +4031,7 @@ The protocol version system provides a deprecation lifecycle:
 | `programs/ai_agent.py` | Client: sends `client_protocol_version`, handles `warnings` |
 | `tests/tst_contract_compliance.py` | 10 static analysis + contract tests |
 | `tests/tst_old_client_compat.py` | 6 frozen fixture tests |
-| `tests/tst_shared_code_imports.py` | 5 import safety tests |
+| `tests/tst_shared_code_imports.py` | 7 import safety tests |
 | `tests/tst_utils.py` | Test infrastructure (assert helpers, test runner) |
 | `tests/fixtures/client_v1/` | 2 frozen old-client payloads |
 | `tests/fixtures/client_v3/` | 1 frozen current-client payload |

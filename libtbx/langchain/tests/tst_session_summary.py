@@ -8,27 +8,12 @@ from __future__ import absolute_import, division, print_function
 import os
 import sys
 import tempfile
-import types
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Mock langchain_core only if not available
-try:
-  from langchain_core.prompts import (  # noqa: F401
-    PromptTemplate as _PromptTemplate)
-  del _PromptTemplate  # Not used directly, just checking availability
-except ImportError:
-  langchain_core = types.ModuleType('langchain_core')
-  langchain_core.prompts = types.ModuleType('langchain_core.prompts')
-  class MockPromptTemplate:
-    def __init__(self, *args, **kwargs):
-      pass
-  langchain_core.prompts.PromptTemplate = MockPromptTemplate
-  sys.modules['langchain_core'] = langchain_core
-  sys.modules['langchain_core.prompts'] = langchain_core.prompts
-
-# Now import session
+# The session module imports no language-model package
+# (tst_shared_code_imports.py), so none is stood in for here
 from agent.session import AgentSession
 
 
