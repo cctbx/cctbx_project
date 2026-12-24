@@ -1,6 +1,7 @@
 from __future__ import absolute_import, division, print_function
 from cctbx.array_family import flex
 from libtbx import adopt_init_args
+from libtbx.math_utils import iceil, ifloor
 import iotbx.pdb
 import mmtbx.refinement.real_space
 import mmtbx.refinement.real_space.fit_residue
@@ -224,17 +225,51 @@ def fit_altlocs_with_masking(model, fmodel, sin_cos_table=None,
   #with open("fitted2.pdb","w") as fo:
   #  fo.write(model.model_as_pdb())
 
-def neighbors_general(special_position_settings, sites_cart, i_selection,
-                      radius):
+def neighbors_with_images(special_position_settings, sites_cart, i_selection,
+                          radius):
   """
   Atoms within radius of selected atoms (those included), unit cell and
-  symmetry accounted for. Time is proportional to the number of all atoms.
+  symmetry accounted for: plain distances from every symmetry and periodic
+  image of the selected atoms that can be that close to the model. Time is
+  proportional to the number of selected atoms, not to the number of pairs
+  of all atoms. Atoms are taken where they are: one near a symmetry element
+  is not moved onto it first.
   """
-  return special_position_settings.pair_generator(
-    sites_cart      = sites_cart,
-    distance_cutoff = radius).neighbors_of(
-      primary_selection = flex.bool(sites_cart.size(), i_selection)
-        ).iselection()
+  result = flex.bool(sites_cart.size(), i_selection)
+  if(i_selection.size() == 0): return result.iselection()
+  unit_cell = special_position_settings.unit_cell()
+  sites_frac = unit_cell.fractionalize(sites_cart)
+  f_min, f_max = sites_frac.min(), sites_frac.max()
+  # box around the model, in fractional coordinates, that holds every point
+  # within radius of any of its atoms
+  reciprocal_lengths = unit_cell.reciprocal_parameters()[:3]
+  box_min, box_max = [], []
+  for k in range(3):
+    pad = radius*reciprocal_lengths[k]*1.0001
+    box_min.append(f_min[k]-pad)
+    box_max.append(f_max[k]+pad)
+  selected = sites_frac.select(i_selection)
+  radius_sq = radius**2
+  for op in special_position_settings.space_group().all_ops():
+    images = op.r().as_double() * selected + op.t().as_double()
+    i_min, i_max = images.min(), images.max()
+    # cell translations that can bring an image into the box
+    shifts = []
+    for k in range(3):
+      shifts.append(range(iceil(box_min[k]-i_max[k]),
+                          ifloor(box_max[k]-i_min[k])+1))
+    for s0 in shifts[0]:
+      for s1 in shifts[1]:
+        for s2 in shifts[2]:
+          for site_frac in images + (s0, s1, s2):
+            inside = True
+            for k in range(3):
+              if(site_frac[k] < box_min[k] or site_frac[k] > box_max[k]):
+                inside = False
+            if(inside):
+              site_cart = unit_cell.orthogonalize(site_frac)
+              result = result | ((sites_cart - site_cart).dot() <= radius_sq)
+  return result.iselection()
 
 def neighbors_no_images(special_position_settings, sites_cart, i_selection,
                         radius):
@@ -266,7 +301,7 @@ def neighbors(special_position_settings, sites_cart, i_selection, radius):
     special_position_settings = special_position_settings,
     sites_cart = sites_cart, i_selection = i_selection, radius = radius)
   if(result is None):
-    result = neighbors_general(
+    result = neighbors_with_images(
       special_position_settings = special_position_settings,
       sites_cart = sites_cart, i_selection = i_selection, radius = radius)
   return result
