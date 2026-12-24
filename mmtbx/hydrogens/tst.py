@@ -4,6 +4,7 @@ from mmtbx import hydrogens
 from mmtbx import monomer_library
 import mmtbx.restraints
 from cctbx.array_family import flex
+from scitbx import matrix
 import time
 from libtbx.utils import null_out
 
@@ -1618,6 +1619,35 @@ def exercise_05():
       scitbx.graph.tardy_tree.construct = construct
     # what is left is not from the bonds: tables for amino acids
     assert counts[1] < counts[0]/5 and counts[2] == counts[1], counts
+  # An H on the line of the bond next to it is not rotatable, which follows
+  # the coordinates: such a residue does not set the answer for others of
+  # its kind, and does not take theirs. Methanol, HO in line with C-O.
+  l = loop[6]
+  results = []
+  for linear in [True, False, True, False]:
+    ppf = monomer_library.pdb_interpretation.process(
+      mon_lib_srv    = mon_lib_srv,
+      ener_lib       = ener_lib,
+      raw_records    = flex.std_string(l[0].splitlines()),
+      force_symmetry = True)
+    restraints_manager = mmtbx.restraints.manager(
+      geometry = ppf.geometry_restraints_manager(show_energies = False),
+      normalization = False)
+    ph = ppf.all_chain_proxies.pdb_hierarchy
+    atoms = ph.atoms()
+    names = [a.name.strip() for a in atoms]
+    i_o, i_c, i_ho = names.index("O"), names.index("C"), names.index("HO")
+    if(linear):
+      o, c = matrix.col(atoms[i_o].xyz), matrix.col(atoms[i_c].xyz)
+      atoms[i_ho].set_xyz(o + (o-c).normalize()*0.9)
+    if(len(results) == 0): hydrogens._rotatable_general_cache.clear()
+    results.append(hydrogens.rotatable(pdb_hierarchy=ph,
+      mon_lib_srv=mon_lib_srv, restraints_manager = restraints_manager,
+      log=None, use_shortcut=False))
+  assert results[1] == l[2] and results[3] == l[2]
+  assert results[0] == results[2] and results[0] != l[2]
+  assert hydrogens.count_rotatable(results[0]) == 3
+  assert hydrogens.count_rotatable(results[1]) == 4
 
 if (__name__ == "__main__"):
   t0 = time.time()
