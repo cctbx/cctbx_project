@@ -2589,6 +2589,29 @@ def _apply_crystal_symmetry_fallback(directives, user_advice, log):
     return directives
 
 
+# Text an LLM may send where a boolean is wanted, read as PHIL reads
+# it (libtbx.phil bool_from_words).  The empty text is False, as it
+# was when bool() was applied to text.
+_TEXT_TRUE = ("true", "yes", "on", "1")
+_TEXT_FALSE = ("false", "no", "off", "0", "")
+
+
+def _bool_from_text(text):
+    """The boolean that text stands for: "false" is False.
+
+    bool("false") is True in Python, as for any text but the empty
+    one, so text must not go through bool().  Text that is no boolean
+    word raises ValueError; the callers then leave the key out and
+    log it.
+    """
+    word = text.strip().lower()
+    if word in _TEXT_TRUE:
+        return True
+    if word in _TEXT_FALSE:
+        return False
+    raise ValueError("not a boolean: %r" % (text,))
+
+
 def _coerce_setting_value(value, expected_type):
     """Convert a directive setting value to its expected type,
     handling LLM-shape variability across providers.
@@ -2616,6 +2639,9 @@ def _coerce_setting_value(value, expected_type):
         scalar coercion)
     * value is dict + expected_type is str:
       raise ValueError (no sensible coercion).
+    * value is str + expected_type is bool:
+      the boolean the text stands for (_bool_from_text: "false"
+      is False); raise ValueError for text that is no boolean.
     * all other cases:
       apply ``expected_type(value)`` as before (backward-compat).
 
@@ -2671,6 +2697,8 @@ def _coerce_setting_value(value, expected_type):
     if expected_type is str and isinstance(value, dict):
         raise ValueError(
             "dict cannot coerce to str: %r" % (value,))
+    if expected_type is bool and isinstance(value, str):
+        return _bool_from_text(value)
     return expected_type(value)
 
 
@@ -3418,11 +3446,13 @@ def validate_directives(
                         # caught it.
                         valid_prefs[key] = bool(_v)
                     elif isinstance(_v, str):
-                        # Bare string preserved (existing
-                        # behaviour, including the legacy quirk
-                        # that bool("false") == True; intentional
-                        # — separate bug class, separate ship).
-                        valid_prefs[key] = bool(_v)
+                        # text is read as a boolean word: "false"
+                        # is False (bool("false") is True)
+                        try:
+                            valid_prefs[key] = _bool_from_text(_v)
+                        except ValueError:
+                            _log("DIRECTIVES: Invalid value for "
+                                 "%s: %r" % (key, value))
                     else:
                         _log("DIRECTIVES: Invalid value for "
                              "%s: %r" % (key, value))
@@ -3465,7 +3495,11 @@ def validate_directives(
                     elif isinstance(_v, int) and not isinstance(_v, bool):
                         valid_wf[key] = bool(_v)
                     elif isinstance(_v, str):
-                        valid_wf[key] = bool(_v)
+                        try:
+                            valid_wf[key] = _bool_from_text(_v)
+                        except ValueError:
+                            _log("DIRECTIVES: Invalid value for "
+                                 "%s: %r" % (key, value))
                     else:
                         _log("DIRECTIVES: Invalid value for "
                              "%s: %r" % (key, value))

@@ -2861,10 +2861,13 @@ multi-element lists, dict rejection, etc.) as future-
 maintenance risk.  The inline pattern is 4 lines that
 obviously match the bug they fix.
 
-**Pre-existing wrongness NOT fixed**: `bool("false")`
-returns `True` in Python — a separate string-truthy quirk
-preserved for non-list inputs.  Separate bug class; if it
-manifests in production, separate ship.
+**Text where a boolean is wanted** is read as PHIL reads it
+(`_bool_from_text`): "true", "yes", "on", "1" are True; "false",
+"no", "off", "0" and the empty text are False; any other text
+leaves the key out, with a log line.  Until 2026-12 text went
+through `bool()`, so "false" was True.  The same function serves
+the settings and stop conditions whose type is `bool`
+(`_coerce_setting_value`).
 
 **Test strategy**: K_H5_1_1 organized into 2 sections:
 §A merge_directives sidecar protection (7 tests), §B

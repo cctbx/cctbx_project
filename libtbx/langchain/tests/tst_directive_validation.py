@@ -303,7 +303,7 @@ def test_merge_strip_preserves_other_override_keys():
 
 
 # =====================================================================
-# §B: validate_directives boolean list-wrap defense (16 tests)
+# §B: validate_directives boolean list-wrap defense (18 tests)
 # =====================================================================
 #
 # bool([False]) returns True in Python — a non-empty list is
@@ -434,27 +434,92 @@ def test_validate_bool_bare_int_preserved():
     print("  PASS: test_validate_bool_bare_int_preserved")
 
 
-def test_validate_bool_bare_string_legacy_quirk():
-    """Bare string preserved including the legacy quirk that
-    bool('false') == True.  This is INTENTIONALLY not fixed
-    by H5.1.1 (separate bug class — would balloon scope).
-    The test pins the existing behaviour so a future fix
-    catches it deliberately rather than accidentally."""
+def _validate_fn():
+    """validate_directives; an import that fails is an error, not a
+    skipped test."""
     (_, validate_fn), err = _try_import_de_funcs()
-    if validate_fn is None:
-        print("  SKIP: cannot import validate_directives (%s)" % err)
-        return
-    # Both 'true' and 'false' come out True under bool() — this
-    # is the legacy quirk.
-    assert _validate_pref_bool(validate_fn, "prefer_anomalous", "true") is True
-    assert _validate_pref_bool(validate_fn, "prefer_anomalous", "false") is True
-    # Empty string is the only falsy string for bool() — comes
-    # out False (same as pre-fix; matches the str branch which
-    # still applies bool() to non-list-wrapped strings).
-    assert _validate_pref_bool(validate_fn, "prefer_anomalous", "") is False, (
-        "Empty string should produce False (existing bool('') "
-        "behaviour); if H5.1.1 changed this, behaviour drift")
-    print("  PASS: test_validate_bool_bare_string_legacy_quirk")
+    assert validate_fn is not None, err
+    return validate_fn
+
+
+def test_validate_bool_text_is_read_as_a_boolean():
+    """Text where a boolean is wanted is read as PHIL reads it:
+    "false" is False.  (bool("false") is True; until this fix that
+    was the value, and this test pinned it.)"""
+    validate_fn = _validate_fn()
+    for text, expected in (
+            ("true", True), ("True", True), ("yes", True), ("on", True),
+            ("1", True), (" TRUE ", True),
+            ("false", False), ("False", False), ("FALSE", False),
+            ("no", False), ("off", False), ("0", False),
+            (" false ", False),
+            # the empty text is False, as it was with bool()
+            ("", False)):
+        got = _validate_pref_bool(validate_fn, "prefer_anomalous", text)
+        assert got is expected, (text, got)
+        got = _validate_wf_bool(validate_fn, "use_mr_sad", text)
+        assert got is expected, (text, got)
+    print("  PASS: test_validate_bool_text_is_read_as_a_boolean")
+
+
+def test_validate_bool_text_that_is_no_boolean_is_left_out():
+    """Text that is no boolean word gives no value (it was True),
+    and the log names the key."""
+    validate_fn = _validate_fn()
+    for text in ("maybe", "None", "falsy", "true false", "2"):
+        for section, key in (("file_preferences", "prefer_anomalous"),
+                             ("workflow_preferences", "use_mr_sad")):
+            logs = []
+            result = validate_fn({section: {key: text}}, logs.append)
+            assert key not in result.get(section, {}), (text, result)
+            assert any("Invalid value for %s" % key in line
+                       for line in logs), (text, logs)
+    print("  PASS: test_validate_bool_text_that_is_no_boolean_is_left_out")
+
+
+def test_validate_bool_text_in_stop_conditions_and_settings():
+    """The same reading where the type of a key is taken from
+    VALID_STOP_CONDITIONS or VALID_SETTINGS (the survey's case: three
+    "false" texts came out as three True)."""
+    validate_fn = _validate_fn()
+    logs = []
+    result = validate_fn({
+        "stop_conditions": {"after_program": "phenix.refine",
+                            "stop_after_requested": "false",
+                            "skip_validation": "no"},
+        "workflow_preferences": {"use_mr_sad": "false"},
+        "program_settings": {"phenix.refine": {
+            "anisotropic_adp": "false", "add_waters": "true",
+            "ncs": ["false"], "cycles": "5"}},
+    }, logs.append)
+    stop = result["stop_conditions"]
+    assert stop["stop_after_requested"] is False, stop
+    assert stop["skip_validation"] is False, stop
+    assert stop["after_program"] == "phenix.refine", stop
+    assert result["workflow_preferences"]["use_mr_sad"] is False
+    settings = result["program_settings"]["phenix.refine"]
+    assert settings["anisotropic_adp"] is False, settings
+    assert settings["add_waters"] is True, settings
+    # a one-element list is unpacked first, then read the same way
+    assert settings["ncs"] is False, settings
+    # text for a number is converted as before
+    assert settings["cycles"] == 5, settings
+    # text that is no boolean: the key is left out and logged
+    logs = []
+    result = validate_fn({
+        "stop_conditions": {"skip_validation": "maybe",
+                            "max_refine_cycles": 3},
+        "program_settings": {"phenix.refine": {
+            "anisotropic_adp": "maybe", "add_waters": True}},
+    }, logs.append)
+    assert result["stop_conditions"] == {"max_refine_cycles": 3}, result
+    assert result["program_settings"]["phenix.refine"] == {
+        "add_waters": True}, result
+    assert any("Invalid stop condition skip_validation" in line
+               for line in logs), logs
+    assert any("Invalid value for anisotropic_adp" in line
+               for line in logs), logs
+    print("  PASS: test_validate_bool_text_in_stop_conditions_and_settings")
 
 
 def test_validate_bool_dict_input_dropped():
@@ -591,7 +656,7 @@ def run_all_tests():
     test_merge_no_mutation_of_inputs()
     test_merge_strip_preserves_other_override_keys()
 
-    # §B: validate_directives boolean list-wrap defense (16)
+    # §B: validate_directives boolean list-wrap defense (18)
     test_validate_bool_bare_true_unchanged()
     test_validate_bool_bare_false_unchanged()
     test_validate_bool_list_wrapped_false()
@@ -600,7 +665,9 @@ def run_all_tests():
     test_validate_bool_multi_element_list_dropped()
     test_validate_bool_list_with_non_bool_element_dropped()
     test_validate_bool_bare_int_preserved()
-    test_validate_bool_bare_string_legacy_quirk()
+    test_validate_bool_text_is_read_as_a_boolean()
+    test_validate_bool_text_that_is_no_boolean_is_left_out()
+    test_validate_bool_text_in_stop_conditions_and_settings()
     test_validate_bool_dict_input_dropped()
     test_validate_bool_none_input_dropped()
     test_validate_bool_other_pref_keys_share_fix()
