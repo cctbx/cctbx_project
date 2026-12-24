@@ -225,32 +225,69 @@ def fit_altlocs_with_masking(model, fmodel, sin_cos_table=None,
   #with open("fitted2.pdb","w") as fo:
   #  fo.write(model.model_as_pdb())
 
-def neighbors_with_images(special_position_settings, sites_cart, i_selection,
-                          radius):
+def neighbors_general(special_position_settings, sites_cart, i_selection,
+                      radius):
   """
   Atoms within radius of selected atoms (those included), unit cell and
-  symmetry accounted for: plain distances from every symmetry and periodic
-  image of the selected atoms that can be that close to the model. Time is
-  proportional to the number of selected atoms, not to the number of pairs
-  of all atoms. Atoms are taken where they are: one near a symmetry element
-  is not moved onto it first.
+  symmetry accounted for, from the pair generator over all atoms. Time is
+  proportional to the number of all atoms. Atoms are taken where they are:
+  one near a symmetry element is not moved onto it first.
+  """
+  site_symmetry_table = special_position_settings.site_symmetry_table(
+    sites_cart = sites_cart,
+    unconditional_general_position_flags = flex.bool(sites_cart.size(), True))
+  return special_position_settings.pair_generator(
+    sites_cart          = sites_cart,
+    site_symmetry_table = site_symmetry_table,
+    distance_cutoff     = radius).neighbors_of(
+      primary_selection = flex.bool(sites_cart.size(), i_selection)
+        ).iselection()
+
+def neighbors_with_images(special_position_settings, sites_cart, i_selection,
+                          radius, max_images = 1000):
+  """
+  Same atoms as neighbors_general, from plain distances between all atoms
+  and every symmetry and periodic image of the selected atoms that can be
+  within radius of the model.
+
+  Parameters
+  ----------
+  special_position_settings : cctbx.crystal.special_position_settings
+  sites_cart : flex.vec3_double
+      All atoms.
+  i_selection : flex.size_t
+      Selected atoms.
+  radius : float
+  max_images : int
+      Most images to go through: each takes one pass over all atoms.
+
+  Returns
+  -------
+  flex.size_t or None
+      None if there are more than about max_images images to go through
+      (parts of the model many unit cells apart): the pair generator is
+      faster then.
   """
   result = flex.bool(sites_cart.size(), i_selection)
   if(i_selection.size() == 0): return result.iselection()
   unit_cell = special_position_settings.unit_cell()
+  space_group = special_position_settings.space_group()
   sites_frac = unit_cell.fractionalize(sites_cart)
   f_min, f_max = sites_frac.min(), sites_frac.max()
   # box around the model, in fractional coordinates, that holds every point
   # within radius of any of its atoms
   reciprocal_lengths = unit_cell.reciprocal_parameters()[:3]
   box_min, box_max = [], []
+  n_images = space_group.order_z()*i_selection.size()
   for k in range(3):
     pad = radius*reciprocal_lengths[k]*1.0001
     box_min.append(f_min[k]-pad)
     box_max.append(f_max[k]+pad)
+    n_images *= (box_max[k]-box_min[k])
+  if(n_images > max_images): return None
   selected = sites_frac.select(i_selection)
   radius_sq = radius**2
-  for op in special_position_settings.space_group().all_ops():
+  for op in space_group.all_ops():
     images = op.r().as_double() * selected + op.t().as_double()
     i_min, i_max = images.min(), images.max()
     # cell translations that can bring an image into the box
@@ -271,37 +308,12 @@ def neighbors_with_images(special_position_settings, sites_cart, i_selection,
               result = result | ((sites_cart - site_cart).dot() <= radius_sq)
   return result.iselection()
 
-def neighbors_no_images(special_position_settings, sites_cart, i_selection,
-                        radius):
-  """
-  Same from plain distances, if no periodic or symmetry image of an atom can
-  be within radius of selected atoms: P1, all atoms inside the unit cell and
-  selected atoms further than radius from its faces (a model in a box cut
-  out of a cryo-EM map). None otherwise.
-  """
-  sps = special_position_settings
-  if(sps.space_group().order_z() != 1 or i_selection.size() == 0): return None
-  unit_cell = sps.unit_cell()
-  sites_frac = unit_cell.fractionalize(sites_cart)
-  if(min(sites_frac.min()) < 0 or max(sites_frac.max()) >= 1): return None
-  selected = sites_frac.select(i_selection)
-  f_min, f_max = selected.min(), selected.max()
-  reciprocal_lengths = unit_cell.reciprocal_parameters()[:3]
-  for k in range(3):
-    # distance to the nearest of the two faces across axis k
-    if(min(f_min[k], 1-f_max[k])/reciprocal_lengths[k] <= radius): return None
-  result = flex.bool(sites_cart.size(), False)
-  radius_sq = radius**2
-  for i in i_selection:
-    result = result | ((sites_cart - sites_cart[i]).dot() <= radius_sq)
-  return result.iselection()
-
 def neighbors(special_position_settings, sites_cart, i_selection, radius):
-  result = neighbors_no_images(
+  result = neighbors_with_images(
     special_position_settings = special_position_settings,
     sites_cart = sites_cart, i_selection = i_selection, radius = radius)
   if(result is None):
-    result = neighbors_with_images(
+    result = neighbors_general(
       special_position_settings = special_position_settings,
       sites_cart = sites_cart, i_selection = i_selection, radius = radius)
   return result

@@ -28,9 +28,9 @@ aa_codes = [
 ]
 
 # Tables as arrays (see load.get_chi_angles_flat), shared by all load objects
-# of a process: they do not change, and reading and sorting all of them takes
-# more than 10 s. Key: (residue code, rotamers). Value: (array, number of
-# angles in a set), both None if there is no table.
+# of a process: reading and sorting all of them takes several seconds. They
+# are not to be changed in place. Key: (residue code, rotamers). Value:
+# (array, number of angles in a set), both None if there is no table.
 _flat_tables = {}
 
 class load(object):
@@ -107,12 +107,23 @@ class load(object):
     mmtbx_rotamer_fit_ext.fit takes without converting half a million Python
     lists for every residue; sets next to each other share leading angles,
     which the search uses not to repeat work. None if there is no table.
+    The array is shared: do not change it in place.
     """
     return self._flat_table(resname = resname)[0]
 
   def n_chi_angles(self, resname):
     """
-    Number of angles in a set, None if there is no table or it is empty.
+    Number of chi angles in a set of the table of a residue.
+
+    Parameters
+    ----------
+    resname : str
+        Residue name, any case.
+
+    Returns
+    -------
+    int or None
+        None if there is no table or it is empty.
     """
     return self._flat_table(resname = resname)[1]
 
