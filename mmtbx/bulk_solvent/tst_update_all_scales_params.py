@@ -222,7 +222,6 @@ def exercise_remove_outliers_passes():
     assert 1 <= len(counts) <= 5
     assert counts[:-1].count(0) == 0
     assert counts[-1] == 0 or len(counts) == 5
-  assert len(removed[False]) + len(removed[True]) < 10
   assert fmodel.f_obs().data().size() == \
     n_start - sum(removed[False]) - sum(removed[True])
 

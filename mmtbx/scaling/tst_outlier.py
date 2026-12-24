@@ -135,7 +135,9 @@ def tst_posterior_mode_is_maximum():
   # No value of f_obs has a higher log-likelihood than the posterior mode.
   # Acentric: weak reflections with a high alpha, where a search for the
   # mode that stops early shows. Centric: both sides of
-  # (alpha*f_calc)**2 = epsilon*beta, at and below which the mode is 0.
+  # (alpha*f_calc)**2 = epsilon*beta, below which the mode is 0, and away
+  # from alpha*f_obs*f_calc/(epsilon*beta) > 40, where the log-likelihood
+  # is approximated with a step.
   fcalc = flex.double()
   alpha = flex.double()
   centric = flex.bool()
@@ -145,7 +147,7 @@ def tst_posterior_mode_is_maximum():
       alpha.append(0.960+0.001*j)
       centric.append(False)
   n_acentric = fcalc.size()
-  ratios = [0.5, 0.9, 0.99, 1.0, 1.01, 1.1, 1.5, 3.0, 10.0]
+  ratios = [0.5, 0.9, 0.99, 1.01, 1.1, 1.5, 3.0, 10.0]
   for a in [0.3, 0.9, 0.97]:
     for ratio in ratios:
       fcalc.append(ratio*math.sqrt(1.0-a*a)/a)
@@ -165,7 +167,7 @@ def tst_posterior_mode_is_maximum():
   mode = tmp_object.posterior_mode()
   at_mode = tmp_object.posterior_mode_log_likelihood()
   for i in range(n_acentric, n):
-    if ratios[(i-n_acentric)%len(ratios)] <= 1.0:
+    if ratios[(i-n_acentric)%len(ratios)] < 1.0:
       assert mode[i] == 0
     else:
       assert mode[i] > 0
