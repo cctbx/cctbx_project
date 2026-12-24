@@ -1,10 +1,12 @@
 import importlib.util
+import json
 import os
 import sys
+from io import StringIO
 import iotbx.cif
 from iotbx.data_manager import DataManager
 from libtbx import easy_run
-from libtbx.utils import null_out, Sorry
+from libtbx.utils import null_out
 from mmtbx.chemical_components import get_cif_filename
 from mmtbx.hydrogens import tst_add_hydrogen_22
 from mmtbx.validation import clashscore2
@@ -98,7 +100,6 @@ x1_named_a = one_atom.replace('UNL', '  A')
 pdb_fco_ala = cryst1 + ala + fco + water + 'END\n'
 pdb_ala = cryst1 + ala + water + 'END\n'
 pdb_ions = cryst1 + ala + zn + cd_gd + water + 'END\n'
-pdb_two_fco = cryst1 + fco + fco_2 + water + 'END\n'
 # P 1, a = 6.5 A: N2 is 2.40 A from O3 of the mate one cell along a
 pdb_fco_mate = ('CRYST1    6.500   40.000   40.000  90.00  90.00  90.00 P 1\n'
   + fco + water + 'END\n')
@@ -177,7 +178,7 @@ def left_out(cs, model_id=''):
     for r in cs.residues_without_restraints.get(model_id, []))
 
 def residues(clash):
-  return sorted((a.resname.strip(), int(a.resseq))
+  return sorted((a.resname.strip(), int(a.resseq), a.icode.strip())
     for a in clash.atoms_info)
 
 def check_fco_ala(cs, keep_hydrogens):
@@ -201,8 +202,29 @@ def check_fco_ala(cs, keep_hydrogens):
     cs.get_clashscore(), expected)
 
 def test_h_kept():
-  cs = run_class(pdb_fco_ala, keep_hydrogens=True, b_factor_cutoff=40,
-    ignore_missing_restraints=True)
+  '''Also: the line of the CCD reader about FCO, which it cannot read, is
+  once in the stream given as ccd_message_out and not on stdout or stderr
+  (the reader's state for FCO is cleared before the call).'''
+  with_reader = from_ccd('FCO')
+  if with_reader:
+    from mmtbx.ligands import rdkit_utils
+    rdkit_utils.ccd_read_errors.pop('FCO', None)
+  dm = DataManager()
+  dm.process_model_str('model', pdb_fco_ala)
+  reader = StringIO()
+  out, err = sys.stdout, sys.stderr
+  try:
+    sys.stdout, sys.stderr = StringIO(), StringIO()
+    cs = clashscore2.clashscore2(probe_parameters=None, data_manager=dm,
+      keep_hydrogens=True, b_factor_cutoff=40,
+      ignore_missing_restraints=True, out=null_out(), ccd_message_out=reader)
+    printed = sys.stdout.getvalue() + sys.stderr.getvalue()
+  finally:
+    sys.stdout, sys.stderr = out, err
+  if with_reader:
+    assert reader.getvalue().count('Could not read CCD entry FCO') == 1, \
+      reader.getvalue()
+  assert 'CCD' not in printed, printed
   check_fco_ala(cs, keep_hydrogens=True)
   # every atom is below the B cutoff: the same score
   assert abs(cs.get_clashscore_b_cutoff() - cs.get_clashscore()) < 1.e-6, (
@@ -236,27 +258,19 @@ def test_per_dot_output():
     clashscore2.probe_clashscore_manager.use_contact_records = original
   check_fco_ala(cs, keep_hydrogens=True)
 
-def test_stops_without_option():
-  '''H added, option off: the Sorry of placement, as before'''
-  if not has_rdkit(): return
-  try:
-    run_class(pdb_fco_ala, keep_hydrogens=False)
-  except Sorry as e:
-    assert str(e) == ('Restraints were not found for the following '
-      'residues: FCO'), str(e)
-  else:
-    raise AssertionError('no Sorry')
-
 def test_two_residues_without_restraints():
-  '''a clash between two such residues is a clash'''
-  cs = run_class(pdb_two_fco, keep_hydrogens=True,
-    ignore_missing_restraints=True)
+  '''A clash between two such residues is a clash. The two differ in the
+  insertion code alone, and the second (L 499A) is first in the file: they
+  are reported in the order of their labels.'''
+  cs = run_class(cryst1 + fco_2.replace('L 500 ', 'L 499A') + fco + water
+    + 'END\n', keep_hydrogens=True, ignore_missing_restraints=True)
   pairs = [residues(c) for c in cs.results]
   assert pairs, pairs
   for pair in pairs:
-    assert pair == [('FCO', 499), ('FCO', 500)], pairs
+    assert pair == [('FCO', 499, ''), ('FCO', 499, 'A')], pairs
   left = cs.residues_without_restraints['']
-  assert [r['resseq'] for r in left] == ['499', '500'], left
+  assert [(r['resseq'], r['icode']) for r in left] == [('499', ''),
+    ('499', 'A')], left
   assert left[0]['num_clashes_left_out'] == left[1]['num_clashes_left_out'] \
     >= 6, left
 
@@ -276,6 +290,41 @@ def test_one_atom():
     keep_hydrogens=True, ignore_missing_restraints=True)
   assert left_out(cs) == [('FCO', 'L', '499', 9), ('UNL', 'B', '2', 0)], \
     left_out(cs)
+
+# an H of FCO with a residue number of its own, after the water
+h_alone = '''\
+HETATM 5897  H1  FCO L 500      38.300   9.900  46.200  1.00 21.64           H
+'''
+
+def test_h_alone_removed():
+  '''A residue of H (or D) alone, H regenerated: placement removes it, so
+  it is not reported and the CCD is not asked for it. A residue of one
+  heavy atom is still reported.'''
+  if not has_rdkit(): return
+  from mmtbx.ligands import rdkit_utils
+  d_alone = h_alone.replace(' H1 ', ' D1 ')[:77] + 'D\n'
+  for alone in (h_alone, d_alone):
+    cs = run_class(cryst1 + ala + fco + one_atom + water + alone + 'END\n',
+      keep_hydrogens=False, ignore_missing_restraints=True)
+    assert left_out(cs) == [('FCO', 'L', '499', 9), ('UNL', 'B', '2', 0)], \
+      left_out(cs)
+    assert atom_names(cs) == [('CB', 'O3')], atom_names(cs)
+  # the model that is scored has no FCO
+  rdkit_utils.ccd_read_errors.pop('FCO', None)
+  dm = DataManager()
+  dm.process_model_str('model', cryst1 + ala + water + h_alone + 'END\n')
+  reader = StringIO()
+  cs = clashscore2.clashscore2(probe_parameters=None, data_manager=dm,
+    keep_hydrogens=False, ignore_missing_restraints=True, out=null_out(),
+    ccd_message_out=reader)
+  assert cs.residues_without_restraints == {}, cs.residues_without_restraints
+  assert reader.getvalue() == '', reader.getvalue()
+  summary = json.loads(cs.as_JSON())['summary_results']['']
+  assert 'residues_without_restraints' not in summary, summary
+  assert 'num_clashes_left_out' not in summary, summary
+  text = StringIO()
+  cs.show_summary(out=text)
+  assert 'Residues without restraints' not in text.getvalue(), text.getvalue()
 
 def check_restraints_of_the_user():
   '''A residue that only a restraint file of the user knows (Q_Q, not in
@@ -361,10 +410,10 @@ if __name__ == '__main__':
   test_h_added()
   test_fast()
   test_per_dot_output()
-  test_stops_without_option()
   test_two_residues_without_restraints()
   test_unl()
   test_one_atom()
+  test_h_alone_removed()
   test_library_alone()
   test_h_kept_without_option()
   test_other_scores()

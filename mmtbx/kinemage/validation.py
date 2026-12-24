@@ -370,7 +370,14 @@ def _drop_unbonded_for_probe(model_manager, probe2, processed=False,
   (missing restraints, so its intra-residue pairs would read as clashes; one
   covalent link can still bond the rest) and H with no bonded parent (probe2
   raises on these).  Returns (model, dropped residue ids,
-  whether the returned model is already processed)."""
+  whether the returned model is already processed).
+  clashscore2 has another rule for the same reason
+  (mmtbx.validation.clashscore2.residues_without_restraints()): it keeps the
+  residue and leaves out the clashes inside it, and goes by the lookup of H
+  placement, not by the bonds of the processed model. The two differ for a
+  residue the library knows but with an atom it does not (dropped here,
+  scored there) and for UNL with restraint objects (kept here, its inner
+  clashes left out there)."""
   from scitbx.array_family import flex
   if not processed:
     # processed: restraints already made with probe2's parameters; leave the model as is.

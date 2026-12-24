@@ -13,6 +13,7 @@ from libtbx.utils import Sorry, null_out
 import iotbx.pdb
 import iotbx.cli_parser
 import mmtbx
+import mmtbx.monomer_library.server
 import importlib.util
 import os
 import sys
@@ -247,19 +248,6 @@ def _note_owner(owners, key, owner):
   elif owners[key] != owner:
     owners[key] = -1
 
-class _named_atoms(object):
-  """What reduce_hydrogen.mon_lib_query() reads of an atom group: the
-  residue name and the atom names. For a part of an atom group."""
-  def __init__(self, resname, names):
-    self.resname = resname
-    self.names = names
-
-  def atoms(self):
-    return self
-
-  def extract_name(self):
-    return self.names
-
 class _unrestrained_residues(object):
   """
   The residues of one MODEL without restraints, and which of them an atom
@@ -317,38 +305,24 @@ class _unrestrained_residues(object):
       for i in sorted(range(len(self.residues)),
         key=lambda i: (self.labels[i], i))]
 
-def residue_groups_with_the_same_labels(hierarchy):
+def hydrogens_are_kept(model, keep_hydrogens, n_hydrogen_cut_off=0):
   """
-  The residue groups of a hierarchy that have the chain id, number and
-  insertion code of another one in their MODEL (as on both sides of a TER),
-  for residues_without_restraints(): placement can join them into one.
-
-  Returns
-  -------
-  list
-    per MODEL: dict, (chain id, number, icode) that more than one residue
-    group carries : dict, (residue name, atom name, altloc) : which of
-    these residue groups has the atom (-1: more than one)
+  Whether the H and D of the model stay: it is asked for and the model has
+  more than n_hydrogen_cut_off of them. Otherwise placement removes them
+  and adds its own (check_and_add_hydrogen()).
   """
-  result = []
-  for m in hierarchy.models():
-    groups = {}
-    for chain in m.chains():
-      for rg in chain.residue_groups():
-        groups.setdefault((chain.id, rg.resseq_as_int(), rg.icode.strip()),
-          []).append(rg)
-    same = {}
-    for label, rgs in groups.items():
-      if len(rgs) < 2: continue
-      atoms = same[label] = {}
-      for which, rg in enumerate(rgs):
-        for ag in rg.atom_groups():
-          for name in ag.atoms().extract_name():
-            _note_owner(atoms, (ag.resname, name, ag.altloc), which)
-    result.append(same)
-  return result
+  if not keep_hydrogens: return False
+  elements = model.get_hierarchy().atoms().extract_element()
+  # strangely the elements can have a space when coming from phenix.clashscore
+  # but no space when coming from phenix.molprobity
+  h_count = elements.count('H')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count(' H')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count('D')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count(' D')
+  return h_count > n_hydrogen_cut_off
 
-def residues_without_restraints(model, same_labels):
+def residues_without_restraints(model, ccd_message_out=None,
+      hydrogens_kept=True, mon_lib_srv=None):
   """
   The residues of the model that have no restraints, by the lookup of
   placement (reduce_hydrogen.mon_lib_query()): the library with the
@@ -362,6 +336,15 @@ def residues_without_restraints(model, same_labels):
   treats as without restraints, UNL among them, are left out. The number
   reported is what clashscore2 left out after probe2's own exclusions.
 
+  The kinemage has another rule for the same reason
+  (mmtbx.kinemage.validation._drop_unbonded_for_probe()), by the bonds of
+  the model processed for probe2 and not by this lookup: an atom group of
+  more than one atom is dropped there when any heavy atom has no bond, and
+  H or D without a bonded parent are removed; one unbonded heavy atom alone
+  can stay. They differ for a residue the library knows but with an atom it
+  does not (scored here, dropped there) and for UNL with restraint objects
+  (its inner clashes left out here, scored there).
+
   Restraint objects reach this through the data manager of a Python caller
   (DataManager.add_restraint()).
 
@@ -372,27 +355,38 @@ def residues_without_restraints(model, same_labels):
   model and in the CIF.
 
   The lookup is per atom group, once per residue name and atom names (the
-  names can choose the entry: reduce_hydrogen._mon_lib_query_cached()). A
-  residue is the atom groups of
-  one residue name in one residue group: its alternate conformations are
-  one residue, and two residue groups with the same labels are two. It is
-  without restraints only if the lookup finds none of its atom groups.
+  names can choose the entry: A with O2' is RNA, without it DNA). A residue
+  is the atom groups of one residue name in one residue group: its
+  alternate conformations are one residue, and two residue groups with the
+  same labels are two. It is without restraints only if the lookup finds
+  none of its atom groups.
 
-  A limit: two residue groups of the input that have the same labels and
-  also share an atom name (possible with different segids) cannot be told
-  apart. The clashes of the shared atoms are all kept, as before this
-  filter, and a residue of which every atom is shared is not in the
-  result: it is missing from the line and from the JSON.
+  A limit: two residue groups that have the same labels and also share an
+  atom name (possible with different segids) cannot be told apart by the
+  labels of a clash. Both are in the result, and the clashes of the shared
+  atoms are all kept, as before this filter.
 
   Parameters
   ----------
   model : mmtbx.model.manager
-    The model that is scored, after restraint_objects_with_ccd(model).
-  same_labels : list
-    residue_groups_with_the_same_labels() of the hierarchy as it was
-    given: a residue group that placement joined from several is taken
-    apart again by the atoms of each (an atom that was in none of them, or
-    in more than one, is in no residue).
+    The model as it was given, before H are placed: placement can join two
+    residue groups that have the same labels, and it adds no atom to a
+    residue without restraints. The restraint objects it has now are used.
+    It is not changed, and its own monomer library server is not used: a
+    server keeps what it was given, so it could know a component of an
+    earlier call or of another model.
+  ccd_message_out : file-like, optional
+    Stream for the message of the CCD reader about an entry it cannot read:
+    it comes once per entry, so from here and not again from placement.
+    None: stdout.
+  hydrogens_kept : bool
+    Whether the H and D of the model stay (hydrogens_are_kept()). False:
+    the atom groups of one residue name in a residue group that are H or D
+    alone are passed over, without a lookup: placement removes them.
+  mon_lib_srv : mmtbx.monomer_library.server.server, optional
+    The library server of the lookup; it gets the restraint objects of the
+    model. None: a new one, which lives for this call. clashscore2 makes
+    one per call and gives it afterwards to the model it builds for probe2.
 
   Returns
   -------
@@ -400,62 +394,53 @@ def residues_without_restraints(model, same_labels):
     id of a MODEL that has such residues : _unrestrained_residues
   """
   from mmtbx.hydrogens import reduce_hydrogen
-  from scitbx.array_family import flex
-  mon_lib_srv = model.get_mon_lib_srv()
+  if mon_lib_srv is None:
+    mon_lib_srv = mmtbx.monomer_library.server.server()
   reduce_hydrogen.load_restraint_objects_into_server(model, mon_lib_srv)
   with_ccd = importlib.util.find_spec('rdkit') is not None
-  cache = {} # of _mon_lib_query_cached()
-  def known(resname, names):
-    part = _named_atoms(resname, names)
-    if with_ccd:
-      return reduce_hydrogen._mon_lib_query_cached(part, names, mon_lib_srv,
-        cache, ccd_message_out=sys.stderr)[0] is not None
-    return resname != 'UNL' and \
-      mon_lib_srv.get_comp_comp_id_and_atom_name_interpretation(
-        residue_name=resname, atom_names=names)[0] is not None
-  def residues_of(rg, same):
-    # per residue: (label, which residue group of the input (None: not
-    # known), residue name, [(altloc, atom names)]), in the order of the atoms
-    label = (rg.parent().id, rg.resseq_as_int(), rg.icode.strip())
-    atoms_of = same.get(label)
-    parts = collections.OrderedDict()
-    for ag in rg.atom_groups():
-      names = ag.atoms().extract_name()
-      if atoms_of is None:
-        parts.setdefault((0, ag.resname), []).append((ag.altloc, names))
-        continue
-      split = collections.OrderedDict()
-      for name in names:
-        which = atoms_of.get((ag.resname, name, ag.altloc), -1)
-        split.setdefault(None if which < 0 else which, []).append(name)
-      for which, part in split.items():
-        parts.setdefault((which, ag.resname), []).append(
-          (ag.altloc, flex.std_string(part)))
-    return [(label + (resname.strip().upper(),), which, resname, groups)
-      for (which, resname), groups in parts.items()]
+  answers = {} # (residue name, atom names) : the lookup finds it
+  def known(ag):
+    names = ag.atoms().extract_name()
+    key = (ag.resname, tuple(names))
+    if key not in answers:
+      if with_ccd:
+        answers[key] = reduce_hydrogen.mon_lib_query(residue=ag,
+          mon_lib_srv=mon_lib_srv, raise_sorry=False,
+          ccd_message_out=ccd_message_out)[0] is not None
+      else:
+        answers[key] = ag.resname != 'UNL' and \
+          mon_lib_srv.get_comp_comp_id_and_atom_name_interpretation(
+            residue_name=ag.resname, atom_names=names)[0] is not None
+    return answers[key]
   result = {}
-  for i_model, m in enumerate(model.get_hierarchy().models()):
-    same = same_labels[i_model]
+  for m in model.get_hierarchy().models():
     found = _unrestrained_residues()
-    index_of = {} # (residue group, which of the input, residue name) -> index
+    residues = [] # (label, index or -1, atom groups) of every residue
     for chain in m.chains():
       for rg in chain.residue_groups():
-        for label, which, resname, groups in residues_of(rg, same):
-          if which is None: continue
-          if not any([known(resname, names) for altloc, names in groups]):
-            index_of[(rg.memory_id(), which, resname)] = found.add(label,
-              dict(chain_id=chain.id.strip(), resseq=str(rg.resseq_as_int()),
-                icode=rg.icode.strip(), resname=resname.strip()))
+        by_name = collections.OrderedDict()
+        for ag in rg.atom_groups():
+          if ag.resname not in by_name: by_name[ag.resname] = []
+          by_name[ag.resname].append(ag)
+        for resname, groups in by_name.items():
+          if not hydrogens_kept and all([atom.element_is_hydrogen()
+              for ag in groups for atom in ag.atoms()]):
+            continue
+          label = (chain.id, rg.resseq_as_int(), rg.icode.strip(),
+            resname.strip().upper())
+          index = -1
+          if not any([known(ag) for ag in groups]):
+            index = found.add(label, dict(chain_id=chain.id.strip(),
+              resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
+              resname=resname.strip()))
+          residues.append((label, index, groups))
     if not found.residues: continue
     labels = set(found.labels)
-    for chain in m.chains():
-      for rg in chain.residue_groups():
-        for label, which, resname, groups in residues_of(rg, same):
-          if label not in labels: continue
-          index = index_of.get((rg.memory_id(), which, resname), -1)
-          for altloc, names in groups:
-            for name in names:
-              found.add_atom(label, name, altloc, index)
+    for label, index, groups in residues:
+      if label not in labels: continue
+      for ag in groups:
+        for name in ag.atoms().extract_name():
+          found.add_atom(label, name, ag.altloc, index)
     result[m.id] = found
   return result
 
@@ -612,7 +597,8 @@ class clashscore2(validation):
       Every MODEL is then processed at its own coordinates.
     ccd_message_out : file-like, optional
       Stream for the message of the CCD reader about an entry it cannot
-      read, when H are placed. None: stdout.
+      read. None: stdout when H are placed, stderr when the H or D of the
+      input are kept.
 
     Raises
     ------
@@ -686,10 +672,18 @@ class clashscore2(validation):
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
     data_manager_model.add_crystal_symmetry_if_necessary()
 
-    # Placement can join residue groups that have the same labels: which
-    # atoms each has is taken here (residues_without_restraints()).
-    same_labels = residue_groups_with_the_same_labels(
-      data_manager_model.get_hierarchy())
+    # Before H are placed: placement can join residue groups that have the
+    # same labels, and a residue without restraints gets no atom from it.
+    # The reader's message: to the stream that was given; without one, where
+    # it went before this lookup: stdout with placement, else stderr.
+    kept = hydrogens_are_kept(data_manager_model, keep_hydrogens)
+    # A library server of this call: that of the given model can know a
+    # component of an earlier call or of another model.
+    mon_lib_srv = mmtbx.monomer_library.server.server()
+    no_restraints = residues_without_restraints(data_manager_model,
+      ccd_message_out=sys.stderr if ccd_message_out is None and kept
+        else ccd_message_out,
+      hydrogens_kept=kept, mon_lib_srv=mon_lib_srv)
 
     # If we've been asked to, add hydrogens to all of the models in the PDB hierarchy
     # associated with our data_manager_model.
@@ -721,11 +715,9 @@ class clashscore2(validation):
       crystal_symmetry  = data_manager_model.crystal_symmetry(),
       restraint_objects = ro,
       log               = None)
+    # the server of the lookup: it has these restraint objects already
+    data_manager_model.set_mon_lib_srv(mon_lib_srv)
     ro = restraint_objects_with_ccd(data_manager_model)
-    # the identity of a residue: its residue group in the hierarchy as it
-    # was given; taken here, before the MODELs are processed one by one
-    no_restraints = residues_without_restraints(data_manager_model,
-      same_labels)
     pdb_hierarchy = data_manager_model.get_hierarchy()
     n_models = len(pdb_hierarchy.models())
     use_segids = utils.use_segids_in_place_of_chainids(
@@ -1476,24 +1468,11 @@ class probe_clashscore_manager(object):
         prev_line = l
     hbonds_set = set(hbonds)
     found = [clash for clash in clashes if clash not in hbonds_set]
-    found, left_out = self._without_clashes_inside(found, residues,
-      atoms_of=lambda clash: atoms[clash])
-    self._set_residues_without_restraints(residues, left_out)
+    if residues is not None:
+      found, left_out = residues.without_clashes_inside(found,
+        atoms_of=lambda clash: atoms[clash])
+      self.residues_without_restraints = residues.with_counts(left_out)
     return len(found)
-
-  def _without_clashes_inside(self, clashes, residues, atoms_of=None):
-    """
-    clashes without those between two atoms of one residue of residues
-    (_unrestrained_residues or None), and the number left out per residue
-    (_unrestrained_residues.without_clashes_inside()).
-    """
-    if residues is None:
-      return clashes, {}
-    return residues.without_clashes_inside(clashes, atoms_of=atoms_of)
-
-  def _set_residues_without_restraints(self, residues, left_out):
-    self.residues_without_restraints = [] if residues is None \
-      else residues.with_counts(left_out)
 
   # We have to take both the original data manager, which is from the model
   # without hydrogens, and the hydrogenated modified model because we need one
@@ -1601,8 +1580,9 @@ class probe_clashscore_manager(object):
       else:
         temp = self.process_json_probe_output(probe_json)
       del p2, probe_json
-      temp, left_out = self._without_clashes_inside(temp, residues)
-      self._set_residues_without_restraints(residues, left_out)
+      if residues is not None:
+        temp, left_out = residues.without_clashes_inside(temp)
+        self.residues_without_restraints = residues.with_counts(left_out)
       self.n_clashes = len(temp)
       if symmetry is not None:
         self.n_clashes += _weight_of(self.symmetry_clashes)
@@ -1746,22 +1726,11 @@ def check_and_add_hydrogen(
   """
   if not log: log = sys.stdout
   assert data_manager_model
-  if keep_hydrogens:
-    elements = data_manager_model.get_hierarchy().atoms().extract_element()
-    # strangely the elements can have a space when coming from phenix.clashscore
-    # but no space when coming from phenix.molprobity
-    h_count = elements.count('H')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count(' H')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count('D')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count(' D')
-    if h_count > n_hydrogen_cut_off:
-      has_hd = True
-    else:
-      has_hd = False
-    if not has_hd:
-      if verbose:
-        print("\nNo H/D atoms detected - forcing hydrogen addition!\n", file=log)
-      keep_hydrogens = False
+  if keep_hydrogens and not hydrogens_are_kept(data_manager_model,
+      keep_hydrogens, n_hydrogen_cut_off):
+    if verbose:
+      print("\nNo H/D atoms detected - forcing hydrogen addition!\n", file=log)
+    keep_hydrogens = False
 
   # add hydrogen if needed
   if not keep_hydrogens:
