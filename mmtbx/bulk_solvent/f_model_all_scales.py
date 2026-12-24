@@ -62,8 +62,10 @@ class run(mmtbx.f_model.manager):
     self.reset_all_scales()
     self.show(prefix = "re-set all scales", log = log)
     if(remove_outliers and not self.twinned()):
+      # Removing outliers changes the statistics the rejection is based on,
+      # so it is repeated until nothing more is removed.
       for iii in range(5):
-        self.remove_outliers(use_model = False, log = None) # XXX
+        if(self.remove_outliers(use_model = False, log = None) == 0): break
       self.show(prefix = "remove outliers", log = log)
     result = None
     if(mosaic):
@@ -126,7 +128,7 @@ class run(mmtbx.f_model.manager):
     #XXX   self.remove_outliers(use_model = True, log = None) # XXX
     if(remove_outliers and not self.twinned()):
       for iii in range(5):
-        self.remove_outliers(use_model = True, log = None) # XXX
+        if(self.remove_outliers(use_model = True, log = None) == 0): break
       self.show(prefix = "remove outliers", log = log)
     self._show_scaling_b_values(result = result, log = log)
     return result
