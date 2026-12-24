@@ -457,7 +457,9 @@ def _chain_completeness(model, sequence_path=None):
 
   Returns:
     list of {chain_id, residues_built,
-      residues_expected, completeness_fraction,
+      residues_expected, completeness_fraction (None
+      where it cannot be given), completeness_note (then
+      the reason, else None),
       gaps: [{start, end}], avg_b_factor,
       disordered_fraction}
   """
@@ -512,6 +514,7 @@ def _chain_completeness_inner(model, sequence_path):
   results = []
   for cid in chain_ids:
     residue_numbers = []
+    identities = []  # (number, insertion code) of each residue
     b_factors = []
     disordered_indices = set()  # track by index
     n_residues = 0
@@ -534,6 +537,7 @@ def _chain_completeness_inner(model, sequence_path):
       n_residues += 1
       resid = rg.resseq_as_int()
       residue_numbers.append(resid)
+      identities.append((resid, rg.icode.strip()))
 
       # Per-residue average B-factor
       atoms = ag.atoms()
@@ -584,17 +588,35 @@ def _chain_completeness_inner(model, sequence_path):
           })
 
     # --- Expected residues ---
+    distinct = set(identities)
     expected = expected_lengths.get(cid)
     if expected is None and residue_numbers:
-      # Estimate from numbering range
+      # Estimate from numbering range: one residue for each
+      # number of the range, and one more for each further
+      # residue of a number (10 and 10A are two, as are 10A
+      # and 10B; 10A alone is the one residue of its number).
       expected = (
         residue_numbers[-1]
         - residue_numbers[0] + 1
+        + len(distinct) - len(set(residue_numbers))
       )
-    completeness = (
-      n_residues / max(expected, 1)
-      if expected else None
-    )
+    # No fraction where it cannot be given: it is not cut
+    # off at 1.  Residues with the same number and insertion
+    # code (segments that overlap, or the same numbers
+    # twice) can be one residue or two; the residues built
+    # are reported as counted, with the reason.
+    completeness = None
+    note = None
+    if len(distinct) < n_residues:
+      note = (
+        "residue numbers repeat (%d residues, %d distinct "
+        "numbers)" % (n_residues, len(distinct)))
+    elif expected is not None and n_residues > expected:
+      note = (
+        "more residues than expected (%d built, %d "
+        "expected)" % (n_residues, expected))
+    elif expected:
+      completeness = n_residues / expected
 
     results.append({
       "chain_id": cid,
@@ -604,6 +626,7 @@ def _chain_completeness_inner(model, sequence_path):
         round(completeness, 3)
         if completeness is not None else None
       ),
+      "completeness_note": note,
       "gaps": gaps[:10],  # cap for sanity
       "avg_b_factor": round(chain_avg_b, 1),
       "disordered_fraction": round(

@@ -413,6 +413,8 @@ def run_all_tests():
       test_a_residue_group_is_counted_once)
     test("the chain list has one entry per chain",
       test_chain_completeness_has_one_entry_per_chain)
+    test("no completeness where residue numbers repeat",
+      test_no_completeness_where_residue_numbers_repeat)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -1779,6 +1781,231 @@ def test_chain_completeness_has_one_entry_per_chain():
   built = dict((ch["chain_id"], ch.get("residues_built"))
                for ch in sm.model_state["chains"])
   assert built.get("A") == 6 and built.get("B") == 7, built
+
+
+def test_no_completeness_where_residue_numbers_repeat():
+  """A chain ID whose residue numbers repeat (two segments that
+  overlap, or the same numbers twice) has no completeness fraction:
+  it cannot be more than 1, and which residues are the same one is
+  not known.  The residues built are reported as they are, with the
+  reason.  A residue with an insertion code is a residue of its own:
+  one more than the numbers say where another residue has its
+  number, and the one residue of its number where none has.  The
+  structure model does not keep an earlier fraction and prints no
+  percentage."""
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+
+  def renumbered(lines, by, code=" "):
+    return [line[:22] + "%4d" % (int(line[22:26]) + by) + code
+            + line[27:] for line in lines]
+
+  def chain_a(lines, sequence_path=None):
+    result = vi._chain_completeness(
+      _model(_file_text(lines)), sequence_path)
+    entry = [d for d in result if d["chain_id"] == "A"][0]
+    assert [d["chain_id"] for d in result] == ["A", "B"], result
+    return (entry["residues_built"], entry["residues_expected"],
+            entry["completeness_fraction"], entry["gaps"],
+            entry.get("completeness_note"))
+
+  def two_segments(second):
+    return (_lines_of("A", (1, 2, 3)) + ["TER"] + strand_b + ["TER"]
+            + second + ring)
+
+  repeat = "residue numbers repeat (6 residues, %d distinct numbers)"
+  # 1-3 and 5-7: a gap, and a fraction
+  found = chain_a(two_segments(_lines_of("A", (5, 6, 7))))
+  assert found == (6, 7, 0.857, [{"start": 4, "end": 4}], None), found
+  # 1-3 and 3-5: the segments overlap
+  found = chain_a(two_segments(renumbered(_lines_of("A", (5, 6, 7)), -2)))
+  assert found == (6, 5, None, [], repeat % 5), found
+  # 1-3 and 1-3: the same numbers twice
+  found = chain_a(two_segments(renumbered(_lines_of("A", (5, 6, 7)), -4)))
+  assert found == (6, 3, None, [], repeat % 3), found
+  # ... also in one segment
+  found = chain_a(_lines_of("A", (1, 2, 3))
+                  + renumbered(_lines_of("A", (5, 6, 7)), -4)
+                  + ["TER"] + strand_b + ring)
+  assert found[:3] == (6, 3, None) and found[4] == repeat % 3, found
+  # 1, 2, 3, 3A, 4, 5, 6: seven residues, all there (it was 7 of 6)
+  inserted = (_lines_of("A", (1, 2, 3))
+              + renumbered(_lines_of("A", (4,)), -1, "A")
+              + renumbered(_lines_of("A", (5, 6, 7)), -1)
+              + ["TER"] + strand_b + ring)
+  found = chain_a(inserted)
+  assert found == (7, 7, 1.0, [], None), found
+  # ... and 3A in a second segment is no repeat of 3
+  found = chain_a(two_segments(
+    renumbered(_lines_of("A", (5,)), -2, "A") + _lines_of("A", (6, 7))))
+  assert found == (6, 8, 0.75, [{"start": 4, "end": 5}], None), found
+  # 1A, 2 ... 7: the only residue of number 1 has an insertion
+  # code; seven residues, all there (not seven of eight)
+  first_coded = (renumbered(_lines_of("A", (1,)), 0, "A")
+                 + _lines_of("A", range(2, 8)) + ["TER"] + strand_b + ring)
+  found = chain_a(first_coded)
+  assert found == (7, 7, 1.0, [], None), found
+  # ... also within the chain (1, 2, 3A, 4 ... 7)
+  found = chain_a(_lines_of("A", (1, 2))
+                  + renumbered(_lines_of("A", (3,)), 0, "A")
+                  + _lines_of("A", (4, 5, 6, 7)) + ["TER"] + strand_b + ring)
+  assert found == (7, 7, 1.0, [], None), found
+  # 1, 2, 3A, 3B, 4, 5, 6: two residues of number 3, neither without
+  # a code: one more than the range has numbers for, not two more
+  found = chain_a(_lines_of("A", (1, 2))
+                  + renumbered(_lines_of("A", (3,)), 0, "A")
+                  + renumbered(_lines_of("A", (4,)), -1, "B")
+                  + renumbered(_lines_of("A", (5, 6, 7)), -1)
+                  + ["TER"] + strand_b + ring)
+  assert found == (7, 7, 1.0, [], None), found
+  # A residue in two conformers is one residue, and no repeat
+  split = ([_alt(line, "A") for line in _lines_of("A", (1,))]
+           + [_alt(line, "B") for line in _lines_of("A", (1,))]
+           + _lines_of("A", range(2, 8)) + ["TER"] + strand_b + ring)
+  assert chain_a(split) == (7, 7, 1.0, [], None), chain_a(split)
+
+  # With the length of the sequence (a stand-in gives it here)
+  import shutil, tempfile
+  folder = tempfile.mkdtemp(prefix="tst_completeness_")
+  real = vi._read_sequence_lengths
+  try:
+    path = os.path.join(folder, "seq.fa")
+    with open(path, "w", encoding="utf-8") as f:
+      f.write(">chain A\nGGGGGGGGGG\n")
+    whole = _lines_of("A") + ["TER"] + strand_b + ring
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    found = chain_a(whole, path)
+    assert found == (7, 10, 0.7, [], None), found
+    # numbers that repeat are not counted against the sequence
+    found = chain_a(two_segments(
+      renumbered(_lines_of("A", (5, 6, 7)), -4)), path)
+    assert found == (6, 10, None, [], repeat % 3), found
+    # ... nor are residues with an insertion code that repeat
+    # (1A, 2A, 3A twice)
+    found = chain_a(
+      renumbered(_lines_of("A", (1, 2, 3)), 0, "A") + ["TER"]
+      + strand_b + ["TER"]
+      + renumbered(_lines_of("A", (5, 6, 7)), -4, "A") + ring, path)
+    assert found == (6, 10, None, [], repeat % 3), found
+    # more residues than the sequence has: no fraction (it was 1.4)
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 5}
+    found = chain_a(whole, path)
+    assert found == (7, 5, None, [], "more residues than expected "
+                     "(7 built, 5 expected)"), found
+    # as many as it has
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 7}
+    assert chain_a(whole, path) == (7, 7, 1.0, [], None)
+    # the length of the sequence is what is expected whatever the
+    # numbering: nothing is added to it for an insertion code
+    assert chain_a(inserted, path) == (7, 7, 1.0, [], None)
+    assert chain_a(first_coded, path) == (7, 7, 1.0, [], None)
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    assert chain_a(inserted, path) == (7, 10, 0.7, [], None)
+    # a sequence of no residues: no fraction, with the reason
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 0}
+    found = chain_a(whole, path)
+    assert found == (7, 0, None, [], "more residues than expected "
+                     "(7 built, 0 expected)"), found
+  finally:
+    vi._read_sequence_lengths = real
+    shutil.rmtree(folder, ignore_errors=True)
+
+  # As run_validation gives it for a file, and as the structure model
+  # takes and prints it: after a model with a fraction, one without
+  from agent.structure_model import StructureModel
+  good = _run_validation_on(_file_text(
+    _lines_of("A") + ["TER"] + strand_b + ring))
+  twice = _run_validation_on(_file_text(two_segments(
+    renumbered(_lines_of("A", (5, 6, 7)), -4))))
+  entry = twice["chain_completeness"][0]
+  assert (entry["chain_id"], entry["residues_built"],
+          entry["completeness_fraction"]) == ("A", 6, None), entry
+  sm = StructureModel()
+  sm.update_from_validation(
+    good, {}, cycle_number=1, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] == 1.0, chain
+  assert "completeness_note" not in chain, chain
+  def percentage_of_chain_a_is_shown():
+    assert "(A: 100%, B: 100%, " in sm.get_summary("brief"), (
+      sm.get_summary("brief"))
+    assert "Chains: A: 100% complete, B: 100% complete, " in (
+      sm.get_summary("normal")), sm.get_summary("normal")
+    assert "Chain A: residues 7/7 (100% complete)" in (
+      sm.get_summary("detailed")), sm.get_summary("detailed")
+    assert "    A: 100% complete" in generate_final_report(sm, None)
+  from knowledge.explanation_prompts import generate_final_report
+  percentage_of_chain_a_is_shown()
+  sm.update_from_validation(
+    twice, {}, cycle_number=2, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] is None, chain
+  assert chain["residues_built"] == 6, chain
+  assert chain["completeness_note"] == repeat % 3, chain
+  for level in ("brief", "normal", "detailed"):
+    text = sm.get_summary(level)
+    # chain B still has its percentage; chain A has none: not that
+    # of the model before, not 200%, not 0%
+    assert "100%" in text, (level, text)
+    for wrong in ("200%", " 0%", "A: 100%"):
+      assert wrong not in text, (level, wrong, text)
+  # (in the two short summaries chain A stands by its name alone)
+  assert "(A, B: 100%, " in sm.get_summary("brief"), (
+    sm.get_summary("brief"))
+  assert "Chains: A, B: 100% complete, " in sm.get_summary("normal"), (
+    sm.get_summary("normal"))
+  detailed = sm.get_summary("detailed")
+  assert "Chain A: residues 6/3 (completeness not given: %s)" % (
+    repeat % 3) in detailed, detailed
+  # (no percentage anywhere on chain A's line)
+  line_a = [line for line in detailed.split("\n")
+            if "Chain A:" in line]
+  assert len(line_a) == 1 and "%" not in line_a[0], line_a
+  # the final report: a percentage for chain B and none for chain A
+  report = generate_final_report(sm, None)
+  assert "    B: 100% complete" in report, report
+  assert "    A:" not in report and "200%" not in report, report
+  # a list with no fraction and no reason leaves the reason, and
+  # the missing fraction, as they are
+  sm.update_chain_completeness([
+    {"chain_id": "A", "completeness_fraction": None}])
+  assert chain["completeness"] is None, chain
+  assert chain["completeness_note"] == repeat % 3, chain
+  assert sm.get_summary("detailed") == detailed
+  # ... and it comes back with the next model that has one
+  sm.update_from_validation(
+    good, {}, cycle_number=3, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] == 1.0, chain
+  assert "completeness_note" not in chain, chain
+  percentage_of_chain_a_is_shown()
+  # a list with no fraction and no reason changes nothing (as it
+  # was)
+  sm.update_chain_completeness([
+    {"chain_id": "A", "completeness_fraction": None}])
+  assert chain["completeness"] == 1.0, chain
+  # a chain that comes new with a reason has it; one with a fraction
+  # has none
+  sm.update_chain_completeness([
+    {"chain_id": "X", "residues_built": 6, "residues_expected": 3,
+     "completeness_fraction": None, "completeness_note": repeat % 3},
+    {"chain_id": "Y", "residues_built": 6, "residues_expected": 6,
+     "completeness_fraction": 1.0, "completeness_note": None}])
+  new = dict((ch["chain_id"], ch) for ch in sm.model_state["chains"])
+  assert new["X"]["completeness"] is None, new["X"]
+  assert new["X"]["completeness_note"] == repeat % 3, new["X"]
+  assert new["Y"]["completeness"] == 1.0, new["Y"]
+  assert "completeness_note" not in new["Y"], new["Y"]
+  # the structure model read back from what it saves is the same
+  sm.update_from_validation(
+    twice, {}, cycle_number=4, program_name="phenix.refine")
+  again = StructureModel.from_dict(sm.to_dict())
+  assert again.get_summary("detailed") == sm.get_summary("detailed")
+  assert generate_final_report(again, None) == generate_final_report(
+    sm, None)
 
 
 def test_results_reach_report_and_structure_model():
