@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 from mmtbx import scaling
+import math
 from cctbx.array_family import flex
 from libtbx.test_utils import approx_equal
 from six.moves import zip
@@ -131,39 +132,56 @@ def tst_loglikelihoods():
       assert not fl
 
 def tst_posterior_mode_is_maximum():
-  # No value of f_obs near the posterior mode has a higher log-likelihood.
-  # Weak reflections with a high alpha are where a search for the mode that
-  # stops early shows.
+  # No value of f_obs has a higher log-likelihood than the posterior mode.
+  # Acentric: weak reflections with a high alpha, where a search for the
+  # mode that stops early shows. Centric: both sides of
+  # (alpha*f_calc)**2 = epsilon*beta, at and below which the mode is 0.
   fcalc = flex.double()
   alpha = flex.double()
+  centric = flex.bool()
   for i in range(11):
     for j in range(11):
       fcalc.append(0.10+0.005*i)
       alpha.append(0.960+0.001*j)
+      centric.append(False)
+  n_acentric = fcalc.size()
+  ratios = [0.5, 0.9, 0.99, 1.0, 1.01, 1.1, 1.5, 3.0, 10.0]
+  for a in [0.3, 0.9, 0.97]:
+    for ratio in ratios:
+      fcalc.append(ratio*math.sqrt(1.0-a*a)/a)
+      alpha.append(a)
+      centric.append(True)
   n = fcalc.size()
   beta = 1.0-alpha*alpha
   epsilon = flex.double(n, 1.0)
-  for centric in [flex.bool(n, False), flex.bool(n, True)]:
-    tmp_object = scaling.likelihood_ratio_outlier_test(
-      flex.double(n, 1.0),
+  tmp_object = scaling.likelihood_ratio_outlier_test(
+    flex.double(n, 1.0),
+    None,
+    fcalc,
+    epsilon,
+    centric,
+    alpha,
+    beta)
+  mode = tmp_object.posterior_mode()
+  at_mode = tmp_object.posterior_mode_log_likelihood()
+  for i in range(n_acentric, n):
+    if ratios[(i-n_acentric)%len(ratios)] <= 1.0:
+      assert mode[i] == 0
+    else:
+      assert mode[i] > 0
+  f_max = 2.0*flex.max(alpha*fcalc+flex.sqrt(beta))
+  assert flex.max(mode) < f_max/2
+  n_steps = 2000
+  for step in range(1, n_steps+1):
+    at_trial = scaling.likelihood_ratio_outlier_test(
+      flex.double(n, f_max*step/n_steps),
       None,
       fcalc,
       epsilon,
       centric,
       alpha,
-      beta)
-    mode = tmp_object.posterior_mode()
-    at_mode = tmp_object.posterior_mode_log_likelihood()
-    for scale in [0.8, 0.9, 1.1, 1.25]:
-      near_mode = scaling.likelihood_ratio_outlier_test(
-        mode*scale,
-        None,
-        fcalc,
-        epsilon,
-        centric,
-        alpha,
-        beta).log_likelihood()
-      assert flex.max(near_mode-at_mode) < 1.e-5
+      beta).log_likelihood()
+    assert flex.max(at_trial-at_mode) < 1.e-5
 
 def run():
   tst_outliers_compare_mode_mean()
