@@ -2838,7 +2838,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_docs_tools.py` | 8 | Documentation generation |
-| `tst_validation_inspector_peaks_rscc.py` | 18 | Validation inspector: difference peaks, ligand RSCC, and the ligands, ions and counts of the model summary |
+| `tst_validation_inspector_peaks_rscc.py` | 20 | Validation inspector: difference peaks, ligand RSCC, the ligands, ions and counts of the model summary, and the chain list |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_template.py` | 5 | Template builder |

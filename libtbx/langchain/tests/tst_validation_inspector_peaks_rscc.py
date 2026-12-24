@@ -409,6 +409,10 @@ def run_all_tests():
       test_ligand_size_is_that_of_its_largest_conformer_anywhere)
     test("counts and ions are those of the first model",
       test_counts_and_ions_are_those_of_the_first_model)
+    test("a residue group is counted once",
+      test_a_residue_group_is_counted_once)
+    test("the chain list has one entry per chain",
+      test_chain_completeness_has_one_entry_per_chain)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -1377,12 +1381,12 @@ def test_rscc_lists_the_ligands_of_the_model_summary():
 
 
 def test_ion_name_with_a_ligand_sized_conformer_is_a_ligand():
-  """A residue with a metal ion's name (CO here) is listed as ions,
-  one entry per atom group of at most two atoms, unless it is a ligand
-  by the one rule: a conformer of more than three atoms, one at least
-  in a HETATM record.  Then it is a ligand in the model summary and in
-  the RSCC list, whether its atoms are split into alternate conformers
-  or not."""
+  """A residue with a metal ion's name (CO here), in atom groups of at
+  most two atoms, is listed as an ion, once however many atom groups
+  it has, unless it is a ligand by the one rule: a conformer of more
+  than three atoms, one at least in a HETATM record.  Then it is a
+  ligand in the model summary and in the RSCC list, whether its atoms
+  are split into alternate conformers or not."""
   whole = _ligand_text(RING_CENTER)
   ring = ("BNZ", "L", 201)
   cobalt = ("CO", "L", 301)
@@ -1422,24 +1426,24 @@ def test_ion_name_with_a_ligand_sized_conformer_is_a_ligand():
   assert sizes == [4], sizes
   assert ligands == [ring + (6,), cobalt + (4,)], ligands
   assert ions == [] and rscc == [ring, cobalt], (ions, rscc)
-  # Conformers of two atoms, and of three: ions, one entry per atom
-  # group, and no ligand
+  # Conformers of two atoms, and of three (three atom groups): an
+  # ion, listed once, and no ligand
   for shared, split, size in ((1, 1, 2), (1, 2, 3)):
     sizes, ligands, ions, rscc = lists(shared, split)
     assert sizes == [size], (shared, split, sizes)
     assert ligands == [ring + (6,)], (shared, split, ligands)
-    assert ions == [cobalt] * 3, (shared, split, ions)
+    assert ions == [cobalt], (shared, split, ions)
     assert rscc == [ring], (shared, split, rscc)
   # One atom group of three atoms: neither an ion nor a ligand
   sizes, ligands, ions, rscc = lists(3, 0)
   assert sizes == [3], sizes
   assert ligands == [ring + (6,)] and ions == [], (ligands, ions)
   assert rscc == [ring], rscc
-  # Conformers of four atoms in ATOM records are no ligand's: ions
+  # Conformers of four atoms in ATOM records are no ligand's: an ion
   sizes, ligands, ions, rscc = lists(2, 2, hetatm=False)
   assert sizes == [4], sizes
   assert ligands == [ring + (6,)], ligands
-  assert ions == [cobalt] * 3, ions
+  assert ions == [cobalt], ions
   assert rscc == [ring], rscc
 
 
@@ -1574,6 +1578,207 @@ def test_counts_and_ions_are_those_of_the_first_model():
     rscc = [(e["name"], e["chain"], e["resid"])
             for e in result["ligand_rscc"]]
     assert rscc == [("BNZ", "L", 201)], rscc
+
+
+def _alt(line, altloc):
+  """This atom line with the alternate-location letter."""
+  return line[:16] + altloc + line[17:]
+
+
+def _lines_of(chain, numbers=None):
+  """The atom lines of this chain of _ligand_text (strands A and B of
+  seven residues, the ring as chain L); of these residue numbers
+  only, if given."""
+  return [line for line in _ligand_text(RING_CENTER).splitlines()
+          if line.startswith(("ATOM", "HETATM")) and line[21] == chain
+          and (numbers is None or int(line[22:26]) in numbers)]
+
+
+def _file_text(*models):
+  """PDB text of these models (each a list of lines), with MODEL
+  records if there is more than one."""
+  lines = [CRYST1_P1]
+  for i, lines_of_model in enumerate(models):
+    if len(models) > 1:
+      lines.append("MODEL     %4d" % (i + 1))
+    lines.extend(lines_of_model)
+    if len(models) > 1:
+      lines.append("ENDMDL")
+  return "\n".join(lines) + "\nEND\n"
+
+
+def _run_validation_on(text):
+  """What run_validation gives for a model file of this text."""
+  import shutil
+  import tempfile
+  folder = tempfile.mkdtemp()
+  try:
+    path = os.path.join(folder, "model.pdb")
+    with open(path, "w", encoding="utf-8") as f:
+      f.write(text)
+    result = _silent(vi.run_validation, path)
+  finally:
+    shutil.rmtree(folder)
+  assert result is not None, "run_validation gave no result"
+  return result
+
+
+def test_a_residue_group_is_counted_once():
+  """A residue, a water or an ion written with alternate conformers
+  is one residue, one water or one ion in the model summary.  An ion
+  site that holds two different ions is listed under each name, and
+  two ions with the same number and different insertion codes are
+  two ions."""
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+  gly = _lines_of("A", (1,))
+  asn = _lines_of("A", (2,))
+  asn_3 = _lines_of("A", (3,))
+  main_chain = [line for line in asn
+                if line[12:16].strip() in ("N", "CA", "C", "O")]
+  side_chain = [line for line in asn if line not in main_chain]
+  asp_3 = [line[:17] + "ASP" + line[20:] for line in asn_3
+           if line[12:16].strip() != "ND2"]
+
+  def both(lines):
+    return [_alt(line, "A") for line in lines] + [
+      _alt(line, "B") for line in lines]
+
+  def summary(lines, n_models=1):
+    contents = vi._inspect_model(
+      _model(_file_text(*[lines] * n_models)))
+    return (contents["residue_count"], contents["waters"],
+            [(d["name"], d["chain"], d["resid"])
+             for d in contents["ions"]])
+
+  # Two strands of seven residues and the ring
+  plain = _lines_of("A") + strand_b + ring
+  assert summary(plain) == (14, 0, []), summary(plain)
+  strands = {
+    "all of GLY 1 in two conformers":
+      both(gly) + _lines_of("A", range(2, 8)),
+    "the side chain of ASN 2 in two conformers":
+      gly + main_chain + both(side_chain)
+      + _lines_of("A", range(3, 8)),
+    "residue 3 is ASN in one conformer and ASP in the other":
+      gly + asn + [_alt(line, "A") for line in asn_3]
+      + [_alt(line, "B") for line in asp_3]
+      + _lines_of("A", range(4, 8)),
+  }
+  for what in sorted(strands):
+    for n_models in (1, 2):
+      found = summary(strands[what] + strand_b + ring, n_models)
+      assert found == (14, 0, []), (what, n_models, found)
+
+  # Waters: one with two conformers and one without are two waters
+  water_8 = _water_line(8, *WATERS[8])
+  water_9 = _water_line(9, *WATERS[9])
+  found = summary(plain + both([water_8]) + [water_9])
+  assert found == (14, 2, []), found
+
+  # Ions
+  zinc = ("HETATM  300 ZN    ZN L 301      10.000  15.000  14.000"
+          "  0.50 20.00          ZN")
+  zinc_2 = ("HETATM  301 ZN    ZN L 301      10.300  15.000  14.000"
+            "  0.50 20.00          ZN")
+  magnesium = ("HETATM  301 MG    MG L 301      10.300  15.000  14.000"
+               "  0.50 20.00          MG")
+  found = summary(plain + [_alt(zinc, "A"), _alt(zinc_2, "B")])
+  assert found == (14, 0, [("ZN", "L", 301)]), found
+  found = summary(plain + [_alt(zinc, "A"), _alt(magnesium, "B")])
+  assert found == (14, 0, [("ZN", "L", 301), ("MG", "L", 301)]), found
+  with_code = zinc_2[:26] + "A" + zinc_2[27:]
+  found = summary(plain + [zinc, with_code])
+  assert found == (14, 0, [("ZN", "L", 301), ("ZN", "L", 301)]), found
+  # A site that is a water in one conformer and a sodium in the other
+  # is one water and one ion
+  sodium = ("HETATM   68 NA    NA A   8    %8.3f%8.3f%8.3f  0.50 22.62"
+            "          NA" % WATERS[8][:3])
+  found = summary(plain + [_alt(water_8, "A"), _alt(sodium, "B")])
+  assert found == (14, 1, [("NA", "A", 8)]), found
+
+  # As run_validation gives it for a file, and as the structure model
+  # and the validation history take it
+  from agent.structure_model import StructureModel
+  from agent.validation_history import ValidationHistory
+  lines = (strands["all of GLY 1 in two conformers"] + strand_b + ring
+           + both([water_8]) + [_alt(zinc, "A"), _alt(zinc_2, "B")])
+  result = _run_validation_on(_file_text(lines))
+  contents = result["model_contents"]
+  assert contents["residue_count"] == 14, contents
+  assert contents["waters"] == 1, contents
+  assert len(contents["ions"]) == 1, contents
+  sm = StructureModel()
+  sm.update_from_validation(
+    result, {}, cycle_number=1, program_name="phenix.refine")
+  assert sm.model_state["waters"] == 1, sm.model_state["waters"]
+  assert len(sm.model_state["ions"]) == 1, sm.model_state["ions"]
+  history = ValidationHistory()
+  history.record(1, "phenix.refine", result, {})
+  for metric, expected in (("residue_count", 14), ("water_count", 1)):
+    found = history.get_metric_series(metric)
+    assert found == [(1, expected)], (metric, found)
+
+
+def test_chain_completeness_has_one_entry_per_chain():
+  """The chain list has one entry for each chain ID, from the first
+  model: a file with several models does not list a chain once per
+  model, and a chain written in two segments is one chain, with the
+  residues between the segments as a gap."""
+  strand_a = _lines_of("A")
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+
+  def chains(*models):
+    result = vi._chain_completeness(_model(_file_text(*models)))
+    return [(d["chain_id"], d["residues_built"],
+             d["residues_expected"], d["completeness_fraction"],
+             d["gaps"]) for d in result]
+
+  whole = [("A", 7, 7, 1.0, []), ("B", 7, 7, 1.0, [])]
+  both = strand_a + ["TER"] + strand_b + ring
+  assert chains(both) == whole, chains(both)
+  # The same model two and three times: the same list
+  for n_models in (2, 3):
+    found = chains(*[both] * n_models)
+    assert found == whole, (n_models, found)
+  # Models that differ: the chains are those of the first
+  only_a = strand_a + ring
+  assert chains(only_a, both) == whole[:1], chains(only_a, both)
+  assert chains(both, only_a) == whole, chains(both, only_a)
+  # Waters written under the ID of chain A after the other chains add
+  # no entry and change none; the ring's chain L, which has no
+  # residue, has no entry in any of these lists
+  found = chains(both + ["TER", _water_line(8, *WATERS[8])])
+  assert found == whole, found
+  # A residue in two conformers is one residue built
+  split = ([_alt(line, "A") for line in _lines_of("A", (1,))]
+           + [_alt(line, "B") for line in _lines_of("A", (1,))]
+           + _lines_of("A", range(2, 8)))
+  found = chains(split + ["TER"] + strand_b)
+  assert found == whole, found
+  # Chain A as residues 1-3, then chain B, then residues 5-7 of A
+  segments = (_lines_of("A", (1, 2, 3)) + ["TER"] + strand_b + ["TER"]
+              + _lines_of("A", (5, 6, 7)) + ring)
+  one_chain_a = [("A", 6, 7, 0.857, [{"start": 4, "end": 4}]),
+                 ("B", 7, 7, 1.0, [])]
+  for models in ((segments,), (segments, both)):
+    found = chains(*models)
+    assert found == one_chain_a, (len(models), found)
+
+  # As run_validation gives it for a file, and as the structure model
+  # takes it
+  from agent.structure_model import StructureModel
+  result = _run_validation_on(_file_text(segments, both))
+  found = [(d["chain_id"], d["residues_built"], d["gaps"])
+           for d in result["chain_completeness"]]
+  assert found == [(c[0], c[1], c[4]) for c in one_chain_a], found
+  sm = StructureModel()
+  sm.update_from_validation(
+    result, {}, cycle_number=1, program_name="phenix.refine")
+  built = dict((ch["chain_id"], ch.get("residues_built"))
+               for ch in sm.model_state["chains"])
+  assert built.get("A") == 6 and built.get("B") == 7, built
 
 
 def test_results_reach_report_and_structure_model():

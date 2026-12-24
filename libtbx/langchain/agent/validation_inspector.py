@@ -201,6 +201,11 @@ def _contents_and_ligand_conformers(hierarchy):
   model; the chains and the ligands are those of all
   models (the RSCC list is made over all models).
 
+  A residue group is counted at most once as a residue
+  and once as a water, and gives one ion entry for each
+  ion name in it, however many alternate conformers it
+  has.
+
   Returns (contents, ligand_conformers).  contents is a
   dict:
     chains: list of chain IDs
@@ -267,26 +272,26 @@ def _contents_and_ligand_conformers(hierarchy):
           if len(atoms) > 3 and any(a.hetero for a in atoms):
             n_ligand.setdefault(resname, {})[frozenset(
               a.memory_id() for a in atoms)] = len(atoms)
+      # What this residue group is: its atom groups (one
+      # for each alternate conformer and residue name) say
+      # so, and it counts once for each kind
+      resid = rg.resseq_as_int()
+      is_water = False
+      is_residue = False
+      ion_names = []
       for ag in rg.atom_groups():
         resname = ag.resname.strip()
-        resid = rg.resseq_as_int()
         atoms = ag.atoms()
         n_atoms = len(atoms)
 
         if resname in _WATER:
-          if in_first_model:
-            water_count += 1
+          is_water = True
         elif (resname in _IONS and n_atoms <= 2
               and resname not in n_ligand):
-          if in_first_model:
-            ions.append({
-              "name": resname,
-              "chain": cid,
-              "resid": resid,
-            })
+          if resname not in ion_names:
+            ion_names.append(resname)
         elif resname in _STD_AA or resname in _STD_NA:
-          if in_first_model:
-            residue_count += 1
+          is_residue = True
         elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
           ligand_conformers.update(n_ligand.get(resname, ()))
@@ -308,9 +313,19 @@ def _contents_and_ligand_conformers(hierarchy):
           # not ion)
           # e.g. ACE, NH2 caps, buffer artifacts
           # Count as residue if not HETATM
-          is_het = any(a.hetero for a in atoms)
-          if not is_het and in_first_model:
-            residue_count += 1
+          if not any(a.hetero for a in atoms):
+            is_residue = True
+      if in_first_model:
+        if is_water:
+          water_count += 1
+        if is_residue:
+          residue_count += 1
+        for resname in ion_names:
+          ions.append({
+            "name": resname,
+            "chain": cid,
+            "resid": resid,
+          })
 
   return {
     "chains": chains,
@@ -431,6 +446,10 @@ def _chain_completeness(model, sequence_path=None):
   average B-factor > 2x the chain average, OR with
   missing main-chain atoms (no CA).
 
+  One entry for each chain ID, in the order the IDs
+  first appear, from the first model of the hierarchy.
+  A chain written in several segments is one chain.
+
   Args:
     model: cctbx model object.
     sequence_path: str or None. Path to FASTA/PIR
@@ -477,18 +496,30 @@ def _chain_completeness_inner(model, sequence_path):
     "A", "T", "G", "C", "U",
   ])
 
-  results = []
-  for chain_obj in hierarchy.chains():
+  # The segments of each chain ID in the first model
+  chain_ids = []
+  segments = {}
+  models = hierarchy.models()
+  for chain_obj in (models[0].chains() if models else ()):
     cid = chain_obj.id.strip()
     if not cid:
       continue
+    if cid not in segments:
+      chain_ids.append(cid)
+      segments[cid] = []
+    segments[cid].append(chain_obj)
 
+  results = []
+  for cid in chain_ids:
     residue_numbers = []
     b_factors = []
     disordered_indices = set()  # track by index
     n_residues = 0
 
-    for rg in chain_obj.residue_groups():
+    residue_groups = [
+      rg for chain_obj in segments[cid]
+      for rg in chain_obj.residue_groups()]
+    for rg in residue_groups:
       # Use first atom_group (skip altlocs)
       ags = rg.atom_groups()
       if not ags:
