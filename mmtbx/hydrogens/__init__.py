@@ -254,7 +254,8 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
     # unless atoms bonded to one end of a bond are near its line: the tardy
     # tree does not count such as rotating about the bond (near singular
     # hinges, within 5 degrees), which follows the coordinates. No answer
-    # is kept or reused then.
+    # is kept or reused then. The limit here is 10 degrees, to stay clear
+    # of the 5 of the tardy tree.
     bonded = {}
     for i in range(sites_cart.size()): bonded[i] = []
     for i, j in edge_list:
