@@ -52,6 +52,11 @@ except ImportError:
     select_template = None
     build_plan_from_template = None
 
+try:
+  from libtbx.langchain.agent.intent_classifier import rejected_at
+except ImportError:
+  from agent.intent_classifier import rejected_at
+
 
 # ── Main entry point ────────────────────────────────
 
@@ -441,17 +446,14 @@ def _build_context(data_characteristics=None,
   # polder, rebuilding a model implies it is already placed.  Keyed on explicit
   # rebuild words so a plain "refine" request still gets refine_placed.
   # A rebuild word in a rejection ("Do not run autobuilding") is found
-  # here too; when the directives say to skip the rebuild program, the
-  # rebuild stage could not be carried out, so no rebuild is wanted.
+  # here too.  It asks for no rebuild (_asks_to_rebuild), and when the
+  # directives say to skip the rebuild program, the rebuild stage could
+  # not be carried out, so no rebuild is wanted.
   # The model is taken as placed either way, as before.
-  _rebuild_keywords = (
-    "rebuild", "re-build", "autobuild", "auto-build",
-    "build the model", "model building", "model rebuilding",
-  )
   _rebuild_skipped = rebuild_program_is_skipped(directives)
-  if any(w in advice for w in _rebuild_keywords):
+  if any(w in advice for w in _REBUILD_KEYWORDS):
     ctx["model_is_placed"] = True
-    if not _rebuild_skipped:
+    if not _rebuild_skipped and _asks_to_rebuild(advice):
       ctx["wants_rebuild"] = True
 
   # Also check directives for placement signals
@@ -472,11 +474,11 @@ def _build_context(data_characteristics=None,
   for c in _d_constraints:
     c_lower = (c.lower()
                if isinstance(c, str) else "")
-    if any(w in c_lower for w in _rebuild_keywords):
+    if any(w in c_lower for w in _REBUILD_KEYWORDS):
       ctx["model_is_placed"] = True
-      if not _rebuild_skipped:
+      if not _rebuild_skipped and _asks_to_rebuild(c_lower):
         ctx["wants_rebuild"] = True
-      break
+        break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})
   sc = d.get("stop_conditions", {})
@@ -590,6 +592,40 @@ _MODEL_CIF_MARKERS = re.compile(
 # The program of the model_rebuilding stage of the plan templates
 # (refine_rebuild_placed is the one chosen by rebuild words)
 REBUILD_PROGRAM = "phenix.autobuild"
+
+# The rebuild words: one of them in the advice or in a constraint says
+# that the model is placed, and asks for the rebuild plan unless it is
+# rejected (_asks_to_rebuild)
+_REBUILD_KEYWORDS = (
+  "rebuild", "re-build", "autobuild", "auto-build",
+  "build the model", "model building", "model rebuilding",
+)
+
+
+def _asks_to_rebuild(text_lower):
+  """True if the lower-case text has a rebuild word that the words
+  right before it do not reject (intent_classifier.rejected_at: "do
+  not run autobuilding", "without rebuilding", "do not run MR or
+  model building").  Rebuild words that overlap ("model rebuilding"
+  holds "rebuild", "rebuild the model" holds "build the model") are
+  one mention, read from where the first of them starts.
+
+  Args:
+    text_lower: str, lower case.
+
+  Returns:
+    bool
+  """
+  mentions = []
+  for start, end in sorted(
+      (m.start(), m.end()) for word in _REBUILD_KEYWORDS
+      for m in re.finditer(re.escape(word), text_lower)):
+    if mentions and start < mentions[-1][1]:
+      mentions[-1][1] = max(mentions[-1][1], end)
+    else:
+      mentions.append([start, end])
+  return any(
+    not rejected_at(text_lower, start) for start, end in mentions)
 
 
 def rebuild_program_is_skipped(directives):

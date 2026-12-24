@@ -7933,7 +7933,11 @@ instead: `refine_placed` plus a `model_rebuilding` stage
 (`{xray, has_search_model, model_is_placed, wants_rebuild}`) beats
 `refine_placed`'s 3.  When the directives skip `phenix.autobuild`
 (`plan_generator.rebuild_program_is_skipped`), the rebuild words set no
-`wants_rebuild`; they mark the model as placed as before.  Two
+`wants_rebuild`; they mark the model as placed as before.  Without that
+entry, a rebuild word that the words right before it reject ("Do not run
+autobuilding", "without rebuilding"; `intent_classifier.rejected_at`) sets
+no `wants_rebuild` either: the text asks for the rebuild only if one of its
+rebuild words is not rejected (`plan_generator._asks_to_rebuild`).  Two
 further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command

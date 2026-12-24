@@ -12,8 +12,17 @@ phenix.autobuild, but the plan requires it".
 
 Now (plan_generator.rebuild_program_is_skipped): the rebuild words are
 found as before, but no rebuild is wanted when the directives skip
-phenix.autobuild.  The model is taken as placed as before, and without
-that entry everything is as before.
+phenix.autobuild.  The model is taken as placed as before.
+
+Without that entry the same plan was still chosen.  Advice read without
+a language model has none for the first of the two texts below ("Do not
+run MR, model building, ..."); for the second ("Do not run
+autobuilding, ...") that reading writes the entry.  Now a rebuild word
+that the words right before it reject (intent_classifier.rejected_at:
+"do not run autobuilding", "without rebuilding", "do not run MR or
+model building") asks for no rebuild; a text asks for one if it has a
+rebuild word that is not rejected.  The model is taken as placed as
+before.
 
 The two advice texts and the directives below are those of two live runs.
 """
@@ -125,20 +134,131 @@ def test_context_skip_in_a_constraint():
 
 def test_rejected_rebuild_leaves_placement_as_before():
   """With the rebuild program skipped, a rebuild word still says that the
-  model is placed, as before the change; only the rebuild is not wanted."""
+  model is placed, as before the change; only the rebuild is not wanted.
+  Without the skip entry the same placement, and the rebuild if one of
+  the rebuild words is not rejected."""
   skip = {"workflow_preferences": {"skip_programs": ["phenix.autobuild"]}}
-  for advice in (
-      "Solve by molecular replacement with phaser. Do not run autobuilding.",
-      "My model is already placed. Rebuild it but skip autobuild.",
-      "Refine with ordered solvent and rebuild; do not run autobuild.",
-      "Do not run MR or autobuilding."):
+  for advice, asked in (
+      ("Solve by molecular replacement with phaser. "
+       "Do not run autobuilding.", False),
+      ("My model is already placed. Rebuild it but skip autobuild.", True),
+      ("Refine with ordered solvent and rebuild; do not run autobuild.",
+       True),
+      ("Do not run MR or autobuilding.", False)):
     ctx = _context(advice, skip)
     assert ctx["wants_rebuild"] is False, (advice, ctx)
     assert ctx["model_is_placed"] is True, (advice, ctx)
-    # (without the skip entry the same placement, and the rebuild)
     ctx = _context(advice, DIRECTIVES_PLAIN)
-    assert ctx["wants_rebuild"] is True, (advice, ctx)
+    assert ctx["wants_rebuild"] is asked, (advice, ctx)
     assert ctx["model_is_placed"] is True, (advice, ctx)
+
+
+# Texts whose rebuild words are all rejected by the words before them
+REJECTED = (
+  "Do not run autobuilding.",
+  "Refine the model. Don't rebuild.",
+  "Refine the model without rebuilding.",
+  "No model building.",
+  "Skip the rebuild.",
+  "Never run autobuild.",
+  "Do not use auto-build.",
+  # rebuild words that overlap are one mention, read from its start
+  "Avoid model rebuilding.",
+  "Do not rebuild the model.",
+  "Refine twice, without any re-build of the model.",
+  # one of a list joined by "or"
+  "Do not run MR or autobuilding.",
+  "Do not run MR, model building, ligand fitting or other steps.",
+  # each mention rejected
+  "No rebuilding. Refine only; do not run autobuild.",
+)
+
+# Texts with a rebuild word that is not rejected
+ASKED = (
+  "Rebuild the model.",
+  "Refine, then autobuild.",
+  "Do model building after refinement.",
+  "Do not skip the rebuild.",
+  "No ligand is present. Rebuild the model.",
+  "Do not run autobuild. Rebuild by hand-picked model building.",
+  "Rebuild it but skip autobuild.",
+  # words between the rejecting word and the rebuild word: not seen
+  "There is no need to run autobuild.",
+)
+
+
+def test_a_rejected_rebuild_word_asks_for_no_rebuild():
+  """Without a skip entry: a text whose rebuild words are all rejected
+  asks for no rebuild, in the advice or in a constraint; the model is
+  taken as placed as before.  One rebuild word that is not rejected asks
+  for the rebuild."""
+  for directives in (DIRECTIVES_PLAIN, {}, None):
+    for text in REJECTED:
+      ctx = _context(text, directives)
+      assert ctx["wants_rebuild"] is False, (text, directives)
+      assert ctx["model_is_placed"] is True, (text, directives)
+    for text in ASKED:
+      ctx = _context(text, directives)
+      assert ctx["wants_rebuild"] is True, (text, directives)
+      assert ctx["model_is_placed"] is True, (text, directives)
+  # in a constraint
+  for text in REJECTED:
+    ctx = _context("Refine.", {"constraints": [text]})
+    assert ctx["wants_rebuild"] is False, text
+    assert ctx["model_is_placed"] is True, text
+  for text in ASKED:
+    ctx = _context("Refine.", {"constraints": [text]})
+    assert ctx["wants_rebuild"] is True, text
+  # ... where nothing else says that the model is placed, too
+  assert _context("Use these files.", {})["model_is_placed"] is False
+  for directives in (None, {"constraints": ["Do not run autobuilding."]}):
+    ctx = _context("Use these files." if directives
+                   else "Do not run autobuilding.", directives)
+    assert ctx["wants_rebuild"] is False, directives
+    assert ctx["model_is_placed"] is True, directives
+  # any constraint can ask, whatever stands before it
+  ctx = _context("Refine.", {"constraints": [
+    "Do not run autobuilding.", 7, "Rebuild the model after refinement."]})
+  assert ctx["wants_rebuild"] is True, ctx
+  # upper case is read as lower case
+  ctx = _context("DO NOT RUN AUTOBUILDING.", None)
+  assert ctx["wants_rebuild"] is False and ctx["model_is_placed"] is True
+  # the skip entry still decides for a rebuild word that is not rejected
+  skip = {"workflow_preferences": {"skip_programs": ["phenix.autobuild"]}}
+  for text in ASKED:
+    assert _context(text, skip)["wants_rebuild"] is False, text
+    ctx = _context("Refine.", dict(skip, constraints=[text]))
+    assert ctx["wants_rebuild"] is False, text
+
+
+def test_plan_of_the_live_runs_read_without_a_model():
+  """The advice of the two live runs, with the directives that reading
+  it without a language model gives: the plan has no rebuild stage.
+  That reading writes a skip entry for "Do not run autobuilding" and
+  none for "Do not run MR, model building, ..."."""
+  try:
+    from libtbx.langchain.agent import directive_extractor
+  except ImportError:
+    from agent import directive_extractor
+  for advice, skipped in ((ADVICE_MODEL_BUILDING, False),
+                          (ADVICE_AUTOBUILDING, True)):
+    directives = directive_extractor.extract_directives_simple(advice)
+    assert plan_generator.rebuild_program_is_skipped(directives) \
+      is skipped, directives
+    plan = plan_generator.generate_plan(
+      user_advice = advice, available_files = FILES,
+      directives = directives, cycle_number = 0)
+    assert plan is not None, advice[-80:]
+    assert plan.template_id == "refine_placed", plan.template_id
+    assert "model_rebuilding" not in [s.id for s in plan.stages]
+  # a request to rebuild, read the same way, still gets the stage
+  advice = "Improve this model by refinement and rebuilding."
+  plan = plan_generator.generate_plan(
+    user_advice = advice, available_files = FILES,
+    directives = directive_extractor.extract_directives_simple(advice),
+    cycle_number = 0)
+  assert plan is not None
+  assert plan.template_id == "refine_rebuild_placed", plan.template_id
 
 
 def test_plan_of_the_live_runs():
@@ -175,7 +295,9 @@ _TESTS = [
   test_context_without_skip_is_as_before,
   test_context_skip_in_a_constraint,
   test_rejected_rebuild_leaves_placement_as_before,
+  test_a_rejected_rebuild_word_asks_for_no_rebuild,
   test_plan_of_the_live_runs,
+  test_plan_of_the_live_runs_read_without_a_model,
 ]
 
 
