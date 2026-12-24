@@ -4733,15 +4733,17 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
 
 
 def _program_is_rejected(advice_lower, program, found_by=()):
-    """The intent classifier's program_is_rejected; False without
-    the classifier (the text is then read as before)."""
+    """The intent classifier's program_is_not_the_task (rejected:
+    "do not run phaser"; or asked for with more: "do not just run
+    phaser"); False without the classifier (the text is then read
+    as before)."""
     try:
         try:
             from libtbx.langchain.agent.intent_classifier \
-                import program_is_rejected
+                import program_is_not_the_task
         except ImportError:
-            from agent.intent_classifier import program_is_rejected
-        return program_is_rejected(advice_lower, program, found_by)
+            from agent.intent_classifier import program_is_not_the_task
+        return program_is_not_the_task(advice_lower, program, found_by)
     except Exception:
         return False
 
@@ -4775,7 +4777,9 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None):
     stop": no stop after autobuild) with what came with it, the
     program to start with and the preferred programs.  Nothing is
     put in their place, so a run stops nowhere that it did not
-    stop before.
+    stop before.  A program that the text asks for with more ("do
+    not just run autobuild") is read here as a rejected one: what
+    must run and in which order is not recorded in the directives.
 
     The text is read first as it always was; this is the one place
     where a rejection takes effect on the directives.  A program is

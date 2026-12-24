@@ -2840,7 +2840,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_docs_tools.py` | 8 | Documentation generation |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
-| `tst_intent_classifier.py` | 48 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place |
+| `tst_intent_classifier.py` | 51 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |

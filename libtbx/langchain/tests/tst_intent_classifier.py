@@ -9,6 +9,7 @@ Run with: python3 tests/tst_intent_classifier.py
 
 from __future__ import absolute_import, division, print_function
 import json
+import re
 import os
 import sys
 
@@ -505,7 +506,6 @@ REJECTIONS = (
     ("never run phaser", "phenix.phaser"),
     ("skip running xtriage", "phenix.xtriage"),
     ("don't check for twinning", "phenix.xtriage"),
-    ("don't just run phaser", "phenix.phaser"),
     ("Do not run autobuilding", "phenix.autobuild"),
     ("skip the refinement", "phenix.refine"),
     ("solve the structure but do not run autosol", "phenix.autosol"),
@@ -522,6 +522,246 @@ REJECTIONS = (
 )
 
 
+def test_asked_for_with_more_is_not_rejected():
+    """"Do not just run phaser" asks for phaser and for more than
+    it.  Phaser is then not the task and not where the agent stops
+    (not_the_task_at, program_is_not_the_task), but it is not
+    rejected (rejected_at, program_is_rejected): a reader that asks
+    whether a step is wanted is told that it is.  "Just" or "only"
+    counts right after the rejecting word only, and only after one
+    that denies ("do not", "don't", "never"): "skip only running
+    phaser" leaves phaser out."""
+    from agent.intent_classifier import (
+        rejected_at, not_the_task_at, program_is_rejected,
+        program_is_not_the_task)
+
+    def both(text, name):
+        position = text.index(name)
+        return (rejected_at(text, position),
+                not_the_task_at(text, position))
+
+    for text, name in (
+            ("do not just run phaser", "phaser"),
+            ("don't only run autobuild", "autobuild"),
+            ("don\u2019t just use phaser", "phaser"),
+            ("never just run phenix.autosol", "autosol"),
+            # in a list
+            ("do not just run mr or autobuilding", "mr"),
+            ("do not just run mr or autobuilding", "autobuild"),
+            ("never only run autobuild", "autobuild"),
+            ("please do not\njust  run phaser", "phaser")):
+        assert_equal(both(text, name), (False, True), text)
+    # after a rejecting word that does not deny, "just" or "only"
+    # says how much is left out: a rejection
+    for text, name in (
+            ("skip only running autobuild; keep the refinement",
+             "autobuild"),
+            ("skip just running autobuild", "autobuild"),
+            ("avoid just running autobuild", "autobuild"),
+            ("avoid only running phaser", "phaser"),
+            ("refine without just running autobuild", "autobuild"),
+            ("no just run autobuild", "autobuild"),
+            ("skip only running mr or autobuilding", "autobuild")):
+        assert_equal(both(text, name), (True, True), text)
+    for text, program in (
+            ("skip only running autobuild", "phenix.autobuild"),
+            ("avoid just running phaser", "phenix.phaser")):
+        assert_equal(program_is_rejected(text, program), True, text)
+        assert_equal(program_is_not_the_task(text, program), True, text)
+    # controls: without the word it is rejected ...
+    for text, name in (
+            ("do not run phaser", "phaser"),
+            ("don't run autobuild", "autobuild"),
+            ("do not run mr or autobuilding", "autobuild"),
+            # ... and with the word elsewhere: before the rejecting
+            # word, after the name, after the verb in a list, or in
+            # a listed thing
+            ("just do not run phaser", "phaser"),
+            ("just skip xtriage", "xtriage"),
+            ("do not run phaser, just refine", "phaser"),
+            ("do not run only refinement or autobuild", "autobuild"),
+            ("no phaser, just refine or autobuild", "autobuild"),
+            ("do not use the only template or autobuild", "autobuild"),
+            ("skip read-only files or autobuild", "autobuild"),
+            ("no adjustment, phaser or autobuild", "autobuild")):
+        assert_equal(both(text, name), (True, True), text)
+    # where nothing reaches the name, or the rejection is denied,
+    # neither says so
+    for text, name in (
+            ("just run phaser", "phaser"),
+            ("only run refinement", "refinement"),
+            ("do not skip xtriage", "xtriage"),
+            ("no need to just run xtriage", "xtriage"),
+            # the word with no verb after it, or after the verb,
+            # and no list: not read, as before
+            ("skip only autobuild", "autobuild"),
+            ("do not just phaser", "phaser"),
+            ("do not run only phaser", "phaser"),
+            ("do not run just autobuild", "autobuild")):
+        assert_equal(both(text, name), (False, False), text)
+    # the program: each place that names it
+    for text, program, rejected, not_the_task in (
+            ("do not just run phaser", "phenix.phaser", False, True),
+            ("don't only run autobuild", "phenix.autobuild", False, True),
+            ("do not run phaser", "phenix.phaser", True, True),
+            ("do not just run phaser. skip phaser", "phenix.phaser",
+             False, True),
+            ("do not just run phaser. run phaser", "phenix.phaser",
+             False, False),
+            ("run phaser", "phenix.phaser", False, False)):
+        assert_equal(program_is_rejected(text, program), rejected, text)
+        assert_equal(
+            program_is_not_the_task(text, program), not_the_task, text)
+    # what the program was found by is asked in the same way
+    found_by = (r"symmetry",)
+    text = "we do not just calculate the symmetry"
+    assert_equal(program_is_rejected(
+        text, "phenix.map_symmetry", found_by), False)
+    assert_equal(program_is_not_the_task(
+        text, "phenix.map_symmetry", found_by), True)
+
+
+def test_without_rejects_whatever_stands_before_it():
+    """"Without rebuilding" rejects the rebuild whatever stands
+    before it: a denying word earlier in the sentence denies
+    something else ("if the model is not complete, refine without
+    rebuilding").  A stated limit: a sentence that forbids coming
+    to an end without what it names ("do not stop without
+    rebuilding") asks for it, and is read as a rejection too; what
+    must run before a run ends is not read here."""
+    from agent.intent_classifier import rejected_at, not_the_task_at
+
+    def both(text):
+        return [(rejected_at(text, m.start()),
+                 not_the_task_at(text, m.start()))
+                for m in re.finditer(
+                    r"rebuilding|autobuild|molprobity|xtriage", text)]
+
+    for text in (
+            "refine without rebuilding",
+            # a denying word that denies something else
+            "if the model is not complete, refine without rebuilding.",
+            "do not use ncs and refine without rebuilding.",
+            "the model is not placed yet; refine without autobuild.",
+            "never use ncs. refine without rebuilding",
+            # a condition, a question
+            "if you cannot finish without rebuilding, stop.",
+            "why not stop without rebuilding?",
+            # the stated limit: these ask for what they name
+            "do not stop without rebuilding.",
+            "never finish without rebuilding the model.",
+            "don't finish without autobuild.",
+            "do not stop without running molprobity.",
+            "refine the model. please do not stop without rebuilding.",
+            "never finish the run without xtriage.",
+            # ... and so does a text that takes such a sentence back
+            "refine without rebuilding and ignore the old note "
+            "\"refine; do not stop without rebuilding\"."):
+        found = both(text)
+        assert_true(found, text)
+        for reading in found:
+            assert_equal(reading, (True, True), text)
+    # "just" or "only" is the one form that asks for what is named
+    assert_equal(both("do not just run autobuild"), [(False, True)])
+
+
+def test_asked_for_with_more_reads_the_directives_as_a_rejection():
+    """In the directives a program asked for with more ("Do not just
+    run AutoBuild. Refine the result too.") is read as a rejected
+    one: no stop after it, and it is not kept as the program to
+    start with or as a preferred program, without a language model
+    and with one (a stand-in here).  What must run, and in which
+    order, is not recorded in the directives, so nothing here can
+    put a program first that the text wants last ("Do not stop
+    without running MolProbity on the final model. Refine the
+    model first.")."""
+    import agent.directive_extractor as de
+
+    def stop_after(program, **more):
+        return {"stop_conditions": dict(
+            more, after_program=program, skip_validation=True,
+            stop_after_requested=True)}
+
+    def with_model(text, reply):
+        real = de._call_llm
+        de._call_llm = (
+            lambda prompt, provider, model, log: json.dumps(reply))
+        try:
+            return de.extract_directives(
+                text, provider="openai", log_func=lambda x: None)
+        finally:
+            de._call_llm = real
+
+    build = "Do not just run AutoBuild. Refine the result too."
+    triage = "Do not only run Xtriage. Then refine the model."
+    probity = "Do not stop without running MolProbity."
+    last = ("Do not stop without running MolProbity on the final "
+            "model. Refine the model first.")
+    only_last = ("Do not only run MolProbity at the end. Refine "
+                 "the model first.")
+    # without a model: the stop that the rest of the text gives,
+    # and no program to start with
+    for text in (build, triage):
+        assert_equal(_reading(text), (
+            (SOLVE, None, None), stop_after("phenix.refine")), text)
+    assert_equal(_reading(probity), ((SOLVE, None, None), {}))
+    for text in (last, only_last):
+        stop = _reading(text)[1].get("stop_conditions", {})
+        assert_true(stop.get("start_with_program") != "phenix.molprobity",
+                    "%s: %r" % (text, stop))
+        assert_true(stop.get("after_program") != "phenix.molprobity",
+                    "%s: %r" % (text, stop))
+    for text in ("don't just run phaser",
+                 "Do not just run phaser and stop."):
+        assert_equal(_reading(text), ((SOLVE, None, None), {}), text)
+    # with a model: what it returns for the program is taken out,
+    # whichever of the three entries holds it ...
+    for text, program in ((build, "phenix.autobuild"),
+                          (triage, "phenix.xtriage"),
+                          (probity, "phenix.molprobity"),
+                          (last, "phenix.molprobity"),
+                          (only_last, "phenix.molprobity"),
+                          ("don't just run phaser", "phenix.phaser")):
+        for reply in (
+                stop_after(program),
+                stop_after(program, start_with_program=program),
+                {"stop_conditions": {"start_with_program": program}},
+                {"workflow_preferences": {"prefer_programs": [program]}}):
+            read = with_model(text, reply)
+            stop = read.get("stop_conditions", {})
+            assert_true(
+                stop.get("after_program") != program
+                and stop.get("start_with_program") != program
+                and program not in read.get(
+                    "workflow_preferences", {}).get(
+                        "prefer_programs", []),
+                "%s: %r" % (text, read))
+    # ... and where the model puts the refinement first, MolProbity
+    # is not put there in its place.  (The refinement is not kept
+    # there either: the reader puts the first program that the text
+    # names in its place, and that one is then taken out.  This is
+    # older than the reading of rejections, and so is the same for
+    # "Run MolProbity on the final model. Refine the model first.",
+    # which starts with MolProbity.)
+    for text in (last, only_last):
+        read = with_model(text, {"stop_conditions": {
+            "start_with_program": "phenix.refine"}})
+        assert_true("start_with_program" not in read.get(
+            "stop_conditions", {}), "%s: %r" % (text, read))
+    # the stop conditions are then all of what the text alone gives
+    for text, program in ((build, "phenix.autobuild"),
+                          (triage, "phenix.xtriage")):
+        read = with_model(text, stop_after(program))
+        assert_equal(read.get("stop_conditions"), stop_after(
+            "phenix.refine")["stop_conditions"], "%s: %r" % (text, read))
+    # each entry is read on its own
+    mixed = "Do not just run AutoBuild. Do not run AutoSol. Refine."
+    read = with_model(mixed, {"workflow_preferences": {"prefer_programs": [
+        "phenix.autosol", "phenix.autobuild", "phenix.refine"]}})
+    assert_equal(read["workflow_preferences"]["prefer_programs"],
+                 ["phenix.refine"], read)
+
+
 def test_the_rule_for_a_rejection():
     """rejected_at: the words right before a name reject it, alone
     or in a list joined by "or"; a denied rejection does not."""
@@ -531,7 +771,6 @@ def test_the_rule_for_a_rejection():
         ("without the refinement", "refinement", True),
         ("avoid using phaser", "phaser", True),
         ("do not compute a polder map", "polder", True),
-        ("do not just run phaser", "phaser", True),
         ("don\u2019t run autosol", "autosol", True),
         ("do not run mr or autobuilding", "mr", True),
         ("do not run mr or autobuilding", "autobuild", True),
@@ -651,7 +890,7 @@ def test_a_program_is_rejected_if_each_place_that_names_it_is():
     # a name in the text: what the program was found by is not asked
     # (the pattern starts at "run", which nothing rejects)
     assert_equal(program_is_rejected(
-        "don't just run phaser", "phenix.phaser", (r"run.*phaser",)), True)
+        "don't run phaser", "phenix.phaser", (r"run.*phaser",)), True)
 
 
 def test_a_rejected_program_is_not_the_task_or_the_stop():

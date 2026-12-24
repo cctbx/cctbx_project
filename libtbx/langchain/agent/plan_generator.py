@@ -608,7 +608,8 @@ def _asks_to_rebuild(text_lower):
   not run autobuilding", "without rebuilding", "do not run MR or
   model building").  Rebuild words that overlap ("model rebuilding"
   holds "rebuild", "rebuild the model" holds "build the model") are
-  one mention, read from where the first of them starts.
+  one mention, read from where the first of them starts.  "Do not
+  just run autobuild" rejects nothing: it asks for the rebuild.
 
   Args:
     text_lower: str, lower case.

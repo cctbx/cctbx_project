@@ -7937,7 +7937,8 @@ instead: `refine_placed` plus a `model_rebuilding` stage
 entry, a rebuild word that the words right before it reject ("Do not run
 autobuilding", "without rebuilding"; `intent_classifier.rejected_at`) sets
 no `wants_rebuild` either: the text asks for the rebuild only if one of its
-rebuild words is not rejected (`plan_generator._asks_to_rebuild`).  Two
+rebuild words is not rejected (`plan_generator._asks_to_rebuild`).  "Do not
+just run autobuild" rejects nothing and asks for the rebuild.  Two
 further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command
@@ -8154,6 +8155,30 @@ not run MR or autobuilding"), at every place where the text names it.
 A denied rejection ("do not skip xtriage") is not one, and a program
 that is also named outside a rejection is read as before. The rule is
 `rejected_at` and `program_is_rejected` in `intent_classifier.py`.
+
+One form looks like a rejection and is none. With "just" or "only"
+right after a rejecting word that denies ("do not just run phaser",
+"don't only run autobuild", "never just run autosol") the text asks for
+the program and for more than it (`WITH_MORE`). After any other
+rejecting word it is a rejection ("skip only running autobuild" leaves
+autobuild out). A reader that asks whether a step is wanted (the rebuild
+plan, `rejected_at`) takes it as wanted. For the task and for the
+directives it is read as a rejected program (`not_the_task_at`,
+`program_is_not_the_task`): it is not the task, not where the agent
+stops, and not kept as the program to start with or as a preferred
+program. What must run, and in which order, is not recorded in the
+directives, so a program named in this way is never put first. Stated
+limits: "without" rejects whatever stands before it, so a sentence that
+forbids coming to an end without a step ("Do not stop without
+rebuilding.", "Do not stop without running MolProbity.") is read as a
+rejection of that step although it asks for it; and the stop that the
+rest of such a text gives stays ("Do not just run AutoBuild. Refine the
+result too." plans the rebuild, and its directives still stop after
+the refinement). Both wait for a record of what must run before a run
+ends. A sentence that the text quotes or tells the agent to ignore is
+read as the user's own, as every other one is: "Do not just run
+AutoBuild." in such a note asks for the rebuild exactly as "Run
+AutoBuild." in it does.
 
 The directives are worked out as they were before rejections were
 read, and the rule is then applied at the end, by one function.

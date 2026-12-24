@@ -60,12 +60,20 @@ MR_AS_A_WORD = r"\bMR\b" + NOT_IN_A_FILE_NAME
 # the refinement", "never run autosol", "don't run autosol", "do not
 # use phaser", "skip running xtriage".  Other words between the two
 # ("no need to run xtriage") are not seen.
+# With "just" or "only" right after a rejecting word that denies
+# ("do not just run phaser", "don't only run autobuild", "never just
+# run autosol": _DENIES) the text asks for what it names and for
+# more: no rejection, but what is named is not the task and not
+# where the agent stops (WITH_MORE).  After any other rejecting word
+# it is a rejection: "skip only running autobuild" leaves autobuild
+# out.  (With no verb after it, "skip only autobuild", it is one of
+# the other words between the two, which are not seen.)
 _REJECTING_WORD = re.compile(
     r"\b(?:skip|no|without|avoid|never)\b"
     r"|\bdon['\u2019]?t\b|\bdo\s+not\b")
 _REJECTION = (
     r"(?:" + _REJECTING_WORD.pattern + r")\s+"
-    r"(?:(?:just\s+|only\s+)?"
+    r"(?:(?P<more>(?:just|only)\s+)?"
     r"(?:run(?:ning)?|us(?:e|ing)|do(?:ing)?|try(?:ing)?"
     r"|check(?:ing)?(?:\s+for)?|calculat(?:e|ing)|analyz(?:e|ing)"
     r"|comput(?:e|ing)|generat(?:e|ing)|perform(?:ing)?"
@@ -73,6 +81,7 @@ _REJECTION = (
     r"\s+)?"
     r"(?:the\s+|a\s+|any\s+)?")
 _REJECTED_BEFORE = re.compile(_REJECTION)
+_DENIES = re.compile(r"never|don['\u2019]?t|do\s+not")
 # One thing of a list of rejected things (up to three words), and
 # such a list up to the place where its next thing is named:
 # "do not run MR or " (autobuilding), "no phaser, " (autobuild or
@@ -97,6 +106,11 @@ _OR_AFTER = re.compile(
 # xtriage"
 _DENIED_BEFORE = re.compile(
     r"(?:\bdon['\u2019]?t|\bnot|\bnever)\s+$")
+# "Without" rejects whatever stands before it.  A sentence that
+# forbids coming to an end without what it names ("do not stop
+# without running molprobity") asks for it, and is read as a
+# rejection all the same (a stated limit): what must run before a
+# run ends is not read here.
 # How far back from the name a rejecting word is looked for, and
 # how far after it the "or" of a list (characters; a list of
 # rejected things is shorter)
@@ -106,12 +120,21 @@ _REJECTION_LOOK_BACK = 200
 _FULL_NAME_BEFORE = re.compile(r"\bphenix\.(?:[\w\-]+\.)*$")
 
 
-def rejected_at(advice_lower, position):
-    """Say whether what is named at this position of the lower-case
-    text is rejected by the words right before it, alone or as one
-    of a list joined by "or".  The last rejecting word that reaches
-    the name decides.  A name in its full form ("phenix.autosol")
-    is taken from where that form starts."""
+# What the words right before a name say of it (_reading_at)
+REJECTED = "rejected"
+WITH_MORE = "with more"
+
+
+def _reading_at(advice_lower, position):
+    """What the words right before what is named at this position
+    of the lower-case text say of it: REJECTED ("do not run
+    phaser"), WITH_MORE (asked for, and not as all there is to do:
+    "do not just run phaser"; only after a word that denies, so
+    "skip only running phaser" is REJECTED) or None (nothing, or a
+    denied rejecting word: "do not skip xtriage").  A rejecting word
+    reaches the name alone or as one of a list joined by "or"; the
+    last one that reaches it decides.  A name in its full form
+    ("phenix.autosol") is taken from where that form starts."""
     # Only the text right before the name (twice the look back, so
     # that a word at its start is seen whole) and right after it
     # is read: the time does not grow with the length of the text.
@@ -125,25 +148,47 @@ def rejected_at(advice_lower, position):
         before, max(0, len(before) - _REJECTION_LOOK_BACK)))
     for word in reversed(words):
         start = word.start()
-        if not _REJECTED_BEFORE.fullmatch(before, start) and not (
-                _REJECTED_LIST_BEFORE.fullmatch(before, start)
-                and (_OR_BEFORE.search(before)
-                     or _OR_AFTER.match(
-                         advice_lower, position,
-                         position + _REJECTION_LOOK_BACK))):
-            continue
-        return not _DENIED_BEFORE.search(before[:start])
-    return False
+        found = _REJECTED_BEFORE.fullmatch(before, start)
+        if not found:
+            found = _REJECTED_LIST_BEFORE.fullmatch(before, start)
+            if not found or not (
+                    _OR_BEFORE.search(before)
+                    or _OR_AFTER.match(
+                        advice_lower, position,
+                        position + _REJECTION_LOOK_BACK)):
+                continue
+        if _DENIED_BEFORE.search(before[:start]):
+            return None
+        if found.group("more") and _DENIES.fullmatch(word.group()):
+            return WITH_MORE
+        return REJECTED
+    return None
 
 
-def program_is_rejected(advice_lower, program, found_by=()):
+def rejected_at(advice_lower, position):
+    """Say whether what is named at this position of the lower-case
+    text is rejected by the words right before it ("do not run
+    phaser"): the text does not want it."""
+    return _reading_at(advice_lower, position) == REJECTED
+
+
+def not_the_task_at(advice_lower, position):
+    """Say whether what is named at this position of the lower-case
+    text is not what the text asks the agent to do and then stop:
+    it is rejected, or asked for with more ("do not just run
+    phaser")."""
+    return _reading_at(advice_lower, position) is not None
+
+
+def program_is_rejected(advice_lower, program, found_by=(),
+                        read=rejected_at):
     """Say whether the lower-case text names this program and
     rejects it each time it names it.  It names it by one of its
     aliases or by its own name; where it names it by none of
     these, by one of found_by (regular expressions: what a reader
     of the text found the program by, such as "determine the
     symmetry" for map symmetry).  Every place where a name starts
-    counts."""
+    counts.  read: what is asked at each place (rejected_at)."""
     def places(names):
         return set(
             m.start() for name in names
@@ -152,7 +197,17 @@ def program_is_rejected(advice_lower, program, found_by=()):
     mentions = places(tuple(_PROGRAM_ALIASES.get(program, ())) + (
         re.escape(program.lower()),)) or places(found_by)
     return bool(mentions) and all(
-        rejected_at(advice_lower, position) for position in mentions)
+        read(advice_lower, position) for position in mentions)
+
+
+def program_is_not_the_task(advice_lower, program, found_by=()):
+    """Say whether the lower-case text names this program and, each
+    time it names it, rejects it or asks for more than it ("do not
+    just run phaser"): the program is then not the task and not
+    where the agent stops.  The arguments are those of
+    program_is_rejected."""
+    return program_is_rejected(
+        advice_lower, program, found_by, read=not_the_task_at)
 
 
 # ================================================================
@@ -365,7 +420,8 @@ def classify_intent(user_advice):
             reason: str — human-readable explanation.
             rejected_task: str — only where the text seemed to
                 ask for one program and rejects it ("don't run
-                autosol"): that program.  The other keys then
+                autosol") or asks for more than it ("don't just
+                run phaser"): that program.  The other keys then
                 say how the text is read without it.
 
     Never raises.
@@ -373,7 +429,7 @@ def classify_intent(user_advice):
     result = _classify(user_advice, _detect_task)
     task = result["task_program"]
     if (result["intent"] == TASK and task
-            and program_is_rejected(user_advice.lower(), task)):
+            and program_is_not_the_task(user_advice.lower(), task)):
         result = _classify(user_advice, lambda advice_lower: None)
         result["rejected_task"] = task
     return result
