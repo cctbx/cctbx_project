@@ -375,10 +375,10 @@ class run(object):
     if(self.residue.resname == "PRO"): # Special case
       self.fit_proline()
     else:
-      self.chi_angles = self.rotamer_manager.get_chi_angles(
-        resname = self.residue.resname)
-      # same table as one array: what the search takes without conversion
+      # table as one array: what the search takes without conversion
       self.chi_angles_flat = self.rotamer_manager.get_chi_angles_flat(
+        resname = self.residue.resname)
+      self.n_chi_angles = self.rotamer_manager.n_chi_angles(
         resname = self.residue.resname)
       if(len(self.co.clusters)>0):
         if(backbone_sample):
@@ -447,7 +447,7 @@ class run(object):
     self.residue.atoms().set_xyz(sites_cart_first_rotamer)
     axes = []
     atr = []
-    for i, angle in enumerate(self.chi_angles[0]):
+    for i in range(self.n_chi_angles):
       cl = clusters[i]
       axes.append(flex.size_t(cl.axis))
       atr.append(flex.size_t(cl.atoms_to_rotate))
