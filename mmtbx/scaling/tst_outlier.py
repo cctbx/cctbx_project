@@ -130,10 +130,46 @@ def tst_loglikelihoods():
     else:
       assert not fl
 
+def tst_posterior_mode_is_maximum():
+  # No value of f_obs near the posterior mode has a higher log-likelihood.
+  # Weak reflections with a high alpha are where a search for the mode that
+  # stops early shows.
+  fcalc = flex.double()
+  alpha = flex.double()
+  for i in range(11):
+    for j in range(11):
+      fcalc.append(0.10+0.005*i)
+      alpha.append(0.960+0.001*j)
+  n = fcalc.size()
+  beta = 1.0-alpha*alpha
+  epsilon = flex.double(n, 1.0)
+  for centric in [flex.bool(n, False), flex.bool(n, True)]:
+    tmp_object = scaling.likelihood_ratio_outlier_test(
+      flex.double(n, 1.0),
+      None,
+      fcalc,
+      epsilon,
+      centric,
+      alpha,
+      beta)
+    mode = tmp_object.posterior_mode()
+    at_mode = tmp_object.posterior_mode_log_likelihood()
+    for scale in [0.8, 0.9, 1.1, 1.25]:
+      near_mode = scaling.likelihood_ratio_outlier_test(
+        mode*scale,
+        None,
+        fcalc,
+        epsilon,
+        centric,
+        alpha,
+        beta).log_likelihood()
+      assert flex.max(near_mode-at_mode) < 1.e-5
+
 def run():
   tst_outliers_compare_mode_mean()
   tst_outliers_find_posterior_mode()
   tst_loglikelihoods()
+  tst_posterior_mode_is_maximum()
   print("OK")
 
 if (__name__ == "__main__"):
