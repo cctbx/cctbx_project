@@ -1236,16 +1236,6 @@ def main():
         print(f"\u26a0\ufe0f  Could not import tst_phase3_bug5: {e}")
         results.append(("Phase 3 + Bug 5", "tst_phase3_bug5", False, 0))
 
-    # --- Stop Condition Fix Tests (v115) ---
-    try:
-        from tests.tst_stop_condition_fix import run_all_tests as run_stop_condition_fix_tests
-        success, elapsed = run_test_module(
-            "tst_stop_condition_fix", run_stop_condition_fix_tests, args.verbose)
-        results.append(("Stop Condition Fix", "tst_stop_condition_fix", success, elapsed))
-    except ImportError as e:
-        print(f"\u26a0\ufe0f  Could not import tst_stop_condition_fix: {e}")
-        results.append(("Stop Condition Fix", "tst_stop_condition_fix", False, 0))
-
     # --- Intent Classifier Tests (v115.01) ---
     try:
         from tests.tst_intent_classifier import run_all_tests as run_intent_classifier_tests
@@ -1255,26 +1245,6 @@ def main():
     except ImportError as e:
         print(f"\u26a0\ufe0f  Could not import tst_intent_classifier: {e}")
         results.append(("Intent Classifier", "tst_intent_classifier", False, 0))
-
-    # --- N-Bugs Tests (v115) ---
-    try:
-        from tests.tst_n_bugs import run_all_tests as run_n_bugs_extra_tests
-        success, elapsed = run_test_module(
-            "tst_n_bugs", run_n_bugs_extra_tests, args.verbose)
-        results.append(("N-Bugs", "tst_n_bugs", success, elapsed))
-    except ImportError as e:
-        print(f"\u26a0\ufe0f  Could not import tst_n_bugs: {e}")
-        results.append(("N-Bugs", "tst_n_bugs", False, 0))
-
-    # --- Action Item 1 Tests ---
-    try:
-        from tests.tst_action_item_1 import run_all_tests as run_action_item_1_tests
-        success, elapsed = run_test_module(
-            "tst_action_item_1", run_action_item_1_tests, args.verbose)
-        results.append(("Action Item 1", "tst_action_item_1", success, elapsed))
-    except ImportError as e:
-        print(f"\u26a0\ufe0f  Could not import tst_action_item_1: {e}")
-        results.append(("Action Item 1", "tst_action_item_1", False, 0))
 
     # --- Backward Compatibility Tests (v115.05/v115.06) ---
     try:
@@ -2675,6 +2645,8 @@ def main():
              "tst_input_mtz_has_rfree_plumbing"),
             ("Provider error classification",
              "tst_provider_error_classification"),
+            ("Test files: no test defined twice",
+             "tst_test_files"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])

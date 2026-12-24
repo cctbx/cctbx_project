@@ -20,6 +20,7 @@ from __future__ import absolute_import, division, print_function
 import os
 import re
 import importlib.util
+import sys
 
 x = importlib.util # just to allow import
 
@@ -263,3 +264,5 @@ if __name__ == "__main__":
         except AssertionError as e:
             print("  FAIL: %s -- %s" % (fn.__name__, e)); f += 1
     print("\n%d passed, %d failed" % (p, f))
+    if f:
+        sys.exit(1)

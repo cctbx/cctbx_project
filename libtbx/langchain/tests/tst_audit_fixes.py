@@ -3304,61 +3304,6 @@ def test_s1_short_circuit_order_before_probe_override():
 # Fix: placement_uncertain uses `not has_placed_model_FROM_HISTORY` (directive-immune)
 # =============================================================================
 
-def test_s2b_placement_uncertain_uses_from_history_not_directive():
-    """S2b: placement_uncertain=True despite directive model_is_placed=True when no history confirms."""
-    print("Test: s2b_placement_uncertain_uses_from_history_not_directive")
-    sys.path.insert(0, _PROJECT_ROOT)
-    try:
-        from agent.workflow_engine import WorkflowEngine
-    except ImportError:
-        print("  SKIP (WorkflowEngine unavailable)")
-        return
-    engine = WorkflowEngine()
-    directives = {
-        "workflow_preferences": {"model_is_placed": True},
-        "constraints": [], "stop_conditions": {}, "program_settings": {},
-    }
-    history_info = {
-        "mtriage_done": True, "resolve_cryo_em_done": True,
-        "dock_done": False, "refine_done": False, "rsr_done": False,
-        "phaser_done": False, "autobuild_done": False, "predict_full_done": False,
-        "placement_probed": False, "placement_probe_result": None,
-        "predict_done": False, "process_predicted_done": False,
-    }
-    files = {"model": ["/fake/1aew_A.pdb"], "full_map": ["/fake/denmod_map.ccp4"]}
-    ctx = engine.build_context(files=files, history_info=history_info, directives=directives)
-    assert ctx["has_placed_model"] is True, "Directive should set has_placed_model=True"
-    assert ctx["has_placed_model_from_history"] is False
-    assert ctx["placement_uncertain"] is True, (
-        "placement_uncertain must be True despite model_is_placed directive. "
-        "from_history=%s cell_mismatch=%s probed=%s" % (
-            ctx["has_placed_model_from_history"], ctx["cell_mismatch"], ctx["placement_probed"])
-    )
-    print("  PASSED: placement_uncertain=True despite model_is_placed directive")
-
-
-def test_s2b_map_correlations_has_ignore_symmetry_default():
-    """S2b: phenix.map_correlations has ignore_symmetry_conflicts=True default."""
-    print("Test: s2b_map_correlations_has_ignore_symmetry_default")
-    sys.path.insert(0, _PROJECT_ROOT)
-    try:
-        from agent.program_registry import ProgramRegistry
-    except ImportError:
-        print("  SKIP (ProgramRegistry unavailable)")
-        return
-    registry = ProgramRegistry()
-    prog = registry.get_program("phenix.map_correlations")
-    assert prog is not None
-    defaults = prog.get("defaults", {})
-    assert "ignore_symmetry_conflicts" in defaults, (
-        "map_correlations must have ignore_symmetry_conflicts in defaults to avoid "
-        "crashing when probe runs against a mismatched model+map"
-    )
-    val = defaults["ignore_symmetry_conflicts"]
-    assert val in (True, "true", "True"), "ignore_symmetry_conflicts must be true, got %r" % val
-    print("  PASSED: map_correlations has ignore_symmetry_conflicts=True in defaults")
-
-
 def test_s2b_placement_uncertain_formula_uses_from_history_key():
     """S2b: The placement_uncertain formula uses has_placed_model_from_history."""
     print("Test: s2b_placement_uncertain_formula_uses_from_history_key")
