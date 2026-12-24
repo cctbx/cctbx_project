@@ -175,8 +175,6 @@ namespace mmtbx { namespace scaling { namespace outlier{
         // not negative.
         FloatType a = alpha_[ii]*f_calc_[ii];
         FloatType f_bar = mean_fo_[ii];
-        // the mean comes out as 0 if a*a/(epsilon*beta) is too large for it
-        if (!(f_bar > 0)) f_bar = a;
         bool at_zero = !(f_bar > 0);
         // centric: the derivative is not positive anywhere
         if (centric_[ii] && a*a <= epsilon_[ii]*beta_[ii]) at_zero = true;
@@ -219,9 +217,6 @@ namespace mmtbx { namespace scaling { namespace outlier{
           }
         }
         FloatType grad;
-        if (f_bar < 0){
-          f_bar = 0.0;
-        }
         grad  = snd_der( f_bar, ii );
         FloatType tmp_rat = 2.0;
         if ( 1.0/std::sqrt(std::fabs(grad)) > tmp_rat*std_fo_[ii]){
