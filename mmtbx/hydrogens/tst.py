@@ -1577,6 +1577,48 @@ def exercise_04():
     assert (set(hd_sel_1) == set(hd_sel_2))
 
 
+def exercise_05():
+  """
+  The search for rotatable H from the bonds of a residue is done once per
+  kind of residue: a second call gives the same answer without it, also
+  after the atoms have moved.
+  """
+  import scitbx.graph.tardy_tree
+  mon_lib_srv = monomer_library.server.server()
+  ener_lib = monomer_library.server.ener_lib()
+  construct = scitbx.graph.tardy_tree.construct
+  n_searches = [0]
+  class counted(construct):
+    def __init__(self, *args, **kwargs):
+      n_searches[0] += 1
+      construct.__init__(self, *args, **kwargs)
+  for l in [loop[9], loop[10], loop[12]]:
+    ppf = monomer_library.pdb_interpretation.process(
+      mon_lib_srv    = mon_lib_srv,
+      ener_lib       = ener_lib,
+      raw_records    = flex.std_string(l[0].splitlines()),
+      force_symmetry = True)
+    restraints_manager = mmtbx.restraints.manager(
+      geometry = ppf.geometry_restraints_manager(show_energies = False),
+      normalization = False)
+    ph = ppf.all_chain_proxies.pdb_hierarchy
+    hydrogens._rotatable_general_cache.clear()
+    counts = []
+    scitbx.graph.tardy_tree.construct = counted
+    try:
+      for shift in [(0,0,0), (1,2,3), (0,0,0)]:
+        n_searches[0] = 0
+        ph.atoms().set_xyz(ph.atoms().extract_xyz() + shift)
+        sel = hydrogens.rotatable(pdb_hierarchy=ph, mon_lib_srv=mon_lib_srv,
+          restraints_manager = restraints_manager, log=None,
+          use_shortcut=False)
+        assert sel == l[2], "%s != %s" % (sel, l[2])
+        counts.append(n_searches[0])
+    finally:
+      scitbx.graph.tardy_tree.construct = construct
+    # what is left is not from the bonds: tables for amino acids
+    assert counts[1] < counts[0]/5 and counts[2] == counts[1], counts
+
 if (__name__ == "__main__"):
   t0 = time.time()
   exercise_00()
@@ -1584,5 +1626,6 @@ if (__name__ == "__main__"):
   exercise_02()
   exercise_03()
   exercise_04()
+  exercise_05()
   print("Total time: %-8.4f"%(time.time()-t0))
   print("OK")
