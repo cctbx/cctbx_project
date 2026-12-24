@@ -1523,6 +1523,12 @@ def test_picard_log_metrics():
   m = extract_metrics_for_program(later + last, PICARD)
   assert_equal((m.get("picard_llg"), m.get("picard_r_factor"),
                 m.get("space_group")), (None, None, "P3121"))
+  # nor is a space group that the last summary line lacks
+  last = last.replace("space_group=P3121", "space_group=?")
+  assert_equal(last.count("?"), 5)
+  m = extract_metrics_for_program(later + last, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (None, None, None))
   # a picard with no selected solution reports no tfz
   m = extract_metrics_for_program("LOOP INFO tfz=3.2 llg=40\n", PICARD)
   assert_not_in("tfz", m)
