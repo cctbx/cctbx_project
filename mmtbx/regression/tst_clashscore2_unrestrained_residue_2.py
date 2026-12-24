@@ -1,13 +1,20 @@
 import json
+import iotbx.cif
+from iotbx.data_manager import DataManager
+from libtbx.utils import null_out
+from mmtbx.monomer_library import server
+from mmtbx.validation import clashscore2
 from mmtbx.regression.tst_clashscore2_unrestrained_residue import (
-  N6_CLASHES, ala, atom_names, check_restraints_of_the_user, cryst1, fco,
-  fco_2, from_ccd, has_rdkit, left_out, rna, run_class, water, x1_named_a)
+  N6_CLASHES, ala, atom_names, chain_of_five, chain_of_five_cif,
+  check_restraints_of_the_user, cryst1, fco, fco_2, from_ccd, has_rdkit,
+  left_out, rna, run_class, water, x1_named_a)
 
 '''
 clashscore2 on residues without restraints (see
 tst_clashscore2_unrestrained_residue.py): two residue groups of the input
 with the same chain, number and insertion code. And a residue that only a
-restraint file of the user knows, in the interpreter of the test.
+restraint file of the user knows, in the interpreter of the test; what a
+call leaves on the model and the library server of the caller.
 '''
 
 def test_same_labels_in_two_residue_groups():
@@ -51,8 +58,9 @@ def test_labels_that_do_not_tell_the_residue_group():
   '''Two residue groups with the same labels and an atom of the same name
   (in other columns: with the same columns the model is refused): a clash
   with that atom is kept, because the labels do not say which group it is
-  in. With the two in different alternate conformations the labels do say
-  it. A residue with restraints that has the labels of one without keeps
+  in. Also when every atom name is in both: the two are reported, with
+  nothing left out. With the two in different alternate conformations the
+  labels do say it. A residue with restraints that has the labels of one without keeps
   its clashes (the one-atom group A is without only where placement cannot
   read the entry A of the CCD).'''
   def fragment(text, names, rename={}, altloc=' '):
@@ -68,6 +76,13 @@ def test_labels_that_do_not_tell_the_residue_group():
     keep_hydrogens=True, ignore_missing_restraints=True)
   assert atom_names(cs) == [('C1', 'N1'), ('N1', 'N1'), ('N1', 'O3')], \
     atom_names(cs)
+  assert left_out(cs) == [('UNL', 'L', '499', 0), ('UNL', 'L', '499', 0)], \
+    left_out(cs)
+  # every atom name in both groups (C1 and N1, 6 A apart, segids): both
+  # are reported
+  cs = run_class(cryst1 + piece(fco, ('C1', 'N1'), 'SEG1') + 'TER\n'
+    + piece(fco_2, ('C1', 'N1'), 'SEG2') + water + 'END\n',
+    keep_hydrogens=True, ignore_missing_restraints=True)
   assert left_out(cs) == [('UNL', 'L', '499', 0), ('UNL', 'L', '499', 0)], \
     left_out(cs)
   # C1 and N1 in A, and the same names 6 A away in B
@@ -145,10 +160,78 @@ def test_restraints_of_the_user():
   test_library_alone() of tst_clashscore2_unrestrained_residue.py.'''
   check_restraints_of_the_user()
 
+def five_q_q(with_cif, mon_lib_srv):
+  '''data manager of Ala, the chain of five Q_Q and the water; its model
+  has the library server mon_lib_srv'''
+  dm = DataManager()
+  dm.process_model_str('model', cryst1 + ala + chain_of_five('Q_Q') + water
+    + 'END\n')
+  if with_cif:
+    dm.add_restraint('user.cif', iotbx.cif.reader(
+      input_string=chain_of_five_cif('Q_Q')).model())
+  dm.get_model().set_mon_lib_srv(mon_lib_srv)
+  return dm
+
+def score(dm, keep_hydrogens=True):
+  return clashscore2.clashscore2(probe_parameters=None, data_manager=dm,
+    keep_hydrogens=keep_hydrogens, ignore_missing_restraints=True,
+    out=null_out(), ccd_message_out=null_out())
+
+def check_q_q(cs, with_cif, with_cif_score=100.):
+  '''with the CIF the clash of C1 and C5; without it Q_Q is reported and
+  its eight contacts are left out'''
+  if with_cif:
+    assert atom_names(cs) == [('C1', 'C5')], atom_names(cs)
+    assert left_out(cs) == [], left_out(cs)
+    assert abs(cs.get_clashscore() - with_cif_score) < 0.005, \
+      cs.get_clashscore()
+  else:
+    assert left_out(cs) == [('Q_Q', 'Z', '201', 8)], (cs.get_clashscore(),
+      left_out(cs), atom_names(cs))
+    assert atom_names(cs) == [], atom_names(cs)
+    assert cs.get_clashscore() == 0, cs.get_clashscore()
+
+def test_cif_given_then_removed():
+  '''One data manager scored with the CIF of Q_Q and again after the CIF
+  is removed: the second call does not know Q_Q. And a call leaves the
+  model that was given as it was: its library server (which learns no
+  component), its restraint objects, no restraints manager, its atoms.'''
+  def state(model, srv):
+    atoms = model.get_hierarchy().atoms()
+    return (model.get_mon_lib_srv() is srv, sorted(srv.comp_comp_id_dict),
+      [(name, id(o)) for name, o in model.get_restraint_objects()],
+      model.get_restraints_manager() is None, list(atoms.extract_name()),
+      list(atoms.extract_element()), list(atoms.extract_xyz()),
+      model.get_hierarchy().as_pdb_string())
+  for keep_hydrogens, with_cif_score in ((True, 100.), (False, 58.82)):
+    if not keep_hydrogens and not has_rdkit(): continue
+    srv = server.server()
+    dm = five_q_q(with_cif=True, mon_lib_srv=srv)
+    model = dm.get_model()
+    before = state(model, srv)
+    assert before[0] and before[3], before[:4]
+    check_q_q(score(dm, keep_hydrogens), True, with_cif_score)
+    after = state(model, srv)
+    assert dm.get_model() is model
+    for was, now in zip(before, after):
+      assert was == now, (keep_hydrogens, was, now)
+    dm.remove_restraint('user.cif')
+    assert not dm.get_restraint_names()
+    check_q_q(score(dm, keep_hydrogens), False)
+
+def test_two_models_one_server():
+  '''Two models that share a library server, the CIF of Q_Q for the first
+  alone: the second does not know Q_Q.'''
+  srv = server.server()
+  check_q_q(score(five_q_q(with_cif=True, mon_lib_srv=srv)), True)
+  check_q_q(score(five_q_q(with_cif=False, mon_lib_srv=srv)), False)
+
 if __name__ == '__main__':
   test_same_labels_in_two_residue_groups()
   test_labels_that_do_not_tell_the_residue_group()
   test_double_n1()
   test_two_models_with_the_same_labels()
   test_restraints_of_the_user()
+  test_cif_given_then_removed()
+  test_two_models_one_server()
   print('OK')

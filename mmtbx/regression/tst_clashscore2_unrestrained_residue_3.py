@@ -9,6 +9,7 @@ from io import StringIO
 from iotbx.cli_parser import run_program
 from mmtbx.programs import clashscore2 as clashscore2_program
 from mmtbx.validation import clashscore2
+from mmtbx.regression.tst_clashscore2_ccd_ligand import fco_reader_reset
 from mmtbx.regression.tst_clashscore2_unrestrained_residue import (
   N6_CLASHES, ala, atom_names, cryst1, fco, from_ccd, left_out, one_atom,
   pdb_ala, pdb_fco_ala, pdb_ions, rna, rna_lines, run_class, water,
@@ -223,13 +224,17 @@ def test_program():
   The program: the list and the summary (the default) have the lines after
   the score, and the JSON has the fields. With verbose=False stdout is the
   score alone, as before, and the lines go to stderr; a logger of the
-  caller gets them after the score; --quiet shows nothing.
+  caller gets them after the score; --quiet shows nothing. That also in a
+  run that is the first to look FCO up in the CCD (the reader's state for
+  FCO is cleared before the call): its line is on stderr, once.
   '''
   lines = ['Residues without restraints: FCO L 499',
     '  clashes inside them, not listed and not counted: 9',
     '  no H are added to them: their clashes with other residues are '
     'incomplete']
   note = lines[0]
+  reader = 'Could not read CCD entry FCO'
+  with_reader = fco_reader_reset() # False without the CCD or RDKit
   stdout, stderr = program_output(pdb_fco_ala,
     'ignore_missing_restraints=True')
   assert [l for l in stdout.splitlines() if l in lines] == lines, stdout
@@ -238,9 +243,11 @@ def test_program():
   # alone, and without the option (the H are kept: nothing stops)
   for args in (['ignore_missing_restraints=True'], [],
                ['fast=True', 'condensed_probe=True']):
+    if with_reader: fco_reader_reset()
     stdout, stderr = program_output(pdb_fco_ala, 'verbose=False', *args)
     assert stdout == '83.33\n', (args, stdout)
     assert float(stdout) == 83.33
+    if with_reader: assert stderr.count(reader) == 1, (args, stderr)
     assert [l for l in stderr.splitlines() if l in lines] == lines, (args,
       stderr)
   # the logger of a caller gets them, and stdout and stderr nothing
@@ -249,6 +256,7 @@ def test_program():
     'ignore_missing_restraints=True', 'verbose=False', logger=log)
   assert log.getvalue().splitlines()[-4:] == ['83.33'] + lines, log.getvalue()
   assert 'Residues without restraints' not in stdout + stderr, (stdout, stderr)
+  if with_reader: fco_reader_reset()
   stdout, stderr = program_output(pdb_fco_ala, 'verbose=False', '--quiet')
   assert stdout == '' and note not in stderr, (stdout, stderr)
   stdout, stderr = program_output(pdb_fco_ala,
