@@ -63,7 +63,7 @@ class run(mmtbx.f_model.manager):
     self.show(prefix = "re-set all scales", log = log)
     if(remove_outliers and not self.twinned()):
       # Removing outliers changes the statistics the rejection is based on,
-      # so it is repeated until nothing more is removed.
+      # so it is repeated until nothing more is removed, at most five times.
       for iii in range(5):
         if(self.remove_outliers(use_model = False, log = None) == 0): break
       self.show(prefix = "remove outliers", log = log)

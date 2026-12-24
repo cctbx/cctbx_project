@@ -79,7 +79,7 @@ namespace mmtbx { namespace scaling { namespace outlier{
           mean_fo_.push_back( compute_mean_( ii ) );
           std_fo_.push_back( compute_sigma_( ii )  );
           // get the stuff please
-          newton_search(ii, 1.50,  1e-5, 500);
+          mode_search(ii, 500);
         }
       }
 
@@ -166,48 +166,37 @@ namespace mmtbx { namespace scaling { namespace outlier{
 
 
   protected:
-      void newton_search(int ii,
-                         FloatType start_fraction,
-                         FloatType eps,
-                         int max_iter)
+      void mode_search(int ii, int max_iter)
       {
         // Maximum of the log-likelihood over f_obs >= 0: the root of its
         // first derivative, found in a bracket [lo, hi] (derivative
         // positive at lo, negative at hi) by regula falsi (Illinois
-        // variant) with bisection as a safeguard.
+        // variant) with bisection as a safeguard. f_calc is an amplitude:
+        // not negative.
+        FloatType a = alpha_[ii]*f_calc_[ii];
         FloatType f_bar = mean_fo_[ii];
-        FloatType g = fst_der(f_bar, ii);
-        bool at_zero = false;
-        if (centric_[ii]) {
-          // The derivative is not positive anywhere: the maximum is at 0
-          FloatType a = alpha_[ii]*f_calc_[ii];
-          if (a*a <= epsilon_[ii]*beta_[ii]) at_zero = true;
-        }
-        if (at_zero || !(f_bar > 0)) {
+        // the mean comes out as 0 if a*a/(epsilon*beta) is too large for it
+        if (!(f_bar > 0)) f_bar = a;
+        bool at_zero = !(f_bar > 0);
+        // centric: the derivative is not positive anywhere
+        if (centric_[ii] && a*a <= epsilon_[ii]*beta_[ii]) at_zero = true;
+        if (at_zero) {
           f_bar = 0;
         }
-        else if (std::fabs(g) > eps*1.e-4) {
-          FloatType lo, hi, g_lo, g_hi;
-          bool ok = true;
-          if (g > 0) {
-            lo = f_bar; g_lo = g;
-            hi = f_bar; g_hi = g;
-            int n = 0;
-            while (g_hi > 0 && n < 200) {
-              hi *= 2; g_hi = fst_der(hi, ii); n++;
-            }
-            if (g_hi > 0) ok = false;
+        else {
+          FloatType g = fst_der(f_bar, ii);
+          FloatType lo = f_bar, hi = f_bar, g_lo = g, g_hi = g;
+          int n = 0;
+          while (g_hi > 0 && n < 200) {
+            hi *= 2; g_hi = fst_der(hi, ii); n++;
           }
-          else {
-            hi = f_bar; g_hi = g;
-            lo = f_bar; g_lo = g;
-            int n = 0;
-            while (g_lo < 0 && n < 200) {
-              lo *= 0.5; g_lo = fst_der(lo, ii); n++;
-            }
-            if (g_lo < 0) { ok = false; f_bar = 0; }
+          while (g_lo < 0 && n < 200) {
+            lo *= 0.5; g_lo = fst_der(lo, ii); n++;
           }
-          if (ok) {
+          if (g_lo < 0) f_bar = 0;
+          else if (g_lo == 0) f_bar = lo;
+          else if (g_hi == 0) f_bar = hi;
+          else if (g_hi < 0) {
             int side = 0;
             for (int count=0; count<max_iter; count++) {
               FloatType x = (lo*g_hi - hi*g_lo)/(g_hi - g_lo);
@@ -225,8 +214,7 @@ namespace mmtbx { namespace scaling { namespace outlier{
                 side = -1;
               }
               else break;
-              if (std::fabs(g) <= eps*1.e-4) break;
-              if (hi-lo <= 1.e-12*hi) break;
+              if (hi-lo <= 1.e-9*hi) break;
             }
           }
         }
