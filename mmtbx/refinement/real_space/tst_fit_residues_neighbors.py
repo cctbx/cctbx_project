@@ -70,8 +70,8 @@ def exercise():
   for symbol in ["P 21 21 21", "C 2 2 21", "P 43 21 2", "R 3 :H", "I 2 3"]:
     ph, cs = get_sites(buffer_layer = 2)
     a = max(cs.unit_cell().parameters()[:3])
-    cs = sgtbx.space_group_info(symbol = symbol).any_compatible_crystal_symmetry(
-      volume = (a/2)**3)
+    sgi = sgtbx.space_group_info(symbol = symbol)
+    cs = sgi.any_compatible_crystal_symmetry(volume = (a/2)**3)
     for shift in [(0,0,0), (-70,35,120)]:
       n = check(ph, cs, ph.atoms().extract_xyz() + shift, max_images = 1.e9)
       assert n > 50, n

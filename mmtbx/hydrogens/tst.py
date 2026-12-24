@@ -4,7 +4,9 @@ from mmtbx import hydrogens
 from mmtbx import monomer_library
 import mmtbx.restraints
 from cctbx.array_family import flex
+from cctbx import geometry_restraints
 from scitbx import matrix
+import math
 import time
 from libtbx.utils import null_out
 
@@ -1621,10 +1623,12 @@ def exercise_05():
     assert counts[1] < counts[0]/5 and counts[2] == counts[1], counts
   # An H on the line of the bond next to it is not rotatable, which follows
   # the coordinates: such a residue does not set the answer for others of
-  # its kind, and does not take theirs. Methanol, HO in line with C-O.
+  # its kind, and does not take theirs. Methanol, HO in line with C-O, or
+  # 3 degrees off it. Another bond (HO-H1 here) is another kind of residue.
   l = loop[6]
   results = []
-  for linear in [True, False, True, False]:
+  for off_line, extra_bond in [(0, False), (None, False), (3, False),
+                               (None, True), (None, False)]:
     ppf = monomer_library.pdb_interpretation.process(
       mon_lib_srv    = mon_lib_srv,
       ener_lib       = ener_lib,
@@ -1637,17 +1641,27 @@ def exercise_05():
     atoms = ph.atoms()
     names = [a.name.strip() for a in atoms]
     i_o, i_c, i_ho = names.index("O"), names.index("C"), names.index("HO")
-    if(linear):
+    if(off_line is not None):
       o, c = matrix.col(atoms[i_o].xyz), matrix.col(atoms[i_c].xyz)
-      atoms[i_ho].set_xyz(o + (o-c).normalize()*0.9)
+      d = (o-c).normalize()
+      a = math.radians(off_line)
+      atoms[i_ho].set_xyz(
+        o + (d*math.cos(a) + d.ortho().normalize()*math.sin(a))*0.9)
+    if(extra_bond):
+      restraints_manager.geometry.add_new_bond_restraints_in_place(
+        proxies = [geometry_restraints.bond_simple_proxy(
+          i_seqs = (i_ho, names.index("H1")), distance_ideal = 2.3,
+          weight = 1)],
+        sites_cart = atoms.extract_xyz())
     if(len(results) == 0): hydrogens._rotatable_general_cache.clear()
     results.append(hydrogens.rotatable(pdb_hierarchy=ph,
       mon_lib_srv=mon_lib_srv, restraints_manager = restraints_manager,
       log=None, use_shortcut=False))
-  assert results[1] == l[2] and results[3] == l[2]
+  assert results[1] == l[2] and results[4] == l[2]
   assert results[0] == results[2] and results[0] != l[2]
   assert hydrogens.count_rotatable(results[0]) == 3
   assert hydrogens.count_rotatable(results[1]) == 4
+  assert results[3] != l[2]
 
 if (__name__ == "__main__"):
   t0 = time.time()
