@@ -792,8 +792,8 @@ def test_ion_lock_without_flips():
   assert d["ND1"] < 2.3 and "HD1" not in d, d
   def key(a):
     return (a.parent().resname, a.name.strip())
-  start = dict((key(a), a.xyz) for a in
-    model_from_str(his_zn_str()).get_hierarchy().atoms())
+  as_read = model_from_str(his_zn_str()) # held: atoms need their model
+  start = dict((key(a), a.xyz) for a in as_read.get_hierarchy().atoms())
   m = reduce_switch.place_and_optimize_hydrogens(
     model=model_from_str(his_zn_str()), log=null_out(), do_flips=False,
     optimize_his_protonation=True)
