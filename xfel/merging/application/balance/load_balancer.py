@@ -70,8 +70,9 @@ class load_balancer(worker):
     number_of_empty_chunks = [len(self.split_experiments[i]) for i in range(len(self.split_experiments))].count(0)
     if number_of_empty_chunks > 0 and len(experiments) != 0:
       import random
-      #random.seed(8)
-      random.shuffle(self.split_experiments)
+      # A per-rank seed keeps the shuffle reproducible while ranks
+      # still permute differently.
+      random.Random(mpi_communicator.Get_rank()).shuffle(self.split_experiments)
     self.logger.log_step_time("LB_SHUFFLE", True)
 
     '''
