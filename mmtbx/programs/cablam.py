@@ -5,13 +5,14 @@ import os
 from mmtbx.validation.cablam import cablamalyze
 from datetime import datetime
 from libtbx.program_template import ProgramTemplate
+from mmtbx.programs.json_alone_on_stdout import log_to_stderr_with_json
 try:
   from phenix.program_template import ProgramTemplate
 except ImportError:
   pass
 #from libtbx.utils import Sorry
 
-class Program(ProgramTemplate):
+class Program(log_to_stderr_with_json, ProgramTemplate):
   prog = os.getenv('LIBTBX_DISPATCHER_NAME')
   description="""
   %(prog)s file.pdb [options ...]

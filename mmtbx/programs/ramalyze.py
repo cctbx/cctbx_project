@@ -5,6 +5,7 @@ import os
 import iotbx.phil
 from mmtbx.validation.ramalyze import ramalyze
 from libtbx.program_template import ProgramTemplate
+from mmtbx.programs.json_alone_on_stdout import log_to_stderr_with_json
 from six.moves import range
 try:
   from phenix.program_template import ProgramTemplate
@@ -100,7 +101,7 @@ def compute(hierarchies, params, log, quiet=False, plot_file_base_default=None):
   else:
     return result
 
-class Program(ProgramTemplate):
+class Program(log_to_stderr_with_json, ProgramTemplate):
   prog = os.getenv('LIBTBX_DISPATCHER_NAME')
   description="""
   %(prog)s file.pdb [params.eff] [options ...]
