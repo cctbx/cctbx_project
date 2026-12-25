@@ -68,6 +68,7 @@ general_tests = [
   "$D/polygon/tst.py",
   "$D/polygon/tst_gui.py",
   "$D/polygon/tst_polygon_data.py",
+  "$D/polygon/tst_r_work_vs_resolution.py",
   "$D/chemical_components/tst.py",
   "$D/regression/tst_add_h_to_water.py",
   "$D/regression/tst_ordered_solvent.py",
