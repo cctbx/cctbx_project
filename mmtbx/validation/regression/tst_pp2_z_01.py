@@ -7,6 +7,7 @@ import iotbx.pdb
 import libtbx.load_env
 import mmtbx
 import mmtbx.model
+from libtbx import easy_run
 from libtbx.utils import null_out
 from mmtbx.validation import pp2_z, pp2_z_density
 from mmtbx.validation.regression import tst_pp2_z_pairs as tp
@@ -732,6 +733,14 @@ P9_JOINT = (0.5063981831118792, 0.6388537273165948, 133)
 P9_FIXED = {'pairing': (1.6246076485571246, 0.9046354282812453),
             'joint': (0.5243252280352014, 0.6614698421664899)}
 
+def exercise_n_worst_none():
+  """n_worst=None lists no pairs, like 0."""
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import pp2_z as prog
+  d = json.loads(run_program(program_class=prog.Program, json=True,
+    args=[P9, "n_worst=None", "show_rama_z=False"], logger=null_out()))
+  assert 'worst_pairs' not in d and d['pairing']['n_pairs'] == 133, d
+
 def exercise_function_p9():
   m = _model(open(P9).read().splitlines())
   ref = pp2_z.load_reference()
@@ -751,6 +760,63 @@ def exercise_function_p9():
   assert raw['pairing'][0] == np.clip(0.0, norm['pairing_lo'],
                                       norm['pairing_hi'])
   assert raw['joint'][0] == norm['joint_lo']
+
+def exercise_cmd_line():
+  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % P9)
+  assert r.return_code == 0, r.stderr_lines
+  out = "\n".join(r.stdout_lines)
+  assert "  joint  :" in out and "  pairing:" in out
+  assert "  whole: " in out
+  assert out.index("  whole: ") < out.index("  pairing:")
+  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s json=True" % P9)
+  assert r.return_code == 0
+  txt = "\n".join(r.stdout_lines)
+  d = json.loads(txt[txt.index('{\n  "'):txt.rindex('}') + 1])
+  assert d['pairing']['n_pairs'] > 0
+  from mmtbx.programs import pp2_z as prog
+  assert ("adjusted for secondary structure and model size"
+          in " ".join(prog.Program.description.split()))
+  assert "Negative pairing" in prog.Program.description
+  assert "text mode only" in prog.Program.master_phil_str
+
+def exercise_cmd_line_details():
+  def run_(args):
+    r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s %s" % (P9, args))
+    assert r.return_code == 0, r.stderr_lines
+    return "\n".join(r.stdout_lines)
+  out = run_("")
+  assert "Largest contributors" in out and "Per-residue pairing" in out
+  assert "Relative to typical" in out  # in the distributed reference
+  out = run_("n_worst=0 histogram=False")
+  assert "Largest contributors" not in out and "Per-residue" not in out
+  out = run_("json=True n_worst=3")
+  d = json.loads(out[out.index('{\n  "'):out.rindex("}") + 1])
+  assert len(d['worst_pairs']) == 3 and len(d['residue_histogram']) > 0
+  assert d['n_skipped_cis'] >= d['n_skipped_cis_non_proline'] >= 0
+
+def exercise_multimodel(tmp):
+  lines = open(P9).read().splitlines()
+  body = [l for l in lines if l.startswith(('ATOM', 'HETATM'))]
+  fn = os.path.join(tmp, 'two.pdb')
+  with open(fn, 'w') as f:
+    for k in (1, 2):
+      f.write("MODEL     %4d\n" % k)
+      f.write("\n".join(body) + "\nENDMDL\n")
+  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % fn)
+  assert r.return_code == 0, r.stderr_lines
+  out = "\n".join(r.stdout_lines)
+  assert "Only the first model is scored" in out
+  one = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % P9)
+  def pairing(o):
+    return [l for l in o.splitlines() if "pairing:" in l]
+  assert pairing(out) == pairing("\n".join(one.stdout_lines))
+  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s json=True" % fn)
+  assert r.return_code == 0, r.stderr_lines
+  assert "Only the first model is scored" not in "\n".join(r.stdout_lines)
+  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s %s" % (P9, fn))
+  assert r.return_code != 0
+  assert "(phi,psi)2-Z scores one model file at a time" in "\n".join(
+    r.stdout_lines + r.stderr_lines)
 
 def run():
   with tempfile.TemporaryDirectory() as tmp:
@@ -784,6 +850,10 @@ def run():
             pp2_z.REFERENCE_RELPATH)
     else:
       exercise_function_p9()
+      exercise_n_worst_none()
+      exercise_cmd_line()
+      exercise_cmd_line_details()
+      exercise_multimodel(tmp)
   print("OK")
 
 if __name__ == '__main__':
