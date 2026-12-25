@@ -936,12 +936,37 @@ def write_map_and_half_maps(tag, map_origin = None, half_map_origin = None):
     "output_directory = %s" % out_dir]
   return args, out_dir, mm.map_data().all()
 
+def write_helical_ncs_file(tag):
+  """Write a file with helical symmetry along z (7 operators, 60 degrees
+  and 3 A apart) and return its name."""
+  import math
+  from scitbx import matrix
+  from mmtbx.ncs.ncs import ncs
+  file_name = PREFIX + tag + ".ncs_spec"
+  center = matrix.col((20., 20., 20.))
+  rotations, translations = [], []
+  for i in range(-3, 4):
+    c, s = math.cos(i * math.pi / 3), math.sin(i * math.pi / 3)
+    rotation = matrix.sqr((c, -s, 0, s, c, 0, 0, 0, 1))
+    rotations.append(rotation)
+    translations.append(center - rotation * center + matrix.col((0, 0, 3 * i)))
+  ncs_object = ncs()
+  ncs_object.import_ncs_group(ncs_rota_matr = rotations,
+    trans_orth = translations, chain_residue_id = [[None] * 7, [None] * 7])
+  assert ncs_object.is_helical_along_z()
+  ncs_object.format_all_for_group_specification(file_name = file_name)
+  return file_name
+
 def boxed_map_and_half_maps(out_dir):
-  """The boxed map and the two cut-out half maps that a run wrote."""
+  """The boxed map and the two cut-out half maps that a run wrote, which
+  have the same cell."""
   import iotbx.mrcfile
-  return [iotbx.mrcfile.map_reader(file_name = os.path.join(out_dir,
-    file_name)).data.as_double() for file_name in ("density_select.ccp4",
+  readers = [iotbx.mrcfile.map_reader(file_name = os.path.join(out_dir,
+    file_name)) for file_name in ("density_select.ccp4",
     "cutout_half_map_1.ccp4", "cutout_half_map_2.ccp4")]
+  cells = [reader.unit_cell().parameters() for reader in readers]
+  assert cells[0] == cells[1] == cells[2], cells
+  return [reader.data.as_double() for reader in readers]
 
 def assert_half_maps_are_scaled_boxed_map(out_dir):
   from cctbx.array_family import flex
@@ -959,30 +984,52 @@ def tst_half_maps_boxed_like_map():
   """segment_and_split_map cuts its half maps out with the box of the map
   and in the same way. Half maps that are 2 and 4 times the map give
   cut-out half maps that are 2 and 4 times the boxed map: for the box that
-  density_select finds, and for bounds that reach outside the map, where a
-  map boxed without wrapping is zero. With sharpening (the default) the
+  density_select finds, for bounds that reach outside the map, where a
+  map boxed without wrapping is zero, and for a map that is boxed a second
+  time (helical symmetry with a restricted range of z). With sharpening
+  (the default) the
   half maps get the grid of the boxed map. With write_files = False no
-  file is written."""
-  from cctbx.maptbx.segment_and_split_map import run
+  file is written. Without a soft mask, get_params returns the half maps
+  that were written."""
+  from cctbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import run, get_params
   args, out_dir, map_all = write_map_and_half_maps("half_maps_box")
   lower_bounds, upper_bounds = (-5, -5, -5), (20, 25, 20)
   bounds_all = tuple([1 + u - l for l, u in zip(lower_bounds, upper_bounds)])
   for bounds_args in ([], ["lower_bounds = %d,%d,%d" % lower_bounds,
-      "upper_bounds = %d,%d,%d" % upper_bounds]):
+      "upper_bounds = %d,%d,%d" % upper_bounds],
+      ["ncs_file = %s" % write_helical_ncs_file("half_maps_box"),
+      "select_au_box = False",
+      "restrict_z_distance_for_helical_symmetry = 4"]):
     shutil.rmtree(out_dir, ignore_errors = True)
     log = StringIO()
     run(args + bounds_args, out = log)
     assert "NOTE: half map" not in log.getvalue(), log.getvalue()[-500:]
     boxed = assert_half_maps_are_scaled_boxed_map(out_dir)
-    if bounds_args:
+    if bounds_args and bounds_args[0].startswith("lower_bounds"):
       assert boxed.all() == bounds_all, (boxed.all(), bounds_all)
       assert boxed.as_1d().count(0.) > 0, "no point of the box outside the map"
+    elif bounds_args: # the density_select box, boxed again along z
+      assert boxed.all()[:2] == density_select_all[:2] and \
+        boxed.all()[2] < density_select_all[2], (
+        boxed.all(), density_select_all)
     else: # a box smaller than the map
+      density_select_all = boxed.all()
       assert boxed.size() < map_all[0] * map_all[1] * map_all[2], (
         boxed.all(), map_all)
+  # without a soft mask the run goes on with the half maps written
   shutil.rmtree(out_dir, ignore_errors = True)
-  run([arg for arg in args if arg != "auto_sharpen = False"],
-    out = StringIO())
+  returned = get_params(args + ["soft_mask = False"], out = StringIO())[2]
+  written = boxed_map_and_half_maps(out_dir)[1:]
+  assert len(returned) == len(written), len(returned)
+  for half_map, written_half_map in zip(returned, written):
+    assert half_map.all() == written_half_map.all(), half_map.all()
+    assert flex.max(flex.abs(
+      half_map.as_1d() - written_half_map.as_1d())) == 0
+  shutil.rmtree(out_dir, ignore_errors = True)
+  run([arg for arg in args if arg != "auto_sharpen = False"] + [
+    "residual_target = kurtosis", "sharpening_target = kurtosis"],
+    out = StringIO()) # the defaults need phenix (adjusted_sa with a box)
   boxed, half_map_1, half_map_2 = boxed_map_and_half_maps(out_dir)
   assert half_map_1.all() == half_map_2.all() == boxed.all(), (
     half_map_1.all(), half_map_2.all(), boxed.all())
