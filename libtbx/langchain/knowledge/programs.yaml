@@ -830,6 +830,9 @@ phenix.autobuild:
   description: "Iterative model building and refinement"
   category: model_building
   experiment_types: [xray]
+  # A named data file gives way to the locked R-free flag file (see
+  # phenix.refine): AutoBuild refines the model it builds.
+  keep_locked_rfree_data: true
   log_detection:
     markers: ["phenix.autobuild", "autobuild"]
     priority: 20  # After autobuild_denmod
@@ -1492,6 +1495,15 @@ phenix.refine:
   description: "Refine atomic model against X-ray diffraction data"
   category: refinement
   experiment_types: [xray]
+  # After the first refinement the session locks the data file that holds
+  # the R-free flags.  With this set, a data file named for the program
+  # (by the language model, the user or an error recovery) gives way to
+  # the locked file, so that the test set does not change; the user is
+  # told.  Without it a named data file is used as named.  (When the
+  # command builder chooses the data file itself it takes the locked
+  # file for every program but those with skip_rfree_lock.)
+  # Read by _keeps_locked_rfree_data in agent/command_builder.py.
+  keep_locked_rfree_data: true
   log_detection:
     markers: ["phenix.refine"]
     priority: 20  # After real_space_refine

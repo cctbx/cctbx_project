@@ -1203,6 +1203,8 @@ class CommandBuilder:
     # 1.5 R-free lock reconciliation (v120.3; v120.4 widened to undetermined).
     # If an R-free MTZ is locked and available but the data slot holds another
     # file, use the locked flag-carrying file to preserve R-free continuity.
+    # For the programs with keep_locked_rfree_data in programs.yaml
+    # (phenix.refine, phenix.autobuild).
     # The probe of the other file may be False (flagless), None (unverifiable:
     # e.g. a raw scalepack input that inspect_mtz, being ccp4_mtz-only by
     # design, cannot read; p9-sad AIAgent_95) or True (the probe finds R-free
@@ -1261,7 +1263,7 @@ class CommandBuilder:
     _data_file_selected = _data_file(files)
     _data_slot_selected = ([_s for _s in ("data_mtz", "hkl_file", "data")
                             if files.get(_s)] or [None])[0]
-    if (program == "phenix.refine" and context.rfree_mtz
+    if (self._keeps_locked_rfree_data(program) and context.rfree_mtz
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
       for _slot in ("data_mtz", "hkl_file", "data"):
@@ -3521,6 +3523,20 @@ class CommandBuilder:
             % (old, strategy[old], new, strategy[new],
                " that replaced the one selected" if replaced else ""))
         del strategy[old]
+
+  def _keeps_locked_rfree_data(self, program):
+    """True if a data file named for the program gives way to the
+    session's locked R-free flag file (keep_locked_rfree_data in the
+    program's entry of programs.yaml).
+
+    Args:
+      program: program name
+
+    Returns:
+      bool
+    """
+    prog_def = self._registry.get_program(program) or {}
+    return prog_def.get("keep_locked_rfree_data") is True
 
   def _drop_labels_of_replaced_data(self, program, strategy, context,
                                     replaced, drop_if_not_read=True,

@@ -410,6 +410,7 @@ def _validate_programs(data):
         'gui_app_id_cryoem',    # Cryo-EM variant app_id (if different from gui_app_id)
         'stop_directive_patterns',  # Regex patterns for stop-condition parsing
         'ambiguous_bare_parameters',  # Words ambiguous without a scope
+        'keep_locked_rfree_data',  # Named data gives way to the R-free lock
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs
@@ -628,6 +629,13 @@ def _validate_programs(data):
                 isinstance(words, list)
                 and all(isinstance(w, str) for w in words)):
             issues.append(('error', "Program '%s' ambiguous_bare_parameters must be a list of words" % prog_name))
+
+        # Validate keep_locked_rfree_data: true or false
+        # (an empty value is not one of the two: it would turn the
+        # setting off without a word)
+        if 'keep_locked_rfree_data' in prog_def and not isinstance(
+                prog_def['keep_locked_rfree_data'], bool):
+            issues.append(('error', "Program '%s' keep_locked_rfree_data must be true or false" % prog_name))
 
         # Check command template
         command = prog_def.get('command', {})

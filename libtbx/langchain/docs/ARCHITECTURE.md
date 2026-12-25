@@ -6145,7 +6145,12 @@ When building commands, files are selected in this order:
 Two coordinated steps in `command_builder.py` keep the refine data file and the
 generate decision consistent with the locked R-free MTZ:
 
-- **F2 — reconcile the data slot to the lock.**  In `build()`, after
+- **F2 — reconcile the data slot to the lock.**  For the programs with
+  `keep_locked_rfree_data: true` in `programs.yaml`: `phenix.refine`, and
+  `phenix.autobuild`, which refines the model it builds (before, it was run
+  on a data file the language model named, without the session's R-free
+  flags).  Any other program keeps a data file that is named for it.
+  In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,
   whatever `_input_mtz_rfree_state` says of that file.  For a file it reports
