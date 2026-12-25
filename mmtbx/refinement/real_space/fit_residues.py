@@ -264,25 +264,22 @@ def neighbors_with_images(special_position_settings, sites_cart, i_selection,
   Returns
   -------
   flex.size_t or None
-      None if there are more than about max_images images to go through
-      (parts of the model many unit cells apart): the pair generator is
-      faster then.
+      None if the box around the model holds more than about max_images
+      images of the selected atoms (parts of the model many unit cells
+      apart): the search would go through many unit cells, and the caller
+      is to use the pair generator.
   """
   result = flex.bool(sites_cart.size(), i_selection)
   if(i_selection.size() == 0): return result.iselection()
   unit_cell = special_position_settings.unit_cell()
   space_group = special_position_settings.space_group()
   sites_frac = unit_cell.fractionalize(sites_cart)
-  f_min, f_max = sites_frac.min(), sites_frac.max()
   # box around the model, in fractional coordinates, that holds every point
   # within radius of any of its atoms
-  reciprocal_lengths = unit_cell.reciprocal_parameters()[:3]
-  box_min, box_max = [], []
+  box_min, box_max = unit_cell.box_frac_around_sites(
+    sites_frac = sites_frac, buffer = radius*1.0001)
   n_images = space_group.order_z()*i_selection.size()
   for k in range(3):
-    pad = radius*reciprocal_lengths[k]*1.0001
-    box_min.append(f_min[k]-pad)
-    box_max.append(f_max[k]+pad)
     n_images *= (box_max[k]-box_min[k])
   if(n_images > max_images): return None
   selected = sites_frac.select(i_selection)

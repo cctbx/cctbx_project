@@ -83,6 +83,21 @@ def exercise():
       sites_cart = ph.atoms().extract_xyz(), i_selection = flex.size_t(),
       radius = 5).size() == 0
 
+def exercise_near_axis():
+  # Known answer. P 2, atom A 0.2 A from the two-fold axis (along b), selected
+  # atom B 3.1 A from the axis on the other side: 3.3 A from A, 2.9 A from
+  # the symmetry mate of A. A is taken where it is (on the axis it would be
+  # 3.1 A from B), so within 3 A of B there are B and A.
+  cs = crystal.symmetry((30,30,30,90,100,90), "P 1 2 1")
+  sps = crystal.special_position_settings(crystal_symmetry = cs)
+  sites_cart = flex.vec3_double([(0.2,5,0), (-3.1,5,0), (-3.1,5,8)])
+  for function in [fit_residues.neighbors_general,
+                   fit_residues.neighbors_with_images, fit_residues.neighbors]:
+    for radius, expected in [(3, [0,1]), (2.8, [1]), (3.4, [0,1])]:
+      assert list(function(special_position_settings = sps,
+        sites_cart = sites_cart, i_selection = flex.size_t([1]),
+        radius = radius)) == expected
+
 def exercise_parts_far_apart():
   # Two halves of the model many unit cells apart: too many images to go
   # through, the pair generator is used.
@@ -125,6 +140,7 @@ def exercise_time():
 if(__name__ == "__main__"):
   t0 = time.time()
   exercise()
+  exercise_near_axis()
   exercise_parts_far_apart()
   exercise_time()
   print("Time: %6.4f"%(time.time()-t0))

@@ -256,14 +256,13 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
     # hinges, within 5 degrees), which follows the coordinates. No answer
     # is kept or reused then. The limit here is 10 degrees, to stay clear
     # of the 5 of the tardy tree.
-    bonded = {}
-    for i in range(sites_cart.size()): bonded[i] = []
-    for i, j in edge_list:
-      bonded[i].append(j)
-      bonded[j].append(i)
+    from scitbx.graph import utils as graph_utils
+    bonded = graph_utils.construct_edge_sets(
+      n_vertices = sites_cart.size(), edge_list = edge_list,
+      assert_i_lt_j = False)
     abs_cos_limit = math.cos(math.radians(10))
     near_linear = False
-    for i in bonded:
+    for i in range(len(bonded)):
       for j in bonded[i]:
         axis = matrix.col(sites_cart[j]) - matrix.col(sites_cart[i])
         for k in bonded[j]:
