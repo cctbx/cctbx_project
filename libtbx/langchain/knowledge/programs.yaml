@@ -1703,13 +1703,30 @@ phenix.refine:
       type: float
       display_name: "R-work"
       summary_format: "{value:.4f}"
+    # Bond and angle RMSD: the values of the model as refined.  They are
+    # read from the bonds and angles columns of the last row of the log's
+    # table of refinement steps (mmtbx/refinement/print_statistics.py,
+    # row format "<step>: %6.4f %6.4f %5.3f %6.3f %5.1f ..."):
+    #    stage r-work r-free bonds angles b_min b_max b_ave n_water shift
+    #          0    : 0.5034 0.4361 0.016  1.645   8.9  43.5 ...
+    #          1_bss: 0.4522 0.4090 0.016  1.645   8.7  43.4 ...
+    #            end: 0.4107 0.4143 0.005  0.926   9.0  40.1 ...
+    # (the row "end:", or the last step reached in a log that was cut).
+    # Not from any line that has "bond" or "angle" and a number: before
+    # its result a log has "Unresolved non-hydrogen bonds: 25" (a count),
+    # "Bond : 0.016 ..." (the model before refinement) and
+    # "Bond RMSD: 0.0200" (a target of the weight search).
+    # A log with no row of the table gives no value.
+    # (?m): a row starts a line, for every reader of these patterns.
     bonds_rmsd:
-      pattern: '[Bb]onds?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
+      extract: last
       type: float
       display_name: "Bonds RMSD"
       summary_format: "{value:.4f}"
     angles_rmsd:
-      pattern: '[Aa]ngles?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
+      extract: last
       type: float
       display_name: "Angles RMSD"
       summary_format: "{value:.3f}"

@@ -626,14 +626,22 @@ def extract_metric_from_log(log_text, metric_name, program_name=None):
                 patterns.append(pattern_def)
 
     # Add global metric patterns
+    n_program_patterns = len(patterns)
     patterns.extend(get_metric_patterns(metric_name))
 
-    # Try each pattern
+    # Try each pattern.  Where the program's own pattern matches, its
+    # matches alone are used: the global patterns are for a log that it
+    # does not match (with extract "last", a later global match would
+    # otherwise be taken in place of the program's last match, whatever
+    # their places in the log).
     all_matches = []
-    for pattern in patterns:
+    for i, pattern in enumerate(patterns):
         if not pattern:
             continue
         matches = re.findall(pattern, log_text, re.IGNORECASE)
+        if matches and i < n_program_patterns:
+            all_matches = list(matches)
+            break
         all_matches.extend(matches)
 
     if not all_matches:

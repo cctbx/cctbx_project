@@ -2808,6 +2808,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
+| `tst_refine_geometry_from_log.py` | 6 | Bond and angle RMSD of a phenix.refine log are those of the refined model (the last row of the table of refinement steps), not a count of unresolved restraints, a starting value or a target of the weight search |
 | `tst_error_analyzer.py` | 55 | Error recovery system |
 | `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
