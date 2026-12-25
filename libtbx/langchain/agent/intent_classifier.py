@@ -44,7 +44,11 @@ TUTORIAL = "tutorial"
 # ("MR.pdb", "1abc-MR.pdb", "MR-1.mtz", "results/MR.pdb": what is left
 # of the run of non-blank characters holds a dot and then a letter or
 # a digit).  "run MR." and "do MR (model.pdb)" are not file names.
-# Not seen: a quoted name with a blank after the MR ("MR model.pdb").
+# Other words in the name of a file (PHASER.1.pdb, autobuild_1.pdb)
+# are not seen here: the readers of the advice take the names of
+# files out of the text (raw_advice_scanner.without_file_names)
+# before they call classify_intent or use these patterns.  This
+# module imports nothing but re, so that it can be loaded by itself.
 NOT_IN_A_FILE_NAME = r"(?!\S*\.\w)"
 # MR as a word for molecular replacement (the texts are matched without
 # regard to case).  Read here and by the tutorial patterns of
@@ -423,6 +427,11 @@ def classify_intent(user_advice):
                 autosol") or asks for more than it ("don't just
                 run phaser"): that program.  The other keys then
                 say how the text is read without it.
+
+    The text is classified as it is given.  The caller takes the
+    names of files out of it first (refine PHASER.1.pdb asks for a
+    refinement): raw_advice_scanner.without_file_names, as the
+    directive reader does.
 
     Never raises.
     """

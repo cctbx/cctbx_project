@@ -2841,6 +2841,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_intent_classifier.py` | 51 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place |
+| `tst_file_name_not_a_request.py` | 9 | The name of a file is not a request (`refine PHASER.1.pdb` is a refinement): directives, plan, engine, the steps after a language model's reply; what stands beside the name is still read; a name still tells what the file is (`refine_001.pdb` is a placed model); `without_file_names` |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |

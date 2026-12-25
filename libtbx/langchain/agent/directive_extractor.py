@@ -69,6 +69,17 @@ except ImportError:
         portkey_max_completion_tokens,
     )
 
+# The name of a file is not what the user asks for (refine
+# PHASER.1.pdb is a refinement): the readers below that look for a
+# program, a method or a stop in the advice read the text without
+# the names of files.  The readers of values (resolution, unit cell,
+# space group) read the text as it is.
+try:
+    from libtbx.langchain.agent.raw_advice_scanner import (
+        without_file_names)
+except ImportError:
+    from agent.raw_advice_scanner import without_file_names
+
 
 # =============================================================================
 # Stop-condition program pattern loader
@@ -653,6 +664,14 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
     user_advice = _strip_preprocessor_stop_condition(user_advice)
 
     # Classify intent (v115) — same as simple path.
+    # The readers below that look in the advice for a program, a
+    # method or a stop read it without the names of files (the
+    # PHASER of refine PHASER.1.pdb asks for nothing).  The language
+    # model and the readers of values (resolution, unit cell, space
+    # group) get the text as it is.
+    advice_no_names = without_file_names(user_advice)
+    raw_no_names = without_file_names(raw_advice)
+
     intent_result = None
     try:
         try:
@@ -661,7 +680,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = classify_intent(user_advice)
+        intent_result = classify_intent(advice_no_names)
         if intent_result:
             log("DIRECTIVES: Intent classified as '%s' "
                 "(%s)" % (intent_result.get("intent"),
@@ -775,7 +794,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # preprocessed) so the directive extractor's documented
         # bare-imperative mappings continue to work.
         directives = _validate_after_program_grounded(
-            directives, user_advice, log)
+            directives, advice_no_names, log)
 
         # v118.9: correct LLM-emitted after_program when it's
         # canonical for the wrong experiment type (e.g., picked
@@ -786,7 +805,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # v119.H18: pass original_files so the validator can use
         # file extensions as the primary signal (files-win policy).
         directives = _apply_experiment_type_program_reprints(
-            directives, user_advice, raw_advice, log,
+            directives, advice_no_names, raw_no_names, log,
             original_files=original_files)
 
         # Regex fallback: ensure unit_cell and space_group are always captured.
@@ -815,7 +834,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _sc_v172 = directives.get("stop_conditions") or {}
         if (_sc_v172.get("stop_after_requested") is True
                 and not _sc_v172.get("after_program")):
-            _v172_source = raw_advice if raw_advice else user_advice
+            _v172_source = (raw_no_names if raw_advice
+                            else advice_no_names)
             if _v172_source and _is_stop_after_requested(_v172_source):
                 _v172_before = dict(_sc_v172)
                 # v119.H18.2: pass original_files here too.  Without
@@ -858,7 +878,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # (preserve explicit stops regardless of intent).
         # v116.x: use the centralized helper that handles
         # "Stop Condition: None" correctly.
-        _has_explicit_stop = _is_stop_after_requested(user_advice)
+        _has_explicit_stop = _is_stop_after_requested(advice_no_names)
 
         if _stop_after_rejected_task(directives, intent_result):
             # no other reading of the intent applies
@@ -954,10 +974,13 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # v119.H18: pass original_files so the resolver's experiment-
         # type detection uses files as the primary signal (files-win),
         # preventing it from reverting H18's earlier correction.
+        # (without the names of files, as the reading without a
+        # language model)
+        _advice_for_intent = advice_no_names.lower()
         _apply_workflow_intent_fallback(
-            directives, user_advice.lower(),
+            directives, _advice_for_intent,
             original_files=original_files)
-        _strike_rejected_programs(directives, user_advice.lower())
+        _strike_rejected_programs(directives, _advice_for_intent)
 
         return directives
 
@@ -4977,7 +5000,8 @@ def extract_directives_simple(
             from agent.intent_classifier \
                 import classify_intent, MR_AS_A_WORD
         mr_as_a_word = MR_AS_A_WORD
-        intent_result = classify_intent(user_advice)
+        intent_result = classify_intent(
+            without_file_names(user_advice))
     except Exception:
         pass  # intent_classifier not available
 
@@ -4989,7 +5013,12 @@ def extract_directives_simple(
     if intent_result and intent_result.get("confidence") != "low":
         directives["intent"] = intent_result
 
-    advice_lower = user_advice.lower()
+    # Every pattern below that looks for a program, a method, a stop
+    # or a setting word reads advice_lower, which is without the
+    # names of files (refine PHASER.1.pdb is not Phaser; the
+    # extension stays, so ".mrc" still says cryo-EM).  The readers
+    # of values read user_advice as it is.
+    advice_lower = without_file_names(user_advice).lower()
 
     # Extract resolution: the first number that the text gives as a
     # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and

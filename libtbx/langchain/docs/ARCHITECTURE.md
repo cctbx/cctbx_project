@@ -8146,6 +8146,55 @@ the method constraints and by the tutorial patterns of
 `extract_directives_simple`). Nor are they in a longer word ("the nmr
 solution").
 
+The name of a file is not a request. `refine PHASER.1.pdb` asks for a
+refinement, `validate phaser_001.pdb` for a validation and `fit the
+ligand into AutoBuild_run_1_/overall_best.pdb` for a ligand: the words
+in a file's name say where the file came from, not what to do. The
+readers that look in the advice for what the user asks for (a program,
+a method, a stop, a rebuild, MR) read the text with each name of a
+file replaced by a stand-in (`without_file_names` in
+`raw_advice_scanner.py`):
+`extract_directives_simple` (its patterns, and the text that it gives
+to `classify_intent`), in `extract_directives` the classification and
+every step that reads the advice after the language model's reply
+(`_validate_after_program_grounded`,
+`_apply_experiment_type_program_reprints`, the fill-in of a stop that
+has no program, the explicit-stop check,
+`_apply_workflow_intent_fallback`, `_strike_rejected_programs`), the
+plan context (`plan_generator._build_context`) and the placement clue
+of the workflow engine. `classify_intent` itself reads the text it is
+given (it imports nothing, so that it loads by itself). The language
+model gets the text as it is, and so do the readers of values
+(resolution, wavelength, unit cell, space group, a polder selection).
+The name of a file is what the scanner's `_FILE_PATTERN` takes for one
+(name characters that end in a listed extension), with `~`, `+`, `@`
+and `%` as further name characters and with the folders written before
+it. The extension stays, so `.mrc` still says cryo-EM (of a packed
+file, `map.mrc.gz`, the extension before the `.gz` stays too), and
+everything beside the name is read as before (`run phaser with
+PHASER.1.pdb` asks for Phaser). What separates things in the advice or in a command ends
+a name: a blank, a quote, a bracket, `=`, `,`, `:` and `;` (of
+`picard(1).pdb` the word before the bracket is still read). So in
+`refine "MR model.pdb"` only `model.pdb` is the name, and the MR is
+still read.
+The client splits its list of files at blanks, so no file of a session
+has such a name; and a quoted title that ends in a name (`"Sharpening
+emd_6800.map"`) still names the sharpening. A name may still tell what
+the file is: the plan context and the engine's placement clue look for
+the words that say the model is placed in the text as it is, as
+before, so `continue with refine_001.pdb` names a refined model and
+the model is taken as placed (in the plan context the rebuild words
+count there too: `autobuild_1.pdb`). This holds for the name of any
+file, as before, not only for a model's: `refine_001.mtz`, the map
+coefficients of a refinement, says so too. A request for MR in the user's
+own words stands against that, as it always did; a word for MR in a
+name does not (`refine PHASER.1.pdb, then validate`). So a name asks
+for nothing and takes no placement away, except one that came from a
+request read in a name. Not changed:
+`rules_selector._apply_user_advice` and the event in `graph_nodes.py`
+that says whether the user named the chosen program still match
+anywhere in the text.
+
 A program that the text rejects is not what the user asked for. A
 program is rejected where a rejecting word stands right before its
 name ("skip xtriage", "no autobuild", "without phaser", "avoid",

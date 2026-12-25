@@ -7,13 +7,19 @@ phenix_ai/run_ai_analysis.py::run_advice_preprocessing to record
 (llm_files, regex_files) tuples for Phase 2B's regex_recall
 threshold computation.
 
-This module exposes one public function:
+This module exposes two public functions:
 
     scan_files_in_advice(raw_advice, file_list_hint=None) -> list[str]
 
 Returns basenames of crystallography files found in `raw_advice`,
 unioned with basenames extracted from `file_list_hint`.  Never
 raises; pathological input returns [].
+
+    without_file_names(text) -> str
+
+Returns the text with the name of each file replaced by a stand-in,
+for the readers that look for what the user asks for (see the
+function).  Never raises.
 
 History:
   v119.H4    -- initial scanner with 21-extension allowlist and
@@ -122,6 +128,87 @@ _FILE_PATTERN = re.compile(
     % '|'.join(_FILE_EXTENSIONS),
     re.IGNORECASE,
 )
+
+
+# The name of a file is not a request.
+#
+# "refine PHASER.1.pdb" asks for a refinement, "validate
+# phaser_001.pdb" for a validation and "fit the ligand into
+# AutoBuild_run_1_/overall_best.pdb" for a ligand: the words in the
+# name of a file say where the file came from, not what to do.  The
+# readers of the advice that look for what the user asks for (a
+# program, a method, a stop, a rebuild, MR) read the text that this
+# function returns, in which every name of a file is replaced by a
+# stand-in.  A name may still tell what the file is: where the plan
+# context and the workflow engine look for the words that say the
+# model is placed (refine_001.pdb), they read the text as it is.
+#
+# The name of a file is what _FILE_PATTERN above takes for one (a run
+# of name characters that ends in a listed extension), with "~", "+",
+# "@" and "%" as further name characters (/work/phaser+run/model.pdb,
+# model_%d.pdb) and with the folders written before it (runs of the
+# same characters, each ending in "/" or "\\"), so that no part of
+# such a path is left to be read.  The extension stays, so ".mrc"
+# still says cryo-EM (of a packed file, map.mrc.gz, the extension
+# before the ".gz" stays too), and so does everything around the
+# name, quotes included.
+#
+# What separates things in the advice or in a command ends a name: a
+# blank, a quote, a bracket, "=", ",", ":" and ";" (data=x.mtz and
+# a.mtz,b.pdb are read as they should be).  So of "MR model.pdb" in
+# quotes only model.pdb is the name (the client splits its list of
+# files at blanks, so no file of a session has a blank in its name),
+# a title such as "Sharpening emd_6800.map" still names the
+# sharpening, and of picard(1).pdb the word before the bracket is
+# still read, as before.
+#
+# The time is linear in the length of the text: an attempt starts
+# only where no name character stands before, and inside one run a
+# failed ending is tried once for each dot.
+_FILE_NAME_WITH_FOLDERS = re.compile(
+    r'(?<![\w.\-~+@%%/\\])'
+    r'(?:[\w.\-~+@%%]*[/\\])*'
+    r'[\w.\-~+@%%]+\.(%s)'
+    r'(?![\w\-])'
+    % '|'.join(_FILE_EXTENSIONS),
+    re.IGNORECASE,
+)
+FILE_NAME_STAND_IN = 'x'
+# The extensions of the list above that say how a file is packed, not
+# what it is.
+_PACKED_EXTENSIONS = ('gz',)
+
+
+def _stand_in(match):
+    """The stand-in for one name of a file: x and its extension, as
+    written (x.pdb); for a packed file also the extension before
+    (x.mrc.gz), if it is one of the list."""
+    extension = match.group(1)
+    kept = extension
+    if extension.lower() in _PACKED_EXTENSIONS:
+        before = match.group(0)[:-len(extension) - 1].rsplit('.', 1)
+        if (len(before) == 2
+                and before[1].lower() in _FILE_EXTENSIONS
+                and before[1].lower() not in _PACKED_EXTENSIONS):
+            kept = '%s.%s' % (before[1], extension)
+    return '%s.%s' % (FILE_NAME_STAND_IN, kept)
+
+
+def without_file_names(text):
+    """Return text with the name of each file replaced by a stand-in
+    that says nothing: "refine PHASER.1.pdb" becomes "refine x.pdb".
+
+    For the readers that look in the advice for what the user asks
+    for.  The extension is kept as it is written (see _stand_in).
+    A text with no name of a file is returned as it is, and so is
+    anything that is not a string.  Never raises.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        return _FILE_NAME_WITH_FOLDERS.sub(_stand_in, text)
+    except Exception:
+        return text
 
 
 def _safe_basename(p):

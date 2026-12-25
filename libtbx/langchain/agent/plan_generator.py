@@ -57,6 +57,12 @@ try:
 except ImportError:
   from agent.intent_classifier import rejected_at
 
+try:
+  from libtbx.langchain.agent.raw_advice_scanner import (
+    without_file_names)
+except ImportError:
+  from agent.raw_advice_scanner import without_file_names
+
 
 # ── Main entry point ────────────────────────────────
 
@@ -319,7 +325,13 @@ def _build_context(data_characteristics=None,
       ctx["has_anomalous_atoms"] = True
 
   # --- From user advice (text heuristics) ---
-  advice = (user_advice or "").lower()
+  # What the user asks for is read without the names of
+  # files: the PHASER of "refine PHASER.1.pdb" asks for
+  # nothing.  A name may still tell what the file is: see
+  # _mentions_placed below.
+  advice_as_given = (user_advice or "").lower()
+  advice = without_file_names(
+    user_advice or "").lower()
   # Ligand detection from advice: only set
   # has_ligand_code when there is FILE EVIDENCE
   # of a ligand (CIF already detected, or a PDB
@@ -424,8 +436,15 @@ def _build_context(data_characteristics=None,
     "further refine", "continue refin",
   )
   _mentions_mr = any(w in advice for w in _mr_keywords)
+  # The words that say the model is placed are looked
+  # for in the names of files too, as before: a name
+  # tells what the file is (refine_001.pdb is a refined
+  # model, autobuild_1.pdb a rebuilt one).  A request
+  # for MR stands against them (_mentions_mr); a word
+  # for MR in a name is no such request.
   _mentions_placed = any(
-    w in advice for w in _placed_keywords
+    w in advice_as_given
+    for w in _placed_keywords + _REBUILD_KEYWORDS
   )
   if _mentions_placed and not _mentions_mr:
     ctx["model_is_placed"] = True

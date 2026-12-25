@@ -2676,14 +2676,17 @@ AS_BEFORE_PICARD = (
    {}),
   ("Skip phaser_voyager",
    {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phaser_voyager/model.pdb",
-   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phasertng.mtz",
-   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Skip phasertng.picard",
    {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phasertng.picard.pdb",
-   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Skip phenix.voyager.picard and phenix.phaser",
    {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Solve by MR with Voyager and build the model",
@@ -2776,8 +2779,9 @@ AS_BEFORE_PICARD = (
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Refine the model from the Voyager project",
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
+  # (a file in a folder: before, the stop was after phenix.phaser)
   ("Refine the model in /work/phasertng/model.pdb",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Refine the model in /work/picard/model.pdb",
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Run molecular replacement, then fit ligand",
@@ -2821,7 +2825,9 @@ def test_rule_based_advice_without_picard_is_read_as_before():
   for the advice texts listed, also those that name picard, Voyager
   or a package: as a
   program asked for, rejected or stopped after, as a folder, a file or
-  part of an ordinary word."""
+  part of an ordinary word.  Four values, marked in the list, are
+  later: the name of a file is not read as a request
+  (tst_file_name_not_a_request.py)."""
   from agent.directive_extractor import extract_directives_simple
   for advice, before in AS_BEFORE_PICARD:
     assert_equal(extract_directives_simple(advice), before, advice)
