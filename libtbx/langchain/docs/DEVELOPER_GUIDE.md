@@ -2834,7 +2834,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_summary_display.py` | 12 | Summary formatting |
 | `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
-| `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command |
+| `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_docs_tools.py` | 8 | Documentation generation |

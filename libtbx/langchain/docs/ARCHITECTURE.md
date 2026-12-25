@@ -454,14 +454,27 @@ argument (`maps_only`).  So `phenix.molprobity refine_001.pdb` after
 one refinement leaves `refine_count` at 1, and the limit of three
 refinements is reached after three refinements, however many
 validations of a refined model were run between them.  The same
-reading decides `predict_done` and the placement probe.  An entry with
-no program name (a command only, or one line of text) is read as
-before, in the whole command; a docking or refinement written as one
-line of text comes before a later probe as any other does.
-`needs_post_ligandfit_refine` is also still read in the whole command:
-a later command that names a refined model ends the wait for a
-refinement after ligandfit, and one that names a ligandfit folder
-starts it again.
+reading decides `predict_done` and the placement probe.
+
+An entry that names no program is not read for what ran
+(`_names_program`): one line of text, or an entry whose program name
+is missing, blank, or a word for "not known" (`unknown`, `none`,
+`null`, `n/a`; the client writes `unknown`).  Its command can hold a
+file or a folder named after a program (`phenix.xtriage
+refine/data.mtz`), so it sets no done flag and no count, is no
+placement probe, and is no refinement or docking before one.  What the
+entry is known by (`programs_run`, `last_program`) and the metrics of
+its `analysis` are read as for any entry.  Two readings of the first
+word of its command are kept: PICARD's `program_markers`
+(`_program_identity`), and that a step which changes the model clears
+an earlier validation (`_changes_model`).  So a run recorded without its
+program name is not counted; the agent's own records name the program
+of every successful run.
+
+`needs_post_ligandfit_refine` is still read in the whole command of an
+entry that names its program: a later command that names a refined
+model ends the wait for a refinement after ligandfit, and one that
+names a ligandfit folder starts it again.
 
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
