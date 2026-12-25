@@ -45,7 +45,17 @@ def exercise():
   o2 = easy_pickle.loads(easy_pickle.dumps(o))
   assert sorted(o2.result.keys()) == ["ala", "val"]
   assert o2.get_chi_angles("gly") is None
-  assert o2.get_chi_angles_flat("val").size() > 0
+  # a manager that only has arrays, pickled and loaded where no arrays have
+  # been made yet (a worker that is not a fork): they are made again there
+  o = rm.load(rotamers = "favored", residues = ["THR"])
+  assert len(o.result) == 0
+  o.rotamer_evaluator.log = None
+  pickled = easy_pickle.dumps(o)
+  rm._flat_tables.clear()
+  o2 = easy_pickle.loads(pickled)
+  assert len(rm._flat_tables) == 0
+  assert approx_equal(o2.get_chi_angles_flat("thr"), thr_flat)
+  assert o2.n_chi_angles("thr") == len(thr[0])
 
 if(__name__ == "__main__"):
   t0 = time.time()

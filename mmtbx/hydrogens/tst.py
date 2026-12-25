@@ -1590,21 +1590,23 @@ def exercise_05():
   mon_lib_srv = monomer_library.server.server()
   ener_lib = monomer_library.server.ener_lib()
   construct = scitbx.graph.tardy_tree.construct
+  def processed(pdb_str):
+    ppf = monomer_library.pdb_interpretation.process(
+      mon_lib_srv    = mon_lib_srv,
+      ener_lib       = ener_lib,
+      raw_records    = flex.std_string(pdb_str.splitlines()),
+      force_symmetry = True)
+    restraints_manager = mmtbx.restraints.manager(
+      geometry = ppf.geometry_restraints_manager(show_energies = False),
+      normalization = False)
+    return restraints_manager, ppf.all_chain_proxies.pdb_hierarchy
   n_searches = [0]
   class counted(construct):
     def __init__(self, *args, **kwargs):
       n_searches[0] += 1
       construct.__init__(self, *args, **kwargs)
   for l in [loop[9], loop[10], loop[12]]:
-    ppf = monomer_library.pdb_interpretation.process(
-      mon_lib_srv    = mon_lib_srv,
-      ener_lib       = ener_lib,
-      raw_records    = flex.std_string(l[0].splitlines()),
-      force_symmetry = True)
-    restraints_manager = mmtbx.restraints.manager(
-      geometry = ppf.geometry_restraints_manager(show_energies = False),
-      normalization = False)
-    ph = ppf.all_chain_proxies.pdb_hierarchy
+    restraints_manager, ph = processed(l[0])
     hydrogens._rotatable_general_cache.clear()
     counts = []
     scitbx.graph.tardy_tree.construct = counted
@@ -1624,20 +1626,14 @@ def exercise_05():
   # An H on the line of the bond next to it is not rotatable, which follows
   # the coordinates: such a residue does not set the answer for others of
   # its kind, and does not take theirs. Methanol, HO in line with C-O, or
-  # 3 degrees off it. Another bond (HO-H1 here) is another kind of residue.
+  # 4.5 degrees off it as seen from C, which is where the angle is measured
+  # (the tardy tree takes less than 5 degrees there as in line). Another
+  # bond (HO-H1 here) is another kind of residue.
   l = loop[6]
   results = []
-  for off_line, extra_bond in [(0, False), (None, False), (3, False),
+  for off_line, extra_bond in [(0, False), (None, False), (4.5, False),
                                (None, True), (None, False)]:
-    ppf = monomer_library.pdb_interpretation.process(
-      mon_lib_srv    = mon_lib_srv,
-      ener_lib       = ener_lib,
-      raw_records    = flex.std_string(l[0].splitlines()),
-      force_symmetry = True)
-    restraints_manager = mmtbx.restraints.manager(
-      geometry = ppf.geometry_restraints_manager(show_energies = False),
-      normalization = False)
-    ph = ppf.all_chain_proxies.pdb_hierarchy
+    restraints_manager, ph = processed(l[0])
     atoms = ph.atoms()
     names = [a.name.strip() for a in atoms]
     i_o, i_c, i_ho = names.index("O"), names.index("C"), names.index("HO")
@@ -1645,8 +1641,8 @@ def exercise_05():
       o, c = matrix.col(atoms[i_o].xyz), matrix.col(atoms[i_c].xyz)
       d = (o-c).normalize()
       a = math.radians(off_line)
-      atoms[i_ho].set_xyz(
-        o + (d*math.cos(a) + d.ortho().normalize()*math.sin(a))*0.9)
+      atoms[i_ho].set_xyz(c +
+        (d*math.cos(a) + d.ortho().normalize()*math.sin(a))*(abs(o-c)+0.9))
     if(extra_bond):
       restraints_manager.geometry.add_new_bond_restraints_in_place(
         proxies = [geometry_restraints.bond_simple_proxy(
