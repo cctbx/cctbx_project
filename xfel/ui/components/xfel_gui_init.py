@@ -935,6 +935,17 @@ CLUSTERING_FEATURE_VECTORS = {
 ClusterSettings = collections.namedtuple('ClusterSettings',
                                          ['space_group', 'features', 'eps', 'plot_all_pairs', 'side_plot'])
 
+# Which cells the Unit Cell tab takes as outliers: the histograms leave them
+# out, while the cluster plot clusters on every cell and then zooms in on the
+# rest. The mode ('none', 'iqr' or 'ranges'), the interquartile
+# range multiplier used in mode 'iqr', the six (low, high) pairs used in mode
+# 'ranges' (in the order of xfel_gui_dialogs.CELL_PARAMETERS, None for an open
+# side), and whether the cluster plot hides the cells no cluster claimed. The
+# values of the modes not in use are kept so the dialog can offer them again.
+# Rebound as a whole and never mutated, like ClusterSettings.
+OutlierSettings = collections.namedtuple('OutlierSettings',
+                                         ['mode', 'iqr_ratio', 'ranges', 'hide_unclustered'])
+
 def clustering_feature_vector(sginfo):
   ''' The default feature vector to cluster the cells of a space group on, or
       None if the crystal system has too few free parameters to be worth clustering.
@@ -1005,18 +1016,21 @@ class UnitCellSentinel(Thread):
                          'n_img':0})
           info_list.append(info)
 
-        iqr_ratio = 1.5 if self.parent.run_window.unitcell_tab.reject_outliers else None
+        # One snapshot of the outlier settings, see OutlierSettings
+        outlier_settings = self.parent.run_window.unitcell_tab.outlier_settings
+        iqr_ratio = outlier_settings.iqr_ratio if outlier_settings.mode == 'iqr' else None
+        ranges = outlier_settings.ranges if outlier_settings.mode == 'ranges' else None
 
         figure = self.parent.run_window.unitcell_tab.figure
         plotter = pltr.PopUpCharts(interactive=True, figure=figure)
 
         if not self.parent.run_window.unitcell_tab.plot_clusters:
-          _info_list = info_list
+          # the histograms leave the outliers out
+          _info_list = [pltr.select_cells(info, iqr_ratio=iqr_ratio, ranges=ranges) for info in info_list]
           _legend_list = legend_list
           _xsize = (sizex-115)/82
           _ysize = (sizey-115)/82
           _high_vis = self.parent.high_vis
-          _iqr_ratio = iqr_ratio
           def _draw_uc():
             figure.clear()
             _plotter = pltr.PopUpCharts(interactive=True, figure=figure)
@@ -1025,7 +1039,7 @@ class UnitCellSentinel(Thread):
               legend_list=_legend_list,
               xsize=_xsize, ysize=_ysize,
               high_vis=_high_vis,
-              iqr_ratio=_iqr_ratio)
+              iqr_ratio=None) # already rejected above
             figure.canvas.draw_idle()
           wx.CallAfter(_draw_uc)
         elif len(info_list) > 0:
@@ -1053,8 +1067,10 @@ class UnitCellSentinel(Thread):
           params.cluster.dbscan.eps = settings.eps
           params.show_plot = True
           params.plot.legend = legend_list[0]
-          reject_outliers = self.parent.run_window.unitcell_tab.reject_outliers
-          params.plot.outliers = not reject_outliers
+          # Every cell is clustered on: the outlier settings only choose where
+          # the plot zooms in afterwards. These are the cells DBSCAN left unassigned.
+          show_unclustered = not outlier_settings.hide_unclustered
+          params.plot.outliers = show_unclustered
 
           features = settings.features
           params.input.feature_vector = ",".join(features)
@@ -1071,12 +1087,16 @@ class UnitCellSentinel(Thread):
             labels = [dlg.CELL_PARAMETER_LABELS[f] for f in features]
             # the cells in the order the plot manager saw them, for the volume histogram
             cells = [(c['a'], c['b'], c['c'], c['alpha'], c['beta'], c['gamma']) for c in info_list[0]]
+            zoom = None
+            if iqr_ratio is not None or ranges is not None:
+              zoom = np.array(list(pltr.accepted_cells(info_list[0], iqr_ratio=iqr_ratio, ranges=ranges)), dtype=bool)
             def _draw_cluster():
               figure.clear()
               shown = pltr.plot_unit_cell_clustering(figure, plots, cells,
                                                      all_pairs=settings.plot_all_pairs,
                                                      side_plot=settings.side_plot,
-                                                     outliers=not reject_outliers)
+                                                     outliers=show_unclustered,
+                                                     zoom=zoom, ranges=ranges)
               title = 'Clustered on %s' % ', '.join(labels)
               if shown < len(labels):
                 title += '; showing %s' % ', '.join(labels[:shown])
@@ -3436,7 +3456,7 @@ class UnitCellTab(BaseTab):
     self.trial = None
     self.tags = []
     self.tag_sets = []
-    self.reject_outliers = True
+    self.outlier_settings = OutlierSettings('iqr', 1.5, ((None, None),) * 6, True)
     self.cluster_settings = None  # a ClusterSettings, set by sync_cluster_settings
     self.plot_clusters = False
     self.auto_update = True
@@ -3493,8 +3513,10 @@ class UnitCellTab(BaseTab):
 
     self.reset_sele_button = wx.Button(self.selection_scroll, label='Reset selections')
 
-    self.chk_reject_outliers = wx.CheckBox(self.selection_columns_box, label='Reject outliers')
-    self.chk_reject_outliers.SetValue(True)
+    self.txt_outliers = wx.StaticText(self.selection_columns_box, label='')
+    self.btn_outlier_options = gctr.Button(self.selection_columns_box,
+                                           name='uc_outlier_options',
+                                           label='Outliers...')
 
     self.chk_plot_clusters = wx.CheckBox(self.selection_columns_box, label='Plot clusters')
     self.btn_cluster_options = gctr.Button(self.selection_columns_box,
@@ -3534,7 +3556,12 @@ class UnitCellTab(BaseTab):
     self.remove_sele_sizer.AddGrowableRow(0)
     self.selection_scroll_sizer.Add(self.remove_sele_sizer, 1, flag=wx.ALL | wx.EXPAND, border=10)
     self.selection_columns_sizer.Add(self.selection_scroll, 1, flag=wx.EXPAND)
-    self.selection_columns_sizer.Add(self.chk_reject_outliers, flag=wx.ALL | wx.EXPAND, border=5)
+    self.outlier_sizer = wx.BoxSizer(wx.HORIZONTAL)
+    self.outlier_sizer.Add(self.txt_outliers, flag=wx.ALIGN_CENTER_VERTICAL)
+    self.outlier_sizer.AddStretchSpacer()
+    self.outlier_sizer.Add(self.btn_outlier_options, flag=wx.ALIGN_CENTER_VERTICAL | wx.LEFT, border=10)
+    self.selection_columns_sizer.Add(self.outlier_sizer, flag=wx.ALL | wx.EXPAND, border=5)
+    self.show_outlier_settings()
     self.cluster_sizer = wx.BoxSizer(wx.HORIZONTAL)
     self.cluster_sizer.Add(self.chk_plot_clusters, flag=wx.ALIGN_CENTER_VERTICAL)
     self.cluster_sizer.AddStretchSpacer()
@@ -3586,7 +3613,7 @@ class UnitCellTab(BaseTab):
     self.Bind(wx.EVT_BUTTON, self.onAddTagSet, self.add_sele_button)
     self.Bind(wx.EVT_BUTTON, self.onRemoveTagSet, self.remove_sele_button)
     self.Bind(wx.EVT_BUTTON, self.onResetTagSets, self.reset_sele_button)
-    self.Bind(wx.EVT_CHECKBOX, self.onChkRejectOutliers, self.chk_reject_outliers)
+    self.Bind(wx.EVT_BUTTON, self.onOutlierOptions, self.btn_outlier_options)
     self.Bind(wx.EVT_CHECKBOX, self.onChkPlotClusters, self.chk_plot_clusters)
     self.Bind(wx.EVT_BUTTON, self.onClusterOptions, self.btn_cluster_options)
     self.Bind(wx.EVT_CHECKBOX, self.onChkAutoUpdate, self.chk_auto_update)
@@ -3707,8 +3734,28 @@ class UnitCellTab(BaseTab):
     self.tag_sets = []
     self.selected_tag_sets = []
 
-  def onChkRejectOutliers(self, e):
-    self.reject_outliers = self.chk_reject_outliers.GetValue()
+  def show_outlier_settings(self):
+    ''' Say beside the button which outlier rejection is in force. '''
+    settings = self.outlier_settings
+    if settings.mode == 'iqr':
+      label = u'Outliers: IQR \u00d7 %g' % settings.iqr_ratio
+    elif settings.mode == 'ranges':
+      label = 'Outliers: by range'
+    else:
+      label = 'Outliers: kept'
+    self.txt_outliers.SetLabel(label)
+    self.selection_columns_panel.Layout()
+
+  def onOutlierOptions(self, e):
+    settings = self.outlier_settings
+    options = dlg.OutlierOptionsDialog(self, mode=settings.mode, iqr_ratio=settings.iqr_ratio,
+                                       ranges=settings.ranges,
+                                       hide_unclustered=settings.hide_unclustered)
+    if options.ShowModal() == wx.ID_OK:
+      self.outlier_settings = OutlierSettings(options.mode, options.iqr_ratio, options.ranges,
+                                              options.hide_unclustered)
+      self.show_outlier_settings()
+    options.Destroy()
 
   def onChkPlotClusters(self, e):
     self.plot_clusters = self.chk_plot_clusters.GetValue()
