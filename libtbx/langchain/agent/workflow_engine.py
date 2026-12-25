@@ -141,7 +141,20 @@ class WorkflowEngine:
             # that the user knows the model is placed.  Used to suppress placement_uncertain.
             "has_placed_model_from_after_program": self._has_placed_model_from_after_program(files, directives),
             "has_refined_model": self._has_refined_model(files, history_info),
+            # A ligand was fitted in this session (its file is there, or
+            # phenix.ligandfit ran): evidence of the steps before it, and
+            # the fitted ligand is still to be joined to the model.
             "has_ligand_fit": (
+              bool(files.get("ligand_fit_output"))
+              or history_info.get("ligandfit_done", False)
+            ),
+            # The model holds a ligand: one fitted in this session, or
+            # one that came with an input file (the client found a
+            # HETATM residue, input_has_ligand).  For programs that need
+            # a ligand in the model (phenix.polder) and for nothing else:
+            # a ligand in an input file says nothing about what has been
+            # run.
+            "has_ligand_in_model": (
               bool(files.get("ligand_fit_output"))
               or history_info.get("ligandfit_done", False)
               or bool((session_info or {}).get(

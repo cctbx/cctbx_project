@@ -6315,9 +6315,9 @@ def test_s5g_natural_language_macro_cycles_injected():
 
 
 
-    """phenix.polder conditions: requires model + data_mtz + ligand_fit
-    (a ligand must have been fitted or already be in the model), and
-    must not have already run (not_done: polder).
+    """phenix.polder conditions: requires model + data_mtz +
+    ligand_in_model (a ligand must have been fitted or already be in
+    the model), and must not have already run (not_done: polder).
     """
     print("  Test: s5f_polder_conditions")
     import sys as _sys
@@ -6346,23 +6346,23 @@ def test_s5g_natural_language_macro_cycles_injected():
         assert_true(polder_entry is not None,
             "phenix.polder must be defined in xray %s step" % step_name)
 
-        # Polder should NOT be valid without ligand_fit
+        # Polder should NOT be valid without a ligand in the model
         ctx_no = {"has_model": True, "has_data_mtz": True,
-                  "has_ligand_fit": False}
+                  "has_ligand_in_model": False}
         assert_true(not check_conditions(polder_entry, ctx_no),
-            "polder must NOT be valid in %s step without ligand_fit"
+            "polder must NOT be valid in %s step without a ligand"
             % step_name)
 
-        # Polder should be valid with ligand_fit
+        # Polder should be valid with a ligand in the model
         ctx_yes = {"has_model": True, "has_data_mtz": True,
-                   "has_ligand_fit": True}
+                   "has_ligand_in_model": True}
         assert_true(check_conditions(polder_entry, ctx_yes),
-            "polder MUST be valid in %s step with ligand_fit"
+            "polder MUST be valid in %s step with a ligand"
             % step_name)
 
         # Polder should NOT be valid when already done
         ctx_done = {"has_model": True, "has_data_mtz": True,
-                    "has_ligand_fit": True, "polder_done": True}
+                    "has_ligand_in_model": True, "polder_done": True}
         assert_true(not check_conditions(polder_entry, ctx_done),
             "polder must NOT be valid in %s step when already done"
             % step_name)
@@ -6373,14 +6373,16 @@ def test_s5g_natural_language_macro_cycles_injected():
             if isinstance(c, dict):
                 for k, v in c.items():
                     cond_keys.append("%s:%s" % (k, v))
-        assert_true("has:ligand_fit" in cond_keys,
-            "polder %s conditions must include 'has: ligand_fit', got: %s"
+        assert_true("has:ligand_in_model" in cond_keys,
+            "polder %s conditions must include 'has: ligand_in_model', "
+            "got: %s"
             % (step_name, cond_keys))
         assert_true("not_done:polder" in cond_keys,
             "polder %s conditions must include 'not_done: polder', got: %s"
             % (step_name, cond_keys))
 
-    print("  PASSED: polder conditions correct (model + data + ligand_fit + not_done)")
+    print("  PASSED: polder conditions correct "
+          "(model + data + ligand_in_model + not_done)")
 
 def test_s5h_sanitize_strips_out_of_scope_params():
     """_sanitize_command must strip key=value tokens that are not in the

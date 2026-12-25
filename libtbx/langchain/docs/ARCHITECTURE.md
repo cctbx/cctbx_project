@@ -5588,6 +5588,16 @@ validation. Three mechanisms ensure the pipeline completes:
    point (2) still needs to override `_apply_directives` because
    pdbtools must be the sole choice at that step.
 
+**The combine step is for a ligand fitted in this session.** The
+step is reached when the context key `has_ligand_fit` is set and
+`phenix.pdbtools` has not run. `has_ligand_fit` is set by a
+`ligand_fit_output` file or a successful `phenix.ligandfit` in the
+history, and by nothing else. A ligand that came with an input model
+(the client reports a HETATM residue as `input_has_ligand`) sets the
+separate key `has_ligand_in_model`, which only `phenix.polder` asks
+for: there is no fitted ligand for `phenix.pdbtools` to add, so the
+combine step would have no command to build.
+
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined
 model (`ligand_fit_1.pdb`). Pose files are filtered at three levels:

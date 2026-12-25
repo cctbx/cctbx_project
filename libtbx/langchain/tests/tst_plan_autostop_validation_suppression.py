@@ -446,6 +446,61 @@ def test_af7mjs_scenario_double_protection():
                  "Should not stop (plan_has_pending_stages fires first)")
 
 
+def test_requested_ligandfit_waits_although_the_input_model_has_a_ligand():
+    """A model that came with a ligand (the client reports a HETATM
+    residue as input_has_ligand) and a ligand fit the user asked for:
+    the automatic stop waits for the fit.  The workflow state is the real
+    one.  input_has_ligand used to count as "a ligand has been fitted",
+    so the stop was not held back."""
+    try:
+        from libtbx.langchain.agent.workflow_state import (
+            detect_workflow_state)
+    except ImportError:
+        from agent.workflow_state import detect_workflow_state
+    ok = "SUCCESS: Command completed"
+    history = [
+        {"program": "phenix.xtriage", "result": ok,
+         "command": "phenix.xtriage /w/d.mtz"},
+        {"program": "phenix.refine",
+         "result": ok + "\nR-work: 0.1900\nR-free: 0.2200",
+         "command": "phenix.refine /w/m.pdb /w/d.mtz",
+         "analysis": {"r_free": 0.22, "r_work": 0.19}},
+    ]
+    files = ["/w/m.pdb", "/w/d.mtz", "/w/lig.pdb",
+             "/w/refine_001/refine_001_001.pdb",
+             "/w/refine_001/refine_001_001.mtz"]
+    directives = {"workflow_preferences": {
+        "prefer_programs": ["phenix.ligandfit"]}}
+    for with_ligand in (False, True):
+        info = {"experiment_type": "xray"}
+        if with_ligand:
+            info["input_has_ligand"] = True
+        workflow_state = detect_workflow_state(
+            history, files, analysis=None, directives=directives,
+            session_info=info, files_local=False)
+        context = workflow_state["context"]
+        tag = "input_has_ligand=%s" % with_ligand
+        assert_true(context.get("user_wants_ligandfit"), tag + ": request")
+        assert_eq(bool(context.get("has_ligand_in_model")), with_ligand,
+                  tag + ": has_ligand_in_model")
+        assert_false(context.get("has_ligand_fit"), tag + ": no fit yet")
+        state = _make_state(
+            should_stop=True,
+            reason="SUCCESS: R-free (0.220) below target",
+            trend_summary="R-free: 0.220 - TARGET REACHED",
+            experiment_type="xray",
+        )
+        state["workflow_state"] = workflow_state
+        state["directives"] = directives
+        result = plan_node(state)
+        assert_false(result.get("stop", False),
+                     tag + ": the automatic stop waits for the fit")
+        assert_false(result.get("metrics_trend", {}).get("should_stop"),
+                     tag + ": should_stop is cleared")
+        assert_true(_has_log_substring(result, "user wants ligandfit"),
+                    tag + ": the log names the reason")
+
+
 # =============================================================================
 # Test runner (matches the project's tst_*.py convention)
 # =============================================================================
