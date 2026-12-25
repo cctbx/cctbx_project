@@ -56,6 +56,7 @@ class manager(object):
       for sel in selections:
         for sel_ in sel:
           par_initial.append(flex.mean(occupancies.select(sel_)))
+      at_most_one = at_most_one_sets(model = model, selections = selections)
       n_iterations_total, n_fun_total = 0, 0
       for macro_cycle in range(number_of_macro_cycles):
         minimized = minimizer(
@@ -64,7 +65,8 @@ class manager(object):
           par_initial              = par_initial,
           max_number_of_iterations = max_number_of_iterations,
           occupancy_min            = occupancy_min,
-          occupancy_max            = occupancy_max)
+          occupancy_max            = occupancy_max,
+          at_most_one              = at_most_one)
         par_initial = minimized.par_min
         n_iterations_total += minimized.n_iterations
         n_fun_total        += minimized.n_fun
@@ -113,6 +115,155 @@ class manager(object):
     p2 = "target_work(%s) = %s |" % (target_name, target)
     print(p1+" "*(79-len(p1+p2))+p2, file=log)
 
+def at_most_one_sets(model, selections):
+  """
+  Sets of selections whose occupancies add up to one at most (see
+  minimizer): water with its own occupancy that cannot be present at the
+  same time as another such water or as an atom of another alternative
+  conformation (mmtbx.solvent.ordered_solvent.exclusive_alternates).
+
+  Only a constrained group of one selection can be limited. Two waters
+  that are each one selection of a larger constrained group are not
+  limited by each other.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  selections : list of lists of flex.size_t
+      Constrained groups of occupancy refinement.
+
+  Returns
+  -------
+  list of (list of int, float, list of int)
+      See at_most_one_parameters; selections are counted over all groups.
+  """
+  index_of = {}
+  limited = flex.bool(model.size(), False)
+  i_q = 0
+  for sel in selections:
+    for sel_ in sel:
+      for i_seq in sel_: index_of[i_seq] = i_q
+      if(len(sel) == 1): limited.set_selected(sel_, True)
+      i_q += 1
+  if(limited.count(True) == 0): return []
+  from mmtbx.solvent import ordered_solvent
+  return ordered_solvent.at_most_one_sets(model = model, index_of = index_of,
+    limited = limited)
+
+class at_most_one_parameters(object):
+  """
+  Occupancies q that add up to one at most, as functions of parameters x
+  between 0 and 1: q = x*(what the others leave), where the others are those
+  listed before it in the same set, q1 = x1*(1-fixed), q2 = x2*(1-fixed-q1),
+  and so on. An occupancy that is in several sets gets the smallest of what
+  they leave, and occupancy_max at most. So box bounds on x keep every such
+  sum at one or less during minimization. A set can also have occupancies
+  that are refined with parameters of their own and are not limited by it
+  (others, such as those of a constrained group): they take their part
+  first, whatever it becomes during minimization.
+
+  Parameters
+  ----------
+  sets : list of (list of int, float, list of int)
+      Indices of occupancies that add up to one at most, occupancy taken by
+      atoms that are not refined, and indices of the others.
+  x_of_q : list
+      Index of the parameter for each occupancy (None: it has no parameter
+      of its own and can be in a set as one of the others only).
+  occupancy_max : float
+  """
+  def __init__(self, sets, x_of_q, occupancy_max = 1):
+    self.occupancy_max = occupancy_max
+    self.sets = []
+    self.limited = {} # index of q: (index of x, [(those before, fixed)])
+    if(sets is not None):
+      for members, fixed, others in sets:
+        members, others = sorted(members), sorted(others)
+        self.sets.append((members, fixed, others))
+        for k, i_q in enumerate(members):
+          assert x_of_q[i_q] is not None, "at_most_one: not a single selection"
+          if(i_q not in self.limited): self.limited[i_q] = (x_of_q[i_q], [])
+          self.limited[i_q][1].append((others+members[:k], fixed))
+    # q are calculated in this order: each after those it depends on
+    self.order, state = [], {}
+    def visit(i_q):
+      assert state.get(i_q) != 0, "at_most_one: occupancies limit each other"
+      if(i_q in state): return
+      state[i_q] = 0
+      for before, fixed in self.limited[i_q][1]:
+        for k in before:
+          if(k in self.limited): visit(k)
+      state[i_q] = 1
+      self.order.append(i_q)
+    for i_q in sorted(self.limited.keys()): visit(i_q)
+
+  def i_x(self):
+    """ Indices of parameters of occupancies that are limited. """
+    return [self.limited[i_q][0] for i_q in self.order]
+
+  def left(self, q, i_q):
+    """
+    What the sets of occupancy i_q leave for it, given those before it; and
+    those of the set that leaves least (None if occupancy_max is what
+    limits it).
+    """
+    left, members = self.occupancy_max, None
+    for before, fixed in self.limited[i_q][1]:
+      value = 1.-fixed
+      for k in before: value -= q[k]
+      if(value <= left): left, members = value, before
+    if(left <= 0): return 0., None
+    return left, members
+
+  def valid(self, q):
+    """
+    Copy of occupancies q in which no set has more than it allows: the
+    limited occupancies of a set that has more are scaled, sets taken from
+    the largest sum down.
+    """
+    q = q.deep_copy()
+    def total(s): return s[1]+sum([q[k] for k in s[0]+s[2]])
+    for members, fixed, others in sorted(self.sets, key = lambda s: -total(s)):
+      room = max(1.-fixed-sum([q[k] for k in others]), 0.)
+      occupied = sum([q[k] for k in members])
+      if(occupied > room):
+        for k in members: q[k] *= room/occupied
+    for i_q in self.order:
+      q[i_q] = min(q[i_q], self.left(q = q, i_q = i_q)[0])
+    return q
+
+  def set_x(self, q, x):
+    """
+    Parameters (x, in-place) of the limited occupancies, from occupancies q
+    (see valid for a start that has more than the sets allow).
+    """
+    q = self.valid(q = q)
+    for i_q in self.order:
+      i_x = self.limited[i_q][0]
+      left = self.left(q = q, i_q = i_q)[0]
+      if(left > 1.e-6): x[i_x] = min(1., max(0., q[i_q]/left))
+      else:             x[i_x] = 0.
+
+  def set_q(self, x, q):
+    """ The limited occupancies (q, in-place), from parameters x. """
+    for i_q in self.order:
+      q[i_q] = x[self.limited[i_q][0]]*self.left(q = q, i_q = i_q)[0]
+
+  def gradients(self, x, q, gq):
+    """
+    Derivatives wrt q (gq) with those of the limited occupancies replaced
+    by derivatives wrt their x. q = x*left(q of those before): derivatives
+    wrt q of those before get a term from each one after them, from last to
+    first.
+    """
+    gq = gq.deep_copy()
+    for i_q in reversed(self.order):
+      left, members = self.left(q = q, i_q = i_q)
+      if(members is not None):
+        for k in members: gq[k] -= gq[i_q]*x[self.limited[i_q][0]]
+      gq[i_q] *= left
+    return gq
+
 class minimizer(object):
   """
   Minimize the data target with respect to occupancies using L-BFGS-B.
@@ -123,6 +274,14 @@ class minimizer(object):
   up to one; the group has n-1 parameters, each bounded by 0 and 1:
   q1 = x1, q2 = (1-x1)*x2, ..., qn = (1-x1)*...*(1-x(n-1)). This way box
   bounds on x keep all q of the group between 0 and 1.
+
+  Occupancies that add up to one at most (at_most_one): atoms that cannot be
+  present at the same time but need not fill the site together, such as two
+  waters in different alternative conformations that are too close. Each is
+  a constrained group of one selection, with a parameter x between 0 and 1
+  that is its part of what the others leave, see at_most_one_parameters.
+  The others can be selections of larger constrained groups too, such as a
+  conformer that a water cannot be present with: these are not limited.
 
   Structure factors are a sum over atoms, so only the contribution of
   selected atoms is recalculated in minimization (not with twinning or joint
@@ -154,6 +313,12 @@ class minimizer(object):
       Zero means no minimization.
   occupancy_min, occupancy_max : float
       Bounds for occupancies of constrained groups of one selection.
+  at_most_one : list of (list of int, float, list of int)
+      Sets of selections whose occupancies add up to one at most: indices
+      of selections that are limited (counted over all groups, in the order
+      of par_initial; each must be a constrained group of one selection),
+      occupancy taken by atoms that are not refined, and indices of
+      selections that take their part first and are not limited.
 
   Attributes
   ----------
@@ -169,7 +334,8 @@ class minimizer(object):
                max_number_of_iterations,
                occupancy_min = 0,
                occupancy_max = 1,
-               min_fraction_precalculated = 0.05):
+               min_fraction_precalculated = 0.05,
+               at_most_one = None):
     self.fmodels = fmodels
     self.fmodels.create_target_functors()
     self.fmodels.prepare_target_functors_for_minimization()
@@ -193,6 +359,16 @@ class minimizer(object):
       else:
         lower.extend(flex.double(len(sel)-1, 0))
         upper.extend(flex.double(len(sel)-1, 1))
+    # Occupancies that add up to one at most
+    x_of_q, i_x = [], 0
+    for n in self.group_sizes:
+      if(n == 1): x_of_q.append(i_x)
+      else:       x_of_q.extend([None]*n)
+      i_x += max(1, n-1)
+    self.limits = at_most_one_parameters(sets = at_most_one,
+      x_of_q = x_of_q, occupancy_max = occupancy_max)
+    for i_x in self.limits.i_x():
+      lower[i_x], upper[i_x] = 0, 1
     fmodel = self.fmodels.fmodel_xray()
     self.occupancies = fmodel.xray_structure.scatterers(
       ).extract_occupancies()
@@ -278,6 +454,7 @@ class minimizer(object):
           else:             x.append(0.5)
           rest -= q[i+k]
       i += n
+    self.limits.set_x(q = q, x = x)
     return x
 
   def x_as_q(self, x):
@@ -294,9 +471,12 @@ class minimizer(object):
           rest *= (1-x[j])
           j += 1
         q.append(rest)
+    self.limits.set_q(x = x, q = q)
     return q
 
   def gradients_wrt_x(self, x, gq):
+    if(len(self.limits.order) > 0):
+      gq = self.limits.gradients(x = x, q = self.x_as_q(x = x), gq = gq)
     result = flex.double()
     i, j = 0, 0
     for n in self.group_sizes:
