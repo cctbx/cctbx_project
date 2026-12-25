@@ -273,6 +273,10 @@ each experiment type (X-ray and cryo-EM).
      (e.g., "has: model" when no model exists)
    - Apply user directives: `skip_programs` removes
      programs, `prefer_programs` reorders them
+     (the preferred programs come first, in the order
+     of the list; when two sets of directives are merged,
+     `merge_directives` keeps the first set's programs in
+     their order and adds the second set's new ones)
    - Apply plan directives (Expert mode):
      `prefer_programs` from the current plan stage
 
@@ -2802,7 +2806,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 90 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
@@ -2832,7 +2836,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_session_directives.py` | 12 | Session-level directive handling |
 | `tst_state_serialization.py` | 12 | State packaging/unpackaging |
 | `tst_summary_display.py` | 12 | Summary formatting |
-| `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
+| `tst_advice_preprocessing.py` | 12 | README discovery (the first name of the list that exists), advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
