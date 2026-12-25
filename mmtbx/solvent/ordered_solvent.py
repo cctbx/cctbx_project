@@ -1071,6 +1071,283 @@ def can_coexist(altloc_i, altloc_j):
   """
   return altloc_i == "" or altloc_j == "" or altloc_i == altloc_j
 
+def exclusive_alternates(model, params=None, refinable=None):
+  """
+  Water that cannot be present at the same time: non-H atoms of water in
+  different alternative conformations closer than the exclusion distance
+  (see exclusion_distances), and water against an atom of another
+  alternative conformation that is not water (or is water that must not
+  change). Metals are not alternatives of water, and symmetry copies of a
+  water itself are not looked at.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  params : libtbx.phil.scope_extract, optional
+      Parameters of the update of water (default: master_params).
+  refinable : flex.bool, optional
+      Atoms whose occupancy may change (default: all water).
+
+  Returns
+  -------
+  libtbx.group_args
+      cliques: list of lists of i_seqs (two or more). In each all waters
+      exclude each other, and none can be added (maximal cliques of the
+      graph of exclusions): occupancies in a clique add up to one at most.
+      others: dictionary i_seq of water -> i_seqs of the atoms that exclude
+      it and are not such water.
+      fixed: dictionary i_seq of water -> occupancy that these atoms take
+      (see occupied_by); the water gets what is left at most.
+  """
+  if(params is None): params = master_params().extract()
+  cutoff = max(water_altlocs.DISTANCE_CUTOFF, params.dist_min)
+  neighbors = get_water_neighbors(model = model, distance_cutoff = cutoff)
+  atoms = model.get_hierarchy().atoms()
+  def free(i):
+    return i in neighbors and (refinable is None or refinable[i])
+  def add(pairs, i, j):
+    if(i not in pairs): pairs[i] = set()
+    pairs[i].add(j)
+  edges, others = {}, {}
+  for i in sorted(neighbors.keys()):
+    altloc_i = atoms[i].parent().altloc.strip()
+    if(altloc_i == "" or not free(i)): continue
+    for j, d in neighbors[i]:
+      if(j == i): continue
+      aj = atoms[j]
+      if(aj.element_is_hydrogen() or water_altlocs.is_metal(aj)): continue
+      if(can_coexist(altloc_i, aj.parent().altloc.strip())): continue
+      if(free(j)):
+        add(edges, i, j)
+        add(edges, j, i)
+      else:
+        add(others, i, j)
+  cliques = []
+  def grow(members, candidates, excluded): # Bron-Kerbosch
+    if(len(candidates) == 0 and len(excluded) == 0):
+      if(len(members) > 1): cliques.append(sorted(members))
+      return
+    for v in sorted(candidates):
+      grow(members+[v], candidates & edges[v], excluded & edges[v])
+      candidates = candidates - set([v])
+      excluded = excluded | set([v])
+  grow([], set(edges.keys()), set())
+  cliques.sort()
+  return group_args(
+    cliques = cliques,
+    others  = dict([(i, sorted(js)) for i, js in others.items()]),
+    fixed   = dict([(i, max([sum([max([atoms[j].occ for j in c])
+      for c in g]) for g in occupied_by(atoms = atoms, i_seqs = js)]))
+      for i, js in others.items()]))
+
+def occupied_by(atoms, i_seqs):
+  """
+  Atoms that exclude a water, sorted by what they take from it. Atoms of
+  one conformer are there together: they take the largest of their
+  occupancies. Conformers of one residue are never there together: what
+  they take adds up. Residues are independent: the one that takes most
+  counts.
+
+  Parameters
+  ----------
+  atoms : iotbx.pdb.hierarchy.af_shared_atom
+  i_seqs : iterable of int
+
+  Returns
+  -------
+  list of lists of lists of int
+      i_seqs by residue, then by conformer.
+  """
+  residues, keys = {}, []
+  for j in sorted(i_seqs):
+    ag = atoms[j].parent()
+    key = ag.parent().memory_id()
+    if(key not in residues):
+      residues[key] = {}
+      keys.append(key)
+    if(ag.altloc not in residues[key]): residues[key][ag.altloc] = []
+    residues[key][ag.altloc].append(j)
+  return [[residues[key][altloc] for altloc in sorted(residues[key].keys())]
+    for key in keys]
+
+def at_most_one_sets(model, index_of, limited=None, params=None):
+  """
+  exclusive_alternates as refinement of occupancies with this limit needs
+  it (mmtbx.refinement.occupancies.at_most_one_parameters).
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  index_of : dict
+      i_seq of an atom whose occupancy is refined -> index of that
+      occupancy.
+  limited : flex.bool, optional
+      Atoms whose occupancy can be limited (default: all of index_of). The
+      other atoms of index_of take their part first.
+  params : libtbx.phil.scope_extract, optional
+      Parameters of the update of water (default: master_params).
+
+  Returns
+  -------
+  list of (list of int, float, list of int)
+      Indices of occupancies that add up to one at most, occupancy taken by
+      atoms that are not refined, and indices of occupancies that are
+      refined and not limited.
+  """
+  refinable = flex.bool(model.size(), False)
+  refinable.set_selected(flex.size_t(sorted(index_of.keys())), True)
+  if(limited is not None): refinable = refinable & limited
+  if(refinable.count(True) == 0): return []
+  ex = exclusive_alternates(model = model, params = params,
+    refinable = refinable)
+  atoms = model.get_hierarchy().atoms()
+  result = []
+  def add(members, fixed, others):
+    if((members, fixed, others) not in result):
+      result.append((members, fixed, others))
+  for clique in ex.cliques:
+    members = sorted(set([index_of[i_seq] for i_seq in clique]))
+    if(len(members) > 1): add(members, 0., [])
+  for i_seq in sorted(ex.others.keys()):
+    for residue in occupied_by(atoms = atoms, i_seqs = ex.others[i_seq]):
+      fixed, refined = 0., set()
+      for conformer in residue:
+        ks = [index_of[j] for j in conformer if j in index_of]
+        # atoms of a conformer share one occupancy as a rule
+        if(len(ks) > 0): refined.add(min(ks))
+        else: fixed += max([atoms[j].occ for j in conformer])
+      refined.discard(index_of[i_seq])
+      if(fixed > 0 or len(refined) > 0):
+        add([index_of[i_seq]], fixed, sorted(refined))
+  return result
+
+def site_key(xyz):
+  """
+  Coordinates as a key that survives reordering of atoms.
+
+  Parameters
+  ----------
+  xyz : tuple of float
+      Cartesian coordinates, A.
+
+  Returns
+  -------
+  tuple of int
+      Coordinates in units of 0.001 A.
+  """
+  return tuple([int(round(x*1000)) for x in xyz])
+
+def scale_h_of_water(atoms, occ, i_seq, old):
+  """
+  H of a water follow its O: occupancies of H of the water are multiplied
+  by the same factor as that of its O (one at most). H of an O that had no
+  occupancy get the occupancy of the O.
+
+  Parameters
+  ----------
+  atoms : iotbx.pdb.hierarchy.af_shared_atom
+  occ : flex.double
+      Occupancies of all atoms with the new one of the O; changed in-place.
+  i_seq : int
+      The O of the water.
+  old : float
+      Occupancy that the O had.
+  """
+  for a in atoms[i_seq].parent().atoms():
+    if(not a.element_is_hydrogen()): continue
+    if(old > 0): occ[a.i_seq] = min(1., occ[a.i_seq]*occ[i_seq]/old)
+    else:        occ[a.i_seq] = occ[i_seq]
+
+def limit_occupancies_of_alternates(model, params=None, refinable=None):
+  """
+  Lower occupancies of water (in-place) where water that cannot be present
+  at the same time adds up to more than one (see exclusive_alternates):
+  the water gets what an atom that does not change leaves, and waters that
+  all exclude each other are scaled so that the sum is one
+  (mmtbx.refinement.occupancies.at_most_one_parameters.valid). H of a water
+  follow its O.
+
+  This does not replace refinement with this limit (mmtbx.refinement:
+  occupancies, wrappers.unrestrained_qbr_fsr): it is for where that is not
+  available.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+  params : libtbx.phil.scope_extract, optional
+      Parameters of the update of water (default: master_params).
+  refinable : flex.bool, optional
+      Atoms whose occupancy may be changed (default: all water).
+
+  Returns
+  -------
+  int
+      Number of waters that got a new occupancy.
+  """
+  selection = model.solvent_selection() & ~model.get_hd_selection()
+  if(refinable is not None): selection = selection & refinable
+  i_seqs = selection.iselection()
+  sets = at_most_one_sets(model = model, params = params,
+    index_of = dict([(i_seq, k) for k, i_seq in enumerate(i_seqs)]))
+  if(len(sets) == 0): return 0
+  from mmtbx.refinement import occupancies
+  atoms = model.get_hierarchy().atoms()
+  occ = atoms.extract_occ()
+  q = occ.select(i_seqs)
+  q_new = occupancies.at_most_one_parameters(sets = sets,
+    x_of_q = list(range(q.size()))).valid(q = q)
+  n_changed = 0
+  for i_seq, old, new in zip(i_seqs, q, q_new):
+    if(abs(new-old) < 1.e-6): continue
+    occ[i_seq] = new
+    scale_h_of_water(atoms = atoms, occ = occ, i_seq = i_seq, old = old)
+    n_changed += 1
+  if(n_changed > 0): model.set_occupancies(values = occ)
+  return n_changed
+
+def raise_weak_alternates(occ, cliques, fixed, occupancy_min):
+  """
+  Water that cannot be present at the same time as another water and has
+  less than occupancy_min gets occupancy_min (occ, in-place), and where a
+  sum becomes more than one the strongest other water of that set gives
+  what is needed. Not done if that water would be left with less than
+  occupancy_min, or if an atom that does not change leaves less than that.
+
+  Parameters
+  ----------
+  occ : flex.double
+      Occupancies of all atoms.
+  cliques, fixed
+      See exclusive_alternates.
+  occupancy_min : float
+
+  Returns
+  -------
+  list of int
+      i_seqs of water with a new occupancy.
+  """
+  cliques_of = {}
+  for clique in cliques:
+    for i in clique:
+      if(i not in cliques_of): cliques_of[i] = []
+      cliques_of[i].append(clique)
+  changed = set()
+  for i in sorted(cliques_of.keys()):
+    d = occupancy_min-occ[i]
+    if(d <= 0 or occupancy_min > 1.-fixed.get(i, 0.)): continue
+    take = {}
+    for clique in cliques_of[i]:
+      excess = sum([occ[k] for k in clique])+d-1.
+      if(excess <= 1.e-9): continue
+      j = max([k for k in clique if k != i], key = lambda k: occ[k])
+      take[j] = max(take.get(j, 0.), excess)
+    if([occ[j]-take[j] < occupancy_min for j in take].count(True) > 0):
+      continue
+    occ[i] += d
+    for j in take: occ[j] -= take[j]
+    changed.update([i]+list(take.keys()))
+  return sorted(changed)
+
 def min_water_separation(params, d_min, anisotropic=False):
   """
   Two alternative water sites closer than this are one water: resolution
@@ -2241,6 +2518,7 @@ class manager(object):
     self._labelled_selection = None # water that got altloc in this update
     self._saved_occ = None # of existing water that got altloc in this update
     self._saved_u_iso = None
+    self._released_sites = set() # see _note_released
     #
     self._call(msg="Start",             func=self._unrestrain)
     self._call(msg="Check altlocs",     func=self._fix_altlocs)
@@ -2254,6 +2532,7 @@ class manager(object):
     self._call(msg="Build H",           func=self._build_h)
     self._call(msg="Check altlocs",     func=self._fix_altlocs)
     self._call(msg="Filter (dist only)",func=self._filter_dist)
+    self._call(msg="Refine released",   func=self._refine_released)
     self._call(msg="Assign chains",     func=self._assign_chains)
     self._call(msg="Restrain water",    func=self._restrain)
 
@@ -2317,6 +2596,7 @@ class manager(object):
     Select atoms of the model and of everything that is per atom.
     """
     if(selection.count(False) == 0): return
+    self._note_released(selection = selection)
     self.model = self.model.select(selection)
     if(self.new_solvent_selection is not None):
       self.new_solvent_selection = self.new_solvent_selection.select(selection)
@@ -2614,6 +2894,93 @@ class manager(object):
         "removed"%(r.n_relabelled, r.n_removed))
     self._select(r.selection)
 
+  def _note_released(self, selection):
+    """
+    Remember water that cannot be present at the same time as water that is
+    being removed (selection: atoms that stay), see _refine_released.
+    """
+    if(not self.params.refine_occupancies): return
+    ex = exclusive_alternates(model = self.model, params = self.params,
+      refinable = ~self._fixed_selection())
+    atoms = self.model.get_hierarchy().atoms()
+    for clique in ex.cliques:
+      if([selection[i] for i in clique].count(False) == 0): continue
+      for i in clique:
+        if(selection[i]): self._released_sites.add(site_key(atoms[i].xyz))
+
+  def _refine_released(self):
+    """
+    Occupancies of water that cannot be present at the same time are refined
+    so that they add up to one at most. If one of them was removed in this
+    update, the other one has what the removed one left for it: its
+    occupancy is refined again.
+    """
+    sites, self._released_sites = self._released_sites, set()
+    if(len(sites) == 0 or not self.params.refine_occupancies): return
+    fixed = self._fixed_selection()
+    atoms = self.model.get_hierarchy().atoms()
+    selection = flex.bool(self.model.size(), False)
+    for i in self.model.solvent_selection().iselection():
+      if(fixed[i] or atoms[i].element_is_hydrogen()): continue
+      if(site_key(atoms[i].xyz) in sites): selection[i] = True
+    n = selection.count(True)
+    if(n == 0): return
+    self._refine_water(selection = selection, refine_q = True,
+      refine_b = False)
+    self.ma.add_and_show("  water with occupancy refined again (its "
+      "alternative was removed): %d"%n)
+
+  def _refine_water(self, selection, refine_q, refine_b, limit=True):
+    """
+    Refine occupancies and isotropic B of water (selection: its non-H
+    atoms), all other atoms stay as they are. limit: occupancies of water
+    that cannot be present at the same time add up to one at most (see
+    exclusive_alternates). H of a water follow its O.
+    """
+    from mmtbx.refinement import wrappers
+    at_most_one = None
+    if(refine_q and limit):
+      index_of = dict([(i, k) for k, i in enumerate(selection.iselection())])
+      at_most_one = at_most_one_sets(model = self.model, index_of = index_of,
+        params = self.params)
+    occ_start = self.model.get_hierarchy().atoms().extract_occ()
+    wrappers.unrestrained_qbr_fsr(
+      fmodel     = self.fmodel,
+      model      = self.model,
+      refine_xyz = False,
+      refine_q   = refine_q,
+      refine_b   = refine_b,
+      selection  = selection,
+      selection_b = selection & ~self.fmodel.xray_structure.use_u_aniso(),
+      q_min      = 0.004,
+      q_max      = self.params.occupancy_max,
+      # beyond the limit of the filter that follows: water that does not
+      # belong there gets a B that removes it
+      b_max      = self.params.b_iso_max+10,
+      b_min      = self.params.b_iso_min,
+      freeze_unselected = True,
+      at_most_one = at_most_one,
+      log        = self.log)
+    self.model.adopt_xray_structure(
+      xray_structure = self.fmodel.xray_structure)
+    if(not refine_q): return
+    atoms = self.model.get_hierarchy().atoms()
+    occ = atoms.extract_occ()
+    for i in selection.iselection():
+      if(occ[i] != occ_start[i]):
+        scale_h_of_water(atoms = atoms, occ = occ, i_seq = i,
+          old = occ_start[i])
+    if(not occ.all_eq(atoms.extract_occ())):
+      self.model.set_occupancies(values = occ)
+    if(not limit): return
+    # Guard: the regular calculation (twinned data) refines without the
+    # limit
+    n = limit_occupancies_of_alternates(model = self.model,
+      params = self.params, refinable = selection)
+    if(n > 0):
+      self.ma.add_and_show("  water with occupancy lowered (alternates add "
+        "up to more than one): %d"%n)
+
   def _filter_dist(self):
     self._select(distance_filter_selection(
       model                 = self.model,
@@ -2626,7 +2993,57 @@ class manager(object):
   def _filter_q_b_new(self):
     self._filter_q_b()
     self._revert_orphan_altlocs()
+    self._refine_alternates()
     self._set_adp_type()
+
+  def _refine_alternates(self):
+    """
+    New water is refined and filtered one by one, as if each were alone:
+    this is what tells water from noise. Those that stay and cannot be
+    present at the same time as another water are refined here together
+    with it, occupancies and B, so that occupancies add up to one at most
+    (see exclusive_alternates). With all other atoms fixed the water that
+    was there before, fitted as the only one at this place, keeps nearly
+    all: the weaker ones start from the smallest occupancy that stays
+    (raise_weak_alternates) and are judged by the occupancy filter of the
+    next update, after they were refined together with the rest of the
+    model. H of a water follow its O.
+    """
+    if(self.params.mode == "filter_only"): return
+    if(self.new_solvent_selection is None or
+       not self.params.refine_occupancies): return
+    ex = exclusive_alternates(model = self.model, params = self.params,
+      refinable = ~self._fixed_selection())
+    new = self.new_solvent_selection
+    selection = flex.bool(self.model.size(), False)
+    for clique in ex.cliques:
+      if(len([i for i in clique if new[i]]) == 0): continue
+      for i in clique: selection[i] = True
+    for i in ex.fixed.keys():
+      if(new[i]): selection[i] = True
+    n = selection.count(True)
+    if(n == 0): return
+    # water was removed since fmodel was updated
+    self._get_and_set_n_water_and_sync_fmodel_and_model_and_update_maps()
+    self._refine_water(selection = selection, refine_q = True,
+      refine_b = self.params.refine_adp)
+    ex = exclusive_alternates(model = self.model, params = self.params,
+      refinable = selection)
+    atoms = self.model.get_hierarchy().atoms()
+    occ = atoms.extract_occ()
+    occ_start = occ.deep_copy()
+    changed = raise_weak_alternates(occ = occ, cliques = ex.cliques,
+      fixed = ex.fixed, occupancy_min = self.params.occupancy_min)
+    for i in changed:
+      scale_h_of_water(atoms = atoms, occ = occ, i_seq = i,
+        old = occ_start[i])
+    if(len(changed) > 0):
+      self.model.set_occupancies(values = occ)
+      self.fmodel.update_xray_structure(
+        xray_structure = self.model.get_xray_structure(),
+        update_f_calc  = True)
+    self.ma.add_and_show("  water refined together with its alternatives: "
+      "%d"%n)
 
   def _filter_map(self):
     self._filter(filter_map=True)
@@ -2745,6 +3162,7 @@ class manager(object):
         set_altloc(model=self.model, atom_group=ai.parent(), altloc="",
           index_by_altloc=index_by_altloc)
         changed = True
+        self._released_sites.discard(site_key(ai.xyz))
         # existing water: as it was before this update
         if(self._saved_occ is not None and self._saved_occ[i] >= 0):
           for a in ai.parent().atoms():
@@ -2904,25 +3322,11 @@ class manager(object):
       #
     if([self.params.refine_adp , self.params.refine_occupancies].count(True)>0 and
        selection.count(True)>0):
-      from mmtbx.refinement import wrappers
-      wrappers.unrestrained_qbr_fsr(
-        fmodel     = self.fmodel,
-        model      = self.model,
-        refine_xyz = False,
-        refine_q   = self.params.refine_occupancies,
-        refine_b   = self.params.refine_adp,
-        selection  = selection,
-        selection_b = selection & ~self.fmodel.xray_structure.use_u_aniso(),
-        q_min      = 0.004,
-        q_max      = self.params.occupancy_max,
-        # beyond the limit of the filter that follows: water that does not
-        # belong there gets a B that removes it
-        b_max      = self.params.b_iso_max+10,
-        b_min      = self.params.b_iso_min,
-        freeze_unselected = True,
-        log        = self.log)
-      self.model.adopt_xray_structure(
-          xray_structure = self.fmodel.xray_structure)
+      self._refine_water(
+        selection = selection,
+        refine_q  = self.params.refine_occupancies,
+        refine_b  = self.params.refine_adp,
+        limit     = False) # see _refine_alternates
       print("  ADP+occupancy (water only), MIN, final r_work=%6.4f r_free=%6.4f"%(
           self.fmodel.r_work(), self.fmodel.r_free()), file=self.log)
 
