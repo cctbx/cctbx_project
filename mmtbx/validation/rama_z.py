@@ -164,6 +164,34 @@ def load_db():
     _db_cache = easy_pickle.load(db_path)
   return _db_cache
 
+def get_ss_selections_from_ca(hierarchy, asc):
+  """
+  Helix and sheet atom selections (flex.bool) from a from_ca secondary
+  structure annotation, with short annotations removed.
+  """
+  sec_str_master_phil = iotbx.phil.parse(sec_str_master_phil_str)
+  ss_params = sec_str_master_phil.fetch().extract()
+  ss_params.secondary_structure.protein.search_method = "from_ca"
+  ss_params.secondary_structure.from_ca_conservative = True
+
+  ssm = ss_manager(hierarchy,
+      atom_selection_cache=asc,
+      geometry_restraints_manager=None,
+      sec_str_from_pdb_file=None,
+      params = ss_params.secondary_structure,
+      was_initialized=False,
+      mon_lib_srv=None,
+      verbose=-1,
+      log=null_out(),
+      )
+
+  filtered_ann = ssm.actual_sec_str.deep_copy()
+  filtered_ann.remove_short_annotations(
+      helix_min_len=4, sheet_min_len=4, keep_one_stranded_sheets=True)
+  helix_sel = asc.selection(filtered_ann.overall_helices_selection())
+  sheet_sel = asc.selection(filtered_ann.overall_sheets_selection())
+  return helix_sel, sheet_sel
+
 class rama_z(z_score_mixins):
   def __init__(self, models, log):
     self.log = log
@@ -197,29 +225,7 @@ class rama_z(z_score_mixins):
       else:
         hierarchy = model.get_hierarchy()
         asc = model.get_atom_selection_cache()
-      sec_str_master_phil = iotbx.phil.parse(sec_str_master_phil_str)
-      ss_params = sec_str_master_phil.fetch().extract()
-      ss_params.secondary_structure.protein.search_method = "from_ca"
-      ss_params.secondary_structure.from_ca_conservative = True
-
-      ssm = ss_manager(hierarchy,
-          atom_selection_cache=asc,
-          geometry_restraints_manager=None,
-          sec_str_from_pdb_file=None,
-          # params=None,
-          params = ss_params.secondary_structure,
-          was_initialized=False,
-          mon_lib_srv=None,
-          verbose=-1,
-          log=null_out(),
-          # log=sys.stdout,
-          )
-
-      filtered_ann = ssm.actual_sec_str.deep_copy()
-      filtered_ann.remove_short_annotations(
-          helix_min_len=4, sheet_min_len=4, keep_one_stranded_sheets=True)
-      self.helix_sel = asc.selection(filtered_ann.overall_helices_selection())
-      self.sheet_sel = asc.selection(filtered_ann.overall_sheets_selection())
+      self.helix_sel, self.sheet_sel = get_ss_selections_from_ca(hierarchy, asc)
 
       used_atoms = set()
       for three in generate_protein_threes(hierarchy=hierarchy, geometry=None):

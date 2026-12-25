@@ -1,0 +1,158 @@
+"""
+Extraction of adjacent residue pairs, the unit of the (phi,psi)2 Z-score
+((phi,psi)2-Z). For every 4-residue fragment i..i+3 the pair is residues
+i+1, i+2,
+described by their four dihedrals (phi1, psi1, phi2, psi2).
+"""
+from __future__ import absolute_import, division, print_function
+
+import numpy as np
+import iotbx.pdb
+from mmtbx.conformation_dependent_library import generate_protein_fragments
+from mmtbx.validation.rama_z import get_ss_selections_from_ca
+
+CLASSES = ('general', 'glycine', 'trans-proline', 'pre-proline')
+
+_BACKBONE = ('N', 'CA', 'C', 'O')
+
+def residue_class(resname, next_resname):
+  """
+  Residue class following the priority of mmtbx.validation.ramalyze:
+  GLY, then trans-PRO, then pre-proline (next residue is PRO), else general.
+  """
+  if resname == 'PRO': return 'trans-proline'
+  if resname == 'GLY': return 'glycine'
+  if next_resname == 'PRO': return 'pre-proline'
+  return 'general'
+
+def _resid(residue):
+  return residue.resseq.strip() + residue.icode.strip()
+
+def _cis_non_proline(fragment):
+  """True if any cis peptide of the fragment precedes a non-proline."""
+  omegas = fragment.cis_trans_twisted_list()
+  return any(o == 'cis' and fragment[i+1].resname != 'PRO'
+             for i, o in enumerate(omegas))
+
+def _chain_id(residue):
+  return residue.atoms()[0].parent().parent().parent().id
+
+def _chain_copies(hierarchy):
+  """
+  Copy number of the chain of each atom, for chains that share an id. A chain
+  written in several parts (other residue numbers or altlocs) is one copy; a
+  part that repeats residues of an earlier one starts the next copy.
+
+  Parameters
+  ----------
+  hierarchy : iotbx.pdb.hierarchy.root
+      Single model with i_seqs set.
+
+  Returns
+  -------
+  numpy.ndarray
+      Copy number (0 for the first), indexed by atom i_seq.
+  """
+  get_class = iotbx.pdb.common_residue_names_get_class
+  copies = np.zeros(hierarchy.atoms_size(), dtype=int)
+  seen = {}  # chain id: residues of each copy
+  for chain in hierarchy.chains():
+    residues = set((rg.resid(), ag.altloc) for rg in chain.residue_groups()
+                   for ag in rg.atom_groups()
+                   if get_class(ag.resname) == 'common_amino_acid')
+    if not residues: continue
+    if chain.id not in seen: seen[chain.id] = []
+    groups = seen[chain.id]
+    k = 0
+    while k < len(groups) and groups[k] & residues: k += 1
+    if k == len(groups): groups.append(set())
+    groups[k] |= residues
+    copies[chain.atoms().extract_i_seq().as_numpy_array()] = k
+  return copies
+
+def extract_pairs(hierarchy, assign_ss=True, cis_skipped=None):
+  """
+  Extract (phi,psi)2 pairs from the first model of hierarchy. Fragments with
+  a cis peptide, with missing phi/psi atoms, or spanning a chain break are
+  skipped. For alternate conformations only the first pair at a position is
+  kept. Returns a dict of equal-length numpy arrays; chain_copy tells apart
+  chains that share an id (see _chain_copies).
+
+  cis_skipped, if given, is a list that receives one dict (chain_id,
+  chain_copy, resid1, resid2, non_proline) per position skipped only because
+  of a cis peptide; non_proline is True if a cis peptide there precedes a
+  non-proline.
+  """
+  if hierarchy.models_size() > 1:
+    h = iotbx.pdb.hierarchy.root()
+    h.append_model(hierarchy.models()[0].detached_copy())
+    hierarchy = h
+  hierarchy.reset_i_seq_if_necessary()
+  copies = _chain_copies(hierarchy)
+  helix_sel = sheet_sel = None
+  if assign_ss:
+    asc = hierarchy.atom_selection_cache()
+    helix_sel, sheet_sel = get_ss_selections_from_ca(hierarchy, asc)
+
+  def ss_of(residue):
+    if not assign_ss: return 'L'
+    ca = residue.find_atom_by(name=' CA ')
+    if ca is None: return 'L'
+    if helix_sel[ca.i_seq]: return 'H'
+    if sheet_sel[ca.i_seq]: return 'S'
+    return 'L'
+
+  def position(r1, r2):
+    copy = int(copies[r1.atoms()[0].i_seq])
+    return (_chain_id(r1), copy, _resid(r1), _resid(r2))
+
+  rows = {k: [] for k in ('phi1', 'psi1', 'phi2', 'psi2', 'cls1', 'cls2',
+    'pair_class', 'ss1', 'ss2', 'max_b', 'min_occ', 'chain_id', 'resid1',
+    'resname1', 'resname2', 'resid2', 'chain_copy')}
+  used_positions = set()
+  lost = {}
+  for fragment in generate_protein_fragments(
+      hierarchy, geometry=None, length=4):
+    cis = fragment.cis_group()
+    if cis and cis_skipped is None: continue
+    angles = fragment.get_phi_psi_angles()
+    if angles is None or None in angles: continue
+    if cis:
+      r1, r2 = fragment[1], fragment[2]
+      pos = position(r1, r2)
+      lost[pos] = lost.get(pos, False) or _cis_non_proline(fragment)
+      continue
+    atoms = []
+    for residue in fragment: atoms.extend(residue.atoms())
+    r1, r2 = fragment[1], fragment[2]
+    # alternate conformations: keep one pair per position (the first
+    # conformation generated)
+    pos = position(r1, r2)
+    if pos in used_positions: continue
+    used_positions.add(pos)
+    c1 = residue_class(r1.resname, r2.resname)
+    c2 = residue_class(r2.resname, fragment[3].resname)
+    bb = [a for a in atoms if a.name.strip() in _BACKBONE]
+    phi1, psi1, phi2, psi2 = angles
+    for k, v in (('phi1', phi1), ('psi1', psi1), ('phi2', phi2),
+        ('psi2', psi2), ('cls1', c1), ('cls2', c2),
+        ('pair_class', c1 + '|' + c2), ('ss1', ss_of(r1)), ('ss2', ss_of(r2)),
+        ('max_b', max(a.b for a in bb)), ('min_occ', min(a.occ for a in bb)),
+        ('chain_id', pos[0]), ('resid1', _resid(r1)),
+        ('resname1', r1.resname), ('resname2', r2.resname),
+        ('resid2', _resid(r2)), ('chain_copy', pos[1])):
+      rows[k].append(v)
+  if cis_skipped is not None:
+    cis_skipped.extend(
+      {'chain_id': c, 'chain_copy': k, 'resid1': i, 'resid2': j,
+       'non_proline': n}
+      for (c, k, i, j), n in lost.items() if (c, k, i, j) not in used_positions)
+  out = {}
+  for k, v in rows.items():
+    if k in ('phi1', 'psi1', 'phi2', 'psi2', 'max_b', 'min_occ'):
+      out[k] = np.array(v, dtype=np.float64)
+    elif k == 'chain_copy':
+      out[k] = np.array(v, dtype=int)
+    else:
+      out[k] = np.array(v, dtype=str)
+  return out
