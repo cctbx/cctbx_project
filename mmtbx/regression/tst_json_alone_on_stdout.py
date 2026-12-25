@@ -14,6 +14,7 @@ from io import StringIO
 from iotbx.cli_parser import run_program
 from libtbx.utils import multi_out
 from mmtbx.programs import cablam, clashscore2, ramalyze
+from mmtbx.programs.json_alone_on_stdout import _stderr_for_stdout
 from mmtbx.regression.tst_clashscore2_json_stdout import with_h
 
 LINE = 'start-up message of the template'
@@ -106,8 +107,24 @@ def test_ramalyze():
 def test_cablam():
   check(cablam, [], 'validation_type', 'cablam')
 
+def test_exit_dump():
+  '''
+  A file of the caller's logger that is written out when the program ends
+  is written out once: by the caller's logger, not by its replacement too.
+  '''
+  kept, target = StringIO(), StringIO()
+  log = multi_out()
+  log.register('stdout', sys.stdout)
+  log.register('kept', kept, atexit_send_to=target)
+  result = _stderr_for_stdout(log)
+  assert result is not log
+  print(LINE, file=kept)
+  for logger in (log, result): logger._atexit()
+  assert target.getvalue().count(LINE) == 1, ('exit dump', target.getvalue())
+
 if __name__ == '__main__':
   test_clashscore2()
   test_ramalyze()
   test_cablam()
+  test_exit_dump()
   print('OK')
