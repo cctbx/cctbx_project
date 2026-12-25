@@ -323,7 +323,123 @@ def test_command_with_strategy():
     strategy = {"twin_law": "-h,-k,l"}
     cmd = registry.build_command("phenix.refine", files, strategy)
 
-    assert "twin_law" in cmd or "twinning" in cmd, "twin_law not in command"
+    assert "xray_data.twin_law=-h,-k,l" in cmd.split(), cmd
+
+    print("  PASSED")
+
+
+# The name under which phenix.refine takes a twin law.  Checked with
+# "phenix.refine <model> <data> <name>=-h,-k,l --dry-run" (2026-12-24,
+# with the phenix.refine that is a program template, 2023-04 on):
+# xray_data.twin_law starts the dry run; refinement.twinning.twin_law
+# and refinement.input.xray_data.twin_law end with "Some PHIL
+# parameters are not recognized"; twin_law alone with "Ambiguous
+# parameter definition".
+TWIN_LAW_NAME = "xray_data.twin_law"
+
+
+def _twin_law_setting(command):
+    """The settings of a command that give a twin law, as written."""
+    return [word for word in command.split()
+            if word.split("=")[0].endswith("twin_law")]
+
+
+def test_twin_law_is_written_as_phenix_refine_takes_it():
+    """A twin law in the strategy is written under the name that
+    phenix.refine takes, wherever the agent writes the name."""
+    print("Test: twin_law_is_written_as_phenix_refine_takes_it")
+
+    import json
+    from libtbx.langchain.agent.program_registry import ProgramRegistry
+
+    langchain = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # 1. the command, with a twin law and with other settings beside it
+    registry = ProgramRegistry(use_yaml=True)
+    files = {"model": "model.pdb", "data_mtz": "data.mtz"}
+    for strategy, law in (
+            ({"twin_law": "-h,-k,l"}, "-h,-k,l"),
+            ({"twin_law": "h,-h-k,-l", "resolution": 2.5}, "h,-h-k,-l"),
+            ({"resolution": 2.5, "twin_law": "-k,-h,-l",
+              "ordered_solvent": True}, "-k,-h,-l")):
+        cmd = registry.build_command("phenix.refine", files, strategy)
+        assert _twin_law_setting(cmd) == [
+            "%s=%s" % (TWIN_LAW_NAME, law)], cmd
+    #    and nothing about a twin law where the strategy has none
+    cmd = registry.build_command("phenix.refine", files, {"resolution": 2.5})
+    assert _twin_law_setting(cmd) == [], cmd
+    assert "xray_data.high_resolution=2.5" in cmd.split(), cmd
+
+    #    and the same for the strategy that the agent's own rule
+    #    makes, from the history of a run whose xtriage found twinning
+    #    (and none where the twin fraction is low)
+    from libtbx.langchain.agent.workflow_state import _analyze_history
+    from libtbx.langchain.agent.rules_selector import select_action_by_rules
+    state = {"state": "xray_refined", "experiment_type": "xray",
+             "valid_programs": ["phenix.refine"], "resolution": 2.0}
+    for fraction, setting in (
+            (0.29, [TWIN_LAW_NAME + "=h,-h-k,-l"]), (0.10, [])):
+        info = _analyze_history([{
+            "program": "phenix.xtriage", "result": "SUCCESS: done",
+            "command": "phenix.xtriage data.mtz",
+            "analysis": {"twin_law": "h,-h-k,-l",
+                         "twin_fraction": fraction}}])
+        intent = select_action_by_rules(
+            state, {"model": ["model.pdb"], "data_mtz": ["data.mtz"]},
+            history_info=info)
+        assert intent["program"] == "phenix.refine", intent
+        cmd = registry.build_command(
+            "phenix.refine", files, intent["strategy"])
+        assert _twin_law_setting(cmd) == setting, (fraction, cmd)
+
+    # 2. the older table of command templates: the entry of
+    #    phenix.refine, as the registry reads it (use_yaml=False).  No
+    #    command is built from it here: that way of building one
+    #    fails for every program (an older fault, not of this test).
+    path = os.path.join(langchain, "agent", "command_templates.json")
+    with open(path, encoding="utf-8") as f:
+        templates = json.load(f)
+    older = ProgramRegistry(use_yaml=False)
+    refine = older._json_templates["phenix.refine"]
+    assert refine == templates["phenix.refine"]
+    assert refine["strategy_flags"]["twin_law"] == {
+        "format": TWIN_LAW_NAME + "={}"}, refine["strategy_flags"]
+    #    its hint names the key of the strategy (a bare twin_law=),
+    #    which is no setting to append to a command
+    twin_hint = ("If TWINNING detected, include twin_law "
+                 "(e.g., twin_law='-h,-k,l')")
+    assert [h for h in refine["hints"] if "twin" in h.lower()] == [
+        twin_hint], refine["hints"]
+
+    # 3. no file that the agent runs or reads names a twin law for a
+    #    command in another way.  (phenix_knowledge.py is not read: no
+    #    code that runs imports it, and it still has the earlier name.)
+    #    A spelling is a name followed by "=" (a setting), or a name
+    #    with a scope, whatever follows it (a key of a strategy in a
+    #    prompt's example, quoted or not, or a name in plain text).
+    import re
+    name = re.compile(r"([\w.]*twin_law)\b(.?)")
+    found = []
+    for folder, _, names in os.walk(langchain):
+        part = os.path.relpath(folder, langchain).split(os.sep)[0]
+        if part in ("tests", "docs"):
+            continue
+        for file_name in names:
+            if not file_name.endswith((".py", ".yaml", ".json")):
+                continue
+            if (part, file_name) == (".", "phenix_knowledge.py"):
+                continue
+            with open(os.path.join(folder, file_name), encoding="utf-8",
+                      errors="replace") as f:
+                text = f.read()
+            for written, after in name.findall(text):
+                if written == TWIN_LAW_NAME:
+                    continue
+                if "." in written or after == "=":
+                    found.append((os.path.join(part, file_name), written))
+    # "twin_law=" with no scope is in one text only: the hint above
+    hint = (os.path.join("agent", "command_templates.json"), "twin_law")
+    assert found == [hint], found
 
     print("  PASSED")
 
