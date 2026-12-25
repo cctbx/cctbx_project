@@ -544,6 +544,7 @@ molprobity_tests = [
   "$D/validation/regression/tst_rama_z_01.py",
   "$D/validation/regression/tst_rama_z_02.py",
   "$D/validation/regression/tst_pp2_z_pairs.py",
+  "$D/validation/regression/tst_pp2_z_density.py",
   "$D/regression/pdb_interpretation/tst_edits.py",
   "$D/regression/pdb_interpretation/tst_edits_actions.py",
   "$D/regression/pdb_interpretation/tst_tardy_geo.py",
