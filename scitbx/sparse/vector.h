@@ -4,7 +4,9 @@
 #include <memory>
 #include <algorithm>
 #include <functional>
+#include <vector>
 # include <boost/iterator/iterator_facade.hpp>
+#include <boost/cstdint.hpp>
 #include <boost/foreach.hpp>
 #include <boost/operators.hpp>
 #include <scitbx/error.h>
@@ -127,7 +129,7 @@ private:
 
     value_type &value() { return value_; }
 
-    bool summed() { return index_ & sum_flag(); }
+    bool summed() const { return index_ & sum_flag(); }
 
     template <class PermutationType>
     void apply(PermutationType const &p) {
@@ -166,8 +168,70 @@ private:
     sorted = false;
   }
 
+  /// Whether the elements are assignments with strictly increasing indices
+  /// below size(), which compacting leaves unchanged
+  bool in_order() const {
+    for (std::size_t k = 0; k < elements.size(); ++k) {
+      if (elements[k].summed() || elements[k].index() >= size_) return false;
+      if (k && elements[k-1].index() >= elements[k].index()) return false;
+    }
+    return true;
+  }
+
+  /// Whether the elements are compacted faster through a dense array of
+  /// size() values than by sorting: at most 16 values per element, or 2 when
+  /// the array exceeds 32 MB, glibc's largest mmap threshold, above which
+  /// every call page-faults it in.
+  bool dense_enough() const {
+    std::size_t per_element = 16;
+    if (size_*sizeof(value_type) > (std::size_t(32) << 20)) per_element = 2;
+    return size_ <= per_element*elements.size();
+  }
+
+  /// Compact the elements by accumulating them into a dense array of size()
+  /// values and a bitmap of the indices stored
+  void compact_by_scatter() {
+    typedef typename container_type::iterator iter_t;
+    std::unique_ptr<value_type[]> value(new value_type[size_]);
+    std::vector<boost::uint64_t> stored((size_ + 63)/64, 0);
+    for (iter_t e = elements.begin(); e != elements.end(); ++e) {
+      index_type i = e->index();
+      if (i >= size_) continue;
+      boost::uint64_t bit = boost::uint64_t(1) << (i % 64);
+      if (e->summed() && (stored[i/64] & bit)) value[i] += e->value();
+      else {
+        value[i] = e->value();
+        stored[i/64] |= bit;
+      }
+    }
+    iter_t out = elements.begin();
+    for (index_type w = 0; w < stored.size(); ++w) {
+      for (boost::uint64_t bits = stored[w]; bits; bits &= bits - 1) {
+        index_type i = w*64 + lowest_set_bit(bits);
+        *out++ = element(i, value[i]);
+      }
+    }
+    elements.erase(out, elements.end());
+  }
+
+  /// Position of the lowest set bit of a non-zero word, by a de Bruijn
+  /// sequence
+  static unsigned lowest_set_bit(boost::uint64_t bits) {
+    static const unsigned char position[64] = {
+       0,  1, 48,  2, 57, 49, 28,  3, 61, 58, 50, 42, 38, 29, 17,  4,
+      62, 55, 59, 36, 53, 51, 43, 22, 45, 39, 33, 30, 24, 18, 12,  5,
+      63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21, 44, 32, 23, 11,
+      46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19,  9, 13,  8,  7,  6};
+    boost::uint64_t const de_bruijn = 0x03f79d71b4cb0a89ULL;
+    return position[((bits & (0 - bits))*de_bruijn) >> 58];
+  }
+
   void do_compact() {
-    if (elements.size()) {
+    if (in_order()) {
+      // already compact
+    }
+    else if (dense_enough()) compact_by_scatter();
+    else {
       std::stable_sort(elements.begin(), elements.end());
 
       typedef typename container_type::iterator iter_t;
@@ -703,6 +767,7 @@ public:
     BOOST_FOREACH(element &e, elements) {
       e.apply(permutation);
     }
+    sorted = false;
     return *this;
   }
 
