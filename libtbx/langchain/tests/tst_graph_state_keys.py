@@ -25,7 +25,10 @@ node writes without a declaration is gone at the next node.
     or by helpers in other files, are not covered.
 
 No network and no API key are used; no file is written.  The graph
-tests are skipped without langgraph.
+tests are skipped without langgraph.  The files that the tests name
+do not depend on where this checkout is or on the folder that the
+test runs in (the agent drops files below ".../scratch/" and other
+folders for temporary files).
 
 Run with: libtbx.python tests/tst_graph_state_keys.py
 """
@@ -63,21 +66,54 @@ NOT_CARRIED = {
   "corrected_files": "used inside build",
 }
 
-# Files of a client that are not on this machine
-NO_SUCH_FOLDER = os.path.join(
-  os.getcwd(), "tst_graph_state_keys_no_such_folder")
+def _kept(path):
+  """True if the agent keeps a file with this path.  It takes a file
+  in a folder for temporary files ("/scratch/", "/temp", "/TEMP") for
+  an intermediate one and drops it from the files of the cycle."""
+  return graph_nodes._filter_intermediate_files([path]) == [path]
+
+
+# Files that a system has outside every checkout and Python
+SYSTEM_FILES = (
+  "/bin/sh", "/etc/hosts", os.environ.get("COMSPEC"),
+  os.path.join(os.environ.get("SystemRoot") or "C:\\Windows",
+               "System32", "cmd.exe"))
+
+
+def _a_file_here(kept=_kept):
+  """A file that is on this machine and that the agent keeps, or None.
+  This file itself, unless the checkout is below a folder for
+  temporary files; then a file of the Python that runs the test; and
+  if that is below such a folder too, a file of the system."""
+  for path in (__file__, os.__file__, sys.executable) + SYSTEM_FILES:
+    path = os.path.abspath(path) if path else ""
+    if os.path.isfile(path) and kept(path):
+      return path
+  return None
+
+
+# Files of a client that are not on this machine.  The names are
+# fixed: no part of the path of this checkout, of the folder that
+# the test runs in or of its drive or share is in them, so the agent
+# keeps them wherever those are.
+NO_SUCH_FOLDER = os.sep + "tst_graph_state_keys_no_such_folder"
 CLIENT_FILES = [
   os.path.join(NO_SUCH_FOLDER, "data.mtz"),
   os.path.join(NO_SUCH_FOLDER, "model.pdb"),
   os.path.join(NO_SUCH_FOLDER, "seq.fa"),
 ]
 # A file that is on this machine
-FILE_HERE = os.path.abspath(__file__)
+FILE_HERE = _a_file_here()
 
 
 def _state(files, **session_facts):
   """A first-cycle X-ray state with rules-only planning."""
   assert not os.path.exists(NO_SUCH_FOLDER), NO_SUCH_FOLDER
+  # a file that the agent drops as a temporary one tells nothing
+  # (nor does FILE_HERE where it is None: no file here is kept)
+  dropped = [f for f in files if not _kept(f)]
+  assert not dropped, ("the agent drops these files of the test",
+                       dropped)
   return {
     "log_text": "", "available_files": list(files), "user_advice": "",
     "session_resolution": 2.5,
@@ -197,6 +233,50 @@ class _BuilderContexts(object):
 
   def __exit__(self, *args):
     graph_nodes._get_command_builder = self._saved
+
+
+def test_the_files_of_the_test_are_kept():
+  """The agent keeps the files that these tests give it, wherever
+  this checkout is.  It drops a file in a folder for temporary files
+  (a checkout below ".../scratch/" was one: the tests then gave the
+  agent no file at all, and it could only stop).  A state with a
+  file that the agent drops is refused, so that such a test fails
+  and does not pass for the wrong reason."""
+  print("Test: the_files_of_the_test_are_kept")
+  assert os.path.dirname(NO_SUCH_FOLDER) == os.sep, NO_SUCH_FOLDER
+  assert FILE_HERE is not None, (
+    "no file here that the agent keeps", __file__, os.__file__)
+  assert os.path.isfile(FILE_HERE), FILE_HERE
+  # with this checkout and Python below a folder for temporary files
+  # (told here by a rule that drops their three files), a file of
+  # the system
+  ours = [os.path.abspath(f) for f in (
+    __file__, os.__file__, sys.executable) if f]
+  system = [os.path.abspath(f) for f in SYSTEM_FILES
+            if f and os.path.isfile(f)]
+  system = [f for f in system if _kept(f) and f not in ours]
+  other = _a_file_here(lambda path: _kept(path) and path not in ours)
+  # (a machine with none of the system files has nothing to fall
+  # back to: then there is nothing to check here)
+  assert other == (system[0] if system else None), (other, system)
+  sh = os.path.abspath("/bin/sh")
+  if os.path.isfile(sh) and _kept(sh) and sh not in ours:
+    assert sh in system, SYSTEM_FILES
+  for path in CLIENT_FILES + [FILE_HERE]:
+    assert _kept(path), path
+  kept = graph_nodes.perceive(_state(CLIENT_FILES + [FILE_HERE]))
+  assert kept["available_files"] == CLIENT_FILES + [FILE_HERE], (
+    kept["available_files"])
+  for marker in ("scratch", "temp", "TEMP", "TEMP0"):
+    dropped = os.path.join(NO_SUCH_FOLDER, marker, "data.mtz")
+    assert not _kept(dropped), dropped
+    try:
+      _state(CLIENT_FILES + [dropped])
+    except AssertionError as e:
+      assert e.args[0][1] == [dropped], e.args
+    else:
+      raise AssertionError("a state with a dropped file was made")
+  print("  PASSED")
 
 
 def test_files_local_reaches_build():
@@ -512,6 +592,7 @@ def test_undeclared_key_is_dropped():
 
 
 def run_all_tests():
+  test_the_files_of_the_test_are_kept()
   test_undeclared_key_is_dropped()
   test_files_local_reaches_build()
   test_files_local_true_when_files_are_here()
