@@ -6044,7 +6044,7 @@ python tests/run_all_tests.py --pattern "plan"
 | Suite | Tests | What it covers |
 |-------|-------|---------------|
 | tst_plan_schema | 53 | StageDef, StructurePlan serialization |
-| tst_plan_generator | 39 | Template selection, context building |
+| tst_plan_generator | 43 | Template selection, context building, ligand stage |
 | tst_gate_evaluator | 54 | Success/retreat/advance logic |
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |

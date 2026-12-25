@@ -4450,10 +4450,39 @@ this feature is `plan_schema.py`, `gate_evaluator.py`, `ai_agent.py`,
 `graph_nodes.py`, `contract.py`, `api_client.py`, and `run_ai_agent.py` — all to
 BOTH server and Mac.
 
-**Tests**: `tests/tst_reactive_deviation_hold.py` (7, real StructurePlan +
+**The stage after one that has reached its goal.**  The gate sees a
+stage's success one decision late: it runs after the server has chosen the
+next program, and the structure model it reads holds results up to the cycle
+before.  So when a refinement meets the stage's goal and the workflow then
+chooses a program of a later stage (MolProbity, because the workflow's own
+target is reached), the plan is still in the refinement stage when the
+catch-up starts, and the stage it should already be in is one of those the
+walk passes.  The sequence of a live run of "Refine this model and then fit
+the ATP ligand." (xtriage, one refinement to R-free 0.279, MolProbity, no
+`phenix.ligandfit`) loses its ligand stages this way when it is run through
+the plan and the gate.  That this is what happened in that run is not
+established: its log ended "all stages complete", which the walk gives where
+goals cannot be evaluated, and that case is unchanged.
+
+`record_stage_cycle` therefore applies the hold to one more stage: when the
+stage the plan leaves has success criteria and meets them, the walk stops at
+its first step if the stage it enters is un-run and must-run by the rule of
+item 1 (one function, `_unrun_and_must_run`, for both), and holds that
+stage.  The side cycle is not counted, the deviation is recorded from the
+stage left to the stage held, and the next request carries the held stage's
+programs, so the workflow offers its lead program (`plan_to_directives`
+makes `phenix.ligandfit` the `after_program`, which is what the workflow
+engine reads as a request for the ligand fit).  Nothing else is held: not a
+later stage, not any stage when the stage left missed its goal, has no
+goal, or nothing is known about the model.  Those are given up as in §38.
+
+**Tests**: `tests/tst_reactive_deviation_hold.py` (13, real StructurePlan +
 real GateEvaluator: 1st deviation held; 2nd catches up; no hold when lead
 ran / criteria met / variant ran; holds with empty history;
-serialization round-trip incl. missing-field default) and
+serialization round-trip incl. missing-field default; the stage after one
+that reached its goal is held once and only then), the live sequence
+through the real templates, gate and workflow in
+`tests/tst_plan_generator.py`, and
 `tests/tst_plan_lead_program_offer.py` (8, lead surfacing + PERCEIVE
 injection).
 
@@ -8441,6 +8470,28 @@ setting `has_search_model`. PDB files matching ligand hints set
 `len(pdb_files) >= 2` guard was removed. With both fixes, the
 correct template `predict_refine_ligand` is selected for tutorials
 that provide only a ligand PDB + sequence + data.
+
+A ligand file whose name says nothing (`limonene.pdb` beside
+`a2u-globulin.pdb`) is known by its content: when the advice asks for
+a ligand and neither a name nor a CIF file has shown one,
+`_a_model_and_a_ligand_pdb` reads each PDB file (`_pdb_kind`), and a
+ligand beside a model sets `has_ligand_code`.  A model is a file with
+a residue of a polymer (an amino acid or a nucleotide, by
+`iotbx.pdb.common_residue_names_get_class`); a ligand is a small
+molecule by the workflow's own content test
+(`workflow_state._pdb_is_small_molecule`) that has no such residue and
+has a residue that is neither water nor a single element (a water or
+an ion beside the ligand does not matter).  A piece of a model,
+however short, is a model and no ligand, and so is a single amino acid
+or nucleotide given as a ligand.  Waters or ions alone, an empty file,
+a file with a coordinate record that has no coordinates (cut short,
+not numbers, nan or inf) and a file that cannot be read are neither.
+The files are
+read, so this acts where the plan is made from real paths (the
+client); with names alone nothing changes.  Without it a live run of
+"Fit the limonene ligand into the density and then refine the model
+with the ligand." got the plan "Refine existing model", which has no
+ligand stage.
 
 **Program coverage.** 23 PHENIX programs are registered. Notable gaps
 include `ensemble_refinement`, local map sharpening, `map_box`,

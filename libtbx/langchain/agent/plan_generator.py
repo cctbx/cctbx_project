@@ -22,6 +22,7 @@ Entry points:
 from __future__ import absolute_import, division, print_function
 
 import logging
+import math
 import os
 import re
 
@@ -334,6 +335,12 @@ def _build_context(data_characteristics=None,
       elif cif_files:
         # CIF files exist but weren't classified
         # as ligand — trust the advice
+        ctx["has_ligand_code"] = True
+      elif _a_model_and_a_ligand_pdb(files):
+        # The advice asks for a ligand, and the PDB
+        # files hold a model and a ligand by their
+        # content (limonene.pdb beside the model):
+        # the names say nothing, the files do.
         ctx["has_ligand_code"] = True
   # Experiment type from advice
   if ctx["experiment_type"] is None:
@@ -655,6 +662,76 @@ def _is_ligand_cif(basename, has_pdb_model):
   if has_pdb_model:
     return True
   return False
+
+
+# The classes of residue (iotbx.pdb.common_residue_names_get_class) that
+# make a PDB file a model, and those that do not make one a ligand
+# (a ligand file can hold a water or an ion beside the ligand)
+_POLYMER_RESIDUE_CLASSES = frozenset((
+  "common_amino_acid", "modified_amino_acid",
+  "common_rna_dna", "modified_rna_dna"))
+_NOT_LIGAND_RESIDUE_CLASSES = frozenset((
+  "common_water", "common_element"))
+
+
+def _pdb_kind(path):
+  """What a PDB file holds: "model", "ligand" or None (cannot tell).
+
+  A model has a residue of a polymer (an amino acid or a nucleotide,
+  common or modified).  A ligand is a small molecule by the workflow's
+  own test (workflow_state._pdb_is_small_molecule) with no such
+  residue and with a residue that is neither water nor a single
+  element.  A file that cannot be read, one with no coordinate
+  records, one with a coordinate record that has no coordinates (cut
+  short, not numbers, nan or inf), and waters or ions alone are none
+  of the two.  A single amino acid or nucleotide given as a ligand
+  counts as a model: by its content it cannot be told from a piece of
+  one.
+  """
+  try:
+    from iotbx.pdb import common_residue_names_get_class
+  except ImportError:
+    return None
+  try:
+    from libtbx.langchain.agent.workflow_state import (
+      _pdb_is_small_molecule)
+  except ImportError:
+    from agent.workflow_state import _pdb_is_small_molecule
+  ligand_residue = False
+  try:
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+      for line in f:
+        if line[:6] not in ("ATOM  ", "HETATM"):
+          continue
+        try:  # x, y and z, columns 31 to 54: three finite numbers
+          for start in (30, 38, 46):
+            if not math.isfinite(float(line[start:start + 8])):
+              return None
+        except ValueError:
+          return None
+        cls = common_residue_names_get_class(line[17:20].strip())
+        if cls in _POLYMER_RESIDUE_CLASSES:
+          return "model"
+        if cls not in _NOT_LIGAND_RESIDUE_CLASSES:
+          ligand_residue = True
+  except Exception:
+    return None
+  if not ligand_residue:
+    return None
+  return "ligand" if _pdb_is_small_molecule(path) else None
+
+
+def _a_model_and_a_ligand_pdb(files):
+  """True if the PDB files hold a model and a ligand, by their content
+  (_pdb_kind).  Where the files cannot be read (the names alone are
+  known) the answer is False, as before.  A ligand with no model is
+  not enough: there is nothing to fit it to.
+  """
+  kinds = set()
+  for f in files or []:
+    if os.path.splitext(f)[1].lower() in (".pdb", ".ent"):
+      kinds.add(_pdb_kind(f))
+  return "model" in kinds and "ligand" in kinds
 
 
 def _mentions_ligand(text):
