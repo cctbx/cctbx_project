@@ -135,6 +135,47 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
     }
   };
 
+  template <typename ElementType>
+  struct element_from_python
+  {
+    static bool
+    convertible(PyObject* obj_ptr)
+    {
+      return boost::python::extract<ElementType>(obj_ptr).check();
+    }
+
+    // The extracted value may be a reference into elem_proxy.
+    template <typename ConversionPolicy, typename ContainerType>
+    static void
+    set_value(ContainerType& result, std::size_t i, PyObject* obj_ptr)
+    {
+      boost::python::extract<ElementType> elem_proxy(obj_ptr);
+      ConversionPolicy::set_value(result, i, elem_proxy());
+    }
+  };
+
+  // A Python float is read directly, as the builtin converter reads it.
+  template <>
+  struct element_from_python<double>
+  {
+    static bool
+    convertible(PyObject* obj_ptr)
+    {
+      return PyFloat_CheckExact(obj_ptr)
+          || boost::python::extract<double>(obj_ptr).check();
+    }
+
+    template <typename ConversionPolicy, typename ContainerType>
+    static void
+    set_value(ContainerType& result, std::size_t i, PyObject* obj_ptr)
+    {
+      ConversionPolicy::set_value(result, i,
+        PyFloat_CheckExact(obj_ptr)
+          ? PyFloat_AS_DOUBLE(obj_ptr)
+          : boost::python::extract<double>(obj_ptr)());
+    }
+  };
+
   template <typename ContainerType, typename ConversionPolicy>
   struct from_python_sequence
   {
@@ -150,6 +191,18 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
 
     static void* convertible(PyObject* obj_ptr)
     {
+      static PyObject* len_name = PyUnicode_InternFromString("__len__");
+      static PyObject* getitem_name =
+        PyUnicode_InternFromString("__getitem__");
+      if (is_list_or_tuple(obj_ptr)) {
+        if (ConversionPolicy::check_convertibility_per_element()) {
+          if (!ConversionPolicy::check_size(
+            boost::type<ContainerType>(),
+            PySequence_Fast_GET_SIZE(obj_ptr))) return 0;
+          if (!all_items_convertible(obj_ptr)) return 0;
+        }
+        return obj_ptr;
+      }
       if (!(   PyList_Check(obj_ptr)
             || PyTuple_Check(obj_ptr)
             || PyIter_Check(obj_ptr)
@@ -175,8 +228,8 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
                          obj_ptr->ob_type->ob_type->tp_name,
                          "Boost.Python.class") != 0)
 #endif
-                && PyObject_HasAttrString(obj_ptr, "__len__")
-                && PyObject_HasAttrString(obj_ptr, "__getitem__")))) return 0;
+                && PyObject_HasAttr(obj_ptr, len_name)
+                && PyObject_HasAttr(obj_ptr, getitem_name)))) return 0;
       boost::python::handle<> obj_iter(
         boost::python::allow_null(PyObject_GetIter(obj_ptr)));
       if (!obj_iter.get()) { // must be convertible to an iterator
@@ -197,6 +250,26 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
         if (!is_range) assert(i == obj_size);
       }
       return obj_ptr;
+    }
+
+    // Exactly a list or a tuple, whose items are read without an iterator.
+    static bool
+    is_list_or_tuple(PyObject* obj_ptr)
+    {
+      return PyList_CheckExact(obj_ptr) || PyTuple_CheckExact(obj_ptr);
+    }
+
+    // The size is read again for each item, as a list iterator does.
+    static bool
+    all_items_convertible(PyObject* obj_ptr)
+    {
+      for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(obj_ptr); i++) {
+        boost::python::handle<> item(
+          boost::python::borrowed(PySequence_Fast_GET_ITEM(obj_ptr, i)));
+        if (!element_from_python<container_element_type>::convertible(
+          item.get())) return false;
+      }
+      return true;
     }
 
     // This loop factored out by Achim Domma to avoid Visual C++
@@ -228,7 +301,6 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
       PyObject* obj_ptr,
       boost::python::converter::rvalue_from_python_stage1_data* data)
     {
-      boost::python::handle<> obj_iter(PyObject_GetIter(obj_ptr));
       void* storage = (
         (boost::python::converter::rvalue_from_python_storage<ContainerType>*)
           data)->storage.bytes;
@@ -236,6 +308,17 @@ namespace scitbx { namespace boost_python { namespace container_conversions {
       data->convertible = storage;
       ContainerType& result = *((ContainerType*)storage);
       std::size_t i=0;
+      if (is_list_or_tuple(obj_ptr)) {
+        for (; i < std::size_t(PySequence_Fast_GET_SIZE(obj_ptr)); i++) {
+          boost::python::handle<> item(
+            boost::python::borrowed(PySequence_Fast_GET_ITEM(obj_ptr, i)));
+          element_from_python<container_element_type>
+            ::template set_value<ConversionPolicy>(result, i, item.get());
+        }
+        ConversionPolicy::assert_size(boost::type<ContainerType>(), i);
+        return;
+      }
+      boost::python::handle<> obj_iter(PyObject_GetIter(obj_ptr));
       for(;;i++) {
         boost::python::handle<> py_elem_hdl(
           boost::python::allow_null(PyIter_Next(obj_iter.get())));
