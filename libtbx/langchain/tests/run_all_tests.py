@@ -2607,6 +2607,8 @@ def main():
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
+            ("Refine geometry from the log",
+             "tst_refine_geometry_from_log"),
             ("Graph state keys",
              "tst_graph_state_keys"),
             ("Builder context",

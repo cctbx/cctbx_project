@@ -446,6 +446,9 @@ def _validate_programs(data):
     # Valid fields for log_parsing
     valid_log_parsing_fields = {
         'pattern', 'type', 'group', 'default', 'fallback_pattern', 'extract',
+        # yaml_loader.extract_metric_from_log: true = the entry's own
+        # pattern alone where it matches
+        'own_pattern_only',
         # Display/formatting fields used by summary_display.py
         'display_name', 'summary_format',
         # No-match handling fields used by metric_patterns.py

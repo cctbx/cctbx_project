@@ -612,6 +612,7 @@ def extract_metric_from_log(log_text, metric_name, program_name=None):
     patterns = []
     extract_method = "first"  # or "last"
     value_type = "float"
+    own_pattern_only = False
 
     # Get program-specific patterns first
     if program_name:
@@ -622,18 +623,30 @@ def extract_metric_from_log(log_text, metric_name, program_name=None):
                 patterns.append(pattern_def.get("pattern", ""))
                 extract_method = pattern_def.get("extract", "first")
                 value_type = pattern_def.get("type", "float")
+                own_pattern_only = (
+                    pattern_def.get("own_pattern_only") is True)
             else:
                 patterns.append(pattern_def)
 
     # Add global metric patterns
+    n_program_patterns = len(patterns)
     patterns.extend(get_metric_patterns(metric_name))
 
-    # Try each pattern
+    # Try each pattern.  The matches are pooled in the order of the
+    # patterns, the program's own first (so with extract "last" the
+    # last match of the last pattern that matches is taken, whatever
+    # the places in the log).  An entry of programs.yaml with
+    # own_pattern_only: true is read by its own pattern alone where
+    # that matches; the global patterns are then for a log it does not
+    # match.
     all_matches = []
-    for pattern in patterns:
+    for i, pattern in enumerate(patterns):
         if not pattern:
             continue
         matches = re.findall(pattern, log_text, re.IGNORECASE)
+        if matches and own_pattern_only and i < n_program_patterns:
+            all_matches = list(matches)
+            break
         all_matches.extend(matches)
 
     if not all_matches:
