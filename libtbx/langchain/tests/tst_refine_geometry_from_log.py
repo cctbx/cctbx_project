@@ -304,25 +304,32 @@ def test_refine_other_values_are_read_as_before():
   print("  test_refine_other_values_are_read_as_before PASSED")
 
 
-def test_second_reader_program_pattern_decides():
-  """yaml_loader.extract_metric_from_log with made-up patterns: where
-  the program's own pattern matches, its matches alone are used; where
-  it does not, the general patterns are pooled as before."""
+def _made_up_patterns(text, extract, own_only, program="phenix.x",
+                      own_pattern=r"X=(\d+)", entry=None, metric="m"):
+  """yaml_loader.extract_metric_from_log with made-up patterns: X for
+  the program (or the entry given), A and B for the metric in
+  general."""
   from knowledge import yaml_loader
   saved = (yaml_loader.get_program_log_patterns,
            yaml_loader.get_metric_patterns)
+  if entry is None:
+    entry = {"pattern": own_pattern, "extract": extract, "type": "float"}
+    if own_only is not None:
+      entry["own_pattern_only"] = own_only
+  yaml_loader.get_program_log_patterns = lambda name: {"m": entry}
+  yaml_loader.get_metric_patterns = lambda name: [
+    r"A=(\d+)", r"B=(\d+)"]
+  try:
+    return yaml_loader.extract_metric_from_log(text, metric, program)
+  finally:
+    (yaml_loader.get_program_log_patterns,
+     yaml_loader.get_metric_patterns) = saved
 
-  def read(text, extract, program="phenix.x"):
-    yaml_loader.get_program_log_patterns = lambda name: {
-      "m": {"pattern": r"X=(\d+)", "extract": extract, "type": "float"}}
-    yaml_loader.get_metric_patterns = lambda name: [
-      r"A=(\d+)", r"B=(\d+)"]
-    try:
-      return yaml_loader.extract_metric_from_log(text, "m", program)
-    finally:
-      (yaml_loader.get_program_log_patterns,
-       yaml_loader.get_metric_patterns) = saved
 
+def test_second_reader_program_pattern_decides():
+  """An entry with own_pattern_only: true: where the program's own
+  pattern matches, its matches alone are used; where it does not, the
+  general patterns are pooled."""
   for text, first, last in (
       # the program's pattern matches: its first or last match
       ("X=5\nA=1\nB=2\n", 5.0, 5.0),
@@ -333,11 +340,85 @@ def test_second_reader_program_pattern_decides():
       ("B=2\nA=1\nA=3\n", 1.0, 2.0),
       ("B=2\n", 2.0, 2.0),
       ("nothing\n", None, None)):
-    assert read(text, "first") == first, (text, "first")
-    assert read(text, "last") == last, (text, "last")
+    assert _made_up_patterns(text, "first", True) == first, (text, "first")
+    assert _made_up_patterns(text, "last", True) == last, (text, "last")
   # no program named: the general patterns only
-  assert read("X=5\nA=1\nB=2\n", "last", program=None) == 1.0
+  assert _made_up_patterns("X=5\nA=1\nB=2\n", "last", True,
+                        program=None) == 1.0
+  # an entry whose own pattern is empty: the general patterns, pooled
+  for text, first, last in (("X=5\nA=7\n", 7.0, 7.0),
+                            ("A=1\nB=2\nA=3\n", 1.0, 2.0),
+                            ("X=5\n", None, None)):
+    assert _made_up_patterns(text, "first", True, own_pattern="") == first
+    assert _made_up_patterns(text, "last", True, own_pattern="") == last
+  # the program has no entry for the metric: the general patterns
+  assert _made_up_patterns("X=5\nA=1\nB=2\n", "first", True,
+                        metric="other") == 1.0
   print("  test_second_reader_program_pattern_decides PASSED")
+
+
+def test_second_reader_pools_for_every_other_entry():
+  """Every entry without own_pattern_only: true is read as before the
+  geometry fix: the matches of the program's pattern and of the
+  general patterns are pooled in the order of the patterns."""
+  for own_only in (None, False, "true", 1, "yes"):
+    for text, first, last in (
+        ("X=5\nA=1\nB=2\n", 5.0, 2.0),
+        ("A=1\nX=5\nX=6\nB=2\n", 5.0, 2.0),
+        ("B=2\nA=1\nX=5\n", 5.0, 2.0),
+        ("X=5\nA=1\n", 5.0, 1.0),
+        ("X=5\n", 5.0, 5.0),
+        ("A=1\nB=2\n", 1.0, 2.0),
+        ("nothing\n", None, None)):
+      assert _made_up_patterns(text, "first", own_only) == first, (
+        text, "first", own_only)
+      assert _made_up_patterns(text, "last", own_only) == last, (
+        text, "last", own_only)
+  # an entry that is a pattern alone (no settings): pooled, the first
+  for text, value in (("X=5\nA=1\nB=2\n", 5.0), ("A=1\nX=5\n", 5.0),
+                      ("B=2\nA=1\n", 1.0), ("nothing\n", None)):
+    assert _made_up_patterns(text, None, None,
+                             entry=r"X=(\d+)") == value, text
+  # the entries of programs.yaml that have it: the two of phenix.refine
+  from knowledge.yaml_loader import (
+    extract_metric_from_log, get_program_log_patterns, load_programs)
+  have = sorted(
+    (program, metric) for program in load_programs()
+    for metric, entry in (get_program_log_patterns(program) or {}).items()
+    if isinstance(entry, dict) and "own_pattern_only" in entry)
+  assert have == [("phenix.refine", "angles_rmsd"),
+                  ("phenix.refine", "bonds_rmsd")], have
+  for metric in ("angles_rmsd", "bonds_rmsd"):
+    assert get_program_log_patterns("phenix.refine")[metric][
+      "own_pattern_only"] is True
+  # the checker of the YAML files knows the field
+  from agent import yaml_tools
+  data, _ = yaml_tools.load_yaml_file(os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "knowledge", "programs.yaml"))
+  unknown = [issue for issue in yaml_tools._validate_programs(data)
+             if "unknown field" in str(issue) and "Log parsing" in
+             str(issue)]
+  assert unknown == [], unknown
+  # AutoBuild's R-free: its own pattern reads "R-free = ", a general one
+  # "RFREE"; the value of the general pattern is taken last, as before
+  for log_text in ("Initial R-free = 0.4521\nFinal RFREE 0.2390\n",
+                   "Initial R-free = 0.4521\nFinal R-free = 0.2390\n"):
+    assert extract_metric_from_log(
+      log_text, "r_free", "phenix.autobuild") == 0.2390, log_text
+  # ... and the geometry of phenix.refine is still the last table row
+  log_text = (
+    "Unresolved non-hydrogen bonds: 25\n"
+    "Unresolved non-hydrogen angles: 33\n"
+    "Bond RMSD: 0.0200\nAngle RMSD: 2.5\n"
+    "  stage r-work r-free bonds angles b_min b_max b_ave n_water shift\n"
+    "  1_adp: 0.4204 0.4018 0.007  1.100   8.4  43.8  16.6   7\n"
+    "    end: 0.4107 0.4143 0.005  0.926   9.0  40.1  15.6   7\n")
+  assert extract_metric_from_log(
+    log_text, "bonds_rmsd", "phenix.refine") == 0.005
+  assert extract_metric_from_log(
+    log_text, "angles_rmsd", "phenix.refine") == 0.926
+  print("  test_second_reader_pools_for_every_other_entry PASSED")
 
 
 def test_geometry_patterns_of_metrics_yaml():

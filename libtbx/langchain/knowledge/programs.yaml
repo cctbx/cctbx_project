@@ -1721,12 +1721,18 @@ phenix.refine:
     bonds_rmsd:
       pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
       extract: last
+      # (yaml_loader.extract_metric_from_log: this pattern alone where
+      # it matches, not pooled with the patterns of metrics.yaml)
+      own_pattern_only: true
       type: float
       display_name: "Bonds RMSD"
       summary_format: "{value:.4f}"
     angles_rmsd:
       pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
       extract: last
+      # (yaml_loader.extract_metric_from_log: this pattern alone where
+      # it matches, not pooled with the patterns of metrics.yaml)
+      own_pattern_only: true
       type: float
       display_name: "Angles RMSD"
       summary_format: "{value:.3f}"
