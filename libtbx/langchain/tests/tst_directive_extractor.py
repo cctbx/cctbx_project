@@ -194,6 +194,57 @@ def test_merge_addition():
     assert_equal(result["program_settings"]["phenix.autosol"]["resolution"], 3.0)
 
 
+def test_merge_program_lists_keep_their_order():
+    """Merged program lists: the base's programs, then the new ones.
+
+    The two lists went through a set, so the order of the result followed
+    Python's hash seed, which differs from one process to the next.  The
+    order is used: the workflow engine offers the preferred programs
+    first, in the order of the list.
+    """
+    programs = [
+        "phenix.autobuild", "phenix.refine", "phenix.ligandfit",
+        "phenix.molprobity", "phenix.phaser", "phenix.autosol",
+        "phenix.xtriage", "phenix.real_space_refine"]
+    for key in ("prefer_programs", "skip_programs"):
+        for i in range(len(programs)):
+            order = programs[i:] + programs[:i]
+            # the two lists share order[2]
+            base = {"workflow_preferences": {key: order[:3]}}
+            new = {"workflow_preferences": {key: order[2:]}}
+            result = merge_directives(base, new)
+            assert_equal(result["workflow_preferences"][key], order)
+            # the lists given are not changed
+            assert_equal(base["workflow_preferences"][key], order[:3])
+            assert_equal(new["workflow_preferences"][key], order[2:])
+            # only the override has the list: its order
+            result = merge_directives(
+                {"workflow_preferences": {"start_with_program": "x"}},
+                {"workflow_preferences": {key: order}})
+            assert_equal(result["workflow_preferences"][key], order)
+            # only the base has the list: its order (as before)
+            result = merge_directives(
+                {"workflow_preferences": {key: order}},
+                {"workflow_preferences": {"start_with_program": "x"}})
+            assert_equal(result["workflow_preferences"][key], order)
+        # a program named more than once is kept once, at its first place
+        result = merge_directives(
+            {"workflow_preferences": {key: ["b", "a", "b"]}},
+            {"workflow_preferences": {key: ["c", "a", "d", "c"]}})
+        assert_equal(result["workflow_preferences"][key],
+                     ["b", "a", "c", "d"])
+    # the other keys of workflow_preferences: the override's value
+    result = merge_directives(
+        {"workflow_preferences": {
+            "prefer_programs": ["a"], "start_with_program": "x",
+            "skip_validation": False}},
+        {"workflow_preferences": {
+            "prefer_programs": ["b"], "start_with_program": "y"}})
+    assert_equal(result["workflow_preferences"], {
+        "prefer_programs": ["a", "b"], "start_with_program": "y",
+        "skip_validation": False})
+
+
 def test_merge_deep():
     """Deep merging should preserve nested values."""
     base = {"program_settings": {"phenix.refine": {"resolution": 2.5, "cycles": 5}}}

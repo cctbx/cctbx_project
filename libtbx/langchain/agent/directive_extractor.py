@@ -3999,9 +3999,14 @@ def merge_directives(base, override):
         merged_wf = dict(base_wf)
         for key, value in over_wf.items():
             if key in ("skip_programs", "prefer_programs"):
-                # Extend lists
+                # Extend lists: the base's programs in their order,
+                # then the override's that are not there yet, each
+                # program once.  (A set was used here; its order
+                # follows Python's hash seed, and the order of
+                # prefer_programs is the order the programs are
+                # offered in.)
                 existing = merged_wf.get(key, [])
-                merged_wf[key] = list(set(existing + value))
+                merged_wf[key] = list(dict.fromkeys(existing + value))
             else:
                 merged_wf[key] = value
         merged["workflow_preferences"] = merged_wf

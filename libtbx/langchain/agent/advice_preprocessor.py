@@ -130,12 +130,46 @@ DEFAULT_README_PATTERNS = [
 ]
 
 
+def readme_candidate_names(patterns):
+    """
+    The file names to try for a list of README names, in the order tried.
+
+    Each name of the list in turn: as written, then in lower case, in
+    upper case and in title case ("Readme.txt").  A name is tried once.
+
+    The order is that of the list and is the same in every process.  The
+    names used to be collected in a set, whose order follows Python's
+    hash seed, so which of two files in one directory was read differed
+    from run to run.
+
+    Args:
+        patterns: List of filenames to look for
+
+    Returns:
+        list of str
+    """
+    names = []
+    seen = set()
+    for pattern in patterns:
+        for name in (pattern, pattern.lower(), pattern.upper(),
+                     pattern.title()):
+            if name not in seen:
+                seen.add(name)
+                names.append(name)
+    return names
+
+
 def find_readme_file(directory, patterns=None):
     """
     Find a README file in the specified directory.
 
     Searches for common README file patterns in the given directory.
     Search is case-insensitive on case-insensitive filesystems.
+
+    The names are tried in the order of the list (see
+    readme_candidate_names), and the first that exists is returned: with
+    README.txt and notes.txt both in the directory, the default list
+    gives README.txt in every process.
 
     Args:
         directory: Path to search (top-level only, not recursive)
@@ -155,18 +189,8 @@ def find_readme_file(directory, patterns=None):
     if patterns is None:
         patterns = DEFAULT_README_PATTERNS
 
-    # Build list of patterns to check (include case variations)
-    all_patterns = set()
-    for pattern in patterns:
-        all_patterns.add(pattern)
-        all_patterns.add(pattern.lower())
-        all_patterns.add(pattern.upper())
-        # Title case for patterns like "Readme.txt"
-        all_patterns.add(pattern.title())
-
-    # Check each pattern
-    for pattern in all_patterns:
-        path = os.path.join(directory, pattern)
+    for name in readme_candidate_names(patterns):
+        path = os.path.join(directory, name)
         if os.path.isfile(path):
             return path
 

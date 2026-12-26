@@ -7783,6 +7783,12 @@ Searches for these files (case-insensitive):
 - `README`, `README.txt`, `README.dat`, `README.md`
 - `notes.txt`, `NOTES.txt`
 
+The names are tried in the order of the list (`readme_file_patterns`, or the
+default list), each as written and then in lower, upper and title case, and
+the first file found is the one read. With `README.txt` and `notes.txt` in one
+folder, `README.txt` is read, in every run (`readme_candidate_names()`).
+An empty list means that no README is looked for.
+
 Files are truncated at `max_readme_chars` (default: 5000).
 
 ### LLM Preprocessing

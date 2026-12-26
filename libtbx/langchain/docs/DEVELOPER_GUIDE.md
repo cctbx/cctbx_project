@@ -273,6 +273,10 @@ each experiment type (X-ray and cryo-EM).
      (e.g., "has: model" when no model exists)
    - Apply user directives: `skip_programs` removes
      programs, `prefer_programs` reorders them
+     (the preferred programs come first, in the order
+     of the list; when two sets of directives are merged,
+     `merge_directives` keeps the first set's programs in
+     their order and adds the second set's new ones)
    - Apply plan directives (Expert mode):
      `prefer_programs` from the current plan stage
 
@@ -2830,7 +2834,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 90 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_run_outcome_words.py` | 10 | A history entry whose result has, as its status, a word for a run that did not complete (`TIMEOUT`, `CANCELLED`, `KILLED`, `ABORTED`, `SKIPPED`, `ERROR`, or the client's `IGNORED` for a command that failed on its input: the first word, alone on its line or with a colon) is a failed run (`_is_failed_result`): not counted as a refinement, not among the programs that worked, no stop after it is met, no done flag; results of runs that worked, in any older form, as before; the server reads the entry the client sends as the client does; an `IGNORED` entry is no placement check and its text is not read for placement evidence (and it does not put the client's R-free facts aside: because of that entry the next refinement of a file with flags asks for no new ones); a failed refinement is none where a validation must follow a refinement |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
@@ -2866,7 +2870,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_session_directives.py` | 12 | Session-level directive handling |
 | `tst_state_serialization.py` | 12 | State packaging/unpackaging |
 | `tst_summary_display.py` | 12 | Summary formatting |
-| `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
+| `tst_advice_preprocessing.py` | 12 | README discovery (the first name of the list that exists), advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |

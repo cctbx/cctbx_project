@@ -179,6 +179,99 @@ def test_find_readme_file():
 
 
 # =============================================================================
+# TEST: the order of the README search
+# =============================================================================
+
+def _write_file(directory, name, text):
+    path = os.path.join(directory, name)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return path
+
+
+def test_readme_search_follows_the_list():
+    """The first name of the list that exists is the file read.
+
+    The search went over a set, so with README.txt and notes.txt in one
+    folder the file read depended on Python's hash seed, which differs
+    from one process to the next.
+    """
+    print("Test: readme_search_follows_the_list")
+    import io
+
+    # 1. Any list: its first name that exists, whatever the order
+    temp_dir = tempfile.mkdtemp()
+    try:
+        names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"]
+        for name in names:
+            _write_file(temp_dir, name, "content of " + name)
+        for i in range(len(names)):
+            order = names[i:] + names[:i]
+            found = find_readme_file(temp_dir, patterns=order)
+            assert found == os.path.join(temp_dir, order[0]), (order, found)
+        found = find_readme_file(
+            temp_dir, patterns=["z.txt", "d.txt", "a.txt"])
+        assert found == os.path.join(temp_dir, "d.txt"), found
+        # An empty list is "do not look" (the client passes one when the
+        # user gave advice), not "use the default list"
+        _write_file(temp_dir, "README", "a readme")
+        assert find_readme_file(temp_dir, patterns=[]) is None
+        result = gather_raw_advice(
+            project_advice="refine", input_directory=temp_dir,
+            readme_patterns=[], out=io.StringIO())
+        assert result["readme_path"] is None, result
+        assert result["sources"] == ["user"], result
+    finally:
+        shutil.rmtree(temp_dir)
+
+    # 2. The default list, and the list the client's parameter gives:
+    #    a README before the notes
+    client_list = [
+        "README", "README.txt", "README.dat", "README.md", "notes.txt"]
+    for patterns in (None, client_list):
+        temp_dir = tempfile.mkdtemp()
+        try:
+            notes = _write_file(temp_dir, "notes.txt", "use the notes")
+            assert find_readme_file(temp_dir, patterns) == notes, patterns
+            readme = _write_file(temp_dir, "README.txt", "use the readme")
+            found = find_readme_file(temp_dir, patterns)
+            assert found == readme, (patterns, found)
+            # through the entry point the client calls
+            result = gather_raw_advice(
+                input_directory=temp_dir, readme_patterns=patterns,
+                out=io.StringIO())
+            assert result["readme_path"] == readme, result
+            assert "use the readme" in result["raw_advice"], result
+            assert "use the notes" not in result["raw_advice"], result
+            assert result["sources"] == ["readme"], result
+        finally:
+            shutil.rmtree(temp_dir)
+
+    # 3. The forms of each name, in the order tried; a name is tried once
+    try:
+        from libtbx.langchain.agent.advice_preprocessor import (
+            readme_candidate_names, DEFAULT_README_PATTERNS)
+    except ImportError:
+        from agent.advice_preprocessor import (
+            readme_candidate_names, DEFAULT_README_PATTERNS)
+    tried = readme_candidate_names(["Notes.txt", "README", "Notes.txt"])
+    assert tried == [
+        "Notes.txt", "notes.txt", "NOTES.TXT", "Notes.Txt",
+        "README", "readme", "Readme"], tried
+    assert readme_candidate_names([]) == []
+    # every name tried before is still tried
+    tried = readme_candidate_names(DEFAULT_README_PATTERNS)
+    before = set()
+    for name in DEFAULT_README_PATTERNS:
+        before.update([name, name.lower(), name.upper(), name.title()])
+    assert set(tried) == before, set(tried) ^ before
+    assert len(tried) == len(before), tried
+    assert tried[0] == DEFAULT_README_PATTERNS[0], tried
+
+    print("  PASSED")
+
+
+# =============================================================================
 # TEST: read_readme_file
 # =============================================================================
 
