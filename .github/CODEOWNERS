@@ -134,7 +134,6 @@
 /mmtbx/pdbtools.py                              @pafonine
 /mmtbx/real_space_correlation.py                @pafonine
 /mmtbx/resolve_resources.py                     @pafonine
-/mmtbx/run_tests.py                             @pafonine
 # mmtbx/building
 /mmtbx/building/alt_conf_search.py              @pafonine
 /mmtbx/building/split_into_conformers.py        @pafonine

@@ -4,6 +4,9 @@ from mmtbx import hydrogens
 from mmtbx import monomer_library
 import mmtbx.restraints
 from cctbx.array_family import flex
+from cctbx import geometry_restraints
+from scitbx import matrix
+import math
 import time
 from libtbx.utils import null_out
 
@@ -1577,6 +1580,85 @@ def exercise_04():
     assert (set(hd_sel_1) == set(hd_sel_2))
 
 
+def exercise_05():
+  """
+  The search for rotatable H from the bonds of a residue is done once per
+  kind of residue: a second call gives the same answer without it, also
+  after the atoms have moved.
+  """
+  import scitbx.graph.tardy_tree
+  mon_lib_srv = monomer_library.server.server()
+  ener_lib = monomer_library.server.ener_lib()
+  construct = scitbx.graph.tardy_tree.construct
+  def processed(pdb_str):
+    ppf = monomer_library.pdb_interpretation.process(
+      mon_lib_srv    = mon_lib_srv,
+      ener_lib       = ener_lib,
+      raw_records    = flex.std_string(pdb_str.splitlines()),
+      force_symmetry = True)
+    restraints_manager = mmtbx.restraints.manager(
+      geometry = ppf.geometry_restraints_manager(show_energies = False),
+      normalization = False)
+    return restraints_manager, ppf.all_chain_proxies.pdb_hierarchy
+  n_searches = [0]
+  class counted(construct):
+    def __init__(self, *args, **kwargs):
+      n_searches[0] += 1
+      construct.__init__(self, *args, **kwargs)
+  for l in [loop[9], loop[10], loop[12]]:
+    restraints_manager, ph = processed(l[0])
+    hydrogens._rotatable_general_cache.clear()
+    counts = []
+    scitbx.graph.tardy_tree.construct = counted
+    try:
+      for shift in [(0,0,0), (1,2,3), (0,0,0)]:
+        n_searches[0] = 0
+        ph.atoms().set_xyz(ph.atoms().extract_xyz() + shift)
+        sel = hydrogens.rotatable(pdb_hierarchy=ph, mon_lib_srv=mon_lib_srv,
+          restraints_manager = restraints_manager, log=None,
+          use_shortcut=False)
+        assert sel == l[2], "%s != %s" % (sel, l[2])
+        counts.append(n_searches[0])
+    finally:
+      scitbx.graph.tardy_tree.construct = construct
+    # what is left is not from the bonds: tables for amino acids
+    assert counts[1] < counts[0]/5 and counts[2] == counts[1], counts
+  # An H on the line of the bond next to it is not rotatable, which follows
+  # the coordinates: such a residue does not set the answer for others of
+  # its kind, and does not take theirs. Methanol, HO in line with C-O, or
+  # 4.5 degrees off it as seen from C, which is where the angle is measured
+  # (the tardy tree takes less than 5 degrees there as in line). Another
+  # bond (HO-H1 here) is another kind of residue.
+  l = loop[6]
+  results = []
+  for off_line, extra_bond in [(0, False), (None, False), (4.5, False),
+                               (None, True), (None, False)]:
+    restraints_manager, ph = processed(l[0])
+    atoms = ph.atoms()
+    names = [a.name.strip() for a in atoms]
+    i_o, i_c, i_ho = names.index("O"), names.index("C"), names.index("HO")
+    if(off_line is not None):
+      o, c = matrix.col(atoms[i_o].xyz), matrix.col(atoms[i_c].xyz)
+      d = (o-c).normalize()
+      a = math.radians(off_line)
+      atoms[i_ho].set_xyz(c +
+        (d*math.cos(a) + d.ortho().normalize()*math.sin(a))*(abs(o-c)+0.9))
+    if(extra_bond):
+      restraints_manager.geometry.add_new_bond_restraints_in_place(
+        proxies = [geometry_restraints.bond_simple_proxy(
+          i_seqs = (i_ho, names.index("H1")), distance_ideal = 2.3,
+          weight = 1)],
+        sites_cart = atoms.extract_xyz())
+    if(len(results) == 0): hydrogens._rotatable_general_cache.clear()
+    results.append(hydrogens.rotatable(pdb_hierarchy=ph,
+      mon_lib_srv=mon_lib_srv, restraints_manager = restraints_manager,
+      log=None, use_shortcut=False))
+  assert results[1] == l[2] and results[4] == l[2]
+  assert results[0] == results[2] and results[0] != l[2]
+  assert hydrogens.count_rotatable(results[0]) == 3
+  assert hydrogens.count_rotatable(results[1]) == 4
+  assert results[3] != l[2]
+
 if (__name__ == "__main__"):
   t0 = time.time()
   exercise_00()
@@ -1584,5 +1666,6 @@ if (__name__ == "__main__"):
   exercise_02()
   exercise_03()
   exercise_04()
+  exercise_05()
   print("Total time: %-8.4f"%(time.time()-t0))
   print("OK")

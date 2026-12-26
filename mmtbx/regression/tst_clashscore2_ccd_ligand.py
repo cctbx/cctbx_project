@@ -147,6 +147,12 @@ def check(keep_hydrogens):
   # probe2's model has the bonds of placement's dictionary
   bonds = ligand_bonds(cs.processed_model)
   assert bonds == expected, (sorted(map(sorted, bonds ^ expected)))
+  # a ligand that has its restraints from the CCD is not reported as one
+  # without restraints
+  assert cs.residues_without_restraints == {}, cs.residues_without_restraints
+  out = StringIO()
+  cs.show_summary(out=out)
+  assert 'without restraints' not in out.getvalue(), out.getvalue()
   # the model handed on has no generated dictionary
   assert not [name for name, _ in
     cs.hydrogenated_model.get_restraint_objects() or []

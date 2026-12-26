@@ -13,7 +13,6 @@
 #include <mmtbx/scaling/twinning.h>
 #include <scitbx/math/quadrature.h>
 #include <scitbx/math/bessel.h>
-#include <scitbx/line_search/more_thuente_1994.h>
 #include <mmtbx/error.h>
 
 
@@ -80,7 +79,7 @@ namespace mmtbx { namespace scaling { namespace outlier{
           mean_fo_.push_back( compute_mean_( ii ) );
           std_fo_.push_back( compute_sigma_( ii )  );
           // get the stuff please
-          newton_search(ii, 1.50,  1e-5, 500);
+          mode_search(ii, 500);
         }
       }
 
@@ -167,86 +166,57 @@ namespace mmtbx { namespace scaling { namespace outlier{
 
 
   protected:
-      void newton_search(int ii,
-                         FloatType start_fraction,
-                         FloatType eps,
-                         int max_iter)
+      void mode_search(int ii, int max_iter)
       {
-        // do a proper more-thuente line search
-        FloatType eps_step=std_fo_[ii]/100.0, eps_delta=1e-9;
-        scitbx::line_search::more_thuente_1994<FloatType>
-          line_search_object;
-        line_search_object.gtol=0.15;
-        scitbx::af::shared<FloatType> xx, fp, sd;
-        xx.push_back(0);
-        scitbx::af::ref<FloatType> x = xx.ref();
-        fp.push_back(0);
-        sd.push_back(0);
-
-        FloatType f, fpp, step_length, f_bar, f_bar_last=-10, delta;
-        bool converged=false;
-        int code;
-
-        f_bar = mean_fo_[ii];
-        int count=0;
-        while (!converged){
-          // restart the line search
-          x[0]       =  f_bar;
-          f_bar_last =  f_bar;
-          f          = -calc_log_likelihood(x[0],ii);
-          fp[0]      = -fst_der(x[0],ii);
-          sd[0]      = -fp[0];
-          fpp        = -snd_der(x[0],ii);
-          //std::cout << "-------------" << std::endl;
-          ///std::cout << count << " " << x[0] << " " << f << " " << f_calc_[ii]
-          //        << " " << alpha_[ii] << " " << beta_[ii] << std::endl;
-          //std::cout << fp[0] << std::endl;
-          if  ( std::fabs(fp[0]) <= eps ){
-            converged=true;
+        // Maximum of the log-likelihood over f_obs >= 0: the root of its
+        // first derivative, found in a bracket [lo, hi] (derivative
+        // positive at lo, negative at hi) by regula falsi (Illinois
+        // variant) with bisection as a safeguard. f_calc is an amplitude:
+        // not negative.
+        FloatType a = alpha_[ii]*f_calc_[ii];
+        FloatType f_bar = mean_fo_[ii];
+        bool at_zero = !(f_bar > 0);
+        // centric: the derivative is not positive anywhere
+        if (centric_[ii] && a*a <= epsilon_[ii]*beta_[ii]) at_zero = true;
+        if (at_zero) {
+          f_bar = 0;
+        }
+        else {
+          FloatType g = fst_der(f_bar, ii);
+          FloatType lo = f_bar, hi = f_bar, g_lo = g, g_hi = g;
+          int n = 0;
+          while (g_hi > 0 && n < 200) {
+            hi *= 2; g_hi = fst_der(hi, ii); n++;
           }
-          if (fpp<=eps_step){
-            step_length = eps_step;
-          } else {
-            MMTBX_ASSERT(fpp != 0);
-            step_length = 1.0/fpp;
+          while (g_lo < 0 && n < 200) {
+            lo *= 0.5; g_lo = fst_der(lo, ii); n++;
           }
-          if (!converged){
-            code = line_search_object.start(x,
-                                            f,
-                                            fp.const_ref(),
-                                            sd,
-                                            step_length
-                                            );
-            if ( code == -1 ){
-              while ( line_search_object.info_code==-1 ){
-                f =-calc_log_likelihood( x[0], ii );
-                fp[0]= fst_der( x[0],ii );
-                code = line_search_object.next(x,
-                                               f,
-                                               fp.const_ref()
-                                               );
+          if (g_lo < 0) f_bar = 0;
+          else if (g_lo == 0) f_bar = lo;
+          else if (g_hi == 0) f_bar = hi;
+          else if (g_hi < 0) {
+            int side = 0;
+            for (int count=0; count<max_iter; count++) {
+              FloatType x = (lo*g_hi - hi*g_lo)/(g_hi - g_lo);
+              if (!(x > lo && x < hi)) x = 0.5*(lo+hi);
+              g = fst_der(x, ii);
+              f_bar = x;
+              if (g > 0) {
+                lo = x; g_lo = g;
+                if (side == 1) g_hi *= 0.5;
+                side = 1;
               }
-            } else {
-              converged = true;
+              else if (g < 0) {
+                hi = x; g_hi = g;
+                if (side == -1) g_lo *= 0.5;
+                side = -1;
+              }
+              else break;
+              if (hi-lo <= 1.e-9*hi) break;
             }
           }
-
-          f_bar = x[0];
-          delta = std::fabs( f_bar - f_bar_last);
-          if (delta < eps_delta){
-            converged=true;
-          }
-          if (count>max_iter){
-            converged=true;
-          }
-          count++;
         }
-
         FloatType grad;
-        f_bar = x[0];
-        if (f_bar < 0){
-          f_bar = 0.0;
-        }
         grad  = snd_der( f_bar, ii );
         FloatType tmp_rat = 2.0;
         if ( 1.0/std::sqrt(std::fabs(grad)) > tmp_rat*std_fo_[ii]){

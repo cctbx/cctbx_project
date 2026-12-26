@@ -820,6 +820,7 @@ class manager(object):
 
     self.link_records_in_pdb_format = None # Nigel's stuff up to refactoring
     self._all_monomer_mappings = None
+    self._monomer_mapping_i_seqs = None
     self._missing_atoms_records = None # see _get_missing_atoms_records()
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
@@ -1191,17 +1192,19 @@ class manager(object):
       Also remove all methods attached from pdb_hierarchy or other
       locations and specified in self.attached_methods
 
-      Temporarily add crystal_symmetry for deep_copy if not present or not valid
+      Temporarily add crystal_symmetry for the copy if not present or not valid
     '''
 
-    # Get a deep copy.  Need to have valid crystal symmetry to do this
+    # Get a copy.  Need to have valid crystal symmetry to do this
 
     cs = self._crystal_symmetry # save original crystal symmetry
     xrs = self._xray_structure # and xrs
     self._xray_structure = None
 
-    self.add_crystal_symmetry_if_necessary() # so that we can deep_copy
-    self_dc = self.deep_copy() # Avoid changing the model itself
+    self.add_crystal_symmetry_if_necessary() # so that we can copy
+    # Avoid changing the model itself. Not deep_copy(): each of the
+    # interpreted residues it keeps would pickle the whole hierarchy.
+    self_dc = self.select(selection = flex.bool(self.size(), True))
 
     self._crystal_symmetry = cs  # Restore original crystal symmetry
     self._xray_structure = xrs  # Restore original xrs
@@ -2061,13 +2064,15 @@ class manager(object):
     return self.select(sel)
 
   def _get_selection_manager(self):
-    assert self._all_monomer_mappings is not None
+    assert self._all_monomer_mappings is not None, \
+      "No interpreted residues: call process()."
     sp = crystal.special_position_settings(self.crystal_symmetry())
     return pdb_interpretation.selection_manager(
       all_monomer_mappings      = self._all_monomer_mappings,
       pdb_hierarchy             = self.get_hierarchy(),
       special_position_settings = sp,
-      atom_selection_cache      = self._atom_selection_cache)
+      atom_selection_cache      = self._atom_selection_cache,
+      monomer_mapping_i_seqs    = self._monomer_mapping_i_seqs)
 
   def selection(self, string, optional=True):
     if(self._all_monomer_mappings is None):
@@ -2113,13 +2118,20 @@ class manager(object):
     return c
 
   def reset_after_changing_hierarchy(self):
-    '''  Regenerate xray_structure after changing hierarchy '''
+    '''  Regenerate xray_structure after changing hierarchy. The restraints
+    and the interpreted residues are dropped: until process() is called
+    again, the selection keywords protein, peptide and nucleotide are
+    answered from residue names, backbone, sidechain, phosphate, ribose,
+    rna, dna and nuc raise an atom selection error, and sel_backbone() and
+    sel_sidechain() fail an assertion. processed() stays True. '''
     self.update_xrs()
     self._update_atom_selection_cache()
     self.get_hierarchy().atoms().reset_serial() # redo the numbering
     self.get_hierarchy().atoms().reset_i_seq() # redo the numbering
     self.unset_restraints_manager() # no longer applies
     self.unset_ncs_constraints_groups()
+    self._all_monomer_mappings = None # no longer applies
+    self._monomer_mapping_i_seqs = None
     self._missing_atoms_records = None # no longer applies
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
@@ -2689,6 +2701,7 @@ class manager(object):
     if(xray_structure_all.scatterers().size()==0):
       raise Sorry("Empty xray_structure.")
     self._all_monomer_mappings = acp.all_monomer_mappings
+    self._monomer_mapping_i_seqs = acp.monomer_mapping_i_seqs
     self._site_symmetry_table = acp.site_symmetry_table()
     self._xray_structure = xray_structure_all
 
@@ -3143,13 +3156,22 @@ class manager(object):
       limit=1.0,
       top_out=False):
     '''
-    Restrain the non-hydrogen, non-water atoms of this model to the
-    positions of the same atoms in ref_model.
-    Known limitation: selection is not used; all of these atoms (less
-    outliers if exclude_outliers) are restrained whatever it is (so DEN's
-    minimize_c_alpha_only restrains every such atom, not only the C-alpha
-    atoms).
+    Restrain the non-hydrogen, non-water atoms of this model (less
+    outliers if exclude_outliers) to the positions of the same atoms in
+    ref_model.
+    A selection (a selection string, or a flex.bool with one value for
+    each atom of this model) restricts this to the atoms that it selects:
+    the restraints are made as for None, then those of unselected atoms
+    are removed. An invalid selection raises before any existing
+    restraints are removed.
     '''
+    keep = None
+    if isinstance(selection, str):
+      keep = self.selection(selection)
+    elif selection is not None:
+      assert isinstance(selection, flex.bool), type(selection)
+      assert selection.size() == self.get_number_of_atoms(), selection.size()
+      keep = selection.as_1d()
     rm = self.get_restraints_manager().geometry
     rm.remove_reference_coordinate_restraints_in_place()
 
@@ -3179,6 +3201,8 @@ class manager(object):
         limit=limit,
         top_out=top_out,
         n_atoms_in_target_model=self.get_number_of_atoms())
+    if keep is not None and rm.reference_coordinate_proxies is not None:
+      rm.remove_reference_coordinate_restraints_in_place(selection=~keep)
 
   def set_reference_torsion_restraints(self, ref_model, params=None):
     geometry = self.get_restraints_manager().geometry
@@ -4782,7 +4806,27 @@ class manager(object):
       b_isos                      = bs)
 
   def deep_copy(self):
-    return self.select(selection = flex.bool(self.size(), True))
+    """
+    Copy of the model with atoms of its own. The copy of a processed model
+    answers the selection keywords that need the interpreted residues
+    (backbone, sidechain, ...) as the model does.
+    """
+    result = self.select(selection = flex.bool(self.size(), True))
+    if(self._all_monomer_mappings is not None):
+      if(self._monomer_mapping_i_seqs is not None):
+        # the residues are of the model without its NCS copies: not its atoms
+        result._all_monomer_mappings = self._all_monomer_mappings
+        result._monomer_mapping_i_seqs = self._monomer_mapping_i_seqs
+        return result
+      atoms = result.get_hierarchy().atoms()
+      try:
+        result._all_monomer_mappings = [
+          mm.with_atoms(atoms) for mm in self._all_monomer_mappings]
+      except IndexError:
+        # an atom of the list is beyond the copy (atoms were removed behind
+        # the model): the copy gets no list
+        pass
+    return result
 
   def add_ias(self, fmodel=None, ias_params=None, file_name=None,
                                                              build_only=False):
@@ -5245,20 +5289,31 @@ class manager(object):
     time_model_show += timer.elapsed()
 
   def remove_alternative_conformations(self, always_keep_one_conformer, altloc_to_keep=None):
-    # XXX This is not working correctly when something was deleted.
-    # Need to figure out a way to update everything so GRM
-    # construction will not fail.
-    self.geometry_restraints = None
+    """
+    Remove alternative conformations from the hierarchy in place. If atoms
+    are removed or change their order, the model is reset as by
+    reset_after_changing_hierarchy(): restraints are unset, call process()
+    if needed.
+
+    Returns
+    -------
+    int
+        The number of atoms removed.
+    """
     n_old_atoms = self.get_number_of_atoms()
     self._pdb_hierarchy.remove_alt_confs(
         always_keep_one_conformer=always_keep_one_conformer,
         altloc_to_keep=altloc_to_keep)
     self._pdb_hierarchy.sort_atoms_in_place()
-    self._pdb_hierarchy.atoms_reset_serial()
-    self.update_xrs()
-    self._atom_selection_cache = None
-    n_new_atoms = self.get_number_of_atoms()
-    return n_old_atoms - n_new_atoms
+    i_seqs = self._pdb_hierarchy.atoms().extract_i_seq()
+    if(i_seqs.all_eq(flex.size_t_range(n_old_atoms))):
+      # the same atoms in the same order: only labels can have changed
+      self._pdb_hierarchy.atoms_reset_serial()
+      self.update_xrs()
+      self._atom_selection_cache = None
+    else:
+      self.reset_after_changing_hierarchy()
+    return n_old_atoms - self.get_number_of_atoms()
 
   def remove_solvent(self):
     return self.select(selection = ~self.solvent_selection())
@@ -6090,6 +6145,8 @@ class manager(object):
     self._xray_structure = None
     self._update_atom_selection_cache()
     self.restraints_manager = None
+    self._all_monomer_mappings = None # as reset_after_changing_hierarchy()
+    self._monomer_mapping_i_seqs = None
 
   def _biomt_mtrix_container_is_good(self, records_container):
     if(records_container is None): return False
@@ -6124,6 +6181,8 @@ class manager(object):
     expanding current hierarchy and ss_annotations with BIOMT matrices.
     Known limitations: will expand everything, regardless of what selections
     were setted in BIOMT header.
+    The interpreted residues of a processed model are dropped, as in
+    reset_after_changing_hierarchy().
     """
     if(self.biomt_expanded()): return
     if not self._biomt_mtrix_container_is_good(self.biomt_operators):

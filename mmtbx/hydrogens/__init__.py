@@ -1,6 +1,8 @@
 from __future__ import absolute_import, division, print_function
 from mmtbx.utils import rotatable_bonds
 from scitbx.matrix import rotate_point_around_axis
+from scitbx import matrix
+import math
 from cctbx.array_family import flex
 from cctbx import maptbx
 import mmtbx.model
@@ -128,6 +130,14 @@ def shortcut(residue, first, log):
     return None
   return result
 
+# Rotatable H of a residue found from its bonds (see helper_2 in rotatable).
+# The search takes up to a second for a ligand with rings and is repeated for
+# the same residues many times in a refinement run. Key: residue name, atom
+# names, elements, bonds, atoms in planes. Value: list of [axis, atoms to
+# rotate] as indices of atoms in the residue. Residues with atoms near the
+# line of a bond are left out: their answer follows the coordinates.
+_rotatable_general_cache = {}
+
 def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
               use_shortcut=True):
   """
@@ -235,14 +245,55 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
     # create tardy_model
     iselection = atoms.extract_i_seq()
     sites_cart = atoms.extract_xyz()
-    masses     = [1]*sites_cart.size()
-    labels     = list(range(sites_cart.size()))
     grm_i = restraints_manager.select(iselection)
     bps, asu = grm_i.geometry.get_all_bond_proxies(
       sites_cart = sites_cart)
     edge_list = []
-    for bp in bps: edge_list.append(bp.i_seqs)
-    fixed_vertex_lists = []
+    for bp in bps: edge_list.append(tuple(bp.i_seqs))
+    # The answer for a residue follows from its atoms, bonds and planes,
+    # unless atoms bonded to one end of a bond are near its line: the tardy
+    # tree does not count such as rotating about the bond (near singular
+    # hinges, within 5 degrees), which follows the coordinates. No answer
+    # is kept or reused then. The limit here is 10 degrees, to stay clear
+    # of the 5 of the tardy tree.
+    from scitbx.graph import utils as graph_utils
+    bonded = graph_utils.construct_edge_sets(
+      n_vertices = sites_cart.size(), edge_list = edge_list,
+      assert_i_lt_j = False)
+    abs_cos_limit = math.cos(math.radians(10))
+    near_linear = False
+    for i in range(len(bonded)):
+      for j in bonded[i]:
+        axis = matrix.col(sites_cart[j]) - matrix.col(sites_cart[i])
+        for k in bonded[j]:
+          if(k == i): continue
+          abs_cos = abs(axis.cos_angle(
+            matrix.col(sites_cart[k]) - matrix.col(sites_cart[i]),
+            value_if_undefined = 1))
+          if(abs_cos > abs_cos_limit): near_linear = True
+    if(near_linear):
+      found = helper_2_no_cache(
+        atoms = atoms, sites_cart = sites_cart, bps = bps,
+        edge_list = edge_list)
+    else:
+      key = (residue.resname, tuple(names), tuple(elements), tuple(edge_list),
+        tuple([psel[i] for i in iselection]))
+      if(not key in _rotatable_general_cache):
+        _rotatable_general_cache[key] = helper_2_no_cache(
+          atoms = atoms, sites_cart = sites_cart, bps = bps,
+          edge_list = edge_list)
+      found = _rotatable_general_cache[key]
+    for axis, rot_atoms in found:
+      r = [[iselection[i] for i in axis], [iselection[i] for i in rot_atoms]]
+      if(not r in result):
+        result.append(r)
+  def helper_2_no_cache(atoms, sites_cart, bps, edge_list):
+    # Returns list of [axis, atoms to rotate] as indices in atoms
+    masses     = [1]*sites_cart.size()
+    labels     = list(range(sites_cart.size()))
+    i_seq_as_index = {}
+    for i, atom in enumerate(atoms):
+      i_seq_as_index[atom.i_seq] = i
     tmp_r = []
     # try all possible edges (bonds) as potential fixed vertices and
     # accept only non-redundant
@@ -265,11 +316,10 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
         r = analyze_group_general(g=fr, atoms=atoms,bps=bps,psel=psel)
         if(r is not None and len(r)>0):
           for r_ in r:
-            if(not r_ in tmp_r):
-              if(not r_ in tmp_r): tmp_r.append(r_)
-    for r in tmp_r:
-      if(not r in result):
-        result.append(r)
+            r_ = [[i_seq_as_index[i] for i in r_[0]],
+                  [i_seq_as_index[i] for i in r_[1]]]
+            if(not r_ in tmp_r): tmp_r.append(r_)
+    return tmp_r
   #
   if(restraints_manager is not None):
     psel = flex.bool(pdb_hierarchy.atoms().size(), False)

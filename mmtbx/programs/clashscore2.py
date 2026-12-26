@@ -12,6 +12,7 @@ import os
 import sys
 from mmtbx.validation.clashscore2 import clashscore2
 from libtbx.program_template import ProgramTemplate
+from libtbx.utils import multi_out
 from mmtbx.programs.json_alone_on_stdout import log_to_stderr_with_json
 from datetime import datetime
 from mmtbx.probe import Helpers
@@ -21,6 +22,20 @@ try:
 except ImportError:
   pass
 #from libtbx.utils import Sorry
+
+def _streams_but_stdout(logger):
+  """
+  The streams that logger writes to, with stderr in the place of stdout
+  (the parser's logger is a multi_out of stdout and its log). logger is not
+  changed. --quiet: the parser's log alone, so nothing is shown.
+  """
+  streams = [logger]
+  if isinstance(logger, multi_out): streams = logger.file_objects
+  result = []
+  for f in streams:
+    if f is sys.stdout: f = sys.stderr
+    if not any(f is g for g in result): result.append(f)
+  return result
 
 class Program(log_to_stderr_with_json, ProgramTemplate):
   prog = os.getenv('LIBTBX_DISPATCHER_NAME')
@@ -101,7 +116,13 @@ Example:
     .short_caption = Don't stop if restraints for a residue are missing.
     .help = Don't stop if restraints for a residue are missing. Those residues \
             get no hydrogens added, but their heavy atoms still take part in \
-            the contact analysis.
+            the contact analysis. With or without this option, and also when \
+            the hydrogens of the input are kept, the clashes between two atoms \
+            of such a residue are not listed and not counted. The output \
+            names the residues and the number left out. Clashes within a \
+            single UNL residue are also excluded. Different unidentified \
+            ligands may share this name. Clashes with other residues and \
+            symmetry mates remain eligible.
 
   count_symmetry_clashes = False
     .type = bool
@@ -179,6 +200,9 @@ Example:
       self.results.show_old_output(out=self.logger)
     else:
       print(round(self.results.get_clashscore(),2), file=self.logger)
+      # stdout stays the number alone
+      for out in _streams_but_stdout(self.logger):
+        self.results.show_residues_without_restraints(out=out)
 
   def get_results(self):
     return self.results

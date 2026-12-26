@@ -46,6 +46,11 @@ def run():
 
 # ------------------------------------------------------------------------------
 
+class _PlacedAtoms(list):
+  def __init__(self, hierarchy):
+    self.hierarchy = hierarchy # held: the atoms need it for parent()
+    super().__init__(hierarchy.atoms())
+
 def place_atoms(pdb_str, n_terminal_charge='residue_one', old=()):
   '''Place H (no optimization); return all atoms. Names repeat between
   residues, so only single-residue models may be keyed by name (place()).
@@ -58,7 +63,7 @@ def place_atoms(pdb_str, n_terminal_charge='residue_one', old=()):
   obj = reduce_hydrogen.place_hydrogens(model=model,
     n_terminal_charge=n_terminal_charge)
   obj.run()
-  return list(obj.get_model().get_hierarchy().atoms())
+  return _PlacedAtoms(obj.get_model().get_hierarchy())
 
 def place(pdb_str):
   '''Place H in a one-residue model; return the atoms by name.'''
