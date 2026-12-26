@@ -59,7 +59,20 @@ for _root in _ROOTS:
 # Both libtbx.langchain.knowledge.yaml_loader and the agent module
 # are stubbed; the yaml_loader stub returns production-matching
 # thresholds for r_free and map_cc.
-if "libtbx" not in sys.modules:
+def _no_real_libtbx():
+    """True where no module named libtbx is loaded and libtbx.langchain
+    cannot be imported.  A stand-in made while it can be imported would
+    hide it: the agent's modules import libtbx.langchain.utils with no
+    fallback."""
+    if "libtbx" in sys.modules:
+        return False
+    try:
+        __import__("libtbx.langchain")
+    except ImportError:
+        return True
+    return False
+
+if _no_real_libtbx():
     import types as _types
     for _mod in (
         "libtbx", "libtbx.langchain",
