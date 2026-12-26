@@ -251,9 +251,107 @@ def exercise_gradients():
       if(algorithm == "fft"): tolerance = max(5.e-3, abs(g[i])*0.05)
       assert approx_equal(fd, g[i], tolerance), (algorithm, i, fd, g[i])
 
+def set_occupancies(model, fmodel, selection, values):
+  xrs = fmodel.xray_structure
+  occ = xrs.scatterers().extract_occupancies()
+  occ.set_selected(selection, flex.double(values))
+  xrs.scatterers().set_occupancies(occ)
+  fmodel.update_xray_structure(update_f_calc = True)
+  model.set_xray_structure(xrs)
+
+def exercise_at_most_one():
+  """
+  Occupancies that add up to one at most (atoms that cannot be present at
+  the same time): parameters of such atoms are parts of what the others
+  leave, gradients wrt them are equal to finite differences, the sums are
+  one or less whatever the parameters, and refinement with this limit fits
+  the data better than refinement without it followed by scaling.
+  """
+  # a pair, a set of three, an atom in two sets, occupancy that is not
+  # refined
+  at_most_one = [([0, 1], 0., []), ([1, 2, 3], 0.1, []), ([4], 0.3, [])]
+  q = [0.3, 0.4, 0.2, 0.15, 0.5, 0.8]
+  model = get_model(n_water=6)
+  fmodel = get_fmodel(model, d_min=1.5)
+  selection = model.solvent_selection()
+  fmodel.sfg_params.algorithm = "direct"
+  set_occupancies(model, fmodel, selection, q)
+  c = wrappers.occupancy_and_u_iso_calculator(
+    fmodel          = fmodel,
+    selection       = selection,
+    selection_u_iso = selection,
+    q_min           = 0.004,
+    q_max           = 1.0,
+    u_min           = adptbx.b_as_u(1),
+    u_max           = adptbx.b_as_u(60),
+    at_most_one     = at_most_one)
+  x = c.x.deep_copy()
+  assert approx_equal(x[:6], [0.3, 0.4/0.7, 0.2/0.5, 0.15/0.3, 0.5/0.7, 0.8])
+  assert approx_equal(c.lower_bound[:6], [0, 0, 0, 0, 0, 0.004])
+  assert approx_equal(c.upper_bound[:6], [1]*6)
+  assert approx_equal(
+    c.xrs_part.scatterers().extract_occupancies(), q)
+  g = c.gradients().deep_copy()
+  assert flex.max(flex.abs(g[:6])) > 1.e-3
+  eps = 1.e-4
+  for i in range(x.size()):
+    ts = []
+    for sign in [1, -1]:
+      x_ = x.deep_copy()
+      x_[i] += sign*eps
+      c.update(x = x_)
+      ts.append(c.target())
+    assert approx_equal((ts[0]-ts[1])/(2*eps), g[i], 1.e-4), i
+  mt = flex.mersenne_twister(seed = 0)
+  for trial in range(20):
+    x_ = x.deep_copy()
+    for i, v in enumerate(mt.random_double(size = 6)): x_[i] = v
+    c.update(x = x_)
+    qt = c.xrs_part.scatterers().extract_occupancies()
+    assert qt[0]+qt[1] <= 1+1.e-9 and qt[1]+qt[2]+qt[3]+0.1 <= 1+1.e-9
+    assert qt[4]+0.3 <= 1+1.e-9
+  # refinement: the data have more in the first two waters than can be
+  # there at the same time
+  def refine(at_most_one):
+    model = get_model()
+    fmodel = get_fmodel(model, d_min=1.5)
+    selection = model.solvent_selection()
+    occ_true = fmodel.xray_structure.scatterers().extract_occupancies(
+      ).select(selection)
+    assert occ_true[0]+occ_true[1] > 1.2
+    perturb(model, fmodel, selection)
+    wrappers.unrestrained_qbr_fsr(
+      fmodel            = fmodel,
+      model             = model,
+      selection         = selection,
+      refine_xyz        = False,
+      q_min             = 0.004,
+      q_max             = 1.0,
+      b_min             = 1,
+      b_max             = 60,
+      freeze_unselected = True,
+      at_most_one       = at_most_one)
+    occ = fmodel.xray_structure.scatterers().extract_occupancies(
+      ).select(selection)
+    return group(model=model, fmodel=fmodel, selection=selection, occ=occ,
+      occ_true=occ_true)
+  limited = refine(at_most_one = [([0, 1], 0., [])])
+  assert approx_equal(limited.occ[0]+limited.occ[1], 1, 1.e-6)
+  assert limited.occ[0] > 0.2 and limited.occ[1] > 0.2
+  # the other waters are as without the limit
+  assert approx_equal(limited.occ[2:], limited.occ_true[2:], 0.05)
+  free = refine(at_most_one = None)
+  assert approx_equal(free.occ[:2], free.occ_true[:2], 0.02)
+  scaled = list(free.occ)
+  for i in [0, 1]: scaled[i] = free.occ[i]/(free.occ[0]+free.occ[1])
+  set_occupancies(free.model, free.fmodel, free.selection, scaled)
+  assert limited.fmodel.r_work() < free.fmodel.r_work() - 1.e-3, (
+    limited.fmodel.r_work(), free.fmodel.r_work())
+
 def run():
   exercise_zero_occupancy_and_b()
   exercise_gradients()
+  exercise_at_most_one()
   exercise_frozen_equals_full()
   exercise_one_of_two()
   exercise_anomalous()

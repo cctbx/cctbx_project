@@ -73,6 +73,7 @@ general_tests = [
   "$D/regression/tst_add_h_to_water.py",
   "$D/regression/tst_ordered_solvent.py",
   "$D/regression/tst_ordered_solvent_altlocs.py",
+  "$D/regression/tst_ordered_solvent_alternates.py",
   "$D/regression/tst_ordered_solvent_special.py",
   "$D/regression/tst_ordered_solvent_chains.py",
   "$D/regression/tst_ordered_solvent_restraints.py",

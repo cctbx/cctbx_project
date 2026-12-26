@@ -30,7 +30,7 @@ from iotbx import pdb
 from iotbx.pdb import common_residue_names_get_class
 from scitbx.array_family import flex
 
-version = "4.13.0"
+version = "4.14.0"
 
 master_phil_str = '''
 profile = False
@@ -1139,7 +1139,7 @@ Note:
             dtgp = node.gap
             score = 0.0
 
-            if interactionType in [probeExt.InteractionType.WideContact, probeExt.InteractionType.WideContact]:
+            if interactionType in [probeExt.InteractionType.WideContact, probeExt.InteractionType.CloseContact]:
               scaledGap = dtgp / gap_weight
               score = math.exp(-scaledGap*scaledGap)
             elif interactionType in [
