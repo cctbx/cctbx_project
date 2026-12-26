@@ -849,9 +849,7 @@ def assert_sorry(word, text, **kw):
     raise AssertionError("no Sorry (%s)" % word)
 
 def test_refusals():
-  """Not counted yet: a model that carries a shift; the paths that do not
-  go through the contact records."""
-  assert_sorry("shift", f2_str, shift=(10., 20., 30.))
+  """Not counted: the paths that do not go through the contact records."""
   assert_sorry("fast", f2_str, fast=True, condensed_probe=True)
   assert_sorry("condensed_probe", f2_str, condensed_probe=True)
   cs2.probe_clashscore_manager.use_contact_records = False

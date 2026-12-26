@@ -2406,6 +2406,69 @@ def exercise_planarity():
     gradient_array=None)
   assert approx_equal(residual_sum, restraint_sym.residual() + restraint_no_sym.residual())
 
+def exercise_undefined_angles():
+  """
+  A dihedral whose first or last three sites lie on a line, or an angle
+  whose middle site coincides with an end site, has no model value:
+  angle_model is 0, and the dihedral's delta and residual are 0, also
+  through dihedral_deltas() and dihedral_residual_sum(); .geo and
+  return_result give the dihedral's own ideal. The old code left these
+  members unset; each undefined object made here follows a defined one,
+  so that it would have held non-zero values. The top-out form with
+  limit 0, whose formula is 0/0 at delta 0, gives 0 and no NaN.
+  """
+  sites_cart = flex.vec3_double([(0,0,0), (1,0,0), (1,0,0), (2,1,0),
+    (0,0,0), (1,0,0), (1,1,0), (2,1,1)])
+  defined = geometry_restraints.dihedral_proxy(
+    i_seqs=[4,5,6,7], angle_ideal=60, weight=1)
+  dihedral_proxies = geometry_restraints.shared_dihedral_proxy([defined])
+  for kwds in [dict(periodicity=0), dict(periodicity=3),
+               dict(periodicity=2, alt_angle_ideals=(90,)),
+               dict(top_out=True, limit=0)]:
+    p = geometry_restraints.dihedral_proxy(
+      i_seqs=[0,1,2,3], angle_ideal=60, weight=1, **kwds)
+    dihedral_proxies.append(p)
+    assert geometry_restraints.dihedral(
+      sites_cart=sites_cart, proxy=defined).delta != 0
+    d = geometry_restraints.dihedral(sites_cart=sites_cart, proxy=p)
+    assert not d.have_angle_model
+    assert (d.angle_model, d.delta, d.residual()) == (0, 0, 0)
+    if kwds.get("top_out"):
+      assert list(d.gradients()) == [(0,0,0)]*4
+  # the defined proxy first: the restraints made on the stack follow it
+  assert list(geometry_restraints.dihedral_deltas(
+    sites_cart=sites_cart, proxies=dihedral_proxies))[1:] == [0]*4
+  assert geometry_restraints.dihedral_residual_sum(
+    sites_cart=sites_cart, proxies=dihedral_proxies, gradient_array=None) \
+    == geometry_restraints.dihedral(
+      sites_cart=sites_cart, proxy=defined).residual()
+  sio = StringIO()
+  dihedral_proxies[1:2].show_sorted(
+    by_value="residual", sites_cart=sites_cart, f=sio)
+  assert "    60.00    0.00    0.00     0 " in sio.getvalue(), sio.getvalue()
+  result = dihedral_proxies[1:2].show_sorted(
+    by_value="residual", sites_cart=sites_cart, f=StringIO(),
+    return_result=True)
+  r = result.value_list[0]
+  assert (r.ideal, r.model, r.delta) == (60, 0, 0)
+  # a defined dihedral on target in the top-out form with limit 0
+  model = geometry_restraints.dihedral(
+    sites_cart=sites_cart, proxy=defined).angle_model
+  d = geometry_restraints.dihedral(sites_cart=sites_cart,
+    proxy=geometry_restraints.dihedral_proxy(i_seqs=[4,5,6,7],
+      angle_ideal=model, weight=1, top_out=True, limit=0))
+  assert (d.delta, d.residual()) == (0, 0)
+  assert list(d.gradients()) == [(0,0,0)]*4
+  for i_seqs in [[0,1,2], [1,2,3]]:
+    p = geometry_restraints.angle_proxy(
+      i_seqs=i_seqs, angle_ideal=110, weight=1)
+    assert geometry_restraints.angle(
+      sites_cart=sites_cart, proxy=geometry_restraints.angle_proxy(
+        i_seqs=[4,5,6], angle_ideal=110, weight=1)).angle_model != 0
+    a = geometry_restraints.angle(sites_cart=sites_cart, proxy=p)
+    assert not a.have_angle_model
+    assert a.angle_model == 0
+
 def exercise_planarity_top_out():
   # exercise finite-difference for top-out potential
   i_seqs = [0,1,2,3]
@@ -3527,6 +3590,79 @@ def exercise_energies_normalization_exclude():
     except AssertionError: pass
     else: raise Exception_expected
 
+def exercise_nonbonded_pairs_excluded():
+  # atom 3 is next to atom 0 across the x translation: asu proxies
+  cs = crystal.symmetry(
+    unit_cell=(10,10,10,90,90,90), space_group_symbol="P1")
+  sites_cart = flex.vec3_double([(1,1,1), (2,1,1), (1,2.5,1), (9.5,1,1)])
+  asu_mappings = cs.special_position_settings().asu_mappings(
+    buffer_thickness=3)
+  asu_mappings.process_sites_cart(original_sites=sites_cart)
+  n = sites_cart.size()
+  proxies = geometry_restraints.nonbonded_sorted_asu_proxies(
+    model_indices=None,
+    conformer_indices=flex.size_t(n, 0),
+    sym_excl_indices=flex.size_t(n, 0),
+    donor_acceptor_excl_groups=flex.size_t(n, 0),
+    nonbonded_params=geometry_restraints.nonbonded_params(
+      default_distance=1),
+    nonbonded_types=flex.std_string(n),
+    nonbonded_charges=flex.int(n, 0),
+    nonbonded_distance_cutoff_plus_buffer=3,
+    min_cubicle_edge=5,
+    shell_asu_tables=[crystal.pair_asu_table(asu_mappings=asu_mappings)])
+  pairs = [tuple(p.i_seqs) for p in proxies.simple] + [
+    (p.i_seq, p.j_seq) for p in proxies.asu]
+  assert pairs == [(0,1), (0,2), (1,2), (0,3), (1,3), (2,3), (3,0), (3,1),
+    (3,2)]
+  # bonded: the asu pair 0-3; its reverse is in the table with j_sym 4
+  bond_asu_table = crystal.pair_asu_table(asu_mappings=asu_mappings)
+  bond_asu_table.add_pair(proxies.asu[0])
+  excluded_atoms = flex.bool([False, True, False, False])
+  groups = flex.size_t([7, 8, 7, 7])
+  flags = geometry_restraints.nonbonded_pairs_excluded(
+    sorted_asu_proxies=proxies,
+    bond_asu_table=bond_asu_table,
+    excluded_atoms=excluded_atoms,
+    groups=groups)
+  assert list(flags) == [
+    True,  # 0-1: atom 1 excluded
+    True,  # 0-2: same group
+    True,  # 1-2: atom 1 excluded
+    True,  # 0-3: bonded
+    True,  # 1-3: atom 1 excluded
+    False, # 2-3: same group, but across symmetry
+    False, # 3-0: bonded with j_sym 4 only
+    True,  # 3-1: atom 1 excluded
+    False] # 3-2: as 2-3
+  # bonded simple pair 0-2 (j_sym 0) as the only reason
+  simple_bond = crystal.pair_asu_table(asu_mappings=asu_mappings)
+  simple_bond.add_pair([0, 2])
+  assert list(geometry_restraints.nonbonded_pairs_excluded(
+    sorted_asu_proxies=proxies,
+    bond_asu_table=simple_bond,
+    excluded_atoms=flex.bool(n, False),
+    groups=flex.size_t([0, 1, 2, 3]))) == [False, True] + [False]*7
+  def generated(cutoff, skip=None):
+    return [item[:2] for item in proxies.sorted_value_proxies_generator(
+      by_value="delta", sites_cart=sites_cart, cutoff=cutoff, skip=skip)]
+  assert generated(cutoff=3) == [(0,1), (0,2), (0,3), (3,0), (1,2), (2,3),
+    (3,2), (1,3), (3,1)]
+  assert generated(cutoff=2.5) == generated(cutoff=3)[:-2]
+  assert generated(cutoff=3, skip=flags) == [(3,0), (2,3), (3,2)]
+  assert generated(cutoff=2, skip=flags) == [(3,0)]
+  for excluded_atoms, groups in [
+      (flex.bool(3, False), groups),
+      (excluded_atoms, flex.size_t(5, 0))]:
+    try:
+      geometry_restraints.nonbonded_pairs_excluded(
+        sorted_asu_proxies=proxies,
+        bond_asu_table=bond_asu_table,
+        excluded_atoms=excluded_atoms,
+        groups=groups)
+    except RuntimeError: pass
+    else: raise Exception_expected
+
 def exercise():
   exercise_bond_similarity()
   exercise_bond()
@@ -3535,6 +3671,7 @@ def exercise():
   exercise_nonbonded_cos()
   exercise_angle()
   exercise_dihedral()
+  exercise_undefined_angles()
   exercise_chirality()
   exercise_planarity()
   # exercise_planarity_top_out()
@@ -3542,6 +3679,7 @@ def exercise():
   exercise_parallelity()
   exercise_origin_id_selections_for_bonds()
   exercise_n_proxies_excluding()
+  exercise_nonbonded_pairs_excluded()
   exercise_energies_normalization_exclude()
   print("OK")
 

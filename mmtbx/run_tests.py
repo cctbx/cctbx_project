@@ -164,6 +164,7 @@ general_tests = [
   "$D/monomer_library/tst_cif_types.py",
   "$D/regression/tst_monomer_library_terminal_nh3.py",
   "$D/regression/tst_where_is_that_cif_file.py",
+  "$D/regression/tst_weights_h_zero_occupancy.py",
   "$D/monomer_library/tst_motif.py",
   "$D/monomer_library/tst_cif_triage.py",
   "$D/monomer_library/tst_rotamer_utils.py",
@@ -365,6 +366,7 @@ general_tests = [
   # validation/molprobity
   "$D/regression/tst_probe.py",
   "$D/regression/tst_probe2_name_cache.py",
+  "$D/regression/tst_protonation_states.py",
   "$D/regression/tst_reduce.py",
   "$D/regression/tst_ribbons.py",
   "$D/validation/regression/tst_molprobity_arguments.py",
@@ -464,6 +466,7 @@ general_tests = [
   "$D/regression/tst_rdkit_utils_molecule.py",
   #
   "$D/regression/tst_cis_trans_peptide_link.py",
+  "$D/regression/tst_sec_pyl_peptide_link.py",
   "$D/regression/tst_apply_cif_restraints.py",
   "$D/regression/tst_multi_residue_class.py",
   "$D/regression/tst_superpose.py",
@@ -533,6 +536,8 @@ general_tests = [
   "$D/conformation_dependent_library/tst_enol_peptide.py",
   "$D/regression/tst_arginine_geometry.py",
   "$D/regression/tst_water_protonation.py",
+  "$D/regression/pdb_interpretation/tst_conformers.py",
+  "$D/regression/pdb_interpretation/tst_residue_templates.py",
   ]
 
 molprobity_tests = [
@@ -548,6 +553,7 @@ molprobity_tests = [
   "$D/regression/model/tst_model.py",
   "$D/regression/tst_reduce_timeout.py",
   "$D/regression/tst_reduce_switch.py",
+  "$D/regression/tst_validation_input_atom_names.py",
   "$D/regression/tst_clashscore2_h_placement.py",
   "$D/regression/tst_reduce_custom_bond.py",
   "$D/regression/tst_reduce2_no_symmetry.py",
@@ -616,6 +622,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce2_optimizer_release.py",
   "$D/regression/tst_reduce2_remove_blank_element.py",
   "$D/regression/tst_reduce2_report_renaming.py",
+  "$D/regression/tst_reduce2_flip_h_d.py",
   "$D/regression/tst_reduce2_blank_parent_split.py",
   "$D/regression/tst_reduce2_cross_letter_links.py",
   "$D/regression/tst_reduce2_nh2_names.py",
@@ -639,6 +646,8 @@ molprobity_tests = [
   "$D/regression/tst_clashscore2_json_stdout.py",
   "$D/regression/tst_reduce2_metal_his.py",
   "$D/regression/tst_clashscore2_symmetry_clashes.py",
+  "$D/regression/tst_clashscore2_symmetry_boxes.py",
+  "$D/regression/tst_clashscore2_symmetry_shifted_model.py",
   "$D/regression/tst_altloc_chain_break.py",
   "$D/regression/ncs/tst_geometry_minimization_ncs_constraints.py",
   "$D/regression/tst_clashes.py",
@@ -662,6 +671,9 @@ molprobity_tests = [
   "$D/validation/regression/tst_experimental.py",
   "$D/validation/regression/tst_cablam_2.py",
   "$D/kinemage/tst_validation.py",
+  "$D/kinemage/tst_validation_names.py",
+  "$D/kinemage/tst_validation_names_2.py",
+  "$D/kinemage/tst_validation_names_3.py",
   # automatic linking
   ["$D/monomer_library/tst_metal_coordination.py", "1"],
   ["$D/monomer_library/tst_metal_coordination.py", "2"],

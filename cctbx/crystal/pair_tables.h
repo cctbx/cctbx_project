@@ -3,9 +3,13 @@
 
 #include <cctbx/crystal/neighbors_fast.h>
 #include <cctbx/eltbx/covalent_radii.h>
+#include <cctbx/sgtbx/symmetry_equivalent_pair_interactions.h>
 #include <boost/scoped_array.hpp>
+#include <algorithm>
 #include <map>
 #include <set>
+#include <stdexcept>
+#include <vector>
 
 namespace cctbx { namespace crystal {
 
@@ -49,6 +53,135 @@ namespace cctbx { namespace crystal {
       }
     }
     return distances;
+  }
+
+  /*! \brief Table with each pair once, under the smaller of its two
+      i_seqs, and one operation for each group of equivalent operations
+      given for the pair: the smallest operation equivalent to them
+      (sgtbx::symmetry_equivalent_pair_interactions), which need not be
+      one of those given; sorted.
+   */
+  /*! The pairs are processed in table order. A later pair (j_seq, i_seq)
+      replaces what (i_seq, j_seq) gave. A pair without operations
+      replaces the entry of the last earlier pair that had operations with
+      an empty one (an error if there is none).
+   */
+  inline
+  pair_sym_table
+  pair_sym_table_tidy(
+    af::const_ref<pair_sym_dict> const& table,
+    sgtbx::site_symmetry_table const& site_symmetry_table)
+  {
+    typedef sgtbx::symmetry_equivalent_pair_interactions sepi_t;
+    pair_sym_table result(table.size());
+    af::ref<pair_sym_dict> res = result.ref();
+    bool have_ij = false;
+    unsigned i = 0;
+    unsigned j = 0;
+    std::vector<sepi_t> sepi_objs;
+    std::vector<sgtbx::rt_mx> firsts;
+    for(unsigned i_seq=0;i_seq<table.size();i_seq++) {
+      for(pair_sym_dict::const_iterator
+            d=table[i_seq].begin(); d!=table[i_seq].end(); d++) {
+        unsigned j_seq = d->first;
+        pair_sym_ops const& sym_ops = d->second;
+        sepi_objs.clear();
+        for(std::size_t i_op=0;i_op<sym_ops.size();i_op++) {
+          sgtbx::rt_mx rt_mx_ji = sym_ops[i_op];
+          if (i_seq <= j_seq) {
+            i = i_seq;
+            j = j_seq;
+          }
+          else {
+            i = j_seq;
+            j = i_seq;
+            rt_mx_ji = rt_mx_ji.inverse();
+          }
+          have_ij = true;
+          bool is_new = true;
+          for(std::size_t k=0;k<sepi_objs.size();k++) {
+            if (sepi_objs[k].is_equivalent(rt_mx_ji)) {
+              is_new = false;
+              break;
+            }
+          }
+          if (is_new) {
+            sepi_objs.push_back(sgtbx::site_symmetry_table_pair_interactions(
+              site_symmetry_table, i, j, rt_mx_ji));
+          }
+        }
+        if (!have_ij) {
+          throw std::runtime_error(
+            "pair_sym_table.tidy(): first pair without symmetry operations.");
+        }
+        firsts.clear();
+        for(std::size_t k=0;k<sepi_objs.size();k++) {
+          std::vector<sgtbx::rt_mx> ops = sepi_objs[k].get();
+          // a site symmetry without matrices
+          if (ops.empty()) {
+            throw std::out_of_range("list index out of range");
+          }
+          firsts.push_back(ops[0]);
+        }
+        std::stable_sort(firsts.begin(), firsts.end());
+        res[i][j] = firsts;
+      }
+    }
+    return result;
+  }
+
+  /*! \brief Table with each pair under both of its i_seqs, the
+      operations under j_seq inverted.
+   */
+  /*! With a site_symmetry_table, each operation is replaced by the
+      get() of its sgtbx::symmetry_equivalent_pair_interactions: the
+      smallest operation for each image of site j that the site symmetry
+      of site i makes equivalent to it. The operation given need not be
+      among them.
+   */
+  inline
+  pair_sym_table
+  pair_sym_table_full_connectivity(
+    af::const_ref<pair_sym_dict> const& table,
+    const sgtbx::site_symmetry_table* site_symmetry_table=0)
+  {
+    pair_sym_table result(table.size());
+    af::ref<pair_sym_dict> res = result.ref();
+    for(unsigned i_seq=0;i_seq<table.size();i_seq++) {
+      for(pair_sym_dict::const_iterator
+            d=table[i_seq].begin(); d!=table[i_seq].end(); d++) {
+        unsigned j_seq = d->first;
+        pair_sym_ops const& sym_ops = d->second;
+        // rij and rji stay valid: inserting into a std::map does not
+        // move its other elements
+        pair_sym_ops& rij = res[i_seq][j_seq];
+        if (j_seq >= res.size()) {
+          throw std::out_of_range("Index out of range.");
+        }
+        pair_sym_ops& rji = res[j_seq][i_seq];
+        for(std::size_t i_op=0;i_op<sym_ops.size();i_op++) {
+          sgtbx::rt_mx const& rt_mx_ji = sym_ops[i_op];
+          if (site_symmetry_table == 0) {
+            rij.push_back(rt_mx_ji);
+            if (i_seq != j_seq) {
+              rji.push_back(rt_mx_ji.inverse());
+            }
+          }
+          else {
+            std::vector<sgtbx::rt_mx> s =
+              sgtbx::site_symmetry_table_pair_interactions(
+                *site_symmetry_table, i_seq, j_seq, rt_mx_ji).get();
+            rij.insert(rij.end(), s.begin(), s.end());
+            if (i_seq != j_seq) {
+              s = sgtbx::site_symmetry_table_pair_interactions(
+                *site_symmetry_table, j_seq, i_seq, rt_mx_ji.inverse()).get();
+              rji.insert(rji.end(), s.begin(), s.end());
+            }
+          }
+        }
+      }
+    }
+    return result;
   }
 
   class adp_iso_local_sphere_restraints_energies

@@ -153,6 +153,48 @@ class show(object):
             format_value("%-8.3f",obj.wn_scale),
             format_value("%-6.3f",obj.w))
 
+def update_fmodel_h_excluded(fmodel, xray_structure, xray_structure_all=None,
+      selection=None, update_f_mask=False):
+  """
+  Give fmodel the scatterers of xray_structure, a structure whose H and D
+  were removed to exclude them from the structure factors.
+
+  Aspherical (TAAM) scattering factors of an atom depend on the H and D
+  bonded to it, so with the taam algorithm the model stays complete:
+  fmodel gets all atoms of xray_structure_all, the H and D at zero
+  occupancy. With the other algorithms fmodel gets xray_structure.
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+      Updated in place.
+  xray_structure : cctbx.xray.structure
+      The atoms that take part, with their current parameters and
+      gradient flags.
+  xray_structure_all : cctbx.xray.structure, optional
+      All atoms, H and D included. None: nothing was removed.
+  selection : scitbx.array_family.flex.bool, optional
+      The atoms of xray_structure in xray_structure_all.
+  update_f_mask : bool
+      Passed to fmodel.update_xray_structure.
+  """
+  if(xray_structure_all is None or fmodel.sfg_params.algorithm != "taam"):
+    fmodel.update_xray_structure(xray_structure = xray_structure,
+      update_f_calc = True, update_f_mask = update_f_mask)
+    return
+  result = xray_structure_all.deep_copy_scatterers()
+  result.scatterers().flags_set_grads(state=False)
+  result.scatterers().set_selected(selection, xray_structure.scatterers())
+  # The TAAM calculator is cached by atom labels, and it scales the
+  # multipole populations to the unit cell charge using the occupancies
+  # it is created with. Make sure it exists for the model with its H
+  # before their occupancies are set to zero.
+  fmodel.update_xray_structure(xray_structure = result,
+    update_f_calc = True)
+  result.set_occupancies(0, ~selection)
+  fmodel.update_xray_structure(xray_structure = result,
+    update_f_calc = True, update_f_mask = update_f_mask)
+
 class adp_gradients(object):
   def __init__(self, fmodel,
                      model,
@@ -169,8 +211,12 @@ class adp_gradients(object):
         sel_i = sel_i.select(~ias_selection)
         sel_a = sel_a.select(~ias_selection)
     restraints_manager = model.restraints_manager
+    # H are excluded (see update_fmodel_h_excluded for the structure
+    # factors).
+    xray_structure_all = None
     hd_sel = xray_structure.hd_selection()
     if(hd_sel.count(True) > 0 and hd_sel.count(True) != hd_sel.size()):
+      xray_structure_all = xray_structure
       if(sel_i is not None):
         sel_i = sel_i.select(~hd_sel)
       if(sel_a is not None):
@@ -196,8 +242,11 @@ class adp_gradients(object):
       if((sel_a & sel_use).count(True)>0):
         sel_a = sel_a & sel_use
       scatterers.flags_set_grad_u_aniso(iselection = sel_a.iselection())
-    fmodel_dc.update_xray_structure(xray_structure = xray_structure,
-      update_f_calc = True)
+    update_fmodel_h_excluded(
+      fmodel             = fmodel_dc,
+      xray_structure     = xray_structure,
+      xray_structure_all = xray_structure_all,
+      selection          = ~hd_sel)
     gxu = fmodel_dc.one_time_gradients_wrt_atomic_parameters().packed()
     gu = None
     if(sel_a is None or sel_a.count(True) == 0):
@@ -242,13 +291,17 @@ class site_gradients(object):
                      log=None):
     fmodel_dc = fmodel.deep_copy()
     xray_structure = fmodel_dc.xray_structure
-    # Exclude H from weight calculation (not for neutron data: H/D are major
-    # scatterers there and Fcalc without them is a different model)
+    # Exclude H from weight calculation (not for neutron and electron
+    # data: H/D are major scatterers there and Fcalc without them is a
+    # different model). See update_fmodel_h_excluded for the structure
+    # factors.
+    xray_structure_all = None
     hd_sel = xray_structure.hd_selection()
-    if hd_sel.count(True) > 0 and not model.is_neutron():
+    h_take_part = model.is_neutron() or \
+      model.get_scattering_table() == "electron"
+    if(hd_sel.count(True) > 0 and not h_take_part):
+      xray_structure_all = xray_structure
       xray_structure = xray_structure.select(~hd_sel)
-      fmodel_dc.update_xray_structure(xray_structure=xray_structure,
-        update_f_calc=True)
       model = model.select(~hd_sel)
     #
     sel_si  = model.refinement_flags.sites_individual
@@ -267,7 +320,7 @@ class site_gradients(object):
       sel = sel_sta
     # The restraint count that normalizes the geometry target excludes the
     # riding H, as in the minimizer (the model keeps its H for neutron
-    # data).
+    # and electron data).
     normalization_exclude = None
     if model.riding_h_manager is not None:
       normalization_exclude = model.riding_h_manager.riding_selection()
@@ -294,8 +347,12 @@ class site_gradients(object):
     scatterers = xray_structure.scatterers()
     scatterers.flags_set_grads(state=False)
     scatterers.flags_set_grad_site(iselection = sel.iselection())
-    fmodel_dc.update_xray_structure(xray_structure = xray_structure,
-      update_f_calc = True, update_f_mask = True)
+    update_fmodel_h_excluded(
+      fmodel             = fmodel_dc,
+      xray_structure     = xray_structure,
+      xray_structure_all = xray_structure_all,
+      selection          = ~hd_sel,
+      update_f_mask      = True)
     gxc = flex.vec3_double(
       fmodel_dc.one_time_gradients_wrt_atomic_parameters(site = True).packed())
     gco = restraints_manager.energies_sites(

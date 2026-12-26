@@ -1,5 +1,6 @@
 from __future__ import absolute_import, division, print_function
 import os
+import copy
 from iotbx import pdb
 from mmtbx import monomer_library
 from mmtbx.validation.rotalyze import rotalyze
@@ -18,7 +19,7 @@ from libtbx.utils import Sorry, Usage
 from libtbx.str_utils import show_string
 
 def get_master_phil():
-  return iotbx.phil.parse(
+  master = iotbx.phil.parse(
     input_string="""
       kinemage {
         pdb = None
@@ -56,6 +57,107 @@ def get_master_phil():
     """,
     process_includes=True,
   )
+  # the default here: the atom names of the file are shown, as for several
+  # MODELs. True shows IUPAC names. The checks use IUPAC names either way.
+  return master.fetch(source=iotbx.phil.parse(
+    "kinemage.pdb_interpretation.flip_symmetric_amino_acids=False"))
+
+def _names_are_not_iupac(hierarchy):
+  """True if flip_symmetric_amino_acids() would exchange a pair of the
+  hierarchy, which is not changed"""
+  swapped = []
+  hierarchy.deep_copy().flip_symmetric_amino_acids(swapped_pairs=swapped)
+  return len(swapped) > 0
+
+def _with_names_of_the_file(hierarchy, sites_before):
+  """
+  The checks of the kinemage run with IUPAC names: the ideal angles and
+  bonds of Arg and the rotamers of Leu depend on which atom of a symmetric
+  pair has which name. The drawing, the labels of the marks and the dots
+  carry the names of the file.
+
+  Parameters
+  ----------
+  hierarchy : iotbx.pdb.hierarchy.root
+      After an interpretation with flip_symmetric_amino_acids on; not changed.
+  sites_before : dict or None
+      reduce_hydrogen.atom_group_sites() of it before that interpretation.
+      None: the names of the hierarchy are shown.
+
+  Returns
+  -------
+  iotbx.pdb.hierarchy.root
+      hierarchy itself if no pair was exchanged; else a copy in which the
+      atoms of the exchanged pairs have the names of the file again, by
+      site, per MODEL, residue and altloc. Indices, sites, occupancies and
+      B factors are those of hierarchy.
+  """
+  if sites_before is None:
+    return hierarchy
+  from mmtbx.hydrogens import reduce_hydrogen
+  from mmtbx.hydrogens.hd_exchange import residue_parts
+  renamed = reduce_hydrogen.symmetric_renames(sites_before, hierarchy)
+  if len(renamed) == 0:
+    return hierarchy
+  pairs = dict(((r.residue, r.altloc), r.pairs) for r in renamed)
+  display = hierarchy.deep_copy()
+  parts = residue_parts(display)
+  for ag in display.atom_groups():
+    model_id = ag.parent().parent().parent().id.strip()
+    key = ((model_id,) + parts[ag.memory_id()][1:], ag.altloc)
+    for name, partner in pairs.get(key, ()):
+      a, b = ag.get_atom(name), ag.get_atom(partner)
+      assert a is not None and b is not None, (key, name, partner)
+      a.name, b.name = b.name, a.name
+  atoms, shown = hierarchy.atoms(), display.atoms()
+  assert atoms.extract_i_seq().all_eq(shown.extract_i_seq())
+  assert atoms.extract_xyz().as_double().all_eq(shown.extract_xyz().as_double())
+  assert atoms.extract_occ().all_eq(shown.extract_occ())
+  assert atoms.extract_b().all_eq(shown.extract_b())
+  return display
+
+def _for_the_kinemage(p, flip_symmetric_amino_acids):
+  """
+  Interpretation parameters with what the kinemage sets: the switches that
+  let a model through (an NMR dummy CRYST1 cell can fail the
+  volume-vs-atom-count check) and flip_symmetric_amino_acids. Every other
+  setting of p stays. p is changed and returned.
+  """
+  p.pdb_interpretation.disable_uc_volume_vs_n_atoms_check = True
+  p.pdb_interpretation.allow_polymer_cross_special_position = True
+  p.pdb_interpretation.clash_guard.nonbonded_distance_threshold = None
+  p.pdb_interpretation.proceed_with_excessive_length_bonds = True
+  p.pdb_interpretation.flip_symmetric_amino_acids = flip_symmetric_amino_acids
+  return p
+
+def _interpreted_with_iupac_names(model, params):
+  """
+  For the checks of a model whose names are not IUPAC for every pair: a
+  copy interpreted with flip_symmetric_amino_acids on, with the symmetry
+  and the restraint objects of the model. model and params are not changed.
+
+  Returns
+  -------
+  (mmtbx.model.manager, dict)
+      The copy and reduce_hydrogen.atom_group_sites() of it before.
+  """
+  import mmtbx.model
+  from libtbx.utils import null_out
+  from mmtbx.hydrogens import reduce_hydrogen
+  hierarchy = model.get_hierarchy().deep_copy()
+  sites_before = reduce_hydrogen.atom_group_sites(hierarchy)
+  params = copy.deepcopy(params)
+  params.pdb_interpretation.flip_symmetric_amino_acids = True
+  interpreted = mmtbx.model.manager(
+    model_input       = None,
+    pdb_hierarchy     = hierarchy,
+    stop_for_unknowns = False,
+    crystal_symmetry  = model.crystal_symmetry(),
+    restraint_objects = model.get_restraint_objects(),
+    log               = null_out())
+  interpreted.process(make_restraints=True, pdb_interpretation_params=params,
+                      plain_pairs_radius=0.01)
+  return interpreted, sites_before
 
 def build_name_hash(pdb_hierarchy):
   i_seq_name_hash = dict()
@@ -1244,11 +1346,22 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
   each with that model's sticks, markup, ribbons, and dots.  Each model is
   interpreted and validated separately (correct for superimposed ensembles,
   and linear in the model count), except that processed_master stands in for
-  interpreting a model whose atoms match it, and results_by_model ({model id:
-  validator results, keyed as build_kinemage_from_model's arguments}) for
-  running the validators it holds."""
+  interpreting a model whose atoms match it and whose names are IUPAC for
+  every symmetric pair, and results_by_model ({model id: validator results,
+  keyed as build_kinemage_from_model's arguments}) for running the validators
+  it holds.  processed_master is not changed: a copy of it carries the atoms
+  of each such MODEL.  A MODEL whose atoms match it and whose names are not
+  IUPAC is interpreted with the master's parameters (_for_the_kinemage())
+  and its restraint objects (the model's if the master has none), every
+  other MODEL with the defaults and the model's restraint objects.  An edit
+  in these parameters that selects an atom of an exchanged pair by name
+  (name CD1) then means the atom that has this name after the renaming.
+  The checks use IUPAC names;
+  drawing, marks and dots have the names of the file
+  (_with_names_of_the_file())."""
   import mmtbx.model
   from libtbx.utils import null_out
+  from mmtbx.hydrogens import reduce_hydrogen
   hierarchy = model.get_hierarchy()
   n_models = len(hierarchy.models())
 
@@ -1277,13 +1390,17 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
   if dots_sections is not None and len(dots_sections) != n_models:
     dots_sections = None
 
-  p = mmtbx.model.manager.get_default_pdb_interpretation_params()
-  p.pdb_interpretation.disable_uc_volume_vs_n_atoms_check = True
-  p.pdb_interpretation.allow_polymer_cross_special_position = True
-  p.pdb_interpretation.clash_guard.nonbonded_distance_threshold = None
-  p.pdb_interpretation.proceed_with_excessive_length_bonds = True
-  # Deposited atom names, matching probe2's dot labels.
-  p.pdb_interpretation.flip_symmetric_amino_acids = False
+  # IUPAC names for the checks; the deposited names, as on probe2's dots,
+  # are put back for drawing and labels.
+  p = _for_the_kinemage(
+    mmtbx.model.manager.get_default_pdb_interpretation_params(), True)
+  master = master_params = None
+  if processed_master is not None:
+    # one private copy for all MODELs: the caller's master is not written into
+    from mmtbx.validation.clashscore2 import _deep_copy_with_selection_support
+    master = _deep_copy_with_selection_support(processed_master)
+    master_params = _for_the_kinemage(copy.deepcopy(
+      processed_master.get_current_pdb_interpretation_params()), True)
 
   kin_out = get_default_header()
   altid_controls = get_altid_controls(hierarchy=hierarchy)
@@ -1295,22 +1412,34 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
     r = pdb.hierarchy.root()
     r.append_model(m.detached_copy())
     sub = None
-    if processed_master is not None:
-      # Nothing here changes the model, so the master is reused in place.
-      sub = _master_with_atoms_of(processed_master, r, in_place=True)
+    sites_before = None
+    matched = None
+    if master is not None:
+      # Nothing here changes the model, so the copy is reused in place.
+      matched = _master_with_atoms_of(master, r, in_place=True)
+    if matched is not None and not _names_are_not_iupac(r):
+      # Its restraints go by the names, which are IUPAC in this model.
+      sub = matched
     if sub is None:
+      sites_before = reduce_hydrogen.atom_group_sites(r)
+      # the same atoms as the master: with its dictionaries and settings
+      objects = model.get_restraint_objects()
+      if matched is not None and processed_master.get_restraint_objects():
+        objects = processed_master.get_restraint_objects()
       sub = mmtbx.model.manager(
         model_input       = None,
         pdb_hierarchy     = r,
         stop_for_unknowns = False,
         crystal_symmetry  = model.crystal_symmetry(),
-        restraint_objects = model.get_restraint_objects(),
+        restraint_objects = objects,
         log               = null_out())
-      sub.process(make_restraints=True, pdb_interpretation_params=p)
+      sub.process(make_restraints=True, pdb_interpretation_params=
+        p if matched is None else master_params)
     sub_h = sub.get_hierarchy()
     geometry = sub.get_restraints_manager().geometry
+    display = _with_names_of_the_file(sub_h, sites_before)
 
-    i_seq_name_hash = build_name_hash(pdb_hierarchy=sub_h)
+    i_seq_name_hash = build_name_hash(pdb_hierarchy=display)
     sites_cart = sub_h.atoms().extract_xyz()
     flags = geometry_restraints.flags.flags(default=True, nonbonded=False)
     pair_proxies = geometry.pair_proxies(flags=flags, sites_cart=sites_cart)
@@ -1346,8 +1475,10 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
       suite_result = result("suite_result",
         lambda: suitealyze(pdb_hierarchy=sub_h, outliers_only=True))
     from mmtbx.validation.restraints import combined as _restraints_combined
+    # the sites and the restraints of the interpreted model, the labels of
+    # the display copy
     restraints_result = result("restraints_result", lambda: _restraints_combined(
-        pdb_hierarchy=sub_h,
+        pdb_hierarchy=display,
         xray_structure=sub.get_xray_structure(),
         geometry_restraints_manager=geometry,
         ignore_hd=True,
@@ -1359,7 +1490,7 @@ def _build_multimodel_kinemage(model, pdbID, ss_annotation, probe_dots_kin,
     kin_out += "@group {m%s %s} dominant animate\n" % (model_label, pdbID)
     dots = dots_sections[i_mod] if dots_sections is not None else ""
     body, counter, ribbon_counter = _build_group_body(
-        hierarchy=sub_h, bond_hash=bond_hash,
+        hierarchy=display, bond_hash=bond_hash,
         i_seq_name_hash=i_seq_name_hash, pdbID=pdbID,
         rot_outliers=rot_outliers, rama_result=rama_result,
         cb_result=cb_result, restraints_result=restraints_result,
@@ -1405,7 +1536,17 @@ def build_kinemage_from_model(
 
   Args:
     model: mmtbx.model.manager. If it has no restraints manager, one will be
-      attached via .process(make_restraints=True).
+      attached via .process(make_restraints=True), with a copy of the
+      parameters the model has and what _for_the_kinemage() sets (the
+      switches that let a model through, flip_symmetric_amino_acids off).
+      The atom names and sites of the model are not changed, and for a model
+      that has restraints the parameters are not either. The checks use IUPAC
+      names; drawing, marks and dots have the names of the model. If these
+      are not IUPAC for every symmetric pair, the checks run on a copy that
+      is interpreted again (_interpreted_with_iupac_names()), also for a
+      model that has restraints. The model's settings are used for it: an
+      edit that selects an atom of an exchanged pair by name (name CD1)
+      then means the atom that has this name after the renaming.
     pdbID: structure identifier string.
     rot_outliers, rama_result, cb_result, restraints_result, omega_result,
       rna_puckers_result, suite_result, cablam_result: pre-run validator
@@ -1432,7 +1573,8 @@ def build_kinemage_from_model(
   single-model validator arguments are ignored: results_by_model gives them per
   model ({model id: {argument name: result}}), and processed_master, the first
   model processed for probe2 (clashscore2.processed_master), saves interpreting
-  each model whose atoms match it.
+  each model whose atoms match it and whose names are IUPAC for every
+  symmetric pair. It is not changed.
   """
   if len(model.get_hierarchy().models()) > 1:
     return _build_multimodel_kinemage(
@@ -1446,19 +1588,26 @@ def build_kinemage_from_model(
     # plain-pair table (quadratic for superimposed ensemble models) and use
     # the don't-abort switches (an NMR dummy CRYST1 cell can fail the
     # volume-vs-atom-count check).
-    import mmtbx.model
-    p = mmtbx.model.manager.get_default_pdb_interpretation_params()
-    p.pdb_interpretation.disable_uc_volume_vs_n_atoms_check = True
-    p.pdb_interpretation.allow_polymer_cross_special_position = True
-    p.pdb_interpretation.clash_guard.nonbonded_distance_threshold = None
-    p.pdb_interpretation.proceed_with_excessive_length_bonds = True
+    # The settings the model has (the defaults if it was never
+    # processed), with the atom names it came with.
+    p = _for_the_kinemage(copy.deepcopy(
+      model.get_current_pdb_interpretation_params()), False)
     model.process(make_restraints=True, pdb_interpretation_params=p,
                   plain_pairs_radius=0.01)
+  else:
+    p = model.get_current_pdb_interpretation_params()
 
+  # The checks need IUPAC names. Where the model has them the model itself
+  # is used; else a copy interpreted again, shown with the model's names.
+  source = model
+  sites_before = None
+  if _names_are_not_iupac(model.get_hierarchy()):
+    model, sites_before = _interpreted_with_iupac_names(model, p)
   hierarchy = model.get_hierarchy()
   geometry = model.get_restraints_manager().geometry
+  display = _with_names_of_the_file(hierarchy, sites_before)
 
-  i_seq_name_hash = build_name_hash(pdb_hierarchy=hierarchy)
+  i_seq_name_hash = build_name_hash(pdb_hierarchy=display)
   sites_cart = hierarchy.atoms().extract_xyz()
   # Only bond proxies are consumed; nonbonded lists would be quadratic on
   # superimposed ensemble models.
@@ -1495,8 +1644,10 @@ def build_kinemage_from_model(
     suite_result = suitealyze(pdb_hierarchy=hierarchy, outliers_only=True)
   if restraints_result is None:
     from mmtbx.validation.restraints import combined as _restraints_combined
+    # the sites and the restraints of the interpreted model, the labels of
+    # the display copy
     restraints_result = _restraints_combined(
-        pdb_hierarchy=hierarchy,
+        pdb_hierarchy=display,
         xray_structure=model.get_xray_structure(),
         geometry_restraints_manager=geometry,
         ignore_hd=True,
@@ -1517,12 +1668,12 @@ def build_kinemage_from_model(
 
   if probe_dots_kin is None:
     try:
-      probe_dots_kin = make_probe_dots_from_model(model, vdw_dots=vdw_dots)
+      probe_dots_kin = make_probe_dots_from_model(source, vdw_dots=vdw_dots)
     except Exception:
       probe_dots_kin = ""
 
   return _build_kinemage(
-      hierarchy=hierarchy,
+      hierarchy=display,
       bond_hash=bond_hash,
       i_seq_name_hash=i_seq_name_hash,
       pdbID=pdbID,
@@ -1545,11 +1696,15 @@ def build_kinemage_from_model(
 def make_multikin(f, processed_pdb_file, pdbID=None, keep_hydrogens=False,
                   include_cablam_wheels=False, plain_coils=False,
                   restraint_objects=None, omit_unrestrained=True,
-                  vdw_dots=False):
+                  vdw_dots=False, sites_before=None):
+  """sites_before: reduce_hydrogen.atom_group_sites() of the model before
+  an interpretation with flip_symmetric_amino_acids on; the kinemage then
+  shows the names the model had (_with_names_of_the_file())."""
   if pdbID is None:
     pdbID = "PDB"
   hierarchy = processed_pdb_file.all_chain_proxies.pdb_hierarchy
-  i_seq_name_hash = build_name_hash(pdb_hierarchy=hierarchy)
+  display = _with_names_of_the_file(hierarchy, sites_before)
+  i_seq_name_hash = build_name_hash(pdb_hierarchy=display)
   sites_cart = processed_pdb_file.all_chain_proxies.sites_cart
   geometry = processed_pdb_file.geometry_restraints_manager()
   flags = geometry_restraints.flags.flags(default=True)
@@ -1595,8 +1750,10 @@ def make_multikin(f, processed_pdb_file, pdbID=None, keep_hydrogens=False,
   # Build restraints validation using mmtbx.validation.restraints
   from mmtbx.validation.restraints import combined as restraints_combined
   xray_structure = processed_pdb_file.xray_structure()
+  # the sites and the restraints of the interpreted model, the labels of
+  # the display copy
   restraints_result = restraints_combined(
-    pdb_hierarchy=hierarchy,
+    pdb_hierarchy=display,
     xray_structure=xray_structure,
     geometry_restraints_manager=geometry,
     ignore_hd=True,
@@ -1624,7 +1781,7 @@ def make_multikin(f, processed_pdb_file, pdbID=None, keep_hydrogens=False,
     ss_annotation = None
 
   kin_out = _build_kinemage(
-    hierarchy=hierarchy,
+    hierarchy=display,
     bond_hash=quick_bond_hash,
     i_seq_name_hash=i_seq_name_hash,
     pdbID=pdbID,
@@ -1640,7 +1797,7 @@ def make_multikin(f, processed_pdb_file, pdbID=None, keep_hydrogens=False,
     ss_bonds=ss_bonds,
     sites_cart=sites_cart,
     ss_annotation=ss_annotation,
-    probe_dots_kin=make_probe_dots(hierarchy=hierarchy,
+    probe_dots_kin=make_probe_dots(hierarchy=display,
       keep_hydrogens=keep_hydrogens, restraint_objects=restraint_objects,
       omit_unrestrained=omit_unrestrained, vdw_dots=vdw_dots),
     include_cablam_wheels=include_cablam_wheels,
@@ -1755,8 +1912,16 @@ def run(args, pdb_interpretation_params=None):
     #pdb_int_work_params = pdb_interpretation.master_params.extract()
     pdb_int_work_params = work_params.kinemage.pdb_interpretation
   else:
-    pdb_int_work_params = pdb_interpretation_params
+    # a copy: the caller's object is not changed
+    pdb_int_work_params = copy.deepcopy(pdb_interpretation_params)
   pdb_int_work_params.clash_guard.nonbonded_distance_threshold = None
+  # The checks use IUPAC names. Option off: the names of the file are shown.
+  sites_before = None
+  if not pdb_int_work_params.flip_symmetric_amino_acids:
+    from mmtbx.hydrogens import reduce_hydrogen
+    sites_before = reduce_hydrogen.atom_group_sites(
+      pdb_io.construct_hierarchy())
+    pdb_int_work_params.flip_symmetric_amino_acids = True
   processed_pdb_file = pdb_interpretation.process(
         mon_lib_srv=mon_lib_srv,
         ener_lib=ener_lib,
@@ -1770,7 +1935,8 @@ def run(args, pdb_interpretation_params=None):
                           restraint_objects=restraint_objects,
                           omit_unrestrained=
                             work_params.kinemage.omit_unrestrained_residues,
-                          vdw_dots=work_params.kinemage.vdw_dots)
+                          vdw_dots=work_params.kinemage.vdw_dots,
+                          sites_before=sites_before)
   return outfile
 
 def export_molprobity_result_as_kinemage(

@@ -653,7 +653,7 @@ The decision flow follows a clean, layered architecture where each component has
 - Program definitions with input/output specifications
 - `strategy_flags` — valid PHIL parameters per program (used by phil_validator)
 - `input_priorities` — file category preferences per input slot
-- `obs_labels` for multi-array MTZ handling (xtriage, autosol, phaser, predict_and_build)
+- `obs_labels` for multi-array MTZ handling (`auto_fill_obs_labels`: phaser, voyager.picard, refine)
 - `ligand_cif` optional input for refine
 - Autosol output typed as `phased_data_mtz` (not `data_mtz`)
 - Invariants (rules that must be satisfied): auto_fill_resolution for
@@ -4450,10 +4450,39 @@ this feature is `plan_schema.py`, `gate_evaluator.py`, `ai_agent.py`,
 `graph_nodes.py`, `contract.py`, `api_client.py`, and `run_ai_agent.py` — all to
 BOTH server and Mac.
 
-**Tests**: `tests/tst_reactive_deviation_hold.py` (7, real StructurePlan +
+**The stage after one that has reached its goal.**  The gate sees a
+stage's success one decision late: it runs after the server has chosen the
+next program, and the structure model it reads holds results up to the cycle
+before.  So when a refinement meets the stage's goal and the workflow then
+chooses a program of a later stage (MolProbity, because the workflow's own
+target is reached), the plan is still in the refinement stage when the
+catch-up starts, and the stage it should already be in is one of those the
+walk passes.  The sequence of a live run of "Refine this model and then fit
+the ATP ligand." (xtriage, one refinement to R-free 0.279, MolProbity, no
+`phenix.ligandfit`) loses its ligand stages this way when it is run through
+the plan and the gate.  That this is what happened in that run is not
+established: its log ended "all stages complete", which the walk gives where
+goals cannot be evaluated, and that case is unchanged.
+
+`record_stage_cycle` therefore applies the hold to one more stage: when the
+stage the plan leaves has success criteria and meets them, the walk stops at
+its first step if the stage it enters is un-run and must-run by the rule of
+item 1 (one function, `_unrun_and_must_run`, for both), and holds that
+stage.  The side cycle is not counted, the deviation is recorded from the
+stage left to the stage held, and the next request carries the held stage's
+programs, so the workflow offers its lead program (`plan_to_directives`
+makes `phenix.ligandfit` the `after_program`, which is what the workflow
+engine reads as a request for the ligand fit).  Nothing else is held: not a
+later stage, not any stage when the stage left missed its goal, has no
+goal, or nothing is known about the model.  Those are given up as in §38.
+
+**Tests**: `tests/tst_reactive_deviation_hold.py` (13, real StructurePlan +
 real GateEvaluator: 1st deviation held; 2nd catches up; no hold when lead
 ran / criteria met / variant ran; holds with empty history;
-serialization round-trip incl. missing-field default) and
+serialization round-trip incl. missing-field default; the stage after one
+that reached its goal is held once and only then), the live sequence
+through the real templates, gate and workflow in
+`tests/tst_plan_generator.py`, and
 `tests/tst_plan_lead_program_offer.py` (8, lead surfacing + PERCEIVE
 injection).
 
@@ -4516,12 +4545,28 @@ and returns the program-specific obs_labels string to inject
 (or None when no ambiguity exists).
 
 **Layer 3 — YAML invariant + builder hook**: `programs.yaml`
-declares `auto_fill_obs_labels: true` on xtriage, autosol,
-phaser, and predict_and_build.
-`command_builder._apply_invariants()` reads the flag, calls
-`inspect_mtz()` on the relevant `data_mtz` input, calls
+declares `auto_fill_obs_labels: true` on phaser,
+voyager.picard and refine.
+`command_builder._apply_invariants()` reads the flag, takes the
+inspection in use (`_inspection_in_use`: after a replaced data
+file, the one made of the file now used, or none when that file
+could not be read; only when the locked R-free flag file replaced
+a flagless or unverified file and could not be read does the
+context's inspection go on being used; without a replacement,
+the one in the context, which `CommandContext.from_state` sets
+and the graph's BUILD node does not), calls
 `select_obs_labels_for()`, and injects the result into the
-command before execution.
+command before execution.  Nothing is injected when `obs_labels`
+is set already; when an error recovery has chosen one of the
+file's data arrays with the program's own label parameter
+(`data_label_parameters` in `recoverable_errors.yaml`); or, in a
+build in which the data file was replaced, when that parameter
+is set.  When the inspection shows that a recovery's label
+selects one data array (or the data file was replaced), the
+other label setting made earlier (`obs_labels`, or the label
+parameter) is removed, so that the command names one array.
+Otherwise (no inspection, and the data file not replaced) a
+setting made earlier stays.
 
 **Why a separate inspector module, not a method on
 CommandBuilder**: `inspect_mtz()` is a
@@ -6193,6 +6238,17 @@ that was replaced: phenix.refine would stop on the value, and without it
 can only take that array.  A value that works stays, since it can have been made
 for the locked file; so does every value when the locked file is not
 read (the server).
+
+The user's advice is added to the command after the builder
+(`postprocess_command`), so the nodes then take out what repeats a
+setting the builder removed (`CommandBuilder.without_removed_settings()`).
+That covers a request for new R-free flags written as a PHIL path
+(`...xray_data.r_free_flags.generate=True`, or `=Auto`) when the
+builder decided for a locked file that none are made: the setting is
+not added, and the user is told.  Without a lock this step changes
+nothing.  A bare `generate=...` is never added to a phenix.refine
+command: phenix.refine stops on it as ambiguous
+(`ambiguous_bare_parameters`).
 Pinned by `tst_rfree_lock_flag_settings.py`.
 
 ### Key Files
@@ -8576,6 +8632,65 @@ setting `has_search_model`. PDB files matching ligand hints set
 `len(pdb_files) >= 2` guard was removed. With both fixes, the
 correct template `predict_refine_ligand` is selected for tutorials
 that provide only a ligand PDB + sequence + data.
+
+A ligand file whose name says nothing (`limonene.pdb` beside
+`a2u-globulin.pdb`) is known by its content: when the advice asks for
+a ligand to be fitted (`_asks_to_fit_a_ligand`, below) and neither a
+name nor a CIF file has shown one,
+`_a_model_and_a_ligand_pdb` reads each PDB file (`_pdb_kind`), and a
+ligand beside a model sets `has_ligand_code`.  A model is a file with
+a residue of a polymer (an amino acid or a nucleotide, by
+`iotbx.pdb.common_residue_names_get_class`); a ligand is a small
+molecule by the workflow's own content test
+(`workflow_state._pdb_is_small_molecule`) that has no such residue and
+has a residue that is neither water nor a single element (a water or
+an ion beside the ligand does not matter).  A piece of a model,
+however short, is a model and no ligand, and so is a single amino acid
+or nucleotide given as a ligand.  Waters or ions alone, an empty file,
+a file with a coordinate record that has no coordinates (cut short,
+not numbers, nan or inf, anywhere in the file: it is read to its end)
+and a file that cannot be read are neither.
+The advice is read sentence by sentence for this (a sentence ends at
+`.`, `;`, `:`, `!`, `?`, at "but", at an empty line and at the item of
+a list; a single line break ends nothing).  A sentence asks to fit a
+ligand if it has a fitting word (fit, place, add, dock, as a verb: not
+"the fit of the ligand", not "was fitted") with a ligand word at most
+three words after it ("fit the limonene ligand"; not a ligand word
+that only describes something else: "ligand restraints", "the
+ligand-bound model", "the ligand's restraints"), or names the fit
+("ligand fitting", "ligandfit"), and that request is not declined: no
+word that declines (no, not, never, any word ending in n't, without,
+skip, avoid, omit, exclude, ignore, refrain, cancel, forgo, refuse,
+disable, postpone, defer, delay, hold off, except, instead of, rather
+than, unnecessary, needless) stands before it in the sentence, in it, or
+after it up to the next comma, "and" or "then" ("do not fit", "fit no
+ligand", "without fitting", "ligand fitting is not needed", "do not,
+under any circumstances, fit ..."); "do not just fit the ligand"
+declines nothing ("not just yet" and "not just now" do), nor does
+what follows the phrase of the request
+("fit the ligand and do not run validation").
+`phenix.ligandfit` must not be on the skip list of the directives.  A
+ligand that is only mentioned ("refine with ADP restraints") is no
+request.  What a declining word belongs to is not worked out: before a
+request it declines it ("refine without NCS and fit the ligand", "do
+not skip ligand fitting"), and the plan is then the one it was before
+the files were looked into; a request in a sentence of its own is
+always read.  Not understood: a way of declining that uses none of the
+words, one that comes after the phrase of the request ("ligand
+fitting, I think, is not needed"), and a fit named as done ("ligand
+fitting was done").
+Until 2026-12-25 any mention of a ligand word opened this reading, so
+a declined fit and "ADP restraints" gave a ligand stage; with the
+skip list holding `phenix.ligandfit` that stage could offer only
+STOP.  A ligand shown by a file's name or by a CIF file still gives
+the ligand plan whatever the advice declines (not changed).
+`tests/tst_ligand_fit_asked_for.py`.
+The files are
+read, so this acts where the plan is made from real paths (the
+client); with names alone nothing changes.  Without it a live run of
+"Fit the limonene ligand into the density and then refine the model
+with the ligand." got the plan "Refine existing model", which has no
+ligand stage.
 
 **Program coverage.** 23 PHENIX programs are registered. Notable gaps
 include `ensemble_refinement`, local map sharpening, `map_box`,

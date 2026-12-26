@@ -2647,7 +2647,8 @@ def main():
         results.append(("Transport surfaces", "tst_transport_surfaces",
                         False, 0))
 
-    # --- data file kinds and workflow steps ---
+    # --- data file kinds and workflow steps; log analysis; docs index;
+    # --- validation; file_utils; setting strip; R-free fields; providers
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
@@ -2657,42 +2658,28 @@ def main():
              "tst_mr_sad_not_requested_goes_to_refine"),
             ("Validation cleared by later model",
              "tst_validation_cleared_by_later_model"),
-    ):
-        try:
-            _imported = __import__("tests.%s" % _module, fromlist=["x"])
-            success, elapsed = run_test_module(
-                _module, _imported.run_all_tests, args.verbose)
-            results.append((_label, _module, success, elapsed))
-        except ImportError as e:
-            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
-            results.append((_label, _module, False, 0))
-
-    # --- Log analysis replacement (Steps 1-3) ---------------------------
-    # Each of these SKIPS rather than fails when its data directory is
-    # absent, and says so on its own last line.  A skip is not a pass:
-    # set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR and PHIL_CAPTURED_DIR to
-    # run them for real.
-    for _label, _module in (
+            # Log analysis replacement (Steps 1-3).  Each of the next
+            # four SKIPS rather than fails when its data directory is
+            # absent, and says so on its own last line.  A skip is not a
+            # pass: set PHIL_CORPUS_DIR, PHIL_REPORTS_DIR and
+            # PHIL_CAPTURED_DIR to run them for real.
             ("Program identity", "tst_program_identity"),
             ("Analysis request", "tst_analysis_request"),
             ("Report verifier", "tst_report_verifier"),
             ("Summary file", "tst_summary_file"),
-    ):
-        try:
-            _imported = __import__("tests.%s" % _module, fromlist=["x"])
-            success, elapsed = run_test_module(
-                _module, _imported.run_all_tests, args.verbose)
-            results.append((_label, _module, success, elapsed))
-        except ImportError as e:
-            print("\u26a0\ufe0f  Could not import %s: %s" % (_module, e))
-            results.append((_label, _module, False, 0))
-
-    # --- docs index rebuild; validation peaks and RSCC ---
-    for _label, _module in (
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),
+            ("Ligand fit asked for", "tst_ligand_fit_asked_for"),
             ("Validation peaks and RSCC",
              "tst_validation_inspector_peaks_rscc"),
+            ("File categorizer (file_utils)",
+             "tst_file_categorizer"),
+            ("Strip of a rejected setting",
+             "tst_h17_strip_executor"),
+            ("input_mtz_has_rfree round trip",
+             "tst_input_mtz_has_rfree_plumbing"),
+            ("Provider error classification",
+             "tst_provider_error_classification"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])
