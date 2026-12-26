@@ -115,6 +115,8 @@ general_tests = [
   "$D/regression/model/tst_model_regularize_geometry.py",
   "$D/regression/model/tst_model_tors_ref_restraints.py",
   "$D/regression/model/tst_model_remove_alternative_conformations.py",
+  "$D/regression/model/tst_model_conformers.py",
+  "$D/regression/model/tst_model_reset_after_relabelling_hierarchy.py",
   "$D/regression/model/tst_model_get_vdw_radii.py",
   "$D/regression/model/tst_model_dedeuterate.py",
   "$D/regression/model/tst_exchangeable_hd_selections.py",

@@ -61,6 +61,32 @@ def exercise_single_source_shared():
   assert altloc_completion.report_lines(r) == [
     "%s C2: altloc A -> shared (needed by B)" % rg_id]
   assert list(h.atoms().extract_i_seq()) == list(range(h.atoms_size()))
+  # without altlocs nothing changes
+  h = hierarchy(xxx([("C1", "", (0, 0, 0), 1.00),
+                     ("C2", "", (1.5, 0, 0), 1.00)]))
+  s0 = h.as_pdb_string()
+  r = h.complete_altlocs()
+  assert not r.changed and h.as_pdb_string() == s0
+  # a residue group whose atom group remove_atom emptied, with and without
+  # altlocs: no site, nothing to complete
+  for altloc in ("A", ""):
+    h = hierarchy([atom_line("C1", altloc, "XXX", 1, (0, 0, 0), "C"),
+                   atom_line("O", "", "HOH", 2, (5, 0, 0), "O")])
+    ag = h.only_chain().residue_groups()[1].only_atom_group()
+    ag.remove_atom(0)
+    assert altloc_completion.microheterogeneity_sites(h) == []
+    assert not h.complete_altlocs().changed
+  # C2 only in A and C3 only in B are both shared: the emptied atom groups
+  # are removed
+  h = hierarchy(xxx([
+    ("C1", "",  (0,    0, 0), 1.00),
+    ("C2", "A", (1.5,  0, 0), 0.50),
+    ("C3", "B", (-1.5, 0, 0), 0.50)]))
+  r = h.complete_altlocs()
+  assert sorted(x[1:] for x in r.shared) == [("C2", "A"), ("C3", "B")], \
+    r.shared
+  assert [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()] == [
+    ("", 3)], [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()]
 
 def exercise_multi_source_copies():
   h = hierarchy(multi_source_lines())
@@ -270,10 +296,10 @@ def exercise_hydrogen_only_label():
     assert r.shared == [], (other, r.shared)
     assert [c[1:4] for c in r.copied] == [("H11", "A", "B")], (other,
       r.copied)
-  # at a microheterogeneity site a label is hydrogen-only by the labels of
-  # the site: E holds only an HA in the SER residue group, but is a
-  # conformer of the LEU at its position, so the HA of A copied into B is
-  # checked against A and B only, and SER is consistent
+  # a SER and a LEU of one number, each with its CA without an altloc, are
+  # two residues, no site, also in one residue group: E, which holds only
+  # an HA in SER, is a hydrogen-only label of SER, so the HA of A copied
+  # into B is checked against A, B and E, and SER is inconsistent
   lines = [
     atom_line("CA", "",  "SER", 1, (0,    0,   0), "C", occ=1.0),
     atom_line("CB", "A", "SER", 1, (1.5,  0,   0), "C", occ=0.3),
@@ -282,9 +308,49 @@ def exercise_hydrogen_only_label():
     atom_line("HA", "E", "SER", 1, (-0.5, 0.9, 0), "H", occ=0.4),
     atom_line("CA", "",  "LEU", 1, (6,    0,   0), "C", occ=1.0),
     atom_line("CB", "E", "LEU", 1, (7.5,  0,   0), "C", occ=0.4)]
-  r = hierarchy(lines).complete_altlocs()
-  assert [c[1:4] for c in r.copied] == [("HA", "A", "B")], r.copied
-  assert r.inconsistent == [], r.inconsistent
+  for merge in (False, True):
+    h = hierarchy(lines)
+    if (merge):
+      chain = h.only_chain()
+      rgs = chain.residue_groups()
+      chain.merge_residue_groups(primary=rgs[0], secondary=rgs[1])
+    r = h.complete_altlocs()
+    assert [c[1:4] for c in r.copied] == [("HA", "A", "B")], (merge,
+      r.copied)
+    assert r.inconsistent == [" SER A   1 "], (merge, r.inconsistent)
+  # at a microheterogeneity site a label is hydrogen-only by the labels of
+  # the site: CYS 1 in A, with its N without an altloc, and SER 1 in B and
+  # C, alternates listed atom by atom, so that the residue group of SER also
+  # holds the HG of CYS A. A, a conformer of the site, is no hydrogen-only
+  # label there: the OG and HG of SER B that C borrows are copied, not
+  # shared (CYS A does not borrow them), and the HG of CYS A does not count
+  # in their occupancy; so with a GLY 2 after the site
+  gly = [atom_line("N", "", "GLY", 2, (6.0, 0, 0), "N", occ=1.0),
+         atom_line("CA", "", "GLY", 2, (7.5, 0, 0), "C", occ=1.0)]
+  for after in ([], gly):
+    lines = [
+      atom_line("N",  "",  "CYS", 1, (0,    0,     0),   "N", occ=1.0),
+      atom_line("CA", "A", "CYS", 1, (1.46, 0,     0),   "C", occ=0.4),
+      atom_line("CB", "A", "CYS", 1, (2.0,  1.4,   0),   "C", occ=0.4),
+      atom_line("SG", "A", "CYS", 1, (3.8,  1.4,   0),   "S", occ=0.4),
+      atom_line("CA", "B", "SER", 1, (1.46, 0.1,   0),   "C", occ=0.3),
+      atom_line("CB", "B", "SER", 1, (2.0,  -1.4,  0),   "C", occ=0.3),
+      atom_line("OG", "B", "SER", 1, (3.4,  -1.4,  0),   "O", occ=0.6),
+      atom_line("HG", "B", "SER", 1, (3.7,  -2.3,  0),   "H", occ=0.6),
+      atom_line("CA", "C", "SER", 1, (1.47, 0.15,  0),   "C", occ=0.3),
+      atom_line("CB", "C", "SER", 1, (2.0,  -1.45, 0.2), "C", occ=0.3),
+      atom_line("HG", "A", "CYS", 1, (4.1,  2.6,   0),   "H", occ=0.4)]
+    h = hierarchy(lines + after)
+    layout = []
+    for rg in h.only_chain().residue_groups():
+      layout.append([(ag.resname, ag.altloc) for ag in rg.atom_groups()])
+    assert layout[:2] == [[("CYS", ""), ("CYS", "A")],
+                          [("SER", "B"), ("SER", "C"), ("CYS", "A")]], layout
+    r = h.complete_altlocs()
+    assert [c[1:4] for c in r.copied] == [("OG", "B", "C"),
+                                          ("HG", "B", "C")], r.copied
+    assert r.shared == [] and r.inconsistent == [], \
+      (r.shared, r.inconsistent)
 
 def exercise_normalized_name():
   """normalized_name reads as H the D that begins the name of a D atom
@@ -526,6 +592,41 @@ def exercise_microheterogeneity():
     ("A", "PRO", ["C", "CA", "CB", "N"]),
     ("B", "SER", ["C", "CA", "N"]),
     ("C", "SER", ["C", "CA", "N"])], groups_of(h)
+  # a water of the site's number in a residue group of the site is no
+  # conformer of it, far from the N or at bonding distance
+  for water_x in (-6.0, -1.3):
+    h = hierarchy([
+      atom_line("N",  "",  "PRO", 22, (0,       0,   0), "N", occ=1.0),
+      atom_line("CA", "A", "PRO", 22, (1.46,    0,   0), "C", occ=0.6),
+      atom_line("CA", "B", "SER", 22, (1.47,    0.2, 0), "C", occ=0.4),
+      atom_line("O",  "C", "HOH", 22, (water_x, 0,   0), "O", occ=0.3)])
+    r = h.complete_altlocs()
+    assert [(d[2], d[3]) for d in r.distributed] == [
+      (" PRO A  22 ", "A"), (" SER A  22 ", "B")], (water_x, r.distributed)
+    assert r.truncated == [], (water_x, r.truncated)
+  # an H of the PRO listed after the next residue, as a file that lists H
+  # after the heavy atoms gives: the residue groups next to each other are
+  # the site
+  lines = microheterogeneity_lines() + [
+    atom_line("N",  "",  "GLY", 2, (3.0, 2.0,  0),   "N", occ=1.0),
+    atom_line("CA", "",  "GLY", 2, (4.0, 3.0,  0),   "C", occ=1.0),
+    atom_line("HA", "A", "PRO", 1, (1.8, -0.5, 0.9), "H", occ=0.57)]
+  sites = altloc_completion.microheterogeneity_sites(hierarchy(lines))
+  assert [len(rgs) for rgs in sites] == [2], sites
+  r = hierarchy(lines).complete_altlocs()
+  assert [(d[1], d[2], d[3]) for d in r.distributed] == [
+    ("N", pro, "A"), ("N", ser, "B"), ("N", ser, "C")], r.distributed
+  # the same with a CG of the PRO listed there: the run of that residue
+  # group, of one name, is no part of the site
+  lines[-1] = atom_line("CG", "A", "PRO", 1, (3.2, -1.3, 0.8), "C",
+                        occ=0.57)
+  h = hierarchy(lines)
+  sites = altloc_completion.microheterogeneity_sites(h)
+  assert [[rg.parent().find_residue_group_index(rg) for rg in rgs]
+          for rgs in sites] == [[0, 1]], sites
+  r = h.complete_altlocs()
+  assert [(d[1], d[2], d[3]) for d in r.distributed] == [
+    ("N", pro, "A"), ("N", ser, "B"), ("N", ser, "C")], r.distributed
 
 def h_on_n(name, label, resname, occ):
   """An H or a D, by the first letter of name, on the N of
@@ -544,7 +645,9 @@ def exercise_microheterogeneity_h_and_d():
   conformer of the other residue holds one, it goes to its own conformers
   and those that take it, also where the N has an altloc in every
   conformer or a conformer takes the N only later, by borrowing. With an
-  atom of its name in every conformer it stays."""
+  atom of its name in every conformer it stays. Two residues of one
+  number, each with atoms without an altloc, are no site; each is
+  completed on its own, also in one residue group."""
   # a conformer with a D of its name, of the other residue (SER B) or of
   # its own (PRO A), keeps the D and takes no H; the H is divided among
   # the other conformers
@@ -612,8 +715,9 @@ def exercise_microheterogeneity_h_and_d():
   assert sorted((x[1], x[3]) for x in r.distributed) == [("N", "A"),
     ("N", "B"), ("N", "C")], r.distributed
   # a SER (A, B, C) whose HA in A and DA in B occupancies do not decide for
-  # C, and a LEU (D, E) with an HA in D, at one position: the gap of SER C
-  # stays open and LEU E takes the HA of D, read as two residue groups or
+  # C, and a LEU (D, E) with an HA in D, two residues of one number (each
+  # has its CA without an altloc: no site): the gap of SER C stays open and
+  # LEU E takes the HA of D, which is shared, read as two residue groups or
   # as one; a second run changes nothing
   lines = [
     atom_line("CA", "",  "SER", 1, (0,    0,   0), "C", occ=1.0),
@@ -633,8 +737,8 @@ def exercise_microheterogeneity_h_and_d():
       rgs = chain.residue_groups()
       chain.merge_residue_groups(primary=rgs[0], secondary=rgs[1])
     r = h.complete_altlocs()
-    assert [c[:4] for c in r.copied] == [(" LEU A   1 ", "HA", "D", "E")], \
-      (merge, r.copied)
+    assert r.copied == [], (merge, r.copied)
+    assert r.shared == [(" LEU A   1 ", "HA", "D")], (merge, r.shared)
     assert [t[:3] for t in r.truncated] == [(" SER A   1 ", "C", ["HA"])], \
       (merge, r.truncated)
     assert r.inconsistent == [], (merge, r.inconsistent)
@@ -716,6 +820,57 @@ def exercise_microheterogeneity_left_alone():
   h = hierarchy(lines)
   r = h.complete_altlocs()
   assert r.distributed == []
+  # two residues of one number (iotbx.pdb.conformers.residues) are no
+  # site: an ALA 1 with CB in A and an ACE 1 with CH3 in B, each with atoms
+  # without an altloc, or with all its atoms in B, keep their atoms; so do
+  # a SER 1 and an SO4 1 in C, and an acetate 1 in A and a water 1 in B
+  # on its O; a water numbered 1 in C beside a
+  # SER 1 in A and B is not truncated; the OG in A only of a SER 1 beside
+  # an ACE 1 in C is shared with B, as in a SER alone
+  def residue_and_other(residue, other):
+    lines = []
+    for name, atoms in (residue, other):
+      for n, p, xyz, o in atoms:
+        lines.append(atom_line(n, p, name, 1, xyz, n[0], occ=o))
+    return lines
+  backbone = [("N", "", (10.0, 10.0, 10.0), 1.0),
+              ("CA", "", (11.46, 10.0, 10.0), 1.0),
+              ("C", "", (12.01, 11.42, 10.0), 1.0),
+              ("O", "", (11.25, 12.39, 10.0), 1.0)]
+  ace = [("C", "", (9.3, 8.85, 10.0), 1.0), ("O", "", (9.85, 7.75, 10.0), 1.0)]
+  cases = [
+    (("ALA", backbone + [("CB", "A", (11.99, 9.23, 8.8), 0.5)]),
+     ("ACE", ace + [("CH3", "B", (7.8, 8.95, 10.0), 0.5)])),
+    (("SER", backbone + [("CB", "A", (11.99, 9.23, 8.8), 0.5),
+                         ("CB", "B", (11.99, 9.23, 11.2), 0.5)]),
+     ("HOH", [("O", "C", (16.0, 16.0, 16.0), 0.5)])),
+    (("SER", backbone + [("CB", "A", (11.99, 9.23, 8.8), 0.5),
+                         ("OG", "A", (13.39, 9.23, 8.8), 0.5),
+                         ("CB", "B", (11.99, 9.23, 8.95), 0.5)]),
+     ("ACE", ace + [("CH3", "C", (7.8, 8.95, 10.0), 0.5)])),
+    (("ALA", backbone + [("CB", "A", (11.99, 9.23, 8.8), 0.5)]),
+     ("ACE", [("C", "B", (9.3, 8.85, 10.0), 0.5),
+              ("O", "B", (9.85, 7.75, 10.0), 0.5),
+              ("CH3", "B", (7.8, 8.95, 10.0), 0.5)])),
+    (("SER", backbone + [("CB", "A", (11.99, 9.23, 8.8), 0.5),
+                         ("CB", "B", (11.99, 9.23, 11.2), 0.5)]),
+     ("SO4", [("S", "C", (25.0, 10.0, 10.0), 0.5),
+              ("O1", "C", (26.45, 10.0, 10.0), 0.5)])),
+    (("ACT", [("C", "", (0.0, 0.0, 0.0), 1.0),
+              ("CH3", "", (-1.5, 0.0, 0.0), 1.0),
+              ("O", "A", (0.7, 1.1, 0.0), 0.5),
+              ("OXT", "A", (0.7, -1.1, 0.0), 0.5)]),
+     ("HOH", [("O", "B", (0.75, 1.15, 0.0), 0.5)]))]
+  for residue, other in cases:
+    h = hierarchy(residue_and_other(residue, other))
+    assert len(h.only_chain().residue_groups()) == 2, other[0]
+    assert altloc_completion.microheterogeneity_sites(h) == [], other[0]
+    r = h.complete_altlocs()
+    assert r.distributed == [] and r.truncated == [], (other[0],
+      r.distributed, r.truncated)
+    assert [n for _, n, _ in r.shared] == ["OG"] * (residue[0] == "SER" and
+      other[0] == "ACE"), (other[0], r.shared)
+    assert r.copied == [], (other[0], r.copied)
 
 def exercise_microheterogeneity_scattering_neutral():
   lines = ["CRYST1   10.000   10.000   10.000  90.00  90.00  90.00 P 1"]
@@ -780,6 +935,21 @@ def exercise_label_occupancy_and_bonded():
   c1, c2, c3 = [atom_named(h, n) for n in ["C1", "C2", "C3"]]
   assert altloc_completion.bonded(c1, c2)
   assert not altloc_completion.bonded(c1, c3)
+  # at a distance given, such as the ideal one of a bond edit
+  assert altloc_completion.bonded(c1, c3, distance=1.9)
+  assert not altloc_completion.bonded(c1, c2, distance=1.93)
+  # the parent of an H: the nearest heavy atom bonded to it
+  h = hierarchy([atom_line("N", "", "XXX", 1, (0, 0, 0), "N"),
+                 atom_line("CA", "", "XXX", 1, (1.4, 0, 0), "C"),
+                 atom_line("H", "A", "XXX", 1, (-0.5, 0.8, 0), "H"),
+                 atom_line("H2", "A", "XXX", 1, (-1.5, 0.8, 0), "H")])
+  n, ca, h1, h2 = [atom_named(h, x) for x in ["N", "CA", "H", "H2"]]
+  assert altloc_completion.h_parent(h1, [ca, n]) == n
+  assert altloc_completion.h_parent(h2, [ca, n]) is None
+  # of two bonded, the nearest
+  h3 = hierarchy([atom_line("H", "A", "XXX", 1, (0.9, 0.5, 0), "H")]).atoms()[0]
+  assert altloc_completion.h_parent(h3, [n, ca]) == ca
+  assert altloc_completion.h_parent(h3, [ca, n]) == ca
 
 def run():
   exercise_single_source_shared()

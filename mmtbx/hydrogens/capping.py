@@ -273,22 +273,81 @@ def _atom_label(atom):
   if altloc: label += ' (altloc %s)' % altloc
   return label
 
-def bond_table(model):
+def bond_table(model, covalent_only=False, symmetry_bonds=None,
+               metal_bonds=None):
   '''
-  {i_seq: set(i_seq)} from all bond proxies, simple and ASU, without metal
-  coordination (it satisfies no valence).
+  The bonds of a model from its bond proxies, simple and ASU.
+
+  Bonds of origin "metal coordination" are left out (metal_bonds= collects
+  them).
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    Model with a restraints manager.
+  covalent_only : bool
+    If True, the table holds only covalent bonds within the model's own
+    coordinates (bonds to symmetry copies go to symmetry_bonds). It leaves out
+    proxies whose origin is not covalent (not in
+    hd_exchange.covalent_origin_ids(), which leaves out solvent network, the
+    restraints of a water or an ion to its neighbours; caps count as covalent),
+    bond edits whose ideal distance is not a bonding one
+    (iotbx.pdb.altloc_completion.bonded; an H bond), and bonds to a symmetry
+    copy (ASU proxies) of an atom itself or of an atom not at bonding distance
+    in the model, which go to symmetry_bonds. Proxies of origin "metal
+    coordination" are left out either way (a bond edit to a metal stays).
+  symmetry_bonds : dict or None
+    With covalent_only, {i_seq: set(i_seq)} to which the bonds to a
+    symmetry copy left out add their atoms' partners.
+  metal_bonds : dict or None
+    {i_seq: set(i_seq)} to which the proxies of origin "metal
+    coordination", simple and ASU, add their atoms' partners (not a bond
+    edit to a metal).
+
+  Returns
+  -------
+  dict
+    {i_seq: set(i_seq)}.
   '''
+  from iotbx.pdb.altloc_completion import bonded
+  from mmtbx.hydrogens import hd_exchange
   grm = model.get_restraints_manager().geometry
   bps, asu = grm.get_all_bond_proxies(sites_cart = model.get_sites_cart())
-  metal = linking_class().get_origin_id('metal coordination')
+  origins = linking_class()
+  metal = origins.get_origin_id('metal coordination')
+  covalent = None
+  if covalent_only:
+    # a cap is bonded to its parent: the bond counts for its valence
+    covalent = hd_exchange.covalent_origin_ids()
+    covalent.add(origins.get_origin_id('capping'))
+  edits = origins.get_origin_id('edits')
+  atoms = model.get_hierarchy().atoms()
   table = {}
   for proxy in list(bps) + list(asu):
-    if proxy.origin_id == metal: continue
     if   isinstance(proxy, ext.bond_simple_proxy): i,j = proxy.i_seqs
     elif isinstance(proxy, ext.bond_asu_proxy):    i,j = proxy.i_seq, proxy.j_seq
     else: continue
-    table.setdefault(i, set()).add(j)
-    table.setdefault(j, set()).add(i)
+    if proxy.origin_id == metal:
+      if metal_bonds is not None:
+        for k, l in ((i, j), (j, i)):
+          if k not in metal_bonds:
+            metal_bonds[k] = set()
+          metal_bonds[k].add(l)
+      continue
+    target = table
+    if covalent is not None:
+      if proxy.origin_id not in covalent: continue
+      if (proxy.origin_id == edits and
+          not bonded(atoms[i], atoms[j], distance=proxy.distance_ideal)):
+        continue
+      if (isinstance(proxy, ext.bond_asu_proxy) and
+          (i == j or not bonded(atoms[i], atoms[j]))):
+        if symmetry_bonds is None: continue
+        target = symmetry_bonds
+    for k, l in ((i, j), (j, i)):
+      if k not in target:
+        target[k] = set()
+      target[k].add(l)
   return table
 
 # ==============================================================================

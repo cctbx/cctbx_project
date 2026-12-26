@@ -2136,6 +2136,43 @@ class manager(object):
     self._missing_atoms_fingerprint = None
     self._missing_atoms_links_known = False
 
+  def reset_after_relabelling_hierarchy(self):
+    """
+    Update the model after its hierarchy was relabelled in place.
+
+    Relabelled: the names, numbers or altlocs of atoms, residues and
+    chains changed, or their grouping into atom groups, residue groups and
+    chains, with the atoms, their order and their sites as they were.
+    Scatterer labels, the atom selection cache and the atom labels of the
+    restraint scale factors are renewed; restraints, scale factors and
+    everything else that indexes the atoms are kept. What names residues
+    by their labels, such as the secondary-structure annotation, is left
+    as it was. For a hierarchy whose atoms changed, see
+    reset_after_changing_hierarchy.
+
+    Raises
+    ------
+    AssertionError
+      The hierarchy has another number of atoms than the X-ray structure
+      has scatterers, or an atom more than 0.001 A from the site of its
+      scatterer: atoms added, moved or reordered (checked where the model
+      already has an X-ray structure; none is made).
+    """
+    atoms = self.get_hierarchy().atoms()
+    xrs = self._xray_structure
+    if xrs is not None:
+      # what indexes the atoms holds only for the same atoms in the same
+      # order
+      assert atoms.size() == xrs.scatterers().size(), \
+        f"{atoms.size()} atoms, {xrs.scatterers().size()} scatterers"
+      assert atoms.extract_xyz().max_distance(xrs.sites_cart()) < 1.e-3, \
+        "the atoms are not at the sites of the X-ray structure"
+      self._sync_xrs_labels()
+    self._update_atom_selection_cache()
+    # scale factors follow their atoms by label (_drop_moved_atoms)
+    if self.rsm is not None and self.rsm.atom_ids is not None:
+      self.rsm.atom_ids = [a.id_str() for a in atoms]
+
   def adopt_xray_structure(self, xray_structure=None):
     if xray_structure is None:
       return
