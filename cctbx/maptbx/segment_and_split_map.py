@@ -5879,6 +5879,31 @@ def write_info_file(params = None, tracking_data = None, out = sys.stdout):
        tracking_data)
 
 
+def half_map_grid_message(number, half_map_data, mask_data):
+  """The message for a half map that the mask of the map cannot be
+  applied to, because it does not have as many grid points as the map or
+  (with as many) does not start at the same grid point.
+
+  Parameters
+  ----------
+  number : int
+    Which half map it is (1 or 2).
+  half_map_data : flex.double
+    The half map.
+  mask_data : flex.double
+    The mask, which has the grid of the map.
+
+  Returns
+  -------
+  str
+  """
+  grids = [str(data.all()) for data in (half_map_data, mask_data)]
+  if half_map_data.size() == mask_data.size(): # the origin is the reason
+    grids = ["%s starting at %s" % (grid, str(data.origin()))
+      for grid, data in zip(grids, (half_map_data, mask_data))]
+  return ("Half map %s has %s grid points and the map %s: the mask of the "
+    "map cannot be applied to it" % (number, grids[0], grids[1]))
+
 def get_and_apply_soft_mask_to_maps(
     resolution = None,  #params.crystal_info.resolution
     wang_radius = None, #params.crystal_info.wang_radius
@@ -5899,6 +5924,7 @@ def get_and_apply_soft_mask_to_maps(
   If no mask is obtained (always without phenix), mask_data,
     solvent_fraction and smoothed_mask_data are None and the maps are
     returned as they came.
+  Sorry if a half map has another number of grid points than the mask.
   """
 
   smoothed_mask_data = None
@@ -5954,8 +5980,9 @@ def get_and_apply_soft_mask_to_maps(
 
     new_half_map_data_list = []
     if not half_map_data_list: half_map_data_list = []
-    for half_map in half_map_data_list:
-      assert half_map.size() == mask_data.size()
+    for i, half_map in enumerate(half_map_data_list):
+      if half_map.size() != mask_data.size():
+        raise Sorry(half_map_grid_message(i + 1, half_map, mask_data))
       half_map, smoothed_mask_data = apply_soft_mask(map_data = half_map,
         mask_data = mask_data.as_double(),
         rad_smooth = rad_smooth,
@@ -8406,6 +8433,12 @@ def write_output_files(params,
   mask = map_data.deep_copy()
   mask = mask.set_selected(s, 1)
   mask = mask.set_selected(~s, 0)
+  if params.map_modification.soft_mask or box_ncs_au:
+    # the mask is applied to the half maps, which are then cut out with
+    #  maptbx.copy: they need the grid points and the origin of the map
+    for i, hm in enumerate(half_map_data_list):
+      if hm.size() != mask.size() or hm.origin() != mask.origin():
+        raise Sorry(half_map_grid_message(i + 1, hm, mask))
   if params.map_modification.soft_mask:
     # buffer and smooth the mask
     map_data_ncs_au, smoothed_mask_data = apply_soft_mask(map_data = map_data_ncs_au,

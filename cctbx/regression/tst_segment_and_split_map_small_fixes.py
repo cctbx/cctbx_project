@@ -1111,6 +1111,91 @@ def tst_half_maps_in_memory_wrapping_no_maps():
   run(args + ["write_output_maps = False"], out = StringIO())
   assert not os.path.isfile(os.path.join(out_dir, "cutout_half_map_1.ccp4"))
 
+def tst_half_maps_other_grid_messages():
+  """Half maps that cannot be used with the map stop a run with a message
+  that says why. Before, the run stopped with a bare assertion or a scitbx
+  or Boost error: half maps with another cell, when they are read for
+  sharpening (the map boxed or not); half maps with another number of grid
+  points or another origin, when the mask of the map is applied to them
+  (in sharpening, and in a run that does not box, with a soft mask and
+  without). The same for the external map of auto_sharpen with another
+  cell. A run that does not use the half maps (no soft mask and
+  box_ncs_au = False) finishes, as before."""
+  from libtbx.utils import Sorry
+  from cctbx.array_family import flex
+  from iotbx.map_model_manager import map_model_manager
+  import cctbx.maptbx.segment_and_split_map as ssm
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_grid_message")
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3, box_cushion = 12) # the map has 15
+  other_mm = mmm.map_manager()
+  for arg in args[1:3]:
+    other_mm.write_map(arg.split(" = ")[1])
+  assert other_mm.map_data().all() != map_all
+  import iotbx.mrcfile
+  map_reader = iotbx.mrcfile.map_reader(file_name = args[0].split(" = ")[1])
+  map_cell = str(map_reader.unit_cell())
+  sharpen = [arg for arg in args if arg != "auto_sharpen = False"] + [
+    "residual_target = kurtosis", "sharpening_target = kurtosis"]
+  other_cell = "does not have the cell and space group of the map"
+  other_grid = "the mask of the map cannot be applied to it"
+  def sorry_of(run_it):
+    try:
+      run_it()
+    except Sorry as e:
+      return str(e)
+    finally:
+      shutil.rmtree(out_dir, ignore_errors = True)
+    raise AssertionError("no Sorry for half maps that cannot be used")
+  for run_args, expected in ((sharpen, other_cell),
+      (sharpen + ["density_select = False"], other_cell),
+      (args + ["density_select = False"], other_grid),
+      (args + ["density_select = False", "box_ncs_au = False"], other_grid),
+      (args + ["density_select = False", "soft_mask = False"], other_grid)):
+    message = sorry_of(lambda: ssm.run(run_args, out = StringIO()))
+    assert expected in message, message
+    if expected == other_cell: # the file, its cell, then that of the map
+      half_map_file = args[1].split(" = ")[1]
+      assert "The map in %s, as it was read," % (
+        half_map_file) in message, message
+      assert message.index(str(other_mm.unit_cell())) < message.index(
+        "the map: %s" % map_cell), message
+  assert "Half map 1 has %s grid points and the map %s:" % (str(
+    other_mm.map_data().all()), str(map_all)) in message, message
+  # the mask is not applied to the half maps: the run finishes
+  ssm.run(args + ["density_select = False", "soft_mask = False",
+    "box_ncs_au = False"], out = StringIO())
+  shutil.rmtree(out_dir, ignore_errors = True)
+  # half maps given in memory, like the map but for their origin
+  half_map_data = map_reader.data.as_double()
+  half_map_data.reshape(flex.grid((5, 7, 9),
+    tuple([o + n for o, n in zip((5, 7, 9), map_all)])))
+  for soft_mask in (True, False):
+    message = sorry_of(lambda: ssm.run(args[3:] + ["density_select = False",
+      "soft_mask = %s" % soft_mask], map_data = map_reader.data.as_double(),
+      half_map_data_list = [half_map_data, half_map_data.deep_copy()],
+      crystal_symmetry = map_reader.crystal_symmetry(), write_files = False,
+      out = StringIO()))
+    assert other_grid in message and "starting at (5, 7, 9)" in message \
+      and "starting at (0, 0, 0)" in message, message
+  from cctbx.maptbx.auto_sharpen import run as auto_sharpen
+  message = sorry_of(lambda: auto_sharpen([args[0], "resolution = 3",
+    "external_map_file = %s" % args[1].split(" = ")[1],
+    "auto_sharpen_methods = external_map_sharpening"], out = StringIO()))
+  assert other_cell in message, message
+  # in sharpening the mask comes from phenix: one of ones stands in for it
+  map_data = flex.double(flex.grid(map_all), 1.)
+  get_mask_around_molecule = ssm.get_mask_around_molecule
+  ssm.get_mask_around_molecule = lambda **kw: (map_data.deep_copy(), 0.5)
+  try:
+    message = sorry_of(lambda: ssm.get_and_apply_soft_mask_to_maps(
+      resolution = 3, map_data = map_data,
+      half_map_data_list = [other_mm.map_data()],
+      crystal_symmetry = other_mm.crystal_symmetry(), out = StringIO()))
+  finally:
+    ssm.get_mask_around_molecule = get_mask_around_molecule
+  assert other_grid in message, message
+
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
   tst_au_box_bounds_on_original_map, tst_kurtosis_score, tst_site_mask_empty,
@@ -1122,7 +1207,8 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_box_solvent_fraction_without_phenix,
   tst_run_without_phenix_soft_mask, tst_half_maps_boxed_like_map,
   tst_half_maps_other_origin_or_grid,
-  tst_half_maps_in_memory_wrapping_no_maps]
+  tst_half_maps_in_memory_wrapping_no_maps,
+  tst_half_maps_other_grid_messages]
 
 def run(args):
   names = [t.__name__ for t in TESTS]
