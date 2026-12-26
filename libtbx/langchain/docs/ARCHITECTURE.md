@@ -6102,6 +6102,24 @@ each record's `result` field. Key invariants:
   that timed out met a stop after `phenix.refine`).  Results of runs
   that worked are read as before, whatever their form, and so is
   `ERROR` anywhere else in a result.
+  `IGNORED` is one of these words: the client writes `IGNORED:
+  <message>` for a command that failed on its input (an unknown
+  parameter, a missing file) or that it did not start, and handles
+  the cycle as a failed one; the server had counted it as a run that
+  worked (a done flag, a refinement counted).  Such an entry is no
+  placement check either (`_is_ignored_result`): the check can be run
+  again with a corrected command, as before, and the text, which
+  names the wrong input and may hold a file name, is not read for
+  placement evidence ("outside map", "unit cell mismatch") as the
+  text of a program that failed is.  (Where the client's R-free facts
+  are put aside after a failed refinement,
+  `graph_nodes._rfree_map_for_builder`, the text of an ignored
+  refinement is read as that of any failed one: flags are then
+  generated, the cautious answer.)  A run that failed, in any of
+  these forms, is also no refinement and no validation where
+  `_analyze_history` decides whether a validation followed a
+  refinement (before, a failed refinement made an earlier placement
+  check count as the validation of a refined model).
   `tests/tst_run_outcome_words.py`.
 - **predict_and_build cascade**: `predict_full_done` additionally sets
   `refine_done=True` and increments `refine_count` (Python-only; no

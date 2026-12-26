@@ -9,6 +9,11 @@ the done flags.  The client lists such a cycle as failed (its result
 does not start with SUCCESS); the server now reads it the same way
 (workflow_state._is_failed_result).
 
+The same for "IGNORED: ...", which the client writes for a command
+that failed on its input (an unknown parameter, a missing file) or
+that it did not start at all: the client handles such a cycle as a
+failed one, and the server counted it as a run that worked.
+
 Synthetic histories; no program is run.
 """
 from __future__ import absolute_import, division, print_function
@@ -34,7 +39,17 @@ NOT_COMPLETED = (
   "SKIPPED", "Skipped: the program is on the skip list",
   "ERROR", "error", "ERROR: bad input", "Error: bad input",
   "ERROR : bad input", "ERROR\nno log was written", "Error:",
+) + (
+  # a command the client ignored, in the client's own wording
+  "IGNORED: Unrecognized PHIL parameter: foo=1",
+  "IGNORED: divergence-detected missing file (model.pdb)",
+  "IGNORED: file not found: model.pdb",
+  "IGNORED", "IGNORED:", "Ignored: bad input", "ignored : bad input",
+  "  IGNORED: bad input", "IGNORED\nbad input", "IGNORED\r\nbad input",
 )
+# the results the client writes for a command it ignored
+IGNORED = tuple(r for r in NOT_COMPLETED if r.upper().lstrip().startswith(
+  "IGNORED"))
 # ... and those that were failures before
 FAILED_BEFORE = (
   "FAILED: TIMEOUT", "FAILED", "Sorry: no data", "*** Error: no model",
@@ -57,6 +72,9 @@ COMPLETED = (
   "Cancelled by the user", "Killed (out of memory)", "Killed residues: 3",
   "Aborted by the user", "Skipped 3 waters; the refinement is complete",
   "ERROR - bad input", "Error in the estimate: 0.02",
+  "Ignored 3 waters", "IGNORED atoms: 3", "Ignored the test set: none",
+  "IGNOREDX", "Not IGNORED", "SUCCESS: 3 waters IGNORED",
+  "SUCCESS: done\nIGNORED: a quoted line", "ignored_atoms=0",
   "", None, 0)
 # results that are no text (the old code raised for these)
 NO_TEXT = (404, 3.5, True, ["TIMEOUT"], {"status": "ok"})
@@ -145,6 +163,211 @@ def test_no_done_flag_from_a_run_that_did_not_complete():
     assert_equal((info.get("placement_probed"),
                   info.get("placement_probe_result")), (True, None),
                  repr(result))
+  print("  PASSED")
+
+
+def test_a_command_the_client_ignored_is_no_run():
+  """An IGNORED result: no refinement is counted, no done flag is
+  set, the program is not among those that worked, and a placement
+  check is none: it can be run again with a corrected command."""
+  print("Test: a_command_the_client_ignored_is_no_run")
+  assert_true(len(IGNORED) >= 10)
+  flags = (("phenix.xtriage", "xtriage_done"),
+           ("phenix.autobuild", "autobuild_done"),
+           ("phenix.ligandfit", "ligandfit_done"),
+           ("phenix.molprobity", "validation_done"),
+           ("phenix.refine", "refine_done"))
+  for result in IGNORED:
+    assert_equal(_reading(result), (0, False, False), repr(result))
+    for program, flag in flags:
+      info = _analyze_history(_history(result, program)[2:])
+      assert_equal(bool(info.get(flag)), False,
+                   "%s %r" % (program, result))
+      assert_equal(program in info["successful_programs"], False,
+                   "%s %r" % (program, result))
+    info = _analyze_history(
+      _history(result, "phenix.model_vs_data")[2:])
+    assert_equal((bool(info.get("placement_probed")),
+                  info.get("placement_probe_result")), (False, None),
+                 repr(result))
+  # the controls: the same entries with a run that worked
+  for program, flag in flags:
+    info = _analyze_history(_history("SUCCESS: done", program)[2:])
+    assert_equal(bool(info.get(flag)), True, program)
+    assert_equal(program in info["successful_programs"], True, program)
+  info = _analyze_history(
+    _history("SUCCESS: done", "phenix.model_vs_data")[2:])
+  assert_equal((info.get("placement_probed"),
+                info.get("placement_probe_result")), (True, "placed"))
+  # an ignored refinement after one that worked leaves the count at 1
+  history = _history("SUCCESS: done") + _history(IGNORED[0])[2:]
+  assert_equal(_analyze_history(history)["refine_count"], 1)
+  print("  PASSED")
+
+
+def _placement_of(history):
+  """(placement_probed, placement_probe_result) of a history."""
+  info = _analyze_history(history)
+  return (bool(info.get("placement_probed")),
+          info.get("placement_probe_result"))
+
+
+def _placement(program, result, before=()):
+  """The same after the entries before and one run of the program
+  with the result."""
+  return _placement_of(
+    list(before) + [{"program": program, "analysis": {}, "result": result,
+                     "command": "%s model.pdb data.mtz" % program}])
+
+
+def test_the_text_of_an_ignored_command_is_no_placement_evidence():
+  """An IGNORED entry is no placement check.  Its message names the
+  wrong input, and may hold a file name: "outside map", "unit cell
+  mismatch" and the like in it say nothing about where the model is.
+  The same words in the text of a program that failed are read as
+  before, and a check that failed in another way is inconclusive and
+  not run again, as before."""
+  print("Test: the_text_of_an_ignored_command_is_no_placement_evidence")
+  outside = ("entirely outside map", "outside map", "model is outside",
+             "model entirely outside", "stopping as model")
+  mismatch = ("symmetry and/or box", "dimensions mismatch",
+              "unit cell mismatch", "unit_cell_mismatch",
+              "crystal symmetry mismatch")
+  ignored = ("IGNORED: divergence-detected missing file (%s.pdb)",
+             "IGNORED: file not found: %s", "ignored: %s", "IGNORED\n%s",
+             "IGNORED\r\n%s", "  IGNORED : %s")
+  for probe in ("phenix.model_vs_data", "phenix.map_correlations"):
+    for words in outside:
+      # a program that failed: the model is not in the map
+      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s"):
+        assert_equal(_placement(probe, form % words),
+                     (True, "needs_dock"), (probe, form, words))
+      # ... also with the word IGNORED further on in its text
+      for form in ("FAILED: Sorry: %s\nIGNORED: a quoted line",
+                   "Sorry: %s\n  ignored\n"):
+        assert_equal(_placement(probe, form % words),
+                     (True, "needs_dock"), (probe, form, words))
+      # a command the client ignored: no check
+      for form in ignored:
+        assert_equal(_placement(probe, form % words), (False, None),
+                     (probe, form, words))
+    # a check that failed in another way: inconclusive, not run again
+    for result in ("FAILED: no data", "TIMEOUT", "ERROR: bad input"):
+      assert_equal(_placement(probe, result), (True, None),
+                   (probe, result))
+    # a probe ignored after one that gave an answer leaves the answer
+    first = [{"program": probe, "command": probe + " m.pdb d.mtz",
+              "analysis": {}, "result": "FAILED: model is outside"}]
+    assert_equal(_placement(probe, ignored[0] % "outside map", first),
+                 (True, "needs_dock"), probe)
+  # the check run again after an ignored one gives its answer
+  good = {"program": "phenix.model_vs_data", "result": "SUCCESS: done",
+          "command": "phenix.model_vs_data model.pdb data.mtz",
+          "analysis": {"r_free": 0.35}}
+  again = [dict(good, result=ignored[0] % "outside map"), good]
+  assert_equal(_placement_of(again), _placement_of([good]))
+  assert_equal(_placement_of([good]), (True, "placed"))
+  for program, answer in (("phenix.refine", "needs_mr"),
+                          ("phenix.real_space_refine", "needs_dock")):
+    for words in mismatch:
+      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s"):
+        assert_equal(_placement(program, form % words), (True, answer),
+                     (program, form, words))
+      for form in ignored:
+        assert_equal(_placement(program, form % words), (False, None),
+                     (program, form, words))
+  print("  PASSED")
+
+
+def test_a_failed_refinement_is_none_for_the_order_of_validation():
+  """A placement check that ran before any refinement is no
+  validation of a refined model.  A refinement the client ignored, or
+  one that failed, before that check does not make it one."""
+  print("Test: a_failed_refinement_is_none_for_the_order_of_validation")
+  probe = {"program": "phenix.model_vs_data", "result": "SUCCESS: done",
+           "command": "phenix.model_vs_data model.pdb data.mtz",
+           "analysis": {"r_free": 0.35}}
+
+  def refine(result):
+    return {"program": REFINE, "command": REFINE + " model.pdb data.mtz",
+            "result": result, "analysis": {}}
+
+  def molprobity_run():
+    return {"program": "phenix.molprobity",
+            "command": "phenix.molprobity model.pdb",
+            "result": "FAILED: no model", "analysis": {}}
+
+  def validated(history):
+    return bool(_analyze_history(history).get("validation_done"))
+
+  assert_equal(validated([probe]), False)
+  for result in IGNORED + ("FAILED: no data", "TIMEOUT",
+                           "Sorry: bad input"):
+    assert_equal(validated([refine(result), probe]), False, repr(result))
+    assert_equal(_placement_of([refine(result), probe]),
+                 _placement_of([probe]), repr(result))
+  # the controls: after a refinement that worked the same run is a
+  # validation, also with a failed refinement before or between
+  for history in ([refine("SUCCESS: done"), probe],
+                  [refine("FAILED: no data"), refine("SUCCESS: done"),
+                   probe],
+                  [refine("SUCCESS: done"), refine(IGNORED[0]), probe]):
+    assert_equal(validated(history), True, repr(history))
+  # ... and a validation after a refinement stays one where the
+  # placement check came first
+  good = dict(molprobity_run(), result="SUCCESS: done")
+  for history in ([probe, refine("SUCCESS: done"), good],
+                  [probe, refine("FAILED: no data"),
+                   refine("SUCCESS: done"), good]):
+    assert_equal(validated(history), True, repr(history))
+  # a model that is validated stays so after a refinement that the
+  # client ignored or that failed (no later model), and not after
+  # one that worked
+  for result in IGNORED + ("FAILED: no data", "TIMEOUT"):
+    assert_equal(validated(
+      [refine("SUCCESS: done"), good, refine(result)]), True, repr(result))
+  assert_equal(validated(
+    [refine("SUCCESS: done"), good, refine("SUCCESS: done")]), False)
+  # a validation that failed after the refinement is none
+  for result in ("FAILED: no model", IGNORED[0]):
+    assert_equal(validated(
+      [probe, refine("SUCCESS: done"),
+       dict(molprobity_run(), result=result)]),
+      False, repr(result))
+  print("  PASSED")
+
+
+def test_an_ignored_refinement_is_read_for_the_flags_as_a_failed_one():
+  """graph_nodes._rfree_map_for_builder puts the client's R-free facts
+  aside after a phenix.refine run that failed with a message about
+  R-free flags: flags are then generated, as before the facts were
+  used.  The message of a command the client ignored is a line of the
+  program's error text, and is read in the same way (the cautious
+  answer; not changed here beyond IGNORED being a failure)."""
+  print("Test: an_ignored_refinement_is_read_for_the_flags_as_a_failed_one")
+  from libtbx.langchain.agent import contract
+  from libtbx.langchain.agent.graph_nodes import (
+    _rfree_map_for_builder, RFREE_FAILURE_PHRASES)
+  the_map = {"data.mtz": True}
+  info = {"client_protocol_version": contract.CURRENT_PROTOCOL_VERSION,
+          "mtz_rfree_map": the_map}
+
+  def facts(result):
+    history = [{"program": REFINE, "result": result,
+                "command": REFINE + " m.pdb data.mtz"}]
+    return _rfree_map_for_builder(info, history, ["/a/data.mtz"])
+
+  assert_true(len(RFREE_FAILURE_PHRASES) >= 5)
+  for phrase in RFREE_FAILURE_PHRASES:
+    for form in ("FAILED: Sorry: %s", "IGNORED: Sorry: %s",
+                 "IGNORED: %s", "ignored: %s", "IGNORED\n%s"):
+      assert_equal(facts(form % phrase), None, form % phrase)
+  # an ignored command with nothing about the flags costs nothing
+  for result in IGNORED:
+    assert_equal(facts(result), the_map, repr(result))
+  # the controls: a run that worked, and a failure about something else
+  assert_equal(facts("SUCCESS: R-work=0.30 R-free=0.34"), the_map)
+  assert_equal(facts("FAILED: Sorry: no restraints for LIG"), the_map)
   print("  PASSED")
 
 

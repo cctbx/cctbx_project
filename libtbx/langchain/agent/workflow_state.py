@@ -2067,10 +2067,25 @@ def _detect_experiment_type(files, history_info=None):
 # client lists such a cycle as failed itself (a result that does not
 # start with SUCCESS); without this the same entry, sent with the bare
 # word, counted here as a run that worked.
+# IGNORED is the client's own third status ("IGNORED: <message>"): a
+# command that failed on its input (an unknown parameter, a missing
+# file) or that the client did not start.  The client handles that
+# cycle as a failed one, and no program completed.  Such an entry is
+# no run at all for the history: it sets no flag and no count, and it
+# is no placement check either (_is_ignored_result, in
+# _analyze_history).
+_STATUS_END = r"[ \t]*(?::|\r?\n|\Z)"
 _NOT_COMPLETED_RESULT = re.compile(
     r"\s*(?:TIMEOUT|TIMED[ _]OUT|CANCELLED|CANCELED|KILLED|ABORTED|"
-    r"SKIPPED|ERROR)[ \t]*(?::|\r?\n|\Z)",
+    r"SKIPPED|ERROR|IGNORED)" + _STATUS_END,
     re.IGNORECASE)
+_IGNORED_RESULT = re.compile(r"\s*IGNORED" + _STATUS_END, re.IGNORECASE)
+
+
+def _is_ignored_result(result):
+    """True if the result is the client's for a command it ignored
+    ("IGNORED: ...": the status as in _NOT_COMPLETED_RESULT)."""
+    return isinstance(result, str) and bool(_IGNORED_RESULT.match(result))
 
 
 def _is_failed_result(result):
@@ -2585,6 +2600,16 @@ def _analyze_history(history):
             _result = _entry.get("result", "")
 
             if _is_failed_result(_result):
+                # A command the client ignored ("IGNORED: ...") failed
+                # on its input or was not started: nothing was
+                # compared.  It is no placement check.  The check can
+                # be run again with a corrected command, as before
+                # this status was read as a failure, and the text,
+                # which names the wrong input and may hold a file name
+                # ("outside map.pdb"), is not read for the signals
+                # below.
+                if _is_ignored_result(_result):
+                    continue
                 # ── S2L: probe failures that carry placement information ──────
                 # A failed map_correlations run before any refine/dock is the
                 # cryo-EM placement probe.  A failed model_vs_data run before
@@ -2751,6 +2776,11 @@ def _analyze_history(history):
         _seen_refine = False
         for _entry in (history or []):
             if not isinstance(_entry, dict):
+                continue
+            # (a run that failed is no refinement and no validation;
+            # the same reading as where a later model clears a
+            # validation, above)
+            if _run_failed(_entry.get("result", ""), _entry.get("status")):
                 continue
             _ep = (_entry.get("program") or "").lower()
             if "refine" in _ep and "model_vs_data" not in _ep:
