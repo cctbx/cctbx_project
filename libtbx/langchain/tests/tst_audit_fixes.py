@@ -109,83 +109,29 @@ KNOWLEDGE_DIR = os.path.join(
 )
 
 
-def _tracker_keeps(path):
-    """True if BestFilesTracker tracks a file with this path.  It takes
-    a file whose path holds "/tmp/", "/temp/", "reference", "edited" and
-    more for an intermediate one and does not track it
-    (BestFilesTracker._is_intermediate_file)."""
-    from agent.best_files_tracker import BestFilesTracker
-    return not BestFilesTracker()._is_intermediate_file(path)
+def _tracker_tracks_every_file():
+    """Switch off the tracker's rule for intermediate files and return
+    the function that puts it back.
 
-
-# Where _test_dir makes its folder, in this order.  Each is looked up
-# when it is tried: a run folder that has been deleted is passed over
-# like one that cannot be written to.
-_TEST_DIR_PARENTS = (
-    lambda: os.path.expanduser('~'), os.getcwd, tempfile.gettempdir)
-
-
-def _test_dir(prefix, tracked=False, parents=_TEST_DIR_PARENTS,
-              keeps=None):
-    """Make a new, empty folder for the files of a test and return its
-    path.
-
-    The folder is made in the home folder, because the system's folder
-    for temporary files is often below /tmp/, where BestFilesTracker
-    tracks no file (see _tracker_keeps).  If the home folder cannot be
-    used, the folder is made in the folder that the test runs in, or
-    else in the system's folder for temporary files.  A folder cannot
-    be used if no folder can be made in it, and, for a test that needs
-    the tracker to track its files (tracked=True), if the tracker
-    keeps no file in the folder made there (a home below /tmp/, a
-    user named reference): that folder is removed again.  If none of
-    the three can be used, the test fails and says why: it does not
-    go on with files that the tracker drops.
-
-    The name of the folder is new on each call: removing it removes
-    nothing of the user's, and two runs at once do not share it.  A run
-    that is killed leaves a folder _test_* behind.
-
-    Parameters
-    ----------
-    prefix : str
-        Start of the folder's name.
-    tracked : bool
-        The test needs BestFilesTracker to track files in the folder.
-    parents : sequence of callables
-        Each returns a folder to try, in this order (for the test of
-        this function).
-    keeps : callable or None
-        The rule in place of _tracker_keeps (for the test of this
-        function).
-
-    Returns
-    -------
-    str
-        Path of the new folder.  The caller removes it.
+    BestFilesTracker tracks no file whose path holds "/tmp/", "/temp/"
+    and more (BestFilesTracker._is_intermediate_file), and the folder
+    for temporary files is often below such a path.  A test that needs
+    the tracker to track files in a temporary folder switches the rule
+    off for its length, as tst_mr_routing.py does.
     """
-    keeps = keeps or _tracker_keeps
-    tried = []
-    for parent in parents:
-        where = None
-        try:
-            where = os.path.abspath(parent())
-            test_dir = tempfile.mkdtemp(prefix=prefix, dir=where)
-        except OSError as e:
-            tried.append("%s: %s" % (where or "(a folder not found)", e))
-            continue
-        try:
-            usable = not tracked or keeps(
-                os.path.join(test_dir, 'model.pdb'))
-        except Exception:
-            os.rmdir(test_dir)
-            raise
-        if usable:
-            return test_dir
-        os.rmdir(test_dir)
-        tried.append("%s: the tracker keeps no file below it" % test_dir)
-    raise AssertionError(
-        "no folder for the files of this test: " + "; ".join(tried))
+    from agent import session as session_module
+    tracker_class = session_module.BestFilesTracker
+    saved = tracker_class._is_intermediate_file
+    tracker_class._is_intermediate_file = lambda self, path: False
+    def put_back():
+        tracker_class._is_intermediate_file = saved
+    return put_back
+
+
+def _tracker_rule():
+    """The tracker's rule for intermediate files, as it is now."""
+    from agent import session as session_module
+    return session_module.BestFilesTracker._is_intermediate_file
 
 
 def _load_programs():
@@ -9089,7 +9035,7 @@ def test_s5j_content_guard_ligand_and_model_slots():
     rather than "not _pdb_is_small_molecule" to avoid rejecting unreadable
     or non-existent files.
     """
-    test_dir = _test_dir('_test_content_guard_')
+    test_dir = tempfile.mkdtemp(prefix='_test_content_guard_')
 
     try:
         # Create a protein PDB (has many ATOM records — realistic refined model)
@@ -9169,206 +9115,6 @@ def test_s5j_folder_of_the_user_in_home_is_kept():
         shutil.rmtree(home, ignore_errors=True)
 
 
-def test_s5j_test_folder_does_not_depend_on_the_home_folder():
-    """The tests that write files get a folder for them whatever the
-    home folder is.
-
-    _test_dir, with folders made here and a stand-in for the tracker's
-    rule (so that nothing depends on this machine): the first folder
-    that can be used is taken; one that cannot be looked up, is not
-    there or is no folder is passed over; for a test that needs
-    tracking, one where the rule keeps nothing is removed again and
-    passed over; with none left it fails and says what was tried.
-
-    The five tests that use it (with a home folder that was not there
-    they failed with FileNotFoundError, and three of them, with one
-    that the tracker drops, with "map_coeffs_mtz must be populated"):
-    the three that need the tracker ask for a folder it keeps, the
-    other two do not, and each removes its folder again."""
-    print("  Test: s5j_test_folder_does_not_depend_on_the_home_folder")
-    import shutil
-    base = _test_dir('_test_parents_')
-    saved = dict((k, os.environ.get(k)) for k in ("HOME", "USERPROFILE"))
-    path = dict((name, os.path.join(base, name)) for name in (
-        "good1", "good2", "dropped", "missing", "a_file"))
-
-    def at(name):
-        return lambda: path[name]
-
-    def deleted():
-        raise FileNotFoundError("the run folder is gone")
-
-    def keeps(file_path):
-        return os.sep + "dropped" + os.sep not in file_path
-
-    def made(parents, tracked):
-        test_dir = _test_dir('_test_any_home_', tracked=tracked,
-                             parents=parents, keeps=keeps)
-        assert_true(os.path.isdir(test_dir), test_dir)
-        assert_equal(os.listdir(test_dir), [])
-        os.rmdir(test_dir)
-        return os.path.dirname(test_dir)
-
-    def refused(parents, tracked):
-        try:
-            test_dir = _test_dir('_test_any_home_', tracked=tracked,
-                                 parents=parents, keeps=keeps)
-        except AssertionError as e:
-            assert_true(
-                "no folder for the files of this test" in str(e), str(e))
-            return str(e)
-        os.rmdir(test_dir)
-        raise AssertionError("a folder was made: %s" % test_dir)
-
-    try:
-        for name in ("good1", "good2", "dropped"):
-            os.makedirs(path[name])
-        with open(path["a_file"], "w", encoding="utf-8") as f:
-            f.write("not a folder\n")
-        no_use = (deleted, at("missing"), at("a_file"))
-        for tracked in (False, True):
-            # the first that can be used, in the order given
-            assert_equal(made((at("good1"), at("good2")), tracked),
-                         path["good1"])
-            assert_equal(made((at("good2"), at("good1")), tracked),
-                         path["good2"])
-            # what cannot be looked up or made is passed over
-            assert_equal(made(no_use + (at("good1"),), tracked),
-                         path["good1"])
-            reason = refused(no_use, tracked)
-            for name in ("missing", "a_file", "the run folder is gone"):
-                assert_true(path.get(name, name) in reason, reason)
-            refused((), tracked)
-        # a folder where the tracker keeps nothing: only a test that
-        # needs tracking passes it over, and removes what it made
-        assert_equal(made((at("dropped"), at("good1")), False),
-                     path["dropped"])
-        assert_equal(made((at("dropped"), at("good1")), True),
-                     path["good1"])
-        assert_equal(made(no_use + (at("dropped"),), False),
-                     path["dropped"])
-        reason = refused(no_use + (at("dropped"),), True)
-        assert_true(path["dropped"] in reason and
-                    "the tracker keeps no file below it" in reason, reason)
-        # a rule that raises: the error is passed on, and the folder
-        # made for the question is removed first
-        def raises(file_path):
-            raise RuntimeError("the rule failed")
-        try:
-            _test_dir('_test_any_home_', tracked=True,
-                      parents=(at("good1"),), keeps=raises)
-        except RuntimeError as e:
-            assert_equal(str(e), "the rule failed")
-        else:
-            raise AssertionError("the error of the rule was lost")
-        for name in ("good1", "good2", "dropped"):
-            assert_equal(os.listdir(path[name]), [], name)
-
-        # the folders of a real call: home, run folder, temporary
-        # folder, in this order, looked up when tried
-        import inspect
-        assert_true(inspect.signature(_test_dir).parameters[
-            "parents"].default is _TEST_DIR_PARENTS)
-        assert_equal(len(_TEST_DIR_PARENTS), 3)
-        assert_equal(_TEST_DIR_PARENTS[0](), os.path.expanduser('~'))
-        assert_true(_TEST_DIR_PARENTS[1] is os.getcwd)
-        assert_true(_TEST_DIR_PARENTS[2] is tempfile.gettempdir)
-        for home in ("good1", "dropped"):
-            os.environ["HOME"] = os.environ["USERPROFILE"] = path[home]
-            assert_equal(os.path.expanduser('~'), path[home])
-            for tracked in (False, True):
-                test_dir = _test_dir('_test_any_home_', tracked=tracked,
-                                     keeps=lambda file_path: True)
-                os.rmdir(test_dir)
-                assert_equal(os.path.dirname(test_dir), path[home])
-            assert_equal(os.listdir(path[home]), [])
-        # ... and with no such home a call goes on to the run folder
-        # and then to the folder for temporary files.  A stand-in for
-        # tempfile.mkdtemp says which of them can be written to, so
-        # that this does not depend on the machine.
-        os.environ["HOME"] = os.environ["USERPROFILE"] = path["missing"]
-        expected = [path["missing"]]
-        for lookup in (os.getcwd, tempfile.gettempdir):
-            try:
-                expected.append(os.path.abspath(lookup()))
-            except OSError:
-                pass  # the helper passes it over too
-        real_mkdtemp = tempfile.mkdtemp
-        for refused_first, given in ((1, "good1"), (2, "good2"),
-                                     (3, None)):
-            if refused_first > len(expected):
-                continue
-            asked_for = []
-
-            def stand_in(prefix=None, dir=None):
-                asked_for.append(dir)
-                if len(asked_for) <= refused_first or given is None:
-                    raise PermissionError(13, "refused", dir)
-                return real_mkdtemp(prefix=prefix, dir=path[given])
-            tempfile.mkdtemp = stand_in
-            try:
-                test_dir = _test_dir('_test_any_home_',
-                                     keeps=lambda file_path: True)
-            except AssertionError as e:
-                test_dir = None
-                reason = str(e)
-            finally:
-                tempfile.mkdtemp = real_mkdtemp
-            if test_dir is not None:
-                os.rmdir(test_dir)
-            if refused_first < len(expected) and given is not None:
-                assert_equal(asked_for, expected[:refused_first + 1])
-                assert_equal(os.path.dirname(test_dir or ""), path[given])
-            else:
-                assert_equal(asked_for, expected)
-                assert_true(test_dir is None, test_dir)
-                assert_true("no folder for the files of this test"
-                            in reason, reason)
-
-        # the tracker's own rule, on names of files (written with "/",
-        # which is what the rule looks for)
-        for name, kept in (("/data/run1/model.pdb", True),
-                           ("/tmp/run1/model.pdb", False),
-                           ("/home/reference_user/run1/model.pdb", False)):
-            assert_equal(_tracker_keeps(name), kept, name)
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-        shutil.rmtree(base, ignore_errors=True)
-
-    # the five tests: what each asks of _test_dir, and that the
-    # folder it was given is gone afterwards, wherever it was made
-    asked = []
-    module = globals()
-    real = module["_test_dir"]
-
-    def recording(prefix, tracked=False):
-        test_dir = real(prefix, tracked=tracked)
-        asked.append((prefix, tracked, test_dir))
-        return test_dir
-    module["_test_dir"] = recording
-    try:
-        test_s5j_content_guard_ligand_and_model_slots()
-        test_s5j_session_rebuild_map_coeffs()
-        test_s5j_session_rebuild_supplemental_map_coeffs()
-        test_s5j_record_result_discovers_supplemental_map_coeffs()
-        test_s5j_duplicate_detection_different_model_not_duplicate()
-    finally:
-        module["_test_dir"] = real
-    assert_equal([(prefix, tracked) for prefix, tracked, _ in asked], [
-        ('_test_content_guard_', False),
-        ('_test_session_rebuild_', True),
-        ('_test_session_supplemental_', True),
-        ('_test_record_result_supp_', True),
-        ('_test_dup_detection_', False)])
-    for prefix, tracked, test_dir in asked:
-        assert_true(not os.path.exists(test_dir), test_dir)
-    print("  PASSED")
-
-
 def test_s5j_refine_cif_excluded_from_ligand_slot():
     """Bug: refine_001_001.cif (refinement restraints) was used as ligand.
 
@@ -9416,7 +9162,14 @@ def test_s5j_session_rebuild_map_coeffs():
     """
     import json
 
-    test_dir = _test_dir('_test_session_rebuild_', tracked=True)
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_session_rebuild_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9457,8 +9210,11 @@ def test_s5j_session_rebuild_map_coeffs():
         assert_true('refine_001.mtz' in str(map_coeffs),
             "map_coeffs_mtz must point to refine_001.mtz, got: %s" % map_coeffs)
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: _rebuild_best_files_from_cycles populates map_coeffs_mtz")
 
@@ -9475,7 +9231,14 @@ def test_s5j_session_rebuild_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = _test_dir('_test_session_supplemental_', tracked=True)
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_session_supplemental_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9527,8 +9290,11 @@ def test_s5j_session_rebuild_supplemental_map_coeffs():
             "available_files must include supplemental refine_001.mtz, got: %s" % avail_basenames)
 
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: supplemental map coefficients MTZ discovered and added to best_files")
 
@@ -9541,7 +9307,14 @@ def test_s5j_record_result_discovers_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = _test_dir('_test_record_result_supp_', tracked=True)
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_record_result_supp_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'model.pdb')
@@ -9590,8 +9363,11 @@ def test_s5j_record_result_discovers_supplemental_map_coeffs():
             "map_coeffs_mtz must point to refine_001.mtz, got: %s" % map_coeffs)
 
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: record_result discovers supplemental map coefficients on live path")
 
@@ -9610,7 +9386,7 @@ def test_s5j_duplicate_detection_different_model_not_duplicate():
     """
     import json
 
-    test_dir = _test_dir('_test_dup_detection_')
+    test_dir = tempfile.mkdtemp(prefix='_test_dup_detection_')
     try:
         session_file = os.path.join(test_dir, 'session.json')
         session_data = {
