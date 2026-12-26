@@ -1512,9 +1512,9 @@ namespace lbfgs {
     }
     if (execute_entire_while_loop || iflag_ == 2) {
       if (n_pairs_ == 0 && iter_ != 1) {
-        // No pair kept (gradient-only mode after a reset): steepest
-        // descent scaled by the user diagonal if any, as in the first
-        // iteration.
+        // No pair kept (gradient-only mode after a reset, or pairs with
+        // non-positive curvature not kept): steepest descent scaled by
+        // the user diagonal if any, as in the first iteration.
         for (SizeType i = 0; i < n_; i++) {
           w[ispt + point * n_ + i] = -g[i] * (diag ? diag[i] : FloatType(1));
         }
@@ -1631,8 +1631,10 @@ namespace lbfgs {
       w[ispt + slot + i] = stp_ * w[ispt + slot + i];
       w[iypt + slot + i] = g[i] - w[i];
     }
-    if (gradient_only) {
-      // Keep the pair only with positive curvature.
+    if (gradient_only || accept_at_stpmax_) {
+      // Keep the pair only with positive curvature (the line search
+      // with function values ensures it, except for a step accepted at
+      // the max_shift cap).
       FloatType sy = detail::ddot(
         n_, w, ispt + slot, SizeType(1), w, iypt + slot, SizeType(1));
       FloatType ss = detail::ddot(
@@ -1640,6 +1642,8 @@ namespace lbfgs {
       FloatType yy = detail::ddot(
         n_, w, iypt + slot, SizeType(1), w, iypt + slot, SizeType(1));
       if (sy <= FloatType(1.e-10) * std::sqrt(ss * yy)) {
+        // The slot of the oldest pair is overwritten already.
+        if (n_pairs_ == m_) n_pairs_--;
         return false;
       }
     }

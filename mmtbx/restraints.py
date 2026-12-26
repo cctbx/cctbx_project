@@ -273,7 +273,6 @@ class manager(object):
           normalization_scale /= result.number_of_restraints
        result.target *= normalization_scale
        result.gradients_aniso_cart *= normalization_scale
-       result.gradients_aniso_star *= normalization_scale
        if(result.gradients_iso is not None):
           result.gradients_iso *= normalization_scale
     return result
