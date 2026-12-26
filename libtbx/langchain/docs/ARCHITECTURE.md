@@ -6111,11 +6111,13 @@ each record's `result` field. Key invariants:
   again with a corrected command, as before, and the text, which
   names the wrong input and may hold a file name, is not read for
   placement evidence ("outside map", "unit cell mismatch") as the
-  text of a program that failed is.  (Where the client's R-free facts
-  are put aside after a failed refinement,
-  `graph_nodes._rfree_map_for_builder`, the text of an ignored
-  refinement is read as that of any failed one: flags are then
-  generated, the cautious answer.)  A run that failed, in any of
+  text of a program that failed is.  Where the client's R-free facts
+  are put aside after a refinement that failed on its flags
+  (`graph_nodes._rfree_map_for_builder`), an ignored refinement is
+  passed over: the command did not run, so its text is no evidence
+  of a flag failure, whatever it holds (reading it as a failed run
+  made the next refinement of a file with flags ask for new ones).
+  A run that failed, in any of
   these forms, is also no refinement and no validation where
   `_analyze_history` decides whether a validation followed a
   refinement (before, a failed refinement made an earlier placement

@@ -296,13 +296,18 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
     if client_version < RFREE_FACTS_CHECKED_FROM_VERSION:
         return None
     from libtbx.langchain.agent.error_analyzer import get_analyzer
-    from libtbx.langchain.agent.workflow_state import _is_failed_result
+    from libtbx.langchain.agent.workflow_state import (
+        _is_failed_result, _is_ignored_result)
     for entry in history or []:
         if not isinstance(entry, dict) or \
                 entry.get("program") != "phenix.refine":
             continue
         result = str(entry.get("result") or "")
-        if not _is_failed_result(result):
+        # Only a run that failed can have failed on its flags.  A
+        # command the client ignored ("IGNORED: ...") did not run: its
+        # text is no evidence of a flag failure, whatever it holds (a
+        # file name, an earlier message), and it is passed over.
+        if _is_ignored_result(result) or not _is_failed_result(result):
             continue
         # (the error's key in knowledge/recoverable_errors.yaml, or None)
         error_type = get_analyzer()._detect_error_type(result)

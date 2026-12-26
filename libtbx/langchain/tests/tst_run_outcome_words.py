@@ -14,6 +14,11 @@ that failed on its input (an unknown parameter, a missing file) or
 that it did not start at all: the client handles such a cycle as a
 failed one, and the server counted it as a run that worked.
 
+One place passes an ignored command over: where the client's R-free
+facts are put aside after a refinement that failed on its flags
+(graph_nodes._rfree_map_for_builder).  The message of an ignored
+command is no finding on the data file that is refined next.
+
 Synthetic histories; no program is run.
 """
 from __future__ import absolute_import, division, print_function
@@ -337,14 +342,15 @@ def test_a_failed_refinement_is_none_for_the_order_of_validation():
   print("  PASSED")
 
 
-def test_an_ignored_refinement_is_read_for_the_flags_as_a_failed_one():
+def test_an_ignored_refinement_leaves_the_flags_facts():
   """graph_nodes._rfree_map_for_builder puts the client's R-free facts
   aside after a phenix.refine run that failed with a message about
   R-free flags: flags are then generated, as before the facts were
-  used.  The message of a command the client ignored is a line of the
-  program's error text, and is read in the same way (the cautious
-  answer; not changed here beyond IGNORED being a failure)."""
-  print("Test: an_ignored_refinement_is_read_for_the_flags_as_a_failed_one")
+  used.  A command the client ignored is passed over there: it did
+  not run, so its text is no evidence of a flag failure, whatever it
+  holds (a file name, an earlier message, the name of the same data
+  file or of another)."""
+  print("Test: an_ignored_refinement_leaves_the_flags_facts")
   from libtbx.langchain.agent import contract
   from libtbx.langchain.agent.graph_nodes import (
     _rfree_map_for_builder, RFREE_FAILURE_PHRASES)
@@ -359,15 +365,123 @@ def test_an_ignored_refinement_is_read_for_the_flags_as_a_failed_one():
 
   assert_true(len(RFREE_FAILURE_PHRASES) >= 5)
   for phrase in RFREE_FAILURE_PHRASES:
-    for form in ("FAILED: Sorry: %s", "IGNORED: Sorry: %s",
-                 "IGNORED: %s", "ignored: %s", "IGNORED\n%s"):
+    # the control: a refinement that failed on its flags, in any form
+    # of a failed result, puts the facts aside
+    for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s",
+                 "FAILED: Sorry: %s\nIGNORED: a quoted line"):
       assert_equal(facts(form % phrase), None, form % phrase)
-  # an ignored command with nothing about the flags costs nothing
+    # a command the client ignored: the facts stand, whatever its text
+    for form in ("IGNORED: Sorry: %s", "IGNORED: %s", "ignored: %s",
+                 "IGNORED\n%s", "IGNORED: %s in model2.mtz",
+                 "IGNORED: divergence-detected missing file (%s.pdb)",
+                 "IGNORED: file not found: %s.mtz"):
+      assert_equal(facts(form % phrase), the_map, form % phrase)
   for result in IGNORED:
     assert_equal(facts(result), the_map, repr(result))
-  # the controls: a run that worked, and a failure about something else
+  # the controls: a run that worked, also with the words of a flag
+  # failure in its text (the name of a file), and a failure about
+  # something else
   assert_equal(facts("SUCCESS: R-work=0.30 R-free=0.34"), the_map)
+  for phrase in RFREE_FAILURE_PHRASES:
+    assert_equal(facts("SUCCESS: wrote %s.pdb" % phrase), the_map, phrase)
   assert_equal(facts("FAILED: Sorry: no restraints for LIG"), the_map)
+  # an ignored entry does not end the reading of the history: a
+  # refinement that failed on its flags, before or after it, counts
+  failed = {"program": REFINE, "result": "FAILED: Sorry: Bad free-r flags"}
+  ignored = {"program": REFINE, "result": "IGNORED: Bad free-r flags"}
+  for history in ([ignored, failed], [failed, ignored],
+                  [ignored, ignored, failed, ignored]):
+    assert_equal(_rfree_map_for_builder(info, history, ["/a/data.mtz"]),
+                 None)
+  assert_equal(_rfree_map_for_builder(info, [ignored, ignored],
+                                      ["/a/data.mtz"]), the_map)
+  # ... nor does a run that worked: every entry is read
+  worked = {"program": REFINE, "result": "SUCCESS: R-free=0.30"}
+  for history in ([worked, failed], [failed, worked],
+                  [worked, ignored, failed]):
+    assert_equal(_rfree_map_for_builder(info, history, ["/a/data.mtz"]),
+                 None)
+  assert_equal(_rfree_map_for_builder(info, [worked, ignored, worked],
+                                      ["/a/data.mtz"]), the_map)
+  # ... nor a refinement that failed on something else
+  other = {"program": REFINE,
+           "result": "FAILED: Sorry: no restraints for LIG"}
+  for history in ([other, failed], [failed, other],
+                  [other, ignored, failed]):
+    assert_equal(_rfree_map_for_builder(info, history, ["/a/data.mtz"]),
+                 None)
+  assert_equal(_rfree_map_for_builder(info, [other, ignored, other],
+                                      ["/a/data.mtz"]), the_map)
+  print("  PASSED")
+
+
+def _refinement_after(result, command):
+  """The arguments of the refinement that graph_nodes.build makes for
+  /w/data.mtz (flags: yes, by the client's map by path) after one
+  earlier phenix.refine entry with this result and command.  No lock
+  is set yet."""
+  from libtbx.langchain.agent import contract, graph_nodes
+  from libtbx.langchain.agent.mtz_inspector import RFREE_MAP_BY_PATH
+  import shlex
+  model, chosen, other = "/w/PHASER.1.pdb", "/w/data.mtz", "/w/model2.mtz"
+  files = [model, chosen, other]
+  info = {"experiment_type": "xray",
+          "client_protocol_version": contract.CURRENT_PROTOCOL_VERSION,
+          "mtz_rfree_map": {RFREE_MAP_BY_PATH: None, chosen: True,
+                            other: False, "data.mtz": True,
+                            "model2.mtz": False}}
+  state = {
+    "available_files": files, "session_info": info,
+    "workflow_state": {
+      "state": "xray_refined", "experiment_type": "xray",
+      "valid_programs": [REFINE, "STOP"],
+      "categorized_files": workflow_state._categorize_files(
+        files, files_local=False)},
+    "history": [{"program": REFINE, "command": command, "result": result,
+                 "analysis": {}}],
+    "directives": {}, "files_local": False, "cycle_number": 2,
+    "attempt_number": 0, "previous_attempts": [], "bad_inject_params": {},
+    "intent": {"program": REFINE, "strategy": {},
+               "files": {"data_mtz": chosen, "model": model}}}
+  args = shlex.split(graph_nodes.build(state).get("command") or "")
+  assert_equal(args[:1], [REFINE], args)
+  assert_true(chosen in args, args)
+  return args
+
+
+def test_no_new_flags_after_an_ignored_refinement():
+  """The whole way to the command: after a refinement that the client
+  ignored (of model2.mtz, or of data.mtz itself), the refinement of
+  data.mtz, which has flags, does not ask for new ones, whatever the
+  ignored message holds.  After a refinement that failed on its flags
+  it does, as before."""
+  print("Test: no_new_flags_after_an_ignored_refinement")
+  generate = "xray_data.r_free_flags.generate=True"
+  earlier = 'phenix.refine "/w/%s" /w/model2.mtz'
+  for message, model in (
+      ("divergence-detected missing file (missing.pdb)", "missing.pdb"),
+      ("divergence-detected missing file (Bad free-r flags.pdb)",
+       "Bad free-r flags.pdb"),
+      ("Bad free-r flags in model2.mtz", "PHASER.1.pdb"),
+      ("Sorry: R-free flags not compatible", "PHASER.1.pdb")):
+    for status in ("IGNORED: ", "ignored: ", "IGNORED\n"):
+      args = _refinement_after(status + message, earlier % model)
+      assert_true(generate not in args, (status + message, args))
+  # the ignored command was for the same data file: no new flags
+  for message in ("Bad free-r flags in data.mtz",
+                  "Sorry: R-free flags not compatible"):
+    args = _refinement_after("IGNORED: " + message,
+                             'phenix.refine "/w/PHASER.1.pdb" /w/data.mtz')
+    assert_true(generate not in args, (message, args))
+  # the control: the same messages from a refinement that failed
+  for message in ("Bad free-r flags in model2.mtz",
+                  "Sorry: R-free flags not compatible"):
+    args = _refinement_after("FAILED: " + message, earlier % "PHASER.1.pdb")
+    assert_true(generate in args, (message, args))
+  # ... and with nothing about the flags, a failure costs nothing
+  args = _refinement_after("FAILED: Sorry: no restraints for LIG",
+                           earlier % "PHASER.1.pdb")
+  assert_true(generate not in args, args)
   print("  PASSED")
 
 
