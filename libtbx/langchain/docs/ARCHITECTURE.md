@@ -6922,6 +6922,29 @@ if USE_NEW_COMMAND_BUILDER:
 # and delegates to CommandBuilder.build()
 ```
 
+Before the builder is called, BUILD fills the ligand of
+`phenix.ligandfit` from the advice where none was chosen: a
+three-character residue code after words that name the ligand ("Fit
+the ATP ligand", "the ligand is NAD").  The name of a file is not a
+residue code: where the code that is found is the beginning of the
+name of a file ("Fit ATP.pdb into the density", "fit lig/ATP.pdb")
+and that file is a ligand file of the session, the file is the ligand
+(`_ligand_file_named_at`; `_known_ligand_files`: the ligand
+categories, and the ligand files that the client's best files name;
+of several files of the name the last listed).  The known names are
+looked for at the place of the code (the file's name, with folders of
+its path or without, ending there: `ATP.pdb_old` and `ATP.pdb.-x`
+are not `ATP.pdb`); no name is cut out of the advice.  Where a word
+that declines stands before the place in its clause ("do not fit
+ATP.pdb; fit ATP instead") no file is named and the advice is read as
+before.  Until 2026-12-25 the
+command got `ligand=ATP` and the file was not used.  Nothing else is
+read differently: the place in the advice that decides is found as
+before, the name of a file that is no ligand file of the session
+gives the code it gave, and a name in which no code was found (in
+quotes or brackets, or with a path from the root) is left to the
+builder as before.  `tests/tst_ligand_file_named.py`.
+
 ## Automatic Error Recovery
 
 When a PHENIX program fails with a recognized error pattern, the agent can automatically

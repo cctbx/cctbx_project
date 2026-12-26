@@ -66,6 +66,7 @@ tst_list = [
   "$D/langchain/tests/tst_session_summary.py",
   "$D/langchain/tests/tst_session_tools.py",
   "$D/langchain/tests/tst_state_serialization.py",
+  "$D/langchain/tests/tst_ligand_file_named.py",
   "$D/langchain/tests/tst_summary_display.py",
   "$D/langchain/tests/tst_template.py",
   "$D/langchain/tests/tst_think_node_runs.py",

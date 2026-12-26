@@ -2669,6 +2669,8 @@ def main():
              "tst_validation_inspector_peaks_rscc"),
             ("File categorizer (file_utils)",
              "tst_file_categorizer"),
+            ("Ligand file named in the advice",
+             "tst_ligand_file_named"),
             ("Strip of a rejected setting",
              "tst_h17_strip_executor"),
             ("input_mtz_has_rfree round trip",

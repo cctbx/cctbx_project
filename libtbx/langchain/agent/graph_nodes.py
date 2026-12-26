@@ -4378,10 +4378,26 @@ def _build_with_new_builder(state):
           if m:
             code = m.group(1).upper()
             if code not in _SKIP:
-              corrected_files["ligand"] = code
-              state = _log(state,
-                "BUILD: Extracted ligand code '%s'"
-                " from user advice" % code)
+              # The code may be the beginning of the name of a file:
+              # "Fit ATP.pdb" names the file ATP.pdb, where that is a
+              # ligand file of this session (until 2026-12-25 the
+              # code ATP was taken from the name and the file was
+              # not used; the same name in quotes gave no code).
+              # Everything else is read as before.
+              _lig_named = _ligand_file_named_at(
+                user_advice, m.start(1), _known_ligand_files(
+                  workflow_state.get("categorized_files"),
+                  session_info))
+              if _lig_named:
+                corrected_files["ligand"] = _lig_named
+                state = _log(state,
+                  "BUILD: Ligand file %s is named in user advice"
+                  % _lig_named)
+              else:
+                corrected_files["ligand"] = code
+                state = _log(state,
+                  "BUILD: Extracted ligand code '%s'"
+                  " from user advice" % code)
               break
 
     # === OVERRIDE MODEL FOR REFINEMENT ===
@@ -4786,6 +4802,91 @@ def _build_with_new_builder(state):
         # can include it in next_move for downstream duplicate-check bypass.
         "forced_retry": state.get("intent", {}).get("forced_retry", False),
     }
+
+
+# The categories of the files that are ligands, and the keys under
+# which the client's best files name one
+_LIGAND_FILE_KEYS = ("ligand", "ligand_pdb", "ligand_cif")
+# What the name of a file ends at in a text: the end of the text, a
+# blank, a quote, a bracket, a mark of a sentence or of an emphasis,
+# and dots before one of these ("fit ATP.pdb.").  Anything else goes
+# on with the name ("ATP.pdb.gz", "ATP.pdb_old", "ATP.pdb.-backup"),
+# and that name is not the known file's.
+_NAME_ENDS = re.compile(
+    u"\\.*(?:\\Z|[\\s\"'`*,;:!?|<>()\\[\\]{}\u201c\u201d\u2018\u2019])")
+# Where a clause of the advice ends, and the words with which a
+# clause may decline what it names after them ("do not fit ATP.pdb;
+# fit ATP instead"): a name after such a word is read as before
+_CLAUSE_ENDS = re.compile(r"[.!?](?=\s)|[;\n]")
+_DECLINES_WHAT_FOLLOWS = re.compile(
+    u"\\b(?:not|never|no|cannot|dont|without|except|instead\\s+of"
+    u"|rather\\s+than|skip|omit|avoid)\\b|n['\u2019]t\\b", re.IGNORECASE)
+
+
+def _known_ligand_files(categorized_files, session_info):
+    """The files known to be ligand files, in the order in which they
+    are listed: those of the ligand categories, then the ligand files
+    that the client's best files name."""
+    files = []
+    best = (session_info or {}).get("best_files")
+    for source in (categorized_files, best):
+        if not isinstance(source, dict):
+            continue
+        for key in _LIGAND_FILE_KEYS:
+            value = source.get(key)
+            for f in (value if isinstance(value, (list, tuple))
+                      else [value]):
+                if isinstance(f, str) and f and f not in files:
+                    files.append(f)
+    return files
+
+
+def _ligand_file_named_at(user_advice, start, ligand_files):
+    """The ligand file whose name stands at start in the advice, or
+    None.
+
+    start is where the BUILD step found a residue code for
+    phenix.ligandfit ("fit ATP").  The code may be the beginning of
+    the name of a file ("fit ATP.pdb", "fit lig/ATP.pdb").  It is
+    one only if a file of ligand_files (the files known to be
+    ligands) is named there: the text at start is the name of the
+    file (with a dot in it), or that name with folders of its path
+    before it, or its whole path, and the name ends there
+    (_NAME_ENDS: "ATP.pdb_old" and "ATP.pdb.gz" are not ATP.pdb).
+    No file is named where a word that declines stands before the
+    place in its clause (_DECLINES_WHAT_FOLLOWS: "do not fit
+    ATP.pdb; fit ATP instead"): there the advice is read as it was
+    before this function.  The names are compared as written
+    first, then without regard to case; "\\" and "/" are the same.
+    Of several files that are named so, the last listed is taken
+    (the most recent, as elsewhere)."""
+    if not isinstance(user_advice, str) or not ligand_files:
+        return None
+    clause = user_advice[:start]
+    ends = [end.end() for end in _CLAUSE_ENDS.finditer(clause)]
+    if _DECLINES_WHAT_FOLLOWS.search(clause, ends[-1] if ends else 0):
+        return None
+    text = user_advice.replace("\\", "/")
+    for as_written in (True, False):
+        named = None
+        for f in ligand_files:
+            parts = f.replace("\\", "/").split("/")
+            if "." not in parts[-1]:
+                continue
+            for i in range(len(parts)):
+                if i and not parts[i]:
+                    continue
+                name = "/".join(parts[i:])
+                found = text[start:start + len(name)]
+                if ((found == name if as_written
+                     else found.lower() == name.lower())
+                        and _NAME_ENDS.match(
+                            text, start + len(name))):
+                    named = f
+                    break
+        if named:
+            return named
+    return None
 
 
 def build(state):
