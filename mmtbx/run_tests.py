@@ -410,6 +410,7 @@ general_tests = [
   "$D/regression/tst_alt_conf_search.py",
   "$D/regression/tst_alt_conf_search_segments.py",
   "$D/regression/tst_alt_conf_search_waters.py",
+  "$D/regression/tst_alt_conf_search_symmetry.py",
   # alt confs
   "$D/disorder/tst.py",
   "$D/disorder/tst_backbone.py",

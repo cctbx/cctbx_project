@@ -641,14 +641,20 @@ def decode_atom_string(atom_str, use_segids=False, model_id=""):
       altloc=atom_str[17],
       name=atom_str[13:17])
 
+class reduce_failure(Sorry):
+  """
+  Reduce did not finish (crash, or its time limit): no hydrogens, so nothing
+  that needs them. Callers that can do without catch this and not any Sorry.
+  """
+
 def check_and_report_reduce_failure(fb_object, input_lines, output_fname):
   if (fb_object.return_code != 0):
     with open(output_fname, 'w') as f:
       f.write(input_lines)
     msg_str = "Reduce crashed with command '%s'.\nDumping stdin to file '%s'.\n" +\
         "Return code: %d\nDumping stderr:\n%s"
-    raise Sorry(msg_str % (fb_object.command, output_fname, fb_object.return_code,
-                           "\n".join(fb_object.stderr_lines)))
+    raise reduce_failure(msg_str % (fb_object.command, output_fname,
+      fb_object.return_code, "\n".join(fb_object.stderr_lines)))
 
 def check_and_add_hydrogen(
         pdb_hierarchy=None,
