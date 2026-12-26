@@ -10,6 +10,7 @@ from __future__ import absolute_import, division, print_function
 from mmtbx import hydrogens as reduce_switch
 from iotbx.data_manager import DataManager
 from libtbx.utils import null_out, Sorry
+from io import StringIO
 from mmtbx.rotamer import nqh
 from libtbx import group_args
 
@@ -316,6 +317,55 @@ def test_clash_no_h_reduce2():
   finally:
     reduce_switch.USE_OLD_REDUCE = saved
   print("test_clash_no_h_reduce2 OK")
+
+def test_clash_failure_gives_no_score():
+  """A clashscore that cannot be calculated because reduce did not finish (for
+  example out of its time) gives score None and says why; the other statistics
+  are there, nothing stops, and the calculation is not tried again. Any other
+  Sorry is still raised."""
+  import mmtbx.model.statistics
+  from mmtbx.validation.clashscore import reduce_failure
+  saved = mmtbx.model.statistics.clashscore
+  calls = []
+  def failing_clashscore(**kwds):
+    calls.append(1)
+    raise reduce_failure("Reduce crashed with command 'molprobity.reduce'.")
+  def wrong_call(**kwds):
+    raise Sorry("Incompatible parameters")
+  try:
+    mmtbx.model.statistics.clashscore = failing_clashscore
+    model = model_from_str(pdb_str)
+    model.process(make_restraints=True)
+    gs = model.geometry_statistics()
+    c = gs.clash()
+    assert c.score is None and c.clashes is None
+    assert "reduce failed" in c.message, c.message
+    assert gs.bond().mean > 0
+    assert gs.mp_score() is None
+    out = StringIO()
+    gs.show(log=out)
+    assert "CLASHSCORE : NONE (REDUCE FAILED" in out.getvalue().upper()
+    gs.result()
+    assert len(calls) == 1, len(calls) # a failure takes reduce's whole limit
+    # what lists the clashes works without them
+    from mmtbx.validation import molprobity
+    mp = molprobity.molprobity(model=model, keep_hydrogens=False)
+    assert mp.clashscore() is None
+    mp.write_coot_script("tst_reduce_switch_no_clash_coot.py")
+    with open("tst_reduce_switch_no_clash_coot.py") as fo:
+      assert "data['probe'] = []" in fo.read()
+    mp.as_multi_criterion_view()
+    # an error of the call is not hidden
+    mmtbx.model.statistics.clashscore = wrong_call
+    try: model.geometry_statistics().clash()
+    except Sorry as e: assert "Incompatible" in str(e)
+    else: raise RuntimeError("Sorry expected")
+  finally:
+    mmtbx.model.statistics.clashscore = saved
+  # the same call gives a number once the calculation works
+  gs = model.geometry_statistics()
+  assert gs.clash().score is not None
+  print("test_clash_failure_gives_no_score OK")
 
 def test_clash_scores_existing_h_reduce2():
   """Under reduce2, an H-bearing model still gets a real (non-None) clashscore:
@@ -908,6 +958,7 @@ if __name__ == "__main__":
   test_clashscore2_delegates()
   test_clashscore2_ignore_missing_restraints()
   test_clash_no_h_reduce2()
+  test_clash_failure_gives_no_score()
   test_clash_scores_existing_h_reduce2()
   test_flip_nqh_skips_h_less_model_reduce2()
   test_flip_nqh_applies_reduce2_flip()

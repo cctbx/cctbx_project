@@ -11,7 +11,7 @@ from mmtbx.validation import rama_z
 from mmtbx.validation.ramalyze import ramalyze
 from mmtbx.validation.rotalyze import rotalyze
 from mmtbx.validation.cbetadev import cbetadev
-from mmtbx.validation.clashscore import clashscore
+from mmtbx.validation.clashscore import clashscore, reduce_failure
 from mmtbx.validation.utils import molprobity_score
 from mmtbx.validation import omegalyze
 from mmtbx.validation import cablam
@@ -42,6 +42,7 @@ class geometry(object):
     self.use_hydrogens = use_hydrogens
     self.cached_result = None
     self.cached_clash = None
+    self.clash_failure = None # why there is no clashscore, once it failed
     self.cached_rama = None
     self.cached_rota = None
     self._parallel = {}
@@ -194,6 +195,11 @@ class geometry(object):
 
   def clash(self):
     if("clash" in self._parallel): return self._parallel["clash"]
+    if self.clash_failure is not None:
+      # it failed once: the same model fails again, and a failure of reduce
+      # takes its whole time limit
+      return group_args(score = None, clashes = None,
+        message = self.clash_failure)
     from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
     keep_hydrogens = self.use_hydrogens
     pdb_hierarchy = self.pdb_hierarchy
@@ -222,12 +228,21 @@ class geometry(object):
           return group_args(score = None, clashes = None)
       keep_hydrogens = True  # clashscore() will not invoke reduce
     if self.cached_clash is None:
-      self.cached_clash = clashscore(
-        pdb_hierarchy   = pdb_hierarchy,
-        fast            = self.fast_clash,
-        condensed_probe = self.condensed_probe,
-        keep_hydrogens  = keep_hydrogens,
-        nuclear         = self.model.is_neutron())
+      try:
+        self.cached_clash = clashscore(
+          pdb_hierarchy   = pdb_hierarchy,
+          fast            = self.fast_clash,
+          condensed_probe = self.condensed_probe,
+          keep_hydrogens  = keep_hydrogens,
+          nuclear         = self.model.is_neutron())
+      except reduce_failure as e:
+        # reduce did not finish (for example it ran out of its time, which
+        # happens with hydroxyls of several conformers next to each other):
+        # no clashscore, rather than stop the program that asked for
+        # statistics. Any other Sorry is an error of the call and is raised.
+        self.clash_failure = "reduce failed: %s" % str(e).splitlines()[0]
+        return group_args(score = None, clashes = None,
+          message = self.clash_failure)
     return group_args(
       score   = self.cached_clash.get_clashscore(),
       clashes = self.cached_clash #XXX Bulky object -- REMOVE! - Not kidding,
@@ -453,7 +468,9 @@ class geometry(object):
 %s    Twisted General : %s %%"""%(
         prefix,
         # prefix,
-        prefix, format_value("%5.2f", res.clash.score).strip(),
+        prefix, format_value("%5.2f", res.clash.score).strip() + (
+          " (%s)" % res.clash.message
+          if getattr(res.clash, "message", None) is not None else ""),
         prefix,
         prefix, res.ramachandran.outliers,
         prefix, res.ramachandran.allowed,
