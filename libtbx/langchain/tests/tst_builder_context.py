@@ -83,9 +83,12 @@ LEFT_OUT_IN_FALLBACK = LEFT_OUT_IN_BUILD + (
 # The log function is the node's own: only that there is one is checked.
 NOT_COMPARED = ("log",)
 
-# Files of a client that are not on this machine: nothing is read
-NO_SUCH_FOLDER = os.path.join(
-  os.getcwd(), "tst_builder_context_no_such_folder")
+# Files of a client that are not on this machine: nothing is read.
+# The name is fixed: no part of the path of this checkout or of the
+# folder that the test runs in is in it, so the agent keeps the files
+# wherever those are (below ".../scratch/" it took them for temporary
+# files and dropped them: the tests then gave the builder no file).
+NO_SUCH_FOLDER = os.sep + "tst_builder_context_no_such_folder"
 DATA = os.path.join(NO_SUCH_FOLDER, "data.mtz")
 MODEL = os.path.join(NO_SUCH_FOLDER, "model.pdb")
 SEQUENCE = os.path.join(NO_SUCH_FOLDER, "seq.fa")
@@ -103,6 +106,13 @@ HISTORY = [{
   "cycle_number": 1, "program": "phenix.xtriage",
   "command": "phenix.xtriage %s" % DATA, "result": "SUCCESS: OK",
   "output_files": [], "analysis": {"resolution": 3.1}}]
+
+
+def _kept(path):
+  """True if the agent keeps a file with this path.  It takes a file
+  in a folder for temporary files ("/scratch/", "/temp", "/TEMP") for
+  an intermediate one and drops it from the files of the cycle."""
+  return graph_nodes._filter_intermediate_files([path]) == [path]
 
 
 def _session_facts(**changes):
@@ -128,6 +138,10 @@ def _session_facts(**changes):
 def _state(**session_changes):
   """A second-cycle X-ray state with rules-only planning."""
   assert not os.path.exists(NO_SUCH_FOLDER), NO_SUCH_FOLDER
+  # a file that the agent drops as a temporary one tells nothing
+  dropped = [f for f in CLIENT_FILES if not _kept(f)]
+  assert not dropped, ("the agent drops these files of the test",
+                       dropped)
   return {
     "log_text": "", "available_files": list(CLIENT_FILES),
     "user_advice": "", "session_resolution": 2.5,
@@ -300,6 +314,30 @@ def _skip_without_langgraph():
     SKIPPED.append(1)
     return True
   return False
+
+
+def test_the_files_of_the_test_are_kept():
+  """The agent keeps the files of this test wherever the test runs
+  and wherever this checkout is: their folder has a fixed name at the
+  top of the file system.  A state with a file that the agent drops
+  is refused, so that a test fails and does not go on with no file."""
+  print("Test: the_files_of_the_test_are_kept")
+  assert os.path.dirname(NO_SUCH_FOLDER) == os.sep, NO_SUCH_FOLDER
+  for path in CLIENT_FILES:
+    assert _kept(path), path
+  dropped = os.path.join(NO_SUCH_FOLDER, "scratch", "data.mtz")
+  assert not _kept(dropped), dropped
+  CLIENT_FILES.append(dropped)
+  try:
+    _state()
+  except AssertionError as e:
+    assert e.args[0][1] == [dropped], e.args
+  else:
+    raise AssertionError("a state with a dropped file was made")
+  finally:
+    CLIENT_FILES.remove(dropped)
+  assert _state()["available_files"] == CLIENT_FILES
+  print("  PASSED")
 
 
 def test_every_field_is_given_or_listed():
@@ -476,6 +514,7 @@ def test_from_state_fills_what_the_graph_leaves_out():
 
 
 def run_all_tests():
+  test_the_files_of_the_test_are_kept()
   test_every_field_is_given_or_listed()
   test_build_gets_the_facts_of_the_run()
   test_prerequisite_gets_less()
