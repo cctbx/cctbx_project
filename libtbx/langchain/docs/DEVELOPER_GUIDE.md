@@ -2820,6 +2820,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directives_integration.py` | 16 | End-to-end directive tests |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
+| `tst_twin_law_automatic.py` | 9 | The twin law the agent adds to phenix.refine by itself: one decision (`twin_assessment`: fraction above `twinning_threshold` of `workflows.yaml`, no "no twinning suspected"), the same for the current analysis and the history; a failed xtriage decides nothing; the latest assessment replaces an earlier one; a law that is asked for is kept. Commands from the real plan and build path |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |

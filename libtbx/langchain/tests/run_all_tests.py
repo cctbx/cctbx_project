@@ -2663,6 +2663,7 @@ def main():
             ("Analysis request", "tst_analysis_request"),
             ("Report verifier", "tst_report_verifier"),
             ("Summary file", "tst_summary_file"),
+            ("Automatic twin law", "tst_twin_law_automatic"),
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),
             ("Validation peaks and RSCC",

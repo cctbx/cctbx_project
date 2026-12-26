@@ -6052,6 +6052,22 @@ ends in ``twin_law``).  That is a search of the text, not of what a language
 model may write: a scoped name that a model puts into a strategy or a
 command is passed on as it is.
 
+**When the agent adds a twin law by itself.**  One function decides,
+``twin_assessment`` in ``agent/workflow_engine.py``: an analysis of the
+data finds twinning if its twin fraction is above
+``shared.twinning_threshold`` of ``workflows.yaml`` and it does not
+conclude "no twinning suspected"; an analysis with neither a fraction
+nor that conclusion says nothing, and an earlier assessment stands.
+``_analyze_history`` applies it to each successful entry of the history
+(a failed xtriage decides nothing), the latest assessment replacing an
+earlier one, so a later "no twinning" withdraws a law.
+``build_context`` applies it to the current analysis, which decides
+before the history.  Until 2026-12 the current analysis gave its
+operator to the command whatever its fraction and conclusion were, and
+a law once found was never withdrawn.  A twin law that the user or the
+language model names for phenix.refine is not this decision's and is
+kept as given.  ``tests/tst_twin_law_automatic.py``.
+
 **.sca-only data detection** (`perceive`): When all data files are
 `.sca/.hkl` with no `.mtz`, no model, and no sequence, and no
 `unit_cell` is provided in directives, `perceive()` emits a helpful

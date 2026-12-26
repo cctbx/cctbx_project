@@ -70,6 +70,7 @@ tst_list = [
   "$D/langchain/tests/tst_template.py",
   "$D/langchain/tests/tst_think_node_runs.py",
   "$D/langchain/tests/tst_transport.py",
+  "$D/langchain/tests/tst_twin_law_automatic.py",
   "$D/langchain/tests/tst_user_requested_stop.py",
   "$D/langchain/tests/tst_utils.py",
   "$D/langchain/tests/tst_validation_cleared_by_later_model.py",
