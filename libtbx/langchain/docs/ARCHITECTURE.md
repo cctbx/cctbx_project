@@ -6062,7 +6062,13 @@ nor that conclusion says nothing, and an earlier assessment stands.
 (a failed xtriage decides nothing), the latest assessment replacing an
 earlier one, so a later "no twinning" withdraws a law.
 ``build_context`` applies it to the current analysis, which decides
-before the history.  Until 2026-12 the current analysis gave its
+before the history, unless that analysis is of the log of a failed run
+(``log_is_of_a_failed_run``): the log a request carries is the previous
+cycle's, and when its program (the client's ``log_program``, else the
+log parser's label) is that of the history's last entry and that run
+failed, its partial log neither adds a law nor withdraws one.  A log
+that nothing names, or of another program, is read as before.
+Until 2026-12 the current analysis gave its
 operator to the command whatever its fraction and conclusion were, and
 a law once found was never withdrawn.  A twin law that the user or the
 language model names for phenix.refine is not this decision's and is

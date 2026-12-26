@@ -4,7 +4,9 @@ One decision (twin_assessment in agent/workflow_engine.py) says whether
 an analysis of the data finds twinning: the twin fraction is above the
 threshold of workflows.yaml and the analysis does not conclude "no
 twinning suspected".  The latest successful run that assesses twinning
-decides, and the current analysis decides before the history.
+decides, and the current analysis decides before the history, unless
+it is the analysis of the log of a run that failed (the history's last
+entry, when the client or the log itself names its program).
 
 The commands here are built by the real perceive / plan / build path
 (detect_workflow_state, graph_nodes.plan, graph_nodes.build) with the
@@ -48,18 +50,22 @@ def _refine(result="SUCCESS: done", analysis=None):
                       else {"r_free": 0.31, "r_work": 0.27}}
 
 
-def _command(history, current, strategy=None):
+def _command(history, current, strategy=None, log_program=None):
   """The phenix.refine command the rules-only path builds, and the
-  workflow context it was built from."""
+  workflow context it was built from.  log_program: the program the
+  client says the current log is of (session_info["log_program"])."""
   sent = build_request_v2(
     files=FILES, cycle_number=len(history) + 1, history=history)["history"]
   directives = {"workflow_preferences": {"model_is_placed": True},
                 "stop_conditions": {"after_program": "phenix.refine"}}
   if strategy:
     directives["program_settings"] = {"phenix.refine": dict(strategy)}
+  session_info = {"experiment_type": "xray"}
+  if log_program:
+    session_info["log_program"] = log_program
   wf = ws.detect_workflow_state(
     sent, FILES, analysis=current, directives=directives,
-    files_local=False)
+    session_info=session_info, files_local=False)
   state = dict(
     workflow_state=wf, history=sent, cycle_number=len(history) + 1,
     available_files=FILES, categorized_files=wf["categorized_files"],
@@ -67,7 +73,7 @@ def _command(history, current, strategy=None):
     maximum_automation=True, use_rules_only=True,
     user_advice="Refine the model", log_analysis=current,
     attempt_number=0, previous_attempts=[], bad_inject_params={},
-    session_info={"experiment_type": "xray"}, max_cycles=20)
+    session_info=session_info, max_cycles=20)
   command = graph_nodes.build(graph_nodes.plan(state))["command"]
   assert_equal(command.split()[0], "phenix.refine", command)
   return command, wf["context"]
@@ -77,8 +83,8 @@ def _laws(command):
   return [w[len(FLAG):] for w in command.split() if w.startswith(FLAG)]
 
 
-def _check(history, current, law, tag):
-  command, context = _command(history, current)
+def _check(history, current, law, tag, log_program=None):
+  command, context = _command(history, current, log_program=log_program)
   assert_equal(_laws(command), [law] if law else [], "%s: %s"
                % (tag, command))
   assert_equal(context["twin_law"], law, tag)
@@ -263,6 +269,202 @@ def test_a_failed_analysis_decides_nothing():
     _check([failed, _xtriage(0.10, True)], {}, None, result + ", then no")
     _check([_xtriage(0.29), _xtriage(0.10, True, result=result)], {},
            LAW, "a good yes, then %s" % result)
+  print("  PASSED")
+
+
+XTRIAGE = "phenix.xtriage"
+FAILURES = ("FAILED: analysis aborted", "Sorry: bad input")
+
+
+def test_the_log_of_a_failed_run_decides_nothing():
+  """The current analysis is of the log of the history's last entry.
+  If that run failed, what its partial log says about twinning does
+  not add a law and does not take one away: the latest successful
+  assessment stands.  The client names the program of the log
+  (session_info["log_program"]); without that, the name the log
+  parser gave the analysis is used."""
+  print("Test: the_log_of_a_failed_run_decides_nothing")
+  yes, no = _xtriage(0.29), _xtriage(0.10, True)
+  for result in FAILURES:
+    for named_by in ("client", "parser"):
+      def check(history, current, law, tag, program=XTRIAGE):
+        tag = "%s, %s, named by the %s" % (tag, result, named_by)
+        if named_by == "client":
+          return _check(history, current, law, tag, log_program=program)
+        return _check(history, dict(current, program=program), law, tag)
+      # no twinning before; the failed run's log has a law
+      check([no, dict(yes, result=result)], yes["analysis"], None,
+            "a good no, then a failed yes")
+      # twinning before; the failed run's log finds none
+      check([yes, dict(no, result=result)], no["analysis"], LAW,
+            "a good yes, then a failed no")
+      # nothing before
+      check([dict(yes, result=result)], yes["analysis"], None,
+            "a failed yes alone")
+      # the context is the history's, not the failed log's
+      command, context = check(
+        [yes, dict(_xtriage(0.45, law=OTHER_LAW), result=result)],
+        _xtriage(0.45, law=OTHER_LAW)["analysis"], LAW,
+        "a good yes, then a failed other law")
+      assert_equal(context["twin_fraction"], 0.29)
+      # the failed run is of any program: a refinement that failed,
+      # with a log that speaks against twinning, takes no law away
+      check([yes, _refine(result=result, analysis={})], no["analysis"],
+            LAW, "a good yes, then a failed refinement", "phenix.refine")
+      check([no, _refine(result=result, analysis={})], yes["analysis"],
+            None, "a good no, then a failed refinement", "phenix.refine")
+      # only the twinning of the failed run's log is put aside: its
+      # resolution is read as before
+      for current, law in ((yes, None), (no, LAW)):
+        history = [no if law is None else yes,
+                   dict(current, result=result)]
+        command, context = check(
+          history, dict(current["analysis"], resolution=1.37), law,
+          "the resolution of a failed run's log")
+        command, before = _check(
+          [history[0]], dict(current["analysis"], resolution=1.37),
+          None if current is no else LAW, "the same log, no failed run")
+        assert_equal(context["resolution"], 1.37)
+        assert_equal(context["resolution"], before["resolution"])
+  print("  PASSED")
+
+
+def test_the_log_of_a_run_that_worked_decides_as_before():
+  """Controls for the test above: with the last run successful the
+  current analysis decides, both ways, however the log is named; and
+  a current analysis that is not of the failed last run is not put
+  aside because that run failed."""
+  print("Test: the_log_of_a_run_that_worked_decides_as_before")
+  yes, no = _xtriage(0.29), _xtriage(0.10, True)
+  for log_program in (XTRIAGE, None):
+    for label in (XTRIAGE, None):
+      def current(entry):
+        analysis = dict(entry["analysis"])
+        if label:
+          analysis["program"] = label
+        return analysis
+      tag = "client %s, parser %s" % (log_program, label)
+      _check([no, yes], current(yes), LAW, "no then yes, " + tag,
+             log_program=log_program)
+      _check([yes, no], current(no), None, "yes then no, " + tag,
+             log_program=log_program)
+      _check([yes], current(no), None, "yes, no now, " + tag,
+             log_program=log_program)
+      _check([no], current(yes), LAW, "no, yes now, " + tag,
+             log_program=log_program)
+  for result in FAILURES:
+    failed_refine = _refine(result=result, analysis={})
+    # the last run failed, but the log is another program's (the
+    # parser's label; the client names none when it cannot confirm)
+    _check([no, failed_refine], dict(yes["analysis"], program=XTRIAGE),
+           LAW, "a failed refinement, an xtriage log: " + result)
+    _check([yes, failed_refine], dict(no["analysis"], program=XTRIAGE),
+           None, "a failed refinement, an xtriage log saying no")
+    # ... and a log that nothing names is read as before
+    _check([no, dict(yes, result=result)], yes["analysis"], LAW,
+           "a log nothing names: " + result)
+    # the name is compared whatever its case and blanks
+    _check([no, dict(yes, result=result)],
+           dict(yes["analysis"], program=" Phenix.Xtriage "), None,
+           "the name in another case")
+  # the client's name goes before the parser's label (content
+  # matching can be wrong): with the failed xtriage named by the
+  # client the log is its log whatever the label says, and with
+  # another program named by the client it is not
+  failed = dict(yes, result=FAILURES[0])
+  _check([no, failed], dict(yes["analysis"], program="phenix.refine"),
+         None, "client xtriage, label refine", log_program=XTRIAGE)
+  _check([no, failed], dict(yes["analysis"], program=XTRIAGE),
+         LAW, "client refine, label xtriage", log_program="phenix.refine")
+  # the decision itself, with names in another case and with blanks
+  history_info = ws._analyze_history(
+    [no, dict(failed, program=" Phenix.Xtriage ")])
+  assert_equal(history_info["last_run"],
+               {"program": XTRIAGE, "failed": True})
+  for info, analysis, expected in (
+      ({"log_program": XTRIAGE}, {}, True),
+      ({"log_program": " PHENIX.xtriage"}, None, True),
+      ({}, {"program": "Phenix.Xtriage"}, True),
+      ({"log_program": None}, {"program": XTRIAGE}, True),
+      ({"log_program": ""}, {"program": XTRIAGE}, True),
+      (None, {"program": XTRIAGE}, True),
+      ({"log_program": "phenix.refine"}, {"program": XTRIAGE}, False),
+      ({}, {"program": "phenix.refine"}, False),
+      ({}, {}, False), ({}, None, False), (None, None, False),
+      ({"log_program": 7}, {"program": 7}, False),
+      ({}, {"program": "  "}, False)):
+    assert_equal(we.log_is_of_a_failed_run(analysis, history_info, info),
+                 expected, "%r %r" % (info, analysis))
+  for other in (None, {}, {"last_run": None}, {"last_run": "x"},
+                ws._analyze_history([no, yes])):
+    assert_equal(we.log_is_of_a_failed_run(
+      {"program": XTRIAGE}, other, {"log_program": XTRIAGE}), False,
+      repr(other)[:60])
+  # entries that are no run: the last one decides nothing
+  for last in ("a line of text", None, {"result": "FAILED: x"},
+               {"program": "", "result": "FAILED: x"}):
+    info = ws._analyze_history([no, last])
+    assert_equal(info.get("last_run"), None, repr(last))
+  info = ws._analyze_history([no, dict(yes, result=FAILURES[0])])
+  assert_equal(info["last_run"], {"program": XTRIAGE, "failed": True})
+  info = ws._analyze_history([no, yes])
+  assert_equal(info["last_run"], {"program": XTRIAGE, "failed": False})
+  assert_equal(ws._analyze_history([]).get("last_run"), None)
+  print("  PASSED")
+
+
+def test_the_real_perceive_step_names_the_log():
+  """Through graph_nodes.perceive, which gives the analysis the
+  client's program name: a failed xtriage as the last run, with its
+  partial log as the current one."""
+  print("Test: the_real_perceive_step_names_the_log")
+  import sys
+  yes, no = _xtriage(0.29), _xtriage(0.10, True)
+  directives = {"workflow_preferences": {"model_is_placed": True},
+                "stop_conditions": {"after_program": "phenix.refine"}}
+  kept = graph_nodes._fallback_extract_metrics
+  missing = object()
+  kept_module = sys.modules.get("phenix.phenix_ai.log_parsers", missing)
+
+  def laws(history, current, log_program):
+    sent = build_request_v2(
+      files=FILES, cycle_number=len(history) + 1,
+      history=history)["history"]
+    info = {"experiment_type": "xray"}
+    if log_program:
+      info["log_program"] = log_program
+    state = dict(
+      available_files=FILES, history=sent, cycle_number=len(sent) + 1,
+      session_info=info, user_advice="Refine the model",
+      directives=directives, log_text="a made-up xtriage log",
+      max_cycles=20, attempt_number=0, previous_attempts=[],
+      bad_inject_params={}, files_local=False, session_resolution=2.0,
+      abort_on_red_flags=False, abort_on_warnings=False,
+      use_rules_only=True, provider="google")
+    graph_nodes._fallback_extract_metrics = lambda text: dict(current)
+    out = graph_nodes.build(graph_nodes.plan(graph_nodes.perceive(state)))
+    command = out.get("command") or ""
+    assert_equal(command.split()[0], "phenix.refine", command)
+    return _laws(command)
+
+  try:
+    # (the client's log parser is put aside, so that the made-up
+    # analysis is the one perceive reads on any machine)
+    sys.modules["phenix.phenix_ai.log_parsers"] = None
+    failed = FAILURES[0]
+    assert_equal(laws([no, dict(yes, result=failed)],
+                      yes["analysis"], XTRIAGE), [])
+    assert_equal(laws([yes, dict(no, result=failed)],
+                      no["analysis"], XTRIAGE), [LAW])
+    # the controls: the same with the last run successful
+    assert_equal(laws([no, yes], yes["analysis"], XTRIAGE), [LAW])
+    assert_equal(laws([yes, no], no["analysis"], XTRIAGE), [])
+  finally:
+    graph_nodes._fallback_extract_metrics = kept
+    if kept_module is missing:
+      sys.modules.pop("phenix.phenix_ai.log_parsers", None)
+    else:
+      sys.modules["phenix.phenix_ai.log_parsers"] = kept_module
   print("  PASSED")
 
 

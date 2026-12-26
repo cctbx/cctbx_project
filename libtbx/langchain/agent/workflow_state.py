@@ -2693,6 +2693,17 @@ def _analyze_history(history):
         if not _validation_after_refine:
             info["validation_done"] = False
 
+    # The last entry, if it is a run of a named program: the log that
+    # comes with a request is that run's (log_is_of_a_failed_run in
+    # workflow_engine.py).
+    last = history[-1]
+    if isinstance(last, dict) and isinstance(last.get("program"), str) \
+            and last["program"].strip():
+        info["last_run"] = {
+            "program": last["program"].strip().lower(),
+            "failed": _is_failed_result(last.get("result", "")),
+        }
+
     return info
 
 

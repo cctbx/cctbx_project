@@ -99,7 +99,8 @@ def twin_assessment(analysis):
     that a twin law applies.  _analyze_history (workflow_state.py) uses
     it for each successful entry of the history, the latest one that
     assesses twinning deciding, and build_context uses it for the
-    current analysis, which decides before the history.  A twin law
+    current analysis, which decides before the history unless it is
+    the analysis of a failed run (log_is_of_a_failed_run).  A twin law
     that the user or the language model names is not handled here.
     """
     if not isinstance(analysis, dict):
@@ -116,6 +117,31 @@ def twin_assessment(analysis):
         "twin_law": law or None,
         "twin_fraction": fraction,
     }
+
+
+def log_is_of_a_failed_run(analysis, history_info, session_info):
+    """True if the current analysis is known to be of the log of the
+    history's last entry, and that run failed.
+
+    The log a request carries is the log of the previous cycle.  It
+    is known to be the last entry's if its program is that entry's:
+    the program the client names (log_program in session_info, sent
+    only when the history and the log file's name agree), else the
+    name the log parser gave the analysis.  A log that nothing names,
+    or that names another program, is not put aside.
+
+    What the partial log of a failed run says is not a result:
+    build_context does not take a twinning assessment from it.
+    """
+    last = (history_info or {}).get("last_run")
+    if not isinstance(last, dict) or not last.get("failed"):
+        return False
+    program = (session_info or {}).get("log_program")
+    if not program and isinstance(analysis, dict):
+        program = analysis.get("program")
+    if not isinstance(program, str) or not program.strip():
+        return False
+    return program.strip().lower() == last.get("program")
 
 
 def _mr_done(context):
@@ -185,8 +211,12 @@ class WorkflowEngine:
         )
 
         # Twinning: the current analysis decides if it assesses
-        # twinning; otherwise what the history holds stands.
-        twinning = twin_assessment(analysis)
+        # twinning; otherwise what the history holds stands.  The
+        # analysis of the log of a failed run decides nothing, as that
+        # run's entry in the history decides nothing.
+        twinning = None
+        if not log_is_of_a_failed_run(analysis, history_info, session_info):
+            twinning = twin_assessment(analysis)
         if twinning is None:
             twinning = {
                 "has_twinning": bool(history_info.get("has_twinning")),
