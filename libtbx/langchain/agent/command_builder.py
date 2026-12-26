@@ -1264,6 +1264,17 @@ class CommandBuilder:
     _data_file_selected = _data_file(files)
     _data_slot_selected = ([_s for _s in ("data_mtz", "hkl_file", "data")
                             if files.get(_s)] or [None])[0]
+    # A locked file that is gone: no command is built with it, or
+    # with a data file it would have replaced, however the files of
+    # this command were chosen (_locked_file_is_gone).
+    if self._locked_file_is_gone(program, files, context):
+      self._log(context,
+          "BUILD: the locked R-free flag file %s is not found; no "
+          "%s command is built" % (str(context.rfree_mtz), program))
+      self._last_missing_slots = [
+        "the locked R-free flag file %s (not found: put it back to "
+        "keep the test set of this session)" % str(context.rfree_mtz)]
+      return None
     if (self._keeps_locked_rfree_data(program) and context.rfree_mtz
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
@@ -1283,29 +1294,6 @@ class CommandBuilder:
           continue
         if os.path.abspath(str(_sel)) == _lock_abs:
           continue
-        # A locked file that is gone.  The lock counts as available
-        # whenever it is set (above), so this is looked at only where
-        # it can be: the files are the agent's own, and a file the
-        # locked one would replace is found on disk while the locked
-        # one is not.  No command is built then: with another data
-        # file the test set of this session would not be kept, and the
-        # path of a file that is not there would fail the program.
-        # (The paths are looked up as they were given: a path that
-        # abspath has rewritten can be another file, where a folder
-        # is a link.)
-        if (context.files_local
-            and not os.path.exists(str(context.rfree_mtz))
-            and any(os.path.exists(_f)
-                    for _f in (_given or [str(_sel)]))):
-          self._log(context,
-              "BUILD: the locked R-free flag file %s is not found; no "
-              "%s command is built with another data file (%s)"
-              % (str(context.rfree_mtz), program,
-                 ", ".join(_given or [str(_sel)])))
-          self._last_missing_slots = [
-            "the locked R-free flag file %s (not found: put it back to "
-            "keep the test set of this session)" % str(context.rfree_mtz)]
-          return None
         _state = self._input_mtz_rfree_state({"data_mtz": _sel}, context)
         files[_slot] = [context.rfree_mtz] if _in_list else context.rfree_mtz
         self._record_selection(_slot, context.rfree_mtz,
@@ -3548,6 +3536,57 @@ class CommandBuilder:
             % (old, strategy[old], new, strategy[new],
                " that replaced the one selected" if replaced else ""))
         del strategy[old]
+
+  def _locked_file_is_gone(self, program, files, context):
+    """True if this command would get the session's locked R-free flag
+    file and that file is found to be gone.
+
+    The lock counts as available whenever it is set (build() registers
+    its name), so the builder puts it in a data slot by itself and, for
+    the programs with keep_locked_rfree_data, in place of a data file
+    that was named.  Whether it is there can be looked at only where
+    the files are the agent's own (context.files_local) and the names
+    are of this disk: another file of the command is found on disk
+    and the locked one is not.  On the server, and for names that are
+    on no disk, the locked file is taken to be there.
+
+    With another data file the test set of the session would not be
+    kept, and the path of a file that is not there would fail the
+    program: build() gives no command, and the reason names the file.
+
+    The paths are looked up as they were given.  A chosen file is
+    the locked one if it is not on disk either and its path leads to
+    the place the lock's path leads to (realpath: the links and the
+    ".." of a path as the disk has them), not by the text of the
+    path: "link/../x" is another file than the "x" that abspath makes
+    of it where the folder is a link, and a path through a link can
+    be the locked file under another name.  A file that is on disk is
+    never the file that is gone, whatever realpath makes of a lock
+    whose own path cannot be followed.
+    """
+    lock = context.rfree_mtz
+    if not lock or not context.files_local or os.path.exists(str(lock)):
+      return False
+    def leads_to(path):
+      return os.path.normcase(os.path.realpath(str(path)))
+    lock_file = leads_to(lock)
+    has_lock = False
+    replaced = False
+    others = []
+    for slot, value in (files or {}).items():
+      for f in (value if isinstance(value, (list, tuple)) else [value]):
+        if not f:
+          continue
+        if not os.path.exists(str(f)) and leads_to(f) == lock_file:
+          has_lock = True
+        else:
+          others.append(str(f))
+          if slot in self._LOCKED_DATA_SLOTS:
+            replaced = True
+    if not has_lock and not (
+        replaced and self._keeps_locked_rfree_data(program)):
+      return False
+    return any(os.path.exists(f) for f in others)
 
   def _keeps_locked_rfree_data(self, program):
     """True if a data file named for the program gives way to the

@@ -804,13 +804,13 @@ def test_the_phases_stay_where_the_files_can_be_read():
 
 
 def test_a_locked_file_that_is_gone_is_not_put_in():
-  """The files are the agent's own, the data file named is on disk and
-  the locked file is not: no command is built (the path of a file that
-  is not there would fail the program, and with the named file the
-  test set of the session would not be kept), and the reason names the
-  locked file.  Where nothing can be looked at (the server; file names
-  that are on no disk) the locked file is taken to be there, as
-  before."""
+  """The files are the agent's own, another file of the command is on
+  disk and the locked file is not: no command is built (the path of a
+  file that is not there would fail the program, and with the named
+  file the test set of the session would not be kept), and the reason
+  names the locked file.  Where nothing can be looked at (the server;
+  file names that are on no disk) the locked file is taken to be
+  there, as before."""
   print("Test: a_locked_file_that_is_gone_is_not_put_in")
   folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
   try:
@@ -860,10 +860,20 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
         assert_true(command is None, "%s: %r" % (program, command))
         assert_true(any("the locked R-free flag file %s is not found"
                         % lock in line for line in logs), logs)
-      # neither file is on disk: nothing is known, as before
+      # the named data file is not on disk either, but the model is:
+      # the files of this session are on this disk, and the locked
+      # one is gone
       command, logs, notes, builder = _built(
         program, [gone, seq, model], {"data_mtz": gone, "model": model},
         lock=lock, files_local=True)
+      assert_true(command is None, "%s: %r" % (program, command))
+      # no file of the command is on disk: nothing is known, as before
+      gone_model = os.path.join(folder, "no_such_model.pdb")
+      gone_seq = os.path.join(folder, "no_such_seq.fa")
+      command, logs, notes, builder = _built(
+        program, [gone, gone_seq, gone_model],
+        {"data_mtz": gone, "model": gone_model}, lock=lock,
+        files_local=True)
       assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
     # A folder that is a link: "link/../x" is not the file that
     # abspath makes of it.  The files are looked up as they are named.
@@ -906,6 +916,33 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
           {"data_mtz": linked_data, "model": model_w}, lock=gone_lock,
           files_local=True)
         assert_true(command is None, "%s: %r" % (program, command))
+        # ... also where it is the one file of the command on disk
+        command, logs, notes, builder = _built(
+          program, [linked_data, gone_seq, gone_model],
+          {"data_mtz": linked_data, "model": gone_model}, lock=gone_lock,
+          files_local=True)
+        assert_true(command is None, "%s: %r" % (program, command))
+      # A file that is there and has the name of the locked file once
+      # abspath has rewritten it: it is another file, not the locked
+      # one, which is gone.
+      same_name_lock = os.path.abspath(linked_data)
+      assert_true(not os.path.exists(same_name_lock))
+      for program in KEEP:
+        # ... so it is a data file that the locked one would replace:
+        # no command, also where it is the one file on disk
+        for others in ((seq_w, model_w), (gone_seq, gone_model)):
+          command, logs, notes, builder = _built(
+            program, [linked_data, others[0], others[1]],
+            {"data_mtz": linked_data, "model": others[1]},
+            lock=same_name_lock, files_local=True)
+          assert_true(command is None, "%s: %r" % (program, command))
+          assert_in(same_name_lock, " ".join(builder._last_missing_slots))
+      # ... and a program that keeps the data file it was given is
+      # not held up by it
+      command, logs, notes, builder = _built(
+        "phenix.xtriage", [linked_data, seq_w],
+        {"data_mtz": linked_data}, lock=same_name_lock, files_local=True)
+      assert_true(command and linked_data in command, command)
     else:
       print("  (the cases with a linked folder are not run on Windows)")
     # a program that keeps the named file is not held up
@@ -915,6 +952,279 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
     assert_true(command and data in command, command)
   finally:
     shutil.rmtree(folder, ignore_errors=True)
+  print("  PASSED")
+
+
+# (200 residues: a file with a few atoms is taken for a ligand where
+# the files can be read)
+ATOM = "".join(
+  "ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f  1.00 20.00           C\n"
+  % (n, n, 1.0 + 3.8 * n, 2.0, 3.0) for n in range(1, 201)) + "END\n"
+
+
+def _session_on_disk(folder):
+  """A data file, a sequence and a placed model in the folder, and
+  the name of a locked file that is not there."""
+  data = os.path.join(folder, "data.mtz")
+  seq = os.path.join(folder, "seq.fa")
+  model = os.path.join(folder, "PHASER.1.pdb")
+  lock = os.path.join(folder, "refine_001_data.mtz")
+  with open(data, "wb") as handle:
+    handle.write(b"MTZ ")
+  with open(seq, "w", encoding="utf-8") as handle:
+    handle.write(">test\nMAETFLA\n")
+  with open(model, "w", encoding="utf-8") as handle:
+    handle.write(ATOM)
+  return data, seq, model, lock
+
+
+def test_a_locked_file_that_is_gone_is_not_chosen_either():
+  """The builder chooses the locked file by itself for a data slot
+  (no file is named: the rules-only path, and the fallback after
+  three failed builds).  Where the files are the agent's own, another
+  file of the command is on disk and the locked file is not, no
+  command is built and the reason names the locked file: for every
+  program that would get it."""
+  print("Test: a_locked_file_that_is_gone_is_not_chosen_either")
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  try:
+    data, seq, model, lock = _session_on_disk(folder)
+    files = [data, seq, model]
+    reason = ["the locked R-free flag file %s (not found: put it back to "
+              "keep the test set of this session)" % lock]
+    # (phenix.xtriage: a program that is not in KEEP gets the locked
+    # file too where no data file is named)
+    for program in KEEP + ("phenix.xtriage",):
+      # on the server the names cannot be looked at: as before
+      command, logs, notes, builder = _built(
+        program, files, None, lock=lock, files_local=False)
+      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      command, logs, notes, builder = _built(
+        program, files, None, lock=lock, files_local=True)
+      assert_true(command is None, "%s: %r" % (program, command))
+      assert_equal(builder._last_missing_slots, reason, program)
+      assert_true(any("the locked R-free flag file %s is not found"
+                      % lock in line for line in logs), logs)
+      # the locked file is there: it is the data file, as before
+      with open(lock, "wb") as handle:
+        handle.write(b"MTZ ")
+      try:
+        command, logs, notes, builder = _built(
+          program, files + [lock], None, lock=lock, files_local=True)
+        assert_in(lock, [w.split("=")[-1] for w in command.split()],
+                  program)
+      finally:
+        os.remove(lock)
+    # a program that reads no data file is not held up
+    command, logs, notes, builder = _built(
+      "phenix.molprobity", files, None, lock=lock, files_local=True)
+    assert_true(command and lock not in command, command)
+    # no file of the command is on disk: nothing is known, as before
+    names = [os.path.join(folder, "none", n)
+             for n in ("data.mtz", "seq.fa", "PHASER.1.pdb")]
+    for program in KEEP:
+      command, logs, notes, builder = _built(
+        program, names, None, lock=lock, files_local=True,
+        categories_by_name=True)
+      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+  finally:
+    shutil.rmtree(folder)
+  print("  PASSED")
+
+
+def test_which_commands_a_gone_locked_file_holds_up():
+  """CommandBuilder._locked_file_is_gone by itself: the files of the
+  command, slot by slot (a slot may hold several files)."""
+  print("Test: which_commands_a_gone_locked_file_holds_up")
+  from agent.command_builder import CommandBuilder, CommandContext
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  try:
+    data, seq, model, lock = _session_on_disk(folder)
+    assert_true(not os.path.exists(lock))
+    nowhere = os.path.join(folder, "no_such_folder")
+    gone_model, gone_cif = [
+      os.path.join(nowhere, n) for n in ("m.pdb", "a.cif")]
+    cif = os.path.join(folder, "lig.cif")
+    with open(cif, "w", encoding="utf-8") as handle:
+      handle.write("data_lig\n")
+
+    def gone(program, files, local=True, the_lock=lock):
+      context = CommandContext.from_state({
+        "session_info": {"experiment_type": "xray", "rfree_mtz": the_lock},
+        "directives": {}, "files_local": local,
+        "workflow_state": {"state": "xray_refined",
+                           "experiment_type": "xray",
+                           "categorized_files": {}}})
+      return CommandBuilder()._locked_file_is_gone(program, files, context)
+
+    refine, xtriage = "phenix.refine", "phenix.xtriage"
+    # the locked file in the command, and another file of it on disk
+    assert_equal(gone(refine, {"model": model, "data_mtz": lock}), True)
+    assert_equal(gone(xtriage, {"data_mtz": lock, "seq_file": seq}), True)
+    # ... as the second file of a slot, and with the file on disk the
+    # second of its slot
+    assert_equal(gone(refine, {"model": gone_model,
+                               "data_mtz": [data, lock]}), True)
+    assert_equal(gone(refine, {"model": gone_model, "data_mtz": lock,
+                               "restraints": [gone_cif, cif]}), True)
+    assert_equal(gone(refine, {"model": gone_model, "data_mtz": lock,
+                               "restraints": [gone_cif]}), False)
+    # another data file, which the locked one would replace
+    assert_equal(gone(refine, {"model": model, "data_mtz": data}), True)
+    assert_equal(gone(refine, {"model": gone_model,
+                               "hkl_file": [gone_cif, data]}), True)
+    # ... not for a program that keeps the data file it was given
+    assert_equal(gone(xtriage, {"data_mtz": data, "seq_file": seq}), False)
+    # a command with no data file at all is not held up
+    assert_equal(gone(refine, {"model": model}), False)
+    assert_equal(gone(refine, {"model": model, "restraints": [cif]}), False)
+    assert_equal(gone(refine, {"model": model, "data_mtz": None}), False)
+    assert_equal(gone(refine, {}), False)
+    assert_equal(gone(refine, None), False)
+    # nothing is looked at on the server, without a lock, or with a
+    # locked file that is there
+    assert_equal(gone(refine, {"model": model, "data_mtz": lock},
+                      local=False), False)
+    assert_equal(gone(refine, {"model": model, "data_mtz": data},
+                      the_lock=None), False)
+    assert_equal(gone(refine, {"model": model, "data_mtz": data},
+                      the_lock=data), False)
+    # the files of a slot may come as a tuple (Codex, round 4)
+    assert_equal(gone(xtriage, {"data_mtz": (lock,), "seq_file": seq}), True)
+    assert_equal(gone(xtriage, {"data_mtz": (data,), "seq_file": (seq,)}),
+                 False)
+    # the locked file is known by its name however it is spelled
+    spelled = os.path.join(folder, ".", os.path.basename(lock))
+    assert_true(spelled != lock)
+    assert_equal(gone(xtriage, {"data_mtz": spelled, "seq_file": seq}), True)
+    # Which file a path leads to tells the locked file, not the text
+    # of the path: where a folder is a link, "link/../flags.mtz" is
+    # another file than the one abspath names
+    if os.name != "nt":
+      store = os.path.join(folder, "store", "run")
+      os.makedirs(os.path.join(store, "subdir"))
+      os.symlink(os.path.join(store, "subdir"), os.path.join(folder, "link"))
+      stored = os.path.join(store, "flags.mtz")
+      with open(stored, "wb") as handle:
+        handle.write(b"MTZ ")
+      there = os.path.join(folder, "link", "..", "flags.mtz")
+      not_there = os.path.abspath(there)
+      assert_true(os.path.exists(there) and not os.path.exists(not_there))
+      assert_equal(gone(xtriage, {"data_mtz": there, "seq_file": seq},
+                        the_lock=not_there), False)
+      assert_equal(gone(refine, {"model": gone_model, "data_mtz": there},
+                        the_lock=not_there), True)
+      assert_equal(gone(refine, {"model": gone_model,
+                                 "data_mtz": [not_there, there]},
+                        the_lock=not_there), True)
+      # (the same name with nothing on disk under it is the locked file)
+      assert_equal(gone(xtriage, {"data_mtz": not_there, "seq_file": seq},
+                        the_lock=not_there), True)
+      # ... also with neither file on disk (Codex, round 2): the path
+      # through the link is the stored file, not the one abspath names
+      os.remove(stored)
+      assert_true(not os.path.exists(there))
+      assert_equal(os.path.realpath(there), os.path.realpath(stored))
+      # the stored file is the lock: the path through the link is it
+      assert_equal(gone(xtriage, {"data_mtz": there, "seq_file": seq},
+                        the_lock=stored), True)
+      assert_equal(gone(refine, {"model": model, "data_mtz": there},
+                        the_lock=stored), True)
+      # the file abspath names is the lock: the path through the link
+      # is another file, which xtriage keeps and refine would not
+      assert_equal(gone(xtriage, {"data_mtz": there, "seq_file": seq},
+                        the_lock=not_there), False)
+      assert_equal(gone(refine, {"model": model, "data_mtz": there},
+                        the_lock=not_there), True)
+      assert_equal(gone(refine, {"model": gone_model, "data_mtz": there},
+                        the_lock=not_there), False)
+      # a link that leads nowhere, set as the lock, is the lock under
+      # both of its names
+      os.symlink(stored, os.path.join(folder, "flags_link.mtz"))
+      link = os.path.join(folder, "flags_link.mtz")
+      assert_true(not os.path.exists(link))
+      for name in (link, stored):
+        assert_equal(gone(xtriage, {"data_mtz": name, "seq_file": seq},
+                          the_lock=link), True)
+      # a lock whose own path cannot be followed (a link through a
+      # folder that is gone): realpath makes the name of a file that
+      # is on disk of it, and a file that is on disk is not the file
+      # that is gone (Codex, round 3)
+      odd = os.path.join(folder, "locked_link.mtz")
+      os.symlink(os.path.join("deleted_dir", "..", os.path.basename(data)),
+                 odd)
+      assert_true(os.path.exists(data) and not os.path.exists(odd))
+      assert_equal(os.path.realpath(odd), os.path.realpath(data))
+      assert_equal(gone(refine, {"model": gone_model, "data_mtz": data},
+                        the_lock=odd), True)
+      assert_equal(gone(refine, {"model": model, "data_mtz": [data, odd]},
+                        the_lock=odd), True)
+      assert_equal(gone(xtriage, {"data_mtz": data, "seq_file": seq},
+                        the_lock=odd), False)
+      assert_equal(gone(xtriage, {"data_mtz": odd, "seq_file": seq},
+                        the_lock=odd), True)
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
+  print("  PASSED")
+
+
+def test_the_fallback_does_not_put_a_gone_locked_file_back():
+  """Build, validate and the fallback of the graph, with
+  phenix.autobuild the only program that can run: the build with a
+  named data file gives no command and names the locked file; after
+  the third failure the fallback, which lets the builder choose the
+  files, gives no phenix.autobuild command with the file that is gone
+  but stops, and the reason names the file."""
+  print("Test: the_fallback_does_not_put_a_gone_locked_file_back")
+  from agent import graph_nodes
+  from agent.workflow_state import _categorize_files
+  AUTO = "phenix.autobuild"
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+
+  def run(files, named, lock, local):
+    workflow = dict(
+      state="xray_refined", experiment_type="xray",
+      valid_programs=[AUTO, "STOP"],
+      categorized_files=_categorize_files(files, files_local=local))
+    state = dict(
+      session_info=dict(experiment_type="xray", rfree_mtz=lock,
+                        client_capabilities=["voyager_mr"]),
+      available_files=files, workflow_state=workflow, history=[],
+      directives={}, cycle_number=4, files_local=local, attempt_number=2,
+      intent=dict(program=AUTO, files={"data_mtz": named}, strategy={}),
+      previous_attempts=[], bad_inject_params={})
+    built = graph_nodes.build(state)
+    checked = graph_nodes.validate(built)
+    if checked.get("stop") or not checked.get("validation_error"):
+      return built, checked, graph_nodes.output_node(checked)
+    assert_true(checked["attempt_number"] >= 3, checked["attempt_number"])
+    return built, checked, graph_nodes.output_node(
+      graph_nodes.fallback(checked))
+
+  try:
+    data, seq, model, lock = _session_on_disk(folder)
+    files = [data, seq, model]
+    built, checked, final = run(files, data, lock, True)
+    assert_true(not built.get("command"), built.get("command"))
+    assert_in(lock, built.get("validation_error") or "")
+    command = final.get("command") or ""
+    assert_true(lock not in command, command)
+    assert_true(not command.startswith(AUTO + " "), command)
+    assert_equal(final.get("stop"), True)
+    assert_in("the locked R-free flag file %s (not found" % lock,
+              final.get("abort_message") or "")
+    # the controls: with the locked file there, and on the server
+    with open(lock, "wb") as handle:
+      handle.write(b"MTZ ")
+    try:
+      built, checked, final = run(files + [lock], data, lock, True)
+      assert_in("data=" + lock, (final.get("command") or "").split())
+    finally:
+      os.remove(lock)
+    built, checked, final = run(files, data, lock, False)
+    assert_in("data=" + lock, (final.get("command") or "").split())
+  finally:
+    shutil.rmtree(folder)
   print("  PASSED")
 
 

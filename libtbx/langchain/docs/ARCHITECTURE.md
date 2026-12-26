@@ -6156,11 +6156,19 @@ generate decision consistent with the locked R-free MTZ:
   `phases_of_replaced_data` (`map_coeffs`, `map_file=`), in place of a
   file the builder chose there by itself; a file asked for there by
   name stays, and the user is told that the named data file is not
-  used.  A locked file that is gone is not put in: where the files are
-  the agent's own, the named file is on disk and the locked file is
-  not, no command is built and the reason names the locked file (on the
+  used.  A locked file that is gone is not put in
+  (`_locked_file_is_gone`): where the files are the agent's own,
+  another file of the command is on disk and the locked file is not,
+  no command is built and the reason names the locked file (on the
   server, and for names that are on no disk, the locked file is taken
-  to be there, as before).
+  to be there, as before).  This holds however the files were chosen:
+  for a data file that was named, and where the builder puts the
+  locked file in a data slot by itself (the rules-only path; the
+  fallback after three failed builds, which then stops with the reason
+  and does not build the command with the file that is gone).  Which
+  of the chosen files is the locked one is told by the file a path
+  leads to on the disk (realpath), not by the text of the path, and a
+  file that is on disk is never the one that is gone.
   In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,
