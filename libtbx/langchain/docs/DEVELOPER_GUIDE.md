@@ -1152,8 +1152,8 @@ retry, after grounding has already validated/dropped any LLM-set
 `after_program`.
 
 **Rule for modifying this area**: before changing the fill-in
-logic, ensure all 6 cases in
-`tests/tst_after_program_fill_from_raw.py` (K1-K6) still pass.
+logic, ensure all 8 cases in
+`tests/tst_after_program_fill_from_raw.py` (K1-K8) still pass.
 K1 (the C1 fix) and K3 (no stop intent in raw → no fill) are the
 most important — they together define the lock between "do useful
 work" and "don't amplify bad data."
@@ -1240,9 +1240,11 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       (AF_7mjs case still dropped without flag) and K1 (C1 case
       preserved with flag).
 - [ ] If changing the v117.2 fill-in logic in `extract_directives`,
-      verify K1-K6 in `tst_after_program_fill_from_raw.py`.  K1 (fix
+      verify K1-K8 in `tst_after_program_fill_from_raw.py`.  K1 (fix
       fires) and K3 (guard against hallucinated flag) are the
-      essential pair.
+      essential pair.  K8 states what the guard does not cover:
+      advice that is one task ("Refine the model.") stops after that
+      task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
       `_IMPERATIVE_STOP_MARKERS` / `_POSITIVE_STOP_AFTER_PATTERNS`,
       verify all 9 cases in `tst_extended_stop_phrasings.py`.  K4
@@ -2845,8 +2847,9 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
+| `tst_test_files.py` | 2 | The test files themselves: no test or helper defined twice in one scope (a second definition replaces the first, which then never runs) |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
-| `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
+| `tst_audit_fixes.py` | 240 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
 | `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**
@@ -2919,6 +2922,7 @@ Total: **1080+ tests across 38 files**
 | `test_s5j_refine_mtz_classified_as_map_coeffs` | tst_audit_fixes.py | `refine_001.mtz` classified as `map_coeffs_mtz` (not `data_mtz`); regex + `classify_mtz_type` |
 | `test_s5j_matches_exclude_pattern_word_boundary` | tst_audit_fixes.py | Word-boundary matching: `ligand` matches `atp_ligand.pdb` but NOT `nsf-d2_noligand.pdb` |
 | `test_s5j_content_guard_ligand_and_model_slots` | tst_audit_fixes.py | HETATM-only PDB rejected from model slot; ATOM-bearing PDB rejected from ligand slot |
+| `test_s5j_test_folder_does_not_depend_on_the_home_folder` | tst_audit_fixes.py | `_test_dir` takes the first of home folder, run folder and temporary folder that can be used; for a test whose files `BestFilesTracker` must track, not one where it keeps nothing; with none it fails and says what was tried. The five tests that use it do not fail for a home folder that is missing or that the tracker drops |
 | `test_s5j_refine_cif_excluded_from_ligand_slot` | tst_audit_fixes.py | `refine_001.cif` (geometry restraints) excluded from ligandfit ligand slot |
 | `test_s5j_session_rebuild_map_coeffs` | tst_audit_fixes.py | `_rebuild_best_files_from_cycles` populates `map_coeffs_mtz` from `refine_001.mtz` |
 | `test_s5j_session_rebuild_supplemental_map_coeffs` | tst_audit_fixes.py | Supplemental file discovery on session load finds `refine_001.mtz` from `refine_001_data.mtz` |

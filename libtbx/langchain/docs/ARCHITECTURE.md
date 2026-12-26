@@ -1971,7 +1971,10 @@ override → workflow intent fallback).  The v117.2 fill-in is
 positioned after grounding (so it can't be undone) and before intent
 overrides (so they don't accidentally clear what the resolver just
 confirmed).  Boundary tests in `tst_after_program_fill_from_raw.py`
-(K1-K6) lock the interactions.
+(K1-K8) lock the interactions.  The guard on stop intent applies to
+this fill-in only: advice that is one task ("Refine the model.") gets
+that task's program as `after_program` from the intent classifier,
+with or without the LLM's flag (K8).
 
 ### 13. Extended Stop-Intent Phrasing Recognition (v117.3)
 

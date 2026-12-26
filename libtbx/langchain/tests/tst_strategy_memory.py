@@ -201,7 +201,7 @@ def run_tests_with_fail_fast():
 
 
 def run_all_tests():
-  run_tests_with_fail_fast()
+  return run_tests_with_fail_fast()
 
 
 if __name__ == "__main__":

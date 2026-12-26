@@ -463,3 +463,5 @@ if __name__ == "__main__":
     finally:
         _restore_sysmodules(saved)
     print("\n%d passed, %d failed" % (p, f))
+    if f:
+        sys.exit(1)

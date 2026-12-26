@@ -19,11 +19,6 @@ from agent.best_files_tracker import BestFilesTracker
 # TEST HELPERS
 # =============================================================================
 
-def assert_none(actual, message=""):
-    if actual is not None:
-        raise AssertionError(f"{message}: expected None, got {actual}")
-
-
 def assert_equal(actual, expected, message=""):
     """Assert two values are equal."""
     if actual != expected:
