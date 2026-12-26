@@ -549,13 +549,26 @@ def parse_response_v2(response):
         "stop_reason": response.get("stop_reason"),
         "red_flag_issues": metadata.get("red_flags", []),
         "warnings": metadata.get("warnings", []),
+        # What the client keeps from cycle to cycle, and the run's
+        # expert assessment.  The server leaves them in the metadata
+        # (phenix_ai/run_ai_agent.py, _attach_thinking_metadata); the
+        # keys and the values for an absent one are those of the
+        # history record that run_ai_agent.py builds in local mode.
+        "strategy_memory": metadata.get("strategy_memory", {}),
+        "expert_assessment": metadata.get("expert_assessment", {}),
+        "structure_model": metadata.get("structure_model"),
+        "validation_history": metadata.get("validation_history"),
+        "session_blocked_programs": metadata.get(
+            "session_blocked_programs", []),
+        "think_stop_override": metadata.get("think_stop_override"),
+        "asu_copies": metadata.get("asu_copies"),
     }
 
-    # Handle stop case
+    # Handle stop case.  The message is given for every stop reason, as
+    # in the history record of local mode: the client prints it.
     if response.get("stop"):
         history_record["stop"] = True
-        if response.get("stop_reason") == "red_flag":
-            history_record["abort_message"] = reasoning
+        history_record["abort_message"] = reasoning
 
     return {
         "next_move": next_move,

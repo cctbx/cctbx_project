@@ -2816,7 +2816,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
 | `tst_file_categorization.py` | 49 | File type detection (including denmod_mtz) |
-| `tst_api_schema.py` | 26 | API request/response validation |
+| `tst_api_schema.py` | 29 | API request/response validation |
 | `tst_decision_flow.py` | 21 | Directive flow architecture |
 | `tst_metrics_analyzer.py` | 24 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
