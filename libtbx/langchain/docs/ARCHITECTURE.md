@@ -8635,7 +8635,7 @@ that provide only a ligand PDB + sequence + data.
 
 A ligand file whose name says nothing (`limonene.pdb` beside
 `a2u-globulin.pdb`) is known by its content: when the advice asks for
-a ligand to be fitted (`_asks_to_fit_a_ligand`, below) and neither a
+a ligand to be fitted (`ligand_fit_in_advice`, below) and neither a
 name nor a CIF file has shown one,
 `_a_model_and_a_ligand_pdb` reads each PDB file (`_pdb_kind`), and a
 ligand beside a model sets `has_ligand_code`.  A model is a file with
@@ -8650,7 +8650,13 @@ or nucleotide given as a ligand.  Waters or ions alone, an empty file,
 a file with a coordinate record that has no coordinates (cut short,
 not numbers, nan or inf, anywhere in the file: it is read to its end)
 and a file that cannot be read are neither.
-The advice is read sentence by sentence for this (a sentence ends at
+What the advice says of fitting a ligand is one reading
+(`intent_classifier.ligand_fit_in_advice`): the fit is asked for, it
+is declined, or nothing is said that can be acted on.  The plan
+generator goes by it for the stages of the plan and the directive
+extractor for the skip list, so that the plan and the programs that
+are offered agree.
+The advice is read sentence by sentence (a sentence ends at
 `.`, `;`, `:`, `!`, `?`, at "but", at an empty line and at the item of
 a list; a single line break ends nothing).  A sentence asks to fit a
 ligand if it has a fitting word (fit, place, add, dock, as a verb: not
@@ -8658,32 +8664,129 @@ ligand if it has a fitting word (fit, place, add, dock, as a verb: not
 three words after it ("fit the limonene ligand"; not a ligand word
 that only describes something else: "ligand restraints", "the
 ligand-bound model", "the ligand's restraints"), or names the fit
-("ligand fitting", "ligandfit"), and that request is not declined: no
-word that declines (no, not, never, any word ending in n't, without,
-skip, avoid, omit, exclude, ignore, refrain, cancel, forgo, refuse,
-disable, postpone, defer, delay, hold off, except, instead of, rather
-than, unnecessary, needless) stands before it in the sentence, in it, or
-after it up to the next comma, "and" or "then" ("do not fit", "fit no
-ligand", "without fitting", "ligand fitting is not needed", "do not,
-under any circumstances, fit ..."); "do not just fit the ligand"
-declines nothing ("not just yet" and "not just now" do), nor does
-what follows the phrase of the request
-("fit the ligand and do not run validation").
-`phenix.ligandfit` must not be on the skip list of the directives.  A
-ligand that is only mentioned ("refine with ADP restraints") is no
-request.  What a declining word belongs to is not worked out: before a
-request it declines it ("refine without NCS and fit the ligand", "do
-not skip ligand fitting"), and the plan is then the one it was before
-the files were looked into; a request in a sentence of its own is
-always read.  Not understood: a way of declining that uses none of the
-words, one that comes after the phrase of the request ("ligand
-fitting, I think, is not needed"), and a fit named as done ("ligand
-fitting was done").
-Until 2026-12-25 any mention of a ligand word opened this reading, so
-a declined fit and "ADP restraints" gave a ligand stage; with the
-skip list holding `phenix.ligandfit` that stage could offer only
-STOP.  A ligand shown by a file's name or by a CIF file still gives
-the ligand plan whatever the advice declines (not changed).
+("ligand fitting", "ligandfit"), and that request is not declined.  It
+is declined by a word that declines (no, not, never, any word ending
+in n't, skip, avoid, omit, exclude, ignore, refrain, cancel, forgo,
+refuse, disable, postpone, defer, delay, hold off, unnecessary,
+needless; without, except, instead of, rather than) before it in the
+sentence, in it, or after it up to the next comma, "and" or "then"
+("do not fit", "fit no ligand", "ligand fitting is not needed", "do
+not, under any circumstances, fit ...", "refine without fitting the
+ligand", "ligand fitting rather than refinement").  One exception:
+where the request opens its sentence as an order ("fit", "place",
+"add" or "dock" as its first word, or after the mark of a list and
+"please", "then" and the like), the four words that set something
+aside (without, except, instead of, rather than) do not decline it
+after it: "fit the ligand without changing the protein" and "fit ATP
+rather than ADP" ask (until 2026-12-25 they did not, and the plan lost
+its fitting stage).  Anywhere else they decline as before: in a
+sentence that begins otherwise ("fitting the ligand without
+refinement is ruled out", "refine, then fit the ligand without moving
+the protein": no instruction), after a quote or a bracket (the order
+may be spoken of: '"fit the ligand without refinement" is ruled
+out'), and in a question.  "Do not just fit the ligand" declines
+nothing ("not just yet" and "not just now" do), nor does what follows
+the phrase of the request ("fit the ligand and do not run
+validation").  One sentence that asks is enough.
+A refusal takes a program away, so it is read narrowly.  The fit is
+declined where no sentence asks, a sentence plainly refuses it, and
+every sentence with a request in it does.  A sentence plainly refuses
+(`_plainly_refuses`) if the whole of it, from its first word to its
+last, is of one of these closed forms (`_REFUSAL`):
+
+- "do not", "don't" or "never", then the fit, with "try" or "attempt"
+  (and "to") before it or without: "do not fit the ligand", "do not
+  try to fit ATP";
+- "do not", "don't" or "never", one of "run", "do", "perform", "use",
+  then the fit: "never run ligandfit";
+- "skip", "omit", "avoid", "leave out" or "no", then the fit, its
+  fitting word ending in -ing: "skip ligand fitting", "avoid fitting
+  the ligand", "no ligand fitting";
+- "refine", "rebuild", "validate", "continue", "proceed", "finish" or
+  "stop", with "the model" or without, then "without" and the fit:
+  "refine without fitting the ligand".
+
+The fit is said plainly: a fitting word, "the", "a", "an", "any" or
+none of them, and a ligand word; or the fit named.  Other things that
+are not to be done may stand before it, of a closed list too: steps of
+a structure determination (`_A_STEP`: refinement, autobuilding, model
+building, molecular replacement, phasing, validation, the waters and
+the like) or, straight after "do not", what is done in them
+(`_A_VERB`: refine, rebuild, autobuild, validate): "do not run
+autobuilding or ligand fitting", "skip refinement and ligand
+fitting", "do not refine or fit the ligand".  No other word may stand
+there, because it may turn the sentence round ("do not try to stop
+refinement or ligand fitting", "do not use less refinement or ligand
+fitting").  After "do not" and "no" they are joined by "or" only ("no
+waters and ligand fitting" may ask for the fit), after "skip" and its
+like by "and" only ("skip refinement or ligand fitting" leaves a
+choice).  The sentence
+may begin with "please", "then" and the like, marks that are no words
+(the "-" of a list, a quote) may stand before and after it, and only
+the name of the ligand's file may follow the fit ("do not fit
+ATP.pdb": the readers of the
+advice replace the name by a stand-in before the text is read, and
+only what they put for a name counts).  A sentence that follows a
+colon is no plain refusal (it may depend on what stands before the
+colon: "if the density is poor: do not fit the ligand", also with a
+blank line or the mark of a list after the colon), nor is one with a
+question mark in it or after it.  What "but" adds after a refusal is
+not read ("skip ligand fitting, but only until refinement is done"
+refuses, as "do not fit the ligand, but refine" does).  Everything else is no plain
+refusal, whatever it means: a word before the refusal ("today, do not
+fit the ligand", "in chain B, ...", "if the density is poor, ...",
+"validate the model, do not place ATP"), a word after it ("... yet",
+"... for the time being", "... or ADP", "... to chain B"), another
+verb ("do not stop refinement or ligand fitting", "do not skip ligand
+fitting", "do not stop without fitting the ligand", "do not add
+hydrogens to the ligand").  What is put off, narrowed or said in
+another way is not ruled out: the agent then does what it does with
+no instruction.  `phenix.ligandfit` on the skip list of the
+directives declines too, whatever the advice says
+(`ligand_fit_instruction`): where the workflow engine's own test
+finds it (`phenix.ligandfit in skip_programs`, by that name and no
+other; a list, and also a tuple, a set, a string or the keys of a
+dict, as the engine reads them), so that the plan and what is run do
+not differ.  A skip list is a list of names: the directive extractor
+makes one where it is missing or holds nothing, and leaves one that is
+something else as it is, with all that it holds (as
+`_promote_skip_settings_to_skip_programs` does); the program is then
+not added to it, and where only the text declines the fit, the plan
+has no fitting stage but the program may be offered.  For a declined
+fit:
+
+- the plan has no ligand stage, also where a file's name, a CIF file
+  or a ligand code in the settings shows a ligand;
+- the directive extractor (`_skip_a_declined_ligand_fit`, on the path
+  with a language model and on the one without) puts
+  `phenix.ligandfit` on the skip list and takes it out of the stop
+  point, the program to start with and the preferred programs (also
+  where it was the reply of the language model that skipped it), and
+  the workflow engine's skip filter then keeps it from being offered.
+
+Anything else is no instruction: a ligand that is only mentioned
+("refine with ADP restraints"), and a fit that is declined in words
+that are not plain or is put off ("ligand fitting is not needed", "we
+cannot fit the ligand", "refine without NCS and fit the ligand", "do
+not skip ligand fitting", "Do not fit ADP, fit ATP", "do not fit the
+ligand today").  The files are
+then not read, the plan is the one that the older signs give (a name,
+a CIF file), and the program is offered as with no advice.  What a
+declining word belongs to is not worked out, so that a request with
+such a word before it is not read as a request; a request in a
+sentence of its own is always read.  Not understood: a way of
+declining that uses none of the words, one that comes after the
+phrase of the request ("ligand fitting, I think, is not needed"), and
+a fit named as done ("ligand fitting was done").
+Until 2026-12-25 (the first change) any mention of a ligand word
+opened the reading of the files, so a declined fit and "ADP
+restraints" gave a ligand stage.  Until the second change of that day
+the reading was the plan generator's alone: for "Refine and validate
+the model. Do not fit the ligand." the plan had no fitting stage, but
+the workflow still offered `phenix.ligandfit` and the rules could
+select it; and with `phenix.ligandfit` on the skip list a file named
+`my_ligand.pdb` still gave a ligand stage, which could offer only
+STOP.
 `tests/tst_ligand_fit_asked_for.py`.
 The files are
 read, so this acts where the plan is made from real paths (the

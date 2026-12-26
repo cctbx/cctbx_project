@@ -215,6 +215,351 @@ def program_is_not_the_task(advice_lower, program, found_by=()):
 
 
 # ================================================================
+# A request to fit a ligand
+# ================================================================
+
+# What a text says of fitting a ligand (ligand_fit_in_advice): it
+# asks for it (ASKED), it declines it (DECLINED), or it says nothing
+# that can be acted on (None).  The plan generator and the directive
+# extractor both go by this one reading: a plan has a ligand stage
+# for a request, and a declined fit is put on the skip list, so that
+# no stage is planned for it and the program is not offered.
+#
+# The two readings are not alike.  A request is read widely (a
+# fitting word with a ligand word near it) and cautiously (any word
+# that may decline it makes it no request).  A refusal takes a
+# program away, so it is read narrowly: the whole sentence is of a
+# closed form (_REFUSAL), from its first word to its last.  What is
+# neither is no instruction, and the agent then does what it does
+# with no advice.
+#
+# The text is read sentence by sentence.  A sentence ends at ".",
+# ";", ":", "!" or "?" before a blank or the end, at the word "but",
+# at an empty line and where the item of a list begins ("- ", "* ",
+# "2. ", "2) " at the start of a line).  A single line break (a
+# wrapped line) ends nothing.  The ligand words are those of
+# plan_generator._LIGAND_PATTERN.
+ASKED = "asked"
+DECLINED = "declined"
+LIGAND_FIT = "phenix.ligandfit"
+_HOLDS_NAMES = (list, tuple, set, frozenset, dict, str)
+_SENTENCE_END = re.compile(
+    r"[.;:!?](?=\s|\Z)"
+    r"|\bbut\b"
+    r"|\n[ \t]*\n"
+    r"|\n[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+",
+    re.IGNORECASE)
+_LIGAND_NOUN = (
+    r"(?:ligand|atp|adp|nad|fad|heme|cofactor|inhibitor|substrate|drug|"
+    r"small.?molecule)")
+# what a ligand word is followed by when it is not the ligand itself
+# that is meant: one of these nouns ("add ligand restraints", "place
+# waters in the ligand pockets", "the ligand-binding site"), "-bound"
+# ("fit the ligand-bound model"; "the ligand bound to the protein" is
+# the ligand) or the "'s" of a possessive ("add the ligand's
+# restraints")
+_NOT_THE_LIGAND = (
+    r"(?!['\u2019]s\b"
+    r"|-bound\b"
+    r"|[ \-](?:restraints?|dictionar(?:y|ies)|librar(?:y|ies)|"
+    r"geometr(?:y|ies)|parameters?|sites?|pockets?|binding)\b)")
+# A request (_FIT_REQUEST).  A fitting word is a verb here: after
+# "the", "a", "an", "its", "their", "our" or "your" it is a noun
+# ("assess the fit of the ligand"), as "fit" is before "of" ("check
+# the local fit of the ligand"), and "fitted", "placed", "added" and
+# "docked" tell what was done.
+_FIT_REQUEST = re.compile(
+    # a fitting word, at most three words, a ligand word: "fit the
+    # limonene ligand", "place ATP", "a plan that adds the ligand"
+    r"(?<![\w\-])(?<!\bthe )(?<!\ba )(?<!\ban )(?<!\bits )(?<!\btheir )"
+    r"(?<!\bour )(?<!\byour )"
+    r"(?:fit(?! (?:of|to)\b)|fits|fitting|place|places|placing|add|adds|"
+    r"adding|dock|docks|docking)"
+    r"(?: [\w'\u2019][\w\-'\u2019]*){0,3}? " + _LIGAND_NOUN + r"\b"
+    + _NOT_THE_LIGAND +
+    # the fit named: "ligand fitting", "ligand-fit", "ligandfit"
+    r"|(?P<named>\bligand[ \-]?fit(?:ting)?\b)",
+    re.IGNORECASE)
+# A sentence asks if nothing declines its first request (_asks):
+# - no word that declines (_DECLINES) before it in the sentence or
+#   in it ("we haven't asked to fit the ligand", "fit no ligand",
+#   "refine instead of fitting the ligand");
+# - none after it up to the end of its phrase (_PHRASE_END: the
+#   next comma, "and" or "then", or the end of the sentence:
+#   "ligand fitting isn't needed", "ligand fitting rather than
+#   refinement");
+# - but where the request opens its sentence as an order ("fit",
+#   "place", "add" or "dock" as the first word, or after the mark
+#   of a list and "please", "then" and the like: _ORDER_OPENER),
+#   the words that set something aside (_SETS_ASIDE) do not decline
+#   it after it: there they set something else aside ("fit the
+#   ligand without changing the protein", "fit ATP rather than
+#   ADP").  Anywhere else such a word declines, as it always did:
+#   in a sentence that begins otherwise ("fitting the ligand
+#   without refinement is ruled out"), after a quote or a bracket
+#   ('"fit the ligand without refinement" is ruled out'), and in a
+#   question ("fit the ligand without refinement?").
+# What a "not" belongs to is not worked out.
+_NEGATING = (
+    r"no|not|never|none|nothing|neither|nor|cannot|"
+    # every word that ends in n't (don't, isn't, haven't), and the
+    # same without the apostrophe (dont, isnt, havent)
+    r"\w+n['\u2019]t|"
+    r"(?:do|does|did|is|are|was|were|has|have|had|wo|would|should|could|"
+    r"ca|must|need)nt|"
+    r"skip\w*|avoid\w*|omit\w*|exclud\w*|ignor\w*|refrain\w*|"
+    r"forgo\w*|forego\w*|refus\w*|disabl\w*|postpon\w*|defer\w*|"
+    r"delay\w*|hold off|"
+    r"cancel\w*|unnecessary|needless")
+_SETS_ASIDE = r"without|instead of|rather than|except"
+_DECLINES = re.compile(
+    r"\b(?:" + _NEGATING + r"|" + _SETS_ASIDE + r")\b", re.IGNORECASE)
+_NEGATES = re.compile(r"\b(?:" + _NEGATING + r")\b", re.IGNORECASE)
+# Where the phrase of a request ends, if not with its sentence: what
+# comes after is not about the request ("fit the ligand and do not
+# run validation", "fit ATP, not ADP")
+_PHRASE_END = re.compile(r",| and | then ", re.IGNORECASE)
+# ... but "not just", "not only": more is asked for, nothing is
+# declined ("do not just fit the ligand; refine too").  With a word
+# of time after it ("not just yet", "not just now") it declines.
+_NOT_JUST = re.compile(
+    r"\b(?:not|(?:do|does|did)n['\u2019]t) (?:just|only|merely|simply)\b"
+    r"(?! (?:yet|now|then|today|currently)\b)",
+    re.IGNORECASE)
+# The words a sentence may begin with before what it says.  Before
+# them a refusal may have marks that are no words (a quote, a
+# bracket, the "-" of a list, the "**" of an emphasis) and the
+# number of an item ("2) "): the whole of it is of a closed form.
+# An order may have the mark of a list or the number of an item
+# only: what follows it is not read, and a quote or a bracket may
+# open something that is spoken of, not ordered.
+_OPENING_WORDS = (
+    r"(?:(?:please|also|and|then|so|ok|okay|now|next|finally)[, ]+)*")
+_OPENER = r"\W*(?:\d+[.)]\W*)?" + _OPENING_WORDS
+_OPENS_WITH_AN_ORDER = re.compile(r"(?:fit|place|add|dock) ")
+_ORDER_OPENER = re.compile(
+    u"(?:(?:[-*\u2022]|\\d+[.)]) )?" + _OPENING_WORDS + r"\Z")
+
+# A sentence plainly refuses the fit (_plainly_refuses) if the whole
+# of it is of one of these forms (_REFUSAL), and nothing else:
+#   do not | don't | never   [try [to] | attempt [to]]
+#                            [refine, rebuild or]  the fit
+#   do not | don't | never   run | do | perform | use
+#                            [refinement, autobuilding or]  the fit
+#   skip | omit | avoid | leave out   [refinement and]  the fit
+#   no   [refinement or]  the fit
+#   refine | rebuild | validate | continue | proceed | finish | stop
+#       [the model]  without  the fit
+# The fit is said plainly: a fitting word, "the", "a", "an" or "any"
+# or none of them, a ligand word ("fit the ligand", "fitting ATP");
+# or the fit named ("ligand fitting", "ligandfit").  After "skip"
+# and its like and after "without" the fitting word ends in -ing:
+# "skip refinement and fit the ligand" asks.  What else is not to
+# be done is of a closed list too: the steps of a structure
+# determination (_A_STEP: "refinement", "autobuilding", "the
+# waters"), or, straight after "do not", what is done in them
+# (_A_VERB: "refine", "rebuild").  No other word may stand there:
+# it may turn the sentence round ("do not try to stop refinement
+# or ligand fitting", "do not use less refinement or ligand
+# fitting").  After "do not" and after "no" they are joined by "or"
+# ("no waters and ligand fitting" may ask for the fit); after "skip"
+# and its like by "and" ("skip refinement or ligand fitting" leaves
+# a choice).
+# The sentence may begin with "please", "then" and the like
+# (_OPENER), and after the fit only marks that are no words may
+# follow, and before them the stand-in of the name of the ligand's
+# file (_file_stand_in): the readers of the advice replace the
+# names of files before they call this module, and "do not fit
+# ATP.pdb" comes here as "do not fit atp x.pdb".
+# Everything else is no plain refusal, whatever it means: a word
+# before ("today, do not fit the ligand", "in chain B, ...", "if the
+# density is poor, ..."), a word after ("... yet", "... or ADP",
+# "... to chain B"), another verb ("do not stop refinement or
+# ligand fitting", "do not skip ligand fitting").  Nor is a
+# sentence that comes after a colon ("if the density is poor: do
+# not fit the ligand", also with a blank line or the mark of a
+# list after the colon), or one with a question mark in it or after
+# it.  What is put off, narrowed, made to depend on something or
+# said in another way is not ruled out.  (Not read: what "but"
+# adds after a refusal.  "Skip ligand fitting, but only until
+# refinement is done" refuses, as "do not fit the ligand, but
+# refine" does.)
+_FIT_VERB = r"(?:fit|place|add|dock)"
+_FIT_ING = r"(?:fitting|placing|adding|docking)"
+_THE = r"(?:(?:the|a|an|any) )?"
+_FIT_OBJECT = r" " + _THE + _LIGAND_NOUN + r"(?: ligands?)?"
+_FIT_NAMED = _THE + r"ligand[ \-]?fit(?:ting)?"
+_FIT_DONE = (r"(?:" + _FIT_ING + _FIT_OBJECT + r"|" + _FIT_NAMED + r")")
+_FIT_SAID = (r"(?:" + _FIT_VERB + _FIT_OBJECT + r"|" + _FIT_DONE + r")")
+_A_STEP = _THE + (
+    r"(?:refinement|refining|rebuilding|autobuilding|autobuild|"
+    r"model[ \-]building|building|molecular replacement|mr|phaser|"
+    r"phasing|autosol|xtriage|validation|validating|molprobity|"
+    r"polder|density modification|sharpening|water picking|waters)")
+_A_VERB = r"(?:refine|rebuild|autobuild|validate)"
+
+
+def _others(thing, joined_by):
+    """Other things that are not to be done, before the fit: none,
+    or "A or ", "A, B or ", and so on."""
+    return (r"(?:(?:" + thing + r", )*" + thing
+            + r",? (?:" + joined_by + r") )?")
+
+
+_REFUSAL = re.compile(
+    _OPENER + r"(?:"
+    r"(?:do not|don['\u2019]?t|never) (?:"
+    r"(?:run|do|perform|use) " + _others(_A_STEP, "or|nor") + _FIT_SAID
+    + r"|(?:(?:try|attempt)(?: to)? )?"
+    + _others(_A_VERB, "or|nor") + _FIT_SAID
+    + r")"
+    r"|(?:skip|omit|avoid|leave out) "
+    + _others(_A_STEP, "and") + _FIT_DONE
+    + r"|no " + _others(_A_STEP, "or|nor") + _FIT_DONE
+    + r"|(?:(?:just|only) )?"
+    r"(?:refine|rebuild|validate|continue|proceed|finish|stop)"
+    r"(?: (?:the|this|my) (?:model|structure|protein))?"
+    r" without " + _FIT_DONE
+    + r")(?P<after>.*)\Z",
+    re.DOTALL)
+_AFTER_THE_FIT = r"\W*\Z"
+_A_WORD = re.compile(r"\w")
+_STAND_IN = []
+
+
+def _file_stand_in():
+    """The pattern of what may follow the fit in a plain refusal:
+    nothing, or the stand-in that raw_advice_scanner puts for the
+    name of a file (x and an extension of its list, as
+    raw_advice_scanner._stand_in makes it)."""
+    if not _STAND_IN:
+        pattern = _AFTER_THE_FIT
+        try:
+            try:
+                from libtbx.langchain.agent import raw_advice_scanner as s
+            except ImportError:
+                from agent import raw_advice_scanner as s
+            packed = "|".join(re.escape(e) for e in s._PACKED_EXTENSIONS)
+            plain = "|".join(
+                re.escape(e) for e in s._FILE_EXTENSIONS
+                if e not in s._PACKED_EXTENSIONS)
+            pattern = (
+                r"(?: " + re.escape(s.FILE_NAME_STAND_IN)
+                + r"\.(?:(?:" + plain + r")\.(?:" + packed + r")|"
+                + plain + r"|" + packed + r"))?" + _AFTER_THE_FIT)
+        except Exception:
+            pass
+        _STAND_IN.append(re.compile(pattern, re.IGNORECASE))
+    return _STAND_IN[0]
+
+
+def _sentences(text):
+    """The sentences of the text that have a word in them, each
+    with all that stands between it and the sentence before, and
+    between it and the next: the ends of sentences (_SENTENCE_END)
+    as they are written, one after the other ("" where there is
+    none).  A blank line or the mark of a list after a colon does
+    not hide the colon."""
+    sentences, between, start = [], [""], 0
+    pieces = [(end.start(), end.end(), end.group(0).strip())
+              for end in _SENTENCE_END.finditer(text)]
+    for stop, next_start, written in pieces + [(len(text), 0, "")]:
+        if _A_WORD.search(text, start, stop):
+            sentences.append(text[start:stop])
+            between.append("")
+        between[-1] += written
+        start = next_start
+    for at, sentence in enumerate(sentences):
+        yield between[at], sentence, between[at + 1]
+
+
+def _asks(sentence, request, a_question=False):
+    """True if nothing declines the request (the first of its
+    sentence): see _NEGATING, above."""
+    if _DECLINES.search(sentence, 0, request.end()):
+        return False
+    phrase_end = _PHRASE_END.search(sentence, request.end())
+    end = phrase_end.start() if phrase_end else len(sentence)
+    an_order = (not a_question
+                and _OPENS_WITH_AN_ORDER.match(request.group(0))
+                and _ORDER_OPENER.match(sentence[:request.start()]))
+    after = _NEGATES if an_order else _DECLINES
+    return not after.search(sentence, request.end(), end)
+
+
+def _plainly_refuses(sentence):
+    """True if the sentence is a plain refusal of the fit: see
+    _REFUSAL, above."""
+    refusal = _REFUSAL.match(sentence)
+    return bool(refusal
+                and _file_stand_in().match(refusal.group("after")))
+
+
+def ligand_fit_in_advice(advice):
+    """What the text says of fitting a ligand: ASKED, DECLINED or
+    None.
+
+    ASKED: a sentence has a fitting word with a ligand word at most
+    three words after it, or names the fit (_FIT_REQUEST), and no
+    word that declines about that request (_asks).  One sentence
+    that asks is enough ("Do not fit ADP. Fit ATP."), and in a
+    sentence its first request decides ("Fit ATP, do not fit ADP"
+    asks).
+
+    DECLINED: no sentence asks, a sentence plainly refuses the fit
+    ("do not fit the ligand", "skip ligand fitting":
+    _plainly_refuses), and every sentence with a request in it does.
+
+    None: no request ("refine with ADP restraints", "the ligand is
+    in limonene.pdb"), or a request that is neither asked for nor
+    plainly refused ("refine without NCS and fit the ligand",
+    "ligand fitting is not needed", "do not fit the ligand yet", "do
+    not add hydrogens to the ligand", "Do not fit ADP, fit ATP").
+    Anything that is no text says nothing."""
+    if not isinstance(advice, str):
+        return None
+    text = advice.lower().replace("\r\n", "\n").replace("\r", "\n")
+    refused = unclear = False
+    for before, sentence, after in _sentences(text):
+        sentence = " ".join(sentence.split())
+        sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
+        requests = list(_FIT_REQUEST.finditer(sentence))
+        if not requests:
+            continue
+        a_question = "?" in sentence or "?" in after
+        if (":" not in before and not a_question
+                and _plainly_refuses(sentence)):
+            refused = True
+        elif _asks(sentence, requests[0], a_question):
+            return ASKED
+        else:
+            unclear = True
+    if refused and not unclear:
+        return DECLINED
+    return None
+
+
+def ligand_fit_instruction(advice, directives=None):
+    """What is said of fitting a ligand, in the directives and in
+    the text: DECLINED if phenix.ligandfit is on the skip list of
+    the directives, whatever the text says; else what the text says
+    (ligand_fit_in_advice: ASKED, DECLINED or None).
+
+    The program is on the skip list where the workflow engine takes
+    it out of the programs that may run: "phenix.ligandfit in
+    skip_programs", by that name and no other, whatever holds the
+    names (a list; also a tuple, a set, a string, the keys of a
+    dict, as the engine reads them).  What can be read only once
+    (an iterator) is not read here: it is left for the engine."""
+    preferences = (directives or {}).get("workflow_preferences")
+    skipped = (preferences.get("skip_programs")
+               if isinstance(preferences, dict) else None)
+    if (isinstance(skipped, _HOLDS_NAMES) and skipped
+            and LIGAND_FIT in skipped):
+        return DECLINED
+    return ligand_fit_in_advice(advice)
+
+# ================================================================
 # Program name patterns (for task detection)
 # ================================================================
 

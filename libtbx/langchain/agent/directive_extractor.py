@@ -980,7 +980,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _apply_workflow_intent_fallback(
             directives, _advice_for_intent,
             original_files=original_files)
-        _strike_rejected_programs(directives, _advice_for_intent)
+        _strike_rejected_programs(
+            directives, _advice_for_intent,
+            rejected_too=_skip_a_declined_ligand_fit(
+                directives, _advice_for_intent))
 
         return directives
 
@@ -4794,7 +4797,47 @@ def _stop_after_rejected_task(directives, intent_result):
     return True
 
 
-def _strike_rejected_programs(directives, advice_lower, found_by=None):
+def _skip_a_declined_ligand_fit(directives, advice_lower):
+    """Where the fit of a ligand is declined (the intent classifier's
+    ligand_fit_instruction: in the text, "do not fit the ligand", or
+    by phenix.ligandfit on the skip list of these directives), see
+    that phenix.ligandfit is on the skip list and return it in a
+    tuple; else return ().  The skip list is what keeps the program
+    from being offered, and the plan generator reads the same
+    decision for the stages of the plan.  The caller takes the
+    program out of the other directives (_strike_rejected_programs,
+    rejected_too).  Nothing is done without the classifier (the text
+    is then read as before).
+
+    A skip list is a list of names.  One that is missing or holds
+    nothing is made; one that is something else is left as it is,
+    with all that it holds (as _promote_skip_settings_to_skip_programs
+    leaves it): the program is then not added to it."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier import (
+                ligand_fit_instruction, DECLINED, LIGAND_FIT)
+        except ImportError:
+            from agent.intent_classifier import (
+                ligand_fit_instruction, DECLINED, LIGAND_FIT)
+        if ligand_fit_instruction(advice_lower, directives) != DECLINED:
+            return ()
+    except Exception:
+        return ()
+    preferences = directives.get("workflow_preferences")
+    if not isinstance(preferences, dict):
+        preferences = directives["workflow_preferences"] = {}
+    skipped = preferences.get("skip_programs")
+    if not skipped and isinstance(
+            skipped, (type(None), str, tuple, dict, set, frozenset)):
+        skipped = preferences["skip_programs"] = []
+    if isinstance(skipped, list) and LIGAND_FIT not in skipped:
+        skipped.append(LIGAND_FIT)
+    return (LIGAND_FIT,)
+
+
+def _strike_rejected_programs(directives, advice_lower, found_by=None,
+                              rejected_too=()):
     """Take out of the directives what names a program that the
     text rejects: the stop point ("refine without autobuild and
     stop": no stop after autobuild) with what came with it, the
@@ -4809,11 +4852,15 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None):
     named in the text by its names in the intent classifier or, if
     by none of them, by what this module found it by: the keywords
     of the _ACTION_TABLE entries that give it, and the patterns in
-    found_by (program -> the stop patterns that found it)."""
+    found_by (program -> the stop patterns that found it).
+    rejected_too: programs that another reading of the text found
+    rejected (_skip_a_declined_ligand_fit)."""
     def rejected(program):
         if not isinstance(program, str):
             # not a program name (from a language model)
             return False
+        if program in rejected_too:
+            return True
         names = list((found_by or {}).get(program, ()))
         for info in _ACTION_TABLE.values():
             if program in (info.get("xray"), info.get("cryoem")):
@@ -5541,7 +5588,9 @@ def extract_directives_simple(
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
     _apply_workflow_intent_fallback(directives, advice_lower)
-    _strike_rejected_programs(directives, advice_lower, _found_by)
+    _strike_rejected_programs(
+        directives, advice_lower, _found_by,
+        _skip_a_declined_ligand_fit(directives, advice_lower))
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)

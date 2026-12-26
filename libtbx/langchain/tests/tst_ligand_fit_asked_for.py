@@ -1,17 +1,28 @@
-"""A ligand stage in the plan needs a request to fit a ligand.
+"""What is said of fitting a ligand: asked for, declined, or nothing.
 
-Where the names of the files do not show a ligand, the plan generator
-reads the PDB files (a model and a small molecule by their content) if
-the advice asks for a ligand to be fitted.  A ligand that is only
-mentioned ("refine with ADP restraints"), a fit that is declined ("do
-not fit the ligand") and phenix.ligandfit on the skip list are no
-request: the plan then has no ligand stage, and the files are not read.
+One reading of the advice (intent_classifier.ligand_fit_in_advice)
+decides for the plan and for what is run:
+
+- asked for: where the names of the files do not show a ligand, the
+  plan generator reads the PDB files (a model and a small molecule by
+  their content) and plans a ligand stage;
+- declined ("do not fit the ligand", or phenix.ligandfit on the skip
+  list): no ligand stage whatever the files show, and the directive
+  extractor puts phenix.ligandfit on the skip list, so that it is not
+  offered;
+- nothing (a ligand that is only mentioned, "refine with ADP
+  restraints"; a fit declined in words that are not plain, or put
+  off): the plan and the programs offered are those of a run with no
+  instruction.
 
 The plans are made by the real generate_plan from the directives of
-the real extract_directives_simple.  No program and no language model
-is run.
+the real extract_directives_simple, and the programs offered by the
+real PERCEIVE, PLAN and BUILD steps.  No program and no language model
+is run (the reply of a language model is stood in for).
 """
 from __future__ import absolute_import, division, print_function
+import json
+import copy
 import os
 import shutil
 import tempfile
@@ -19,8 +30,12 @@ import tempfile
 from libtbx.langchain.tests.tst_utils import (
   assert_equal, assert_true, run_tests_with_fail_fast)
 from libtbx.langchain.agent import plan_generator as pg
+from libtbx.langchain.agent import directive_extractor as de
+from libtbx.langchain.agent import intent_classifier as ic
 from libtbx.langchain.agent.directive_extractor import (
   extract_directives_simple)
+
+FIT = "phenix.ligandfit"
 
 ASKED = (
   "Refine and fit ATP.",
@@ -90,6 +105,14 @@ ASKED = (
   # one request that is not declined is enough
   "Fit ATP, do not fit ADP.",
   "Do not fit ADP. Fit ATP.",
+  # what is set aside after the request is something else (the
+  # review of 2026-12-25, files5)
+  "Fit the ligand without changing the protein.",
+  "Fit the ligand without moving the protein and refine.",
+  "Fit ATP rather than ADP.",
+  "Place the ligand instead of the waters.",
+  "Fit the ligand except in chain B.",
+  "Dock the inhibitor without refinement of the protein.",
 )
 NOT_ASKED = (
   # the three texts of the review of 2026-12-25
@@ -203,9 +226,85 @@ NOT_ASKED = (
   "Fit the model to the map, then refine with the ligand.",
   "Fit.\nThe ligand is ATP.",
   "Refine this model.",
+  # plainly declined (DECLINED below)
+  "Do not fit the ligand.",
+  "Do not fit the ligand; refine first.",
+  "Refine the model without ligand fitting",
+  "Never run ligandfit.",
+  "Do not run ligandfit.",
+  "Do not run autobuilding or ligand fitting.",
+  "no phaser, autobuild or ligandfit",
+  "Do not fit the ATP ligand.",
+  "Do not fit any ligand.",
+  "Do not fit ADP. Do not fit ATP.",
+  # declined, but not in the one plain form: something follows the
+  # fit in its sentence, or the sentence has more than the refusal
+  "Do not fit ATP or ADP.",
+  "Do not fit ADP. Do not place ATP either.",
+  "Do not fit ADP, do not fit ATP.",
+  "Do not fit the ligand for the time being.",
+  "Do not fit the ligand today.",
+  "Do not fit the ligand, please.",
+  "Do not fit the ligand at all.",
+  "Do not fit the ligand to chain B.",
+  "Don't fit a second ligand.",
+  "Do not run phenix.ligandfit.",
+  # a rejecting word that is itself denied, or that is about
+  # something else (the review of 2026-12-25 by Codex)
+  "Do not stop without fitting the ligand.",
+  "Do not add hydrogens to the ligand.",
+  "Do not add waters\nFit the ligand.",
+  # the fit named, set aside by what follows it
+  "Leave out ligand fitting rather than refinement.",
+  "Leave out fitting the ligand rather than refinement.",
+  "Ligand fitting instead of refinement is not what I want.",
+  # put off, or under a condition: not declined
+  "Do not fit the ligand yet.",
+  "Do not fit the ligand until the model is refined.",
+  "Don't fit the ligand before refinement.",
+  "If the density is poor, do not fit the ligand.",
+  "Do not fit the ligand now.",
+  "Refine first, never fit the ligand unless asked.",
+  "Do not fit the ligand while the R-free is above 0.30.",
   "",
   None,
 )
+# The texts of NOT_ASKED that plainly decline: every sentence with
+# a request in it is a refusal of the closed form, and nothing else
+DECLINED = (
+  "Omit ligand fitting.",
+  "Refine and validate the model. Do not fit the ligand.",
+  "Do not run LigandFit. Refine and validate the model.",
+  "Refine without fitting the ligand.",
+  "Refine. Never fit a ligand.",
+  "Please don't fit ATP; just refine.",
+  "Skip ligand fitting.",
+  "No ligand fitting.",
+  "Do not place ATP.",
+  "Do\nnot fit\nthe ligand.",
+  "- refine\n- do not fit the ligand",
+  "1. refine\n2. skip ligand fitting",
+  "Don\u2019t fit the ligand.",
+  "Dont place ATP.",
+  "Avoid fitting the ligand.",
+  "Do not fit the ligand.",
+  "Do not fit the ligand; refine first.",
+  "Refine the model without ligand fitting",
+  "Never run ligandfit.",
+  "Do not run ligandfit.",
+  "Do not run autobuilding or ligand fitting.",
+  "no phaser, autobuild or ligandfit",
+  "Do not fit the ATP ligand.",
+  "Do not fit any ligand.",
+  "Do not fit ADP. Do not fit ATP.",
+)
+# ... and the others: no request, or one that is neither asked for
+# nor plainly declined
+NO_INSTRUCTION = tuple(t for t in NOT_ASKED if t not in DECLINED)
+# (the patterns of the directive extractor that put phenix.ligandfit
+# on the skip list before this reading did, for texts that are not
+# plainly declined; not changed here)
+SKIPPED_BY_THE_OLDER_PATTERNS = ("Do not skip ligand fitting.",)
 FILES = ["data.mtz", "protein.pdb", "ATP.pdb"]
 
 
@@ -231,46 +330,349 @@ def _plan(advice, pair=True, files=FILES, directives="extract"):
 
 
 def test_the_request_is_read():
-  """_asks_to_fit_a_ligand: a fitting word with a ligand word after it
-  in the same clause, or the fit named, and nothing that declines it
-  (before it in the clause, right after it, or at the end of an
-  earlier clause of the sentence)."""
+  """ligand_fit_in_advice: ASKED for a fitting word with a ligand word
+  after it, or the fit named, and nothing that declines it; DECLINED
+  where every request is plainly rejected and not put off; else
+  None."""
   print("Test: the_request_is_read")
+  assert_true(len(DECLINED) >= 24 and len(NO_INSTRUCTION) >= 100)
+  for text in DECLINED:
+    assert_true(text in NOT_ASKED, repr(text))
   for text in ASKED:
-    assert_true(pg._asks_to_fit_a_ligand(text), repr(text))
-    assert_true(pg._asks_to_fit_a_ligand(text.upper()), repr(text))
+    assert_equal(ic.ligand_fit_in_advice(text), ic.ASKED, repr(text))
+    assert_equal(ic.ligand_fit_in_advice(text.upper()), ic.ASKED,
+                 repr(text))
     # every request is also a mention (the older, wider test)
     assert_true(pg._mentions_ligand(text.lower()), repr(text))
-  for text in NOT_ASKED:
-    assert_equal(pg._asks_to_fit_a_ligand(text), False, repr(text))
+  for text in DECLINED:
+    assert_equal(ic.ligand_fit_in_advice(text), ic.DECLINED, repr(text))
+    assert_equal(ic.ligand_fit_in_advice(text.upper()), ic.DECLINED,
+                 repr(text))
+  for text in NO_INSTRUCTION:
+    assert_equal(ic.ligand_fit_in_advice(text), None, repr(text))
     if text:
-      assert_equal(pg._asks_to_fit_a_ligand(text.upper()), False,
-                   repr(text))
-  # anything that is no text asks for nothing
+      assert_equal(ic.ligand_fit_in_advice(text.upper()), None, repr(text))
+  # anything that is no text says nothing
   for odd in (None, 0, 1, ["fit the ligand"], {"fit": "the ligand"},
-              b"fit the ligand"):
-    assert_equal(pg._asks_to_fit_a_ligand(odd), False, repr(odd))
+              b"fit the ligand", b"do not fit the ligand"):
+    assert_equal(ic.ligand_fit_in_advice(odd), None, repr(odd))
+  assert_equal((ic.ASKED, ic.DECLINED), ("asked", "declined"))
+  print("  PASSED")
+
+
+def test_what_declines_and_what_does_not():
+  """Pairs of texts that differ in one thing: where the word stands,
+  what it belongs to, whether the fit is put off."""
+  print("Test: what_declines_and_what_does_not")
+  for text, reading in (
+      # a word that sets something aside: before the request it
+      # declines it, after the request it is about something else
+      ("Refine without fitting the ligand.", ic.DECLINED),
+      ("Fit the ligand without refining.", ic.ASKED),
+      ("Refine instead of fitting the ligand.", None),
+      ("Fit the ligand instead of refining.", ic.ASKED),
+      ("Refine rather than fit the ligand.", None),
+      ("Fit the ligand rather than refine.", ic.ASKED),
+      ("Refine, except for ligand fitting.", None),
+      ("Fit the ligand except in chain B.", ic.ASKED),
+      # ... but after the fit named, it may be the fit that is set
+      # aside
+      ("Run ligand fitting.", ic.ASKED),
+      ("Run ligand fitting except on chain B.", None),
+      ("Leave out ligand fitting rather than refinement.", None),
+      ("Run ligand fitting, without validation.", ic.ASKED),
+      # a negation after the request, in its phrase, still declines
+      ("Ligand fitting is not needed.", None),
+      ("Fit the ligand not.", None),
+      ("Fitting the ligand without need is not wanted.", None),
+      # ... inside the request too
+      ("Fit no ligand.", None),
+      ("Fit without the ligand.", None),
+      # plainly rejected, and put off
+      ("Do not fit the ligand.", ic.DECLINED),
+      ("Do not fit the ligand yet.", None),
+      ("Do not fit the ligand first.", None),
+      ("Do not fit the ligand. Refine first.", ic.DECLINED),
+      ("Refine first. Do not fit the ligand.", ic.DECLINED),
+      ("Refine first, do not fit the ligand.", None),
+      ("Skip ligand fitting.", ic.DECLINED),
+      ("Skip ligand fitting until I say so.", None),
+      ("Skip ligand fitting if the map is poor.", None),
+      # every request of the text must be rejected
+      ("Do not fit ADP. Do not fit ATP.", ic.DECLINED),
+      ("Do not fit ADP, do not fit ATP.", None),
+      # the fit must end its sentence, with nothing but the refusal
+      # before it
+      ("Do not fit the ligand", ic.DECLINED),
+      ("Do not fit the ligand today.", None),
+      ("Do not fit the ligand for the time being.", None),
+      ("Do not fit the ligand, please.", None),
+      ("Do not fit the ligand to chain B.", None),
+      ("Do not fit the ligand's density.", None),
+      ("Do not fit the ligand-bound model.", None),
+      ("Do not fit the ATP ligand.", ic.DECLINED),
+      ("Do not fit the ATP ligands.", ic.DECLINED),
+      ("Do not fit the second ligand.", None),
+      ("Do not add the ligand.", ic.DECLINED),
+      ("Do not add hydrogens to the ligand.", None),
+      ("Do not add waters\nFit the ligand.", None),
+      ("Do not add waters.\nFit the ligand.", ic.ASKED),
+      ("Do not stop without fitting the ligand.", None),
+      ("Stop without fitting the ligand.", ic.DECLINED),
+      ("Do not run ligandfit.", ic.DECLINED),
+      ("Do not run xligandfit.", None),
+      # a comma may end the refusal ("but" ends the sentence)
+      ("Do not fit the ligand, but refine.", ic.DECLINED),
+      ("Skip ligand fitting, but refine.", ic.DECLINED),
+      # a word of time before the fit puts it off too
+      ("Skip ligand fitting.", ic.DECLINED),
+      ("Too early yet, skip ligand fitting.", None),
+      ("At this stage, skip ligand fitting.", None),
+      # the stand-in of the name of the ligand's file may follow
+      # (the readers of the advice replace the names of files)
+      ("Do not fit ATP x.pdb.", ic.DECLINED),
+      ("Do not fit ATP x.pdb. Refine the model.", ic.DECLINED),
+      ("Do not fit the ligand x.cif", ic.DECLINED),
+      ("Do not fit ATP x.pdb.gz", ic.DECLINED),
+      ("Do not fit ATP x.pdb yet.", None),
+      ("Do not fit ATP x.pdb x.cif", None),
+      ("Do not fit ATP y.pdb", None),
+      ("Do not fit ATP x pdb", None),
+      ("Do not fit ATP ax.pdb", None),
+      ("Do not fit ADP, fit ATP.", None),
+      ("Do not fit ADP. Fit ATP.", ic.ASKED),
+      ("Do not fit ADP. Ligand fitting is not needed.", None),
+      # a rejecting word that is itself denied rejects nothing
+      ("Do not skip ligand fitting.", None),
+      ("Never avoid fitting the ligand.", None),
+      # ... and one that is not right before the request
+      ("Do not, under any circumstances, fit the ligand.", None),
+      ("Do not use NCS and fit the ligand.", None),
+      ("I do not want to fit the ligand.", None),
+      ("No need to fit the ligand.", None),
+      # "not just": more is asked for
+      ("Do not just fit the ligand; refine too.", ic.ASKED),
+      ("Do not just yet fit the ligand.", None),
+      # The whole sentence is the refusal (the review of 2026-12-25
+      # by Codex, round 2): a word before it narrows it or puts it
+      # off, and another verb makes it another instruction
+      ("Today, do not fit the ligand.", None),
+      ("In chain B, do not fit the ligand.", None),
+      ("For now do not fit the ligand.", None),
+      ("Validate the model, do not place ATP.", None),
+      ("Validate the model. Do not place ATP.", ic.DECLINED),
+      ("Please do not fit the ligand.", ic.DECLINED),
+      ("Then do not fit the ligand.", ic.DECLINED),
+      ("OK, so please don't fit the ligand.", ic.DECLINED),
+      ("\"Do not fit the ligand\"", ic.DECLINED),
+      # (marks that are no words, and the number of an item, may
+      # stand before the sentence and after it)
+      ("- Do not fit the ligand\n- refine", ic.DECLINED),
+      ("2) Do not fit the ligand", ic.DECLINED),
+      ("**Do not fit the ligand.**", ic.DECLINED),
+      ("(do not fit the ligand)", ic.DECLINED),
+      ("Do not fit the ligand!!", ic.DECLINED),
+      ("Do not fit the ligand (yet)", None),
+      ("Do not fit the ligand - in chain B", None),
+      ("2 times, do not fit the ligand", None),
+      ("2 Do not fit the ligand.", None),
+      ("2. Do not fit the ligand.", ic.DECLINED),
+      ("- Fit the ligand without changing the protein", ic.ASKED),
+      # (an order opens its sentence: after a quote, a bracket or
+      # the marks of an emphasis it may be spoken of, and a question
+      # orders nothing; Codex, round 3)
+      ("**Fit the ligand** without changing the protein", None),
+      ('"Fit the ligand without refinement" is ruled out.', None),
+      ("(Fit the ligand without refinement) is ruled out.", None),
+      (u"\u201cFit the ligand without refinement\u201d is ruled out.", None),
+      ("'Fit the ligand without refinement' is ruled out.", None),
+      ("Fit the ligand without refinement?", None),
+      ("Fit the ligand without refinement? No.", None),
+      ("Fit the ligand without refinement!", ic.ASKED),
+      ("* Fit the ligand without changing the protein", ic.ASKED),
+      ("2) Fit the ligand without changing the protein", ic.ASKED),
+      ("Please fit the ligand without changing the protein", ic.ASKED),
+      ("- please, fit the ligand without changing the protein", ic.ASKED),
+      ("-- Fit the ligand without changing the protein", None),
+      # (a refusal after a colon may depend on what stands before
+      # it, and a question refuses nothing; Codex, round 3)
+      ("If the density is poor: do not fit the ligand.", None),
+      ("Note: do not fit the ligand.", None),
+      ("Refine: do not fit the ligand", None),
+      ("Do not fit the ligand?", None),
+      ("Skip ligand fitting?", None),
+      ("Refine; do not fit the ligand.", ic.DECLINED),
+      ("Refine, but do not fit the ligand.", ic.DECLINED),
+      ("Do not fit the ligand but refine.", ic.DECLINED),
+      # (a stated limit: what "but" adds after a refusal is not read)
+      ("Skip ligand fitting, but only until refinement is complete.",
+       ic.DECLINED),
+      ("Do not refine, but fit the ligand.", ic.ASKED),
+      ("If the density is poor:\n- Do not fit the ligand.", None),
+      ("If the density is poor:\n\nDo not fit the ligand.", None),
+      ("If the density is poor:\n\n  * Do not fit the ligand.", None),
+      ("If the density is poor:\n1. Do not fit the ligand.", None),
+      ("Note: refine first.\n- Do not fit the ligand.", ic.DECLINED),
+      ("Steps.\n\n- Do not fit the ligand.\n- Refine.", ic.DECLINED),
+      ("Fit the ligand without refinement?!", None),
+      ("Fit the ligand without refinement!?", None),
+      (u"\u201cDo not fit the ligand?\u201d", None),
+      ("Do not fit the ligand?!", None),
+      ("(Do not fit the ligand?)", None),
+      ("Do not fit the ligand!", ic.DECLINED),
+      ("Refine? Do not fit the ligand.", ic.DECLINED),
+      ("Fit the ligand?!", ic.ASKED),
+      # (what else is not to be done is a step, of a closed list;
+      # Codex, round 3)
+      ("Do not try to stop refinement or ligand fitting.", None),
+      ("Do not try to fit the ligand.", ic.DECLINED),
+      ("Do not attempt to fit the ligand.", ic.DECLINED),
+      ("Do not try to refine or fit the ligand.", ic.DECLINED),
+      ("Do not try refinement or ligand fitting.", None),
+      ("Do not use less refinement or ligand fitting.", None),
+      ("Do not use more refinement or ligand fitting.", None),
+      ("Do not run stop refinement or ligand fitting.", None),
+      ("Do not run refinement and ligand fitting.", None),
+      ("Do not refine and fit the ligand.", None),
+      ("Do not refine or fit the ligand.", ic.DECLINED),
+      ("Do not refine, rebuild or fit the ligand.", ic.DECLINED),
+      ("Do not stop or fit the ligand.", None),
+      ("Do not delay or fit the ligand.", None),
+      ("Do not use NCS or fit the ligand.", None),
+      ("Do not run refinement, autobuilding, phaser, xtriage or "
+       "ligand fitting.", ic.DECLINED),
+      ("Skip the waters and ligand fitting.", ic.DECLINED),
+      ("Skip stopping and ligand fitting.", None),
+      ("Avoid stopping or ligand fitting.", None),
+      ("No more refinement or ligand fitting.", None),
+      ("We fit the ligand, without changing the protein", ic.ASKED),
+      ("Do not stop refinement or ligand fitting.", None),
+      ("Do not stop or delay ligand fitting.", None),
+      ("Do not interrupt ligand fitting.", None),
+      ("Do not forget ligand fitting.", None),
+      ("Do not forget to fit the ligand.", None),
+      ("Never leave out ligand fitting.", None),
+      ("It would be a mistake to stop without fitting the ligand.", None),
+      ("Never finish without fitting the ligand.", None),
+      ("Finish without fitting the ligand.", ic.DECLINED),
+      ("Just refine the model without ligand fitting.", ic.DECLINED),
+      ("Refine the waters without ligand fitting.", None),
+      # ... with its verb, or one of "run" and its like
+      ("Never fit the ligand.", ic.DECLINED),
+      ("Do not try to fit the ligand.", ic.DECLINED),
+      ("Do not attempt ligand fitting.", ic.DECLINED),
+      ("Do not use ligandfit.", ic.DECLINED),
+      ("Do not want ligand fitting.", None),
+      # other things that are not to be done, before the fit: after
+      # "do not" joined by "or", one word each (two after "run")
+      ("Do not run autobuilding or ligand fitting.", ic.DECLINED),
+      ("Do not run autobuild, phaser or ligand fitting.", ic.DECLINED),
+      ("Do not run model building or ligand fitting.", ic.DECLINED),
+      ("Do not run model building again or ligand fitting.", None),
+      ("Do not run a, b, c, d or ligand fitting.", None),
+      ("Do not refine or fit the ligand.", ic.DECLINED),
+      ("Do not use NCS and fit the ligand.", None),
+      ("Do not refine, fit the ligand.", None),
+      ("Do not skip or run ligand fitting.", None),
+      ("Do not run ligandfit or ligand fitting.", None),
+      ("Do not run nothing or ligand fitting.", None),
+      ("Skip nothing and ligand fitting.", None),
+      ("Do not refine and fit the ligand.", None),
+      ("Restart without fitting the ligand.", None),
+      # ... after "skip" and its like joined by "and" too, and the
+      # fitting word ends in -ing: "and fit the ligand" may ask
+      ("Skip refinement and ligand fitting.", ic.DECLINED),
+      ("Skip refinement or ligand fitting.", None),
+      ("Omit refinement or ligand fitting.", None),
+      ("Avoid refinement nor ligand fitting.", None),
+      ("Skip refinement and ligand fitting.", ic.DECLINED),
+      ("Omit refinement, the waters and ligand fitting.", ic.DECLINED),
+      ("Skip the refinement and the ligand fitting.", ic.DECLINED),
+      ("Avoid rebuilding and fitting the ligand.", ic.DECLINED),
+      ("Skip refinement and fit the ligand.", None),
+      ("Skip fit the ligand.", None),
+      ("Avoid stopping refinement or ligand fitting.", None),
+      ("Leave out ligand fitting.", ic.DECLINED),
+      # ... and after "no" by "or" only
+      ("No refinement or ligand fitting.", ic.DECLINED),
+      ("No waters and ligand fitting.", None),
+      ("No nothing or ligand fitting.", None),
+      ("No without or ligand fitting.", None),
+      ("No more ligand fitting.", None),
+      ("Leave out the waters and ligand fitting.", ic.DECLINED),
+      ("Leave out fitting the ligand in chain B.", ic.ASKED),
+      # The request is read as it was, with one exception: a word
+      # that sets aside does not decline after a request that opens
+      # its sentence as an order
+      ("Leave out waters and fit the ligand.", ic.ASKED),
+      ("Fitting the ligand without refinement is ruled out.", None),
+      ("Please fit the ligand without moving the protein.", ic.ASKED),
+      ("Then, fit the ligand without moving the protein.", ic.ASKED),
+      ("Refine, then fit the ligand without moving the protein.", None),
+      ("It is pointless to fit the ligand without better phases.", None),
+      ("We fit the ligand without the waters.", None),
+      ("Fits the ligand without the waters.", None),
+      ("Fit the ligand without the waters, not.", ic.ASKED),
+      ("Fit the ligand without doubt not.", None),
+      # only what the scanner puts for a name is a stand-in
+      ("Do not fit ATP x.y", None),
+      ("Do not fit ATP x.pdb.pdb", None),
+      ("Do not fit ATP x.gz", ic.DECLINED),
+      ("Do not fit ATP x.gz.pdb", None)):
+    assert_equal(ic.ligand_fit_in_advice(text), reading, repr(text))
   print("  PASSED")
 
 
 def test_the_skip_list_declines():
-  """phenix.ligandfit on the skip list of the directives: no request,
-  whatever the advice says."""
+  """phenix.ligandfit on the skip list of the directives: declined,
+  whatever the advice says.  The name is the one that the workflow
+  engine takes off the programs it offers; another spelling, or any
+  other skip list, declines nothing."""
   print("Test: the_skip_list_declines")
   def skip(*programs):
     return {"workflow_preferences": {"skip_programs": list(programs)}}
-  for text in ASKED:
-    assert_equal(pg._asks_to_fit_a_ligand(
-      text, skip("phenix.ligandfit")), False, repr(text))
-    assert_equal(pg._asks_to_fit_a_ligand(
-      text, skip("phenix.xtriage", "ligandfit")), False, repr(text))
-    assert_equal(pg._asks_to_fit_a_ligand(
-      text, skip("PHENIX.LIGANDFIT")), False, repr(text))
-    for other in (skip("phenix.autobuild"), skip(), {}, None,
-                  {"workflow_preferences": None},
-                  {"workflow_preferences": {"skip_programs": None}}):
-      assert_true(pg._asks_to_fit_a_ligand(text, other),
-                  "%r %r" % (text, other))
+  assert_equal(ic.LIGAND_FIT, FIT)
+  # (the stand-in of a file's name that _file_stand_in knows is the
+  # one that the readers of the advice put in)
+  from libtbx.langchain.agent import raw_advice_scanner as ras
+  for name in ("ATP.pdb", "lig.cif", "map.mrc.gz", "run_1/lig/ATP.PDB"):
+    stand_in = ras.without_file_names("see " + name)[len("see"):]
+    assert_true(ic._file_stand_in().match(stand_in), stand_in)
+    assert_true(stand_in.startswith(" " + ras.FILE_NAME_STAND_IN + "."))
+  others = (skip("phenix.autobuild"), skip(), {}, None,
+            skip("ligandfit"), skip("PHENIX.LIGANDFIT"),
+            skip("phenix.ligandfit2"), skip(["phenix.ligandfit"]),
+            {"workflow_preferences": None},
+            {"workflow_preferences": ["phenix.ligandfit"]},
+            {"workflow_preferences": {"skip_programs": None}},
+            {"workflow_preferences": {"skip_programs": ""}},
+            {"workflow_preferences": {"skip_programs": 5}},
+            {"workflow_preferences": {"skip_programs": "phenix.xtriage"}},
+            {"workflow_preferences": {"skip_programs": "ligandfit"}},
+            {"workflow_preferences": {"skip_programs": {"ligandfit": 1}}},
+            {"workflow_preferences": {"prefer_programs": [FIT]}})
+  def held_by(holder):
+    return {"workflow_preferences": {"skip_programs": holder}}
+  # whatever holds the list: what the workflow engine's "in" finds
+  for text in ASKED + NOT_ASKED:
+    for skipped in (skip(FIT), skip("phenix.xtriage", FIT),
+                    held_by((FIT,)), held_by(("phenix.xtriage", FIT)),
+                    held_by(FIT), held_by("phenix.xtriage " + FIT),
+                    held_by({FIT: False}), held_by(set([FIT]))):
+      assert_equal(ic.ligand_fit_instruction(text, skipped), ic.DECLINED,
+                   repr(text))
+    for other in others:
+      assert_equal(ic.ligand_fit_instruction(text, other),
+                   ic.ligand_fit_in_advice(text), "%r %r" % (text, other))
+  assert_equal(ic.ligand_fit_instruction("Fit the ligand."), ic.ASKED)
+  # what can be read once only (it cannot come from JSON) is left for
+  # the engine, unread (Codex, round 3)
+  for text in ("Fit the ligand.", "Refine the model.",
+               "Do not fit the ligand."):
+    once = iter(("phenix.xtriage", FIT))
+    assert_equal(ic.ligand_fit_instruction(text, held_by(once)),
+                 ic.ligand_fit_in_advice(text))
+    assert_equal(list(once), ["phenix.xtriage", FIT])
   print("  PASSED")
 
 
@@ -327,20 +729,307 @@ def test_the_skip_list_keeps_the_ligand_stage_out_of_the_plan():
   print("  PASSED")
 
 
+SIGNS = (["data.mtz", "protein.pdb", "my_ligand.pdb"],
+         ["data.mtz", "protein.pdb", "inhibitor.pdb"],
+         ["data.mtz", "protein.pdb", "something_long.cif"])
+
+
 def test_the_older_signs_of_a_ligand_count_as_before():
   """A ligand shown by a file's name, or by a CIF file beside a mention
-  in the advice, gives the ligand plan as before this change, whatever
-  the advice declines.  (Not changed here.)"""
+  in the advice, gives the ligand plan as before, where the advice
+  asks for the fit or says nothing that can be acted on."""
   print("Test: the_older_signs_of_a_ligand_count_as_before")
-  declined = "Refine and validate the model. Do not fit the ligand."
-  for files in (["data.mtz", "protein.pdb", "my_ligand.pdb"],
-                ["data.mtz", "protein.pdb", "inhibitor.pdb"],
-                ["data.mtz", "protein.pdb", "something_long.cif"]):
-    for text in (declined, "Refine and fit the ligand."):
+  for files in SIGNS:
+    for text in ("Refine and fit the ligand.",
+                 "Refine the model with the ligand and then validate it.",
+                 "Ligand fitting is not needed.",
+                 "Do not fit the ligand yet.",
+                 "Refine without NCS and fit the ligand."):
+      assert_true(ic.ligand_fit_in_advice(text) != ic.DECLINED, text)
       stages, template, asked = _plan(text, files=files)
       assert_true("ligand_fitting" in stages,
                   "%r %s %s" % (text, files, stages))
       assert_equal(asked, 0, repr(text))
+  print("  PASSED")
+
+
+def test_a_declined_fit_has_no_ligand_stage_whatever_the_files_show():
+  """The fit is declined in the advice, or phenix.ligandfit is on the
+  skip list: the plan has no ligand stage, also where a file's name, a
+  CIF file or a ligand code in the settings shows a ligand (the plan
+  had the stage, and the program for it was not offered)."""
+  print("Test: a_declined_fit_has_no_ligand_stage_whatever_the_files_show")
+  skip = {"workflow_preferences": {"skip_programs": [FIT]}}
+  code = {"program_settings": {FIT: {"ligand_code": "ATP"}}}
+  for files in SIGNS + (FILES,):
+    for text in DECLINED:
+      for directives in ("extract", {}, None, code):
+        stages, template, asked = _plan(
+          text, files=files, directives=directives)
+        assert_true("ligand_fitting" not in stages,
+                    "%r %s %s" % (text, files, stages))
+        assert_equal(template, "refine_placed", repr(text))
+        assert_equal(asked, 0, repr(text))
+    # the skip list alone (the review of 2026-12-25, files5), and
+    # with a ligand code in the settings
+    for text in ("Refine the model.", "Refine and fit the ligand.",
+                 "Refine the model with the ligand."):
+      for directives in (skip, dict(skip, **code)):
+        stages, template, asked = _plan(
+          text, files=files, directives=directives)
+        assert_true("ligand_fitting" not in stages,
+                    "%r %s %s" % (text, files, stages))
+        assert_equal(template, "refine_placed", repr(text))
+  # the control: the same settings with nothing declined
+  for files in SIGNS:
+    stages, template, asked = _plan(
+      "Refine the model.", files=files, directives=code)
+    assert_true("ligand_fitting" in stages, "%s %s" % (files, stages))
+  print("  PASSED")
+
+
+def _ligandfit_directives(directives):
+  """Where the directives name phenix.ligandfit."""
+  sc = directives.get("stop_conditions") or {}
+  wp = directives.get("workflow_preferences") or {}
+  return sorted(
+    key for key, value in (
+      ("after_program", sc.get("after_program")),
+      ("start_with_program", sc.get("start_with_program")),
+      ("prefer_programs", wp.get("prefer_programs")),
+      ("skip_programs", wp.get("skip_programs")))
+    if value == FIT or (isinstance(value, list) and FIT in value))
+
+
+def test_a_declined_fit_is_on_the_skip_list():
+  """The directive extractor puts phenix.ligandfit on the skip list
+  where the advice declines the fit, and takes it out of the stop
+  point, the program to start with and the preferred programs.  For
+  any other advice the directives are those of before."""
+  print("Test: a_declined_fit_is_on_the_skip_list")
+  for text in DECLINED:
+    for form in (text, text.upper()):
+      assert_equal(_ligandfit_directives(extract_directives_simple(form)),
+                   ["skip_programs"], repr(form))
+  for text in ASKED:
+    assert_true("skip_programs" not in _ligandfit_directives(
+      extract_directives_simple(text)), repr(text))
+  for text in NO_INSTRUCTION:
+    skipped = "skip_programs" in _ligandfit_directives(
+      extract_directives_simple(text or ""))
+    assert_equal(skipped, text in SKIPPED_BY_THE_OLDER_PATTERNS, repr(text))
+  # the two texts of the review: the directives ask for the fit
+  d = extract_directives_simple(
+    "Fit the ligand without changing the protein.")
+  assert_equal(d["stop_conditions"]["after_program"], FIT)
+  assert_equal(_ligandfit_directives(d),
+               ["after_program", "prefer_programs"])
+  # a skip list that is there is added to, once
+  d = {"workflow_preferences": {"skip_programs": ["phenix.xtriage"]}}
+  assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+               (FIT,))
+  assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+               (FIT,))
+  assert_equal(d["workflow_preferences"]["skip_programs"],
+               ["phenix.xtriage", FIT])
+  for text in ("fit the ligand", "ligand fitting is not needed", "", None):
+    d = {}
+    assert_equal(de._skip_a_declined_ligand_fit(d, text), ())
+    assert_equal(d, {})
+    # a skip list that has the program declines for any text, and
+    # stays as it is
+    d = {"workflow_preferences": {"skip_programs": [FIT, "phenix.xtriage"]}}
+    assert_equal(de._skip_a_declined_ligand_fit(d, text), (FIT,))
+    assert_equal(d, {"workflow_preferences": {
+      "skip_programs": [FIT, "phenix.xtriage"]}})
+    # ... in the engine's spelling only
+    d = {"workflow_preferences": {"skip_programs": ["ligandfit"]}}
+    assert_equal(de._skip_a_declined_ligand_fit(d, text), ())
+    assert_equal(d, {"workflow_preferences": {"skip_programs": ["ligandfit"]}})
+    # A skip list that is no list is left as it is, with all that it
+    # holds, as _promote_skip_settings_to_skip_programs leaves it
+    # (Codex, rounds 2 and 3: a tuple lost its other programs, a
+    # string what the engine finds in it)
+    for held in (("phenix.xtriage", FIT), (FIT, "phenix.xtriage"), FIT,
+                 "phenix.xtriage phenix.ligandfit",
+                 {"phenix.xtriage": 1, FIT: 1},
+                 set(["phenix.xtriage", FIT]),
+                 frozenset([FIT, "phenix.xtriage"])):
+      as_it_was = copy.deepcopy(held)
+      d = {"workflow_preferences": {"skip_programs": held}}
+      assert_equal(de._skip_a_declined_ligand_fit(d, text), (FIT,))
+      assert_true(d["workflow_preferences"]["skip_programs"] is held)
+      assert_equal(held, as_it_was)
+    # what can be read once only is not read
+    held = iter(("phenix.xtriage", FIT))
+    d = {"workflow_preferences": {"skip_programs": held}}
+    assert_equal(de._skip_a_declined_ligand_fit(d, text), ())
+    assert_true(d["workflow_preferences"]["skip_programs"] is held)
+    assert_equal(list(held), ["phenix.xtriage", FIT])
+  # ... also where it is the text that declines: the program is
+  # taken out of the other directives, and the holder stays
+  for held in (("phenix.xtriage",), "phenix.xtriage", {"phenix.xtriage": 1},
+               set(["phenix.xtriage"]), frozenset(["phenix.xtriage"]), 5):
+    as_it_was = copy.deepcopy(held)
+    d = {"workflow_preferences": {"skip_programs": held}}
+    assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+                 (FIT,))
+    assert_true(d["workflow_preferences"]["skip_programs"] is held)
+    assert_equal(held, as_it_was)
+  held = iter(("phenix.xtriage", "phenix.polder"))
+  d = {"workflow_preferences": {"skip_programs": held}}
+  assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+               (FIT,))
+  assert_equal(list(d["workflow_preferences"]["skip_programs"]),
+               ["phenix.xtriage", "phenix.polder"])
+  # a skip list that is missing or holds nothing is made
+  for held in (None, "", (), {}, set(), frozenset(), []):
+    d = {"workflow_preferences": {"skip_programs": held}}
+    assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+                 (FIT,))
+    assert_equal(d, {"workflow_preferences": {"skip_programs": [FIT]}})
+  d = {"workflow_preferences": {}}
+  assert_equal(de._skip_a_declined_ligand_fit(d, "do not fit the ligand"),
+               (FIT,))
+  assert_equal(d, {"workflow_preferences": {"skip_programs": [FIT]}})
+  print("  PASSED")
+
+
+def test_a_declined_fit_is_skipped_with_a_language_model_too():
+  """The directives of a language model that asks for the fit, for a
+  text that declines it: the skip list has the program, and nothing
+  else names it.  For a text that asks, or declines in words that are
+  not plain, the model's directives stand."""
+  print("Test: a_declined_fit_is_skipped_with_a_language_model_too")
+  reply = {
+    "stop_conditions": {"after_program": FIT, "skip_validation": True,
+                        "stop_after_requested": True},
+    "workflow_preferences": {"prefer_programs": [FIT, "phenix.refine"]}}
+
+  def with_model(text, answer=None):
+    real = de._call_llm
+    de._call_llm = (
+      lambda prompt, provider, model, log: json.dumps(answer or reply))
+    try:
+      return de.extract_directives(
+        text, provider="openai", log_func=lambda x: None)
+    finally:
+      de._call_llm = real
+
+  for text in ("Refine and validate the model. Do not fit the ligand.",
+               "Skip ligand fitting.", "Do not place ATP.",
+               "Do\nnot fit\nthe ligand."):
+    d = with_model(text)
+    assert_equal(_ligandfit_directives(d), ["skip_programs"], repr(text))
+    assert_true("stop_after_requested" not in (
+      d.get("stop_conditions") or {}), repr(text))
+  for text in ("Fit the ligand without changing the protein.",
+               "Fit the ATP ligand.", "Ligand fitting is not needed."):
+    names = _ligandfit_directives(with_model(text))
+    assert_true("after_program" in names, "%r %s" % (text, names))
+    assert_true("skip_programs" not in names, "%r %s" % (text, names))
+  # A reply that skips the fit and asks for it at once: the skip
+  # decides, for any text, and nothing else names the program
+  both = {
+    "stop_conditions": {"after_program": FIT, "start_with_program": FIT,
+                        "skip_validation": True},
+    "workflow_preferences": {"prefer_programs": [FIT, "phenix.refine"],
+                             "skip_programs": ["phenix.xtriage", FIT]}}
+  for text in ("Fit the ligand.", "Refine the model.",
+               "Do not fit the ligand."):
+    d = with_model(text, both)
+    assert_equal(_ligandfit_directives(d), ["skip_programs"], repr(text))
+    assert_equal(d["workflow_preferences"]["skip_programs"],
+                 ["phenix.xtriage", FIT], repr(text))
+  # ... and a reply that skips another program takes nothing away
+  d = with_model("Fit the ligand.", {
+    "stop_conditions": {"after_program": FIT},
+    "workflow_preferences": {"skip_programs": ["phenix.xtriage"]}})
+  assert_equal(_ligandfit_directives(d), ["after_program"])
+  # a fit that is put off is not skipped (the stop after it is
+  # taken out by the rule for every rejected program, as before)
+  assert_equal(_ligandfit_directives(
+    with_model("Do not fit the ligand yet.")), [])
+  print("  PASSED")
+
+
+def _offered(text, directives=None):
+  """(the programs offered, the command built) after a refinement, in
+  a session with a ligand file, by the real PERCEIVE, PLAN and BUILD
+  steps with the rules-only selection."""
+  from libtbx.langchain.agent import graph_nodes as graph
+  protein, data, ligand = "/w/protein.pdb", "/w/d.mtz", "/w/ATP.pdb"
+  refined = "/w/refine_001/refine_001_001"
+  files = [protein, data, ligand, refined + ".pdb", refined + ".mtz",
+           "/w/refine_001/refine_001_data.mtz"]
+  history = [
+    {"program": "phenix.xtriage", "command": "phenix.xtriage " + data,
+     "result": "SUCCESS: done", "analysis": {}},
+    {"program": "phenix.refine",
+     "command": "phenix.refine %s %s output.prefix=refine_001" % (
+       protein, data),
+     "result": "SUCCESS: done\nR-work: 0.2300\nR-free: 0.2800",
+     "analysis": {"r_free": .28, "r_work": .23}}]
+  if directives is None:
+    directives = extract_directives_simple(text)
+  state = dict(
+    available_files=files, history=history, cycle_number=3,
+    session_info={"experiment_type": "xray",
+                  "best_files": {"ligand_pdb": ligand}},
+    user_advice=text, directives=directives, log_text="",
+    max_cycles=20, attempt_number=0, previous_attempts=[],
+    bad_inject_params={}, files_local=False, session_resolution=2.0,
+    abort_on_red_flags=False, abort_on_warnings=False,
+    use_rules_only=True, provider="google")
+  out = graph.build(graph.plan(graph.perceive(state)))
+  return out["workflow_state"]["valid_programs"], out.get("command") or ""
+
+
+def test_a_declined_fit_is_not_offered():
+  """At the command: after a refinement, with a ligand file in the
+  session, phenix.ligandfit is offered where the advice asks for the
+  fit or says nothing, and is not offered where the advice declines
+  it (the plan had no ligand stage, and the program was offered and
+  could be run all the same)."""
+  print("Test: a_declined_fit_is_not_offered")
+  for text in ("Refine and validate the model.",
+               "Fit the ligand without changing the protein.",
+               "Fit the ATP ligand.",
+               "Ligand fitting is not needed.",
+               "Do not fit the ligand yet.",
+               "Today, do not fit the ligand.",
+               "Validate the model, do not place ATP.",
+               "Do not stop refinement or ligand fitting."):
+    programs, command = _offered(text)
+    assert_true(FIT in programs, "%r %s" % (text, programs))
+  for text in ("Refine and validate the model. Do not fit the ligand.",
+               "Do not run LigandFit. Refine and validate.",
+               "Validate the model. Do not place ATP."):
+    programs, command = _offered(text)
+    assert_true(FIT not in programs, "%r %s" % (text, programs))
+    assert_true(not command.startswith(FIT), "%r %s" % (text, command))
+    # (the other programs of the step are offered)
+    assert_true("phenix.molprobity" in programs, "%r %s" % (text, programs))
+  # the skip list alone
+  programs, command = _offered(
+    "Refine the model.",
+    {"workflow_preferences": {"skip_programs": [FIT]}})
+  assert_true(FIT not in programs, programs)
+  # The reading and the workflow engine agree on what a skip list
+  # holds, whatever holds it (Codex, round 2): the program is not
+  # offered exactly where the reading says that it is declined
+  for holder, declined in (
+      ([FIT], True), ((FIT,), True), (("phenix.xtriage", FIT), True),
+      (FIT, True), ({FIT: True}, True), (set([FIT]), True),
+      (["ligandfit"], False), ("ligandfit", False),
+      (["PHENIX.LIGANDFIT"], False), ("phenix.polder", False),
+      ([], False), ((), False), ("", False), (None, False)):
+    directives = {"workflow_preferences": {"skip_programs": holder}}
+    reading = ic.ligand_fit_instruction("Fit the ATP ligand.", directives)
+    assert_equal(reading == ic.DECLINED, declined, repr(holder))
+    programs, command = _offered("Fit the ATP ligand.", directives)
+    assert_equal(FIT not in programs, declined,
+                 "%r %s" % (holder, programs))
   print("  PASSED")
 
 

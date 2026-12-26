@@ -950,10 +950,12 @@ def test_a_rejected_program_is_not_the_task_or_the_stop():
         "workflow_preferences": {"skip_programs": ["phenix.xtriage"]}}))
     assert_equal(_reading("do not use phaser"), ((SOLVE, None, None), {
         "workflow_preferences": {"skip_programs": ["phenix.phaser"]}}))
+    # (a ligand fit that the text plainly declines is on the skip
+    # list too: ligand_fit_in_advice, tst_ligand_fit_asked_for.py)
     assert_equal(
         _reading("Do not run autobuilding or ligand fitting."),
         ((SOLVE, None, None), {"workflow_preferences": {
-            "skip_programs": ["phenix.autobuild"]}}))
+            "skip_programs": ["phenix.autobuild", "phenix.ligandfit"]}}))
 
 
 def test_no_other_program_takes_the_place_of_a_rejected_one():
