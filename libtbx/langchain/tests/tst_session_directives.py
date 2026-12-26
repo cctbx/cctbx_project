@@ -35,8 +35,6 @@ class MockBestFilesTracker:
         return self._history
     def get_best_dict(self):
         return {}
-    def get_best_path(self, category):
-        return None
     def evaluate_file(self, path, cycle, metrics=None, stage=None):
         return False
     @classmethod
