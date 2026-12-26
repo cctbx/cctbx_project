@@ -56,6 +56,7 @@ tst_list = [
   "$D/langchain/tests/tst_mtz_phases_session_blocking.py",
   "$D/langchain/tests/tst_rebuild_request_rejected.py",
   "$D/langchain/tests/tst_file_name_not_a_request.py",
+  "$D/langchain/tests/tst_fitted_file_is_a_ligand.py",
   "$D/langchain/tests/tst_new_programs.py",
   "$D/langchain/tests/tst_obs_labels_auto_fill.py",
   "$D/langchain/tests/tst_pattern_manager.py",

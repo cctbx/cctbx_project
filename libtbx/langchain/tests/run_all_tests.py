@@ -2525,6 +2525,8 @@ def main():
              "tst_rebuild_request_rejected"),
             ("File name is not a request",
              "tst_file_name_not_a_request"),
+            ("Fitted file is a ligand",
+             "tst_fitted_file_is_a_ligand"),
             ("Directive resolution/wavelength",
              "tst_directive_resolution_wavelength"),
     ):

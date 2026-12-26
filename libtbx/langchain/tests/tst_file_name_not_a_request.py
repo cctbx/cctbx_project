@@ -365,8 +365,11 @@ def test_without_file_names():
             ("refine PHASER.1.pdb", "refine x.pdb"),
             ('refine "PHASER.1.pdb" against PHASER.1.mtz.',
              'refine "x.pdb" against x.mtz.'),
+            # a ligand file to be fitted keeps the ligand's word of its
+            # name (tst_fitted_file_is_a_ligand.py); the model's name,
+            # with a program's name in its folder, asks for nothing
             ("fit lig.cif into AutoBuild_run_1_/overall_best.pdb",
-             "fit x.cif into x.pdb"),
+             "fit ligand x.cif into x.pdb"),
             ("use ~/data/phaser/MR.1.pdb and ./a/b.mtz",
              "use x.pdb and x.mtz"),
             ("use C:\\runs\\phaser\\out.PDB", "use C:x.PDB"),

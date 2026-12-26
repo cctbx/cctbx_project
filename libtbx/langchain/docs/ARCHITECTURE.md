@@ -8161,7 +8161,10 @@ every step that reads the advice after the language model's reply
 `_apply_experiment_type_program_reprints`, the fill-in of a stop that
 has no program, the explicit-stop check,
 `_apply_workflow_intent_fallback`, `_strike_rejected_programs`), the
-plan context (`plan_generator._build_context`) and the placement clue
+plan context (`plan_generator._build_context`: the advice, and each
+constraint of the directives where it looks for a request to rebuild,
+since a language model may give the advice back as a constraint) and
+the placement clue
 of the workflow engine. `classify_intent` itself reads the text it is
 given (it imports nothing, so that it loads by itself). The language
 model gets the text as it is, and so do the readers of values
@@ -8177,6 +8180,23 @@ a name: a blank, a quote, a bracket, `=`, `,`, `:` and `;` (of
 `picard(1).pdb` the word before the bracket is still read). So in
 `refine "MR model.pdb"` only `model.pdb` is the name, and the MR is
 still read.
+One name still says something: that of a ligand that is to be fitted.
+In `Refine and fit ATP.pdb into the density.` the name is what is to
+be fitted, and the request is that of `Refine and fit ATP into the
+density.`; with the whole name taken out it was read as a refinement
+alone, with a stop after it and no validation. So where a fitting word
+(fit, place, add, dock) stands right before a name (at most two of
+`the`, `a`, `in`, `file` between, with blanks or line breaks only, any
+number of them) and a part of the name itself (the
+folders and extensions left off, split where a character is no letter)
+is a word for a ligand (`LIGAND_NAME_WORDS`: the words by which the
+plan generator knows a ligand in the advice, and `lig`, by which it
+knows a ligand file), that word stays before the stand-in: `fit ATP
+x.pdb`, `place ligand x.pdb` (for `lig_1.pdb`), with a quote `fit
+NAD 'x.pdb'`, and with the letter of a drive before the name `fit
+ATP C:x.pdb`. Every other name is `x.pdb`, also after a fitting word
+(`fit model.pdb into the map`, `fit atpase.pdb`).
+`tests/tst_fitted_file_is_a_ligand.py`.
 The client splits its list of files at blanks, so no file of a session
 has such a name; and a quoted title that ends in a name (`"Sharpening
 emd_6800.map"`) still names the sharpening. A name may still tell what

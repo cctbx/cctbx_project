@@ -490,12 +490,19 @@ def _build_context(data_characteristics=None,
   # Rebuild intent can also arrive via directives.constraints
   # (e.g. "Improve model by refinement/rebuilding whatever is
   # necessary").  Mirror the advice-based detection above.
+  # What a constraint asks for is read without the names of files, as
+  # the advice is (a language model may give "Refine and validate
+  # autobuild_001.pdb." back as a constraint: it asks for no rebuild).
+  # That the model is placed is read from the constraint as it is,
+  # as before.
   for c in _d_constraints:
     c_lower = (c.lower()
                if isinstance(c, str) else "")
+    c_asks = (without_file_names(c).lower()
+              if isinstance(c, str) else "")
     if any(w in c_lower for w in _REBUILD_KEYWORDS):
       ctx["model_is_placed"] = True
-      if not _rebuild_skipped and _asks_to_rebuild(c_lower):
+      if not _rebuild_skipped and _asks_to_rebuild(c_asks):
         ctx["wants_rebuild"] = True
         break
   # user_wants_ligandfit → model is placed

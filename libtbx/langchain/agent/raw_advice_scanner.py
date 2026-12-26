@@ -50,6 +50,7 @@ from __future__ import absolute_import, division, print_function
 
 import os
 import re
+import unicodedata
 
 
 # Closed allowlist of crystallography file extensions.
@@ -179,6 +180,99 @@ FILE_NAME_STAND_IN = 'x'
 _PACKED_EXTENSIONS = ('gz',)
 
 
+# A file that is to be fitted is still the ligand it is named after:
+# in "fit ATP.pdb into the density" the name is what is to be fitted,
+# and the request is the one of "fit ATP into the density".  Of such
+# a name the word for the ligand stays, before the stand-in: "fit ATP
+# x.pdb" (a quote or the letter of a drive before the name goes with
+# the stand-in: fit ATP 'x.pdb', fit ATP C:x.pdb).  It is a name where
+#   - a fitting word stands right before it (with at most two of
+#     "the", "a", "in" and "file" between, and blanks or line breaks
+#     only, any number of them), and
+#   - a part of the name itself (the folders and the extensions left
+#     off, split where a character is no letter) is a word for a
+#     ligand: one of the words by which the plan generator knows a
+#     ligand in the advice or a ligand file by its name
+#     (plan_generator._LIGAND_PATTERN, _ligand_pdb_certain).  The
+#     first such part is the word that stays; "lig" stays as
+#     "ligand".
+# Any other name is x.pdb, also after a fitting word ("fit model.pdb
+# into the map", "fit PHASER.1.pdb").
+LIGAND_NAME_WORDS = frozenset((
+    'ligand', 'lig', 'atp', 'adp', 'nad', 'fad', 'heme', 'cofactor',
+    'inhibitor', 'substrate', 'drug'))
+# (not after a letter or a digit: "misfit"; a hyphen or dash of any
+# kind before it is looked for where the word is used: "re-fit")
+_FITTING_WORD = re.compile(
+    r'(?<!\w)(?:fit|fits|fitting|place|placing|add|adding|dock|'
+    r'docking)(?=\s)',
+    re.IGNORECASE)
+_FILLER_WORD = re.compile(r'\s+(?:the|a|in|file)(?=\s)', re.IGNORECASE)
+_BLANKS = re.compile(r'\s+')
+_OPENING_QUOTES = ('\'', '"', u'\u2018', u'\u201c')
+# The letter of a drive before the folders of a name (C:\runs\x.pdb:
+# the ":" ends a name, so the name found starts at the "\").  What
+# stands before the letter is looked at where it is used: the letter
+# must stand at one of the places after a fitting word.
+_DRIVE = re.compile(r'[A-Za-z]:')
+# Marks the word that stays, between the two passes of
+# without_file_names (a character of the private use area; a text
+# that holds it gets the plain stand-ins only).  The word goes before
+# an opening quote and the letter of a drive.
+_MARK = u'\ue000'
+_MARKED_WORD = re.compile(
+    u'([\'"\u2018\u201c]?(?:[A-Za-z]:)?)'
+    + _MARK + u'([A-Za-z]+) ')
+
+
+def _places_after_a_fitting_word(text):
+    """The places in text at which the name of a file stands right
+    after a fitting word: after the word, at most two of "the", "a",
+    "in" and "file", blanks or line breaks (any number of them)
+    between, and an opening quote or none.  The time is linear in the
+    length of the text."""
+    places = set()
+    for found in _FITTING_WORD.finditer(text):
+        # (Pd: the hyphens and dashes of Unicode, "-" among them)
+        if found.start() and unicodedata.category(
+                text[found.start() - 1]) == 'Pd':
+            continue
+        at = found.end()
+        for _ in range(3):
+            end = _BLANKS.match(text, at).end()
+            places.add(end)
+            if text.startswith(_OPENING_QUOTES, end):
+                places.add(end + 1)
+            filler = _FILLER_WORD.match(text, at)
+            if not filler:
+                break
+            at = filler.end()
+    return places
+
+
+def _fitted_ligand_word(match, places):
+    """The word for the ligand in the name of a file found by
+    _FILE_NAME_WITH_FOLDERS, if the text asks to fit that file (see
+    above; places are those of _places_after_a_fitting_word); else
+    None."""
+    start = match.start()
+    # (C:\\ligands\\ATP.pdb, C:ligands\\ATP.pdb, C:ATP.pdb: the name
+    # found starts after the drive)
+    if start >= 2 and _DRIVE.match(match.string, start - 2, start):
+        start -= 2
+    if start not in places:
+        return None
+    name = re.split(r'[/\\]', match.group(0))[-1]
+    # (the parts are runs of letters; a letter of any alphabet is a
+    # letter: "atp\u03b1" is one part, "ATP\u00b2" is "ATP")
+    stem = name.split('.', 1)[0]
+    for part in ''.join(
+            c if c.isalpha() else ' ' for c in stem).split():
+        if part.lower() in LIGAND_NAME_WORDS:
+            return 'ligand' if part.lower() == 'lig' else part
+    return None
+
+
 def _stand_in(match):
     """The stand-in for one name of a file: x and its extension, as
     written (x.pdb); for a packed file also the extension before
@@ -197,6 +291,9 @@ def _stand_in(match):
 def without_file_names(text):
     """Return text with the name of each file replaced by a stand-in
     that says nothing: "refine PHASER.1.pdb" becomes "refine x.pdb".
+    One name still says something: that of a ligand that is to be
+    fitted ("fit ATP.pdb" becomes "fit ATP x.pdb", see
+    _fitted_ligand_word).
 
     For the readers that look in the advice for what the user asks
     for.  The extension is kept as it is written (see _stand_in).
@@ -206,7 +303,22 @@ def without_file_names(text):
     if not isinstance(text, str) or not text:
         return text
     try:
-        return _FILE_NAME_WITH_FOLDERS.sub(_stand_in, text)
+        places = (set() if _MARK in text
+                  else _places_after_a_fitting_word(text))
+        if not places:
+            return _FILE_NAME_WITH_FOLDERS.sub(_stand_in, text)
+
+        def stand_in_with_ligand_word(match):
+            # the name of a ligand that is to be fitted keeps its word
+            # for the ligand, marked for the second pass
+            word = _fitted_ligand_word(match, places)
+            if word:
+                return '%s%s %s' % (_MARK, word, _stand_in(match))
+            return _stand_in(match)
+
+        return _MARKED_WORD.sub(
+            r'\2 \1',
+            _FILE_NAME_WITH_FOLDERS.sub(stand_in_with_ligand_word, text))
     except Exception:
         return text
 
