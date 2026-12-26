@@ -2622,6 +2622,7 @@ def main():
             # PHIL_CAPTURED_DIR to run them for real.
             ("Program identity", "tst_program_identity"),
             ("Analysis request", "tst_analysis_request"),
+            ("Run outcome words", "tst_run_outcome_words"),
             ("Report verifier", "tst_report_verifier"),
             ("Summary file", "tst_summary_file"),
             ("Docs index rebuild",

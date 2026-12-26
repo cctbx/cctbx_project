@@ -445,6 +445,37 @@ done_tracking:           get_program_done_flag_map()  ← ALL programs
                  (_set_done_flags)   (context building)
 ```
 
+A history entry is a run of a program by the program it names, not by
+the files it was given.  Where the entry has a program name, the
+markers of a `history_detection` rule (`markers`, `exclude_markers`,
+`alt_markers`) are looked for in that name and not in the command;
+only `alt_requires` is read in the command, because it names an
+argument (`maps_only`).  So `phenix.molprobity refine_001.pdb` after
+one refinement leaves `refine_count` at 1, and the limit of three
+refinements is reached after three refinements, however many
+validations of a refined model were run between them.  The same
+reading decides `predict_done` and the placement probe.
+
+An entry that names no program is not read for what ran
+(`_names_program`): one line of text, or an entry whose program name
+is missing, blank, or a word for "not known" (`unknown`, `none`,
+`null`, `n/a`; the client writes `unknown`).  Its command can hold a
+file or a folder named after a program (`phenix.xtriage
+refine/data.mtz`), so it sets no done flag and no count, is no
+placement probe, and is no refinement or docking before one.  What the
+entry is known by (`programs_run`, `last_program`) and the metrics of
+its `analysis` are read as for any entry.  Two readings of the first
+word of its command are kept: PICARD's `program_markers`
+(`_program_identity`), and that a step which changes the model clears
+an earlier validation (`_changes_model`).  So a run recorded without its
+program name is not counted; the agent's own records name the program
+of every successful run.
+
+`needs_post_ligandfit_refine` is still read in the whole command of an
+entry that names its program: a later command that names a refined
+model ends the wait for a refinement after ligandfit, and one that
+names a ligandfit folder starts it again.
+
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
 - `get_trackable_programs()`: Programs with `strategy: "run_once"` (filtered from valid list after completion)
@@ -6061,6 +6092,40 @@ each record's `result` field. Key invariants:
     signals — Phenix logs contain "Error model parameter", "Expected
     errors: 0", etc. and these must not suppress done flags.
 
+  A result whose status is a word for a run that did not complete
+  is a failure too: `TIMEOUT`, `TIMED OUT`, `CANCELLED`, `KILLED`,
+  `ABORTED`, `SKIPPED` or `ERROR` as the first word, alone on its line
+  or with a colon after it, the form of the client's own `SUCCESS:`
+  and `FAILED:` (`_NOT_COMPLETED_RESULT`).  A sentence that only
+  begins with such a word ("Timeout after 3600 s") is read as
+  before.  The client
+  lists such a cycle as failed (its result does not start with
+  `SUCCESS`); an entry sent with the
+  bare word counted on the server as a run that worked (a refinement
+  that timed out met a stop after `phenix.refine`).  Results of runs
+  that worked are read as before, whatever their form, and so is
+  `ERROR` anywhere else in a result.
+  `IGNORED` is one of these words: the client writes `IGNORED:
+  <message>` for a command that failed on its input (an unknown
+  parameter, a missing file) or that it did not start, and handles
+  the cycle as a failed one; the server had counted it as a run that
+  worked (a done flag, a refinement counted).  Such an entry is no
+  placement check either (`_is_ignored_result`): the check can be run
+  again with a corrected command, as before, and the text, which
+  names the wrong input and may hold a file name, is not read for
+  placement evidence ("outside map", "unit cell mismatch") as the
+  text of a program that failed is.  Where the client's R-free facts
+  are put aside after a refinement that failed on its flags
+  (`graph_nodes._rfree_map_for_builder`), an ignored refinement is
+  passed over: the command did not run, so its text is no evidence
+  of a flag failure, whatever it holds (reading it as a failed run
+  made the next refinement of a file with flags ask for new ones).
+  A run that failed, in any of
+  these forms, is also no refinement and no validation where
+  `_analyze_history` decides whether a validation followed a
+  refinement (before, a failed refinement made an earlier placement
+  check count as the validation of a refined model).
+  `tests/tst_run_outcome_words.py`.
 - **predict_and_build cascade**: `predict_full_done` additionally sets
   `refine_done=True` and increments `refine_count` (Python-only; no
   YAML `history_detection` entry) because a full `predict_and_build`

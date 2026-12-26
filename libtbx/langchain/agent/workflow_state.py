@@ -2056,9 +2056,45 @@ def _detect_experiment_type(files, history_info=None):
 # HISTORY ANALYSIS
 # =============================================================================
 
+# A result whose status is a word for a run that did not complete is a
+# failure.  The status is the first word of the result (two for TIMED
+# OUT), alone on its line or with a colon after it, as in the client's
+# own "SUCCESS: ..." and "FAILED: ...": "TIMEOUT", "Cancelled: by the
+# user", "KILLED: signal 9", "SKIPPED", "ERROR: bad input".  A sentence
+# that only begins with such a word ("Timeout after 3600 s", "Killed
+# residues: 3", "Error estimates look fine") is read as before, and so
+# is the word further on in the text (see _is_failed_result).  The
+# client lists such a cycle as failed itself (a result that does not
+# start with SUCCESS); without this the same entry, sent with the bare
+# word, counted here as a run that worked.
+# IGNORED is the client's own third status ("IGNORED: <message>"): a
+# command that failed on its input (an unknown parameter, a missing
+# file) or that the client did not start.  The client handles that
+# cycle as a failed one, and no program completed.  Such an entry is
+# no run at all for the history: it sets no flag and no count, and it
+# is no placement check either (_is_ignored_result, in
+# _analyze_history).
+_STATUS_END = r"[ \t]*(?::|\r?\n|\Z)"
+_NOT_COMPLETED_RESULT = re.compile(
+    r"\s*(?:TIMEOUT|TIMED[ _]OUT|CANCELLED|CANCELED|KILLED|ABORTED|"
+    r"SKIPPED|ERROR|IGNORED)" + _STATUS_END,
+    re.IGNORECASE)
+_IGNORED_RESULT = re.compile(r"\s*IGNORED" + _STATUS_END, re.IGNORECASE)
+
+
+def _is_ignored_result(result):
+    """True if the result is the client's for a command it ignored
+    ("IGNORED: ...": the status as in _NOT_COMPLETED_RESULT)."""
+    return isinstance(result, str) and bool(_IGNORED_RESULT.match(result))
+
+
 def _is_failed_result(result):
     """
     Check if a result string indicates failure.
+
+    A result whose status (its first word, alone or with a colon) is
+    a word for a run that did not complete (_NOT_COMPLETED_RESULT) is
+    one.  Otherwise:
 
     Uses specific Phenix terminal-error phrases to avoid false positives.
     Bare "ERROR" and ": ERROR" are intentionally excluded because Phenix logs
@@ -2078,6 +2114,10 @@ def _is_failed_result(result):
     """
     if not result:
         return False
+    if not isinstance(result, str):
+        result = str(result)
+    if _NOT_COMPLETED_RESULT.match(result):
+        return True
 
     result_upper = result.upper()
 
@@ -2113,15 +2153,19 @@ def _load_done_tracking_configs():
       - flag: done flag name (e.g., 'dock_done')
       - strategy: 'set_flag' (default), 'run_once', or 'count'
       - count_field: counter name for strategy='count' (e.g., 'refine_count')
-      - markers: list of strings to match in combined text (OR logic,
-                 substring matching)
-      - exclude_markers: list of strings that reject a match (checked FIRST)
+      - markers: list of strings to match (OR logic, substring
+                 matching) in the entry's program name; an entry that
+                 names no program matches none (_names_program)
+      - exclude_markers: list of strings that reject a match (checked
+                 FIRST), looked for in the same place
       - program_markers, exclude_program_markers: as markers and
         exclude_markers, but looked for only in the name of the program
         that ran (_program_identity), not in the file names of the command
-      - alt_markers: optional list of alternate marker strings
+      - alt_markers: optional list of alternate marker strings, looked
+                     for where markers are
       - alt_requires: optional list of strings that must ALL be present
-                      alongside alt_markers (AND logic)
+                      in the combined text alongside alt_markers (AND
+                      logic)
       - success_flag: optional additional flag set on success
 
     Validates count_field against ALLOWED_COUNT_FIELDS at load time to
@@ -2211,7 +2255,25 @@ def _program_identity(program, command):
     return ("%s %s" % (program or "", first)).strip().lower()
 
 
-def _set_done_flags(info, combined, result, identity=None):
+def _names_program(program, no_name=("unknown", "none", "null", "n/a")):
+    """
+    True if the program name of a history entry says which program ran.
+
+    Args:
+        program: The entry's program name, lower case (may be empty)
+        no_name: What an entry can have in place of a program name
+            where the program is not known (the agent's client writes
+            "unknown")
+
+    Returns:
+        bool: False for no name, blanks, or one of no_name
+    """
+    name = (program or "").strip()
+    return bool(name) and name not in no_name
+
+
+def _set_done_flags(info, combined, result, identity=None, program=None,
+                    unnamed=False):
     """Set done flags from YAML history_detection for all strategies.
 
     Handles: set_flag, run_once, and count strategies.
@@ -2225,9 +2287,23 @@ def _set_done_flags(info, combined, result, identity=None):
         identity: The program that ran (_program_identity), for
             program_markers and exclude_program_markers; None reads
             them in combined, as markers and exclude_markers
+        program: The entry's program name, lower case, if it has one.
+            The markers are then looked for in it and not in the
+            command, so that a file or folder named after a program,
+            in the command of another program, is not a run of it.
+            None or empty reads them in combined.
+        unnamed: The entry does not name its program (a line of text,
+            or no usable program name: _names_program).  Its command
+            is then not searched for markers: what it ran is not
+            known.  Only program_markers and exclude_program_markers
+            are looked for, in identity (for such an entry, the first
+            word of its command).
     """
     if identity is None:
         identity = combined
+    named = program or combined
+    if unnamed:
+        named = ""
     if _is_failed_result(result):
         return  # All strategies require success
 
@@ -2239,19 +2315,19 @@ def _set_done_flags(info, combined, result, identity=None):
             continue
 
         # Exclude markers take precedence — checked FIRST
-        if any(m in combined for m in config["exclude_markers"]):
+        if any(m in named for m in config["exclude_markers"]):
             continue
         if any(m in identity
                for m in config.get("exclude_program_markers") or []):
             continue
 
         # Check primary markers (OR logic, substring matching)
-        matched = any(m in combined for m in config["markers"]) or any(
+        matched = any(m in named for m in config["markers"]) or any(
             m in identity for m in config.get("program_markers") or [])
 
-        # Check alt_markers with alt_requires (AND logic)
+        # Check alt_markers with alt_requires (the arguments, AND logic)
         if not matched and config["alt_markers"] and config["alt_requires"]:
-            if (any(m in combined for m in config["alt_markers"]) and
+            if (any(m in named for m in config["alt_markers"]) and
                     all(r in combined for r in config["alt_requires"])):
                 matched = True
 
@@ -2334,6 +2410,11 @@ def _analyze_history(history):
     for entry in history:
         prog = ""
         cmd = ""
+        # An entry is read as a run of the program it names.  One that
+        # names none (a line of text; no program name, blanks, or a
+        # word for "not known") is not read for what ran: its command
+        # can hold a file or a folder named after a program.
+        named = False
 
         if isinstance(entry, str):
             prog = entry.lower()
@@ -2341,6 +2422,7 @@ def _analyze_history(history):
         elif isinstance(entry, dict):
             prog = (entry.get("program") or "").lower()
             cmd = (entry.get("command") or "").lower()
+            named = _names_program(prog)
             # Extract metrics
             # NOTE: history from session has 'analysis' key, but after transport has 'metrics'
             analysis = entry.get("analysis", entry.get("metrics", {}))
@@ -2438,8 +2520,15 @@ def _analyze_history(history):
 
         # Handles: set_flag, run_once, and count strategies.
         # Covers all programs with history_detection in programs.yaml.
+        # Where the entry names its program, that name says which
+        # program ran, and the files of its command do not.  Where it
+        # names none, only the first word of its command is looked at,
+        # and only for program_markers (a line of text is its own
+        # command).
         _set_done_flags(info, combined, result,
-                        identity=_program_identity(prog, cmd))
+                        identity=_program_identity(
+                            prog if named else "", cmd),
+                        program=prog, unnamed=not named)
 
         # The ONE remaining Python-only case: predict_and_build cascade.
         # When predict runs fully, it sets predict_full_done.
@@ -2450,7 +2539,7 @@ def _analyze_history(history):
         # phenix.refine still in valid_programs) and also triggered the file
         # selector to pick intermediate multi-model PDBs from PredictAndBuild
         # subdirectories instead of the correct overall_best output.
-        if "predict_and_build" in combined:
+        if named and "predict_and_build" in prog:
             if not _is_failed_result(result):
                 info["predict_done"] = True
                 # (a prediction alone, stop_after_predict=true, is read
@@ -2463,7 +2552,7 @@ def _analyze_history(history):
         # Track whether refinement is needed after ligandfit.
         # After ligandfit adds a ligand, the complex always needs re-refinement.
         # This flag is True when ligandfit succeeded but no refine happened after.
-        if not _is_failed_result(result):
+        if named and not _is_failed_result(result):
             if "ligandfit" in combined:
                 info["needs_post_ligandfit_refine"] = True
             elif "refine" in combined and "real_space" not in combined:
@@ -2476,8 +2565,13 @@ def _analyze_history(history):
         # entry's status when its result is empty (_run_failed).
         if info.get("validation_done"):
             _status = entry.get("status") if isinstance(entry, dict) else ""
+            # (Read as before for every entry: for one that names no
+            # program, from the first word of its command.  A word for
+            # "not known" is no name, so such an entry is read as the
+            # entry with no name.)
+            _name = prog if named else ""
             if (not _run_failed(result, _status) and
-                    _changes_model(prog, cmd)):
+                    _changes_model(_name, cmd)):
                 info["validation_done"] = False
 
     # =========================================================================
@@ -2497,11 +2591,25 @@ def _analyze_history(history):
             if not isinstance(_entry, dict):
                 continue
             _eprog  = (_entry.get("program") or "").lower()
-            _ecmd   = (_entry.get("command") or "").lower()
-            _ecomb  = _eprog + " " + _ecmd
+            # (an entry that does not name its program is not read
+            # for what ran, as in the first pass; a line of text
+            # names none)
+            if not _names_program(_eprog):
+                continue
+            _ecomb  = _eprog
             _result = _entry.get("result", "")
 
             if _is_failed_result(_result):
+                # A command the client ignored ("IGNORED: ...") failed
+                # on its input or was not started: nothing was
+                # compared.  It is no placement check.  The check can
+                # be run again with a corrected command, as before
+                # this status was read as a failure, and the text,
+                # which names the wrong input and may hold a file name
+                # ("outside map.pdb"), is not read for the signals
+                # below.
+                if _is_ignored_result(_result):
+                    continue
                 # ── S2L: probe failures that carry placement information ──────
                 # A failed map_correlations run before any refine/dock is the
                 # cryo-EM placement probe.  A failed model_vs_data run before
@@ -2579,10 +2687,7 @@ def _analyze_history(history):
                 continue   # Ignore failed cycles for remaining detection
 
             # Once refinement or docking has run, anything after is validation
-            if ("refine" in _ecomb and "real_space" not in _ecomb and
-                    "model_vs_data" not in _ecomb):
-                _seen_refine_or_dock = True
-            if "dock_in_map" in _ecomb or "real_space_refine" in _ecomb:
+            if _refines_or_docks(_ecomb):
                 _seen_refine_or_dock = True
 
             # model_vs_data before any refine → X-ray placement probe
@@ -2672,6 +2777,11 @@ def _analyze_history(history):
         for _entry in (history or []):
             if not isinstance(_entry, dict):
                 continue
+            # (a run that failed is no refinement and no validation;
+            # the same reading as where a later model clears a
+            # validation, above)
+            if _run_failed(_entry.get("result", ""), _entry.get("status")):
+                continue
             _ep = (_entry.get("program") or "").lower()
             if "refine" in _ep and "model_vs_data" not in _ep:
                 _seen_refine = True
@@ -2709,6 +2819,22 @@ def _run_failed(result, status, success_statuses=("SUCCESS",)):
     return False
 
 
+def _refines_or_docks(ran):
+    """True if the text names a refinement or a docking: the steps
+    after which model_vs_data and map_correlations are validations and
+    not placement probes.
+
+    Args:
+        ran: What a history entry says was run, lower case.
+
+    Returns:
+        bool
+    """
+    return (("refine" in ran and "real_space" not in ran and
+             "model_vs_data" not in ran) or
+            "dock_in_map" in ran or "real_space_refine" in ran)
+
+
 def _program_and_arguments(program, command):
     """Return the program of a history entry as "phenix.X" and the
     words of its command (lower case, quotes removed, without dashes
@@ -2725,7 +2851,10 @@ def _program_and_arguments(program, command):
         except ValueError:  # a quote that is not closed
             return text.split()
     words = split(program or command)
-    if not words:
+    # (text.split() below splits at every blank character, a shell at
+    # fewer: a no-break space alone is a word to the shell and nothing
+    # to text.split())
+    if not words or not (program or command).split():
         return None, []
     # (a path written with backslashes: split as a shell splits it,
     # the first word has lost them, so it is taken as written.  Not

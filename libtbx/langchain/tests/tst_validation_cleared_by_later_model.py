@@ -274,13 +274,36 @@ def test_which_programs_clear_validation():
   # an entry with neither is not a model change
   assert_equal(_validated(start + [{"result": "SUCCESS"}]), True,
     "entry without program and command: validation_done")
-  # an entry that is a string: its first word is the program
+  # an entry that is a string: its first word is the program, for a
+  # step that changes the model
+  assert_equal(_validated(start + ["phenix.refine b.pdb"]), False,
+    "string entry, refine last: validation_done")
+  assert_equal(_validated(start + ["phenix.xtriage refine_001.mtz"]), True,
+    "string entry, xtriage last: validation_done")
+  # ... and a word for "not known" in place of the name is no name
+  for name in ("unknown", " Unknown ", "none", "  ", None):
+    no_name = {"program": name, "result": "SUCCESS",
+      "command": "phenix.refine model.pdb data.mtz"}
+    assert_equal(_validated(start + [no_name]), False,
+      "refine entry named %r: validation_done" % name)
+    no_name["command"] = "phenix.xtriage refine_001_001.mtz"
+    assert_equal(_validated(start + [no_name]), True,
+      "xtriage entry named %r: validation_done" % name)
+  # a command of blank characters only (a shell does not split at all
+  # of them: a no-break space) is no command, whatever the name
+  for blank in (u"\u00a0", u"\x0b\x1c\u2003", u" \u00a0 ", "", "  "):
+    assert_equal(workflow_state._changes_model("", blank), False,
+      "_changes_model with a command of blanks %r" % blank)
+    for name in ("", "unknown", "  ", None):
+      no_name = {"program": name, "result": "SUCCESS", "command": blank}
+      assert_equal(_validated(start + [no_name]), True,
+        "command of blanks %r, named %r: validation_done" % (blank, name))
+    assert_equal(_validated(start + [blank]), True,
+      "string entry of blanks %r: validation_done" % blank)
+  # a string names no program, so it is no validation itself (an entry
+  # is read as a run of the program it names: tst_history_analysis.py)
   assert_equal(
-    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb",
-                "phenix.refine b.pdb"]), False,
-    "string entries, refine last: validation_done")
-  assert_equal(
-    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb"]), True,
+    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb"]), False,
     "string entries, molprobity last: validation_done")
   print("  PASSED")
 

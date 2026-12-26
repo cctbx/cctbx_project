@@ -1694,10 +1694,10 @@ phenix.new_program:
     strategy: "run_once"       # "set_flag" (default) | "run_once" | "count"
     # count_field: "new_count" # Required when strategy: "count"
     history_detection:         # Auto-set done flag from history
-      markers: ["new_program"] # Strings to match (substring, OR logic)
-      # exclude_markers: ["other_thing"]  # Reject match if present (checked FIRST)
-      # alt_markers: ["alt_name"]  # Alt match (with alt_requires, AND logic)
-      # alt_requires: ["special_flag"]
+      markers: ["new_program"] # Looked for in the entry's program name (substring, OR logic)
+      # exclude_markers: ["other_thing"]  # Reject match if in that name (checked FIRST)
+      # alt_markers: ["alt_name"]  # Alt match in that name (with alt_requires, AND logic)
+      # alt_requires: ["special_flag"]  # Looked for in the whole command
 
   # GUI app_id: maps to wxGUI2 window for project History (optional)
   gui_app_id: "NewProgram"           # From wxGUI2/Programs/__init__.params
@@ -2806,6 +2806,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 |------|-------|-------------|
 | `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
+| `tst_run_outcome_words.py` | 10 | A history entry whose result has, as its status, a word for a run that did not complete (`TIMEOUT`, `CANCELLED`, `KILLED`, `ABORTED`, `SKIPPED`, `ERROR`, or the client's `IGNORED` for a command that failed on its input: the first word, alone on its line or with a colon) is a failed run (`_is_failed_result`): not counted as a refinement, not among the programs that worked, no stop after it is met, no done flag; results of runs that worked, in any older form, as before; the server reads the entry the client sends as the client does; an `IGNORED` entry is no placement check and its text is not read for placement evidence (and it does not put the client's R-free facts aside: because of that entry the next refinement of a file with flags asks for no new ones); a failed refinement is none where a validation must follow a refinement |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 50 | Intent validation and modification |
@@ -2837,7 +2838,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_summary_display.py` | 12 | Summary formatting |
 | `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
-| `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
+| `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
