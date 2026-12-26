@@ -6089,6 +6089,20 @@ each record's `result` field. Key invariants:
     signals — Phenix logs contain "Error model parameter", "Expected
     errors: 0", etc. and these must not suppress done flags.
 
+  A result whose status is a word for a run that did not complete
+  is a failure too: `TIMEOUT`, `TIMED OUT`, `CANCELLED`, `KILLED`,
+  `ABORTED`, `SKIPPED` or `ERROR` as the first word, alone on its line
+  or with a colon after it, the form of the client's own `SUCCESS:`
+  and `FAILED:` (`_NOT_COMPLETED_RESULT`).  A sentence that only
+  begins with such a word ("Timeout after 3600 s") is read as
+  before.  The client
+  lists such a cycle as failed (its result does not start with
+  `SUCCESS`); an entry sent with the
+  bare word counted on the server as a run that worked (a refinement
+  that timed out met a stop after `phenix.refine`).  Results of runs
+  that worked are read as before, whatever their form, and so is
+  `ERROR` anywhere else in a result.
+  `tests/tst_run_outcome_words.py`.
 - **predict_and_build cascade**: `predict_full_done` additionally sets
   `refine_done=True` and increments `refine_count` (Python-only; no
   YAML `history_detection` entry) because a full `predict_and_build`

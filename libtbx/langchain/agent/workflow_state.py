@@ -2056,9 +2056,30 @@ def _detect_experiment_type(files, history_info=None):
 # HISTORY ANALYSIS
 # =============================================================================
 
+# A result whose status is a word for a run that did not complete is a
+# failure.  The status is the first word of the result (two for TIMED
+# OUT), alone on its line or with a colon after it, as in the client's
+# own "SUCCESS: ..." and "FAILED: ...": "TIMEOUT", "Cancelled: by the
+# user", "KILLED: signal 9", "SKIPPED", "ERROR: bad input".  A sentence
+# that only begins with such a word ("Timeout after 3600 s", "Killed
+# residues: 3", "Error estimates look fine") is read as before, and so
+# is the word further on in the text (see _is_failed_result).  The
+# client lists such a cycle as failed itself (a result that does not
+# start with SUCCESS); without this the same entry, sent with the bare
+# word, counted here as a run that worked.
+_NOT_COMPLETED_RESULT = re.compile(
+    r"\s*(?:TIMEOUT|TIMED[ _]OUT|CANCELLED|CANCELED|KILLED|ABORTED|"
+    r"SKIPPED|ERROR)[ \t]*(?::|\r?\n|\Z)",
+    re.IGNORECASE)
+
+
 def _is_failed_result(result):
     """
     Check if a result string indicates failure.
+
+    A result whose status (its first word, alone or with a colon) is
+    a word for a run that did not complete (_NOT_COMPLETED_RESULT) is
+    one.  Otherwise:
 
     Uses specific Phenix terminal-error phrases to avoid false positives.
     Bare "ERROR" and ": ERROR" are intentionally excluded because Phenix logs
@@ -2078,6 +2099,10 @@ def _is_failed_result(result):
     """
     if not result:
         return False
+    if not isinstance(result, str):
+        result = str(result)
+    if _NOT_COMPLETED_RESULT.match(result):
+        return True
 
     result_upper = result.upper()
 

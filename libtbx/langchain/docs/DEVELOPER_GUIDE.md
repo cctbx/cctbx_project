@@ -2804,6 +2804,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 |------|-------|-------------|
 | `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
+| `tst_run_outcome_words.py` | 5 | A history entry whose result has, as its status, a word for a run that did not complete (`TIMEOUT`, `CANCELLED`, `KILLED`, `ABORTED`, `SKIPPED`, `ERROR`: the first word, alone on its line or with a colon) is a failed run (`_is_failed_result`): not counted as a refinement, not among the programs that worked, no stop after it is met, no done flag; results of runs that worked, in any older form, as before; the server reads the entry the client sends as the client does |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
