@@ -33,7 +33,7 @@ def _coupled(rng, n, shuffle=False):
   t['pair_class'] = np.array(['general|general'] * n)
   return t
 
-def _payload(train, mix_lambda=0.05, version=6):
+def _payload(train, mix_lambda=0.05, version=7):
   idx = pp2_z_density.cell_index(
     *[train[k] for k in ('phi1', 'psi1', 'phi2', 'psi2')])
   u, c = np.unique(idx, return_counts=True)
@@ -120,16 +120,13 @@ def exercise_bounds(tmp):
   dens, norm = ref.class_density('general|general')
   for k in ('joint_lo', 'joint_hi', 'pairing_lo', 'pairing_hi'):
     assert np.isfinite(norm[k]), k
-  # a pair in a forbidden cell gets exactly the class floor for joint; for
-  # pairing only when independence predicted support. (0,0,0,0) has empty
-  # marginals too: no evidence about coupling, pairing raw value 0.
+  # (0,0,0,0) is empty and so are its marginals: joint gets the class floor,
+  # pairing stays near 0 (no evidence about coupling)
   t0 = _table([(0., 0., 0., 0.)])
   s = pp2_z.pair_scores(t0, ref)
-  hi = (norm['pairing_hi'] - norm['mean_pairing']) / norm['sd_pairing']
-  assert np.isfinite(s['pairing'][0]) and s['pairing'][0] <= hi
   assert norm['n_pairs'] * dens.independent_mass(0., 0., 0., 0.) < 0.5
   bnd = pp2_z.raw_pair_values(t0, ref)['pairing'][0]
-  assert bnd == np.clip(0.0, norm['pairing_lo'], norm['pairing_hi'])
+  assert abs(bnd - np.clip(0., norm['pairing_lo'], norm['pairing_hi'])) < 0.01
   jlo = (norm['joint_lo'] - norm['mean_joint']) / norm['sd_joint']
   assert abs(s['joint'][0] - jlo) < 1e-12
   raw = pp2_z.raw_pair_values(_coupled(np.random.RandomState(3), 2000), ref)
@@ -150,6 +147,26 @@ def exercise_bounds(tmp):
   raw = pp2_z.raw_pair_values(_table([hs]), ref0)
   assert raw['pairing'][0] == n0['pairing_lo'], (raw['pairing'][0], n0)
   assert raw['joint'][0] == n0['joint_lo']
+
+def exercise_soft_support(tmp):
+  """Half a pair is added to the observed and to the expected count, so the
+  values fade out where data run out instead of jumping at a threshold."""
+  ref = _ref(tmp, mix_lambda=0.)
+  dens, norm = ref.class_density('general|general')
+  n = norm['n_pairs']
+  # from the helix cell to the empty helix -> strand cell
+  f = np.linspace(0., 1., 2001)[:, None]
+  hh, hs = np.array(AA + AA), np.array(AA + BB)
+  path = _table((hh + f * (hs - hh)).tolist())
+  args = [path[k] for k in pp2_z.ANGLES]
+  observed, expected = n * dens.mass(*args), n * dens.independent_mass(*args)
+  assert observed.max() > 0.5 > observed.min()  # crosses the support limit
+  raw = pp2_z.raw_pair_values(path, ref)
+  for k, v in (('joint', np.log2((observed + 0.5) / n)),
+               ('pairing', np.log2((observed + 0.5) / (expected + 0.5)))):
+    v = np.clip(v, norm[k + '_lo'], norm[k + '_hi'])
+    assert np.allclose(raw[k], v, rtol=0, atol=1e-9), k
+    assert np.abs(np.diff(raw[k])).max() < 0.1, k
 
 def exercise_monotone(tmp):
   ref = _ref(tmp)
@@ -195,6 +212,9 @@ def exercise_reference_errors(tmp):
   v5 = os.path.join(tmp, "v5.json.gz")
   pp2_z_density.write_reference(v5, dict(_ref(tmp).payload, version=5))
   expect(v5, "version 5")
+  v6 = os.path.join(tmp, "v6.json.gz")
+  pp2_z_density.write_reference(v6, dict(_ref(tmp).payload, version=6))
+  expect(v6, "version 6")
   oldcal = os.path.join(tmp, "oldcal.json.gz")
   pp2_z_density.write_reference(oldcal, dict(_ref(tmp).payload,
     calibration={"joint": [0.0, 1.0], "pairing": [0.0, 1.0]}))
@@ -725,13 +745,13 @@ def exercise_typical_output(tmp):
 P9 = os.path.join(os.path.dirname(os.path.abspath(mmtbx.__file__)),
   'regression', 'pdbs', 'p9.pdb')
 # expected p9 values: (value, std, n)
-# reference v6 (SS + size adjusted, calibrated on complete chains,
-# pairing floor only for anti-coupled cells, size clamp 50, interpolated
-# density lookup); fixed-scale values checked separately
-P9_PAIRING = (1.4814907426984554, 0.8249431877943008, 133)
-P9_JOINT = (0.5063981831118792, 0.6388537273165948, 133)
-P9_FIXED = {'pairing': (1.6246076485571246, 0.9046354282812453),
-            'joint': (0.5243252280352014, 0.6614698421664899)}
+# reference v7 (SS + size adjusted, calibrated on complete chains, soft
+# support rule, size clamp 50, interpolated density lookup); fixed-scale
+# values checked separately
+P9_PAIRING = (1.9285976057775176, 0.7638840946734996, 133)
+P9_JOINT = (0.6328890575826008, 0.6303893665290389, 133)
+P9_FIXED = {'pairing': (2.098213009897674, 0.8310658173049401),
+            'joint': (0.6534058361893113, 0.6508251110156035)}
 
 def exercise_n_worst_none():
   """n_worst=None lists no pairs, like 0."""
@@ -754,11 +774,10 @@ def exercise_function_p9():
     got = getattr(r, k)
     assert abs(got.fixed_value - fv) < 1e-5 and abs(got.fixed_std - fs) < 1e-5
   # real reference: forbidden general|general pair is finite, joint at the
-  # floor, pairing 0 (its marginals are empty as well: no evidence)
+  # floor, pairing near 0 (its marginals are empty as well: no evidence)
   dens, norm = ref.class_density('general|general')
   raw = pp2_z.raw_pair_values(_table([(0., 0., 0., 0.)]), ref)
-  assert raw['pairing'][0] == np.clip(0.0, norm['pairing_lo'],
-                                      norm['pairing_hi'])
+  assert abs(raw['pairing'][0]) < 0.01
   assert raw['joint'][0] == norm['joint_lo']
 
 def exercise_cmd_line():
@@ -826,6 +845,7 @@ def run():
     exercise_json(tmp)
     exercise_missing_class(tmp)
     exercise_bounds(tmp)
+    exercise_soft_support(tmp)
     exercise_monotone(tmp)
     exercise_pairing_direction(tmp)
     exercise_ss_constants(tmp)

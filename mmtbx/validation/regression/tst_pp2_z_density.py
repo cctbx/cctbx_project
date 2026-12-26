@@ -25,17 +25,16 @@ def exercise_normalised():
   idx = pd.cell_index(*a)
   u, c = np.unique(idx, return_counts=True)
   d = pd.density_4d.from_counts(u, c, sigma_bins=1.0, mix_lambda=0.01)
-  tot = np.sum(2.0**d.log2_joint(*_centres()))
+  tot = np.sum(d.mass(*_centres()))
   assert abs(tot - 1.0) < 1e-9, tot
 
 def exercise_wrap():
   d = pd.density_4d.from_counts(
     np.array([pd.cell_index(-175, -175, -175, -175)]), np.array([1]),
     sigma_bins=1.0, mix_lambda=0.01)
-  a = d.log2_joint(-165., -175., -175., -175.)
-  b = d.log2_joint(-185., -175., -175., -175.)
-  assert abs(a - b) < 1e-12, (a, b)
-  assert np.isfinite(a)
+  a = d.mass(-165., -175., -175., -175.)
+  b = d.mass(-185., -175., -175., -175.)
+  assert a > 0 and abs(a - b) < 1e-12 * a, (a, b)
 
 def exercise_interpolation():
   rng = np.random.RandomState(3)
@@ -56,10 +55,7 @@ def exercise_interpolation():
   assert abs(d.mass(180., 5., 5., 5.) - d.mass(-180., 5., 5., 5.)) < 1e-12
   e = 0.5 * (d.mass(-175., 5., 5., 5.) + d.mass(175., 5., 5., 5.))
   assert abs(d.mass(180., 5., 5., 5.) - e) < 1e-12
-  # pairing consistent with its parts
   a = [rng.uniform(-180, 180, 200) for _ in range(4)]
-  assert np.allclose(d.log2_pairing(*a), np.log2(d.mass(*a))
-    - np.log2(d.marginal1(a[0], a[1])) - np.log2(d.marginal2(a[2], a[3])))
   assert np.allclose(d.independent_mass(*a),
                      d.marginal1(a[0], a[1]) * d.marginal2(a[2], a[3]))
 
@@ -80,7 +76,7 @@ def exercise_pairing_independent():
   test = _sample(rng, 50000)
   u, c = np.unique(pd.cell_index(*train), return_counts=True)
   d = pd.density_4d.from_counts(u, c, sigma_bins=1.0, mix_lambda=0.01)
-  m = float(np.mean(d.log2_pairing(*test)))
+  m = float(np.mean(np.log2(d.mass(*test) / d.independent_mass(*test))))
   assert abs(m) < 0.1, m
   # blend keeps joint and marginals consistent
   d2 = pd.density_4d.from_counts(u[:100], c[:100], sigma_bins=1.0,
@@ -88,7 +84,7 @@ def exercise_pairing_independent():
   b = d.blend(d2, 0.7)
   assert abs(b.p4.sum() - 1) < 1e-9
   assert abs(b.p1.sum() - 1) < 1e-9 and abs(b.p2.sum() - 1) < 1e-9
-  assert np.all(np.isfinite(b.log2_pairing(*test)))
+  assert np.all(b.mass(*test) > 0) and np.all(b.independent_mass(*test) > 0)
 
 def exercise_floor():
   # remote cells hold FFT round-off without a floor: results must be finite
@@ -99,7 +95,7 @@ def exercise_floor():
       sigma_bins=0.5, mix_lambda=lam)
     assert d.p4.min() > 0 and d.p1.min() > 0 and d.p2.min() > 0
     far = (115., 135., 115., 135.)
-    assert np.isfinite(d.log2_joint(*far)) and np.isfinite(d.log2_pairing(*far))
+    assert d.mass(*far) > 0 and d.independent_mass(*far) > 0
     assert d.p4.min() >= pd.EPS * 0.5, d.p4.min()
     assert abs(d.mass(-65., -45., -65., -45.) - d.p4.max()) < 1e-15
   assert pd.EPS == 1e-15
@@ -144,6 +140,9 @@ def exercise_bad_files():
     v5 = os.path.join(tmp, "v5.json.gz")
     pd.write_reference(v5, {"format": "pp2_z_reference", "version": 5})
     _expect_sorry(pd.read_reference, v5, "version 5")
+    v6 = os.path.join(tmp, "v6.json.gz")
+    pd.write_reference(v6, {"format": "pp2_z_reference", "version": 6})
+    _expect_sorry(pd.read_reference, v6, "version 6")
     other = os.path.join(tmp, 'other.json.gz')
     pd.write_reference(other, {"format": "something", "version": 2})
     _expect_sorry(pd.read_reference, other, "format")
@@ -154,7 +153,7 @@ def exercise_bad_files():
 def exercise_roundtrip():
   bounds = dict(joint_lo=-20.0, joint_hi=-5.0, pairing_lo=-6.0,
                 pairing_hi=8.0)
-  payload = {"format": "pp2_z_reference", "version": 6, "grid_step": 10,
+  payload = {"format": "pp2_z_reference", "version": 7, "grid_step": 10,
     "sigma_bins": 1.0, "mix_lambda": 0.01, "kappa": 5.0,
     "pooled": dict(bounds, n_pairs=3, index=[0, 5], count=[1, 2]),
     "classes": {"A|B": dict(bounds, n_pairs=3, index=[0], count=[3],

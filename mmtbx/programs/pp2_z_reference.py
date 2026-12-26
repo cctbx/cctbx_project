@@ -227,10 +227,10 @@ def build_payload(pairs, complete):
                '8 calibration, 9 test',
       'calibration': 'complete deposited chains, no B or occupancy filter'}}
   pp2_z.fit_reference_constants(payload, density)
-  # a constant value cannot be normalised
+  # a constant value cannot be normalised (its SD can be a rounding error)
   for c, entry in payload['classes'].items():
     for e in [entry] + list(entry.get('ss', {}).values()):
-      if not (e['sd_joint'] > 0 and e['sd_pairing'] > 0):
+      if min(e['sd_joint'], e['sd_pairing']) < 1e-6:
         raise Sorry('Not enough density pairs to normalise class %s: %d pairs '
                     'without any spread.' % (c, e['n_pairs']))
   n_chains = sum(np.unique(pp2_z.chain_keys(calibration),

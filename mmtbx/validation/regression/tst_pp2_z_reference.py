@@ -126,8 +126,11 @@ def exercise_build(inputs, out):
   for kind in pp2_z.KINDS:
     c = checks[('calibration', kind)]
     assert (c.n_chains, c.n_pairs) == (6, 6 * 133), (c.n_chains, c.n_pairs)
-    # SD 1, or less if the few chains differ less than expected by chance
-    assert abs(c.mean) < 0.05 and 0.5 < c.sd < 1 + 1e-6, (c.mean, c.sd)
+    # SD 1, or less if the few chains differ less than expected by chance;
+    # then nothing is left for the spread between chains
+    assert abs(c.mean) < 0.05 and 0 < c.sd < 1 + 1e-6, (c.mean, c.sd)
+    s_between = payload['calibration'][kind]['s_between']
+    assert c.sd > 1 - 1e-6 or s_between < 1e-6, (c.sd, s_between)
     assert checks[('test', kind)].n_chains == 2
 
 def exercise_output_file(inputs, out):

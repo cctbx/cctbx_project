@@ -7,16 +7,16 @@ reported alongside Rama-Z. "pp2" in names stands for (phi,psi)2.
 Two scores are computed from the same class-specific 4D density of
 consecutive (phi,psi) pairs: 'pairing' (log2 p(v1,v2) - log2 p(v1) -
 log2 p(v2)), the headline value, and 'joint' (log2 joint density),
-secondary. A pair in a cell without reference support (n_class * p4 < 0.5)
-gets the class floor for 'joint'. For 'pairing' (reference version 4) the
-floor applies only when independence predicts support (n_class * p1 * p2
->= 0.5), i.e. the cell is emptier than its marginals explain; a cell that is
-rare only because its single-residue regions are rare carries no evidence
-about coupling and gets raw pairing 0 (independence). Every raw per-pair log2 value is clipped to the class [lo, hi] (0.1th /
-99.9th percentiles of the training values). Values are
-then normalised per pair class and pair secondary structure (H: both
-residues helix, S: both strand, L: otherwise; CA-based assignment as in
-Rama-Z), and averaged over the model.
+secondary. Half a pair (SOFT_COUNT) is added to the observed count n_class * p4
+and to the count n_class * p1 * p2 that independence predicts (reference
+version 7), so the values fade out where the reference has no data: 'pairing'
+is negative where a cell is emptier than its marginals explain, and near 0
+(independence) where the single-residue regions are rare themselves.
+Every raw per-pair log2 value is clipped to the class [lo, hi] (0.1th /
+99.9th percentiles of the training values). Values are then normalised per
+pair class and pair secondary structure (H: both residues helix, S: both
+strand, L: otherwise; CA-based assignment as in Rama-Z), and averaged over the
+model.
 
 Size and composition adjustment (reference version 3): the expected model
 mean is sum_c n_c * mu_c / N over chains c, mu_c = b0 + b1 ln(n_c) + b2 fH_c
@@ -60,7 +60,7 @@ from mmtbx.validation.pp2_z_pairs import extract_pairs
 REFERENCE_RELPATH = "chem_data/pp2_z/top2018_pp2_z_reference.json.gz"
 KINDS = ('joint', 'pairing')
 ANGLES = ('phi1', 'psi1', 'phi2', 'psi2')
-SUPPORT_MIN = 0.5    # expected count n_class * p4[cell] below this: no support
+SOFT_COUNT = 0.5     # added to the observed and to the expected pair count
 BOUND_PERCENTILES = (0.1, 99.9)
 NORM_KEYS = ("mean_joint", "sd_joint", "mean_pairing", "sd_pairing")
 BOUND_KEYS = ("joint_lo", "joint_hi", "pairing_lo", "pairing_hi")
@@ -233,17 +233,17 @@ def load_reference(path=None):
   return reference(pp2_z_density.read_reference(path))
 
 
-def _raw(dens, args):
-  return {'joint': dens.log2_joint(*args), 'pairing': dens.log2_pairing(*args)}
+def _raw(dens, args, n_pairs):
+  """Raw log2 values {kind: array}, not clipped; n_pairs: training pairs of
+  the class."""
+  observed = n_pairs * dens.mass(*args) + SOFT_COUNT
+  expected = n_pairs * dens.independent_mass(*args) + SOFT_COUNT
+  return {'joint': np.log2(observed / n_pairs),
+          'pairing': np.log2(observed / expected)}
 
 
-def raw_pair_values(pairs, reference, bounded=True):
-  """Per-pair raw log2 values {kind: array}. With bounded=True (runtime) a
-  pair whose cell lacks support (n_class * p4 < SUPPORT_MIN) gets the class
-  lo for 'joint'; for 'pairing' it gets lo if n_class * p1 * p2 >=
-  SUPPORT_MIN (independence predicted support: anti-coupled), else 0 (no
-  evidence either way: independence). Every value is clipped to the class
-  [lo, hi]."""
+def raw_pair_values(pairs, reference):
+  """Per-pair raw log2 values {kind: array}, clipped to the class [lo, hi]."""
   n = len(pairs['phi1'])
   out = {k: np.zeros(n) for k in KINDS}
   pc = np.asarray(pairs['pair_class'])
@@ -251,21 +251,9 @@ def raw_pair_values(pairs, reference, bounded=True):
     sel = np.flatnonzero(pc == cls)
     dens, norm = reference.class_density(cls)
     args = [np.asarray(pairs[k], dtype=np.float64)[sel] for k in ANGLES]
-    raw = _raw(dens, args)
-    if bounded:
-      n_cls = norm['n_pairs']
-      unsupported = n_cls * dens.mass(*args) < SUPPORT_MIN
-      expected = n_cls * dens.independent_mass(*args) >= SUPPORT_MIN
+    raw = _raw(dens, args, norm['n_pairs'])
     for k in KINDS:
-      v = raw[k]
-      if bounded:
-        lo, hi = float(norm[k + '_lo']), float(norm[k + '_hi'])
-        if k == 'pairing':
-          v = np.where(unsupported, np.where(expected, lo, 0.0), v)
-        else:
-          v = np.where(unsupported, lo, v)
-        v = np.clip(v, lo, hi)
-      out[k][sel] = v
+      out[k][sel] = np.clip(raw[k], norm[k + '_lo'], norm[k + '_hi'])
   return out
 
 
@@ -280,7 +268,7 @@ def pair_ss(pairs):
 
 
 def pair_scores(pairs, reference):
-  """Per-pair normalised values (bounded log2 - mean)/sd, with the constants
+  """Per-pair normalised values (clipped log2 - mean)/sd, with the constants
   of the pair's (class, SS) when the reference has them, else the class."""
   raw = raw_pair_values(pairs, reference)
   out = {k: np.zeros(len(raw[k])) for k in KINDS}
@@ -549,8 +537,8 @@ def histogram_counts(values):
 
 def fit_reference_constants(payload, pairs):
   """Fill, in place, the per-class and pooled [lo, hi] bounds (percentiles
-  BOUND_PERCENTILES of the raw unbounded log2 values of the training pairs)
-  and then the per-class mean/sd of the bounded values, using the same
+  BOUND_PERCENTILES of the raw unclipped log2 values of the training pairs)
+  and then the per-class mean/sd of the clipped values, using the same
   shrunk densities as at runtime. pairs: the training (density-split) pair
   table; every class in the payload must occur in it."""
   ref = reference(payload, check_constants=False)
@@ -560,12 +548,14 @@ def fit_reference_constants(payload, pairs):
     for k in KINDS:
       lo, hi = np.percentile(raw[k], BOUND_PERCENTILES)
       entry[k + '_lo'], entry[k + '_hi'] = float(lo), float(hi)
-  set_bounds(payload["pooled"], _raw(ref.pooled_density(), args))
+  set_bounds(payload["pooled"], _raw(ref.pooled_density(), args,
+                                    payload["pooled"]["n_pairs"]))
   for cls, entry in payload["classes"].items():
     m = pc == cls
     if not m.any():
       raise ValueError("pp2_z: class %s has no training pairs" % cls)
-    set_bounds(entry, _raw(ref.class_density(cls)[0], [a[m] for a in args]))
+    set_bounds(entry, _raw(ref.class_density(cls)[0], [a[m] for a in args],
+                           entry["n_pairs"]))
   ref._pooled_norm = None  # entries were updated in place; densities reused
   raw = raw_pair_values(pairs, ref)
   ss = pair_ss(pairs)
@@ -588,8 +578,8 @@ def fit_reference_constants(payload, pairs):
 
 
 def pairs_at_floor(pairs, reference):
-  """True for each pair whose raw pairing value is the class floor (clipped
-  or unsupported): such pairs are equally bad as far as the score can tell."""
+  """True for each pair whose raw pairing value is clipped to the class floor:
+  such pairs are equally bad as far as the score can tell."""
   raw = raw_pair_values(pairs, reference)['pairing']
   pc = np.asarray(pairs['pair_class'])
   out = np.zeros(len(raw), dtype=bool)

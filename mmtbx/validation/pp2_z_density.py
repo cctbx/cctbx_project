@@ -1,7 +1,7 @@
 """Periodic 4D (phi1,psi1,phi2,psi2) density on a 10-degree grid and
 gzipped-JSON reference I/O for (phi,psi)2-Z.
 
-Probabilities returned by log2_joint/log2_pairing are per-cell masses on the
+Probabilities (mass, independent_mass) are per-cell masses on the
 10-degree grid (the 36**4 array sums to 1), multilinearly interpolated
 between cell centres (reference version 6) so values are continuous across
 cell edges. After smoothing, the 4D array
@@ -20,7 +20,7 @@ N_BINS = 36
 N_CELLS = N_BINS ** 4
 EPS = 1e-15
 REFERENCE_FORMAT = "pp2_z_reference"
-REFERENCE_VERSION = 6
+REFERENCE_VERSION = 7
 
 
 def _bins(angle):
@@ -76,11 +76,6 @@ def _smooth(arr, sigma_bins):
   s[-1] = N_BINS // 2 + 1
   f = f * half.reshape(s)
   return np.fft.irfftn(f, s=arr.shape, axes=tuple(range(arr.ndim)))
-
-
-def _log2(p):
-  with np.errstate(divide='ignore'):
-    return np.log2(p)
 
 
 class density_4d(object):
@@ -144,14 +139,6 @@ class density_4d(object):
   def independent_mass(self, phi1, psi1, phi2, psi2):
     """Cell mass predicted by independence, p1[v1] * p2[v2]."""
     return self.marginal1(phi1, psi1) * self.marginal2(phi2, psi2)
-
-  def log2_joint(self, phi1, psi1, phi2, psi2):
-    return _log2(self.mass(phi1, psi1, phi2, psi2))
-
-  def log2_pairing(self, phi1, psi1, phi2, psi2):
-    return (self.log2_joint(phi1, psi1, phi2, psi2)
-            - _log2(self.marginal1(phi1, psi1))
-            - _log2(self.marginal2(phi2, psi2)))
 
 
 def write_reference(path, payload):
