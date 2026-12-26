@@ -5598,6 +5598,24 @@ separate key `has_ligand_in_model`, which only `phenix.polder` asks
 for: there is no fitted ligand for `phenix.pdbtools` to add, so the
 combine step would have no command to build.
 
+**On the server, the builder by itself puts only a PDB file known to
+be a ligand into the ligand slot.** Where the files are the agent's
+own, the builder reads a PDB file and keeps a protein model out of the
+`ligand` slot. On the server it cannot read the client's files, so
+there, when it fills the slot by itself (a file that the reply names
+for the slot goes another way and is not held to this), a PDB file
+goes into that slot only if it is in the category `ligand` (by its
+name; a fitted ligand is in that category too) or the client's best
+files give it as
+a ligand (the `ligand` entries of `best_files`, which the client fills
+in from the files' content; `ligand_hints_of`, by the name without
+folders). Any other PDB file is left out, which is what keeps an input
+model out of the slot (a model that has the name of a ligand, or the
+same name as a hinted file in another folder, is still taken); a CIF
+file and a ligand code from the advice are taken as before. With a fit asked for and neither
+a known ligand file nor a code, no command is built and the build step
+reports `missing: ligand`.
+
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined
 model (`ligand_fit_1.pdb`). Pose files are filtered at three levels:

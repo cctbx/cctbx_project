@@ -2963,6 +2963,34 @@ class CommandBuilder:
         filtered.append(f)
       candidates = filtered
 
+    # On the server the client's files cannot be read, so the guard
+    # above cannot run.  There a PDB file goes into the ligand slot only
+    # if it is known to be a ligand: it is in the category "ligand" (by
+    # its name; a fitted ligand is there too), or the client's best
+    # files give it as a ligand (ligand_hints_of: by the name without
+    # folders, as for the categories, which take the hint only for a
+    # file that has no other category).  Any other PDB file is left
+    # out (the input model was given to phenix.ligandfit as the ligand
+    # when a fit was asked for and no ligand file was there).
+    if (input_name == "ligand" and '.pdb' in extensions
+        and not context.files_local):
+      try:
+        from libtbx.langchain.agent.workflow_state import ligand_hints_of
+      except ImportError:
+        from agent.workflow_state import ligand_hints_of
+      known_ligands = set(
+        (context.categorized_files or {}).get("ligand") or [])
+      hinted = ligand_hints_of(context.best_files) or ()
+      filtered = []
+      for f in candidates:
+        if (f.lower().endswith('.pdb') and f not in known_ligands
+            and os.path.basename(f) not in hinted):
+          self._log(context, "BUILD: Left out of the ligand slot (not "
+              "known to be a ligand): %s" % os.path.basename(f))
+          continue
+        filtered.append(f)
+      candidates = filtered
+
     # Apply priority_patterns from input_def (prefer files matching these patterns)
     priority_patterns = input_def.get("priority_patterns", [])
     if priority_patterns and candidates:

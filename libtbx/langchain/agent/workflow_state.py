@@ -391,6 +391,33 @@ def _pdb_is_protein_model(path, max_bytes=32768):
 
 
 
+def ligand_hints_of(best_files):
+    """The names (without folders) of the files that the client's
+    best files give as ligands, as a set; None if there are no best
+    files.
+
+    The client fills these in from the files' content, which the
+    server cannot read.  Used for the categories (_categorize_files)
+    and for the ligand slot of a command (command_builder.py).
+
+    Args:
+        best_files: dict (category -> path, or list of paths) or None
+    """
+    if not best_files:
+        return None
+    hints = set()
+    for key in ("ligand", "ligand_cif", "ligand_pdb"):
+        val = best_files.get(key)
+        if val:
+            if isinstance(val, list):
+                for v in val:
+                    if v:
+                        hints.add(os.path.basename(v))
+            else:
+                hints.add(os.path.basename(val))
+    return hints
+
+
 def _categorize_files(available_files, ligand_hints=None, files_local=True):
     """
     Categorize files by type and purpose.
@@ -3013,18 +3040,7 @@ def detect_workflow_state(history, available_files, analysis=None, maximum_autom
     # (computed on the client) as an authoritative hint.
     ligand_hints = None
     if session_info:
-        best_files = session_info.get("best_files", {})
-        if best_files:
-            ligand_hints = set()
-            for key in ("ligand", "ligand_cif", "ligand_pdb"):
-                val = best_files.get(key)
-                if val:
-                    if isinstance(val, list):
-                        for v in val:
-                            if v:
-                                ligand_hints.add(os.path.basename(v))
-                    else:
-                        ligand_hints.add(os.path.basename(val))
+        ligand_hints = ligand_hints_of(session_info.get("best_files", {}))
     files = _categorize_files(available_files, ligand_hints=ligand_hints,
                               files_local=files_local)
 

@@ -20,6 +20,8 @@ reflection file is opened.
 Run with: python tests/tst_ligand_in_input_model.py
 """
 
+import contextlib
+import io
 import os
 import sys
 
@@ -296,6 +298,228 @@ def test_a_context_made_by_hand_still_combines():
   result = engine._detect_xray_step(steps, context)
   assert_equal(result.get("step"), "analyze", "in the input, no history")
   print("  PASSED")
+
+
+def _graph_nodes():
+  try:
+    from libtbx.langchain.agent import graph_nodes
+  except ImportError:
+    from agent import graph_nodes
+  return graph_nodes
+
+
+def test_a_requested_fit_holds_the_automatic_stop():
+  """A model that came with a ligand and a ligand fit the user asked
+  for: the automatic stop of the plan step waits for the fit, as it
+  does for a model with no ligand.  input_has_ligand used to count as
+  "a ligand has been fitted", so the stop was not held back.  The
+  workflow state and the plan step are the real ones (the rules
+  selection and the language model are left out of the plan step: the
+  stop alone is looked at)."""
+  graph = _graph_nodes()
+  history = [XTRIAGE, REFINE]
+  files = INPUTS + [LIGAND] + REFINED[:2]
+  for with_ligand in (False, True):
+    tag = "input_has_ligand=%s" % with_ligand
+    state_of_workflow = _state(history, files, with_ligand, WANTS_LIGANDFIT)
+    context = state_of_workflow["context"]
+    assert_true(context.get("user_wants_ligandfit"), tag)
+    assert_equal(bool(context.get("has_ligand_in_model")), with_ligand, tag)
+    assert_true(not context.get("has_ligand_fit"), tag)
+    state = {
+      "stop": False,
+      "session_info": {"plan_has_pending_stages": False,
+                       "advice_changed": False,
+                       "force_retry_program": None},
+      "metrics_trend": {
+        "should_stop": True,
+        "reason": "SUCCESS: R-free (0.220) below target",
+        "trend_summary": "R-free: 0.220 - TARGET REACHED"},
+      "workflow_state": state_of_workflow,
+      "directives": WANTS_LIGANDFIT,
+      "history": [], "debug_log": [], "events": [],
+    }
+    saved = (graph.select_action_by_rules, graph.get_planning_llm)
+    graph.select_action_by_rules = lambda *a, **k: {"program": None}
+    graph.get_planning_llm = lambda provider=None: (
+      None, "no language model in this test")
+    try:
+      with contextlib.redirect_stdout(io.StringIO()):
+        result = graph.plan(state)
+    finally:
+      graph.select_action_by_rules, graph.get_planning_llm = saved
+    assert_true(not result.get("stop", False), tag + ": no stop")
+    assert_true(not result.get("metrics_trend", {}).get("should_stop"),
+                tag + ": should_stop is cleared")
+    assert_true(any("user wants ligandfit" in str(line)
+                    for line in result.get("debug_log", [])),
+                tag + ": the log names the reason")
+
+
+def _built(advice, extra=(), with_ligand_in_input=True, hint=None,
+           files_local=False, hint_key="ligand"):
+  """(the command, the error of the build step, its log) after an
+  analysis, a refinement and a validation, with a ligand fit asked
+  for: the real workflow state, the rules-only plan step and the real
+  builder."""
+  graph = _graph_nodes()
+  history = [XTRIAGE, REFINE, MOLPROBITY]
+  files = INPUTS + list(extra) + REFINED
+  info = {"experiment_type": "xray"}
+  if with_ligand_in_input:
+    info["input_has_ligand"] = True
+  if hint:
+    info["best_files"] = {hint_key: hint}
+  state_of_workflow = workflow_state.detect_workflow_state(
+    history, files, analysis=None, directives=WANTS_LIGANDFIT,
+    session_info=info, files_local=files_local)
+  assert_in("phenix.ligandfit", state_of_workflow["valid_programs"])
+  state = dict(
+    available_files=files, history=history,
+    workflow_state=state_of_workflow, directives=WANTS_LIGANDFIT,
+    cycle_number=4, max_cycles=20, files_local=files_local,
+    use_rules_only=True, experiment_type="xray", session_info=info,
+    previous_attempts=[], bad_inject_params={}, attempt_number=0,
+    metrics_trend={}, user_advice=advice)
+  with contextlib.redirect_stdout(io.StringIO()):
+    result = graph.build(graph.plan(state))
+  return (result.get("command") or "", result.get("validation_error"),
+          "\n".join(str(line) for line in result.get("debug_log") or []))
+
+
+LEFT_OUT = "Left out of the ligand slot"
+
+
+def test_the_input_model_is_not_the_ligand_on_the_server():
+  """On the server (the client's files cannot be read) a PDB file is
+  given to phenix.ligandfit as the ligand only if it is known to be
+  one: by its name or by the client's hint.  With a fit asked for and
+  no ligand file, the input model was given as the ligand."""
+  model, refined = INPUTS[0], REFINED[0]
+  for with_ligand in (True, False):
+    tag = "input_has_ligand=%s" % with_ligand
+    # no ligand file and no code: no command, and the error names the
+    # ligand
+    command, error, log = _built("Fit the ligand.", (), with_ligand)
+    assert_equal(command, "", tag)
+    assert_in("ligand", error or "", tag)
+    assert_in(LEFT_OUT, log, tag)
+    # a PDB file that nothing says is a ligand is not one either
+    command, error, log = _built(
+      "Fit the ligand.", ["/w/ATP.pdb"], with_ligand)
+    assert_equal(command, "", tag)
+    # ... but with the client's hint it is
+    command, error, log = _built(
+      "Fit the ligand.", ["/w/ATP.pdb"], with_ligand, hint="/w/ATP.pdb")
+    assert_in("ligand=/w/ATP.pdb", command.split(), tag)
+    assert_in("model=" + refined, command.split(), tag)
+    # ... also a file whose name gives it the category of a model, so
+    # that the hint does not make it a ligand there (what the model
+    # slot gets from such a name is not looked at here)
+    named_as_model = "/w/docked_ATP.pdb"
+    hinted = workflow_state._categorize_files(
+      INPUTS + [named_as_model], files_local=False,
+      ligand_hints=set([os.path.basename(named_as_model)]))
+    assert_not_in(named_as_model, hinted.get("ligand") or [], tag)
+    command, error, log = _built(
+      "Fit the ligand.", [named_as_model], with_ligand)
+    assert_equal(command, "", tag)
+    # (by each of the three entries of the best files, as one name or
+    # as a list)
+    for key in ("ligand", "ligand_pdb", "ligand_cif"):
+      for hint in (named_as_model, [named_as_model],
+                   ["", "/elsewhere/other.pdb", named_as_model]):
+        command, error, log = _built(
+          "Fit the ligand.", [named_as_model], with_ligand,
+          hint=hint, hint_key=key)
+        assert_in("ligand=" + named_as_model, command.split(),
+                  "%s %s %r" % (tag, key, hint))
+        assert_not_in("ligand=" + model, command.split(), tag)
+    # an entry of the best files that is no ligand entry is no hint
+    command, error, log = _built(
+      "Fit the ligand.", [named_as_model], with_ligand,
+      hint=named_as_model, hint_key="model")
+    assert_equal(command, "", tag)
+    # a ligand by its name, a CIF file, and a code in the advice (which
+    # goes before a file): as before
+    for extra, advice, argument in (
+        ([LIGAND], "Fit the ligand.", "ligand=" + LIGAND),
+        (["/w/my_ligand.pdb"], "Fit the ligand.",
+         "ligand=/w/my_ligand.pdb"),
+        (["/w/ATP.cif"], "Fit the ligand.", "ligand=/w/ATP.cif"),
+        ([], "Fit the ATP ligand.", "ligand=ATP"),
+        ([LIGAND], "Fit the ATP ligand.", "ligand=ATP")):
+      command, error, log = _built(advice, extra, with_ligand)
+      assert_in(argument, command.split(), "%s %s" % (tag, argument))
+      assert_not_in("ligand=" + model, command.split(), tag)
+      assert_equal(error, None, tag)
+  # where the files are the agent's own (they can be read) the rule
+  # is not used: the check of the files' content decides, as before
+  command, error, log = _built("Fit the ligand.", (), files_local=True)
+  assert_not_in(LEFT_OUT, log)
+
+
+def test_the_rule_is_for_the_ligand_slot_on_the_server():
+  """The rule itself, where a slot is filled by the file type alone:
+  on the server the ligand slot gets the file known to be a ligand (a
+  fitted ligand is one) and not the model that was written after it;
+  the model slot, and every slot where the files can be read, get the
+  file they got before."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  model = INPUTS[0]
+  both = [FITTED, model, INPUTS[1]]
+  categories = workflow_state._categorize_files(both, files_local=False)
+  assert_in(FITTED, categories.get("ligand") or [])
+  assert_not_in(FITTED, categories.get("ligand_pdb") or [])
+  assert_not_in(model, categories.get("ligand") or [])
+  upper = ["/w/M.PDB", INPUTS[1]]
+  for files_local, slot, files, expected in (
+      (False, "ligand", both, FITTED),
+      (False, "ligand", INPUTS, None),
+      (False, "ligand", upper, None),
+      (True, "ligand", upper, "/w/M.PDB"),
+      (False, "model", INPUTS, model),
+      (False, "pdb_file", INPUTS, model),
+      # the files can be read (these are on no disk, which lets a
+      # file through): as before
+      (True, "ligand", INPUTS, model),
+      (True, "model", INPUTS, model)):
+    context = CommandContext.from_state({
+      "session_info": {"experiment_type": "xray"}, "directives": {},
+      "files_local": files_local,
+      "workflow_state": {"categorized_files": dict(
+        categories, pdb=list(categories.get("pdb") or []) + ["/w/M.PDB"])
+        if files is upper else categories}})
+    context.log = lambda line: None
+    builder = CommandBuilder()
+    builder._selection_details = {}
+    builder._user_notes = []
+    builder._available_basenames = set(os.path.basename(f) for f in files)
+    builder._available_paths = set(files)
+    found = builder._find_one_file_for_slot(
+      "phenix.no_such_program", slot, {"extensions": [".pdb"]}, files,
+      context)
+    assert_equal(found, expected, "files_local=%s %s" % (files_local, slot))
+  # the client's hint still gives a file with no other category the
+  # category of a ligand
+  for hint, in_ligands in (("/w/ATP.pdb", True), (None, False)):
+    info = {"experiment_type": "xray"}
+    if hint:
+      info["best_files"] = {"ligand_pdb": hint}
+    state = workflow_state.detect_workflow_state(
+      [XTRIAGE], INPUTS + ["/w/ATP.pdb"], analysis=None, directives={},
+      session_info=info, files_local=False)
+    ligands = state["categorized_files"].get("ligand") or []
+    assert_equal("/w/ATP.pdb" in ligands, in_ligands, repr(hint))
+  # the helper for the client's hints: the names, without folders
+  hints = workflow_state.ligand_hints_of
+  assert_equal(hints(None), None)
+  assert_equal(hints({}), None)
+  assert_equal(hints({"model": "/w/m.pdb"}), set())
+  assert_equal(hints({"ligand": "/w/a/ATP.pdb", "ligand_cif": ["/w/l.cif", ""],
+                      "ligand_pdb": None, "model": "/w/m.pdb"}),
+               set(["ATP.pdb", "l.cif"]))
+  assert_equal(hints({"ligand_pdb": ["/w/x.pdb"]}), set(["x.pdb"]))
 
 
 # =============================================================================
