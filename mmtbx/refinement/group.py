@@ -58,11 +58,15 @@ class sphere_similarity_restraints(object):
       pmin = flex.min(params)
       pmax = flex.max(params)
       if(abs(pmin+pmax)!=0. and abs(pmin-pmax)/abs(pmin+pmax)*2*100<1.e-3):
+        # A generator of its own, always started the same way: the weight
+        # (and so the refinement result) must not depend on what else has
+        # used random numbers before.
+        generator = random.Random(0)
         pmean = flex.mean(params)
         n_par = params.size()
         params = flex.double()
         for i in range(n_par):
-          params.append(pmean + 0.1 * pmean * random.choice([-1,0,1]))
+          params.append(pmean + 0.1 * pmean * generator.choice([-1,0,1]))
     return crystal.adp_iso_local_sphere_restraints_energies(
       pair_sym_table           = self.pair_sym_table,
       orthogonalization_matrix = self.orthogonalization_matrix,

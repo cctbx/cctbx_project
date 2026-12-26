@@ -10,11 +10,12 @@ from scitbx.array_family import flex
 from six.moves import cStringIO as StringIO
 from libtbx import group_args
 
-def get_inputs(d_min = 2.5, b_add = 0, b_start = 50, buffer_layer = 5):
+def get_inputs(d_min = 2.5, b_add = 0, b_start = 50, buffer_layer = 5,
+               b_sharpen = 0):
   """
   Helix with B-factors that vary along the chain (plus b_add), map calculated
   from it at resolution d_min, and the same model with all B set to one value
-  (refinement start).
+  (refinement start). b_sharpen: B-factor the map is sharpened with.
   """
   ph = ssb.secondary_structure_from_sequence(
     ssb.alpha_helix_str, "ACDEFGHIKLMNPQRSTVWYACDEFGHIKL")
@@ -34,6 +35,8 @@ def get_inputs(d_min = 2.5, b_add = 0, b_start = 50, buffer_layer = 5):
       b_answer.append(b)
   model.set_b_iso(values = b_answer)
   fc = model.get_xray_structure().structure_factors(d_min = d_min).f_calc()
+  if(b_sharpen != 0):
+    fc = fc.apply_debye_waller_factors(b_iso = -b_sharpen)
   map_data = fc.fft_map(resolution_factor = 0.25).real_map_unpadded()
   mm = map_manager.map_manager(
     map_data                   = map_data,
@@ -70,7 +73,6 @@ def exercise(d_min = 2.5):
   target stops decreasing (it used to run to the limit of 100 iterations in
   numerical noise).
   """
-  random.seed(0) # the weight of group B restraints uses random
   mmm, b_answer = get_inputs(d_min = d_min)
   log = StringIO()
   counter = count_evaluations()
@@ -284,6 +286,33 @@ def exercise_group_only():
   assert cc > 0.85, cc
   assert diff < 8, diff
 
+def exercise_group_random_state():
+  """
+  Group B refinement does not depend on the state of the random number
+  generators all code shares. It used to, in two places: the weight of its
+  restraints (B changed by up to 0.5 A**2 here), and the start if all B are
+  zero, which is so for a map sharpened so much that its overall B is below
+  zero (B changed by 10 A**2).
+  """
+  for d_min, b_sharpen in [(4., 0), (2.5, 60)]:
+    results = []
+    for seed in [0, 1]:
+      random.seed(seed)
+      flex.set_random_seed(seed)
+      mmm, b_answer = get_inputs(d_min = d_min, b_sharpen = b_sharpen)
+      o = adp.ncs_aware_refinement(
+        map_model_manager = mmm,
+        d_min             = d_min,
+        atom_radius       = 3,
+        individual        = False,
+        group_mode        = "one_per_residue",
+        log               = StringIO())
+      results.append(o.mmm.model().get_b_iso())
+    diff = flex.max(flex.abs(results[0] - results[1]))
+    print("group, map sharpened by %d, two random states: max B difference "
+      "%8.6f"%(b_sharpen, diff))
+    assert diff < 1.e-6, diff
+
 def exercise_hydrogens(d_min = 2.5):
   """
   Hydrogens ride on the atoms they are bonded to: B(H) = 1.2 * B(parent),
@@ -366,6 +395,7 @@ if(__name__ == "__main__"):
   t0 = time.time()
   exercise_hydrogens()
   exercise_group_only()
+  exercise_group_random_state()
   exercise_gradients()
   exercise_low_resolution()
   exercise_scattering_table()
