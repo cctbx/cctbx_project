@@ -491,6 +491,20 @@ programs (refine, rsr, phaser) are excluded since they intentionally repeat.
 Shared flags (e.g., `validation_done`) are excluded since the flag name doesn't
 contain the program short name.
 
+**A skipped program is done, but has not run.** `build_context` sets the
+done flag of a program on the skip list (`skip_programs`), so that the
+workflow moves on past its step, and lists each flag it set that way in
+`context["done_by_skip"]`. Where a done flag is read as evidence of what
+the program produced, `program_ran(context, flag)` is asked instead, and
+it is false for a flag set by a skip. Two things are read that way: the
+analysis is past only when xtriage (mtriage) has run or is itself
+skipped, or when a later program has really run; and phases exist only
+when autosol has really run (the step `build_from_phases`, and the two
+checks that let autobuild be offered and chosen). Before this, "skip
+autobuild" also skipped xtriage, and "skip autosol" offered autobuild
+with no phases. One rule is separate and unchanged: with a model file
+present, a skip of Phaser or autosol is taken as "the model is placed".
+
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:
 

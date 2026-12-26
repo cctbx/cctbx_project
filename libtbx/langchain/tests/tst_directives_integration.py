@@ -391,6 +391,199 @@ def test_experimental_phasing_preference():
 
 
 # =============================================================================
+# A SKIPPED PROGRAM AND THE WORKFLOW
+# =============================================================================
+
+_XRAY = {"data_mtz": ["/fake/data.mtz"], "sequence": ["/fake/seq.fa"]}
+_XRAY_SEARCH = dict(_XRAY, search_model=["/fake/search.pdb"],
+                    pdb=["/fake/search.pdb"])
+_XRAY_MODEL = dict(_XRAY, model=["/fake/model.pdb"],
+                   pdb=["/fake/model.pdb"])
+_CRYOEM = {"half_map": ["/fake/h1.ccp4", "/fake/h2.ccp4"],
+           "sequence": ["/fake/seq.fa"]}
+_CRYOEM_MODEL = {"full_map": ["/fake/map.ccp4"],
+                 "model": ["/fake/model.pdb"], "pdb": ["/fake/model.pdb"],
+                 "sequence": ["/fake/seq.fa"]}
+
+
+def _programs_with_a_done_flag():
+    from knowledge.program_registration import get_program_done_flag_map
+    return get_program_done_flag_map()
+
+
+def _offered(experiment_type, files, skip=(), directives=None, **history):
+    """The step of the workflow and the programs it offers, for a
+    history (done flags) and a skip list.  Returns the whole state too."""
+    from agent.workflow_engine import WorkflowEngine
+    info = dict.fromkeys(set(_programs_with_a_done_flag().values()), False)
+    info.update(refine_count=0, rsr_count=0)
+    info.update(history)
+    directives = dict(directives or {})
+    if skip:
+        directives["workflow_preferences"] = {"skip_programs": list(skip)}
+    state = WorkflowEngine().get_workflow_state(
+        experiment_type, dict(files), info, directives=directives)
+    return state["state"], state["valid_programs"], state
+
+
+def test_a_skipped_autosol_gives_no_phases():
+    """A skip of autosol does not say that phases exist: the workflow
+    offers what it offers without the skip, and not autobuild."""
+    for files in (_XRAY, _XRAY_SEARCH, _XRAY_MODEL):
+        step, programs, _ = _offered("xray", files, xtriage_done=True)
+        assert_not_in("phenix.autobuild", programs)
+        assert_not_in("phenix.autosol", programs)
+        skipped = _offered("xray", files, ["phenix.autosol"],
+                           xtriage_done=True)
+        assert_equal(skipped[:2], (step, programs))
+        # ... also where the text asks for autobuild by name
+        for key in ("after_program", "start_with_program"):
+            asked = {"stop_conditions": {key: "phenix.autobuild"}}
+            assert_equal(
+                _offered("xray", files, ["phenix.autosol"], asked,
+                         xtriage_done=True)[:2],
+                _offered("xray", files, (), asked, xtriage_done=True)[:2])
+    # An older rule shows where the skip gave phases before: with a
+    # model file, a skip of autosol (as of Phaser) says that the model
+    # is placed.  Pinned as it is; autobuild is not offered.
+    history = dict(xtriage_done=True, predict_done=True)
+    assert_equal(_offered("xray", _XRAY_MODEL, **history)[0],
+                 "xray_has_prediction")
+    assert_equal(
+        _offered("xray", _XRAY_MODEL, ["phenix.autosol"], **history)[:2],
+        ("xray_refined", ["phenix.refine"]))
+    # autosol that has run does give phases, skipped afterwards or not
+    for skip in ((), ["phenix.autosol"]):
+        assert_equal(
+            _offered("xray", _XRAY, skip, xtriage_done=True,
+                     autosol_done=True)[:2],
+            ("xray_has_phases", ["phenix.autobuild"]))
+
+
+def test_autobuild_is_refused_after_a_skipped_autosol():
+    """The check of the chosen program takes a skipped autosol as not
+    run: autobuild has no phases to build from."""
+    from agent.workflow_state import validate_program_choice
+    for skip in ((), ["phenix.autosol"]):
+        state = dict(_offered("xray", _XRAY, skip, xtriage_done=True)[2])
+        state["valid_programs"] = ["phenix.autobuild"]
+        accepted, why = validate_program_choice("phenix.autobuild", state)
+        assert_false(accepted, "skip=%s" % (skip,))
+        assert_in("requires a phased MTZ", why)
+    state = dict(_offered("xray", _XRAY, (), xtriage_done=True,
+                          autosol_done=True)[2])
+    assert_true(validate_program_choice("phenix.autobuild", state)[0])
+
+
+def test_a_skipped_program_does_not_skip_the_analysis():
+    """Only a skip of the analysis itself passes the analysis: with any
+    other program skipped the run still starts with xtriage (mtriage)."""
+    done_flag = _programs_with_a_done_flag()
+    assert_greater(len(done_flag), 20)
+    for experiment_type, analysis, first, cases in (
+            ("xray", "phenix.xtriage", "xray_initial",
+             (_XRAY, _XRAY_SEARCH, _XRAY_MODEL)),
+            ("cryoem", "phenix.mtriage", "cryoem_initial",
+             (_CRYOEM, _CRYOEM_MODEL))):
+        for files in cases:
+            assert_equal(_offered(experiment_type, files)[:2],
+                         (first, [analysis]))
+            for program in sorted(done_flag):
+                if program == analysis:
+                    continue
+                assert_equal(
+                    _offered(experiment_type, files, [program])[:2],
+                    (first, [analysis]), program)
+            # two skipped programs, as "no autobuild, no ligand fitting"
+            assert_equal(
+                _offered(experiment_type, files,
+                         ["phenix.autobuild", "phenix.ligandfit"])[:2],
+                (first, [analysis]))
+
+
+def test_the_flags_that_a_skip_set_are_listed():
+    """context["done_by_skip"] lists a done flag once, and only where
+    the history had not set it."""
+    def listed(skip, **history):
+        context = _offered("xray", _XRAY_MODEL, skip, **history)[2]["context"]
+        return context["done_by_skip"], context
+    assert_equal(listed(())[0], [])
+    flags, context = listed(["phenix.autosol", "phenix.autobuild"])
+    assert_equal(flags, ["autosol_done", "autobuild_done"])
+    assert_true(context["autosol_done"] and context["autobuild_done"])
+    assert_equal(listed(["phenix.autosol"], autosol_done=True)[0], [])
+    # programs that share a flag
+    shared = ["phenix.molprobity", "phenix.model_vs_data"]
+    assert_equal(listed(shared)[0], ["validation_done"])
+    assert_equal(listed(shared, validation_done=True)[0], [])
+    # Phaser: skipped, and listed; picard: the routing goes to Phaser
+    # and its flag is not set
+    assert_equal(listed(["phenix.phaser"])[0], ["phaser_done"])
+    flags, context = listed(["phenix.voyager.picard"])
+    assert_equal((flags, context["picard_done"]), ([], False))
+    # a program with no done flag
+    assert_equal(listed(["phenix.no_such_program"])[0], [])
+
+
+def test_a_skipped_step_is_passed_as_before():
+    """What a skip is for is unchanged: the workflow moves on past a
+    skipped step, as if that step had been done."""
+    # the analysis
+    for experiment_type, files, analysis, flag in (
+            ("xray", _XRAY, "phenix.xtriage", "xtriage_done"),
+            ("xray", _XRAY_SEARCH, "phenix.xtriage", "xtriage_done"),
+            ("cryoem", _CRYOEM, "phenix.mtriage", "mtriage_done"),
+            ("cryoem", _CRYOEM_MODEL, "phenix.mtriage", "mtriage_done")):
+        skipped = _offered(experiment_type, files, [analysis])[:2]
+        assert_equal(skipped,
+                     _offered(experiment_type, files, **{flag: True})[:2])
+        assert_not_in(analysis, skipped[1])
+    assert_equal(_offered("xray", _XRAY, ["phenix.xtriage"])[:2],
+                 ("xray_analyzed", ["phenix.predict_and_build"]))
+    # the building after phasing that has run
+    assert_equal(
+        _offered("xray", _XRAY, ["phenix.autobuild"], xtriage_done=True,
+                 autosol_done=True)[:2],
+        ("xray_analyzed", ["phenix.predict_and_build"]))
+    # Phaser: molecular replacement is left out
+    assert_equal(
+        _offered("xray", _XRAY_SEARCH, ["phenix.phaser"],
+                 xtriage_done=True)[:2],
+        ("xray_analyzed", ["phenix.predict_and_build"]))
+    # Two older rules, pinned as they are: with a model file, a skip of
+    # Phaser says that the model is placed, and a skipped Phaser lets
+    # autobuild be offered
+    history = dict(xtriage_done=True, predict_done=True)
+    assert_equal(_offered("xray", _XRAY_MODEL, **history)[0],
+                 "xray_has_prediction")
+    assert_equal(
+        _offered("xray", _XRAY_MODEL, ["phenix.phaser"], **history)[:2],
+        ("xray_refined", ["phenix.refine", "phenix.autobuild"]))
+    # a program that has run passes the analysis, skipped afterwards
+    # or not
+    done_flag = _programs_with_a_done_flag()
+    for experiment_type, files, first, flags in (
+            ("xray", _XRAY_MODEL, "xray_initial",
+             ("refine_done", "phaser_done", "picard_done",
+              "autobuild_done", "autosol_done", "ligandfit_done",
+              "rsr_done", "dock_done", "predict_done")),
+            ("cryoem", _CRYOEM, "cryoem_initial",
+             ("resolve_cryo_em_done", "map_sharpening_done",
+              "map_symmetry_done", "dock_done", "rsr_done",
+              "map_to_model_done", "autobuild_done", "refine_done",
+              "predict_done"))):
+        assert_equal(_offered(experiment_type, files)[0], first)
+        for flag in flags:
+            program = [p for p in sorted(done_flag)
+                       if done_flag[p] == flag][0]
+            for skip in ((), [program]):
+                assert_true(
+                    _offered(experiment_type, files, skip,
+                             **{flag: True})[0] != first,
+                    "%s, skip=%s" % (flag, skip))
+
+
+# =============================================================================
 # TEST RUNNER
 # =============================================================================
 
