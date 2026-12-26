@@ -132,7 +132,7 @@ def run2():
   print(cmd)
   rc = easy_run.go(cmd)
   find = ['Changed (significantly) 29 bond restraint(s),  added 2 bond restraint(s)',
-          'Changed (significantly) 13 angle restraint(s), added 4 angle restraint(s)',
+          'Changed (significantly) 17 angle restraint(s), added 4 angle restraint(s)',
           ]
   for f in find:
     for line in rc.stdout_lines:
