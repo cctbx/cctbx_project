@@ -1267,7 +1267,8 @@ class CommandBuilder:
     # A locked file that is gone: no command is built with it, or
     # with a data file it would have replaced, however the files of
     # this command were chosen (_locked_file_is_gone).
-    if self._locked_file_is_gone(program, files, context):
+    if self._locked_file_is_gone(program, files, context,
+                                 available_files):
       self._log(context,
           "BUILD: the locked R-free flag file %s is not found; no "
           "%s command is built" % (str(context.rfree_mtz), program))
@@ -3537,7 +3538,8 @@ class CommandBuilder:
                " that replaced the one selected" if replaced else ""))
         del strategy[old]
 
-  def _locked_file_is_gone(self, program, files, context):
+  def _locked_file_is_gone(self, program, files, context,
+                           session_files=None):
     """True if this command would get the session's locked R-free flag
     file and that file is found to be gone.
 
@@ -3546,9 +3548,15 @@ class CommandBuilder:
     the programs with keep_locked_rfree_data, in place of a data file
     that was named.  Whether it is there can be looked at only where
     the files are the agent's own (context.files_local) and the names
-    are of this disk: another file of the command is found on disk
-    and the locked one is not.  On the server, and for names that are
-    on no disk, the locked file is taken to be there.
+    are of this disk: another file of the command, or else a file of
+    the session, is found on disk and the locked one is not.  (The
+    locked file can be the command's only file: it takes the place of
+    the one data file of the session, as for phenix.xtriage with no
+    sequence.  The session's files, session_files: the available
+    files build() was given, then show that the names are of this
+    disk.)  On the server, and where no other file of the command
+    and no file of the session is found on this disk, the locked file
+    is taken to be there.
 
     With another data file the test set of the session would not be
     kept, and the path of a file that is not there would fail the
@@ -3586,7 +3594,12 @@ class CommandBuilder:
     if not has_lock and not (
         replaced and self._keeps_locked_rfree_data(program)):
       return False
-    return any(os.path.exists(f) for f in others)
+    if any(os.path.exists(f) for f in others):
+      return True
+    if not isinstance(session_files, (list, tuple)):
+      return False
+    return any(isinstance(f, str) and os.path.exists(f)
+               for f in session_files)
 
   def _keeps_locked_rfree_data(self, program):
     """True if a data file named for the program gives way to the

@@ -6158,10 +6158,14 @@ generate decision consistent with the locked R-free MTZ:
   name stays, and the user is told that the named data file is not
   used.  A locked file that is gone is not put in
   (`_locked_file_is_gone`): where the files are the agent's own,
-  another file of the command is on disk and the locked file is not,
+  another file of the command, or else a file of the session, is on
+  disk and the locked file is not (the locked file can be the
+  command's only file, where it takes the place of the one data file
+  of the session: `phenix.xtriage` with no sequence),
   no command is built and the reason names the locked file (on the
-  server, and for names that are on no disk, the locked file is taken
-  to be there, as before).  This holds however the files were chosen:
+  server, and where no other file of the command and no file of the
+  session is found on this disk, the locked file is taken to be
+  there, as before).  This holds however the files were chosen:
   for a data file that was named, and where the builder puts the
   locked file in a data slot by itself (the rules-only path; the
   fallback after three failed builds, which then stops with the reason

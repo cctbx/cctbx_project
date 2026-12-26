@@ -1228,6 +1228,149 @@ def test_the_fallback_does_not_put_a_gone_locked_file_back():
   print("  PASSED")
 
 
+def test_a_gone_locked_file_that_is_the_only_file_of_the_command():
+  """The locked file can be the only file of a command: it takes the
+  place of the one data file of the session (phenix.xtriage with no
+  sequence).  No other file of the command is then there to show
+  that the names are of this disk; the session's own files show it.
+  No command is built, and the reason names the locked file."""
+  print("Test: a_gone_locked_file_that_is_the_only_file_of_the_command")
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  XTRIAGE = "phenix.xtriage"
+  try:
+    data = os.path.join(folder, "data.mtz")
+    with open(data, "wb") as handle:
+      handle.write(b"MTZ ")
+    lock = os.path.join(folder, "deleted.mtz")
+    reason = ["the locked R-free flag file %s (not found: put it back to "
+              "keep the test set of this session)" % lock]
+
+    def words(command):
+      return [w.split("=")[-1] for w in (command or "").split()]
+
+    # the session has its data file alone, or files that are of no
+    # use to the command (a model): the locked file is the command's
+    # only file
+    model = os.path.join(folder, "PHASER.1.pdb")
+    with open(model, "w", encoding="utf-8") as handle:
+      handle.write(ATOM)
+    gone = os.path.join(folder, "none", "other.pdb")
+    # (... or the session's data file is gone too and a model alone
+    # is on disk: any file of the session shows the disk)
+    gone_data = os.path.join(folder, "none", "missing_data.mtz")
+    for files in ([data], [data, model], [model, data], [gone, data],
+                  [data, gone], [gone_data, model]):
+      command, logs, notes, builder = _built(
+        XTRIAGE, files, None, lock=lock, files_local=True)
+      assert_true(command is None, "%r: %r" % (files, command))
+      assert_equal(builder._last_missing_slots, reason)
+      assert_true(any("the locked R-free flag file %s is not found"
+                      % lock in line for line in logs), logs)
+      # on the server the names cannot be looked at: as before
+      command, logs, notes, builder = _built(
+        XTRIAGE, files, None, lock=lock, files_local=False)
+      assert_in(lock, words(command))
+    # the controls.  The locked file is there: it is the data file
+    with open(lock, "wb") as handle:
+      handle.write(b"MTZ ")
+    try:
+      command, logs, notes, builder = _built(
+        XTRIAGE, [data, lock], None, lock=lock, files_local=True)
+      assert_in(lock, words(command))
+    finally:
+      os.remove(lock)
+    # no lock: the data file of the session
+    command, logs, notes, builder = _built(
+      XTRIAGE, [data], None, lock=None, files_local=True)
+    assert_in(data, words(command))
+    # no file of the session is on disk: nothing is known, as before
+    nowhere = os.path.join(folder, "none", "data.mtz")
+    command, logs, notes, builder = _built(
+      XTRIAGE, [nowhere], None, lock=lock, files_local=True,
+      categories_by_name=True)
+    assert_in(lock, words(command))
+    # a program that reads no data file is not held up by the session's
+    # files being there
+    command, logs, notes, builder = _built(
+      "phenix.molprobity", [data, model], None, lock=lock,
+      files_local=True)
+    assert_true(command and lock not in command, command)
+    # the guard itself, where a named data file gives way to the
+    # locked one (the lock is not among the chosen files) and only
+    # a file of the session shows the disk
+    from agent.command_builder import CommandBuilder, CommandContext
+    context = CommandContext.from_state({
+      "session_info": {"experiment_type": "xray", "rfree_mtz": lock},
+      "directives": {}, "workflow_state": {}, "files_local": True})
+    chosen = {"data_mtz": os.path.join(folder, "none", "other.mtz")}
+    gone_too = os.path.join(folder, "none", "other.pdb")
+    is_gone = CommandBuilder()._locked_file_is_gone
+    for program, session, expected in (
+        ("phenix.autobuild", [model], True),
+        ("phenix.refine", [gone_too, model], True),
+        ("phenix.autobuild", [gone_too], False),
+        ("phenix.autobuild", [], False),
+        ("phenix.autobuild", None, False),
+        # a program that keeps the data it was given
+        ("phenix.xtriage", [model], False)):
+      assert_equal(is_gone(program, chosen, context, session), expected,
+                   "%s %r" % (program, session))
+  finally:
+    shutil.rmtree(folder)
+  print("  PASSED")
+
+
+def test_the_fallback_gives_no_command_of_a_gone_locked_file_alone():
+  """The same through the graph's fallback, which lets the builder
+  choose the files after three failed builds: no phenix.xtriage
+  command with the file that is gone; the run stops and the reason
+  names the file."""
+  print("Test: the_fallback_gives_no_command_of_a_gone_locked_file_alone")
+  from agent import graph_nodes
+  from agent.workflow_state import detect_workflow_state
+  XTRIAGE = "phenix.xtriage"
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+
+  def run(files, lock, local=True):
+    session = dict(experiment_type="xray", rfree_mtz=lock)
+    workflow = detect_workflow_state(
+      [], files, analysis=None, directives={}, session_info=session,
+      files_local=local)
+    assert_in(XTRIAGE, workflow["valid_programs"])
+    state = dict(
+      available_files=files, session_info=session, workflow_state=workflow,
+      history=[], directives={}, cycle_number=3, attempt_number=3,
+      files_local=local, previous_attempts=[], bad_inject_params={},
+      validation_error="earlier build failed")
+    return graph_nodes.output_node(graph_nodes.fallback(state))
+
+  try:
+    data = os.path.join(folder, "data.mtz")
+    with open(data, "wb") as handle:
+      handle.write(b"MTZ ")
+    lock = os.path.join(folder, "deleted.mtz")
+    final = run([data], lock)
+    command = final.get("command") or ""
+    assert_true(lock not in command, command)
+    assert_true(not command.startswith(XTRIAGE + " "), command)
+    assert_equal(final.get("stop"), True)
+    assert_in("the locked R-free flag file %s (not found" % lock,
+              final.get("abort_message") or "")
+    # the controls: the locked file is there; and on the server
+    with open(lock, "wb") as handle:
+      handle.write(b"MTZ ")
+    try:
+      final = run([data, lock], lock)
+      assert_equal((final.get("command") or "").split(), [XTRIAGE, lock])
+    finally:
+      os.remove(lock)
+    final = run([data], lock, local=False)
+    assert_equal((final.get("command") or "").split(), [XTRIAGE, lock])
+  finally:
+    shutil.rmtree(folder)
+  print("  PASSED")
+
+
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""
   run_tests_with_fail_fast()
