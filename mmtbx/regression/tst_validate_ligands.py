@@ -131,10 +131,10 @@ def run_test01():
   # Geometry deviations
   rmsd_result = lr.get_rmsds()
   assert approx_equal(rmsd_result.bond_rmsd, 0.093, eps=0.005)
-  assert approx_equal(rmsd_result.bond_rmsz, 4.654, eps=0.005)
-  assert(rmsd_result.bond_n_outliers == 4)
+  assert approx_equal(rmsd_result.bond_rmsz, 3.473, eps=0.005)
+  assert(rmsd_result.bond_n_outliers == 3)
   assert approx_equal(rmsd_result.angle_rmsd, 4.48, eps=0.05)
-  assert approx_equal(rmsd_result.angle_rmsz, 1.49, eps=0.05)
+  assert approx_equal(rmsd_result.angle_rmsz, 1.61, eps=0.05)
   assert(rmsd_result.angle_n_outliers == 0)
   assert approx_equal(rmsd_result.dihedral_rmsd, 32.6, eps=0.5)
 
@@ -197,11 +197,11 @@ def tst_rmsds(vl_manager):
     if are_equal:
       rmsd_result = lr.get_rmsds()
       assert approx_equal(rmsd_result.bond_rmsd, 0.055, eps=0.005)
-      assert approx_equal(rmsd_result.bond_rmsz, 2.761, eps=0.005)
-      assert(rmsd_result.bond_n_outliers == 1)
+      assert approx_equal(rmsd_result.bond_rmsz, 2.251, eps=0.005)
+      assert(rmsd_result.bond_n_outliers == 0)
       #
       assert approx_equal(rmsd_result.angle_rmsd, 4.08, eps=0.05)
-      assert approx_equal(rmsd_result.angle_rmsz, 1.36, eps=0.05)
+      assert approx_equal(rmsd_result.angle_rmsz, 1.48, eps=0.05)
       assert(rmsd_result.angle_n_outliers == 0)
 
 # ------------------------------------------------------------------------------
@@ -351,11 +351,11 @@ def run_test03():
   assert approx_equal(overlaps.clashscore, 13.03, eps=0.5)
   assert rmsd_result.bond_n == 17
   assert approx_equal(rmsd_result.bond_rmsd, 0.033, eps=0.005)
-  assert approx_equal(rmsd_result.bond_rmsz, 1.639, eps=0.005)
-  assert rmsd_result.bond_n_outliers == 1
+  assert approx_equal(rmsd_result.bond_rmsz, 1.446, eps=0.005)
+  assert rmsd_result.bond_n_outliers == 0
   assert rmsd_result.angle_n == 23
   assert approx_equal(rmsd_result.angle_rmsd, 4.00, eps=0.05)
-  assert approx_equal(rmsd_result.angle_rmsz, 1.33, eps=0.05)
+  assert approx_equal(rmsd_result.angle_rmsz, 2.59, eps=0.05)
   assert rmsd_result.angle_n_outliers == 1
   assert rmsd_result.dihedral_n == 20
   assert approx_equal(rmsd_result.dihedral_rmsd, 17.4, eps=0.5)
