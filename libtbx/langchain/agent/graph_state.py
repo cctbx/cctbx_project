@@ -116,7 +116,6 @@ class AgentState(TypedDict):
 
     # === TRANSIENT WITHIN-CYCLE KEYS ===
     # These are written and read within a single cycle; they don't need round-tripping.
-    _prev_valid_programs: List[str]  # Loop detection: valid_programs from previous PERCEIVE
     prerequisite_for: Optional[str]  # When set, this cycle is a prerequisite run for the named program
     # True once the "LLM unavailable" notice is in events, so that a second
     # failed plan of the same invoke adds no second notice
