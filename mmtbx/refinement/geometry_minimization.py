@@ -419,9 +419,9 @@ def geometry_violations(geometry_restraints_manager, sites_cart,
   The bonds are the covalent ones and those to a coordinated metal. A
   covalent bond is judged in sigmas. A bond to a metal is judged in A and
   only when too short: its ideal length and sigma depend on the metal site
-  and are not reliable to a few sigmas (Zn-N(His) of 2.0 A is fine with an
-  ideal of 2.3 A), while a collapsed one (1nlt: Zn-S(Cys) of 1.4 A) puts
-  the ligand atoms into bonding distance of each other.
+  and are not reliable to a few sigmas, while a collapsed one (1nlt:
+  Zn-S(Cys) of 1.4 A) puts the ligand atoms into bonding distance of each
+  other.
 
   Parameters
   ----------

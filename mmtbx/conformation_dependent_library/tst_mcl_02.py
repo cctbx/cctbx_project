@@ -64,6 +64,136 @@ HETATM   53 ZN    ZN L1002     340.121 322.858 263.346  1.00 15.24          Zn
 END
 '''
 
+# Zn A 401 of 7UHO with its three His
+pdb_string_7uho = '''
+CRYST1  105.853  105.853   99.100  90.00  90.00 120.00 P 64 2 2
+ATOM    614  N   HIS A 116     -42.218  -8.138  14.696  1.00  7.04           N
+ATOM    615  CA  HIS A 116     -42.358  -6.745  14.301  1.00  7.55           C
+ATOM    616  C   HIS A 116     -41.820  -6.584  12.887  1.00  8.60           C
+ATOM    617  O   HIS A 116     -40.967  -7.354  12.439  1.00  6.65           O
+ATOM    618  CB  HIS A 116     -41.646  -5.793  15.270  1.00  6.35           C
+ATOM    619  CG  HIS A 116     -40.161  -5.969  15.325  1.00  7.01           C
+ATOM    620  ND1 HIS A 116     -39.557  -6.977  16.044  1.00  9.69           N
+ATOM    621  CD2 HIS A 116     -39.158  -5.252  14.765  1.00 11.88           C
+ATOM    622  CE1 HIS A 116     -38.245  -6.878  15.920  1.00 10.26           C
+ATOM    623  NE2 HIS A 116     -37.977  -5.841  15.147  1.00 17.59           N
+ATOM    629  N   HIS A 118     -39.674  -5.106  10.854  1.00  9.38           N
+ATOM    630  CA  HIS A 118     -38.388  -4.488  10.574  1.00  9.90           C
+ATOM    631  C   HIS A 118     -37.653  -5.292   9.509  1.00 12.85           C
+ATOM    632  O   HIS A 118     -37.996  -6.441   9.219  1.00 11.81           O
+ATOM    633  CB  HIS A 118     -37.538  -4.373  11.845  1.00 10.53           C
+ATOM    634  CG  HIS A 118     -37.665  -3.049  12.534  1.00 11.20           C
+ATOM    635  ND1 HIS A 118     -37.298  -2.854  13.848  1.00 12.38           N
+ATOM    636  CD2 HIS A 118     -38.119  -1.854  12.090  1.00 11.64           C
+ATOM    637  CE1 HIS A 118     -37.520  -1.596  14.184  1.00  8.95           C
+ATOM    638  NE2 HIS A 118     -38.019  -0.967  13.134  1.00 10.72           N
+ATOM   1162  N   HIS A 192     -40.298  -1.794  21.025  1.00 10.33           N
+ATOM   1163  CA  HIS A 192     -39.373  -1.745  19.897  1.00 13.32           C
+ATOM   1164  C   HIS A 192     -40.055  -1.155  18.669  1.00 14.86           C
+ATOM   1165  O   HIS A 192     -39.529  -0.240  18.024  1.00 13.30           O
+ATOM   1166  CB  HIS A 192     -38.843  -3.150  19.603  1.00 11.78           C
+ATOM   1167  CG  HIS A 192     -37.615  -3.169  18.747  1.00 13.70           C
+ATOM   1168  ND1 HIS A 192     -36.364  -2.856  19.232  1.00 16.94           N
+ATOM   1169  CD2 HIS A 192     -37.446  -3.473  17.438  1.00 14.30           C
+ATOM   1170  CE1 HIS A 192     -35.477  -2.962  18.258  1.00 17.79           C
+ATOM   1171  NE2 HIS A 192     -36.108  -3.335  17.159  1.00 19.67           N
+HETATM 1987 ZN    ZN A 401     -36.179  -4.406  15.125  0.49 18.61          ZN
+END
+'''
+
+# the same with a Zn placed 2.6 A from Zn A 401, on the side away from the His
+pdb_string_7uho_zn_pair = pdb_string_7uho.replace('END\n',
+  'HETATM 1988 ZN    ZN A 501     -33.853  -5.377  14.488  1.00 20.00'
+  '          ZN\nEND\n')
+
+def metal_bonds(pdb_str):
+  """Return the metal coordination bonds of a model.
+
+  Parameters
+  ----------
+  pdb_str : str
+    Model in PDB format.
+
+  Returns
+  -------
+  list of (str, float, float)
+    For each bond: the residue name of the atom bonded to the Zn, the
+    ideal distance (A) and the weight.
+  """
+  import iotbx.pdb
+  import mmtbx.model
+  from cctbx.geometry_restraints import linking_class
+  from libtbx.utils import null_out
+  origin_id = linking_class.linking_class().get_origin_id('metal coordination')
+  pdb_inp = iotbx.pdb.input(lines=pdb_str.split("\n"), source_info=None)
+  model = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  grm = model.get_restraints_manager().geometry
+  bond_proxies = grm.pair_proxies(sites_cart=atoms.extract_xyz()).bond_proxies
+  bonds = []
+  for p in bond_proxies.simple:
+    if p.origin_id == origin_id:
+      i_seq, j_seq = p.i_seqs
+      if atoms[i_seq].name.strip() == 'ZN':
+        i_seq = j_seq
+      bonds.append((atoms[i_seq].parent().resname, p.distance_ideal, p.weight))
+  for p in bond_proxies.asu:
+    assert p.origin_id != origin_id
+  return bonds
+
+def exercise_second_zn():
+  """
+  A Zn placed 2.6 A from Zn A 401 of 7UHO, on the side away from its three
+  His, is no ligand of it: the site keeps its three Zn-N(His) bonds, and
+  there is no Zn-Zn bond.
+  """
+  resnames = [resname for resname, ideal, weight in
+              metal_bonds(pdb_string_7uho_zn_pair)]
+  assert resnames == ['HIS'] * 3, resnames
+
+def exercise_other_ligands():
+  """
+  Ligand atoms of other residues: an NE2 of Gln gets the Zn-N value for
+  other residues, 2.03 +- 0.25 A; an SG of element Se, for which
+  bondlength_defaults has no Zn value, gets 2.30 +- 0.03 A.
+  """
+  import iotbx.pdb
+  from libtbx.test_utils import approx_equal
+  from mmtbx.conformation_dependent_library import metal_coordination_library
+  pdb_str = """\
+HETATM    1 ZN    ZN A 401     -36.179  -4.406  15.125  1.00 20.00          ZN
+ATOM      2  NE2 GLN A 101     -36.179  -6.806  15.125  1.00 20.00           N
+HETATM    3 SG   XSG A 601     -36.179  -4.406  17.525  1.00 20.00          SE
+"""
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
+  hierarchy = pdb_inp.construct_hierarchy()
+  atoms = hierarchy.atoms()
+  bonds = metal_coordination_library._default_bonds(
+    {'metal': atoms[0], 'others': [atoms[1], atoms[2]]})
+  assert len(bonds) == 2, bonds
+  for p, (distance_ideal, sigma) in zip(bonds, [(2.03, 0.25), (2.3, 0.03)]):
+    assert approx_equal(p.distance_ideal, distance_ideal)
+    assert approx_equal(p.weight, 1/sigma**2)
+
+def exercise_incomplete_sites():
+  """
+  Zn sites with fewer than four Cys/His ligands (Zn L1000 and L1001 of the
+  Zn3 cluster above, three Cys each; Zn A 401 of 7UHO, three His): each
+  Zn-ligand bond gets the value of its ligand, Zn-S(Cys) 2.31 +- 0.10 and
+  Zn-N(His) 2.03 +- 0.05, not 2.30 +- 0.03 for all (#1301). Zn L1002, with
+  five SG within 3 A, matches no entry and gets no bonds.
+  """
+  from libtbx.test_utils import approx_equal
+  expected = {'CYS': (2.31, 0.10), 'HIS': (2.03, 0.05)}
+  for pdb_str, n_bonds in [(pdb_string, 6), (pdb_string_7uho, 3)]:
+    bonds = metal_bonds(pdb_str)
+    assert len(bonds) == n_bonds, bonds
+    for resname, distance_ideal, weight in bonds:
+      ideal, sigma = expected[resname]
+      assert approx_equal(distance_ideal, ideal), resname
+      assert approx_equal(weight, 1/sigma**2), resname
+
 def main():
   with open('tst_mcl_02.pdb', 'w') as f:
     f.write(pdb_string)
@@ -76,4 +206,7 @@ def main():
 if __name__ == '__main__':
   rc = main()
   assert not rc
+  exercise_second_zn()
+  exercise_other_ligands()
+  exercise_incomplete_sites()
   print('OK')
