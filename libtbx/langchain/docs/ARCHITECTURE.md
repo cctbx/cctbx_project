@@ -8707,7 +8707,14 @@ last, is of one of these closed forms (`_REFUSAL`):
   "refine without fitting the ligand".
 
 The fit is said plainly: a fitting word, "the", "a", "an", "any" or
-none of them, and a ligand word; or the fit named.  Other things that
+none of them, and a ligand word, also the plural of a noun ("do not
+fit any ligands", "the inhibitors"; a request does not know the
+plural: "fit the ligands" is none, as before); or the fit named
+("ligand fitting", "ligandfit"), or the program by exactly its name
+("do not run phenix.ligandfit"; "phenix.ligand-fit" and
+"phenix.ligandfitting" are no program).  Until 2026-12-26 the
+program's whole name and the plural nouns ("the ligands") were no
+refusal.  Other things that
 are not to be done may stand before it, of a closed list too: steps of
 a structure determination (`_A_STEP`: refinement, autobuilding, model
 building, molecular replacement, phasing, validation, the waters and
@@ -8726,7 +8733,20 @@ may begin with "please", "then" and the like, marks that are no words
 the name of the ligand's file may follow the fit ("do not fit
 ATP.pdb": the readers of the
 advice replace the name by a stand-in before the text is read, and
-only what they put for a name counts).  A sentence that follows a
+only what they put for a name counts; the name may be in quotes or
+brackets or begin with the letter of a drive (one of a to z), of
+which the readers
+leave the opening mark before the stand-in: 'do not fit "ATP.pdb"'
+was no refusal until 2026-12-26, and the fit was run with that
+file).  After the fit, or after the name of the file and the mark
+that closes its quote, where the fit is not to be made may be said,
+if that is the density, the map or the model of the session and
+nothing else ("do not fit ATP.pdb into the density", "do not run
+phenix.ligandfit on this model", "do not fit any ligands in the
+model": `_WHERE`; "in chain B", "in the protein", "into the pocket", "into that
+density", "with this model" and one map of several, "into the omit
+map", narrow the refusal and are none).
+A sentence that follows a
 colon is no plain refusal (it may depend on what stands before the
 colon: "if the density is poor: do not fit the ligand", also with a
 blank line or the mark of a list after the colon), nor is one with a

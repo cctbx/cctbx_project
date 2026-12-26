@@ -252,6 +252,11 @@ _SENTENCE_END = re.compile(
 _LIGAND_NOUN = (
     r"(?:ligand|atp|adp|nad|fad|heme|cofactor|inhibitor|substrate|drug|"
     r"small.?molecule)")
+# ... and in a plain refusal (_REFUSAL) also several of them: "do
+# not fit any ligands"
+_LIGAND_NOUNS = (
+    r"(?:(?:ligand|cofactor|inhibitor|substrate|drug|small.?molecule)s?|"
+    r"atp|adp|nad|fad|heme)")
 # what a ligand word is followed by when it is not the ligand itself
 # that is meant: one of these nouns ("add ligand restraints", "place
 # waters in the ligand pockets", "the ligand-binding site"), "-bound"
@@ -277,7 +282,8 @@ _FIT_REQUEST = re.compile(
     r"adding|dock|docks|docking)"
     r"(?: [\w'\u2019][\w\-'\u2019]*){0,3}? " + _LIGAND_NOUN + r"\b"
     + _NOT_THE_LIGAND +
-    # the fit named: "ligand fitting", "ligand-fit", "ligandfit"
+    # the fit named: "ligand fitting", "ligand-fit", "ligandfit",
+    # also as the program ("phenix.ligandfit")
     r"|(?P<named>\bligand[ \-]?fit(?:ting)?\b)",
     re.IGNORECASE)
 # A sentence asks if nothing declines its first request (_asks):
@@ -351,8 +357,12 @@ _ORDER_OPENER = re.compile(
 #   refine | rebuild | validate | continue | proceed | finish | stop
 #       [the model]  without  the fit
 # The fit is said plainly: a fitting word, "the", "a", "an" or "any"
-# or none of them, a ligand word ("fit the ligand", "fitting ATP");
-# or the fit named ("ligand fitting", "ligandfit").  After "skip"
+# or none of them, a ligand word ("fit the ligand", "fitting ATP",
+# with the plural of the nouns too: "fit any ligands", "the
+# inhibitors");
+# or the fit named ("ligand fitting", "ligandfit"), or the program
+# by exactly its name ("phenix.ligandfit": no other way of writing
+# the fit is a program's name after "phenix.").  After "skip"
 # and its like and after "without" the fitting word ends in -ing:
 # "skip refinement and fit the ligand" asks.  What else is not to
 # be done is of a closed list too: the steps of a structure
@@ -370,7 +380,25 @@ _ORDER_OPENER = re.compile(
 # follow, and before them the stand-in of the name of the ligand's
 # file (_file_stand_in): the readers of the advice replace the
 # names of files before they call this module, and "do not fit
-# ATP.pdb" comes here as "do not fit atp x.pdb".
+# ATP.pdb" comes here as "do not fit atp x.pdb".  The stand-in may
+# have before it what the readers leave of a quote, a bracket or
+# the letter of a drive ('do not fit "ATP.pdb"' comes here as 'do
+# not fit atp "x.pdb"'; "C:x.pdb").  The letter is one of a to z
+# of the text in small letters, as this module reads it, and no
+# other character: where case is ignored a regular expression takes
+# more for [a-z] (the long s, the dotless i).
+# After the fit, or after the stand-in and the mark that closes its
+# quote or bracket, one thing more may be said: where the fit is not
+# to be made, if that is the density, the map or the model of the
+# session (_WHERE: "do not fit ATP.pdb into the density", "do not
+# run phenix.ligandfit on this model", "do not fit any ligands in
+# the model").  That narrows nothing: there is no other density or
+# model to fit the ligand to.  Every other place does ("in chain
+# B", "into the pocket", "into that density", "with this model"),
+# so does "in the protein", which may be one part of the model, and
+# so does one map of several ("into the omit map", "into the
+# difference density": a choice of map, with which the fit may still
+# be made).
 # Everything else is no plain refusal, whatever it means: a word
 # before ("today, do not fit the ligand", "in chain B, ...", "if the
 # density is poor, ..."), a word after ("... yet", "... or ADP",
@@ -387,8 +415,8 @@ _ORDER_OPENER = re.compile(
 _FIT_VERB = r"(?:fit|place|add|dock)"
 _FIT_ING = r"(?:fitting|placing|adding|docking)"
 _THE = r"(?:(?:the|a|an|any) )?"
-_FIT_OBJECT = r" " + _THE + _LIGAND_NOUN + r"(?: ligands?)?"
-_FIT_NAMED = _THE + r"ligand[ \-]?fit(?:ting)?"
+_FIT_OBJECT = r" " + _THE + _LIGAND_NOUNS + r"(?: ligands?)?"
+_FIT_NAMED = _THE + r"(?:phenix\.ligandfit|ligand[ \-]?fit(?:ting)?)"
 _FIT_DONE = (r"(?:" + _FIT_ING + _FIT_OBJECT + r"|" + _FIT_NAMED + r")")
 _FIT_SAID = (r"(?:" + _FIT_VERB + _FIT_OBJECT + r"|" + _FIT_DONE + r")")
 _A_STEP = _THE + (
@@ -422,7 +450,11 @@ _REFUSAL = re.compile(
     r" without " + _FIT_DONE
     + r")(?P<after>.*)\Z",
     re.DOTALL)
-_AFTER_THE_FIT = r"\W*\Z"
+_WHERE = (
+    r"(?: (?:in|into|to|on|for) (?:(?:the|this|my|our) )?"
+    r"(?:(?:electron )?density(?: map)?|map"
+    r"|model|structure))?")
+_AFTER_THE_FIT = _WHERE + r"\W*\Z"
 _A_WORD = re.compile(r"\w")
 _STAND_IN = []
 
@@ -431,7 +463,10 @@ def _file_stand_in():
     """The pattern of what may follow the fit in a plain refusal:
     nothing, or the stand-in that raw_advice_scanner puts for the
     name of a file (x and an extension of its list, as
-    raw_advice_scanner._stand_in makes it)."""
+    raw_advice_scanner._stand_in makes it), with one opening quote
+    or bracket or the letter of a drive before it, or none, and one
+    closing quote or bracket after it, or none; then where the fit
+    is not to be made (_WHERE), or nothing."""
     if not _STAND_IN:
         pattern = _AFTER_THE_FIT
         try:
@@ -444,9 +479,11 @@ def _file_stand_in():
                 re.escape(e) for e in s._FILE_EXTENSIONS
                 if e not in s._PACKED_EXTENSIONS)
             pattern = (
-                r"(?: " + re.escape(s.FILE_NAME_STAND_IN)
+                u"(?: (?:[\"'`(\\[\u201c\u2018]|(?-i:[a-z]):)?"
+                + re.escape(s.FILE_NAME_STAND_IN)
                 + r"\.(?:(?:" + plain + r")\.(?:" + packed + r")|"
-                + plain + r"|" + packed + r"))?" + _AFTER_THE_FIT)
+                + plain + r"|" + packed + r")"
+                + u"[\"'`)\\]\u201d\u2019]?)?" + _AFTER_THE_FIT)
         except Exception:
             pass
         _STAND_IN.append(re.compile(pattern, re.IGNORECASE))
@@ -507,11 +544,15 @@ def ligand_fit_in_advice(advice):
     asks).
 
     DECLINED: no sentence asks, a sentence plainly refuses the fit
-    ("do not fit the ligand", "skip ligand fitting":
-    _plainly_refuses), and every sentence with a request in it does.
+    ("do not fit the ligand", "skip ligand fitting", "do not fit any
+    ligands": _plainly_refuses), and every sentence with a request
+    in it does.  (A refusal also knows the plural of the nouns,
+    "ligands", "inhibitors"; a request does not: "fit the ligands"
+    is none, as before.)
 
-    None: no request ("refine with ADP restraints", "the ligand is
-    in limonene.pdb"), or a request that is neither asked for nor
+    None: neither a request nor a plain refusal ("refine with ADP
+    restraints", "the ligand is in limonene.pdb"), or a request that
+    is neither asked for nor
     plainly refused ("refine without NCS and fit the ligand",
     "ligand fitting is not needed", "do not fit the ligand yet", "do
     not add hydrogens to the ligand", "Do not fit ADP, fit ATP").
@@ -524,12 +565,12 @@ def ligand_fit_in_advice(advice):
         sentence = " ".join(sentence.split())
         sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
         requests = list(_FIT_REQUEST.finditer(sentence))
-        if not requests:
-            continue
         a_question = "?" in sentence or "?" in after
         if (":" not in before and not a_question
                 and _plainly_refuses(sentence)):
             refused = True
+        elif not requests:
+            continue
         elif _asks(sentence, requests[0], a_question):
             return ASKED
         else:

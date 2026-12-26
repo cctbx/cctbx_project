@@ -248,7 +248,25 @@ NOT_ASKED = (
   "Do not fit the ligand at all.",
   "Do not fit the ligand to chain B.",
   "Don't fit a second ligand.",
+  # the program by its whole name, and more than one ligand (an
+  # outside review, 2026-12-26)
   "Do not run phenix.ligandfit.",
+  "Never run phenix.ligandfit.",
+  "Skip phenix.ligandfit.",
+  "Refine without phenix.ligandfit.",
+  "Do not fit any ligands.",
+  "Do not fit the ligands.",
+  "Never fit ligands.",
+  "Skip fitting the ligands.",
+  "Refine without fitting ligands.",
+  "No docking of ligands.",
+  "Do not fit both ligands.",
+  "Do not run phenix.ligandfit2.",
+  "Do not run my.phenix.ligandfit.",
+  # (a request is of one ligand, as before: of several it is none)
+  "Fit the ligands.",
+  "Place both ligands in the map.",
+  "Refine, then dock the two inhibitors.",
   # a rejecting word that is itself denied, or that is about
   # something else (the review of 2026-12-25 by Codex)
   "Do not stop without fitting the ligand.",
@@ -297,6 +315,15 @@ DECLINED = (
   "Do not fit the ATP ligand.",
   "Do not fit any ligand.",
   "Do not fit ADP. Do not fit ATP.",
+  "Do not run phenix.ligandfit.",
+  "Never run phenix.ligandfit.",
+  "Skip phenix.ligandfit.",
+  "Refine without phenix.ligandfit.",
+  "Do not fit any ligands.",
+  "Do not fit the ligands.",
+  "Never fit ligands.",
+  "Skip fitting the ligands.",
+  "Refine without fitting ligands.",
 )
 # ... and the others: no request, or one that is neither asked for
 # nor plainly declined
@@ -439,6 +466,71 @@ def test_what_declines_and_what_does_not():
       ("Do not fit ATP y.pdb", None),
       ("Do not fit ATP x pdb", None),
       ("Do not fit ATP ax.pdb", None),
+      # ... also in quotes or brackets, or after the letter of a
+      # drive, as the readers leave them ('do not fit "ATP.pdb"';
+      # an outside review, 2026-12-26)
+      ('Do not fit ATP "x.pdb".', ic.DECLINED),
+      ("Do not fit ATP 'x.pdb'.", ic.DECLINED),
+      (u"Do not fit ATP \u201cx.pdb\u201d.", ic.DECLINED),
+      (u"Do not fit ATP \u2018x.pdb\u2019.", ic.DECLINED),
+      ("Do not fit ATP (x.pdb).", ic.DECLINED),
+      ("Do not fit ATP [x.pdb]", ic.DECLINED),
+      ("Do not fit ATP `x.pdb`", ic.DECLINED),
+      ("Do not fit ATP C:x.pdb.", ic.DECLINED),
+      ('Skip fitting the ligand "x.cif.gz".', ic.DECLINED),
+      ('Do not fit ATP "x.pdb" yet.', None),
+      ('Do not fit ATP "x.pdb" "x.cif".', None),
+      ('Do not fit ATP "ax.pdb".', None),
+      ('Do not fit ATP ""x.pdb".', None),
+      ('Do not fit ATP "y.pdb".', None),
+      ("Do not fit ATP CD:x.pdb.", None),
+      # (a drive is one of the letters a to z: not a character that
+      # the regular expressions take for one when case is ignored.
+      # The text is read in small letters, and the Kelvin sign's
+      # small letter is "k")
+      (u"Do not fit ATP \u017f:x.pdb.", None),
+      (u"Do not fit ATP \u0131:x.pdb.", None),
+      (u"Do not fit ATP \u212a:x.pdb.", ic.DECLINED),
+      ("Do not fit ATP c:x.pdb.", ic.DECLINED),
+      ("Do not fit ATP -x.pdb.", None),
+      # the program by its whole name, and no other name
+      ("Do not run phenix.ligandfit.", ic.DECLINED),
+      ("Do not run the phenix.ligandfit", ic.DECLINED),
+      ("Skip phenix.ligandfit.", ic.DECLINED),
+      ("No phaser, autobuild or phenix.ligandfit", ic.DECLINED),
+      ("Do not run phenix.ligandfit yet.", None),
+      ("Do not run phenix.ligandfit2.", None),
+      ("Do not run my.phenix.ligandfit.", None),
+      ("Do not run phenix ligandfit.", None),
+      ("Do not skip phenix.ligandfit.", None),
+      # ... only the name itself: the other ways of writing the fit
+      # are no program's name with "phenix." before them
+      ("Do not run phenix.ligand-fit.", None),
+      ("Do not run phenix.ligandfitting.", None),
+      ("Do not run phenix.ligand fitting.", None),
+      ("Do not run phenix.ligand_fit.", None),
+      ("Do not run ligand-fit.", ic.DECLINED),
+      ("Do not run ligandfit.", ic.DECLINED),
+      ("Skip ligand fitting.", ic.DECLINED),
+      # (several ligands after a code were a refusal before too)
+      ("Do not fit ATP ligands.", ic.DECLINED),
+      # more than one ligand
+      ("Do not fit any ligands.", ic.DECLINED),
+      ("Do not fit the ligands.", ic.DECLINED),
+      ("Never place cofactors.", ic.DECLINED),
+      ("Skip docking the inhibitors.", ic.DECLINED),
+      ("Do not fit any substrates.", ic.DECLINED),
+      ("Do not fit the cofactors.", ic.DECLINED),
+      ("Skip adding drugs.", ic.DECLINED),
+      ("Refine without placing small molecules.", ic.DECLINED),
+      ("Do not fit any ligands yet.", None),
+      # (a refusal with no request in its sentence keeps the limits of
+      # a refusal: no question, nothing before it, a later request)
+      ("Do not fit any ligands?", None),
+      ("If needed: do not fit any ligands.", None),
+      ("Do not fit any ligands. Fit ATP.", ic.ASKED),
+      ("Do not fit both ligands.", None),
+      ("Do not fit the ligandss.", None),
       ("Do not fit ADP, fit ATP.", None),
       ("Do not fit ADP. Fit ATP.", ic.ASKED),
       ("Do not fit ADP. Ligand fitting is not needed.", None),
@@ -618,7 +710,82 @@ def test_what_declines_and_what_does_not():
       ("Do not fit ATP x.y", None),
       ("Do not fit ATP x.pdb.pdb", None),
       ("Do not fit ATP x.gz", ic.DECLINED),
-      ("Do not fit ATP x.gz.pdb", None)):
+      ("Do not fit ATP x.gz.pdb", None),
+      # where the fit is not to be made may follow, if it is the
+      # density, the map or the model of the session and nothing
+      # else (the second outside review of 2026-12-26)
+      ('Do not fit ATP "x.pdb" into the density.', ic.DECLINED),
+      ("Do not run phenix.ligandfit on this model.", ic.DECLINED),
+      ("Do not fit any ligands in the model.", ic.DECLINED),
+      ("Do not fit the ligand into the density.", ic.DECLINED),
+      ("Do not fit ATP into density.", ic.DECLINED),
+      ("Do not fit ATP x.pdb into the density map.", ic.DECLINED),
+      ("Do not fit ATP (x.pdb) into the map", ic.DECLINED),
+      ("Do not fit ATP C:x.pdb into the map", ic.DECLINED),
+      (u"Do not fit ATP \u201cx.pdb\u201d in the model.", ic.DECLINED),
+      ("Do not fit the ligand into the electron density map.",
+       ic.DECLINED),
+      ("Do not place the inhibitor in the map.", ic.DECLINED),
+      ("Do not fit ATP [x.pdb] into the map.", ic.DECLINED),
+      ("Do not fit ATP 'x.pdb' into the map.", ic.DECLINED),
+      ("Do not fit ATP `x.pdb` into the map.", ic.DECLINED),
+      (u"Do not fit ATP \u2018x.pdb\u2019 into the map.", ic.DECLINED),
+      # one map of several is a choice of map, not a refusal of the
+      # fit (Codex, round 4)
+      ("Do not fit the ligand into the omit map; use the main map"
+       " instead.", None),
+      ("Do not fit the ligand into the omit map.", None),
+      ("Do not fit the ligand into the difference density.", None),
+      ("Do not fit the ligand into the difference map.", None),
+      ("Do not fit the ligand into the 2fofc map.", None),
+      ("Do not fit the ligand into the electron map.", None),
+      ("Do not place the inhibitor in the omit map.", None),
+      ("Never add ATP to the model.", ic.DECLINED),
+      ("Do not fit the ligand into the electron density.", ic.DECLINED),
+      # "the protein" may be one part of the model (Codex, round 5)
+      ("Do not dock the ligand in my protein.", None),
+      ("The ligand belongs in the RNA pocket of this protein-RNA"
+       " complex. Do not fit the ligand in the protein.", None),
+      ("Do not fit the ligand in the protein model.", None),
+      ("Don't try to fit the ligand to our structure.", ic.DECLINED),
+      ("Skip ligand fitting for this structure.", ic.DECLINED),
+      ("No ligand fitting on the model.", ic.DECLINED),
+      ("Refine the model without fitting the ligand into the density.",
+       ic.DECLINED),
+      ("Please do not run LigandFit on this model!", ic.DECLINED),
+      ("Do not fit the ligand into the density. Fit ATP.", ic.ASKED),
+      # ... and nothing else, and nothing after it
+      ("Do not fit the ligand in chain B.", None),
+      ("Do not fit the ligand into the pocket.", None),
+      ("Do not fit the ligand into that density.", None),
+      ("Do not fit the ligand into the wrong density.", None),
+      ("Do not fit the ligand into the first model.", None),
+      ("Do not fit the ligand into the electron model.", None),
+      ("Do not fit the ligand into the electron structure.", None),
+      ('Do not fit ATP "x.pdb"into the density.', None),
+      ("Do not fit ATP x.pdbinto the density.", None),
+      ("Do not fit the ligand with this model.", None),
+      ("Do not fit the ligand from the model.", None),
+      ("Do not fit the ligand into the density yet.", None),
+      ("Do not fit the ligand into the density of chain B.", None),
+      ("Do not fit the ligand into the density in the model.", None),
+      ("Do not fit the ligand in the model or the map.", None),
+      ("Do not fit the ligand in the model's density.", None),
+      ("Do not fit the ligand into the density, fit it later.", None),
+      ("Do not fit the ligand into the density x.mtz", None),
+      ("Do not fit the ligand into the densitymap", None),
+      ("Do not fit the ligand intothe density", None),
+      ("Do not fit the ligand the density", None),
+      ("Do not fit the ligand into the", None),
+      ('Do not fit ATP "x.pdb"" into the density.', None),
+      ('Do not fit ATP "x.pdb into" the density.', None),
+      ("Do not fit ATP x.pdb x.cif into the density.", None),
+      ("Today, do not fit the ligand into the density.", None),
+      ("Do not fit the ligand into the density?", None),
+      ("If it is weak: do not fit the ligand into the density.", None),
+      # a request with these words is a request as before
+      ("Fit the ligand into the density.", ic.ASKED),
+      ("Fit ATP x.pdb into the density map.", ic.ASKED)):
     assert_equal(ic.ligand_fit_in_advice(text), reading, repr(text))
   print("  PASSED")
 
@@ -999,12 +1166,27 @@ def test_a_declined_fit_is_not_offered():
                "Do not fit the ligand yet.",
                "Today, do not fit the ligand.",
                "Validate the model, do not place ATP.",
+               "Do not fit the ligand in chain B.",
+               "Do not fit ATP.pdb into the density yet.",
                "Do not stop refinement or ligand fitting."):
     programs, command = _offered(text)
     assert_true(FIT in programs, "%r %s" % (text, programs))
   for text in ("Refine and validate the model. Do not fit the ligand.",
                "Do not run LigandFit. Refine and validate.",
-               "Validate the model. Do not place ATP."):
+               "Validate the model. Do not place ATP.",
+               # (an outside review, 2026-12-26: the file in quotes,
+               # the program by its whole name, more than one ligand)
+               "Do not fit ATP.pdb.",
+               'Do not fit "ATP.pdb".',
+               "Do not fit '/w/ATP.pdb'.",
+               "Do not run phenix.ligandfit.",
+               "Do not fit any ligands.",
+               # (the second outside review of 2026-12-26: with
+               # where the fit is not to be made)
+               'Do not fit "ATP.pdb" into the density.',
+               "Do not fit ATP.pdb into the density map.",
+               "Do not run phenix.ligandfit on this model.",
+               "Do not fit any ligands in the model."):
     programs, command = _offered(text)
     assert_true(FIT not in programs, "%r %s" % (text, programs))
     assert_true(not command.startswith(FIT), "%r %s" % (text, command))
