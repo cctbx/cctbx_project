@@ -14,12 +14,14 @@ library) in a model with ' names: the added H are named with ' and keep their
 restraints; the test_star_* tests.
 """
 import os
+import iotbx.cif
 import iotbx.pdb
 import libtbx.load_env
 import mmtbx.model
 from libtbx.utils import null_out
 from scitbx import matrix
 from mmtbx.hydrogens import reduce_hydrogen
+from mmtbx.monomer_library import server
 
 pdb_rna = """\
 CRYST1   80.000   80.000   80.000  90.00  90.00  90.00 P 1
@@ -358,10 +360,11 @@ def test_rna_terminal_o3_on_split_c3():
   hs = placed(pdb_rna, na_terminal_h = True)
   assert sorted(h[2] for h in hs if h[:2] == ('3', "HO3'")) == ['A', 'B'], hs
 
-def place_obj(pdb_str, **kw):
+def place_obj(pdb_str, restraint_objects=None, **kw):
   '''The placement, run; it holds the placed model.'''
   model = mmtbx.model.manager(
     model_input = iotbx.pdb.input(source_info=None, lines=pdb_str.splitlines()),
+    restraint_objects = restraint_objects,
     stop_for_unknowns = False, log = null_out())
   obj = reduce_hydrogen.place_hydrogens(model = model, **kw)
   obj.run()
@@ -386,13 +389,23 @@ def bond_names(model):
     [tuple(sorted((key(p.i_seqs[0]), key(p.i_seqs[1])))) for p in simple] +
     [tuple(sorted((key(p.i_seq), key(p.j_seq)))) for p in asu])
 
-def interpreted(text):
+def interpreted(text, restraint_objects=None):
   '''A new model from text (PDB or mmCIF), with restraints.'''
   model = mmtbx.model.manager(
     model_input = iotbx.pdb.input(source_info=None, lines=text.splitlines()),
+    restraint_objects = restraint_objects,
     stop_for_unknowns = False, log = null_out())
   model.process(make_restraints = True)
   return model
+
+def as_mmcif(model):
+  # model_as_mmcif() of the atoms alone: a model with restraints runs reduce
+  # and probe for the statistics it writes too. No struct_conn row is lost:
+  # these models have none.
+  return mmtbx.model.manager(model_input = None,
+    pdb_hierarchy = model.get_hierarchy().deep_copy(),
+    crystal_symmetry = model.crystal_symmetry(),
+    log = null_out()).model_as_mmcif()
 
 def min_h_distance(hs):
   return min([abs(matrix.col(a.xyz) - matrix.col(b.xyz))
@@ -425,63 +438,41 @@ ribose_parent = {"H1'": "C1'", "H2'": "C2'", "H3'": "C3'", "H4'": "C4'",
 
 def in_chem_data(path):
   return libtbx.env.find_in_repositories(
-    relative_path = 'chem_data/' + path, test = os.path.isfile) is not None
+    relative_path = 'chem_data/' + path, test = os.path.isfile)
 
-def have_mon_lib():
-  # the entries with * names that the test_star_dictionary_* tests read
-  return all(in_chem_data('mon_lib/%s/%s.cif' % (code[0].lower(), code))
-    for code in ('GTP', 'GDP', 'GSP', '2GP'))
+once = {}
+
+def mon_lib_objects():
+  '''
+  The old monomer library entries of GTP, GDP, GSP and 2GP (* names) as
+  restraint objects: the tests of the rule read them whatever entry the
+  server finds first. None if a file is absent.
+  '''
+  if 'objects' not in once:
+    paths = [in_chem_data('mon_lib/%s/%s.cif' % (code[0].lower(), code))
+      for code in ('GTP', 'GDP', 'GSP', '2GP')]
+    once['objects'] = None if None in paths else [
+      (path, iotbx.cif.reader(file_path = path).model()) for path in paths]
+  return once['objects']
+
+def library_gtp_has_star():
+  # the GTP that the server finds: an entry with * names?
+  comp = server.server().get_comp_comp_id_direct('GTP')
+  return comp is not None and any('*' in a.atom_id for a in comp.atom_list)
 
 def gtp_as_prime(model):
-  # _star_as_prime() of the GTP of model against the library's entry
-  from mmtbx.monomer_library import server
+  # _star_as_prime() of the first GTP of model against the mon_lib entry
+  if 'server' not in once:
+    once['server'] = server.server()
+    for name, cif_object in mon_lib_objects():
+      once['server'].process_cif_object(cif_object = cif_object,
+        file_name = name)
   ag = [g for g in model.get_hierarchy().atom_groups()
     if g.resname == 'GTP'][0]
   parents, atom_dict = reduce_hydrogen._dictionary_h_parents(ag,
-    server.server())
+    once['server'])
   assert 'C1*' in atom_dict, sorted(atom_dict)
   return reduce_hydrogen._star_as_prime(atom_dict, ag)
-
-def test_star_dictionary_prime_model():
-  # GTP, GDP, GSP, 2GP: the dictionary has C1*, H1*, the model C1'. The added
-  # H are named with ' (as H1* next to C1' the ribose lost its restraints and
-  # its 8 H). Chain E: GTP written with *, its H stay H1*.
-  text = pdb_star_dict + in_chain(pdb_star_dict, 'A', 'E', 40.).replace(
-    "'", '*')
-  obj = place_obj(text)
-  model = obj.get_model()
-  wrong = []
-  for chain in 'ABCD':
-    names = sorted(a.name.strip() for a in chain_hd(model, chain))
-    if names != star_dict_h[chain]: wrong.append((chain, names))
-  assert not wrong, wrong
-  names = sorted(a.name.strip() for a in chain_hd(model, 'E'))
-  assert names == sorted(n.replace("'", '*') for n in star_dict_h['A']), names
-  assert not obj.not_placed, [(r.resname, r.h_name) for r in obj.not_placed]
-  bonds = bond_names(model)
-  for a in [h for c in 'ABCDE' for h in chain_hd(model, c)]:
-    key = (a.parent().parent().parent().id, a.parent().altloc, a.name.strip())
-    mine = [b for b in bonds if key in b]
-    assert len(mine) == 1, (key, mine)
-    name = key[2].replace('*', "'")
-    if name in ribose_parent:
-      other = [k for k in mine[0] if k != key][0][2].replace('*', "'")
-      assert other == ribose_parent[name], (key, mine)
-  atoms = model.get_hierarchy().atoms()
-  grm = model.get_restraints_manager().geometry
-  simple, asu = grm.get_all_bond_proxies(sites_cart = model.get_sites_cart())
-  n_xh = 0
-  for p in simple:
-    a, b = atoms[p.i_seqs[0]], atoms[p.i_seqs[1]]
-    if 'H' in (a.element.strip(), b.element.strip()):
-      d = abs(matrix.col(a.xyz) - matrix.col(b.xyz))
-      assert 0.9 < d < 1.15, (a.id_str(), b.id_str(), d)
-      n_xh += 1
-  assert n_xh == 12 + 12 + 14 + 12 + 12, n_xh
-  # a new interpretation of what is written finds the same bonds
-  for written in (model.model_as_pdb(), model.model_as_mmcif()):
-    again = interpreted(written)
-    assert bond_names(again) == bonds, written[:80]
 
 def gtp_split_phosphate():
   # GTP: PG and its O in A (0.60) and B (0.40), the rest without altloc
@@ -501,72 +492,148 @@ def as_d(rows, name):
   return ''.join((l[:12] + l[12:16].replace('H', 'D', 1) + l[16:77] + 'D'
     if l[12:16].strip() == name else l) + '\n' for l in rows.splitlines())
 
+def shared_placement(name):
+  '''
+  The placements that the test_star_dictionary_* tests share, each run once,
+  with the mon_lib entries; the copies of GTP are 30 A apart along x.
+  plain: A to D as in pdb_star_dict; E: GTP written with *; F: GTP with PG
+  and its O in A and B; G, H, I: GTP without O2', C5', C1'.
+  kept (keep_existing_H): A: GTP with the ten H of the file; F, G: the split
+  phosphate with H1', with the ten H.
+  neutron (keep_existing_H, use_neutron_distances): A: the ten H, H1' as D1';
+  F: the split phosphate with D1'.
+  '''
+  if name not in once:
+    gtp, split = gtp_alone(), gtp_split_phosphate()
+    h1 = ''.join(l + '\n' for l in gtp_file_h.splitlines() if " H1' " in l)
+    if name == 'plain':
+      text = (pdb_star_dict
+        + in_chain(gtp, 'A', 'E', 30.).replace("'", '*')
+        + in_chain(split, 'A', 'F', 60.)
+        + in_chain(without(gtp, 'A', ["O2'"]), 'A', 'G', 90.)
+        + in_chain(without(gtp, 'A', ["C5'"]), 'A', 'H', 120.)
+        + in_chain(without(gtp, 'A', ["C1'"]), 'A', 'I', 150.))
+      kw = {}
+    elif name == 'kept':
+      text = (gtp + gtp_file_h
+        + in_chain(split + h1, 'A', 'F', 60.)
+        + in_chain(split + gtp_file_h, 'A', 'G', 90.))
+      kw = {'keep_existing_H': True}
+    else:
+      text = (gtp + as_d(gtp_file_h, "H1'")
+        + in_chain(split + as_d(h1, "H1'"), 'A', 'F', 60.))
+      kw = {'keep_existing_H': True, 'use_neutron_distances': True}
+    once[name] = place_obj(text, mon_lib_objects(), **kw)
+  return once[name]
+
+def records(obj, chains):
+  return sorted((r.chain, r.h_name, r.parent, r.cause) for r in obj.not_placed
+    if r.chain in chains)
+
+def test_star_dictionary_prime_model():
+  # GTP, GDP, GSP, 2GP: the dictionary has C1*, H1*, the model C1'. The added
+  # H are named with ' (as H1* next to C1' the ribose lost its restraints and
+  # its 8 H). Chain E: GTP written with *, its H stay H1*.
+  obj = shared_placement('plain')
+  model = obj.get_model()
+  wrong = []
+  for chain in 'ABCD':
+    names = sorted(a.name.strip() for a in chain_hd(model, chain))
+    if names != star_dict_h[chain]: wrong.append((chain, names))
+  assert not wrong, wrong
+  names = sorted(a.name.strip() for a in chain_hd(model, 'E'))
+  assert names == sorted(n.replace("'", '*') for n in star_dict_h['A']), names
+  assert not records(obj, 'ABCDE'), records(obj, 'ABCDE')
+  bonds = bond_names(model)
+  for a in [h for c in 'ABCDE' for h in chain_hd(model, c)]:
+    key = (a.parent().parent().parent().id, a.parent().altloc, a.name.strip())
+    mine = [b for b in bonds if key in b]
+    assert len(mine) == 1, (key, mine)
+    name = key[2].replace('*', "'")
+    if name in ribose_parent:
+      other = [k for k in mine[0] if k != key][0][2].replace('*', "'")
+      assert other == ribose_parent[name], (key, mine)
+  atoms = model.get_hierarchy().atoms()
+  grm = model.get_restraints_manager().geometry
+  simple, asu = grm.get_all_bond_proxies(sites_cart = model.get_sites_cart())
+  n_xh = 0
+  for p in simple:
+    a, b = atoms[p.i_seqs[0]], atoms[p.i_seqs[1]]
+    if 'H' in (a.element.strip(), b.element.strip()):
+      d = abs(matrix.col(a.xyz) - matrix.col(b.xyz))
+      assert 0.9 < d < 1.15, (a.id_str(), b.id_str(), d)
+      if a.parent().parent().parent().id in 'ABCDE': n_xh += 1
+  assert n_xh == 12 + 12 + 14 + 12 + 12, n_xh
+  # a new interpretation of what is written finds the same bonds
+  for written in (model.model_as_pdb(), as_mmcif(model)):
+    again = interpreted(written, mon_lib_objects())
+    assert bond_names(again) == bonds, written[:80]
+
 def test_star_dictionary_split_phosphate():
   # the ribose without altloc, PG and its O in A and B: no ' name in either
   # letter, the spelling is read from the conformer with its blank atoms
-  obj = place_obj(gtp_split_phosphate())
+  obj = shared_placement('plain')
   model = obj.get_model()
   for letter, occ in (('A', 0.60), ('B', 0.40)):
-    hs = chain_hd(model, 'A', letter)
+    hs = chain_hd(model, 'F', letter)
     assert sorted(a.name.strip() for a in hs) == star_dict_h['A'], (letter,
       sorted(a.name.strip() for a in hs))
     assert [a.occ for a in hs] == [occ] * 12, (letter, [a.occ for a in hs])
-  assert chain_hd(model, 'A', '') == []
+  assert chain_hd(model, 'F', '') == []
 
 def test_star_dictionary_split_phosphate_kept_h():
   # a kept H or D without altloc counts for A and for B: it is not added
   # again in the letters (it was, and PG of B got bonds to the O of A)
-  h1 = ''.join(l + '\n' for l in gtp_file_h.splitlines() if " H1' " in l)
   all_h = star_dict_h['A']
   file_h = sorted(l[12:16].strip() for l in gtp_file_h.splitlines())
-  for label, given, kw, blank in (
-      ("H1'", h1, {}, ["H1'"]),
-      ("D1'", as_d(h1, "H1'"), {'use_neutron_distances': True}, ["D1'"]),
-      ('ten H', gtp_file_h, {}, file_h)):
-    obj = place_obj(gtp_split_phosphate() + given, keep_existing_H = True,
-      **kw)
+  for label, name, chain, blank in (
+      ("H1'", 'kept', 'F', ["H1'"]),
+      ('ten H', 'kept', 'G', file_h),
+      ("D1'", 'neutron', 'F', ["D1'"])):
+    obj = shared_placement(name)
     model = obj.get_model()
     there = [n.replace('D', 'H', 1) for n in blank]
     lettered = [n for n in all_h if n not in there]
     for letter, names, occ in (('', sorted(blank), 1.), ('A', lettered, 0.60),
                                ('B', lettered, 0.40)):
-      hs = chain_hd(model, 'A', letter)
+      hs = chain_hd(model, chain, letter)
       found = sorted(a.name.strip() for a in hs)
       assert found == names, (label, letter, found)
       assert [a.occ for a in hs] == [occ] * len(hs), (label, letter)
       # sites inside one conformer; A and B may coincide
       if letter:
-        assert min_h_distance(hs + chain_hd(model, 'A', '')) > 0.5, (label,
+        assert min_h_distance(hs + chain_hd(model, chain, '')) > 0.5, (label,
           letter)
     assert not obj.not_placed, (label,
-      [(r.h_name, r.cause) for r in obj.not_placed])
+      [(r.chain, r.h_name, r.cause) for r in obj.not_placed])
     bonds = bond_names(model)
-    for a in chain_hd(model, 'A'):
-      key = ('A', a.parent().altloc, a.name.strip())
+    for a in chain_hd(model, chain):
+      key = (chain, a.parent().altloc, a.name.strip())
       mine = [b for b in bonds if key in b]
       assert len(mine) == 1, (label, key, mine)
     across = [b for b in bonds if sorted((b[0][1], b[1][1])) == ['A', 'B']]
     assert not across, (label, across)
-    for written in (model.model_as_pdb(), model.model_as_mmcif()):
-      assert bond_names(interpreted(written)) == bonds, (label, written[:80])
+    if label == "H1'": continue # the same model as 'ten H'
+    for written in (model.model_as_pdb(), as_mmcif(model)):
+      assert bond_names(interpreted(written, mon_lib_objects())) == bonds, (
+        label, written[:80])
 
 def test_star_dictionary_parent_absent():
   # without O2', C5' or C1' the other H are placed; the H on the absent atom
   # is recorded with that parent, not as a name to correct
-  for parent, lost in (("O2'", ["HO2'"]), ("C5'", ["H5'1", "H5'2"]),
-                       ("C1'", ["H1'"])):
-    obj = place_obj(without(gtp_alone(), 'A', [parent]))
-    model = obj.get_model()
-    names = sorted(a.name.strip() for a in chain_hd(model, 'A'))
+  obj = shared_placement('plain')
+  model = obj.get_model()
+  for chain, parent, lost in (('G', "O2'", ["HO2'"]),
+      ('H', "C5'", ["H5'1", "H5'2"]), ('I', "C1'", ["H1'"])):
+    names = sorted(a.name.strip() for a in chain_hd(model, chain))
     assert names == [n for n in star_dict_h['A'] if n not in lost], (parent,
       names)
-    records = sorted((r.h_name, r.parent, r.cause) for r in obj.not_placed)
-    assert records == [(h, parent, 'parent_missing') for h in lost], records
+    assert records(obj, chain) == [(chain, h, parent, 'parent_missing')
+      for h in lost], records(obj, chain)
 
 def test_star_dictionary_kept_h():
   # the ten H of the file stay where they are, two are added on C5'
-  obj = place_obj(gtp_alone() + gtp_file_h, keep_existing_H = True)
-  model = obj.get_model()
+  model = shared_placement('kept').get_model()
   hs = chain_hd(model, 'A')
   sites = dict((a.name.strip(), a.xyz) for a in hs)
   assert sorted(sites) == star_dict_h['A'], sorted(sites)
@@ -578,28 +645,44 @@ def test_star_dictionary_kept_h():
   assert min_h_distance(hs) > 0.5
   assert gtp_as_prime(model)["H5*1"] == "H5'1"
   # the CCD's H5', H5'' fit neither spelling: nothing is converted
-  ccd = model.model_as_pdb().replace("H5'1", " H5'").replace("H5'2", "H5''")
+  ccd = ''.join(l + '\n' for l in model.model_as_pdb().splitlines()
+    if l[:6] != 'HETATM' or l[21] == 'A')
+  ccd = ccd.replace("H5'1", " H5'").replace("H5'2", "H5''")
   assert ccd.count(" H5' ") == 1 and ccd.count("H5''") == 1
-  assert gtp_as_prime(interpreted(ccd)) == {}
+  assert gtp_as_prime(mmtbx.model.manager(model_input = iotbx.pdb.input(
+    source_info=None, lines=ccd.splitlines()), log = null_out())) == {}
   # the 12 H then come from GeoStd's low pH entry (its names are the CCD's);
   # no second H goes on a site
   if in_chem_data('geostd/g/data_GTP_pH_low.cif'):
-    obj2 = place_obj(ccd, keep_existing_H = True)
+    obj2 = place_obj(ccd, mon_lib_objects(), keep_existing_H = True)
     model2 = obj2.get_model()
     hs = chain_hd(model2, 'A')
     assert len(hs) == 12, sorted(a.name.strip() for a in hs)
     assert min_h_distance(hs) > 0.5
   # D1' takes the site of H1'
-  d1 = as_d(gtp_file_h, "H1'")
-  obj3 = place_obj(gtp_alone() + d1, keep_existing_H = True,
-    use_neutron_distances = True)
-  model3 = obj3.get_model()
+  model3 = shared_placement('neutron').get_model()
   hs = chain_hd(model3, 'A')
   names = sorted(a.name.strip() for a in hs)
   assert names == sorted(["D1'"] + [n for n in star_dict_h['A']
     if n != "H1'"]), names
   assert [a.element.strip() for a in hs].count('D') == 1
   assert min_h_distance(hs) > 0.5
+
+def test_star_dictionary_library():
+  # the library as the server finds it, while its GTP has * names: the 12 H
+  # with ' names, each bonded once, the ribose H to their parents
+  obj = place_obj(gtp_alone())
+  model = obj.get_model()
+  names = sorted(a.name.strip() for a in chain_hd(model, 'A'))
+  assert names == star_dict_h['A'], names
+  assert not obj.not_placed, [(r.h_name, r.cause) for r in obj.not_placed]
+  bonds = bond_names(model)
+  for name in names:
+    mine = [b for b in bonds if ('A', '', name) in b]
+    assert len(mine) == 1, (name, mine)
+    if name in ribose_parent:
+      other = [k for k in mine[0] if k[2] != name][0][2]
+      assert other == ribose_parent[name], (name, mine)
 
 def test_star_named_rna():
   # never ' to *: RNA written with * against a dictionary with ' gets the H
@@ -614,12 +697,16 @@ if (__name__ == "__main__"):
   test_partner_with_other_letters()
   test_rna_terminal_o3_on_split_c3()
   test_star_named_rna()
-  if have_mon_lib():
+  if mon_lib_objects() is None:
+    print("chem_data missing, skipping the tests of GTP, GDP, GSP and 2GP")
+  else:
     test_star_dictionary_prime_model()
     test_star_dictionary_split_phosphate()
     test_star_dictionary_split_phosphate_kept_h()
     test_star_dictionary_parent_absent()
     test_star_dictionary_kept_h()
-  else:
-    print("chem_data missing, skipping the tests of GTP, GDP, GSP and 2GP")
+    if library_gtp_has_star():
+      test_star_dictionary_library()
+    else:
+      print("GTP of the library has no * names, skipping its test")
   print("OK")
