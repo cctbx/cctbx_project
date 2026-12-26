@@ -336,11 +336,15 @@ def _build_context(data_characteristics=None,
         # CIF files exist but weren't classified
         # as ligand — trust the advice
         ctx["has_ligand_code"] = True
-      elif _a_model_and_a_ligand_pdb(files):
-        # The advice asks for a ligand, and the PDB
+      elif (_asks_to_fit_a_ligand(advice, d)
+            and _a_model_and_a_ligand_pdb(files)):
+        # The advice asks to fit a ligand, and the PDB
         # files hold a model and a ligand by their
         # content (limonene.pdb beside the model):
-        # the names say nothing, the files do.
+        # the names say nothing, the files do.  A
+        # ligand that is only mentioned ("with ADP
+        # restraints") or whose fit is declined is no
+        # request, and the files are then not read.
         ctx["has_ligand_code"] = True
   # Experiment type from advice
   if ctx["experiment_type"] is None:
@@ -698,10 +702,11 @@ def _pdb_kind(path):
   except ImportError:
     from agent.workflow_state import _pdb_is_small_molecule
   ligand_residue = False
+  polymer_residue = False
   try:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
       for line in f:
-        if line[:6] not in ("ATOM  ", "HETATM"):
+        if line[:6].rstrip() not in ("ATOM", "HETATM"):
           continue
         try:  # x, y and z, columns 31 to 54: three finite numbers
           for start in (30, 38, 46):
@@ -711,11 +716,15 @@ def _pdb_kind(path):
           return None
         cls = common_residue_names_get_class(line[17:20].strip())
         if cls in _POLYMER_RESIDUE_CLASSES:
-          return "model"
-        if cls not in _NOT_LIGAND_RESIDUE_CLASSES:
+          # (the rest is still read: a record without coordinates
+          # further on makes the file none of the two)
+          polymer_residue = True
+        elif cls not in _NOT_LIGAND_RESIDUE_CLASSES:
           ligand_residue = True
   except Exception:
     return None
+  if polymer_residue:
+    return "model"
   if not ligand_residue:
     return None
   return "ligand" if _pdb_is_small_molecule(path) else None
@@ -740,6 +749,140 @@ def _mentions_ligand(text):
   Returns bool.
   """
   return bool(_LIGAND_PATTERN.search(text or ""))
+
+
+# A request to fit a ligand (_asks_to_fit_a_ligand).  The advice is
+# read sentence by sentence.  A sentence asks if it holds a request
+# (_FIT_REQUEST) that is not declined, and a request is declined by
+# a word that declines (_DECLINES) anywhere from the start of its
+# sentence to the end of its own phrase (_PHRASE_END: the next comma,
+# "and" or "then" after the request, or the end of the sentence).
+# What a "not" belongs to is not worked out.
+# A sentence ends at ".", ";", ":", "!" or "?" before a blank or the
+# end, at the word "but", at an empty line and where the item of a
+# list begins ("- ", "* ", "2. ", "2) " at the start of a line).  A
+# single line break (a wrapped line) ends nothing.  The ligand words
+# are those of _LIGAND_PATTERN.
+_SENTENCE_END = re.compile(
+  r"[.;:!?](?=\s|\Z)"
+  r"|\bbut\b"
+  r"|\n[ \t]*\n"
+  r"|\n[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+",
+  re.IGNORECASE)
+_LIGAND_NOUN = (
+  r"(?:ligand|atp|adp|nad|fad|heme|cofactor|inhibitor|substrate|drug|"
+  r"small.?molecule)")
+# what a ligand word is followed by when it is not the ligand itself
+# that is meant: one of these nouns ("add ligand restraints", "place
+# waters in the ligand pockets", "the ligand-binding site"), "-bound"
+# ("fit the ligand-bound model"; "the ligand bound to the protein" is
+# the ligand) or the "'s" of a possessive ("add the ligand's
+# restraints")
+_NOT_THE_LIGAND = (
+  r"(?!['\u2019]s\b"
+  r"|-bound\b"
+  r"|[ \-](?:restraints?|dictionar(?:y|ies)|librar(?:y|ies)|"
+  r"geometr(?:y|ies)|parameters?|sites?|pockets?|binding)\b)")
+# A fitting word is a verb here: after "the", "a", "an", "its",
+# "their", "our" or "your" it is a noun ("assess the fit of the
+# ligand"), as "fit" is before "of" ("check the local fit of the
+# ligand"), and "fitted", "placed", "added" and "docked" tell what
+# was done.
+_FIT_REQUEST = re.compile(
+  # a fitting word, at most three words, a ligand word: "fit the
+  # limonene ligand", "place ATP", "a plan that adds the ligand"
+  r"(?<![\w\-])(?<!\bthe )(?<!\ba )(?<!\ban )(?<!\bits )(?<!\btheir )"
+  r"(?<!\bour )(?<!\byour )"
+  r"(?:fit(?! (?:of|to)\b)|fits|fitting|place|places|placing|add|adds|adding|"
+  r"dock|docks|docking)"
+  r"(?: [\w'\u2019][\w\-'\u2019]*){0,3}? " + _LIGAND_NOUN + r"\b"
+  + _NOT_THE_LIGAND +
+  # the fit named: "ligand fitting", "ligand-fit", "ligandfit"
+  r"|\bligand[ \-]?fit(?:ting)?\b",
+  re.IGNORECASE)
+# The words that decline: "do not fit the ligand", "fit no ligand",
+# "we haven't asked to fit the ligand", "skip ligand fitting", "avoid
+# fitting the ligand", "ligand fitting isn't needed"
+_DECLINES = re.compile(
+  r"\b(?:"
+  r"no|not|never|none|nothing|neither|nor|cannot|"
+  # every word that ends in n't (don't, isn't, haven't), and the
+  # same without the apostrophe (dont, isnt, havent)
+  r"\w+n['\u2019]t|"
+  r"(?:do|does|did|is|are|was|were|has|have|had|wo|would|should|could|"
+  r"ca|must|need)nt|"
+  r"without|instead of|rather than|except|"
+  r"skip\w*|avoid\w*|omit\w*|exclud\w*|ignor\w*|refrain\w*|"
+  r"forgo\w*|forego\w*|refus\w*|disabl\w*|postpon\w*|defer\w*|"
+  r"delay\w*|hold off|"
+  r"cancel\w*|unnecessary|needless"
+  r")\b",
+  re.IGNORECASE)
+# Where the phrase of a request ends, if not with its sentence: what
+# comes after is not about the request ("fit the ligand and do not
+# run validation", "fit ATP, not ADP")
+_PHRASE_END = re.compile(r",| and | then ", re.IGNORECASE)
+# ... but "not just", "not only": more is asked for, nothing is
+# declined ("do not just fit the ligand; refine too").  With a word
+# of time after it ("not just yet", "not just now") it declines.
+_NOT_JUST = re.compile(
+  r"\b(?:not|(?:do|does|did)n['\u2019]t) (?:just|only|merely|simply)\b"
+  r"(?! (?:yet|now|then|today|currently)\b)",
+  re.IGNORECASE)
+
+
+def _asks_to_fit_a_ligand(advice, directives=None):
+  """True if the advice asks for a ligand to be fitted, and
+  phenix.ligandfit is not on the skip list of the directives.
+
+  A sentence asks for it if it has a fitting word with a ligand word
+  at most three words after it, or names the fit (_FIT_REQUEST), and
+  that request is not declined: no word that declines (_DECLINES)
+  stands before it in the sentence, in it, or after it up to the next
+  comma, "and" or "then".  One sentence that asks is enough ("Do not
+  fit ADP. Fit ATP."), and in a sentence its first request decides
+  ("Fit ATP, do not fit ADP" asks; "Do not fit ADP, fit ATP" does
+  not).
+
+  A ligand that is only mentioned is no request ("refine with ADP
+  restraints", "the ligand is in limonene.pdb").  A declining word
+  before a request declines it whatever the word belongs to ("refine
+  without NCS and fit the ligand", "do not skip ligand fitting"):
+  without a request the plan is the one it was before the files were
+  looked into.  Not understood: a way of declining that uses none of
+  the words ("hold off on fitting the ligand"), one that comes after
+  the phrase of the request ("ligand fitting, I think, is not
+  needed"), and a fit that is named as done ("ligand fitting was
+  done").
+
+  Args:
+    advice: str (any case).
+    directives: dict or None.
+
+  Returns:
+    bool
+  """
+  skipped = ((directives or {}).get("workflow_preferences") or {}).get(
+    "skip_programs") or []
+  if any(isinstance(p, str) and "ligandfit" in p.lower()
+         for p in skipped):
+    return False
+  if not isinstance(advice, str):
+    return False
+  text = advice.replace("\r\n", "\n").replace("\r", "\n")
+  for sentence in _SENTENCE_END.split(text):
+    sentence = " ".join(sentence.split())
+    sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
+    # (the first request of the sentence: what declines it declines
+    # every later one too)
+    request = _FIT_REQUEST.search(sentence)
+    if request is None:
+      continue
+    phrase_end = _PHRASE_END.search(sentence, request.end())
+    end = phrase_end.start() if phrase_end else len(sentence)
+    if not _DECLINES.search(sentence, 0, end):
+      return True
+  return False
 
 
 # ── Plan customization ──────────────────────────────

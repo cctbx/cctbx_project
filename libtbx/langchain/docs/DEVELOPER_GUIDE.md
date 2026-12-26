@@ -2836,6 +2836,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
+| `tst_ligand_fit_asked_for.py` | 7 | A ligand stage needs a request to fit a ligand (`_asks_to_fit_a_ligand`): read sentence by sentence, a fitting word with a ligand word at most three words after it, or the fit named, with no word that declines before it in the sentence, in it, or after it up to the next comma, "and" or "then" ("do not fit the ligand", "fit no ligand", "ligand fitting is not needed"; what the declining word belongs to is not worked out) and `phenix.ligandfit` not on the skip list; a ligand that is only mentioned ("with ADP restraints") is no request and the files are then not read; the older signs (a name, a CIF file) as before; `_pdb_kind` reads a file to its end. Plans from the real `generate_plan` |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_docs_tools.py` | 8 | Documentation generation |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
