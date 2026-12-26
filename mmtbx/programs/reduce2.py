@@ -35,7 +35,7 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.27.4"
+version = "3.27.5"
 
 master_phil_str = '''
 approach = *add remove optimize place

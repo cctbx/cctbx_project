@@ -3,7 +3,8 @@ object list (same object, same entries), restraints manager, crystal
 symmetry and monomer library server, for keep_existing_H True and False, with
 a cell, without symmetry and with an element X atom. The list is shared with
 the model's copies (select(), deep_copy()), so a CCD-only ligand's auto_
-dictionary must not be appended to it."""
+dictionary must not be appended to it.
+A user dictionary with * names and a model with ' names: the H are placed."""
 from __future__ import absolute_import, division, print_function
 import iotbx.cif
 import iotbx.pdb
@@ -224,9 +225,60 @@ def test_add_auto_restraint_object():
   reduce_hydrogen.remove_auto_restraint_objects(model, names)
   assert [n for n, o in model.get_restraint_objects()] == ["04.cif"]
 
+def cif_04_star(h21="H2*1", h22="H2*2"):
+  """cif_04 with * names: C1*, H1*1, HO1*"""
+  names = {"C1": "C1*", "C2": "C2*", "O1": "O1*", "H11": "H1*1",
+    "H12": "H1*2", "H13": "H1*3", "H21": h21, "H22": h22, "HO1": "HO1*"}
+  rows = []
+  for l in cif_04.splitlines():
+    f = l.split()
+    if len(f) > 2 and f[0] == "04" and f[1] != "04":
+      l = " " + "  ".join([names.get(x, x) for x in f])
+    rows.append(l)
+  return "\n".join(rows) + "\n"
+
+def test_star_names_in_user_dictionary():
+  """a dictionary with C1*, H1*1 and a model with C1': the added H are named
+  with ' (as H1*1 next to C1' they had no restraint and none was placed)"""
+  text = "".join(l + "\n" for l in pdb_str.splitlines() if "BGM" not in l)
+  for name in ("C1", "C2", "O1"):
+    assert text.count(" %s   04" % name) == 1
+    text = text.replace(" %s   04" % name, " %s'  04" % name)
+  def placement(cif, text=text):
+    ro = [("04.cif", iotbx.cif.reader(input_string=cif).model())]
+    model = mmtbx.model.manager(
+      model_input=iotbx.pdb.input(source_info=None, lines=text),
+      restraint_objects=ro, stop_for_unknowns=False, log=null_out())
+    obj = reduce_hydrogen.place_hydrogens(model=model)
+    obj.run()
+    return obj
+  obj = placement(cif_04_star())
+  placed = obj.get_model()
+  assert h_names(placed, "04") == \
+    ["H1'1", "H1'2", "H1'3", "H2'1", "H2'2", "HO1'"], h_names(placed, "04")
+  assert len(h_names(placed, "ASN")) == 12, h_names(placed, "ASN")
+  # H2* and H2' would both be H2': not converted, the result of before
+  obj = placement(cif_04_star("H2*", "H2'"))
+  placed = obj.get_model()
+  assert h_names(placed, "04") == [], h_names(placed, "04")
+  # a heavy atom named D1*1 (O) is not the D of H1*1
+  assert text.count(" O1' ") == 1
+  obj = placement(cif_04_star().replace("O1*", "D1*1").replace("HD1*1",
+    "HO1*"), text.replace(" O1' ", "D1'1 "))
+  placed = obj.get_model()
+  assert h_names(placed, "04") == \
+    ["H1'1", "H1'2", "H1'3", "H2'1", "H2'2", "HO1'"], h_names(placed, "04")
+  # HO1 without *, its O absent: the parent in the model's spelling
+  obj = placement(cif_04_star().replace("HO1*", "HO1"),
+    "".join(l + "\n" for l in text.splitlines() if " O1' " not in l))
+  records = [(r.h_name, r.cause, r.parent) for r in obj.not_placed
+    if r.h_name == "HO1"]
+  assert records == [("HO1", "parent_missing", "O1'")], records
+
 if (__name__ == "__main__"):
   test_with_cell()
   test_without_symmetry()
   test_element_x()
   test_add_auto_restraint_object()
+  test_star_names_in_user_dictionary()
   print("OK")
