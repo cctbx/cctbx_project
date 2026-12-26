@@ -10,6 +10,7 @@ Entries have the form of run_tests.py: "$D" is the libtbx source directory.
 
 tst_list = [
   "$D/langchain/tests/tst_langchain_tools.py",
+  "$D/langchain/tests/tst_ligand_fit_asked_for.py",
   "$D/langchain/tests/tst_v112_13_fixes.py",
   "$D/langchain/tests/tst_perceive_stop_checks.py",
   "$D/langchain/tests/tst_audit_fixes.py",
@@ -58,6 +59,8 @@ tst_list = [
   "$D/langchain/tests/tst_mr_routing.py",
   "$D/langchain/tests/tst_mtz_phases_session_blocking.py",
   "$D/langchain/tests/tst_rebuild_request_rejected.py",
+  "$D/langchain/tests/tst_file_name_not_a_request.py",
+  "$D/langchain/tests/tst_fitted_file_is_a_ligand.py",
   "$D/langchain/tests/tst_new_programs.py",
   "$D/langchain/tests/tst_obs_labels_auto_fill.py",
   "$D/langchain/tests/tst_pattern_manager.py",

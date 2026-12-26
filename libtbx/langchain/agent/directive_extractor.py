@@ -69,6 +69,17 @@ except ImportError:
         portkey_max_completion_tokens,
     )
 
+# The name of a file is not what the user asks for (refine
+# PHASER.1.pdb is a refinement): the readers below that look for a
+# program, a method or a stop in the advice read the text without
+# the names of files.  The readers of values (resolution, unit cell,
+# space group) read the text as it is.
+try:
+    from libtbx.langchain.agent.raw_advice_scanner import (
+        without_file_names)
+except ImportError:
+    from agent.raw_advice_scanner import without_file_names
+
 
 # =============================================================================
 # Stop-condition program pattern loader
@@ -653,6 +664,14 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
     user_advice = _strip_preprocessor_stop_condition(user_advice)
 
     # Classify intent (v115) — same as simple path.
+    # The readers below that look in the advice for a program, a
+    # method or a stop read it without the names of files (the
+    # PHASER of refine PHASER.1.pdb asks for nothing).  The language
+    # model and the readers of values (resolution, unit cell, space
+    # group) get the text as it is.
+    advice_no_names = without_file_names(user_advice)
+    raw_no_names = without_file_names(raw_advice)
+
     intent_result = None
     try:
         try:
@@ -661,7 +680,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         except ImportError:
             from agent.intent_classifier \
                 import classify_intent
-        intent_result = classify_intent(user_advice)
+        intent_result = classify_intent(advice_no_names)
         if intent_result:
             log("DIRECTIVES: Intent classified as '%s' "
                 "(%s)" % (intent_result.get("intent"),
@@ -775,7 +794,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # preprocessed) so the directive extractor's documented
         # bare-imperative mappings continue to work.
         directives = _validate_after_program_grounded(
-            directives, user_advice, log)
+            directives, advice_no_names, log)
 
         # v118.9: correct LLM-emitted after_program when it's
         # canonical for the wrong experiment type (e.g., picked
@@ -786,7 +805,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # v119.H18: pass original_files so the validator can use
         # file extensions as the primary signal (files-win policy).
         directives = _apply_experiment_type_program_reprints(
-            directives, user_advice, raw_advice, log,
+            directives, advice_no_names, raw_no_names, log,
             original_files=original_files)
 
         # Regex fallback: ensure unit_cell and space_group are always captured.
@@ -815,7 +834,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _sc_v172 = directives.get("stop_conditions") or {}
         if (_sc_v172.get("stop_after_requested") is True
                 and not _sc_v172.get("after_program")):
-            _v172_source = raw_advice if raw_advice else user_advice
+            _v172_source = (raw_no_names if raw_advice
+                            else advice_no_names)
             if _v172_source and _is_stop_after_requested(_v172_source):
                 _v172_before = dict(_sc_v172)
                 # v119.H18.2: pass original_files here too.  Without
@@ -858,7 +878,11 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # (preserve explicit stops regardless of intent).
         # v116.x: use the centralized helper that handles
         # "Stop Condition: None" correctly.
-        _has_explicit_stop = _is_stop_after_requested(user_advice)
+        _has_explicit_stop = _is_stop_after_requested(advice_no_names)
+
+        if _stop_after_rejected_task(directives, intent_result):
+            # no other reading of the intent applies
+            _intent = None
 
         if _intent == "task":
             _task_prog = (
@@ -950,9 +974,16 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # v119.H18: pass original_files so the resolver's experiment-
         # type detection uses files as the primary signal (files-win),
         # preventing it from reverting H18's earlier correction.
+        # (without the names of files, as the reading without a
+        # language model)
+        _advice_for_intent = advice_no_names.lower()
         _apply_workflow_intent_fallback(
-            directives, user_advice.lower(),
+            directives, _advice_for_intent,
             original_files=original_files)
+        _strike_rejected_programs(
+            directives, _advice_for_intent,
+            rejected_too=_skip_a_declined_ligand_fit(
+                directives, _advice_for_intent))
 
         return directives
 
@@ -2568,13 +2599,18 @@ def _apply_crystal_symmetry_fallback(directives, user_advice, log):
             # with a meaningless space_group="None" entry.  Real space-
             # group symbols (P 32 2 1, P63, C2, etc.) never collide with
             # these natural-language placeholders.
-            if sg_str and not _is_symmetry_sentinel(sg_str):
+            if _is_symmetry_sentinel(sg_str):
+                log("DIRECTIVES: Regex fallback ignored space_group=%r "
+                    "(sentinel value, not a real space group)" % sg_str)
+            elif not _starts_with_space_group(sg_str):
+                # "the space group is not stated", "space group
+                # determination": words, with no symbol at their start
+                log("DIRECTIVES: Regex fallback ignored space_group=%r "
+                    "(no space-group symbol at its start)" % sg_str)
+            else:
                 _ensure_default()["space_group"] = sg_str
                 log("DIRECTIVES: Regex fallback extracted "
                     "space_group=%s" % sg_str)
-            elif sg_str:
-                log("DIRECTIVES: Regex fallback ignored space_group=%r "
-                    "(sentinel value, not a real space group)" % sg_str)
 
     return directives
 
@@ -2817,6 +2853,34 @@ _SPACE_GROUP_TEXT_RE = re.compile(
     r'([A-Za-z](?:(?<=[0-9])[ \t]*/[ \t]*(?=%s)'
     r'|[A-Za-z0-9 _\-]){1,20})' % _PLANES_AFTER_SLASH,
     re.IGNORECASE)
+# A setting written onto the symbol, with no blank after the ':'
+# ("R3:H", "R 3 :R", "P 4/n :2").  Whether it is one, cctbx is asked.
+# A blank before the ':' is part of the symbol's match.
+_SPACE_GROUP_SETTING_RE = re.compile(r':[A-Za-z0-9]+')
+
+
+def _cctbx_reads_space_group(symbol):
+    """True if cctbx reads symbol as a space group, False if it does
+    not, None if cctbx is not there to ask."""
+    try:
+        from cctbx import sgtbx
+    except ImportError:
+        return None
+    try:
+        sgtbx.space_group_info(symbol).group()
+    except Exception:
+        return False
+    return True
+
+
+def _starts_with_space_group(typed):
+    """False if cctbx reads neither typed nor any leading words of it
+    as a space group ("not stated", "determination in the"); True
+    otherwise, and where cctbx is not there to ask."""
+    words = typed.split()
+    return any(
+        _cctbx_reads_space_group(" ".join(words[:count])) is not False
+        for count in range(1, len(words) + 1))
 
 
 def _space_group_in_text(text):
@@ -2830,6 +2894,16 @@ def _space_group_in_text(text):
     part) is not read: the part before the bracket is another space
     group.  A note or number in brackets is no part of the symbol
     ("P212121 (No. 19)", "P21(4)").
+
+    A setting written onto the symbol is returned with it if cctbx
+    reads the two together ("R3:R"; "R3" alone is the hexagonal
+    setting), with single blanks in the symbol and none before the
+    ':' ("R 3  :H" gives "R 3:H"); any other ':' ends the symbol.
+    Words after a symbol are returned with it, as they stand
+    ("P212121 and refine th", "P21 is wrong", "P41212 or P43212"):
+    they may say more about the symbol than that it holds, this
+    function does not judge them, and the callers decide what to do
+    with such a value.
     """
     if not text or not isinstance(text, str):
         return None
@@ -2840,7 +2914,15 @@ def _space_group_in_text(text):
     if (bracket and m.group(1)[-1:] in ("2", "3", "4", "6") and
             0 < int(bracket.group(1)) < int(m.group(1)[-1:])):
         return None
-    return m.group(1).strip().rstrip('.,;') or None
+    typed = m.group(1).strip().rstrip('.,;')
+    setting = _SPACE_GROUP_SETTING_RE.match(text, m.end(1))
+    if setting:
+        # runs of blanks in the symbol are not kept, so that the setting
+        # does not make the value longer than the symbol alone may be
+        with_setting = " ".join(typed.split()) + setting.group()
+        if _cctbx_reads_space_group(with_setting):
+            return with_setting
+    return typed or None
 
 
 # A number in a text, with its exponent if it has one ("2.5", "0.25e1";
@@ -4681,6 +4763,142 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _program_is_rejected(advice_lower, program, found_by=()):
+    """The intent classifier's program_is_not_the_task (rejected:
+    "do not run phaser"; or asked for with more: "do not just run
+    phaser"); False without the classifier (the text is then read
+    as before)."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier \
+                import program_is_not_the_task
+        except ImportError:
+            from agent.intent_classifier import program_is_not_the_task
+        return program_is_not_the_task(advice_lower, program, found_by)
+    except Exception:
+        return False
+
+
+# "skip validation", "don't validate", "no validation": the text
+# itself asks that the validation is skipped
+_ASKS_TO_SKIP_VALIDATION = re.compile(r"(?:skip|no|don'?t)\s+validat")
+
+
+def _stop_after_rejected_task(directives, intent_result):
+    """Where the text seemed to ask for one program and rejects it
+    ("sharpen the map, no refinement"), put the stop after that
+    program, where it was put before rejections were read, and
+    return True.  It takes the place of any other stop (a
+    pattern's, a language model's), as it did.
+    _strike_rejected_programs then takes this stop out: the
+    directives are those of before, less what names a rejected
+    program."""
+    task = (intent_result or {}).get("rejected_task")
+    if not task:
+        return False
+    directives.setdefault("stop_conditions", {}).update(
+        after_program=task, skip_validation=True,
+        stop_after_requested=True)
+    return True
+
+
+def _skip_a_declined_ligand_fit(directives, advice_lower):
+    """Where the fit of a ligand is declined (the intent classifier's
+    ligand_fit_instruction: in the text, "do not fit the ligand", or
+    by phenix.ligandfit on the skip list of these directives), see
+    that phenix.ligandfit is on the skip list and return it in a
+    tuple; else return ().  The skip list is what keeps the program
+    from being offered, and the plan generator reads the same
+    decision for the stages of the plan.  The caller takes the
+    program out of the other directives (_strike_rejected_programs,
+    rejected_too).  Nothing is done without the classifier (the text
+    is then read as before).
+
+    A skip list is a list of names.  One that is missing or holds
+    nothing is made; one that is something else is left as it is,
+    with all that it holds (as _promote_skip_settings_to_skip_programs
+    leaves it): the program is then not added to it."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier import (
+                ligand_fit_instruction, DECLINED, LIGAND_FIT)
+        except ImportError:
+            from agent.intent_classifier import (
+                ligand_fit_instruction, DECLINED, LIGAND_FIT)
+        if ligand_fit_instruction(advice_lower, directives) != DECLINED:
+            return ()
+    except Exception:
+        return ()
+    preferences = directives.get("workflow_preferences")
+    if not isinstance(preferences, dict):
+        preferences = directives["workflow_preferences"] = {}
+    skipped = preferences.get("skip_programs")
+    if not skipped and isinstance(
+            skipped, (type(None), str, tuple, dict, set, frozenset)):
+        skipped = preferences["skip_programs"] = []
+    if isinstance(skipped, list) and LIGAND_FIT not in skipped:
+        skipped.append(LIGAND_FIT)
+    return (LIGAND_FIT,)
+
+
+def _strike_rejected_programs(directives, advice_lower, found_by=None,
+                              rejected_too=()):
+    """Take out of the directives what names a program that the
+    text rejects: the stop point ("refine without autobuild and
+    stop": no stop after autobuild) with what came with it, the
+    program to start with and the preferred programs.  Nothing is
+    put in their place, so a run stops nowhere that it did not
+    stop before.  A program that the text asks for with more ("do
+    not just run autobuild") is read here as a rejected one: what
+    must run and in which order is not recorded in the directives.
+
+    The text is read first as it always was; this is the one place
+    where a rejection takes effect on the directives.  A program is
+    named in the text by its names in the intent classifier or, if
+    by none of them, by what this module found it by: the keywords
+    of the _ACTION_TABLE entries that give it, and the patterns in
+    found_by (program -> the stop patterns that found it).
+    rejected_too: programs that another reading of the text found
+    rejected (_skip_a_declined_ligand_fit)."""
+    def rejected(program):
+        if not isinstance(program, str):
+            # not a program name (from a language model)
+            return False
+        if program in rejected_too:
+            return True
+        names = list((found_by or {}).get(program, ()))
+        for info in _ACTION_TABLE.values():
+            if program in (info.get("xray"), info.get("cryoem")):
+                names.extend(
+                    re.escape(keyword) for keyword in info["keywords"])
+        return _program_is_rejected(advice_lower, program, names)
+
+    sc = directives.get("stop_conditions") or {}
+    struck = []
+    if sc.get("after_program") and rejected(sc["after_program"]):
+        # the stop point and the two flags that came with it (to
+        # skip the validation: unless the text itself asks for that)
+        struck = ["after_program", "stop_after_requested"]
+        if not _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+            struck.append("skip_validation")
+    if (sc.get("start_with_program")
+            and rejected(sc["start_with_program"])):
+        struck.append("start_with_program")
+    for key in struck:
+        sc.pop(key, None)
+    if struck and not sc:
+        del directives["stop_conditions"]
+    preferences = directives.get("workflow_preferences") or {}
+    preferred = preferences.get("prefer_programs")
+    if preferred and any(rejected(p) for p in preferred):
+        preferences["prefer_programs"] = [
+            p for p in preferred if not rejected(p)]
+        if not preferences["prefer_programs"]:
+            del preferences["prefer_programs"]
+            if not preferences:
+                del directives["workflow_preferences"]
+
+
 def _apply_workflow_intent_fallback(directives, advice_lower,
                                     original_files=None):
     """Apply deterministic workflow intent patterns to directives.
@@ -4823,14 +5041,19 @@ def extract_directives_simple(
     # Classify intent (v115).
     # The intent controls stopping behavior downstream.
     intent_result = None
+    # MR as a word, not within a file name ("MR.pdb", "map.mrc");
+    # None without the intent classifier (MR is then not read)
+    mr_as_a_word = None
     try:
         try:
             from libtbx.langchain.agent.intent_classifier \
-                import classify_intent
+                import classify_intent, MR_AS_A_WORD
         except ImportError:
             from agent.intent_classifier \
-                import classify_intent
-        intent_result = classify_intent(user_advice)
+                import classify_intent, MR_AS_A_WORD
+        mr_as_a_word = MR_AS_A_WORD
+        intent_result = classify_intent(
+            without_file_names(user_advice))
     except Exception:
         pass  # intent_classifier not available
 
@@ -4842,7 +5065,12 @@ def extract_directives_simple(
     if intent_result and intent_result.get("confidence") != "low":
         directives["intent"] = intent_result
 
-    advice_lower = user_advice.lower()
+    # Every pattern below that looks for a program, a method, a stop
+    # or a setting word reads advice_lower, which is without the
+    # names of files (refine PHASER.1.pdb is not Phaser; the
+    # extension stays, so ".mrc" still says cryo-EM).  The readers
+    # of values read user_advice as it is.
+    advice_lower = without_file_names(user_advice).lower()
 
     # Extract resolution: the first number that the text gives as a
     # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and
@@ -5126,7 +5354,7 @@ def extract_directives_simple(
                 directives["stop_conditions"]["max_refine_cycles"] = 1
 
         # "skip validation" or "don't validate" or "no validation"
-        if re.search(r"(?:skip|no|don'?t)\s+validat", advice_lower):
+        if _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
             directives["stop_conditions"]["skip_validation"] = True
 
         # Clean up empty stop_conditions
@@ -5192,8 +5420,10 @@ def extract_directives_simple(
         (r'(?:check|look)\s+for\s+twin', 'phenix.xtriage'),
         (r'analyze.*(?:data\s+quality|reflection)', 'phenix.xtriage'),
         # Phaser/MR testing
-        (r'(?:run|try|test).*(?:phaser|molecular\s+replacement|MR)', 'phenix.phaser'),
-        (r'(?:test|check).*MR\s+solution', 'phenix.phaser'),
+        (r'(?:run|try|test).*(?:phaser|molecular\s+replacement%s)'
+         % ("|" + mr_as_a_word if mr_as_a_word else ""),
+         'phenix.phaser'),
+        (r'(?:test|check).*\bMR\s+solution', 'phenix.phaser'),
         # Mtriage analysis
         (r'(?:run|check).*mtriage', 'phenix.mtriage'),
         (r'analyze.*map\s+quality', 'phenix.mtriage'),
@@ -5240,10 +5470,15 @@ def extract_directives_simple(
             and intent_result.get("intent")
             == "tutorial"))
 
+    # program -> the patterns below that found it (for
+    # _strike_rejected_programs)
+    _found_by = {}
+
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
             if re.search(pattern, advice_lower,
                          re.IGNORECASE):
+                _found_by.setdefault(program, []).append(pattern)
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 if "after_program" not in directives.get(
@@ -5286,6 +5521,9 @@ def extract_directives_simple(
                 # classifier may override.
                 directives["stop_conditions"]["stop_after_requested"] = True
                 directives["stop_conditions"]["_set_by_pattern"] = True
+                _found_by.setdefault(
+                    directives["stop_conditions"]["after_program"],
+                    []).append(pattern)
                 break
 
     # ── Intent-driven stop behavior (v115) ──────────────────────
@@ -5293,6 +5531,10 @@ def extract_directives_simple(
     # Runs AFTER all pattern extraction so it can override.
     _intent = (
         directives.get("intent") or {}).get("intent")
+
+    if _stop_after_rejected_task(directives, intent_result):
+        # no other reading of the intent applies
+        _intent = None
 
     if _intent == "task":
         # Task: single program, stop after.
@@ -5351,6 +5593,9 @@ def extract_directives_simple(
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
     _apply_workflow_intent_fallback(directives, advice_lower)
+    _strike_rejected_programs(
+        directives, advice_lower, _found_by,
+        _skip_a_declined_ligand_fit(directives, advice_lower))
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)

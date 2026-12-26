@@ -2834,7 +2834,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 90 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 94 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_run_outcome_words.py` | 10 | A history entry whose result has, as its status, a word for a run that did not complete (`TIMEOUT`, `CANCELLED`, `KILLED`, `ABORTED`, `SKIPPED`, `ERROR`, or the client's `IGNORED` for a command that failed on its input: the first word, alone on its line or with a colon) is a failed run (`_is_failed_result`): not counted as a refinement, not among the programs that worked, no stop after it is met, no done flag; results of runs that worked, in any older form, as before; the server reads the entry the client sends as the client does; an `IGNORED` entry is no placement check and its text is not read for placement evidence (and it does not put the client's R-free facts aside: because of that entry the next refinement of a file with flags asks for no new ones); a failed refinement is none where a validation must follow a refinement |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
@@ -2874,10 +2874,14 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
+| `tst_ligand_fit_asked_for.py` | 12 | What the advice says of fitting a ligand is one reading for the plan and for what is run (`intent_classifier.ligand_fit_in_advice`): asked for (a fitting word with a ligand word at most three words after it, or the fit named, and nothing that declines it: a declining word before, in or after it up to the next comma, "and" or "then"; but "without", "except", "instead of", "rather than" do not decline after a request that opens its sentence as an order, so "fit the ligand without changing the protein" asks), declined (the whole sentence is of a closed form, `_REFUSAL`: "do not fit the ligand", "skip ligand fitting", "refine without fitting the ligand", "do not run autobuilding or ligand fitting"; or `phenix.ligandfit` is on the skip list as the workflow engine finds it, whatever holds the list) or nothing ("today, do not fit the ligand", "do not stop refinement or ligand fitting", "do not stop without fitting the ligand", "do not add hydrogens to the ligand", "do not fit the ligand yet"). A request with a model and a ligand by content gives the ligand plan; a declined fit gives no ligand stage whatever the files show, is put on the skip list by the directive extractor (with and without a language model; a skip list that is no list keeps what it held) and is not offered after a refinement (real PERCEIVE, PLAN, BUILD); anything else leaves the plan, the directives and the programs offered as with no instruction; `_pdb_kind` reads a file to its end. A plain refusal may name the ligand's file in quotes or brackets (`do not fit "ATP.pdb"`), the program by its whole name ("do not run phenix.ligandfit") and the plural of a ligand noun ("do not fit any ligands"), and it may say where the fit is not to be made if that is the density, the map or the model of the session ("do not fit ATP.pdb into the density", "do not run phenix.ligandfit on this model"; "in chain B", "into the pocket" and "into the omit map" are no plain refusal). The plural is added to refusals only: requests are read as before, and "Fit the ligands." is still none. Plans from the real `generate_plan` |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_validation_inspector_peaks_rscc.py` | 21 | Validation inspector: difference peaks, ligand RSCC, the ligands, ions and counts of the model summary, and the chain list (no completeness fraction where residue numbers repeat) |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
+| `tst_intent_classifier.py` | 51 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place |
+| `tst_file_name_not_a_request.py` | 9 | The name of a file is not a request (`refine PHASER.1.pdb` is a refinement): directives, plan, engine, the steps after a language model's reply; what stands beside the name is still read; a name still tells what the file is (`refine_001.pdb` is a placed model); `without_file_names` |
+| `tst_fitted_file_is_a_ligand.py` | 4 | A ligand file that is to be fitted keeps its word for the ligand when the names of files are taken out (`fit ATP.pdb` reads as `fit ATP`: no stop after the refinement of `Refine and fit ATP.pdb into the density.`), every other name is `x.pdb` as before; a constraint of the directives is read without the names of files (`Refine and validate autobuild_001.pdb.` given back by a language model asks for no rebuild), a rebuild that a constraint asks for is planned as before |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
@@ -6086,7 +6090,7 @@ python tests/run_all_tests.py --pattern "plan"
 | Suite | Tests | What it covers |
 |-------|-------|---------------|
 | tst_plan_schema | 53 | StageDef, StructurePlan serialization |
-| tst_plan_generator | 39 | Template selection, context building |
+| tst_plan_generator | 43 | Template selection, context building, ligand stage |
 | tst_gate_evaluator | 54 | Success/retreat/advance logic |
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |

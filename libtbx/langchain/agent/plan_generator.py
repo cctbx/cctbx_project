@@ -22,6 +22,7 @@ Entry points:
 from __future__ import absolute_import, division, print_function
 
 import logging
+import math
 import os
 import re
 
@@ -51,6 +52,19 @@ except ImportError:
     load_templates = None
     select_template = None
     build_plan_from_template = None
+
+try:
+  from libtbx.langchain.agent.intent_classifier import (
+    rejected_at, ligand_fit_instruction, ASKED, DECLINED)
+except ImportError:
+  from agent.intent_classifier import (
+    rejected_at, ligand_fit_instruction, ASKED, DECLINED)
+
+try:
+  from libtbx.langchain.agent.raw_advice_scanner import (
+    without_file_names)
+except ImportError:
+  from agent.raw_advice_scanner import without_file_names
 
 
 # ── Main entry point ────────────────────────────────
@@ -314,7 +328,13 @@ def _build_context(data_characteristics=None,
       ctx["has_anomalous_atoms"] = True
 
   # --- From user advice (text heuristics) ---
-  advice = (user_advice or "").lower()
+  # What the user asks for is read without the names of
+  # files: the PHASER of "refine PHASER.1.pdb" asks for
+  # nothing.  A name may still tell what the file is: see
+  # _mentions_placed below.
+  advice_as_given = (user_advice or "").lower()
+  advice = without_file_names(
+    user_advice or "").lower()
   # Ligand detection from advice: only set
   # has_ligand_code when there is FILE EVIDENCE
   # of a ligand (CIF already detected, or a PDB
@@ -324,6 +344,11 @@ def _build_context(data_characteristics=None,
   # while still enabling ligand fitting when files
   # are present but not named with .cif extension
   # (1J4R-ligand tutorial).
+  # What is said of fitting a ligand: asked for, declined
+  # (in the advice, or by phenix.ligandfit on the skip
+  # list) or nothing.  The one reading, also behind the
+  # skip list that the directive extractor writes.
+  _fit = ligand_fit_instruction(advice, d)
   if not ctx["has_ligand_code"]:
     if _has_ligand_pdb or _mentions_ligand(advice):
       # Ligand PDB detected or advice mentions
@@ -335,6 +360,22 @@ def _build_context(data_characteristics=None,
         # CIF files exist but weren't classified
         # as ligand — trust the advice
         ctx["has_ligand_code"] = True
+      elif (_fit == ASKED
+            and _a_model_and_a_ligand_pdb(files)):
+        # The advice asks to fit a ligand, and the PDB
+        # files hold a model and a ligand by their
+        # content (limonene.pdb beside the model):
+        # the names say nothing, the files do.  A
+        # ligand that is only mentioned ("with ADP
+        # restraints") or whose fit is declined is no
+        # request, and the files are then not read.
+        ctx["has_ligand_code"] = True
+  if _fit == DECLINED:
+    # A fit that is declined: no ligand stage, whatever
+    # the names of the files, a CIF file or a ligand
+    # code in the settings show (a stage that needs a
+    # program that will not run ends the plan there).
+    ctx["has_ligand_code"] = False
   # Experiment type from advice
   if ctx["experiment_type"] is None:
     if any(w in advice for w in (
@@ -419,8 +460,15 @@ def _build_context(data_characteristics=None,
     "further refine", "continue refin",
   )
   _mentions_mr = any(w in advice for w in _mr_keywords)
+  # The words that say the model is placed are looked
+  # for in the names of files too, as before: a name
+  # tells what the file is (refine_001.pdb is a refined
+  # model, autobuild_1.pdb a rebuilt one).  A request
+  # for MR stands against them (_mentions_mr); a word
+  # for MR in a name is no such request.
   _mentions_placed = any(
-    w in advice for w in _placed_keywords
+    w in advice_as_given
+    for w in _placed_keywords + _REBUILD_KEYWORDS
   )
   if _mentions_placed and not _mentions_mr:
     ctx["model_is_placed"] = True
@@ -441,17 +489,14 @@ def _build_context(data_characteristics=None,
   # polder, rebuilding a model implies it is already placed.  Keyed on explicit
   # rebuild words so a plain "refine" request still gets refine_placed.
   # A rebuild word in a rejection ("Do not run autobuilding") is found
-  # here too; when the directives say to skip the rebuild program, the
-  # rebuild stage could not be carried out, so no rebuild is wanted.
+  # here too.  It asks for no rebuild (_asks_to_rebuild), and when the
+  # directives say to skip the rebuild program, the rebuild stage could
+  # not be carried out, so no rebuild is wanted.
   # The model is taken as placed either way, as before.
-  _rebuild_keywords = (
-    "rebuild", "re-build", "autobuild", "auto-build",
-    "build the model", "model building", "model rebuilding",
-  )
   _rebuild_skipped = rebuild_program_is_skipped(directives)
-  if any(w in advice for w in _rebuild_keywords):
+  if any(w in advice for w in _REBUILD_KEYWORDS):
     ctx["model_is_placed"] = True
-    if not _rebuild_skipped:
+    if not _rebuild_skipped and _asks_to_rebuild(advice):
       ctx["wants_rebuild"] = True
 
   # Also check directives for placement signals
@@ -469,14 +514,21 @@ def _build_context(data_characteristics=None,
   # Rebuild intent can also arrive via directives.constraints
   # (e.g. "Improve model by refinement/rebuilding whatever is
   # necessary").  Mirror the advice-based detection above.
+  # What a constraint asks for is read without the names of files, as
+  # the advice is (a language model may give "Refine and validate
+  # autobuild_001.pdb." back as a constraint: it asks for no rebuild).
+  # That the model is placed is read from the constraint as it is,
+  # as before.
   for c in _d_constraints:
     c_lower = (c.lower()
                if isinstance(c, str) else "")
-    if any(w in c_lower for w in _rebuild_keywords):
+    c_asks = (without_file_names(c).lower()
+              if isinstance(c, str) else "")
+    if any(w in c_lower for w in _REBUILD_KEYWORDS):
       ctx["model_is_placed"] = True
-      if not _rebuild_skipped:
+      if not _rebuild_skipped and _asks_to_rebuild(c_asks):
         ctx["wants_rebuild"] = True
-      break
+        break
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})
   sc = d.get("stop_conditions", {})
@@ -591,6 +643,41 @@ _MODEL_CIF_MARKERS = re.compile(
 # (refine_rebuild_placed is the one chosen by rebuild words)
 REBUILD_PROGRAM = "phenix.autobuild"
 
+# The rebuild words: one of them in the advice or in a constraint says
+# that the model is placed, and asks for the rebuild plan unless it is
+# rejected (_asks_to_rebuild)
+_REBUILD_KEYWORDS = (
+  "rebuild", "re-build", "autobuild", "auto-build",
+  "build the model", "model building", "model rebuilding",
+)
+
+
+def _asks_to_rebuild(text_lower):
+  """True if the lower-case text has a rebuild word that the words
+  right before it do not reject (intent_classifier.rejected_at: "do
+  not run autobuilding", "without rebuilding", "do not run MR or
+  model building").  Rebuild words that overlap ("model rebuilding"
+  holds "rebuild", "rebuild the model" holds "build the model") are
+  one mention, read from where the first of them starts.  "Do not
+  just run autobuild" rejects nothing: it asks for the rebuild.
+
+  Args:
+    text_lower: str, lower case.
+
+  Returns:
+    bool
+  """
+  mentions = []
+  for start, end in sorted(
+      (m.start(), m.end()) for word in _REBUILD_KEYWORDS
+      for m in re.finditer(re.escape(word), text_lower)):
+    if mentions and start < mentions[-1][1]:
+      mentions[-1][1] = max(mentions[-1][1], end)
+    else:
+      mentions.append([start, end])
+  return any(
+    not rejected_at(text_lower, start) for start, end in mentions)
+
 
 def rebuild_program_is_skipped(directives):
   """True if the directives say to skip REBUILD_PROGRAM
@@ -657,12 +744,88 @@ def _is_ligand_cif(basename, has_pdb_model):
   return False
 
 
+# The classes of residue (iotbx.pdb.common_residue_names_get_class) that
+# make a PDB file a model, and those that do not make one a ligand
+# (a ligand file can hold a water or an ion beside the ligand)
+_POLYMER_RESIDUE_CLASSES = frozenset((
+  "common_amino_acid", "modified_amino_acid",
+  "common_rna_dna", "modified_rna_dna"))
+_NOT_LIGAND_RESIDUE_CLASSES = frozenset((
+  "common_water", "common_element"))
+
+
+def _pdb_kind(path):
+  """What a PDB file holds: "model", "ligand" or None (cannot tell).
+
+  A model has a residue of a polymer (an amino acid or a nucleotide,
+  common or modified).  A ligand is a small molecule by the workflow's
+  own test (workflow_state._pdb_is_small_molecule) with no such
+  residue and with a residue that is neither water nor a single
+  element.  A file that cannot be read, one with no coordinate
+  records, one with a coordinate record that has no coordinates (cut
+  short, not numbers, nan or inf), and waters or ions alone are none
+  of the two.  A single amino acid or nucleotide given as a ligand
+  counts as a model: by its content it cannot be told from a piece of
+  one.
+  """
+  try:
+    from iotbx.pdb import common_residue_names_get_class
+  except ImportError:
+    return None
+  try:
+    from libtbx.langchain.agent.workflow_state import (
+      _pdb_is_small_molecule)
+  except ImportError:
+    from agent.workflow_state import _pdb_is_small_molecule
+  ligand_residue = False
+  polymer_residue = False
+  try:
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+      for line in f:
+        if line[:6].rstrip() not in ("ATOM", "HETATM"):
+          continue
+        try:  # x, y and z, columns 31 to 54: three finite numbers
+          for start in (30, 38, 46):
+            if not math.isfinite(float(line[start:start + 8])):
+              return None
+        except ValueError:
+          return None
+        cls = common_residue_names_get_class(line[17:20].strip())
+        if cls in _POLYMER_RESIDUE_CLASSES:
+          # (the rest is still read: a record without coordinates
+          # further on makes the file none of the two)
+          polymer_residue = True
+        elif cls not in _NOT_LIGAND_RESIDUE_CLASSES:
+          ligand_residue = True
+  except Exception:
+    return None
+  if polymer_residue:
+    return "model"
+  if not ligand_residue:
+    return None
+  return "ligand" if _pdb_is_small_molecule(path) else None
+
+
+def _a_model_and_a_ligand_pdb(files):
+  """True if the PDB files hold a model and a ligand, by their content
+  (_pdb_kind).  Where the files cannot be read (the names alone are
+  known) the answer is False, as before.  A ligand with no model is
+  not enough: there is nothing to fit it to.
+  """
+  kinds = set()
+  for f in files or []:
+    if os.path.splitext(f)[1].lower() in (".pdb", ".ent"):
+      kinds.add(_pdb_kind(f))
+  return "model" in kinds and "ligand" in kinds
+
+
 def _mentions_ligand(text):
   """Check if user advice mentions ligand fitting.
 
   Returns bool.
   """
   return bool(_LIGAND_PATTERN.search(text or ""))
+
 
 
 # ── Plan customization ──────────────────────────────

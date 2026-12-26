@@ -39,6 +39,8 @@ from libtbx.langchain.knowledge.yaml_loader import (
 
 # Import program registry for program info
 from libtbx.langchain.agent.program_registry import ProgramRegistry
+from libtbx.langchain.agent.raw_advice_scanner import (
+    without_file_names)
 
 
 # Used when shared.twinning_threshold is missing from workflows.yaml
@@ -573,10 +575,16 @@ class WorkflowEngine:
         # Also check raw user advice for placement clues.
         # If user says "refine" or "fit ligand" without
         # mentioning MR/phaser/solve, the model is placed.
-        _raw_advice = (
-            (session_info or {}).get(
-                "user_advice", "")
-        ).lower()
+        # A request for MR is looked for without the
+        # names of files (the PHASER of "refine
+        # PHASER.1.pdb" is none); the words that say
+        # the model is placed are looked for in the
+        # text as it is, as before (refine_001.pdb).
+        _raw_advice = (session_info or {}).get(
+            "user_advice", "") or ""
+        _advice_no_names = without_file_names(
+            _raw_advice).lower()
+        _raw_advice = _raw_advice.lower()
         if _raw_advice and not _user_asserts_placed:
             _mr_kw = (
                 "molecular replacement", "phaser",
@@ -602,7 +610,7 @@ class WorkflowEngine:
                 "further refine", "continue refin",
             )
             _advice_says_mr = any(
-                kw in _raw_advice for kw in _mr_kw
+                kw in _advice_no_names for kw in _mr_kw
             )
             _advice_says_placed = any(
                 kw in _raw_advice

@@ -2482,6 +2482,10 @@ def main():
     for _label, _module in (
             ("Rebuild request rejected",
              "tst_rebuild_request_rejected"),
+            ("File name is not a request",
+             "tst_file_name_not_a_request"),
+            ("Fitted file is a ligand",
+             "tst_fitted_file_is_a_ligand"),
             ("Directive resolution/wavelength",
              "tst_directive_resolution_wavelength"),
     ):
@@ -2634,6 +2638,7 @@ def main():
             ("Automatic twin law", "tst_twin_law_automatic"),
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),
+            ("Ligand fit asked for", "tst_ligand_fit_asked_for"),
             ("Validation peaks and RSCC",
              "tst_validation_inspector_peaks_rscc"),
             ("File categorizer (file_utils)",
