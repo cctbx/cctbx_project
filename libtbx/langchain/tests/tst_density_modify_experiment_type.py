@@ -98,11 +98,12 @@ if "agent.program_registry" not in sys.modules:
     sys.modules["libtbx.langchain.agent.program_registry"] = pr
 
 if "agent.intent_classifier" not in sys.modules:
-    intent_mod = types.ModuleType("agent.intent_classifier")
+    # The real module with classify_intent alone replaced: other
+    # modules import further names from it (plan_generator does).
+    import agent.intent_classifier as intent_mod
     def _classify_intent_stub(text):
         return {"intent": "tutorial", "confidence": "medium"}
     intent_mod.classify_intent = _classify_intent_stub
-    sys.modules["agent.intent_classifier"] = intent_mod
     sys.modules["libtbx.langchain.agent.intent_classifier"] = intent_mod
 
 try:

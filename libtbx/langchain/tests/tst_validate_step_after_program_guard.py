@@ -132,6 +132,11 @@ if "libtbx" not in sys.modules:
         def get_user_advice_keywords(self, prog): return []
     preg.ProgramRegistry = _PR
 
+    # workflow_engine imports the advice scanner by its libtbx name:
+    # alias it to the real one (the langchain folder is on sys.path).
+    import agent.raw_advice_scanner as _real_scanner
+    sys.modules["libtbx.langchain.agent.raw_advice_scanner"] = _real_scanner
+
 
 from agent.workflow_engine import WorkflowEngine
 
