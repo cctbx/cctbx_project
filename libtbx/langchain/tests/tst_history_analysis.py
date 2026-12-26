@@ -749,7 +749,7 @@ _OF_THE_ENTRY = (
   "last_map_cc", "last_clashscore", "last_tfz", "resolution",
   "anomalous_resolution", "anomalous_measurability", "has_anomalous",
   "strong_anomalous", "has_twinning", "twin_law", "twin_fraction",
-  "has_ncs")
+  "has_ncs", "last_run")
 
 
 def _unnamed(command, name=_NO_KEY, **more):
