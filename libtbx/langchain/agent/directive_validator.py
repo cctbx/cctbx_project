@@ -127,7 +127,7 @@ def _load_available_programs():
         programs = {}
 
         # Get all program names from the registry
-        for prog_name in registry.list_programs():
+        for prog_name in registry.get_all_programs():
             prog_def = registry.get_program(prog_name)
             if prog_def:
                 programs[prog_name] = {
@@ -786,7 +786,8 @@ def get_supported_parameters(program_name: str) -> List[str]:
     normalized = _normalize_program_name(program_name)
 
     if normalized in available:
-        return available[normalized].get("strategy_flags", [])
+        # a copy: the program list is kept from call to call
+        return list(available[normalized].get("strategy_flags", []))
     return []
 
 
