@@ -385,13 +385,17 @@ def exercise_water_and_conformers():
   from mmtbx.regression import tst_ordered_solvent_altlocs as t
   def refine(lines_true, lines_start):
     model_true, model = t.get_model(lines_true), t.get_model(lines_start)
+    # Direct summation: with FFT the structure factors depend on the
+    # occupancies the sampling of atoms is set up with (those of the start),
+    # so the minimum is not exactly where the data were calculated.
     f_obs = abs(model_true.get_xray_structure().structure_factors(
-      d_min = 1.0).f_calc())
+      d_min = 1.0, algorithm = "direct").f_calc())
     fmodel = mmtbx.f_model.manager(
       f_obs          = f_obs,
       r_free_flags   = f_obs.generate_r_free_flags(fraction = 0.1),
       xray_structure = model.get_xray_structure(),
       target_name    = "ls_wunit_k1")
+    fmodel.sfg_params.algorithm = "direct"
     selections = occupancies.occupancy_selections(model = model)
     sets = occupancies.at_most_one_sets(model = model,
       selections = selections)
