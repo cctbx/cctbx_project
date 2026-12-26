@@ -6923,27 +6923,53 @@ if USE_NEW_COMMAND_BUILDER:
 ```
 
 Before the builder is called, BUILD fills the ligand of
-`phenix.ligandfit` from the advice where none was chosen: a
-three-character residue code after words that name the ligand ("Fit
-the ATP ligand", "the ligand is NAD").  The name of a file is not a
-residue code: where the code that is found is the beginning of the
-name of a file ("Fit ATP.pdb into the density", "fit lig/ATP.pdb")
-and that file is a ligand file of the session, the file is the ligand
-(`_ligand_file_named_at`; `_known_ligand_files`: the ligand
-categories, and the ligand files that the client's best files name;
-of several files of the name the last listed).  The known names are
-looked for at the place of the code (the file's name, with folders of
-its path or without, ending there: `ATP.pdb_old` and `ATP.pdb.-x`
-are not `ATP.pdb`); no name is cut out of the advice.  Where a word
-that declines stands before the place in its clause ("do not fit
-ATP.pdb; fit ATP instead") no file is named and the advice is read as
-before.  Until 2026-12-25 the
-command got `ligand=ATP` and the file was not used.  Nothing else is
-read differently: the place in the advice that decides is found as
-before, the name of a file that is no ligand file of the session
-gives the code it gave, and a name in which no code was found (in
-quotes or brackets, or with a path from the root) is left to the
-builder as before.  `tests/tst_ligand_file_named.py`.
+`phenix.ligandfit` from the advice where none was chosen
+(`_ligand_named_in_advice`).  It looks at the places where the advice
+names a ligand (`_LIGAND_PLACES`: "the ligand is NAD", "ligand code
+NAD", "fit [the] [ligand] NAD", "the NAD ligand", "NAD into"),
+pattern by pattern in this order, each from the start of the text.  A
+place with a code is passed over if its three characters are a word
+and no code (`THE`, `PDB`, ...) or if it is plainly declined
+(`_PLAINLY_DECLINED`: only small words, one word of fitting or using,
+an article, "ligand" or the words with which a ligand is named, and
+an opening quote stand between a declining word and the place: "do
+not fit ADP", "skip the ADP ligand", "do not fit ligand code ADP";
+"just" is none of the small words, so "do not just fit ATP" names
+ATP; until 2026-12-26 the
+first code decided also where it was declined, and "Do not fit ADP.
+Fit ATP." gave `ligand=ADP`).  Otherwise, at a place:
+
+1. A ligand file of the session that is named there is the ligand
+   (`_ligand_file_named_at`; `_known_ligand_files`: the ligand
+   categories, and the ligand files that the client's best files
+   name; of several files of the name the last listed).  The name
+   of a file is not a residue code: "Fit ATP.pdb into the density"
+   names the file, not the code `ATP` (until 2026-12-25 the command
+   got `ligand=ATP`).  After a fitting word the file may also stand
+   in quotes or brackets or be given by its whole path
+   ("Fit "ATP.pdb"", "fit /w/ATP.pdb"; until 2026-12-26 these were
+   left to the builder, which took another ligand file where the
+   session had two).  The known names are looked for at the place
+   (the file's name, with folders of its path or without, ending
+   there: `ATP.pdb_old` and `ATP.pdb.-x` are not `ATP.pdb`); no name
+   is cut out of the advice.  No file is named where a word that
+   declines stands before the place in its clause ("do not fit
+   ATP.pdb; fit ATP instead").
+2. Otherwise a three-character residue code there is the ligand,
+   unless it is the word `ANY` ("fit any ligands"; a file is looked
+   for first, so that "fit any/ATP.pdb" still names the file).
+3. Otherwise the next place is looked at.  If none is left the
+   advice names no ligand and the builder chooses as without it.
+
+A fitting word is "fit", "refit", "place" or "dock" as a word of its
+own ("replace ATP with water" fits nothing).  A declining word that
+does not stand plainly before the place ("do not refine or fit ATP")
+leaves the code as it was read before; whether a ligand is fitted at
+all is not decided here.  A path that is not the file's own ("fit
+./ATP.pdb" for `/w/ATP.pdb`) names no file.  The name of a file that
+is no ligand file of the session gives the code it gave (but `ANY`
+is no code: "fit ANY.pdb" with no such ligand file names nothing).
+`tests/tst_ligand_file_named.py`.
 
 ## Automatic Error Recovery
 
