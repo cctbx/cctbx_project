@@ -14,14 +14,23 @@ set.
 Which programs put the locked file back is set in
 knowledge/programs.yaml (keep_locked_rfree_data).
 
-The file names are made up; no file is opened and no program is run.
+A named file that carries phases (the phased MTZ of AutoSol) stays the
+source of the phases of phenix.autobuild (phases_of_replaced_data), and
+a locked file that is found to be gone is not put into a command.
+
+The file names are made up; no file is opened and no program is run
+(one test makes empty files in a temporary folder to have paths that
+exist).
 
 Run with: python tests/tst_rfree_lock_named_data.py
 """
 
 from __future__ import absolute_import, division, print_function
+import copy
 import os
+import shutil
 import sys
+import tempfile
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -401,6 +410,513 @@ def test_with_data_files_that_can_be_read():
 # =============================================================================
 # RUN ALL TESTS
 # =============================================================================
+
+PHASED = "/run/AutoSol_run_1_/ha_phased.mtz"        # data with phases
+PHASE_NOTE = "phenix.autobuild: the phases are read from %s"
+
+
+def _built(program, files, named, lock=LOCK, files_local=False,
+           capabilities=("voyager_mr",), categories_by_name=False):
+  """Build a command from these files, with the categories the agent
+  gives them (categories_by_name: the ones it gives them where it
+  cannot read them, for files on disk that are empty).  Returns
+  (command, log lines, notes to the user, the builder)."""
+  from agent.command_builder import CommandBuilder, CommandContext
+  from agent.workflow_state import _categorize_files
+  state = {
+    "session_info": {
+      "experiment_type": "xray", "rfree_mtz": lock,
+      "client_capabilities": list(capabilities)},
+    "directives": {},
+    "workflow_state": {
+      "state": "xray_refined", "experiment_type": "xray",
+      "categorized_files": _categorize_files(
+        list(files),
+        files_local=files_local and not categories_by_name)},
+    "files_local": files_local,
+    "corrected_files": named,
+  }
+  context = CommandContext.from_state(state)
+  logs = []
+  context.log = logs.append
+  builder = CommandBuilder()
+  command = builder.build(program, list(files), context)
+  return command, logs, list(builder._user_notes), builder
+
+
+def _data_note(program, named, lock=LOCK):
+  return ("%s: %s was not used as a data file. %s, which has the R-free "
+          "flags of this session, is the data file" % (program, named, lock))
+
+
+def test_a_named_phased_file_stays_the_phase_source():
+  """The data file named for phenix.autobuild is the phased MTZ of
+  AutoSol.  The locked file is the data file, and the named file is
+  the source of the phases: also when the builder by itself would have
+  taken the map coefficients of a refinement for them, which left the
+  named file out of the command altogether."""
+  print("Test: a_named_phased_file_stays_the_phase_source")
+  program = "phenix.autobuild"
+  for capabilities in (("voyager_mr",), ()):
+    tag = "capabilities %r" % (capabilities,)
+    # the only file with phases: it was the builder's choice already
+    command, logs, notes, _ = _built(
+      program, [PHASED, LOCK, SEQ], {"data_mtz": PHASED},
+      capabilities=capabilities)
+    assert_in("data=" + LOCK, command.split(), tag)
+    assert_in("map_file=" + PHASED, command.split(), tag)
+    assert_equal(notes, [_data_note(program, PHASED)], tag)
+    # the map coefficients of a refinement are there too
+    for files in ([PHASED, LOCK, MAP, SEQ], [MAP, SEQ, LOCK, PHASED],
+                  [PHASED, LOCK, MAP, MODEL, SEQ]):
+      # (what the builder makes of these files by itself)
+      alone, _, _, _ = _built(program, files, None,
+                              capabilities=capabilities)
+      assert_in("map_file=" + MAP, alone.split(), tag)
+      command, logs, notes, builder = _built(
+        program, files, {"data_mtz": PHASED}, capabilities=capabilities)
+      words = command.split()
+      assert_in("data=" + LOCK, words, tag)
+      assert_in("map_file=" + PHASED, words, tag)
+      assert_equal([w for w in words if w.startswith("map_file=")],
+                   ["map_file=" + PHASED], tag)
+      assert_true(PHASED not in [w.split("=")[-1] for w in words
+                                 if not w.startswith("map_file=")], command)
+      assert_equal(notes, [_data_note(program, PHASED),
+                           PHASE_NOTE % PHASED], tag)
+      assert_true(any("map_coeffs -> ha_phased.mtz, the named data file"
+                      in line for line in logs), logs)
+      assert_equal(builder._selection_details["map_coeffs"]["reason"],
+                   "phases_of_replaced_data", tag)
+      # nothing else in the command is other than without the name
+      assert_equal(sorted(w for w in words if not w.startswith("map_file=")),
+                   sorted(w for w in alone.split()
+                          if not w.startswith("map_file=")), tag)
+    # a file asked for by name as the source of the phases stays, and
+    # the user is told that the named data file is not used
+    command, logs, notes, _ = _built(
+      program, [PHASED, LOCK, MAP, SEQ],
+      {"data_mtz": PHASED, "map_coeffs": MAP}, capabilities=capabilities)
+    words = command.split()
+    assert_in("data=" + LOCK, words, tag)
+    assert_in("map_file=" + MAP, words, tag)
+    assert_true(PHASED not in command, command)
+    assert_equal(notes, [
+      _data_note(program, PHASED),
+      "phenix.autobuild: the phases are read from %s, which was asked "
+      "for, and not from %s" % (MAP, PHASED)], tag)
+    # ... and one that is the named data file itself is nothing to tell
+    command, logs, notes, _ = _built(
+      program, [PHASED, LOCK, MAP, SEQ],
+      {"data_mtz": PHASED, "map_coeffs": PHASED}, capabilities=capabilities)
+    assert_in("map_file=" + PHASED, command.split(), tag)
+    assert_equal(notes, [_data_note(program, PHASED)], tag)
+    # a named file without phases: the phases are the builder's choice,
+    # as before
+    alone, _, _, _ = _built(program, [BETA, LOCK, MAP, SEQ], None,
+                            capabilities=capabilities)
+    command, logs, notes, _ = _built(
+      program, [BETA, LOCK, MAP, SEQ], {"data_mtz": BETA},
+      capabilities=capabilities)
+    assert_equal(command, alone, tag)
+    assert_equal(notes, [_data_note(program, BETA)], tag)
+    # the locked file named: nothing is replaced, nothing is told
+    alone, _, _, _ = _built(program, [PHASED, LOCK, MAP, SEQ], None,
+                            capabilities=capabilities)
+    command, logs, notes, _ = _built(
+      program, [PHASED, LOCK, MAP, SEQ], {"data_mtz": LOCK},
+      capabilities=capabilities)
+    assert_equal(command, alone, tag)
+    assert_equal(notes, [], tag)
+  # phenix.refine has no slot for it: its command is the one it makes
+  # with the locked file, and the one note is about the data file
+  alone, _, _, _ = _built("phenix.refine", [PHASED, LOCK, MODEL], None)
+  command, logs, notes, _ = _built(
+    "phenix.refine", [PHASED, LOCK, MODEL],
+    {"data_mtz": PHASED, "model": MODEL})
+  assert_equal(command, alone)
+  assert_equal(notes, [_data_note("phenix.refine", PHASED)])
+  print("  PASSED")
+
+
+def test_the_slot_for_the_phases_is_in_the_yaml():
+  """phases_of_replaced_data: phenix.autobuild alone has it, it names
+  the slot of map_file=, and the checker of the YAML holds it to one
+  of the program's own slots and to a program that keeps the locked
+  file."""
+  print("Test: the_slot_for_the_phases_is_in_the_yaml")
+  from knowledge.yaml_loader import load_programs
+  from agent.yaml_tools import validate_yaml_structure
+  programs = load_programs()
+  marked = dict((name, entry["phases_of_replaced_data"])
+                for name, entry in programs.items()
+                if "phases_of_replaced_data" in (entry or {}))
+  assert_equal(marked, {"phenix.autobuild": "map_coeffs"})
+  slot = programs["phenix.autobuild"]["inputs"]["optional"]["map_coeffs"]
+  assert_equal(slot["flag"], "map_file=")
+
+  def issues_about(entries):
+    return [issue for issue in
+            validate_yaml_structure(entries, "programs.yaml")
+            if "phases_of_replaced_data" in str(issue)]
+
+  assert_equal(issues_about(programs), [])
+  for value in ("no_such_slot", "map_file", "", None, True, ["map_coeffs"]):
+    wrong = dict(programs)
+    wrong["phenix.autobuild"] = dict(programs["phenix.autobuild"])
+    wrong["phenix.autobuild"]["phases_of_replaced_data"] = value
+    assert_equal(issues_about(wrong), [("error",
+      "Program 'phenix.autobuild' phases_of_replaced_data must name one "
+      "of its input slots")], repr(value))
+  right = dict(programs)
+  right["phenix.autobuild"] = dict(programs["phenix.autobuild"])
+  right["phenix.autobuild"]["phases_of_replaced_data"] = "model"
+  assert_equal(issues_about(right), [])
+  # a slot the locked file goes into is not one for the phases (the
+  # lock would be undone); the checker and the reader know the same
+  from agent.command_builder import CommandBuilder
+  assert_equal(CommandBuilder._LOCKED_DATA_SLOTS,
+               ("data_mtz", "hkl_file", "data"))
+  for slot_name in CommandBuilder._LOCKED_DATA_SLOTS:
+    wrong = dict(programs)
+    entry = dict(programs["phenix.autobuild"])
+    entry["inputs"] = dict(entry["inputs"])
+    entry["inputs"]["optional"] = dict(
+      entry["inputs"]["optional"], **{slot_name: {"flag": "x="}})
+    entry["phases_of_replaced_data"] = slot_name
+    wrong["phenix.autobuild"] = entry
+    assert_equal(issues_about(wrong), [("error",
+      "Program 'phenix.autobuild' phases_of_replaced_data must not name "
+      "a data slot (the locked R-free flag file goes there)")], slot_name)
+  for keep in (False, None):
+    wrong = dict(programs)
+    wrong["phenix.autobuild"] = dict(programs["phenix.autobuild"])
+    if keep is None:
+      del wrong["phenix.autobuild"]["keep_locked_rfree_data"]
+    else:
+      wrong["phenix.autobuild"]["keep_locked_rfree_data"] = keep
+    assert_equal(issues_about(wrong), [("error",
+      "Program 'phenix.autobuild' phases_of_replaced_data needs "
+      "keep_locked_rfree_data: true")], repr(keep))
+  # a slot that takes several files
+  for field in ("multiple", "multiple_with_capability"):
+    wrong = copy.deepcopy(programs)
+    wrong["phenix.autobuild"]["inputs"]["optional"]["map_coeffs"][
+      field] = True if field == "multiple" else "voyager_mr"
+    assert_equal(issues_about(wrong), [("error",
+      "Program 'phenix.autobuild' phases_of_replaced_data must name a "
+      "slot that takes one file")], field)
+  # the same for a slot that is one of the required inputs: allowed if
+  # it takes one file, not if it takes several
+  def as_required(entries):
+    entry = entries["phenix.autobuild"]
+    inputs = entry["inputs"]
+    inputs.setdefault("required", {})["map_coeffs"] = inputs[
+      "optional"].pop("map_coeffs")
+    return entries
+  assert_equal(issues_about(as_required(copy.deepcopy(programs))), [])
+  for field in ("multiple", "multiple_with_capability"):
+    wrong = as_required(copy.deepcopy(programs))
+    wrong["phenix.autobuild"]["inputs"]["required"]["map_coeffs"][
+      field] = True if field == "multiple" else "voyager_mr"
+    assert_equal(issues_about(wrong), [("error",
+      "Program 'phenix.autobuild' phases_of_replaced_data must name a "
+      "slot that takes one file")], field)
+  # (a value there that is not true or false has its own error, once)
+  wrong = dict(programs)
+  wrong["phenix.autobuild"] = dict(
+    programs["phenix.autobuild"], keep_locked_rfree_data="true")
+  assert_equal(issues_about(wrong), [])
+  # the reader: a slot named for a program without the setting, a
+  # value that is no name, or a slot of the locked file, does nothing
+  for value in (None, {}, {"phases_of_replaced_data": None},
+                {"phases_of_replaced_data": ""},
+                {"phases_of_replaced_data": ["map_coeffs"]},
+                {"phases_of_replaced_data": True},
+                {"phases_of_replaced_data": "data_mtz"},
+                {"phases_of_replaced_data": "hkl_file"},
+                {"phases_of_replaced_data": "data"}):
+    files, notes, _ = _phases_kept(value, {"data_mtz": LOCK,
+                                           "map_coeffs": MAP})
+    assert_equal(files, {"data_mtz": LOCK, "map_coeffs": MAP}, value)
+    assert_equal(notes, [], value)
+  # the slot is the one the entry names, whatever its name
+  for slot_name in ("map_coeffs", "phases", "any_slot"):
+    files, notes, details = _phases_kept(
+      {"phases_of_replaced_data": slot_name},
+      {"data_mtz": LOCK, "map_coeffs": MAP})
+    expected = {"data_mtz": LOCK, "map_coeffs": MAP}
+    expected[slot_name] = PHASED
+    assert_equal(files, expected, slot_name)
+    assert_equal(notes, ["phenix.x: the phases are read from %s" % PHASED])
+    assert_equal(details[slot_name]["reason"], "phases_of_replaced_data")
+  print("  PASSED")
+
+
+def _phases_kept(entry, files, reason=None, replaced=(PHASED,)):
+  """CommandBuilder._keep_phases_of_replaced_data by itself, for a
+  program with this entry in programs.yaml and these files selected
+  (reason: how the file in map_coeffs was selected).  Returns (the
+  files, the notes to the user, the selection details)."""
+  from agent.command_builder import CommandBuilder
+
+  class Registry(object):
+    def get_program(self, program):
+      return entry
+
+  class Context(object):
+    categorized_files = {"phased_data_mtz": [PHASED]}
+    log = None
+
+    def _log(self, message):
+      pass
+
+  stub = CommandBuilder()
+  stub._registry = Registry()
+  stub._selection_details = {}
+  if reason:
+    stub._selection_details["map_coeffs"] = {"reason": reason}
+  stub._user_notes = []
+  files = dict(files)
+  stub._keep_phases_of_replaced_data(
+    "phenix.x", files, Context(), list(replaced))
+  return files, list(stub._user_notes), stub._selection_details
+
+
+def test_a_file_asked_for_by_any_way_stays_the_phase_source():
+  """The file in the slot for the phases stays if it was asked for:
+  by the reply, by the user's file preferences or by an error
+  recovery.  One the builder chose by itself gives way."""
+  print("Test: a_file_asked_for_by_any_way_stays_the_phase_source")
+  from agent.command_builder import CommandBuilder
+  entry = {"phases_of_replaced_data": "map_coeffs"}
+  selected = {"data_mtz": LOCK, "map_coeffs": MAP}
+  asked = ("llm_selected", "llm_selected_append", "file_preference",
+           "recovery_preferred")
+  assert_equal(sorted(CommandBuilder._REASONS_ASKED_FOR), sorted(asked))
+  for reason in asked:
+    files, notes, _ = _phases_kept(entry, selected, reason)
+    assert_equal(files, selected, reason)
+    assert_equal(notes, [
+      "phenix.x: the phases are read from %s, which was asked for, and "
+      "not from %s" % (MAP, PHASED)], reason)
+  for reason in ("auto_selected", "best_files", "best_files_required",
+                 "best_files_fallback", "category_multiple",
+                 "also_listed_patterns", "collect_all_categories",
+                 "rfree_locked", "rfree_lock_reconcile", None):
+    files, notes, _ = _phases_kept(entry, selected, reason)
+    assert_equal(files, {"data_mtz": LOCK, "map_coeffs": PHASED}, reason)
+    assert_equal(notes, ["phenix.x: the phases are read from %s" % PHASED],
+                 reason)
+  # a replaced file without phases, and none replaced: nothing
+  for replaced in ((BETA,), ()):
+    files, notes, _ = _phases_kept(entry, selected, None, replaced)
+    assert_equal(files, selected, replaced)
+    assert_equal(notes, [], replaced)
+  # of two replaced files, the first with phases
+  files, notes, _ = _phases_kept(entry, selected, None, (BETA, PHASED))
+  assert_equal(files["map_coeffs"], PHASED)
+  # a file is known by its path as given: another file of the same
+  # name in the slot gives way (or stays, if asked for), and a path
+  # that only abspath makes equal to the phased file's is not it
+  other = "/old/" + os.path.basename(PHASED)
+  files, notes, _ = _phases_kept(
+    entry, {"data_mtz": LOCK, "map_coeffs": other}, "auto_selected")
+  assert_equal(files, {"data_mtz": LOCK, "map_coeffs": PHASED})
+  files, notes, _ = _phases_kept(
+    entry, {"data_mtz": LOCK, "map_coeffs": other}, "llm_selected")
+  assert_equal(files, {"data_mtz": LOCK, "map_coeffs": other})
+  assert_equal(notes, [
+    "phenix.x: the phases are read from %s, which was asked for, and "
+    "not from %s" % (other, PHASED)])
+  through_a_link = os.path.join(
+    os.path.dirname(PHASED), "link", "..", os.path.basename(PHASED))
+  assert_equal(os.path.abspath(through_a_link), os.path.abspath(PHASED))
+  files, notes, _ = _phases_kept(entry, selected, None, (through_a_link,))
+  assert_equal(files, selected)
+  assert_equal(notes, [])
+  # the file in the slot already: nothing to do or to say
+  files, notes, _ = _phases_kept(
+    entry, {"data_mtz": LOCK, "map_coeffs": PHASED}, "auto_selected")
+  assert_equal(files, {"data_mtz": LOCK, "map_coeffs": PHASED})
+  assert_equal(notes, [])
+  # several files in the slot (the checker of the YAML allows no such
+  # slot): they stay, however they were selected, and the user is told
+  several = {"data_mtz": LOCK, "map_coeffs": [MAP, BETA]}
+  for reason in ("auto_selected", "llm_selected", None):
+    for held in ([MAP, BETA], (MAP,), [PHASED, MAP]):
+      files, notes, _ = _phases_kept(
+        entry, dict(several, map_coeffs=held), reason)
+      assert_equal(files, dict(several, map_coeffs=held), reason)
+      assert_equal(notes, [
+        "phenix.x: the phases are not read from %s (map_coeffs holds "
+        "several files)" % PHASED], reason)
+  # ... and an empty list is an empty slot
+  for empty in ([], ()):
+    files, notes, _ = _phases_kept(
+      entry, dict(several, map_coeffs=empty), "auto_selected")
+    assert_equal(files, {"data_mtz": LOCK, "map_coeffs": PHASED})
+    assert_equal(notes, ["phenix.x: the phases are read from %s" % PHASED])
+  print("  PASSED")
+
+
+def test_the_phases_stay_where_the_files_can_be_read():
+  """The same with the agent's own files (files that are on disk): the
+  named phased file is the source of the phases, the locked file the
+  data file, with the map coefficients of a refinement there too.
+  (The files are empty, so their categories are the ones their names
+  give.)"""
+  print("Test: the_phases_stay_where_the_files_can_be_read")
+  program = "phenix.autobuild"
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  try:
+    paths = {}
+    for key, name in (("phased", "AutoSol_run_1_/ha_phased.mtz"),
+                      ("lock", "sub_03_refine/refine_001_data.mtz"),
+                      ("map", "sub_04_refine/refine_002_001.mtz"),
+                      ("seq", "sequence.fa")):
+      paths[key] = os.path.join(folder, *name.split("/"))
+      if not os.path.isdir(os.path.dirname(paths[key])):
+        os.makedirs(os.path.dirname(paths[key]))
+      with open(paths[key], "w", encoding="utf-8") as handle:
+        handle.write("")
+    files = [paths[key] for key in ("phased", "lock", "map", "seq")]
+    alone, _, _, _ = _built(program, files, None, lock=paths["lock"],
+                            files_local=True, categories_by_name=True)
+    assert_in("data=" + paths["lock"], alone.split())
+    assert_in("map_file=" + paths["map"], alone.split())
+    command, logs, notes, _ = _built(
+      program, files, {"data_mtz": paths["phased"]}, lock=paths["lock"],
+      files_local=True, categories_by_name=True)
+    words = command.split()
+    assert_in("data=" + paths["lock"], words)
+    assert_equal([w for w in words if w.startswith("map_file=")],
+                 ["map_file=" + paths["phased"]])
+    assert_equal(notes, [
+      _data_note(program, paths["phased"], paths["lock"]),
+      PHASE_NOTE % paths["phased"]])
+    assert_equal(sorted(w for w in words if not w.startswith("map_file=")),
+                 sorted(w for w in alone.split()
+                        if not w.startswith("map_file=")))
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
+  print("  PASSED")
+
+
+def test_a_locked_file_that_is_gone_is_not_put_in():
+  """The files are the agent's own, the data file named is on disk and
+  the locked file is not: no command is built (the path of a file that
+  is not there would fail the program, and with the named file the
+  test set of the session would not be kept), and the reason names the
+  locked file.  Where nothing can be looked at (the server; file names
+  that are on no disk) the locked file is taken to be there, as
+  before."""
+  print("Test: a_locked_file_that_is_gone_is_not_put_in")
+  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  try:
+    data = os.path.join(folder, "data.mtz")
+    seq = os.path.join(folder, "seq.fa")
+    model = os.path.join(folder, "refine_002_001.pdb")
+    lock = os.path.join(folder, "refine_001_data.mtz")
+    for path in (data, seq, model):
+      with open(path, "w", encoding="utf-8") as handle:
+        handle.write("")
+    files = [data, seq, model]
+    for program in KEEP:
+      named = {"data_mtz": data, "model": model}
+      assert_true(not os.path.exists(lock))
+      command, logs, notes, builder = _built(
+        program, files, named, lock=lock, files_local=True)
+      assert_true(command is None, "%s: %r" % (program, command))
+      assert_equal(builder._last_missing_slots, [
+        "the locked R-free flag file %s (not found: put it back to keep "
+        "the test set of this session)" % lock], program)
+      assert_true(any("the locked R-free flag file %s is not found"
+                      % lock in line for line in logs), logs)
+      # on the server the same names cannot be looked at: as before
+      command, logs, notes, builder = _built(
+        program, files, named, lock=lock, files_local=False)
+      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      assert_true(data not in command, command)
+      # the locked file is there: it is the data file
+      with open(lock, "w", encoding="utf-8") as handle:
+        handle.write("")
+      try:
+        command, logs, notes, builder = _built(
+          program, files + [lock], named, lock=lock, files_local=True)
+        assert_in(lock, [w.split("=")[-1] for w in command.split()],
+                  program)
+        assert_true(data not in command, command)
+        assert_equal(notes, [_data_note(program, data, lock)], program)
+      finally:
+        os.remove(lock)
+      # several data files named, one of them on disk, in either
+      # order: no command either
+      gone = os.path.join(folder, "no_such_data.mtz")
+      for several in ([gone, data], [data, gone]):
+        command, logs, notes, builder = _built(
+          program, files + [gone], {"data_mtz": several, "model": model},
+          lock=lock, files_local=True)
+        assert_true(command is None, "%s: %r" % (program, command))
+        assert_true(any("the locked R-free flag file %s is not found"
+                        % lock in line for line in logs), logs)
+      # neither file is on disk: nothing is known, as before
+      command, logs, notes, builder = _built(
+        program, [gone, seq, model], {"data_mtz": gone, "model": model},
+        lock=lock, files_local=True)
+      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+    # A folder that is a link: "link/../x" is not the file that
+    # abspath makes of it.  The files are looked up as they are named.
+    if os.name != "nt":
+      real = os.path.join(folder, "store", "run")
+      os.makedirs(os.path.join(real, "subdir"))
+      work = os.path.join(folder, "work")
+      os.makedirs(work)
+      os.symlink(os.path.join(real, "subdir"), os.path.join(work, "link"))
+      for name in ("seq.fa", "m.pdb", "data.mtz"):
+        with open(os.path.join(work, name), "w", encoding="utf-8") as handle:
+          handle.write("")
+      seq_w, model_w, data_w = [
+        os.path.join(work, n) for n in ("seq.fa", "m.pdb", "data.mtz")]
+      # the locked file is there, though not where abspath puts it
+      with open(os.path.join(real, "refine_001_data.mtz"), "w",
+                encoding="utf-8") as handle:
+        handle.write("")
+      linked_lock = os.path.join(work, "link", "..", "refine_001_data.mtz")
+      assert_true(os.path.exists(linked_lock))
+      assert_true(not os.path.exists(os.path.abspath(linked_lock)))
+      # a named file that is there, though not where abspath puts it
+      with open(os.path.join(real, "named.mtz"), "w",
+                encoding="utf-8") as handle:
+        handle.write("")
+      linked_data = os.path.join(work, "link", "..", "named.mtz")
+      assert_true(os.path.exists(linked_data))
+      assert_true(not os.path.exists(os.path.abspath(linked_data)))
+      gone_lock = os.path.join(work, "no_such_lock.mtz")
+      for program in KEEP:
+        command, logs, notes, builder = _built(
+          program, [data_w, seq_w, model_w, linked_lock],
+          {"data_mtz": data_w, "model": model_w}, lock=linked_lock,
+          files_local=True)
+        assert_true(command is not None, "%s: %s" % (program, logs))
+        assert_in(linked_lock, [w.split("=")[-1] for w in command.split()],
+                  program)
+        command, logs, notes, builder = _built(
+          program, [linked_data, seq_w, model_w],
+          {"data_mtz": linked_data, "model": model_w}, lock=gone_lock,
+          files_local=True)
+        assert_true(command is None, "%s: %r" % (program, command))
+    else:
+      print("  (the cases with a linked folder are not run on Windows)")
+    # a program that keeps the named file is not held up
+    command, logs, notes, builder = _built(
+      "phenix.xtriage", files, {"data_mtz": data}, lock=lock,
+      files_local=True)
+    assert_true(command and data in command, command)
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
+  print("  PASSED")
+
 
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""

@@ -6150,6 +6150,17 @@ generate decision consistent with the locked R-free MTZ:
   `phenix.autobuild`, which refines the model it builds (before, it was run
   on a data file the language model named, without the session's R-free
   flags).  Any other program keeps a data file that is named for it.
+  A named file that carries phases (category `phased_data_mtz`: the
+  phased MTZ of AutoSol) stays the source of the phases of
+  `phenix.autobuild`: it goes into the slot named by
+  `phases_of_replaced_data` (`map_coeffs`, `map_file=`), in place of a
+  file the builder chose there by itself; a file asked for there by
+  name stays, and the user is told that the named data file is not
+  used.  A locked file that is gone is not put in: where the files are
+  the agent's own, the named file is on disk and the locked file is
+  not, no command is built and the reason names the locked file (on the
+  server, and for names that are on no disk, the locked file is taken
+  to be there, as before).
   In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,

@@ -833,6 +833,10 @@ phenix.autobuild:
   # A named data file gives way to the locked R-free flag file (see
   # phenix.refine): AutoBuild refines the model it builds.
   keep_locked_rfree_data: true
+  # ... and if that named file carries phases (it is in the category
+  # phased_data_mtz: the phased MTZ of AutoSol), it goes into this
+  # slot, unless a file was asked for there by name.
+  phases_of_replaced_data: map_coeffs
   log_detection:
     markers: ["phenix.autobuild", "autobuild"]
     priority: 20  # After autobuild_denmod

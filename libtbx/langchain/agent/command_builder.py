@@ -1204,7 +1204,8 @@ class CommandBuilder:
     # If an R-free MTZ is locked and available but the data slot holds another
     # file, use the locked flag-carrying file to preserve R-free continuity.
     # For the programs with keep_locked_rfree_data in programs.yaml
-    # (phenix.refine, phenix.autobuild).
+    # (phenix.refine, phenix.autobuild).  A named file that carries
+    # phases stays their source (_keep_phases_of_replaced_data).
     # The probe of the other file may be False (flagless), None (unverifiable:
     # e.g. a raw scalepack input that inspect_mtz, being ccp4_mtz-only by
     # design, cannot read; p9-sad AIAgent_95) or True (the probe finds R-free
@@ -1266,7 +1267,7 @@ class CommandBuilder:
     if (self._keeps_locked_rfree_data(program) and context.rfree_mtz
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
-      for _slot in ("data_mtz", "hkl_file", "data"):
+      for _slot in self._LOCKED_DATA_SLOTS:
         _sel = files.get(_slot)
         _in_list = isinstance(_sel, (list, tuple))
         _dropped = []
@@ -1282,6 +1283,29 @@ class CommandBuilder:
           continue
         if os.path.abspath(str(_sel)) == _lock_abs:
           continue
+        # A locked file that is gone.  The lock counts as available
+        # whenever it is set (above), so this is looked at only where
+        # it can be: the files are the agent's own, and a file the
+        # locked one would replace is found on disk while the locked
+        # one is not.  No command is built then: with another data
+        # file the test set of this session would not be kept, and the
+        # path of a file that is not there would fail the program.
+        # (The paths are looked up as they were given: a path that
+        # abspath has rewritten can be another file, where a folder
+        # is a link.)
+        if (context.files_local
+            and not os.path.exists(str(context.rfree_mtz))
+            and any(os.path.exists(_f)
+                    for _f in (_given or [str(_sel)]))):
+          self._log(context,
+              "BUILD: the locked R-free flag file %s is not found; no "
+              "%s command is built with another data file (%s)"
+              % (str(context.rfree_mtz), program,
+                 ", ".join(_given or [str(_sel)])))
+          self._last_missing_slots = [
+            "the locked R-free flag file %s (not found: put it back to "
+            "keep the test set of this session)" % str(context.rfree_mtz)]
+          return None
         _state = self._input_mtz_rfree_state({"data_mtz": _sel}, context)
         files[_slot] = [context.rfree_mtz] if _in_list else context.rfree_mtz
         self._record_selection(_slot, context.rfree_mtz,
@@ -1310,6 +1334,7 @@ class CommandBuilder:
             "%s: %s was not used as a data file. %s, which has the R-free "
             "flags of this session, is the data file"
             % (program, _not_used, str(context.rfree_mtz)))
+        self._keep_phases_of_replaced_data(program, files, context, _given)
 
     # 2. Build strategy (and track sources)
     strategy = self._build_strategy(program, context)
@@ -3537,6 +3562,86 @@ class CommandBuilder:
     """
     prog_def = self._registry.get_program(program) or {}
     return prog_def.get("keep_locked_rfree_data") is True
+
+  # The slots in which the locked R-free flag file takes the place of
+  # a named data file (the R-free lock reconciliation of build())
+  _LOCKED_DATA_SLOTS = ("data_mtz", "hkl_file", "data")
+
+  # How a file came into a slot when it was asked for by name (the
+  # reasons _record_selection is given for a file of the reply, of the
+  # user's file preferences and of an error recovery)
+  _REASONS_ASKED_FOR = ("llm_selected", "llm_selected_append",
+                        "file_preference", "recovery_preferred")
+
+  def _keep_phases_of_replaced_data(self, program, files, context,
+                                    replaced):
+    """A named data file that carries phases stays the source of the
+    phases when the locked R-free flag file takes its place as the
+    data file.
+
+    For a program whose entry in programs.yaml names the slot for it
+    (phases_of_replaced_data: phenix.autobuild, map_coeffs).  The file
+    is put into that slot unless a file was asked for there by name;
+    then that file stays and the user is told that the named data file
+    is not used at all.  Nothing is done for a file that is not in the
+    category phased_data_mtz, and nothing if the slot named is one the
+    locked file goes into (_LOCKED_DATA_SLOTS: the lock stays).  The
+    slot is one that takes one file (the checker of the YAML holds it
+    to that): if several files are in it they stay, and the user is
+    told that the named data file is not used.  A file is known by
+    its path as it was given (the paths of the categories are the ones
+    of the request; a path rewritten by abspath can be another file).
+
+    Args:
+      program: program name
+      files: the selected files, slot -> path (changed in place)
+      context: CommandContext
+      replaced: the data files the locked file replaced, as given
+    """
+    prog_def = self._registry.get_program(program) or {}
+    slot = prog_def.get("phases_of_replaced_data")
+    if (not slot or not isinstance(slot, str)
+        or slot in self._LOCKED_DATA_SLOTS):
+      return
+    phased = set(
+      str(f) for f in
+      (context.categorized_files or {}).get("phased_data_mtz") or [])
+    sources = [f for f in replaced if str(f) in phased]
+    if not sources:
+      return
+    source = sources[0]
+    current = files.get(slot)
+    if isinstance(current, (list, tuple)):
+      if current:
+        self._log(context,
+            "BUILD: WARNING - %s is used neither as the data file nor "
+            "for the phases: %s holds several files"
+            % (str(source), slot))
+        self._user_notes.append(
+          "%s: the phases are not read from %s (%s holds several files)"
+          % (program, str(source), slot))
+        return
+      current = None
+    if current and str(current) == str(source):
+      return
+    reason = (self._selection_details.get(slot) or {}).get("reason")
+    if current and reason in self._REASONS_ASKED_FOR:
+      self._log(context,
+          "BUILD: WARNING - %s is used neither as the data file nor for "
+          "the phases: %s was asked for as %s"
+          % (str(source), str(current), slot))
+      self._user_notes.append(
+        "%s: the phases are read from %s, which was asked for, and not "
+        "from %s" % (program, str(current), str(source)))
+      return
+    files[slot] = source
+    self._record_selection(slot, source, "phases_of_replaced_data")
+    self._log(context,
+        "BUILD: %s -> %s, the named data file, which has the phases%s"
+        % (slot, os.path.basename(str(source)),
+           " (was %s)" % os.path.basename(str(current)) if current else ""))
+    self._user_notes.append(
+      "%s: the phases are read from %s" % (program, str(source)))
 
   def _drop_labels_of_replaced_data(self, program, strategy, context,
                                     replaced, drop_if_not_read=True,
