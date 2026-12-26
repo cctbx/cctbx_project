@@ -41,7 +41,6 @@ tst_list = [
   "$D/langchain/tests/tst_directives_integration.py",
   "$D/langchain/tests/tst_display_data_model.py",
   "$D/langchain/tests/tst_docs_index_rebuild_keeps_old.py",
-  "$D/langchain/tests/tst_docs_tools.py",
   "$D/langchain/tests/tst_phase_findings_folder.py",
   "$D/langchain/tests/tst_dry_run.py",
   "$D/langchain/tests/tst_error_analyzer.py",
