@@ -21,6 +21,7 @@ Usage:
 from __future__ import absolute_import, division, print_function
 
 import logging
+import math
 import os
 import re
 
@@ -31,11 +32,143 @@ from libtbx.langchain.knowledge.yaml_loader import (
     get_workflow_steps,
     get_workflow_targets,
     get_metric_threshold,
+    get_all_programs,
     get_program,
+    load_workflows,
 )
 
 # Import program registry for program info
 from libtbx.langchain.agent.program_registry import ProgramRegistry
+
+
+# Used when shared.twinning_threshold is missing from workflows.yaml
+_DEFAULT_TWINNING_THRESHOLD = 0.20
+
+
+def _finite_number(value):
+    """value as a float, if it is a finite number or the text of one;
+    else None (also for True and False, which are no measurements)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if math.isnan(value) or math.isinf(value):
+        return None
+    return value
+
+
+def _says_yes(value):
+    """A flag of an analysis as a bool; as text, only "true", "yes" and
+    "1" are yes ("False" is not)."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return bool(value)
+
+
+def twinning_threshold():
+    """The twin fraction above which data are taken as twinned
+    (shared.twinning_threshold in workflows.yaml)."""
+    try:
+        value = _finite_number((load_workflows() or {}).get(
+            "shared", {}).get("twinning_threshold"))
+        if value is not None:
+            return value
+    except Exception:
+        pass
+    return _DEFAULT_TWINNING_THRESHOLD
+
+
+def twin_assessment(analysis):
+    """What one analysis of a data file says about twinning.
+
+    Returns None if the analysis says nothing about it (no twin
+    fraction and no "no twinning suspected"), so that an earlier
+    assessment stands.  Otherwise a dict:
+
+      has_twinning   the twin fraction is above twinning_threshold() and
+                     the analysis does not conclude "no twinning
+                     suspected"
+      twin_law       the operator, only if has_twinning (else None)
+      twin_fraction  the fraction as a float, or None
+
+    A fraction that is no finite number (text that is none, NaN,
+    infinity, True) is no fraction.
+
+    This is the one place where the agent decides, without being asked,
+    that a twin law applies.  _analyze_history (workflow_state.py) uses
+    it for each successful entry of the history, the latest one that
+    assesses twinning deciding, and build_context uses it for the
+    current analysis, which decides before the history unless it is
+    the analysis of a failed run (log_is_of_a_failed_run).  A twin law
+    that the user or the language model names is not handled here.
+    """
+    if not isinstance(analysis, dict):
+        return None
+    fraction = _finite_number(analysis.get("twin_fraction"))
+    negative = _says_yes(analysis.get("no_twinning_suspected"))
+    if fraction is None and not negative:
+        return None
+    twinned = (fraction is not None and fraction > twinning_threshold()
+               and not negative)
+    law = analysis.get("twin_law") if twinned else None
+    return {
+        "has_twinning": twinned,
+        "twin_law": law or None,
+        "twin_fraction": fraction,
+    }
+
+
+def known_program(name):
+    """The name under which the agent knows the program `name` (a key
+    of programs.yaml), or None.
+
+    A name is read without regard to case and outer blanks.  It is
+    a key as it stands, or a key once "phenix." is put before it:
+    "xtriage" and " Phenix.Xtriage " are phenix.xtriage.  (A prefix
+    is added, never taken off.)  Anything else is no program the
+    agent knows:
+    what an entry holds where the program is not known ("unknown",
+    "N/A"), a command line, a value that is no text.
+    """
+    if not isinstance(name, str):
+        return None
+    name = name.strip().lower()
+    known = get_all_programs()
+    for candidate in (name, "phenix." + name):
+        if candidate in known:
+            return candidate
+    return None
+
+
+def log_is_of_a_failed_run(analysis, history_info, session_info):
+    """True if the current analysis is known to be of the log of the
+    history's last entry, and that run failed.
+
+    The log a request carries is the log of the previous cycle.  It
+    is known to be the last entry's if its program is that entry's:
+    the program the client names (log_program in session_info, sent
+    only when the history and the log file's name agree), else the
+    name the log parser gave the analysis.  The two names are compared
+    as names of programs the agent knows (known_program): the entry
+    and the log can write one program in two ways ("xtriage",
+    "phenix.xtriage"), as the history reader accepts both for a run.
+    A log that nothing names, that names another program, or whose
+    name or the entry's is no known program ("unknown") is not put
+    aside.
+
+    What the partial log of a failed run says is not a result:
+    build_context does not take a twinning assessment from it.
+    """
+    last = (history_info or {}).get("last_run")
+    if not isinstance(last, dict) or not last.get("failed"):
+        return False
+    program = (session_info or {}).get("log_program")
+    if not program and isinstance(analysis, dict):
+        program = analysis.get("program")
+    ran = known_program(last.get("program"))
+    return ran is not None and known_program(program) == ran
 
 
 def _mr_done(context):
@@ -118,6 +251,20 @@ class WorkflowEngine:
                 for p in _d_prefer) or
             "ligandfit" in _d_explicit
         )
+
+        # Twinning: the current analysis decides if it assesses
+        # twinning; otherwise what the history holds stands.  The
+        # analysis of the log of a failed run decides nothing, as that
+        # run's entry in the history decides nothing.
+        twinning = None
+        if not log_is_of_a_failed_run(analysis, history_info, session_info):
+            twinning = twin_assessment(analysis)
+        if twinning is None:
+            twinning = {
+                "has_twinning": bool(history_info.get("has_twinning")),
+                "twin_law": history_info.get("twin_law"),
+                "twin_fraction": history_info.get("twin_fraction"),
+            }
 
         context = {
             # File availability - using semantic categories
@@ -226,9 +373,11 @@ class WorkflowEngine:
             "has_anomalous": self._get_bool(analysis, history_info, "has_anomalous"),
             "strong_anomalous": self._get_bool(analysis, history_info, "strong_anomalous"),
             "anomalous_measurability": self._get_metric(analysis, history_info, "anomalous_measurability", "anomalous_measurability"),
-            "has_twinning": self._get_bool(analysis, history_info, "has_twinning"),
-            "twin_law": self._get_metric(analysis, history_info, "twin_law", "twin_law"),
-            "twin_fraction": self._get_metric(analysis, history_info, "twin_fraction", "twin_fraction"),
+            # Twinning: one decision (twin_assessment), from the current
+            # analysis if it assesses twinning, else from the history
+            "has_twinning": twinning["has_twinning"],
+            "twin_law": twinning["twin_law"],
+            "twin_fraction": twinning["twin_fraction"],
             "anomalous_resolution": self._get_metric(analysis, history_info, "anomalous_resolution", "anomalous_resolution"),
             "has_ncs": self._get_bool(analysis, history_info, "has_ncs"),
 
@@ -273,12 +422,6 @@ class WorkflowEngine:
         for flag_name in set(get_program_done_flag_map().values()):
             if flag_name not in context:
                 context[flag_name] = history_info.get(flag_name, False)
-
-        # Derive has_twinning from twin_fraction if not explicitly set
-        if not context["has_twinning"] and context.get("twin_fraction"):
-            # Twinning threshold is 0.20 (from workflows.yaml)
-            if context["twin_fraction"] > 0.20:
-                context["has_twinning"] = True
 
         # Derive strong_anomalous from measurability if not explicitly set
         if not context["strong_anomalous"] and context.get("anomalous_measurability"):

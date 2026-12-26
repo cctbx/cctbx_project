@@ -24,6 +24,10 @@ try:
     from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
 except ImportError:
     from agent.best_files_tracker import is_picard_model_name
+try:
+    from libtbx.langchain.agent.workflow_engine import twin_assessment
+except ImportError:
+    from agent.workflow_engine import twin_assessment
 
 logger = logging.getLogger(__name__)
 
@@ -2480,13 +2484,20 @@ def _analyze_history(history):
                             pass  # Trust explicit flag (v115.03)
                         else:
                             info["has_anomalous"] = False
-                # Twinning threshold (0.20) from workflows.yaml shared section
-                if analysis.get("twin_law") and analysis.get("twin_fraction"):
-                    twin_frac = analysis["twin_fraction"]
-                    if twin_frac > 0.20 and not analysis.get("no_twinning_suspected"):
-                        info["has_twinning"] = True
-                        info["twin_law"] = analysis["twin_law"]
-                        info["twin_fraction"] = twin_frac
+                # Twinning: the latest successful run that assesses it
+                # decides, so a later "no twinning" replaces an earlier
+                # law (twin_assessment in workflow_engine.py).
+                # A run is taken as failed by the check that decides
+                # the done flags (_is_failed_result).
+                twinning = None
+                if not _is_failed_result(entry.get("result", "")):
+                    twinning = twin_assessment(analysis)
+                if twinning is not None:
+                    info["has_twinning"] = twinning["has_twinning"]
+                    info["twin_law"] = twinning["twin_law"]
+                    info["twin_fraction"] = (
+                        twinning["twin_fraction"]
+                        if twinning["has_twinning"] else None)
                 # NCS detection (from map_symmetry or similar)
                 if analysis.get("ncs_found") or analysis.get("has_ncs"):
                     info["has_ncs"] = True
@@ -2791,6 +2802,17 @@ def _analyze_history(history):
                 break
         if not _validation_after_refine:
             info["validation_done"] = False
+
+    # The last entry, if it is a run of a named program: the log that
+    # comes with a request is that run's (log_is_of_a_failed_run in
+    # workflow_engine.py).
+    last = history[-1]
+    if isinstance(last, dict) and isinstance(last.get("program"), str) \
+            and last["program"].strip():
+        info["last_run"] = {
+            "program": last["program"].strip().lower(),
+            "failed": _is_failed_result(last.get("result", "")),
+        }
 
     return info
 

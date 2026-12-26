@@ -6078,6 +6078,57 @@ invariant is an example: it automatically fills the resolution
 parameter for programs that need it, using the value from previous
 program outputs.
 
+A name in a ``strategy_flags`` entry has to be one the program takes as
+it is written: a program that does not know a name stops before it
+does anything ("Some PHIL parameters are not recognized"), and the
+recovery then runs the command without the setting, so the request is
+dropped.  The twin law of phenix.refine was written this way until
+2026-12 (``refinement.twinning.twin_law``, the name of the phenix.refine
+before 2023-04); it is ``xray_data.twin_law``.  ``twin_law`` with no
+scope is ambiguous in phenix.refine.  A name can be checked without a
+run: ``phenix.refine model.pdb data.mtz <name>=<value> --dry-run``
+stops on a name it does not take and prints "Starting dry run" on one
+it does.  The other fourteen ``strategy_flags`` of phenix.refine were
+checked this way on 2026-12-24.  ``tst_yaml_config.py``
+(``test_twin_law_is_written_as_phenix_refine_takes_it``) pins the name
+in the command (for a strategy given directly, and for the strategy
+that the agent's own rule makes after xtriage has found twinning) and
+in ``agent/command_templates.json``.  It also reads the agent's
+``.py``, ``.yaml`` and ``.json`` files (tests, documents and the
+unused ``phenix_knowledge.py`` apart) for another spelling: a name
+followed by ``=``, or any name with a scope (a word with a ``.`` that
+ends in ``twin_law``).  That is a search of the text, not of what a language
+model may write: a scoped name that a model puts into a strategy or a
+command is passed on as it is.
+
+**When the agent adds a twin law by itself.**  One function decides,
+``twin_assessment`` in ``agent/workflow_engine.py``: an analysis of the
+data finds twinning if its twin fraction is above
+``shared.twinning_threshold`` of ``workflows.yaml`` and it does not
+conclude "no twinning suspected"; an analysis with neither a fraction
+nor that conclusion says nothing, and an earlier assessment stands.
+``_analyze_history`` applies it to each successful entry of the history
+(a failed xtriage decides nothing), the latest assessment replacing an
+earlier one, so a later "no twinning" withdraws a law.
+``build_context`` applies it to the current analysis, which decides
+before the history, unless that analysis is of the log of a failed run
+(``log_is_of_a_failed_run``): the log a request carries is the previous
+cycle's, and when its program (the client's ``log_program``, else the
+log parser's label) is that of the history's last entry and that run
+failed, its partial log neither adds a law nor withdraws one.  The two
+names are compared as names of programs the agent knows
+(``workflow_engine.known_program``: a key of ``programs.yaml``, the
+name in any case as it stands or with "phenix." put before it), so
+"xtriage" in the one
+and "phenix.xtriage" in the other are one program.  A log that nothing
+names, or of another program, is read as before, and so is one where
+either name is no known program ("unknown", "N/A").
+Until 2026-12 the current analysis gave its
+operator to the command whatever its fraction and conclusion were, and
+a law once found was never withdrawn.  A twin law that the user or the
+language model names for phenix.refine is not this decision's and is
+kept as given.  ``tests/tst_twin_law_automatic.py``.
+
 **.sca-only data detection** (`perceive`): When all data files are
 `.sca/.hkl` with no `.mtz`, no model, and no sequence, and no
 `unit_cell` is provided in directives, `perceive()` emits a helpful
