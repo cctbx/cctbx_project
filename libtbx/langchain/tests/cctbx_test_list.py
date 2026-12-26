@@ -26,6 +26,7 @@ tst_list = [
   "$D/langchain/tests/tst_cc_key_extraction.py",
   "$D/langchain/tests/tst_autosol_bugs.py",
   "$D/langchain/tests/tst_graph_state_keys.py",
+  "$D/langchain/tests/tst_builder_context.py",
   "$D/langchain/tests/tst_hardcoded_cleanup.py",
   "$D/langchain/tests/tst_advice_preprocessing.py",
   "$D/langchain/tests/tst_api_schema.py",

@@ -2650,6 +2650,8 @@ def main():
              "tst_data_file_kinds"),
             ("Graph state keys",
              "tst_graph_state_keys"),
+            ("Builder context",
+             "tst_builder_context"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
             ("Validation cleared by later model",
