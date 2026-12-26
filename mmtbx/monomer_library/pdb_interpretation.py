@@ -17,6 +17,7 @@ import cctbx.geometry_restraints.manager
 from cctbx import crystal
 import cctbx.crystal.coordination_sequences
 from cctbx import sgtbx
+from cctbx.eltbx import chemical_elements
 from cctbx.array_family import flex
 from scitbx.python_utils import dicts
 from scitbx_array_family_flex_ext import reindexing_array
@@ -6090,6 +6091,64 @@ class build_all_chain_proxies(linking_mixins):
     if (have_header):
       print(file=log)
 
+  def his_nitrogens_without_h_as_acceptors(self):
+    """
+    Type a ring nitrogen of HIS that has no hydrogen as an acceptor.
+
+    The restraints library types ND1 and NE2 of HIS as hydrogen bond donors
+    (NR15), whatever the protonation. As a donor an unprotonated nitrogen
+    repels a polar H that points at it with the full vdW distance, which
+    turns the H away from the hydrogen bond. Its non-bonded type becomes
+    the acceptor type of the library (NRD5; the radii are the same) and its
+    hydrogen bond type "A". The H is looked for by name (HD1, HE2, DD1,
+    DE2) in the conformers the nitrogen can be together with. Left alone
+    are: a residue without any H (nothing is known about its protonation),
+    a nitrogen that coordinates a metal (its lone pair is taken; a metal of
+    the model within automatic_linking.metal_coordination_cutoff, symmetry
+    copies not looked at: the bond of the link is made after the types are
+    used), and ring nitrogens of other residues (TRP NE1, bases: without H
+    they are incomplete, not acceptors).
+
+    Returns
+    -------
+    int
+        Number of atoms changed.
+    """
+    h_names = {"ND1": ("HD1", "DD1"), "NE2": ("HE2", "DE2")}
+    acceptor = {"NR15": "NRD5"}
+    metals = chemical_elements.metals_upper_set()
+    symbols = self.nonbonded_energy_type_registry.symbols
+    metal_atoms = None # found when the first candidate needs them
+    cutoff = self.params.automatic_linking.metal_coordination_cutoff
+    n_changed = 0
+    for rg in self.pdb_hierarchy.residue_groups():
+      ags = [ag for ag in rg.atom_groups() if ag.resname == "HIS"]
+      for ag in ags:
+        altloc = ag.altloc.strip()
+        candidates = [a for a in ag.atoms() if a.name.strip() in h_names
+          and symbols[a.i_seq] in acceptor]
+        if(len(candidates) == 0): continue
+        h_present = set()
+        for other in ags:
+          o_altloc = other.altloc.strip()
+          if(altloc and o_altloc and altloc != o_altloc): continue
+          h_present.update(a.name.strip() for a in other.atoms()
+            if a.element_is_hydrogen())
+        if(len(h_present) == 0): continue
+        for a in candidates:
+          if(len(h_present.intersection(h_names[a.name.strip()])) > 0):
+            continue
+          if(metal_atoms is None):
+            metal_atoms = [m for m in self.pdb_hierarchy.atoms()
+              if m.element.strip().upper() in metals]
+          if(len([m for m in metal_atoms if a.distance(m) < cutoff]) > 0):
+            continue
+          symbols[a.i_seq] = acceptor[symbols[a.i_seq]]
+          if(a.i_seq < len(self.type_h_bonds)):
+            self.type_h_bonds[a.i_seq] = "A"
+          n_changed += 1
+    return n_changed
+
   def construct_geometry_restraints_manager(self,
         ener_lib,
         disulfide_link,
@@ -6437,6 +6496,7 @@ class build_all_chain_proxies(linking_mixins):
     self.scattering_type_registry.discard_tables()
     self.nonbonded_energy_type_registry.discard_tables()
     self.geometry_proxy_registries.bond_simple.proxies = None # free memory
+    self.his_nitrogens_without_h_as_acceptors()
     #
     shell_asu_tables = crystal.coordination_sequences.shell_asu_tables(
       pair_asu_table=bond_asu_table,
