@@ -170,9 +170,13 @@ def test_K3_flag_true_no_stop_intent_in_raw_no_fill():
     flag is not kept (the LLM's flag is possibly hallucinated; we don't
     amplify).
 
-    This states the result, not which step gives it: for these advices
-    the flag is already gone when the v117.2 fill is reached, so the
-    test also passes with the fill's own stop-intent guard removed."""
+    This states the result, not which step gives it.  The v117.2 fill
+    is reached for these advices with the flag still set, and its own
+    stop-intent guard keeps _resolve_after_program from being called.
+    The test also passes with that guard removed: the resolver sets
+    after_program only for advice with a stop, and a flag left without
+    after_program and without a stop is dropped by the resolver or
+    stripped afterwards.  No test fails without the guard."""
     print("Test: K3_flag_true_no_stop_intent_in_raw_no_fill")
     for advice in ("Refine the model and then validate it.",
                    "Solve the structure."):
