@@ -413,6 +413,112 @@ def test_the_log_of_a_run_that_worked_decides_as_before():
   print("  PASSED")
 
 
+def test_the_two_names_are_compared_as_names_of_known_programs():
+  """The failed last run and the current log are of one program if
+  both names are names of the same program the agent knows: with or
+  without the "phenix." prefix, in any case (the history reader takes
+  "xtriage" for an Xtriage run too).  A word an entry holds where the
+  program is not known ("unknown", "N/A") names no program, and two
+  such words are not one program."""
+  print("Test: the_two_names_are_compared_as_names_of_known_programs")
+  yes, no = _xtriage(0.29), _xtriage(0.10, True)
+  failed = FAILURES[0]
+  # the decision itself
+  for entry_name, log_name, expected in (
+      ("xtriage", XTRIAGE, True), (XTRIAGE, "xtriage", True),
+      ("xtriage", "xtriage", True), (" Xtriage ", "PHENIX.xtriage", True),
+      ("refine", "phenix.refine", True),
+      ("refine", "xtriage", False), ("phenix.refine", "xtriage", False),
+      ("xtriage", "phenix.refine", False),
+      # no program is named
+      ("unknown", "unknown", False), ("N/A", "N/A", False),
+      ("none", "none", False), ("unknown", XTRIAGE, False),
+      (XTRIAGE, "unknown", False),
+      # the same word twice, but no program the agent knows
+      ("phenix.no_such_program", "phenix.no_such_program", False)):
+    history_info = ws._analyze_history([no, dict(yes, program=entry_name,
+                                                 result=failed)])
+    for info, analysis in (({"log_program": log_name}, {}),
+                           ({}, {"program": log_name})):
+      assert_equal(
+        we.log_is_of_a_failed_run(analysis, history_info, info), expected,
+        "%r %r %r" % (entry_name, info, analysis))
+  # the client's name comes first: the parser's label is read only
+  # where the client sent none, not where the client's name is of
+  # another program or of none
+  history_info = ws._analyze_history([no, dict(yes, result=failed)])
+  for log_program, expected in (
+      ("phenix.refine", False), ("unknown", False), ("N/A", False),
+      # (blanks are a name the client sent, and no program)
+      (" ", False),
+      ("", True), (None, True), (XTRIAGE, True), ("xtriage", True)):
+    assert_equal(
+      we.log_is_of_a_failed_run({"program": XTRIAGE}, history_info,
+                                {"log_program": log_program}),
+      expected, repr(log_program))
+  assert_equal(we.log_is_of_a_failed_run(
+    {"program": "phenix.refine"}, history_info,
+    {"log_program": XTRIAGE}), True)
+  # the whole way to the command, both ways round, by client and parser
+  for entry_name, log_name in (("xtriage", XTRIAGE), (XTRIAGE, "xtriage"),
+                               ("xtriage", "Xtriage")):
+    for named_by in ("client", "parser"):
+      def check(history, current, law, tag):
+        tag = "%s (%s / %s, by the %s)" % (tag, entry_name, log_name,
+                                           named_by)
+        if named_by == "client":
+          return _check(history, current, law, tag, log_program=log_name)
+        return _check(history, dict(current, program=log_name), law, tag)
+      check([no, dict(yes, program=entry_name, result=failed)],
+            yes["analysis"], None, "a good no, then a failed yes")
+      check([yes, dict(no, program=entry_name, result=failed)],
+            no["analysis"], LAW, "a good yes, then a failed no")
+  # controls: another program's failed run does not put the log aside,
+  # however the two are written; and two placeholders are no program
+  for entry_name, log_name in (("refine", "xtriage"),
+                               ("phenix.refine", XTRIAGE),
+                               ("unknown", "unknown")):
+    last = dict(_refine(result=failed, analysis={}), program=entry_name)
+    _check([no, last], yes["analysis"], LAW,
+           "a failed %s, a log of %s" % (entry_name, log_name),
+           log_program=log_name)
+    _check([yes, last], no["analysis"], None,
+           "a failed %s, a log of %s saying no" % (entry_name, log_name),
+           log_program=log_name)
+  print("  PASSED")
+
+
+def test_the_name_of_a_known_program():
+  """workflow_engine.known_program: the name under which the agent
+  knows a program (a key of programs.yaml): the name in any case as
+  it stands, or with "phenix." put before it; None for anything
+  else."""
+  print("Test: the_name_of_a_known_program")
+  for name, known in (
+      ("phenix.xtriage", XTRIAGE), ("xtriage", XTRIAGE),
+      (" Xtriage ", XTRIAGE), ("PHENIX.XTRIAGE", XTRIAGE),
+      ("\tphenix.xtriage\n", XTRIAGE),
+      ("refine", "phenix.refine"), ("phenix.refine", "phenix.refine"),
+      ("unknown", None), ("Unknown", None), ("N/A", None), ("none", None),
+      ("null", None), ("", None), ("  ", None), (None, None), (7, None),
+      (["phenix.xtriage"], None),
+      ("phenix.", None), ("phenix.no_such_program", None),
+      ("no_such_program", None), ("phenix.phenix.xtriage", None),
+      ("phenix xtriage", None), ("xtriage data.mtz", None),
+      ("xtriag", None), ("phenix.xtriage2", None)):
+    assert_equal(we.known_program(name), known, repr(name))
+  # every program of programs.yaml is known under its own name
+  from libtbx.langchain.knowledge.yaml_loader import get_all_programs
+  names = list(get_all_programs())
+  assert_true(len(names) > 20)
+  for name in names:
+    assert_equal(we.known_program(name), name)
+    assert_equal(we.known_program(" %s " % name.upper()), name)
+    if name.startswith("phenix."):
+      assert_equal(we.known_program(name[len("phenix."):]), name)
+  print("  PASSED")
+
+
 def test_the_real_perceive_step_names_the_log():
   """Through graph_nodes.perceive, which gives the analysis the
   client's program name: a failed xtriage as the last run, with its

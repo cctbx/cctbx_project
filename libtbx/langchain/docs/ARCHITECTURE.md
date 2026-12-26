@@ -6066,8 +6066,14 @@ before the history, unless that analysis is of the log of a failed run
 (``log_is_of_a_failed_run``): the log a request carries is the previous
 cycle's, and when its program (the client's ``log_program``, else the
 log parser's label) is that of the history's last entry and that run
-failed, its partial log neither adds a law nor withdraws one.  A log
-that nothing names, or of another program, is read as before.
+failed, its partial log neither adds a law nor withdraws one.  The two
+names are compared as names of programs the agent knows
+(``workflow_engine.known_program``: a key of ``programs.yaml``, the
+name in any case as it stands or with "phenix." put before it), so
+"xtriage" in the one
+and "phenix.xtriage" in the other are one program.  A log that nothing
+names, or of another program, is read as before, and so is one where
+either name is no known program ("unknown", "N/A").
 Until 2026-12 the current analysis gave its
 operator to the command whatever its fraction and conclusion were, and
 a law once found was never withdrawn.  A twin law that the user or the
