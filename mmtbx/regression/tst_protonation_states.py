@@ -292,6 +292,11 @@ def exercise_chain_ends():
   assert c_end_state({"C", "O", "OXT"}, {"HXT"}) == (
     "C-terminus: COOH (neutral)", True, True)
   assert c_end_state({"C", "O"}, set()) == ("C-terminus: no OXT", True, False)
+  # OXT or HC alone, without the O, does not complete it
+  assert c_end_state({"C", "OXT"}, set()) == ("C-terminus: no O", True, False)
+  assert c_end_state({"C"}, {"HC"}) == ("C-terminus: no O", True, False)
+  assert c_end_state({"C", "OXT"}, set(), at_break=True) == (
+    "Break, C side: no O", True, False)
   # Phenix's small neutral cap: HC on the C in place of OXT
   assert c_end_state({"C", "O"}, {"HC"}) == ("C-terminus: COH (HC)", False,
                                              True)
@@ -542,6 +547,15 @@ def exercise_from_model():
 
 C_SIDE = ("Break, C side: no OXT", True, False)
 THIOLATE = ("Cys thiolate (no HG)", True, True)
+
+
+def exercise_a_chain_end_without_o():
+  # Asn 245 with OXT but no O: not a complete COO-
+  h = fragment()
+  o = atoms_of(h, 245)["O"]
+  o.parent().remove_atom(o)
+  s = states_of(h)["A 245 ASN"]
+  assert s[-1] == ("C-terminus: no O", True, False), s
 
 
 def exercise_a_long_disulphide():
@@ -1029,6 +1043,7 @@ def run():
   exercise_atoms()
   exercise_assign_states()
   exercise_from_model()
+  exercise_a_chain_end_without_o()
   exercise_a_long_disulphide()
   exercise_sulphurs_in_two_conformers()
   exercise_a_disulphide_across_symmetry()

@@ -224,7 +224,8 @@ def c_end_state(heavy, h, at_break=False):
   A chain's own end is usual as COO-, or as Phenix's small neutral cap, an
   H named HC on the C in place of OXT (COH); either side of a break is
   always flagged. Not usable for QM: a C with neither OXT nor HC, or with
-  both.
+  both, or without its O. Atoms are known by name: an oxygen or sulphur
+  named otherwise in a modified residue does not count as the O.
 
   Parameters
   ----------
@@ -242,6 +243,8 @@ def c_end_state(heavy, h, at_break=False):
   oxt, hc = "OXT" in heavy, "HC" in h
   if oxt and hc:
     what, usual, qm_ok = "OXT and HC (an error)", False, False
+  elif (oxt or hc) and "O" not in heavy:
+    what, usual, qm_ok = "no O", False, False
   elif oxt:
     what, usual, qm_ok = ("COOH (neutral)", False, True) if "HXT" in h \
       else ("COO-", True, True)
