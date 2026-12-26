@@ -17,11 +17,13 @@ core_params_str = """
     .type = bool
     .short_caption = Optimize X-ray/stereochemistry weight
     .style = bold noauto
-  optimize_adp_weight = False
+  optimize_adp_weight = Auto
     .alias = optimise_adp_weight
     .type = bool
     .short_caption = Optimize X-ray/ADP weight
-    .style = bold noauto
+    .help = Search for the best weight of data relative to ADP restraints. \
+            Auto: done if resolution is 1.2 A or better.
+    .style = bold noauto tribool
   r_free_only = False
     .type = bool
     .help = Use only R-free to choose the best weight
@@ -268,7 +270,8 @@ class adp_gradients(object):
         compute_gradients = True)
       gu_i = None
       if(sel_a is not None):
-        gu = energies_adp.gradients_aniso_star.select(sel_a).as_double()
+        # With respect to u_cart, as gxu (see cctbx/xray/minimization.h)
+        gu = energies_adp.gradients_aniso_cart.select(sel_a).as_double()
         gu_i = energies_adp.gradients_iso
       if(gu_i is not None):
         if(sel_i is not None):

@@ -5923,7 +5923,9 @@ class manager(object):
       if(n_aniso == 0):
         u_iso_gradients = energies_adp_iso.gradients
       else:
-        u_aniso_gradients = energies_adp_aniso.gradients_aniso_star
+        # With respect to u_cart: this is what ADP minimizers use as
+        # parameters (see cctbx/xray/minimization.h, apply_shifts)
+        u_aniso_gradients = energies_adp_aniso.gradients_aniso_cart
         u_iso_gradients = energies_adp_aniso.gradients_iso
     class result(object):
       def __init__(self):

@@ -131,8 +131,11 @@ class manager(object):
             macro_cycle            = None,
             log                    = None,
             h_params               = None,
-            nproc                  = None):
+            nproc                  = None,
+            adp_weight_scale_start = None):
     global time_adp_refinement_py
+    # Scale found by the search for ADP weight (see refine_adp), if any
+    self.adp_weight_scale = None
     if(group_adp_params is None):
       group_adp_params = group_adp_master_params.extract()
     scatterers = fmodels.fmodel_xray().xray_structure.scatterers()
@@ -220,7 +223,7 @@ class manager(object):
        model.set_xray_structure(fmodels.fmodel_xray().xray_structure)
 
     if(refine_adp_individual):
-       refine_adp(
+       self.adp_weight_scale = refine_adp(
          model                 = model,
          fmodels               = fmodels,
          target_weights        = target_weights,
@@ -229,7 +232,8 @@ class manager(object):
          h_params              = h_params,
          log                   = log,
          all_params            = all_params,
-         nproc                 = nproc)
+         nproc                 = nproc,
+         weight_scale_start    = adp_weight_scale_start).weight_scale
 
     if(refine_adp_group):
       print_statistics.make_sub_header(
@@ -249,6 +253,32 @@ class manager(object):
 
 class refine_adp(object):
 
+  # Search for the ADP weight (optimize_adp_weight): the weight is
+  # weight_scale * wxu, with wxu from mmtbx.refinement.weights. The scales
+  # tried first are the starting one and those weight_search_step times
+  # smaller and larger. While the smallest or the largest scale tried gives
+  # R-free lower than all others by more than weight_search_r_free_eps (%),
+  # the next scale in that direction is tried. No scale outside
+  # weight_search_scale_min .. weight_search_scale_max is tried. Of the
+  # scales that give R-free within weight_search_r_free_eps of the best, the
+  # starting one is used if it is one of them (so that the result does not
+  # drift from one search to the next where R-free does not depend on the
+  # scale), otherwise the smallest one (the tightest restraints).
+  # The search starts from the scale found by the previous search
+  # (weight_scale_start) if any. If none: at resolution of
+  # weight_search_d_min_limit and better the data define ADP well and the
+  # best scale is typically 16 to 64, so the search starts from
+  # weight_search_scale_start_high_resolution, otherwise from 1.
+  # optimize_adp_weight=Auto: the search is done at resolution of
+  # weight_search_d_min_limit and better, unless the weight is set by the
+  # user (fix_wxu, or wxu_scale other than 1).
+  weight_search_step = 4.
+  weight_search_r_free_eps = 0.02
+  weight_search_scale_min = 1./64
+  weight_search_scale_max = 256.
+  weight_search_d_min_limit = 1.2
+  weight_search_scale_start_high_resolution = 16.
+
   def __init__(
             self,
             model,
@@ -259,19 +289,14 @@ class refine_adp(object):
             h_params,
             log,
             all_params,
-            nproc=None):
+            nproc=None,
+            weight_scale_start=None):
     adopt_init_args(self, locals())
     d_min = fmodels.fmodel_xray().f_obs().d_min()
-    #
-    # Figure out if need to optimize weights or skip it
-    #
-    optimize_adp_weight = self.target_weights.twp.optimize_adp_weight
-    if(optimize_adp_weight):
-      r_work = self.fmodels.fmodel_xray().r_work()
-      r_free = self.fmodels.fmodel_xray().r_free()
-      if ((r_free < r_work or (r_free-r_work)<0.01) and
-          (not all_params.target_weights.force_optimize_weights)) :
-        optimize_adp_weight = False
+    # Scale found by the weight search (None if there was no search)
+    self.weight_scale = None
+    optimize_adp_weight = self.weight_search_requested(
+      twp = self.target_weights.twp, d_min = d_min)
     # initialize with defaults...
     if(self.fmodels.fmodel_xray().f_obs().d_min()<3): # This logic is only good for high_res
       if(target_weights is not None):
@@ -323,10 +348,14 @@ class refine_adp(object):
     if(self.target_weights is not None):
       default_weight = self.target_weights.adp_weights_result.wx*\
           self.target_weights.adp_weights_result.wx_scale
+      wx = self.target_weights.adp_weights_result.wx
+      # no data term (wxu_scale=0): nothing to search for
+      if(wx <= 0): optimize_adp_weight = False
       if(optimize_adp_weight):
-        wx_scale = [0.03,0.125,0.5,1.,1.5,2.,2.5,3.,3.5,4.,4.5,5.]
-
-        trial_weights = list( flex.double(wx_scale)*self.target_weights.adp_weights_result.wx )
+        scales = self.first_trial_scales(
+          scale_start = weight_scale_start, d_min = d_min)
+        weight_start = wx*scales[0]
+        trial_weights = [wx*scale for scale in scales]
         self.wx_scale = 1
       else:
         trial_weights = [self.target_weights.adp_weights_result.wx]
@@ -336,23 +365,21 @@ class refine_adp(object):
       trial_weights = [1]
       self.wx_scale = 1
     self.show(weight=default_weight)
-    trial_results = []
     if nproc is None:
       nproc =  all_params.main.nproc
     parallel = False
     if (len(trial_weights) > 1) and ((nproc is Auto) or (nproc > 1)):
       parallel = True
-      from libtbx import easy_mp
-      stdout_and_results = easy_mp.pool_map(
-        processes=nproc,
-        fixed_func=self.try_weight,
-        args=trial_weights,
-        func_wrapper="buffer_stdout_stderr") # XXX safer for phenix GUI
-      trial_results = [ r for so, r in stdout_and_results ]
-    else :
-      for weight in trial_weights:
-        result = self.try_weight(weight, print_stats=True)
-        trial_results.append(result)
+    trial_results = self.try_weights(weights=trial_weights, nproc=nproc,
+      parallel=parallel)
+    if(len(trial_weights) > 1):
+      while True:
+        weight = self.next_trial_weight(
+          results=trial_results, tried=trial_weights, wx=wx)
+        if(weight is None): break
+        trial_weights.append(weight)
+        trial_results.extend(self.try_weights(weights=[weight], nproc=nproc,
+          parallel=False, print_stats=not parallel))
     for result in trial_results :
       if(result is not None) and (result.r_work is not None):
         if (parallel):
@@ -370,6 +397,8 @@ class refine_adp(object):
         score_target=rfrw,score_target_value=r_free_r_work_gap,
         secondary_target=deltab)
       # filter by rfree
+      r_free_range_width = max(r_free_range_width,
+        self.weight_search_r_free_eps)
       rw,rf,rfrw,deltab,w = self.score(rw=rw,rf=rf,rfrw=rfrw,deltab=deltab,w=w,
         score_target=rf,score_target_value=flex.min(rf)+r_free_range_width)
       # filter by <Bi-Bj>
@@ -378,7 +407,7 @@ class refine_adp(object):
           adptbx.u_as_b(1))*mean_diff_b_iso_bonded_fraction)
       print("  max suggested <Bi-Bj> for this run: %7.2f"%delta_b_target, file=log)
       print("  max allowed Rfree-Rwork gap: %5.1f"%r_free_r_work_gap, file=log)
-      print("  range of equivalent Rfree: %5.1f"%r_free_range_width, file=log)
+      print("  range of equivalent Rfree: %5.2f"%r_free_range_width, file=log)
       rw,rf,rfrw,deltab,w = self.score(rw=rw,rf=rf,rfrw=rfrw,deltab=deltab,w=w,
         score_target=deltab,score_target_value=delta_b_target)
       # select the result with lowest rfree
@@ -386,8 +415,11 @@ class refine_adp(object):
       rw,rf,rfrw,deltab,w= self.select(
         rw=rw,rf=rf,rfrw=rfrw,deltab=deltab,w=w,sel=sel)
       #
-      w_best = w[0]
-      rw_best = rw[0]
+      i_best = self.preferred_trial(
+        weights = w, r_frees = rf, weight_start = weight_start)
+      w_best = w[i_best]
+      rw_best = rw[i_best]
+      self.weight_scale = w_best/wx
       print("Best ADP weight: %8.3f"%w_best, file=self.log)
       #
       self.target_weights.adp_weights_result.wx = w_best
@@ -395,7 +427,7 @@ class refine_adp(object):
       best_u_star = None
       best_u_iso = None
       for result in trial_results :
-        if(abs(result.weight-w_best)<=1.e-8):
+        if(abs(result.weight-w_best)<=1.e-6*w_best):
           best_u_star = result.u_star
           best_u_iso = result.u_iso
           accepted_result = result
@@ -438,6 +470,79 @@ class refine_adp(object):
        self.fmodels.target_functor_result_xray(
          compute_gradients=False).target_work())
     self.model.set_xray_structure(self.fmodels.fmodel_xray().xray_structure)
+
+  def try_weights(self, weights, nproc, parallel, print_stats=True):
+    if(parallel):
+      from libtbx import easy_mp
+      stdout_and_results = easy_mp.pool_map(
+        processes=nproc,
+        fixed_func=self.try_weight,
+        args=weights,
+        func_wrapper="buffer_stdout_stderr") # XXX safer for phenix GUI
+      return [ r for so, r in stdout_and_results ]
+    return [self.try_weight(weight, print_stats=print_stats)
+      for weight in weights]
+
+  def weight_search_requested(self, twp, d_min):
+    """
+    True if ADP weight is to be searched for (see the comment at the top of
+    the class); twp: target_weights parameters.
+    """
+    result = twp.optimize_adp_weight
+    if(result is Auto):
+      result = d_min <= self.weight_search_d_min_limit and \
+        twp.fix_wxu is None and twp.wxu_scale == 1
+    return bool(result)
+
+  def first_trial_scales(self, scale_start, d_min):
+    """
+    Scales the weight search tries first, the starting one first (see the
+    comment at the top of the class).
+    """
+    scale = scale_start
+    if(scale is None):
+      scale = 1.
+      if(d_min <= self.weight_search_d_min_limit):
+        scale = self.weight_search_scale_start_high_resolution
+    s_min, s_max = self.weight_search_scale_min, self.weight_search_scale_max
+    scale = min(max(scale, s_min), s_max)
+    result = [scale]
+    for s in [scale/self.weight_search_step, scale*self.weight_search_step]:
+      if(s >= s_min*(1-1.e-6) and s <= s_max*(1+1.e-6)): result.append(s)
+    return result
+
+  def preferred_trial(self, weights, r_frees, weight_start):
+    """
+    Index of the trial to use, of those left by the selection criteria: see
+    the comment at the top of the class.
+    """
+    r_free_max = min(r_frees)+self.weight_search_r_free_eps
+    equivalent = [i for i in range(len(r_frees)) if r_frees[i] < r_free_max]
+    for i in equivalent:
+      if(abs(weights[i]-weight_start) <= 1.e-6*weight_start): return i
+    return min(equivalent, key=lambda i: weights[i])
+
+  def next_trial_weight(self, results, tried, wx):
+    """
+    The next weight to try in the weight search (see the comment at the top
+    of the class), or None if the search is over.
+    """
+    ok = [r for r in results if r is not None and r.r_work is not None]
+    if(len(ok) < 2): return None
+    ok.sort(key=lambda r: r.weight)
+    eps = self.weight_search_r_free_eps
+    weight = None
+    if(ok[-1].r_free < min([r.r_free for r in ok[:-1]])-eps):
+      weight = ok[-1].weight*self.weight_search_step
+    elif(ok[0].r_free < min([r.r_free for r in ok[1:]])-eps):
+      weight = ok[0].weight/self.weight_search_step
+    if(weight is None): return None
+    tol = 1.e-6
+    if(weight < wx*self.weight_search_scale_min*(1-tol) or
+       weight > wx*self.weight_search_scale_max*(1+tol)): return None
+    for t in tried:
+      if(abs(weight-t) <= tol*t): return None
+    return weight
 
   # XXX parallelized
   def try_weight(self, weight, print_stats=False):

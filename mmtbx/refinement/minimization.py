@@ -14,6 +14,10 @@ import mmtbx.refinement.minimization_ncs_constraints
 
 class lbfgs(object):
 
+  # Bound on the change of ADP parameters (as B, A**2) in one line search
+  # of ADP refinement (see max_shift of scitbx.lbfgs.core_parameters)
+  adp_max_shift_per_step = 10.
+
   def __init__(self, fmodels,
                      restraints_manager       = None,
                      model                    = None,
@@ -29,8 +33,6 @@ class lbfgs(object):
                      h_params                 = None,
                      qblib_params             = None,
                      macro_cycle              = None,
-                     u_min                    = adptbx.b_as_u(-5.0),
-                     u_max                    = adptbx.b_as_u(999.99),
                      collect_monitor          = True,
                      log                      = None):
     timer = user_plus_sys_time()
@@ -78,15 +80,17 @@ class lbfgs(object):
       self.setup_riding_h()
     self.x = flex.double(self.xray_structure.n_parameters(), 0)
     self._scatterers_start = self.xray_structure.scatterers()
-    #lbfgs_core_params = scitbx.lbfgs.core_parameters(
-    #  stpmin = 1.e-9,
-    #  stpmax = adptbx.b_as_u(10))
+    lbfgs_core_params = None
+    if(self.refine_adp):
+      # A longer trial step can make ADP so negative that structure factors
+      # overflow. The whole step is shortened, no parameter is held back.
+      lbfgs_core_params = scitbx.lbfgs.core_parameters(
+        max_shift = adptbx.b_as_u(self.adp_max_shift_per_step))
     self.minimizer = scitbx.lbfgs.run(
       target_evaluator          = self,
       termination_params        = lbfgs_termination_params,
       use_fortran               = use_fortran,
-    #  core_params = lbfgs_core_params,
-    #  gradient_only=True,
+      core_params               = lbfgs_core_params,
       exception_handling_params = scitbx.lbfgs.exception_handling_parameters(
                          ignore_line_search_failed_step_at_lower_bound = True))
     self.apply_shifts()
@@ -167,11 +171,6 @@ class lbfgs(object):
     return site_gradients.select(self.sites_in_x).as_double()
 
   def apply_shifts(self):
-    if(self.refine_adp):
-      xray.ext.truncate_shifts(
-        shifts    = self.x,
-        min_value = self.u_min,
-        max_value = self.u_max)
     shifts = self.x
     if(self.riding_h):
       # The riding H atoms are not parameters: their shifts are ignored.
