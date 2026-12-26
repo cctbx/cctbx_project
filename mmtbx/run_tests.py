@@ -470,6 +470,8 @@ general_tests = [
   "$D/regression/tst_cis_trans_peptide_link.py",
   "$D/regression/tst_sec_pyl_peptide_link.py",
   "$D/regression/tst_apply_cif_restraints.py",
+  "$D/regression/tst_restraints_writer_xh.py",
+  "$D/regression/tst_xh_bond_lengths.py",
   "$D/regression/tst_multi_residue_class.py",
   "$D/regression/tst_superpose.py",
   "$D/monomer_library/tst_server.py",
