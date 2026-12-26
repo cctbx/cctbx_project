@@ -8,7 +8,6 @@ import libtbx.load_env
 import mmtbx
 import mmtbx.model
 from libtbx import easy_run
-from libtbx.utils import null_out
 from mmtbx.validation import pp2_z, pp2_z_density
 from mmtbx.validation.regression import tst_pp2_z_pairs as tp
 
@@ -84,17 +83,17 @@ def exercise_tiny(tmp):
   ref = _ref(tmp)
   first = tp._find_alpha_stretch()
   lines = tp._chain(first=first)
-  r = pp2_z.pp2_z([_model(lines)], null_out(), reference=ref).get_result()
+  r = pp2_z.pp2_z([_model(lines)], reference=ref).get_result()
   assert r.joint.value is None and r.joint.n == 3
   assert r.pairing.value is None and r.pairing.n == 3
   ca = [l for l in lines if l[12:16].strip() == 'CA']
-  r = pp2_z.pp2_z([_model(ca)], null_out(), reference=ref).get_result()
+  r = pp2_z.pp2_z([_model(ca)], reference=ref).get_result()
   assert r.joint.n == 0 and r.joint.value is None
 
 def exercise_helix_vs_mixed(tmp):
   ref = _ref(tmp)
   helix = _table([(AA[0], AA[1], AA[0], AA[1])] * 30)
-  mixed = _table([(AA[0], AA[1], -120., 130.), (-120., 130., AA[0], AA[1])] * 15)
+  mixed = _table([AA + (-120., 130.), (-120., 130.) + AA] * 15)
   zh = pp2_z.score_pair_table(helix, ref).joint
   zm = pp2_z.score_pair_table(mixed, ref).joint
   assert zh.n == 30 and zh.value > zm.value, (zh.value, zm.value)
@@ -233,6 +232,8 @@ def exercise_reference_errors(tmp):
     p = changed()
     p["calibration"]["pairing"].update(kw)
     return p
+  def typical(**kw):
+    return changed(typical=dict(pp2_z.null_typical(), **kw))
   index = _ref(tmp).payload["classes"][g]["index"]
   wrong = os.path.join(tmp, "wrong.json.gz")
   for name, p in (("sigma_bins", changed(sigma_bins=None)),
@@ -250,7 +251,12 @@ def exercise_reference_errors(tmp):
                   ("count", changed(g, n_pairs=1)),
                   ("pairing_lo", changed(g, pairing_lo=99., pairing_hi=9.)),
                   ("beta", calibration(beta=[float('nan')] * 4)),
-                  ("s_between", calibration(s_between=0., s_within=0.))):
+                  ("s_between", calibration(s_between=0., s_within=0.)),
+                  ("sigma_bins", changed(sigma_bins="0.5")),
+                  ("sigma_bins", changed(sigma_bins=True)),
+                  ("index", changed(g, index=[[i] for i in index])),
+                  ("typical", typical(prob=[1., 0.])),
+                  ("typical", typical(pair_z=[0., float('nan')]))):
     pp2_z_density.write_reference(wrong, p)
     expect(wrong, "malformed (missing or bad field '%s')" % name)
   # a file that cannot be read (root can read anything)
@@ -262,7 +268,7 @@ def exercise_reference_errors(tmp):
 def exercise_models_arg(tmp):
   ref = _ref(tmp)
   try:
-    pp2_z.pp2_z([], null_out(), reference=ref)
+    pp2_z.pp2_z([], reference=ref)
   except Sorry:
     pass
   else:
@@ -276,7 +282,7 @@ def exercise_models_arg(tmp):
   pp2_z.extract_pairs = spy
   try:
     lines = tp._chain(first=tp._find_alpha_stretch())
-    pp2_z.pp2_z([_model(lines)], null_out(), reference=ref)
+    pp2_z.pp2_z([_model(lines)], reference=ref)
   finally:
     pp2_z.extract_pairs = orig
   assert [k['assign_ss'] for k in seen] == [True], seen
@@ -349,7 +355,7 @@ def exercise_calibration(tmp):
   pp2_z.fit_calibration(payload, cal)
   for k in pp2_z.KINDS:
     c = payload["calibration"][k]
-    assert sorted(c.keys()) == sorted(pp2_z.CAL_KEYS)
+    assert sorted(c.keys()) == ['beta', 'fixed_sd', 's_between', 's_within']
     assert len(c["beta"]) == 4 and c["s_between"] >= 0 and c["fixed_sd"] > 0
   ref = pp2_z.reference(payload)
   z, zf = [], []
@@ -360,22 +366,25 @@ def exercise_calibration(tmp):
     # both scales share the numerator
     c = ref.calibration['pairing']
     scale = np.sqrt(c['s_between'] ** 2 + c['s_within'] ** 2 / r.pairing.n)
-    assert abs(r.pairing.value * scale - r.pairing.fixed_value * c['fixed_sd']) < 1e-9
-    assert abs(r.pairing.std * scale - r.pairing.fixed_std * c['fixed_sd']) < 1e-9
+    p, sd = r.pairing, c['fixed_sd']
+    assert abs(p.value * scale - p.fixed_value * sd) < 1e-9
+    assert abs(p.std * scale - p.fixed_std * sd) < 1e-9
   assert abs(np.std(z) - 1) < 1e-6, np.std(z)
-  assert abs(np.mean(z)) < 0.05 and abs(np.mean(zf)) < 1e-9 and abs(np.std(zf) - 1) < 1e-9
+  assert abs(np.mean(z)) < 0.05
+  assert abs(np.mean(zf)) < 1e-9 and abs(np.std(zf) - 1) < 1e-9
   # null calibration: Z is the plain mean of normalised pair values
   ref0 = _ref(tmp)
   t = _coupled(np.random.RandomState(12), 50)
   r = pp2_z.score_pair_table(t, ref0)
-  assert abs(r.pairing.value - pp2_z.pair_scores(t, ref0)['pairing'].mean()) < 1e-12
+  mean = pp2_z.pair_scores(t, ref0)['pairing'].mean()
+  assert abs(r.pairing.value - mean) < 1e-12
   assert abs(r.pairing.value - r.pairing.fixed_value) < 1e-12
 
 def exercise_chain_sizes(tmp):
   """Expected mean uses each chain's size, not the model total."""
   cal = {"beta": np.array([0.3, -0.1, 0.0, 0.0]), "s_between": 0.1,
          "s_within": 1.0, "fixed_sd": 0.15}
-  def mean(n, chains='A', pdbid=None):
+  def mean(n, chains='A', pdbid=None):  # chains of equal size
     t = _table([(0., 0., 0., 0.)] * n)
     t['chain_id'] = np.repeat(np.array(list(chains)), n // len(chains))
     if pdbid: t['pdbid'] = np.repeat(np.array(pdbid), n // len(pdbid))
@@ -384,6 +393,11 @@ def exercise_chain_sizes(tmp):
   assert abs(mu1 - (0.3 - 0.1 * np.log(100))) < 1e-12
   assert abs(mean(400, 'ABCD') - mu1) < 1e-12
   assert abs(mean(400) - (0.3 - 0.1 * np.log(400))) < 1e-12
+  # weighted by the number of pairs
+  t = _table([(0., 0., 0., 0.)] * 400)
+  t['chain_id'] = np.array(['A'] * 100 + ['B'] * 300)
+  mu = 0.3 - 0.1 * (0.25 * np.log(100) + 0.75 * np.log(300))
+  assert abs(pp2_z.expected_mean(t, np.zeros(400), cal) - mu) < 1e-12
   # size clamp: chains below 50 pairs use the 50-pair size term
   assert pp2_z.SIZE_CLAMP == (50, 1000)
   for n in (3, 20):
@@ -456,6 +470,10 @@ def exercise_repeated_chain_id(tmp):
   assert abs(r.pairing.value - exp.pairing.value) < 1e-12
   assert set(c for c, i, v in r.residue_scores()) == {'A'}
   assert len(r.residue_scores()) == 162
+  # the pairs listed tell them apart
+  assert set(x['chain_copy'] for x in r.worst_pairs(160)) == {0, 1}
+  s = r.details_as_string(n_worst=160, histogram=False)
+  assert "  A   ALA" in s and "  A#1 ALA" in s, s
   # skipped pairs of a dropped copy are dropped by copy, not by id
   same = _chain_copy_table(np.random.RandomState(5), 80, ['A', 'A'])
   same['chain_copy'] = np.repeat([0, 1], 80)
@@ -465,8 +483,8 @@ def exercise_repeated_chain_id(tmp):
   assert (r.n_unique_chains, r.n_skipped_cis) == (1, 1)
   # the same model given twice is one chain and its copy
   m = _model(tp._chain(n=60))
-  one = pp2_z.pp2_z([m], null_out(), reference=ref).get_result()
-  two = pp2_z.pp2_z([m, m], null_out(), reference=ref).get_result()
+  one = pp2_z.pp2_z([m], reference=ref).get_result()
+  two = pp2_z.pp2_z([m, m], reference=ref).get_result()
   assert (two.n_chains, two.n_unique_chains) == (2, 1)
   assert two.pairing.n == one.pairing.n, two.pairing.n
   assert abs(two.pairing.value - one.pairing.value) < 1e-12
@@ -553,7 +571,8 @@ def exercise_cis_skipped(tmp):
   assert base.n_skipped_cis_non_proline is None
   assert "skipped" not in base.as_string()
   # a dropped copy's skipped pairs are dropped with it
-  r = pp2_z.score_pair_table(t, ref, cis_skipped=sk('A', 14, 6) + sk('B', 14, 6))
+  r = pp2_z.score_pair_table(t, ref,
+                             cis_skipped=sk('A', 14, 6) + sk('B', 14, 6))
   assert (r.n_chains, r.n_unique_chains) == (2, 1)
   assert (r.n_skipped_cis, r.n_skipped_cis_non_proline) == (20, 14)
   assert r.pairing.n == 80 and r.pairing.value == base.pairing.value
@@ -669,7 +688,8 @@ def exercise_typical(tmp):
   assert ref.typical is not None
   z = pp2_z.pair_scores(chains, ref)['pairing']
   assert len(t["prob"]) == len(t["pair_z"])
-  assert t["prob"] == sorted(t["prob"]) and t["prob"][0] == 0. and t["prob"][-1] == 1.
+  assert t["prob"] == sorted(t["prob"])
+  assert (t["prob"][0], t["prob"][-1]) == (0., 1.)
   assert t["pair_z"] == sorted(t["pair_z"])
   assert len(t["residue_fraction"]) == len(pp2_z.HIST_EDGES) + 1
   assert abs(sum(t["residue_fraction"]) - 1.) < 1e-9
@@ -696,13 +716,19 @@ def exercise_typical_output(tmp):
   t = _chain_copy_table(np.random.RandomState(7), 60, ['A'])
   r = pp2_z.score_pair_table(t, ref)
   w = r.worst_summary(10)
-  assert abs(w['worst_vs_typical'] + w['rest_vs_typical'] - r.pairing.value) < 1e-9
+  total = w['worst_vs_typical'] + w['rest_vs_typical']
+  assert abs(total - r.pairing.value) < 1e-9
+  # the shares add up to Z also when the expected mean is not 0
+  assert abs(r.pairing.mu) > 1e-3, r.pairing.mu
+  total = sum(x['contribution'] for x in r.worst_pairs(60))
+  assert abs(total - r.pairing.value) < 1e-9
   assert w['typical_low'] < w['typical'] < w['typical_high']
   s = r.details_as_string(n_worst=10)
   assert "typical" in s and "Relative to typical" in s
   d = json.loads(r.as_json(n_worst=10, histogram=True))
   assert d['worst_pairs_summary']['typical'] == w['typical']
-  assert abs(sum(b['typical_fraction'] for b in d['residue_histogram']) - 1.) < 1e-9
+  total = sum(b['typical_fraction'] for b in d['residue_histogram'])
+  assert abs(total - 1.) < 1e-9
   # malformed typical values are refused
   for bad in ({}, dict(payload["typical"], prob=[0., 1.]),
               dict(payload["typical"], residue_fraction=[1.])):
@@ -743,7 +769,7 @@ def exercise_n_worst_none():
 def exercise_function_p9():
   m = _model(open(P9).read().splitlines())
   ref = pp2_z.load_reference()
-  r = pp2_z.pp2_z([m], null_out(), reference=ref).get_result()
+  r = pp2_z.pp2_z([m], reference=ref).get_result()
   for got, exp in ((r.pairing, P9_PAIRING), (r.joint, P9_JOINT)):
     assert abs(got.value - exp[0]) < 1e-5, got.value
     assert abs(got.std - exp[1]) < 1e-5, got.std

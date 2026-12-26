@@ -119,7 +119,7 @@ def exercise_build(inputs, out):
   pp2_z.fit_calibration(direct, {k: np.concatenate([t[k] for t in tables])
                                  for k in tables[0]})
   for kind in pp2_z.KINDS:
-    for key in pp2_z.CAL_KEYS:
+    for key in payload['calibration'][kind]:
       assert np.allclose(direct['calibration'][kind][key],
         payload['calibration'][kind][key], rtol=1e-9, atol=1e-9), (kind, key)
   checks = dict(((c.split, c.kind), c) for c in result.checks)
@@ -150,6 +150,7 @@ def exercise_problems(inputs, tmp):
   shutil.copy(good, os.path.join(pdb_dir, '3new_A_pruned_all.pdb'))
   shutil.copy(good, os.path.join(pdb_dir, '1aba_A_pruned_all.pdb'))
   open(os.path.join(pdb_dir, '2emp_A_pruned_all.pdb'), 'w').close()
+  open(os.path.join(pdb_dir, '3odd_pruned_all.pdb'), 'w').close()
   with open(good) as f: line = f.readline()
   with open(os.path.join(pdb_dir, '2bad_A_pruned_all.pdb'), 'w') as f:
     f.write(line[:30] + 'not a number' + line[42:])
@@ -159,8 +160,9 @@ def exercise_problems(inputs, tmp):
   out = os.path.join(tmp, 'bad.json.gz')
   log = StringIO()
   result = _build((pdb_dir, cif_dir, inputs[2]), out, log=log)
-  assert len(result.problems) == 5, result.problems
+  assert len(result.problems) == 6, result.problems
   for name, text in (('3new_A', 'not in the metadata'),
+                     ('3odd', 'not in the metadata'),
                      ('1aba_A', 'more than one file'),
                      ('2emp_A', 'no pairs'), ('2bad_A', 'Error'),
                      ('1abk', 'not found')):
@@ -206,6 +208,23 @@ def exercise_missing_input(tmp):
   else:
     raise AssertionError("missing metadata accepted")
 
+def exercise_bad_metadata(tmp):
+  """The column or row at fault is named."""
+  cluster = pp2_z_reference.CLUSTER_COLUMN
+  for header, row, text in (
+      (['PDB ID', 'Chain ID', cluster], ['1abc', 'A', ''], '1abc A'),
+      (['PDB', 'Chain ID', cluster], ['1abc', 'A', '1'], '"PDB ID"'),
+      (['PDB ID', 'Chain ID', 'x'], ['1abc', 'A', '1'], cluster)):
+    metadata = os.path.join(tmp, 'bad.csv')
+    with open(metadata, 'w', newline='') as f:
+      csv.writer(f).writerows([header, row])
+    try:
+      pp2_z_reference.read_splits(metadata)
+    except Sorry as e:
+      assert text in str(e), str(e)
+    else:
+      raise AssertionError("bad metadata accepted: %s" % text)
+
 def run():
   exercise_split()
   exercise_few_pairs()
@@ -216,6 +235,7 @@ def run():
     exercise_output_file(inputs, out)
     exercise_problems(inputs, tmp)
     exercise_missing_input(tmp)
+    exercise_bad_metadata(tmp)
   print("OK")
 
 if __name__ == '__main__':

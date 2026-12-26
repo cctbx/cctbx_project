@@ -225,7 +225,8 @@ class rama_z(z_score_mixins):
       else:
         hierarchy = model.get_hierarchy()
         asc = model.get_atom_selection_cache()
-      self.helix_sel, self.sheet_sel = get_ss_selections_from_ca(hierarchy, asc)
+      self.helix_sel, self.sheet_sel = get_ss_selections_from_ca(
+        hierarchy, asc)
 
       used_atoms = set()
       for three in generate_protein_threes(hierarchy=hierarchy, geometry=None):

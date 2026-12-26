@@ -10,7 +10,19 @@ from mmtbx.validation import rama_z
 # =============================================================================
 
 def first_model_only(model):
-  """Return (model restricted to its first MODEL, True if there were more)."""
+  """
+  Restrict a model to its first MODEL.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+      Model; not changed.
+
+  Returns
+  -------
+  tuple of (mmtbx.model.manager, bool)
+      The model, and True if there were more.
+  """
   h = model.get_hierarchy()
   if h.models_size() <= 1:
     return model, False
@@ -77,7 +89,7 @@ Usage examples:
     model, multi = first_model_only(model)
     if multi:
       print('Only the first model is scored', file=self.logger)
-    self.pp2_z = pp2_z.pp2_z(models=[model], log=self.logger)
+    self.pp2_z = pp2_z.pp2_z(models=[model])
     self.result = self.pp2_z.get_result()
     if self.params.json:
       print(self.get_results_as_JSON(), file=self.logger)

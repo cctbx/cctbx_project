@@ -35,6 +35,10 @@ small. The output says so when chains repeat the same residues. Both tests
 allow residue numbers that differ by a constant between the chains; copies
 under one chain id are told apart only if their residue numbers overlap.
 
+The uncertainty (jackknife) takes the pairs as independent. Neighbouring pairs
+share a residue and are weakly correlated, so it is somewhat too small: by 5 to
+10% for the reference chains, by about 20% for low-resolution models.
+
 Negative pairing Z: neighbouring conformations are less coupled than in
 reference structures; this is seen both in poorly built and in
 over-restrained models (compare the sign of Rama-Z).
@@ -42,6 +46,7 @@ over-restrained models (compare the sign of Rama-Z).
 
 from collections import Counter
 import json
+import numbers
 import os
 import re
 
@@ -81,43 +86,65 @@ TYPICAL_PROB = np.concatenate([[0.], np.logspace(-5, -2, 61)[:-1],
   np.linspace(0.01, 1.0, 397)])          # where the pair-score spread is stored
 TYPICAL_DRAWS = 2000
 HIST_WIDTH = 40            # characters of the longest histogram bar
-CAL_KEYS = ("beta", "s_between", "s_within", "fixed_sd")
 
 
 def null_calibration():
-  """Identity calibration: Z = mean normalised pair value (tests, builds)."""
+  """
+  Identity calibration: Z = mean normalised pair value (tests, builds).
+
+  Returns
+  -------
+  dict
+      Payload entry 'calibration'.
+  """
   return {k: {"beta": [0.0, 0.0, 0.0, 0.0], "s_between": 1.0,
               "s_within": 0.0, "fixed_sd": 1.0} for k in KINDS}
 
 
 def null_typical():
-  """Typical values that say nothing (tests, builds)."""
+  """
+  Typical values that say nothing (tests, builds).
+
+  Returns
+  -------
+  dict
+      Payload entry 'typical'.
+  """
   n = len(HIST_EDGES) + 1
   return {"prob": [0.0, 1.0], "pair_z": [0.0, 0.0],
           "residue_fraction": [1.0 / n] * n}
 
 
 def _number(entry, key, positive=False):
-  """entry[key] as a float; KeyError unless finite (and > 0, if positive)."""
-  try:
-    x = float(entry[key])
-  except (TypeError, ValueError):
+  """entry[key] as a float; KeyError unless it is a finite number (and > 0, if
+  positive)."""
+  x = entry[key]
+  if isinstance(x, bool) or not isinstance(x, numbers.Real):
     raise KeyError(key)
   if not np.isfinite(x) or (positive and x <= 0):
     raise KeyError(key)
-  return x
+  return float(x)
 
 
 class reference(object):
-  """Reference payload plus lazily built (and cached) per-class densities."""
+  """
+  Reference payload plus lazily built (and cached) per-class densities.
+
+  Parameters
+  ----------
+  payload : dict
+      Contents of the reference file.
+  check_constants : bool, optional
+      Also check the bounds and normalisation constants, which are missing
+      while a reference is built.
+
+  Raises
+  ------
+  Sorry
+      If a field is missing or cannot be used.
+  """
 
   def __init__(self, payload, check_constants=True):
-    if payload.get("format") != pp2_z_density.REFERENCE_FORMAT:
-      raise Sorry("Unsupported (phi,psi)2-Z reference file format.")
-    if payload.get("version") != pp2_z_density.REFERENCE_VERSION:
-      raise Sorry("(phi,psi)2-Z reference has version %s; this program needs "
-        "version %d. Update chem_data." % (
-          payload.get("version"), pp2_z_density.REFERENCE_VERSION))
     try:
       self.kappa = _number(payload, "kappa")
       _number(payload, "sigma_bins", positive=True)
@@ -144,14 +171,16 @@ class reference(object):
                       for k in ("prob", "pair_z", "residue_fraction")}
       n_prob = len(self.typical["prob"])
       if (n_prob < 2 or n_prob != len(self.typical["pair_z"]) or
-          len(self.typical["residue_fraction"]) != len(HIST_EDGES) + 1):
+          len(self.typical["residue_fraction"]) != len(HIST_EDGES) + 1 or
+          not all(np.all(np.isfinite(v)) for v in self.typical.values()) or
+          not np.all(np.diff(self.typical["prob"]) > 0)):
         raise KeyError("typical")
       entries = list(payload["classes"].values())
       for e in [payload["pooled"]] + entries:
         n_pairs = _number(e, "n_pairs", positive=True)
         index = np.asarray(e["index"], dtype=np.int64)
         count = np.asarray(e["count"], dtype=np.float64)
-        if len(index) != len(count) or np.any(
+        if index.ndim != 1 or index.shape != count.shape or np.any(
             (index < 0) | (index >= pp2_z_density.N_CELLS)):
           raise KeyError("index")
         if not np.all(count >= 0) or count.sum() != n_pairs:
@@ -184,12 +213,32 @@ class reference(object):
       entry["index"], entry["count"], p["sigma_bins"], p["mix_lambda"])
 
   def pooled_density(self):
+    """
+    Density of all pair classes together.
+
+    Returns
+    -------
+    pp2_z_density.density_4d
+        Built at the first call.
+    """
     if self._pooled is None:
       self._pooled = self._density_from(self.payload["pooled"])
     return self._pooled
 
   def class_density(self, pair_class):
-    """(density, payload entry) of a pair class."""
+    """
+    Density of a pair class, shrunk towards the pooled one.
+
+    Parameters
+    ----------
+    pair_class : str
+        Such as 'general|glycine'.
+
+    Returns
+    -------
+    tuple of (pp2_z_density.density_4d, dict)
+        Density and payload entry of the class.
+    """
     if pair_class not in self._densities:
       entry = self.payload["classes"].get(pair_class)
       if entry is None:
@@ -203,6 +252,19 @@ class reference(object):
 
 
 def load_reference(path=None):
+  """
+  Load and check the reference file.
+
+  Parameters
+  ----------
+  path : str, optional
+      File name; by default the file in chem_data.
+
+  Returns
+  -------
+  reference
+      Raises Sorry if the file is missing or cannot be used.
+  """
   if path is None:
     path = libtbx.env.find_in_repositories(
       relative_path=REFERENCE_RELPATH, test=os.path.isfile)
@@ -224,7 +286,21 @@ def _raw(dens, args, n_pairs):
 
 
 def raw_pair_values(pairs, reference):
-  """Per-pair raw log2 values {kind: array}, clipped to the class [lo, hi]."""
+  """
+  Raw log2 values of the pairs, clipped to the class [lo, hi].
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  reference : reference
+      Loaded reference.
+
+  Returns
+  -------
+  dict
+      {kind: numpy.ndarray} with one value per pair.
+  """
   n = len(pairs['phi1'])
   out = {k: np.zeros(n) for k in KINDS}
   pc = np.asarray(pairs['pair_class'])
@@ -239,16 +315,41 @@ def raw_pair_values(pairs, reference):
 
 
 def pair_ss(pairs):
-  """Pair secondary structure: 'H' (both residues helix), 'S' (both strand),
-  else 'L'."""
+  """
+  Secondary structure of the pairs.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+
+  Returns
+  -------
+  numpy.ndarray
+      H (both residues helix), S (both strand) or L.
+  """
   s1 = np.asarray(pairs['ss1']).astype(str)
   s2 = np.asarray(pairs['ss2']).astype(str)
   return np.where((s1 == s2) & ((s1 == 'H') | (s1 == 'S')), s1, 'L')
 
 
 def pair_scores(pairs, reference):
-  """Per-pair normalised values (clipped log2 - mean)/sd, with the constants
-  of the pair's (class, SS) when the reference has them, else the class."""
+  """
+  Normalised pair values (clipped log2 - mean)/sd, with the constants of the
+  (class, SS) of the pair when the reference has them, else of the class.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  reference : reference
+      Loaded reference.
+
+  Returns
+  -------
+  dict
+      {kind: numpy.ndarray} with one value per pair.
+  """
   raw = raw_pair_values(pairs, reference)
   out = {k: np.zeros(len(raw[k])) for k in KINDS}
   pc = np.asarray(pairs['pair_class'])
@@ -273,7 +374,20 @@ def _chain_label(chain_id, copy):
 
 
 def chain_keys(pairs):
-  """Chain label per pair: chain_id and chain_copy, after pdbid if present."""
+  """
+  Label that tells the chains of a pair table apart: chain_id and chain_copy,
+  after pdbid if present.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+
+  Returns
+  -------
+  numpy.ndarray of str
+      One label per pair.
+  """
   key = np.array([_chain_label(c, k) for c, k in
                   zip(pairs['chain_id'], pairs['chain_copy'])], dtype=str)
   if 'pdbid' in pairs:
@@ -305,10 +419,21 @@ def _chain_residues(pairs, sel):
 
 
 def collapse_copies(pairs):
-  """Drop chains that copy an earlier chain of the same entry: the same
-  residues at the same positions, apart from a constant offset of the residue
-  numbers, and an RMS (periodic) dihedral difference below COPY_RMS_MAX.
-  Returns (pairs, n_chains, n_unique_chains)."""
+  """
+  Drop chains that copy an earlier chain of the same entry: the same residues at
+  the same positions, apart from a constant offset of the residue numbers, and
+  an RMS (periodic) dihedral difference below COPY_RMS_MAX.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+
+  Returns
+  -------
+  tuple of (dict, int, int)
+      Remaining pairs, number of chains and number of unique chains.
+  """
   key = chain_keys(pairs)
   if len(key) == 0:
     return pairs, 1, 1
@@ -328,7 +453,8 @@ def collapse_copies(pairs):
     first = residues[0][0]
     sig = (None if pdbid is None else pdbid[sel[0]],
            tuple((i - first, identity) for i, identity in residues))
-    others = seen.setdefault(sig, [])
+    if sig not in seen: seen[sig] = []
+    others = seen[sig]
     v = angles[sel]
     if any(np.sqrt(np.mean(((v - o + 180.) % 360. - 180.) ** 2))
            < COPY_RMS_MAX for o in others):
@@ -360,17 +486,19 @@ def count_similar_chains(pairs):
   key = chain_keys(pairs)
   chains = []
   for c in dict.fromkeys(key.tolist()):
-    numbers = {}  # pair identity: residue numbers
+    first = {}  # pair identity: numbers of the first residue
     residues = _chain_residues(pairs, np.flatnonzero(key == c))
     for i, identity in residues:
-      if identity not in numbers: numbers[identity] = []
-      numbers[identity].append(i)
-    chains.append((len(residues), numbers))
+      if identity not in first: first[identity] = []
+      first[identity].append(i)
+    chains.append((len(residues), first))
 
   def similar(a, b):
     # pairs in common at each numbering offset
-    offsets = Counter(i - j for identity, numbers in a[1].items()
-                      for i in numbers for j in b[1].get(identity, ()))
+    offsets = Counter()
+    for identity, numbers_a in a[1].items():
+      for i in numbers_a:
+        offsets.update(i - j for j in b[1].get(identity, ()))
     shared = max((n for offset, n in offsets.items()
                   if offset == 0 or n >= MIN_SHARED), default=0)
     return 2 * shared >= min(a[0], b[0])
@@ -379,8 +507,22 @@ def count_similar_chains(pairs):
 
 
 def chain_stats(pairs, values):
-  """Per-chain (n, mean, within-chain variance, fH, fS) for a values array.
-  Chains are told apart as in chain_keys."""
+  """
+  Statistics of the chains, told apart as in chain_keys.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  values : numpy.ndarray
+      One value per pair.
+
+  Returns
+  -------
+  tuple of numpy.ndarray
+      Per chain: number of pairs, mean, variance within the chain, and
+      fractions of H and S pairs.
+  """
   inv = np.unique(chain_keys(pairs), return_inverse=True)[1]
   n = np.bincount(inv).astype(float)
   mean = np.bincount(inv, weights=values) / n
@@ -397,18 +539,50 @@ def _design(n, fh, fs):
 
 
 def expected_mean(pairs, values, cal):
-  """Expected model mean: pair-weighted mean of per-chain mu_c."""
+  """
+  Expected mean of a model: that of its chains, weighted by their pairs.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  values : numpy.ndarray
+      One value per pair.
+  cal : dict
+      Calibration of one kind, see fit_calibration.
+
+  Returns
+  -------
+  float
+      In units of the normalised pair values.
+  """
   n, _, _, fh, fs = chain_stats(pairs, values)
   return float(np.sum(n * (_design(n, fh, fs) @ cal["beta"])) / np.sum(n))
 
 
 def fit_calibration(payload, pairs, min_pairs=10):
-  """Fill payload["calibration"] from reference chains (pairs: complete
-  calibration-split chains, keyed by pdbid + chain_id) with >= min_pairs
-  pairs: least-squares beta of chain means on
-  (1, ln n, fH, fS); s_within**2 = mean within-chain variance; s_between
-  such that the headline Z of these chains has SD 1 (mean 0 by the fit);
-  fixed_sd = SD of the adjusted chain means."""
+  """
+  Fill payload["calibration"] from complete reference chains.
+
+  beta: least-squares fit of the chain means on (1, ln n, fH, fS);
+  s_within**2: mean variance within a chain; s_between: such that the headline
+  Z of these chains has SD 1 (mean 0 by the fit); fixed_sd: SD of the adjusted
+  chain means.
+
+  Parameters
+  ----------
+  payload : dict
+      Reference payload with fitted constants; changed in place.
+  pairs : dict
+      Pair table of the calibration chains, with pdbid.
+  min_pairs : int, optional
+      Chains with fewer pairs are left out.
+
+  Returns
+  -------
+  dict
+      The payload.
+  """
   payload["calibration"] = null_calibration()
   ref = reference(payload)
   scores = pair_scores(pairs, ref)
@@ -434,10 +608,27 @@ def fit_calibration(payload, pairs, min_pairs=10):
 
 
 def fit_typical(payload, pairs, min_pairs=10):
-  """Fill payload["typical"] from the calibration chains (after
-  fit_calibration): quantiles of (pairing z - expected chain mean) over all
-  pairs, and the fraction of residues per histogram bin. Used only to show
-  what is normal; scores do not depend on it."""
+  """
+  Fill payload["typical"] from the calibration chains, after fit_calibration.
+
+  Quantiles of (pairing z - expected chain mean) over all pairs, and the
+  fraction of residues per histogram bin. Used only to show what is normal;
+  scores do not depend on it.
+
+  Parameters
+  ----------
+  payload : dict
+      Calibrated reference payload; changed in place.
+  pairs : dict
+      Pair table of the calibration chains, with pdbid.
+  min_pairs : int, optional
+      Chains with fewer pairs are left out.
+
+  Returns
+  -------
+  dict
+      The payload.
+  """
   ref = reference(payload)
   cal = ref.calibration['pairing']
   scores = pair_scores(pairs, ref)['pairing']
@@ -461,10 +652,25 @@ def fit_typical(payload, pairs, min_pairs=10):
 
 
 def typical_worst_share(typical, n, k, scale):
-  """(5%, median, 95%) of the share of the whole-model Z that the k lowest of
-  n pairs have in a typical model, for pairs drawn independently from the
-  reference spread. The k smallest of n uniform numbers are generated from
-  exponential spacings; the seed is fixed."""
+  """
+  Share of the whole-model Z that the lowest pairs have in a typical model, for
+  pairs drawn independently from the reference spread. The k smallest of n
+  uniform numbers are generated from exponential spacings; the seed is fixed.
+
+  Parameters
+  ----------
+  typical : dict
+      Typical values of the reference.
+  n, k : int
+      Number of pairs, and how many of the lowest are added up.
+  scale : float
+      Divisor of the headline Z.
+
+  Returns
+  -------
+  tuple of float
+      5%, 50% and 95% quantiles.
+  """
   k = min(k, n)
   m = max(200, min(TYPICAL_DRAWS, int(4e6 // max(k, 1))))
   rng = np.random.RandomState(0)
@@ -476,17 +682,45 @@ def typical_worst_share(typical, n, k, scale):
 
 
 def residue_means(pairs, values):
-  """[(chain id, resid, mean value of the one or two pairs it belongs to)]."""
+  """
+  Mean value of the one or two pairs each residue belongs to.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  values : numpy.ndarray
+      One value per pair.
+
+  Returns
+  -------
+  list of tuple
+      (chain id, resid, mean).
+  """
   acc = {}
   for key, c, r1, r2, v in zip(chain_keys(pairs), pairs['chain_id'],
                                pairs['resid1'], pairs['resid2'], values):
     for r in (r1, r2):
-      acc.setdefault((str(key), str(c), str(r)), []).append(float(v))
+      residue = (str(key), str(c), str(r))
+      if residue not in acc: acc[residue] = []
+      acc[residue].append(float(v))
   return [(c, r, sum(v) / len(v)) for (key, c, r), v in acc.items()]
 
 
 def histogram_counts(values):
-  """[(low, high, count)] over HIST_EDGES; None marks an open end."""
+  """
+  Counts of the values in the bins of HIST_EDGES.
+
+  Parameters
+  ----------
+  values : sequence of float
+      Values to count.
+
+  Returns
+  -------
+  list of tuple
+      (low, high, count); None marks an open end.
+  """
   v = np.asarray(values, dtype=np.float64)
   edges = (None,) + HIST_EDGES + (None,)
   return [(lo, hi, int(np.sum((v >= (-np.inf if lo is None else lo)) &
@@ -495,11 +729,26 @@ def histogram_counts(values):
 
 
 def fit_reference_constants(payload, pairs):
-  """Fill, in place, the per-class [lo, hi] bounds (percentiles
-  BOUND_PERCENTILES of the raw unclipped log2 values of the training pairs)
-  and then the per-class mean/sd of the clipped values, using the same
-  shrunk densities as at runtime. pairs: the training (density-split) pair
-  table; every class in the payload must occur in it."""
+  """
+  Fill, in place, the class constants of a payload that has only counts.
+
+  The [lo, hi] bounds are percentiles (BOUND_PERCENTILES) of the raw unclipped
+  log2 values of the training pairs; the mean and sd, per class and per
+  (class, SS), are those of the clipped values. The shrunk densities are the
+  ones used for scoring.
+
+  Parameters
+  ----------
+  payload : dict
+      Reference payload; changed in place.
+  pairs : dict
+      Training (density split) pairs; every class of the payload must occur.
+
+  Returns
+  -------
+  dict
+      The payload.
+  """
   ref = reference(payload, check_constants=False)
   pc = np.asarray(pairs['pair_class'])
   args = [np.asarray(pairs[k], dtype=np.float64) for k in ANGLES]
@@ -520,20 +769,34 @@ def fit_reference_constants(payload, pairs):
     for k in KINDS:
       entry['mean_' + k] = float(raw[k][m].mean())
       entry['sd_' + k] = float(raw[k][m].std())
-    entry.pop("ss", None)
+    entry["ss"] = {}
     for s in PAIR_SS:
       ms = m & (ss == s)
       if ms.sum() >= SS_MIN_PAIRS:
-        e = entry.setdefault("ss", {})[s] = {"n_pairs": int(ms.sum())}
+        entry["ss"][s] = {"n_pairs": int(ms.sum())}
         for k in KINDS:
-          e['mean_' + k] = float(raw[k][ms].mean())
-          e['sd_' + k] = float(raw[k][ms].std())
+          entry["ss"][s]['mean_' + k] = float(raw[k][ms].mean())
+          entry["ss"][s]['sd_' + k] = float(raw[k][ms].std())
   return payload
 
 
 def pairs_at_floor(pairs, reference):
-  """True for each pair whose raw pairing value is clipped to the class floor:
-  such pairs are equally bad as far as the score can tell."""
+  """
+  Pairs whose raw pairing value is clipped to the class floor: they are equally
+  bad as far as the score can tell.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  reference : reference
+      Loaded reference.
+
+  Returns
+  -------
+  numpy.ndarray of bool
+      One flag per pair.
+  """
   raw = raw_pair_values(pairs, reference)['pairing']
   pc = np.asarray(pairs['pair_class'])
   out = np.zeros(len(raw), dtype=bool)
@@ -564,8 +827,26 @@ def _z_and_std(pairs, values, cal, min_pairs):
 
 
 def score_pair_table(pairs, reference, min_pairs=10, cis_skipped=None):
-  """Score a pair table. cis_skipped (see extract_pairs) is only reported; the
-  entries of chains dropped as copies are dropped with them."""
+  """
+  Score a pair table.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  reference : reference
+      Loaded reference.
+  min_pairs : int, optional
+      With fewer pairs no value is given.
+  cis_skipped : list of dict, optional
+      See extract_pairs; only reported. The entries of chains dropped as
+      copies are dropped with them.
+
+  Returns
+  -------
+  result
+      Values with uncertainties and the scores behind them.
+  """
   def labels(table):
     return set(chain_keys({k: v for k, v in table.items()
                            if k != 'pdbid'}).tolist())
@@ -612,14 +893,27 @@ class result(object):
       sum(1 for c in cis_skipped if c['non_proline']))
 
   def worst_pairs(self, n):
-    """The n lowest-scoring pairs (dicts). 'contribution' is the pair's share
-    of the headline pairing Z; the shares of all pairs add up to it."""
+    """
+    The lowest-scoring pairs.
+
+    Parameters
+    ----------
+    n : int
+        Number of pairs.
+
+    Returns
+    -------
+    list of dict
+        Identity, angles and score of each pair. 'contribution' is its share of
+        the headline pairing Z; the shares of all pairs add up to it.
+    """
     if self.pairing.value is None or n <= 0:
       return []
     p, z, r = self.pairs, self.pairing_scores, self.pairing
     out = []
     for i in np.argsort(z, kind='stable')[:n]:
       d = {k: str(p[k][i]) for k in ('chain_id',) + COPY_KEYS}
+      d['chain_copy'] = int(p['chain_copy'][i])
       d.update((k, float(p[k][i])) for k in ANGLES)
       d['z'] = float(z[i])
       d['contribution'] = float((z[i] - r.mu) / (len(z) * r.scale))
@@ -628,49 +922,91 @@ class result(object):
     return out
 
   def residue_scores(self):
-    """[(chain_id, resid, score)]: mean pairing z of the (one or two) pairs a
-    residue belongs to, in model order."""
+    """
+    Mean pairing z of the (one or two) pairs a residue belongs to.
+
+    Returns
+    -------
+    list of tuple
+        (chain id, resid, score) in model order.
+    """
     if self.pairing.value is None:
       return []
     return residue_means(self.pairs, self.pairing_scores)
 
   def residue_histogram(self):
-    """[(low, high, count)] of the residue scores; None: open end."""
+    """
+    Histogram of the residue scores.
+
+    Returns
+    -------
+    list of tuple
+        (low, high, count); None marks an open end.
+    """
     v = [q[2] for q in self.residue_scores()]
     return histogram_counts(v) if v else []
 
   def worst_summary(self, n):
-    """Share of the pairing Z of the n lowest pairs, next to the typical
-    share for a model of this size, and the Z split into what the worst pairs
-    and all other pairs add beyond typical (the two parts add up to Z)."""
+    """
+    Share of the pairing Z of the lowest pairs, next to the typical share for a
+    model of this size, and the Z split into what the worst pairs and all other
+    pairs add beyond typical (the two parts add up to Z).
+
+    Parameters
+    ----------
+    n : int
+        Number of pairs.
+
+    Returns
+    -------
+    dict or None
+        None if there are no pairs to list.
+    """
     worst = self.worst_pairs(n)
     if not worst:
       return None
     r, N = self.pairing, len(self.pairing_scores)
     share = sum(w['contribution'] for w in worst)
     lo, mid, hi = typical_worst_share(self.typical, N, len(worst), r.scale)
-    return dict(n_worst=len(worst), share=share, typical=mid, typical_low=lo,
-                typical_high=hi, worst_vs_typical=share - mid,
+    return dict(n_worst=len(worst), n_at_floor=int(np.sum(self.at_floor)),
+                share=share, typical=mid, typical_low=lo, typical_high=hi,
+                worst_vs_typical=share - mid,
                 rest_vs_typical=(r.value - share) + mid)
 
   def details_as_string(self, n_worst=10, histogram=True, prefix=''):
-    """Largest contributors and per-residue histogram ('' if none asked for
-    or too few pairs to score)."""
+    """
+    Largest contributors and per-residue histogram as text.
+
+    Parameters
+    ----------
+    n_worst : int, optional
+        Number of pairs to list.
+    histogram : bool, optional
+        Add the histogram.
+    prefix : str, optional
+        Put before each line.
+
+    Returns
+    -------
+    str
+        Empty if none asked for or too few pairs to score.
+    """
     out = []
     worst = self.worst_pairs(n_worst)
     if worst:
       out.append("Largest contributors to pairing (z of the pair; share of the "
                  "whole-model Z; * at the floor score):")
       for w in worst:
-        out.append("  %-2s %3s %5s - %3s %5s  (%4.0f,%4.0f) -> (%4.0f,%4.0f)"
+        out.append("  %-3s %3s %5s - %3s %5s  (%4.0f,%4.0f) -> (%4.0f,%4.0f)"
                    "  z %6.2f%s  share %6.2f" % (
-          w['chain_id'], w['resname1'], w['resid1'], w['resname2'],
-          w['resid2'], w['phi1'], w['psi1'], w['phi2'], w['psi2'], w['z'],
-          "*" if w['at_floor'] else " ", w['contribution']))
+          _chain_label(w['chain_id'], w['chain_copy']), w['resname1'],
+          w['resid1'], w['resname2'], w['resid2'], w['phi1'], w['psi1'],
+          w['phi2'], w['psi2'], w['z'], "*" if w['at_floor'] else " ",
+          w['contribution']))
       w = self.worst_summary(n_worst)
       out.append("  These %d of %d pairs: %.2f of %.2f; pairs at the floor: %d"
                  % (w['n_worst'], len(self.pairing_scores), w['share'],
-                    self.pairing.value, int(np.sum(self.at_floor))))
+                    self.pairing.value, w['n_at_floor']))
       out.append("  A typical model of this size has %.2f (%.2f to %.2f) in "
                  "its worst %d." % (w['typical'], w['typical_low'],
                                     w['typical_high'], w['n_worst']))
@@ -694,6 +1030,19 @@ class result(object):
     return "\n".join(prefix + l for l in out)
 
   def as_string(self, prefix=''):
+    """
+    Whole-model values as text.
+
+    Parameters
+    ----------
+    prefix : str, optional
+        Put before each line.
+
+    Returns
+    -------
+    str
+        Values, how to read them, and warnings.
+    """
     f = format_value
     p = prefix
     def line(label, r, tail=""):
@@ -716,8 +1065,8 @@ class result(object):
       line("joint  ", self.joint, "  (secondary)"),
     ]
     if self.n_unique_chains < self.n_chains:
-      strs.append("%s  %d chains, %d unique: identical copies are counted once" %
-                  (p, self.n_chains, self.n_unique_chains))
+      strs.append("%s  %d chains, %d unique: identical copies are counted "
+                  "once" % (p, self.n_chains, self.n_unique_chains))
     if self.n_similar_chains:
       strs.append("%s  %d of %d chains repeat the residues of another: if they "
         "are NCS copies,\n%s  |Z| may be too large and the uncertainty too "
@@ -732,6 +1081,21 @@ class result(object):
     return "\n".join(strs)
 
   def as_json(self, n_worst=0, histogram=False):
+    """
+    Results as JSON.
+
+    Parameters
+    ----------
+    n_worst : int, optional
+        Number of lowest pairs to include.
+    histogram : bool, optional
+        Include the per-residue histogram.
+
+    Returns
+    -------
+    str
+        JSON object.
+    """
     data = {'n_chains': self.n_chains,
             'n_unique_chains': self.n_unique_chains,
             'n_similar_chains': self.n_similar_chains,
@@ -755,8 +1119,19 @@ class result(object):
 
 
 class pp2_z(object):
-  def __init__(self, models, log, reference=None, min_pairs=10):
-    self.log = log
+  """
+  (phi,psi)2-Z of one or more models, scored together.
+
+  Parameters
+  ----------
+  models : list of mmtbx.model.manager
+      Models to score.
+  reference : reference, optional
+      By default the one in chem_data.
+  min_pairs : int, optional
+      With fewer pairs no value is given.
+  """
+  def __init__(self, models, reference=None, min_pairs=10):
     self.min_pairs = min_pairs
     if not models:
       raise Sorry("(phi,psi)2-Z: no model to score.")
@@ -781,6 +1156,14 @@ class pp2_z(object):
     self.result = None
 
   def get_result(self):
+    """
+    Score the models at the first call.
+
+    Returns
+    -------
+    result
+        Values with uncertainties and the scores behind them.
+    """
     if self.result is None:
       self.result = score_pair_table(
         self.pairs, self.reference, self.min_pairs, self.cis_skipped)

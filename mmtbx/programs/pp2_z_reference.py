@@ -69,12 +69,21 @@ def read_splits(metadata):
   """
   with open(metadata, newline='') as f:
     reader = csv.DictReader(f)
-    columns = [c for c in reader.fieldnames or []
-               if c.split() == CLUSTER_COLUMN.split()]
-    if not columns:
-      raise Sorry('No column "%s" in %s' % (CLUSTER_COLUMN, metadata))
-    return {(row['PDB ID'].strip().lower(), row['Chain ID'].strip()):
-            split_of(row[columns[0]]) for row in reader}
+    columns = {}  # the file has two blanks in one of the names
+    for c in reader.fieldnames or []: columns[' '.join(c.split())] = c
+    for name in ('PDB ID', 'Chain ID', CLUSTER_COLUMN):
+      if name not in columns:
+        raise Sorry('No column "%s" in %s' % (name, metadata))
+    splits = {}
+    for row in reader:
+      pdbid, chain, cluster = [(row[columns[name]] or '').strip() for name in (
+        'PDB ID', 'Chain ID', CLUSTER_COLUMN)]
+      try:
+        splits[(pdbid.lower(), chain)] = split_of(cluster)
+      except ValueError:
+        raise Sorry('Bad cluster number "%s" for %s %s in %s' % (
+          cluster, pdbid, chain, metadata))
+    return splits
 
 
 def _extract(job):
@@ -140,7 +149,7 @@ def filtered_pairs(pdb_dir, splits, nproc=1):
   for folder, dirs, files in sorted(os.walk(pdb_dir)):
     for name in sorted(files):
       if not name.endswith(PDB_SUFFIX): continue
-      pdbid, chain = name[:-len(PDB_SUFFIX)].split('_', 1)
+      pdbid, _, chain = name[:-len(PDB_SUFFIX)].partition('_')
       split = splits.get((pdbid.lower(), chain))
       if split is None:
         problems.append('%s: not in the metadata' % name)

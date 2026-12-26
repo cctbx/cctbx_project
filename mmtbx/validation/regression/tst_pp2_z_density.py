@@ -42,11 +42,12 @@ def exercise_interpolation():
   # at cell centres interpolation equals the stored cell values
   c = [rng.randint(0, 36, 50) * 10. - 175. for _ in range(4)]
   assert np.allclose(d.mass(*c), d.p4[pd.cell_index(*c)])
-  assert np.allclose(d.marginal1(c[0], c[1]), d.p1[pd._bins(c[0]), pd._bins(c[1])])
-  assert np.allclose(d.marginal2(c[2], c[3]), d.p2[pd._bins(c[2]), pd._bins(c[3])])
+  b = [pd._bins(x) for x in c]
+  assert np.allclose(d.marginal1(c[0], c[1]), d.p1[b[0], b[1]])
+  assert np.allclose(d.marginal2(c[2], c[3]), d.p2[b[2], b[3]])
   # continuous across a cell edge; at the edge it is the mean of the two
   # neighbouring centres
-  lo, hi = d.mass(-65., -20. - 1e-9, -65., -45.), d.mass(-65., -20. + 1e-9, -65., -45.)
+  lo, hi = [d.mass(-65., -20. + x, -65., -45.) for x in (-1e-9, 1e-9)]
   assert abs(lo - hi) < 1e-8
   mid = 0.5 * (d.mass(-65., -25., -65., -45.) + d.mass(-65., -15., -65., -45.))
   assert abs(d.mass(-65., -20., -65., -45.) - mid) < 1e-12
@@ -60,7 +61,8 @@ def exercise_interpolation():
 
 def _sample(rng, n):
   def cloud(centre, k):
-    return (rng.normal(np.array(centre)[:, None], 15.0, size=(2, k)) + 180) % 360 - 180
+    v = rng.normal(np.array(centre)[:, None], 15.0, size=(2, k))
+    return (v + 180) % 360 - 180
   k = n // 2
   v1 = np.concatenate([cloud((-60, -45), k), cloud((-120, 130), n - k)],
                       axis=1)

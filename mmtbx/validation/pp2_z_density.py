@@ -27,7 +27,19 @@ def _bins(angle):
 
 
 def cell_index(phi1, psi1, phi2, psi2):
-  """Flat 4D cell index ((i1*36+j1)*36+i2)*36+j2 as int64 array."""
+  """
+  Grid cell of a pair, ((i1*36+j1)*36+i2)*36+j2.
+
+  Parameters
+  ----------
+  phi1, psi1, phi2, psi2 : float or numpy.ndarray
+      Angles in degrees.
+
+  Returns
+  -------
+  numpy.ndarray of int64
+      Flat index into the 4D array.
+  """
   i1, j1, i2, j2 = [_bins(x) for x in (phi1, psi1, phi2, psi2)]
   return ((i1 * N_BINS + j1) * N_BINS + i2) * N_BINS + j2
 
@@ -86,6 +98,23 @@ class density_4d(object):
 
   @classmethod
   def from_counts(cls, index, count, sigma_bins, mix_lambda):
+    """
+    Smoothed density of counted pairs.
+
+    Parameters
+    ----------
+    index, count : sequence of int
+        Occupied cells, see cell_index, and the pairs in each.
+    sigma_bins : float
+        Width of the Gaussian smoothing in cells.
+    mix_lambda : float
+        Share of the product of the marginals mixed in, 0 to 1.
+
+    Returns
+    -------
+    density_4d
+        Normalised to 1.
+    """
     index = np.asarray(index, dtype=np.int64)
     count = np.asarray(count, dtype=np.float64)
     h = np.bincount(index, weights=count, minlength=N_CELLS)
@@ -97,8 +126,6 @@ class density_4d(object):
     np.maximum(s, EPS, out=s)  # deterministic floor below FFT round-off
     p1 = s.sum(axis=(2, 3))
     p2 = s.sum(axis=(0, 1))
-    np.maximum(p1, EPS, out=p1)
-    np.maximum(p2, EPS, out=p2)
     s /= s.sum()
     p1 /= p1.sum()
     p2 /= p2.sum()
@@ -108,14 +135,41 @@ class density_4d(object):
     return cls(p4, p1, p2)
 
   def blend(self, other, weight):
+    """
+    Weighted mean of two densities.
+
+    Parameters
+    ----------
+    other : density_4d
+        Density with weight 1 - weight.
+    weight : float
+        Weight of this density, 0 to 1.
+
+    Returns
+    -------
+    density_4d
+        Normalised if both are.
+    """
     w = float(weight)
     return density_4d(w * self.p4 + (1.0 - w) * other.p4,
                       w * self.p1 + (1.0 - w) * other.p1,
                       w * self.p2 + (1.0 - w) * other.p2)
 
   def mass(self, phi1, psi1, phi2, psi2):
-    """4D per-cell probability mass at the given angles, multilinearly
-    interpolated between cell centres."""
+    """
+    Probability of a cell around the given angles, multilinearly interpolated
+    between cell centres.
+
+    Parameters
+    ----------
+    phi1, psi1, phi2, psi2 : float or numpy.ndarray
+        Angles in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        One probability per pair.
+    """
     c = [_corners(x) for x in (phi1, psi1, phi2, psi2)]
     out = 0.0
     for s in range(16):
@@ -129,23 +183,88 @@ class density_4d(object):
     return out
 
   def marginal1(self, phi, psi):
+    """
+    As mass, for the first residue alone.
+
+    Parameters
+    ----------
+    phi, psi : float or numpy.ndarray
+        Angles in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        One probability per residue.
+    """
     return _interp2(self.p1, phi, psi)
 
   def marginal2(self, phi, psi):
+    """
+    As mass, for the second residue alone.
+
+    Parameters
+    ----------
+    phi, psi : float or numpy.ndarray
+        Angles in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        One probability per residue.
+    """
     return _interp2(self.p2, phi, psi)
 
   def independent_mass(self, phi1, psi1, phi2, psi2):
-    """Cell mass predicted by independence, p1[v1] * p2[v2]."""
+    """
+    Probability of a cell if the two residues were independent.
+
+    Parameters
+    ----------
+    phi1, psi1, phi2, psi2 : float or numpy.ndarray
+        Angles in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        Product of the two marginals.
+    """
     return self.marginal1(phi1, psi1) * self.marginal2(phi2, psi2)
 
 
 def write_reference(path, payload):
+  """
+  Write a reference file.
+
+  Parameters
+  ----------
+  path : str
+      Name of the gzipped-JSON file.
+  payload : dict
+      Its contents.
+  """
   with gzip.open(path, 'wt', encoding='utf-8') as f:
     json.dump(payload, f)
 
 
 def read_reference(path):
-  """Read and check a gzipped-JSON reference; Sorry on any problem."""
+  """
+  Read a reference file and check its format and version.
+
+  Parameters
+  ----------
+  path : str
+      Name of the gzipped-JSON file.
+
+  Returns
+  -------
+  dict
+      Its contents.
+
+  Raises
+  ------
+  Sorry
+      If the file cannot be read, or is of another format or version.
+  """
   try:
     with open(path, 'rb') as f:
       head = f.read(64)

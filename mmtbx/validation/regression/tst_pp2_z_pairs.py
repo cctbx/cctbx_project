@@ -225,6 +225,10 @@ def exercise_repeated_chain_id():
       _as_chain(lines, chain_id) + _as_chain(lines, chain_id, dx=50.)))
     assert list(d['chain_copy']) == [0] * 3 + [1] * 3, d['chain_copy']
     assert list(d['resid1']) == ['2', '3', '4'] * 2, d['resid1']
+    # also without TER, when the file is read as one chain
+    d = pp2_z_pairs.extract_pairs(_hierarchy(
+      _as_chain(lines, chain_id)[:-1] + _as_chain(lines, chain_id, dx=50.)))
+    assert list(d['chain_copy']) == [0] * 3 + [1] * 3, d['chain_copy']
   # one chain written in two parts, with other residue numbers, stays one
   other = _chain(first=first, renumber=[11, 12, 13, 14, 15, 16])
   d = pp2_z_pairs.extract_pairs(_hierarchy(
@@ -261,6 +265,10 @@ def exercise_secondary_structure():
   assert set(expected[0]) == set('HSL'), expected
   for chain_id in ('A', ' '):
     assert labels(chain_id, chain_id) == expected, chain_id
+  # without TER
+  d = pp2_z_pairs.extract_pairs(_hierarchy(
+    _as_chain(helix, 'A')[:-1] + _as_chain(_p9_lines(), 'A', dx=100.)))
+  assert list(d['ss1']) == expected[0], d['ss1']
 
 def exercise_gly_pro_classes():
   first = _find_alpha_stretch()
