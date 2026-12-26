@@ -1,4 +1,3 @@
-from __future__ import absolute_import, division, print_function
 import iotbx.pdb
 import mmtbx
 from pathlib import Path
@@ -59,8 +58,6 @@ def exercise_residue_class():
   assert rc('ALA', 'PRO') == 'pre-proline'
   assert rc('MSE', 'ALA') == 'general'
   assert rc('ALA', None) == 'general'
-  assert pp2_z_pairs.CLASSES == (
-    'general', 'glycine', 'trans-proline', 'pre-proline')
 
 def exercise_p9():
   h = iotbx.pdb.input(file_name=_p9_file()).construct_hierarchy()
@@ -75,9 +72,9 @@ def exercise_p9():
     assert ((d[k] >= -180) & (d[k] <= 180)).all()
   for k in range(n):
     assert d['pair_class'][k] == d['cls1'][k] + '|' + d['cls2'][k]
-    assert d['cls1'][k] in pp2_z_pairs.CLASSES
-  assert set(d['ss1']) <= set('HSL') and set(d['ss2']) <= set('HSL')
-  assert len(set(d['ss1'])) > 1  # p9 has helix/sheet/loop mixture
+    assert d['cls1'][k] in ('general', 'glycine', 'trans-proline',
+                            'pre-proline')
+  assert set(d['ss1']) == set('SL')  # no helix is found in p9
   assert (d['max_b'] > 0).all() and (d['min_occ'] <= 1).all()
   d0 = pp2_z_pairs.extract_pairs(h, assign_ss=False)
   assert len(d0['phi1']) == n
@@ -245,6 +242,26 @@ def exercise_repeated_chain_id():
   assert [(c['resid1'], c['chain_copy']) for c in cis] == [
     ('2', 1), ('3', 1), ('4', 1)], cis
 
+def exercise_secondary_structure():
+  """Helix is labelled H, and different chains that share an id keep their own
+  labels."""
+  from mmtbx.secondary_structure.build import ss_idealization as ssb
+  h = ssb.secondary_structure_from_sequence(ssb.alpha_helix_str, 'A' * 30)
+  # numbered 41 to 70: residues that p9 has as well
+  helix = [l[:22] + '%4d' % (int(l[22:26]) + 40) + l[26:]
+           for l in h.as_pdb_string().splitlines() if l.startswith('ATOM')]
+  d = pp2_z_pairs.extract_pairs(_hierarchy(_as_chain(helix, 'A')))
+  assert list(d['ss1']).count('H') > 20, d['ss1']
+  assert 'S' not in d['ss1'], d['ss1']
+  def labels(id1, id2):
+    d = pp2_z_pairs.extract_pairs(_hierarchy(
+      _as_chain(helix, id1) + _as_chain(_p9_lines(), id2, dx=100.)))
+    return list(d['ss1']), list(d['ss2'])
+  expected = labels('A', 'B')
+  assert set(expected[0]) == set('HSL'), expected
+  for chain_id in ('A', ' '):
+    assert labels(chain_id, chain_id) == expected, chain_id
+
 def exercise_gly_pro_classes():
   first = _find_alpha_stretch()
   names = {2: 'GLY', 4: 'PRO'}
@@ -265,6 +282,7 @@ def run():
   exercise_cis()
   exercise_cis_skipped()
   exercise_repeated_chain_id()
+  exercise_secondary_structure()
   exercise_gly_pro_classes()
   print("OK")
 

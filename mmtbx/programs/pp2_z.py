@@ -1,7 +1,4 @@
 """(phi,psi)2-Z score: validation of the (phi,psi) of consecutive residues"""
-from __future__ import absolute_import, division, print_function
-
-import sys
 
 from libtbx.program_template import ProgramTemplate
 from libtbx.utils import null_out, Sorry
@@ -37,8 +34,8 @@ reference structures; seen in poorly built and in over-restrained models
 (phi,psi)2-Z is adjusted for secondary structure and model size; the
 [fixed scale] value uses one Rama-Z-style divisor, for comparison.
 
-Where a residue has alternate conformations, only the first one in the file is
-scored, whatever its occupancy.
+Where a chain has alternate conformations, only its first one is scored,
+whatever its occupancy.
 
 Usage examples:
   phenix.phi_psi_2_Z model1.pdb
@@ -51,7 +48,8 @@ Usage examples:
   master_phil_str = """\
   json = False
     .type = bool
-    .help = Print the result as JSON instead of text
+    .help = Print the result as JSON instead of text, below the program \
+            header (the option --json writes a file with the JSON alone)
   show_rama_z = True
     .type = bool
     .help = Print the Rama-Z whole-model value above the (phi,psi)2-Z values, \
@@ -78,9 +76,7 @@ Usage examples:
     model = self.data_manager.get_model()
     model, multi = first_model_only(model)
     if multi:
-      # keep JSON output on stdout parseable
-      out = sys.stderr if self.params.json else self.logger
-      print('Only the first model is scored', file=out)
+      print('Only the first model is scored', file=self.logger)
     self.pp2_z = pp2_z.pp2_z(models=[model], log=self.logger)
     self.result = self.pp2_z.get_result()
     if self.params.json:

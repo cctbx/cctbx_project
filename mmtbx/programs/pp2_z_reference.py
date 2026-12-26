@@ -218,6 +218,7 @@ def build_payload(pairs, complete):
     'classes': {c: counts(classes == c)
                 for c in sorted(set(classes.tolist()))},
     'calibration': pp2_z.null_calibration(),
+    'typical': pp2_z.null_typical(),
     'provenance': {
       'source': 'Top2018 chains; built by mmtbx/programs/pp2_z_reference.py',
       'date': datetime.date.today().isoformat(),

@@ -3,12 +3,10 @@ gzipped-JSON reference I/O for (phi,psi)2-Z.
 
 Probabilities (mass, independent_mass) are per-cell masses on the
 10-degree grid (the 36**4 array sums to 1), multilinearly interpolated
-between cell centres (reference version 6) so values are continuous across
-cell edges. After smoothing, the 4D array
-and its 2D marginals are floored at EPS so that FFT round-off in cells far
-from any data never reaches the results.
+between cell centres so values are continuous across cell edges. After
+smoothing, the 4D array and its 2D marginals are floored at EPS so that FFT
+round-off in cells far from any data never reaches the results.
 """
-from __future__ import absolute_import, division, print_function
 import gzip
 import json
 import zlib
@@ -117,7 +115,7 @@ class density_4d(object):
 
   def mass(self, phi1, psi1, phi2, psi2):
     """4D per-cell probability mass at the given angles, multilinearly
-    interpolated between cell centres (reference version 6)."""
+    interpolated between cell centres."""
     c = [_corners(x) for x in (phi1, psi1, phi2, psi2)]
     out = 0.0
     for s in range(16):

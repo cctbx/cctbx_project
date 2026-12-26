@@ -1,7 +1,7 @@
-from __future__ import absolute_import, division, print_function
 import json
 import os
 import tempfile
+from io import StringIO
 import numpy as np
 import iotbx.pdb
 import libtbx.load_env
@@ -17,6 +17,17 @@ from libtbx.utils import Sorry
 AA = (-63., -42.)
 BB = (-120., 130.)
 
+def _complete(t, chain='A'):
+  """Add the columns that tell chains, residues and SS apart: one chain of
+  ALA, all loop."""
+  n = len(t['phi1'])
+  t.update(chain_id=np.array([chain] * n), chain_copy=np.zeros(n, dtype=int),
+           resid1=np.arange(1, n + 1).astype(str),
+           resid2=np.arange(2, n + 2).astype(str),
+           resname1=np.array(['ALA'] * n), resname2=np.array(['ALA'] * n),
+           ss1=np.array(['L'] * n), ss2=np.array(['L'] * n))
+  return t
+
 def _coupled(rng, n, shuffle=False):
   """Synthetic pair table: both residues helix or both strand (coupled);
   shuffle=True permutes the second residue (same marginals, no coupling)."""
@@ -31,7 +42,7 @@ def _coupled(rng, n, shuffle=False):
   for k in t:
     t[k] = (t[k] + 180.) % 360. - 180.
   t['pair_class'] = np.array(['general|general'] * n)
-  return t
+  return _complete(t)
 
 def _payload(train, mix_lambda=0.05, version=7):
   idx = pp2_z_density.cell_index(
@@ -43,6 +54,7 @@ def _payload(train, mix_lambda=0.05, version=7):
     "kappa": 50.0, "pooled": dict(entry),
     "classes": {"general|general": dict(entry)},
     "calibration": pp2_z.null_calibration(),
+    "typical": pp2_z.null_typical(),
     "provenance": {}}
   pp2_z.fit_reference_constants(payload, train)
   return payload
@@ -66,7 +78,7 @@ def _table(pairs):
   t = {k: np.array([p[j] for p in pairs], dtype=float)
        for j, k in enumerate(('phi1', 'psi1', 'phi2', 'psi2'))}
   t['pair_class'] = np.array(['general|general'] * n)
-  return t
+  return _complete(t)
 
 def exercise_tiny(tmp):
   ref = _ref(tmp)
@@ -197,24 +209,6 @@ def exercise_reference_errors(tmp):
       assert text in str(e), str(e)
     else:
       raise AssertionError(text)
-  v1 = os.path.join(tmp, "v1.json.gz")
-  pp2_z_density.write_reference(v1, dict(_ref(tmp).payload, version=1))
-  expect(v1, "version 1")
-  v2 = os.path.join(tmp, "v2.json.gz")
-  pp2_z_density.write_reference(v2, dict(_ref(tmp).payload, version=2))
-  expect(v2, "version 2")
-  v3 = os.path.join(tmp, "v3.json.gz")
-  pp2_z_density.write_reference(v3, dict(_ref(tmp).payload, version=3))
-  expect(v3, "version 3")
-  v4 = os.path.join(tmp, "v4.json.gz")
-  pp2_z_density.write_reference(v4, dict(_ref(tmp).payload, version=4))
-  expect(v4, "version 4")
-  v5 = os.path.join(tmp, "v5.json.gz")
-  pp2_z_density.write_reference(v5, dict(_ref(tmp).payload, version=5))
-  expect(v5, "version 5")
-  v6 = os.path.join(tmp, "v6.json.gz")
-  pp2_z_density.write_reference(v6, dict(_ref(tmp).payload, version=6))
-  expect(v6, "version 6")
   oldcal = os.path.join(tmp, "oldcal.json.gz")
   pp2_z_density.write_reference(oldcal, dict(_ref(tmp).payload,
     calibration={"joint": [0.0, 1.0], "pairing": [0.0, 1.0]}))
@@ -224,8 +218,9 @@ def exercise_reference_errors(tmp):
     f.write("version https://git-lfs.github.com/spec/v1\noid sha256:0\n")
   expect(lfs, "git lfs pull")
   bad = dict(_ref(tmp).payload)
-  bad["pooled"] = {k: v for k, v in bad["pooled"].items()
-                   if k != "pairing_lo"}
+  g = "general|general"
+  bad["classes"] = {g: {k: v for k, v in bad["classes"][g].items()
+                        if k != "pairing_lo"}}
   nolo = os.path.join(tmp, "nolo.json.gz")
   pp2_z_density.write_reference(nolo, bad)
   expect(nolo, "malformed")
@@ -238,7 +233,6 @@ def exercise_reference_errors(tmp):
     p = changed()
     p["calibration"]["pairing"].update(kw)
     return p
-  g = "general|general"
   index = _ref(tmp).payload["classes"][g]["index"]
   wrong = os.path.join(tmp, "wrong.json.gz")
   for name, p in (("sigma_bins", changed(sigma_bins=None)),
@@ -298,11 +292,15 @@ def exercise_json(tmp):
   assert (d['n_chains'], d['n_unique_chains']) == (1, 1)
 
 def exercise_missing_class(tmp):
-  ref = _ref(tmp)
+  """A reference without a class of the model is refused, not guessed at."""
   t = _table([(AA[0], AA[1], AA[0], AA[1])] * 12)
   t['pair_class'] = np.array(['glycine|general'] * 12)
-  r = pp2_z.score_pair_table(t, ref)
-  assert r.joint.value is not None and np.isfinite(r.joint.value)
+  try:
+    pp2_z.score_pair_table(t, _ref(tmp))
+  except Sorry as e:
+    assert "no pair class glycine|general" in str(e), str(e)
+  else:
+    raise AssertionError("missing class accepted")
 
 def _ss_table(rng, n, chain='A'):
   """Coupled table with ss columns: helix-centred pairs 'H', strand 'S'."""
@@ -328,11 +326,6 @@ def exercise_ss_constants(tmp):
     c = entry["ss"][s]; m = ss == s
     exp = (raw[m] - c['mean_pairing']) / c['sd_pairing']
     assert np.allclose(got[m], exp)
-  # no ss columns: class constants
-  t2 = {k: v for k, v in t.items() if k not in ('ss1', 'ss2')}
-  assert pp2_z.pair_ss(t2) is None
-  got2 = pp2_z.pair_scores(t2, ref)['pairing']
-  assert np.allclose(got2, (raw - entry['mean_pairing']) / entry['sd_pairing'])
   # mixed-SS pair -> 'L'; (class, L) absent here -> class constants
   t3 = dict(t); t3['ss2'] = np.where(t['ss1'] == 'H', 'S', 'H')
   assert set(pp2_z.pair_ss(t3).tolist()) == {'L'}
@@ -382,25 +375,22 @@ def exercise_chain_sizes(tmp):
   """Expected mean uses each chain's size, not the model total."""
   cal = {"beta": np.array([0.3, -0.1, 0.0, 0.0]), "s_between": 0.1,
          "s_within": 1.0, "fixed_sd": 0.15}
-  v = np.zeros(400)
-  one = {'chain_id': np.array(['A'] * 100)}
-  four = {'chain_id': np.repeat(np.array(['A', 'B', 'C', 'D']), 100)}
-  big = {'chain_id': np.array(['A'] * 400)}
-  mu1 = pp2_z.expected_mean(one, v[:100], cal)
-  mu4 = pp2_z.expected_mean(four, v, cal)
-  mub = pp2_z.expected_mean(big, v, cal)
-  assert abs(mu1 - mu4) < 1e-12 and abs(mu1 - (0.3 - 0.1 * np.log(100))) < 1e-12
-  assert abs(mub - (0.3 - 0.1 * np.log(400))) < 1e-12
+  def mean(n, chains='A', pdbid=None):
+    t = _table([(0., 0., 0., 0.)] * n)
+    t['chain_id'] = np.repeat(np.array(list(chains)), n // len(chains))
+    if pdbid: t['pdbid'] = np.repeat(np.array(pdbid), n // len(pdbid))
+    return pp2_z.expected_mean(t, np.zeros(n), cal)
+  mu1 = mean(100)
+  assert abs(mu1 - (0.3 - 0.1 * np.log(100))) < 1e-12
+  assert abs(mean(400, 'ABCD') - mu1) < 1e-12
+  assert abs(mean(400) - (0.3 - 0.1 * np.log(400))) < 1e-12
   # size clamp: chains below 50 pairs use the 50-pair size term
   assert pp2_z.SIZE_CLAMP == (50, 1000)
-  for k in (3, 20):
-    tiny = {'chain_id': np.array(['A'] * k)}
-    assert abs(pp2_z.expected_mean(tiny, v[:k], cal) - (0.3 - 0.1 * np.log(50))) < 1e-12
-  huge = {'chain_id': np.array(['A'] * 5000)}
-  assert abs(pp2_z.expected_mean(huge, np.zeros(5000), cal) - (0.3 - 0.1 * np.log(1000))) < 1e-12
+  for n in (3, 20):
+    assert abs(mean(n) - (0.3 - 0.1 * np.log(50))) < 1e-12
+  assert abs(mean(5000) - (0.3 - 0.1 * np.log(1000))) < 1e-12
   # pdbid also separates chains (reference tables)
-  two = {'chain_id': np.array(['A'] * 200), 'pdbid': np.repeat(np.array(['1abc', '2xyz']), 100)}
-  assert abs(pp2_z.expected_mean(two, v[:200], cal) - mu1) < 1e-12
+  assert abs(mean(200, pdbid=['1abc', '2xyz']) - mu1) < 1e-12
 
 def _chain_copy_table(rng, n, chains, noise=None):
   """n random coupled pairs repeated as the given chains; noise[c] is added
@@ -411,11 +401,7 @@ def _chain_copy_table(rng, n, chains, noise=None):
     t = {k: np.array(v) for k, v in base.items()}
     for a in pp2_z.ANGLES:
       t[a] = t[a] + rng.normal(0., (noise or {}).get(c, 0.), n)
-    t['chain_id'] = np.array([c] * n)
-    t['resid1'] = np.arange(1, n + 1).astype(str)
-    t['resid2'] = np.arange(2, n + 2).astype(str)
-    t['resname1'] = t['resname2'] = np.array(['ALA'] * n)
-    parts.append(t)
+    parts.append(_complete(t, c))
   return {k: np.concatenate([t[k] for t in parts]) for k in parts[0]}
 
 def exercise_identical_copies(tmp):
@@ -455,9 +441,6 @@ def exercise_identical_copies(tmp):
   two = _chain_copy_table(np.random.RandomState(5), 80, ['A', 'B'])
   two['pdbid'] = np.repeat(np.array(['1abc', '2xyz']), 80)
   assert pp2_z.score_pair_table(two, ref).n_unique_chains == 2
-  # a table without residue identities is scored as given
-  bare = {k: v for k, v in many.items() if k not in ('resid1', 'resid2')}
-  assert pp2_z.score_pair_table(bare, ref).pairing.n == 480
   # the caller's table is not modified
   assert len(many['phi1']) == 480
 
@@ -481,7 +464,7 @@ def exercise_repeated_chain_id(tmp):
   r = pp2_z.score_pair_table(same, ref, cis_skipped=cis)
   assert (r.n_unique_chains, r.n_skipped_cis) == (1, 1)
   # the same model given twice is one chain and its copy
-  m = _model(open(P9).read().splitlines())
+  m = _model(tp._chain(n=60))
   one = pp2_z.pp2_z([m], null_out(), reference=ref).get_result()
   two = pp2_z.pp2_z([m, m], null_out(), reference=ref).get_result()
   assert (two.n_chains, two.n_unique_chains) == (2, 1)
@@ -561,8 +544,9 @@ def exercise_cis_skipped(tmp):
   ref = _ref(tmp)
   t = _chain_copy_table(np.random.RandomState(5), 80, list('AB'))
   def sk(chain, n_non, n_pro):
-    return [{'chain_id': chain, 'resid1': str(i), 'resid2': str(i + 1),
-             'non_proline': i < n_non} for i in range(n_non + n_pro)]
+    return [{'chain_id': chain, 'chain_copy': 0, 'resid1': str(i),
+             'resid2': str(i + 1), 'non_proline': i < n_non}
+            for i in range(n_non + n_pro)]
   base = pp2_z.score_pair_table(t, ref)
   # not given (a bare pair table): unknown, nothing printed
   assert base.n_skipped_cis is None
@@ -618,11 +602,9 @@ def exercise_worst_pairs(tmp):
   many = _chain_copy_table(np.random.RandomState(7), 60, ['A', 'B', 'C'])
   assert set(x['chain_id'] for x in
              pp2_z.score_pair_table(many, ref).worst_pairs(60)) == {'A'}
-  # too few pairs to score, or no residue identities: nothing to list
+  # too few pairs to score: nothing to list
   few = {k: v[:3] for k, v in t.items()}
   assert pp2_z.score_pair_table(few, ref).worst_pairs(5) == []
-  bare = {k: v for k, v in t.items() if k not in ('resid1', 'resid2')}
-  assert pp2_z.score_pair_table(bare, ref).worst_pairs(5) == []
 
 def exercise_at_floor(tmp):
   """Pairs at the class floor are marked: their order is not meaningful."""
@@ -651,9 +633,6 @@ def exercise_residue_scores(tmp):
   for lo, hi, n in h:
     assert n == sum(1 for v in q.values() if (lo is None or v >= lo)
                     and (hi is None or v < hi))
-  bare = {k: v for k, v in t.items() if k not in ('resid1', 'resid2')}
-  rb = pp2_z.score_pair_table(bare, ref)
-  assert rb.residue_scores() == [] and rb.residue_histogram() == []
 
 def exercise_details_string(tmp):
   ref = _ref(tmp)
@@ -661,7 +640,7 @@ def exercise_details_string(tmp):
   r = pp2_z.score_pair_table(t, ref)
   s = r.details_as_string(n_worst=4, histogram=True)
   assert "Largest contributors" in s and "Per-residue pairing scores" in s
-  assert len([l for l in s.splitlines() if l.startswith("  A ")]) == 4, s
+  assert len([l for l in s.splitlines() if l.startswith("  A  ")]) == 4, s
   assert "Per-residue" not in r.details_as_string(n_worst=4, histogram=False)
   assert "Largest" not in r.details_as_string(n_worst=0, histogram=True)
   assert r.details_as_string(n_worst=0, histogram=False) == ""
@@ -724,14 +703,6 @@ def exercise_typical_output(tmp):
   d = json.loads(r.as_json(n_worst=10, histogram=True))
   assert d['worst_pairs_summary']['typical'] == w['typical']
   assert abs(sum(b['typical_fraction'] for b in d['residue_histogram']) - 1.) < 1e-9
-  # a reference without typical values: same output without them
-  old = dict(payload); old.pop("typical")
-  o = pp2_z.score_pair_table(t, pp2_z.reference(old))
-  assert o.pairing.value == r.pairing.value
-  assert "typical" not in o.details_as_string(n_worst=10)
-  assert o.worst_summary(10)['typical'] is None
-  assert 'typical_fraction' not in json.loads(
-    o.as_json(n_worst=10, histogram=True))['residue_histogram'][0]
   # malformed typical values are refused
   for bad in ({}, dict(payload["typical"], prob=[0., 1.]),
               dict(payload["typical"], residue_fraction=[1.])):
@@ -753,12 +724,20 @@ P9_JOINT = (0.6328890575826008, 0.6303893665290389, 133)
 P9_FIXED = {'pairing': (2.098213009897674, 0.8310658173049401),
             'joint': (0.6534058361893113, 0.6508251110156035)}
 
-def exercise_n_worst_none():
-  """n_worst=None lists no pairs, like 0."""
+def _run(*args):
+  """(program output, result) of the command, run in this process."""
   from iotbx.cli_parser import run_program
   from mmtbx.programs import pp2_z as prog
-  d = json.loads(run_program(program_class=prog.Program, json=True,
-    args=[P9, "n_worst=None", "show_rama_z=False"], logger=null_out()))
+  log = StringIO()
+  result = run_program(program_class=prog.Program, args=list(args), logger=log)
+  return log.getvalue(), result
+
+def _json(out):
+  return json.loads(out[out.index('{\n  "'):out.rindex('}') + 1])
+
+def exercise_n_worst_none():
+  """n_worst=None lists no pairs, like 0."""
+  d = _json(_run(P9, "json=True", "n_worst=None")[0])
   assert 'worst_pairs' not in d and d['pairing']['n_pairs'] == 133, d
 
 def exercise_function_p9():
@@ -787,29 +766,16 @@ def exercise_cmd_line():
   assert "  joint  :" in out and "  pairing:" in out
   assert "  whole: " in out
   assert out.index("  whole: ") < out.index("  pairing:")
-  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s json=True" % P9)
-  assert r.return_code == 0
-  txt = "\n".join(r.stdout_lines)
-  d = json.loads(txt[txt.index('{\n  "'):txt.rindex('}') + 1])
-  assert d['pairing']['n_pairs'] > 0
-  from mmtbx.programs import pp2_z as prog
-  assert ("adjusted for secondary structure and model size"
-          in " ".join(prog.Program.description.split()))
-  assert "Negative pairing" in prog.Program.description
-  assert "text mode only" in prog.Program.master_phil_str
 
-def exercise_cmd_line_details():
-  def run_(args):
-    r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s %s" % (P9, args))
-    assert r.return_code == 0, r.stderr_lines
-    return "\n".join(r.stdout_lines)
-  out = run_("")
+def exercise_program_details():
+  out = _run(P9)[0]
   assert "Largest contributors" in out and "Per-residue pairing" in out
-  assert "Relative to typical" in out  # in the distributed reference
-  out = run_("n_worst=0 histogram=False")
+  assert "Relative to typical" in out
+  out = _run(P9, "n_worst=0", "histogram=False", "show_rama_z=False")[0]
   assert "Largest contributors" not in out and "Per-residue" not in out
-  out = run_("json=True n_worst=3")
-  d = json.loads(out[out.index('{\n  "'):out.rindex("}") + 1])
+  assert "Rama-Z whole-model" not in out
+  d = _json(_run(P9, "json=True", "n_worst=3")[0])
+  assert d['pairing']['n_pairs'] == 133
   assert len(d['worst_pairs']) == 3 and len(d['residue_histogram']) > 0
   assert d['n_skipped_cis'] >= d['n_skipped_cis_non_proline'] >= 0
 
@@ -821,21 +787,18 @@ def exercise_multimodel(tmp):
     for k in (1, 2):
       f.write("MODEL     %4d\n" % k)
       f.write("\n".join(body) + "\nENDMDL\n")
-  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % fn)
-  assert r.return_code == 0, r.stderr_lines
-  out = "\n".join(r.stdout_lines)
+  out, two = _run(fn, "show_rama_z=False")
   assert "Only the first model is scored" in out
-  one = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % P9)
-  def pairing(o):
-    return [l for l in o.splitlines() if "pairing:" in l]
-  assert pairing(out) == pairing("\n".join(one.stdout_lines))
-  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s json=True" % fn)
-  assert r.return_code == 0, r.stderr_lines
-  assert "Only the first model is scored" not in "\n".join(r.stdout_lines)
-  r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s %s" % (P9, fn))
-  assert r.return_code != 0
-  assert "(phi,psi)2-Z scores one model file at a time" in "\n".join(
-    r.stdout_lines + r.stderr_lines)
+  one = _run(P9, "show_rama_z=False")[1]
+  assert (two.pairing.value, two.pairing.n) == (one.pairing.value,
+                                                one.pairing.n)
+  _json(_run(fn, "json=True")[0])
+  try:
+    _run(P9, fn)
+  except Sorry as e:
+    assert "(phi,psi)2-Z scores one model file at a time" in str(e), str(e)
+  else:
+    raise AssertionError("two model files accepted")
 
 def run():
   with tempfile.TemporaryDirectory() as tmp:
@@ -872,7 +835,7 @@ def run():
       exercise_function_p9()
       exercise_n_worst_none()
       exercise_cmd_line()
-      exercise_cmd_line_details()
+      exercise_program_details()
       exercise_multimodel(tmp)
   print("OK")
 

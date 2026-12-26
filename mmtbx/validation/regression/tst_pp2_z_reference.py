@@ -188,6 +188,7 @@ def exercise_few_pairs():
   pairs = {k: np.full(n, v) for k, v in (('phi1', -63.), ('psi1', -42.),
                                          ('phi2', -63.), ('psi2', -42.))}
   pairs.update(pair_class=np.array(['general|glycine'] * n),
+               ss1=np.array(['H'] * n), ss2=np.array(['H'] * n),
                split=np.array(['density'] * n))
   try:
     pp2_z_reference.build_payload(pairs, pairs)

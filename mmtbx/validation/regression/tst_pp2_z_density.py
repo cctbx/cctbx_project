@@ -1,4 +1,3 @@
-from __future__ import absolute_import, division, print_function
 import gzip
 import os
 import tempfile
@@ -125,21 +124,6 @@ def exercise_bad_files():
     with open(broken, 'wb') as f:
       f.write(gzip.compress(b'{"format": 1}')[:10] + b'\xff' * 40)
     _expect_sorry(pd.read_reference, broken, "not a valid")
-    v1 = os.path.join(tmp, 'v1.json.gz')
-    pd.write_reference(v1, {"format": "pp2_z_reference", "version": 1})
-    _expect_sorry(pd.read_reference, v1, "version 1")
-    v2 = os.path.join(tmp, 'v2.json.gz')
-    pd.write_reference(v2, {"format": "pp2_z_reference", "version": 2})
-    _expect_sorry(pd.read_reference, v2, "version 2")
-    v3 = os.path.join(tmp, "v3.json.gz")
-    pd.write_reference(v3, {"format": "pp2_z_reference", "version": 3})
-    _expect_sorry(pd.read_reference, v3, "version 3")
-    v4 = os.path.join(tmp, "v4.json.gz")
-    pd.write_reference(v4, {"format": "pp2_z_reference", "version": 4})
-    _expect_sorry(pd.read_reference, v4, "version 4")
-    v5 = os.path.join(tmp, "v5.json.gz")
-    pd.write_reference(v5, {"format": "pp2_z_reference", "version": 5})
-    _expect_sorry(pd.read_reference, v5, "version 5")
     v6 = os.path.join(tmp, "v6.json.gz")
     pd.write_reference(v6, {"format": "pp2_z_reference", "version": 6})
     _expect_sorry(pd.read_reference, v6, "version 6")

@@ -4,14 +4,10 @@ Extraction of adjacent residue pairs, the unit of the (phi,psi)2 Z-score
 i+1, i+2,
 described by their four dihedrals (phi1, psi1, phi2, psi2).
 """
-from __future__ import absolute_import, division, print_function
-
 import numpy as np
 import iotbx.pdb
 from mmtbx.conformation_dependent_library import generate_protein_fragments
 from mmtbx.validation.rama_z import get_ss_selections_from_ca
-
-CLASSES = ('general', 'glycine', 'trans-proline', 'pre-proline')
 
 _BACKBONE = ('N', 'CA', 'C', 'O')
 
@@ -91,8 +87,18 @@ def extract_pairs(hierarchy, assign_ss=True, cis_skipped=None):
   copies = _chain_copies(hierarchy)
   helix_sel = sheet_sel = None
   if assign_ss:
-    asc = hierarchy.atom_selection_cache()
-    helix_sel, sheet_sel = get_ss_selections_from_ca(hierarchy, asc)
+    h = hierarchy
+    if copies.any():
+      # the annotation finds residues by chain id: give each copy its own
+      h = hierarchy.deep_copy()
+      h.reset_atom_i_seqs()
+      ids = {}
+      for chain in h.chains():
+        key = (chain.id, copies[chain.atoms()[0].i_seq])
+        if key not in ids: ids[key] = str(len(ids))
+        chain.id = ids[key]
+    helix_sel, sheet_sel = get_ss_selections_from_ca(
+      h, h.atom_selection_cache())
 
   def ss_of(residue):
     if not assign_ss: return 'L'
