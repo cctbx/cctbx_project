@@ -2841,6 +2841,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
+| `tst_validation_inspector_peaks_rscc.py` | 21 | Validation inspector: difference peaks, ligand RSCC, the ligands, ions and counts of the model summary, and the chain list (no completeness fraction where residue numbers repeat) |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_template.py` | 5 | Template builder |

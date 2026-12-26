@@ -403,6 +403,18 @@ def run_all_tests():
       test_nucleotide_is_no_ligand)
     test("RSCC lists the ligands of the model summary",
       test_rscc_lists_the_ligands_of_the_model_summary)
+    test("an ion's name with a ligand-sized conformer is a ligand",
+      test_ion_name_with_a_ligand_sized_conformer_is_a_ligand)
+    test("a ligand's size is that of its largest conformer anywhere",
+      test_ligand_size_is_that_of_its_largest_conformer_anywhere)
+    test("counts and ions are those of the first model",
+      test_counts_and_ions_are_those_of_the_first_model)
+    test("a residue group is counted once",
+      test_a_residue_group_is_counted_once)
+    test("the chain list has one entry per chain",
+      test_chain_completeness_has_one_entry_per_chain)
+    test("no completeness where residue numbers repeat",
+      test_no_completeness_where_residue_numbers_repeat)
     test("results reach the report and the structure model",
       test_results_reach_report_and_structure_model)
   finally:
@@ -1368,6 +1380,632 @@ def test_rscc_lists_the_ligands_of_the_model_summary():
   assert in_place > 0.9 and moved_out < in_place - 0.3, copies
   lowest = result["ligand_rscc"][0]["rscc"]
   assert abs(lowest - moved_out) < 0.001, (lowest, copies)
+
+
+def test_ion_name_with_a_ligand_sized_conformer_is_a_ligand():
+  """A residue with a metal ion's name (CO here), in atom groups of at
+  most two atoms, is listed as an ion, once however many atom groups
+  it has, unless it is a ligand by the one rule: a conformer of more
+  than three atoms, one at least in a HETATM record.  Then it is a
+  ligand in the model summary and in the RSCC list, whether its atoms
+  are split into alternate conformers or not."""
+  whole = _ligand_text(RING_CENTER)
+  ring = ("BNZ", "L", 201)
+  cobalt = ("CO", "L", 301)
+
+  def lists(shared, split, hetatm=True):
+    """The summary's ligands (with size) and ions, and the RSCC list,
+    with a residue CO of shared atoms and split more in each of the
+    conformers A and B."""
+    lines = [line[:17] + " CO" + line[20:] for line in _split_ring_lines(
+      NUCLEOTIDE_CENTER, shared, split, resseq=301, hetatm=hetatm)]
+    model = _model(whole.replace("END\n", "\n".join(lines) + "\nEND\n"))
+    sizes = sorted(set(
+      len(residue.atoms())
+      for rg in model.get_hierarchy().residue_groups()
+      if rg.atom_groups()[0].resname.strip() == "CO"
+      for conformer in rg.conformers()
+      for residue in conformer.residues()))
+    contents = vi._inspect_model(model)
+    mtz = _write_ligand_mtz(model, with_map_coefficients=True)
+    result = _silent(vi._validate_data_model_inner, model, mtz, mtz)
+    return (
+      sizes,
+      [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+       for d in contents["ligands"]],
+      [(d["name"], d["chain"], d["resid"]) for d in contents["ions"]],
+      [(e["name"], e["chain"], e["resid"]) for e in result["ligand_rscc"]])
+
+  # Two atoms and two more in each of A and B: three atom groups of
+  # two atoms, conformers of four.  A ligand in both lists, no ion
+  sizes, ligands, ions, rscc = lists(2, 2)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,), cobalt + (4,)], ligands
+  assert ions == [], ions
+  assert rscc == [ring, cobalt], rscc
+  # The same four atoms in one conformer: a ligand in both lists
+  sizes, ligands, ions, rscc = lists(4, 0)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,), cobalt + (4,)], ligands
+  assert ions == [] and rscc == [ring, cobalt], (ions, rscc)
+  # Conformers of two atoms, and of three (three atom groups): an
+  # ion, listed once, and no ligand
+  for shared, split, size in ((1, 1, 2), (1, 2, 3)):
+    sizes, ligands, ions, rscc = lists(shared, split)
+    assert sizes == [size], (shared, split, sizes)
+    assert ligands == [ring + (6,)], (shared, split, ligands)
+    assert ions == [cobalt], (shared, split, ions)
+    assert rscc == [ring], (shared, split, rscc)
+  # One atom group of three atoms: neither an ion nor a ligand
+  sizes, ligands, ions, rscc = lists(3, 0)
+  assert sizes == [3], sizes
+  assert ligands == [ring + (6,)] and ions == [], (ligands, ions)
+  assert rscc == [ring], rscc
+  # Conformers of four atoms in ATOM records are no ligand's: an ion
+  sizes, ligands, ions, rscc = lists(2, 2, hetatm=False)
+  assert sizes == [4], sizes
+  assert ligands == [ring + (6,)], ligands
+  assert ions == [cobalt], ions
+  assert rscc == [ring], rscc
+
+
+def test_ligand_size_is_that_of_its_largest_conformer_anywhere():
+  """n_atoms of a ligand of the model summary is the size of its
+  largest ligand conformer among all that share its entry (name,
+  chain, number): in whichever model, segment of the chain or
+  insertion code that conformer is, and in whichever order."""
+  whole = _ligand_text(RING_CENTER)
+  ring = _ring_lines(RING_CENTER)
+  body = "\n".join(
+    line for line in whole.splitlines()
+    if not line.startswith(("CRYST1", "END")))
+
+  def with_ring(n_atoms):
+    return body.replace("\n".join(ring), "\n".join(ring[:n_atoms]))
+
+  def ligands(pdb_text, n_models=1):
+    model = _model(pdb_text)
+    assert len(model.get_hierarchy().models()) == n_models
+    return [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+            for d in vi._inspect_model(model)["ligands"]]
+
+  # Models that hold the ligand at different sizes
+  for sizes in ((4, 6), (6, 4), (4, 6, 5), (5, 4), (6, 6)):
+    lines = [CRYST1_P1]
+    for i, n_atoms in enumerate(sizes):
+      lines.extend(
+        ["MODEL     %4d" % (i + 1), with_ring(n_atoms), "ENDMDL"])
+    found = ligands("\n".join(lines) + "\nEND\n", n_models=len(sizes))
+    assert found == [("BNZ", "L", 201, max(sizes))], (sizes, found)
+  # A model in which it is no ligand (three atoms) does not count
+  lines = [CRYST1_P1, "MODEL        1", with_ring(3), "ENDMDL",
+           "MODEL        2", with_ring(5), "ENDMDL"]
+  found = ligands("\n".join(lines) + "\nEND\n", n_models=2)
+  assert found == [("BNZ", "L", 201, 5)], found
+  # One model.  A second ligand with the same name, chain and number
+  # shares the entry: in a second segment of chain L (after chain M),
+  # or with an insertion code
+  zinc = ("HETATM  300 ZN    ZN M 301      10.000  15.000  14.000"
+          "  1.00 20.00          ZN")
+  for first, second in ((4, 6), (6, 4)):
+    one = CRYST1_P1 + "\n" + with_ring(first) + "\n"
+    other = _ring_lines(NUCLEOTIDE_CENTER)[:second]
+    found = ligands(one + "\n".join(["TER", zinc, "TER"] + other)
+                    + "\nEND\n")
+    assert found == [("BNZ", "L", 201, 6)], (first, second, found)
+    found = ligands(one + "\n".join(
+      line[:26] + "A" + line[27:] for line in other) + "\nEND\n")
+    assert found == [("BNZ", "L", 201, 6)], (first, second, found)
+  # Another ligand keeps its own size
+  found = ligands(CRYST1_P1 + "\n" + with_ring(6) + "\n" + "\n".join(
+    _split_ring_lines(NUCLEOTIDE_CENTER, 4, 0, resseq=202))
+    + "\nEND\n")
+  assert found == [("BNZ", "L", 201, 6), ("BNZ", "L", 202, 4)], found
+
+
+def test_counts_and_ions_are_those_of_the_first_model():
+  """For a file with several models, the model summary counts the
+  residues and the waters and lists the ions of the first model only:
+  the same model written twice has them once.  Ligands and chains are
+  listed over all models, as the RSCC list is."""
+  whole = _ligand_text(RING_CENTER)
+  zinc = ("HETATM  300 ZN    ZN L 301      10.000  15.000  14.000"
+          "  1.00 20.00          ZN")
+  ring = [("BNZ", "L", 201, 6)]
+
+  def one(waters=(8,), with_zinc=True, with_ring=True, chains="AB",
+          more=()):
+    """The lines of one model: the strands of the given chains, the
+    ring, the waters of these numbers, the zinc and more lines."""
+    lines = [line for line in whole.splitlines()
+             if line.startswith(("ATOM", "HETATM"))
+             and line[21] in chains + ("L" if with_ring else "")]
+    lines.extend(_water_line(n, *WATERS[n]) for n in waters)
+    if with_zinc:
+      lines.append(zinc)
+    lines.extend(more)
+    return "\n".join(lines)
+
+  def summary(*models):
+    """The model and its summary, as (residues, waters, ions,
+    ligands), for a file of these models (no MODEL records for one)."""
+    lines = [CRYST1_P1]
+    for i, lines_of_model in enumerate(models):
+      if len(models) > 1:
+        lines.append("MODEL     %4d" % (i + 1))
+      lines.append(lines_of_model)
+      if len(models) > 1:
+        lines.append("ENDMDL")
+    model = _model("\n".join(lines) + "\nEND\n")
+    assert len(model.get_hierarchy().models()) == len(models)
+    contents = vi._inspect_model(model)
+    return model, contents, (
+      contents["residue_count"], contents["waters"],
+      [(d["name"], d["chain"], d["resid"]) for d in contents["ions"]],
+      [(d["name"], d["chain"], d["resid"], d["n_atoms"])
+       for d in contents["ligands"]])
+
+  # One model: two strands of seven residues, a water, a zinc, the ring
+  model, contents_of_one, found = summary(one())
+  assert found == (14, 1, [("ZN", "L", 301)], ring), found
+  # The same model two and three times: the same summary
+  for n_models in (2, 3):
+    model, contents, found = summary(*[one()] * n_models)
+    assert contents == contents_of_one, (n_models, contents)
+  # A residue that is not a standard one, of three atoms in ATOM
+  # records, is counted as a residue: once for two models as well
+  small = _ring_lines(NUCLEOTIDE_CENTER, hetatm=False, chain="A")[:3]
+  for n_models in (1, 2):
+    model, contents, found = summary(*[one(more=small)] * n_models)
+    assert found == (15, 1, [("ZN", "L", 301)], ring), (n_models, found)
+  # Models that differ: the counts and ions are those of the first
+  full = one(waters=(8, 9))
+  less = one(waters=(), with_zinc=False, chains="A")
+  model, contents, found = summary(full, less)
+  assert found == (14, 2, [("ZN", "L", 301)], ring), found
+  model, contents, found = summary(less, full)
+  assert found == (7, 0, [], ring), found
+  model, contents, found = summary(less, full, full)
+  assert found == (7, 0, [], ring), found
+  # A ligand of a later model only is listed, as in the RSCC list;
+  # so is its chain
+  mtz = _write_ligand_mtz(_model(whole), with_map_coefficients=True)
+  no_chain_l = one(with_ring=False, with_zinc=False)
+  for models, ions in (((no_chain_l, one()), []),
+                       ((one(), no_chain_l), [("ZN", "L", 301)])):
+    model, contents, found = summary(*models)
+    assert found == (14, 1, ions, ring), found
+    assert contents["chains"] == ["A", "B", "L"], contents
+    result = _silent(vi._validate_data_model_inner, model, mtz, mtz)
+    rscc = [(e["name"], e["chain"], e["resid"])
+            for e in result["ligand_rscc"]]
+    assert rscc == [("BNZ", "L", 201)], rscc
+
+
+def _alt(line, altloc):
+  """This atom line with the alternate-location letter."""
+  return line[:16] + altloc + line[17:]
+
+
+def _lines_of(chain, numbers=None):
+  """The atom lines of this chain of _ligand_text (strands A and B of
+  seven residues, the ring as chain L); of these residue numbers
+  only, if given."""
+  return [line for line in _ligand_text(RING_CENTER).splitlines()
+          if line.startswith(("ATOM", "HETATM")) and line[21] == chain
+          and (numbers is None or int(line[22:26]) in numbers)]
+
+
+def _file_text(*models):
+  """PDB text of these models (each a list of lines), with MODEL
+  records if there is more than one."""
+  lines = [CRYST1_P1]
+  for i, lines_of_model in enumerate(models):
+    if len(models) > 1:
+      lines.append("MODEL     %4d" % (i + 1))
+    lines.extend(lines_of_model)
+    if len(models) > 1:
+      lines.append("ENDMDL")
+  return "\n".join(lines) + "\nEND\n"
+
+
+def _run_validation_on(text):
+  """What run_validation gives for a model file of this text."""
+  import shutil
+  import tempfile
+  folder = tempfile.mkdtemp()
+  try:
+    path = os.path.join(folder, "model.pdb")
+    with open(path, "w", encoding="utf-8") as f:
+      f.write(text)
+    result = _silent(vi.run_validation, path)
+  finally:
+    shutil.rmtree(folder)
+  assert result is not None, "run_validation gave no result"
+  return result
+
+
+def test_a_residue_group_is_counted_once():
+  """A residue, a water or an ion written with alternate conformers
+  is one residue, one water or one ion in the model summary.  An ion
+  site that holds two different ions is listed under each name, and
+  two ions with the same number and different insertion codes are
+  two ions."""
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+  gly = _lines_of("A", (1,))
+  asn = _lines_of("A", (2,))
+  asn_3 = _lines_of("A", (3,))
+  main_chain = [line for line in asn
+                if line[12:16].strip() in ("N", "CA", "C", "O")]
+  side_chain = [line for line in asn if line not in main_chain]
+  asp_3 = [line[:17] + "ASP" + line[20:] for line in asn_3
+           if line[12:16].strip() != "ND2"]
+
+  def both(lines):
+    return [_alt(line, "A") for line in lines] + [
+      _alt(line, "B") for line in lines]
+
+  def summary(lines, n_models=1):
+    contents = vi._inspect_model(
+      _model(_file_text(*[lines] * n_models)))
+    return (contents["residue_count"], contents["waters"],
+            [(d["name"], d["chain"], d["resid"])
+             for d in contents["ions"]])
+
+  # Two strands of seven residues and the ring
+  plain = _lines_of("A") + strand_b + ring
+  assert summary(plain) == (14, 0, []), summary(plain)
+  strands = {
+    "all of GLY 1 in two conformers":
+      both(gly) + _lines_of("A", range(2, 8)),
+    "the side chain of ASN 2 in two conformers":
+      gly + main_chain + both(side_chain)
+      + _lines_of("A", range(3, 8)),
+    "residue 3 is ASN in one conformer and ASP in the other":
+      gly + asn + [_alt(line, "A") for line in asn_3]
+      + [_alt(line, "B") for line in asp_3]
+      + _lines_of("A", range(4, 8)),
+  }
+  for what in sorted(strands):
+    for n_models in (1, 2):
+      found = summary(strands[what] + strand_b + ring, n_models)
+      assert found == (14, 0, []), (what, n_models, found)
+
+  # Waters: one with two conformers and one without are two waters
+  water_8 = _water_line(8, *WATERS[8])
+  water_9 = _water_line(9, *WATERS[9])
+  found = summary(plain + both([water_8]) + [water_9])
+  assert found == (14, 2, []), found
+
+  # Ions
+  zinc = ("HETATM  300 ZN    ZN L 301      10.000  15.000  14.000"
+          "  0.50 20.00          ZN")
+  zinc_2 = ("HETATM  301 ZN    ZN L 301      10.300  15.000  14.000"
+            "  0.50 20.00          ZN")
+  magnesium = ("HETATM  301 MG    MG L 301      10.300  15.000  14.000"
+               "  0.50 20.00          MG")
+  found = summary(plain + [_alt(zinc, "A"), _alt(zinc_2, "B")])
+  assert found == (14, 0, [("ZN", "L", 301)]), found
+  found = summary(plain + [_alt(zinc, "A"), _alt(magnesium, "B")])
+  assert found == (14, 0, [("ZN", "L", 301), ("MG", "L", 301)]), found
+  with_code = zinc_2[:26] + "A" + zinc_2[27:]
+  found = summary(plain + [zinc, with_code])
+  assert found == (14, 0, [("ZN", "L", 301), ("ZN", "L", 301)]), found
+  # A site that is a water in one conformer and a sodium in the other
+  # is one water and one ion
+  sodium = ("HETATM   68 NA    NA A   8    %8.3f%8.3f%8.3f  0.50 22.62"
+            "          NA" % WATERS[8][:3])
+  found = summary(plain + [_alt(water_8, "A"), _alt(sodium, "B")])
+  assert found == (14, 1, [("NA", "A", 8)]), found
+
+  # As run_validation gives it for a file, and as the structure model
+  # and the validation history take it
+  from agent.structure_model import StructureModel
+  from agent.validation_history import ValidationHistory
+  lines = (strands["all of GLY 1 in two conformers"] + strand_b + ring
+           + both([water_8]) + [_alt(zinc, "A"), _alt(zinc_2, "B")])
+  result = _run_validation_on(_file_text(lines))
+  contents = result["model_contents"]
+  assert contents["residue_count"] == 14, contents
+  assert contents["waters"] == 1, contents
+  assert len(contents["ions"]) == 1, contents
+  sm = StructureModel()
+  sm.update_from_validation(
+    result, {}, cycle_number=1, program_name="phenix.refine")
+  assert sm.model_state["waters"] == 1, sm.model_state["waters"]
+  assert len(sm.model_state["ions"]) == 1, sm.model_state["ions"]
+  history = ValidationHistory()
+  history.record(1, "phenix.refine", result, {})
+  for metric, expected in (("residue_count", 14), ("water_count", 1)):
+    found = history.get_metric_series(metric)
+    assert found == [(1, expected)], (metric, found)
+
+
+def test_chain_completeness_has_one_entry_per_chain():
+  """The chain list has one entry for each chain ID, from the first
+  model: a file with several models does not list a chain once per
+  model, and a chain written in two segments is one chain, with the
+  residues between the segments as a gap."""
+  strand_a = _lines_of("A")
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+
+  def chains(*models):
+    result = vi._chain_completeness(_model(_file_text(*models)))
+    return [(d["chain_id"], d["residues_built"],
+             d["residues_expected"], d["completeness_fraction"],
+             d["gaps"]) for d in result]
+
+  whole = [("A", 7, 7, 1.0, []), ("B", 7, 7, 1.0, [])]
+  both = strand_a + ["TER"] + strand_b + ring
+  assert chains(both) == whole, chains(both)
+  # The same model two and three times: the same list
+  for n_models in (2, 3):
+    found = chains(*[both] * n_models)
+    assert found == whole, (n_models, found)
+  # Models that differ: the chains are those of the first
+  only_a = strand_a + ring
+  assert chains(only_a, both) == whole[:1], chains(only_a, both)
+  assert chains(both, only_a) == whole, chains(both, only_a)
+  # Waters written under the ID of chain A after the other chains add
+  # no entry and change none; the ring's chain L, which has no
+  # residue, has no entry in any of these lists
+  found = chains(both + ["TER", _water_line(8, *WATERS[8])])
+  assert found == whole, found
+  # A residue in two conformers is one residue built
+  split = ([_alt(line, "A") for line in _lines_of("A", (1,))]
+           + [_alt(line, "B") for line in _lines_of("A", (1,))]
+           + _lines_of("A", range(2, 8)))
+  found = chains(split + ["TER"] + strand_b)
+  assert found == whole, found
+  # Chain A as residues 1-3, then chain B, then residues 5-7 of A
+  segments = (_lines_of("A", (1, 2, 3)) + ["TER"] + strand_b + ["TER"]
+              + _lines_of("A", (5, 6, 7)) + ring)
+  one_chain_a = [("A", 6, 7, 0.857, [{"start": 4, "end": 4}]),
+                 ("B", 7, 7, 1.0, [])]
+  for models in ((segments,), (segments, both)):
+    found = chains(*models)
+    assert found == one_chain_a, (len(models), found)
+
+  # As run_validation gives it for a file, and as the structure model
+  # takes it
+  from agent.structure_model import StructureModel
+  result = _run_validation_on(_file_text(segments, both))
+  found = [(d["chain_id"], d["residues_built"], d["gaps"])
+           for d in result["chain_completeness"]]
+  assert found == [(c[0], c[1], c[4]) for c in one_chain_a], found
+  sm = StructureModel()
+  sm.update_from_validation(
+    result, {}, cycle_number=1, program_name="phenix.refine")
+  built = dict((ch["chain_id"], ch.get("residues_built"))
+               for ch in sm.model_state["chains"])
+  assert built.get("A") == 6 and built.get("B") == 7, built
+
+
+def test_no_completeness_where_residue_numbers_repeat():
+  """A chain ID whose residue numbers repeat (two segments that
+  overlap, or the same numbers twice) has no completeness fraction:
+  it cannot be more than 1, and which residues are the same one is
+  not known.  The residues built are reported as they are, with the
+  reason.  A residue with an insertion code is a residue of its own:
+  one more than the numbers say where another residue has its
+  number, and the one residue of its number where none has.  The
+  structure model does not keep an earlier fraction and prints no
+  percentage."""
+  strand_b = _lines_of("B")
+  ring = _lines_of("L")
+
+  def renumbered(lines, by, code=" "):
+    return [line[:22] + "%4d" % (int(line[22:26]) + by) + code
+            + line[27:] for line in lines]
+
+  def chain_a(lines, sequence_path=None):
+    result = vi._chain_completeness(
+      _model(_file_text(lines)), sequence_path)
+    entry = [d for d in result if d["chain_id"] == "A"][0]
+    assert [d["chain_id"] for d in result] == ["A", "B"], result
+    return (entry["residues_built"], entry["residues_expected"],
+            entry["completeness_fraction"], entry["gaps"],
+            entry.get("completeness_note"))
+
+  def two_segments(second):
+    return (_lines_of("A", (1, 2, 3)) + ["TER"] + strand_b + ["TER"]
+            + second + ring)
+
+  repeat = "residue numbers repeat (6 residues, %d distinct numbers)"
+  # 1-3 and 5-7: a gap, and a fraction
+  found = chain_a(two_segments(_lines_of("A", (5, 6, 7))))
+  assert found == (6, 7, 0.857, [{"start": 4, "end": 4}], None), found
+  # 1-3 and 3-5: the segments overlap
+  found = chain_a(two_segments(renumbered(_lines_of("A", (5, 6, 7)), -2)))
+  assert found == (6, 5, None, [], repeat % 5), found
+  # 1-3 and 1-3: the same numbers twice
+  found = chain_a(two_segments(renumbered(_lines_of("A", (5, 6, 7)), -4)))
+  assert found == (6, 3, None, [], repeat % 3), found
+  # ... also in one segment
+  found = chain_a(_lines_of("A", (1, 2, 3))
+                  + renumbered(_lines_of("A", (5, 6, 7)), -4)
+                  + ["TER"] + strand_b + ring)
+  assert found[:3] == (6, 3, None) and found[4] == repeat % 3, found
+  # 1, 2, 3, 3A, 4, 5, 6: seven residues, all there (it was 7 of 6)
+  inserted = (_lines_of("A", (1, 2, 3))
+              + renumbered(_lines_of("A", (4,)), -1, "A")
+              + renumbered(_lines_of("A", (5, 6, 7)), -1)
+              + ["TER"] + strand_b + ring)
+  found = chain_a(inserted)
+  assert found == (7, 7, 1.0, [], None), found
+  # ... and 3A in a second segment is no repeat of 3
+  found = chain_a(two_segments(
+    renumbered(_lines_of("A", (5,)), -2, "A") + _lines_of("A", (6, 7))))
+  assert found == (6, 8, 0.75, [{"start": 4, "end": 5}], None), found
+  # 1A, 2 ... 7: the only residue of number 1 has an insertion
+  # code; seven residues, all there (not seven of eight)
+  first_coded = (renumbered(_lines_of("A", (1,)), 0, "A")
+                 + _lines_of("A", range(2, 8)) + ["TER"] + strand_b + ring)
+  found = chain_a(first_coded)
+  assert found == (7, 7, 1.0, [], None), found
+  # ... also within the chain (1, 2, 3A, 4 ... 7)
+  found = chain_a(_lines_of("A", (1, 2))
+                  + renumbered(_lines_of("A", (3,)), 0, "A")
+                  + _lines_of("A", (4, 5, 6, 7)) + ["TER"] + strand_b + ring)
+  assert found == (7, 7, 1.0, [], None), found
+  # 1, 2, 3A, 3B, 4, 5, 6: two residues of number 3, neither without
+  # a code: one more than the range has numbers for, not two more
+  found = chain_a(_lines_of("A", (1, 2))
+                  + renumbered(_lines_of("A", (3,)), 0, "A")
+                  + renumbered(_lines_of("A", (4,)), -1, "B")
+                  + renumbered(_lines_of("A", (5, 6, 7)), -1)
+                  + ["TER"] + strand_b + ring)
+  assert found == (7, 7, 1.0, [], None), found
+  # A residue in two conformers is one residue, and no repeat
+  split = ([_alt(line, "A") for line in _lines_of("A", (1,))]
+           + [_alt(line, "B") for line in _lines_of("A", (1,))]
+           + _lines_of("A", range(2, 8)) + ["TER"] + strand_b + ring)
+  assert chain_a(split) == (7, 7, 1.0, [], None), chain_a(split)
+
+  # With the length of the sequence (a stand-in gives it here)
+  import shutil, tempfile
+  folder = tempfile.mkdtemp(prefix="tst_completeness_")
+  real = vi._read_sequence_lengths
+  try:
+    path = os.path.join(folder, "seq.fa")
+    with open(path, "w", encoding="utf-8") as f:
+      f.write(">chain A\nGGGGGGGGGG\n")
+    whole = _lines_of("A") + ["TER"] + strand_b + ring
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    found = chain_a(whole, path)
+    assert found == (7, 10, 0.7, [], None), found
+    # numbers that repeat are not counted against the sequence
+    found = chain_a(two_segments(
+      renumbered(_lines_of("A", (5, 6, 7)), -4)), path)
+    assert found == (6, 10, None, [], repeat % 3), found
+    # ... nor are residues with an insertion code that repeat
+    # (1A, 2A, 3A twice)
+    found = chain_a(
+      renumbered(_lines_of("A", (1, 2, 3)), 0, "A") + ["TER"]
+      + strand_b + ["TER"]
+      + renumbered(_lines_of("A", (5, 6, 7)), -4, "A") + ring, path)
+    assert found == (6, 10, None, [], repeat % 3), found
+    # more residues than the sequence has: no fraction (it was 1.4)
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 5}
+    found = chain_a(whole, path)
+    assert found == (7, 5, None, [], "more residues than expected "
+                     "(7 built, 5 expected)"), found
+    # as many as it has
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 7}
+    assert chain_a(whole, path) == (7, 7, 1.0, [], None)
+    # the length of the sequence is what is expected whatever the
+    # numbering: nothing is added to it for an insertion code
+    assert chain_a(inserted, path) == (7, 7, 1.0, [], None)
+    assert chain_a(first_coded, path) == (7, 7, 1.0, [], None)
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    assert chain_a(inserted, path) == (7, 10, 0.7, [], None)
+    # a sequence of no residues: no fraction, with the reason
+    vi._read_sequence_lengths = lambda sequence_path: {"A": 0}
+    found = chain_a(whole, path)
+    assert found == (7, 0, None, [], "more residues than expected "
+                     "(7 built, 0 expected)"), found
+  finally:
+    vi._read_sequence_lengths = real
+    shutil.rmtree(folder, ignore_errors=True)
+
+  # As run_validation gives it for a file, and as the structure model
+  # takes and prints it: after a model with a fraction, one without
+  from agent.structure_model import StructureModel
+  good = _run_validation_on(_file_text(
+    _lines_of("A") + ["TER"] + strand_b + ring))
+  twice = _run_validation_on(_file_text(two_segments(
+    renumbered(_lines_of("A", (5, 6, 7)), -4))))
+  entry = twice["chain_completeness"][0]
+  assert (entry["chain_id"], entry["residues_built"],
+          entry["completeness_fraction"]) == ("A", 6, None), entry
+  sm = StructureModel()
+  sm.update_from_validation(
+    good, {}, cycle_number=1, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] == 1.0, chain
+  assert "completeness_note" not in chain, chain
+  def percentage_of_chain_a_is_shown():
+    assert "(A: 100%, B: 100%, " in sm.get_summary("brief"), (
+      sm.get_summary("brief"))
+    assert "Chains: A: 100% complete, B: 100% complete, " in (
+      sm.get_summary("normal")), sm.get_summary("normal")
+    assert "Chain A: residues 7/7 (100% complete)" in (
+      sm.get_summary("detailed")), sm.get_summary("detailed")
+    assert "    A: 100% complete" in generate_final_report(sm, None)
+  from knowledge.explanation_prompts import generate_final_report
+  percentage_of_chain_a_is_shown()
+  sm.update_from_validation(
+    twice, {}, cycle_number=2, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] is None, chain
+  assert chain["residues_built"] == 6, chain
+  assert chain["completeness_note"] == repeat % 3, chain
+  for level in ("brief", "normal", "detailed"):
+    text = sm.get_summary(level)
+    # chain B still has its percentage; chain A has none: not that
+    # of the model before, not 200%, not 0%
+    assert "100%" in text, (level, text)
+    for wrong in ("200%", " 0%", "A: 100%"):
+      assert wrong not in text, (level, wrong, text)
+  # (in the two short summaries chain A stands by its name alone)
+  assert "(A, B: 100%, " in sm.get_summary("brief"), (
+    sm.get_summary("brief"))
+  assert "Chains: A, B: 100% complete, " in sm.get_summary("normal"), (
+    sm.get_summary("normal"))
+  detailed = sm.get_summary("detailed")
+  assert "Chain A: residues 6/3 (completeness not given: %s)" % (
+    repeat % 3) in detailed, detailed
+  # (no percentage anywhere on chain A's line)
+  line_a = [line for line in detailed.split("\n")
+            if "Chain A:" in line]
+  assert len(line_a) == 1 and "%" not in line_a[0], line_a
+  # the final report: a percentage for chain B and none for chain A
+  report = generate_final_report(sm, None)
+  assert "    B: 100% complete" in report, report
+  assert "    A:" not in report and "200%" not in report, report
+  # a list with no fraction and no reason leaves the reason, and
+  # the missing fraction, as they are
+  sm.update_chain_completeness([
+    {"chain_id": "A", "completeness_fraction": None}])
+  assert chain["completeness"] is None, chain
+  assert chain["completeness_note"] == repeat % 3, chain
+  assert sm.get_summary("detailed") == detailed
+  # ... and it comes back with the next model that has one
+  sm.update_from_validation(
+    good, {}, cycle_number=3, program_name="phenix.refine")
+  chain = [ch for ch in sm.model_state["chains"]
+           if ch["chain_id"] == "A"][0]
+  assert chain["completeness"] == 1.0, chain
+  assert "completeness_note" not in chain, chain
+  percentage_of_chain_a_is_shown()
+  # a list with no fraction and no reason changes nothing (as it
+  # was)
+  sm.update_chain_completeness([
+    {"chain_id": "A", "completeness_fraction": None}])
+  assert chain["completeness"] == 1.0, chain
+  # a chain that comes new with a reason has it; one with a fraction
+  # has none
+  sm.update_chain_completeness([
+    {"chain_id": "X", "residues_built": 6, "residues_expected": 3,
+     "completeness_fraction": None, "completeness_note": repeat % 3},
+    {"chain_id": "Y", "residues_built": 6, "residues_expected": 6,
+     "completeness_fraction": 1.0, "completeness_note": None}])
+  new = dict((ch["chain_id"], ch) for ch in sm.model_state["chains"])
+  assert new["X"]["completeness"] is None, new["X"]
+  assert new["X"]["completeness_note"] == repeat % 3, new["X"]
+  assert new["Y"]["completeness"] == 1.0, new["Y"]
+  assert "completeness_note" not in new["Y"], new["Y"]
+  # the structure model read back from what it saves is the same
+  sm.update_from_validation(
+    twice, {}, cycle_number=4, program_name="phenix.refine")
+  again = StructureModel.from_dict(sm.to_dict())
+  assert again.get_summary("detailed") == sm.get_summary("detailed")
+  assert generate_final_report(again, None) == generate_final_report(
+    sm, None)
 
 
 def test_results_reach_report_and_structure_model():

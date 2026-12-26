@@ -193,6 +193,8 @@ class StructureModel(object):
       # list of {chain_id, residues_built,
       #          residues_expected, completeness,
       #          gaps, avg_b_factor, disordered_fraction}
+      # and, only where completeness is None because it
+      # cannot be given, completeness_note (the reason)
       "ligands": [],
       # list of {name, chain, resid, n_atoms,
       #          rscc, z_rscc, b_mean, occupancy}
@@ -919,6 +921,8 @@ class StructureModel(object):
         _chain_completeness(), each with:
           chain_id, residues_built,
           residues_expected, completeness_fraction,
+          completeness_note (the reason, where the
+          fraction is None because it cannot be given),
           gaps, avg_b_factor, disordered_fraction.
 
     Never raises.
@@ -944,8 +948,15 @@ class StructureModel(object):
               if val is not None:
                 ch[key] = val
             comp = cd.get("completeness_fraction")
+            note = cd.get("completeness_note")
             if comp is not None:
               ch["completeness"] = comp
+              ch.pop("completeness_note", None)
+            elif note:
+              # No fraction can be given for this model:
+              # that of an earlier model is not kept.
+              ch["completeness"] = None
+              ch["completeness_note"] = note
             break
         else:
           # Chain not yet in inventory — add it
@@ -966,6 +977,10 @@ class StructureModel(object):
               "disordered_fraction"
             ),
           })
+          if (cd.get("completeness_fraction") is None
+              and cd.get("completeness_note")):
+            self.model_state["chains"][-1][
+              "completeness_note"] = cd["completeness_note"]
     except Exception:
       logger.debug(
         "StructureModel.update_chain_completeness"
@@ -1303,6 +1318,10 @@ class StructureModel(object):
         parts_ch.append("(%.0f%% complete)" % (
           comp * 100
         ))
+      elif ch.get("completeness_note"):
+        parts_ch.append(
+          "(completeness not given: %s)"
+          % ch["completeness_note"])
       if gaps:
         gap_strs = [
           "%d-%d" % (g.get("start", 0),

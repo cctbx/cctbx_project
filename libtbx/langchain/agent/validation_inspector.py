@@ -191,15 +191,29 @@ def _contents_and_ligand_conformers(hierarchy):
   residues, ligands (a conformer of >3 atoms, one at
   least as HETATM; conformers as conformer.residues()
   of the hierarchy has them), waters,
-  and common ions. Uses the atom.hetero flag as the
+  and common ions (an atom group of at most two atoms
+  with an ion's name, unless that name is a ligand's in
+  its residue group). Uses the atom.hetero flag as the
   primary discriminator for ligand detection.
+
+  For a hierarchy with several models, the residues and
+  waters counted and the ions are those of the first
+  model; the chains and the ligands are those of all
+  models (the RSCC list is made over all models).
+
+  A residue group is counted at most once as a residue
+  and once as a water, and gives one ion entry for each
+  ion name in it, however many alternate conformers it
+  has.
 
   Returns (contents, ligand_conformers).  contents is a
   dict:
     chains: list of chain IDs
     residue_count: int (protein + nucleic acid)
     ligands: list of {name, chain, resid, n_atoms}
-      (n_atoms: those of its largest such conformer)
+      (one entry per name, chain and resid; n_atoms:
+      those of the largest such conformer among all that
+      share the entry, in any model)
     waters: int
     ions: list of {name, chain, resid}
     has_hetatm: bool
@@ -230,11 +244,17 @@ def _contents_and_ligand_conformers(hierarchy):
     "A", "T", "G", "C", "U",
   ])
 
-  # Track ligand (name, chain, resid) to avoid dupes
-  # from alt confs
-  seen_ligands = set()
+  # The entry of each ligand by (name, chain, resid):
+  # alternate conformers, models and segments of a chain
+  # share one
+  seen_ligands = {}
 
-  for chain_obj in hierarchy.chains():
+  # (chain, whether it is of the first model)
+  chains_of_models = [
+    (chain_obj, i_model == 0)
+    for i_model, model_obj in enumerate(hierarchy.models())
+    for chain_obj in model_obj.chains()]
+  for chain_obj, in_first_model in chains_of_models:
     cid = chain_obj.id.strip()
     if cid and cid not in chains:
       chains.append(cid)
@@ -252,42 +272,60 @@ def _contents_and_ligand_conformers(hierarchy):
           if len(atoms) > 3 and any(a.hetero for a in atoms):
             n_ligand.setdefault(resname, {})[frozenset(
               a.memory_id() for a in atoms)] = len(atoms)
+      # What this residue group is: its atom groups (one
+      # for each alternate conformer and residue name) say
+      # so, and it counts once for each kind
+      resid = rg.resseq_as_int()
+      is_water = False
+      is_residue = False
+      ion_names = []
       for ag in rg.atom_groups():
         resname = ag.resname.strip()
-        resid = rg.resseq_as_int()
         atoms = ag.atoms()
         n_atoms = len(atoms)
 
         if resname in _WATER:
-          water_count += 1
-        elif resname in _IONS and n_atoms <= 2:
-          ions.append({
-            "name": resname,
-            "chain": cid,
-            "resid": resid,
-          })
+          is_water = True
+        elif (resname in _IONS and n_atoms <= 2
+              and resname not in n_ligand):
+          if resname not in ion_names:
+            ion_names.append(resname)
         elif resname in _STD_AA or resname in _STD_NA:
-          residue_count += 1
+          is_residue = True
         elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
           ligand_conformers.update(n_ligand.get(resname, ()))
           key = (resname, cid, resid)
-          if resname in n_ligand and key not in seen_ligands:
-            seen_ligands.add(key)
-            ligands.append({
-              "name": resname,
-              "chain": cid,
-              "resid": resid,
-              "n_atoms": max(n_ligand[resname].values()),
-            })
+          if resname in n_ligand:
+            n_largest = max(n_ligand[resname].values())
+            if key not in seen_ligands:
+              seen_ligands[key] = {
+                "name": resname,
+                "chain": cid,
+                "resid": resid,
+                "n_atoms": n_largest,
+              }
+              ligands.append(seen_ligands[key])
+            elif n_largest > seen_ligands[key]["n_atoms"]:
+              seen_ligands[key]["n_atoms"] = n_largest
         else:
           # Small non-standard (<=3 atoms in a conformer,
           # not ion)
           # e.g. ACE, NH2 caps, buffer artifacts
           # Count as residue if not HETATM
-          is_het = any(a.hetero for a in atoms)
-          if not is_het:
-            residue_count += 1
+          if not any(a.hetero for a in atoms):
+            is_residue = True
+      if in_first_model:
+        if is_water:
+          water_count += 1
+        if is_residue:
+          residue_count += 1
+        for resname in ion_names:
+          ions.append({
+            "name": resname,
+            "chain": cid,
+            "resid": resid,
+          })
 
   return {
     "chains": chains,
@@ -408,6 +446,10 @@ def _chain_completeness(model, sequence_path=None):
   average B-factor > 2x the chain average, OR with
   missing main-chain atoms (no CA).
 
+  One entry for each chain ID, in the order the IDs
+  first appear, from the first model of the hierarchy.
+  A chain written in several segments is one chain.
+
   Args:
     model: cctbx model object.
     sequence_path: str or None. Path to FASTA/PIR
@@ -415,7 +457,9 @@ def _chain_completeness(model, sequence_path=None):
 
   Returns:
     list of {chain_id, residues_built,
-      residues_expected, completeness_fraction,
+      residues_expected, completeness_fraction (None
+      where it cannot be given), completeness_note (then
+      the reason, else None),
       gaps: [{start, end}], avg_b_factor,
       disordered_fraction}
   """
@@ -454,18 +498,31 @@ def _chain_completeness_inner(model, sequence_path):
     "A", "T", "G", "C", "U",
   ])
 
-  results = []
-  for chain_obj in hierarchy.chains():
+  # The segments of each chain ID in the first model
+  chain_ids = []
+  segments = {}
+  models = hierarchy.models()
+  for chain_obj in (models[0].chains() if models else ()):
     cid = chain_obj.id.strip()
     if not cid:
       continue
+    if cid not in segments:
+      chain_ids.append(cid)
+      segments[cid] = []
+    segments[cid].append(chain_obj)
 
+  results = []
+  for cid in chain_ids:
     residue_numbers = []
+    identities = []  # (number, insertion code) of each residue
     b_factors = []
     disordered_indices = set()  # track by index
     n_residues = 0
 
-    for rg in chain_obj.residue_groups():
+    residue_groups = [
+      rg for chain_obj in segments[cid]
+      for rg in chain_obj.residue_groups()]
+    for rg in residue_groups:
       # Use first atom_group (skip altlocs)
       ags = rg.atom_groups()
       if not ags:
@@ -480,6 +537,7 @@ def _chain_completeness_inner(model, sequence_path):
       n_residues += 1
       resid = rg.resseq_as_int()
       residue_numbers.append(resid)
+      identities.append((resid, rg.icode.strip()))
 
       # Per-residue average B-factor
       atoms = ag.atoms()
@@ -530,17 +588,35 @@ def _chain_completeness_inner(model, sequence_path):
           })
 
     # --- Expected residues ---
+    distinct = set(identities)
     expected = expected_lengths.get(cid)
     if expected is None and residue_numbers:
-      # Estimate from numbering range
+      # Estimate from numbering range: one residue for each
+      # number of the range, and one more for each further
+      # residue of a number (10 and 10A are two, as are 10A
+      # and 10B; 10A alone is the one residue of its number).
       expected = (
         residue_numbers[-1]
         - residue_numbers[0] + 1
+        + len(distinct) - len(set(residue_numbers))
       )
-    completeness = (
-      n_residues / max(expected, 1)
-      if expected else None
-    )
+    # No fraction where it cannot be given: it is not cut
+    # off at 1.  Residues with the same number and insertion
+    # code (segments that overlap, or the same numbers
+    # twice) can be one residue or two; the residues built
+    # are reported as counted, with the reason.
+    completeness = None
+    note = None
+    if len(distinct) < n_residues:
+      note = (
+        "residue numbers repeat (%d residues, %d distinct "
+        "numbers)" % (n_residues, len(distinct)))
+    elif expected is not None and n_residues > expected:
+      note = (
+        "more residues than expected (%d built, %d "
+        "expected)" % (n_residues, expected))
+    elif expected:
+      completeness = n_residues / expected
 
     results.append({
       "chain_id": cid,
@@ -550,6 +626,7 @@ def _chain_completeness_inner(model, sequence_path):
         round(completeness, 3)
         if completeness is not None else None
       ),
+      "completeness_note": note,
       "gaps": gaps[:10],  # cap for sanity
       "avg_b_factor": round(chain_avg_b, 1),
       "disordered_fraction": round(
