@@ -619,7 +619,8 @@ class molprobity(slots_getstate_setstate):
     view.process_outliers(msr.ramachandran.ramalyze.results, log=log)
     view.process_outliers(msr.rotamer.rotalyze.results, log=log)
     view.process_outliers(msr.c_beta.cbetadev.results, log=log)
-    view.process_outliers(msr.clash.clashes.results, log=log)
+    if msr.clash.clashes is not None: # None: no clashscore (reduce failed)
+      view.process_outliers(msr.clash.clashes.results, log=log)
 
   def as_multi_criterion_view(self, residue_type=None):
     """
@@ -679,8 +680,12 @@ class molprobity(slots_getstate_setstate):
     f.write("data['omega'] = %s\n" % msr.omega.omegalyze.as_coot_data())
     f.write("data['rota'] = %s\n" %  msr.rotamer.rotalyze.as_coot_data())
     f.write("data['cbeta'] = %s\n" % msr.c_beta.cbetadev.as_coot_data())
-    f.write("data['probe'] = %s\n" % msr.clash.clashes.as_coot_data())
-    if(msr.clash.clashes.probe_file is not None):
+    if msr.clash.clashes is None: # no clashscore (reduce failed)
+      f.write("data['probe'] = []\n")
+    else:
+      f.write("data['probe'] = %s\n" % msr.clash.clashes.as_coot_data())
+    if(msr.clash.clashes is not None and
+       msr.clash.clashes.probe_file is not None):
       f.write("handle_read_draw_probe_dots_unformatted(\"%s\", 0, 0)\n" %
         msr.clash.clashes.probe_file)
       f.write("show_probe_dots(True, True)\n")
