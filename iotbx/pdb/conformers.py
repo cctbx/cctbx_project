@@ -564,18 +564,10 @@ def _joining_entry(groups, m, linked_atoms):
   # listed atom by atom), and a residue group can hold atom groups of other
   # residues: the labels and their occupancies are those of the residue's
   # own atom groups, the occupancy of a label its smallest over them
-  parts = {}
-  for ag, i_seqs in groups:
-    rg = ag.parent()
-    if rg.memory_id() not in parts:
-      parts[rg.memory_id()] = residue_atom_groups(rg, [])
-    parts[rg.memory_id()].atom_groups().append(ag)
+  residue = residue_atom_groups(None, [ag for ag, i_seqs in groups])
   occupancy = {}
-  for part in parts.values():
-    for label in conformer_labels(part):
-      occ = label_occupancy(part, label)
-      if label not in occupancy or occ < occupancy[label]:
-        occupancy[label] = occ
+  for label in conformer_labels(residue):
+    occupancy[label] = label_occupancy(residue, label)
   if not occupancy:
     return None
   own = sorted(occupancy)
