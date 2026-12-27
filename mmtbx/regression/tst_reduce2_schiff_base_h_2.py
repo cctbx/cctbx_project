@@ -1,9 +1,8 @@
 """reduce2: the H on the carbon of a Schiff base, with alternate conformations.
 The models and helpers are those of tst_reduce2_schiff_base_h.py.
 """
-import iotbx.cif
 from mmtbx.regression.tst_reduce2_schiff_base_h import (
-  ret_str, plp_str, lys_plp_link_cif, o1_line, place, find, bonded_h, names,
+  ret_str, plp_str, lys_plp_link_objects, o1_line, place, find, bonded_h, names,
   bond_exists, check_planar_h, not_placed_names, with_h_on_c15,
   geostd_is_there)
 
@@ -68,8 +67,7 @@ def test_plp_link_n_in_two_conformers():
   it is there, GeoStd's: an H4A for each conformer of NZ near enough for the
   bond, in the plane of that conformer, and one H on that NZ. NZ in A alone or
   too far in B: no H for the rest, reported."""
-  links = [[("lys_plp_link.cif",
-    iotbx.cif.reader(input_string=lys_plp_link_cif).model())]]
+  links = [lys_plp_link_objects()]
   if lys_plp_link_is_there(): links.append(None)
   for link in links:
     for split, letters, shift, expected in (

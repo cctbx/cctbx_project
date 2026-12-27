@@ -8,6 +8,7 @@ from libtbx.utils import null_out
 import libtbx.load_env
 import os
 import tempfile
+import iotbx.cif
 import iotbx.pdb
 import iotbx.phil
 import mmtbx.model
@@ -335,6 +336,11 @@ def model_of(text, restraint_objects=None):
   return mmtbx.model.manager(model_input=iotbx.pdb.input(source_info=None,
     lines=text.splitlines()), restraint_objects=restraint_objects,
     log=null_out())
+
+def lys_plp_link_objects(link_cif=lys_plp_link_cif):
+  """link_cif as the restraint_objects of model_of() and place()"""
+  return [("lys_plp_link.cif",
+    iotbx.cif.reader(input_string=link_cif).model())]
 
 def place(text, restraint_objects=None, **kw):
   o = reduce_hydrogen.place_hydrogens(

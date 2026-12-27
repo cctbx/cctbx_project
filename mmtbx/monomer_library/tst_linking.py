@@ -2594,37 +2594,71 @@ def lys_plp_named_link():
   link is given as a restraints file, so the test does not depend on the
   installed GeoStd. The PLP is in its own chain, or next after the Lys in the
   same chain, where the link is not to be taken for a link of the chain
-  (non_chain_links).
+  (non_chain_links). NZ close to O3 of the PLP does not make the link, and does
+  not keep NZ and C4A from being linked if they are close too.
   """
-  import iotbx.cif
   import iotbx.pdb
-  import mmtbx.model
+  from scitbx.matrix import col
   from cctbx.geometry_restraints.linking_class import linking_class
   from mmtbx.regression.tst_reduce2_schiff_base_h import (
-    plp_str, lys_plp_link_cif)
+    plp_str, lys_plp_link_objects, model_of)
   link_id = linking_class().get_origin_id("link_LYS-PLP")
   for chain_id in ["B", "A"]:
-    model = mmtbx.model.manager(
-      model_input = iotbx.pdb.input(source_info=None,
-        lines=plp_str.replace("PLP A", "PLP %s" % chain_id)),
-      restraint_objects = [("lys_plp_link.cif",
-                            iotbx.cif.reader(
-                              input_string=lys_plp_link_cif).model())],
-      log = StringIO())
+    for case, linked in [("as is", True), ("only O3 close", False),
+                         ("O3 closer than C4A", True)]:
+      pdb_inp = iotbx.pdb.input(source_info=None,
+        lines=plp_str.replace("PLP A", "PLP %s" % chain_id))
+      hierarchy = pdb_inp.construct_hierarchy()
+      atoms = hierarchy.atoms()
+      names = [a.name.strip() for a in atoms]
+      nz, c4a, o3 = [atoms[names.index(n)] for n in ["NZ", "C4A", "O3"]]
+      if case == "only O3 close": # NZ - O3 1.83 A, NZ - C4A 2.90 A
+        for a in atoms:
+          if a.parent().resname == "LYS":
+            a.xyz = col(a.xyz) + col((-2.6, 1.2, 0.2))
+      elif case == "O3 closer than C4A": # NZ - O3 1.18 A, NZ - C4A 1.63 A
+        nz.xyz = col(o3.xyz) + (col(c4a.xyz) - col(o3.xyz)) * 0.42
+      model = model_of(hierarchy.as_pdb_string(
+        crystal_symmetry=pdb_inp.crystal_symmetry()), lys_plp_link_objects())
+      model.process(make_restraints=True)
+      grm = model.get_restraints_manager().geometry
+      simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
+      bonds = [p for p in simple if set(p.i_seqs) == set([nz.i_seq, c4a.i_seq])]
+      assert len(bonds) == int(linked), (chain_id, case, len(bonds))
+      angles = [p for p in grm.angle_proxies
+                if nz.i_seq in p.i_seqs and c4a.i_seq in p.i_seqs]
+      if not linked:
+        assert not angles, (chain_id, case)
+        continue
+      assert abs(bonds[0].distance_ideal - 1.273) < 1.e-6, \
+        bonds[0].distance_ideal
+      assert bonds[0].origin_id == link_id, (chain_id, case)
+      assert [p.origin_id for p in angles] == [link_id]*2, (chain_id, case)
+
+def lys_plp_link_files():
+  """
+  A user's LYS-PLP link with the atoms of its bond in the other order is
+  applied as well. One without a bond adds its angles, as any other link.
+  """
+  from mmtbx.regression.tst_reduce2_schiff_base_h import (
+    plp_str, lys_plp_link_cif, lys_plp_link_objects, model_of)
+  start = lys_plp_link_cif.index("loop_\n_chem_link_bond")
+  end = lys_plp_link_cif.index("loop_\n_chem_link_angle")
+  for link_cif, n_bonds in [
+      (lys_plp_link_cif.replace("1  NZ  2  C4A  double",
+                                "2  C4A  1  NZ  double"), 1),
+      (lys_plp_link_cif[:start] + lys_plp_link_cif[end:], 0)]:
+    assert link_cif != lys_plp_link_cif
+    model = model_of(plp_str.replace("PLP A", "PLP B"),
+      lys_plp_link_objects(link_cif))
     model.process(make_restraints=True)
     names = [a.name.strip() for a in model.get_hierarchy().atoms()]
-    nz, c4a = names.index("NZ"), names.index("C4A")
+    pair = set([names.index("NZ"), names.index("C4A")])
     grm = model.get_restraints_manager().geometry
     simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
-    bonds = [p for p in simple if set(p.i_seqs) == set([nz, c4a])]
-    assert len(bonds) == 1, "NZ-C4A bonds: %d" % len(bonds)
-    assert abs(bonds[0].distance_ideal - 1.273) < 1.e-6, \
-      bonds[0].distance_ideal
-    assert bonds[0].origin_id == link_id, (chain_id, bonds[0].origin_id)
-    angles = [p for p in grm.angle_proxies
-              if nz in p.i_seqs and c4a in p.i_seqs]
-    assert [p.origin_id for p in angles] == [link_id]*2, (
-      chain_id, [p.origin_id for p in angles])
+    assert len([p for p in simple if set(p.i_seqs) == pair]) == n_bonds
+    assert len([p for p in grm.angle_proxies
+                if pair.issubset(p.i_seqs)]) == 2, n_bonds
 
 def run(cases=None):
   only_i = None
@@ -2654,6 +2688,7 @@ def run(cases=None):
     exclusion_within_residue()
   if only_i is None or 1 in only_i:
     lys_plp_named_link()
+    lys_plp_link_files()
   #
   cifs = ""
   for pdb in pdbs:
