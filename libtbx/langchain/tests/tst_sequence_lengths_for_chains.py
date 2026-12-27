@@ -273,10 +273,9 @@ def test_the_agreement_is_exact():
   both = _renamed(_renamed(part, 5, "UNK"), 16, "SEP", record="HETATM")
   assert_equal(_chains(both, text), {"A": (16, 16, 1.0)})
   # a residue left out with the numbers running on: the 16 residues
-  # agree, with a gap in the alignment only
+  # are aligned with a gap that the numbers do not have
   shifted = _atoms(FIRST[3:8] + FIRST[9:20], "A", first=4)
-  assert_equal(_chains(shifted, text),
-    {"A": (16, 33, round(16 / 33., 3))})
+  assert_equal(_chains(shifted, text), {"A": (16, 16, 1.0)})
   # residue numbers that go down in the chain (4 to 12, then 5 to 12)
   down = (_atoms(FIRST[3:12], "A", first=4)
     + _atoms(FIRST[12:20], "A", first=5))
@@ -345,6 +344,75 @@ def test_the_agreement_is_exact():
     old_name.append(line)
   assert_equal(_chains(old_name, ">r\n%s\n" % rna),
     {"R": (16, 17, round(16 / 17., 3))})
+  print("  PASSED")
+
+
+def test_a_chain_that_fits_sequences_of_two_lengths():
+  """A chain whose residues are found in two sequences of different
+  length (a whole construct and a shorter one; a tag that two proteins
+  share) is counted from its residue numbers: which of the two it is
+  cannot be told.  Two sequences of the same length (a homodimer's
+  sequence given twice, two variants) leave the length known."""
+  print("Test: a_chain_that_fits_sequences_of_two_lengths")
+  part = _atoms(FIRST[3:20], "A", first=4)
+  from_numbers = {"A": (17, 17, 1.0)}
+  known = {"A": (17, 33, round(17 / 33., 3))}
+  # (the positive control: one sequence)
+  assert_equal(_chains(part, ">whole\n%s\n" % FIRST), known)
+  # the whole construct and a shorter one, in either order
+  for text in (">whole\n%s\n>short\n%s\n" % (FIRST, FIRST[:25]),
+               ">short\n%s\n>whole\n%s\n" % (FIRST[:25], FIRST)):
+    assert_equal(_chains(part, text), from_numbers, text)
+  # ... written in lower case
+  assert_equal(_chains(part, ">whole\n%s\n>short\n%s\n" % (
+    FIRST.lower(), FIRST[:25].lower())), from_numbers)
+  # a tag of ten residues that two proteins share
+  tag = _atoms(FIRST[:10], "A")
+  text = ">p1\n%s\n>p2\n%s\n" % (FIRST, FIRST[:10] + SECOND)
+  assert_equal(_chains(tag, text), {"A": (10, 10, 1.0)})
+  # ... the same file, a chain that only the first protein has
+  assert_equal(_chains(part, text), known)
+  # the same sequence twice, and two variants of one length that both
+  # hold the residues of the chain
+  assert_equal(_chains(part, ">a\n%s\n>b\n%s\n" % (FIRST, FIRST)), known)
+  # ... and a third sequence of another length after the two
+  assert_equal(_chains(part, ">a\n%s\n>b\n%s\n>c\n%sAAA\n" % (
+    FIRST, FIRST, FIRST)), from_numbers)
+  variant = FIRST[:30] + "AAA"
+  assert_equal(
+    _chains(part, ">a\n%s\n>b\n%s\n" % (FIRST, variant)), known)
+  # a chain with a gap in its numbering (residues 4 to 10 and 15 to
+  # 20): the two stretches are in the shorter sequence too, in order
+  gapped = [l for l in part if not 11 <= int(l[22:26]) <= 14]
+  assert_equal(_chains(gapped, ">whole\n%s\n" % FIRST),
+    {"A": (13, 33, round(13 / 33., 3))})
+  assert_equal(
+    _chains(gapped, ">whole\n%s\n>short\n%s\n" % (FIRST, FIRST[:25])),
+    {"A": (13, 17, round(13 / 17., 3))})
+  # ... and not in a sequence that has only the first stretch
+  assert_equal(
+    _chains(gapped, ">whole\n%s\n>short\n%s\n" % (FIRST, FIRST[:12])),
+    {"A": (13, 33, round(13 / 33., 3))})
+  # a sequence with one residue more in the middle of the chain's
+  # residues: the chain is a piece of the first sequence only (it
+  # would agree with the second with a gap the numbers do not have)
+  longer = FIRST[:10] + "W" + FIRST[10:]
+  for text in (">whole\n%s\n>longer\n%s\n" % (FIRST, longer),
+               ">longer\n%s\n>whole\n%s\n" % (longer, FIRST)):
+    assert_equal(_chains(part, text), known, text)
+  # ... and with the longer one alone it is counted from its numbers
+  assert_equal(_chains(part, ">longer\n%s\n" % longer), from_numbers)
+  # ... or has the two stretches the other way round
+  turned = FIRST[14:20] + "AAA" + FIRST[3:10]
+  assert_equal(
+    _chains(gapped, ">whole\n%s\n>turned\n%s\n" % (FIRST, turned)),
+    {"A": (13, 33, round(13 / 33., 3))})
+  # a file with a residue number left in the sequences: the lengths
+  # compared are those of the letters
+  numbered = ">whole\n%s 33\n>short\n%s 25\n" % (FIRST, FIRST[:25])
+  assert_equal(_chains(part, numbered), from_numbers)
+  assert_equal(
+    _chains(part, ">a\n%s 33\n>b\n%s\n" % (FIRST, FIRST)), known)
   print("  PASSED")
 
 

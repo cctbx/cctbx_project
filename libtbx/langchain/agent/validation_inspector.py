@@ -675,6 +675,24 @@ def _is_water(residue_group):
     != "common_water"]
 
 
+def _letters(text):
+  """The letters of a sequence, in upper case (a file of another
+  layout can leave a residue number in the sequence)."""
+  return "".join(c for c in text.upper() if c.isalpha())
+
+
+def _fits_in_order(stretches, letters):
+  """True if every one of stretches (strings) is found in letters,
+  one after the other."""
+  at = 0
+  for stretch in stretches:
+    at = letters.find(stretch, at)
+    if at < 0:
+      return False
+    at += len(stretch)
+  return True
+
+
 def _expected_lengths_from_sequence(hierarchy, sequence_path,
     max_cells_per_alignment=16000000,
     max_cells_in_all=400000000,
@@ -708,8 +726,14 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
   A chain ID that is aligned is given the length of a sequence only
   when every segment of it is aligned with one and the same sequence,
   no residue differs from the sequence or is one the sequence does
-  not have, every counted residue is aligned, and the sequence has no
-  X (N for a nucleic acid).
+  not have, the sequence has no residue among those of the segment
+  where the residue numbers have no gap (a residue left out with the
+  numbers running on), every counted residue is aligned, the sequence
+  has no X (N for a nucleic acid), and the residues of the segment do
+  not fit a sequence of another length as well (a fragment found in a
+  whole construct and in a shorter one, a tag that two proteins share:
+  which of them the chain is cannot be told, and the alignment takes
+  one).
 
   The alignment fills a table of (the residues of the segment and the
   gaps in its numbering, + 1) x (the length of the sequence + 1)
@@ -740,6 +764,7 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
       if getattr(s, 'sequence', '')]
     if not sequences or len(sequences) > max_sequences:
       return result
+    letters = [_letters(s.sequence) for s in sequences]
     models = hierarchy.models()
     if len(models) != 1:
       return result
@@ -820,12 +845,16 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
     n_segments = {}    # chain ID -> aligned segments
     for chain in aligned.chains:
       cid = chain.chain_id.strip()
+      # (a gap that the alignment makes among the residues, written
+      # -, is a residue left out with the numbers running on: with
+      # such gaps allowed a chain agrees with sequences that differ)
       agrees = (
         chain.alignment is not None
         and chain.sequence_id is not None
         and not chain.mismatch
         and not chain.extra
-        and not chain.unknown)
+        and not chain.unknown
+        and "-" not in chain.alignment.a.strip("-"))
       text = sequences[chain.sequence_id].sequence if agrees else None
       # (X, and N in a nucleic acid: a residue of the sequence that
       # is not known agrees with anything)
@@ -834,6 +863,19 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
             chain.chain_type == sequence_validation.NUCLEIC_ACID
             and "N" in text.upper())):
         text = None
+      if text is not None:
+        # the stretches of residues between the gaps in the numbering
+        # (written X; N too in a nucleic acid)
+        is_gap = "XN" if (
+          chain.chain_type == sequence_validation.NUCLEIC_ACID) else "X"
+        stretches = "".join(
+          c if c.isalpha() and c not in is_gap else " "
+          for c in chain.alignment.a.upper()).split()
+        own = len(letters[chain.sequence_id])
+        for other in letters:
+          if len(other) != own and _fits_in_order(stretches, other):
+            text = None
+            break
       matched.setdefault(cid, set()).add(text)
       # (a gap, in the numbering or in the alignment, has no name)
       n_aligned[cid] = n_aligned.get(cid, 0) + len(
@@ -844,10 +886,7 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
           and cid in keep
           and n_aligned.get(cid) == counted.get(cid)
           and n_segments.get(cid) == segments.get(cid)):
-        # (the letters: a file of another layout can leave a residue
-        # number in the sequence)
-        result[cid] = len(
-          [c for c in next(iter(found)) if c.isalpha()])
+        result[cid] = len(_letters(next(iter(found))))
   except Exception:
     # Non-critical: the caller counts from the residue numbers.
     logger.debug(
