@@ -2634,7 +2634,7 @@ def main():
              "tst_input_mtz_has_rfree_plumbing"),
             ("Provider error classification",
              "tst_provider_error_classification"),
-            ("Test files: no test defined twice",
+            ("Test files: none defined twice, failures reach the run",
              "tst_test_files"),
     ):
         try:
