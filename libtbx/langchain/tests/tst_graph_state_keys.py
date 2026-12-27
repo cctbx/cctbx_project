@@ -422,7 +422,9 @@ def test_perceive_keeps_no_count_of_valid_programs():
     _state(CLIENT_FILES), _prev_valid_programs=list(programs),
     _stuck_count=9))
   assert not again.get("stop"), again.get("stop_reason")
-  assert again.get("command") == first.get("command"), again.get("command")
+  # a stop writes the command STOP; perceive writes no command here
+  for state in (first, again):
+    assert state.get("command") is None, state.get("command")
   assert again["workflow_state"]["valid_programs"] == programs
   assert again["_stuck_count"] == 9, again["_stuck_count"]
   assert again["_prev_valid_programs"] == programs
