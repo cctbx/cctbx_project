@@ -292,6 +292,7 @@ def exercise_chain_ends():
   assert c_end_state({"C", "O", "OXT"}, {"HXT"}) == (
     "C-terminus: COOH (neutral)", True, True)
   assert c_end_state({"C", "O"}, set()) == ("C-terminus: no OXT", True, False)
+  assert c_end_state({"C"}, set()) == ("C-terminus: no OXT", True, False)
   # OXT or HC alone, without the O, does not complete it
   assert c_end_state({"C", "OXT"}, set()) == ("C-terminus: no O", True, False)
   assert c_end_state({"C"}, {"HC"}) == ("C-terminus: no O", True, False)
@@ -556,6 +557,22 @@ def exercise_a_chain_end_without_o():
   o.parent().remove_atom(o)
   s = states_of(h)["A 245 ASN"]
   assert s[-1] == ("C-terminus: no O", True, False), s
+
+
+def exercise_a_c_terminal_oxygen_of_another_name():
+  # 4N7 names the second oxygen on its C O2: complete with it, not without
+  atoms = [("N", (-1.528, -1.092, -0.571), "N"),
+           ("CA", (-2.927, -1.450, -0.321), "C"),
+           ("C", (-3.307, -1.524, 1.172), "C"),
+           ("OXT", (-4.530, -1.657, 1.375), "O"),
+           ("O2", (-2.396, -1.491, 2.013), "O")]
+  for n_atoms, expected in [(5, ("C-terminus: COO-", False, True)),
+                            (4, ("C-terminus: no O", True, False))]:
+    h = fragment()
+    add_residue(h, [atom_line("ATOM", " " + name, "4N7", "B", 1, xyz, element)
+                    for name, xyz, element in atoms[:n_atoms]])
+    s = states_of(h)["B 1 4N7"]
+    assert s[-1] == expected, (n_atoms, s)
 
 
 def exercise_a_long_disulphide():
@@ -1044,6 +1061,7 @@ def run():
   exercise_assign_states()
   exercise_from_model()
   exercise_a_chain_end_without_o()
+  exercise_a_c_terminal_oxygen_of_another_name()
   exercise_a_long_disulphide()
   exercise_sulphurs_in_two_conformers()
   exercise_a_disulphide_across_symmetry()
