@@ -200,6 +200,15 @@ import traceback
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests.tst_utils import reading_skip_lines
+
+# The lines with which each test file said SKIP when it was last run here:
+# {module: lines}, with an empty list for a file that did not.
+SKIP_LINES = {}
+
+# Files named tst_*.py in this folder that are helpers, not test files.
+NOT_TEST_FILES = ("tst_utils",)
+
 
 def _result_failed(result):
     """True if a test module's run function reported failure by its return value.
@@ -259,6 +268,11 @@ def run_test_module(module_name, run_func, verbose=False):
     """
     Run a test module and return success status.
 
+    The lines with which the module said SKIP (tst_utils.says_skip) are
+    kept in SKIP_LINES for the summary.  Only what the run function
+    prints is read: not what the file prints when it is imported, and not
+    what it prints after it put another stream in the place of sys.stdout.
+
     Args:
         module_name: Name of the test module
         run_func: Function to call to run tests
@@ -267,6 +281,14 @@ def run_test_module(module_name, run_func, verbose=False):
     Returns:
         tuple: (success, elapsed_time)
     """
+    with reading_skip_lines() as said:
+        outcome = _run_test_module(module_name, run_func, verbose)
+    SKIP_LINES[module_name] = said.lines
+    return outcome
+
+
+def _run_test_module(module_name, run_func, verbose=False):
+    """Run a test module: (success, elapsed_time).  See run_test_module."""
     print(f"\n{'='*60}")
     print(f"Running: {module_name}")
     print('='*60)
@@ -313,6 +335,133 @@ def run_test_module(module_name, run_func, verbose=False):
         else:
             print(f"   Error: {e}")
         return False, elapsed
+
+
+def not_run(tests_dir, results):
+    """The test files in *tests_dir* that are not among *results*.
+
+    A file whose import failed is among the results, as a failure.
+    Sub-folders are not read: their files are not part of this suite,
+    and a folder is not a test file, whatever its name.
+    """
+    accounted_for = set(module for _, module, _, _ in results)
+    accounted_for.update(NOT_TEST_FILES)
+    found = sorted(
+        name[:-3] for name in os.listdir(tests_dir)
+        if name.startswith("tst_") and name.endswith(".py")
+        and os.path.isfile(os.path.join(tests_dir, name)))
+    return [name for name in found if name not in accounted_for]
+
+
+def nightly_names(tst_list):
+    """The test files of this folder that a nightly list names.
+
+    *tst_list* has the form of libtbx/run_tests.py: each entry is a path
+    that starts with "$D", with or without arguments, or a list that
+    starts with one.
+    """
+    names = set()
+    for entry in tst_list:
+        if isinstance(entry, (list, tuple)):
+            entry = entry[0] if entry else ""
+        words = str(entry).split()
+        path = words[0] if words else ""
+        parts = path.replace("\\", "/").split("/")
+        name = parts[-1]
+        if (parts[-3:-1] == ["langchain", "tests"]
+                and name.startswith("tst_") and name.endswith(".py")):
+            names.add(name[:-3])
+    return names
+
+
+def not_in_nightly_list(results, nightly):
+    """The test files among *results* that the nightly list does not name.
+
+    None if the list could not be read (*nightly* is None).
+    """
+    if nightly is None:
+        return None
+    return sorted(set(
+        module for _, module, _, _ in results
+        if module.startswith("tst_") and module not in nightly))
+
+
+def summary(results, skip_lines, files_not_run, files_not_nightly,
+            total_elapsed, quick=False, verbose=False):
+    """The last lines of a suite run, and its exit status.
+
+    A skip is not a pass and is not a failure: the lines that said SKIP
+    are counted, file by file.  A test file that this run did not run is
+    a failure of a full run; with --quick, files are left out on purpose.
+    *files_not_nightly* is None where the nightly list could not be read.
+    """
+    lines = ["", "", "="*60, "TEST SUMMARY", "="*60]
+    passed = 0
+    failed = 0
+    failed_modules = []
+    for name, module, success, elapsed in results:
+        status = "\u2705 PASSED" if success else "\u274c FAILED"
+        line = f"  {name:30s} {status} ({elapsed:.2f}s)"
+        said = len(skip_lines.get(module, ()))
+        if said:
+            line += ", said SKIP %d time%s" % (said, "" if said == 1 else "s")
+        lines.append(line)
+        if success:
+            passed += 1
+        else:
+            failed += 1
+            failed_modules.append((name, module))
+
+    lines.append("-"*60)
+    lines.append(
+        f"  Total: {passed} passed, {failed} failed ({total_elapsed:.2f}s)")
+    said = sorted((-len(v), k) for k, v in skip_lines.items() if v)
+    if said:
+        total = -sum(count for count, _ in said)
+        lines.append(
+            "  Said SKIP (a skip is not a pass): %d line%s in %d test file%s"
+            % (total, "" if total == 1 else "s",
+               len(said), "" if len(said) == 1 else "s"))
+        lines.extend("    %3d  %s" % (-count, module) for count, module in said)
+    else:
+        lines.append("  Said SKIP (a skip is not a pass): none")
+    if files_not_run:
+        lines.append("  Test files this run did not run: %d%s" % (
+            len(files_not_run),
+            " (--quick leaves some out)" if quick else ""))
+        lines.extend("      %s" % name for name in files_not_run)
+    else:
+        lines.append("  Test files this run did not run: none")
+    if files_not_nightly is not None:
+        tests = len([1 for _, module, _, _ in results
+                     if module.startswith("tst_")])
+        lines.append(
+            "  Not in the nightly list (tests/cctbx_test_list.py): "
+            "%d of %d test files" % (len(files_not_nightly), tests))
+        if verbose:
+            lines.extend("      %s" % name for name in files_not_nightly)
+    lines.append("="*60)
+
+    unregistered = bool(files_not_run) and not quick
+    if failed > 0:
+        lines.append("\n\u274c SOME TESTS FAILED")
+        lines.append("\nTO RERUN FAILED TESTS:")
+        for name, module in failed_modules:
+            lines.append(f"  # {name}")
+            lines.append(
+                "  phenix.python $PHENIX/modules/cctbx_project/libtbx/"
+                f"langchain/tests/{module}.py")
+    if unregistered:
+        lines.append("\n\u274c SOME TEST FILES WERE NOT RUN")
+        lines.append(
+            "\nRegister each in main() of tests/run_all_tests.py (and in")
+        lines.append(
+            "tests/cctbx_test_list.py), or, for a helper that is not a")
+        lines.append("test file, in NOT_TEST_FILES of tests/run_all_tests.py.")
+    if failed > 0 or unregistered:
+        return lines, 1
+    lines.append("\n\u2705 ALL TESTS PASSED")
+    return lines, 0
 
 
 def main():
@@ -2655,6 +2804,8 @@ def main():
              "tst_test_files"),
             ("Test files run by themselves (the tool)",
              "tst_run_tests_alone"),
+            ("Suite report: skips and files not run",
+             "tst_suite_report"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])
@@ -2668,38 +2819,20 @@ def main():
     # --- Summary ---
     total_elapsed = time.time() - total_start
 
-    print("\n")
-    print("="*60)
-    print("TEST SUMMARY")
-    print("="*60)
-
-    passed = 0
-    failed = 0
-    failed_modules = []
-
-    for name, module, success, elapsed in results:
-        status = "✅ PASSED" if success else "❌ FAILED"
-        print(f"  {name:30s} {status} ({elapsed:.2f}s)")
-        if success:
-            passed += 1
-        else:
-            failed += 1
-            failed_modules.append((name, module))
-
-    print("-"*60)
-    print(f"  Total: {passed} passed, {failed} failed ({total_elapsed:.2f}s)")
-    print("="*60)
-
-    if failed > 0:
-        print("\n❌ SOME TESTS FAILED")
-        print("\nTO RERUN FAILED TESTS:")
-        for name, module in failed_modules:
-            print(f"  # {name}")
-            print(f"  phenix.python $PHENIX/modules/cctbx_project/libtbx/langchain/tests/{module}.py")
-        sys.exit(1)
-    else:
-        print("\n✅ ALL TESTS PASSED")
-        sys.exit(0)
+    try:
+        from tests import cctbx_test_list
+        nightly = nightly_names(cctbx_test_list.tst_list)
+    except Exception as e:
+        print("\u26a0\ufe0f  Could not read tests/cctbx_test_list.py: %s" % e)
+        nightly = None
+    lines, exit_code = summary(
+        results, SKIP_LINES,
+        not_run(os.path.dirname(os.path.abspath(__file__)), results),
+        not_in_nightly_list(results, nightly),
+        total_elapsed, quick=args.quick, verbose=args.verbose)
+    for line in lines:
+        print(line)
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
