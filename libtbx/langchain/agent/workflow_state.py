@@ -2088,6 +2088,28 @@ def _is_ignored_result(result):
     return isinstance(result, str) and bool(_IGNORED_RESULT.match(result))
 
 
+def _did_not_complete(result):
+    """True if the result's status is a word for a run that did not
+    complete (_NOT_COMPLETED_RESULT), the client's IGNORED among them.
+
+    Parameters
+    ----------
+    result : str
+        The result text of a history entry; anything else is False.
+
+    Returns
+    -------
+    bool
+    """
+    return (isinstance(result, str)
+            and bool(_NOT_COMPLETED_RESULT.match(result)))
+
+
+# The done flags of the programs that analyse a session's data: the
+# first step of a workflow.
+_ANALYSIS_DONE_FLAGS = ("xtriage_done", "mtriage_done")
+
+
 def _is_failed_result(result):
     """
     Check if a result string indicates failure.
@@ -2389,6 +2411,12 @@ def _analyze_history(history):
         # Placement probe results (Tier 3)
         "placement_probed": False,
         "placement_probe_result": None,
+
+        # The done flags (_ANALYSIS_DONE_FLAGS) of an analysis of the
+        # data that was tried and did not complete; the workflow
+        # passes its step as for a skipped program
+        # (WorkflowEngine.build_context)
+        "analysis_not_completed": set(),
     }
 
     # Initialize done flags and count fields from YAML (single source of truth)
@@ -2529,6 +2557,24 @@ def _analyze_history(history):
                         identity=_program_identity(
                             prog if named else "", cmd),
                         program=prog, unnamed=not named)
+
+        # An analysis of the data that did not complete (a status word
+        # of _NOT_COMPLETED_RESULT) sets no done flag, but the step is
+        # passed: such an entry counted as a run that worked before
+        # these words were read as failures, and the same command,
+        # offered again, does not complete again (the client ends a
+        # session after three such commands).  Which program an entry
+        # is a run of is asked of _set_done_flags, with the result of
+        # a run that worked.
+        if _did_not_complete(result):
+            _if_completed = {}
+            _set_done_flags(_if_completed, combined, "",
+                            identity=_program_identity(
+                                prog if named else "", cmd),
+                            program=prog, unnamed=not named)
+            info["analysis_not_completed"].update(
+                flag for flag in _ANALYSIS_DONE_FLAGS
+                if _if_completed.get(flag))
 
         # The ONE remaining Python-only case: predict_and_build cascade.
         # When predict runs fully, it sets predict_full_done.

@@ -485,6 +485,269 @@ def test_no_new_flags_after_an_ignored_refinement():
   print("  PASSED")
 
 
+# (the program that analyses the data, its done flag, a session's
+# files, and the state with what is offered: before the analysis, and
+# after it)
+ANALYSES = (
+  ("phenix.xtriage", "xtriage_done", ["data.mtz", "seq.fa", "model.pdb"],
+   ("xray_initial", ["phenix.xtriage"]),
+   ("xray_analyzed", ["phenix.model_vs_data"])),
+  ("phenix.mtriage", "mtriage_done", ["map.ccp4", "seq.fa", "model.pdb"],
+   ("cryoem_initial", ["phenix.mtriage"]),
+   ("cryoem_analyzed", ["phenix.map_correlations"])))
+
+
+def _after(files, *runs, **directives):
+  """The state and what is offered after the runs.
+
+  Parameters
+  ----------
+  files : list of str
+      The files of the session.
+  runs : tuple
+      (program, result) of each history entry, in order, or
+      (program, result, analysis) to give the entry metrics.
+  directives : dict
+      The directives of the session, by section; none if empty.
+
+  Returns
+  -------
+  tuple
+      (the name of the state, the programs offered).
+  """
+  history = [{"program": run[0], "command": "%s %s" % (run[0], files[0]),
+              "result": run[1], "analysis": dict(*run[2:])}
+             for run in runs]
+  state = detect_workflow_state(history, files, files_local=False,
+                                directives=directives or None)
+  return state["state"], state["valid_programs"]
+
+
+def test_an_analysis_that_did_not_complete_is_not_offered_again():
+  """An analysis of the data whose result has a status word of this
+  file sets no done flag, and the analysis step is passed all the
+  same, as for an analysis that the user skips: offered again, with
+  the same command, it would not complete again, and the client ends a
+  session after three such commands."""
+  print("Test: an_analysis_that_did_not_complete_is_not_offered_again")
+  for program, flag, files, before, after in ANALYSES:
+    # the controls: no run, a run that worked, and a run that failed
+    # in the older way, which is offered again as before
+    assert_equal(_after(files), before, program)
+    assert_equal(_after(files, (program, "SUCCESS: done")), after, program)
+    for result in FAILED_BEFORE:
+      assert_equal(_after(files, (program, result)), before,
+                   "%s %r" % (program, result))
+    for result in NOT_COMPLETED:
+      where = "%s %r" % (program, result)
+      assert_equal(_after(files, (program, result)), after, where)
+      info = _analyze_history([{
+        "program": program, "command": program + " " + files[0],
+        "result": result, "analysis": {}}])
+      assert_equal(bool(info.get(flag)), False, where)
+      assert_equal(program in info["successful_programs"], False, where)
+      # ... also when a run that failed in the older way follows
+      assert_equal(
+        _after(files, (program, result), (program, "FAILED: no data")),
+        after, where)
+      # ... and it is what a skip of the analysis gives
+      assert_equal(
+        _after(files, workflow_preferences={"skip_programs": [program]}),
+        after, where)
+    # The step is passed in the way of a skipped program: the done
+    # flag of the workflow's context is set and is listed as no
+    # evidence that the analysis ran.  A run that worked is evidence,
+    # before or after one that did not complete.
+    def passed(*results):
+      """How the step of the analysis is passed.
+
+      Parameters
+      ----------
+      results : tuple of str
+          The results of runs of the analysis, in order.
+
+      Returns
+      -------
+      tuple
+          (the done flag in the context, as bool; the flags listed as
+          no evidence that their program ran).
+      """
+      context = detect_workflow_state(
+        [{"program": program, "command": program + " " + files[0],
+          "result": result, "analysis": {}} for result in results],
+        files, files_local=False)["context"]
+      return bool(context.get(flag)), list(context["done_by_skip"])
+
+    assert_equal(passed(), (False, []), program)
+    assert_equal(passed("FAILED: no data"), (False, []), program)
+    assert_equal(passed("TIMEOUT"), (True, [flag]), program)
+    assert_equal(passed("TIMEOUT", IGNORED[0]), (True, [flag]), program)
+    assert_equal(passed("SUCCESS: done"), (True, []), program)
+    assert_equal(passed("TIMEOUT", "SUCCESS: done"), (True, []), program)
+    assert_equal(passed("SUCCESS: done", "TIMEOUT"), (True, []), program)
+    # A stop asked for after the analysis itself holds, as after a run
+    # that worked: the analysis is not offered again.  After a run
+    # that failed in the older way it is offered again, as before;
+    # so is another program that did not complete.
+    def stop_after(asked, *runs):
+      """What is offered with a stop asked for after a program.
+
+      Parameters
+      ----------
+      asked : str
+          The program of the stop (after_program).
+      runs : tuple
+          The history entries, as for _after.
+
+      Returns
+      -------
+      list of str
+          The programs offered.
+      """
+      return _after(files, *runs, stop_conditions={
+        "after_program": asked, "stop_after_requested": True})[1]
+
+    assert_equal(stop_after(program, (program, "SUCCESS: done")), ["STOP"])
+    for result in ("TIMEOUT", IGNORED[0], "SKIPPED"):
+      assert_equal(stop_after(program, (program, result)), ["STOP"],
+                   "%s %r" % (program, result))
+    assert_equal(stop_after(program)[0], program)
+    assert_equal(stop_after(program, (program, "FAILED: no data"))[0],
+                 program)
+    assert_true("STOP" not in stop_after(
+      after[1][0], (program, "SUCCESS: done"), (after[1][0], "TIMEOUT")))
+    # ... also where the metrics of the session are poor, which sends
+    # a program that ran back to be tried again
+    for refinement, poor in ((REFINE, {"r_free": 0.55}),
+                             ("phenix.real_space_refine", {"map_cc": 0.6})):
+      before_it = (refinement, "SUCCESS: done", poor)
+      assert_equal(stop_after(program, before_it, (program, "TIMEOUT")),
+                   ["STOP"], "%s %r" % (program, poor))
+      assert_true(program not in _after(
+        files, before_it, (program, "TIMEOUT"),
+        stop_conditions={"after_program": program})[1])
+    # (an analysis that the user skips is another matter: a stop after
+    # it is not met, and the workflow goes on, as before)
+    assert_equal(
+      _after(files, workflow_preferences={"skip_programs": [program]},
+             stop_conditions={"after_program": program,
+                              "stop_after_requested": True}), after, program)
+    # (as a hint of a plan, with no stop asked for, the workflow goes on)
+    assert_equal(
+      _after(files, (program, "TIMEOUT"),
+             stop_conditions={"after_program": program}), after, program)
+  # only the analysis of the session's own data counts: not another
+  # program, and not the analysis of the other kind of data
+  xray, cryoem = ANALYSES[0][2], ANALYSES[1][2]
+  for result in ("TIMEOUT", IGNORED[0]):
+    assert_equal(_after(xray, (REFINE, result)), ANALYSES[0][3], result)
+    assert_equal(_after(xray, ("phenix.mtriage", result)),
+                 ANALYSES[0][3], result)
+    assert_equal(_after(cryoem, ("phenix.xtriage", result)),
+                 ANALYSES[1][3], result)
+  print("  PASSED")
+
+
+def _asked_by_name(files, directives, programs, *runs):
+  """What is offered after the runs, and whether each of the programs
+  is accepted when it is asked for by name.
+
+  Parameters
+  ----------
+  files : list of str
+      The files of the session.
+  directives : dict or None
+      The directives of the session.
+  programs : list of str
+      The programs asked for by name (validate_program_choice).
+  runs : tuple
+      (program, result) of each history entry, in order.
+
+  Returns
+  -------
+  tuple
+      (the programs offered, a list of bool, one for each of programs).
+  """
+  history = [{"program": program, "command": "%s %s" % (program, files[0]),
+              "result": result, "analysis": {}}
+             for program, result in runs]
+  state = detect_workflow_state(history, files, directives=directives,
+                                files_local=False)
+  return state["valid_programs"], [
+    bool(workflow_state.validate_program_choice(program, state)[0])
+    for program in programs]
+
+
+def test_what_asks_for_the_analysis_first_goes_on_after_it():
+  """What the workflow lets run only after the analysis of the data
+  (phenix.autosol, a program asked for by name) is let run after an
+  analysis that did not complete, as after one that worked."""
+  print("Test: what_asks_for_the_analysis_first_goes_on_after_it")
+  after_autosol = {"stop_conditions": {"after_program": "phenix.autosol"}}
+  after_build = {
+    "stop_conditions": {"after_program": "phenix.predict_and_build"}}
+  cases = (
+    # (files, directives, the analysis, programs asked for by name)
+    (["data.mtz"], after_autosol, "phenix.xtriage", ["phenix.autosol"]),
+    (["data.mtz", "seq.fa", "model.pdb"], after_build, "phenix.xtriage",
+     ["phenix.predict_and_build"]),
+    (["map.ccp4", "model.pdb"], after_build, "phenix.mtriage",
+     ["phenix.predict_and_build"]),
+    (["data.mtz", "seq.fa"], None, "phenix.xtriage",
+     ["phenix.predict_and_build"]),
+    (["map.ccp4", "seq.fa"], None, "phenix.mtriage",
+     ["phenix.predict_and_build", "phenix.map_to_model"]))
+  for files, directives, analysis, programs in cases:
+    where = "%s %s" % (analysis, programs)
+    worked = _asked_by_name(files, directives, programs,
+                            (analysis, "SUCCESS: done"))
+    assert_equal(worked[1], [True] * len(programs), where)
+    for program in programs:
+      assert_true(program in worked[0], where)
+    # the control: without the analysis none of them is let run
+    without = _asked_by_name(files, directives, programs)
+    assert_equal(without[1], [False] * len(programs), where)
+    for result in ("TIMEOUT", "CANCELLED", IGNORED[0], "SKIPPED"):
+      assert_equal(
+        _asked_by_name(files, directives, programs, (analysis, result)),
+        worked, "%s %r" % (where, result))
+    # ... and after one that failed in the older way, as before
+    assert_equal(
+      _asked_by_name(files, directives, programs,
+                     (analysis, "FAILED: no data")), without, where)
+  # Where phenix.autosol is not offered for another reason, the reason
+  # given is not that the analysis must run first.
+  files = ["data.mtz", "seq.fa"]
+  first = "xtriage must run first"
+
+  def why_not(*runs):
+    """The reason given for not offering phenix.autosol.
+
+    Parameters
+    ----------
+    runs : tuple
+        (program, result) of each history entry, in order.
+
+    Returns
+    -------
+    str
+        The reason; empty if none is given.
+    """
+    state = detect_workflow_state(
+      [{"program": program, "command": "%s data.mtz" % program,
+        "result": result, "analysis": {}} for program, result in runs],
+      files, files_local=False)
+    assert_true("phenix.autosol" not in state["valid_programs"])
+    return state["unavailable_explanations"].get("phenix.autosol") or ""
+
+  assert_true(first in why_not())
+  assert_true(first in why_not(("phenix.xtriage", "FAILED: no data")))
+  assert_true(first not in why_not(("phenix.xtriage", "SUCCESS: done")))
+  for result in ("TIMEOUT", IGNORED[0]):
+    assert_true(first not in why_not(("phenix.xtriage", result)), result)
+  print("  PASSED")
+
+
 def test_the_server_reads_the_entry_as_the_client_does():
   """The client lists a cycle as failed when its result does not start
   with SUCCESS.  For the words of this file the server agrees, with

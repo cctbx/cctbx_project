@@ -56,7 +56,8 @@ def program_ran(context, done_flag):
     """True when the done flag says that the program ran.
 
     build_context also sets the done flag of a program the user skips
-    (skip_programs), so that the workflow moves on past its step, and
+    (skip_programs), and of an analysis of the data that was tried and
+    did not complete, so that the workflow moves on past its step, and
     lists such a flag in context["done_by_skip"].  A flag set that way
     is not evidence of what the program would have produced (phases
     from autosol, an analysis of the data).
@@ -277,6 +278,9 @@ class WorkflowEngine:
             "placement_uncertain": False,
             # Done flags that a skip set, not the history (program_ran)
             "done_by_skip": [],
+            # Those of them set for an analysis of the data that was
+            # tried and did not complete (_passed_not_completed)
+            "passed_not_completed": [],
         }
 
         # =====================================================================
@@ -376,6 +380,19 @@ class WorkflowEngine:
         else:
             context["use_mr_sad"] = False
             context["wants_validation_only"] = False
+
+        # An analysis of the data that was tried and did not complete
+        # by its status (TIMEOUT, the client's IGNORED, ...;
+        # workflow_state._analyze_history) is passed like one that the
+        # user skips: the same command, offered again, would not
+        # complete again, and the client ends a session after three
+        # such commands.
+        for done_flag in sorted(
+                history_info.get("analysis_not_completed") or ()):
+            if not context.get(done_flag):
+                context[done_flag] = True
+                context["done_by_skip"].append(done_flag)
+                context["passed_not_completed"].append(done_flag)
 
         # v115.09 Fix 4: MR-SAD with model but no search_model.
         # The model is likely a search model that the categorizer
@@ -2123,7 +2140,20 @@ class WorkflowEngine:
                 elif self._is_program_already_done(after_program, context):
                     after_program_done = True
 
-            if after_program_done:
+            # No retry of an analysis of the data that did not
+            # complete: the same command would not complete again.
+            # after_program_done then stays as it is, whatever the
+            # metrics, and the stop after the analysis holds, as it
+            # did when such a run counted as one that worked.
+            _passed = bool(
+                after_program_done and
+                self._passed_not_completed(after_program, context))
+            if _passed:
+                modifications.append(
+                    "%s did not complete and is not offered again; "
+                    "the stop after it holds" % after_program)
+
+            if after_program_done and not _passed:
                 # Quality override: don't declare done when metrics
                 # clearly indicate the result is bad.  The program
                 # "ran" but didn't accomplish its purpose.
@@ -2496,6 +2526,26 @@ class WorkflowEngine:
                   % (result, modifications))
 
         return result
+
+    def _passed_not_completed(self, program, context):
+        """True if the program is an analysis of the data that was
+        tried, did not complete, and whose step build_context passed.
+
+        Parameters
+        ----------
+        program : str
+            A program name, as a directive gives it.
+        context : dict
+            The workflow context (build_context).
+
+        Returns
+        -------
+        bool
+        """
+        tracking = (get_program(program) or {}).get("done_tracking") or {}
+        flag = tracking.get("flag")
+        return bool(flag) and flag in (
+            (context or {}).get("passed_not_completed") or ())
 
     def _is_program_already_done(self, program, context):
         """Check if a program has already been completed.

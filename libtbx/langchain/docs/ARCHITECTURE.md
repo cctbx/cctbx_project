@@ -6140,6 +6140,26 @@ each record's `result` field. Key invariants:
   `_analyze_history` decides whether a validation followed a
   refinement (before, a failed refinement made an earlier placement
   check count as the validation of a refined model).
+  One step is passed all the same: an analysis of the data
+  (`phenix.xtriage`, `phenix.mtriage`) whose result has one of these
+  status words sets no done flag in the history
+  (`analysis_not_completed` of `_analyze_history` records it), and
+  `build_context` then passes its step as it does for a program the
+  user skips: the done flag of the context is set and is listed in
+  `done_by_skip`, so that it is no evidence that the analysis ran
+  (`program_ran`). The analysis is not offered again, and what asks
+  for the analysis first (`phenix.autosol`, a program asked for by
+  name) goes on. Such an entry counted as a run that worked before
+  these words were read as failures; the same command, offered
+  again, would not complete again, and the client ends a session
+  after three such commands. An analysis that failed in the older way
+  (`FAILED:`, `Sorry:`) is offered again, as before. A stop asked
+  for after the analysis itself (`after_program`) holds after such a
+  run, with no retry and whatever the metrics of the session are
+  (`_passed_not_completed`, from
+  `passed_not_completed` of the context); after a run of any other
+  program that did not complete, and after an analysis that failed in
+  the older way, the program is offered again, as before.
   `tests/tst_run_outcome_words.py`.
 - **predict_and_build cascade**: `predict_full_done` additionally sets
   `refine_done=True` and increments `refine_count` (Python-only; no
