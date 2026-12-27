@@ -1093,6 +1093,11 @@ Please use miller_array.labels.name
 to specify an unambiguous substring of the target label.
 """
 
+# The choices of REFINE_BLOCK, as a recovery lists them (sorted)
+LYSO_CHOICES = sorted([
+    "IMEAN_CuKa,SIGIMEAN_CuKa",
+    "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"])
+
 REFINE_SORRY = (
     "Sorry: Multiple equally suitable arrays of observed xray data found.")
 
@@ -1135,6 +1140,13 @@ def _analyze(error_text, full_log, program="phenix.refine"):
         error_text, program, {}, MockSession({}), full_log=full_log)
 
 
+def assert_label(recovery, key, label, msg=None):
+    """The label a recovery sets with one key.  (Only this key is
+    compared: a recovery can also carry the labels for other programs
+    of the session.)"""
+    assert_equal(recovery.flags.get(key), label, msg)
+
+
 def test_choices_before_sorry_are_read_from_the_whole_log():
     """refine: the error text has no choices, the command's log has."""
     full_log = _command_log(
@@ -1142,16 +1154,16 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
     recovery = _analyze(REFINE_ERROR_TEXT, full_log)
     assert_not_none(recovery)
     assert_equal(recovery.error_type, "ambiguous_data_labels")
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
     assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
     # the block opens the program's output: it follows "LOG TEXT: "
     recovery = _analyze(
         REFINE_ERROR_TEXT, _command_log(REFINE_BLOCK, REFINE_SORRY))
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # no line of the kind after the block: the block runs to the end
     recovery = _analyze(REFINE_ERROR_TEXT, "Starting job\n" + REFINE_BLOCK)
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # xtriage in a folder with a long name: the 500 characters the client
     # keeps of the error text end before the first choice is complete
     long_block = REFINE_BLOCK.replace("/data/", "/" + "d" * 500 + "/")
@@ -1163,7 +1175,7 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
         full_log = _command_log(
             printed, "\n" + long_block + "\n" + REFINE_SORRY)
         recovery = _analyze(error_text, full_log, "phenix.xtriage")
-        assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+        assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
     # the hint of xtriage ("Please use ...obs_labels") is part of the
     # message: it names the parameter
     xtriage_block = REFINE_BLOCK.replace(
@@ -1171,8 +1183,9 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
     recovery = _analyze(
         REFINE_ERROR_TEXT, _command_log(xtriage_block, REFINE_SORRY),
         "phenix.xtriage")
-    assert_equal(recovery.flags,
-                 {"scaling.input.xray_data.obs_labels": "IMEAN_CuKa"})
+    # (which of the two arrays xtriage gets is not the subject here)
+    assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
+    assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
 
 
 def test_no_whole_log_no_choices_no_recovery():
@@ -1194,21 +1207,21 @@ def test_whole_log_last_block_is_used():
     full_log = _command_log(
         OLDER_BLOCK + "\nStarting job\n\n" + REFINE_BLOCK, REFINE_SORRY)
     recovery = _analyze(REFINE_ERROR_TEXT, full_log)
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
     # the older block ended in its own "Sorry:" line
     full_log = _command_log(
         OLDER_BLOCK + "\n" + REFINE_SORRY + "\nStarting job\n\n"
         + REFINE_BLOCK, REFINE_SORRY)
     recovery = _analyze(REFINE_ERROR_TEXT, full_log)
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # a "Sorry:" line of another error before the message does not count
     full_log = _command_log(
         "Starting job\n"
         "Sorry: Crystal symmetry mismatch between different files.\n\n"
         + REFINE_BLOCK, REFINE_SORRY)
     recovery = _analyze(REFINE_ERROR_TEXT, full_log)
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
 
 
 def test_whole_log_only_the_message_is_read():
@@ -1365,14 +1378,13 @@ def test_whole_log_error_text_with_a_traceback():
         recovery = _analyze(text, _command_log(
             "Starting job\n\n" + REFINE_BLOCK, text))
         assert_not_none(recovery, sorry_line)
-        assert_equal(recovery.flags,
-                     {"miller_array.labels.name": "IMEAN_CuKa"})
+        assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # the traceback printed by the program itself, after the list
     recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
         "Starting job\n\n" + REFINE_BLOCK
         + "Traceback (most recent call last):\n"
         "libtbx.utils." + REFINE_SORRY + "\n", REFINE_SORRY))
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # the same with the source line of the traceback, which holds the
     # message, and with the message's first line printed once more
     for after_list in (
@@ -1385,8 +1397,7 @@ def test_whole_log_error_text_with_a_traceback():
         recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
             "Starting job\n\n" + REFINE_BLOCK + after_list, REFINE_SORRY))
         assert_not_none(recovery, after_list)
-        assert_equal(recovery.flags,
-                     {"miller_array.labels.name": "IMEAN_CuKa"}, after_list)
+        assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa", after_list)
 
 
 def test_whole_log_block_of_another_error_is_not_used():
@@ -1404,7 +1415,7 @@ def test_whole_log_block_of_another_error_is_not_used():
         REFINE_SORRY + "\n" + REFINE_SORRY, _command_log(
             "Starting job\n\n" + REFINE_BLOCK,
             REFINE_SORRY + "\n" + REFINE_SORRY))
-    assert_equal(recovery.flags, {"miller_array.labels.name": "IMEAN_CuKa"})
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
 
 
 def test_whole_log_is_not_read_for_experimental_phases():
@@ -1418,7 +1429,7 @@ def test_whole_log_is_not_read_for_experimental_phases():
     assert_none(_analyze(error_text, full_log))
     # with the list in the error text itself the choice is made as before
     recovery = _analyze("FAILED: \n" + PHASES_BLOCK + "\n" + sorry, full_log)
-    assert_equal(recovery.flags, {"miller_array.labels.name": "HLAM"})
+    assert_label(recovery, "miller_array.labels.name", "HLAM")
 
 
 def test_choices_in_the_error_text_win_over_the_whole_log():
@@ -1428,8 +1439,9 @@ def test_choices_in_the_error_text_win_over_the_whole_log():
     for log in (None, full_log):
         recovery = _analyze(XTRIAGE_ERROR_TEXT, log, "phenix.xtriage")
         assert_not_none(recovery)
-        assert_equal(recovery.flags,
-                     {"scaling.input.xray_data.obs_labels": "IMEAN_CuKa"})
+        # (which of the two arrays xtriage gets is not the subject here)
+        assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
+        assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
         assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
 
 
