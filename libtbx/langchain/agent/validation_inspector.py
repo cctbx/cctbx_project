@@ -475,6 +475,20 @@ def _chain_completeness(model, sequence_path=None):
     return []
 
 
+# Standard residue names (protein + nucleic acid): the residues that
+# the chain completeness counts
+_STD_AA = frozenset([
+  "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
+  "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
+  "MET", "PHE", "PRO", "SER", "THR", "TRP",
+  "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
+])
+_STD_NA = frozenset([
+  "DA", "DT", "DG", "DC", "DU",
+  "A", "T", "G", "C", "U",
+])
+
+
 def _chain_completeness_inner(model, sequence_path):
   """Inner chain completeness. May raise."""
   hierarchy = model.get_hierarchy()
@@ -482,21 +496,9 @@ def _chain_completeness_inner(model, sequence_path):
   # --- Read expected chain lengths from sequence ---
   expected_lengths = {}
   if sequence_path and os.path.isfile(sequence_path):
-    expected_lengths = _read_sequence_lengths(
-      sequence_path
+    expected_lengths = _expected_lengths_from_sequence(
+      hierarchy, sequence_path
     )
-
-  # Standard residue names (protein + nucleic acid)
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
-  ])
-  _STD_NA = frozenset([
-    "DA", "DT", "DG", "DC", "DU",
-    "A", "T", "G", "C", "U",
-  ])
 
   # The segments of each chain ID in the first model
   chain_ids = []
@@ -637,35 +639,220 @@ def _chain_completeness_inner(model, sequence_path):
   return results
 
 
-def _read_sequence_lengths(sequence_path):
-  """Read chain lengths from a FASTA/PIR sequence file.
+def _polymer_kinds_of_uncounted_residue(residue_group):
+  """For a residue that the chain completeness does not count, the
+  set of: "aa" if it is an amino acid by a name of it (modified, D, or
+  another name PHENIX knows) or, with a name not known, has the atoms
+  N, CA and C; "na" likewise for a nucleotide (atoms P and C4').
+  Empty for a water, an ion, a sugar or another ligand.  A nucleotide
+  that is a ligand (GDP, AMP) is "na" all the same: it cannot be told
+  from a residue of a chain."""
+  from iotbx.pdb import common_residue_names_get_class
+  atom_names = set()
+  classes = set()
+  for ag in residue_group.atom_groups():
+    classes.add(common_residue_names_get_class(ag.resname.strip()))
+    atom_names.update(a.name.strip() for a in ag.atoms())
+  kinds = set()
+  if classes.intersection(
+      ("modified_amino_acid", "d_amino_acid", "common_amino_acid")):
+    kinds.add("aa")
+  if classes.intersection(("modified_rna_dna", "common_rna_dna")):
+    kinds.add("na")
+  if "other" in classes:
+    if atom_names.issuperset(("N", "CA", "C")):
+      kinds.add("aa")
+    if atom_names.issuperset(("P", "C4'")):
+      kinds.add("na")
+  return kinds
 
-  Returns dict of {chain_id: residue_count}.
-  Very forgiving parser — skips malformed entries.
+
+def _is_water(residue_group):
+  from iotbx.pdb import common_residue_names_get_class
+  return not [
+    ag for ag in residue_group.atom_groups()
+    if common_residue_names_get_class(ag.resname.strip())
+    != "common_water"]
+
+
+def _expected_lengths_from_sequence(hierarchy, sequence_path,
+    max_cells_per_alignment=16000000,
+    max_cells_in_all=400000000,
+    max_sequences=1000):
+  """The expected number of residues of each chain, from a sequence
+  file (FASTA, PIR or another format iotbx reads).
+
+  Each chain of the model is matched to a sequence of the file by its
+  residues, with PHENIX's own chain-to-sequence alignment
+  (mmtbx.validation.sequence), not by the name of the sequence: a name
+  is rarely a chain ID.  The alignment is given the residues that the
+  chain completeness counts and nothing else, and only the chain IDs
+  whose residues can be compared one for one.  A chain ID is left out
+  (the caller then counts it from its residue numbers) when it has:
+    - an unknown residue (UNK);
+    - amino acids and nucleotides both;
+    - a residue with alternative conformations of different residue
+      names, one of them a counted name;
+    - a residue that is not counted and is a residue of the chain all
+      the same (the sequence has it, the count does not): any residue
+      but a water that stands, in the file, between counted residues
+      of its segment, and elsewhere under the chain ID an amino acid
+      (in a protein) or a nucleotide (in a nucleic acid) by its name
+      or its main-chain atoms.  Waters, ions, sugars and other
+      ligands do not matter; a nucleotide ligand (GDP) under the
+      chain ID of a nucleic acid cannot be told apart and counts as
+      a residue of the chain;
+    - residue numbers that go down within a segment;
+    - an alignment table of more than max_cells_per_alignment cells
+      with the longest sequence.
+  A chain ID that is aligned is given the length of a sequence only
+  when every segment of it is aligned with one and the same sequence,
+  no residue differs from the sequence or is one the sequence does
+  not have, every counted residue is aligned, and the sequence has no
+  X (N for a nucleic acid).
+
+  The alignment fills a table of (the residues of the segment and the
+  gaps in its numbering, + 1) x (the length of the sequence + 1)
+  cells, each of four numbers, for every segment with every sequence;
+  with more than max_cells_in_all cells for all of them nothing is
+  aligned.
+  (16,000,000 cells: a chain of 4000 with a sequence of 4000.)
+  The alignment also compares every sequence with every other:
+  nothing is aligned for a file of more than max_sequences.
+
+  Returns dict of {chain_id: residue_count}, the count being that of
+  the letters of the sequence; {} where nothing can be read (no
+  sequence in the file or too many, a model file with several models,
+  or any error).
   """
   result = {}
   try:
+    from cctbx.array_family import flex
     from iotbx import bioinformatics
-    seqs = bioinformatics.any_sequence_format(
+    from libtbx.utils import null_out
+    from mmtbx.validation import sequence as sequence_validation
+    # (the sequences, the lines not understood)
+    sequences, _ = bioinformatics.any_sequence_format(
       file_name=sequence_path
     )
-    if seqs and hasattr(seqs, 'sequence'):
-      # Single sequence
-      result["A"] = len(seqs.sequence)
-    elif seqs:
-      # Multiple sequences
-      for i, seq_obj in enumerate(seqs):
-        seq = getattr(seq_obj, 'sequence', '')
-        name = getattr(seq_obj, 'name', '')
-        # Try to extract chain ID from name
-        cid = name.strip()[:1].upper() if name \
-          else chr(65 + i)  # A, B, C...
-        if seq:
-          result[cid] = len(seq)
+    sequences = [
+      s for s in (sequences or [])
+      if getattr(s, 'sequence', '')]
+    if not sequences or len(sequences) > max_sequences:
+      return result
+    models = hierarchy.models()
+    if len(models) != 1:
+      return result
+    longest = max(len(s.sequence) for s in sequences)
+    all_letters = sum(len(s.sequence) + 1 for s in sequences)
+    counted = {}       # chain ID -> residues counted
+    segments = {}      # chain ID -> segments with a counted residue
+    left_out = set()
+    spans = {}         # chain ID -> the spans of its segments
+    kinds = {}         # chain ID -> "aa", "na" of its counted residues
+    uncounted = {}     # chain ID -> the same of residues not counted
+    selections = {}    # chain ID -> atoms of its counted residues
+    for chain_obj in models[0].chains():
+      cid = chain_obj.id.strip()
+      numbers = []
+      pending = False  # an uncounted residue after a counted one
+      atoms = selections.setdefault(cid, [])
+      for rg in chain_obj.residue_groups():
+        ags = rg.atom_groups()
+        if not ags:
+          continue
+        names = set(ag.resname.strip() for ag in ags)
+        is_counted = [
+          n for n in names if n in _STD_AA or n in _STD_NA]
+        if len(names) > 1 and is_counted:
+          left_out.add(cid)
+        resname = ags[0].resname.strip()
+        if resname not in _STD_AA and resname not in _STD_NA:
+          uncounted.setdefault(cid, set()).update(
+            _polymer_kinds_of_uncounted_residue(rg))
+          if numbers and not _is_water(rg):
+            pending = True
+          continue
+        if pending:
+          # an uncounted residue between counted ones
+          left_out.add(cid)
+        kinds.setdefault(cid, set()).add(
+          "aa" if resname in _STD_AA else "na")
+        if resname == "UNK":
+          left_out.add(cid)
+        number = rg.resseq_as_int()
+        if numbers and number < numbers[-1]:
+          left_out.add(cid)
+        numbers.append(number)
+        atoms.extend(ags[0].atoms().extract_i_seq())
+      if not numbers:
+        continue
+      counted[cid] = counted.get(cid, 0) + len(numbers)
+      segments[cid] = segments.get(cid, 0) + 1
+      # as the alignment pads: one place for each residue, and one for
+      # each residue number passed over
+      span = len(numbers) + sum(
+        max(0, b - a - 1) for a, b in zip(numbers, numbers[1:]))
+      if (span + 1) * (longest + 1) > max_cells_per_alignment:
+        left_out.add(cid)
+      spans.setdefault(cid, []).append(span)
+    keep = [
+      cid for cid in counted
+      if cid not in left_out
+      and len(kinds[cid]) == 1
+      and not kinds[cid].intersection(uncounted.get(cid, ()))]
+    cells = sum(
+      (span + 1) * all_letters for cid in keep for span in spans[cid])
+    if not keep or cells > max_cells_in_all:
+      return result
+    selection = flex.size_t(sorted(
+      i for cid in keep for i in selections[cid]))
+    aligned = sequence_validation.validation(
+      pdb_hierarchy=hierarchy.select(selection),
+      sequences=sequences,
+      log=null_out(),
+      nproc=1,
+    )
+    # chain ID -> the sequences its segments agree with (None for a
+    # segment that agrees with none)
+    matched = {}
+    n_aligned = {}     # chain ID -> residues in the aligned segments
+    n_segments = {}    # chain ID -> aligned segments
+    for chain in aligned.chains:
+      cid = chain.chain_id.strip()
+      agrees = (
+        chain.alignment is not None
+        and chain.sequence_id is not None
+        and not chain.mismatch
+        and not chain.extra
+        and not chain.unknown)
+      text = sequences[chain.sequence_id].sequence if agrees else None
+      # (X, and N in a nucleic acid: a residue of the sequence that
+      # is not known agrees with anything)
+      if text is not None and (
+          "X" in text.upper() or (
+            chain.chain_type == sequence_validation.NUCLEIC_ACID
+            and "N" in text.upper())):
+        text = None
+      matched.setdefault(cid, set()).add(text)
+      # (a gap, in the numbering or in the alignment, has no name)
+      n_aligned[cid] = n_aligned.get(cid, 0) + len(
+        [1 for name in chain.resnames if name and name.strip()])
+      n_segments[cid] = n_segments.get(cid, 0) + 1
+    for cid, found in matched.items():
+      if (len(found) == 1 and None not in found
+          and cid in keep
+          and n_aligned.get(cid) == counted.get(cid)
+          and n_segments.get(cid) == segments.get(cid)):
+        # (the letters: a file of another layout can leave a residue
+        # number in the sequence)
+        result[cid] = len(
+          [c for c in next(iter(found)) if c.isalpha()])
   except Exception:
-    # Non-critical — completeness will be estimated
-    # from residue numbering instead.
-    pass
+    # Non-critical: the caller counts from the residue numbers.
+    logger.debug(
+      "_expected_lengths_from_sequence failed", exc_info=True)
+    return {}
   return result
 
 
