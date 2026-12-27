@@ -5,6 +5,13 @@ Scans key agent modules to extract all functions, then scans all test
 files to determine which functions are exercised by tests. Produces
 a machine-readable findings file.
 
+This is a report, not a pass/fail test.  A boundary function that no
+test file calls gives the status PARTIAL, which is not a failure, and no
+status is one: the file fails only on an error that it does not catch
+while it makes the report.  The rating of a function counts the test
+files in which its name is followed by "(": none is NONE, one is LOW,
+two or more is COVERED.
+
 Run: python tests/tst_phase1_contract_gaps.py
 Produces: findings/phase_1_contract_gaps.yaml
 """
@@ -14,7 +21,6 @@ from __future__ import absolute_import, division, print_function
 import ast
 import os
 import re
-import sys
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(BASE_DIR, 'tests')
@@ -235,7 +241,7 @@ def run_analysis():
     findings = {
         'phase': 1,
         'name': 'contract_gaps',
-        'status': 'PASS',  # Updated below if critical gaps found
+        'status': 'PASS',  # PARTIAL below if critical gaps are found
         'modules': {},
     }
 
@@ -397,21 +403,21 @@ def run_analysis():
     print()
     print("Findings written to: %s" % findings_path)
     print("Phase 1 overall: %s" % findings['status'])
+    print("(a report: gaps in the coverage do not fail this file)")
 
     return findings
 
 
 def run_all_tests():
-    """Entry point for run_all_tests.py integration."""
-    findings = run_analysis()
-    if findings['status'] == 'FAIL':
-        raise AssertionError(
-            "Phase 1 contract gaps FAILED: %d boundary functions "
-            "with no coverage"
-            % findings['summary']['boundary_no_coverage'])
+    """Entry point for run_all_tests.py integration.
+
+    Makes the report.  Gaps in the coverage are not a failure (see the
+    top of this file); an error that run_analysis does not catch is
+    raised.
+    """
+    run_analysis()
 
 
 if __name__ == "__main__":
-    findings = run_analysis()
-    sys.exit(0 if findings['status'] != 'FAIL' else 1)
+    run_analysis()
 
