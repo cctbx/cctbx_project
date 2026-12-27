@@ -1400,6 +1400,131 @@ def test_phenix_program_name_under_the_package_name():
                  done.stderr[-600:])
 
 
+# The method words as they were searched for until 2026-12-27: one
+# search of each pattern over the whole text.  The reference for
+# test_method_words_are_found_as_before.
+_METHOD_WORDS_BEFORE = (
+    ("mr_sad", (
+        r"(?:solve|determine).*(?:with|using|by|via)\s+MR[- ]?SAD",
+        r"(?:use|try)\s+MR[- ]?SAD")),
+    ("predict_and_build", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+predict.?and.?build",
+        r"(?:use|try)\s+predict.?and.?build")),
+    ("molecular_replacement", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+(?:molecular\s+replacement|phaser)",
+        r"(?:use|try)\s+molecular\s+replacement",
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+MR(?![- ]?SAD)\b(?!\S*\.\w)",
+        r"(?:use|try)\s+MR(?![- ]?SAD)\b(?!\S*\.\w)")),
+    ("sad_phasing", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+(?:SAD|Se-?SAD|S-?SAD)",
+        r"(?:use|try)\s+SAD\s+phasing",
+        r"(?:solve|determine).*(?:with|using|by)\s+anomalous")),
+    ("mad_phasing", (
+        r"(?:solve|determine).*(?:with|using|by|via)\s+MAD",
+        r"(?:use|try)\s+MAD\s+phasing")),
+)
+
+
+def _method_before(text):
+    for method, patterns in _METHOD_WORDS_BEFORE:
+        for pattern in patterns:
+            if re.search(pattern, text, re.IGNORECASE):
+                return method
+    return None
+
+
+def _method_texts():
+    """Texts with the method words in every arrangement that the
+    search goes by: the word for solving first or not on its line,
+    several of them, the method on the same line, on the next
+    (after a blank or a line break), or on a line of its own."""
+    import itertools
+    import random
+    texts = [
+        "solve the structure with molecular replacement",
+        "solve with\nphaser", "solve\nwith phaser",
+        "solve this.\nrefine with phaser",
+        "determine determine the symmetry by MR",
+        "do not determine the symmetry, determine it via MAD",
+        "resolve it using SAD", "solve using Se-SAD\n",
+        "solve by MR-SAD", "solve by MR.pdb", "solve by MR model.pdb",
+        "solve with anomalous data", "solve via anomalous data",
+        "refine using phaser\nsolve the structure",
+        "solve with  \n  predict and build", "solve by\tMAD",
+        "solve\r\nwith phaser", "solve with\r\nphaser",
+        "use MR", "try MR-SAD", "use SAD phasing", "try MAD phasing",
+        "use molecular replacement to solve", "", "\n\n", "with phaser",
+        "solve", "solve with", "solve with ", "determine using s-sad",
+        "SOLVE with Phaser", "Determine the structure BY MAD"]
+    words = ["solve", "determine", "with", "using", "by", "via", "use",
+             "try", "mr", "mr-sad", "sad", "se-sad", "mad", "phaser",
+             "molecular", "replacement", "predict", "and", "build",
+             "anomalous", "phasing", "the", "structure", "refine",
+             "do", "not", "model.pdb", "mr.pdb", ".", ","]
+    blanks = [" ", " ", " ", "\n", "  ", "\t", ".\n", " \n ", "\r\n"]
+    for first, second, third in itertools.product(
+            ("solve", "determine", "use", "refine"),
+            ("with", "using", "by", "via", "the"),
+            ("mr", "mr-sad", "sad", "mad", "phaser", "anomalous",
+             "predict and build", "molecular replacement", "sad phasing")):
+        for blank, other in itertools.product(blanks[2:6], repeat=2):
+            texts.append(first + blank + second + other + third)
+    random_ = random.Random(20261227)
+    for i in range(4000):
+        text = ""
+        for k in range(random_.randint(2, 14)):
+            text += random_.choice(words) + random_.choice(blanks)
+        texts.append(text)
+    return texts
+
+
+def test_method_words_are_found_as_before():
+    """The method that a text names (solve with molecular
+    replacement, determine by SAD) is the one that a search of each
+    pattern over the whole text gave, for every text."""
+    from agent.intent_classifier import _detect_method_constraint
+    found = {}
+    for text in _method_texts():
+        method = _detect_method_constraint(text)[0]
+        assert_equal(method, _method_before(text), repr(text))
+        found[method] = found.get(method, 0) + 1
+    # (the texts are of every kind)
+    for method, patterns in _METHOD_WORDS_BEFORE:
+        assert_true(found.get(method, 0) > 20, (method, found))
+    assert_true(found.get(None, 0) > 20, found)
+    print("  PASS: test_method_words_are_found_as_before")
+
+
+def test_method_words_take_time_in_proportion_to_the_text():
+    """A long text on one line with the word for solving many times
+    and no method ("do not determine the symmetry" over and over) is
+    read in a time that grows with its length, not with the square
+    of it (34 s for 90 kB until 2026-12-27)."""
+    import time
+    from agent.intent_classifier import _detect_method_constraint
+
+    def seconds(times):
+        text = "do not determine the symmetry " * times
+        best = None
+        for attempt in range(3):
+            start = time.process_time()
+            assert_equal(_detect_method_constraint(text), (None, None))
+            spent = time.process_time() - start
+            best = spent if best is None else min(best, spent)
+        return best
+    once, twice = seconds(750), seconds(1500)
+    # (twice the text in under three times the time of this process,
+    # which a busy machine does not lengthen; 0.05 s for a clock that
+    # is too coarse for a short time)
+    assert_true(twice < 3 * once + 0.05,
+                "750 times: %.3f s, 1500 times: %.3f s" % (once, twice))
+    print("  PASS: test_method_words_take_time_in_proportion_to_the_text")
+
+
 def run_all_tests():
     run_tests_with_fail_fast()
 
