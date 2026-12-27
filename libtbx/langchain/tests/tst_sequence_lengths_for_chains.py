@@ -323,7 +323,8 @@ def test_residues_that_are_not_counted():
   after = _renamed(_atoms("A", "A", first=22), 0, "SEP", record="HETATM")
   assert_equal(_chains(part + ["TER"] + after, text), known)
   # a water and a ligand numbered next after the chain, and far away
-  for name in ("HOH", "ATP", "GDP"):
+  # (DU is no nucleotide of the class that is counted)
+  for name in ("HOH", "ATP", "GDP", "DU"):
     for number in (21, 9999):
       extra = _renamed(_atoms("A", "A", first=number), 0, name,
         record="HETATM")
@@ -448,6 +449,7 @@ def test_the_layouts_of_a_sequence_file():
     ("lower case", ">one\n%s\n>two\n%s\n" % (FIRST.lower(), SECOND.lower())),
     ("a * after each", "%s*\n%s*\n" % (FIRST, SECOND)),
     ("names with a ;", ">one;x\n%s\n>sp|P1;y\n%s\n" % (FIRST, SECOND)),
+    ("a space after the >", "> one\n%s\n>\ttwo\n%s\n" % (FIRST, SECOND)),
     ("a name in another encoding",
       (u">prot\u00e9ine\n%s\n>two\n%s\n" % (FIRST, SECOND)).encode(
         "latin-1")),
@@ -486,6 +488,8 @@ def test_the_layouts_of_a_sequence_file():
       ("PIR of a DNA", ">one\n%s\n>two\n%s\n>DL;d\ntitle\nGATTACA*\n" % (
         FIRST, SECOND)),
       ("lower case", ">p1;one\ntitle\n%s*\n>two\n%s\n" % (FIRST, SECOND)),
+      ("a space after the >",
+        "> P1;one\ntitle\n%s*\n>\tP1;two\ntitle\n%s*\n" % (FIRST, SECOND)),
       ("names like those of PIR", ">A1;one\n%s\n>B2;two\n%s\n" % (
         FIRST, SECOND)),
       ("one such name, last", ">one\n%s\n>two\n%s\n>P1;native\n%s\n" % (
@@ -553,6 +557,28 @@ def test_a_protein_and_a_nucleic_acid():
   lines = _atoms(FIRST[3:20], "A", first=4) + ["TER"] + part
   assert_equal(_chains(lines, protein + ">r\n%s\n" % rna), {
     "A": (17, 33, round(17 / 33., 3)), "R": (17, 17, 1.0)})
+  print("  PASSED")
+
+
+def test_the_residues_counted_are_those_that_cctbx_names():
+  """The residues counted are the amino acids of
+  iotbx.pdb.amino_acid_codes and the nucleotides of the class
+  common_rna_dna of iotbx.pdb: ADE is one, DU is none."""
+  print("Test: the_residues_counted_are_those_that_cctbx_names")
+  for name, counted in (("ALA", True), ("MSE", True), ("UNK", True),
+      ("SEC", True), ("PYL", True), ("SEP", False), ("DAL", False),
+      ("HOH", False), ("DA", False), ("ATP", False)):
+    assert_equal(vi._is_amino_acid(name), counted, name)
+  for name, counted in (("DA", True), ("DT", True), ("A", True),
+      ("U", True), ("ADE", True), ("URI", True), ("DU", False),
+      ("PSU", False), ("GDP", False), ("ALA", False), ("HOH", False)):
+    assert_equal(vi._is_nucleotide(name), counted, name)
+  # a DNA chain of five, the last one named ADE and named DU
+  dna = [line[:17] + " D" + line[19:]
+    for line in _nucleotides("GATCA", "D")]
+  for name, want in (("ADE", (5, 5, 1.0)), (" DU", (4, 4, 1.0))):
+    lines = dna[:-3] + [line[:17] + name + line[20:] for line in dna[-3:]]
+    assert_equal(_chains(lines, ">p\n%s\n" % FIRST), {"D": want}, name)
   print("  PASSED")
 
 

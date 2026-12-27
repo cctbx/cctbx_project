@@ -280,7 +280,7 @@ def _contents_and_ligand_conformers(hierarchy):
               and resname not in n_ligand):
           if resname not in ion_names:
             ion_names.append(resname)
-        elif resname in _STD_AA or resname in _STD_NA:
+        elif _is_amino_acid(resname) or _is_nucleotide(resname):
           is_residue = True
         elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
@@ -430,7 +430,9 @@ def _chain_completeness(model, sequence_path=None):
   Walks the model hierarchy to report built residues,
   gaps in numbering, average B-factor, and disordered
   fraction per chain. If a sequence file is provided,
-  compares against expected residue counts.
+  the expected count of a protein chain found in it is
+  the length of its sequence; that of every other chain
+  comes from its residue numbers.
 
   "Disordered fraction" = fraction of residues with
   average B-factor > 2x the chain average, OR with
@@ -442,8 +444,9 @@ def _chain_completeness(model, sequence_path=None):
 
   Args:
     model: cctbx model object.
-    sequence_path: str or None. Path to FASTA/PIR
-      sequence file for expected residue counts.
+    sequence_path: str or None. Path to a sequence
+      file (FASTA or plain sequence; a PIR file is not
+      used: see _expected_lengths_from_sequence).
 
   Returns:
     list of {chain_id, residues_built,
@@ -465,18 +468,32 @@ def _chain_completeness(model, sequence_path=None):
     return []
 
 
-# Standard residue names (protein + nucleic acid): the residues that
-# the chain completeness counts
-_STD_AA = frozenset([
-  "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-  "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-  "MET", "PHE", "PRO", "SER", "THR", "TRP",
-  "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
-])
-_STD_NA = frozenset([
-  "DA", "DT", "DG", "DC", "DU",
-  "A", "T", "G", "C", "U",
-])
+def _is_amino_acid(resname):
+  """True for a residue name that iotbx.pdb.amino_acid_codes has a
+  one-letter code for: the amino acids that the model contents and
+  the chain completeness count as residues."""
+  try:
+    from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
+  except ImportError:
+    return False
+  return resname in one_letter_given_three_letter
+
+
+def _residue_class(resname):
+  """The class of a residue name, as
+  iotbx.pdb.common_residue_names_get_class gives it."""
+  try:
+    from iotbx.pdb import common_residue_names_get_class
+  except ImportError:
+    return None
+  return common_residue_names_get_class(resname)
+
+
+def _is_nucleotide(resname):
+  """True for a residue name of the class common_rna_dna: the
+  nucleotides that the model contents and the chain completeness
+  count as residues."""
+  return _residue_class(resname) == "common_rna_dna"
 
 
 def _chain_completeness_inner(model, sequence_path):
@@ -521,8 +538,7 @@ def _chain_completeness_inner(model, sequence_path):
         continue
       ag = ags[0]
       resname = ag.resname.strip()
-      if resname not in _STD_AA and \
-          resname not in _STD_NA:
+      if not (_is_amino_acid(resname) or _is_nucleotide(resname)):
         continue
 
       res_idx = n_residues
@@ -645,8 +661,8 @@ def _sequences_of_file(sequence_path):
 
   Not used: a file with anything but letters in a line of sequence,
   and a file with a name in the form of a PIR name (> and two
-  characters, then ;), where the next line may be a title or the
-  sequence."""
+  characters, then ;, with or without spaces after the >), where the
+  next line may be a title or the sequence."""
   import io
   import re
   sequences = []
@@ -655,7 +671,7 @@ def _sequences_of_file(sequence_path):
     for line in f:
       line = line.strip().lstrip(u"\ufeff")
       if line.startswith(">") or not line:
-        if line[3:4] == ";":
+        if line[1:].lstrip()[2:3] == ";":
           return None
         if letters:
           sequences.append("".join(letters))
@@ -687,8 +703,8 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
 
   Each protein chain of the model is matched to a sequence of the file
   by its residues, not by the name of the sequence: a name is rarely a
-  chain ID.  The amino acids of iotbx.pdb.amino_acid_codes (those that
-  the chain completeness counts) are written as its one-letter codes,
+  chain ID.  The amino acids that the chain completeness counts
+  (_is_amino_acid) are written as their one-letter codes,
   all segments of a chain ID one after the other in the order of the
   file, with one place of any residue
   for each residue number passed over (a number with no residue, or
@@ -702,8 +718,8 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
 
   A chain ID is left out (the caller then counts it from its residue
   numbers) when:
-    - it has a nucleotide: a DNA or RNA chain is not matched (a few
-      nucleotides are found by chance in a long RNA);
+    - it has a nucleotide (_is_nucleotide): a DNA or RNA chain is not
+      matched (a few nucleotides are found by chance in a long RNA);
     - it has fewer than min_residues counted residues (one or two
       residues are found in nearly any sequence);
     - its residue numbers go down (two copies under one chain ID);
@@ -722,7 +738,6 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
   result = {}
   try:
     import re
-    from iotbx.pdb import common_residue_names_get_class
     from iotbx.pdb.amino_acid_codes import (
       one_letter_given_three_letter, validate_sequence)
     texts = set(_sequences_of_file(sequence_path) or ())
@@ -739,9 +754,9 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         if not ags:
           continue
         resname = ags[0].resname.strip()
-        if common_residue_names_get_class(resname) == "common_rna_dna":
+        if _is_nucleotide(resname):
           left_out.add(cid)
-        if resname not in one_letter_given_three_letter:
+        if not _is_amino_acid(resname):
           continue
         number = rg.resseq_as_int()
         passed_over = 0
@@ -865,16 +880,9 @@ def _validate_data_model_inner(model, data_path,
 
   # Collect protein CCs for Z-score computation
   protein_ccs = []
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE",
-  ])
-
   for r in rsc_result:
     resname = r.residue.resname.strip()
-    if resname in _STD_AA:
+    if _residue_class(resname) == "common_amino_acid":
       cc = getattr(r, 'cc', None)
       if cc is not None:
         protein_ccs.append(float(cc))
