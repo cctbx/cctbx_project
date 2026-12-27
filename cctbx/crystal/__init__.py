@@ -1436,65 +1436,6 @@ class _():
         for rt_mx_ji in sym_ops:
           yield sym_pair(i_seq=i_seq, j_seq=j_seq, rt_mx_ji=rt_mx_ji)
 
-  def tidy(self, site_symmetry_table):
-    result = pair_sym_table(size=self.size())
-    for i_seq,pair_sym_dict in enumerate(self):
-      for j_seq,sym_ops in pair_sym_dict.items():
-        sepi_objs = []
-        for rt_mx_ji in sym_ops:
-          if (i_seq <= j_seq):
-            i, j = i_seq, j_seq
-          else:
-            i, j, rt_mx_ji = j_seq, i_seq, rt_mx_ji.inverse()
-          for sepi_obj in sepi_objs:
-            if (sepi_obj.is_equivalent(rt_mx_ji=rt_mx_ji)):
-              break
-          else:
-            sepi_obj = site_symmetry_table \
-              .symmetry_equivalent_pair_interactions(
-                i_seq=i, j_seq=j, rt_mx_ji=rt_mx_ji)
-            sepi_objs.append(sepi_obj)
-        ri = result[i]
-        ri[j] = pair_sym_ops()
-        rij = ri[j]
-        for rt_mx_ji in sorted([sepi_obj.get()[0] for sepi_obj in sepi_objs]):
-          rij.append(rt_mx_ji)
-    return result
-
-  def full_connectivity(self, site_symmetry_table=None):
-    result = pair_sym_table(size=self.size())
-    for i_seq,pair_sym_dict in enumerate(self):
-      ri = result[i_seq]
-      for j_seq,sym_ops in pair_sym_dict.items():
-        rij = ri.get(j_seq)
-        if (rij is None):
-          ri[j_seq] = pair_sym_ops()
-          rij = ri[j_seq]
-        rj = result[j_seq]
-        rji = rj.get(i_seq)
-        if (rji is None):
-          rj[i_seq] = pair_sym_ops()
-          rji = rj[i_seq]
-        for rt_mx_ji in sym_ops:
-          if (site_symmetry_table is None):
-            rij.append(rt_mx_ji)
-            if (i_seq != j_seq):
-              rji.append(rt_mx_ji.inverse())
-          else:
-            sepi = site_symmetry_table.symmetry_equivalent_pair_interactions
-            for s in sepi(
-                       i_seq=i_seq,
-                       j_seq=j_seq,
-                       rt_mx_ji=rt_mx_ji).get():
-              rij.append(s)
-            if (i_seq != j_seq):
-              for s in sepi(
-                         i_seq=j_seq,
-                         j_seq=i_seq,
-                         rt_mx_ji=rt_mx_ji.inverse()).get():
-                rji.append(s)
-    return result
-
   def show(self, f=None,
         site_labels=None,
         site_symmetry_table=None,

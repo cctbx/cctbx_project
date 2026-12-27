@@ -3,6 +3,8 @@ for crystallography, symmetry for cryo-EM)
 """
 from __future__ import absolute_import, division, print_function
 from iotbx.pdb.atom_selection import selection_string_from_selection
+from iotbx.pdb.atom_selection import \
+  selection_string_from_selection_can_fail
 from scitbx.array_family import flex
 from mmtbx.ncs import ncs_search
 from libtbx.utils import Sorry, null_out
@@ -107,6 +109,7 @@ class input(object):
           ncs_phil_groups = None,
           params = None,
           log=None,
+          update_str_selections=True,
           ):
     """
     TODO:
@@ -129,6 +132,14 @@ class input(object):
       chain_similarity_threshold (float): min similarity between matching chains
       residue_match_radius (float): max allow distance difference between pairs of matching
         atoms of two residues
+      update_str_selections (bool): if False, selection strings are not
+        made for groups that come out of the search without them (the
+        shortcut for identical chains sets its own), unless making them
+        can fail (selection_string_from_selection_can_fail): then they
+        are made, so that the error is not lost. For callers that use
+        iselections only: making the strings is slow for large models.
+        Groups without strings have None in their place:
+        print_ncs_phil_param() fails and show(format='phil') prints None.
     """
 
     self.number_of_ncs_groups = 0 # consider removing/replacing with function
@@ -202,7 +213,8 @@ class input(object):
       # print "Last chance, building from hierarchy"
       self.build_ncs_obj_from_pdb_asu(
           pdb_h=self.truncated_hierarchy,
-          asc=self.truncated_h_asc)
+          asc=self.truncated_h_asc,
+          update_str_selections=update_str_selections)
 
     # error handling
     if self.ncs_restraints_group_list.get_n_groups() == 0:
@@ -475,7 +487,7 @@ class input(object):
     self.finalize_nrgl()
     return validated_ncs_groups
 
-  def finalize_nrgl(self):
+  def finalize_nrgl(self, update_str_selections=True):
     self.ncs_restraints_group_list = self.ncs_restraints_group_list.\
         filter_out_small_groups(min_n_atoms=self.params.minimum_number_of_atoms_in_copy)
     self.number_of_ncs_groups = self.ncs_restraints_group_list.get_n_groups()
@@ -486,14 +498,28 @@ class input(object):
     # phenix_regression/refinement/tst_194.py
     # that fail otherwise. It was ok for couple of years, so not rushing to fix.
     #
-    self.ncs_restraints_group_list.update_str_selections_if_needed(
-        hierarchy=self.truncated_hierarchy,
-        asc=self.truncated_h_asc,
-        chains_info=self.chains_info)
+    if not update_str_selections:
+      # Not asked for, but made all the same if making them can fail:
+      # an error is not to be lost.
+      selections = []
+      for gr in self.ncs_restraints_group_list:
+        if gr.master_str_selection is None:
+          selections.append(gr.master_iselection)
+          for c in gr.copies:
+            if c.str_selection is None:
+              selections.append(c.iselection)
+      # no selections: every group has its strings, nothing to look at
+      update_str_selections = len(selections) > 0 and \
+        selection_string_from_selection_can_fail(
+          selections=selections, chains_info=self.chains_info)
+    if update_str_selections:
+      self.ncs_restraints_group_list.update_str_selections_if_needed(
+          hierarchy=self.truncated_hierarchy,
+          asc=self.truncated_h_asc,
+          chains_info=self.chains_info)
     self.ncs_restraints_group_list.update_i_seqs(self.old_i_seqs)
 
-
-  def build_ncs_obj_from_pdb_asu(self,pdb_h, asc):
+  def build_ncs_obj_from_pdb_asu(self,pdb_h, asc, update_str_selections=True):
     """
     Build transforms objects and NCS <-> ASU mapping from a complete ASU
     Note that the MTRIX record are ignored, they are produced in the
@@ -501,6 +527,7 @@ class input(object):
 
     Args::
       pdb_h : pdb_hierarchy
+      update_str_selections (bool): see __init__
     """
     if len(pdb_h.models()) > 1:
       raise Sorry('Multi-model PDB (with MODEL-ENDMDL) is not supported.')
@@ -528,7 +555,7 @@ class input(object):
           chain_max_rmsd=self.params.chain_max_rmsd,
           log=self.log,
           residue_match_radius=self.params.residue_match_radius)
-      self.finalize_nrgl()
+      self.finalize_nrgl(update_str_selections=update_str_selections)
 
   def get_ncs_restraints_group_list(self):
     return self.ncs_restraints_group_list

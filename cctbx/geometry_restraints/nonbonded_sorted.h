@@ -178,6 +178,56 @@ namespace cctbx { namespace geometry_restraints {
       double max_vdw_distance;
   };
 
+  //! Flags for pairs of sorted_asu_proxies that a caller can skip.
+  /*! One flag per proxy, simple proxies first, then asu proxies (the order
+      of nonbonded_deltas()). True if i_seq and j_seq of the pair are in
+      bond_asu_table with j_sym 0 or 1 (whatever the j_sym of the proxy),
+      if excluded_atoms is true for one of them, or, for a simple proxy
+      only, if groups has the same value for both. The bond test is the one
+      mmtbx automatic linking (process_nonbonded_for_links) makes, so that
+      it can leave out the pairs its loop rejects; it does not test whether
+      the proxy's own pair is bonded. excluded_atoms and groups have one
+      entry per site of bond_asu_table, and every i_seq and j_seq is below
+      that size (RuntimeError otherwise).
+   */
+  inline
+  af::shared<bool>
+  nonbonded_pairs_excluded(
+    nonbonded_sorted_asu_proxies_base const& sorted_asu_proxies,
+    crystal::pair_asu_table<> const& bond_asu_table,
+    af::const_ref<bool> const& excluded_atoms,
+    af::const_ref<std::size_t> const& groups)
+  {
+    std::size_t n_atoms = bond_asu_table.table().size();
+    CCTBX_ASSERT(excluded_atoms.size() == n_atoms);
+    CCTBX_ASSERT(groups.size() == n_atoms);
+    af::const_ref<nonbonded_simple_proxy>
+      simple = sorted_asu_proxies.simple.const_ref();
+    af::const_ref<nonbonded_asu_proxy>
+      asu = sorted_asu_proxies.asu.const_ref();
+    af::shared<bool> result((af::reserve(simple.size() + asu.size())));
+    for(std::size_t i=0;i<simple.size();i++) {
+      unsigned i_seq = simple[i].i_seqs[0];
+      unsigned j_seq = simple[i].i_seqs[1];
+      CCTBX_ASSERT(i_seq < n_atoms && j_seq < n_atoms);
+      result.push_back(
+           bond_asu_table.contains(i_seq, j_seq, 0)
+        || bond_asu_table.contains(i_seq, j_seq, 1)
+        || excluded_atoms[i_seq] || excluded_atoms[j_seq]
+        || groups[i_seq] == groups[j_seq]);
+    }
+    for(std::size_t i=0;i<asu.size();i++) {
+      unsigned i_seq = asu[i].i_seq;
+      unsigned j_seq = asu[i].j_seq;
+      CCTBX_ASSERT(i_seq < n_atoms && j_seq < n_atoms);
+      result.push_back(
+           bond_asu_table.contains(i_seq, j_seq, 0)
+        || bond_asu_table.contains(i_seq, j_seq, 1)
+        || excluded_atoms[i_seq] || excluded_atoms[j_seq]);
+    }
+    return result;
+  }
+
 }} // namespace cctbx::geometry_restraints
 
 #endif // CCTBX_GEOMETRY_RESTRAINTS_NONBONDED_SORTED_H

@@ -90,6 +90,29 @@ def systematic_chain_ids():
   xy(d, a)
   return result
 
+def water_residue_names(include_md=False):
+  """
+  The residue names of water.
+
+  Parameters
+  ----------
+  include_md : bool, optional
+    Whether to add some names that molecular dynamics programs write: TIP,
+    TIP3 and SOL. They are not in common_residue_names_water, and
+    common_residue_names_get_class does not take them for water.
+
+  Returns
+  -------
+  frozenset of str
+    In the Chemical Component Dictionary SOL is also L-sorbose, and OD2 an
+    inhibitor: where those can occur, check the atoms too (a water has no
+    carbon).
+  """
+  names = frozenset(common_residue_names_water)
+  if include_md:
+    names |= {"TIP", "TIP3", "SOL"}
+  return names
+
 cns_dna_rna_residue_names = {
   "ADE": "A",
   "CYT": "C",

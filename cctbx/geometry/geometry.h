@@ -328,6 +328,7 @@ namespace cctbx { namespace geometry {
     init_angle_model()
     {
       have_angle_model = false;
+      angle_model = 0;
       d_01_abs = 0;
       d_21_abs = 0;
       d_01.fill(0);

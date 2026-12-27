@@ -141,7 +141,6 @@ namespace iotbx { namespace pdb { namespace common_residue_names {
     "H2O",
     "OH2",
     "DOD",
-    "OD2",
     "WAT",
     0
   };
@@ -387,6 +386,10 @@ namespace iotbx { namespace pdb { namespace common_residue_names {
   {
     static std::set<std::string> result;
     initialize_set(result, modified_amino_acid);
+    // standard, so not in the generated list, but without the atom name and
+    // rotamer tables that code expects of a common_amino_acid
+    result.insert("SEC");
+    result.insert("PYL");
     return result;
   }
 

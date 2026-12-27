@@ -443,6 +443,39 @@ def exercise_has_all_hydrogens_kept():
   assert not m.has_all_hydrogens(), m.missing_atoms_by_residue(
     include_hydrogens=True)
 
+def exercise_sg_bonded():
+  """
+  sg_bonded of CYS 2 (no HG) with the O of CYS 14 displaced from the SG
+  along x only: True at 2.49 A on the low or the high side, False at
+  2.51 A. sg_is_bonded searches the atoms sorted by x; an atom with x NaN
+  must not make it miss the O, and an O inside the x window but farther
+  than 2.5 A must not count.
+  """
+  def sg_bonded(o_xyz, nan_x_of=None):
+    # CYS 14 moved away, its O put next to the SG of CYS 2, which is put at
+    # (16, 9.25, 20.25); nan_x_of: (resseq, name) of an atom whose x is NaN
+    m = get_model(cys_his_cys_h)
+    for a in m.get_hierarchy().atoms():
+      resseq = a.parent().parent().resseq.strip()
+      if resseq == "14":
+        a.set_xyz([a.xyz[0]+10, a.xyz[1], a.xyz[2]])
+        if a.name == " O  ": a.set_xyz(o_xyz)
+      if resseq == "2" and a.name == " SG ":
+        a.set_xyz((16, 9.25, 20.25))
+      if (resseq, a.name.strip()) == nan_x_of:
+        a.set_xyz((float("nan"), a.xyz[1], a.xyz[2]))
+    for r in m._get_missing_atoms_records():
+      if r.key == " CYS A   2 ": return r.sg_bonded
+  assert sg_bonded((18.49, 9.25, 20.25))
+  assert sg_bonded((13.51, 9.25, 20.25))
+  assert not sg_bonded((18.51, 9.25, 20.25))
+  assert not sg_bonded((13.49, 9.25, 20.25))
+  # the C of CYS 14 with x NaN: without the NaN filter, the order the sort
+  # gives with this NaN (macOS, libc++) makes the search miss the O
+  assert sg_bonded((18.49, 9.25, 20.25), nan_x_of=("14", "C"))
+  # 1.5 A away in x, 2.1 A in y: 2.58 A
+  assert not sg_bonded((17.5, 11.35, 20.25))
+
 def exercise_current_hierarchy_used():
   m = get_model(tripeptide)
   m.process(make_restraints=True)
@@ -661,6 +694,7 @@ def run():
   exercise_hydrogens()
   exercise_has_all_hydrogens()
   exercise_has_all_hydrogens_kept()
+  exercise_sg_bonded()
   exercise_current_hierarchy_used()
   exercise_get_missing_atoms_not_stale()
   exercise_cache()

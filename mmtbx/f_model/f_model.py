@@ -621,6 +621,14 @@ class manager(manager_mixin, metaclass=libtbx.utils.Tracker):
     return result
 
   def remove_outliers(self, log = None, use_model=True):
+    """
+    Remove outlier reflections (see outlier_selection).
+
+    Returns
+    -------
+    int
+        The number of reflections removed.
+    """
     if(log is not None):
       print("Distribution of F-obs values:", file=log)
       show_histogram(data = self.f_obs().data(), n_slots = 10, log = log)
@@ -654,6 +662,7 @@ class manager(manager_mixin, metaclass=libtbx.utils.Tracker):
       if(log is not None):
         print("\nDistribution of active F-obs values after outliers rejection:", file=log)
         show_histogram(data=new.arrays.f_obs.data(),n_slots=10,log=log)
+    return o_sel.count(False)
 
   def wilson_b(self, force_update = False):
     if(self.xray_structure is not None and (self._wilson_b is None or

@@ -10,6 +10,7 @@ when that is absent (it is then removed); output of an earlier run is
 removed first. Function names given on the command line run only those
 functions.
 """
+import contextlib
 import math
 import os
 import random
@@ -812,11 +813,28 @@ def tst_fraction_complete_removed():
           crystal_symmetry = mm.crystal_symmetry())
         assert not hasattr(si, "fraction_complete"), args
 
+@contextlib.contextmanager
+def phenix_not_importable():
+  """Inside the block phenix (iterated_solvent_fraction) cannot be imported;
+  afterwards the phenix modules that were loaded are back."""
+  saved = dict((k, v) for k, v in sys.modules.items()
+    if k == "phenix" or k.startswith("phenix."))
+  for k in saved:
+    del sys.modules[k]
+  sys.modules["phenix"] = None
+  try:
+    yield
+  finally:
+    sys.modules.pop("phenix", None)
+    sys.modules.update(saved)
+
 def tst_box_solvent_fraction_without_phenix():
   """Without phenix, the solvent fraction of a box that local sharpening
   cuts out (select_box_map_data; the box keeps its position in the map as
   its origin) comes from the low-resolution mask of the box, as it does for
-  the same box with its origin at (0, 0, 0)."""
+  the same box with its origin at (0, 0, 0). Called on that box directly,
+  get_iterated_solvent_fraction gives the same fraction and a mask with the
+  origin of the box."""
   from libtbx.utils import null_out
   from iotbx.map_model_manager import map_model_manager
   import cctbx.maptbx.segment_and_split_map as ssm
@@ -832,20 +850,16 @@ def tst_box_solvent_fraction_without_phenix():
   si.box_size = [20, 20, 20]
   si.box_center = (20., 20., 20.)
   si.box_in_auto_sharpen = True
-  # phenix (iterated_solvent_fraction) cannot be imported here
-  saved = dict((k, v) for k, v in sys.modules.items()
-    if k == "phenix" or k.startswith("phenix."))
-  for k in saved:
-    del sys.modules[k]
-  sys.modules["phenix"] = None
-  try:
+  with phenix_not_importable():
     result = ssm.select_box_map_data(si = si, map_data = mm.map_data(),
       out = null_out())
-  finally:
-    del sys.modules["phenix"]
-    sys.modules.update(saved)
-  box_map, box_crystal_symmetry, box_info = result[1], result[4], result[5]
-  assert box_info is not None, "no box"
+    box_map, box_crystal_symmetry, box_info = result[1], result[4], result[5]
+    assert box_info is not None, "no box"
+    mask, fraction = ssm.get_iterated_solvent_fraction(map = box_map,
+      crystal_symmetry = box_crystal_symmetry,
+      fraction_of_max_mask_threshold = si.fraction_of_max_mask_threshold,
+      mask_resolution = si.resolution,
+      return_mask_and_solvent_fraction = True, out = null_out())
   assert box_map.origin() != (0, 0, 0), \
     "box origin %s: not a box away from the origin" % str(box_map.origin())
   expected = ssm.get_solvent_fraction_from_low_res_mask(
@@ -856,6 +870,246 @@ def tst_box_solvent_fraction_without_phenix():
   assert box_info.solvent_fraction == expected, \
     "box solvent fraction %s, expected %s" % (box_info.solvent_fraction,
     expected)
+  assert fraction == expected, \
+    "solvent fraction %s, expected %s" % (fraction, expected)
+  assert mask.origin() == box_map.origin() and \
+    mask.all() == box_map.all(), "mask origin %s size %s, box %s %s" % (
+    str(mask.origin()), str(mask.all()), str(box_map.origin()),
+    str(box_map.all()))
+
+def tst_run_without_phenix_soft_mask():
+  """Without phenix no soft mask is obtained (it comes from
+  iterated_solvent_fraction); segment_and_split_map with soft_mask = True
+  and density_select = True (the defaults) says so in the log and goes on
+  without masking the map."""
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.segment_and_split_map import run
+  map_file = PREFIX + "no_phenix_soft_mask.ccp4"
+  out_dir = PREFIX + "no_phenix_soft_mask_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  mmm = map_model_manager()
+  mmm.generate_map(d_min = 3)
+  mmm.map_manager().write_map(map_file)
+  log = StringIO()
+  with phenix_not_importable():
+    result = run(["map_file = %s" % map_file,
+      "resolution = 3", "solvent_content = 0.5", "auto_sharpen = False",
+      "soft_mask = True", "output_directory = %s" % out_dir], out = log)
+  ncs_group_obj, tracking_data = result[0], result[2]
+  text = log.getvalue()
+  assert "Unable to get mask...skipping" in text, \
+    "no line on the missing mask in the log:\n" + text[-500:]
+  assert "Solvent fraction from soft mask procedure" not in text, \
+    "a soft-mask solvent fraction in the log:\n" + text[-500:]
+  assert ncs_group_obj is not None and tracking_data is not None, \
+    (ncs_group_obj, tracking_data)
+  info_file = os.path.join(out_dir, "segment_and_split_map_info.pkl")
+  assert os.path.isfile(info_file), "no %s" % info_file
+
+HALF_MAP_SCALES = (2., 4.) # exact in the single precision of map files
+
+def write_map_and_half_maps(tag, map_origin = None, half_map_origin = None):
+  """Write a generated map and two half maps that are HALF_MAP_SCALES times
+  that map, with the origins given. Return the arguments for
+  segment_and_split_map without sharpening, the output directory and the
+  grid of the map."""
+  from iotbx.map_model_manager import map_model_manager
+  map_file = PREFIX + tag + ".ccp4"
+  half_map_files = [PREFIX + tag + "_%d.ccp4" % i for i in (1, 2)]
+  out_dir = PREFIX + tag + "_out"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  for file_names, origin in (([map_file], map_origin),
+      (half_map_files, half_map_origin)):
+    mmm = map_model_manager()
+    mmm.generate_map(d_min = 3, box_cushion = 15,
+      origin_shift_grid_units = origin)
+    mm = mmm.map_manager()
+    for file_name, scale in zip(file_names, HALF_MAP_SCALES):
+      if file_name == map_file:
+        scale = 1.
+      mm.customized_copy(map_data = scale * mm.map_data()).write_map(
+        file_name)
+  args = ["map_file = %s" % map_file,
+    "half_map_file = %s" % half_map_files[0],
+    "half_map_file = %s" % half_map_files[1], "resolution = 3",
+    "solvent_content = 0.5", "auto_sharpen = False",
+    "output_directory = %s" % out_dir]
+  return args, out_dir, mm.map_data().all()
+
+def write_helical_ncs_file(tag):
+  """Write a file with helical symmetry along z (7 operators, 60 degrees
+  and 3 A apart) and return its name."""
+  import math
+  from scitbx import matrix
+  from mmtbx.ncs.ncs import ncs
+  file_name = PREFIX + tag + ".ncs_spec"
+  center = matrix.col((20., 20., 20.))
+  rotations, translations = [], []
+  for i in range(-3, 4):
+    c, s = math.cos(i * math.pi / 3), math.sin(i * math.pi / 3)
+    rotation = matrix.sqr((c, -s, 0, s, c, 0, 0, 0, 1))
+    rotations.append(rotation)
+    translations.append(center - rotation * center + matrix.col((0, 0, 3 * i)))
+  ncs_object = ncs()
+  ncs_object.import_ncs_group(ncs_rota_matr = rotations,
+    trans_orth = translations, chain_residue_id = [[None] * 7, [None] * 7])
+  assert ncs_object.is_helical_along_z()
+  ncs_object.format_all_for_group_specification(file_name = file_name)
+  return file_name
+
+def boxed_map_and_half_maps(out_dir):
+  """The boxed map and the two cut-out half maps that a run wrote, which
+  have the same cell."""
+  import iotbx.mrcfile
+  readers = [iotbx.mrcfile.map_reader(file_name = os.path.join(out_dir,
+    file_name)) for file_name in ("density_select.ccp4",
+    "cutout_half_map_1.ccp4", "cutout_half_map_2.ccp4")]
+  cells = [reader.unit_cell().parameters() for reader in readers]
+  assert cells[0] == cells[1] == cells[2], cells
+  return [reader.data.as_double() for reader in readers]
+
+def assert_half_maps_are_scaled_boxed_map(out_dir):
+  from cctbx.array_family import flex
+  boxed, half_map_1, half_map_2 = boxed_map_and_half_maps(out_dir)
+  for half_map, scale in zip((half_map_1, half_map_2), HALF_MAP_SCALES):
+    assert half_map.all() == boxed.all(), (half_map.all(), boxed.all())
+    difference = flex.max(flex.abs(
+      half_map.as_1d() - scale * boxed.as_1d()))
+    assert difference == 0, \
+      "a half map differs from %s times the boxed map by %s" % (
+      scale, difference)
+  return boxed
+
+def tst_half_maps_boxed_like_map():
+  """segment_and_split_map cuts its half maps out with the box of the map
+  and in the same way. Half maps that are 2 and 4 times the map give
+  cut-out half maps that are 2 and 4 times the boxed map: for the box that
+  density_select finds, for bounds that reach outside the map, where a
+  map boxed without wrapping is zero, and for a map that is boxed a second
+  time (helical symmetry with a restricted range of z). With sharpening
+  (the default) the
+  half maps get the grid of the boxed map. With write_files = False no
+  file is written. Without a soft mask, get_params returns the half maps
+  that were written."""
+  from cctbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import run, get_params
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_box")
+  lower_bounds, upper_bounds = (-5, -5, -5), (20, 25, 20)
+  bounds_all = tuple([1 + u - l for l, u in zip(lower_bounds, upper_bounds)])
+  for bounds_args in ([], ["lower_bounds = %d,%d,%d" % lower_bounds,
+      "upper_bounds = %d,%d,%d" % upper_bounds],
+      ["ncs_file = %s" % write_helical_ncs_file("half_maps_box"),
+      "select_au_box = False",
+      "restrict_z_distance_for_helical_symmetry = 4"]):
+    shutil.rmtree(out_dir, ignore_errors = True)
+    log = StringIO()
+    run(args + bounds_args, out = log)
+    assert "NOTE: half map" not in log.getvalue(), log.getvalue()[-500:]
+    boxed = assert_half_maps_are_scaled_boxed_map(out_dir)
+    if bounds_args and bounds_args[0].startswith("lower_bounds"):
+      assert boxed.all() == bounds_all, (boxed.all(), bounds_all)
+      assert boxed.as_1d().count(0.) > 0, "no point of the box outside the map"
+    elif bounds_args: # the density_select box, boxed again along z
+      assert boxed.all()[:2] == density_select_all[:2] and \
+        boxed.all()[2] < density_select_all[2], (
+        boxed.all(), density_select_all)
+    else: # a box smaller than the map
+      density_select_all = boxed.all()
+      assert boxed.size() < map_all[0] * map_all[1] * map_all[2], (
+        boxed.all(), map_all)
+  # without a soft mask the run goes on with the half maps written
+  shutil.rmtree(out_dir, ignore_errors = True)
+  returned = get_params(args + ["soft_mask = False"], out = StringIO())[2]
+  written = boxed_map_and_half_maps(out_dir)[1:]
+  assert len(returned) == len(written), len(returned)
+  for half_map, written_half_map in zip(returned, written):
+    assert half_map.all() == written_half_map.all(), half_map.all()
+    assert flex.max(flex.abs(
+      half_map.as_1d() - written_half_map.as_1d())) == 0
+  shutil.rmtree(out_dir, ignore_errors = True)
+  run([arg for arg in args if arg != "auto_sharpen = False"] + [
+    "residual_target = kurtosis", "sharpening_target = kurtosis"],
+    out = StringIO()) # the defaults need phenix (adjusted_sa with a box)
+  boxed, half_map_1, half_map_2 = boxed_map_and_half_maps(out_dir)
+  assert half_map_1.all() == half_map_2.all() == boxed.all(), (
+    half_map_1.all(), half_map_2.all(), boxed.all())
+  shutil.rmtree(out_dir, ignore_errors = True)
+  result = run(args + ["write_files = False"], out = StringIO())
+  assert result[0] is not None and result[2] is not None, result
+  assert not os.path.exists(out_dir), "files written: %s" % out_dir
+
+def tst_half_maps_other_origin_or_grid():
+  """Where segment_and_split_map boxes its half maps: a map and half maps
+  with the same origin, not (0, 0, 0), are cut alike and the log has no
+  NOTE. Half maps with another origin than the map are cut out counting
+  from their own first grid point, with a NOTE in the log. A half map with
+  another number of grid points than the map is a Sorry."""
+  from libtbx.utils import Sorry
+  from iotbx.map_model_manager import map_model_manager
+  from cctbx.maptbx.segment_and_split_map import run
+  origin = (5, 7, 9)
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_origin",
+    map_origin = origin, half_map_origin = origin)
+  log = StringIO()
+  run(args, out = log)
+  assert "NOTE: half map" not in log.getvalue(), log.getvalue()[-500:]
+  assert_half_maps_are_scaled_boxed_map(out_dir)
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_origins",
+    map_origin = origin)
+  log = StringIO()
+  run(args, out = log)
+  for i in (1, 2):
+    assert "NOTE: half map %d has origin (0, 0, 0) and the map %s" % (
+      i, str(origin)) in log.getvalue(), log.getvalue()[-500:]
+  assert_half_maps_are_scaled_boxed_map(out_dir)
+  other_grid_file = PREFIX + "half_maps_other_grid.ccp4"
+  other = map_model_manager()
+  other.generate_map(d_min = 3, box_cushion = 10)
+  assert other.map_manager().map_data().all() != map_all
+  other.map_manager().write_map(other_grid_file)
+  try:
+    run(args[:2] + ["half_map_file = %s" % other_grid_file] + args[3:],
+      out = StringIO())
+  except Sorry as e:
+    assert "Half map 2 has" in str(e) and "grid points" in str(e), str(e)
+  else:
+    raise AssertionError("no Sorry for a half map with another grid size")
+  # without boxing, the run with that half map finishes as before
+  run(args[:2] + ["half_map_file = %s" % other_grid_file] + args[3:] + [
+    "density_select = False", "shift_only = True"], out = StringIO())
+
+def tst_half_maps_in_memory_wrapping_no_maps():
+  """Where segment_and_split_map boxes its half maps: a half map given in
+  memory keeps its origin. The map given as a half map too gets no NOTE
+  (map_box moves the origin of the map, as in a run without half maps).
+  With wrapping, a box that reaches outside the map is cut from half maps
+  as from the map.
+  With write_output_maps = False no cut-out half map is written."""
+  import iotbx.mrcfile
+  from cctbx.maptbx.segment_and_split_map import run
+  origin = (5, 7, 9)
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_memory",
+    map_origin = origin, half_map_origin = origin)
+  map_reader, half_map_reader = [iotbx.mrcfile.map_reader(
+    file_name = arg.split(" = ")[1]) for arg in args[:2]]
+  map_data = map_reader.data.as_double()
+  half_map_data = half_map_reader.data.as_double()
+  assert map_data.origin() == half_map_data.origin() == origin
+  log = StringIO()
+  run(args[3:], map_data = map_data,
+    half_map_data_list = [map_data, half_map_data],
+    crystal_symmetry = map_reader.crystal_symmetry(), write_files = False,
+    out = log)
+  assert "NOTE: half map" not in log.getvalue(), log.getvalue()[-500:]
+  assert half_map_data.origin() == origin, half_map_data.origin()
+  args, out_dir, map_all = write_map_and_half_maps("half_maps_wrap")
+  run(args + ["lower_bounds = -5,-5,-5", "upper_bounds = 20,25,20",
+    "use_sg_symmetry = True"], out = StringIO())
+  boxed = assert_half_maps_are_scaled_boxed_map(out_dir)
+  assert boxed.as_1d().count(0.) == 0, "box not wrapped"
+  shutil.rmtree(out_dir, ignore_errors = True)
+  run(args + ["write_output_maps = False"], out = StringIO())
+  assert not os.path.isfile(os.path.join(out_dir, "cutout_half_map_1.ccp4"))
 
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
@@ -865,7 +1119,10 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
   tst_fraction_complete_removed,
-  tst_box_solvent_fraction_without_phenix]
+  tst_box_solvent_fraction_without_phenix,
+  tst_run_without_phenix_soft_mask, tst_half_maps_boxed_like_map,
+  tst_half_maps_other_origin_or_grid,
+  tst_half_maps_in_memory_wrapping_no_maps]
 
 def run(args):
   names = [t.__name__ for t in TESTS]

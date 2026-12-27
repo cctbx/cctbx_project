@@ -710,6 +710,16 @@ def search_ncs_relations(ph=None,
   n_chains = len(sorted_ch)
   chains_in_copies = set()
   match_dict = {}
+  # Residue alignments by the two sequences, each known by a number: an
+  # assembly has many chain pairs and few different sequences.
+  sequence_numbers = {}
+  chain_sequence_number = {}
+  for ch_id in sorted_ch:
+    seq = tuple(chains_info[ch_id].res_names)
+    if seq not in sequence_numbers:
+      sequence_numbers[seq] = len(sequence_numbers)
+    chain_sequence_number[ch_id] = sequence_numbers[seq]
+  alignments = {}
   for i in range(n_chains-1):
     m_ch_id = sorted_ch[i]
 
@@ -730,9 +740,13 @@ def search_ncs_relations(ph=None,
         continue
       seq_c = chains_info[c_ch_id].res_names
       # get residue lists for copy
-      res_sel_m, res_sel_c, similarity = mmtbx_res_alignment(
-          seq_a=seq_m,seq_b=seq_c,
-          min_percent=chain_similarity_threshold)
+      seqs_key = (
+        chain_sequence_number[m_ch_id], chain_sequence_number[c_ch_id])
+      if seqs_key not in alignments:
+        alignments[seqs_key] = mmtbx_res_alignment(
+            seq_a=seq_m,seq_b=seq_c,
+            min_percent=chain_similarity_threshold)
+      res_sel_m, res_sel_c, similarity = alignments[seqs_key]
       sel_m, sel_c, sel_m_flat, sel_c_flat, res_sel_m,res_sel_c,new_msg = get_matching_atoms(
         chains_info,m_ch_id,c_ch_id,res_sel_m,res_sel_c)
       if len(res_sel_m) > 0 and len(res_sel_c) > 0:

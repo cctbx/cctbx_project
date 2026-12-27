@@ -905,6 +905,49 @@ def test_average(hierarchy,
       for key in threes.registry.n.keys():
         assert key in filenames[filename][3]
 
+def test_applied_values(hierarchy,
+                        restraints_manager,
+                        ):
+  """
+  After update_restraints, the angles N-CA-C and CB-CA-C and the bond C-N
+  of the middle residue of each trans, non-enol triple that has a CDL row
+  have the mean and esd of that row, also where the restraint stores the
+  angle's atoms in the other order (C-CA-CB); values averaged over
+  conformers are not checked. Returns the number checked.
+  """
+  geometry = restraints_manager.geometry
+  angles = {}
+  for proxy in geometry.angle_proxies:
+    angles[tuple(proxy.i_seqs)] = proxy
+  checked = 0
+  for threes in cdl.generate_protein_threes(hierarchy,
+                                            geometry=geometry,
+                                            cdl_class=True,
+                                            ):
+    if threes.cis_group() or threes.enol_group(): continue
+    restraint_values = cdl.get_restraint_values(threes)
+    if restraint_values is None: continue
+    atoms = threes.get_i_seqs()
+    for code, names in [("NAC", ["N_i", "CA_i", "C_i"]),
+                        ("BAC", ["CB_i", "CA_i", "C_i"]),
+                        ("CN", ["C_minus_1", "N_i"])]:
+      if [name for name in names if name not in atoms]: continue
+      i_seqs = [atoms[name].i_seq for name in names]
+      if tuple(sorted(i_seqs)) in cdl.registry.n: continue
+      i = cdl_setup.columns.index("m%s" % code)
+      mean, esd = restraint_values[i], restraint_values[i+1]
+      if len(i_seqs)==3:
+        proxy = angles.get(tuple(i_seqs), angles.get(tuple(i_seqs[::-1])))
+        assert proxy is not None, i_seqs
+        assert (proxy.angle_ideal, proxy.weight) == (mean, 1/esd**2), (
+          code, i_seqs, proxy.angle_ideal, mean)
+      else:
+        bond = geometry.bond_params_table.lookup(*i_seqs)
+        assert (bond.distance_ideal, bond.weight) == (mean, 1/esd**2), (
+          code, i_seqs, bond.distance_ideal, mean)
+      checked += 1
+  return checked
+
 def get_managers(filename, testing=False, verbose=False):
   mon_lib_srv = monomer_library.server.server()
   ener_lib = monomer_library.server.ener_lib()
@@ -931,6 +974,7 @@ def get_managers(filename, testing=False, verbose=False):
   return processed_pdb_file, restraints_manager
 
 def run_apply(filename, testing=False, verbose=False):
+  n_checked = 0
   processed_pdb_file, restraints_manager = get_managers(filename)
   if testing:
     test_res_type(processed_pdb_file.all_chain_proxies.pdb_hierarchy,
@@ -974,7 +1018,10 @@ def run_apply(filename, testing=False, verbose=False):
                  filename,
                  restraints_manager,
                  )
-    print('OK')
+    n_checked = test_applied_values(
+      processed_pdb_file.all_chain_proxies.pdb_hierarchy,
+      restraints_manager)
+    print('OK, %d CDL values checked' % n_checked)
 
   print('Time to update restraints %0.5fs' % (time.time()-t0))
   if True:
@@ -984,6 +1031,7 @@ def run_apply(filename, testing=False, verbose=False):
     f=open("%s_post.geo" % os.path.basename(filename)[:-4], "w")
     f.write(lines.getvalue())
     f.close()
+  return n_checked
 
 def convert_dict_to_excel(keys_number=4,
                           column_number=6,
@@ -1231,10 +1279,13 @@ def run(filename=None):
       f=open(filename, "w")
       f.write(output_filenames[filename])
       f.close()
+    n_checked = 0
     for filename in filenames:
       #if filename.find("_8")==-1: continue
       print(('%s ' % filename)*5)
-      run_apply(filename, testing=True)
+      n_checked += run_apply(filename, testing=True)
+    # a value CDL stops writing is skipped by test_applied_values too
+    assert n_checked==72, n_checked
 
 def test_threes_methods():
   import iotbx.pdb

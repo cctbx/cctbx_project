@@ -476,6 +476,16 @@ ATOM     45  CA  CA      8      16.545  29.521  64.086  1.00 19.76
   for s in ["peptide", "protein"]:
     assert list(isel(s)) == [0,1,2,3,4,5,6,7,8,9], list(isel(s))
 
+  # SEC and PYL are standard amino acids
+  hierarchy = pdb.input(source_info=None, lines=flex.split_lines("""\
+ATOM      1  CA  ALA     1       9.242  30.200  62.974  1.00 46.62
+ATOM      2  CA  SEC     2      12.548  28.316  63.532  1.00 30.20
+ATOM      3  CA  PYL     3      14.902  31.100  64.827  1.00 20.19
+ATOM      4  O   HOH     4      16.545  29.521  64.086  1.00 19.76
+""")).construct_hierarchy(sort_atoms=False)
+  isel = hierarchy.atom_selection_cache().iselection
+  assert list(isel("protein")) == [0,1,2], list(isel("protein"))
+
   # exercise nucleotide
   hierarchy = pdb.input(source_info=None, lines=flex.split_lines("""\
 ATOM      5  CA    A     1       9.242  30.200  62.974  1.00 46.62

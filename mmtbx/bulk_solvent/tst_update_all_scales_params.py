@@ -194,8 +194,40 @@ def exercise_twin():
     sorry = str(e)
   assert sorry is not None and sorry.count("twin") > 0
 
+def exercise_remove_outliers_passes():
+  # Outlier rejection is repeated only while it removes reflections
+  fmodel = get_fmodel()
+  # one reflection far too strong: a Wilson outlier
+  data = fmodel.f_obs().data().deep_copy()
+  i_max = flex.max_index(data)
+  data[i_max] *= 30
+  fmodel = mmtbx.f_model.manager(
+    f_obs          = fmodel.f_obs().array(data = data),
+    r_free_flags   = fmodel.r_free_flags(),
+    xray_structure = fmodel.xray_structure)
+  n_start = fmodel.f_obs().data().size()
+  removed = {True: [], False: []}
+  remove_outliers = mmtbx.f_model.manager.remove_outliers
+  def counted(self, log = None, use_model = True):
+    result = remove_outliers(self, log = log, use_model = use_model)
+    removed[use_model].append(result)
+    return result
+  mmtbx.f_model.manager.remove_outliers = counted
+  try:
+    fmodel.update_all_scales()
+  finally:
+    mmtbx.f_model.manager.remove_outliers = remove_outliers
+  assert removed[False][0] >= 1
+  for counts in removed.values():
+    assert 1 <= len(counts) <= 5
+    assert counts[:-1].count(0) == 0
+    assert counts[-1] == 0 or len(counts) == 5
+  assert fmodel.f_obs().data().size() == \
+    n_start - sum(removed[False]) - sum(removed[True])
+
 def run():
   exercise_mode_from_params()
+  exercise_remove_outliers_passes()
   exercise_log_fixed_and_off()
   exercise_sorry_through_fmodel()
   exercise_several_masks_back_trace_skipped()

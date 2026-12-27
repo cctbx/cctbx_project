@@ -114,12 +114,21 @@ try: # cannot use detect_problem() here (hangs in pool.map())
   if (sys.platform == 'darwin' and sys.hexversion >= 0x03080000) \
     or (sys.platform == 'linux' and sys.version_info.major==3 and sys.version_info.minor>=14):
     import multiprocessing
-    multiprocessing.set_start_method('fork')
+    # setting it again raises (without force): leave a method that is set
+    # already, by the program or in a child that was started by "spawn"
+    if multiprocessing.get_start_method(allow_none=True) is None:
+      multiprocessing.set_start_method('fork')
 except Exception:
   multiprocessing_Pool = object
 
 class Pool(multiprocessing_Pool):
-  """Subclass of multiprocessing.Pool, used internally by pool_map."""
+  """
+  Subclass of multiprocessing.Pool, used internally by pool_map.  With
+  fixed_func its workers are forked, where the platform can fork, whatever
+  start method is set: they find fixed_func in fixed_func_registry, which
+  only a forked process inherits.  Without fixed_func the start method that
+  is set is used.
+  """
   def __init__(self,
         processes=None,
         initializer=None,
@@ -139,17 +148,17 @@ class Pool(multiprocessing_Pool):
     init = super(Pool, self).__init__
     if (maxtasksperchild is Auto):
       maxtasksperchild = None
-    if (maxtasksperchild is None):
-      init(
-        processes=processes,
-        initializer=initializer,
-        initargs=initargs)
-    else:
-      init(
-        processes=processes,
-        initializer=initializer,
-        initargs=initargs,
-        maxtasksperchild=maxtasksperchild) # New in Python 2.7
+    import multiprocessing
+    context = None # the start method that is set
+    if (fixed_func is not None
+        and "fork" in multiprocessing.get_all_start_methods()):
+      context = multiprocessing.get_context("fork")
+    init(
+      processes=processes,
+      initializer=initializer,
+      initargs=initargs,
+      maxtasksperchild=maxtasksperchild,
+      context=context)
 
   def map_fixed_func(self, iterable, chunksize=None):
     '''

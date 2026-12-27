@@ -4,6 +4,7 @@ import iotbx.pdb
 import mmtbx.model
 import libtbx.load_env
 from libtbx.test_utils import show_diff, assert_lines_in_text
+from libtbx.test_utils import Exception_expected
 from six.moves import cStringIO as StringIO
 
 pdb_str1 = """\
@@ -401,7 +402,7 @@ TER
 END
 """
 
-def get_geometry_stats(lines, use_ncs=True, ss_exclusion=None):
+def get_processed_model(lines, use_ncs=True, ss_exclusion=None):
   log_str=StringIO()
   pdb_inp = iotbx.pdb.input(source_info=None, lines=lines)
   m = mmtbx.model.manager(model_input = pdb_inp, log = log_str)
@@ -409,10 +410,14 @@ def get_geometry_stats(lines, use_ncs=True, ss_exclusion=None):
   p.pdb_interpretation.use_ncs_to_build_restraints = use_ncs
   p.pdb_interpretation.disulfide_bond_exclusions_selection_string = ss_exclusion
   m.process(make_restraints=True, pdb_interpretation_params=p)
+  return m, log_str.getvalue()
+
+def get_geometry_stats(lines, use_ncs=True, ss_exclusion=None):
+  m, log = get_processed_model(lines, use_ncs, ss_exclusion)
   geom=StringIO()
   g = m.geometry_statistics()
   g.show(log=geom, exclude_protein_only_stats=True)
-  return geom.getvalue(), log_str.getvalue()
+  return geom.getvalue(), log
 
 def exercise_01():
   geom_ncs, log_ncs=get_geometry_stats(pdb_str1, True)
@@ -505,6 +510,215 @@ List of CYS excluded from plausible disulfide bonds:
     assert_lines_in_text(log_ncs, "Number of disulfides: simple=3, symmetry=0")
     assert not show_diff(geom_ncs, geom_no_ncs)
 
+def exercise_05():
+  """An exact NCS copy that is not the whole of its chain. Restraints are
+  then not copied, and all chains get their own. Two cases: chain B is
+  chain A and one more residue; chain B is a copy of chain A, and a
+  second chain with id A follows it."""
+  from mmtbx.regression import model_1yjp
+  from cctbx import crystal
+  from scitbx import matrix
+  for case in ["longer copy", "second chain A"]:
+    h = iotbx.pdb.input(
+      source_info=None, lines=model_1yjp).construct_hierarchy()
+    h = h.select(h.atom_selection_cache().selection("protein"))
+    model = h.only_model()
+    chain_a = model.chains()[0]
+    chain_b = chain_a.detached_copy()
+    chain_b.id = "B"
+    chain_b.atoms().set_xyz(
+      chain_b.atoms().extract_xyz() + matrix.col((30, 0, 0)))
+    model.append_chain(chain_b)
+    if case == "longer copy":
+      chain_a.remove_residue_group(chain_a.residue_groups()[-1])
+    else:
+      chain_a2 = iotbx.pdb.hierarchy.chain(id="A")
+      rg = chain_a.residue_groups()[0].detached_copy()
+      rg.resseq = 101
+      chain_a2.append_residue_group(rg)
+      chain_a2.atoms().set_xyz(
+        chain_a2.atoms().extract_xyz() + matrix.col((0, 30, 0)))
+      model.append_chain(chain_a2)
+    h.atoms().reset_serial()
+    lines = h.as_pdb_string(crystal_symmetry=crystal.symmetry(
+      (100, 100, 100, 90, 90, 90), "P1"))
+    geom_ncs, log_ncs = get_geometry_stats(lines, True)
+    geom_no_ncs, log_no_ncs = get_geometry_stats(lines, False)
+    assert log_ncs.find("Restraints were copied for chains") < 0, case
+    assert not show_diff(geom_ncs, geom_no_ncs)
+
+def exercise_06():
+  "A model of water only in two chains: the NCS search has no atoms."
+  lines = """\
+CRYST1  100.000  100.000  100.000  90.00  90.00  90.00 P 1
+HETATM    1  O   HOH A   1      10.000  10.000  10.000  1.00 20.00           O
+HETATM    2  O   HOH B   2      20.000  20.000  20.000  1.00 20.00           O
+"""
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=lines)
+  m = mmtbx.model.manager(model_input=pdb_inp, log=StringIO())
+  m.process(make_restraints=True)
+  assert m.get_restraints_manager() is not None
+
+cif_str_07 = """\
+data_test
+_cell.length_a 400
+_cell.length_b 400
+_cell.length_c 400
+_cell.angle_alpha 90
+_cell.angle_beta 90
+_cell.angle_gamma 90
+_symmetry.space_group_name_H-M 'P 1'
+loop_
+  _atom_site.group_PDB
+  _atom_site.id
+  _atom_site.label_atom_id
+  _atom_site.label_alt_id
+  _atom_site.label_comp_id
+  _atom_site.auth_asym_id
+  _atom_site.auth_seq_id
+  _atom_site.pdbx_PDB_ins_code
+  _atom_site.Cartn_x
+  _atom_site.Cartn_y
+  _atom_site.Cartn_z
+  _atom_site.occupancy
+  _atom_site.B_iso_or_equiv
+  _atom_site.type_symbol
+  _atom_site.pdbx_formal_charge
+  _atom_site.label_asym_id
+  _atom_site.label_entity_id
+  _atom_site.label_seq_id
+  _atom_site.pdbx_PDB_model_num
+  ATOM 1 N . GLY A 34 ? 125.208 211.886 175.417 1.0 0.0 N ? A ? 1 1
+  ATOM 2 CA . GLY A 34 ? 125.035 211.123 174.168 1.0 0.0 C ? A ? 1 1
+  ATOM 3 C . GLY A 34 ? 126.386 210.806 173.507 1.0 0.0 C ? A ? 1 1
+  ATOM 4 O . GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 5 O A GLY A 34 ? 127.304 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 6 OXT A GLY A 34 ? 128.504 211.628 173.503 1.0 0.0 O ? A ? 1 1
+  ATOM 7 N . GLY B 34 ? 251.532 143.432 175.422 1.0 0.0 N ? B ? 1 1
+  ATOM 8 CA . GLY B 34 ? 252.120 143.948 174.173 1.0 0.0 C ? B ? 1 1
+  ATOM 9 C . GLY B 34 ? 251.212 144.998 173.512 1.0 0.0 C ? B ? 1 1
+  ATOM 10 O . GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 11 O A GLY B 34 ? 249.986 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 12 OXT A GLY B 34 ? 251.186 144.872 173.510 1.0 0.0 O ? B ? 1 1
+  ATOM 13 N . ALA C 34 ? 189.583 273.076 175.423 1.0 0.0 N ? C ? 1 1
+  ATOM 14 CA . ALA C 34 ? 188.804 273.006 174.173 1.0 0.0 C ? C ? 1 1
+  ATOM 15 C . ALA C 34 ? 188.920 271.622 173.510 1.0 0.0 C ? C ? 1 1
+  ATOM 16 O . ALA C 34 ? 189.986 271.004 173.508 1.0 0.0 O ? C ? 1 1
+  ATOM 17 CB . ALA C 34 ? 187.350 273.350 174.450 1.0 0.0 C ? C ? 1 1
+"""
+
+def exercise_07():
+  """
+  An error in making the selection strings of the NCS groups is not
+  lost. Chains A and B have a residue whose altloc atom group repeats an
+  atom name of the blank-altloc group (O) and then has a new one (OXT);
+  chain C is another residue, so that the search runs in full. Making
+  the strings raises IndexError for such a residue, and
+  pdb_interpretation, which does not need the strings, raises it all the
+  same.
+  """
+  pdb_inp = iotbx.pdb.input(source_info=None, lines=cif_str_07.splitlines())
+  m = mmtbx.model.manager(model_input=pdb_inp, log=StringIO())
+  try: m.process(make_restraints=True)
+  except IndexError as e: assert str(e) == "Index out of range."
+  else: raise Exception_expected
+
+def get_dna_with_copy_model():
+  """DNA chain A with its water and a copy of the DNA as chain B."""
+  from cctbx import crystal
+  from scitbx import matrix
+  from mmtbx.regression import model_1zew_dna
+  h = iotbx.pdb.input(
+    source_info=None, lines=model_1zew_dna).construct_hierarchy()
+  model = h.only_model()
+  c = model.chains()[0].detached_copy()
+  c.id = "B"
+  c.atoms().set_xyz(c.atoms().extract_xyz() + matrix.col((0, 0, 60.)))
+  model.append_chain(c)
+  h.atoms().reset_serial()
+  return h.as_pdb_string(crystal_symmetry=crystal.symmetry(
+    (300, 300, 300, 90, 90, 90), "P1"))
+
+def get_all_chain_proxies(lines, use_ncs):
+  from mmtbx.monomer_library import pdb_interpretation, server
+  from libtbx.utils import null_out
+  params = pdb_interpretation.master_params.extract()
+  params.use_ncs_to_build_restraints = use_ncs
+  return pdb_interpretation.process(
+    mon_lib_srv=server.server(),
+    ener_lib=server.ener_lib(),
+    params=params,
+    raw_records=lines.splitlines(),
+    log=null_out()).all_chain_proxies
+
+def assert_same_selection(m, m_expected, keyword):
+  """m, m_expected: models or all_chain_proxies, anything with selection()"""
+  result = m.selection(keyword)
+  expected = m_expected.selection(keyword)
+  assert expected.count(True) > 0, keyword
+  assert result.size() == expected.size(), (
+    keyword, result.size(), expected.size())
+  n_differ = (result == expected).count(False)
+  assert n_differ == 0, (
+    keyword, result.count(True), expected.count(True), n_differ)
+
+def exercise_08():
+  """Selection keywords that are answered from the interpreted residues
+  (protein, backbone, ...) select the same atoms with and without the NCS
+  shortcut. Under the shortcut only the masters are interpreted, in a
+  hierarchy without the copies: the copies (B, D) must be selected too, and
+  chain C, which follows copy B in the file, must keep its own atoms."""
+  from mmtbx.monomer_library import pdb_interpretation
+  from scitbx.array_family import flex
+  protein = get_two_ncs_groups_model()
+  cases = [
+    (protein, "B, D", ["protein", "peptide", "backbone", "sidechain"]),
+    (get_dna_with_copy_model(), "B", ["nucleotide", "dna", "backbone",
+      "sidechain", "phosphate", "ribose"])]
+  for lines, copies, keywords in cases:
+    m_ncs, log_ncs = get_processed_model(lines, True)
+    m_no_ncs, log_no_ncs = get_processed_model(lines, False)
+    assert_lines_in_text(log_ncs, """ Restraints were copied for chains:
+    %s
+""" % copies)
+    assert log_no_ncs.find("Restraints were copied") < 0
+    m_copy = m_ncs.deep_copy()
+    for keyword in keywords:
+      assert_same_selection(m_ncs, m_no_ncs, keyword)
+      assert_same_selection(m_copy, m_no_ncs, keyword)
+    for name in ["sel_backbone", "sel_sidechain"]:
+      result = getattr(m_ncs, name)()
+      expected = getattr(m_no_ncs, name)()
+      assert (result == expected).all_eq(True), (
+        name, result.count(True), expected.count(True))
+    # the same after a water was added to the processed models
+    for m in [m_ncs, m_no_ncs]:
+      m.add_solvent(sites_frac=flex.vec3_double([(0.5, 0.5, 0.5)]))
+    m_copy = m_ncs.deep_copy()
+    for keyword in keywords:
+      assert_same_selection(m_ncs, m_no_ncs, keyword)
+      assert_same_selection(m_copy, m_no_ncs, keyword)
+  # the same residues through pdb_interpretation directly
+  acp_ncs = get_all_chain_proxies(protein, True)
+  acp_no_ncs = get_all_chain_proxies(protein, False)
+  for keyword in ["protein", "backbone", "sidechain"]:
+    assert_same_selection(acp_ncs, acp_no_ncs, keyword)
+  # expand_to_model(): model atom 2 is a copy of atom 0, atom 3 was added
+  # after the interpretation
+  h = iotbx.pdb.input(
+    source_info=None, lines=pdb_str1.splitlines()[:4]).construct_hierarchy()
+  sm = pdb_interpretation.selection_manager(
+    all_monomer_mappings=[],
+    pdb_hierarchy=h,
+    special_position_settings=None,
+    atom_selection_cache=None,
+    monomer_mapping_i_seqs=flex.size_t([0, 1, 0]))
+  result = sm.expand_to_model(flex.bool([True, False, False, False]))
+  assert list(result) == [True, False, True, False], list(result)
+  sm.monomer_mapping_i_seqs = None
+  result = sm.expand_to_model(flex.bool([True, False, False, False]))
+  assert list(result) == [True, False, False, False], list(result)
+
 if(__name__ == "__main__"):
   if libtbx.env.find_in_repositories(relative_path="chem_data") is None:
     print("Skipping exercise_01(): chem_data directory not available")
@@ -513,4 +727,8 @@ if(__name__ == "__main__"):
     exercise_02()
     exercise_03()
     exercise_04()
+    exercise_05()
+    exercise_06()
+    exercise_07()
+    exercise_08()
     print('OK')

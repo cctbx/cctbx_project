@@ -2084,7 +2084,6 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── utilities.py            # Shared runtime utilities
 │   ├── agent_interface.py      # BaseAgent ABC (decide_next_step interface)
 │   ├── install_ai_tools.csh    # C-shell installer for the AI tools
-│   ├── cohere_api_key.html     # Cohere API-key setup help page
 │   ├── google_api_key.html     # Google API-key setup help page
 │   ├── openai_api_key.html     # OpenAI API-key setup help page
 │   └── README                  # Package README

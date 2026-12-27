@@ -33,6 +33,9 @@ namespace {
             af::const_ref<pair_sym_dict> const&,
             af::const_ref<std::size_t> const&))
               scitbx::af::array_of_map_proxy_select)
+        .def("tidy", pair_sym_table_tidy, (arg("site_symmetry_table")))
+        .def("full_connectivity", pair_sym_table_full_connectivity, (
+          arg("site_symmetry_table")=object()))
         .def_pickle(shared_wrapper_pickle_suite< shared_w_t::w_t >())
       ;
     }

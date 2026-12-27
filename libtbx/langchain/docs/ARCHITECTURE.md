@@ -653,7 +653,7 @@ The decision flow follows a clean, layered architecture where each component has
 - Program definitions with input/output specifications
 - `strategy_flags` — valid PHIL parameters per program (used by phil_validator)
 - `input_priorities` — file category preferences per input slot
-- `obs_labels` for multi-array MTZ handling (xtriage, autosol, phaser, predict_and_build)
+- `obs_labels` for multi-array MTZ handling (`auto_fill_obs_labels`: phaser, voyager.picard, refine)
 - `ligand_cif` optional input for refine
 - Autosol output typed as `phased_data_mtz` (not `data_mtz`)
 - Invariants (rules that must be satisfied): auto_fill_resolution for
@@ -4516,12 +4516,28 @@ and returns the program-specific obs_labels string to inject
 (or None when no ambiguity exists).
 
 **Layer 3 — YAML invariant + builder hook**: `programs.yaml`
-declares `auto_fill_obs_labels: true` on xtriage, autosol,
-phaser, and predict_and_build.
-`command_builder._apply_invariants()` reads the flag, calls
-`inspect_mtz()` on the relevant `data_mtz` input, calls
+declares `auto_fill_obs_labels: true` on phaser,
+voyager.picard and refine.
+`command_builder._apply_invariants()` reads the flag, takes the
+inspection in use (`_inspection_in_use`: after a replaced data
+file, the one made of the file now used, or none when that file
+could not be read; only when the locked R-free flag file replaced
+a flagless or unverified file and could not be read does the
+context's inspection go on being used; without a replacement,
+the one in the context, which `CommandContext.from_state` sets
+and the graph's BUILD node does not), calls
 `select_obs_labels_for()`, and injects the result into the
-command before execution.
+command before execution.  Nothing is injected when `obs_labels`
+is set already; when an error recovery has chosen one of the
+file's data arrays with the program's own label parameter
+(`data_label_parameters` in `recoverable_errors.yaml`); or, in a
+build in which the data file was replaced, when that parameter
+is set.  When the inspection shows that a recovery's label
+selects one data array (or the data file was replaced), the
+other label setting made earlier (`obs_labels`, or the label
+parameter) is removed, so that the command names one array.
+Otherwise (no inspection, and the data file not replaced) a
+setting made earlier stays.
 
 **Why a separate inspector module, not a method on
 CommandBuilder**: `inspect_mtz()` is a
@@ -6193,6 +6209,17 @@ that was replaced: phenix.refine would stop on the value, and without it
 can only take that array.  A value that works stays, since it can have been made
 for the locked file; so does every value when the locked file is not
 read (the server).
+
+The user's advice is added to the command after the builder
+(`postprocess_command`), so the nodes then take out what repeats a
+setting the builder removed (`CommandBuilder.without_removed_settings()`).
+That covers a request for new R-free flags written as a PHIL path
+(`...xray_data.r_free_flags.generate=True`, or `=Auto`) when the
+builder decided for a locked file that none are made: the setting is
+not added, and the user is told.  Without a lock this step changes
+nothing.  A bare `generate=...` is never added to a phenix.refine
+command: phenix.refine stops on it as ambiguous
+(`ambiguous_bare_parameters`).
 Pinned by `tst_rfree_lock_flag_settings.py`.
 
 ### Key Files

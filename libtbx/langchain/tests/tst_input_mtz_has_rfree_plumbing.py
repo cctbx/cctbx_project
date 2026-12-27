@@ -37,6 +37,8 @@ import types
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MISSING = object()
+# Why the two source files, although found, could not be loaded.
+_LOAD_ERROR = []
 
 
 def _candidate(*parts):
@@ -81,15 +83,21 @@ def _load():
   transport = types.ModuleType("libtbx.langchain.agent.transport")
   for fn in ("encode_request", "decode_request", "sanitize_string",
              "sanitize_for_transport", "sanitize_dict_recursive",
-             "sanitize_request", "sanitize_response", "get_transport_config"):
+             "sanitize_request", "sanitize_response", "get_transport_config",
+             "truncate_log_head_tail"):
     setattr(transport, fn, (lambda *a, **k: (a[0] if a else None))
             if fn not in ("get_transport_config",) else (lambda *a, **k: {}))
   _install("libtbx.langchain.agent.transport", transport)
 
-  core_llm = types.ModuleType("libtbx.langchain.core.llm")
-  for fn in ("get_llm", "call_llm", "default_model_for_provider",
-             "normalize_ollama_openai_base_url", "resolve_model_for_provider"):
-    setattr(core_llm, fn, (lambda *a, **k: "model"))
+  class _AnyHelper(types.ModuleType):
+    """A module that has every name: api_client imports a list of
+    core.llm helpers that grows, and none is used by these tests."""
+    def __getattr__(self, name):
+      if name.startswith("__"):
+        raise AttributeError(name)
+      return lambda *a, **k: "model"
+
+  core_llm = _AnyHelper("libtbx.langchain.core.llm")
   _install("libtbx.langchain.core.llm", core_llm)
 
   # Load api_schema then api_client from source under their package names.
@@ -118,6 +126,7 @@ def _load():
       "libtbx.langchain.agent.api_client", api_client_py)
   except Exception as e:
     print("  (load error: %s: %s)" % (type(e).__name__, e))
+    _LOAD_ERROR.append("%s: %s" % (type(e).__name__, e))
     _restore()
     return None, None, None
 
@@ -172,9 +181,21 @@ def _roundtrip(fact, present=True):
   return session_info_back.get("input_mtz_has_rfree", "<ABSENT>")
 
 
+def _not_loaded():
+  """True, after a SKIP line, when api_client.py or api_schema.py is not
+  there.  When they are there and could not be loaded, the test fails: a
+  stand-in of this file that is out of date must not look like a pass."""
+  if _BSS is not None:
+    return False
+  if _LOAD_ERROR:
+    raise AssertionError(
+      "api_client/api_schema could not be loaded: %s" % _LOAD_ERROR[0])
+  print("  SKIP: api_client/api_schema not found")
+  return True
+
+
 def test_true_survives():
-  if _BSS is None:
-    print("  SKIP: api_client/api_schema not importable")
+  if _not_loaded():
     return
   got = _roundtrip(True)
   assert got is True, "True must arrive as True, got %r" % got
@@ -183,8 +204,7 @@ def test_true_survives():
 
 def test_false_survives_not_dropped():
   # THE critical case: a truthy guard would drop False.
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   got = _roundtrip(False)
   assert got is False, "False must arrive as False (not dropped), got %r" % got
@@ -192,8 +212,7 @@ def test_false_survives_not_dropped():
 
 
 def test_none_is_absent():
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   got = _roundtrip(None)
   assert got == "<ABSENT>", "None must be dropped -> absent, got %r" % got
@@ -201,8 +220,7 @@ def test_none_is_absent():
 
 
 def test_missing_field_is_absent():
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   got = _roundtrip(None, present=False)
   assert got == "<ABSENT>", "absent field must stay absent, got %r" % got
@@ -212,8 +230,7 @@ def test_missing_field_is_absent():
 def test_rfree_map_survives():
   # v120.2: the per-file map (dict with mixed True/False) must arrive intact,
   # including the False entries (a truthy-collapsing bug would corrupt them).
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   m = {"beta_blip_001.mtz": True, "PHASER.1.mtz": False,
        "beta_blip_P3221.mtz": False}
@@ -223,8 +240,7 @@ def test_rfree_map_survives():
 
 
 def test_rfree_map_absent_stays_absent():
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   got = _roundtrip_map(None, present=False)
   assert got == "<ABSENT>", "absent map must stay absent, got %r" % got
@@ -233,8 +249,7 @@ def test_rfree_map_absent_stays_absent():
 
 def test_rfree_map_empty_survives():
   # An empty map is distinguishable from absent (is-not-None guard).
-  if _BSS is None:
-    print("  SKIP")
+  if _not_loaded():
     return
   got = _roundtrip_map({})
   assert got == {}, "empty map must survive as {}, got %r" % got

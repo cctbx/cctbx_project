@@ -13,6 +13,7 @@ from libtbx.utils import Sorry, null_out
 import iotbx.pdb
 import iotbx.cli_parser
 import mmtbx
+import mmtbx.monomer_library.server
 import importlib.util
 import os
 import sys
@@ -99,16 +100,6 @@ def _atom_index_by_key(hierarchy):
     ret[key] = i
   return ret
 
-def _deep_copy_with_selection_support(model):
-  """Deep-copy a processed model manager, keeping model.selection() working:
-  deep_copy() drops the monomer mappings that selection keywords like
-  "backbone" need, and the copy's identical atom layout keeps the original's
-  valid."""
-  work = model.deep_copy()
-  work._all_monomer_mappings = model._all_monomer_mappings
-  work.get_atom_selection_cache()
-  return work
-
 def _gather_atom_parameters(key_to_index, hierarchy):
   """Collect the coordinates, occupancies, and B factors of the atoms in the
   given single-model hierarchy, ordered by the master's atom indices.  Returns
@@ -155,7 +146,7 @@ def _copy_of_master_with_atoms_from(processed_master, key_to_index, hierarchy):
   data = _gather_atom_parameters(key_to_index, hierarchy)
   if data is None:
     return None
-  work = _deep_copy_with_selection_support(processed_master)
+  work = processed_master.deep_copy()
   _apply_atom_parameters(work, *data)
   return work
 
@@ -170,6 +161,278 @@ def _hierarchy_contains_waters(hierarchy):
         name=ag.resname) == "common_water":
       return True
   return False
+
+def _shifted_back(model, for_mates=False):
+  """For a model that carries a shift (a program cut it into a box in
+  memory; it keeps the cell of the crystal): a copy at its place in the
+  crystal, with that cell, and what _shifted_forth() needs to undo it.
+  Symmetry copies are made from the cell of the crystal. Without a shift,
+  or with a shift of zero: the model itself and None.
+  for_mates: for counting the clashes with mates, where the working cell
+  must not be taken for the crystal's. Then a copy also for a recorded
+  shift of zero, whatever the two cells are (H placement would drop the
+  original one). A model whose original cell allows no contacts (none, or
+  the CRYST1 1 1 1 placeholder) gets the box that a model without a cell
+  gets, is moved back in it, and has the placeholder as its original
+  cell, which get_output_crystal_symmetry() reads. On the path that
+  counts symmetry clashes the placeholder never becomes the working
+  cell: restraints would be rebuilt in it."""
+  shift = model.shift_cart()
+  if shift is None:
+    return model, None
+  moved = tuple(shift) != (0, 0, 0)
+  original = None # as shift_model_and_set_crystal_symmetry() chooses it
+  no_crystal = False
+  if for_mates:
+    from mmtbx.hydrogens import reduce_hydrogen
+    original = model.unit_cell_crystal_symmetry()
+    no_crystal = reduce_hydrogen.contact_symmetry(original) is None
+  elif not moved:
+    return model, None
+  box_symmetry = model.crystal_symmetry()
+  model = model.deep_copy()
+  if model.get_restraints_manager() is not None:
+    # The move would rebuild them in the cell of the crystal, which can
+    # fail for a model in a tight box. Nothing here uses them: the model
+    # is interpreted again.
+    model.unset_restraints_manager()
+  if not no_crystal:
+    model.shift_model_back()
+  else:
+    # the box first: the move needs a working cell
+    model.add_crystal_symmetry_if_necessary(force=True)
+    if moved:
+      model.shift_model_and_set_crystal_symmetry(undo_shift_cart=True)
+    if original is None:
+      from cctbx import crystal
+      original = crystal.unit_crystal_symmetry()
+    model.set_unit_cell_crystal_symmetry(original)
+  return model, (tuple(shift), box_symmetry, original)
+
+def _shifted_forth(model, box):
+  """model, which is at its place in the crystal, moved into the box of
+  _shifted_back(), in place."""
+  shift, box_symmetry, original = box
+  model.shift_model_and_set_crystal_symmetry(
+    shift_cart=shift, crystal_symmetry=box_symmetry,
+    unit_cell_crystal_symmetry=original)
+
+def _moved_by(xyz, shift):
+  """A point of the output (a clash point, a dot) moved by shift, with the
+  three decimals probe2 writes."""
+  return [round(x + d, 3) for x, d in zip(xyz, shift)]
+
+def _shift_saved_dots(probe_json, shift):
+  """The dots of save_probe_output (the JSON text of probe2), moved by
+  shift."""
+  saved = json.loads(probe_json)
+  for dot in saved["flat_results"]:
+    for key in ("loc", "spike"):
+      dot[key] = _moved_by(dot[key], shift)
+  return json.dumps(saved)
+
+def _note_owner(owners, key, owner):
+  """owners[key] is owner, or -1 once two different ones have the key"""
+  if key not in owners:
+    owners[key] = owner
+  elif owners[key] != owner:
+    owners[key] = -1
+
+class _unrestrained_residues(object):
+  """
+  The residues of one MODEL without restraints, and which of them an atom
+  of a clash (atom_info) is in. See residues_without_restraints().
+  """
+  def __init__(self):
+    self.residues = [] # dict(chain_id, resseq, icode, resname), as in the model
+    self.labels = []   # per residue: (chain id, number, icode, name)
+    # atom as a clash names it -> index of its residue; -1: the residue
+    # has restraints, or two residue groups have an atom with these labels
+    self.atoms = {}
+
+  def add(self, label, record):
+    self.residues.append(record)
+    self.labels.append(label)
+    return len(self.residues) - 1
+
+  def add_atom(self, label, name, altloc, index):
+    _note_owner(self.atoms, label + (name.strip(), altloc.strip()), index)
+
+  def inside(self, atom_1, atom_2):
+    """
+    The index of the residue that both atoms (atom_info) are in, or None:
+    also when the labels of one of them do not say which residue group it
+    is in. Not for a clash with a symmetry mate.
+    """
+    found = [self.atoms.get((a.chain_id, int(a.resseq), a.icode.strip(),
+      a.resname.strip().upper(), a.name.strip(), a.altloc.strip()), -1)
+      for a in (atom_1, atom_2)]
+    if found[0] < 0 or found[0] != found[1]:
+      return None
+    return found[0]
+
+  def without_clashes_inside(self, clashes, atoms_of=None):
+    """
+    (the clashes that are not between two atoms of one of these residues,
+    the number left out per residue index). atoms_of: the two atoms
+    (atom_info) of a clash; None: its atoms_info. The clashes with symmetry
+    mates are not in clashes.
+    """
+    kept = []
+    left_out = {}
+    for c in clashes:
+      index = self.inside(*(c.atoms_info if atoms_of is None
+        else atoms_of(c)))
+      if index is None:
+        kept.append(c)
+      else:
+        left_out[index] = left_out.get(index, 0) + 1
+    return kept, left_out
+
+  def with_counts(self, left_out):
+    """residues with num_clashes_left_out (left_out: by index), by label"""
+    return [dict(self.residues[i], num_clashes_left_out=left_out.get(i, 0))
+      for i in sorted(range(len(self.residues)),
+        key=lambda i: (self.labels[i], i))]
+
+def hydrogens_are_kept(model, keep_hydrogens, n_hydrogen_cut_off=0):
+  """
+  Whether the H and D of the model stay: it is asked for and the model has
+  more than n_hydrogen_cut_off of them. Otherwise placement removes them
+  and adds its own (check_and_add_hydrogen()).
+  """
+  if not keep_hydrogens: return False
+  elements = model.get_hierarchy().atoms().extract_element()
+  # strangely the elements can have a space when coming from phenix.clashscore
+  # but no space when coming from phenix.molprobity
+  h_count = elements.count('H')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count(' H')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count('D')
+  if h_count <= n_hydrogen_cut_off: h_count += elements.count(' D')
+  return h_count > n_hydrogen_cut_off
+
+def residues_without_restraints(model, ccd_message_out=None,
+      hydrogens_kept=True, mon_lib_srv=None):
+  """
+  The residues of the model that have no restraints, by the lookup of
+  placement (reduce_hydrogen.mon_lib_query()): the library with the
+  restraint objects of the model, then the CCD; nothing for UNL. So a
+  residue is reported here exactly when placement stops for it or, with
+  ignore_missing_restraints, leaves it without H. Without RDKit there is no
+  CCD reader, and the library alone answers.
+  probe2 leaves out the contacts of atoms up to three bonds apart (four with
+  H). When it has no bonds for a residue, the bonded atoms of the residue
+  can come out as clashes. So the clashes inside the residues that placement
+  treats as without restraints, UNL among them, are left out. The number
+  reported is what clashscore2 left out after probe2's own exclusions.
+
+  The kinemage has another rule for the same reason
+  (mmtbx.kinemage.validation._drop_unbonded_for_probe()), by the bonds of
+  the model processed for probe2 and not by this lookup: an atom group of
+  more than one atom is dropped there when any heavy atom has no bond, and
+  H or D without a bonded parent are removed; one unbonded heavy atom alone
+  can stay. They differ for a residue the library knows but with an atom it
+  does not (scored here, dropped there) and for UNL with restraint objects
+  (its inner clashes left out here, scored there).
+
+  Restraint objects reach this through the data manager of a Python caller
+  (DataManager.add_restraint()).
+
+  UNL: the clashes inside one UNL residue are left out also when restraint
+  objects for UNL are given, because different unidentified ligands can
+  share that name. Its clashes with other residues and with symmetry mates
+  stay. To use the restraints of a ligand, give it its component id in the
+  model and in the CIF.
+
+  The lookup is per atom group, once per residue name and atom names (the
+  names can choose the entry: A with O2' is RNA, without it DNA). A residue
+  is the atom groups of one residue name in one residue group: its
+  alternate conformations are one residue, and two residue groups with the
+  same labels are two. It is without restraints only if the lookup finds
+  none of its atom groups.
+
+  A limit: two residue groups that have the same labels and also share an
+  atom name (possible with different segids) cannot be told apart by the
+  labels of a clash. Both are in the result, and the clashes of the shared
+  atoms are all kept, as before this filter.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The model as it was given, before H are placed: placement can join two
+    residue groups that have the same labels, and it adds no atom to a
+    residue without restraints. The restraint objects it has now are used.
+    It is not changed, and its own monomer library server is not used: a
+    server keeps what it was given, so it could know a component of an
+    earlier call or of another model.
+  ccd_message_out : file-like, optional
+    Stream for the message of the CCD reader about an entry it cannot read:
+    it comes once per entry, so from here and not again from placement.
+    None: stdout.
+  hydrogens_kept : bool
+    Whether the H and D of the model stay (hydrogens_are_kept()). False:
+    the atom groups of one residue name in a residue group that are H or D
+    alone are passed over, without a lookup: placement removes them.
+  mon_lib_srv : mmtbx.monomer_library.server.server, optional
+    The library server of the lookup; it gets the restraint objects of the
+    model. None: a new one, which lives for this call. clashscore2 makes
+    one per call and gives it afterwards to the model it builds for probe2.
+
+  Returns
+  -------
+  dict
+    id of a MODEL that has such residues : _unrestrained_residues
+  """
+  from mmtbx.hydrogens import reduce_hydrogen
+  if mon_lib_srv is None:
+    mon_lib_srv = mmtbx.monomer_library.server.server()
+  reduce_hydrogen.load_restraint_objects_into_server(model, mon_lib_srv)
+  with_ccd = importlib.util.find_spec('rdkit') is not None
+  answers = {} # (residue name, atom names) : the lookup finds it
+  def known(ag):
+    names = ag.atoms().extract_name()
+    key = (ag.resname, tuple(names))
+    if key not in answers:
+      if with_ccd:
+        answers[key] = reduce_hydrogen.mon_lib_query(residue=ag,
+          mon_lib_srv=mon_lib_srv, raise_sorry=False,
+          ccd_message_out=ccd_message_out)[0] is not None
+      else:
+        answers[key] = ag.resname != 'UNL' and \
+          mon_lib_srv.get_comp_comp_id_and_atom_name_interpretation(
+            residue_name=ag.resname, atom_names=names)[0] is not None
+    return answers[key]
+  result = {}
+  for m in model.get_hierarchy().models():
+    found = _unrestrained_residues()
+    residues = [] # (label, index or -1, atom groups) of every residue
+    for chain in m.chains():
+      for rg in chain.residue_groups():
+        by_name = collections.OrderedDict()
+        for ag in rg.atom_groups():
+          if ag.resname not in by_name: by_name[ag.resname] = []
+          by_name[ag.resname].append(ag)
+        for resname, groups in by_name.items():
+          if not hydrogens_kept and all([atom.element_is_hydrogen()
+              for ag in groups for atom in ag.atoms()]):
+            continue
+          label = (chain.id, rg.resseq_as_int(), rg.icode.strip(),
+            resname.strip().upper())
+          index = -1
+          if not any([known(ag) for ag in groups]):
+            index = found.add(label, dict(chain_id=chain.id.strip(),
+              resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
+              resname=resname.strip()))
+          residues.append((label, index, groups))
+    if not found.residues: continue
+    labels = set(found.labels)
+    for label, index, groups in residues:
+      if label not in labels: continue
+      for ag in groups:
+        for name in ag.atoms().extract_name():
+          found.add_atom(label, name, ag.altloc, index)
+    result[m.id] = found
+  return result
 
 def restraint_objects_with_ccd(model):
   """Add CCD dictionaries to the restraint objects of a model for probe2.
@@ -216,6 +479,7 @@ class clashscore2(validation):
     "count_symmetry_clashes",
     "clash_dict_inside_model",
     "clash_dict_b_cutoff_inside_model",
+    "residues_without_restraints",
   ]
   program_description = "Analyze clashscore for protein model"
   gui_list_headers = ["Atom 1", "Atom 2", "Overlap"]
@@ -250,6 +514,32 @@ class clashscore2(validation):
 
     Parameters
     ----------
+    ignore_missing_restraints : bool
+      False: when H are placed, a residue without restraints stops the run
+      (Sorry). True: it goes on, and the residue gets no H.
+      Either way, when a model with such a residue is scored (also with its
+      own H kept): when probe2 has no bonds for a residue, its bonded atoms
+      can come out as clashes, so the clashes between two atoms of a residue
+      that placement treats as without restraints (UNL among them) are left
+      out of the list and of every score, after probe2's own exclusions.
+      residues_without_restraints has, per MODEL that has such
+      residues, a list of dict(chain_id, resseq, icode, resname,
+      num_clashes_left_out); the summary and the JSON (num_clashes_left_out,
+      residues_without_restraints) say so. This is so with H added and with
+      the H of the input kept, with the option on or off: with H kept the
+      run never stopped, and listed the bonded atoms as clashes.
+      A residue is a residue name in a residue group
+      (residues_without_restraints()): its alternate conformations are one
+      residue, two residue groups of the input with the same labels are two
+      (also when placement joins them), and a clash whose atoms cannot be
+      told to be in one residue group is kept. The
+      clashes of such a residue with other residues, also with another such
+      residue or with a symmetry mate, are listed and counted; they are
+      incomplete, because it has no H. An unknown residue of one atom is
+      reported too, with nothing left out.
+      The dots of save_probe_output are probe2's own output: they include
+      those inside such a residue, so Coot can show dots of contacts that
+      are not in the list.
     count_symmetry_clashes : bool
       Also count the clashes with symmetry mates, one per contact in the
       crystal: a clash is two atoms and the image of the second. They are
@@ -263,6 +553,18 @@ class clashscore2(validation):
       A contact with a mate is left out when the occupancies of the two
       atoms sum to 1 or less, whatever their altlocs: the two need not be
       there together.
+      A model that carries a shift (shift_cart: a program cut it into a box
+      in memory) is counted at its place in the crystal, on a copy; the
+      model that was given is not changed. The clashes, operators and
+      scores are those of the model without the shift. The clash points
+      (xyz) and hydrogenated_model are in the frame of the model that was
+      given, as are the dots of save_probe_output; processed_model and
+      processed_master are in the frame of the crystal, with its cell.
+      The crystal is the original cell of the model
+      (unit_cell_crystal_symmetry), never the box: a boxed model without
+      an original cell, or with the CRYST1 1 1 1 placeholder, has no mates,
+      and the hydrogenated_model of it has the placeholder as its original
+      cell.
       H that are placed are placed with the mates in view. The mates are those of
       mmtbx.reduce2 (reduce_hydrogen.symmetry_copies()): the copies of
       residues with an atom within 3.6 A of the model. Known limit: two atoms
@@ -285,17 +587,18 @@ class clashscore2(validation):
       Every MODEL is then processed at its own coordinates.
     ccd_message_out : file-like, optional
       Stream for the message of the CCD reader about an entry it cannot
-      read, when H are placed. None: stdout.
+      read. None: stdout when H are placed, stderr when the H or D of the
+      input are kept.
 
     Raises
     ------
     Sorry
-      With count_symmetry_clashes: for a model that carries a shift that is
-      not zero, for a MODEL that has no restraints after it is processed, and
-      with fast, condensed_probe or
+      With count_symmetry_clashes: for a MODEL that has no restraints after
+      it is processed, and with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
     """
     validation.__init__(self)
+    self.residues_without_restraints = {}
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
     self.condensed_probe = condensed_probe
@@ -334,6 +637,7 @@ class clashscore2(validation):
     # before the box below. A box gives none: its cushion keeps images beyond
     # the copy distance.
     symmetry_for_copies = None
+    box = None # of a shifted model that is counted in the crystal
     if count_symmetry_clashes:
       # Only the contact records tell a copy from its original.
       no_records = [name for name, value in (("fast", fast),
@@ -343,10 +647,10 @@ class clashscore2(validation):
       if no_records:
         raise Sorry("count_symmetry_clashes cannot be combined with %s." %
                     " or ".join(no_records))
-      shift = data_manager_model.shift_cart()
-      if shift is not None and max(abs(x) for x in shift) > 0:
-        raise Sorry("count_symmetry_clashes: a model that carries a shift "
-          "(shift_cart) is not supported yet.")
+      # probe2 takes copies only for a model without a shift: a shifted
+      # model is counted at its place in the crystal, on a copy.
+      data_manager_model, box = _shifted_back(data_manager_model,
+        for_mates=True)
     if include_symmetric_copies or count_symmetry_clashes:
       from mmtbx.hydrogens import reduce_hydrogen
       symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(
@@ -357,6 +661,19 @@ class clashscore2(validation):
       contact_cs = reduce_hydrogen.contact_symmetry(symmetry_for_copies)
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
     data_manager_model.add_crystal_symmetry_if_necessary()
+
+    # Before H are placed: placement can join residue groups that have the
+    # same labels, and a residue without restraints gets no atom from it.
+    # The reader's message: to the stream that was given; without one, where
+    # it went before this lookup: stdout with placement, else stderr.
+    kept = hydrogens_are_kept(data_manager_model, keep_hydrogens)
+    # A library server of this call: that of the given model can know a
+    # component of an earlier call or of another model.
+    mon_lib_srv = mmtbx.monomer_library.server.server()
+    no_restraints = residues_without_restraints(data_manager_model,
+      ccd_message_out=sys.stderr if ccd_message_out is None and kept
+        else ccd_message_out,
+      hydrogens_kept=kept, mon_lib_srv=mon_lib_srv)
 
     # If we've been asked to, add hydrogens to all of the models in the PDB hierarchy
     # associated with our data_manager_model.
@@ -388,6 +705,8 @@ class clashscore2(validation):
       crystal_symmetry  = data_manager_model.crystal_symmetry(),
       restraint_objects = ro,
       log               = None)
+    # the server of the lookup: it has these restraint objects already
+    data_manager_model.set_mon_lib_srv(mon_lib_srv)
     ro = restraint_objects_with_ccd(data_manager_model)
     pdb_hierarchy = data_manager_model.get_hierarchy()
     n_models = len(pdb_hierarchy.models())
@@ -440,8 +759,7 @@ class clashscore2(validation):
             self.processed_model = work_model_manager
           if _hierarchy_contains_waters(work_model_manager.get_hierarchy()):
             # probe2 adds Phantom Hydrogens: the kept model stays pristine.
-            work_model_manager = _deep_copy_with_selection_support(
-              work_model_manager)
+            work_model_manager = work_model_manager.deep_copy()
       elif processed_master is None:
         # Build a model manager for this submodel and try to process it into
         # the master whose restraints later models will reuse.
@@ -519,7 +837,8 @@ class clashscore2(validation):
         use_segids=use_segids,
         verbose=verbose,
         model_id=model.id,
-        save_probe_output=save_probe_output)
+        save_probe_output=save_probe_output,
+        no_restraints=no_restraints.get(model.id))
       if contact_cs is None:
         self.probe_clashscore_manager.run_probe_clashscore(data_manager,
           work_model_manager, processed=model_is_processed)
@@ -536,20 +855,34 @@ class clashscore2(validation):
       self.clash_dict_b_cutoff[model.id] = self.probe_clashscore_manager.\
                                            clashscore_b_cutoff
       self.list_dict[model.id] = self.probe_clashscore_manager.bad_clashes
+      if self.probe_clashscore_manager.residues_without_restraints:
+        self.residues_without_restraints[model.id] = \
+          self.probe_clashscore_manager.residues_without_restraints
       if (n_models == 1) or (self.clashscore is None):
         self.results = self.probe_clashscore_manager.bad_clashes
         self.n_outliers = len(self.results)
         self.clashscore = self.probe_clashscore_manager.clashscore
         self.clashscore_b_cutoff = self.probe_clashscore_manager.\
                                    clashscore_b_cutoff
+    if box is not None:
+      # what is reported as coordinates, in the frame of the caller
+      _shifted_forth(self.hydrogenated_model, box)
+      for clashes in self.list_dict.values():
+        for c in clashes:
+          c.xyz = tuple(_moved_by(c.xyz, box[0]))
+      if save_probe_output:
+        manager = self.probe_clashscore_manager
+        manager.probe_json = _shift_saved_dots(manager.probe_json, box[0])
 
   def __setstate__(self, state):
     # A result pickled before count_symmetry_clashes has none of its
-    # attributes: the values of the option off.
+    # attributes: the values of the option off. One pickled before
+    # residues_without_restraints: none.
     validation.__setstate__(self, state)
     for name, value in (("count_symmetry_clashes", False),
                         ("clash_dict_inside_model", {}),
-                        ("clash_dict_b_cutoff_inside_model", {})):
+                        ("clash_dict_b_cutoff_inside_model", {}),
+                        ("residues_without_restraints", {})):
       if not hasattr(self, name):
         setattr(self, name, value)
 
@@ -599,6 +932,28 @@ class clashscore2(validation):
     if self.count_symmetry_clashes and not self.clash_dict_inside_model:
       print(prefix + "No unit cell: clashes with symmetry mates are not "
         "counted.", file=out)
+    self.show_residues_without_restraints(out=out, prefix=prefix)
+
+  def show_residues_without_restraints(self, out=sys.stdout, prefix=""):
+    """
+    Per MODEL that has them: the residues without restraints
+    (residues_without_restraints) and the number of clashes inside them that
+    are left out. Nothing for a model without such a residue.
+    """
+    for k in sorted(self.residues_without_restraints):
+      residues = self.residues_without_restraints[k]
+      # a blank chain id is left out: FCO 499
+      names = [" ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
+        else [r["resname"]]) + [r["resseq"] + r["icode"]]) for r in residues]
+      if len(names) > 20:
+        names = names[:20] + ["and %d more" % (len(names) - 20)]
+      model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
+      print(prefix + model + "Residues without restraints: " +
+        ", ".join(names), file=out)
+      print(prefix + "  clashes inside them, not listed and not counted: %d"
+        % sum(r["num_clashes_left_out"] for r in residues), file=out)
+      print(prefix + "  no H are added to them: their clashes with other "
+        "residues are incomplete", file=out)
 
   def print_clashlist_old(self, out=sys.stdout):
     if self.fast:
@@ -659,6 +1014,12 @@ class clashscore2(validation):
           [c for c in self.list_dict[k] if isinstance(c, symmetry_clash)])
         summary_results[k]["clashscore_inside_model"] = \
           self.clash_dict_inside_model[k]
+      if k in self.residues_without_restraints:
+        # only for a MODEL that has such residues
+        residues = self.residues_without_restraints[k]
+        summary_results[k]["num_clashes_left_out"] = sum(
+          r["num_clashes_left_out"] for r in residues)
+        summary_results[k]["residues_without_restraints"] = residues
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 
@@ -792,7 +1153,8 @@ class probe_clashscore_manager(object):
                use_segids=False,
                verbose=False,
                model_id="",
-               save_probe_output=False):
+               save_probe_output=False,
+               no_restraints=None):
     """
     Calculate probe (MolProbity) clashscore
 
@@ -807,6 +1169,9 @@ class probe_clashscore_manager(object):
       save_probe_output (bool): When True, run probe2 a second time to
         generate full non-condensed output with VDW contacts (for Coot).
         Roughly doubles runtime.
+      no_restraints (_unrestrained_residues): the residues of this MODEL
+        without restraints (residues_without_restraints()), or None; see
+        run_probe_clashscore().
     """
     if fast and not condensed_probe:
       raise Sorry("Incompatible parameters: fast=True and condensed=False:\n"+\
@@ -816,6 +1181,7 @@ class probe_clashscore_manager(object):
     self.fast = fast
     self.condensed_probe = condensed_probe
     self.save_probe_output = save_probe_output
+    self.no_restraints = no_restraints
     self.use_segids=use_segids
     self.model_id = model_id
     self.occupancy_frac = 0.1
@@ -1064,7 +1430,10 @@ class probe_clashscore_manager(object):
         weight=weight))
     return sorted(clashes, key=lambda c: c.overlap)
 
-  def get_condensed_clashes(self, probe_json):
+  def get_condensed_clashes(self, probe_json, residues=None):
+    # residues: _unrestrained_residues or None; the clashes inside one of
+    # them are not counted
+    atoms = {} # of each clash: its two atoms (atom_info)
     clashes = set() # [(src, targ), (src, targ)]
     hbonds = [] # (src, targ), (targ, src)
     lines = json.loads(probe_json)["flat_results"]
@@ -1078,6 +1447,7 @@ class probe_clashscore_manager(object):
           targString = atom_info_to_string(info.targAtom)
           if (srcString, targString) not in clashes and (targString, srcString) not in clashes:
             clashes.add((srcString, targString))
+            atoms[(srcString, targString)] = (info.srcAtom, info.targAtom)
             # print (srcAtom, targAtom)
       elif info.type == 'hb':
         srcString = atom_info_to_string(info.srcAtom)
@@ -1086,15 +1456,12 @@ class probe_clashscore_manager(object):
         hbonds.append((targString, srcString))
         prev_line = l
     hbonds_set = set(hbonds)
-    n_clashes = 0
-    # print "clashes", len(clashes)
-    # print "hbonds", len(hbonds)
-    for clash in clashes:
-      if clash not in hbonds_set:
-        n_clashes += 1
-      # else:
-        # print "skipping", clash
-    return n_clashes
+    found = [clash for clash in clashes if clash not in hbonds_set]
+    if residues is not None:
+      found, left_out = residues.without_clashes_inside(found,
+        atoms_of=lambda clash: atoms[clash])
+      self.residues_without_restraints = residues.with_counts(left_out)
+    return len(found)
 
   # We have to take both the original data manager, which is from the model
   # without hydrogens, and the hydrogenated modified model because we need one
@@ -1117,6 +1484,12 @@ class probe_clashscore_manager(object):
   # The second run of save_probe_output gets no copies: its output cannot show
   # a copy (it has the labels of its original), so probe_json is that of the
   # model alone.
+  # no_restraints of the constructor: the clashes between two atoms of one
+  # such residue are left out of the list and of every score, and
+  # residues_without_restraints has these residues with the number left out
+  # (dict(chain_id, resseq, icode, resname, num_clashes_left_out)). A clash
+  # with another residue or with a symmetry mate stays. probe_json of
+  # save_probe_output is probe2's own output and has their dots.
   def run_probe_clashscore(self, data_manager, hydrogenated_model, processed=False,
                            symmetry=None):
     self.symmetry_clashes = None
@@ -1129,12 +1502,13 @@ class probe_clashscore_manager(object):
     self.clashscore = None
     self.n_atoms = 0
     self.natoms_b_cutoff = 0
+    self.residues_without_restraints = []
 
     # probe2 can add Phantom Hydrogens to the model it runs on; keep a
     # pristine copy for the second (save_probe_output) run.
     pristine_model = None
     if self.save_probe_output and processed:
-      pristine_model = _deep_copy_with_selection_support(hydrogenated_model)
+      pristine_model = hydrogenated_model.deep_copy()
 
     # Construct override parameters and then run probe2 using them and delete the resulting
     # temporary file.  The parse is cached, so all models of an ensemble share it.
@@ -1166,6 +1540,11 @@ class probe_clashscore_manager(object):
     dots, output = p2.run()
     probe_json = output
     del dots
+    # When probe2 has no bonds for a residue, its bonded atoms can come out
+    # as clashes: the clashes inside the residues that placement treats as
+    # without restraints (UNL among them) are left out of the list and of
+    # every score. This is after probe2's own exclusions.
+    residues = self.no_restraints
     if not use_records:
       os.unlink(tempName)
 
@@ -1190,6 +1569,9 @@ class probe_clashscore_manager(object):
       else:
         temp = self.process_json_probe_output(probe_json)
       del p2, probe_json
+      if residues is not None:
+        temp, left_out = residues.without_clashes_inside(temp)
+        self.residues_without_restraints = residues.with_counts(left_out)
       self.n_clashes = len(temp)
       if symmetry is not None:
         self.n_clashes += _weight_of(self.symmetry_clashes)
@@ -1218,7 +1600,7 @@ class probe_clashscore_manager(object):
         self.probe_json = output
         os.unlink(tempName)
     else:
-      self.n_clashes = self.get_condensed_clashes(probe_json)
+      self.n_clashes = self.get_condensed_clashes(probe_json, residues)
 
     # Find the number of non-water atoms that pass the occupancy test
     # and then use it to compute the clashscore.  Iterate by residue group
@@ -1333,22 +1715,11 @@ def check_and_add_hydrogen(
   """
   if not log: log = sys.stdout
   assert data_manager_model
-  if keep_hydrogens:
-    elements = data_manager_model.get_hierarchy().atoms().extract_element()
-    # strangely the elements can have a space when coming from phenix.clashscore
-    # but no space when coming from phenix.molprobity
-    h_count = elements.count('H')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count(' H')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count('D')
-    if h_count <= n_hydrogen_cut_off: h_count += elements.count(' D')
-    if h_count > n_hydrogen_cut_off:
-      has_hd = True
-    else:
-      has_hd = False
-    if not has_hd:
-      if verbose:
-        print("\nNo H/D atoms detected - forcing hydrogen addition!\n", file=log)
-      keep_hydrogens = False
+  if keep_hydrogens and not hydrogens_are_kept(data_manager_model,
+      keep_hydrogens, n_hydrogen_cut_off):
+    if verbose:
+      print("\nNo H/D atoms detected - forcing hydrogen addition!\n", file=log)
+    keep_hydrogens = False
 
   # add hydrogen if needed
   if not keep_hydrogens:
@@ -1362,13 +1733,9 @@ def check_and_add_hydrogen(
     # Copies come from the original cell, so with copies a shifted model is
     # placed in its original frame and shifted back, as mmtbx.reduce2 does.
     # Without copies the default path is left as it was.
-    shift = data_manager_model.shift_cart()
-    shifted = (crystal_symmetry is not None and shift is not None
-               and tuple(shift) != (0, 0, 0))
-    if shifted:
-      box_cs = data_manager_model.crystal_symmetry()
-      data_manager_model = data_manager_model.deep_copy()
-      data_manager_model.shift_model_back()
+    box = None
+    if crystal_symmetry is not None:
+      data_manager_model, box = _shifted_back(data_manager_model)
     data_manager_model = place_and_optimize_hydrogens(
       model           = data_manager_model,
       do_flips        = do_flips,
@@ -1387,9 +1754,8 @@ def check_and_add_hydrogen(
       crystal_symmetry = crystal_symmetry,
       log             = log,
       ccd_message_out = ccd_message_out)
-    if shifted:
-      data_manager_model.shift_model_and_set_crystal_symmetry(
-        shift_cart=shift, crystal_symmetry=box_cs)
+    if box is not None:
+      _shifted_forth(data_manager_model, box)
     return data_manager_model, True
   else:
     if verbose:

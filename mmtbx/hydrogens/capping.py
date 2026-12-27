@@ -210,7 +210,6 @@ from cctbx import geometry_restraints
 from mmtbx.ligands.electrons import atom_property
 from mmtbx.hydrogens import reduce_hydrogen
 import iotbx.pdb.hierarchy
-import itertools
 import math
 from scitbx import matrix
 from scitbx.array_family import flex
@@ -1039,19 +1038,14 @@ class _capping_source_info(object):
 def _unattached(atoms, bond_registry, nonbonded_energy_type_registry):
   '''
   i_seqs of the atoms pdb_interpretation could not attach: unknown
-  nonbonded energy type, or H without a bond proxy. Vectorized but for one
-  pass over the keys of the bond registry table, skipped when the model
-  has no H.
+  nonbonded energy type, or H without a bond proxy.
   '''
   result = set(
     (nonbonded_energy_type_registry.symbols == '').iselection())
   elements = atoms.extract_element().strip().upper()
   h = ((elements == 'H') | (elements == 'D')).iselection()
   if h.size() == 0: return result
-  table = bond_registry.table
-  bonded = set(itertools.chain.from_iterable(table))
-  for i in h:
-    if not table[i] and i not in bonded: result.add(i)
+  result.update(h.select(~bond_registry.atoms_in_table().select(h)))
   return result
 
 def _registry_bond_table(bond_registry):

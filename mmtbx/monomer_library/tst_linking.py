@@ -2542,6 +2542,48 @@ def run_and_test(cmd, pdb, i, skip_links=False):
                                                                 )
     os.system(cmd)
 
+def exclusion_within_residue():
+  """
+  An exclusion within one residue is listed in the log.
+
+  Automatic linking leaves pairs of atoms of one residue out before its
+  loop, but not when a selection is given: with an exclude selection the
+  log lists, for each exclusion, its closest pair of atoms, also such a
+  pair. Here residue 7 of 1yjp (a TYR) is excluded from itself, and the
+  log must have the "Excluded links" section with two atoms of it. Runs
+  with the exclusion case, for case ranges that include 1.
+  """
+  import iotbx.pdb
+  import iotbx.phil
+  import mmtbx.model
+  from mmtbx.regression import model_1yjp
+  master = mmtbx.model.manager.get_default_pdb_interpretation_scope()
+  working, unused = master.fetch(
+    source=iotbx.phil.parse("""
+pdb_interpretation {
+  exclude_from_automatic_linking {
+    selection_1 = resseq 7
+    selection_2 = resseq 7
+  }
+}
+"""), track_unused_definitions=True)
+  assert len(unused) == 0, [str(u) for u in unused]
+  params = working.extract()
+  log = StringIO()
+  model = mmtbx.model.manager(
+    model_input = iotbx.pdb.input(
+      source_info=None, lines=model_1yjp.splitlines()),
+    log = log)
+  model.process(pdb_interpretation_params=params, make_restraints=True)
+  lines = log.getvalue().splitlines()
+  header = "  Excluded links - shortest distance candidate listed for " \
+    "each exclusion"
+  assert lines.count(header) == 1, log.getvalue()
+  i = lines.index(header)
+  assert lines[i+1].startswith("    bond pdb="), lines[i+1]
+  for line in lines[i+1:i+3]:
+    assert line.endswith('TYR A   7 "'), line
+
 def run(cases=None):
   only_i = None
   if cases is not None:
@@ -2567,6 +2609,7 @@ def run(cases=None):
         cmd += "  %s" % (cifs)
         print(cmd)
         run_and_test(cmd, pdb, 1, True)
+    exclusion_within_residue()
   #
   cifs = ""
   for pdb in pdbs:

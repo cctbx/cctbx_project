@@ -1226,6 +1226,168 @@ i_seq: 1
     check(0, 1, s10)
     check(1, 0, s10.inverse())
 
+def p121_site_symmetry_table():
+  "Three sites in P 1 2 1: 0 and 2 on two-fold axes, 1 on a general position"
+  sps = crystal.special_position_settings(crystal.symmetry(
+    unit_cell=(10,11,12,90,100,90), space_group_symbol="P 1 2 1"))
+  result = sps.site_symmetry_table(sites_frac=flex.vec3_double(
+    [(0,0.1,0), (0.2,0.3,0.4), (0.5,0.7,0.5)]))
+  assert list(result.special_position_indices()) == [0, 2]
+  return result
+
+def pair_sym_table_from_lists(pairs, size=3):
+  result = crystal.pair_sym_table(size=size)
+  for (i_seq, j_seq), ops in pairs:
+    result[i_seq][j_seq] = crystal.pair_sym_ops()
+    for op in ops:
+      result[i_seq][j_seq].append(sgtbx.rt_mx(op))
+  return result
+
+def pair_sym_table_as_lists(table):
+  result = []
+  for pair_sym_dict in table:
+    pairs = []
+    for j_seq,ops in pair_sym_dict.items():
+      pairs.append((j_seq, [str(op) for op in ops]))
+    result.append(pairs)
+  return result
+
+def exercise_symmetry_equivalent_pair_interactions():
+  """
+  The images of a site that the site symmetry of the other site makes
+  equivalent: get() has the smallest operation of each image, sorted, and
+  is_equivalent() knows every operation of each image.
+  """
+  sst = p121_site_symmetry_table()
+  # special position with general position: two images
+  sepi = sst.symmetry_equivalent_pair_interactions(
+    i_seq=0, j_seq=1, rt_mx_ji=sgtbx.rt_mx("x,y,z"))
+  assert isinstance(sepi, sgtbx.symmetry_equivalent_pair_interactions)
+  ops = sepi.get()
+  assert isinstance(ops, list)
+  assert [str(op) for op in ops] == ["-x,y,-z", "x,y,z"]
+  assert sepi.is_equivalent(rt_mx_ji=sgtbx.rt_mx("-x,y,-z"))
+  assert sepi.is_equivalent(rt_mx_ji=sgtbx.rt_mx("x,y,z"))
+  assert not sepi.is_equivalent(rt_mx_ji=sgtbx.rt_mx("x,y+1,z"))
+  # the same two images from the other operation
+  sepi = sst.symmetry_equivalent_pair_interactions(
+    i_seq=0, j_seq=1, rt_mx_ji=sgtbx.rt_mx("-x,y,-z"))
+  assert [str(op) for op in sepi.get()] == ["-x,y,-z", "x,y,z"]
+  # general positions: one operation, with its denominators cancelled
+  sepi = sgtbx.symmetry_equivalent_pair_interactions(
+    site_symmetry_ops_i=sst.get(1),
+    site_symmetry_ops_j=sst.get(1),
+    i_seq_eq_j_seq=False,
+    rt_mx_ji=sgtbx.rt_mx("x,y+1/2,z").new_denominators(1, 48))
+  ops = sepi.get()
+  assert [str(op) for op in ops] == ["x,y+1/2,z"]
+  assert ops[0].t().den() == 2
+  assert sepi.is_equivalent(
+    rt_mx_ji=sgtbx.rt_mx("x,y+1/2,z").new_denominators(1, 24))
+  assert not sepi.is_equivalent(rt_mx_ji=sgtbx.rt_mx("x,y,z"))
+  # a site with itself: the inverse operation is the same interaction
+  sepi = sgtbx.symmetry_equivalent_pair_interactions(
+    site_symmetry_ops_i=sst.get(1),
+    site_symmetry_ops_j=sst.get(1),
+    i_seq_eq_j_seq=True,
+    rt_mx_ji=sgtbx.rt_mx("x,y+1,z"))
+  assert [str(op) for op in sepi.get()] == ["x,y+1,z", "x,y-1,z"]
+
+def exercise_pair_sym_table_tidy_rules():
+  """
+  tidy() keeps each pair once, under its smaller i_seq, with one
+  operation for each group of equivalent ones: the smallest operation
+  equivalent to them, sorted; and what it does with a pair given twice
+  and with a pair without operations.
+  """
+  sst = p121_site_symmetry_table()
+  def tidy(pairs, site_symmetry_table=sst):
+    return pair_sym_table_as_lists(pair_sym_table_from_lists(pairs).tidy(
+      site_symmetry_table=site_symmetry_table))
+  # equivalent operations of a pair give one, the smallest
+  assert tidy([((0,1), ["x,y,z", "-x,y,-z", "x,y+1,z"])]) \
+    == [[(1, ["-x,y,-z", "-x,y+1,-z"])], [], []]
+  # a pair given as (j_seq, i_seq) is stored as (i_seq, j_seq)
+  assert tidy([((1,0), ["x,y-1,z"])]) == [[(1, ["-x,y+1,-z"])], [], []]
+  # given both ways, the later one replaces the earlier one
+  assert tidy([((0,1), ["x,y,z"]), ((1,0), ["x,y-1,z"])]) \
+    == [[(1, ["-x,y+1,-z"])], [], []]
+  # special position with special position, and a site with itself
+  assert tidy([
+    ((0,2), ["x,y,z", "-x,y,-z", "x+1,y,z"]),
+    ((0,0), ["x,y+1,z", "x,y-1,z"])]) \
+    == [[(0, ["-x,y+1,-z"]), (2, ["-x,y,-z", "-x-1,y,-z"])], [], []]
+  # a site with itself: an operation and its inverse are one; the result
+  # is sorted, not in the order given
+  assert tidy([((1,1), ["x,y+1,z", "x,y-1,z", "-x,y,-z"])]) \
+    == [[], [(1, ["-x,y,-z", "x,y+1,z"])], []]
+  # a pair without operations empties the entry of the last pair that
+  # had operations
+  assert tidy([((0,1), ["x,y,z"]), ((1,2), [])]) == [[(1, [])], [], []]
+  try: tidy([((0,1), [])])
+  except RuntimeError as e:
+    assert str(e) \
+      == "pair_sym_table.tidy(): first pair without symmetry operations."
+  else: raise Exception_expected
+  # j_seq beyond the site symmetry table
+  try: tidy([((0,5), ["x,y,z"])])
+  except RuntimeError: pass
+  else: raise Exception_expected
+  # a site symmetry without matrices
+  no_matrices = sgtbx.site_symmetry_table(
+    indices=flex.size_t([1, 0, 0]),
+    table=[sst.get(1), sgtbx.site_symmetry_ops(1, sgtbx.rt_mx(), [])],
+    special_position_indices=flex.size_t([0]))
+  try: tidy([((0,1), ["x,y,z"])], site_symmetry_table=no_matrices)
+  except IndexError: pass
+  else: raise Exception_expected
+
+def exercise_pair_sym_table_full_connectivity():
+  """
+  full_connectivity() lists each pair under both of its i_seqs, with the
+  inverse operations under j_seq; with site symmetries, the equivalent
+  images of each operation.
+  """
+  sst = p121_site_symmetry_table()
+  def full(pairs, site_symmetry_table=None):
+    return pair_sym_table_as_lists(
+      pair_sym_table_from_lists(pairs).full_connectivity(
+        site_symmetry_table=site_symmetry_table))
+  pairs = [((0,1), ["x,y,z", "x,y+1,z"])]
+  assert full(pairs) == [
+    [(1, ["x,y,z", "x,y+1,z"])],
+    [(0, ["x,y,z", "x,y-1,z"])],
+    []]
+  assert pair_sym_table_as_lists(
+    pair_sym_table_from_lists(pairs).full_connectivity()) == full(pairs)
+  assert full(pairs, sst) == [
+    [(1, ["-x,y,-z", "x,y,z", "-x,y+1,-z", "x,y+1,z"])],
+    [(0, ["-x,y,-z", "-x,y-1,-z"])],
+    []]
+  # a pair given both ways is not merged
+  pairs = [((0,1), ["x,y,z"]), ((1,0), ["x,y-1,z"])]
+  assert full(pairs) == [
+    [(1, ["x,y,z", "x,y+1,z"])],
+    [(0, ["x,y,z", "x,y-1,z"])],
+    []]
+  # a site with itself is listed once
+  pairs = [((1,1), ["-x,y,-z"]), ((0,0), ["x,y+1,z"])]
+  assert full(pairs) == [
+    [(0, ["x,y+1,z"])], [(1, ["-x,y,-z"])], []]
+  assert full(pairs, sst) == [
+    [(0, ["-x,y+1,-z", "-x,y-1,-z"])], [(1, ["-x,y,-z"])], []]
+  # pairs without operations are kept
+  assert full([((0,1), ["x,y,z"]), ((1,2), [])], sst) == [
+    [(1, ["-x,y,-z", "x,y,z"])],
+    [(0, ["-x,y,-z"]), (2, [])],
+    [(1, [])]]
+  # j_seq beyond the table
+  for site_symmetry_table in [None, sst]:
+    try: full([((0,5), ["x,y,z"])], site_symmetry_table)
+    except IndexError as e:
+      assert str(e) == "Index out of range."
+    else: raise Exception_expected
+
 def exercise_fix_for_missed_interaction_inside_asu():
   """
   The cctbx machinery used to return a bond between C1
@@ -1776,6 +1938,9 @@ def run():
   exercise_direct_space_asu()
   exercise_pair_tables()
   exercise_pair_sym_table_tidy()
+  exercise_symmetry_equivalent_pair_interactions()
+  exercise_pair_sym_table_tidy_rules()
+  exercise_pair_sym_table_full_connectivity()
   exercise_fix_for_missed_interaction_inside_asu()
   exercise_all_bonds_from_inside_asu()
   exercise_coordination_sequences_simple()

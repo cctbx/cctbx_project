@@ -1,6 +1,8 @@
 from __future__ import absolute_import, division, print_function
 from mmtbx.utils import rotatable_bonds
 from scitbx.matrix import rotate_point_around_axis
+from scitbx import matrix
+import math
 from cctbx.array_family import flex
 from cctbx import maptbx
 import mmtbx.model
@@ -128,6 +130,14 @@ def shortcut(residue, first, log):
     return None
   return result
 
+# Rotatable H of a residue found from its bonds (see helper_2 in rotatable).
+# The search takes up to a second for a ligand with rings and is repeated for
+# the same residues many times in a refinement run. Key: residue name, atom
+# names, elements, bonds, atoms in planes. Value: list of [axis, atoms to
+# rotate] as indices of atoms in the residue. Residues with atoms near the
+# line of a bond are left out: their answer follows the coordinates.
+_rotatable_general_cache = {}
+
 def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
               use_shortcut=True):
   """
@@ -235,14 +245,55 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
     # create tardy_model
     iselection = atoms.extract_i_seq()
     sites_cart = atoms.extract_xyz()
-    masses     = [1]*sites_cart.size()
-    labels     = list(range(sites_cart.size()))
     grm_i = restraints_manager.select(iselection)
     bps, asu = grm_i.geometry.get_all_bond_proxies(
       sites_cart = sites_cart)
     edge_list = []
-    for bp in bps: edge_list.append(bp.i_seqs)
-    fixed_vertex_lists = []
+    for bp in bps: edge_list.append(tuple(bp.i_seqs))
+    # The answer for a residue follows from its atoms, bonds and planes,
+    # unless atoms bonded to one end of a bond are near its line: the tardy
+    # tree does not count such as rotating about the bond (near singular
+    # hinges, within 5 degrees), which follows the coordinates. No answer
+    # is kept or reused then. The limit here is 10 degrees, to stay clear
+    # of the 5 of the tardy tree.
+    from scitbx.graph import utils as graph_utils
+    bonded = graph_utils.construct_edge_sets(
+      n_vertices = sites_cart.size(), edge_list = edge_list,
+      assert_i_lt_j = False)
+    abs_cos_limit = math.cos(math.radians(10))
+    near_linear = False
+    for i in range(len(bonded)):
+      for j in bonded[i]:
+        axis = matrix.col(sites_cart[j]) - matrix.col(sites_cart[i])
+        for k in bonded[j]:
+          if(k == i): continue
+          abs_cos = abs(axis.cos_angle(
+            matrix.col(sites_cart[k]) - matrix.col(sites_cart[i]),
+            value_if_undefined = 1))
+          if(abs_cos > abs_cos_limit): near_linear = True
+    if(near_linear):
+      found = helper_2_no_cache(
+        atoms = atoms, sites_cart = sites_cart, bps = bps,
+        edge_list = edge_list)
+    else:
+      key = (residue.resname, tuple(names), tuple(elements), tuple(edge_list),
+        tuple([psel[i] for i in iselection]))
+      if(not key in _rotatable_general_cache):
+        _rotatable_general_cache[key] = helper_2_no_cache(
+          atoms = atoms, sites_cart = sites_cart, bps = bps,
+          edge_list = edge_list)
+      found = _rotatable_general_cache[key]
+    for axis, rot_atoms in found:
+      r = [[iselection[i] for i in axis], [iselection[i] for i in rot_atoms]]
+      if(not r in result):
+        result.append(r)
+  def helper_2_no_cache(atoms, sites_cart, bps, edge_list):
+    # Returns list of [axis, atoms to rotate] as indices in atoms
+    masses     = [1]*sites_cart.size()
+    labels     = list(range(sites_cart.size()))
+    i_seq_as_index = {}
+    for i, atom in enumerate(atoms):
+      i_seq_as_index[atom.i_seq] = i
     tmp_r = []
     # try all possible edges (bonds) as potential fixed vertices and
     # accept only non-redundant
@@ -265,11 +316,10 @@ def rotatable(pdb_hierarchy, mon_lib_srv, restraints_manager, log,
         r = analyze_group_general(g=fr, atoms=atoms,bps=bps,psel=psel)
         if(r is not None and len(r)>0):
           for r_ in r:
-            if(not r_ in tmp_r):
-              if(not r_ in tmp_r): tmp_r.append(r_)
-    for r in tmp_r:
-      if(not r in result):
-        result.append(r)
+            r_ = [[i_seq_as_index[i] for i in r_[0]],
+                  [i_seq_as_index[i] for i in r_[1]]]
+            if(not r_ in tmp_r): tmp_r.append(r_)
+    return tmp_r
   #
   if(restraints_manager is not None):
     psel = flex.bool(pdb_hierarchy.atoms().size(), False)
@@ -668,6 +718,46 @@ def flipped_residues(before, after):
       result.append(key + ('His' if resname == 'HIS' else 'amide',))
   return result
 
+def _name_symmetric_atoms_as_input(model, renames):
+  """Give the atoms that placement's processing renamed to the IUPAC
+  convention their input names again, so that validation names an atom as
+  the supplied file does. The H and D bonded to an atom of a pair (the
+  restraints of placement, so also in another atom group) and named after
+  it go with it: HH11 and DH12 after NH1 become HH21 and DH22, HD1 after CD1
+  becomes HD2, and 1HH1 (the digit first) becomes 1HH2.
+  model: the placed model, with its restraints.
+  renames: place_hydrogens.renamed_symmetric_atoms."""
+  from mmtbx.hydrogens.hd_exchange import residue_parts
+  pairs = dict(((r.residue, r.altloc), r.pairs) for r in renames)
+  if not pairs: return
+  hierarchy = model.get_hierarchy()
+  parts = residue_parts(hierarchy)
+  atoms = hierarchy.atoms()
+  bonded = model.get_restraints_manager().geometry.shell_sym_tables[
+    0].full_simple_connectivity()
+  new_names = {} # by i_seq, set together: an H is renamed once
+  for ag in hierarchy.atom_groups():
+    model_id = ag.parent().parent().parent().id.strip()
+    key = ((model_id,) + parts[ag.memory_id()][1:], ag.altloc)
+    for first, second in pairs.get(key, []):
+      for atom in ag.atoms():
+        name = atom.name.strip()
+        if name not in (first, second): continue
+        other = second if name == first else first
+        new_names[atom.i_seq] = atom.name.replace(name, other)
+        for i_seq in bonded[atom.i_seq]:
+          h = atoms[i_seq]
+          h_name = h.name.strip()
+          if not h.element_is_hydrogen(): continue
+          if (len(h_name) == 4 and h_name[0] in "123" and h_name[1] in "HD"
+              and h_name[2:] == name[1:]): # 1HH1, 2DD1: the digit first
+            new_names[i_seq] = h.name.replace(h_name, h_name[:2] + other[1:])
+          elif h_name[1:].startswith(name[1:]):
+            new_names[i_seq] = h.name.replace(h_name,
+              h_name[0] + other[1:] + h_name[len(name):])
+  for i_seq, name in new_names.items():
+    atoms[i_seq].name = name
+
 def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
       probe_phil, raise_on_missing, log, optimize_his_protonation=False,
       metal_bound_amines_as_nh2=False, crystal_symmetry=None, report=None,
@@ -702,6 +792,7 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
     raise Sorry("Restraints were not found for the following residues:" +
                 "".join(" " + r for r in missed))
   model = o.get_model()
+  _name_symmetric_atoms_as_input(model, o.renamed_symmetric_atoms)
   # Optimize H orientations (and flips if do_flips) on the freshly placed model:
   # it already carries restraints from place_hydrogens. ORDER MATTERS -- the
   # re-process afterwards drops restraints, so it must come AFTER the Optimizer
@@ -765,6 +856,12 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     not found for some residues (no H placed there). Set False for best-effort
     callers (e.g. the MolProbity kinemage view) that prefer to produce results
     for the rest of the structure rather than fail on a few problem residues.
+  The atoms keep their input names: unlike the mmtbx.reduce2 program, the
+  returned model does not have the names of symmetric atoms (Glu OE1/OE2,
+  Arg NH1/NH2, the ring of Phe and Tyr, ...) exchanged to IUPAC. These are
+  the names of the model as it is given: a caller that wants the names of
+  its file must not have processed the model with flip_symmetric_amino_acids
+  on before.
   :param optimize_his_protonation: With do_flips=False, still choose each His
     ring protonation (HD1, HE2 or both) in its input orientation, without
     flipping any His ring or Asn/Gln amide. When False (default), every His

@@ -704,13 +704,6 @@ class _():
       table=[site_symmetry_ops(1, site_sym.special_op(), site_sym.matrices())],
       special_position_indices=flex.size_t())
 
-  def symmetry_equivalent_pair_interactions(self, i_seq, j_seq, rt_mx_ji):
-    return symmetry_equivalent_pair_interactions(
-      site_symmetry_ops_i=self.get(i_seq),
-      site_symmetry_ops_j=self.get(j_seq),
-      i_seq_eq_j_seq=(i_seq == j_seq),
-      rt_mx_ji=rt_mx_ji)
-
   def pack_coordinates(self, sites_frac):
     assert sites_frac.size() == self.indices().size()
     result = flex.double()
@@ -784,50 +777,6 @@ class _():
 
   def number_of_continuous_allowed_origin_shifts(self):
     return self.select(False).size()
-
-class symmetry_equivalent_pair_interactions(libtbx.slots_getstate_setstate):
-
-  __slots__ = ["site_symmetry_ops_j", "registry"]
-
-  def __init__(O,
-        site_symmetry_ops_i,
-        site_symmetry_ops_j,
-        i_seq_eq_j_seq,
-        rt_mx_ji):
-    O.site_symmetry_ops_j = site_symmetry_ops_j
-    O.registry = {}
-    ssm_i =   site_symmetry_ops_i.matrices()
-    ssm_j = O.site_symmetry_ops_j.matrices()
-    if (not i_seq_eq_j_seq and len(ssm_i) == 1 and len(ssm_j) == 1):
-      # just for fast handling of common case
-      rt_mx_ji = rt_mx_ji.cancel()
-      O.registry[rt_mx_ji] = rt_mx_ji
-      return
-    sso_j = O.site_symmetry_ops_j.special_op()
-    def add(mi, rt_mx_ji):
-      rt_mx_ji_eq = mi.multiply(rt_mx_ji)
-      rs = rt_mx_ji_eq.multiply(sso_j)
-      if (rs not in O.registry):
-        best = rt_mx_ji_eq
-        for mj in ssm_j:
-          best = min(best, rt_mx_ji_eq.multiply(mj))
-        O.registry[rs] = best
-    for mi in ssm_i:
-      add(mi, rt_mx_ji)
-    if (i_seq_eq_j_seq):
-      rt_mx_ji_inv = rt_mx_ji.inverse()
-      for mi in ssm_i:
-        add(mi, rt_mx_ji_inv)
-
-  def get(O):
-    result = list(O.registry.values())
-    result.sort()
-    return result
-
-  def is_equivalent(O, rt_mx_ji):
-    sso_j = O.site_symmetry_ops_j.special_op()
-    rs = rt_mx_ji.multiply(sso_j)
-    return rs in O.registry
 
 def compare_cb_op_as_hkl(a, b):
   # Deprecated. Do not use.

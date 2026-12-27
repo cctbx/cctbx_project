@@ -316,7 +316,10 @@ is then compared against an Fcalc map.
     if self.data_manager.has_restraints():
       m.set_stop_for_unknowns(False)
       #m.set_log(log = null_out())
-      m.process(make_restraints=False)
+      # loads the restraints; the atom names stay those of the file
+      p = m.get_default_pdb_interpretation_params()
+      p.pdb_interpretation.flip_symmetric_amino_acids = False
+      m.process(make_restraints=False, pdb_interpretation_params=p)
 
     # stop if multi-model file
     if(len(m.get_hierarchy().models())>1):
@@ -432,6 +435,8 @@ is then compared against an Fcalc map.
     self.working_model.set_stop_for_unknowns(False)
     pi = self.working_model.get_current_pdb_interpretation_params()
     pi.pdb_interpretation.allow_polymer_cross_special_position = True
+    # the atom names stay those of the file, also when no H were placed
+    pi.pdb_interpretation.flip_symmetric_amino_acids = False
     try:
       self.working_model.process(
         make_restraints=True,

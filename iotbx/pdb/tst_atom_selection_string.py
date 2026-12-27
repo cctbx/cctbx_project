@@ -2,6 +2,7 @@
 from __future__ import absolute_import, division, print_function
 from iotbx.pdb.atom_selection import selection_string_from_selection
 from iotbx.pdb.atom_selection import get_clean_selection_string
+from iotbx.pdb.atom_selection import selection_string_from_selection_can_fail
 from mmtbx.ncs.ncs_search import get_chains_info
 from scitbx.array_family import flex
 import iotbx.pdb
@@ -823,8 +824,30 @@ ATOM      9  CA aVAL A   1      -4.195   1.706  13.326  0.50 16.74           C
   h0 = h.select(isel)
   assert approx_equal(h0.atoms().extract_xyz()[0][0], -4.890)
 
+def test_selection_string_from_selection_can_fail():
+  "Each condition under which selection_string_from_selection() can raise."
+  from libtbx import group_args
+  def chains_info(*residues):
+    return {"A": group_args(
+      atom_selection=[flex.size_t(r) for r in residues])}
+  consecutive = chains_info([0,1,2], [3,4])
+  selections = [flex.size_t([0,1,3])]
+  assert not selection_string_from_selection_can_fail(
+    selections, consecutive)
+  assert not selection_string_from_selection_can_fail([], consecutive)
+  # an empty selection
+  assert selection_string_from_selection_can_fail(
+    selections + [flex.size_t()], consecutive)
+  # a residue without atoms
+  assert selection_string_from_selection_can_fail(
+    selections, chains_info([0,1,2], []))
+  # a residue whose atoms 3 and 5 are not consecutive
+  assert selection_string_from_selection_can_fail(
+    selections, chains_info([0,1,2], [3,5]))
+
 if __name__=='__main__':
   test_get_clean_selection_string()
+  test_selection_string_from_selection_can_fail()
   test_selection_string_from_selection()
   test_selection_string_from_selection2()
   test_avoid_chain_selection()

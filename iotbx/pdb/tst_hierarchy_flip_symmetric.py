@@ -404,8 +404,9 @@ def add_h(rows, name, altloc, parent):
       return
   assert 0, parent
 
-def make(code, rows, resname=None):
-  """Hierarchy of one residue."""
+def make(code, rows, resname=None, element=None):
+  """Hierarchy of one residue; element(name, altloc) gives the element, by
+  default the first character of the name."""
   resname = resname or code
   lines = []
   for i, (name, altloc, xyz) in enumerate(rows):
@@ -414,7 +415,7 @@ def make(code, rows, resname=None):
     lines.append(
       "ATOM  %5d %s%1s%3s A  11    %8.3f%8.3f%8.3f%6.2f%6.2f          %2s" % (
       i + 1, label, altloc or " ", resname, xyz[0], xyz[1], xyz[2], occ,
-      20 + i, name[0]))
+      20 + i, element(name, altloc) if element else name[0]))
   return iotbx.pdb.input(source_info=None,
     lines="\n".join(lines)).construct_hierarchy()
 

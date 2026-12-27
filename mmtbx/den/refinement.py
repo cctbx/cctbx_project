@@ -390,7 +390,7 @@ class manager(object):
     if ca_only:
       restraint_sites_cart = self.model.get_sites_cart().\
           deep_copy().select(self.model.get_atom_selection_cache().selection("name CA"))
-      sel = "name CA"
+      sel = "protein and name CA"
     self.model.set_reference_coordinate_restraints(
         ref_model=self.model,
         selection=sel,

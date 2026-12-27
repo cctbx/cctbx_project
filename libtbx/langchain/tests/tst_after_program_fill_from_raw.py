@@ -43,39 +43,72 @@ for _root in _ROOTS:
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-for mod in ("libtbx", "libtbx.langchain", "libtbx.langchain.agent"):
-    if mod not in sys.modules:
-        sys.modules[mod] = types.ModuleType(mod)
+# The tree of this file first (it is on sys.path above), so that the
+# tests check this tree in a checkout that is not the installed one.
+try:
+    from agent import directive_extractor as de
+except ImportError:
+    from libtbx.langchain.agent import directive_extractor as de
 
-if "agent.program_registry" not in sys.modules:
-    pr = types.ModuleType("agent.program_registry")
-    class _Registry:
-        def __init__(self, *a, **k): pass
-        def get(self, *a, **k): return None
-        def all_programs(self): return []
-        def get_all_program_keys(self): return []
-    pr.ProgramRegistry = _Registry
-    sys.modules["agent.program_registry"] = pr
-    sys.modules["libtbx.langchain.agent.program_registry"] = pr
+# The stand-ins are in place only while one test of this file runs:
+# _run_one removes them after each test, so the tests that run later in
+# the same process get the real modules back.
+_INTENT_NAMES = (
+    "agent.intent_classifier",
+    "libtbx.langchain.agent.intent_classifier",
+)
+_MISSING = object()
+_saved = {}
 
-intent_mod = types.ModuleType("agent.intent_classifier")
+
 def _classify_intent_stub(text):
     return {"intent": "tutorial", "confidence": "medium"}
-intent_mod.classify_intent = _classify_intent_stub
-sys.modules["agent.intent_classifier"] = intent_mod
-sys.modules["libtbx.langchain.agent.intent_classifier"] = intent_mod
-
-try:
-    from libtbx.langchain.agent import directive_extractor as de
-except ImportError:
-    from agent import directive_extractor as de
 
 
 def _with_mock_llm(response_str):
-    """Decorator: replace _call_llm with one that returns a fixed string."""
+    """Put the stand-ins in place: an intent classifier that always
+    answers "tutorial", and a _call_llm that returns response_str.
+
+    What they replace is kept for _remove_stand_ins.
+    """
     def _fake(prompt, provider, model, log):
         return response_str
+    if not _saved:
+        _saved["_call_llm"] = de._call_llm
+        for name in _INTENT_NAMES:
+            _saved[name] = sys.modules.get(name, _MISSING)
+    intent_mod = types.ModuleType("agent.intent_classifier")
+    intent_mod.classify_intent = _classify_intent_stub
+    for name in _INTENT_NAMES:
+        sys.modules[name] = intent_mod
     de._call_llm = _fake
+
+
+def _remove_stand_ins():
+    """Put back what _with_mock_llm replaced."""
+    if not _saved:
+        return
+    de._call_llm = _saved.pop("_call_llm")
+    for name in _INTENT_NAMES:
+        was = _saved.pop(name)
+        if was is _MISSING:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = was
+
+
+def _stand_in_state():
+    """What the stand-ins replace, as it is now."""
+    return (de._call_llm,) + tuple(
+        sys.modules.get(name, _MISSING) for name in _INTENT_NAMES)
+
+
+def _run_one(test):
+    """Run one test and remove its stand-ins, also when it fails."""
+    try:
+        test()
+    finally:
+        _remove_stand_ins()
 
 
 _PROCESSED_C1_REFINE = (
@@ -209,6 +242,31 @@ def test_K6_xtriage_raw_fills_in_xtriage_program():
     print("  PASS")
 
 
+def test_K7_stand_ins_do_not_outlive_a_test():
+    """K7: after a test, also one that fails, _call_llm and the intent
+    classifier in sys.modules are what they were before it."""
+    print("Test: K7_stand_ins_do_not_outlive_a_test")
+    before = _stand_in_state()
+    seen = []
+
+    def _failing_test():
+        _with_mock_llm('{}')
+        seen.append(_stand_in_state())
+        raise ValueError("a test that fails")
+
+    try:
+        _run_one(_failing_test)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the failure of the test was lost")
+    after = _stand_in_state()
+    for was, during, now in zip(before, seen[0], after):
+        assert during is not was, "the stand-ins were not in place"
+        assert now is was, "a stand-in is left: %r" % (now,)
+    print("  PASS")
+
+
 def run_all_tests():
     tests = [
         test_K1_flag_true_no_after_program_filled_from_raw,
@@ -217,12 +275,13 @@ def run_all_tests():
         test_K4_flag_absent_no_change,
         test_K5_no_raw_advice_falls_back_to_user_advice,
         test_K6_xtriage_raw_fills_in_xtriage_program,
+        test_K7_stand_ins_do_not_outlive_a_test,
     ]
     passed = 0
     failed = 0
     for t in tests:
         try:
-            t()
+            _run_one(t)
             passed += 1
         except Exception as e:
             failed += 1

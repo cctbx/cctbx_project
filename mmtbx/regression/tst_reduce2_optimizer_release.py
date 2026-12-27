@@ -1,15 +1,17 @@
 """reduce2: the Optimizer releases its search data at the end of construction.
 
 After the search the Optimizer drops its OptimizerC (with the dot cache), the
-Movers and the dictionaries keyed by them, the interaction graph, the excluded
-atoms, the dot scorer and the spatial query; the public getters return what
-they returned with these kept.
+Movers and the dictionaries keyed by them, the metals carried across passes,
+the environment of the last pass and its Movers, the interaction graph, the
+excluded atoms, the dot scorer and the spatial query; the public getters
+return what they returned with these kept.
 
 Tests:
 - test_release: Lys A 43 + Gln D 255 (I 2 2 2, symmetry copies, an amide flip)
   and His A 354 + Cd (P 21 21 21, a deleted HE2): after construction the search
   attributes are empty or None and no OptimizerC or Mover is alive; each getter
-  returns its known value.
+  returns its known value. Ala 1 in A and B + Ser 2 in B only: the same check
+  with an environment residue and its Mover in the last pass (A).
 """
 from __future__ import absolute_import, division, print_function
 import gc
@@ -19,13 +21,15 @@ from iotbx.cli_parser import run_program
 from mmtbx.programs import reduce2
 from mmtbx.reduce import Optimizers
 from mmtbx.regression.tst_reduce2_symmetry_copies import lys_gln_str, his_cd_str
+from mmtbx.regression.tst_reduce2_pass_environment import m_full_b
 
 _Optimizer = Optimizers.Optimizer
 _OptimizerC = Optimizers.OptimizerC
 
-RELEASED = ["_optimizerOf", "_movers", "_moverInfo", "_initialScore",
-  "_finalScore", "_interactionGraph", "_atomMoverLists", "_excludeDict",
-  "_dotScorer", "_spatialQuery"]
+RELEASED = ["_optimizerOf", "_movers", "_blankHydrogenMetals", "_envMovers",
+  "_envISeqs", "_moverInfo", "_initialScore", "_finalScore",
+  "_interactionGraph", "_atomMoverLists", "_excludeDict", "_dotScorer",
+  "_spatialQuery"]
 
 class Tracked(object):
   """OptimizerC that keeps weak references to itself and the Movers it
@@ -151,6 +155,10 @@ def test_release():
   got = run("tst_reduce2_optimizer_release_hiscd", his_cd_str)
   assert got["delete"][0] == ['pdb=" HE2 HIS A 354 "'], got["delete"]
   assert len(got["copies"][0]) == 19, got["copies"]
+  # Ser 2 is in B only and supplies an environment Mover in the last pass, A.
+  got = run("tst_reduce2_optimizer_release_alt", m_full_b)
+  assert ("Environment Movers (residues without alternate 'A'"
+    in got["info"][0]), got["info"]
   print("test_release OK")
 
 if __name__ == "__main__":

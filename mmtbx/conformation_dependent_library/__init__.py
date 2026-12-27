@@ -201,7 +201,15 @@ def generate_residue_tuples(hierarchy,
                                  include_non_linked=include_non_linked,
                                  )
             tmp.conformer=conformer.altloc
-            for pr in threes: tmp.append(pr)
+            if include_non_linked or all(r is not None for r in threes):
+              # every residue in threes passed the link test of
+              # threes.append() (or include_non_linked skips it), so
+              # tmp.append() would test the links again and keep them all;
+              # a tuple holding the omega-CDL placeholder None still goes
+              # through tmp.append()
+              list.extend(tmp, threes)
+            else:
+              for pr in threes: tmp.append(pr)
             list_of_threes.append(tmp)
             #
         # per conformer
