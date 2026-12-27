@@ -1348,15 +1348,24 @@ def _h_site(xyz_x, directions, k, element):
   return tuple([xyz_x[c] + r * d[c] for c in range(3)])
 
 # RDKit's DetermineBondOrders has no limit by default: EVB of 6gd6 (136 atoms
-# with H) did not return in 10 min. At this limit a call for EVB stops in 0.4 s.
+# with H) did not return in 10 min. At this limit a call for EVB stops in 4 s.
 # A call that stops is a failed attempt in that atom order and decides nothing:
-# the next order is tried (EVB stops twice and is built in the third order).
+# the next order is tried (EVB stops twice and is built in the third order, in
+# 8 s; 47 s if all 12 orders stop). 100000, as GeoStd's OXK is not built at
+# 10000 and I4V not at 50000; without a limit they are.
 # residue_molecule fails, with a reason that names the limit, only when no order
 # gives the formal total and at least one stopped, or when a searched total
 # stopped; it then takes no other total.
 # The RDKit has to take maxIterations in DetermineBondOrders, as electrons.py
 # needs it for DetermineBonds.
-bond_order_max_iterations = 10000
+bond_order_max_iterations = 100000
+# The search of the totals -10..+10 has its own limit: there every total has to
+# finish and a stop ends the search, so a call is given more; at a formal total
+# a stop only costs one of the 12 orders.
+# 1048577: above what a wrong total needs for TQP of 7n63 (131073 iterations)
+# and for NDP and ONM (524289), measured with RDKit 2026.03.5; no rule. NT2
+# needs 1679617 and is not built. EVB without formal charges stops after 41 s.
+bond_order_search_max_iterations = 1048577
 # a part of the first line of RDKit's RuntimeError at the limit ("Max Iterations
 # Exceeded in Determine Bond Orders" in 2026.03)
 _bond_order_limit_message = "Max Iterations Exceeded"
@@ -1398,10 +1407,11 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
   at that total. Otherwise DetermineBondOrders at that total, in the input atom
   order, then RDKit's canonical order, then 10 seeded random orders (it depends on
   the order); the first that succeeds and agrees with the file is taken
-  (search["order"]). If none does, none having stopped at the iteration limit,
-  and the file charges a carbon with four bonds (e.g. GeoStd's -1 on the CH2 next
-  to a sulfonium), the same is tried with those charges ignored and the total
-  lowered by them (noted in charge_notes); charge_certain stays True. Still none,
+  (search["order"]). If none does and the file charges a carbon with four bonds
+  (e.g. GeoStd's -1 on the CH2 next to a sulfonium), the same is tried with those
+  charges ignored and the total lowered by them (noted in charge_notes);
+  charge_certain stays True. If an order stopped at the iteration limit, only
+  the file's molecule is tried then, without a DetermineBondOrders call. Still none,
   every order having failed for another cause than the iteration limit: the
   formal charges are inconsistent (noted) and the total is searched as without
   formal charges.
@@ -1410,16 +1420,19 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
   structure charges a carbon set aside when others are valid; one left: taken,
   charge_certain False; else failure.
   Iteration limit: each DetermineBondOrders call stops after
-  bond_order_max_iterations iterations. A call that stops there decides
+  bond_order_max_iterations iterations at a formal total, after
+  bond_order_search_max_iterations in the search of the totals (higher: there
+  every total has to finish). A call that stops there decides
   nothing: it shows neither that the total is invalid nor that the file's
   charges are inconsistent. So if no atom order gives the formal total and at
-  least one stopped at the limit: failure; the total without a carbon's charge
-  is not tried and the totals are not searched. The same if an order of the
-  total without a carbon's charge stopped. If a searched total stopped at the
-  limit (search["at_limit"]): failure, no total is taken, whatever the valid
-  ones. Both reasons name the limit. The limit bounds the iterations of a call,
-  not the time: up to 45 calls (12 orders, 12 more without a carbon's charge,
-  21 totals).
+  least one stopped at the limit: failure, unless the file's own bonds without
+  a carbon's charge give the molecule; DetermineBondOrders is not called
+  without that charge and the totals are not searched. The same if an order of
+  the total without a carbon's charge stopped. If a searched total stops at its
+  limit, the search ends there (search["at_limit"], that total): failure, no
+  total is taken, whatever the valid ones found before it. Both reasons name
+  the limit. The limits bound the iterations of a call, not the time: up to 45
+  calls (12 orders, 12 more without a carbon's charge, 21 totals).
   Agreement: the file's explicit single/double/triple bonds between heavy atoms,
   bonds aromatic in RDKit apart; bonds from one atom to neighbours of one element
   (carboxylate, nitro, guanidinium, phosphate) compared as a set of orders; a file
@@ -1750,15 +1763,17 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
         bad -= set(members)
     return ["%s-%s: restraint file %d, RDKit %d" % (p[0], p[1], explicit[p], got[p])
       for p in sorted(bad)]
-  def attempt(total, order=None):
+  def attempt(total, order=None, limit=None):
     """
-    DetermineBondOrders on mol, the atoms renumbered by order (then back).
+    DetermineBondOrders on mol, the atoms renumbered by order (then back), with
+    limit iterations (default bond_order_max_iterations).
     Returns (molecule or None, error or None, stopped at the iteration limit).
     """
     m = Chem.RWMol(mol if order is None else Chem.RenumberAtoms(mol, order))
     try:
       rdDetermineBonds.DetermineBondOrders(m, charge=total, allowChargedFragments=True,
-        embedChiral=True, maxIterations=bond_order_max_iterations)
+        embedChiral=True,
+        maxIterations=bond_order_max_iterations if limit is None else limit)
       Chem.SanitizeMol(m)
     except Exception as e:
       error = first_line(e)
@@ -1855,16 +1870,16 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
       return None, None, None, ("%d of %d" % (n_limit, len(trials)),
         "; in the other %d: %s" % (len(failures), others(failures)))
     error, bad = failures[0]
-    # the tail only for what was seen in the other orders too
-    same = len(set([(e, tuple(b or ())) for e, b in failures])) == 1
-    tail = " (also in the canonical and 10 random atom orders)" if same else \
-      " (in the input atom order; all %d orders: %s)" % (len(trials), others(failures))
+    tail = " (also in the canonical and 10 random atom orders)"
     if error is not None:
       return None, None, "DetermineBondOrders fails for %s with the formal total %d: " \
         "%s%s" % (resname, total, error, tail), None
     return None, None, "bond orders disagree with the restraint file for %s at the " \
       "formal total %d: %s%s" % (resname, total, "; ".join(bad), tail), None
   m = None
+  def at_limit_text(limit):
+    return "DetermineBondOrders reached the iteration limit (%d) for %s at " % (limit,
+      resname)
   if formal_total is not None:
     m, source, formal_failed, stopped = from_formal(formal_total)
     used_total = formal_total
@@ -1874,9 +1889,14 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
       # CH2 next to a sulfonium): the file's other charges, without it
       drop = [i for i in present if el(i) == "C" and file_charge(i) and
         mol.GetAtomWithIdx(idx[i]).GetDegree() == 4]
-      if drop and stopped is None:
+      if drop:
         used_total = formal_total - sum([file_charge(i) for i in drop])
-        m, source, failed, stopped_2 = from_formal(used_total, set(drop))
+        if stopped is None:
+          m, source, failed, stopped_2 = from_formal(used_total, set(drop))
+        elif all_explicit:
+          # an order stopped: the file's own bonds only, which need no
+          # DetermineBondOrders call
+          m, source = from_file(used_total, set(drop)), "restraint file"
         if m is not None:
           result.charge_notes.append("formal charge ignored on %s (a carbon with four "
             "bonds): total %d, not %d" % (" ".join(["%s (%+d)" % (dict_name[i],
@@ -1889,16 +1909,12 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
     elif stopped is not None or stopped_2 is not None:
       # a call that stops at the limit decides nothing about the file's charges:
       # no search of other totals
-      text = "DetermineBondOrders reached the iteration limit (%d) for %s at the " % (
-        bond_order_max_iterations, resname)
       if stopped is None:
-        text += "total %d (the formal total %d without the charge on a carbon " \
-          "with four bonds) in %s atom orders%s" % (used_total, formal_total,
-          stopped_2[0], stopped_2[1])
-      else:
-        text += "formal total %d in %s atom orders%s" % (formal_total, stopped[0],
-          stopped[1])
-      return fail(text)
+        return fail(at_limit_text(bond_order_max_iterations) + "the total %d (the "
+          "formal total %d without the charge on a carbon with four bonds) in %s "
+          "atom orders%s" % (used_total, formal_total, stopped_2[0], stopped_2[1]))
+      return fail(at_limit_text(bond_order_max_iterations) + "the formal total %d in "
+        "%s atom orders%s" % (formal_total, stopped[0], stopped[1]))
     else:
       # the restraint file's formal charges cannot be built: search the totals as if
       # there were none
@@ -1912,9 +1928,11 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
     totals = range(-10, 11)
     for t in totals:
       result.search["calls"] += 1
-      m, e, at_limit = attempt(t)
+      m, e, at_limit = attempt(t, limit=bond_order_search_max_iterations)
       if at_limit:
+        # the total charge is not decided once a total stops: the search ends
         result.search["at_limit"].append(t)
+        break
       if m is None:
         continue
       bad = disagreements(m)
@@ -1926,18 +1944,10 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
     result.search["valid"] = sorted(valid)
     if result.search["at_limit"]:
       # a total that stopped at the limit is not decided: none is taken
-      stopped = result.search["at_limit"]
-      if len(stopped) == len(totals):
-        which = "all %d total charges %+d..%+d" % (len(totals), totals[0], totals[-1])
-      elif len(stopped) > 5:
-        which = "%d of the %d total charges %+d..%+d" % (len(stopped), len(totals),
-          totals[0], totals[-1])
-      else:
-        which = "the total charge%s %s" % ("s" if len(stopped) > 1 else "",
-          " ".join(["%+d" % t for t in stopped]))
-      return fail("DetermineBondOrders reached the iteration limit (%d) for %s at %s "
-        "(%s): the total charge is not decided%s" % (bond_order_max_iterations, resname,
-        which, no_formal, ("; valid: %s" % " ".join(["%+d" % t for t in sorted(valid)]))
+      return fail(at_limit_text(bond_order_search_max_iterations) + "the total charge "
+        "%+d (%s), where the search of %+d..%+d ends: the total charge is not decided%s"
+        % (result.search["at_limit"][0], no_formal, totals[0], totals[-1],
+        ("; valid before it: %s" % " ".join(["%+d" % t for t in sorted(valid)]))
         if valid else ""))
     # set aside totals whose structure charges a carbon (e.g. an acetate at -3 as
     # C[C-]([O-])[O-]) when other totals are valid without one
