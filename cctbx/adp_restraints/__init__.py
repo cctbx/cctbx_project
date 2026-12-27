@@ -143,8 +143,6 @@ class adp_aniso_restraints(object):
     else :
       self.gradients_iso = result.gradients_iso()
     self.gradients_aniso_cart = result.gradients_aniso_cart()
-    self.gradients_aniso_star = adptbx.grad_u_cart_as_u_star(unit_cell,
-                                               self.gradients_aniso_cart)
 
 @bp.inject_into(adp_similarity)
 class _():

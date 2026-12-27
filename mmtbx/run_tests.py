@@ -94,6 +94,8 @@ general_tests = [
   "$D/refinement/tst_rigid_body_groups_from_pdb_chains.py",
   "$D/refinement/tst_refinement_flags.py",
   "$D/refinement/tst_minimization_riding_h.py",
+  "$D/refinement/tst_adp_weight_search.py",
+  "$D/refinement/tst_minimization_adp.py",
   "$D/refinement/tst_weights_normalization_riding_h.py",
   "$D/geometry_restraints/torsion_restraints/tst_reference_model.py",
   "$D/geometry_restraints/torsion_restraints/tst_reference_model_ligands.py",
@@ -410,6 +412,7 @@ general_tests = [
   "$D/regression/tst_alt_conf_search.py",
   "$D/regression/tst_alt_conf_search_segments.py",
   "$D/regression/tst_alt_conf_search_waters.py",
+  "$D/regression/tst_alt_conf_search_symmetry.py",
   # alt confs
   "$D/disorder/tst.py",
   "$D/disorder/tst_backbone.py",
