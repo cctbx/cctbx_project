@@ -325,6 +325,30 @@ def test_residues_that_are_not_counted():
   # (without it, the other sequence is the chain's)
   assert_equal(_chains(seven, ">other\nLMKTAYIALL\n"),
     {"A": (7, 10, 0.7)})
+  # ... and so has one at 4, where the next residue is 4A
+  def numbered(line, number, icode=" "):
+    return line[:22] + "%4d%s" % (number, icode) + line[27:]
+  at_four = numbered(inserted, 4)
+  lines = (seven[:3] + [at_four, numbered(seven[3], 4, "A")]
+    + [numbered(line, 5 + i) for i, line in enumerate(seven[4:])])
+  assert_equal(_chains(lines, ">own\nMKTSAYIA\n>other\nLMKTAYIALL\n"),
+    {"A": (7, 7, 1.0)})
+  # a ligand with an insertion code, or with the number of a residue
+  # of the chain: from the numbers.  A water with either: matched
+  for name, number, icode, want in (
+      ("ATP", 301, "A", {"A": (17, 17, 1.0)}),
+      ("ATP", 10, " ", {"A": (17, 17, 1.0)}),
+      ("HOH", 301, "A", known), ("HOH", 10, " ", known)):
+    extra = numbered(_renamed(_atoms("A", "A"), 0, name,
+      record="HETATM")[0], number, icode)
+    assert_equal(_chains(part + ["TER"] + extra.splitlines(), text), want,
+      "%s %d%s" % (name, number, icode))
+  # two segments that meet at one number (1 to 3, 3 to 7), beside a
+  # sequence that has the eight residues: 7 from the numbers
+  lines = seven[:3] + ["TER"] + [numbered(line, 3 + i)
+    for i, line in enumerate(_atoms("TAYIA", "A"))]
+  found = _chains(lines, ">own\nMKTAYIA\n>other\nLMKTTAYIALL\n")
+  assert_equal(found["A"][:2], (8, 7))
   # ... also with the ends of a longer chain missing (51 to 250 of 300)
   long_sequence = (FIRST + SECOND) * 6
   long_sequence = long_sequence[:300]
@@ -428,6 +452,10 @@ def test_the_gaps_are_those_of_the_residue_numbers():
   # 20 of the sequence): 20 residues, 10 numbers
   again = _atoms(FIRST[:10], "A") + _atoms(FIRST[10:20], "A")
   assert_equal(_chains(again, text)["A"][:2], (20, 10))
+  # residue numbers that go down with no number twice (11 to 20, then
+  # 1 to 10, for the same residues): from the numbers
+  down = _atoms(FIRST[:10], "A", first=11) + _atoms(FIRST[10:20], "A")
+  assert_equal(_chains(down, text)["A"][:2], (20, 20))
   # residue numbers that go up and down
   lines = []
   for i in range(20):

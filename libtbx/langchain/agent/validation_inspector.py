@@ -733,14 +733,19 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
     - it has fewer than min_residues counted residues (one or two
       residues are found in nearly any sequence);
     - its residue numbers go down (two copies under one chain ID);
-    - it has a residue that is not counted with an insertion code (a
-      modified residue at 3A has no place in the numbers);
+    - a residue number of it does not stand for one place of the
+      sequence: two counted residues have one number and insertion
+      code (two segments that meet at one number), or a residue that
+      is not counted, other than a water, has an insertion code or
+      the number of a counted residue (a modified residue at 3A, or
+      at 4 before a residue at 4A, has no place in the numbers);
     - it is found in no sequence, or in sequences of different lengths
       (a fragment found in a whole construct and in a shorter one, a
       tag that two proteins share: which of them the chain is cannot
       be told);
     - it is found in a sequence written in the letters of DNA and RNA
-      alone (A, C, G and T are amino acids too).
+      alone, those for a nucleotide that is one of several among them
+      (A, C, G and T are amino acids too).
 
   Returns dict of {chain_id: residue_count}, the count being that of
   the letters of the sequence; {} where nothing can be read (no
@@ -758,7 +763,9 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
       return result
     pieces = {}        # chain ID -> the pattern of its residues, in parts
     last = {}          # chain ID -> the number of its last residue
-    left_out = set()   # chain IDs with a nucleotide, or numbers going down
+    left_out = set()   # chain IDs that are not matched (see above)
+    counted = {}       # chain ID -> (number, insertion code), counted
+    others = {}        # chain ID -> the same, not counted and no water
     for chain_obj in models[0].chains():
       cid = chain_obj.id.strip()
       for rg in chain_obj.residue_groups():
@@ -768,13 +775,13 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         resname = ags[0].resname.strip()
         if _is_nucleotide(resname):
           left_out.add(cid)
-        if not _is_amino_acid(resname):
-          # (a residue that is not counted has a place only by its
-          # number: with an insertion code it has none)
-          if rg.icode.strip():
-            left_out.add(cid)
-          continue
         number = rg.resseq_as_int()
+        identity = (number, rg.icode.strip())
+        if not _is_amino_acid(resname):
+          if _residue_class(resname) != "common_water":
+            others.setdefault(cid, []).append(identity)
+          continue
+        counted.setdefault(cid, []).append(identity)
         passed_over = 0
         if cid in last:
           if number < last[cid]:
@@ -789,6 +796,12 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
     for cid in pieces:
       n_residues = len([p for p in pieces[cid] if len(p) == 1])
       if cid in left_out or n_residues < min_residues:
+        continue
+      # A residue number stands for one place of the sequence
+      numbers = set(number for number, icode in counted[cid])
+      if (len(set(counted[cid])) != len(counted[cid])
+          or [1 for number, icode in others.get(cid, ())
+            if icode or number in numbers]):
         continue
       found = re.compile("".join(pieces[cid])).search
       found_in = [text for text in texts if found(text)]

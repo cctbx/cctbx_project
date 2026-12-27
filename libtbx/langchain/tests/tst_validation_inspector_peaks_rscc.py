@@ -969,6 +969,21 @@ def _check_ligand_rscc(with_map_coefficients):
     "%s: RSCC of the ligand in place %r, expected > 0.9"
     % (what, good["rscc"])
   )
+  # The protein residues of the Z-score are the 20 amino
+  # acids and MSE: with every residue named UNK there
+  # are none, and no Z-score.
+  if with_map_coefficients:
+    unknown = _model("\n".join(
+      line[:17] + "UNK" + line[20:]
+      if line.startswith("ATOM") and line[21] in "AB" else line
+      for line in _ligand_text(RING_CENTER).splitlines()) + "\n")
+    entry = _only_ligand(
+      _silent(
+        vi._validate_data_model_inner, unknown, mtz, map_coeffs
+      ),
+      what + ", residues named UNK",
+    )
+    assert entry["rscc_z"] is None, entry
   assert bad["rscc"] < good["rscc"] - 0.3, (
     "%s: RSCC displaced %r, in place %r"
     % (what, bad["rscc"], good["rscc"])
