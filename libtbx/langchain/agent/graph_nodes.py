@@ -3285,8 +3285,9 @@ def _handle_llm_failure(state, error_msg):
 
     Each failed plan falls back to the rules-based plan for this cycle and
     says so (the "LLM unavailable" notice below; the driver keeps the
-    run-level record).  Failures are not counted: the graph state is new
-    for each cycle.
+    run-level record).  Failures are not counted.  Plan can run up to
+    three times in one cycle, but a count kept in the graph state did
+    not reach the next plan: its key was not declared in AgentState.
 
     Special cases that stop IMMEDIATELY (no retries):
     - API key IP address restriction (won't resolve by retrying)
