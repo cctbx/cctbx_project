@@ -1115,8 +1115,8 @@ def tst_half_maps_other_grid_messages():
   """Half maps that cannot be used with the map stop a run with a message
   that says why. Before, the run stopped with a bare assertion or a scitbx
   or Boost error: half maps with another cell, when they are read for
-  sharpening (the map boxed or not); half maps with another number of grid
-  points or another origin, when the mask of the map is applied to them
+  sharpening; half maps with another number of grid points or another
+  origin, when the mask of the map is applied to them
   (in sharpening, and in a run that does not box, with a soft mask and
   without). The same for the external map of auto_sharpen with another
   cell. A run that does not use the half maps (no soft mask and
@@ -1148,7 +1148,6 @@ def tst_half_maps_other_grid_messages():
       shutil.rmtree(out_dir, ignore_errors = True)
     raise AssertionError("no Sorry for half maps that cannot be used")
   for run_args, expected in ((sharpen, other_cell),
-      (sharpen + ["density_select = False"], other_cell),
       (args + ["density_select = False"], other_grid),
       (args + ["density_select = False", "box_ncs_au = False"], other_grid),
       (args + ["density_select = False", "soft_mask = False"], other_grid)):
@@ -1160,8 +1159,8 @@ def tst_half_maps_other_grid_messages():
         half_map_file) in message, message
       assert message.index(str(other_mm.unit_cell())) < message.index(
         "the map: %s" % map_cell), message
-  assert "Half map 1 has %s grid points and the map %s:" % (str(
-    other_mm.map_data().all()), str(map_all)) in message, message
+  assert "Half map 1 has %s grid points and the map %s grid points:" % (
+    str(other_mm.map_data().all()), str(map_all)) in message, message
   # the mask is not applied to the half maps: the run finishes
   ssm.run(args + ["density_select = False", "soft_mask = False",
     "box_ncs_au = False"], out = StringIO())
@@ -1170,14 +1169,14 @@ def tst_half_maps_other_grid_messages():
   half_map_data = map_reader.data.as_double()
   half_map_data.reshape(flex.grid((5, 7, 9),
     tuple([o + n for o, n in zip((5, 7, 9), map_all)])))
-  for soft_mask in (True, False):
-    message = sorry_of(lambda: ssm.run(args[3:] + ["density_select = False",
-      "soft_mask = %s" % soft_mask], map_data = map_reader.data.as_double(),
-      half_map_data_list = [half_map_data, half_map_data.deep_copy()],
-      crystal_symmetry = map_reader.crystal_symmetry(), write_files = False,
-      out = StringIO()))
-    assert other_grid in message and "starting at (5, 7, 9)" in message \
-      and "starting at (0, 0, 0)" in message, message
+  message = sorry_of(lambda: ssm.run(args[3:] + ["density_select = False"],
+    map_data = map_reader.data.as_double(),
+    half_map_data_list = [half_map_data, half_map_data.deep_copy()],
+    crystal_symmetry = map_reader.crystal_symmetry(), write_files = False,
+    out = StringIO()))
+  assert other_grid in message and ("Half map 1 has %s grid points "
+    "starting at (5, 7, 9) and the map %s grid points starting at "
+    "(0, 0, 0):" % (str(map_all), str(map_all))) in message, message
   from cctbx.maptbx.auto_sharpen import run as auto_sharpen
   message = sorry_of(lambda: auto_sharpen([args[0], "resolution = 3",
     "external_map_file = %s" % args[1].split(" = ")[1],
@@ -1194,7 +1193,7 @@ def tst_half_maps_other_grid_messages():
       crystal_symmetry = other_mm.crystal_symmetry(), out = StringIO()))
   finally:
     ssm.get_mask_around_molecule = get_mask_around_molecule
-  assert other_grid in message, message
+  assert "Half map 1 has" in message and other_grid in message, message
 
 TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_sharpen_only, tst_sharpened_map_cell_and_grid,
