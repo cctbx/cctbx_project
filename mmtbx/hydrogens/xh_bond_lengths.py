@@ -212,10 +212,6 @@ def _order(value):
   if isinstance(value, (int, float)): return float(value)
   text = str(value).strip()
   if text in ('', '.', '?'): return 1.
-  try:
-    return float(text)
-  except ValueError:
-    pass
   return _ORDERS.get(text[:4].lower(), _UNKNOWN)
 
 def _element(symbol):
