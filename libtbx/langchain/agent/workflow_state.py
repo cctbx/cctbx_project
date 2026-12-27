@@ -3114,13 +3114,14 @@ def validate_program_choice(chosen_program, workflow_state):
                 # Lazy import to avoid circular dependencies
                 try:
                     from libtbx.langchain.agent.workflow_engine import (
-                        program_ran)
+                        phases_exist)
                 except ImportError:
-                    from agent.workflow_engine import program_ran
-                # a skipped autosol has produced no phases
+                    from agent.workflow_engine import phases_exist
+                # a skipped autosol has produced no phases; phases the
+                # user supplied with that skip count (phases_exist)
                 phasing_done = (
                     context.get("phaser_done") or
-                    program_ran(context, "autosol_done")
+                    phases_exist(context)
                 )
                 placed_from_history = context.get(
                     "has_placed_model_from_history")

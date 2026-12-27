@@ -67,6 +67,31 @@ def program_ran(context, done_flag):
         context.get("done_by_skip") or ())
 
 
+def phases_exist(context):
+    """True when the session has experimental phases to build from.
+
+    Autosol that ran gives them (program_ran).  A skipped autosol gives
+    them only where the user also supplied a phased data file: "skip
+    autosol" with such a file says that the phases are there already.
+    The file alone, with no skip of autosol, is not read that way.
+
+    Parameters
+    ----------
+    context : dict
+        The workflow context that build_context made.
+
+    Returns
+    -------
+    bool
+    """
+    if not context:
+        return False
+    if program_ran(context, "autosol_done"):
+        return True
+    skipped = "autosol_done" in (context.get("done_by_skip") or ())
+    return bool(skipped and context.get("has_phased_data_mtz"))
+
+
 class WorkflowEngine:
     """
     Interprets workflow definitions from YAML.
@@ -1201,7 +1226,7 @@ class WorkflowEngine:
                     "Model processed, need phaser")
 
         # Step 2c: After autosol, need autobuild
-        if (program_ran(context, "autosol_done")
+        if (phases_exist(context)
                 and not context.get("autobuild_done")
                 and not context.get("has_refined_model")):
             return self._make_step_result(steps, "build_from_phases",
@@ -3329,7 +3354,7 @@ class WorkflowEngine:
             _ab_ctx = context  # already built above
             _phasing_satisfied = (
                 _ab_ctx.get("phaser_done") or
-                program_ran(_ab_ctx, "autosol_done") or
+                phases_exist(_ab_ctx) or
                 _ab_ctx.get("has_placed_model_from_history")
             )
             if not _phasing_satisfied:

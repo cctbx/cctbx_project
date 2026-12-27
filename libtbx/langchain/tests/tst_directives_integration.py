@@ -475,6 +475,60 @@ def test_autobuild_is_refused_after_a_skipped_autosol():
     assert_true(validate_program_choice("phenix.autobuild", state)[0])
 
 
+_XRAY_PHASED = {"data_mtz": ["/fake/ha_phased.mtz"],
+                "phased_data_mtz": ["/fake/ha_phased.mtz"],
+                "sequence": ["/fake/seq.fa"]}
+
+
+def test_a_skipped_autosol_with_phases_supplied_builds():
+    """Phases that the user supplies stand in for a skipped autosol:
+    with a phased data file and autosol on the skip list the workflow
+    offers autobuild, and the check of the chosen program accepts it."""
+    from agent.workflow_state import (
+        detect_workflow_state, validate_program_choice)
+    for skip in (["phenix.autosol"],
+                 ["phenix.autosol", "phenix.predict_and_build"]):
+        step, programs, state = _offered(
+            "xray", _XRAY_PHASED, skip, xtriage_done=True)
+        assert_equal((step, programs),
+                     ("xray_has_phases", ["phenix.autobuild"]), skip)
+        accepted, why = validate_program_choice("phenix.autobuild", state)
+        assert_true(accepted, why)
+        # ... and no phased file, no phases: the same skip, plain data
+        plain = _offered("xray", _XRAY, skip, xtriage_done=True)
+        assert_not_in("phenix.autobuild", plain[1])
+        assert_true(plain[0] != "xray_has_phases", plain[0])
+    # The file alone, with no skip, is not read as phases: the workflow
+    # offers what it offers for plain data.
+    assert_equal(_offered("xray", _XRAY_PHASED, xtriage_done=True)[:2],
+                 _offered("xray", _XRAY, xtriage_done=True)[:2])
+    # A skip of another program does not make the file phases either.
+    assert_equal(
+        _offered("xray", _XRAY_PHASED, ["phenix.predict_and_build"],
+                 xtriage_done=True)[:2],
+        _offered("xray", _XRAY, ["phenix.predict_and_build"],
+                 xtriage_done=True)[:2])
+    # Once autobuild has run it is not the step again.
+    built = _offered("xray", _XRAY_PHASED, ["phenix.autosol"],
+                     xtriage_done=True, autobuild_done=True)
+    assert_true(built[0] != "xray_has_phases", built[0])
+    # From file names and a history, as a session gives them.
+    history = [{"program": "phenix.xtriage",
+                "command": "phenix.xtriage /d/ha_phased.mtz",
+                "result": "SUCCESS: Command completed without errors",
+                "analysis": {}}]
+    for files, expected in (
+            (["/d/ha_phased.mtz", "/d/sequence.fa"],
+             ("xray_has_phases", ["phenix.autobuild"])),
+            (["/d/data.mtz", "/d/sequence.fa"],
+             ("xray_analyzed", ["STOP"]))):
+        state = detect_workflow_state(
+            history, files, files_local=False,
+            directives={"workflow_preferences": {"skip_programs": [
+                "phenix.autosol", "phenix.predict_and_build"]}})
+        assert_equal((state["state"], state["valid_programs"]), expected)
+
+
 def test_a_skipped_program_does_not_skip_the_analysis():
     """Only a skip of the analysis itself passes the analysis: with any
     other program skipped the run still starts with xtriage (mtriage)."""

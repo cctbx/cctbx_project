@@ -468,11 +468,15 @@ the program produced, `program_ran(context, flag)` is asked instead, and
 it is false for a flag set by a skip. Two things are read that way: the
 analysis is past only when xtriage (mtriage) has run or is itself
 skipped, or when a later program has really run; and phases exist only
-when autosol has really run (the step `build_from_phases`, and the two
-checks that let autobuild be offered and chosen). Before this, "skip
-autobuild" also skipped xtriage, and "skip autosol" offered autobuild
-with no phases. One rule is separate and unchanged: with a model file
-present, a skip of Phaser or autosol is taken as "the model is placed".
+when autosol has really run, or when autosol is skipped and the user
+supplied a phased data file (`phases_exist(context)`, asked by the step
+`build_from_phases` and by the two checks that let autobuild be offered
+and chosen). "Skip autosol" with a phased file says that the phases are
+there already, so autobuild is offered as before; the file alone, with
+no skip, is not read as phases. Before this, "skip autobuild" also
+skipped xtriage, and "skip autosol" offered autobuild with no phases.
+One rule is separate and unchanged: with a model file present, a skip
+of Phaser or autosol is taken as "the model is placed".
 
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:
