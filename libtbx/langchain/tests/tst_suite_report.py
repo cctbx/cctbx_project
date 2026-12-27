@@ -501,19 +501,27 @@ _PASSING_FILE = _STAND_IN % "None"
 def test_the_suite_runner_from_its_command_line():
   """main() of run_all_tests.py, on a folder of stand-in test files.
 
-  The folder has the real runner, tst_utils.py and nightly list.  Every
-  test file the runner names is a stand-in that passes; which names
-  those are is taken from the runner itself (a first run, in which it
-  cannot import them).  One file says SKIP, one is not named by the
-  runner.
+  The folder has the real runner and tst_utils.py.  Every test file the
+  runner names is a stand-in that passes; which names those are is taken
+  from the runner itself (a first run, in which it cannot import them).
+  One file says SKIP, one is not named by the runner.  The nightly list
+  of the folder is written here, so that what this test expects does not
+  depend on which files the real list names (test_the_nightly_list reads
+  the real one).
   """
   top = tempfile.mkdtemp(prefix="tst_suite_report_")
   try:
     tests = os.path.join(top, "tests")
     os.makedirs(tests)
-    for name in ("run_all_tests.py", "tst_utils.py", "cctbx_test_list.py"):
+    for name in ("run_all_tests.py", "tst_utils.py"):
       shutil.copy(os.path.join(TESTS_DIR, name), tests)
     _write(os.path.join(tests, "__init__.py"), "")
+    def nightly_list(entries):
+      """Write the folder's nightly list from the source of its entries."""
+      _write(os.path.join(tests, "cctbx_test_list.py"),
+             "tst_list = [\n%s]\n" % "".join(
+               "  %s\n" % entry for entry in entries))
+    nightly_list([])
     status, text = _run_the_suite(top)
     named = sorted(set(re.findall(r"Could not import (\w+):", text)))
     assert_true(len(named) > 100, text[-2000:])
@@ -531,19 +539,40 @@ def test_the_suite_runner_from_its_command_line():
               "      1  %s\n" % says, text)
     assert_in(", said SKIP 1 time\n", text)
     assert_in("  Test files this run did not run: none\n", text)
-    # The nightly list, read here from its text: the files that were run
-    # and are not in it.
-    with open(os.path.join(tests, "cctbx_test_list.py"),
-              encoding="utf-8") as f:
-      nightly = set(re.findall(r"langchain/tests/(tst_\w+)\.py", f.read()))
-    not_nightly = [name for name in named
-                   if name.startswith("tst_") and name not in nightly]
-    assert_true(len(not_nightly) > 0)
-    assert_true(len(not_nightly) < len(named))
-    assert_in("  Not in the nightly list (tests/cctbx_test_list.py): "
-              "%d of %d test files\n" % (len(not_nightly),
-              len([name for name in named if name.startswith("tst_")])),
-              text)
+    # The nightly list was empty: no test file is in it.
+    test_files = [name for name in named if name.startswith("tst_")]
+    not_in_list = ("  Not in the nightly list (tests/cctbx_test_list.py): "
+                   "%d of %d test files\n")
+    assert_in(not_in_list % (len(test_files), len(test_files)), text)
+    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    # A list that names every test file: none is missing from it, and
+    # the run passes.
+    entry = '"$D/langchain/tests/%s.py",'
+    nightly_list([entry % name for name in test_files])
+    status, text = _run_the_suite(top)
+    assert_equal(status, 0, text[-3000:])
+    assert_in(not_in_list % (0, len(test_files)), text)
+    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    # A list that names every second test file, in the forms an entry may
+    # have.  What only a comment names, or an entry for another folder,
+    # is not in the list.  A test file that the list names and the run
+    # did not run is not counted.
+    in_nightly, not_nightly = test_files[::2], test_files[1::2]
+    assert_true(len(in_nightly) >= 2 and len(not_nightly) >= 3)
+    only_listed = "tst_only_in_the_list"
+    while only_listed in named:
+      only_listed += "_x"
+    nightly_list(
+      ['["$D/langchain/tests/%s.py", "--quick"],' % in_nightly[0],
+       '"$D/langchain/tests/%s.py --verbose",' % in_nightly[1]]
+      + [entry % name for name in in_nightly[2:]]
+      + [entry % only_listed,
+         '# ' + entry % not_nightly[0],
+         '"$D/langchain/tests/llm/%s.py",' % not_nightly[1],
+         '"$D/elsewhere/tests/%s.py",' % not_nightly[2]])
+    status, text = _run_the_suite(top)
+    assert_equal(status, 0, text[-3000:])
+    assert_in(not_in_list % (len(not_nightly), len(test_files)), text)
     assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
     # A test file that the runner does not name: the run fails for it.
     _write(os.path.join(tests, "tst_zz_not_named.py"), _PASSING_FILE)
