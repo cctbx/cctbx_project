@@ -219,8 +219,9 @@ def test_full_occupancy():
   are 1.9 A apart and whose H are at one place. An atom without an altloc
   counts for rule 2(c) where its occupancy covers the residue's altlocs
   together: an acetate in A and B at 0.4, whose OXT in A only altloc
-  completion shares, stays out of C after completion; one whose C without
-  an altloc is at 0.78, its O in A and B at 0.4, is in C."""
+  completion shares, stays out of C after completion, as does an HXT in C
+  on that OXT, bonded to it or not; one whose C without an altloc is at
+  0.78, its O in A and B at 0.4, is in C."""
   h = hierarchy([atom(1, " N", " ", "SER", 1, 0.0),
                  atom(2, " CA", " ", "SER", 1, 1.5),
                  atom(3, " CB", "A", "SER", 1, 3.0, 0.33),
@@ -410,6 +411,18 @@ def test_full_occupancy():
            ((2, "C", "B"), (2, "O", "B")), ((2, "C", "B"), (2, "OXT", ""))]
   got = [n for n in selections(h, bond_table(h, pairs))["C"] if n[0] == 2]
   assert got == [], got
+  h = hierarchy(ser + [
+    atom(6, " OXT", " ", "ACT", 2, 18.8, 0.4, record="HETATM"),
+    atom(7, " C", "A", "ACT", 2, 20.0, 0.4, record="HETATM"),
+    atom(8, " O", "A", "ACT", 2, 21.2, 0.4, record="HETATM"),
+    atom(9, " C", "B", "ACT", 2, 20.1, 0.4, record="HETATM"),
+    atom(10, " O", "B", "ACT", 2, 21.3, 0.4, record="HETATM"),
+    atom(11, " HXT", "C", "ACT", 2, 17.8, 0.2, record="HETATM")])
+  for bonds in (pairs + [((2, "OXT", ""), (2, "HXT", "C"))], pairs):
+    got = selections(h, bond_table(h, bonds))
+    assert [n for n in got["C"] if n[0] == 2] == [], got["C"]
+    assert [n for n in got["A"] if n[0] == 2] == [
+      (2, "C", "A"), (2, "O", "A"), (2, "OXT", "")], got["A"]
   h = hierarchy(ser + [
     atom(6, " C", " ", "ACT", 2, 20.0, 0.78, record="HETATM"),
     atom(7, " O", "A", "ACT", 2, 21.2, 0.4, record="HETATM"),
@@ -1084,37 +1097,53 @@ def test_residue_under_two_names():
   assert [n for n in got["A"] if n[1] in ("H", "D")] == [(249, "D", "A"),
     (249, "H", "")], got["A"]
   # with all of CYS without an altloc, between GLY 248 and GLY 250: still
-  # one residue; A and B hold CYS only, C CSO and the SG of CYS
-  lines = [atom(1, " C", " ", "GLY", 248, -1.3)]
-  lines += [atom(k + 2, name, " ", "CYS", 249, 1.4 * k, 0.7)
-            for k, name in enumerate(backbone)]
-  lines += [atom(6, " CB", " ", "CYS", 249, 1.6, 0.7),
-            atom(7, " SG", " ", "CYS", 249, 3.4, 0.7)]
-  lines += [atom(8 + k, name, "C", "CSO", 249, 1.4 * k, 0.3,
-                 record="HETATM") for k, name in enumerate(backbone)]
-  lines.append(atom(12, " CB", "C", "CSO", 249, 1.6, 0.3, record="HETATM"))
-  lines += [atom(13, " N", " ", "GLY", 250, 5.6),
-            atom(14, " CA", "A", "SER", 300, 30.0, 0.5),
-            atom(15, " CA", "B", "SER", 300, 31.0, 0.5)]
-  h = hierarchy(lines)
-  pairs = []
-  for altloc in ("", "C"):
-    pairs += [((249, "N", altloc), (249, "CA", altloc)),
-              ((249, "CA", altloc), (249, "C", altloc)),
-              ((249, "C", altloc), (249, "O", altloc)),
-              ((249, "CA", altloc), (249, "CB", altloc)),
-              ((248, "C", ""), (249, "N", altloc)),
-              ((249, "C", altloc), (250, "N", ""))]
-  pairs.append(((249, "CB", ""), (249, "SG", "")))
-  got = selections(h, bond_table(h, pairs))
+  # one residue; A and B hold CYS only, C CSO and the SG of CYS, at a lower
+  # and at a higher occupancy of CYS than of CSO, also where no bond joins
+  # the residue to its neighbours
   cys = [(249, name.strip(), "") for name in sorted(backbone + [" CB",
                                                               " SG"])]
-  for altloc in "AB":
-    assert [n for n in got[altloc] if n[0] == 249] == sorted(cys), \
-      (altloc, got[altloc])
-  assert [n for n in got["C"] if n[0] == 249] == [(249, "C", "C"),
-    (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
-    (249, "SG", "")], got["C"]
+  for q_cys, q_cso in ((0.4, 0.6), (0.7, 0.3)):
+    lines = [atom(1, " C", " ", "GLY", 248, -1.3)]
+    lines += [atom(k + 2, name, " ", "CYS", 249, 1.4 * k, q_cys)
+              for k, name in enumerate(backbone)]
+    lines += [atom(6, " CB", " ", "CYS", 249, 1.6, q_cys),
+              atom(7, " SG", " ", "CYS", 249, 3.4, q_cys)]
+    lines += [atom(8 + k, name, "C", "CSO", 249, 1.4 * k, q_cso,
+                   record="HETATM") for k, name in enumerate(backbone)]
+    lines.append(atom(12, " CB", "C", "CSO", 249, 1.6, q_cso,
+                      record="HETATM"))
+    lines += [atom(13, " N", " ", "GLY", 250, 5.6),
+              atom(14, " CA", "A", "SER", 300, 30.0, 0.5),
+              atom(15, " CA", "B", "SER", 300, 31.0, 0.5)]
+    h = hierarchy(lines)
+    pairs = []
+    for altloc in ("", "C"):
+      pairs += [((249, "N", altloc), (249, "CA", altloc)),
+                ((249, "CA", altloc), (249, "C", altloc)),
+                ((249, "C", altloc), (249, "O", altloc)),
+                ((249, "CA", altloc), (249, "CB", altloc)),
+                ((248, "C", ""), (249, "N", altloc)),
+                ((249, "C", altloc), (250, "N", ""))]
+    pairs.append(((249, "CB", ""), (249, "SG", "")))
+    for bonds in (pairs, [pair for pair in pairs if pair[0][0] == pair[1][0]]):
+      got = selections(h, bond_table(h, bonds))
+      for altloc in "AB":
+        assert [n for n in got[altloc] if n[0] == 249] == sorted(cys), \
+          (q_cys, altloc, got[altloc])
+      assert [n for n in got["C"] if n[0] == 249] == [(249, "C", "C"),
+        (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
+        (249, "SG", "")], got["C"]
+    # an H in A and a D in B on the N of CYS are in A and B with that N
+    h = hierarchy(lines[:7] + [
+      atom(16, " H", "A", "CYS", 249, -1.0, 0.5),
+      atom(17, " D", "B", "CYS", 249, -1.1, 0.5, element="D")] + lines[7:])
+    got = selections(h, bond_table(h, pairs + [
+      ((249, "N", ""), (249, "H", "A")), ((249, "N", ""), (249, "D", "B"))]))
+    assert [n for n in got["A"] if n[0] == 249] == sorted(
+      cys + [(249, "H", "A")]), got["A"]
+    assert [n for n in got["B"] if n[0] == 249] == sorted(
+      cys + [(249, "D", "B")]), got["B"]
+    assert [n for n in got["C"] if n[1] in ("H", "D")] == [], got["C"]
   # CSO with its SG and OD, and an acetate in A bonded to the SG of CYS:
   # C holds neither that SG nor the acetate, B both
   lines += [atom(16, " SG", "C", "CSO", 249, 3.5, 0.3, record="HETATM"),
