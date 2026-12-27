@@ -4,7 +4,8 @@ symmetry and monomer library server, for keep_existing_H True and False, with
 a cell, without symmetry and with an element X atom. The list is shared with
 the model's copies (select(), deep_copy()), so a CCD-only ligand's auto_
 dictionary must not be appended to it.
-A user dictionary with * names and a model with ' names: the H are placed."""
+A user dictionary with * names and a model with ' names: the H are placed.
+* on H only, or no ' name in the residue: no name is changed."""
 from __future__ import absolute_import, division, print_function
 import iotbx.cif
 import iotbx.pdb
@@ -274,6 +275,22 @@ def test_star_names_in_user_dictionary():
   records = [(r.h_name, r.cause, r.parent) for r in obj.not_placed
     if r.h_name == "HO1"]
   assert records == [("HO1", "parent_missing", "O1'")], records
+  # * on H only (GeoStd's VNM): the dictionary's names
+  h_only = cif_04_star()
+  for name in ("C1", "C2", "O1"):
+    h_only = h_only.replace(" %s* " % name, " %s' " % name)
+  obj = placement(h_only)
+  assert h_names(obj.get_model(), "04") == \
+    ["H1*1", "H1*2", "H1*3", "H2*1", "H2*2", "HO1*"], h_names(obj.get_model(),
+    "04")
+  # no ' name in the residue (C1 absent, its H with *): nothing is renamed
+  obj = placement(cif_04_star("H21", "H22").replace("C2*", "C2").replace(
+    "O1*", "O1"), "".join(l + "\n" for l in pdb_str.splitlines()
+    if "BGM" not in l and " C1   04" not in l))
+  records = [(r.h_name, r.cause, r.parent) for r in obj.not_placed
+    if r.cause == "parent_missing"]
+  assert records == [(h, "parent_missing", "C1*")
+    for h in ("H1*1", "H1*2", "H1*3")], records
 
 if (__name__ == "__main__"):
   test_with_cell()

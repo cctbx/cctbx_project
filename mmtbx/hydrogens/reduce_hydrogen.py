@@ -814,7 +814,6 @@ def _conformer_groups(ag):
   or none; all of them for an ag without altloc.
   '''
   rg = ag.parent()
-  if rg is None: return [ag]
   return [g for g in rg.atom_groups() if g.resname == ag.resname and
     (ag.altloc == '' or g.altloc in ('', ag.altloc))]
 

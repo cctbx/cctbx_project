@@ -497,7 +497,8 @@ def shared_placement(name):
   The placements that the test_star_dictionary_* tests share, each run once,
   with the mon_lib entries; the copies of GTP are 30 A apart along x.
   plain: A to D as in pdb_star_dict; E: GTP written with *; F: GTP with PG
-  and its O in A and B; G, H, I: GTP without O2', C5', C1'.
+  and its O in A and B; G, H, I: GTP without O2', C5', C1'; J: GTP with C1*
+  among ' names.
   kept (keep_existing_H): A: GTP with the ten H of the file; F, G: the split
   phosphate with H1', with the ten H.
   neutron (keep_existing_H, use_neutron_distances): A: the ten H, H1' as D1';
@@ -512,7 +513,8 @@ def shared_placement(name):
         + in_chain(split, 'A', 'F', 60.)
         + in_chain(without(gtp, 'A', ["O2'"]), 'A', 'G', 90.)
         + in_chain(without(gtp, 'A', ["C5'"]), 'A', 'H', 120.)
-        + in_chain(without(gtp, 'A', ["C1'"]), 'A', 'I', 150.))
+        + in_chain(without(gtp, 'A', ["C1'"]), 'A', 'I', 150.)
+        + in_chain(gtp, 'A', 'J', 180.).replace(" C1' ", " C1* "))
       kw = {}
     elif name == 'kept':
       text = (gtp + gtp_file_h
@@ -631,6 +633,16 @@ def test_star_dictionary_parent_absent():
     assert records(obj, chain) == [(chain, h, parent, 'parent_missing')
       for h in lost], records(obj, chain)
 
+def test_star_dictionary_mixed_names():
+  # C1* among ' names: nothing is renamed. As before, the H of the base are
+  # placed and the ribose H recorded under the dictionary's names
+  obj = shared_placement('plain')
+  names = sorted(a.name.strip() for a in chain_hd(obj.get_model(), 'J'))
+  assert names == ['H8', 'HN1', 'HN21', 'HN22'], names
+  assert [(r[1], r[2]) for r in records(obj, 'J')] == sorted(
+    (h.replace("'", '*'), x.replace("'", '*'))
+    for h, x in ribose_parent.items() if h != "HO5'"), records(obj, 'J')
+
 def test_star_dictionary_kept_h():
   # the ten H of the file stay where they are, two are added on C5'
   model = shared_placement('kept').get_model()
@@ -704,6 +716,7 @@ if (__name__ == "__main__"):
     test_star_dictionary_split_phosphate()
     test_star_dictionary_split_phosphate_kept_h()
     test_star_dictionary_parent_absent()
+    test_star_dictionary_mixed_names()
     test_star_dictionary_kept_h()
     if library_gtp_has_star():
       test_star_dictionary_library()
