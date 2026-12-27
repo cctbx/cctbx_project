@@ -69,14 +69,19 @@ def _model(lines):
 
 def _chains(lines, sequence_text=None, name="seq.fa"):
   """{chain ID: (built, expected, fraction)} for the model of lines and
-  a sequence file, called name, with sequence_text (None: no file)."""
+  a sequence file, called name, with sequence_text (None: no file;
+  bytes are written as they are)."""
   folder = tempfile.mkdtemp()
   try:
     path = None
     if sequence_text is not None:
       path = os.path.join(folder, name)
-      with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(sequence_text)
+      if isinstance(sequence_text, bytes):
+        with open(path, "wb") as f:
+          f.write(sequence_text)
+      else:
+        with open(path, "w", encoding="utf-8", newline="") as f:
+          f.write(sequence_text)
     found = vi._chain_completeness(_model(lines), path)
   finally:
     shutil.rmtree(folder, ignore_errors=True)
@@ -95,6 +100,23 @@ def test_the_expected_length_is_the_length_of_the_sequence():
       ">lower case\n%s\n" % FIRST.lower()):
     assert_equal(_chains(part, text), {"A": (17, 33, round(17 / 33., 3))},
       "file: %r" % text[:25])
+  # ... and through run_validation, which is given the two files
+  folder = tempfile.mkdtemp()
+  try:
+    model_path = os.path.join(folder, "model.pdb")
+    with open(model_path, "w", encoding="utf-8") as f:
+      f.write("CRYST1   90.000   90.000   90.000  90.00  90.00  90.00 P 1\n"
+        + "\n".join(part) + "\nEND\n")
+    sequence_path = os.path.join(folder, "seq.fa")
+    with open(sequence_path, "w", encoding="utf-8") as f:
+      f.write(">x\n%s\n" % FIRST)
+    for path, want in ((sequence_path, 33), (None, 17)):
+      found = vi.run_validation(model_path, sequence_path=path)
+      assert_equal([(d["chain_id"], d["residues_built"],
+        d["residues_expected"]) for d in found["chain_completeness"]],
+        [("A", 17, want)])
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
   # the whole chain: complete
   assert_equal(_chains(_atoms(FIRST, "A"), ">x\n%s\n" % FIRST),
     {"A": (33, 33, 1.0)})
@@ -181,6 +203,11 @@ def test_a_chain_in_two_segments():
     + _atoms(FIRST[15:30], "E", first=16))
   text = ">one\n%s\n>two\n%s\n" % (FIRST, SECOND)
   assert_equal(_chains(one, text), {"E": (23, 33, round(23 / 33., 3))})
+  # ... also when the residues that are rare in the sequence (H, G)
+  # come after the gap
+  late = (_atoms(FIRST[7:13], "E", first=8) + ["TER"]
+    + _atoms(FIRST[16:], "E", first=17))
+  assert_equal(_chains(late, text), {"E": (23, 33, round(23 / 33., 3))})
   # (numbers 3 to 10 and 101 to 115)
   two = (_atoms(FIRST[2:10], "E", first=3) + ["TER"]
     + _atoms(SECOND[:15], "E", first=101))
@@ -238,6 +265,12 @@ def test_one_residue_that_differs():
   assert_equal(
     _chains(_renamed(whole[:20], 0, "MSE", record="HETATM"), text),
     {"A": (20, 33, round(20 / 33., 3))})
+  # pyrrolysine is counted and has a letter of its own (O)
+  with_o = FIRST[:5] + "O" + FIRST[6:]
+  pyl = _renamed(_atoms(FIRST[3:20], "A", first=4), 2, "PYL")
+  assert_equal(_chains(pyl, ">x\n%s\n" % with_o),
+    {"A": (17, 33, round(17 / 33., 3))})
+  assert_equal(_chains(pyl, text), {"A": (17, 17, 1.0)})
   # selenocysteine is counted and has a letter of its own (U)
   with_c = FIRST[:5] + "C" + FIRST[6:]
   sec = _renamed(_atoms(with_c[3:20], "A", first=4), 2, "SEC")
@@ -415,6 +448,13 @@ def test_the_layouts_of_a_sequence_file():
     ("lower case", ">one\n%s\n>two\n%s\n" % (FIRST.lower(), SECOND.lower())),
     ("a * after each", "%s*\n%s*\n" % (FIRST, SECOND)),
     ("PIR", pir),
+    ("PIR with an empty title and another type",
+      ">P1;one\n\n%s*\n>F1;two\n\n%s*\n" % (FIRST, SECOND)),
+    ("names like those of PIR", ">A1;one\n%s\n>B2;two\n%s\n" % (
+      FIRST, SECOND)),
+    ("a name in another encoding",
+      (u">prot\u00e9ine\n%s\n>two\n%s\n" % (FIRST, SECOND)).encode(
+        "latin-1")),
     ("a comment line", ">one\n;first chain\n%s\n>two\n%s\n" % (FIRST, SECOND)),
     ("a name with no sequence", ">none\n>one\n%s\n>two\n%s\n>last\n" % (
       FIRST, SECOND)),
@@ -435,6 +475,52 @@ def test_the_layouts_of_a_sequence_file():
       ("a letter of another alphabet",
         u">one\n%s\u00e9\n>two\n%s\n" % (FIRST, SECOND))):
     assert_equal(_chains(parts, text), from_numbers, what)
+  print("  PASSED")
+
+
+def test_what_a_pir_name_says():
+  """A PIR name says what its sequence is (P1, F1: a protein; DL, DC,
+  RL, RC, N1, N3: DNA or RNA): that is taken before the letters."""
+  print("Test: what_a_pir_name_says")
+  six = _atoms("GAGACA", "B")
+  dna = [line[:17] + " D" + line[19:]
+    for line in _nucleotides("GAGACA", "D")]
+  as_protein = ">P1;x\ntitle\n%s*\n"
+  as_dna = ">DL;x\ntitle\n%s*\n"
+  # a protein written in letters that DNA has too
+  assert_equal(_chains(six, as_protein % "TTGAGACATT"),
+    {"B": (6, 10, 0.6)})
+  assert_equal(_chains(dna, as_protein % "MKGAGACAWK"),
+    {"D": (6, 6, 1.0)})
+  # ... with an empty title
+  assert_equal(_chains(dna, ">P1;x\n\nMKGAGACAWK*\n"),
+    {"D": (6, 6, 1.0)})
+  assert_equal(_chains(six, ">P1;x\n\nTTGAGACATT*\n"),
+    {"B": (6, 10, 0.6)})
+  # a DNA
+  assert_equal(_chains(dna, as_dna % "TTGAGACATT"), {"D": (6, 10, 0.6)})
+  assert_equal(_chains(six, as_dna % "TTGAGACATT"), {"B": (6, 6, 1.0)})
+  for code in ("DC", "RL", "RC", "N1", "N3"):
+    assert_equal(_chains(dna, ">%s;x\ntitle\nTTGAGACATT*\n" % code),
+      {"D": (6, 10, 0.6)}, code)
+  # a type that says neither (XX): by the letters
+  assert_equal(_chains(dna, ">XX;x\ntitle\nTTGAGACATT*\n"),
+    {"D": (6, 10, 0.6)})
+  assert_equal(_chains(six, ">XX;x\ntitle\nTTGAGACATT*\n"),
+    {"B": (6, 6, 1.0)})
+  # the same letters given as a protein and as a DNA: the file is not
+  # used
+  both = as_protein % "TTGAGACATT" + as_dna % "TTGAGACATT"
+  assert_equal(_chains(six, both), {"B": (6, 6, 1.0)})
+  assert_equal(_chains(dna, both), {"D": (6, 6, 1.0)})
+  # a name that only looks like a PIR name begins a sequence like any
+  # other: the chain is in the two sequences, of different lengths
+  whole = _atoms(FIRST, "A")
+  assert_equal(_chains(whole, ">A1;native\n%s\n>fusion\n%sGGGGGG\n" % (
+    FIRST, FIRST)), {"A": (33, 33, 1.0)})
+  assert_equal(_chains(_atoms(FIRST[3:20], "A", first=4),
+    ">A1;native\n%s\n>fusion\n%sGGGGGG\n" % (FIRST, FIRST)),
+    {"A": (17, 17, 1.0)})
   print("  PASSED")
 
 
@@ -478,6 +564,19 @@ def test_a_protein_and_a_nucleic_acid():
     for line in _nucleotides("GATTACAGAT", "D", first=3)]
   assert_equal(_chains(dna, ">d\nCCGATTACAGATCC\n"),
     {"D": (10, 14, round(10 / 14., 3))})
+  # ... with a deoxyuridine (DU)
+  with_du = [line.replace(" DT ", " DU ") for line in dna]
+  assert_equal(_chains(with_du, ">d\nCCGAUUACAGAUCC\n"),
+    {"D": (10, 14, round(10 / 14., 3))})
+  # a long chain of one nucleotide with every second number passed
+  # over, in no sequence of the file
+  lines = []
+  for i in range(300):
+    lines += _nucleotides("A" if i < 299 else "C", "R", first=1 + 2 * i)
+  assert_equal(_chains(lines, ">r\n%s\n>s\n%sG\n" % ("A" * 900, "A" * 900)),
+    {"R": (300, 599, round(300 / 599., 3))})
+  assert_equal(_chains(lines, ">r\n%sC%s\n" % ("AC" * 299, "A" * 100)),
+    {"R": (300, 699, round(300 / 699., 3))})
   # a water in the segment of the RNA
   water = _renamed(_atoms("A", "R", first=21), 0, "HOH", record="HETATM")
   assert_equal(_chains(part + water, ">r\n%s\n" % rna),

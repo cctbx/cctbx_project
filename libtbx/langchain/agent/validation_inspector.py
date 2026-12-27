@@ -233,16 +233,6 @@ def _contents_and_ligand_conformers(hierarchy):
     "CO", "NA", "K", "CL", "CD", "HG", "PT",
     "AU", "AG", "PB", "SR", "BA", "RB", "CS",
   ])
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
-  ])
-  _STD_NA = frozenset([
-    "DA", "DT", "DG", "DC", "DU",
-    "A", "T", "G", "C", "U",
-  ])
 
   # The entry of each ligand by (name, chain, resid):
   # alternate conformers, models and segments of a chain
@@ -639,37 +629,53 @@ def _chain_completeness_inner(model, sequence_path):
   return results
 
 
+# The type codes of a PIR name (>P1;name), and what each says the
+# sequence is: "aa" for a protein, "na" for DNA or RNA, None for XX
+_PIR_TYPES = {
+  "P1": "aa", "F1": "aa",
+  "DL": "na", "DC": "na", "RL": "na", "RC": "na", "N1": "na", "N3": "na",
+  "XX": None,
+}
+
+
 def _sequences_of_file(sequence_path):
-  """The sequences of a sequence file, each as its letters in upper
-  case, or None for a file that has anything else in it.  Read here,
-  not with iotbx.bioinformatics: any_sequence_format joins sequences
-  parted by a blank line into one and, for a file not named .pir,
-  takes the title line of a PIR entry for sequence; get_sequences
-  parts them and takes the PIR title too.
+  """The sequences of a sequence file, each as (its letters in upper
+  case, "aa" or "na" where a PIR name says which it is, else None), or
+  None for a file that has anything else in it.  Read here, not with
+  iotbx.bioinformatics: any_sequence_format joins sequences parted by
+  a blank line into one and, for a file not named .pir, takes the
+  title line of a PIR entry for sequence; get_sequences parts them and
+  takes the PIR title too.
 
   A line that begins with > is a name and begins a sequence; after a
-  PIR name (>P1;name) the next line is its title.  A line that begins
-  with ; is a comment.  A blank line, and a * at the end of a line, end
-  a sequence (PHENIX programs take a blank line as the end of a chain).
-  Any other line is sequence, whatever it says: its letters, with
-  spaces and digits left out (a layout of PHENIX's wizards has a
-  residue number on a line of its own)."""
+  PIR name (> and one of _PIR_TYPES, then ;) the next line is its
+  title, which must be there.  A line that begins with ; is a comment.
+  A blank line, and a * at the end of a line, end a sequence (PHENIX
+  programs take a blank line as the end of a chain).  Any other line
+  is sequence, whatever it says: its letters, with spaces and digits
+  left out (a layout of PHENIX's wizards has a residue number on a
+  line of its own)."""
   import io
   import re
   sequences = []
   letters = None  # the parts of the sequence being read
+  kind = None
   title_next = False
   with io.open(sequence_path, encoding="utf-8", errors="replace") as f:
     for line in f:
       line = line.strip().lstrip(u"\ufeff")
+      if title_next:
+        # (an empty title is a blank line)
+        title_next = False
+        if not line.startswith(">"):
+          continue
       if line.startswith(">") or not line:
         if letters:
-          sequences.append("".join(letters))
+          sequences.append(("".join(letters), kind))
         letters = None
-        title_next = re.match(">[A-Za-z][A-Za-z0-9];", line) is not None
-        continue
-      if title_next:
-        title_next = False
+        pir_type = line[1:3].upper() if line[3:4] == ";" else None
+        title_next = pir_type in _PIR_TYPES
+        kind = _PIR_TYPES.get(pir_type)
         continue
       if line.startswith(";"):
         continue
@@ -683,11 +689,34 @@ def _sequences_of_file(sequence_path):
         letters = []
       letters.append(text.upper())
       if ends:
-        sequences.append("".join(letters))
+        sequences.append(("".join(letters), kind))
         letters = None
   if letters:
-    sequences.append("".join(letters))
-  return [text for text in sequences if text]
+    sequences.append(("".join(letters), kind))
+  return [(text, kind) for text, kind in sequences if text]
+
+
+def _is_found(pattern, anchors, text):
+  """True if pattern (compiled: letters, and . for each place of any
+  residue) matches somewhere in text.  anchors: {letter: its first
+  place in the pattern}.  The pattern is tried only where its letter
+  that is rarest in text stands in text, not from every place: a long
+  chain of one residue with gaps would else be compared with a long
+  sequence of that residue from each of its places."""
+  rarest, n_rarest = None, None
+  for letter in anchors:
+    n = text.count(letter)
+    if n == 0:
+      return False
+    if n_rarest is None or n < n_rarest:
+      rarest, n_rarest = letter, n
+  at = text.find(rarest)
+  while at >= 0:
+    start = at - anchors[rarest]
+    if start >= 0 and pattern.match(text, start):
+      return True
+    at = text.find(rarest, at + 1)
+  return False
 
 
 # The letters of a sequence of DNA or RNA (with those for a nucleotide
@@ -724,8 +753,10 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
       (a fragment found in a whole construct and in a shorter one, a
       tag that two proteins share: which of them the chain is cannot
       be told);
-    - it is a protein found in a sequence written in the letters of
-      DNA and RNA alone, or a nucleic acid found in one that is not.
+    - it is a protein found in a sequence of DNA or RNA, or a nucleic
+      acid found in the sequence of a protein.  What a sequence is,
+      its PIR name says; without one, it is DNA or RNA when it is
+      written in their letters alone.
 
   Returns dict of {chain_id: residue_count}, the count being that of
   the letters of the sequence; {} where nothing can be read (no
@@ -736,11 +767,20 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
   try:
     import re
     from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
-    texts = set(_sequences_of_file(sequence_path) or ())
+    # sequence -> "aa" or "na"
+    texts = {}
+    for text, kind in (_sequences_of_file(sequence_path) or ()):
+      if kind is None:
+        kind = "na" if _NA_LETTERS.issuperset(text) else "aa"
+      if texts.setdefault(text, kind) != kind:
+        # the same letters given as a protein and as a nucleic acid
+        return result
     models = hierarchy.models()
     if not texts or len(models) != 1:
       return result
     pieces = {}        # chain ID -> the pattern of its residues, in parts
+    anchors = {}       # chain ID -> {letter: its first place}
+    places = {}        # chain ID -> places in the pattern
     last = {}          # chain ID -> the number of its last residue
     kinds = {}         # chain ID -> "aa", "na" of its residues
     goes_down = set()
@@ -770,17 +810,21 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         if passed_over:
           pieces[cid].append(".{%d}" % passed_over)
         pieces.setdefault(cid, []).append(letter)
+        places[cid] = places.get(cid, 0) + passed_over
+        anchors.setdefault(cid, {}).setdefault(letter, places[cid])
+        places[cid] += 1
     for cid in pieces:
       n_residues = len([p for p in pieces[cid] if len(p) == 1])
       if (cid in goes_down or len(kinds[cid]) != 1
           or n_residues < min_residues):
         continue
-      found = re.compile("".join(pieces[cid])).search
-      found_in = [text for text in texts if found(text)]
-      is_nucleic_acid = "na" in kinds[cid]
+      pattern = re.compile("".join(pieces[cid]))
+      found_in = [
+        text for text in texts
+        if _is_found(pattern, anchors[cid], text)]
       if (len(set(len(text) for text in found_in)) == 1
           and not [text for text in found_in
-            if _NA_LETTERS.issuperset(text) != is_nucleic_acid]):
+            if texts[text] not in kinds[cid]]):
         result[cid] = len(found_in[0])
   except Exception:
     # Non-critical: the caller counts from the residue numbers.
