@@ -11,7 +11,8 @@ from mmtbx.validation import clashscore2
 The model statistics with mmtbx.hydrogens.USE_OLD_REDUCE = False in two
 processes (compute_in_parallel(nproc=2)): an error of the clash analysis is
 raised in the parent, as with one process; no H placed is no score; two
-MODELs score as with one process. The errors made here for the parts that
+MODELs score as with one process, and the Probe text of the first of them
+beside the JSON that clashscore2 keeps. The errors made here for the parts that
 are not changed are printed by their processes (CAUGHT EXCEPTION).
 One process: tst_clashscore2_model_entry_5.py.
 '''
@@ -40,13 +41,12 @@ def test_two_workers():
   with its text; no H placed: no score; two MODELs as with one worker. An
   error of another part, and of the clash part with the flag on, is not
   raised, as before"""
-  text = t.pdb_str + t.unl.replace("TER\n", "") + t5.orphan_h + "TER\nEND\n"
   with t.flag_off() as spy:
     try:
-      statistics_of(text, 2, use_hydrogens=True)
+      statistics_of(t5.orphan_text, 2, use_hydrogens=True)
     except Sorry as e:
       assert "Found Hydrogen with no" in str(e), str(e)
-      assert "UNL" in str(e) and "H1" in str(e), str(e)
+      assert "SER" in str(e) and "HG" in str(e), str(e)
     else:
       raise AssertionError("the error of probe2 is lost with two workers")
     # no H placed: no score. The error of another part is not raised.
@@ -65,7 +65,18 @@ def test_two_workers():
       model_2, two = statistics_of(text, 2)
       assert one.computed_in_parallel() == []
       assert "clash" in two.computed_in_parallel()
-      a, b = one.clash(), two.clash()
+      a, b = one.clash(probe_unformatted=True), two.clash()
+      # clashscore2 asked for the JSON and the text: the JSON is that of
+      # the last MODEL as before, the text that of the first
+      dm, both = t.reference(text, save_probe_output=True,
+        save_probe_unformatted=True)
+      dm_2, json_only = t.reference(text, save_probe_output=True)
+      assert t6.text_of(both) == t6.text_of(a.clashes)
+      assert t6.text_of(json_only) is None
+      assert both.probe_clashscore_manager.probe_json == \
+        json_only.probe_clashscore_manager.probe_json
+      assert both.probe_clashscore_manager.model_id == \
+        json_only.probe_clashscore_manager.model_id
       assert approx_equal(a.score, score, eps=1.e-3, out=None), a.score
       assert approx_equal(b.score, a.score, eps=1.e-6, out=None), b.score
       assert isinstance(b.clashes, clashscore2.clashscore2)

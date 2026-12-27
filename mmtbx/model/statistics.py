@@ -206,24 +206,15 @@ class geometry(object):
     and a message with the reason, also tried once.
     probe_unformatted=True: probe2 also makes the text of the Probe file
     (clashes.probe_clashscore_manager.probe_unformatted), which old probe
-    always makes unless fast_clash. Asked for after the score, also after
-    compute_in_parallel(), the text is added to the result that is there:
-    no second H placement (clashscore2.add_probe_unformatted()).
+    always makes unless fast_clash. The text is made with the score: when a
+    score without text is there, also after compute_in_parallel(), the
+    request gives that result as it is, without the text.
     """
     from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
-    # a result made in this call has its text, or none can be made
-    already_scored = (self.cached_clash is not None or
-                      "clash" in self._parallel)
+    if("clash" in self._parallel): return self._parallel["clash"]
     new_pair = not hydrogens.use_old_reduce()
     if new_pair:
       from mmtbx.validation import clashscore2
-    def with_text(clash):
-      if (already_scored and new_pair and probe_unformatted and
-          isinstance(clash.clashes, clashscore2.clashscore2)):
-        clash.clashes.add_probe_unformatted()
-      return clash
-    if("clash" in self._parallel): return with_text(self._parallel["clash"])
-    if new_pair:
       if getattr(self, "clash_not_placed", False): # absent: an old pickle
         return group_args(score = None, clashes = None)
       if self.cached_clash is None:
@@ -264,11 +255,11 @@ class geometry(object):
         self.clash_failure = "reduce failed: %s" % str(e).splitlines()[0]
         return group_args(score = None, clashes = None,
           message = self.clash_failure)
-    return with_text(group_args(
+    return group_args(
       score   = self.cached_clash.get_clashscore(),
       clashes = self.cached_clash #XXX Bulky object -- REMOVE! - Not kidding,
           # it contains 1 probe output, which can be GigaBytes!
-      ))
+      )
 
   def cablam(self):
     if("cablam" in self._parallel): return self._parallel["cablam"]

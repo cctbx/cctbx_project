@@ -50,16 +50,16 @@ def test_molprobity_probe_file():
     assert a[:2] == b[:2]
     assert approx_equal(a[2], b[2], eps=1.e-3, out=None)
     assert approx_equal(a[3], b[3], eps=1.e-3, out=None)
-  # asked after the score: the cached result gets the text, same list
+  # asked after the score: the result that is there, without the text
+  # (MolProbity then stops before it opens the file: _5)
   model_3 = t.model_from_str(t.models[0][1])
   with t.flag_off() as spy:
     stats = model_3.geometry_statistics(fast_clash=False,
       condensed_probe=False)
-    first = t.clash_list(stats.clash().clashes)
+    first = stats.clash().clashes
     again = stats.clash(probe_unformatted=True).clashes
-  assert t.clash_list(again) == first
-  assert t.bad_overlaps(again.probe_clashscore_manager.probe_unformatted)[0] \
-    == overlaps
+  assert again is first
+  assert again.probe_clashscore_manager.probe_unformatted is None
 
 def test_pickle():
   """the result is pickled with and without the text of the Probe file"""
@@ -82,16 +82,6 @@ def test_pickle():
     back.probe_clashscore_manager.probe_unformatted = None
     again = pickle.loads(pickle.dumps(back))
     assert t.clash_list(again) == t.clash_list(back)
-    if wanted:
-      # a result pickled before there was a text: its manager has neither
-      # attribute; the text can still be asked for
-      manager = again.probe_clashscore_manager
-      del manager.probe_unformatted, manager.save_probe_unformatted
-      old = pickle.loads(pickle.dumps(again))
-      old.add_probe_unformatted()
-      assert old.probe_clashscore_manager.probe_unformatted == text
-      assert not old.probe_clashscore_manager.save_probe_unformatted
-      assert t.clash_list(old) == t.clash_list(back)
 
 if __name__ == "__main__":
   if t.data_available(validation=True):

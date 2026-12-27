@@ -15,7 +15,7 @@ and a Probe file that was there keeps its bytes. Only when reduce2 cannot
 place the H is there no score: MolProbity then has no clashes object, and
 its report, its multi-criterion view and its Coot script are still made.
 The Probe file of a run without failure: tst_clashscore2_model_entry_3.py.
-The text asked for again after a failed raw run, and two processes: _8, _9.
+Two processes: tst_clashscore2_model_entry_9.py.
 '''
 
 class raw_run(object):
@@ -83,15 +83,19 @@ def test_probe_file_failure():
     assert result.clashes.probe_file == file_name
     assert len(result.clashes.results) == 1
 
-# an H of UNL without a bonded atom in probe2: probe2 stops
-orphan_h = ("HETATM   19  H1  UNL B   1      14.000   5.000   5.000  1.00 20.00"
-  "           H\n")
+# SER HG without its OG: an H without a bonded atom in a residue that has
+# restraints, on which probe2 stops (in a residue without restraints such an
+# H is left out: tst_clashscore2_model_entry_7.py)
+serine_og = " OG  SER A   2      11.800  12.950   9.000  1.00 10.00           O"
+assert t.pdb_str.count(serine_og) == 1
+orphan_text = t.pdb_str.replace(serine_og,
+  " HG  SER A   2      12.340  13.113   9.623  1.00 10.00           H") + \
+  t.unl + "END\n"
 
 def test_probe2_error_is_not_no_score():
   """a model on which probe2 stops: its error from the entry, from the
   statistics and from MolProbity, and not 'no score'"""
-  text = t.pdb_str + t.unl.replace("TER\n", "") + orphan_h + "TER\nEND\n"
-  model = t.model_from_str(text)
+  model = t.model_from_str(orphan_text)
   with tempfile.TemporaryDirectory() as tmp:
     file_name = planted(tmp)
     calls = (
@@ -105,7 +109,7 @@ def test_probe2_error_is_not_no_score():
           call()
         except Sorry as e:
           assert "Found Hydrogen with no" in str(e), (i, str(e))
-          assert "UNL" in str(e) and "H1" in str(e), (i, str(e))
+          assert "SER" in str(e) and "HG" in str(e), (i, str(e))
         else:
           raise AssertionError("call %d: the error of probe2 is lost" % i)
       assert spy.calls == [], (i, spy.calls)

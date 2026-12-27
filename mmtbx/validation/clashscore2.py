@@ -250,6 +250,9 @@ class _unrestrained_residues(object):
     # atom as a clash names it -> index of its residue; -1: the residue
     # has restraints, or two residue groups have an atom with these labels
     self.atoms = {}
+    # memory_id() of the atom groups of these residues, also of two with
+    # the same labels; they hold as long as the hierarchy is held
+    self.atom_group_ids = set()
 
   def add(self, label, record):
     self.residues.append(record)
@@ -424,6 +427,7 @@ def residues_without_restraints(model, ccd_message_out=None,
             index = found.add(label, dict(chain_id=chain.id.strip(),
               resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
               resname=resname.strip()))
+            found.atom_group_ids.update([ag.memory_id() for ag in groups])
           residues.append((label, index, groups))
     if not found.residues: continue
     labels = set(found.labels)
@@ -463,8 +467,9 @@ def restraint_objects_with_ccd(model):
   return model.get_restraint_objects()
 
 class hydrogen_placement_error(Sorry):
-  """reduce2 could not place the H (check_and_add_hydrogen()): the one
-  failure for which the model statistics report no clashscore."""
+  """reduce2 could not place the H: the one failure for which the model
+  statistics report no clashscore. From clashscore2_of_model() only;
+  check_and_add_hydrogen() raises the Sorry of placement itself."""
   __orig_module__ = __module__ # its own: reset_module() names this module
   __module__ = Exception.__module__
 
@@ -509,6 +514,110 @@ def _restraint_objects_with_files(model):
     result.append((file_name, cif_object))
   return result
 
+def _atom_key_with_segid(atom):
+  return _submodel_atom_key(atom) + (atom.segid,)
+
+def _unbonded_h_without_restraints(model, nuclear):
+  """
+  The H and D in the residues without restraints
+  (residues_without_restraints()) that have no bond to a heavy atom when the
+  model is interpreted as for probe2, MODEL by MODEL: probe2 stops on an H
+  without a neighbour. A UNL with restraint objects keeps its bonded H.
+  The interpretation can change the order of the atoms, so an H is found in
+  it by its labels with the segid. In a MODEL where the labels of such an H
+  are not those of one atom, before or after, nothing is left out, as when
+  the interpretation fails: probe2 reports what it finds.
+
+  Returns
+  -------
+  (flex.bool, dict)
+    The atoms that stay, and id of a MODEL : list of dict(chain_id, resseq,
+    icode, resname, altloc, name) of the others. (None, {}) when all stay;
+    the model is interpreted only when such a residue has an H or D.
+
+  Raises
+  ------
+  Sorry
+    No atom of a MODEL would stay.
+  """
+  import iotbx.pdb
+  from scitbx.array_family import flex
+  hierarchy = model.get_hierarchy()
+  if not hydrogens_are_kept(model, True):
+    return None, {}
+  no_restraints = residues_without_restraints(model,
+    ccd_message_out=null_out())
+  hierarchy.atoms().reset_i_seq()
+  keep = flex.bool(hierarchy.atoms_size(), True)
+  left_out = {}
+  for m in hierarchy.models():
+    found = no_restraints.get(m.id)
+    if found is None: continue
+    candidates = {} # labels of the H : (position in the MODEL, its record)
+    n_with_key = collections.Counter()
+    position = 0
+    for chain in m.chains():
+      for rg in chain.residue_groups():
+        for ag in rg.atom_groups():
+          unrestrained = ag.memory_id() in found.atom_group_ids
+          for atom in ag.atoms():
+            key = _atom_key_with_segid(atom)
+            n_with_key[key] += 1
+            if unrestrained and atom.element_is_hydrogen():
+              candidates[key] = (position, dict(chain_id=chain.id.strip(),
+                resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
+                resname=ag.resname.strip(), altloc=ag.altloc.strip(),
+                name=atom.name.strip()))
+            position += 1
+    if not candidates: continue
+    if max([n_with_key[key] for key in candidates]) > 1: continue
+    one = iotbx.pdb.hierarchy.root()
+    one.append_model(m.detached_copy())
+    interpreted = mmtbx.model.manager(
+      model_input       = None,
+      pdb_hierarchy     = one,
+      crystal_symmetry  = model.crystal_symmetry(),
+      restraint_objects = model.get_restraint_objects(),
+      stop_for_unknowns = False,
+      log               = null_out())
+    interpreted.add_crystal_symmetry_if_necessary()
+    try:
+      interpreted.process(make_restraints=True,
+        pdb_interpretation_params=probe2.getPdbInterpretationParams(nuclear))
+    except Exception:
+      continue # probe2 reports what it finds
+    if interpreted.get_restraints_manager() is None: continue
+    atoms = interpreted.get_hierarchy().atoms()
+    key_of = {} # index in the interpreted model : labels of a candidate
+    n_with_key = collections.Counter()
+    for i, atom in enumerate(atoms):
+      key = _atom_key_with_segid(atom)
+      if key in candidates:
+        n_with_key[key] += 1
+        if atom.element_is_hydrogen(): key_of[i] = key
+    if len(key_of) != len(candidates) or max(n_with_key.values()) > 1:
+      continue
+    simple, asu = interpreted.get_restraints_manager().geometry.\
+      get_all_bond_proxies(sites_cart=interpreted.get_sites_cart())
+    pairs = [p.i_seqs for p in simple] + [(p.i_seq, p.j_seq) for p in asu]
+    for i, j in pairs:
+      for h, x in ((i, j), (j, i)):
+        if h in key_of and not atoms[x].element_is_hydrogen():
+          candidates.pop(key_of[h], None)
+    if not candidates: continue
+    if len(candidates) == m.atoms_size():
+      raise Sorry("All atoms of MODEL %s are H or D without a bonded atom: "
+        "nothing to score." % (m.id.strip() or "1"))
+    first = m.atoms()[0].i_seq
+    left_out[m.id] = []
+    for position, h_record in sorted(candidates.values(),
+        key=lambda c: c[0]):
+      keep[first + position] = False
+      left_out[m.id].append(h_record)
+  if not left_out:
+    return None, {}
+  return keep, left_out
+
 def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     condensed_probe=False, probe_unformatted=False):
   """Clashscore of a model, with reduce2 and probe2: clashscore2 for a
@@ -521,10 +630,15 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   processed, and it need not have a unit cell. H are placed on the copy when
   it has none, and kept otherwise; X-H lengths and radii are nuclear if the
   scattering table of the model is the neutron one (a model without an X-ray
-  structure has no table: not nuclear). A residue without restraints gets no H and does not stop
-  the run (clashscore2, ignore_missing_restraints); it is listed in
-  residues_without_restraints of the result. Clashes with symmetry mates
-  are not counted, and placement does not see the mates.
+  structure has no table: not nuclear). A residue without restraints gets
+  no H and does not stop the run (clashscore2, ignore_missing_restraints);
+  it is listed in residues_without_restraints of the result. An H or D of
+  such a residue that has no bonded heavy atom in the model as probe2
+  interprets it is left out of the copy, because probe2 stops on an H
+  without a neighbour; these are listed in hydrogens_left_out of the result.
+  An H without a neighbour in any other residue still stops the run with
+  probe2's error. Clashes with symmetry mates are not counted, and placement
+  does not see the mates.
 
   Parameters
   ----------
@@ -539,7 +653,7 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     result.probe_clashscore_manager.probe_unformatted: the text of the Probe
     file that Coot reads. It takes a second run of probe2. Not with fast.
     With several MODELs it is that of the MODEL the score and the list are
-    of. Later: result.add_probe_unformatted().
+    of.
 
   Returns
   -------
@@ -550,32 +664,47 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   hydrogen_placement_error
     A Sorry: reduce2 cannot place the H.
   Sorry
-    A restraint file cannot be read; an error of probe2.
+    A restraint file cannot be read; an error of probe2; all atoms of a
+    MODEL are H or D that would be left out.
   """
   from iotbx.data_manager import DataManager
   if pdb_hierarchy is None:
     pdb_hierarchy = model.get_hierarchy()
-  copy_of_model = mmtbx.model.manager(
-    model_input        = None,
-    pdb_hierarchy      = pdb_hierarchy.deep_copy(),
-    crystal_symmetry   = model.crystal_symmetry(),
-    restraint_objects  = _restraint_objects_with_files(model),
-    stop_for_unknowns  = False,
-    log                = null_out())
+  nuclear = model.get_xray_structure() is not None and model.is_neutron()
+  def copy_with(hierarchy):
+    return mmtbx.model.manager(
+      model_input        = None,
+      pdb_hierarchy      = hierarchy,
+      crystal_symmetry   = model.crystal_symmetry(),
+      restraint_objects  = _restraint_objects_with_files(model),
+      stop_for_unknowns  = False,
+      log                = null_out())
+  copy_of_model = copy_with(pdb_hierarchy.deep_copy())
+  keep, left_out = _unbonded_h_without_restraints(copy_of_model, nuclear)
+  if left_out:
+    copy_of_model = copy_with(copy_of_model.get_hierarchy().select(
+      keep, copy_atoms=True))
   data_manager = DataManager(['model'])
   data_manager.add_model('model', copy_of_model)
-  return clashscore2(
-    probe_parameters          = None,
-    data_manager              = data_manager,
-    fast                      = fast,
-    condensed_probe           = condensed_probe,
-    keep_hydrogens            = True,
-    nuclear                   = (model.get_xray_structure() is not None
-                                 and model.is_neutron()),
-    ignore_missing_restraints = True,
-    save_probe_unformatted    = probe_unformatted,
-    out                       = null_out(),
-    ccd_message_out           = null_out())
+  try:
+    result = clashscore2(
+      probe_parameters          = None,
+      data_manager              = data_manager,
+      fast                      = fast,
+      condensed_probe           = condensed_probe,
+      keep_hydrogens            = True,
+      nuclear                   = nuclear,
+      ignore_missing_restraints = True,
+      save_probe_unformatted    = probe_unformatted,
+      out                       = null_out(),
+      ccd_message_out           = null_out(),
+      model_log                 = null_out())
+  except Sorry as e:
+    if getattr(e, "from_hydrogen_placement", False):
+      raise hydrogen_placement_error(str(e)) from None
+    raise
+  result.hydrogens_left_out = left_out
+  return result
 
 class clashscore2(validation):
   __slots__ = validation.__slots__ + [
@@ -596,6 +725,7 @@ class clashscore2(validation):
     "clash_dict_inside_model",
     "clash_dict_b_cutoff_inside_model",
     "residues_without_restraints",
+    "hydrogens_left_out",
   ]
   program_description = "Analyze clashscore for protein model"
   gui_list_headers = ["Atom 1", "Atom 2", "Overlap"]
@@ -625,7 +755,8 @@ class clashscore2(validation):
       include_symmetric_copies=False, # H placement sees symmetry mates
       count_symmetry_clashes=False, # clashes with symmetry mates count
       ccd_message_out=None, # the CCD reader's message in placement
-      save_probe_unformatted=False): # probe2's raw output, for Coot
+      save_probe_unformatted=False, # probe2's raw output, for Coot
+      model_log=None): # log of the models that are interpreted here
     """
     Clashscore of the model in data_manager, calculated with mmtbx.probe2.
 
@@ -702,6 +833,9 @@ class clashscore2(validation):
       of their clash, as a third atom of the model does. The value can
       therefore be lower than the score with the option off.
       Every MODEL is then processed at its own coordinates.
+    model_log : file-like, optional
+      Where the interpretation of the model writes (for chains with the
+      same atoms: "Restraints were copied for chains"). None: stdout.
     ccd_message_out : file-like, optional
       Stream for the message of the CCD reader about an entry it cannot
       read. None: stdout when H are placed, stderr when the H or D of the
@@ -716,7 +850,7 @@ class clashscore2(validation):
       MODEL that results, the score and as_coot_data() are of (the first),
       also with save_probe_output, whose JSON stays that of the last MODEL.
       With count_symmetry_clashes the text has no mates and is in the frame
-      of the crystal. Later, without this option: add_probe_unformatted().
+      of the crystal.
 
     Raises
     ------
@@ -727,6 +861,10 @@ class clashscore2(validation):
     """
     validation.__init__(self)
     self.residues_without_restraints = {}
+    # id of a MODEL : the H and D that clashscore2_of_model() left out of
+    # the copy it scored (dict(chain_id, resseq, icode, resname, altloc,
+    # name)); {} from any other caller
+    self.hydrogens_left_out = {}
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
     self.condensed_probe = condensed_probe
@@ -832,7 +970,7 @@ class clashscore2(validation):
       stop_for_unknowns = False,
       crystal_symmetry  = data_manager_model.crystal_symmetry(),
       restraint_objects = ro,
-      log               = None)
+      log               = model_log)
     # the server of the lookup: it has these restraint objects already
     data_manager_model.set_mon_lib_srv(mon_lib_srv)
     ro = restraint_objects_with_ccd(data_manager_model)
@@ -873,7 +1011,7 @@ class clashscore2(validation):
           stop_for_unknowns = False,
           crystal_symmetry  = contact_cs,
           restraint_objects = ro,
-          log               = None)
+          log               = model_log)
         work_model_manager.process(make_restraints=True,
           pdb_interpretation_params=probe2.getPdbInterpretationParams(nuclear),
           plain_pairs_radius=probe2.PLAIN_PAIRS_RADIUS)
@@ -898,7 +1036,7 @@ class clashscore2(validation):
           stop_for_unknowns = False,
           crystal_symmetry  = data_manager_model.crystal_symmetry(),
           restraint_objects = ro,
-          log               = None)
+          log               = model_log)
         try:
           try:
             master.process(make_restraints=True,
@@ -952,7 +1090,7 @@ class clashscore2(validation):
           stop_for_unknowns = False,
           crystal_symmetry  = data_manager_model.crystal_symmetry(),
           restraint_objects = ro,
-          log               = None)
+          log               = model_log)
         model_is_processed = False
 
       if verbose:
@@ -1017,53 +1155,10 @@ class clashscore2(validation):
     for name, value in (("count_symmetry_clashes", False),
                         ("clash_dict_inside_model", {}),
                         ("clash_dict_b_cutoff_inside_model", {}),
-                        ("residues_without_restraints", {})):
+                        ("residues_without_restraints", {}),
+                        ("hydrogens_left_out", {})):
       if not hasattr(self, name):
         setattr(self, name, value)
-
-  def add_probe_unformatted(self):
-    """Make the text of the Probe file for a result that has none
-    (probe_clashscore_manager.probe_unformatted; see save_probe_unformatted).
-
-    probe2 runs once, on a copy of the H-bearing model that was scored
-    (hydrogenated_model; with several MODELs the MODEL that results are of):
-    no H are placed and nothing is scored again. Nothing is done for a fast
-    result, or when the text is there. With count_symmetry_clashes the copy
-    is at its place in the crystal, as for the text made with the score;
-    hydrogenated_model, the clash points and the saved JSON stay in the
-    frame of the caller.
-
-    Raises
-    ------
-    Sorry
-      The result does not hold the model it was made from.
-    """
-    manager = self.probe_clashscore_manager
-    if self.fast or manager.probe_unformatted is not None: return
-    if self.hydrogenated_model is None:
-      raise Sorry("No model to make the text of the Probe file from.")
-    from iotbx.data_manager import DataManager
-    source = self.hydrogenated_model
-    if self.count_symmetry_clashes:
-      source, unused_box = _shifted_back(source, for_mates=True)
-    models = source.get_hierarchy().models()
-    scored = [m for m in models if self.list_dict.get(m.id) is self.results]
-    hierarchy = iotbx.pdb.hierarchy.root()
-    hierarchy.append_model((scored or list(models))[0].detached_copy())
-    restraint_objects = source.get_restraint_objects()
-    copy_of_model = mmtbx.model.manager(
-      model_input       = None,
-      pdb_hierarchy     = hierarchy,
-      stop_for_unknowns = False,
-      crystal_symmetry  = source.crystal_symmetry(),
-      restraint_objects = list(restraint_objects) if restraint_objects
-                          else restraint_objects,
-      log               = None)
-    restraint_objects_with_ccd(copy_of_model)
-    data_manager = DataManager(['model'])
-    data_manager.add_model('model', copy_of_model)
-    manager.probe_unformatted = manager.probe_unformatted_of(data_manager,
-      copy_of_model, processed=False)
 
   def get_clashscore(self):
     return self.clashscore
@@ -1322,9 +1417,6 @@ class json_probe_line_info(probe_line_info):
 class probe_clashscore_manager(object):
   # False restores the per-dot JSON path for the default mode (for comparisons).
   use_contact_records = True
-  # Defaults for results pickled before raw Probe output was available.
-  probe_unformatted = None
-  save_probe_unformatted = False
 
   def __init__(self,
                fast = False,
@@ -1975,8 +2067,10 @@ def check_and_add_hydrogen(
         log             = log,
         ccd_message_out = ccd_message_out)
     except Sorry as e:
-      # told apart from the errors of probe2 by the callers
-      raise hydrogen_placement_error(str(e))
+      # the Sorry as it is, marked: clashscore2_of_model() tells it apart
+      # from the errors of probe2
+      e.from_hydrogen_placement = True
+      raise
     if box is not None:
       _shifted_forth(data_manager_model, box)
     return data_manager_model, True
