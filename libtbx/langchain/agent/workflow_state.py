@@ -3240,9 +3240,17 @@ def validate_program_choice(chosen_program, workflow_state):
             context = workflow_state.get("context", {})
             exp_type = workflow_state.get("experiment_type", "")
             if exp_type == "xray":
+                # Lazy import to avoid circular dependencies
+                try:
+                    from libtbx.langchain.agent.workflow_engine import (
+                        phases_exist)
+                except ImportError:
+                    from agent.workflow_engine import phases_exist
+                # a skipped autosol has produced no phases; phases the
+                # user supplied with that skip count (phases_exist)
                 phasing_done = (
                     context.get("phaser_done") or
-                    context.get("autosol_done")
+                    phases_exist(context)
                 )
                 placed_from_history = context.get(
                     "has_placed_model_from_history")
