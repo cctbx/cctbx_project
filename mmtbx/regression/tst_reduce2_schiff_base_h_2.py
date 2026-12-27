@@ -1,9 +1,11 @@
 """reduce2: the H on the carbon of a Schiff base, with alternate conformations.
 The models and helpers are those of tst_reduce2_schiff_base_h.py.
 """
+import iotbx.cif
 from mmtbx.regression.tst_reduce2_schiff_base_h import (
-  ret_str, plp_str, o1_line, place, find, bonded_h, names, bond_exists,
-  check_planar_h, not_placed_names, with_h_on_c15, geostd_is_there)
+  ret_str, plp_str, lys_plp_link_cif, o1_line, place, find, bonded_h, names,
+  bond_exists, check_planar_h, not_placed_names, with_h_on_c15,
+  geostd_is_there)
 
 def in_conformers(text, split, letters='AB', shift=0.28):
   """text with the atoms of split (atom names, or a residue name for all its
@@ -62,28 +64,32 @@ def test_n_in_two_conformers():
   print("test_n_in_two_conformers OK")
 
 def test_plp_link_n_in_two_conformers():
-  """The same for PLP with the link LYS-PLP: an H4A for each conformer of NZ
-  near enough for the bond, in the plane of that conformer, and one H on that
-  NZ. NZ in A alone or too far in B: no H for the rest, reported."""
-  if not lys_plp_link_is_there():
-    print("no link LYS-PLP in GeoStd, skipping test")
-    return
-  for split, letters, shift, expected in (
-      (('NZ',), 'AB', 0.28, [('A', 0.6), ('B', 0.4)]),
-      (('LYS',), 'BA', 0.28, [('A', 0.6), ('B', 0.4)]),
-      (('NZ',), 'A', 0.28, []),
-      (('NZ',), 'AB', 3., [('A', 0.6)])):
-    o = place(in_conformers(plp_str, split, letters, shift))
-    m = o.get_model()
-    label = (split, letters, shift)
-    placed = sorted((a.parent().altloc, a.occ)
-      for a in bonded_h(m, find(m, 'PLP', 'C4A')))
-    assert placed == expected, (label, placed)
-    for altloc, occ in placed:
-      check_planar_h(m, 'PLP', 'H4A', 'C4A', 'C4', altloc)
-      assert names(bonded_h(m, find(m, 'LYS', 'NZ', altloc))) == ['HZ1'], (
-        label, altloc)
-    assert ('H4A' in not_placed_names(o, 'PLP')) == (len(expected) < 2), label
+  """The same for PLP with the link LYS-PLP, given as a restraints file and, if
+  it is there, GeoStd's: an H4A for each conformer of NZ near enough for the
+  bond, in the plane of that conformer, and one H on that NZ. NZ in A alone or
+  too far in B: no H for the rest, reported."""
+  links = [[("lys_plp_link.cif",
+    iotbx.cif.reader(input_string=lys_plp_link_cif).model())]]
+  if lys_plp_link_is_there(): links.append(None)
+  for link in links:
+    for split, letters, shift, expected in (
+        (('NZ',), 'AB', 0.28, [('A', 0.6), ('B', 0.4)]),
+        (('LYS',), 'BA', 0.28, [('A', 0.6), ('B', 0.4)]),
+        (('NZ',), 'A', 0.28, []),
+        (('NZ',), 'AB', 3., [('A', 0.6)])):
+      o = place(in_conformers(plp_str, split, letters, shift),
+        restraint_objects=link)
+      m = o.get_model()
+      label = (link is None, split, letters, shift)
+      placed = sorted((a.parent().altloc, a.occ)
+        for a in bonded_h(m, find(m, 'PLP', 'C4A')))
+      assert placed == expected, (label, placed)
+      for altloc, occ in placed:
+        check_planar_h(m, 'PLP', 'H4A', 'C4A', 'C4', altloc)
+        assert names(bonded_h(m, find(m, 'LYS', 'NZ', altloc))) == ['HZ1'], (
+          label, altloc)
+      assert ('H4A' in not_placed_names(o, 'PLP')) == (len(expected) < 2), (
+        label)
   print("test_plp_link_n_in_two_conformers OK")
 
 def test_neighbour_in_two_conformers():

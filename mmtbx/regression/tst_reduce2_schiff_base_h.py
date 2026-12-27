@@ -146,6 +146,45 @@ HETATM   24  O3P PLP A 500      31.663  45.031   4.000  1.00 22.24           O
 END
 '''
 
+# a link LYS-PLP to give as a restraints file, for a GeoStd without it
+lys_plp_link_cif = '''\
+data_link_list
+loop_
+_chem_link.id
+_chem_link.comp_id_1
+_chem_link.mod_id_1
+_chem_link.group_comp_1
+_chem_link.comp_id_2
+_chem_link.mod_id_2
+_chem_link.group_comp_2
+_chem_link.name
+ LYS-PLP  LYS  .  .  PLP  .  .  other_description
+data_link_LYS-PLP
+loop_
+_chem_link_bond.link_id
+_chem_link_bond.atom_1_comp_id
+_chem_link_bond.atom_id_1
+_chem_link_bond.atom_2_comp_id
+_chem_link_bond.atom_id_2
+_chem_link_bond.type
+_chem_link_bond.value_dist
+_chem_link_bond.value_dist_esd
+ LYS-PLP  1  NZ  2  C4A  double  1.273  0.020
+loop_
+_chem_link_angle.link_id
+_chem_link_angle.atom_1_comp_id
+_chem_link_angle.atom_id_1
+_chem_link_angle.atom_2_comp_id
+_chem_link_angle.atom_id_2
+_chem_link_angle.atom_3_comp_id
+_chem_link_angle.atom_id_3
+_chem_link_angle.value_angle
+_chem_link_angle.value_angle_esd
+ LYS-PLP  1  CE  1  NZ   2  C4A  119.260  3.000
+ LYS-PLP  1  NZ  2  C4A  2  C4   120.090  3.000
+ LYS-PLP  1  NZ  2  C4A  2  H4A  121.320  3.000
+'''
+
 # Lys B 29 and its myristoyl group of 9lve: an amide
 amide_str = '''\
 CRYST1  100.000  100.000  100.000  90.00  90.00  90.00 P 1
@@ -292,12 +331,14 @@ def geostd_is_there():
     test=os.path.isfile) is not None
     for code in ("RET", "PLP", "MYR", "AZR", "NAG"))
 
-def model_of(text):
+def model_of(text, restraint_objects=None):
   return mmtbx.model.manager(model_input=iotbx.pdb.input(source_info=None,
-    lines=text.splitlines()), log=null_out())
+    lines=text.splitlines()), restraint_objects=restraint_objects,
+    log=null_out())
 
-def place(text, **kw):
-  o = reduce_hydrogen.place_hydrogens(model=model_of(text), **kw)
+def place(text, restraint_objects=None, **kw):
+  o = reduce_hydrogen.place_hydrogens(
+    model=model_of(text, restraint_objects), **kw)
   o.run()
   return o
 
