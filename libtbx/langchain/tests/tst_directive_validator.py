@@ -558,6 +558,25 @@ def test_supported_parameters_are_a_copy():
     assert get_supported_parameters("phenix.no_such_program") == []
 
 
+def test_experiment_types_are_a_copy():
+    """A caller that changes the experiment types it was given changes
+    neither the next answer nor the list the program registry holds."""
+    from agent.program_registry import ProgramRegistry
+    given = _load_available_programs()["phenix.refine"]["experiment_types"]
+    assert given, given
+    kept = list(given)
+    del given[:]
+    try:
+        again = _load_available_programs()["phenix.refine"]
+        assert_equal(again["experiment_types"], kept)
+        held = ProgramRegistry().get_program("phenix.refine")
+        assert_equal(held["experiment_types"], kept)
+    finally:
+        # if the list was the registry's own, give it back its content
+        # for the tests after this one
+        given[:] = kept
+
+
 # =============================================================================
 # EDGE CASES TESTS
 # =============================================================================

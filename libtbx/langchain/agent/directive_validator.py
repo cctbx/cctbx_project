@@ -133,7 +133,9 @@ def _load_available_programs():
                     "strategy_flags": list(registry.get_strategy_flags(prog_name).keys()),
                     "description": prog_def.get("description", ""),
                     "category": prog_def.get("category", ""),
-                    "experiment_types": prog_def.get("experiment_types", []),
+                    # a copy: the registry holds this list
+                    "experiment_types": list(
+                        prog_def.get("experiment_types", [])),
                 }
 
         if not programs:
