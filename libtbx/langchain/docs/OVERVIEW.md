@@ -2068,7 +2068,6 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── prompts.py              # LLM prompts for planning and commands
 │   ├── prompts_hybrid.py       # Hybrid planning prompts (rules + LLM)
 │   ├── recoverable_errors.yaml # Error recovery patterns
-│   ├── solve_run_info.yaml     # Minimal solve-mode hints (project_advice) per tutorial
 │   ├── summary_display.py      # Quality table formatting
 │   ├── thinking_prompts.py     # THINK-node prompts
 │   ├── transport.yaml          # Sanitization rules
@@ -2098,9 +2097,8 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── orientation_strip.py    # Deterministic summary_file content (v121)
 │   ├── log_info.py             # High-level log info extraction
 │   ├── state_extractor.py      # Project state extraction from logs
-│   ├── summarizer.py           # Map-reduce summarization (NOT on the v121
-│   │                           #   report path; unreachable from run())
-│   └── agent_session_analyzer.py # Session performance analysis
+│   └── summarizer.py           # Map-reduce summarization (NOT on the v121
+│                               #   report path; unreachable from run())
 ├── core/                       # LLM integration
 │   ├── llm.py                  # Provider abstraction (Google, OpenAI, etc.)
 │   ├── types.py                # Core data types (AgentPlan, etc.)

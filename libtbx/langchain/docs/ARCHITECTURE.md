@@ -1743,7 +1743,6 @@ a thinking failure.
 | `knowledge/kb_loader.py` | YAML KB loader with IDF-weighted tag matching (v113.10) |
 | `knowledge/expert_knowledge_base_v2.yaml` | 56 expert-reviewed entries (v113.10) |
 | `knowledge/tutorial_expectations.yaml` | Per-tutorial expected behavior for dual-run evaluation (v115) |
-| `knowledge/solve_run_info.yaml` | Minimal hints for solve-mode runs (v115) |
 
 **Data flow** (see per-level detail above):
 
@@ -7417,9 +7416,12 @@ llm_input = session.get_summary_for_llm_assessment()
 ### Files
 
 - `agent/session.py`: `generate_agent_session_summary()`, `get_summary_for_llm_assessment()`
-- `analysis/agent_session_analyzer.py`: LLM assessment integration
-- `phenix_ai/run_ai_analysis.py`: `run_agent_session_analysis()`
-- `knowledge/prompts_hybrid.py`: Assessment prompt template
+- `phenix_ai/run_ai_analysis.py` (phenix repository): `run_agent_session_analysis()`,
+  which asks the LLM with its own prompt (`_get_assessment_prompt`)
+- `knowledge/prompts_hybrid.py`: `AGENT_SESSION_ASSESSMENT_PROMPT`, a second copy of the
+  assessment prompt that nothing reads (its only reader, `analysis/agent_session_analyzer.py`,
+  had no caller and was removed); it has the instructions on `[SUPERSEDED]` steps and on
+  focused tasks, which the prompt in use does not
 
 ---
 
