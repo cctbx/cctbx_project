@@ -478,12 +478,8 @@ def _build_context(data_characteristics=None,
   # ligand fit (below).  Without it they count as before.
   # (_mentions_mr misses "Run MR." and "Run MR, then refine".)
   advice_read = without_file_names(_as_read(user_advice)).lower()
-  _mr_read = _mr_words_read(advice_read)
-  _asks_mr = _asks_for_mr(advice_read, _mr_read)
+  _asks_mr = _asks_for_mr(advice_read)
   if _mentions_placed and not _mentions_mr and not _asks_mr:
-    ctx["model_is_placed"] = True
-  # Where the text says that the model came from MR, it is placed.
-  if _says_model_is_placed(advice_read, _mr_read):
     ctx["model_is_placed"] = True
 
   # Polder override (v115.05): polder ALWAYS implies
@@ -691,10 +687,10 @@ REBUILD_STAGE = "model_rebuilding"
 
 # The words for molecular replacement.  Each place where the advice
 # has one is read by the words of its own clause (_mr_words_read):
-# rejected, history (the model came from MR: it is placed), a
-# request for MR in plain words, or only named.  MR words that follow
-# one another are one place ("the Phaser MR solution"), and the
-# start of a file name is none ("PHASER.log", "phaser_1.pdb").
+# rejected, a request for MR in plain words, or only named.  MR
+# words that follow one another are one place ("the Phaser MR
+# solution"), and the start of a file name is none ("PHASER.log",
+# "phaser_1.pdb").
 _ONE_MR_WORD = r"\b(?:molecular\s+replacement|phaser|mr)\b(?!\.\w)"
 _MR_WORD = re.compile(_ONE_MR_WORD + r"(?:\s+" + _ONE_MR_WORD + r")*")
 # A clause ends at a full stop (and not at the dot of phenix.phaser
@@ -724,60 +720,17 @@ _NOT_SO = re.compile(
   r"|n['\u2019]t)"
   r"(?![^\S\n]+(?:just|only|merely|simply)\b)(?:[^\S\n]+\w+){0,3}"
   r"[^\S\n]+$")
-# History, by the words before the MR word: "the model came from
-# Phaser", "placed by MR", "solved by molecular replacement", "I ran
-# phaser", "we have already run Phaser", "post-MR"
-_FROM_MR = (r"\s+from\s+(?:the\s+|an?\s+)?(?:previous\s+|earlier\s+)?$")
-_DONE_BY = (r"(?:placed|solved|determined|obtained|phased|positioned"
-            r"|produced|generated|returned|output|found|made)\s+"
-            r"(?:by|with|using|via)\s+$")
-_HISTORY_BEFORE = re.compile(
-  r"\b(?:came|comes|is|was|taken|obtained|got|output|results?|model"
-  r"|solution|structure|coordinates)" + _FROM_MR
-  + r"|\b" + _DONE_BY
-  + r"|\b(?:ran|did|performed|finished|completed)\s+(?:the\s+)?$"
-  r"|\b(?:have|has|had|already|previously)\s+(?:already\s+)?"
-  r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$"
-  r"|\bpost[-\s]$")
-# Not history: what is still wanted or still to come.  "Get a good
-# MR solution from Phaser" (and not "I want to refine the model
-# from Phaser"), "I want the structure solved by MR", "must be
-# placed by MR"; and, anywhere before in
-# the clause, "once Phaser has placed the model", "once the search
-# model has been placed by Phaser", "do not assume that ...", "make
-# sure that MR has run".
-_WANTED = (
-  r"\b(?:get|find|obtain|want|wants|need|needs|expect\w*|like|wish\w*"
-  r"|prefer\w*)\s+"
-  r"(?:(?!(?:refine|rebuild|improve|validate|polish|fit|use|using)\b)"
-  r"\w+\s+){0,6}")
-_WANTED_BEFORE = re.compile(
-  _WANTED + r"from\s+(?:the\s+|an?\s+)?(?:previous\s+|earlier\s+)?$"
-  r"|" + _WANTED + _DONE_BY
-  + r"|\bbe\s+" + _DONE_BY)
+# No request in plain words: MR that is still to come under a
+# condition ("once the data are scaled, run phaser"), and MR that
+# was run before ("we have already run Phaser")
 _STILL_TO_COME = re.compile(
   r"\b(?:once|when|until|unless|after|if|as\s+soon\s+as|whether"
   r"|assum\w+|check|ensure|verify|confirm|make\s+sure)\b")
-# History, by the words after it: "Phaser has placed the model",
-# "the MR-placed model", "MR has already been done", "Phaser was run
-# yesterday"
-_HISTORY_AFTER = re.compile(
-  r"\s+(?:has\s+|have\s+|had\s+)?(?:already\s+)?(?:placed|positioned)\b"
-  r"|-(?:placed|derived|generated|phased|solved|positioned)\b"
-  r"|\s+(?:is|was|has|have|had)\s+(?:already\s+)?(?:been\s+)?"
-  r"(?:already\s+)?(?:done|run|performed|finished|completed?"
-  r"|carried\s+out|successful)\b")
-# History where the MR word names what is worked on: "refine the MR
-# solution", "fit ATP into the Voyager MR solution", "refine the
-# phaser output" (and not "the expected result is an MR solution")
-_MR_PRODUCT_AFTER = re.compile(
-  r"\s+(?:solution|model|output|results?|structure|job|run)\b")
-_WORKED_ON_BEFORE = re.compile(
-  r"\b(?:refine|rebuild|re-build|improve|validate|polish|fit|into|use"
-  r"|using|from|with|on|of|this|my|our|existing|given|attached)\s+"
-  r"(?:the\s+|this\s+|my\s+|our\s+)?(?:\w+\s+)?$")
-# MR asked for in plain words.  It wins over history: "Run phaser
-# again; the model is already placed in the wrong cell."  The verb
+_ALREADY_DONE_BEFORE = re.compile(
+  r"\b(?:have|has|had|already|previously)\s+(?:already\s+)?"
+  r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$")
+# MR asked for in plain words ("Run phaser again; the model is
+# placed in the wrong cell.").  The verb
 # has the MR word as what it asks for, in one of three forms:
 #   "run phaser", "do a new MR", "use phenix.phaser": the verb, then
 #     at most three words, none of them a preposition that gives the
@@ -795,12 +748,18 @@ _SOLVE_VERB = re.compile(
   r"\b(?:solve|determine|phase|place|find|get|obtain)\b")
 _FOR_MR = re.compile(r"(?<!\bas\s)\bfor\s+" + _SMALL_WORDS)
 _USE_VERB = re.compile(r"\buse\b")
-# "Solve ..." says that the structure is not solved yet, and "... as
-# the search model" that the model is still to be placed: "solve
-# this dataset using the MR model as a search model", "use the model
-# from Phaser as a search model for the new crystal" name no history
-_SOLVE_BEFORE = re.compile(r"\bsolve\b")
-_SEARCH_MODEL_AFTER = re.compile(r"\bsearch\s+model\b")
+# No request in plain words: MR under a condition, as a fallback or
+# for later ("if R-free stays above 0.40, run Phaser", "run Phaser
+# only if refinement fails", "you may run Phaser later"), where its
+# need is in doubt ("I do not think it is necessary to run Phaser"),
+# or in a question ("Should I run Phaser again?")
+_REQUEST_IN_DOUBT_BEFORE = re.compile(
+  r"\b(?:may|might|could|necessary|needed|worth|reason\s+to"
+  r"|(?:should|shall|do|can|must)\s+(?:i|we))\b")
+_REQUEST_IN_DOUBT_AFTER = re.compile(
+  r"\b(?:if|unless|when|once|later|afterwards)\b")
+# "Phaser's solution" reads as "Phaser solution"
+_POSSESSIVE = re.compile(r"^['\u2019]s\b")
 # What an MR word names when one of these follows is not MR itself:
 # "use the original Phaser log" asks for no MR ("find an MR
 # solution" does), nor does "determine the space group using the
@@ -812,17 +771,9 @@ _FIND_VERB = re.compile(r"\b(?:find|get|obtain)\s")
 _NOT_FOUND_AFTER = re.compile(
   r"\s+(?:output|results?|logs?|files?|maps?|settings|parameters"
   r"|statistics|scores?)\b")
-# "The model is already placed" denied or in doubt, anywhere before
-# in the clause: "do not assume the model is already placed"
-_DENIED_BEFORE = re.compile(r"\b(?:not|never|no)\b|n['\u2019]t\b")
-# The model is placed, said of the model itself (and not "waters
-# have already been placed", "the ligand is already placed")
-_MODEL_PLACED = re.compile(
-  r"\b(?:model|structure|solution|protein|it)\s+(?:is|was|has|had|have)"
-  r"\s+(?:(?:already|been)\s+)+placed\b")
 
-MR_REJECTED, MR_HISTORY, MR_NAMED, MR_PLAIN_REQUEST = (
-  "rejected", "history", "named", "plain request")
+MR_REJECTED, MR_NAMED, MR_PLAIN_REQUEST = (
+  "rejected", "named", "plain request")
 
 
 def _clause_ends(text_lower):
@@ -849,8 +800,8 @@ def _clause_after(text_lower, position, reach=_MR_LOOK_AHEAD):
 def _as_read(text):
   """The text as given (not yet lower case), with its Markdown
   emphasis made spaces, and then the line break before a line that
-  starts with a small letter: a wrapped line.  For _mr_words_read,
-  _says_model_is_placed and _rejects_rebuild, which read by clauses."""
+  starts with a small letter: a wrapped line.  For _mr_words_read
+  and _rejects_rebuild, which read by clauses."""
   return _WRAPPED_LINE.sub(" ", _EMPHASIS.sub(" ", text or ""))
 
 
@@ -867,14 +818,11 @@ def _mr_words_read(text_lower):
 
     MR_REJECTED       "do not run MR", ", not molecular replacement",
                       "this is not an MR solution"
-    MR_HISTORY        the model came from MR, it is placed: "refine
-                      the MR solution", "came from Phaser", "placed
-                      by MR", "MR has already been done"
     MR_PLAIN_REQUEST  "solve by MR", "run phaser"
-    MR_NAMED          any other ("MR with the search model", "once
-                      Phaser has placed the model", "Phaser gave a
-                      TFZ of 12"): read as before the MR words were
-                      read this way
+    MR_NAMED          any other ("MR with the search model", "refine
+                      the MR solution", "we have already run Phaser",
+                      "Phaser gave a TFZ of 12"): the text is planned
+                      as if the MR words were not read this way
 
   Args:
     text_lower: str, lower case.
@@ -890,21 +838,11 @@ def _mr_words_read(text_lower):
     clause_start = m.start() - len(before)
     if before.endswith("phenix."):
       before = before[:-len("phenix.")]
-    after = _clause_after(text_lower, m.end())
+    after = _POSSESSIVE.sub(
+      "", _clause_after(text_lower, m.end()))
+    rest = _clause_after(text_lower, m.end(), reach=_MR_LOOK_BACK)
     if rejected_at(text_lower, m.start()) or _NOT_SO.search(before):
       read.append(MR_REJECTED)
-      continue
-    # history, unless the clause leaves it in doubt
-    if (not _STILL_TO_COME.search(before)
-        and ((_HISTORY_BEFORE.search(before)
-              and not _WANTED_BEFORE.search(before))
-             or _HISTORY_AFTER.match(after)
-             or (_MR_PRODUCT_AFTER.match(after)
-                 and _WORKED_ON_BEFORE.search(before)
-                 and not _SOLVE_BEFORE.search(before)))
-        and not _SEARCH_MODEL_AFTER.search(
-          _clause_after(text_lower, m.end(), reach=_MR_LOOK_BACK))):
-      read.append(MR_HISTORY)
       continue
 
     def asked(verbs, upto=len(before)):
@@ -920,7 +858,13 @@ def _mr_words_read(text_lower):
       something_else = _NOT_MR_ITSELF_AFTER.match(after)
     by_mr = _BY_MR.search(before)
     for_mr = _FOR_MR.search(before)
-    if not something_else and (
+    in_doubt = (
+      _STILL_TO_COME.search(before)
+      or _ALREADY_DONE_BEFORE.search(before)
+      or _REQUEST_IN_DOUBT_BEFORE.search(before)
+      or _REQUEST_IN_DOUBT_AFTER.search(rest)
+      or text_lower[m.end() + len(rest):m.end() + len(rest) + 1] == "?")
+    if not something_else and not in_doubt and (
         (directly and asked(_ASKED_DIRECTLY))
         or (by_mr and asked(_SOLVE_VERB, by_mr.start()))
         or (for_mr and asked(_USE_VERB, for_mr.start()))):
@@ -930,44 +874,14 @@ def _mr_words_read(text_lower):
   return read
 
 
-def _says_model_is_placed(text_lower, read=None):
-  """True if the lower-case text says that the model is placed: it
-  names MR as history (_mr_words_read) or says so of the model
-  ("the model is already placed", and not "has not been placed",
-  "once the model has been placed", "do not assume the model is
-  already placed"), and it does not ask for MR in plain words ("run
-  phaser again").
-
-  Args:
-    text_lower: str, lower case.
-    read: list or None, _mr_words_read(text_lower) if at hand.
-
-  Returns:
-    bool
-  """
-  if read is None:
-    read = _mr_words_read(text_lower)
-  if MR_PLAIN_REQUEST in read:
-    return False
-  if MR_HISTORY in read:
-    return True
-  text_lower = _lines_joined(text_lower)
-  ends = _clause_ends(text_lower)
-  for m in _MODEL_PLACED.finditer(text_lower):
-    before = _clause_before(text_lower, m.start(), ends)
-    if not (_STILL_TO_COME.search(before) or _DENIED_BEFORE.search(before)):
-      return True
-  return False
-
-
 def _asks_for_mr(text_lower, read=None):
   """True if the lower-case text asks for molecular replacement in
   plain words: a word for MR that a request verb before it in its
   clause asks for ("solve by MR", "run phaser"; _ASKED_DIRECTLY and
-  the lines after it), neither rejected ("do not run MR") nor
-  history ("use the MR solution").  A word for MR that
-  is only named ("MR should not be repeated", "Phaser gave a TFZ of
-  12") asks for nothing here: the text is read as before.
+  the lines after it), not rejected ("do not run MR"), not under
+  a condition or in a question, and not run before.  A word for MR
+  that is only named ("refine the MR solution", "Phaser gave a TFZ
+  of 12") asks for nothing here: the text is read as before.
 
   Args:
     text_lower: str, lower case.
@@ -992,9 +906,11 @@ _REBUILD_ALLOWED_AFTER = re.compile(
 
 
 # A condition before it in the clause: "if R-free is below 0.25, do
-# not rebuild"
+# not rebuild"; or the rejection is itself denied: "do not stop
+# without rebuilding the model" asks for the rebuild
 _REBUILD_ALLOWED_BEFORE = re.compile(
-  r"\b(?:if|unless|when|once|until|while|in\s+case|as\s+long\s+as)\b")
+  r"\b(?:if|unless|when|once|until|while|in\s+case|as\s+long\s+as)\b"
+  r"|(?:\b(?:not|never)\b|n['\u2019]t\b).*\bwithout\s")
 
 
 def _rebuild_mentions(text_lower):

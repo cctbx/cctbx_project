@@ -8255,12 +8255,13 @@ the advice asks for molecular replacement in plain words: a request verb
 that has the MR word ("molecular replacement", "phaser", "MR") as what it
 asks for ("run phaser", "solve the structure by MR", "use model.pdb as a
 search model for MR"; `plan_generator._asks_for_mr`).  Polder still
-marks the model as placed.  MR named as history ("refine the MR
-solution", "placed by MR", "MR has already been done";
-`_says_model_is_placed`) marks the model as placed, unless its clause
-leaves it in doubt ("once", "if", "want", "make sure", a search model
-named after it).  An MR word that is only named or is rejected changes
-nothing.  Each MR word is read in its own clause
+marks the model as placed.  It is no request in plain words where its
+clause has a condition, a doubt or a question ("if R-free stays above
+0.40, run Phaser", "you may run Phaser later", "should I run Phaser
+again?") or says that MR was run ("we have already run Phaser").  An
+MR word that is only named ("refine the MR solution", "the model came
+from Phaser") or is rejected changes nothing: it asks for no MR and
+marks no model as placed.  Each MR word is read in its own clause
 (`_mr_words_read`).  A request for MR without a request verb
 ("Molecular replacement, then refinement.") is not read as a request.
 
