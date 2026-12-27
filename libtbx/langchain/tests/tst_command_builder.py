@@ -1709,6 +1709,83 @@ def test_retry_after_ambiguous_labels_in_two_files():
     print("  PASSED")
 
 
+def test_retry_after_a_failed_refine_gets_a_new_prefix():
+    """A refinement that stopped (for example on ambiguous data arrays)
+    has left <prefix>_001.log, and phenix.refine does not start when a
+    file of its output is there already: the retry gets a prefix that
+    no earlier command of the program has.
+    (Live run 2026-12-27: cycle 1 and its retry both had
+    output.prefix=refine_001, and the retry stopped with "File exists
+    already".)"""
+    print("Test: retry_after_a_failed_refine_gets_a_new_prefix")
+    builder = CommandBuilder()
+    failed = ("FAILED: Sorry: Multiple equally suitable arrays of "
+              "observed xray data found.")
+    for program, base in (("phenix.refine", "refine"),
+                          ("phenix.real_space_refine", "rsr")):
+        def prefix(history):
+            ctx = CommandContext(cycle_number=len(history) + 1,
+                                 history=history)
+            return builder._build_strategy(program, ctx)["output_prefix"]
+
+        def run(cycle, number, result, form="output.prefix=%s_%03d"):
+            return {"cycle_number": cycle, "program": program,
+                    "command": "%s model.pdb data.mtz nproc=4 %s x=1" % (
+                        program, form % (base, number)),
+                    "result": result}
+        assert prefix([]) == base + "_001"
+        # the live run: the first run failed with prefix 001
+        first = run(1, 1, failed)
+        assert prefix([first]) == base + "_002", prefix([first])
+        # a second failure, then a success, then one more run
+        second = run(2, 2, "FAILED: Sorry: File exists already:")
+        assert prefix([first, second]) == base + "_003"
+        third = run(3, 3, "SUCCESS: R-free 0.25")
+        assert prefix([first, second, third]) == base + "_004"
+        # a failed run whose prefix came from elsewhere (the cycle
+        # number): the number of the successful runs is kept when it
+        # is free ...
+        assert prefix([run(2, 2, failed)]) == base + "_001"
+        # ... and passed over when it is not
+        assert prefix([run(1, 1, "SUCCESS"), run(2, 2, failed)]) \
+            == base + "_003"
+        assert prefix([run(1, 1, "SUCCESS"), run(2, 12, failed)]) \
+            == base + "_002"
+        # the prefix in quotes, and as the last word of the command
+        for form in ('output.prefix="%s_%03d"', "output.prefix='%s_%03d'"):
+            assert prefix([run(1, 1, failed, form=form)]) == base + "_002", \
+                form
+        last = dict(first, command="%s m.pdb output.prefix=%s_001" % (
+            program, base))
+        assert prefix([last]) == base + "_002"
+        # another prefix that only starts or ends like the number
+        # leaves it free
+        for form in ("output.prefix=%s_%03d_old", "output.prefix=%s_0%03d",
+                     "output.prefix=my_%s_%03d",
+                     'output.prefix="%s_%03d old"',
+                     "output.prefix='%s_%03d old'"):
+            assert prefix([run(1, 1, failed, form=form)]) == base + "_001", \
+                form
+        # only successful runs, as before: one more than their number
+        assert prefix([run(1, 1, "SUCCESS"), run(2, 2, "SUCCESS: x")]) \
+            == base + "_003"
+        # commands of other programs, a prefix of another base, and
+        # records without a command do not count
+        other = "rsr" if base == "refine" else "refine"
+        records = [
+            {"cycle_number": 1, "program": "phenix.xtriage",
+             "command": "phenix.xtriage output.prefix=%s_001" % base,
+             "result": "FAILED: Sorry"},
+            {"cycle_number": 2, "program": program, "result": failed,
+             "command": "%s output.prefix=%s_001" % (program, other)},
+            {"cycle_number": 3, "program": program, "result": failed},
+            {"cycle_number": 4, "program": program, "result": failed,
+             "command": None},
+            "not a record"]
+        assert prefix(records) == base + "_001", prefix(records)
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast

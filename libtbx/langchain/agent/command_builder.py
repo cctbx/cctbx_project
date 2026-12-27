@@ -3341,19 +3341,23 @@ class CommandBuilder:
     return strategy
 
   def _generate_output_prefix(self, program: str, context: CommandContext) -> str:
-    """Generate unique output prefix based on history."""
+    """Generate unique output prefix based on history.
+
+    The number is one more than the number of successful runs of the
+    program, and it is raised until no earlier command of the program,
+    successful or not, has that prefix: a failed run has left its log
+    file under its prefix, and the program does not start when a file
+    of its output exists already.
+    """
     if program == "phenix.refine":
       prefix_base = "refine"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
     else:  # phenix.real_space_refine
       prefix_base = "rsr"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.real_space_refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
+    earlier_runs = [h for h in context.history
+           if isinstance(h, dict) and
+           h.get("program") == program]
+    matching_runs = [h for h in earlier_runs
+           if str(h.get("result", "")).startswith("SUCCESS")]
 
     run_count = len(matching_runs)
     next_number = run_count + 1
@@ -3362,6 +3366,15 @@ class CommandBuilder:
       cycle_nums = [str(h.get("cycle_number", "?")) for h in matching_runs]
       self._log(context, "BUILD: Found %d previous %s runs in cycles: %s" % (
         run_count, program, ", ".join(cycle_nums)))
+
+    used_prefixes = set()
+    for h in earlier_runs:
+      for values in re.findall(
+          r"""prefix=(?:"([^"]*)"|'([^']*)'|(\S+))""",
+          str(h.get("command") or "")):
+        used_prefixes.update(v for v in values if v)
+    while "%s_%03d" % (prefix_base, next_number) in used_prefixes:
+      next_number += 1
 
     prefix = "%s_%03d" % (prefix_base, next_number)
     self._log(context, "BUILD: output_prefix=%s" % prefix)
