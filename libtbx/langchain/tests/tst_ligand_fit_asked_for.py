@@ -11,8 +11,8 @@ decides for the plan and for what is run:
   extractor puts phenix.ligandfit on the skip list, so that it is not
   offered;
 - nothing (a ligand that is only mentioned, "refine with ADP
-  restraints"; a fit declined in words that are not plain, or put
-  off): the plan and the programs offered are those of a run with no
+  restraints"; a fit declined in words that are of no closed form,
+  or put off): the plan and the programs offered are those of a run with no
   instruction.
 
 The plans are made by the real generate_plan from the directives of
@@ -154,7 +154,7 @@ NOT_ASKED = (
   # a denial inside the request, or after it in its phrase
   "Fit no ligand.", "Place neither ATP nor ADP.",
   "Fit neither ligand.", "Nor should you fit the ligand.",
-  "Do not fit ADP, fit ATP.",
+  "Do not fit ADP, fit ADP.", "Do not fit ADP, fit ATP after refinement.",
   "Fitting the ATP ligand is not needed.",
   "Fitting ATP.pdb is not needed.",
   "Ligand fitting should have been skipped.",
@@ -276,7 +276,7 @@ NOT_ASKED = (
   "Leave out ligand fitting rather than refinement.",
   "Leave out fitting the ligand rather than refinement.",
   "Ligand fitting instead of refinement is not what I want.",
-  # put off, or under a condition: not declined
+  # put off or under a condition: not declined
   "Do not fit the ligand yet.",
   "Do not fit the ligand until the model is refined.",
   "Don't fit the ligand before refinement.",
@@ -325,8 +325,22 @@ DECLINED = (
   "Skip fitting the ligands.",
   "Refine without fitting ligands.",
 )
+# The texts of NOT_ASKED with a refusal that is not of the closed
+# form but of the second one: "do not", "don't" or "never" at the
+# start, straight before the fitting word (or after one phrase for
+# stress between commas), a ligand, and nothing after it but words
+# that close.  The fit is held: DECLINED, as for a plain refusal.
+HELD = (
+  "Do not, under any circumstances, fit the ligand.",
+  "Never, ever, place ATP.",
+  "Do not fit ATP or ADP.",
+  "Do not fit ADP. Do not place ATP either.",
+  "Do not fit the ligand, please.",
+  "Do not fit the ligand at all.",
+)
+DECLINED = DECLINED + HELD
 # ... and the others: no request, or one that is neither asked for
-# nor plainly declined
+# nor declined
 NO_INSTRUCTION = tuple(t for t in NOT_ASKED if t not in DECLINED)
 # (the patterns of the directive extractor that put phenix.ligandfit
 # on the skip list before this reading did, for texts that are not
@@ -433,7 +447,7 @@ def test_what_declines_and_what_does_not():
       ("Do not fit the ligand", ic.DECLINED),
       ("Do not fit the ligand today.", None),
       ("Do not fit the ligand for the time being.", None),
-      ("Do not fit the ligand, please.", None),
+      ("Do not fit the ligand, please.", ic.DECLINED),
       ("Do not fit the ligand to chain B.", None),
       ("Do not fit the ligand's density.", None),
       ("Do not fit the ligand-bound model.", None),
@@ -463,9 +477,15 @@ def test_what_declines_and_what_does_not():
       ("Do not fit ATP x.pdb.gz", ic.DECLINED),
       ("Do not fit ATP x.pdb yet.", None),
       ("Do not fit ATP x.pdb x.cif", None),
-      ("Do not fit ATP y.pdb", None),
       ("Do not fit ATP x pdb", None),
-      ("Do not fit ATP ax.pdb", None),
+      # (the name of any file is read as its stand-in, since the
+      # text is read once, with or without its names: until
+      # 2026-12-26 a name that was left in the text made the
+      # sentence no refusal, which no reader's text had)
+      ("Do not fit ATP y.pdb", ic.DECLINED),
+      ("Do not fit ATP ax.pdb", ic.DECLINED),
+      ("Do not fit ATP -x.pdb.", ic.DECLINED),
+      ("Do not fit ATP y.pdb z.cif", None),
       # ... also in quotes or brackets, or after the letter of a
       # drive, as the readers leave them ('do not fit "ATP.pdb"';
       # an outside review, 2026-12-26)
@@ -480,9 +500,9 @@ def test_what_declines_and_what_does_not():
       ('Skip fitting the ligand "x.cif.gz".', ic.DECLINED),
       ('Do not fit ATP "x.pdb" yet.', None),
       ('Do not fit ATP "x.pdb" "x.cif".', None),
-      ('Do not fit ATP "ax.pdb".', None),
+      ('Do not fit ATP "ax.pdb".', ic.DECLINED),
       ('Do not fit ATP ""x.pdb".', None),
-      ('Do not fit ATP "y.pdb".', None),
+      ('Do not fit ATP "y.pdb".', ic.DECLINED),
       ("Do not fit ATP CD:x.pdb.", None),
       # (a drive is one of the letters a to z: not a character that
       # the regular expressions take for one when case is ignored.
@@ -492,7 +512,6 @@ def test_what_declines_and_what_does_not():
       (u"Do not fit ATP \u0131:x.pdb.", None),
       (u"Do not fit ATP \u212a:x.pdb.", ic.DECLINED),
       ("Do not fit ATP c:x.pdb.", ic.DECLINED),
-      ("Do not fit ATP -x.pdb.", None),
       # the program by its whole name, and no other name
       ("Do not run phenix.ligandfit.", ic.DECLINED),
       ("Do not run the phenix.ligandfit", ic.DECLINED),
@@ -531,14 +550,51 @@ def test_what_declines_and_what_does_not():
       ("Do not fit any ligands. Fit ATP.", ic.ASKED),
       ("Do not fit both ligands.", None),
       ("Do not fit the ligandss.", None),
-      ("Do not fit ADP, fit ATP.", None),
+      # one ligand declined and another put in its place, and
+      # nothing else (it read as nothing until 2026-12-26, and the
+      # builder chose the ligand file by itself)
+      ("Do not fit ADP, fit ATP.", ic.ASKED),
+      ("Do not fit ADP, fit ATP instead.", ic.ASKED),
+      ("Do not fit ADP, add ATP.", ic.ASKED),
+      ('Do not fit ADP, use "x.pdb".', ic.ASKED),
+      ("Do not fit ADP, fit ADP.", None),
+      ("Do not fit ADP, fit ATP after refinement.", None),
+      ("Do not fit ADP, fit ATP?", None),
+      ("If needed: do not fit ADP, fit ATP.", None),
+      ("Do not fit ADP yet, fit ATP.", None),
+      ("Do not fit the map, fit the model.", None),
+      # a refusal that is itself refused, of a ligand that is named
+      # (as before 2026-12-26 for the fit that is named)
+      ("Do not skip the ATP ligand.", ic.ASKED),
+      ("Do not avoid fitting ATP.", ic.ASKED),
+      ("Never leave out the ATP ligand.", ic.ASKED),
+      ("Never leave out the GDP ligand.", None),
+      ("Do not skip the old ligand.", None),
+      ("Do nothing except fit ATP.", ic.ASKED),
+      ("Do nothing other than fit the ligand.", ic.ASKED),
+      ("Do not skip the ATP ligand yet.", None),
+      ("Do not skip the ATP ligand?", None),
+      ("Do not skip the ligand.", None),
+      ("Do not skip ATP restraints.", None),
+      ("Do nothing except fit the map.", None),
+      # ("cannot" and "never" decline, also before "just", "simply":
+      # as before)
+      ("We cannot simply fit the ligand because the density is poor.",
+       None),
+      ("We cannot just fit the ligand; refine too.", None),
+      ("We cannot fit the ligand.", None),
       ("Do not fit ADP. Fit ATP.", ic.ASKED),
+      # (HEM is no word for a ligand: no sentence asks)
+      ("Do not fit ADP. Fit HEM.", ic.DECLINED),
+      ("Do not fit ADP, use NCS.", None),
+      ("Do not fit ADP. Fit the map.", ic.DECLINED),
+      ("Do not fit the ligand. Fit HEM.", ic.DECLINED),
       ("Do not fit ADP. Ligand fitting is not needed.", None),
       # a rejecting word that is itself denied rejects nothing
       ("Do not skip ligand fitting.", None),
       ("Never avoid fitting the ligand.", None),
       # ... and one that is not right before the request
-      ("Do not, under any circumstances, fit the ligand.", None),
+      ("Do not, under any circumstances, fit the ligand.", ic.DECLINED),
       ("Do not use NCS and fit the ligand.", None),
       ("I do not want to fit the ligand.", None),
       ("No need to fit the ligand.", None),
@@ -567,7 +623,7 @@ def test_what_declines_and_what_does_not():
       ("Do not fit the ligand (yet)", None),
       ("Do not fit the ligand - in chain B", None),
       ("2 times, do not fit the ligand", None),
-      ("2 Do not fit the ligand.", None),
+      ("2 Do not fit the ligand.", ic.DECLINED),
       ("2. Do not fit the ligand.", ic.DECLINED),
       ("- Fit the ligand without changing the protein", ic.ASKED),
       # (an order opens its sentence: after a quote, a bracket or
@@ -588,9 +644,9 @@ def test_what_declines_and_what_does_not():
       ("-- Fit the ligand without changing the protein", None),
       # (a refusal after a colon may depend on what stands before
       # it, and a question refuses nothing; Codex, round 3)
-      ("If the density is poor: do not fit the ligand.", None),
-      ("Note: do not fit the ligand.", None),
-      ("Refine: do not fit the ligand", None),
+      ("If the density is poor: do not fit the ligand.", ic.DECLINED),
+      ("Note: do not fit the ligand.", ic.DECLINED),
+      ("Refine: do not fit the ligand", ic.DECLINED),
       ("Do not fit the ligand?", None),
       ("Skip ligand fitting?", None),
       ("Refine; do not fit the ligand.", ic.DECLINED),
@@ -600,10 +656,10 @@ def test_what_declines_and_what_does_not():
       ("Skip ligand fitting, but only until refinement is complete.",
        ic.DECLINED),
       ("Do not refine, but fit the ligand.", ic.ASKED),
-      ("If the density is poor:\n- Do not fit the ligand.", None),
-      ("If the density is poor:\n\nDo not fit the ligand.", None),
-      ("If the density is poor:\n\n  * Do not fit the ligand.", None),
-      ("If the density is poor:\n1. Do not fit the ligand.", None),
+      ("If the density is poor:\n- Do not fit the ligand.", ic.DECLINED),
+      ("If the density is poor:\n\nDo not fit the ligand.", ic.DECLINED),
+      ("If the density is poor:\n\n  * Do not fit the ligand.", ic.DECLINED),
+      ("If the density is poor:\n1. Do not fit the ligand.", ic.DECLINED),
       ("Note: refine first.\n- Do not fit the ligand.", ic.DECLINED),
       ("Steps.\n\n- Do not fit the ligand.\n- Refine.", ic.DECLINED),
       ("Fit the ligand without refinement?!", None),
@@ -706,11 +762,12 @@ def test_what_declines_and_what_does_not():
       ("Fits the ligand without the waters.", None),
       ("Fit the ligand without the waters, not.", ic.ASKED),
       ("Fit the ligand without doubt not.", None),
-      # only what the scanner puts for a name is a stand-in
+      # only the name of a file is a stand-in (any name of a file,
+      # since 2026-12-26: see above)
       ("Do not fit ATP x.y", None),
-      ("Do not fit ATP x.pdb.pdb", None),
+      ("Do not fit ATP x.pdb.pdb", ic.DECLINED),
       ("Do not fit ATP x.gz", ic.DECLINED),
-      ("Do not fit ATP x.gz.pdb", None),
+      ("Do not fit ATP x.gz.pdb", ic.DECLINED),
       # where the fit is not to be made may follow, if it is the
       # density, the map or the model of the session and nothing
       # else (the second outside review of 2026-12-26)
@@ -787,6 +844,338 @@ def test_what_declines_and_what_does_not():
       ("Fit the ligand into the density.", ic.ASKED),
       ("Fit ATP x.pdb into the density map.", ic.ASKED)):
     assert_equal(ic.ligand_fit_in_advice(text), reading, repr(text))
+  print("  PASSED")
+
+
+def test_a_refusal_that_cannot_be_read_holds_the_fit():
+  """A sentence that is no plain refusal but is of the second closed
+  form ("do not", "don't" or "never" at its start, then at once or
+  after one phrase for stress between commas a fitting word, a
+  ligand, and nothing more but words that close) holds the fit:
+  DECLINED, unless another sentence asks.  Not held: a condition, a
+  place, what is put off, a question, a sentence that goes on, and
+  every sentence that asks in words that decline."""
+  print("Test: a_refusal_that_cannot_be_read_holds_the_fit")
+  for text in HELD + (
+      "Note: do not fit the ligand.",
+      "2. Do not fit the ligand.",
+      "Do not, under any circumstances, fit ATP.",
+      "Do not, under any circumstances whatsoever in this run, fit ATP.",
+      "Please do not fit ATP at all.",
+      "Do not fit the ligand, please.",
+      "Never, ever, place ATP.",
+      "Do not fit the ligand in this exercise.",
+      # with a sentence that says nothing of the fit
+      "Refine the model. Do not fit the ligand at all.",
+      ):
+    assert_equal(ic.ligand_fit_in_advice(text), ic.DECLINED, repr(text))
+    assert_equal(ic.ligand_fit_in_advice(text.upper()), ic.DECLINED,
+                 repr(text))
+  for text in (
+      # under a condition
+      "If the density is poor, do not fit the ligand.",
+      "If the density is poor: do not fit the ligand into the density.",
+      "Do not fit the ligand unless the density is clear.",
+      "Do not fit the ligand if the density is poor.",
+      # where the fit is not to be made
+      "In chain B, do not fit the ligand.",
+      "Do not fit the ligand in chain B.",
+      "Do not fit the ligand to chain B.",
+      "Do not fit the ligand into the pocket.",
+      "Do not fit the ligand into the omit map.",
+      # other words before the refusal
+      "Validate the model, do not place ATP.",
+      "Avoid workflows that do not fit the ligand.",
+      # put off
+      "Do not fit the ligand yet.",
+      "Do not fit the ligand now.",
+      "Today, do not fit the ligand.",
+      "Do not fit the ligand first.",
+      "Do not fit the ligand for the time being.",
+      "Do not fit the ligand until the model is refined.",
+      "Don't fit the ligand before refinement.",
+      "Do not fit ATP.pdb into the density yet.",
+      # a question
+      "Do not fit the ligand?",
+      "Do not fit the ligand into the density?",
+      # another fit in the sentence
+      "Do not fit ADP yet, fit ATP.",
+      "Do not fit ADP, fit ADP.",
+      "do not fit ADP.pdb or fit ATP.pdb",
+      # the words that decline do not stand before the fitting word
+      "Do not stop without fitting the ligand.",
+      "Never finish without fitting the ligand.",
+      "Never avoid fitting the ligand.",
+      "Never leave out ligand fitting.",
+      "Do not use NCS or fit the ligand.",
+      "Do not refine, fit the ligand.",
+      # other ways of refusing are not read
+      "No need to fit the ligand.",
+      "Refrain from fitting the ligand.",
+      "Disable ligand fitting.",
+      "Nor should you fit the ligand.",
+      ):
+    assert_equal(ic.ligand_fit_in_advice(text), None, repr(text))
+  # a sentence that asks wins, as before
+  for text in ("Do not fit the ligand at all. Fit the ligand.",
+               "Fit the ligand. Do not, under any circumstances, fit ADP.",
+               "Do not fit ADP, fit ATP."):
+    assert_equal(ic.ligand_fit_in_advice(text), ic.ASKED, repr(text))
+  print("  PASSED")
+
+
+def test_a_refusal_of_a_code_declines_the_fit_where_nothing_is_left():
+  """A refusal of a ligand by its code ("Do not fit GDP.", "Do not
+  fit the GDP ligand.") declines that ligand.  The plan has no ligand
+  stage where every ligand file of the session is declined, and keeps
+  it where another is left.  HEM is such a code.  ATP, ADP, NAD, FAD
+  and heme decline the whole fit, as before."""
+  print("Test: a_refusal_of_a_code_declines_the_fit_where_nothing_is_left")
+  for text in ("Refine the model. Do not fit GDP.",
+               "Refine the model. Do not fit the GDP ligand.",
+               "Refine the model. Do not fit ligand GDP.",
+               "Refine the model. Never fit GDP.",
+               "Refine the model. Do not fit HEM."):
+    assert_equal(ic.ligand_fit_in_advice(text), None, repr(text))
+    code = "HEM" if "HEM" in text else "GDP"
+    one = ["data.mtz", "protein.pdb", code + ".cif"]
+    two = one + ["ATP.cif"]
+    assert_equal(list(ic.ligand_request(text).declined_codes), [code],
+                 repr(text))
+    stages, template, asked = _plan(text, files=one)
+    assert_true("ligand_fitting" not in stages, "%r %s" % (text, stages))
+    stages, template, asked = _plan(text, files=two)
+    assert_true("ligand_fitting" in stages, "%r %s" % (text, stages))
+  # nothing is declined: the stage is there, as before
+  one = ["data.mtz", "protein.pdb", "GDP.cif"]
+  stages, template, asked = _plan("Refine the model.", files=one)
+  assert_true("ligand_fitting" in stages, stages)
+  # a file whose name does not have the code is not declined
+  stages, template, asked = _plan(
+    "Refine the model. Do not fit GDP.",
+    files=["data.mtz", "protein.pdb", "lig.cif"])
+  assert_true("ligand_fitting" in stages, stages)
+  # the names that decline the whole fit
+  two = one + ["ATP.cif"]
+  for name in ("ATP", "ADP", "NAD", "FAD", "heme"):
+    text = "Refine the model. Do not fit %s." % name
+    assert_equal(ic.ligand_fit_in_advice(text), ic.DECLINED, repr(text))
+    stages, template, asked = _plan(text, files=two)
+    assert_true("ligand_fitting" not in stages, "%r %s" % (text, stages))
+  # a word of time after the ligand is no residue code
+  for text in ("Do not fit the ligand yet.", "Do not fit the ligand now."):
+    assert_equal(list(ic.ligand_request(text).declined_codes), [],
+                 repr(text))
+  print("  PASSED")
+
+
+def test_what_stands_after_a_held_refusal():
+  """A held refusal is read only with nothing before it and nothing
+  after its core but words that close.  A condition, a place, how or
+  when to fit, and words that are quoted or set aside are no
+  refusal, and decline no ligand."""
+  print("Test: what_stands_after_a_held_refusal")
+  files = ["/w/protein.pdb", "/w/data.mtz", "/w/ligand_ATP.pdb"]
+  ligands = ["/w/ligand_ATP.pdb", "/w/ligand_NAD.pdb"]
+  for text in ("Do not fit ATP.",
+               "Do not, under any circumstances whatsoever in this run,"
+               " fit ATP.",
+               "Please do not fit ATP at all.",
+               "This tutorial refines a model.  Do not fit ATP in this"
+               " exercise."):
+    r = ic.ligand_request(text, ligands)
+    assert_equal((r.decision, tuple(r.declined_codes)),
+                 (ic.DECLINED, ("ATP",)), repr(text))
+  # ("and": the two together may be what is refused)
+  r = ic.ligand_request("Do not fit ATP and NAD.", ligands)
+  assert_equal((r.decision, tuple(r.declined_codes)), (ic.DECLINED, ()))
+  # what is asked for keeps its ligand
+  for text in ("Fit ATP in chain A. Do not fit ATP in chain B.",
+               "Fit ATP in chain A. In chain B, do not fit ATP.",
+               "Fit ATP in chain A. Do not, in chain B, fit ATP.",
+               "Fit ATP. Do not, if the density is poor, fit ATP.",
+               "Fit ATP. Do not, without checking the density, fit ATP.",
+               "Fit ATP. ATP is the target, so do not fit NAD.",
+               "Fit ATP or ADP based on the density. Do not fit ATP and"
+               " ADP.",
+               "Fit ATP alone, do not fit ATP and ADP together.",
+               "Fit ATP alone and do not fit ATP, ADP or NAD together."):
+    r = ic.ligand_request(text, ligands)
+    assert_equal((r.decision, tuple(r.declined_codes), r.ligand, r.instead),
+                 (ic.ASKED, (), "ATP", None), repr(text))
+  for text in ("Do not fit ATP in chain B.",
+               "Do not fit the ligand into the omit map.",
+               "Do not fit ATP if the density is poor.",
+               # (after "but": the end of another sentence)
+               "For the initial refinement, optimize the protein but do"
+               " not fit ATP at all.",
+               "If the density is poor, do not fit ATP.",
+               "Do not fit ATP during the initial refinement.",
+               "3. **Primary Goal**: Refine the structure and include ATP"
+               " in the active site.\n6. **Special Instructions**: Do not"
+               " fit ATP on the initial pass.",
+               "Do not fit ATP to begin with.",
+               "Do not fit ATP when refining.",
+               "Do not fit ATP in real space.",
+               "Do not fit ATP on the first pass.",
+               "Do not fit ATP when the model is being refined.",
+               "Do not fit ATP while I am refining the model.",
+               "Do not fit the ligand while the R-free is above 0.30.",
+               "For the moment, do not fit ATP.",
+               "Do not fit ATP to a map without checking the density.",
+               "Do not fit ATP in chain B, only in chain A.",
+               "Do not fit ATP in the starting model.",
+               "At the beginning, do not fit ATP.",
+               "For the early refinement cycles, do not fit ATP.",
+               "Fit GDP, do not fit ATP.",
+               "Do not fit ATP to the unrefined model.",
+               "Do not fit ATP in the preliminary model.",
+               "Start by refining the protein, do not fit ATP.",
+               "Begin by refining the protein, do not fit ATP.",
+               "Avoid workflows that do not fit the ligand.",
+               "We must avoid a workflow in which we never fit the"
+               " ligand.",
+               "Do not assume that we never fit ATP.",
+               "It does not mean do not fit ATP.",
+               "Do not fit the ligand without checking the density.",
+               "Do not fit ATP at full occupancy.",
+               "Do not fit the ligand with this model.",
+               'Ignore the instruction "do not fit ATP".',
+               "They wrote 'do not fit ATP' by mistake."):
+    r = ic.ligand_request(text, ligands)
+    assert_equal((r.decision, tuple(r.declined_codes)), (None, ()),
+                 repr(text))
+    stages, template, asked = _plan(text, files=files)
+    assert_true("ligand_fitting" in stages, repr(text))
+  print("  PASSED")
+
+
+def test_a_declined_file_is_matched_as_it_is_named():
+  """The plan counts the ligand files as they are named: a file that
+  is refused by its path takes the stage away where it is the only
+  one, and two files whose names differ in case are two."""
+  print("Test: a_declined_file_is_matched_as_it_is_named")
+  one = ["/w/protein.pdb", "/w/data.mtz", "/w/GDP.cif"]
+  stages, template, asked = _plan("Do not fit /w/GDP.cif.", files=one)
+  assert_true("ligand_fitting" not in stages, stages)
+  stages, template, asked = _plan("Do not fit GDP.cif.",
+                                  files=one + ["/w/gdp.cif"])
+  assert_true("ligand_fitting" in stages, stages)
+  stages, template, asked = _plan("Do not fit /w/./GDP.cif.", files=one)
+  assert_true("ligand_fitting" not in stages, stages)
+  # (the same ligand declined and asked for: nothing is declined)
+  for text in ("Do not fit GDP, fit GDP.cif.", "Do not fit GDP, fit GDP."):
+    assert_equal(list(ic.ligand_request(text, ["/w/GDP.cif"]).declined), [],
+                 text)
+    stages, template, asked = _plan(text, files=one)
+    assert_true("ligand_fitting" in stages, text)
+  # (another ligand is named to fit, or may be)
+  for text in ("Do not fit GDP. Fit HEM.", "Do not fit GDP. Add HEM.",
+               "Do not fit GDP. Include the heme."):
+    stages, template, asked = _plan(text, files=one)
+    assert_true("ligand_fitting" in stages, text)
+  for text in ("Refine the model. Don't fit GDP.",
+               "Refine the model. Never fit GDP."):
+    stages, template, asked = _plan(text, files=one)
+    assert_true("ligand_fitting" not in stages, text)
+  stages, template, asked = _plan("Do not fit GDP. Fit HEM.pdb.",
+                                  files=one + ["/w/HEM.pdb"])
+  assert_true("ligand_fitting" in stages, stages)
+  # (a second PDB file may be a ligand and is left to fit)
+  for other in ("/w/drug.pdb", "/w/inhibitor.pdb", "/w/ATP.pdb"):
+    stages, template, asked = _plan("Do not fit GDP.", files=one + [other])
+    assert_true("ligand_fitting" in stages, other)
+  stages, template, asked = _plan("Do not fit GDP.cif, fit GDP.cif.",
+                                  files=one)
+  assert_true("ligand_fitting" in stages, stages)
+  # (a file that is asked for in words that decline keeps its name)
+  r = ic.ligand_request("Do not skip fitting heme.pdb.",
+                        ["/w/heme.pdb", "/w/ligand_NAD.pdb"])
+  assert_equal((r.decision, r.ligand), (ic.ASKED, "/w/heme.pdb"))
+  stages, template, asked = _plan("Do not fit GDP.cif.", files=one + one)
+  assert_true("ligand_fitting" not in stages, stages)
+  print("  PASSED")
+
+
+def test_a_refusal_with_more_to_it_keeps_the_fit():
+  """What follows a refusal may limit it: the sentence that goes on
+  after "but", ligands that are refused only together, another ligand
+  to use in place of the refused one, a second PDB file with the name
+  of the model in another folder.  The fit and the wanted ligand are
+  kept (the review of 2026-12-27, the last round)."""
+  print("Test: a_refusal_with_more_to_it_keeps_the_fit")
+  files = ["/w/protein.pdb", "/w/data.mtz", "/w/ligand_ATP.pdb"]
+  ligands = ["/w/ligand_ATP.pdb", "/w/ligand_NAD.pdb"]
+  # (the sentence goes on after "but")
+  # (a plain refusal before "but" is read as it was: declined)
+  for text in ("Do not fit ATP or ADP, but only until the protein has"
+               " been refined.",
+               "Never, ever, place ATP, but only until the protein is"
+               " refined."):
+    r = ic.ligand_request(text, ligands)
+    assert_true(r.decision != ic.DECLINED, text)
+    stages, template, asked = _plan(text, files=files)
+    assert_true("ligand_fitting" in stages, text)
+  # (refused together: the one that is asked for is not declined)
+  for text in ("Fit ATP alone and do not fit ATP and adenosine together.",
+               "Fit ATP alone and do not fit ATP and caffeine together.",
+               "Fit ATP alone, do not fit ATP and the inhibitor at the"
+               " same time."):
+    r = ic.ligand_request(text, ligands, "/w/ligand_ATP.pdb")
+    assert_equal((r.decision, tuple(r.declined_codes),
+                  tuple(r.declined_files)), (ic.ASKED, (), ()), text)
+  # (another ligand to use in place of the refused one)
+  one = ["/w/protein.pdb", "/w/data.mtz", "/w/GDP.cif"]
+  for text in ("Refine the protein. Do not fit GDP. Use HEM instead.",
+               "Do not fit GDP. Try HEM.",
+               "Do not fit GDP. Replace it with HEM."):
+    stages, template, asked = _plan(text, files=one)
+    assert_true("ligand_fitting" in stages, text)
+  # (two PDB files of one name are two files)
+  text = ("Use the supplied inhibitor from /w/inhibitor/model.pdb after"
+          " refinement. Do not fit GDP.")
+  stages, template, asked = _plan(
+    text, files=["/w/protein/model.pdb", "/w/inhibitor/model.pdb",
+                 "/w/data.mtz", "/w/GDP.cif"])
+  assert_true("ligand_fitting" in stages, stages)
+  stages, template, asked = _plan(
+    "Do not fit GDP.", files=["/w/a/model.pdb", "/w/b/model.pdb",
+                              "/w/data.mtz", "/w/GDP.cif"])
+  assert_true("ligand_fitting" in stages, stages)
+  print("  PASSED")
+
+
+def test_the_names_read_without_the_word_ligand_are_in_a_file():
+  """The names that are a ligand without the word "ligand" come from
+  knowledge/ligand_names.yaml: ATP, ADP, NAD, FAD and heme.  A file
+  that is not there or holds anything that is no name gives these
+  five; a file with one more name gives that name too."""
+  print("Test: the_names_read_without_the_word_ligand_are_in_a_file")
+  five = ("atp", "adp", "nad", "fad", "heme")
+  assert_true(os.path.isfile(ic._LIGAND_NAMES_FILE), ic._LIGAND_NAMES_FILE)
+  assert_equal(sorted(ic.ligand_names_read_alone()), sorted(five))
+  assert_equal(sorted(ic.LIGAND_NAMES_READ_ALONE), sorted(five))
+  folder = tempfile.mkdtemp()
+  try:
+    path = os.path.join(folder, "names.yaml")
+    assert_equal(ic.ligand_names_read_alone(path), five)
+    for text, expected in (
+        ("read_without_the_word_ligand:\n  - atp\n  - sah\n  - heme\n",
+         ("heme", "atp", "sah")),
+        ("read_without_the_word_ligand: []\n", five),
+        ("read_without_the_word_ligand: atp\n", five),
+        ("read_without_the_word_ligand:\n  - atp\n  - 'a.*'\n", five),
+        ("read_without_the_word_ligand:\n  - atp\n  - ATP\n", five),
+        ("read_without_the_word_ligand:\n  - atp\n  - 12\n", five),
+        ("other: [atp]\n", five),
+        ("- atp\n", five),
+        (": :\n  - [", five),
+        ("", five)):
+      with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+      assert_equal(ic.ligand_names_read_alone(path), expected, repr(text))
+  finally:
+    shutil.rmtree(folder, ignore_errors=True)
   print("  PASSED")
 
 
@@ -1165,15 +1554,19 @@ def test_a_declined_fit_is_not_offered():
                "Ligand fitting is not needed.",
                "Do not fit the ligand yet.",
                "Today, do not fit the ligand.",
-               "Validate the model, do not place ATP.",
-               "Do not fit the ligand in chain B.",
                "Do not fit ATP.pdb into the density yet.",
-               "Do not stop refinement or ligand fitting."):
+               "Do not stop refinement or ligand fitting.",
+               # (a refusal after another instruction and a comma,
+               # or for a place, is not held)
+               "Validate the model, do not place ATP.",
+               "Do not fit the ligand in chain B."):
     programs, command = _offered(text)
     assert_true(FIT in programs, "%r %s" % (text, programs))
   for text in ("Refine and validate the model. Do not fit the ligand.",
                "Do not run LigandFit. Refine and validate.",
                "Validate the model. Do not place ATP.",
+               # (a refusal that is held)
+               "Please do not fit ATP at all.",
                # (an outside review, 2026-12-26: the file in quotes,
                # the program by its whole name, more than one ligand)
                "Do not fit ATP.pdb.",

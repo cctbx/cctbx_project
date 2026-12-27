@@ -55,10 +55,10 @@ except ImportError:
 
 try:
   from libtbx.langchain.agent.intent_classifier import (
-    rejected_at, ligand_fit_instruction, ASKED, DECLINED)
+    rejected_at, ligand_fit_instruction, ligand_request, ASKED, DECLINED)
 except ImportError:
   from agent.intent_classifier import (
-    rejected_at, ligand_fit_instruction, ASKED, DECLINED)
+    rejected_at, ligand_fit_instruction, ligand_request, ASKED, DECLINED)
 
 try:
   from libtbx.langchain.agent.raw_advice_scanner import (
@@ -172,6 +172,14 @@ def _generate_plan_inner(
 
 # ── Context building ────────────────────────────────
 
+# A word for putting a ligand in, not straight after "do not",
+# "don't" or "never", or a word for one thing in place of another
+_PUTS_IN_UNREFUSED = re.compile(
+  r"(?<!\bdo not )(?<!\bdon't )(?<!\bdont )(?<!\bnever )"
+  r"\b(?:fit|place|dock|add|include|incorporate|insert|put"
+  r"|use|try|instead|replace|substitute|swap|switch)\b")
+
+
 def _build_context(data_characteristics=None,
                    user_advice="",
                    available_files=None,
@@ -226,12 +234,16 @@ def _build_context(data_characteristics=None,
     "random", "compound", "drug", "inhibitor",
   )
 
+  # The files that are a ligand's by their names (see below)
+  _ligand_files = []
+  _pdb_paths = set()
   for f in files:
     ext = os.path.splitext(f)[1].lower()
     bn = os.path.basename(f).lower()
     if ext in (".pdb", ".ent"):
       has_pdb = True
       pdb_files.append(bn)
+      _pdb_paths.add(f)
       # Check if this PDB is unambiguously a ligand file.
       # Only the "certain" hints (ligand, lig_, lig.) are
       # safe to use here — broader hints like "drug" or
@@ -239,6 +251,7 @@ def _build_context(data_characteristics=None,
       # (drug_resistant_mutant.pdb, inhibitor_complex.pdb).
       if any(h in bn for h in _ligand_pdb_certain):
         ctx["has_ligand_code"] = True
+        _ligand_files.append(f)
         # Don't set has_search_model for ligand PDBs
       else:
         ctx["has_search_model"] = True
@@ -273,6 +286,11 @@ def _build_context(data_characteristics=None,
       ctx["has_ligand_code"] = True
     else:
       ctx["has_search_model"] = True
+  # (the files as they are named: GDP.cif and gdp.cif are two)
+  _ligand_files.extend(
+    f for f in files
+    if os.path.splitext(f)[1].lower() == ".cif"
+    and _is_ligand_cif(os.path.basename(f).lower(), has_pdb))
 
   # Detect placed-model signals from filenames.
   # PDB files named *_mr_solution* are already-placed
@@ -376,6 +394,27 @@ def _build_context(data_characteristics=None,
     # code in the settings show (a stage that needs a
     # program that will not run ends the plan there).
     ctx["has_ligand_code"] = False
+  elif (_fit is None and ctx["has_ligand_code"] and _ligand_files
+        and not lf_settings.get("ligand_code")
+        and len(_pdb_paths) <= 1 + len(set(
+          f for f in _ligand_files
+          if os.path.splitext(f)[1].lower() != ".cif"))):
+    # Nothing is said of the fit as a whole, but every ligand
+    # file of the session is declined ("Do not fit GDP." with
+    # GDP.cif alone): nothing is left to fit, no ligand stage.
+    # With another ligand file the stage stays, and the declined
+    # one is passed over; so it does where a second PDB file may
+    # be a ligand (ATP.pdb, drug.pdb beside the model), and where
+    # the advice names another ligand to fit ("Do not fit GDP.
+    # Fit HEM."), or has a word for putting one in that is not
+    # refused ("Do not fit GDP. Add HEM.", "Use HEM instead.").
+    # (PDB files are counted by their full names: model.pdb in
+    # two folders is two files.)
+    _declined = ligand_request(user_advice or "", _ligand_files)
+    if (set(_declined.declined_files) == set(_ligand_files)
+        and not _declined.places and _declined.ligand is None
+        and not _PUTS_IN_UNREFUSED.search(advice)):
+      ctx["has_ligand_code"] = False
   # Experiment type from advice
   if ctx["experiment_type"] is None:
     if any(w in advice for w in (

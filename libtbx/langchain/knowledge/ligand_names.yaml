@@ -1,0 +1,19 @@
+# Names of ligands that the reading of the advice
+# (agent/intent_classifier.py) takes for a ligand without the word
+# "ligand": "fit ATP" asks for the fit, "do not fit NAD" declines it.
+#
+# Any other residue code is read as a ligand only where "ligand" says
+# so ("fit the GDP ligand").  To refuse such a code ("do not fit GDP")
+# declines that ligand, and the fit only where no ligand file of the
+# session is left.
+#
+# A name is 3 to 8 small letters or digits and begins with a letter.
+# A new name also makes "fit <name>" a request for the fit: check
+# tests/tst_ligand_fit_asked_for.py before adding one.  If this file
+# cannot be read, the five names below are used.
+read_without_the_word_ligand:
+  - atp
+  - adp
+  - nad
+  - fad
+  - heme

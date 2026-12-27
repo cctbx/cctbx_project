@@ -24,7 +24,15 @@ Usage:
 
 from __future__ import absolute_import, division, print_function
 
+import bisect
+import logging
+import os
 import re
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 
 # ================================================================
@@ -229,9 +237,10 @@ def program_is_not_the_task(advice_lower, program, found_by=()):
 # fitting word with a ligand word near it) and cautiously (any word
 # that may decline it makes it no request).  A refusal takes a
 # program away, so it is read narrowly: the whole sentence is of a
-# closed form (_REFUSAL), from its first word to its last.  What is
-# neither is no instruction, and the agent then does what it does
-# with no advice.
+# closed form (_REFUSAL), from its first word to its last, or it has
+# the core of a refusal with nothing after it but words of a second
+# closed list (_HELD_CORE).  What is neither is no instruction, and
+# the agent then does what it does with no advice.
 #
 # The text is read sentence by sentence.  A sentence ends at ".",
 # ";", ":", "!" or "?" before a blank or the end, at the word "but",
@@ -249,14 +258,43 @@ _SENTENCE_END = re.compile(
     r"|\n[ \t]*\n"
     r"|\n[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+",
     re.IGNORECASE)
+# The names of ligands that are read as a ligand without the word
+# "ligand" ("fit ATP", "do not fit NAD"): to refuse one of them
+# declines the fit.  They are listed in knowledge/ligand_names.yaml;
+# these five are used where that file cannot be read.
+_LIGAND_NAMES_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "knowledge", "ligand_names.yaml")
+_DEFAULT_LIGAND_NAMES = ("atp", "adp", "nad", "fad", "heme")
+_A_LIGAND_NAME = re.compile(r"[a-z][a-z0-9]{2,7}\Z")
+
+
+def ligand_names_read_alone(path=None):
+    """The names of knowledge/ligand_names.yaml (or of the file at
+    path), the longest first; _DEFAULT_LIGAND_NAMES if the file is
+    not there, cannot be read or holds anything that is no name."""
+    try:
+        with open(path or _LIGAND_NAMES_FILE, "r", encoding="utf-8") as f:
+            names = yaml.safe_load(f)["read_without_the_word_ligand"]
+        if (not isinstance(names, list) or not names
+                or not all(isinstance(name, str)
+                           and _A_LIGAND_NAME.match(name) for name in names)):
+            return _DEFAULT_LIGAND_NAMES
+        return tuple(sorted(set(names), key=lambda name: (-len(name), name)))
+    except Exception:
+        return _DEFAULT_LIGAND_NAMES
+
+
+LIGAND_NAMES_READ_ALONE = ligand_names_read_alone()
+_NAMES_READ_ALONE = "|".join(LIGAND_NAMES_READ_ALONE)
 _LIGAND_NOUN = (
-    r"(?:ligand|atp|adp|nad|fad|heme|cofactor|inhibitor|substrate|drug|"
-    r"small.?molecule)")
+    r"(?:ligand|" + _NAMES_READ_ALONE
+    + r"|cofactor|inhibitor|substrate|drug|small.?molecule)")
 # ... and in a plain refusal (_REFUSAL) also several of them: "do
 # not fit any ligands"
 _LIGAND_NOUNS = (
     r"(?:(?:ligand|cofactor|inhibitor|substrate|drug|small.?molecule)s?|"
-    r"atp|adp|nad|fad|heme)")
+    + _NAMES_READ_ALONE + r")")
 # what a ligand word is followed by when it is not the ligand itself
 # that is meant: one of these nouns ("add ligand restraints", "place
 # waters in the ligand pockets", "the ligand-binding site"), "-bound"
@@ -479,7 +517,7 @@ def _file_stand_in():
                 re.escape(e) for e in s._FILE_EXTENSIONS
                 if e not in s._PACKED_EXTENSIONS)
             pattern = (
-                u"(?: (?:[\"'`(\\[\u201c\u2018]|(?-i:[a-z]):)?"
+                u"(?: [\"'`(\\[\u201c\u2018]?(?:(?-i:[a-z]):)?"
                 + re.escape(s.FILE_NAME_STAND_IN)
                 + r"\.(?:(?:" + plain + r")\.(?:" + packed + r")|"
                 + plain + r"|" + packed + r")"
@@ -532,52 +570,965 @@ def _plainly_refuses(sentence):
                 and _file_stand_in().match(refusal.group("after")))
 
 
-def ligand_fit_in_advice(advice):
-    """What the text says of fitting a ligand: ASKED, DECLINED or
-    None.
+# ----------------------------------------------------------------
+# One reading of the ligand request (ligand_request)
+# ----------------------------------------------------------------
+#
+# The text is read once, sentence by sentence, and everything that
+# is said of fitting a ligand comes from that one reading: whether
+# the fit is asked for or declined (the decision, see above), which
+# ligand is to be fitted (a file or a residue code), and which
+# ligands are declined.  The plan generator, the directive extractor
+# and the BUILD step go by it, so that they cannot differ on what is
+# refused: a sentence has one reading, a ligand that it names has the
+# reading of its sentence, and where the fit is declined no ligand is
+# named.
+#
+# A sentence
+#   - REFUSES: a plain refusal (_REFUSAL).  What it names is declined;
+#   - ASKS: its first request is not declined (_asks), or the whole
+#     of it is of one of three closed forms that ask in words that
+#     decline:
+#       do not fit X, fit | add | use | place | dock Y [instead]
+#           (a plain refusal, a comma, what is fitted in its place:
+#           Y is asked for and X is declined; with anything after Y,
+#           or with Y the same as X, the sentence is unclear)
+#       do not | don't | never   skip | omit | avoid | leave out
+#           [fitting]  X          (X is asked for; X is ATP, ADP,
+#           NAD, FAD or heme, or a residue code before "ligand")
+#       do nothing  except | other than  [to]  fit X
+#   - is HELD: no plain refusal, but with the core of one (_HELD_CORE):
+#     the fit is declined;
+#   - is UNCLEAR: it has a request that is none of these;
+#   - says NOTHING of the fit: it has no request.
+#
+# The ligand that is to be fitted is named at a place (_PLACES, in
+# this order of the patterns, each over the whole text): "ligand is
+# ATP", "ligand code ATP", "fit [the] [ligand] ATP", "ATP ligand",
+# "ATP into".  At the first three what is named may be a file, also
+# in quotes or brackets or given by its path.  A place counts
+#   - in a sentence that asks or says nothing of the fit, and in no
+#     other;
+#   - if no word that declines stands before it in its phrase (from
+#     the last comma, "and" or "then"): "fit ATP, do not fit ADP"
+#     names ATP, "the ligand is not ADP, the ligand is ATP" too;
+#   - after "add" only where "add" begins the request of its
+#     sentence ("add ATP"; "fit the ligand and add TLS groups" names
+#     no TLS).
+# A residue code is three characters, and no word of
+# _NOT_A_LIGAND_CODE.
+#
+# The names of files are replaced by stand-ins before the text is
+# read (raw_advice_scanner.without_file_names), so the reading is the
+# same for a text with its names and with their stand-ins; the names
+# are kept, in their order, and a place or a refusal with a stand-in
+# gets its name back.
+_REFUSES, _ASKS, _UNCLEAR, _NOTHING = "refuses", "asks", "unclear", "nothing"
+_HELD = "held"
+_SPECIFIC_LIGAND = r"(?:" + _NAMES_READ_ALONE + r")"
+_SPECIFIC_LIGANDS = re.compile(r"\b" + _SPECIFIC_LIGAND + r"\b")
+_A_CODE = r"[a-z][a-z0-9]{2}"
+_NOT_A_LIGAND_CODE = frozenset((
+    "the", "and", "for", "fit", "run", "use", "add", "all", "not", "but",
+    "has", "are", "was", "can", "may", "set", "pdb", "mtz", "cif", "map",
+    "log", "seq", "yes",
+    # (a word of time after the ligand: "do not fit the ligand yet")
+    "yet", "now"))
+# ("add one ATP", "add two waters": how many, and no code)
+_NO_CODE_AFTER_ADD = frozenset((
+    "one", "two", "six", "ten", "few", "new", "our", "ncs", "tls"))
+# ("fit any ligands": no code, but a file whose name begins with it
+# is still a file: "fit any/ATP.pdb")
+_NO_CODE_BUT_MAY_BEGIN_A_FILE = frozenset(("any",))
+_CODE_OR_FILE = (
+    u"(?:(?P<code>" + _A_CODE + u")\\b|[\"'`(\\[\u201c\u2018]?(?=\\S))")
+_PLACES = tuple(re.compile(_p) for _p in (
+    u"\\bligand\\s+(?:is|to\\s+be\\s+fit\\s+is|code|type|=)\\s*[:\\s]*"
+    + _CODE_OR_FILE,
+    u"\\bligand[_\\s]*(?:type|code|=)\\s*" + _CODE_OR_FILE,
+    u"\\b(?P<verb>(?:re-?)?fit|place|dock|add)\\s+(?:the\\s+)?"
+    u"(?:ligand\\s+)?" + _CODE_OR_FILE,
+    r"\b(?P<code>" + _A_CODE + r")\s+(?:ligand|into)",
+))
+# What the name of a file ends at: the end of the text, a blank, a
+# quote, a bracket, a mark of a sentence or of an emphasis, and dots
+# before one of these ("fit ATP.pdb.").  Anything else goes on with
+# the name ("ATP.pdb_old", "ATP.pdb.-backup"), and that name is not
+# the file's.
+_NAME_ENDS = re.compile(
+    u"\\.*(?:\\Z|[\\s\"'`*,;:!?|<>()\\[\\]{}\u201c\u201d\u2018\u2019])")
+_OPENING_MARKS = (u"\"", u"'", u"`", u"(", u"[", u"\u201c", u"\u2018")
+_A_DRIVE = re.compile(r"[a-z]:")
+# What may be the name of a file that the scanner does not know by
+# its extension ("fit ATP.sdf"): what stands at a place up to a
+# blank, a quote, a bracket or a mark of a sentence, with a dot or a
+# "/" in it
+_WRITTEN = re.compile(
+    u"[^\\s\"'`*,;:!?|<>()\\[\\]{}\u201c\u201d\u2018\u2019]+")
+_LEADING_CODE = re.compile(r"(" + _A_CODE + r")\b", re.IGNORECASE)
+_LAST_WORD = re.compile(r"\w+\Z")
+# (no word that the scanner leaves before a stand-in is longer)
+_LONGEST_WORD = 64
+_A_WORD_AND_A_BLANK = re.compile(r"(\w+) ")
+_NAMING_COLON = re.compile(
+    r"\b(ligand[\s_]+(?:code|type)|ligand\s+(?:to\s+be\s+fit\s+)?is"
+    r"|ligand\s*=)"
+    r"\s*:(?=\s|\Z)")
+_A_BLANK_AND_A_WORD = re.compile(r" (\w{4,})(?= )")
+# How a closed form names a ligand after a word of fitting or
+# using: [the] [ligand [code[:]]] and a residue code, [ligand]; or no
+# code (then a file follows).  Three characters are a residue code
+# after "fit", "place" and "dock"; after "add" and "use" only where
+# "ligand" says so or the code is ATP, ADP, NAD, FAD ("do not use
+# NCS" and "do not fit ADP, use NCS" say nothing of a ligand NCS).
+_NAMES_A_LIGAND = (
+    r"(?P<verb>fit|place|dock|add|use)(?: (?:the|a|an|any)\b)?"
+    r"(?P<ligand> ligand(?: (?:code|type))?\b:?)?"
+    r"(?: (?P<code>" + _A_CODE + r")\b(?P<ligand_too> ligand\b)?)?")
 
-    ASKED: a sentence has a fitting word with a ligand word at most
-    three words after it, or names the fit (_FIT_REQUEST), and no
-    word that declines about that request (_asks).  One sentence
-    that asks is enough ("Do not fit ADP. Fit ATP."), and in a
-    sentence its first request decides ("Fit ATP, do not fit ADP"
-    asks).
 
-    DECLINED: no sentence asks, a sentence plainly refuses the fit
-    ("do not fit the ligand", "skip ligand fitting", "do not fit any
-    ligands": _plainly_refuses), and every sentence with a request
-    in it does.  (A refusal also knows the plural of the nouns,
-    "ligands", "inhibitors"; a request does not: "fit the ligands"
-    is none, as before.)
+def _code_of(found):
+    """(the residue code that a match of _NAMES_A_LIGAND names, or
+    None; True if it names three characters that are no residue code
+    there)."""
+    code = found.group("code")
+    if code is None:
+        return None, False
+    if (code in _NOT_A_LIGAND_CODE
+            or code in _NO_CODE_BUT_MAY_BEGIN_A_FILE):
+        return None, True
+    if (found.group("verb") in ("add", "use")
+            and not found.group("ligand")
+            and not found.group("ligand_too")
+            and not _SPECIFIC_LIGANDS.match(code + " ")):
+        return None, True
+    return code, False
 
-    None: neither a request nor a plain refusal ("refine with ADP
-    restraints", "the ligand is in limonene.pdb"), or a request that
-    is neither asked for nor
-    plainly refused ("refine without NCS and fit the ligand",
-    "ligand fitting is not needed", "do not fit the ligand yet", "do
-    not add hydrogens to the ligand", "Do not fit ADP, fit ATP").
-    Anything that is no text says nothing."""
-    if not isinstance(advice, str):
+
+# A plain refusal of a ligand that is named by its code only, or by
+# a file whose name has no word for a ligand ("do not fit GDP", "do
+# not fit ligand code ADP", "skip the GDP ligand", "do not fit
+# GDP.pdb"): the code or the file is declined; of the fit as a whole
+# the sentence says what it said before there was this form.
+_REFUSAL_OF_A_CODE = re.compile(
+    _OPENER + r"(?:"
+    r"(?:do not|don['\u2019]?t|never) (?:(?:try|attempt)(?: to)? )?"
+    + _NAMES_A_LIGAND +
+    r"|(?:skip|omit|avoid|leave out) (?:" + _FIT_ING + r" )?" + _THE
+    + r"(?P<skipped>" + _A_CODE + r") ligand\b"
+    r")(?P<after>.*)\Z",
+    re.DOTALL)
+_BEGINS_WITH_A_STAND_IN = re.compile(
+    u" (?:[\"'`(\\[\u201c\u2018])?(?:[a-z]:)?x\\.")
+_REFUSED_REFUSAL = re.compile(
+    _OPENER + r"(?:do not|don['\u2019]?t|never) "
+    r"(?:skip|omit|avoid|leave out) (?:" + _FIT_ING + r" )?"
+    r"(?:(?:the|a|an) )?"
+    r"(?P<specific>" + _SPECIFIC_LIGAND + r")\b(?: ligand\b)?"
+    r"(?P<after>.*)\Z",
+    re.DOTALL)
+_NOTHING_EXCEPT = re.compile(
+    _OPENER + r"do nothing (?:except|other than) (?:to )?"
+    + _FIT_VERB + _FIT_OBJECT + r"(?P<after>.*)\Z",
+    re.DOTALL)
+_IN_ITS_PLACE = re.compile(
+    r"(?:(?:instead|rather|then|please),? )*"
+    + _NAMES_A_LIGAND + r"(?P<after>.*)\Z",
+    re.DOTALL)
+_INSTEAD_AT_THE_END = re.compile(r",? instead(?=\W*\Z)")
+
+
+class _File(object):
+    """The name of a file as it is written in the text, and the word
+    for a ligand that the scanner left before its stand-in (None if
+    it left none).  Without a name (written is None) it is some
+    file: the stand-in as the decision reads it."""
+
+    def __init__(self, written=None, word=None):
+        self.written = written
+        self.word = word.lower() if word else None
+
+    def owns(self, word):
+        """True if the word before the stand-in is the file's and no
+        residue code of its own: the one the scanner left, or, of a
+        file without a name, any word (the scanner may have left
+        it)."""
+        return self.written is None or self.word == word
+
+
+# (the name of a file without a name)
+_SOME_FILE = ""
+
+
+class _ReadInLowerCase(str):
+    """The name of a file that was read from the text in lower case
+    (the scanner does not know it as the name of a file)."""
+
+
+def _stand_ins_and_names(advice):
+    """(the text with a stand-in for the name of each file, the
+    names: a _File each, in their order).  The names are None if
+    they cannot be told (then no file is known by its name)."""
+    try:
+        try:
+            from libtbx.langchain.agent import raw_advice_scanner as s
+        except ImportError:
+            from agent import raw_advice_scanner as s
+        places = (set() if s._MARK in advice
+                  else s._places_after_a_fitting_word(advice))
+        names = []
+        for found in s._FILE_NAME_WITH_FOLDERS.finditer(advice):
+            # (the letter of a drive is no part of what the scanner
+            # finds: C:\\ligands\\ATP.pdb)
+            start = found.start()
+            drive = advice[start - 2:start] if (
+                start >= 2 and s._DRIVE.match(advice, start - 2, start)
+                and not advice[start - 3:start - 2].isalnum()) else ""
+            names.append(_File(
+                drive + found.group(0),
+                s._fitted_ligand_word(found, places) if places else None))
+        return s.without_file_names(advice), names, s
+    except Exception:
+        return advice, None, None
+
+
+class _Sentence(object):
+    """One sentence as it is read: its text (lower case, single
+    blanks, without "not just"), how it reads, and the names of the
+    files that its stand-ins stand for (by where a stand-in begins)."""
+
+    def __init__(self, text, files):
+        self.text = text
+        self.files = files
+        # where the stand-in that begins at a place ends
+        self.ends = {}
+        self.kind = _NOTHING
+        self.request = None
+        # the part of an asking sentence of a closed form in which
+        # its ligand is named, whatever declines before it
+        self.asked_in = None
+        self.asked_for = None
+        self.a_question = False
+        self.closed = True
+        self.declined_codes = []
+        self.declined_names = []
+        # (the declined codes, and the words before declined files)
+        self.declined_words = []
+        self._seen = set()
+        self._where_files = None
+
+    def file_at(self, at):
+        """(the _File whose stand-in begins at at, with an opening
+        quote or bracket or the letter of a drive before it or
+        none; whether there was such a mark), or (None, False)."""
+        marked = False
+        if self.text.startswith(_OPENING_MARKS, at):
+            at, marked = at + 1, True
+        if _A_DRIVE.match(self.text, at) and (at + 2) in self.files:
+            at, marked = at + 2, True
+        named = self.files.get(at)
+        if named is None or not _NAME_ENDS.match(
+                self.text, self.ends.get(at, len(self.text))):
+            return None, False
+        return named, marked
+
+    def longer_name_at(self, at):
+        """Where the name of a file goes on after what the scanner
+        takes for one ("ATP.pdb.bak", "ATP.pdb_old": no stand-in is
+        read there, see file_at): the whole of it as written, the
+        part after the stand-in in lower case.  None if no such name
+        begins at at, or the names are not known."""
+        if self.text.startswith(_OPENING_MARKS, at):
+            at += 1
+        if _A_DRIVE.match(self.text, at) and (at + 2) in self.files:
+            at += 2
+        named = self.files.get(at)
+        if named is None or not named.written or _NAME_ENDS.match(
+                self.text, self.ends[at]):
+            return None
+        rest = _WRITTEN.match(self.text, self.ends[at])
+        return _ReadInLowerCase(
+            named.written + (rest.group(0).rstrip(".") if rest else ""))
+
+    def decline_what_it_names(self, start=0, end=None):
+        """Everything that is named between start and end is
+        declined: ATP, ADP, NAD, FAD and heme, the codes at the
+        places of _PLACES and after a word of fitting or using, and
+        the files.  (The word that the scanner left before the
+        stand-in of a file is the file's, and no code.)"""
+        end = len(self.text) if end is None else end
+        if self._where_files is None:
+            self._where_files = sorted(self.files)
+        of_a_file = set()
+        first = bisect.bisect_left(self._where_files, start)
+        last = bisect.bisect_left(self._where_files, end)
+        for number in range(first, last):
+            at = self._where_files[number]
+            named = self.files[at]
+            if named.written and ("name", named.written) not in self._seen:
+                self._seen.add(("name", named.written))
+                self.declined_names.append(named.written)
+            # (the word before the stand-in, its opening mark and
+            # the letter of its drive)
+            stop = at - 2 if (
+                at >= 2 and _A_DRIVE.match(self.text, at - 2)) else at
+            window = max(0, stop - _LONGEST_WORD)
+            before = self.text[window:stop].rstrip(
+                u"\"'`([\u201c\u2018 ")
+            word = _LAST_WORD.search(before)
+            if word and named.owns(word.group(0)):
+                of_a_file.add(window + word.start())
+        codes = [(found.start(), found.group(0))
+                 for found in _SPECIFIC_LIGANDS.finditer(
+                     self.text, start, end)]
+        for pattern in _PLACES:
+            for found in pattern.finditer(self.text, start, end):
+                if found.group("code"):
+                    codes.append((found.start("code"), found.group("code")))
+        refusal = _REFUSAL_OF_A_CODE.match(self.text, start, end)
+        if refusal and _refused_code(refusal)[0]:
+            name = "skipped" if refusal.group("skipped") else "code"
+            codes.append((refusal.start(name), refusal.group(name)))
+        for at, code in sorted(codes):
+            if (code in _NOT_A_LIGAND_CODE
+                    or code in _NO_CODE_BUT_MAY_BEGIN_A_FILE):
+                continue
+            code = code.upper()
+            if ("word", code) not in self._seen:
+                self._seen.add(("word", code))
+                self.declined_words.append(code)
+            if at not in of_a_file and ("code", code) not in self._seen:
+                self._seen.add(("code", code))
+                self.declined_codes.append(code)
+
+
+def _refused_code(refusal):
+    """(the residue code that a match of _REFUSAL_OF_A_CODE declines,
+    or None; True if the match is no refusal of a ligand)."""
+    if refusal.group("skipped"):
+        code = refusal.group("skipped")
+        if (code in _NOT_A_LIGAND_CODE
+                or code in _NO_CODE_BUT_MAY_BEGIN_A_FILE):
+            return None, True
+        return code, False
+    return _code_of(refusal)
+
+
+def _refuses_a_code(text):
+    """True if the text is a plain refusal of a ligand named by its
+    code or by a file: see _REFUSAL_OF_A_CODE."""
+    refusal = _REFUSAL_OF_A_CODE.match(text)
+    if not refusal:
+        return False
+    code, no_ligand = _refused_code(refusal)
+    after = refusal.group("after")
+    if no_ligand or (
+            code is None and not _BEGINS_WITH_A_STAND_IN.match(after)):
+        return False
+    return bool(_file_stand_in().match(after))
+
+
+def _asks_in_words_that_decline(sentence, closed):
+    """For a sentence of one of the three closed forms that ask in
+    words that decline (see above): (where what it declines ends,
+    what it asks for: None if that is at a place of _PLACES, else
+    a list of what _named gives for it: a place, or None for a file
+    that names nothing; True if it asks: one ligand in the place of
+    another with no word for a ligand asks for no fit, and only
+    names them).  None for any other sentence.  Whether a
+    sentence is of such a form does not depend on the names of the
+    files.  closed: the sentence may be a
+    plain refusal (no colon before it)."""
+    text = sentence.text
+    found = _NOTHING_EXCEPT.match(text)
+    if found and _file_stand_in().match(found.group("after")):
+        return 0, None, True
+    found = _REFUSED_REFUSAL.match(text)
+    if found and _file_stand_in().match(found.group("after")):
+        # ("heme" is a ligand and no residue code)
+        code = found.group("specific")
+        code = code if len(code) == 3 else None
+        named, marked = sentence.file_at(found.start("after") + 1)
+        if named is not None and not named.owns(found.group("specific")):
+            named = None
+        return 0, [_named(code, named, marked)], True
+    comma = text.find(", ")
+    if not closed or comma < 0:
         return None
-    text = advice.lower().replace("\r\n", "\n").replace("\r", "\n")
-    refused = unclear = False
+    head = text[:comma]
+    if not (_plainly_refuses(head) or _refuses_a_code(head)):
+        return None
+    tail = _INSTEAD_AT_THE_END.sub("", text[comma + 2:])
+    found = _IN_ITS_PLACE.match(tail)
+    if not found:
+        return None
+    code, no_ligand = _code_of(found)
+    after, at = found.group("after"), comma + 2 + found.start("after")
+    # (a longer word that the scanner left for its file: "fit
+    # inhibitor.pdb")
+    word = None if found.group("code") else _A_BLANK_AND_A_WORD.match(after)
+    if word:
+        after, at = after[word.end():], at + word.end()
+    if not _file_stand_in().match(after):
+        return None
+    named, marked = sentence.file_at(at + 1)
+    if no_ligand or (not code and named is None) or (
+            word and not named.owns(word.group(1))):
+        return None
+    if code and named is not None and not named.owns(code):
+        # (a code and the file of another ligand: the code)
+        named = None
+    # the same ligand declined and asked for (by its code, or by
+    # the word before a file): unclear
+    declined = _Sentence(head, dict(
+        (at, f) for at, f in sentence.files.items() if at < comma))
+    declined.decline_what_it_names()
+    same = bool(code and code.upper() in declined.declined_words) or (
+        named is not None and named.written is not None
+        and (bool(set(w.lower() for w in declined.declined_words)
+                  & set(_words_of_the_name(named.written)))
+             or any(f.written is not None
+                    and f.written.lower() == named.written.lower()
+                    for f in declined.files.values())))
+    if same:
+        return None
+    if sentence.request is None:
+        # no word for a ligand: nothing is asked for; what is
+        # declined is, and what is put in its place is named
+        return comma, [_named(code, named, marked)], False
+    return comma, [_named(code, named, marked)], True
+
+
+def _named(code, named, marked, text=None, at=None):
+    """(the residue code or None, the name of a file as written or
+    None) for a place with this code, and with this _File at it
+    (marked: after a quote, a bracket or the letter of a drive), or
+    None if the place names nothing.  Of a file that is not known
+    as a ligand file the first three characters of its name are the
+    code, as they were before there were stand-ins ("fit GDP.pdb"),
+    but not of a name in quotes or with folders before it from the
+    root.  Without a _File, what is written at at in text may be the
+    name of a file that the scanner does not know."""
+    if named is not None and named.written is None:
+        return None, _SOME_FILE
+    if named is not None:
+        leading = _LEADING_CODE.match(named.written)
+        code = leading.group(1).lower() if (
+            leading and not marked) else None
+        written = named.written or None
+    else:
+        written = _WRITTEN.match(text, at) if text is not None else None
+        written = written.group(0).rstrip(".") if written else ""
+        written = _ReadInLowerCase(written) if (
+            "." in written or "/" in written) else None
+    if code in _NOT_A_LIGAND_CODE:
+        return None
+    if code in _NO_CODE_BUT_MAY_BEGIN_A_FILE:
+        code = None
+    if not code and not written:
+        return None
+    return (code.upper() if code else None), written
+
+
+def _places_of(sentence):
+    """The places of a sentence at which the ligand to fit is named:
+    (the number of the pattern, where, the residue code or None, the
+    name of a file as written or None) each.  See _PLACES, above."""
+    text = sentence.text
+    if sentence.kind not in (_ASKS, _NOTHING):
+        return
+    if sentence.asked_for is not None:
+        # a closed form names its ligand itself
+        for place in sentence.asked_for:
+            if place:
+                yield (2, 0) + place
+        return
+    first = sentence.request.start() if (
+        sentence.kind == _ASKS and sentence.request is not None) else None
+    # where the phrases begin, and where the words that decline are
+    phrases = [0] + [end.end() for end in _PHRASE_END.finditer(text)]
+    declining = [found.start() for found in _DECLINES.finditer(text)]
+    for number, pattern in enumerate(_PLACES):
+        for found in pattern.finditer(text):
+            code = found.group("code")
+            if found.groupdict().get("verb") == "add" and (
+                    found.start() != first or code in _NO_CODE_AFTER_ADD):
+                continue
+            at = found.start("code") if code else found.end()
+            if sentence.asked_in is None:
+                phrase = phrases[
+                    bisect.bisect_right(phrases, found.start()) - 1]
+                word = bisect.bisect_left(declining, phrase)
+                if word < len(declining) and declining[word] < at:
+                    continue
+            elif not (sentence.asked_in[0] <= found.start()
+                      < sentence.asked_in[1]):
+                continue
+            if code in _NOT_A_LIGAND_CODE:
+                continue
+            # a file: its stand-in at the place, or after the word
+            # that the scanner left for it
+            if code:
+                named, marked = sentence.file_at(found.end("code") + 1)
+                if named is not None and not named.owns(code):
+                    named, marked = None, False
+            else:
+                named, marked = sentence.file_at(at)
+                marked = marked or text[at - 1:at] in _OPENING_MARKS
+                word = _A_WORD_AND_A_BLANK.match(text, at)
+                if named is None and word:
+                    # (a longer word that the scanner left for its
+                    # file: "fit inhibitor.pdb")
+                    named, marked = sentence.file_at(word.end())
+                    if named is not None and not named.owns(word.group(1)):
+                        named, marked = None, False
+            place = _named(code, named, marked, text, at)
+            if named is None:
+                # (the code as before, and the file if it is one of
+                # the session)
+                longer = sentence.longer_name_at(
+                    found.end("code") + 1 if code else at)
+                if longer:
+                    place = (place[0] if place else None, longer)
+            if place:
+                yield (number, found.start()) + place
+
+
+# A refusal that is not of the closed form (_REFUSAL) holds the fit
+# (_HELD: the decision is DECLINED) where it is of this second closed
+# form, from the start of the sentence to its end: the number of a
+# list and words like "please" or nothing; "do not", "don't" or
+# "never"; at once, or after one phrase for stress between commas
+# (_FOR_STRESS), a fitting word and the ligand; then nothing, or
+# words that close it (_HELD_CLOSES): "Do not, under any
+# circumstances, fit ATP.", "Please do not fit ATP at all.", "Never,
+# ever, place ATP.", "Do not fit ATP or ADP.", "Do not fit the
+# ligand in this exercise."  What the sentence names is declined too
+# (not with "and": "do not fit ATP and ADP" may refuse the two
+# together).  A sentence before or after "but" is a part of another
+# and is not held ("For the initial refinement, optimize the protein
+# but do not fit ATP at all.", "Never, ever, place ATP, but only
+# until the protein is refined.").
+# With anything else the sentence reads as it did without this form.
+# Not held, among others: a refusal under a condition or for a place
+# ("If the density is poor, do not fit the ligand.", "Do not fit the
+# ligand in chain B."), what is put off (_PUT_OFF), how the fit is to
+# be made, other words before the refusal ("Validate the model, do
+# not place ATP."), a sentence that goes on to another fit, a
+# question, and a residue code that is none of
+# LIGAND_NAMES_READ_ALONE ("do not fit the GDP ligand", "do not fit
+# HEM"): that code is declined, and the fit only where no ligand
+# file of the session is left (the plan generator).
+_THIS_RUN = r"(?:in|for) this (?:run|exercise|tutorial|session|job|example)"
+_FOR_STRESS = (
+    r"(?:ever|please|under (?:any|no) circumstances?(?: whatsoever)?"
+    r"(?: " + _THIS_RUN + r")?|at any (?:time|point|stage)|in any case"
+    r"|for any reason|" + _THIS_RUN + r")")
+_FILLER = r"(?:(?:please|and|so|then|but|also|therefore) )*"
+_HELD_CORE = re.compile(
+    r"\A\W*(?:[0-9]{1,2}\W+)?" + _FILLER
+    + r"(?:do not|don['\u2019]?t|never)(?:, ?" + _FOR_STRESS + r",)? "
+    + _FIT_VERB + r" " + _THE
+    + r"(?:ligand (?:(?:code|type):? )?" + _SPECIFIC_LIGAND + r"\b"
+    r"|" + _LIGAND_NOUNS + r"\b)")
+_PUT_OFF = re.compile(
+    r"\b(?:yet|now|first|today|later|initially|initial|starting|until"
+    r"|before|after"
+    r"|during|while|when|whenever|once|still|currently|temporarily"
+    r"|(?:begin|start) with|for the (?:time being|moment|present)"
+    r"|at (?:this|the) (?:stage|point|time|moment)|at present|so far)\b")
+_A_CODE_AFTER_LIGAND = re.compile(
+    r"(?<=\bligand)(?: (?:code|type):?)? (" + _A_CODE + r")\b")
+# After the core: words that close the sentence, with more ligands
+# that are refused ("... ATP or ADP at all, please.")
+_HELD_CLOSES = re.compile(
+    r"(?: ligands?)?(?:,? (?:or|nor|and) " + _THE + _LIGAND_NOUNS + r")*"
+    r"(?:,? (?:at all|please|ever|either|any ?more|" + _THIS_RUN + r"))*"
+    r"\W*\Z")
+_HOLDS, _HOLDS_AND_NAMES = "holds", "holds and names"
+
+
+def _is_held(text):
+    """How the text of a sentence holds the fit (see _HELD_CORE):
+    _HOLDS_AND_NAMES (what it names is declined too), _HOLDS, or
+    None if it does not."""
+    core = _HELD_CORE.match(text)
+    if not core or _PUT_OFF.search(text):
+        return None
+    code = _A_CODE_AFTER_LIGAND.match(text, core.end())
+    if (code and code.group(1) not in _NOT_A_LIGAND_CODE
+            and code.group(1) not in _NO_CODE_BUT_MAY_BEGIN_A_FILE):
+        return None
+    if not _HELD_CLOSES.match(text, core.end()):
+        return None
+    return _HOLDS if " and " in text[core.end():] else _HOLDS_AND_NAMES
+
+
+_AND_A_LIGAND = re.compile(
+    r"(?:,? and|,? or|,) " + _THE + r"(?:" + _LIGAND_NOUNS
+    + r"|(?!(?:fit|add|use|run|and|the|but|try|not)\b)[a-z0-9]{3})\b"
+    r"(?! (?:the|a|an|it|them|this|that)\b)")
+# Words that say the ligands of a refusal are refused as a set
+_AS_A_SET = re.compile(
+    r"\b(?:together|both|jointly|simultaneously|combined"
+    r"|at once|at the same time|in combination)\b")
+
+
+def _read(this):
+    """Read a sentence: how it reads, and what it declines."""
+    this.declined_codes, this.declined_names = [], []
+    this.declined_words = []
+    this._seen, this._where_files = set(), None
+    this.asked_in = this.asked_for = None
+    if this.closed and _plainly_refuses(this.text):
+        this.kind = _REFUSES
+        this.decline_what_it_names()
+        return
+    form = None if this.a_question else (
+        _asks_in_words_that_decline(this, this.closed))
+    if form:
+        this.kind = _ASKS if form[2] else _NOTHING
+        this.asked_in = (form[0], len(this.text))
+        this.asked_for = form[1]
+        this.decline_what_it_names(0, form[0])
+    elif this.request is None:
+        this.kind = _NOTHING
+    elif _asks(this.text, this.request, this.a_question):
+        this.kind = _ASKS
+    elif (not this.a_question and not getattr(this, "after_but", False)
+          and _is_held(this.text)):
+        this.kind = _HELD
+        if _is_held(this.text) == _HOLDS_AND_NAMES:
+            this.decline_what_it_names()
+        return
+    else:
+        this.kind = _UNCLEAR
+    if this.closed and not form and _refuses_a_code(this.text):
+        this.decline_what_it_names()
+    elif this.closed and not form and this.kind in (_ASKS, _NOTHING):
+        # a plain refusal after a comma, "and" or "then" declines
+        # what it names ("fit the ligand, do not fit NAD.pdb")
+        ends = list(_PHRASE_END.finditer(this.text))
+        for found, following in zip(ends, ends[1:] + [None]):
+            start = found.end()
+            while this.text.startswith(" ", start):
+                start += 1
+            end = following.start() if following else len(this.text)
+            clause = this.text[start:end]
+            if (following and _AND_A_LIGAND.match(this.text, end)
+                    or _AS_A_SET.search(this.text, start)):
+                # ("do not fit ATP and ADP together", "do not fit
+                # ATP, ADP or NAD together": the ligands together)
+                continue
+            if _plainly_refuses(clause) or _refuses_a_code(clause):
+                this.decline_what_it_names(start, end)
+
+
+def _read_sentences(advice):
+    """The sentences of the text, each read once: a _Sentence each.
+
+    How a sentence reads (its kind: all that the decision goes by)
+    is read with
+    files that have no names, so that they are the same for a text
+    with the names of its files and with their stand-ins.  The
+    names then say which file is asked for and which is declined;
+    in a sentence that would read in another way with them (the
+    same file declined and asked for), they are not used."""
+    stood_in, names, scanner = _stand_ins_and_names(advice)
+    text = stood_in.lower().replace("\r\n", "\n").replace("\r", "\n")
+    # (the colon with which a ligand is named ends no sentence:
+    # "ligand code: ATP")
+    text = _NAMING_COLON.sub(r"\1 ", text)
+    read, stand_ins = [], []
     for before, sentence, after in _sentences(text):
         sentence = " ".join(sentence.split())
         sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
-        requests = list(_FIT_REQUEST.finditer(sentence))
-        a_question = "?" in sentence or "?" in after
-        if (":" not in before and not a_question
-                and _plainly_refuses(sentence)):
-            refused = True
-        elif not requests:
-            continue
-        elif _asks(sentence, requests[0], a_question):
-            return ASKED
+        this = _Sentence(sentence, {})
+        numbers = {}
+        if scanner is not None:
+            for found in scanner._FILE_NAME_WITH_FOLDERS.finditer(sentence):
+                numbers[found.start()] = len(stand_ins)
+                this.files[found.start()] = _File()
+                this.ends[found.start()] = found.end()
+                stand_ins.append(this)
+        this.request = _FIT_REQUEST.search(sentence)
+        this.a_question = "?" in sentence or "?" in after
+        this.closed = ":" not in before and not this.a_question
+        # (at "but" a sentence is a part of another: what stands on
+        # the other side may limit it, "... but only until ...")
+        this.after_but = "but" in before or "but" in after
+        _read(this)
+        read.append((this, numbers))
+    # the names of the files, if every stand-in has one
+    if names is not None and len(stand_ins) == len(names):
+        for this, numbers in read:
+            if not numbers:
+                continue
+            kind, files = this.kind, this.files
+            this.files = dict((at, names[k]) for at, k in numbers.items())
+            _read(this)
+            if this.kind != kind:
+                this.files = files
+                _read(this)
+    return [this for this, numbers in read]
+
+
+class LigandRequest(object):
+    """What a text says of fitting a ligand (ligand_request).
+
+    decision: ASKED, DECLINED or None (see ligand_fit_in_advice).
+    places: the ligands that are named to be fitted, in the order
+      in which they are tried: (residue code or None, name of a file
+      as written or None) each.  None where the fit is declined.
+    declined_codes, declined_names: the residue codes and the names
+      of the files (as written) that a refusal names.
+
+    With the ligand files of a session (those known to be ligand
+    files, in the order in which they are listed) and the one the
+    client prefers:
+    file, code: the ligand to fit: a file of the session, or a
+      residue code, or neither.  At a place, a file of the session
+      that is named there comes before the code; a ligand that is
+      declined is passed over, and a file that is declined is not
+      fitted by the code in its name.
+    ligand: file or code.
+    declined_files: the files of the session that are declined, by
+      their names as written (with the folders that are written:
+      "ATP.pdb" is every ATP.pdb, "/w/ATP.pdb" is one) or by a
+      declined code that is a word of their name (NAD in
+      ligand_NAD.pdb, not in NADH.pdb).
+    declined: declined_codes and declined_files.
+    instead: where no ligand is named, the fit is not declined and a
+      file of the session is declined: the file to fit, so that the
+      declined one is not chosen: the preferred one if it is not
+      declined, else the last listed that is not.  None if there is
+      none, or nothing is declined."""
+
+    def __init__(self, decision=None, places=(), declined_codes=(),
+                 declined_names=(), ligand_files=None, preferred=None):
+        self.decision = decision if decision in (ASKED, DECLINED) else None
+        self.places = () if self.decision == DECLINED else tuple(
+            (code, written) for code, written in places)
+        self.declined_codes = tuple(declined_codes)
+        self.declined_names = tuple(declined_names)
+        files = [f for f in (ligand_files or ())
+                 if isinstance(f, str) and f]
+        by_name = set()
+        for name in self.declined_names:
+            by_name.update(_files_named(name, files))
+        codes = set(code.lower() for code in self.declined_codes)
+        self.declined_files = tuple(
+            f for f in files
+            if f in by_name or codes.intersection(_words_of_the_name(f)))
+        self.file = self.code = self.instead = None
+        declined_files = set(self.declined_files)
+        codes_as_written = set(self.declined_codes)
+        declined_names = set(name.lower() for name in self.declined_names)
+        for code, written in self.places:
+            named = _files_named(written, files)
+            left = [f for f in named if f not in declined_files]
+            if left:
+                self.file = left[-1]
+                break
+            if named or (written or "").lower() in declined_names:
+                # a file that is declined is not fitted by its code
+                continue
+            if code and code not in codes_as_written:
+                self.code = code
+                break
+        left = [f for f in files if f not in declined_files]
+        if (self.decision != DECLINED and not self.ligand
+                and self.declined_files and left):
+            self.instead = preferred if preferred in left else left[-1]
+
+    @property
+    def ligand(self):
+        return self.file or self.code
+
+    @property
+    def declined(self):
+        return self.declined_codes + self.declined_files
+
+    def as_data(self):
+        """What was read, as plain data (for the directives): a dict
+        of the decision, the places and what is declined.  The files
+        of a session are no part of it."""
+        return {
+            "decision": self.decision,
+            "places": [list(place) for place in self.places],
+            "declined_codes": list(self.declined_codes),
+            "declined_names": list(self.declined_names)}
+
+
+def ligand_request_from_data(data, ligand_files=None, preferred=None):
+    """The LigandRequest of what LigandRequest.as_data gave, with
+    the ligand files of a session.  None if data is not of that
+    form (then the text is to be read)."""
+    try:
+        if not isinstance(data, dict) or "decision" not in data:
+            return None
+        if data["decision"] not in (ASKED, DECLINED, None):
+            return None
+        places = []
+        for place in data.get("places") or ():
+            if not isinstance(place, (list, tuple)) or len(place) != 2:
+                return None
+            for value in place:
+                if not (value is None or isinstance(value, str)):
+                    return None
+            places.append(tuple(place))
+        names = []
+        for key in ("declined_codes", "declined_names"):
+            values = data.get(key) or ()
+            if (not isinstance(values, (list, tuple))
+                    or not all(isinstance(v, str) for v in values)):
+                return None
+            names.append(values)
+        return LigandRequest(
+            data["decision"], places, names[0], names[1],
+            ligand_files, preferred)
+    except Exception:
+        return None
+
+
+def _words_of_the_name(path):
+    """The words of the name of a file, in lower case: its name
+    without folders and without what stands after its last dot,
+    split where a character is no letter and no digit:
+    "ligand.NAD.pdb" has "ligand" and "nad"."""
+    parts = path.replace("\\", "/").split("/")[-1].lower().split(".")
+    name = " ".join(parts[:-1] if len(parts) > 1 else parts)
+    return "".join(c if c.isalnum() else " " for c in name).split()
+
+
+def _files_named(written, ligand_files):
+    """The files of ligand_files that written names: written is the
+    name of the file (with a dot in it), or that name with folders
+    of its path before it, or its whole path.  As written first;
+    if there is none, without regard to case.  "\\" and "/" are the
+    same."""
+    if not written or not ligand_files:
+        return []
+    written = written.replace("\\", "/")
+    # ("/w/./GDP.cif" is "/w/GDP.cif")
+    written = re.sub(r"(?:^|(?<=/))(?:\./)+", "", written)
+    for as_written in (True, False):
+        named = []
+        for f in ligand_files:
+            parts = f.replace("\\", "/").split("/")
+            if "." not in parts[-1]:
+                continue
+            for i in range(len(parts)):
+                if i and not parts[i]:
+                    continue
+                name = "/".join(parts[i:])
+                if (written == name if as_written
+                        else written.lower() == name.lower()):
+                    named.append(f)
+                    break
+        if named:
+            return named
+    return []
+
+
+def _spellings(advice):
+    """How the text spells what may be the names of files, by the
+    name in lower case: the first spelling of each."""
+    spelled = {}
+    for found in _WRITTEN.finditer(advice):
+        name = found.group(0).rstrip(".")
+        if "." in name or "/" in name or "\\" in name:
+            spelled.setdefault(name.lower(), name)
+    return spelled
+
+
+def ligand_request(advice, ligand_files=None, preferred=None):
+    """What the text says of fitting a ligand, read once: a
+    LigandRequest (which see) with the decision, the ligand that is
+    to be fitted and the ligands that are declined.
+
+    advice: the text, with the names of its files or with their
+      stand-ins (the reading is the same).
+    ligand_files: the files known to be ligand files, in the order
+      in which they are listed; preferred: the one the client
+      prefers (its best ligand file), if any.
+
+    The decision is that of ligand_fit_in_advice.  A fit that is
+    declined has no ligand ("Do not fit ADP. Fit HEM.": HEM is no
+    word for a ligand, so no sentence asks, and the fit is
+    declined, as it was).  Anything that is no text says nothing.
+    Never raises."""
+    try:
+        if not isinstance(advice, str):
+            return LigandRequest()
+        read = _read_sentences(advice)
+        codes, names, places, seen = [], [], [], set()
+        for sentence in read:
+            for found, kept in ((sentence.declined_codes, codes),
+                                (sentence.declined_names, names)):
+                for name in found:
+                    if (kept is codes, name) not in seen:
+                        seen.add((kept is codes, name))
+                        kept.append(name)
+            places.extend(
+                place for place in _places_of(sentence)
+                if place[2] or place[3] != _SOME_FILE)
+        # the patterns in their order, each over the whole text
+        # (a name that was read from the text in lower case, as
+        # the text first spells it; a name that the scanner gave is
+        # as it is written)
+        spelled = _spellings(advice)
+        places = [(place[2], spelled.get(place[3].lower(), place[3])
+                   if isinstance(place[3], _ReadInLowerCase) else place[3])
+                  for place in sorted(places, key=lambda place: place[0])]
+        kinds = [sentence.kind for sentence in read]
+        if _ASKS in kinds:
+            decision = ASKED
+        elif ((_REFUSES in kinds or _HELD in kinds)
+              and _UNCLEAR not in kinds):
+            decision = DECLINED
         else:
-            unclear = True
-    if refused and not unclear:
-        return DECLINED
-    return None
+            decision = None
+        return LigandRequest(
+            decision, places, codes, names, ligand_files, preferred)
+    except Exception:
+        # Nothing is read then, and that must not pass unseen: a
+        # refusal that is not read is a fit that is made
+        logging.getLogger(__name__).exception(
+            "ligand_request: the advice could not be read; "
+            "nothing is taken from it")
+        return LigandRequest()
+
+
+def ligand_fit_in_advice(advice):
+    """What the text says of fitting a ligand: ASKED, DECLINED or
+    None.  It is the decision of the one reading of the text
+    (ligand_request).
+
+    ASKED: a sentence has a fitting word with a ligand word at most
+    three words after it, or names the fit (_FIT_REQUEST), and no
+    word that declines about that request (_asks); or the whole of
+    it is of a closed form that asks in words that decline ("Do not
+    fit ADP, fit ATP", "do not skip the ATP ligand", "do nothing
+    except fit ATP").  One sentence that asks is enough ("Do not
+    fit ADP. Fit ATP."), and in a sentence its first request decides
+    ("Fit ATP, do not fit ADP" asks).
+
+    DECLINED: no sentence asks, a sentence plainly refuses the fit
+    ("do not fit the ligand", "skip ligand fitting", "do not fit
+    any ligands": _plainly_refuses) or holds it (_HELD_CORE: "Do
+    not, under any circumstances, fit ATP."), and every
+    sentence with a request in it does one of the two.  (A refusal
+    also knows the plural of the nouns, "ligands", "inhibitors"; a
+    request does not: "fit the ligands" is none, as before.)
+
+    None: neither a request nor a plain refusal ("refine with ADP
+    restraints", "the ligand is in limonene.pdb"), or a request that
+    is neither asked for nor plainly refused ("refine without NCS
+    and fit the ligand", "ligand fitting is not needed", "do not fit
+    the ligand yet", "do not add hydrogens to the ligand", "Do not
+    fit ADP, fit ADP").  Anything that is no text says nothing."""
+    return ligand_request(advice).decision
 
 
 def ligand_fit_instruction(advice, directives=None):

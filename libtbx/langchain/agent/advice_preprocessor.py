@@ -279,6 +279,32 @@ def combine_raw_advice(user_advice, readme_content):
     return "\n\n".join(parts)
 
 
+_USER_HEADING = "User instructions:\n"
+_README_HEADING = "From README file:\n"
+
+
+def users_own_words(raw_advice):
+    """The part of the raw advice that the user wrote: what
+    combine_raw_advice put under "User instructions:", without the
+    heading and without the text of a README file.
+
+    "" where the raw advice is that of a README file only.  A text
+    that combine_raw_advice did not make (it begins with neither
+    heading: an older client, a test) is the user's as a whole.
+    Anything that is no text gives "".  Never raises.
+    """
+    if not isinstance(raw_advice, str):
+        return ""
+    text = raw_advice.strip()
+    if text.startswith(_README_HEADING):
+        return ""
+    if not text.startswith(_USER_HEADING):
+        return text
+    text = text[len(_USER_HEADING):]
+    readme = text.find("\n\n" + _README_HEADING)
+    return (text if readme < 0 else text[:readme]).strip()
+
+
 # =============================================================================
 # ADVICE GATHERING (combines discovery + reading + combination)
 # =============================================================================
