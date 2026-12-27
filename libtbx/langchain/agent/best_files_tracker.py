@@ -401,17 +401,6 @@ class BestFilesTracker:
     Scoring configuration is loaded from knowledge/metrics.yaml.
     """
 
-    # Semantic categories we track
-    CATEGORIES = [
-        "model",           # Positioned models for refinement
-        "search_model",    # Templates for MR/docking (NOT positioned)
-        "map",
-        "data_mtz",        # Reflection data with Fobs/R-free (for refinement)
-        "map_coeffs_mtz",  # Calculated map coefficients (for ligand fitting)
-        "sequence",
-        "ligand",          # Small molecule coordinates/restraints
-    ]
-
     # Mapping from subcategory/stage to parent semantic category
     STAGE_TO_PARENT = {
         # model subcategories (positioned, ready for refinement)
