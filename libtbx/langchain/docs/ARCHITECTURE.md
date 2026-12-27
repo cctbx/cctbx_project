@@ -6549,6 +6549,40 @@ Two logging points help diagnose map_coeffs_mtz failures:
    misclassification (e.g., `MTZ safety net: moved refine_001_001.mtz from
    data_mtz to refine_map_coeffs/map_coeffs_mtz`).
 
+### Intermediate files and the working folder (best-files tracker)
+
+`BestFilesTracker._is_intermediate_file()` keeps the files that
+programs leave on the way (`TEMP0/`, `run_mr/`, `EDITED_...`,
+`reference...`) out of the best files.  It looks for those words in the
+path.  They are meant for the folders and files that programs make
+inside the working folder, but the user's own folder can have them too.
+
+- **When the tracker has a working folder** (`tracker.working_dir`, from
+  the constructor or set as the attribute) and a file is below it, only
+  the part of the path below that folder is judged
+  (`path_below_folder`): a session in `/tmp/project` or
+  `~/EDITED_runs/a` then gets its refined models counted.
+- **Otherwise** (no working folder, or a file that is not below it) the
+  whole path is judged as before.  Nothing sets the working folder yet,
+  so this is every run today.
+- The folder and the path are compared as text, part by part: links,
+  `~` and `..` are not resolved, so the folder must be written as in the
+  files' paths.  A path with a `..` part is judged whole.  A folder that
+  starts with a drive letter or a network share is compared as a Windows
+  path, ignoring case.  The folder is not part of the tracker's saved
+  state.
+- `graph_nodes._filter_intermediate_files`, which removes files before
+  the workflow state is made, has markers of its own (next section).  It
+  looks for `/TEMP`, `/temp` and `/scratch/` in the whole path, so a
+  session below `/scratch/`, or below a folder whose name starts with
+  `TEMP` or `temp`, still loses its files there, whatever the tracker is
+  given.  Its `EDITED_` and `TEMP_` are looked for only at the start of
+  a file's name.
+- The client's `_track_output_files` (`phenix/programs/ai_agent.py`)
+  also looks for `/run_mr/`, `run_mr.`, `_mr.` and `/AutoBuild_run_` in
+  the whole path, so a session below a folder such as `my_mr.project`
+  still loses most of its output files there.
+
 ### Intermediate File Filtering
 
 `graph_nodes._filter_intermediate_files()` removes

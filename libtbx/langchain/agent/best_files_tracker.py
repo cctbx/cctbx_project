@@ -28,8 +28,10 @@ Usage:
 
 from __future__ import absolute_import, division, print_function
 
+import ntpath
 import os
 from datetime import datetime
+from pathlib import PurePosixPath, PureWindowsPath
 
 # Centralized pattern utilities - handle both PHENIX and standalone imports
 # Override is_half_map with a stricter version that requires 'half' in name.
@@ -443,8 +445,23 @@ class BestFilesTracker:
         "carryover_temp": None,
     }
 
-    def __init__(self):
-        """Initialize empty tracker."""
+    def __init__(self, working_dir=None):
+        """
+        Initialize empty tracker.
+
+        Args:
+            working_dir: The folder the session works in (the client's
+                working folder), if known.  The words that mark an
+                intermediate file are then looked for only in the part
+                of a path below it (_is_intermediate_file).  Give it
+                as an absolute path, written as in the files' paths
+                (path_below_folder has the rules); a folder that does
+                not match has no effect.  It can be
+                set later as the attribute working_dir.  It is not
+                part of the saved state, so a tracker made by
+                from_dict has none.
+        """
+        self.working_dir = working_dir
         self.best = {}  # category -> BestFileEntry
         self.history = []  # List of BestFileChange
         self._data_mtz_with_rfree_locked = False  # Special flag for data_mtz handling
@@ -1591,12 +1608,26 @@ class BestFilesTracker:
         """
         Check if a file is an intermediate that shouldn't be tracked.
 
+        The words that mark an intermediate file are meant for the
+        folders and files that programs make inside the working
+        folder.  For a file below self.working_dir only the part of
+        the path below that folder is judged, so that the name of the
+        user's folder (/tmp/project, ~/EDITED_runs) does not hide the
+        files in it.  With no working folder, and for a file that is
+        not below it, the whole path is judged.  Below a Windows
+        working folder the part is judged with "/" between its parts,
+        so the markers written with "/" (/TEMP0/, /AutoBuild_run_)
+        are found there, which they are not in a whole Windows path.
+        The file's name is then also split off, so the rules on the
+        name (path_N.pdb, the exempt names) apply to the name alone.
+
         Args:
             path: File path
 
         Returns:
             bool: True if intermediate/temporary
         """
+        path = path_below_folder(path, self.working_dir)
         basename = os.path.basename(path)
 
         # Patterns that indicate VALUABLE output files (never skip these)
@@ -1657,6 +1688,50 @@ class BestFilesTracker:
 # =============================================================================
 # MODULE-LEVEL FUNCTIONS
 # =============================================================================
+
+def path_below_folder(path, folder):
+    """
+    Return the part of a path below a folder, with "/" between its
+    parts and in front; the path itself if no folder is given or the
+    path is not below it.
+
+    The two are compared as text, part by part (pathlib): doubled
+    separators (except exactly two "/" at the start of a path) and
+    "." parts are ignored, and links, "~" and ".." are
+    not resolved, so the folder must be written as it is in the paths.
+    A folder that starts with a drive letter or with the two
+    backslashes of a network share is a Windows folder: a backslash
+    separates the parts of the path too, and upper and lower case are
+    not told apart.  A path with a ".." part is not taken as below the
+    folder, and a root alone ("/", "C:\\", "\\\\server\\share") or "."
+    is no folder to be below.
+
+    Parameters
+    ----------
+    path : str
+        A file path.
+    folder : str, path object or None
+        The folder, for example the working folder of a session.
+
+    Returns
+    -------
+    str
+    """
+    if not folder:
+        return path
+    folder = str(folder)
+    windows = (not folder.startswith("/")
+               and bool(ntpath.splitdrive(folder)[0]))
+    kind = PureWindowsPath if windows else PurePosixPath
+    folder, parts = kind(folder), kind(path)
+    if folder == folder.parent or ".." in parts.parts:
+        return path
+    try:
+        below = parts.relative_to(folder)
+    except ValueError:
+        return path
+    return "/" + below.as_posix() if below.parts else path
+
 
 def create_tracker():
     """Create a new BestFilesTracker instance."""
