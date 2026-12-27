@@ -844,6 +844,20 @@ def test_without_a_request_for_mr_the_plan_is_as_before():
     ("I do not think it is necessary to run Phaser. Refine the model.",
      MODEL, {"constraints": ["Refine the model"]},
      ("refine_placed", False, False)),
+    # MR named in "Phaser-placed", run a moment ago, as a last resort
+    # or in a question that ends the text: as before
+    ("Use the Phaser-placed model and refine it.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the supplied model. I have just run Phaser.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the model; only run Phaser as a last resort.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the supplied model. Why run Phaser again?", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
     # MR that failed, is denied or was for other data: as before
     ("Phaser was run but failed to find a solution. Solve the "
      "structure.", SEARCH, None, ("mr_refine", True, True)),
@@ -1073,6 +1087,9 @@ def test_a_rejected_rebuild_takes_the_rebuild_stage_out():
      "Instructions**: Do not rebuild\n   **unless** R-free stays above "
      "0.35.", ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
     # the rejection is itself denied: the rebuild is wanted
+    ("Solve the structure from seq.fa and data.mtz. No rebuilding "
+     "during initial refinement; fill missing loops afterwards.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
     ("Solve the structure. Do not stop without rebuilding the model.",
      ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
     ("Solve the structure. Do not rebuild. Stop if R-free rises.",

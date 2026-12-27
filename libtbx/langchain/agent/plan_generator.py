@@ -722,12 +722,14 @@ _NOT_SO = re.compile(
   r"[^\S\n]+$")
 # No request in plain words: MR that is still to come under a
 # condition ("once the data are scaled, run phaser"), and MR that
-# was run before ("we have already run Phaser")
+# was run before ("we have already run Phaser", "I have just run
+# Phaser")
 _STILL_TO_COME = re.compile(
   r"\b(?:once|when|until|unless|after|if|as\s+soon\s+as|whether"
   r"|assum\w+|check|ensure|verify|confirm|make\s+sure)\b")
 _ALREADY_DONE_BEFORE = re.compile(
-  r"\b(?:have|has|had|already|previously)\s+(?:already\s+)?"
+  r"\b(?:have|has|had|already|previously)\s+"
+  r"(?:(?:already|just|now|recently)\s+)?"
   r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$")
 # MR asked for in plain words ("Run phaser again; the model is
 # placed in the wrong cell.").  The verb
@@ -750,22 +752,25 @@ _FOR_MR = re.compile(r"(?<!\bas\s)\bfor\s+" + _SMALL_WORDS)
 _USE_VERB = re.compile(r"\buse\b")
 # No request in plain words: MR under a condition, as a fallback or
 # for later ("if R-free stays above 0.40, run Phaser", "run Phaser
-# only if refinement fails", "you may run Phaser later"), where its
+# only if refinement fails", "you may run Phaser later", "only run
+# Phaser as a last resort"), where its
 # need is in doubt ("I do not think it is necessary to run Phaser"),
 # or in a question ("Should I run Phaser again?")
 _REQUEST_IN_DOUBT_BEFORE = re.compile(
   r"\b(?:may|might|could|necessary|needed|worth|reason\s+to"
   r"|(?:should|shall|do|can|must)\s+(?:i|we))\b")
 _REQUEST_IN_DOUBT_AFTER = re.compile(
-  r"\b(?:if|unless|when|once|later|afterwards)\b")
+  r"\b(?:if|unless|when|once|later|afterwards"
+  r"|as\s+a\s+(?:last\s+resort|fall-?back))\b")
 # "Phaser's solution" reads as "Phaser solution"
 _POSSESSIVE = re.compile(r"^['\u2019]s\b")
 # What an MR word names when one of these follows is not MR itself:
 # "use the original Phaser log" asks for no MR ("find an MR
 # solution" does), nor does "determine the space group using the
-# Phaser log"
+# Phaser log", nor "use the Phaser-placed model"
 _NOT_MR_ITSELF_AFTER = re.compile(
-  r"\s+(?:solution|model|output|results?|structure|coordinates|logs?"
+  r"-(?:placed|derived|generated|phased|solved|positioned)\b"
+  r"|\s+(?:solution|model|output|results?|structure|coordinates|logs?"
   r"|files?|maps?|settings|parameters|statistics|scores?|phases)\b")
 _FIND_VERB = re.compile(r"\b(?:find|get|obtain)\s")
 _NOT_FOUND_AFTER = re.compile(
@@ -863,7 +868,8 @@ def _mr_words_read(text_lower):
       or _ALREADY_DONE_BEFORE.search(before)
       or _REQUEST_IN_DOUBT_BEFORE.search(before)
       or _REQUEST_IN_DOUBT_AFTER.search(rest)
-      or text_lower[m.end() + len(rest):m.end() + len(rest) + 1] == "?")
+      or text_lower[m.end() + len(rest):m.end() + len(rest) + 1] == "?"
+      or rest.rstrip().endswith("?"))
     if not something_else and not in_doubt and (
         (directly and asked(_ASKED_DIRECTLY))
         or (by_mr and asked(_SOLVE_VERB, by_mr.start()))
@@ -900,7 +906,8 @@ def _asks_for_mr(text_lower, read=None):
 # "do not rebuild now, only after initial refinement"), or the
 # words say what was done ("no model building was done before")
 _REBUILD_ALLOWED_AFTER = re.compile(
-  r"\b(?:unless|until|if|except|when|while|after|before|yet|now|first"
+  r"\b(?:unless|until|if|except|when|while|during|after|before|yet|now"
+  r"|first"
   r"|initially|later|at\s+this\s+(?:stage|point|time))\b"
   r"|^\w*\s+(?:was|were|(?:has|had|have)\s+(?:\w+\s+)?been)\b")
 
