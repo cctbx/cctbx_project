@@ -15,7 +15,10 @@ import mmtbx.refinement.minimization_ncs_constraints
 class lbfgs(object):
 
   # Bound on the change of ADP parameters (as B, A**2) in one line search
-  # of ADP refinement (see max_shift of scitbx.lbfgs.core_parameters)
+  # of ADP refinement (see max_shift of scitbx.lbfgs.core_parameters). If
+  # the number of refined parameters is a multiple of 3 the bound is on the
+  # norm of each three consecutive parameters, so one parameter may change
+  # by less (by 5.8 A**2 if all three change equally).
   adp_max_shift_per_step = 10.
 
   def __init__(self, fmodels,
