@@ -2405,10 +2405,11 @@ def _analyze_history(history):
                 # Twinning: the latest successful run that assesses it
                 # decides, so a later "no twinning" replaces an earlier
                 # law (twin_assessment in workflow_engine.py).
-                # A run is taken as failed by the check that decides
-                # the done flags (_is_failed_result).
+                # A run is failed by its result or, with no result
+                # text, by its status (_run_failed).
                 twinning = None
-                if not _is_failed_result(entry.get("result", "")):
+                if not _run_failed(entry.get("result", ""),
+                                   entry.get("status")):
                     twinning = twin_assessment(analysis)
                 if twinning is not None:
                     info["has_twinning"] = twinning["has_twinning"]
@@ -2701,7 +2702,8 @@ def _analyze_history(history):
             and last["program"].strip():
         info["last_run"] = {
             "program": last["program"].strip().lower(),
-            "failed": _is_failed_result(last.get("result", "")),
+            "failed": _run_failed(last.get("result", ""),
+                                  last.get("status")),
         }
 
     return info

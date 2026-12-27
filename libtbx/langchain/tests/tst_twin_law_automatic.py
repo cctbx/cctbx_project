@@ -272,6 +272,39 @@ def test_a_failed_analysis_decides_nothing():
   print("  PASSED")
 
 
+def test_a_failure_given_in_the_status_decides_nothing():
+  """A failed entry can have no result text and say so in its status
+  (_run_failed).  It is a failed run all the same: it gives no law,
+  takes none away, and is the failed last run.
+
+  The history is given to _analyze_history directly: the request the
+  client sends (build_request_v2) carries no status, so such an entry
+  reaches the analysis only from a caller that keeps the status."""
+  print("Test: a_failure_given_in_the_status_decides_nothing")
+  def twinning(history):
+    info = ws._analyze_history(history)
+    return info["has_twinning"], info["twin_law"], info["last_run"]["failed"]
+  good = _xtriage(0.29)
+  for status in ("FAILED", "failed: no output", "ERROR"):
+    no = dict(_xtriage(0.10, True), result="", status=status)
+    yes = dict(_xtriage(0.29), result="", status=status)
+    assert_equal(twinning([good, no]), (True, LAW, True), status)
+    assert_equal(twinning([yes]), (False, None, True), status)
+  # the result text, where there is one, decides alone (as before)
+  worked = dict(_xtriage(0.10, True), status="FAILED")
+  assert_equal(twinning([good, worked]), (False, None, False))
+  # no result text and a status of success, or neither: a run that
+  # worked (as before)
+  for extra in ({"status": "SUCCESS"}, {"status": "success: done"}, {}):
+    quiet = dict(_xtriage(0.10, True), result="", **extra)
+    assert_equal(twinning([good, quiet]), (False, None, False), repr(extra))
+  sent = build_request_v2(
+    files=FILES, cycle_number=2,
+    history=[dict(good, status="FAILED")])["history"]
+  assert_equal("status" in sent[0], False)
+  print("  PASSED")
+
+
 XTRIAGE = "phenix.xtriage"
 FAILURES = ("FAILED: analysis aborted", "Sorry: bad input")
 
