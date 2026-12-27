@@ -202,8 +202,8 @@ def _block(type_key='type', single='single', deuterium=False, no_type=False,
 def test_from_cif():
   """Classification from a comp block: H-first and unknown-atom rows,
   value_order instead of type, a type name in another case, deuterium, no
-  type column, and no type_symbol (nothing, or elements from
-  atom_elements)."""
+  type column, no type_symbol (nothing, or elements from atom_elements), and
+  the atom names used for a backbone N-H."""
   rc = classify_xh_bonds_from_cif(_block())
   assert set(rc) == {('C1','H11'),('C1','H12'),('C2','H21'),('C2','H22'),
                      ('C2','H23'),('HO','O')}, sorted(rc)
@@ -221,6 +221,27 @@ def test_from_cif():
   elements = {'C1':'C', 'C2':'C', 'O':'O', 'H11':'H', 'H12':'H', 'H21':'H',
               'H22':'H', 'H23':'H', 'HO':'H'}
   assert classify_xh_bonds_from_cif(no_types, atom_elements=elements) == rc
+  block = iotbx.cif.reader(input_string=BACKBONE_N_CIF).model()['comp_XXX']
+  rc = classify_xh_bonds_from_cif(block)
+  assert rc == {('H','N'): XHLength(NPEP, 0.86, 1.02)}, rc
+
+BACKBONE_N_CIF = '''data_comp_XXX
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+XXX N N
+XXX CA C
+XXX H H
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.type
+_chem_comp_bond.value_dist
+XXX N CA single 1.458
+XXX N H single 0.860
+'''
 
 ACID_CIF = '''data_comp_ACY
 loop_
