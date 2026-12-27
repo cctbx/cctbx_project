@@ -274,11 +274,10 @@ def test_rejected_rebuild_leaves_placement_as_before():
   """With the rebuild program skipped, a rebuild word still says that the
   model is placed, as before the change; only the rebuild is not wanted.
   Without the skip entry the same placement, and the rebuild if one of
-  the rebuild words is not rejected."""
+  the rebuild words is not rejected.  (Not where the text asks for MR:
+  test_a_request_for_mr_keeps_mr.)"""
   skip = {"workflow_preferences": {"skip_programs": ["phenix.autobuild"]}}
   for advice, asked in (
-      ("Solve by molecular replacement with phaser. "
-       "Do not run autobuilding.", False),
       ("My model is already placed. Rebuild it but skip autobuild.", True),
       ("Refine with ordered solvent and rebuild; do not run autobuild.",
        True),
@@ -571,6 +570,480 @@ def test_a_plan_generator_imported_before_reads_the_real_rule():
   assert plan_generator.rejected_at is kept
 
 
+SEARCH = ["search_model.pdb", "data.mtz", "seq.fa"]
+MODEL = ["model.pdb", "data.mtz"]
+RULES = "read without a language model"
+_NO_REBUILD = {"constraints": ["Do not rebuild the model"],
+               "workflow_preferences": {"skip_programs": ["phenix.autobuild"]}}
+_LIGAND = {"stop_conditions": {"after_program": "phenix.ligandfit"},
+           "workflow_preferences": {"prefer_programs": ["phenix.ligandfit"]}}
+
+
+def _plan(advice, files, directives):
+  """(template, has an MR stage, has a rebuild stage) of the plan."""
+  if directives == RULES:
+    try:
+      from libtbx.langchain.agent import directive_extractor
+    except ImportError:
+      from agent import directive_extractor
+    directives = directive_extractor.extract_directives_simple(advice)
+  plan = plan_generator.generate_plan(
+    user_advice = advice, available_files = files,
+    directives = directives, cycle_number = 0)
+  assert plan is not None, advice
+  stages = [s.id for s in plan.stages]
+  return (plan.template_id, "molecular_replacement" in stages,
+          "model_rebuilding" in stages)
+
+
+def _check(rows):
+  for advice, files, directives, expected in rows:
+    found = _plan(advice, files, directives)
+    assert found == expected, (advice, directives, found, expected)
+
+
+def test_a_request_for_mr_keeps_mr():
+  """A request for MR in plain words (a request verb before the MR
+  word: "solve by MR", "run phaser") stands against every word that
+  says "the model is placed": a rebuild word (asked for or rejected),
+  a constraint of the language model ("refine", "validate"), the stop
+  program, a preferred ligand fit.  The plan has its MR stage.  (Each
+  of these gave a plan for a placed model, with no MR.)"""
+  _check((
+    ("Solve by molecular replacement with Phaser. Do not rebuild.",
+     SEARCH, RULES, ("mr_refine", True, False)),
+    ("Solve by molecular replacement with Phaser. Do not rebuild.",
+     SEARCH, _NO_REBUILD, ("mr_refine", True, False)),
+    ("Solve by molecular replacement with phaser. "
+     "Do not run autobuilding.", SEARCH, RULES, ("mr_refine", True, False)),
+    ("Solve by MR. No autobuild.", SEARCH, RULES,
+     ("mr_refine", True, False)),
+    ("Solve by molecular replacement with Phaser, then rebuild.",
+     SEARCH, RULES, ("mr_refine", True, True)),
+    ("Solve by molecular replacement with Phaser, then refine.", SEARCH,
+     {"constraints": ["Refine the model after molecular replacement"]},
+     ("mr_refine", True, True)),
+    ("Solve by molecular replacement with Phaser.", SEARCH,
+     {"constraints": ["Validate the final model"]},
+     ("mr_refine", True, True)),
+    ("Solve by molecular replacement with Phaser.", SEARCH,
+     {"constraints": ["Rebuild the model after MR"]},
+     ("mr_refine", True, True)),
+    ("Solve by molecular replacement with Phaser and stop after "
+     "refinement.", SEARCH,
+     {"stop_conditions": {"after_program": "phenix.refine"}},
+     ("mr_refine", True, True)),
+    ("Use the AlphaFold model for molecular replacement.", SEARCH,
+     {"constraints": ["Use AlphaFold model as MR search model",
+                      "Refine after MR"]}, ("mr_refine", True, True)),
+    # "do not just": MR is asked for, with more
+    ("Do not just run phaser. Refine too.", SEARCH,
+     {"constraints": ["Refine after phaser"]}, ("mr_refine", True, True)),
+    # words of history, of what is still to come or is wanted
+    ("Once Phaser has placed the model, refine it.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("The search model must be placed by molecular replacement before "
+     "refinement.", SEARCH, None, ("mr_refine", True, True)),
+    ("Get an MR solution from Phaser, then refine.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Solve this dataset using the MR model as a search model.", SEARCH,
+     None, ("mr_refine", True, True)),
+    ("Use the MR model as the search model for the new crystal.", SEARCH,
+     None, ("mr_refine", True, True)),
+    ("Solve the new dataset using the MR model.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Find a molecular replacement solution, then refine it.", SEARCH,
+     {"constraints": ["Refine the model"]}, ("mr_refine", True, True)),
+    ("Perform a new molecular replacement search, then refine.", SEARCH,
+     {"constraints": ["Refine the model"]}, ("mr_refine", True, True)),
+    ("Find a solution with phenix.phaser, then refine.", SEARCH,
+     {"constraints": ["Refine the model"]}, ("mr_refine", True, True)),
+    ("Use model.pdb as a search model for molecular replacement.", SEARCH,
+     {"constraints": ["Refine the model"]}, ("mr_refine", True, True)),
+    ("Get a good molecular replacement solution from Phaser, then "
+     "refine.", SEARCH, None, ("mr_refine", True, True)),
+    ("Molecular replacement. Once the search model has been placed by "
+     "Phaser, refine it.", SEARCH, None, ("mr_refine", True, True)),
+    ("I want the structure solved by molecular replacement and then "
+     "refined.", SEARCH, None, ("mr_refine", True, True)),
+    ("I want a good molecular replacement solution from Phaser, then "
+     "refine it.", SEARCH, None, ("mr_refine", True, True)),
+    ("Use the model from Phaser as a search model for molecular "
+     "replacement.", SEARCH, None, ("mr_refine", True, True)),
+    # an MR word at the end of a sentence or before a comma
+    ("Run MR. Do not rebuild.", SEARCH, None, ("mr_refine", True, False)),
+    ("Run MR, then refine.", SEARCH, None, ("mr_refine", True, True)),
+    # "already placed", of something that is not the model
+    ("Molecular replacement with the search model; waters have already "
+     "been placed in it.", SEARCH, None, ("mr_refine", True, True)),
+    ("Phaser MR with the apo structure. The ligand is already placed in "
+     "a separate file.", SEARCH, None, ("mr_refine", True, True)),
+    ("Run MR with search_model.pdb, then fit the ligand.",
+     SEARCH + ["LIG.cif"], _LIGAND, ("mr_refine_ligand", True, True)),
+  ))
+
+
+def test_without_a_request_for_mr_the_plan_is_as_before():
+  """No MR word, one that is rejected, or one that is only named
+  (no request verb before it): the words that say the model is
+  placed count as before."""
+  _check((
+    ("Solve by molecular replacement with Phaser.", SEARCH, RULES,
+     ("mr_refine", True, True)),
+    ("Refine without rebuilding.", MODEL, RULES,
+     ("refine_placed", False, False)),
+    ("Refine the model.", MODEL,
+     {"constraints": ["Refine the model after molecular replacement"]},
+     ("refine_placed", False, False)),
+    ("Do not run MR or autobuilding.", MODEL, RULES,
+     ("refine_placed", False, False)),
+    ("Do not run MR. Refine the model.", MODEL, RULES,
+     ("refine_placed", False, False)),
+    ("No phaser. Refine and validate.", MODEL,
+     {"constraints": ["Refine and validate"]},
+     ("refine_placed", False, False)),
+    ("Do not rebuild.", MODEL, RULES, ("refine_placed", False, False)),
+    ("Refine the model. Use the given phases, not molecular replacement.",
+     MODEL, {"constraints": ["Refine the model"]},
+     ("refine_placed", False, False)),
+    # a request verb that asks for something else: as before
+    ("3. **Primary Goal**: Refine the supplied model.\n6. **Special "
+     "Instructions**: Use the same resolution cutoff as in the Phaser "
+     "run.", MODEL, {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Use the same settings as for MR.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Run xtriage and refinement and check that phaser gave the right "
+     "space group.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("3. **Primary Goal**: Refine the supplied model.\n6. **Special "
+     "Instructions**: Use the original Phaser log to check symmetry.",
+     MODEL + ["PHASER.log"],
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Get the phaser log and refine the model.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the model. Use PHASER.log to check the space group.",
+     MODEL + ["PHASER.log"],
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("3. **Primary Goal**: Refine the supplied model.\n6. **Special "
+     "Instructions**: Determine the space group using the Phaser log.",
+     MODEL, {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine with the same resolution limit as with phaser.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Use this resolution cutoff for the Phaser output files too.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    # history or "placed" left in doubt by its clause: as before
+    ("Use the model from Phaser (previous dataset, space group P212121) "
+     "as a search model for the new crystal form.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Make sure that MR has run before refinement.", SEARCH, {},
+     ("mr_refine", True, True)),
+    ("Tell me whether the model was placed by MR.", SEARCH, {},
+     ("mr_refine", True, True)),
+    ("I would like the structure solved by molecular replacement.",
+     SEARCH, {}, ("mr_refine", True, True)),
+    ("3. **Primary Goal**: Solve the structure.\n6. **Special "
+     "Instructions**: Once Phaser has placed the model, refine the MR "
+     "solution.", SEARCH, {}, ("mr_refine", True, True)),
+    ("Use the model from Phaser as a search model for the new crystal "
+     "form.", SEARCH, {}, ("mr_refine", True, True)),
+    ("Do not assume the model is already placed; it is a search model "
+     "for MR.", SEARCH, {}, ("mr_refine", True, True)),
+    ("Check whether the model was placed by MR.", SEARCH, {},
+     ("mr_refine", True, True)),
+    ("It is not true that the model is already placed, MR is needed.",
+     SEARCH, {}, ("mr_refine", True, True)),
+    ("Run refinement after phaser.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Use the phaser coordinates and refine.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    # "phaser" inside another word is no MR word
+    ("Use the phaser_1 results and refine the model.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    # rejected by a word further back: no history either
+    ("Avoid using the phaser output.", MODEL, None,
+     ("mr_refine", True, True)),
+    ("Run refinement with the phaser coordinates.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    # MR only named: as before, the constraint says "placed"
+    ("After MR is done, refine the model.", SEARCH,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("3. **Primary Goal**: Refine the supplied model.\n"
+     "6. **Special Instructions**: MR should not be run.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Phaser was used to place the model. Refine and validate it.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the model. Phaser gave a TFZ of 12.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Do the refinement and skip phaser.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("Use the files in the phaser_1 folder and refine the model.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("Skip phaser and refine the model.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    # polder in a constraint or as the stop program: placed, as before
+    ("Solve by molecular replacement with Phaser, then calculate an omit "
+     "map and stop.", SEARCH,
+     {"stop_conditions": {"after_program": "phenix.polder"}},
+     ("refine_placed_polder", False, False)),
+    ("Run phaser, then make an omit map.", SEARCH,
+     {"constraints": ["Refine the model", "Calculate a polder map"]},
+     ("refine_placed", False, False)),
+    # MR is not needed, or a folder is named after it
+    ("There is no need to run phaser. Refine the model.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("MR is not needed. Refine the model.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("Refine the model. MR is unnecessary.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the model in the phaser_1 folder.", MODEL,
+     {"constraints": ["Refine the model"]}, ("refine_placed", False, False)),
+    ("Improve this model by refinement and rebuilding.", MODEL, RULES,
+     ("refine_rebuild_placed", False, True)),
+    ("Skip MR; the model is placed. Refine and validate.", MODEL, RULES,
+     ("refine_placed", False, False)),
+    # polder always means a placed model, as before
+    ("Calculate polder maps for the MR solution.", MODEL, RULES,
+     ("refine_placed_polder", False, False)),
+    ("Run phaser, then calculate polder maps.", MODEL, RULES,
+     ("refine_placed_polder", False, False)),
+  ))
+
+
+def test_mr_named_as_history_is_no_request():
+  """A text that says where the model came from ("the MR solution",
+  "came from Phaser", "already placed") asks for no MR: the model is
+  placed, whatever MR word the text has."""
+  refine = {"constraints": ["Refine and validate the model"]}
+  history = (
+    ("Rebuild the phaser solution.", MODEL, RULES,
+     ("refine_rebuild_placed", False, True)),
+    ("Refine the MR solution.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Refine the MR solution.", MODEL, None,
+     ("refine_placed", False, False)),
+    ("This model came from Phaser. Refine it and validate.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Refine the molecular replacement solution and rebuild it.", MODEL,
+     None, ("refine_rebuild_placed", False, True)),
+    ("The model is already placed by MR. Refine it.", MODEL, None,
+     ("refine_placed", False, False)),
+    ("Phaser has placed the model. Refine it.", MODEL, None,
+     ("refine_placed", False, False)),
+    # (these, with a constraint of the language model, gave MR while
+    # the rule read fewer words of history)
+    ("MR has already been done. Refine the model.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Phaser was run yesterday. Refine the output model.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("The structure was solved by molecular replacement. Refine it.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("Refine the phaser output.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Post-MR refinement of the model.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Use the model placed by phaser and refine it.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Run refinement with the model placed by phaser.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("I want you to refine the phaser solution.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("I want to refine the model from phaser.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Refine the model obtained with Phaser. Do not rebuild.", MODEL, None,
+     ("refine_placed", False, False)),
+    ("Use the Phaser solution from the previous MR run. Refine it and do "
+     "not rebuild.", MODEL, refine, ("refine_placed", False, False)),
+    ("Refine the model produced by Phaser.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Run refinement using the model placed by phenix.phaser.", MODEL,
+     refine, ("refine_placed", False, False)),
+    ("Refine the MR solution; it is unnecessary to run Phaser again.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("Refine the model. Use the Phaser MR solution.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Refine the phaser-placed model.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("Refine the **MR solution**.", MODEL, refine,
+     ("refine_placed", False, False)),
+    ("3. **Primary Goal**: Refine the supplied model.\n"
+     "6. **Special Instructions**: We have already run Phaser.", MODEL,
+     refine, ("refine_placed", False, False)),
+    # Markdown emphasis around the words
+    ("3. **Primary Goal**: Refine the **MR solution**.\n"
+     "6. **Special Instructions**: Do not rebuild.", MODEL, None,
+     ("refine_placed", False, False)),
+    # a verb that asks for something else, with MR as a point in time
+    ("Refine the MR solution. Use the same settings as before MR. Do not "
+     "rebuild.", MODEL, None, ("refine_placed", False, False)),
+    # a rejected verb asks for nothing: the history stands
+    ("Refine the MR solution. Do not use a different model for MR.", MODEL,
+     refine, ("refine_placed", False, False)),
+    # the clause before says nothing of this one
+    ("Refine the MR solution. Use the same test set. MR gave a TFZ of "
+     "12.", MODEL, refine, ("refine_placed", False, False)),
+    ("Stop if R-free rises. Phaser has placed the model; refine it.",
+     MODEL, refine, ("refine_placed", False, False)),
+    # a denying word on the line before denies nothing here
+    ("Do not add waters\nRefine the MR solution", MODEL, refine,
+     ("refine_placed", False, False)),
+  )
+  _check(history)
+  # and without the constraint that says "refine", which alone gave
+  # these the plan for a placed model before
+  _check(tuple((advice, files, None, expected)
+               for advice, files, directives, expected in history
+               if directives is refine))
+  # no history: the words are denied, or the solution is still wanted
+  for text in ("this is not an mr solution.", "there is no mr solution yet.",
+               "without an mr solution", "the model is not already placed",
+               "the model has not been placed", "it isn't a phaser solution",
+               "find the mr solution", "we need a new phaser solution",
+               "the expected result is an mr solution with good tfz",
+               "once phaser has placed the model",
+               "once the search model has been placed by phaser",
+               "once the model has been placed, refine it",
+               "the ligand is already placed", "mr is not needed",
+               "success: mr solution found", "the mr solution is wrong"):
+    assert plan_generator._says_model_is_placed(text) is False, text
+  for text in ("refine the mr solution", "the model came from phaser",
+               "fit atp into the voyager mr solution",
+               "use the phaser solution", "rebuild my mr solution",
+               "it was placed by molecular replacement",
+               "the model is already placed", "phaser placed the model"):
+    assert plan_generator._says_model_is_placed(text) is True, text
+  _check((
+    ("This is not an MR solution. Solve by MR with phaser.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Find the MR solution with phaser, then refine.", SEARCH,
+     {"constraints": ["Refine after MR"]}, ("mr_refine", True, True)),
+    # MR asked for in plain words wins over the words of history
+    ("Primary Goal: Solve structure by MR\nStop Condition: Stop after "
+     "molecular replacement (i.e., once Phaser returns an MR solution).",
+     SEARCH, {"constraints": ["Stop after MR"]}, ("mr_refine", True, True)),
+    ("Just run phaser to test the MR solution.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Run phaser again; the model is already placed in the wrong cell.",
+     SEARCH, None, ("mr_refine", True, True)),
+    # (the dot of a program name and a wrapped line end no clause; the
+    # verb may be far from the MR word)
+    ("The model is already placed in the wrong cell. Run phenix.phaser "
+     "again.", SEARCH, None, ("mr_refine", True, True)),
+    ("3. **Primary Goal**: Solve by\nMR and refine the MR solution.",
+     SEARCH, None, ("mr_refine", True, True)),
+    ("3. **Primary Goal**: Solve the structure using the supplied search "
+     "model by molecular replacement.\n7. **Stop Condition**: Refine the "
+     "MR solution.", SEARCH, None, ("mr_refine", True, True)),
+    ("The model is already placed in the wrong cell. Solve the structure "
+     "using the supplied AlphaFold search model with all chains included "
+     "and a fixed composition by molecular replacement.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("3. **Primary Goal**: Solve using the search model\nby molecular "
+     "replacement. Refine the MR solution.", SEARCH, None,
+     ("mr_refine", True, True)),
+    # (not asked for: the solution is used, MR is rejected)
+    ("Use the phaser solution and refine it.", MODEL, None,
+     ("refine_placed", False, False)),
+    ("Use the model from phaser. Do not run MR again.", MODEL, None,
+     ("refine_placed", False, False)),
+  ))
+
+
+def test_a_rejected_rebuild_takes_the_rebuild_stage_out():
+  """Where every rebuild word of the advice or of a constraint is
+  rejected, or the rebuild program is skipped, the plan has no
+  rebuild stage, whichever plan it is.  A rebuild that is asked for
+  anywhere keeps it."""
+  skip = {"workflow_preferences": {"skip_programs": ["phenix.autobuild"]}}
+  _check((
+    ("Solve the structure. Do not rebuild.", ["seq.fa", "data.mtz"],
+     RULES, ("predict_refine", False, False)),
+    ("Solve the structure.", ["seq.fa", "data.mtz"], skip,
+     ("predict_refine", False, False)),
+    ("Solve the structure.", ["seq.fa", "data.mtz"],
+     {"constraints": ["Do not run autobuild"]},
+     ("predict_refine", False, False)),
+    ("Solve by MR with phaser.", SEARCH, skip, ("mr_refine", True, False)),
+    # allowed under a condition, or a statement of what was done: kept
+    ("Solve the structure. Do not rebuild unless R-free stays above "
+     "0.35.", ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve by MR. No model building was done before.", SEARCH, None,
+     ("mr_refine", True, True)),
+    ("Solve the structure. No rebuilding has ever been done.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild now, only after initial "
+     "refinement.", ["seq.fa", "data.mtz"], None,
+     ("predict_refine", False, True)),
+    ("Solve the structure. If R-free is below 0.25, do not rebuild.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild\nunless R-free stays high.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("3. **Primary Goal**: Solve the structure.\n6. **Special "
+     "Instructions**: Do not rebuild\n   **unless** R-free stays above "
+     "0.35.", ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild. Stop if R-free rises.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    # a file name with a rebuild word in a constraint rejects nothing
+    ("Solve the structure.", ["seq.fa", "data.mtz"],
+     {"constraints": ["Write the result to autobuild_001.pdb"]},
+     ("predict_refine", False, True)),
+    # asked for: kept
+    ("Solve the structure.", ["seq.fa", "data.mtz"], RULES,
+     ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild by hand; run autobuild.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild.", ["seq.fa", "data.mtz"],
+     {"constraints": ["Rebuild the model with autobuild"]},
+     ("predict_refine", False, True)),
+  ))
+  # the other stages are as they were, in their order
+  with_stage = plan_generator.generate_plan(
+    user_advice = "Solve by MR with phaser.", available_files = SEARCH,
+    directives = None, cycle_number = 0)
+  without = plan_generator.generate_plan(
+    user_advice = "Solve by MR with phaser. Do not rebuild.",
+    available_files = SEARCH, directives = None, cycle_number = 0)
+  assert [s.id for s in without.stages] == [
+    s.id for s in with_stage.stages if s.id != "model_rebuilding"]
+
+
+def test_mr_words_take_time_in_proportion_to_the_text():
+  """Twice the text takes about twice the time: every MR word is read
+  by a clause of bounded length, and a long run of spaces is passed
+  once.  (Measured as processor time; a long single line of MR words
+  is the slowest input.)"""
+  import time
+  def seconds(repeats):
+    text = "solve by mr " * repeats + " " * (6 * repeats)
+    best = None
+    for _ in range(3):
+      start = time.process_time()
+      plan_generator._mr_words_read(plan_generator._as_read(text))
+      plan_generator._rejects_rebuild(text)
+      taken = time.process_time() - start
+      best = taken if best is None else min(best, taken)
+    return best
+  once, twice = seconds(2000), seconds(4000)
+  assert twice < 3 * once + 0.05, (
+    "2000 times: %.3f s, 4000 times: %.3f s" % (once, twice))
+
+
 _TESTS = [
   test_the_real_classifier_is_the_one_that_is_read,
   test_a_plan_generator_imported_before_reads_the_real_rule,
@@ -583,6 +1056,11 @@ _TESTS = [
   test_a_rebuild_asked_for_with_more_is_asked_for,
   test_plan_of_the_live_runs,
   test_plan_of_the_live_runs_read_without_a_model,
+  test_a_request_for_mr_keeps_mr,
+  test_without_a_request_for_mr_the_plan_is_as_before,
+  test_mr_named_as_history_is_no_request,
+  test_a_rejected_rebuild_takes_the_rebuild_stage_out,
+  test_mr_words_take_time_in_proportion_to_the_text,
 ]
 
 
