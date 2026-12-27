@@ -806,6 +806,108 @@ zinc_edits = '''pdb_interpretation.geometry_restraints.edits {
   }
 }'''
 
+# EVB A 202 of PDB entry 6gd6 (sulfonato-calix[8]arene, 96 non-H atoms)
+evb_pdb = '''\
+CRYST1   82.003   82.003   82.535  90.00  90.00 120.00 P 1
+HETATM 1004  C11 EVB A 202      12.013 -26.691  22.100  1.00 12.34           C
+HETATM 1005  C12 EVB A 202      13.041 -26.834  21.144  1.00 11.50           C
+HETATM 1006  C13 EVB A 202      12.727 -27.384  19.884  1.00 11.29           C
+HETATM 1007  C14 EVB A 202      14.489 -26.387  21.456  1.00 12.32           C
+HETATM 1008  C15 EVB A 202      10.803 -33.183  19.971  1.00 14.38           C
+HETATM 1009  C17 EVB A 202      10.884 -35.320  18.681  1.00 15.99           C
+HETATM 1010  C18 EVB A 202      11.559 -36.366  18.039  1.00 17.20           C
+HETATM 1011  C19 EVB A 202      12.956 -36.247  17.965  1.00 15.85           C
+HETATM 1012  C20 EVB A 202      13.652 -35.153  18.494  1.00 14.39           C
+HETATM 1013  C21 EVB A 202      12.952 -34.126  19.124  1.00 13.73           C
+HETATM 1014  C22 EVB A 202      14.610 -24.875  21.447  1.00 12.45           C
+HETATM 1015  C23 EVB A 202      14.576 -24.189  20.230  1.00 11.98           C
+HETATM 1016  C1  EVB A 202       8.904 -29.722  18.317  1.00 14.03           C
+HETATM 1017  C2  EVB A 202      10.294 -29.715  18.478  1.00 12.16           C
+HETATM 1018  C3  EVB A 202      10.925 -30.842  19.001  1.00 12.69           C
+HETATM 1019  C4  EVB A 202      10.175 -31.967  19.350  1.00 13.92           C
+HETATM 1020  C5  EVB A 202       8.784 -31.961  19.184  1.00 15.89           C
+HETATM 1021  C6  EVB A 202       8.121 -30.846  18.652  1.00 15.57           C
+HETATM 1022  C7  EVB A 202      11.091 -28.446  18.215  1.00 11.69           C
+HETATM 1023  C8  EVB A 202      11.425 -27.795  19.593  1.00 11.27           C
+HETATM 1024  C9  EVB A 202      10.432 -27.646  20.575  1.00 11.87           C
+HETATM 1025  C10 EVB A 202      10.673 -27.071  21.842  1.00 12.82           C
+HETATM 1026  C16 EVB A 202      11.569 -34.220  19.208  1.00 14.15           C
+HETATM 1027  C24 EVB A 202      14.646 -22.795  20.191  1.00 12.74           C
+HETATM 1028  C25 EVB A 202      14.767 -22.083  21.396  1.00 13.21           C
+HETATM 1029  C26 EVB A 202      14.819 -22.737  22.649  1.00 13.53           C
+HETATM 1030  C27 EVB A 202      14.742 -24.156  22.647  1.00 12.88           C
+HETATM 1031  C28 EVB A 202      14.561 -22.037  18.862  1.00 12.66           C
+HETATM 1032  C29 EVB A 202      15.157 -35.117  18.418  1.00 14.52           C
+HETATM 1033  C30 EVB A 202      15.901 -21.741  18.222  1.00 12.83           C
+HETATM 1034  C31 EVB A 202      16.545 -22.717  17.464  1.00 13.05           C
+HETATM 1035  C32 EVB A 202      17.778 -22.449  16.877  1.00 13.15           C
+HETATM 1036  C33 EVB A 202      18.351 -21.170  17.046  1.00 14.23           C
+HETATM 1037  C34 EVB A 202      17.736 -20.155  17.802  1.00 15.19           C
+HETATM 1038  C35 EVB A 202      16.495 -20.473  18.387  1.00 14.03           C
+HETATM 1039  C36 EVB A 202      15.799 -34.367  17.284  1.00 14.30           C
+HETATM 1040  C37 EVB A 202      16.181 -35.071  16.140  1.00 16.13           C
+HETATM 1041  C38 EVB A 202      16.818 -34.445  15.053  1.00 17.10           C
+HETATM 1042  C39 EVB A 202      17.065 -33.069  15.190  1.00 15.70           C
+HETATM 1043  C40 EVB A 202      16.691 -32.352  16.335  1.00 13.78           C
+HETATM 1044  C41 EVB A 202      16.058 -33.011  17.384  1.00 13.96           C
+HETATM 1045  C42 EVB A 202      18.497 -23.531  16.062  1.00 12.83           C
+HETATM 1046  C43 EVB A 202      16.948 -30.851  16.429  1.00 13.29           C
+HETATM 1047  C44 EVB A 202      19.409 -24.390  16.944  1.00 13.85           C
+HETATM 1048  C45 EVB A 202      18.895 -25.448  17.691  1.00 12.80           C
+HETATM 1049  C46 EVB A 202      19.732 -26.221  18.496  1.00 13.08           C
+HETATM 1050  C47 EVB A 202      21.107 -25.943  18.577  1.00 11.22           C
+HETATM 1051  C48 EVB A 202      21.660 -24.883  17.822  1.00 15.04           C
+HETATM 1052  C49 EVB A 202      20.786 -24.119  17.018  1.00 14.27           C
+HETATM 1053  C50 EVB A 202      18.135 -30.432  17.287  1.00 13.55           C
+HETATM 1054  C51 EVB A 202      19.250 -31.258  17.449  1.00 15.45           C
+HETATM 1055  C52 EVB A 202      20.370 -30.869  18.197  1.00 17.61           C
+HETATM 1056  C53 EVB A 202      20.308 -29.601  18.822  1.00 16.26           C
+HETATM 1057  C54 EVB A 202      19.197 -28.745  18.658  1.00 14.36           C
+HETATM 1058  C55 EVB A 202      18.115 -29.173  17.886  1.00 13.20           C
+HETATM 1059  O1  EVB A 202      17.576 -25.758  17.633  1.00 13.47           O
+HETATM 1060  O2  EVB A 202      15.971 -23.939  17.307  1.00 13.01           O
+HETATM 1061  O3  EVB A 202      14.474 -24.919  19.073  1.00 12.50           O
+HETATM 1062  O4  EVB A 202      13.688 -27.480  18.910  1.00 12.17           O
+HETATM 1063  O5  EVB A 202      12.282 -30.835  19.142  1.00 12.28           O
+HETATM 1064  O6  EVB A 202      13.608 -33.045  19.637  1.00 13.73           O
+HETATM 1065  O7  EVB A 202      15.693 -32.318  18.494  1.00 13.33           O
+HETATM 1066  O8  EVB A 202      17.034 -28.365  17.658  1.00 13.60           O
+HETATM 1067  S64 EVB A 202      23.285 -24.545  17.882  1.00 20.66           S
+HETATM 1068  S65 EVB A 202      18.451 -18.676  18.025  1.00 17.88           S
+HETATM 1069  S66 EVB A 202      14.956 -21.906  24.089  1.00 15.86           S
+HETATM 1070  S67 EVB A 202       9.441 -26.908  22.963  1.00 14.51           S
+HETATM 1071  S68 EVB A 202       6.491 -30.822  18.470  1.00 18.91           S
+HETATM 1072  S69 EVB A 202      10.784 -37.677  17.446  1.00 21.20           S
+HETATM 1073  S70 EVB A 202      17.255 -35.282  13.707  1.00 23.19           S
+HETATM 1074  S71 EVB A 202      21.670 -31.865  18.325  1.00 22.22           S
+HETATM 1075  C72 EVB A 202      19.191 -27.383  19.345  1.00 14.06           C
+HETATM 1076  O9  EVB A 202      23.890 -25.254  19.011  1.00 25.74           O
+HETATM 1077  O10 EVB A 202      23.926 -24.996  16.636  1.00 29.35           O
+HETATM 1078  O11 EVB A 202      23.482 -23.096  17.974  1.00 29.47           O
+HETATM 1079  O12 EVB A 202      19.171 -18.319  16.802  1.00 22.43           O
+HETATM 1080  O13 EVB A 202      17.402 -17.689  18.353  1.00 19.30           O
+HETATM 1081  O14 EVB A 202      19.353 -18.799  19.191  1.00 21.60           O
+HETATM 1082  O15 EVB A 202      16.057 -20.943  23.979  1.00 19.19           O
+HETATM 1083  O16 EVB A 202      13.667 -21.229  24.321  1.00 19.05           O
+HETATM 1084  O17 EVB A 202      15.203 -22.902  25.138  1.00 16.00           O
+HETATM 1085  O18 EVB A 202       9.829 -25.934  23.976  1.00 15.42           O
+HETATM 1086  O19 EVB A 202       9.151 -28.266  23.456  1.00 14.57           O
+HETATM 1087  O20 EVB A 202       8.258 -26.361  22.207  1.00 16.56           O
+HETATM 1088  O21 EVB A 202       5.965 -29.591  19.098  1.00 23.20           O
+HETATM 1089  O22 EVB A 202       5.887 -32.012  19.077  1.00 24.27           O
+HETATM 1090  O23 EVB A 202       6.235 -30.752  17.037  1.00 19.32           O
+HETATM 1091  O24 EVB A 202       9.548 -37.924  18.197  1.00 21.99           O
+HETATM 1092  O25 EVB A 202      11.635 -38.866  17.730  1.00 25.77           O
+HETATM 1093  O26 EVB A 202      10.683 -37.579  16.018  1.00 26.13           O
+HETATM 1094  O27 EVB A 202      17.325 -34.383  12.580  1.00 25.69           O
+HETATM 1095  O28 EVB A 202      16.306 -36.388  13.496  1.00 28.74           O
+HETATM 1096  O29 EVB A 202      18.573 -35.888  13.959  1.00 29.77           O
+HETATM 1097  O30 EVB A 202      22.854 -31.061  18.595  1.00 25.96           O
+HETATM 1098  O31 EVB A 202      21.382 -32.718  19.452  1.00 24.87           O
+HETATM 1099  O32 EVB A 202      21.810 -32.685  17.104  1.00 27.28           O
+END
+'''
+
 # ------------------------------------------------------------------------------
 
 def get_model(pdb_str, cifs=(), edits=None):
@@ -885,6 +987,48 @@ class captured(object):
     self.tmp.close()
 
 # ------------------------------------------------------------------------------
+
+limit_text = 'Max Iterations Exceeded in Determine Bond Orders'
+charge_text = 'Final molecular charge (0) does not match input (-1); could not find ' \
+  'valid bond ordering'
+
+class stand_in(object):
+  '''
+  rdDetermineBonds.DetermineBondOrders replaced inside the block. stop(n, charge)
+  (n: number of the call, from 1): an Exception: raised; true: RuntimeError with
+  RDKit's text at the iteration limit; else the call is passed on with the
+  arguments it was given. limits: the maxIterations of each call, None if not
+  given.
+  '''
+  def __init__(self, stop):
+    self.stop, self.calls, self.limits = stop, 0, []
+  def __enter__(self):
+    from rdkit.Chem import rdDetermineBonds
+    self.module, self.real = rdDetermineBonds, rdDetermineBonds.DetermineBondOrders
+    def replaced(mol, **kw):
+      self.calls += 1
+      self.limits.append(kw.get('maxIterations'))
+      what = self.stop(self.calls, kw.get('charge', 0))
+      if isinstance(what, Exception):
+        raise what
+      if what:
+        raise RuntimeError(limit_text)
+      return self.real(mol, **kw)
+    rdDetermineBonds.DetermineBondOrders = replaced
+    return self
+  def __exit__(self, *args):
+    self.module.DetermineBondOrders = self.real
+
+def evb_model(name):
+  '''
+  The EVB model; None, with the skip message, without restraints for EVB (looked
+  for before the model is processed, which would stop with a Sorry).
+  '''
+  from mmtbx.monomer_library import server
+  if server.server().get_comp_comp_id_direct('EVB') is None:
+    print('Skipping %s: no restraints for EVB' % name)
+    return None
+  return get_model(evb_pdb)
 
 def exercise_carboxylate():
   ''''deloc' C-O and -1 on one O (G39/ACT style): carboxylate, total -1.'''
@@ -1565,6 +1709,194 @@ def exercise_failure():
   assert r.search['calls'] == 12 + 21 and r.search['valid'] == []
   assert c.text == '', repr(c.text)
 
+def exercise_iteration_limit():
+  '''
+  EVB: DetermineBondOrders does not return in the input atom order (stopped
+  after 10 min). With the iteration limit residue_molecule returns: the molecule
+  (total charge -8, eight sulfonates) if one of the atom orders or the restraint
+  file gives it, else a failure that names the limit.
+  '''
+  model = evb_model('exercise_iteration_limit')
+  if model is None:
+    return
+  r = build(model, resseq=202)
+  if r.ok:
+    assert r.total_charge == -8, r.total_charge
+    assert len([a for a in r.mol.GetAtoms() if a.GetAtomicNum() > 1]) == 96
+  else:
+    assert 'reached the iteration limit (%d) for EVB' % \
+      rdkit_utils.bond_order_max_iterations in r.reason, r.reason
+
+def exercise_iteration_limit_reached():
+  '''
+  EVB with RDKit at the limit 1, so that every call reaches it: failure with a
+  reason that names the limit. With formal charges in the restraint file (GeoStd):
+  the formal total in all 12 atom orders; the totals -10..+10 are not searched and
+  the file's charges are not called inconsistent. Without: all 21 totals.
+  residue_rigid_components then gives approximate components with that reason.
+  Fails if RDKit words its error at the limit differently. Nothing to assert if
+  the molecule comes from the restraint file, without a call.
+  '''
+  model = evb_model('exercise_iteration_limit_reached')
+  if model is None:
+    return
+  reason = 'DetermineBondOrders reached the iteration limit (1) for EVB at '
+  saved = rdkit_utils.bond_order_max_iterations
+  rdkit_utils.bond_order_max_iterations = 1
+  try:
+    r = build(model, resseq=202)
+    rg = [rg for rg in model.get_hierarchy().residue_groups()
+      if rg.resseq_as_int() == 202][0]
+    rc = rdkit_utils.residue_rigid_components(model, rg)
+  finally:
+    rdkit_utils.bond_order_max_iterations = saved
+  if r.ok and r.total_charge_source == 'restraint file' and r.search['calls'] == 0:
+    return
+  assert not r.ok and r.mol is None and r.fragment_mol is None
+  assert r.total_charge is None, r.total_charge
+  if r.search['calls'] == 12:
+    reason += 'the formal total -8 in all 12 atom orders'
+  else:
+    reason += 'all 21 total charges -10..+10 (no formal charges): the total ' \
+      'charge is not decided'
+    assert r.search['calls'] == 21 and len(r.search['at_limit']) == 21, r.search
+  assert r.reason == reason, r.reason
+  assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
+  assert r.search['valid'] == [], r.search
+  assert rc.approximate == 'approximate: ' + reason, rc.approximate
+  assert len(rc.components) > 0
+  assert sum([c.size() for c in rc.components]) > 0
+
+def exercise_limit_mixed_orders():
+  '''
+  A call that stops at the iteration limit decides nothing. ZAC at its formal
+  total: eleven atom orders stop at the limit, one fails with another error. No
+  molecule, the totals are not searched, the reason counts the orders.
+  '''
+  model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
+  with stand_in(lambda n, q: ValueError(charge_text) if n == 2 else n <= 12) as s:
+    r = build(model)
+  assert not r.ok and r.mol is None and r.fragment_mol is None
+  assert r.total_charge is None and s.calls == 12 and r.search['calls'] == 12, r.search
+  assert r.reason == 'DetermineBondOrders reached the iteration limit (%d) for ZAC ' \
+    'at the formal total -1 in 11 of 12 atom orders; in the other 1: %s' % (
+    rdkit_utils.bond_order_max_iterations, charge_text), r.reason
+  assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
+
+def exercise_formal_failure_text():
+  '''
+  The note on a formal total that no atom order builds (none at the limit) says
+  "also in the canonical and 10 random atom orders" only if they failed as the
+  input order did (exercise_formal_total); else it counts the causes.
+  '''
+  model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
+  with stand_in(lambda n, q: ValueError(charge_text) if n == 1 else
+      ValueError('another cause') if n <= 12 else None):
+    r = build(model)
+  assert r.ok and (r.total_charge, r.total_charge_source) == (-1, 'search'), r.reason
+  assert r.charge_notes[0] == 'restraint file formal charges inconsistent, total ' \
+    'searched: DetermineBondOrders fails for ZAC with the formal total -1: %s (in ' \
+    'the input atom order; all 12 orders: 11: another cause; 1: %s)' % (charge_text,
+    charge_text), r.charge_notes
+  assert r.search['calls'] == 12 + 21 and r.search['at_limit'] == [], r.search
+
+def exercise_limit_second_pass():
+  '''
+  ZSO with 'coval' bonds (the file's molecule is not taken): no order gives the
+  formal total -3, none stops; without the charge on C3, at -2, eleven stop and
+  one fails otherwise. No molecule, no search, both totals in the reason.
+  '''
+  coval = zso_cif.replace(' single ', ' coval  ')
+  assert coval != zso_cif
+  model = get_model(pdb_from_cif('ZSO', coval), cifs=(('ZSO', coval),))
+  with stand_in(lambda n, q: ValueError(charge_text) if n <= 12 or n == 14
+      else n <= 24) as s:
+    r = build(model)
+  assert not r.ok and r.mol is None and s.calls == 24 and r.search['calls'] == 24
+  assert r.reason == 'DetermineBondOrders reached the iteration limit (%d) for ZSO ' \
+    'at the total -2 (the formal total -3 without the charge on a carbon with four ' \
+    'bonds) in 11 of 12 atom orders; in the other 1: %s' % (
+    rdkit_utils.bond_order_max_iterations, charge_text), r.reason
+  assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
+
+def exercise_limit_before_carbon_charge():
+  '''
+  The pass without the charge on a carbon with four bonds runs only if no order
+  of the formal total stopped at the limit. ZSO (exercise_carbon_charge: -2 from
+  that pass): one order stops at -3, the others fail otherwise. No molecule, the
+  reason names the limit, the charge on C3 is not ignored, 12 calls. The same
+  with 'coval' bonds and all twelve stopped.
+  '''
+  head = 'DetermineBondOrders reached the iteration limit (%d) for ZSO at the ' \
+    'formal total -3 in ' % rdkit_utils.bond_order_max_iterations
+  model = get_model(pdb_from_cif('ZSO', zso_cif), cifs=(('ZSO', zso_cif),))
+  with stand_in(lambda n, q: n == 1) as s:
+    r = build(model)
+  assert not r.ok and r.mol is None and r.fragment_mol is None, r.charge_notes
+  assert r.total_charge is None and r.charge_certain is None
+  assert r.reason.startswith(head + '1 of 12 atom orders; in the other 11: '), r.reason
+  assert not [n for n in r.charge_notes if 'ignored' in n or 'inconsistent' in n], \
+    r.charge_notes
+  assert s.calls == 12 and r.search['calls'] == 12, r.search
+  coval = zso_cif.replace(' single ', ' coval  ')
+  model = get_model(pdb_from_cif('ZSO', coval), cifs=(('ZSO', coval),))
+  with stand_in(lambda n, q: True) as s:
+    r = build(model)
+  assert not r.ok and r.mol is None and s.calls == 12 and r.search['calls'] == 12
+  assert r.reason == head + 'all 12 atom orders', r.reason
+
+def exercise_limit_search():
+  '''
+  The search of the totals: a total that stops at the limit is not decided
+  (search['at_limit']), so no total is taken and nothing is called ambiguous.
+  ZNM with 'coval' bonds (-2 and 0 valid): 0 stops, -2 is not taken. ZGU (+1
+  valid): every other total stops, +1 is not taken; all 21 stop.
+  '''
+  head = 'DetermineBondOrders reached the iteration limit (%d) for ' % \
+    rdkit_utils.bond_order_max_iterations
+  coval = znm_cif.replace(' double ', ' coval  ').replace(' single ', ' coval  ')
+  model = get_model(pdb_from_cif('ZNM', coval), cifs=(('ZNM', coval),))
+  with stand_in(lambda n, q: q == 0):
+    r = build(model)
+  assert not r.ok and r.mol is None and r.total_charge is None, r.total_charge
+  assert r.search['valid'] == [-2] and r.search['at_limit'] == [0], r.search
+  assert r.reason == head + 'ZNM at the total charge +0 (no formal charges): the ' \
+    'total charge is not decided; valid: -2', r.reason
+  model = get_model(pdb_from_cif('ZGU', zgu_cif), cifs=(('ZGU', zgu_cif),))
+  with stand_in(lambda n, q: q != 1):
+    r = build(model)
+  assert not r.ok and r.mol is None and r.total_charge is None, r.total_charge
+  assert r.search['valid'] == [1] and len(r.search['at_limit']) == 20, r.search
+  assert r.reason == head + 'ZGU at 20 of the 21 total charges -10..+10 (no formal ' \
+    'charges): the total charge is not decided; valid: +1', r.reason
+  with stand_in(lambda n, q: True) as s:
+    r = build(model)
+  assert not r.ok and r.mol is None and s.calls == 21
+  assert r.search['valid'] == [] and r.search['at_limit'] == list(range(-10, 11))
+  assert r.reason == head + 'ZGU at all 21 total charges -10..+10 (no formal ' \
+    'charges): the total charge is not decided', r.reason
+  # without a stop: at_limit is empty and the total is taken
+  r = build(model)
+  assert r.ok and r.total_charge == 1 and r.search['at_limit'] == [], r.search
+
+def exercise_type_error_keeps_limit():
+  '''
+  Every DetermineBondOrders call is given the limit. An error that is not the
+  limit's (here a TypeError) is a failed atom order: the next order is tried.
+  ZAC: built in the canonical order, noted.
+  '''
+  limit = rdkit_utils.bond_order_max_iterations
+  model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
+  with stand_in(lambda n, q: TypeError('transient') if n == 1 else None) as s:
+    r = build(model)
+    assert r.ok and r.total_charge == -1, r.reason
+    assert r.search['order'] == 'canonical' and r.search['calls'] == 2, r.search
+    assert r.charge_notes == ['DetermineBondOrders succeeded in the canonical atom '
+      'order'], r.charge_notes
+    assert s.limits == [limit, limit], s.limits
+    r = build(model)
+    assert r.ok and r.search['order'] == 'input' and s.limits == [limit] * 3, s.limits
+
 def exercise_rigid_components():
   '''
   residue_rigid_components: fragments from the builder's fragment_mol (ZTP: the
@@ -1634,6 +1966,14 @@ def run():
   exercise_metal_fragments()
   exercise_split_neighbour()
   exercise_failure()
+  exercise_iteration_limit()
+  exercise_iteration_limit_reached()
+  exercise_limit_mixed_orders()
+  exercise_formal_failure_text()
+  exercise_limit_second_pass()
+  exercise_limit_before_carbon_charge()
+  exercise_limit_search()
+  exercise_type_error_keeps_limit()
   exercise_rigid_components()
   print('OK')
 
