@@ -22,6 +22,7 @@ from tests.tst_utils import (
     assert_is_instance, run_tests_with_fail_fast
 )
 
+from agent import directive_validator
 from agent.directive_validator import (
     validate_directives,
     check_program_available,
@@ -349,6 +350,98 @@ def test_yaml_has_strategy_flags():
             # Just check structure is valid
             assert_is_instance(config, dict)
             break  # Only need to check one
+
+
+def test_program_list_is_read_once_from_the_registry():
+    """The program list comes from ProgramRegistry and is kept: a second
+    call gives the same object, and programs.yaml is not read directly
+    (the fall-back).  Both ways of reading give the same list."""
+    saved = (directive_validator._cached_programs,
+             directive_validator._load_programs_from_yaml_directly)
+    direct_readings = []
+    def direct():
+        direct_readings.append(1)
+        return saved[1]()
+    directive_validator._cached_programs = None
+    directive_validator._load_programs_from_yaml_directly = direct
+    try:
+        first = _load_available_programs()
+        second = _load_available_programs()
+    finally:
+        (directive_validator._cached_programs,
+         directive_validator._load_programs_from_yaml_directly) = saved
+    assert direct_readings == [], \
+        "programs.yaml read directly %d times" % len(direct_readings)
+    assert first is second, "the program list was built twice"
+    assert first == saved[1](), "the registry and the file disagree"
+    assert first["phenix.refine"]["strategy_flags"], first["phenix.refine"]
+
+
+def test_no_program_list_is_kept_when_programs_yaml_is_missing():
+    """With programs.yaml missing the registry has no program and does
+    not say so.  The validator then goes on to its fallbacks, as before
+    the list was kept: the file read directly, or else the built-in
+    list.  It keeps neither, so once the registry has programs again
+    the next call takes them, with nothing to clear."""
+    # the registry class that the validator takes
+    try:
+        from libtbx.langchain.agent.program_registry import ProgramRegistry
+    except ImportError:
+        from agent.program_registry import ProgramRegistry
+    saved = (directive_validator._cached_programs,
+             directive_validator._load_programs_from_yaml_directly,
+             ProgramRegistry.get_all_programs)
+    def no_file():
+        raise FileNotFoundError("Could not find programs.yaml")
+    kept = []
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            directive_validator._cached_programs = None
+            ProgramRegistry.get_all_programs = lambda self: []
+            # no file anywhere: the built-in list
+            directive_validator._load_programs_from_yaml_directly = no_file
+            missing = _load_available_programs()
+            kept.append(directive_validator._cached_programs)
+            result = validate_directives(
+                "Stop after refinement.",
+                {"stop_conditions": {"after_program": "phenix.refine"}})
+            kept.append(directive_validator._cached_programs)
+            # the file read directly
+            directive_validator._load_programs_from_yaml_directly = saved[1]
+            direct = _load_available_programs()
+            kept.append(directive_validator._cached_programs)
+            # the registry has programs again
+            ProgramRegistry.get_all_programs = saved[2]
+            back = _load_available_programs()
+            kept.append(directive_validator._cached_programs)
+    finally:
+        (directive_validator._cached_programs,
+         directive_validator._load_programs_from_yaml_directly,
+         ProgramRegistry.get_all_programs) = saved
+    assert_equal(missing, directive_validator._get_fallback_programs())
+    assert_in("phenix.refine", missing)
+    not_recognized = [text for text in result.issues + result.warnings
+                      if "not recognized" in str(text)]
+    assert_equal(not_recognized, [])
+    assert_equal(direct, saved[1]())
+    assert kept[:3] == [None, None, None], \
+        "a list was kept without the registry: %r" % (kept[:3],)
+    assert back is kept[3], "the registry's list was not kept"
+    assert_equal(back, direct)
+    assert len(back) > len(missing), (len(back), len(missing))
+
+
+def test_supported_parameters_are_a_copy():
+    """A caller that changes the list it was given does not change the
+    next answer (the program list is kept from call to call)."""
+    first = get_supported_parameters("phenix.refine")
+    assert first, first
+    first.append("tst_not_a_parameter")
+    assert "tst_not_a_parameter" not in \
+        get_supported_parameters("phenix.refine")
+    assert get_supported_parameters("phenix.no_such_program") == []
 
 
 # =============================================================================
