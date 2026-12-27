@@ -220,8 +220,9 @@ def test_full_occupancy():
   counts for rule 2(c) where its occupancy covers the residue's altlocs
   together: an acetate in A and B at 0.4, whose OXT in A only altloc
   completion shares, stays out of C after completion, as does an HXT in C
-  on that OXT, bonded to it or not; one whose C without an altloc is at
-  0.78, its O in A and B at 0.4, is in C."""
+  on that OXT, bonded to it or not, and the H1 in C of an acetate all in A
+  and B at 0.4; one whose C without an altloc is at 0.78, its O in A and B
+  at 0.4, is in C."""
   h = hierarchy([atom(1, " N", " ", "SER", 1, 0.0),
                  atom(2, " CA", " ", "SER", 1, 1.5),
                  atom(3, " CB", "A", "SER", 1, 3.0, 0.33),
@@ -423,6 +424,16 @@ def test_full_occupancy():
     assert [n for n in got["C"] if n[0] == 2] == [], got["C"]
     assert [n for n in got["A"] if n[0] == 2] == [
       (2, "C", "A"), (2, "O", "A"), (2, "OXT", "")], got["A"]
+  h = hierarchy(ser + [
+    atom(6, " C", "A", "ACT", 2, 20.0, 0.4, record="HETATM"),
+    atom(7, " O", "A", "ACT", 2, 21.2, 0.4, record="HETATM"),
+    atom(8, " C", "B", "ACT", 2, 20.1, 0.4, record="HETATM"),
+    atom(9, " O", "B", "ACT", 2, 21.3, 0.4, record="HETATM"),
+    atom(10, " H1", "C", "ACT", 2, 19.0, 0.2, record="HETATM")])
+  heavy = [((2, "C", "A"), (2, "O", "A")), ((2, "C", "B"), (2, "O", "B"))]
+  for bonds in (heavy + [((2, "C", "A"), (2, "H1", "C"))], heavy):
+    got = selections(h, bond_table(h, bonds))
+    assert [n for n in got["C"] if n[0] == 2] == [], got["C"]
   h = hierarchy(ser + [
     atom(6, " C", " ", "ACT", 2, 20.0, 0.78, record="HETATM"),
     atom(7, " O", "A", "ACT", 2, 21.2, 0.4, record="HETATM"),
