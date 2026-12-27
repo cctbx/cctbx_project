@@ -6,7 +6,7 @@ from itertools import count
 import iotbx.cif.model
 from libtbx.test_utils import approx_equal
 from libtbx import group_args
-from libtbx.utils import null_out, Sorry
+from libtbx.utils import null_out
 from mmtbx.validation import rama_z
 from mmtbx.validation.ramalyze import ramalyze
 from mmtbx.validation.rotalyze import rotalyze
@@ -43,6 +43,7 @@ class geometry(object):
     self.cached_result = None
     self.cached_clash = None
     self.clash_failure = None # why there is no clashscore, once it failed
+    self.clash_not_placed = False # reduce2 could not place the H
     self.cached_rama = None
     self.cached_rota = None
     self._parallel = {}
@@ -193,47 +194,67 @@ class geometry(object):
       cbetadev = result #XXX Bulky object -- REMOVE!
       )
 
-  def clash(self):
-    if("clash" in self._parallel): return self._parallel["clash"]
-    if self.clash_failure is not None:
+  def clash(self, probe_unformatted=False):
+    """
+    Clashscore and its result object. With mmtbx.hydrogens.use_old_reduce():
+    old reduce and old probe (clashscore). Otherwise reduce2 and probe2
+    (clashscore2.clashscore2_of_model()) on a copy: the model's own H if it
+    has any (also those left out of the statistics), else H placed by
+    reduce2; score and clashes are None when reduce2 cannot place them
+    (tried once). Any other error passes, also one of probe2.
+    When old reduce does not finish (reduce_failure): score and clashes None
+    and a message with the reason, also tried once.
+    probe_unformatted=True: probe2 also makes the text of the Probe file
+    (clashes.probe_clashscore_manager.probe_unformatted), which old probe
+    always makes unless fast_clash. Asked for after the score, also after
+    compute_in_parallel(), the text is added to the result that is there:
+    no second H placement (clashscore2.add_probe_unformatted()).
+    """
+    from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
+    # a result made in this call has its text, or none can be made
+    already_scored = (self.cached_clash is not None or
+                      "clash" in self._parallel)
+    new_pair = not hydrogens.use_old_reduce()
+    if new_pair:
+      from mmtbx.validation import clashscore2
+    def with_text(clash):
+      if (already_scored and new_pair and probe_unformatted and
+          isinstance(clash.clashes, clashscore2.clashscore2)):
+        clash.clashes.add_probe_unformatted()
+      return clash
+    if("clash" in self._parallel): return with_text(self._parallel["clash"])
+    if new_pair:
+      if getattr(self, "clash_not_placed", False): # absent: an old pickle
+        return group_args(score = None, clashes = None)
+      if self.cached_clash is None:
+        pdb_hierarchy = self.pdb_hierarchy
+        if self.hierarchy_with_h is not None:
+          pdb_hierarchy = self.hierarchy_with_h # the model's own H
+        try:
+          self.cached_clash = clashscore2.clashscore2_of_model(
+            model             = self.model,
+            pdb_hierarchy     = pdb_hierarchy,
+            fast              = self.fast_clash,
+            condensed_probe   = self.condensed_probe,
+            probe_unformatted = probe_unformatted and not self.fast_clash)
+        except clashscore2.hydrogen_placement_error:
+          # reduce2 cannot process this model (it makes its own restraints,
+          # with its own linking rules): no clashscore, rather than stop the
+          # program that asked for statistics
+          self.clash_not_placed = True
+          return group_args(score = None, clashes = None)
+    elif getattr(self, "clash_failure", None) is not None: # absent: old pickle
       # it failed once: the same model fails again, and a failure of reduce
       # takes its whole time limit
       return group_args(score = None, clashes = None,
         message = self.clash_failure)
-    from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
-    keep_hydrogens = self.use_hydrogens
-    pdb_hierarchy = self.pdb_hierarchy
-    if not hydrogens.use_old_reduce() and self.cached_clash is None:
-      # reduce2 regime: clashscore() itself must not add H (it would use
-      # reduce1). With H present (or removed by the constructor) -> score on
-      # the model's H; with no H -> score on a temporary copy with H added by
-      # reduce2 (the model is not changed).
-      elements = pdb_hierarchy.atoms().extract_element()
-      has_h = (elements.count('H') + elements.count(' H') +
-               elements.count('D') + elements.count(' D')) > 0
-      if self.hierarchy_with_h is not None:
-        pdb_hierarchy = self.hierarchy_with_h # the model's own H
-      elif not has_h:
-        try:
-          pdb_hierarchy = hydrogens.hierarchy_with_hydrogens(
-            pdb_hierarchy      = pdb_hierarchy,
-            crystal_symmetry   = self.model.crystal_symmetry(),
-            restraint_objects  = self.model.get_restraint_objects(),
-            monomer_parameters = self.model.get_monomer_parameters(),
-            nuclear            = self.model.is_neutron())
-        except Sorry:
-          # reduce2 cannot process this model (it makes its own restraints,
-          # with its own linking rules): no clashscore, rather than stop the
-          # program that asked for statistics
-          return group_args(score = None, clashes = None)
-      keep_hydrogens = True  # clashscore() will not invoke reduce
     if self.cached_clash is None:
       try:
         self.cached_clash = clashscore(
-          pdb_hierarchy   = pdb_hierarchy,
+          pdb_hierarchy   = self.pdb_hierarchy,
           fast            = self.fast_clash,
           condensed_probe = self.condensed_probe,
-          keep_hydrogens  = keep_hydrogens,
+          keep_hydrogens  = self.use_hydrogens,
           nuclear         = self.model.is_neutron())
       except reduce_failure as e:
         # reduce did not finish (for example it ran out of its time, which
@@ -243,11 +264,11 @@ class geometry(object):
         self.clash_failure = "reduce failed: %s" % str(e).splitlines()[0]
         return group_args(score = None, clashes = None,
           message = self.clash_failure)
-    return group_args(
+    return with_text(group_args(
       score   = self.cached_clash.get_clashscore(),
       clashes = self.cached_clash #XXX Bulky object -- REMOVE! - Not kidding,
           # it contains 1 probe output, which can be GigaBytes!
-      )
+      ))
 
   def cablam(self):
     if("cablam" in self._parallel): return self._parallel["cablam"]
@@ -301,6 +322,15 @@ class geometry(object):
                      "ramachandran", "rotamer"]
 
   def _compute_part(self, name):
+    if name == "clash":
+      from mmtbx import hydrogens
+      if not hydrogens.use_old_reduce():
+        # easy_mp would make None of an error: it goes to the parent
+        from libtbx.scheduling import result
+        try:
+          return self.clash()
+        except Exception as e:
+          return result.error(e)
     return getattr(self, name)()
 
   def compute_in_parallel(self, nproc):
@@ -311,6 +341,9 @@ class geometry(object):
     numbers are those of the calculation in one process; for a large model
     the time is that of the longest part (clashscore) instead of their sum.
     Nothing is done if nproc is None or 1, or if results are already there.
+    With reduce2 and probe2 (mmtbx.hydrogens.use_old_reduce() False) an
+    error of the clashscore is raised here, and no result is kept; a Sorry
+    comes back as a Sorry with its message.
     """
     if(nproc is None or nproc is Auto or nproc <= 1): return
     if(len(self._parallel) > 0 or self.cached_result is not None): return
@@ -321,7 +354,11 @@ class geometry(object):
       fixed_func = self._compute_part,
       args       = names,
       chunksize  = 1)
-    self._parallel = dict(zip(names, results))
+    parts = dict(zip(names, results))
+    from libtbx.scheduling import result
+    if isinstance(parts.get("clash"), result.failure):
+      parts["clash"]() # raises
+    self._parallel = parts
 
   def computed_in_parallel(self):
     """

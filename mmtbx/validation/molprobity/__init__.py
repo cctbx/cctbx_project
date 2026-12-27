@@ -248,10 +248,13 @@ class molprobity(slots_getstate_setstate):
 
     self.model_statistics_geometry = self.model.geometry_statistics(
       use_hydrogens=keep_hydrogens, condensed_probe=False, fast_clash=False)
+    if save_probe_unformatted_file is not None:
+      # the text of the Probe file: probe2 makes it only on request
+      self.model_statistics_geometry.clash(probe_unformatted=True)
     self.model_statistics_geometry_result = \
       self.model_statistics_geometry.result()
-    # Under reduce2 a model (or its H-free copy) without H gets its clashscore
-    # from a temporary copy with H added: see mmtbx.model.statistics clash().
+    # Under reduce2 the clashscore is that of a copy, with H added if it has
+    # none: see mmtbx.model.statistics clash().
     self.ramalyze  = self.model_statistics_geometry_result.ramachandran.ramalyze
     self.omegalyze = self.model_statistics_geometry_result.omega.omegalyze
     self.rotalyze  = self.model_statistics_geometry_result.rotamer.rotalyze
@@ -369,10 +372,14 @@ class molprobity(slots_getstate_setstate):
 
     # write probe file if needed (CLI and GUI)
     if (save_probe_unformatted_file is not None and self.clashes is not None):
-      pcm = self.clashes.probe_clashscore_manager
+      # checked before the file is opened: a file that is there is kept
+      text = self.clashes.probe_clashscore_manager.probe_unformatted
+      if not isinstance(text, str):
+        raise Sorry("No text for the Probe file %s." %
+                    save_probe_unformatted_file)
       try:
         with open(save_probe_unformatted_file, 'w') as f:
-          f.write(pcm.probe_unformatted)
+          f.write(text)
         self.clashes.probe_file = save_probe_unformatted_file
       except IOError as err:
         raise Sorry('%s could not be written correctly.\n%s' %
@@ -619,7 +626,7 @@ class molprobity(slots_getstate_setstate):
     view.process_outliers(msr.ramachandran.ramalyze.results, log=log)
     view.process_outliers(msr.rotamer.rotalyze.results, log=log)
     view.process_outliers(msr.c_beta.cbetadev.results, log=log)
-    if msr.clash.clashes is not None: # None: no clashscore (reduce failed)
+    if msr.clash.clashes is not None: # None: no clashscore (no H placed)
       view.process_outliers(msr.clash.clashes.results, log=log)
 
   def as_multi_criterion_view(self, residue_type=None):
@@ -680,12 +687,10 @@ class molprobity(slots_getstate_setstate):
     f.write("data['omega'] = %s\n" % msr.omega.omegalyze.as_coot_data())
     f.write("data['rota'] = %s\n" %  msr.rotamer.rotalyze.as_coot_data())
     f.write("data['cbeta'] = %s\n" % msr.c_beta.cbetadev.as_coot_data())
-    if msr.clash.clashes is None: # no clashscore (reduce failed)
-      f.write("data['probe'] = []\n")
-    else:
-      f.write("data['probe'] = %s\n" % msr.clash.clashes.as_coot_data())
-    if(msr.clash.clashes is not None and
-       msr.clash.clashes.probe_file is not None):
+    clashes = msr.clash.clashes # None: no clashscore (no H placed)
+    f.write("data['probe'] = %s\n" % (
+      clashes.as_coot_data() if clashes is not None else []))
+    if(clashes is not None and clashes.probe_file is not None):
       f.write("handle_read_draw_probe_dots_unformatted(\"%s\", 0, 0)\n" %
         msr.clash.clashes.probe_file)
       f.write("show_probe_dots(True, True)\n")

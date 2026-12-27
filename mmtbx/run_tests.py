@@ -545,6 +545,15 @@ general_tests = [
   "$D/regression/tst_water_protonation.py",
   "$D/regression/pdb_interpretation/tst_conformers.py",
   "$D/regression/pdb_interpretation/tst_residue_templates.py",
+  # reduce2 and probe2 alone: no need of the reduce and probe modules
+  "$D/regression/tst_clashscore2_model_entry.py",
+  "$D/regression/tst_clashscore2_model_entry_3.py",
+  "$D/regression/tst_clashscore2_model_entry_4.py",
+  "$D/regression/tst_clashscore2_model_entry_5.py",
+  "$D/regression/tst_clashscore2_model_entry_6.py",
+  "$D/regression/tst_clashscore2_model_entry_7.py",
+  "$D/regression/tst_clashscore2_model_entry_8.py",
+  "$D/regression/tst_clashscore2_model_entry_9.py",
   ]
 
 molprobity_tests = [
@@ -562,6 +571,7 @@ molprobity_tests = [
   "$D/regression/tst_reduce_switch.py",
   "$D/regression/tst_validation_input_atom_names.py",
   "$D/regression/tst_clashscore2_h_placement.py",
+  "$D/regression/tst_clashscore2_model_entry_2.py",
   "$D/regression/tst_reduce_custom_bond.py",
   "$D/regression/tst_reduce2_no_symmetry.py",
   "$D/regression/tst_qmready_charge.py",
