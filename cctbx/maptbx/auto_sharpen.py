@@ -810,6 +810,31 @@ def map_inside_cell(pdb_hierarchy,crystal_symmetry=None):
   return pdb_hierarchy
 
 
+def other_symmetry_message(file_name, map_crystal_symmetry, crystal_symmetry):
+  """The message for a map file that cannot be used with the map. The
+  cells in it are those the two maps have as they were read.
+
+  Parameters
+  ----------
+  file_name : str
+    The half map or external map that was read.
+  map_crystal_symmetry : cctbx.crystal.symmetry
+    The symmetry of that file.
+  crystal_symmetry : cctbx.crystal.symmetry
+    The symmetry of the map.
+
+  Returns
+  -------
+  str
+  """
+  return ("The map in %s, as it was read, does not have the cell and "
+    "space group of the map that is sharpened (%s %s; the map: %s %s)" %(
+    file_name,
+    str(map_crystal_symmetry.unit_cell()),
+    str(map_crystal_symmetry.space_group_info()),
+    str(crystal_symmetry.unit_cell()),
+    str(crystal_symmetry.space_group_info())))
+
 def get_map_and_model(params=None,
     map_data=None,
     crystal_symmetry=None,
@@ -825,6 +850,8 @@ def get_map_and_model(params=None,
        map_data,half_map_data_list,ncs_obj,crystal_symmetry,acc,
        original_crystal_symmetry,original_unit_cell_grid.
   if get_map_labels is set, also return map_labels
+  Sorry if a half map or the external map has another cell or space
+  group than the map.
   """
 
 
@@ -930,7 +957,9 @@ def get_map_and_model(params=None,
          half_map_original_crystal_symmetry,half_map_original_unit_cell_grid=\
         get_map_object(file_name=file_name,out=out)
     half_map_data=half_map_data.as_double()
-    assert half_map_crystal_symmetry.is_similar_symmetry(crystal_symmetry)
+    if not half_map_crystal_symmetry.is_similar_symmetry(crystal_symmetry):
+      raise Sorry(other_symmetry_message(file_name,
+        half_map_crystal_symmetry, crystal_symmetry))
     half_map_data_list.append(half_map_data) # save it in half_map_data_list
     # and add another just so we have two..
     half_map_data_list.append(half_map_data.deep_copy())
@@ -950,7 +979,9 @@ def get_map_and_model(params=None,
          half_map_original_crystal_symmetry,half_map_original_unit_cell_grid=\
         get_map_object(file_name=file_name,out=out)
       half_map_data=half_map_data.as_double()
-      assert half_map_crystal_symmetry.is_similar_symmetry(crystal_symmetry)
+      if not half_map_crystal_symmetry.is_similar_symmetry(crystal_symmetry):
+        raise Sorry(other_symmetry_message(file_name,
+          half_map_crystal_symmetry, crystal_symmetry))
 
       half_map_data_list.append(half_map_data)
 
