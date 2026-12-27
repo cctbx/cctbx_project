@@ -2653,6 +2653,8 @@ def main():
              "tst_provider_error_classification"),
             ("Test files: no test defined twice",
              "tst_test_files"),
+            ("Test files run by themselves (the tool)",
+             "tst_run_tests_alone"),
     ):
         try:
             _imported = __import__("tests.%s" % _module, fromlist=["x"])

@@ -92,4 +92,5 @@ tst_list = [
   "$D/langchain/tests/tst_input_mtz_has_rfree_plumbing.py",
   "$D/langchain/tests/tst_provider_error_classification.py",
   "$D/langchain/tests/tst_test_files.py",
+  "$D/langchain/tests/tst_run_tests_alone.py",
   ]
