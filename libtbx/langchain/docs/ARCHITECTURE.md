@@ -5716,20 +5716,52 @@ combine step would have no command to build.
 **On the server, the builder by itself puts only a PDB file known to
 be a ligand into the ligand slot.** Where the files are the agent's
 own, the builder reads a PDB file and keeps a protein model out of the
-`ligand` slot. On the server it cannot read the client's files, so
-there, when it fills the slot by itself (a file that the reply names
-for the slot goes another way and is not held to this), a PDB file
-goes into that slot only if it is in the category `ligand` (by its
-name; a fitted ligand is in that category too) or the client's best
-files give it as
-a ligand (the `ligand` entries of `best_files`, which the client fills
-in from the files' content; `ligand_hints_of`, by the name without
-folders). Any other PDB file is left out, which is what keeps an input
-model out of the slot (a model that has the name of a ligand, or the
-same name as a hinted file in another folder, is still taken); a CIF
-file and a ligand code from the advice are taken as before. With a fit asked for and neither
-a known ligand file nor a code, no command is built and the build step
-reports `missing: ligand`.
+`ligand` slot. On the server it cannot read the client's files. There,
+when it fills the slot by itself, a PDB file goes into that slot only
+if it is in the category `ligand` (by its name; a fitted ligand is in
+that category too) or the client's best files give it as a ligand (the
+`ligand` entries of `best_files`, which the client fills in from the
+files' content). Any other PDB file is left out, which is what keeps an
+input model out of the slot. A file that the reply or the advice names
+for the slot is not held to this rule, only to the next one. A CIF file
+and a ligand code from the advice are taken as before. With a fit asked
+for and neither a known
+ligand file nor a code, no command is built and the build step reports
+`missing: ligand`.
+
+**A file that has only the name of the client's ligand file is not
+the ligand (server, PDB files).** The categories take the client's
+entry by the name without folders (`ligand_hints_of`), so with a ligand
+`/ligands/NAD.pdb` a model `/models/NAD.pdb` is in the category `ligand`
+too. A file named by the reply or the advice is also looked up by its
+name alone, and may be found as the model. The builder leaves
+such a file out of the ligand slot (`_misled_by_hint_name`) when all
+three hold:
+
+- an entry of the best files has the file's name;
+- no entry of that name stands for the file by its path;
+- an entry of that name stands, by its path, for another file that is
+  among the session's files.
+
+An entry stands for a file by its path (`_hint_names_file`) when two
+paths from a root are the same, or, if one of them comes without its
+first folders, one is the end of the other from a folder boundary on.
+The rule is applied where the slot is filled from the categories (the
+ligand of `phenix.pdbtools`), in the filter before the selection by
+file type, and to a file that the reply of the language model or the
+advice names for the slot. There a model that is named, also with its
+full path in the reply, is replaced by the client's ligand file; only
+the log says so. A file that the advice names with a folder
+(`b/NAD.pdb`) is the one the user means and is taken as it is. This
+third check is made in the build step (`graph_nodes.py`), before the
+builder is called.
+
+Otherwise the name decides as before: when the hinted file is not
+among the files, when its path is spelled in a way the comparison does
+not follow (another case on Windows), and for an entry without folders,
+which stands for every file of that name. So a model that has the name
+of a ligand is still taken, unless the client's best files give another
+file of that name that is among the files.
 
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined

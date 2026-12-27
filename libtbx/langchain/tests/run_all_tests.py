@@ -2635,6 +2635,8 @@ def main():
              "tst_ligand_in_input_model"),
             ("Wait for a refinement after ligandfit",
              "tst_wait_for_refine_after_ligandfit"),
+            ("Ligand hint names one file",
+             "tst_ligand_slot_hint_path"),
             # Log analysis replacement (Steps 1-3).  Each of the next
             # four SKIPS rather than fails when its data directory is
             # absent, and says so on its own last line.  A skip is not a
