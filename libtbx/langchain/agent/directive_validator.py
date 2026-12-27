@@ -105,6 +105,31 @@ class ValidationResult:
 # list kept here would go on giving the programs of the first call.
 
 
+def _is_program_entry(name, definition):
+    """
+    Say whether an entry of programs.yaml is a program of the agent.
+
+    Both readers of the file ask this (the registry's list and the file
+    read directly), so that they give the same programs for any file.
+
+    Parameters
+    ----------
+    name : object
+        The key of the entry.  YAML reads some keys as no text (an
+        unquoted "on" is True).
+    definition : object
+        The value of the entry.
+
+    Returns
+    -------
+    bool
+        True for a text key that starts with "phenix." and a mapping
+        as its value (an empty one too).
+    """
+    return (isinstance(name, str) and name.startswith("phenix.")
+            and isinstance(definition, dict))
+
+
 def _load_available_programs():
     """
     Load the set of available programs from programs.yaml via ProgramRegistry.
@@ -127,8 +152,9 @@ def _load_available_programs():
 
         # Get all program names from the registry
         for prog_name in registry.get_all_programs():
-            prog_def = registry.get_program(prog_name)
-            if prog_def:
+            prog_def = (registry.get_program(prog_name)
+                        if isinstance(prog_name, str) else None)
+            if _is_program_entry(prog_name, prog_def):
                 programs[prog_name] = {
                     "strategy_flags": list(registry.get_strategy_flags(prog_name).keys()),
                     "description": prog_def.get("description", ""),
@@ -188,7 +214,7 @@ def _load_programs_from_yaml_directly():
 
     programs = {}
     for prog_name, prog_def in data.items():
-        if prog_name.startswith("phenix.") and isinstance(prog_def, dict):
+        if _is_program_entry(prog_name, prog_def):
             strategy_flags = list(prog_def.get("strategy_flags", {}).keys())
             programs[prog_name] = {
                 "strategy_flags": strategy_flags,

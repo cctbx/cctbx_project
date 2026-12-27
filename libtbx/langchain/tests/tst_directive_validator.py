@@ -547,6 +547,129 @@ def test_programs_yaml_names_no_program():
     assert_equal(_load_available_programs(), saved())
 
 
+# Entries of an edited programs.yaml that are no programs of the agent,
+# and two that are.  (YAML reads the key "on" as True, and 7 as a
+# number.)
+NOT_PROGRAMS = """
+7:
+tst_custom:
+  description: Custom analysis
+  command: "phenix.tst_custom {data_mtz}"
+on:
+  description: a key that is no text
+phenix.tst_text: words
+phenix.tst_list: [a, b]
+phenix.tst_nothing:
+"""
+PROGRAMS_TOO = """
+phenix.tst_empty: {}
+%s:
+  description: made up for this test
+  category: analysis
+  experiment_types: [xray]
+  strategy_flags:
+    tst_flag:
+      flag: "tst_flag={value}"
+""" % MADE_UP
+
+
+def test_one_rule_says_what_a_program_is():
+    """An entry of programs.yaml is a program of the agent if its key is
+    text that starts with "phenix." and its value is a mapping.  The
+    registry's list and the file read directly (the fall-back) apply
+    the same rule, so they agree for an edited file too.
+
+    Before, the registry's list took every entry that had a value:
+    "tst_custom" became a program, "Run tst_custom and stop." with the
+    stop program phenix.tst_custom was valid, and a key that is no text
+    made the list fail."""
+    import shutil
+    import tempfile
+    import yaml
+    extra = yaml.safe_load(NOT_PROGRAMS + PROGRAMS_TOO)
+    assert True in extra and extra["phenix.tst_nothing"] is None, extra
+    assert 7 in extra and extra[7] is None, extra
+    wanted = set(yaml.safe_load(PROGRAMS_TOO))
+    stop = {"stop_conditions": {"after_program": "phenix.tst_custom"}}
+    saved_file = directive_validator.__file__
+    saved = directive_validator._load_programs_from_yaml_directly
+    here = os.path.dirname(os.path.abspath(saved_file))
+    real = os.path.join(here, "..", "knowledge", "programs.yaml")
+    folder = tempfile.mkdtemp(prefix="tst_validator_")
+    try:
+        # the file read directly: a copy of the real file with the
+        # entries added, where the validator looks for it
+        os.mkdir(os.path.join(folder, "agent"))
+        os.mkdir(os.path.join(folder, "knowledge"))
+        with open(real, encoding="utf-8") as f:
+            text = f.read()
+        with open(os.path.join(folder, "knowledge", "programs.yaml"),
+                  "w", encoding="utf-8") as f:
+            f.write(text + NOT_PROGRAMS + PROGRAMS_TOO)
+        directive_validator.__file__ = os.path.join(
+            folder, "agent", "directive_validator.py")
+        direct = saved()
+        directive_validator.__file__ = saved_file
+        # (the registry's list does not fall back to the file)
+        direct_readings = []
+        def counted():
+            """The file read directly, and counted.
+
+            Returns
+            -------
+            dict
+                What the reader gives.
+            """
+            direct_readings.append(1)
+            return saved()
+        directive_validator._load_programs_from_yaml_directly = counted
+        # the registry's list, with the same entries added
+        with _programs_yaml() as yaml_file:
+            shipped = _load_available_programs()
+            def add(data):
+                """Add the entries to the contents of the file.
+
+                Parameters
+                ----------
+                data : dict
+                    The contents of programs.yaml.
+
+                Returns
+                -------
+                dict
+                    The same, with the entries.
+                """
+                data.update(extra)
+                return data
+            yaml_file.set(add)
+            yaml_file.reload()
+            listed = _load_available_programs()
+            names = list_available_programs()
+            available = check_program_available("tst_custom")
+            named = validate_directives("Run tst_custom and stop.", stop)
+            unnamed = validate_directives("Stop there.", stop)
+            made_up = validate_directives(
+                "Stop there.", {"stop_conditions": {"after_program": MADE_UP}})
+    finally:
+        directive_validator.__file__ = saved_file
+        directive_validator._load_programs_from_yaml_directly = saved
+        shutil.rmtree(folder)
+    assert_equal(direct_readings, [])
+    assert_equal(set(listed) - set(shipped), wanted)
+    assert_equal(set(shipped) - set(listed), set())
+    assert_equal(names, sorted(listed))
+    assert_equal(listed, direct)
+    assert_equal(listed["phenix.tst_empty"]["strategy_flags"], [])
+    assert_equal(listed[MADE_UP]["strategy_flags"], ["tst_flag"])
+    assert_equal(available, (False, "'phenix.tst_custom' is not recognized."))
+    assert_false(named.valid)
+    assert_false(unnamed.valid)
+    assert_equal(named.issues, unnamed.issues)
+    assert_true(made_up.valid, made_up.issues)
+    # (the lists are the shipped ones again)
+    assert_equal(_load_available_programs(), shipped)
+
+
 def test_supported_parameters_are_a_copy():
     """A caller that changes the list it was given does not change the
     next answer."""
