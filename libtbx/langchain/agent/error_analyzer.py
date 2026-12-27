@@ -49,6 +49,11 @@ assert Optional is not None
 assert Any is not None
 assert Tuple is not None
 
+try:
+    from libtbx.langchain.agent.error_classifier import _step_log_parts
+except ImportError:
+    from agent.error_classifier import _step_log_parts
+
 # YAML loading - use same pattern as other knowledge files
 try:
     import yaml
@@ -95,6 +100,15 @@ class ErrorRecovery:
     selected_label: str = ""
     selected_label_pair: str = ""
     strip_flags: List[str] = field(default_factory=list)
+
+
+# Marks of the programs' own message for ambiguous arrays (written by
+# iotbx.reflection_file_utils: the list of choices, then "Please use
+# <parameter>" and "to specify ...", or, with no parameter to name,
+# "Please specify ...").
+_CHOICES_HEADER = "Possible choices:"
+_HINT_WITH_NAME = re.compile(r"^Please use \S+$")
+_HINT_SECOND_LINE = "to specify an unambiguous substring"
 
 
 # =============================================================================
@@ -175,6 +189,11 @@ class ErrorAnalyzer:
                 - history: List of previous cycle records
                 - experiment_type: "xray", "cryoem", "sad", etc.
             session: Session object for tracking retries
+            full_log: The command's whole log, if available.  The
+                choices of an ambiguous-array error are read from it
+                when log_text has none; the file of an add_parameters
+                error is always read from it.  The error type is
+                never detected from it.
 
         Returns:
             ErrorRecovery if a recovery is possible, None otherwise
@@ -216,8 +235,8 @@ class ErrorAnalyzer:
         # recovery that this split avoids.  Detection keeps the error
         # text; only extraction gets the wider context.
         #
-        # full_log defaults to log_text, so existing callers are
-        # unaffected.
+        # Without full_log only log_text is read, so existing callers
+        # are unaffected.
         error_info = self._extract_error_info(
             log_text, error_type, full_log=full_log)
         if not error_info:
@@ -318,10 +337,26 @@ class ErrorAnalyzer:
         """
         error_def = self._config.get("errors", {}).get(error_type, {})
 
-        if error_type == "ambiguous_data_labels":
-            return self._extract_ambiguous_labels_info(log_text, error_def, error_type)
-        elif error_type == "ambiguous_experimental_phases":
-            return self._extract_ambiguous_labels_info(log_text, error_def, error_type)
+        if error_type in ("ambiguous_data_labels",
+                          "ambiguous_experimental_phases"):
+            info = self._extract_ambiguous_labels_info(
+                log_text, error_def, error_type)
+            if (info is None and full_log
+                    and error_type == "ambiguous_data_labels"):
+                # phenix.refine prints the message with its choices
+                # and then a one-line "Sorry:"; the error text starts
+                # at that line and has no choices.  They are in the
+                # command's log: only the last list of choices is
+                # read, and only if it belongs to this error, never
+                # the whole log (see the note below).
+                # Not for experimental phases: their label would be
+                # written to the parameter of the data label, and
+                # replace a data label that the user set.
+                block = self._last_choices_block(full_log, error_def)
+                if block:
+                    info = self._extract_ambiguous_labels_info(
+                        block, error_def, error_type)
+            return info
 
         # v119.H17: strip_parameter resolutions don't need extracted
         # info (no choices to parse, no labels to classify — the YAML
@@ -351,17 +386,19 @@ class ErrorAnalyzer:
         # reaches the reselected data MTZ -> silent no-op.  Fall back to the
         # "Using ... for refinement" line (also last-match).
         if error_def.get("resolution") == "add_parameters":
-            # ONLY this branch reads full_log.  The file line lives
+            # This branch searches the whole of full_log.  The file line lives
             # outside the 500-character error window ai_agent passes, so
             # without it the recovery keys to "" and declines -- which is
             # why autobuild_hl_without_phib had never once fired.
             #
-            # Deliberately NOT applied to the other branches.
-            # ambiguous_data_labels extracts its label CHOICES from text
-            # printed INSIDE the error block; given the whole log it
-            # picks up an earlier, unrelated "Possible choices" section
-            # and selects a label from a previous failure.  Measured:
-            # IMEAN (correct) becomes FP (from a prior block).
+            # The whole log is deliberately NOT searched for the two
+            # ambiguous-array errors above.  They extract their label
+            # CHOICES from text printed INSIDE the error block; given
+            # the whole log they pick up an earlier, unrelated
+            # "Possible choices" section and select a label from a
+            # previous failure.  Measured: IMEAN (correct) becomes FP
+            # (from a prior block).  When the error text has no choices
+            # they read one message of the log (_last_choices_block).
             search_text = full_log or log_text
             ms = re.findall(
                 r"Getting column labels from (\S+\.mtz) for input data file",
@@ -373,6 +410,84 @@ class ErrorAnalyzer:
                     "affected_file": ms[-1] if ms else ""}
 
         return None
+
+    def _last_choices_block(self, full_log: str,
+                            error_def: dict) -> Optional[str]:
+        """
+        Return the ambiguous-array message of this error from a log.
+
+        A step log of the client is read in its two parts
+        (error_classifier._step_log_parts): the step's own error
+        text, and if that has no list, what the program printed.  Any
+        other text is read as a whole.  The message is looked for at
+        the last "Possible choices:" line of the part, whatever kind
+        of array that list is for.
+
+        Parameters
+        ----------
+        full_log : str
+            The log of the command that failed.
+        error_def : dict
+            The error's entry in recoverable_errors.yaml.
+
+        Returns
+        -------
+        str or None
+            The nearest non-blank line before the list, the rows of
+            the list (the
+            indented lines after "Possible choices:", up to the first
+            line that is blank or not indented), and after the list
+            the two lines "Please use <parameter>" and "to specify an
+            unambiguous substring ...", if they are there (they name
+            the parameter).  None if the part has no list, or if that
+            line before the list does not match one of the error's
+            ``detection_patterns`` (the last list is for a different
+            kind of array).  What follows these lines is not read.
+        """
+        patterns = []
+        for pattern in error_def.get("detection_patterns", []):
+            try:
+                patterns.append(re.compile(pattern, re.IGNORECASE))
+            except re.error:
+                continue
+
+        def is_headline(line):
+            return any(p.search(line) for p in patterns)
+
+        parts = _step_log_parts(full_log)
+        printed, error_text = parts if parts else (full_log, "")
+        header = None
+        for text in (error_text, printed):
+            lines = text.split('\n')
+            for i, line in enumerate(lines):
+                if line.strip().startswith(_CHOICES_HEADER):
+                    header = i
+            if header is not None:
+                break
+        if header is None:
+            return None
+        start = header - 1
+        while start >= 0 and not lines[start].strip():
+            start -= 1
+        if start < 0 or not is_headline(lines[start]):
+            return None
+
+        # the rows of the list: the indented lines after the header
+        # (one for each array, of any file type);
+        # _extract_ambiguous_labels_info takes the choices from them
+        message = [lines[start], lines[header]]
+        i = header + 1
+        while (i < len(lines) and lines[i].strip()
+               and lines[i][:1] in (" ", "\t")):
+            message.append(lines[i])
+            i += 1
+        while i < len(lines) and not lines[i].strip():
+            i += 1
+        if (i + 1 < len(lines) and _HINT_WITH_NAME.match(lines[i].strip())
+                and lines[i + 1].strip().startswith(_HINT_SECOND_LINE)):
+            message.append(lines[i])
+            message.append(lines[i + 1])
+        return '\n'.join(message)
 
     def _extract_ambiguous_labels_info(self, log_text: str,
                                        error_def: dict,

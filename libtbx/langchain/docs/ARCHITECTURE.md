@@ -7204,13 +7204,45 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 1. **Detection**: After a program fails, the error output is matched against
    `detection_patterns` in `recoverable_errors.yaml`
 2. **Extraction**: Regex patterns extract the parameter name and available choices
-   from the error message
+   from the error message or, for the ambiguous-array errors, from the
+   command's log when the error text has no choices
 3. **Resolution**: A strategy selects the best choice based on program type and
    workflow context (e.g., anomalous vs merged data)
 4. **Storage**: The resolution is saved as a file-keyed recovery strategy in the
    session (`session.set_recovery_strategy`), and `force_retry_program` is set
 5. **Retry**: On the next cycle, `force_retry` bypasses the LLM's program choice,
    the command builder applies recovery flags, and the command is re-executed
+
+**Choices read from the command's log.** For `ambiguous_data_labels` and
+`ambiguous_experimental_phases` the choices are read from the error text.
+For `ambiguous_data_labels`, when the error text has none (`phenix.refine`
+prints the message with its choices and then a one-line `Sorry:`, and the
+client's error text starts at that line), they are read from the log of
+the command, which the client
+passes as `full_log` (`ErrorAnalyzer._last_choices_block` has the rules):
+the last `Possible choices:` list of the step's error text or, if that has
+none, of what the program printed.  The nearest non-blank line before the
+list must match one of this error's `detection_patterns`; only rows of an `.mtz` file
+whose path has no space count as choices, as in the error text.  What the
+log holds after the list is not read.
+
+Not covered:
+
+- A log with the message a second time, later and without a list (no
+  program in the tree writes that): the list of the first message is used.
+- `ambiguous_experimental_phases`: the log is not read. The recovery writes
+  the phases label to the parameter of the data label, where it would
+  replace a data label that the user set.
+- The same labels in two MTZ files: the label chosen cannot tell the files
+  apart, so the retry fails as the first run did.
+- `get_suggestion` (the hint shown when automatic recovery is off) is not
+  given the log.
+- A program that the client runs inside its own process (in GUI mode this
+  includes `phenix.refine`) writes the end of its log only after a
+  successful run, so the list is normally missing from the log.
+- A program that takes no label parameter (no entry in
+  `data_label_parameters`) gets the recovery, but its retry command is
+  built without the label.
 
 ### Recovery Parameter Injection (v112.74)
 

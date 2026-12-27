@@ -2843,7 +2843,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_validator.py` | 50 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_refine_geometry_from_log.py` | 7 | Bond and angle RMSD of a phenix.refine log are those of the refined model (the last row of the table of refinement steps), not a count of unresolved restraints, a starting value or a target of the weight search; `own_pattern_only: true` in an entry of `programs.yaml` (these two only) makes `extract_metric_from_log` use the entry's pattern alone, every other entry is pooled with the general patterns as before |
-| `tst_error_analyzer.py` | 55 | Error recovery system |
+| `tst_error_analyzer.py` | 65 | Error recovery system; choices of an ambiguous-array error read from the command's log when the error text has none |
 | `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 30 | YAML configuration validation, twin-law parameter name |
