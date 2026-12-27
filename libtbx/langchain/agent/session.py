@@ -25,11 +25,6 @@ from datetime import datetime
 
 # Handle both PHENIX and standalone imports
 try:
-    from langchain_core.prompts import PromptTemplate
-except Exception:
-    PromptTemplate = None  # Will be mocked if needed
-
-try:
     from libtbx.langchain.agent.best_files_tracker import (
         BestFilesTracker, is_picard_model_name, uses_cycle_outputs)
 except Exception:
@@ -987,27 +982,6 @@ class AgentSession:
             log("DIRECTIVES: Validation failed: %s" % str(e))
             return {"valid": True, "message": "Validation skipped (error: %s)" % str(e)}
 
-    def get_directive_validation(self):
-        """
-        Get the directive validation result.
-
-        Returns:
-            dict: Validation result, or None if not validated
-        """
-        return self.data.get("directive_validation")
-
-    def has_directive_validation_issues(self):
-        """
-        Check if there are blocking validation issues.
-
-        Returns:
-            bool: True if there are issues that should prevent workflow execution
-        """
-        validation = self.get_directive_validation()
-        if validation is None:
-            return False
-        return not validation.get("valid", True)
-
     def get_program_directive_settings(self, program_name):
         """
         Get directive settings for a specific program.
@@ -1079,13 +1053,6 @@ class AgentSession:
 
         return should_stop, reason
 
-    def _get_last_cycle_command(self):
-        """Get the command string from the most recent cycle."""
-        cycles = self.data.get("cycles", [])
-        if cycles:
-            return cycles[-1].get("command", "")
-        return ""
-
     def should_skip_validation(self):
         """
         Check if directives say to skip validation before stopping.
@@ -1096,48 +1063,6 @@ class AgentSession:
         directives = self.get_directives()
         stop_cond = directives.get("stop_conditions", {})
         return stop_cond.get("skip_validation", False)
-
-    def should_allow_stop(self):
-        """
-        Check if STOP should be added to valid_programs based on directives.
-
-        This is used by workflow_engine to determine if the user's directives
-        allow stopping without completing the normal workflow.
-
-        Returns:
-            bool: True if STOP should be allowed in valid_programs
-        """
-        directives = self.get_directives()
-        if not directives:
-            return False  # No directives, use normal workflow
-
-        stop_cond = directives.get("stop_conditions", {})
-        return stop_cond.get("skip_validation", False)
-
-    def get_directive_required_programs(self):
-        """
-        Get programs that must be in valid_programs due to directives.
-
-        This is used by workflow_engine to ensure tutorial targets are runnable.
-        For example, if the user says "stop after resolve_cryo_em", that program
-        must be available even if workflow conditions wouldn't normally include it.
-
-        Returns:
-            list: Program names that directives require to be available
-        """
-        directives = self.get_directives()
-        if not directives:
-            return []
-
-        required = []
-        stop_cond = directives.get("stop_conditions", {})
-
-        # If after_program is set, that program must be runnable
-        after_program = stop_cond.get("after_program")
-        if after_program:
-            required.append(after_program)
-
-        return required
 
     def count_program_runs(self, program_name):
         """
@@ -1478,10 +1403,6 @@ class AgentSession:
         view.best_files = best_files
         return view._adopt_rewritten_data(cycle, output_files, replay=True)
 
-    def is_rfree_mtz_locked(self):
-        """Check if an R-free MTZ has been locked."""
-        return self.data.get("rfree_mtz") is not None
-
     # =========================================================================
     # ERROR RECOVERY TRACKING
     # =========================================================================
@@ -1800,51 +1721,6 @@ class AgentSession:
     # BEST FILES TRACKING
     # =========================================================================
 
-    def get_best_model(self):
-        """
-        Get the path to the best model file.
-
-        Returns:
-            str or None: Path to best model
-        """
-        return self.best_files.get_best_path("model")
-
-    def get_best_map(self):
-        """
-        Get the path to the best map file.
-
-        Returns:
-            str or None: Path to best map
-        """
-        return self.best_files.get_best_path("map")
-
-    def get_best_data_mtz(self):
-        """
-        Get the path to the best data MTZ file.
-
-        Returns:
-            str or None: Path to best data MTZ (with Fobs/R-free flags)
-        """
-        return self.best_files.get_best_path("data_mtz")
-
-    def get_best_map_coeffs_mtz(self):
-        """
-        Get the path to the best map coefficients MTZ file.
-
-        Returns:
-            str or None: Path to best map coefficients MTZ (for ligand fitting)
-        """
-        return self.best_files.get_best_path("map_coeffs_mtz")
-
-    def get_best_mtz(self):
-        """
-        Get the path to the best MTZ file (alias for get_best_data_mtz).
-
-        Returns:
-            str or None: Path to best data MTZ (with R-free flags if available)
-        """
-        return self.best_files.get_best_path("data_mtz")
-
     def get_best_files_dict(self):
         """
         Get all best files as a dict of category -> path.
@@ -1853,32 +1729,6 @@ class AgentSession:
             dict: {category: path, ...}
         """
         return self.best_files.get_best_dict()
-
-    def get_best_files_summary(self):
-        """
-        Get a human-readable summary of best files.
-
-        Returns:
-            str: Multi-line summary
-        """
-        return self.best_files.get_summary()
-
-    def evaluate_file_for_best(self, path, cycle, metrics=None, stage=None):
-        """
-        Manually evaluate a file for the best files tracker.
-
-        Useful for evaluating user-provided input files at session start.
-
-        Args:
-            path: File path
-            cycle: Cycle number (use 0 for input files)
-            metrics: Optional metrics dict
-            stage: Optional stage override
-
-        Returns:
-            bool: True if file became new best
-        """
-        return self.best_files.evaluate_file(path, cycle, metrics, stage)
 
     def update_best_model_metrics(self, metrics, cycle=None):
         """
@@ -1898,38 +1748,6 @@ class AgentSession:
         if result[0]:  # was_updated
             self.save()
         return result
-
-    def write_history_file(self, output_path=None):
-        """
-        Write session history as a JSON file for the agent to read.
-
-        Writes the full cycle data so the graph can properly analyze
-        what programs have been run.
-
-        Args:
-            output_path: Path to write to. If None, creates temp file.
-
-        Returns:
-            str: Path to the written file
-        """
-        import tempfile
-
-        if output_path is None:
-            fd, output_path = tempfile.mkstemp(suffix='.json', prefix='session_history_')
-            os.close(fd)
-
-        # Write the full session data including all cycles
-        # The graph's history loader will extract the cycles
-        history_data = {
-            "session_id": self.data.get("session_id", ""),
-            "experiment_type": self.data.get("experiment_type"),
-            "cycles": self.data.get("cycles", []),
-        }
-
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(history_data, f, indent=2)
-
-        return output_path
 
     def start_cycle(self, cycle_number):
         """
@@ -2617,22 +2435,6 @@ class AgentSession:
                 history.append(history_entry)
         return history
 
-    def get_all_output_files(self):
-        """
-        Get all output files from all successful cycles.
-
-        Returns:
-            list: List of file paths
-        """
-        all_files = []
-        for cycle in self.data["cycles"]:
-            if cycle.get("result", "").startswith("SUCCESS"):
-                output_files = cycle.get("output_files", [])
-                for f in output_files:
-                    if f and f not in all_files:
-                        all_files.append(f)
-        return all_files
-
     def get_num_cycles(self):
         """Get the number of cycles recorded."""
         return len(self.data["cycles"])
@@ -2715,113 +2517,6 @@ class AgentSession:
             ])
 
         lines.append(f"{'#'*60}")
-        return "\n".join(lines)
-
-    def generate_log_for_summary(self):
-        """
-        Generate a log-like text suitable for LLM summarization.
-        Consolidates metrics to show only final/best values.
-
-        Returns:
-            str: Log text for summarization
-        """
-        # Determine experiment type from files and history
-        original_files = self.data.get('original_files', [])
-        experiment_type = self._detect_experiment_type_for_summary(original_files)
-
-        lines = [
-            f"WORKING DIRECTORY:{self._get_working_directory_path()}",
-            "COMMAND THAT WAS RUN: phenix.run_agent",
-            "PHENIX AGENT SESSION LOG",
-            f"Experiment Type: {experiment_type}",
-            f"Project Advice: {self.data.get('project_advice', 'None')}",
-            f"Original Files: {', '.join(original_files)}",
-            f"Total Cycles: {sum(1 for c in self.data['cycles'] if c.get('program') not in ['STOP', None, 'unknown'])}",
-        ]
-
-        # Add resolution if set
-        resolution = self.data.get("resolution")
-        if resolution:
-            lines.append(f"Resolution: {resolution:.2f} Å")
-
-        lines.append("")
-
-        # Collect key metrics by program (keep only final values)
-        metrics_by_program = {}
-        final_output_files = []
-        programs_run = []
-
-        for cycle in self.data["cycles"]:
-            program = cycle.get('program', 'unknown')
-            if program and program not in ['STOP', 'unknown', None]:
-                if program not in programs_run:
-                    programs_run.append(program)
-
-            # Extract metrics from result text
-            result = cycle.get('result', '')
-            if isinstance(result, str):
-                # Parse key metrics from result
-                metrics = self._extract_metrics_from_result(result, program)
-                if metrics:
-                    metrics_by_program[program] = metrics  # Overwrite with latest
-
-            # Collect output files (final cycle's files are most relevant)
-            output_files = cycle.get('output_files', [])
-            if output_files:
-                final_output_files = output_files  # Keep updating to get latest
-
-        # Programs run
-        lines.extend([
-            "="*40,
-            "PROGRAMS RUN",
-            "="*40,
-            ", ".join(programs_run),
-            "",
-        ])
-
-        # Consolidated metrics table (final values only)
-        lines.extend([
-            "="*40,
-            "FINAL METRICS (most recent values)",
-            "="*40,
-        ])
-
-        for program, metrics in metrics_by_program.items():
-            if metrics:
-                lines.append(f"\n{program}:")
-                for key, value in metrics.items():
-                    lines.append(f"  {key}: {value}")
-
-        # Brief cycle summary (just program + outcome)
-        lines.extend([
-            "",
-            "="*40,
-            "CYCLE HISTORY (brief)",
-            "="*40,
-        ])
-
-        for cycle in self.data["cycles"]:
-            cycle_num = cycle.get('cycle_number', '?')
-            program = cycle.get('program', 'N/A')
-            result = cycle.get('result', 'N/A')
-            # Truncate result to first line / 80 chars
-            if isinstance(result, str):
-                result_brief = result.split('\n')[0][:80]
-            else:
-                result_brief = str(result)[:80]
-            lines.append(f"Cycle {cycle_num}: {program} - {result_brief}")
-
-        # Final output files
-        if final_output_files:
-            lines.extend([
-                "",
-                "="*40,
-                "KEY OUTPUT FILES",
-                "="*40,
-            ])
-            for f in final_output_files[:10]:
-                lines.append(f"  {os.path.basename(f)}")
-
         return "\n".join(lines)
 
     def _detect_experiment_type_for_summary(self, files):
@@ -2984,105 +2679,6 @@ class AgentSession:
                 metrics['has_anomalous'] = True
 
         return metrics
-
-    def generate_summary(self, llm, use_rules_only=False):
-        """
-        Use LLM to generate a summary of the session (synchronous version).
-
-        Args:
-            llm: Language model to use
-            use_rules_only: If True, skip LLM and return basic summary
-
-        Returns:
-            str: Generated summary
-        """
-        log_text = self.generate_log_for_summary()
-
-        # Skip LLM if use_rules_only is set
-        if use_rules_only:
-            return "Summary generation skipped (use_rules_only=True). See session log for details."
-
-
-        # Define the template using a standard string
-        template = """You are an expert crystallographer reviewing an automated Phenix structure determination session.
-
-Create a concise final report from the following session log.
-
-IMPORTANT FORMATTING RULES:
-- Do NOT repeat metrics multiple times - show only the FINAL values
-- Keep the report brief and focused on outcomes
-- Use a clean format without excessive duplication
-
-Include these sections:
-
-1. **Summary**: What was accomplished in 2-3 sentences
-
-2. **Key Metrics**: List the most important FINAL metrics with their values. Format as a simple list:
-   - For X-ray: R-work, R-free, Resolution, Clashscore
-   - For Cryo-EM: Map-model CC, Resolution, Clashscore
-   - Include any other relevant quality metrics (Ramachandran outliers, bonds/angles RMSD)
-   Example format:
-   - R-work: 0.182
-   - R-free: 0.215
-   - Resolution: 2.1 Å
-   - Clashscore: 3.2
-
-3. **Key Output Files**: List the most important output files with brief descriptions:
-   - Final refined model (PDB filename)
-   - Final data file with phases (MTZ filename)
-   - Any other key outputs (maps, ligand files, etc.)
-   Example format:
-   - model_refine_001.pdb - Final refined atomic model
-   - model_refine_001.mtz - Structure factors with R-free flags and map coefficients
-
-4. **Status**: Whether the workflow completed successfully and any recommendations
-
-SESSION LOG:
-<session_log>
-{log_text}
-</session_log>
-
-FINAL REPORT:"""
-
-        # Create the safe prompt object
-        prompt_template = PromptTemplate.from_template(template)
-
-        # Generate the string safely
-        # .format handles escaping if log_text contains { or }
-        prompt = prompt_template.format(log_text=log_text)
-
-        try:
-            # Try to use rate limit handler
-            try:
-                from libtbx.langchain.agent.rate_limit_handler import get_google_handler
-                handler = get_google_handler()
-            except ImportError:
-                try:
-                    from agent.rate_limit_handler import get_google_handler
-                    handler = get_google_handler()
-                except ImportError:
-                    handler = None
-
-            if handler:
-                def make_call():
-                    return llm.invoke(prompt)
-
-                response = handler.call_with_retry(make_call, lambda msg: print(msg))
-            else:
-                response = llm.invoke(prompt)
-
-            try:
-              from libtbx.langchain.core.llm import response_text
-            except ImportError:
-              from core.llm import response_text
-            summary = response_text(response).strip()
-            self.data["summary"] = summary
-            self.save()
-            return summary
-        except Exception as e:
-            error_msg = f"Could not generate summary: {e}"
-            print(error_msg)
-            return error_msg
 
     def to_dict(self):
         """Return the session data as a dictionary."""

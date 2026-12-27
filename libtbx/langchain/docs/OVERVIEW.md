@@ -1636,7 +1636,7 @@ and [ARCHITECTURE.md](ARCHITECTURE.md) for details.
 - Event System, Metric Patterns, Pattern Manager
 - Program Registration, Summary Display, New Programs
 - Error Analyzer, Decision Flow, Phaser Multimodel
-- History Analysis, Docs Tools, YAML Tools
+- History Analysis, YAML Tools
 - Thinking Defense, Strategy Memory, Log Extractor, Thinking Agent (v113)
 - Structure Model, Validation History, Plan Generator, Gate Evaluator,
   Hypothesis Evaluator (v114 — 251 tests)
@@ -1988,13 +1988,10 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── command_builder.py      # Unified command generation (with content guards)
 │   ├── command_postprocessor.py # Server-safe command transforms (sanitize, inject)
 │   ├── command_templates.json  # Program command templates and file slots
-│   ├── config_loader.py        # Load decision_config.json thresholds
 │   ├── contract.py             # session_info field registry + protocol version
-│   ├── decision_config.json    # Tiered decision rules and thresholds
 │   ├── directive_extractor.py  # Parse user directives from advice
 │   ├── directive_validator.py  # Pre-validate user requests
 │   ├── display_data_model.py   # Unified display data (progress/results tabs + HTML report)
-│   ├── docs_tools.py           # CLI: Documentation generation
 │   ├── dry_run_manager.py      # Testing: dry-run workflow simulation
 │   ├── error_analyzer.py       # YAML-driven automatic error recovery
 │   ├── error_classifier.py     # PERCEIVE error classes (TERMINAL/PHIL/LABEL/RETRYABLE)
@@ -2005,7 +2002,6 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── file_utils.py           # Shared file classification (MTZ type, exclude patterns)
 │   ├── format_validation.py    # Format validation results as THINK-context text
 │   ├── gate_evaluator.py       # Strategic planner: gate/stop evaluation
-│   ├── generate_logic_doc.py   # CLI: Decision logic documentation
 │   ├── generate_safety_docs.py # CLI: Safety checks documentation
 │   ├── graph.py                # LangGraph state machine definition
 │   ├── graph_nodes.py          # LangGraph node implementations
@@ -2014,14 +2010,12 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── intent_classifier.py    # Classify advice intent (solve/task/tutorial) -> stop behavior
 │   ├── kb_tags.py              # Derive KB lookup tags (category + tags) from state
 │   ├── log_section_extractor.py # Extract informative log sections within a char budget
-│   ├── memory.py               # Persistent learned syntax tips
 │   ├── metric_evaluator.py     # Metric quality evaluation
 │   ├── metrics_analyzer.py     # Metric trends and convergence
 │   ├── mtz_inspector.py        # Client-side MTZ inspection (R-free columns)
 │   ├── nl_to_phil.py           # Natural-language-to-PHIL conversion
 │   ├── pattern_manager.py      # Regex pattern management
 │   ├── perceive_checks.py      # PERCEIVE-node stop-condition checks (pure helpers)
-│   ├── phenix_utils.py         # REST encoding, standalone PHENIX utilities
 │   ├── phil_validator.py       # PHIL parameter validation
 │   ├── placement_checker.py    # Unit cell comparison for model placement
 │   ├── plan_generator.py       # Strategic planner: plan generation
@@ -2059,7 +2053,6 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── metrics.yaml            # Quality thresholds
 │   ├── parameter_fixes.json    # Wrong->correct parameter name mappings
 │   ├── patterns.yaml           # Regex patterns
-│   ├── phenix_programs.py      # Program discovery and introspection
 │   ├── plan_schema.py          # Plan schema definitions/validation
 │   ├── plan_template_loader.py # Load plan_templates.yaml (resolve inheritance) -> StructurePlan
 │   ├── plan_templates.yaml     # Expert plan skeletons for standard workflows
@@ -2103,13 +2096,8 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   └── agent_session_analyzer.py # Session performance analysis
 ├── core/                       # LLM integration
 │   ├── llm.py                  # Provider abstraction (Google, OpenAI, etc.)
-│   ├── types.py                # Core data types (AgentPlan, etc.)
 │   ├── _build_info.py          # Auto-generated build info
 │   └── _version.py             # Auto-generated version string
-├── commands/                   # Command building framework
-│   └── base.py                 # Abstract base class for command builders
-├── strategies/                 # Planning strategy framework
-│   └── base.py                 # Abstract base class for planning strategies
 ├── examples/                   # Example scripts (package marker only)
 ├── rag/                        # RAG (Retrieval-Augmented Generation)
 │   ├── document_loader.py      # Document loading and chunking
@@ -2120,9 +2108,6 @@ improved_agent_v2/              # AI Agent system (libtbx/langchain/ + phenix/ph
 │   ├── query.py                # Documentation query interface
 │   ├── run_utils.py            # Log parsing and HTML output
 │   └── text_processing.py      # Text block extraction helpers
-├── phenix_knowledge.py         # Phenix program allow-list and syntax hints
-├── phenix_learned_info/        # Persistent learned knowledge
-│   └── phenix_learned_memory.json # Learned syntax tips per program
 ├── run_build_db.py             # CLI: Build RAG documentation database
 ├── run_inspect_db.py           # CLI: Inspect RAG database contents
 ├── run_query_docs.py           # CLI: Query PHENIX documentation

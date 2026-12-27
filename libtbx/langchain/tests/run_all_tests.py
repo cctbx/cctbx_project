@@ -20,7 +20,6 @@ Test Suites (standalone - no PHENIX required):
   11. Session Directives - Session directive storage and retrieval
   12. YAML Tools - YAML configuration validation and inspection
   13. Session Tools - Session management utilities
-  14. Docs Tools - Documentation generation
   15. Error Analyzer - Error detection and recovery strategies
   16. Decision Flow - Decision flow logic testing
   17. Phaser Multimodel - Phaser multi-model handling
@@ -42,7 +41,7 @@ Test Suites (require PHENIX environment):
   31. Integration - End-to-end workflow tests
   32. Directives Integration - End-to-end directive system tests
 
-  33. Langchain Tools - Legacy module tests (core, analysis, RAG, prompts, memory)
+  33. Langchain Tools - Legacy module tests (core, analysis, RAG, prompts)
   34. Hardcoded Cleanup - Conformance guards for YAML-driven architecture (v112.10)
   35. v112.13        - Companion files, intermediate filtering, file categorisation
   36. Audit Fix Regressions - Categories I/J/E/G/H: max_refine_cycles landing, zombie
@@ -665,16 +664,6 @@ def main():
     except ImportError as e:
         print(f"⚠️  Could not import tst_session_tools: {e}")
         results.append(("Session Tools", "tst_session_tools", False, 0))
-
-    # --- Docs Tools Tests ---
-    try:
-        from tests.tst_docs_tools import run_all_tests as run_docs_tools_tests
-        success, elapsed = run_test_module(
-            "tst_docs_tools", run_docs_tools_tests, args.verbose)
-        results.append(("Docs Tools", "tst_docs_tools", success, elapsed))
-    except ImportError as e:
-        print(f"⚠️  Could not import tst_docs_tools: {e}")
-        results.append(("Docs Tools", "tst_docs_tools", False, 0))
 
     # --- Audit findings folder (written in the run folder) ---
     try:

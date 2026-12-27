@@ -35,8 +35,6 @@ class MockBestFilesTracker:
         return self._history
     def get_best_dict(self):
         return {}
-    def get_best_path(self, category):
-        return None
     def evaluate_file(self, path, cycle, metrics=None, stage=None):
         return False
     @classmethod
@@ -47,14 +45,10 @@ class MockBestFilesTracker:
 from unittest.mock import MagicMock
 
 # Set up the mocks
-_mock_langchain_core = MagicMock()
 _mock_libtbx = MagicMock()
 _mock_best_files_module = MagicMock()
 _mock_best_files_module.BestFilesTracker = MockBestFilesTracker
 
-if 'langchain_core' not in sys.modules:
-    sys.modules['langchain_core'] = _mock_langchain_core
-    sys.modules['langchain_core.prompts'] = _mock_langchain_core.prompts
 if 'libtbx' not in sys.modules:
     sys.modules['libtbx'] = _mock_libtbx
     sys.modules['libtbx.langchain'] = _mock_libtbx.langchain

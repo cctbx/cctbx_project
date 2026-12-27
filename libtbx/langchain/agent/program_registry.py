@@ -404,28 +404,6 @@ class ProgramRegistry:
                     optional.append(slot_name)
             return optional
 
-    def get_input_extensions(self, program_name, slot_name):
-        """
-        Get valid file extensions for an input slot.
-
-        Args:
-            program_name: Name of program
-            slot_name: Name of input slot (e.g., "mtz", "model")
-
-        Returns:
-            list: Valid extensions (e.g., [".mtz", ".sca"])
-        """
-        if self.use_yaml:
-            inputs = get_program_inputs(program_name)
-            for section in ["required", "optional"]:
-                if slot_name in inputs.get(section, {}):
-                    return inputs[section][slot_name].get("extensions", [])
-            return []
-        else:
-            prog = self._json_templates.get(program_name, {})
-            slot_def = prog.get("file_slots", {}).get(slot_name, {})
-            return slot_def.get("extensions", [])
-
     def get_output_metrics(self, program_name):
         """
         Get metrics this program produces.
@@ -446,25 +424,6 @@ class ProgramRegistry:
     # =========================================================================
     # COMMAND BUILDING
     # =========================================================================
-
-    def get_command_template(self, program_name):
-        """
-        Get command template string.
-
-        Args:
-            program_name: Name of program
-
-        Returns:
-            str: Template like "phenix.refine {model} {mtz}"
-        """
-        if self.use_yaml:
-            prog = get_program(program_name)
-            if prog:
-                return prog.get("command", program_name)
-            return program_name
-        else:
-            # JSON doesn't have explicit templates
-            return program_name
 
     def get_strategy_flags(self, program_name):
         """
@@ -1165,44 +1124,6 @@ class ProgramRegistry:
     # PROMPT GENERATION
     # =========================================================================
 
-    def format_programs_for_prompt(self, program_names):
-        """
-        Format program descriptions for LLM prompt.
-
-        Args:
-            program_names: List of program names
-
-        Returns:
-            str: Formatted text
-        """
-        lines = []
-        for name in program_names:
-            desc = self.get_description(name)
-            if desc:
-                lines.append("- %s: %s" % (name, desc))
-            else:
-                lines.append("- %s" % name)
-        return "\n".join(lines)
-
-    def format_program_hints(self, program_name):
-        """
-        Format hints for a specific program.
-
-        Args:
-            program_name: Name of program
-
-        Returns:
-            str: Formatted hints
-        """
-        hints = self.get_hints(program_name)
-        if not hints:
-            return ""
-
-        lines = ["Hints for %s:" % program_name]
-        for hint in hints:
-            lines.append("  - %s" % hint)
-        return "\n".join(lines)
-
 
 # =============================================================================
 # SINGLETON INSTANCE
@@ -1229,14 +1150,6 @@ def get_program_info(program_name):
 def get_all_program_names():
     """Get all program names."""
     return get_registry().get_all_programs()
-
-def get_program_desc(program_name):
-    """Get program description."""
-    return get_registry().get_description(program_name)
-
-def build_program_command(program_name, files, strategy=None):
-    """Build command for a program."""
-    return get_registry().build_command(program_name, files, strategy)
 
 
 # =============================================================================
