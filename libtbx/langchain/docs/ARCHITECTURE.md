@@ -7254,6 +7254,55 @@ return dict to the top-level graph output.
   merged intensities and anomalous pairs). The agent picks the right array based on
   whether the program needs anomalous or merged data.  Resolution kind:
   `select_value`.
+  - *How the request is read.*  Whether it asks for anomalous data (for
+    the choice among data arrays and among arrays of experimental
+    phases, standard or anomalous Hendrickson-Lattman coefficients) is
+    read from the session when it has them: the user's own words
+    (`raw_advice`, searched for the keywords) and the directives taken
+    from the advice (`use_experimental_phasing`, `use_mr_sad`).  When
+    `raw_advice` is there, the language model's rewrite of the advice is
+    not searched: its form has headings such as "Heavy atom type".  The
+    keywords (`context_keywords.anomalous_workflow`) are matched as
+    whole words, and not in the names of files.  A SAD or MAD
+    experiment type, or a phasing program in the history, asks for
+    anomalous data as before.
+  - *Which array is merged.*  An array of Bijvoet pairs, with `(+)` or
+    `(-)` in its labels (`label_patterns.anomalous_pair_indicators`), is
+    never taken as merged (iotbx can write `,merged` after its labels);
+    with no known name of a merged array (`FOBS`), an array that is not
+    anomalous is taken, and with anomalous arrays only, the observations
+    in Bijvoet pairs before differences (`DANO`).
+  - *xtriage and the phasing programs.*  The programs of
+    `program_data_preferences.anomalous_when_present` (`phenix.xtriage`)
+    and those of the `anomalous` list that have an entry in
+    `data_label_parameters` (`phenix.autosol`) get the anomalous array
+    whenever one file has all the choices and exactly one of them is an
+    array of Bijvoet pairs (with more, it is not known which is meant),
+    whatever the request says and whichever program stopped (a file
+    with native merged data and the pairs of a derivative is not told
+    from one data set: xtriage then measures the derivative): xtriage
+    measures the anomalous signal, and the workflow offers experimental
+    phasing from what it reports.  The recovery's flags carry that array
+    under the label parameter of each of these programs, and the command
+    builder gives a program the flag that names its own label parameter.
+    The stored label, which the other programs that read the file get,
+    is the choice that the request asks for.
+  - *The label.*  The stored label and the flags hold the first column
+    name of the array.  It selects that array alone, also when it is
+    part of another array's names (`F` beside `F(+)`): iotbx prefers the
+    array that has the whole label
+    (`test_first_label_selects_one_array_in_iotbx`).
+  - *Not covered.*  The client passes the first 500 characters of the
+    error, so with long paths the list of choices can be cut; the
+    choice is then made among the arrays that are left.
+    A refusal with a keyword ("do not use the anomalous
+    data") counts as a request; array names in the user's words are not
+    read; an atom type among the directives is not read (the rule-based
+    extractor sets one for any mention of zinc, iron or sulfur).
+  - *Order of update.*  The choice is made in the client and the command
+    is built on the server.  With a client that has this rule and a
+    server that does not, xtriage gets the stored label, so the server
+    is updated first.
 - **`ambiguous_experimental_phases`**: MTZ file contains multiple phase arrays.
   The agent selects standard vs anomalous HL coefficients based on context.
   Resolution kind: `select_value`.
@@ -7504,7 +7553,9 @@ The agent supports these resolution kinds:
 After a program succeeds with a selected label (e.g., `obs_labels=I(+)`), the
 recovery strategy for that MTZ file is NOT cleared.  The ambiguity is a property
 of the MTZ file, not the program.  Downstream programs (phaser, refine) that use
-the same MTZ also need the label selection.
+the same MTZ also need the label selection.  They get the stored label,
+which can differ from the label that the failed program was retried with
+(`phenix.xtriage`, see `anomalous_when_present`).
 
 ### Key Files
 

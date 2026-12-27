@@ -242,8 +242,17 @@ label_patterns:
     - 'PANO'         # Phased anomalous
     - 'FAN'          # Anomalous structure factor
 
+  # The signs of a pair of Bijvoet mates.  A label that has one of them
+  # is not a merged array, whatever the patterns below say (iotbx can
+  # write ",merged" after such labels).  The other anomalous patterns
+  # do not decide that: "FAN" is also part of names.
+  anomalous_pair_indicators:
+    - '\(\+\)'
+    - '\(-\)'
+
   # Patterns indicating merged (averaged) data
-  # If any pattern matches (and no anomalous pattern), label is merged
+  # If any pattern matches (and no pattern of a Bijvoet pair), label is
+  # merged
   merged_indicators:
     - 'IMEAN'        # Mean intensity
     - 'FMEAN'        # Mean amplitude
@@ -296,9 +305,20 @@ program_data_preferences:
     - phenix.morph_model  # Model morphing
     - phenix.den_refine   # DEN refinement
     
+  # Programs that get the anomalous array whenever the file has one,
+  # whatever the request says: they measure the anomalous signal, and
+  # the workflow offers experimental phasing from what they report.
+  # The programs of the `anomalous` list that have an entry in
+  # data_label_parameters (phenix.autosol) get that array too; the
+  # other programs that read the file get the array that the request
+  # asks for.  (Only when one file has all the choices and exactly one
+  # of them is an array of Bijvoet pairs: with more, it is not known
+  # which one is meant.)
+  anomalous_when_present:
+    - phenix.xtriage      # Data quality analysis
+
   # Programs that can use either (merged preferred for efficiency)
   either:
-    - phenix.xtriage      # Data quality analysis
     - phenix.maps         # Map calculation
     - phenix.get_cc_mtz_pdb  # Correlation calculation
     - phenix.model_vs_data   # Model quality assessment
@@ -308,7 +328,9 @@ program_data_preferences:
 # =============================================================================
 # CONTEXT KEYWORDS
 # =============================================================================
-# Keywords in project_advice that indicate workflow type
+# Keywords that indicate workflow type, looked for in the user's own
+# words (raw_advice; else project_advice) as whole words, outside the
+# names of files
 
 context_keywords:
   # Keywords that indicate anomalous data is needed
@@ -318,10 +340,15 @@ context_keywords:
     - "mrsad"
     - "mr-sad"
     - "anomalous"
+    - "anomalously"
     - "phasing"
     - "heavy atom"
+    - "heavy atoms"
+    - "heavy-atom"
+    - "heavy-atoms"
     - "selenium"
     - "se-met"
+    - "se-methionine"
     - "sulfur sad"
     - "native sad"
     - "experimental phasing"

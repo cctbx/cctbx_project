@@ -3386,6 +3386,9 @@ class CommandBuilder:
         For data label recovery, the parameter name is translated per-program
         using data_label_parameters from recoverable_errors.yaml (e.g., xtriage uses
         scaling.input.xray_data.obs_labels, refine uses xray_data.labels).
+        A flag of the recovery that names the program's own label
+        parameter gives the label for that program; without one the
+        stored label is used.
 
         Args:
             program: Program name being built
@@ -3456,6 +3459,14 @@ class CommandBuilder:
                  f"BUILD: Skipping label recovery for {program} "
                  f"(not in data_label_parameters, handles labels internally)")
             continue
+
+          # One stored flag is used: the one that names this
+          # program's own label parameter gives its label
+          # (error_analyzer gives phenix.xtriage and the phasing
+          # programs the anomalous array in this way, and the other
+          # programs the stored label).
+          selected_label = ((recovery.get("flags") or {}).get(param_name)
+                            or selected_label)
 
           if param_name in strategy:
             self._log(context,

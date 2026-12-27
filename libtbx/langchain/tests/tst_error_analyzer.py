@@ -39,6 +39,48 @@ class MockSession:
         pass
 
 
+# The two texts of the advice in a real agent run (2026-12-26, refinement
+# of a placed lysozyme model against lyso2001_scala1.mtz): the user's own
+# words as the session keeps them (raw_advice), and the language model's
+# rewrite of them, which the client gives the analyser as project_advice.
+LIVE_RAW_ADVICE = 'User instructions:\nThe model placed_model.pdb is already placed in the cell, so do not run molecular replacement. Refine it against the data in lyso2001_scala1.mtz. Then stop.'
+
+LIVE_REWRITTEN_ADVICE = """1. **Input Files Found**: placed_model.pdb, lyso2001_scala1.mtz
+
+2. **Experiment Type**: X-ray crystallography, refinement only. The model is already placed in the cell, so molecular replacement is explicitly excluded. The data appear to be lysozyme, based on the filename.
+
+3. **Primary Goal**: Refine the pre-placed model (placed_model.pdb) against the reflection data in lyso2001_scala1.mtz, for example with phenix.refine. Do not run molecular replacement or any other phasing step.
+
+4. **Key Parameters**:
+   - Wavelength: Not mentioned
+   - Resolution limit: Not mentioned (use the full resolution of the data)
+   - Number of expected sites: Not applicable
+   - Heavy atom type: Not applicable
+   - Space group: Not mentioned (take it from the MTZ and model)
+
+5. **Program Parameters**:
+   None
+
+6. **Special Instructions**:
+   - Do NOT run molecular replacement (Phaser or similar), because the model is already positioned in the unit cell.
+   - Use placed_model.pdb directly as the starting model for refinement.
+   - If the MTZ lacks R-free flags, generate them (generate_rfree_flags=True) as needed for refinement.
+   - No ligands, quality targets or extra atom types were specified.
+
+7. **Stop Condition**: None"""
+
+AMBIGUOUS_REFINE_LOG = """
+Multiple equally suitable arrays of observed xray data found.
+
+Possible choices:
+  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa
+  /data/lyso2001_scala1.mtz:I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged
+
+Please use miller_array.labels.name
+to specify an unambiguous substring of the target label.
+"""
+
+
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
@@ -328,8 +370,10 @@ def test_needs_anomalous_with_experiment_type_none():
     Please use scaling.input.xray_data.obs_labels
     to specify an unambiguous substring of the target label.
     """
+    # (phenix.refine: phenix.xtriage takes the anomalous array whenever
+    # there is one, test_xtriage_takes_the_anomalous_array_when_there_is_one)
     context["experiment_type"] = None
-    recovery = analyzer.analyze(log_text=log, program="phenix.xtriage",
+    recovery = analyzer.analyze(log_text=log, program="phenix.refine",
                                 context=context, session=MockSession({}))
     assert_not_none(recovery, "no recovery with experiment_type None")
     assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa",
@@ -1065,6 +1109,452 @@ def test_recovery_file_when_two_files_list_the_same_labels():
     recovery = analyzer._resolve_ambiguous_labels(
         error_info, "phenix.refine", {})
     assert_equal(recovery.affected_file, "/project/a.mtz")
+
+
+# =============================================================================
+# THE USER'S OWN REQUEST DECIDES WHETHER ANOMALOUS DATA ARE WANTED
+# =============================================================================
+
+def _live_recovery(session_data, project_advice=LIVE_REWRITTEN_ADVICE,
+                   program="phenix.refine"):
+    return create_analyzer().analyze(
+        log_text=AMBIGUOUS_REFINE_LOG, program=program,
+        context={"project_advice": project_advice, "history": [],
+                 "experiment_type": "xray"},
+        session=MockSession(session_data))
+
+
+def test_rewritten_advice_does_not_ask_for_anomalous_data():
+    """The rewrite of the advice has the headings of its form ("Heavy
+    atom type: Not applicable") and its own wording ("any other phasing
+    step"): they are no request for anomalous data.  With the user's
+    own words in the session, those decide."""
+    analyzer = create_analyzer()
+    # the two texts, as the keywords see them
+    assert_true(analyzer._needs_anomalous_data(
+        "phenix.refine", {"project_advice": LIVE_REWRITTEN_ADVICE}))
+    assert_false(analyzer._needs_anomalous_data(
+        "phenix.refine", {"project_advice": LIVE_RAW_ADVICE}))
+    recovery = _live_recovery({"raw_advice": LIVE_RAW_ADVICE})
+    assert_not_none(recovery)
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    assert_equal(recovery.selected_label, "IMEAN_CuKa")
+    assert_equal(recovery.flags["miller_array.labels.name"], "IMEAN_CuKa")
+    # the same with the anomalous array listed first (its labels end in
+    # ",merged", which is no sign of a merged array), and with a merged
+    # array of a name that is in no list
+    swapped = AMBIGUOUS_REFINE_LOG.replace(
+        "  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa\n", "").replace(
+        "\n\nPlease use",
+        "\n  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa\n\nPlease use")
+    assert swapped.index("I_CuKa(+)") < swapped.index("IMEAN_CuKa")
+    other_name = AMBIGUOUS_REFINE_LOG.replace(
+        "IMEAN_CuKa,SIGIMEAN_CuKa", "FOBS,SIGFOBS")
+    for log, expected in ((swapped, "IMEAN_CuKa"), (other_name, "FOBS")):
+        for program, name in (
+                ("phenix.refine", "miller_array.labels.name"),
+                ("phenix.xtriage", "scaling.input.xray_data.obs_labels")):
+            recovery = create_analyzer().analyze(
+                log_text=log.replace("miller_array.labels.name", name),
+                program=program,
+                context={"project_advice": LIVE_REWRITTEN_ADVICE},
+                session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
+            assert_equal(recovery.selected_label, expected, program)
+            assert_equal(recovery.flags[name],
+                         expected if program == "phenix.refine"
+                         else "I_CuKa(+)", program)
+    # a merged array whose name has a pattern of anomalous labels
+    # ("FAN") is still the merged one, also when it is listed second
+    fan_name = swapped.replace("IMEAN_CuKa,SIGIMEAN_CuKa",
+                               "FANCD2_FMEAN,SIGFANCD2_FMEAN")
+    recovery = create_analyzer().analyze(
+        log_text=fan_name, program="phenix.refine",
+        context={"project_advice": LIVE_REWRITTEN_ADVICE},
+        session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
+    assert_equal(recovery.selected_label, "FANCD2_FMEAN")
+    # ... and it is not counted as an anomalous array: xtriage and
+    # autosol get the array of Bijvoet pairs, with or without a
+    # request for anomalous data
+    for words in (LIVE_RAW_ADVICE, "Solve it by SAD."):
+        recovery = create_analyzer().analyze(
+            log_text=fan_name.replace(
+                "miller_array.labels.name",
+                "scaling.input.xray_data.obs_labels"),
+            program="phenix.xtriage",
+            context={"project_advice": LIVE_REWRITTEN_ADVICE},
+            session=MockSession({"raw_advice": words}))
+        assert_equal(recovery.flags[
+            "scaling.input.xray_data.obs_labels"], "I_CuKa(+)", words)
+        assert_equal(recovery.selected_label,
+                     "I_CuKa(+)" if "SAD" in words else "FANCD2_FMEAN")
+        assert_equal(recovery.flags.get(
+            "autosol.input.xray_data.obs_labels", "I_CuKa(+)"),
+            "I_CuKa(+)", words)
+    # a request for anomalous data takes the array of Bijvoet pairs,
+    # also when the name with "FAN" is listed first
+    recovery = create_analyzer().analyze(
+        log_text=AMBIGUOUS_REFINE_LOG.replace(
+            "IMEAN_CuKa,SIGIMEAN_CuKa", "FANCD2_FMEAN,SIGFANCD2_FMEAN"),
+        program="phenix.refine", context={"project_advice": ""},
+        session=MockSession({"raw_advice": "Solve it by SAD."}))
+    assert_equal(recovery.selected_label, "I_CuKa(+)")
+    # no merged array, and anomalous differences listed before the
+    # observations in Bijvoet pairs: the observations, not DANO
+    differences = AMBIGUOUS_REFINE_LOG.replace(
+        "IMEAN_CuKa,SIGIMEAN_CuKa", "DANO_CuKa,SIGDANO_CuKa")
+    assert differences.index("DANO_CuKa") < differences.index("I_CuKa(+)")
+    for words in (LIVE_RAW_ADVICE, "Solve it by SAD."):
+        recovery = create_analyzer().analyze(
+            log_text=differences, program="phenix.refine",
+            context={"project_advice": LIVE_REWRITTEN_ADVICE},
+            session=MockSession({"raw_advice": words}))
+        assert_equal(recovery.selected_label, "I_CuKa(+)", words)
+        assert_equal(recovery.flags,
+                     {"miller_array.labels.name": "I_CuKa(+)"}, words)
+    # the caller's context is not changed
+    context = {"project_advice": LIVE_REWRITTEN_ADVICE}
+    create_analyzer().analyze(
+        log_text=AMBIGUOUS_REFINE_LOG, program="phenix.refine",
+        context=context, session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
+    assert_equal(context, {"project_advice": LIVE_REWRITTEN_ADVICE})
+
+
+def test_users_words_that_ask_for_anomalous_data_are_followed():
+    """Controls: a request in the user's own words still counts, and
+    without them the advice in the context decides as before."""
+    anomalous = "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"
+    # the user asks for it, the rewrite does not say so
+    recovery = _live_recovery(
+        {"raw_advice": "Refine against the anomalous data."},
+        project_advice="Refine the model.")
+    assert_equal(recovery.selected_choice, anomalous)
+    # no user's words in the session (an older client, or none given):
+    # the advice of the context, as before
+    for data in ({}, {"raw_advice": None}, {"raw_advice": ""},
+                 {"raw_advice": "   "}, {"raw_advice": ["not", "text"]}):
+        recovery = _live_recovery(data)
+        assert_equal(recovery.selected_choice, anomalous, repr(data))
+        recovery = _live_recovery(data, project_advice="Refine the model.")
+        assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa",
+                     repr(data))
+    # no session at all
+    recovery = create_analyzer().analyze(
+        log_text=AMBIGUOUS_REFINE_LOG, program="phenix.refine",
+        context={"project_advice": LIVE_REWRITTEN_ADVICE}, session=None)
+    assert_equal(recovery.selected_choice, anomalous)
+    # the directives taken from the advice count too: a request for
+    # experimental phasing that has no keyword in the user's words
+    for preference in ("use_experimental_phasing", "use_mr_sad"):
+        for raw in ("Solve the structure with the new crystal.", None):
+            data = {"raw_advice": raw, "directives": {
+                "workflow_preferences": {preference: True}}}
+            recovery = _live_recovery(data, project_advice="Solve it.",
+                                      program="phenix.phaser")
+            assert_equal(recovery.selected_choice, anomalous, preference)
+            data["directives"]["workflow_preferences"][preference] = False
+            recovery = _live_recovery(data, project_advice="Solve it.",
+                                      program="phenix.phaser")
+            assert_equal(recovery.selected_choice,
+                         "IMEAN_CuKa,SIGIMEAN_CuKa", preference)
+    # ... and directives of another kind, or of no known form, do not
+    for directives in ({"workflow_preferences": {"model_is_placed": True}},
+                       {"workflow_preferences": None}, {}, None, "text",
+                       {"workflow_preferences": ["use_mr_sad"]}):
+        recovery = _live_recovery({"raw_advice": LIVE_RAW_ADVICE,
+                                   "directives": directives})
+        assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa",
+                     repr(directives))
+    # the other signs are untouched: the program, the experiment type
+    recovery = _live_recovery({"raw_advice": LIVE_RAW_ADVICE},
+                              program="phenix.autosol")
+    assert_equal(recovery.selected_choice, anomalous)
+    recovery = create_analyzer().analyze(
+        log_text=AMBIGUOUS_REFINE_LOG, program="phenix.refine",
+        context={"project_advice": "Refine.", "experiment_type": "sad"},
+        session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
+    assert_equal(recovery.selected_choice, anomalous)
+
+
+def test_xtriage_takes_the_anomalous_array_when_there_is_one():
+    """phenix.xtriage measures the anomalous signal, and the workflow
+    offers experimental phasing from what it finds: it is retried with
+    the anomalous array whatever the request says.  The label stored
+    for the other programs is the one the request asks for."""
+    anomalous = "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"
+    XTRIAGE_LOG = AMBIGUOUS_REFINE_LOG.replace(
+        "miller_array.labels.name", "scaling.input.xray_data.obs_labels")
+    for words, stored in (
+            ("Solve the structure.", "IMEAN_CuKa"),
+            ("Solve the structure from the sulfur signal; 10 sites.",
+             "IMEAN_CuKa"),
+            (LIVE_RAW_ADVICE, "IMEAN_CuKa"),
+            ("", "IMEAN_CuKa"),
+            ("Solve the structure with the Se-Met data.", "I_CuKa(+)"),
+            ("Solve by SAD with the Hg derivative.", "I_CuKa(+)")):
+        for data in ({"raw_advice": words}, {}):
+            recovery = create_analyzer().analyze(
+                log_text=XTRIAGE_LOG, program="phenix.xtriage",
+                context={"project_advice": words},
+                session=MockSession(data))
+            assert_equal(recovery.selected_choice, anomalous, words)
+            # the flags: the parameter that the message names, and when
+            # the stored label is another one, the label parameter of
+            # the program that needs anomalous data
+            flags = {"scaling.input.xray_data.obs_labels": "I_CuKa(+)"}
+            if stored == "IMEAN_CuKa":
+                flags["autosol.input.xray_data.obs_labels"] = "I_CuKa(+)"
+            assert_equal(recovery.flags, flags, words)
+            assert_equal(recovery.selected_label, stored, words)
+            assert_equal("anomalous signal" in recovery.reason,
+                         stored == "IMEAN_CuKa", recovery.reason)
+            assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
+    # a message that the client has cut before the parameter's name:
+    # every flag has the array of the retry
+    recovery = create_analyzer().analyze(
+        log_text=XTRIAGE_LOG[:XTRIAGE_LOG.index("Please use")],
+        program="phenix.xtriage", context={"project_advice": ""},
+        session=MockSession({}))
+    assert_equal(sorted(recovery.flags), [
+        "autosol.input.xray_data.obs_labels", "obs_labels",
+        "scaling.input.xray_data.obs_labels"])
+    assert_equal(set(recovery.flags.values()), {"I_CuKa(+)"})
+    assert_equal(recovery.selected_label, "IMEAN_CuKa")
+    # (the program's name with or without "phenix." in front)
+    recovery = _live_recovery({"raw_advice": "Solve the structure."},
+                              program="xtriage")
+    assert_equal(recovery.selected_choice, anomalous)
+    # a file with no anomalous array: the merged one, as before
+    log = AMBIGUOUS_REFINE_LOG.replace(
+        "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged",
+        "FOBS,SIGFOBS")
+    recovery = create_analyzer().analyze(
+        log_text=log, program="phenix.xtriage",
+        context={"project_advice": "Solve it."},
+        session=MockSession({"raw_advice": "Solve the structure."}))
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    assert_true("merged" in recovery.reason, recovery.reason)
+    # choices in two files: the choice is also one of the file, and
+    # the request decides, as for the other programs
+    log = AMBIGUOUS_REFINE_LOG.replace(
+        "/data/lyso2001_scala1.mtz:I_CuKa(+)", "/data/peak.mtz:I_CuKa(+)")
+    for words, expected in (("Solve the structure.", "/data/lyso2001_scala1.mtz"),
+                            ("Solve it by SAD.", "/data/peak.mtz")):
+        recovery = create_analyzer().analyze(
+            log_text=log, program="phenix.xtriage",
+            context={"project_advice": "Solve it."},
+            session=MockSession({"raw_advice": words}))
+        assert_equal(recovery.affected_file, expected, words)
+        assert_equal(recovery.selected_choice.startswith("I_CuKa(+)"),
+                     expected == "/data/peak.mtz", words)
+        assert_equal(len(recovery.flags), 1, words)
+    # two anomalous arrays: the label of the first is also the start
+    # of the second, so a retry with it would stop again.  The request
+    # decides, as before this rule, and no other flag is written.
+    two = XTRIAGE_LOG.replace(
+        "\n\nPlease use",
+        "\n  /data/lyso2001_scala1.mtz:I_CuKa(+)_2,SIGI_CuKa(+)_2,"
+        "I_CuKa(-)_2,SIGI_CuKa(-)_2\n\nPlease use")
+    assert two.count(":I_CuKa(+)") == 2 and two.count(":I_CuKa(+)_2") == 1
+    recovery = create_analyzer().analyze(
+        log_text=two, program="phenix.xtriage",
+        context={"project_advice": ""}, session=MockSession({}))
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    assert_equal(recovery.flags, {
+        "scaling.input.xray_data.obs_labels": "IMEAN_CuKa"})
+    # another program that stops first is retried with the array the
+    # request asks for; the flags hold the anomalous one for xtriage
+    # and for the program that needs anomalous data
+    for program in ("phenix.refine", "phenix.model_vs_data",
+                    "phenix.phaser"):
+        recovery = _live_recovery({"raw_advice": "Solve the structure."},
+                                  program=program)
+        assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa",
+                     program)
+        assert_equal(recovery.flags, {
+            "miller_array.labels.name": "IMEAN_CuKa",
+            "scaling.input.xray_data.obs_labels": "I_CuKa(+)",
+            "autosol.input.xray_data.obs_labels": "I_CuKa(+)"}, program)
+
+
+def test_keywords_are_whole_words_outside_file_names():
+    """A keyword inside another word ("made" has "mad") or in the name
+    of a file is no request for anomalous data."""
+    anomalous = "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"
+    merged = "IMEAN_CuKa,SIGIMEAN_CuKa"
+    for words, expected in (
+            ("The model was made with AlphaFold and is placed. Refine it.",
+             merged),
+            ("Refine placed.pdb against nsf-d2-mad.mtz.", merged),
+            ("Refine placed.pdb against /data/sad/peak.mtz.", merged),
+            ("Crusade model, nomad data: refine.", merged),
+            ("Use SAD phasing.", anomalous),
+            ("S-SAD data, refine.", anomalous),
+            ("This is an MRSAD case.", anomalous),
+            ("MR-SAD, then refine.", anomalous),
+            ("Refine against the Se-Met data.", anomalous),
+            ("Refine the Se-methionine protein.", anomalous),
+            ("There is a heavy atom, refine.", anomalous),
+            ("Locate the heavy atoms; refine.", anomalous),
+            ("Heavy-atom sites are known; refine.", anomalous),
+            ("Two heavy-atoms; refine.", anomalous),
+            ("HEAVY  ATOM", anomalous),
+            ("Keep the anomalously scattered observations.", anomalous),
+            ("The heavy\natom sites are known; refine.", anomalous),
+            ("Refine against lyso.sad.", merged),
+            ("Refine using peak.mad and model.pdb.", merged)):
+        recovery = _live_recovery({"raw_advice": words},
+                                  project_advice="Refine the model.")
+        assert_equal(recovery.selected_choice, expected, words)
+    # a metal or sulfur in a plain refinement is no request: the
+    # rule-based extractor makes an atom type for phenix.autosol of it,
+    # which is not read
+    try:
+        from libtbx.langchain.agent.directive_extractor import (
+            extract_directives_simple)
+    except ImportError:
+        from agent.directive_extractor import extract_directives_simple
+    for words in ("Refine the model, which has a zinc ion. Then stop.",
+                  "Refine the model with the iron-sulfur cluster."):
+        directives = extract_directives_simple(words)
+        assert_true(directives["program_settings"]["phenix.autosol"]
+                    ["atom_type"], words)
+        recovery = _live_recovery(
+            {"raw_advice": words, "directives": directives},
+            project_advice=words)
+        assert_equal(recovery.selected_choice, merged, words)
+    # the same reading for the advice of the context (no user's words)
+    recovery = _live_recovery(
+        {}, project_advice="The model was made by hand. Refine it.")
+    assert_equal(recovery.selected_choice, merged)
+
+
+# =============================================================================
+
+def test_first_label_selects_one_array_in_iotbx():
+    """The label of a recovery is the first column name of the array.
+    With real files and the real messages: it selects that array alone,
+    also when it is part of the names of another array."""
+    print("Test: first_label_selects_one_array_in_iotbx")
+    try:
+        from cctbx import crystal, miller
+        from cctbx.array_family import flex
+        from iotbx import reflection_file_reader, reflection_file_utils
+        from libtbx.utils import Sorry
+    except ImportError:
+        print("  SKIPPED (cctbx not available)")
+        return
+    import shutil
+    import tempfile
+    from six.moves import cStringIO as StringIO
+    symmetry = crystal.symmetry((30, 40, 50, 90, 90, 90), "P212121")
+    merged_set = miller.build_set(symmetry, anomalous_flag=False, d_min=3)
+    pair_set = miller.build_set(symmetry, anomalous_flag=True, d_min=3)
+
+    def write(file_name, columns, intensities):
+        dataset = None
+        for label, a_set in columns:
+            array = a_set.array(
+                data=flex.double(a_set.size(), 10.),
+                sigmas=flex.double(a_set.size(), 1.))
+            if intensities:
+                array = array.set_observation_type_xray_intensity()
+            else:
+                array = array.set_observation_type_xray_amplitude()
+            if dataset is None:
+                dataset = array.as_mtz_dataset(column_root_label=label)
+            else:
+                dataset.add_miller_array(array, column_root_label=label)
+        dataset.mtz_object().write(file_name)
+
+    def array_for(file_name, label, err=None):
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=symmetry, force_symmetry=True,
+            reflection_files=[
+                reflection_file_reader.any_reflection_file(file_name)],
+            err=err or StringIO())
+        return server.get_xray_data(
+            file_name=None, labels=[label] if label else None,
+            ignore_all_zeros=True, parameter_scope="miller_array.labels",
+            parameter_name="name").info().label_string()
+
+    folder = tempfile.mkdtemp()
+    try:
+        # F beside F(+); and IMEAN with two arrays of Bijvoet pairs
+        f_file = os.path.join(folder, "f.mtz")
+        write(f_file, [("F", merged_set), ("F", pair_set)], False)
+        i_file = os.path.join(folder, "i.mtz")
+        write(i_file, [("IMEAN", merged_set), ("I", pair_set),
+                       ("I_2", pair_set)], True)
+        for file_name, plain, xtriage_flag in (
+                (f_file, "F,SIGF", "F(+),SIGF(+),F(-),SIGF(-)"),
+                (i_file, "IMEAN,SIGIMEAN", "IMEAN,SIGIMEAN")):
+            err = StringIO()
+            try:
+                array_for(file_name, None, err=err)
+                raise AssertionError("no ambiguity in %s" % file_name)
+            except Sorry:
+                message = err.getvalue()
+            assert "Please use miller_array.labels.name" in message, message
+            # a plain refinement: the merged array, by a label that
+            # selects it alone
+            recovery = create_analyzer().analyze(
+                log_text=message, program="phenix.refine",
+                context={"project_advice": ""}, session=MockSession(
+                    {"raw_advice": "Refine the model."}))
+            assert_equal(recovery.selected_choice, plain)
+            assert_equal(array_for(file_name, recovery.selected_label), plain)
+            # every flag of a recovery of xtriage selects one array
+            recovery = create_analyzer().analyze(
+                log_text=message.replace(
+                    "miller_array.labels.name",
+                    "scaling.input.xray_data.obs_labels"),
+                program="phenix.xtriage",
+                context={"project_advice": ""}, session=MockSession(
+                    {"raw_advice": "Refine the model."}))
+            assert_equal(array_for(file_name, recovery.selected_label), plain)
+            for value in recovery.flags.values():
+                assert_equal(array_for(file_name, value), xtriage_flag)
+            # a request for anomalous data: the first array of pairs
+            recovery = create_analyzer().analyze(
+                log_text=message, program="phenix.refine",
+                context={"project_advice": ""}, session=MockSession(
+                    {"raw_advice": "Use the anomalous data."}))
+            assert_equal(array_for(file_name, recovery.selected_label),
+                         recovery.selected_choice)
+            assert "(+)" in recovery.selected_choice
+    finally:
+        shutil.rmtree(folder)
+    print("  PASSED")
+
+
+def test_users_request_decides_the_phases_too():
+    """The same decision selects among several arrays of experimental
+    phases: with the user's own words, a plain refinement gets the
+    standard coefficients and not the anomalous ones."""
+    log = """
+Multiple equally suitable arrays of experimental phases found.
+
+Possible choices:
+  /data/refine_data.mtz:HLAM,HLBM,HLCM,HLDM
+  /data/refine_data.mtz:HLanomA,HLanomB,HLanomC,HLanomD
+
+Please use miller_array.labels.name
+to specify an unambiguous substring of the target label.
+
+Sorry: Multiple equally suitable arrays of experimental phases found.
+"""
+    def selected(data):
+        recovery = create_analyzer().analyze(
+            log_text=log, program="phenix.refine",
+            context={"project_advice": LIVE_REWRITTEN_ADVICE},
+            session=MockSession(data))
+        assert_equal(recovery.error_type, "ambiguous_experimental_phases")
+        return recovery.selected_choice
+    assert_equal(selected({}), "HLanomA,HLanomB,HLanomC,HLanomD")
+    assert_equal(selected({"raw_advice": LIVE_RAW_ADVICE}),
+                 "HLAM,HLBM,HLCM,HLDM")
+    assert_equal(selected({"raw_advice": "Refine with the SAD phases."}),
+                 "HLanomA,HLanomB,HLanomC,HLanomD")
 
 
 # =============================================================================
