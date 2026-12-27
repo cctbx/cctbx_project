@@ -813,19 +813,6 @@ class BestFilesTracker:
         """
         return self.best.get(category)
 
-    def get_best_path(self, category):
-        """
-        Get the path to the best file for a category.
-
-        Args:
-            category: Category name
-
-        Returns:
-            str or None: Path to best file
-        """
-        entry = self.best.get(category)
-        return entry.path if entry else None
-
     def get_best_dict(self):
         """
         Get all best files as a simple dict of category -> path.
@@ -857,24 +844,6 @@ class BestFilesTracker:
         if category:
             return [h for h in self.history if h.category == category]
         return list(self.history)
-
-    def get_summary(self):
-        """
-        Get a human-readable summary of current best files.
-
-        Returns:
-            str: Multi-line summary
-        """
-        lines = ["Best Files:"]
-        for category in self.CATEGORIES:
-            entry = self.best.get(category)
-            if entry:
-                lines.append(f"  {category}: {os.path.basename(entry.path)} "
-                            f"(score={entry.score:.1f}, stage={entry.stage}, "
-                            f"cycle={entry.cycle})")
-            else:
-                lines.append(f"  {category}: (none)")
-        return "\n".join(lines)
 
     def update_metrics(self, category, metrics, cycle=None):
         """
@@ -1733,7 +1702,7 @@ if __name__ == "__main__":
     print(f"   Best map_coeffs_mtz: {tracker.get_best('map_coeffs_mtz')}")
 
     print("\n" + "=" * 50)
-    print(tracker.get_summary())
+    print("Best files:", tracker.get_best_dict())
 
     print("\nHistory:")
     for change in tracker.get_history():
