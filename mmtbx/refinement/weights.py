@@ -1,7 +1,7 @@
 from __future__ import division, print_function
 from mmtbx.refinement import print_statistics
 from cctbx.array_family import flex
-from libtbx import adopt_init_args
+from libtbx import adopt_init_args, Auto
 import math
 import sys
 from libtbx.utils import Sorry, user_plus_sys_time
@@ -12,11 +12,13 @@ import iotbx.phil
 time_weights_xray_chem_py  = 0.0
 
 core_params_str = """
-  optimize_xyz_weight = False
+  optimize_xyz_weight = Auto
     .alias = optimise_xyz_weight
     .type = bool
     .short_caption = Optimize X-ray/stereochemistry weight
-    .style = bold noauto
+    .help = Search for the best weight of data relative to geometry \
+            restraints. Auto: done if resolution is 1.2 A or better.
+    .style = bold noauto tribool
   optimize_adp_weight = Auto
     .alias = optimise_adp_weight
     .type = bool
@@ -105,6 +107,46 @@ master_params_str = """\
 """%core_params_str
 
 master_params = iotbx.phil.parse(master_params_str)
+
+# Search for the weight of coordinate refinement (optimize_xyz_weight): at
+# this resolution and better it is done unless asked not to (Auto). The
+# weight from the ratio of gradient norms is too tight there: refinement
+# with it makes deposited models at these resolutions worse.
+xyz_weight_search_d_min_limit = 1.2
+
+def xyz_weight_search_requested(params, d_min):
+  """
+  Whether the weight of coordinate refinement is to be searched for.
+
+  Parameters
+  ----------
+  params : libtbx.phil.scope_extract
+      Target weight parameters (master_params of this module, extracted).
+  d_min : float
+      High-resolution limit of the data, in Angstrom.
+
+  Returns
+  -------
+  bool
+      params.optimize_xyz_weight if it is True or False. If it is Auto (or
+      None, which is how the GUI sends Auto): True at resolution
+      xyz_weight_search_d_min_limit or better, unless the weight is set by
+      the user (fix_wxc, or wxc_scale or wc different from their defaults).
+  """
+  result = params.optimize_xyz_weight
+  if(result is Auto or result is None): # None: Auto as the GUI sends it
+    defaults = _core_params_defaults()
+    result = d_min <= xyz_weight_search_d_min_limit and \
+      params.fix_wxc is None and \
+      params.wxc_scale == defaults.wxc_scale and params.wc == defaults.wc
+  return bool(result)
+
+_core_params_defaults_cache = []
+def _core_params_defaults():
+  if(len(_core_params_defaults_cache) == 0):
+    _core_params_defaults_cache.append(
+      iotbx.phil.parse(core_params_str).extract())
+  return _core_params_defaults_cache[0]
 
 class weights(object):
   def __init__(self,
