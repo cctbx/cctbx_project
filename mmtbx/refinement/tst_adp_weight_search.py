@@ -1,6 +1,7 @@
-from mmtbx.refinement import adp_refinement
+from mmtbx.refinement import adp_refinement, tst_minimization_adp
 from libtbx import group_args, Auto
 from libtbx.test_utils import approx_equal
+from io import StringIO
 import time
 
 def r_free_of_scale_1(scale):
@@ -11,26 +12,40 @@ def r_free_of_scale_2(scale):
   # sharp minimum at scale = 1/16
   return 20. + abs(scale*16 - 1)*0.05 + abs(1./(scale*16) - 1)*0.05
 
-def run_search(r_free_of_scale, scale_start, wx = 0.3, d_min = 2.):
+def run_search(r_free_of_scale, scale_start, wx = 0.3, d_min = 2.,
+      r_work = None, delta_b_of_scale = None):
   """
-  The search as done by refine_adp, with R-free given by a function of the
-  scale in place of refinement. Returns scales tried (in order) and the
-  scale chosen.
+  refine_adp.weight_search with R-free (and optionally <Bi-Bj>) given by a
+  function of the scale in place of refinement; R-work is 2 below R-free
+  unless given. Returns scales tried (in order) and the scale chosen.
   """
   o = object.__new__(adp_refinement.refine_adp)
-  scales = o.first_trial_scales(scale_start = scale_start, d_min = d_min)
-  tried = [wx*scale for scale in scales]
-  def result(w):
-    return group_args(weight = w, r_work = 10., r_free = r_free_of_scale(w/wx))
-  results = [result(w) for w in tried]
-  while True:
-    w = o.next_trial_weight(results = results, tried = tried, wx = wx)
-    if(w is None): break
-    tried.append(w)
-    results.append(result(w))
-  i = o.preferred_trial(weights = tried,
-    r_frees = [r.r_free for r in results], weight_start = tried[0])
-  return [w/wx for w in tried], tried[i]/wx
+  o.log = StringIO()
+  tried = []
+  def try_weights(weights, nproc, parallel, print_stats=True):
+    tried.extend(weights)
+    result = []
+    for w in weights:
+      r_free = r_free_of_scale(w/wx)
+      delta_b = 1.
+      if(delta_b_of_scale is not None): delta_b = delta_b_of_scale(w/wx)
+      rw = r_work
+      if(rw is None): rw = r_free-2.
+      result.append(group_args(weight = w, r_work = rw, r_free = r_free,
+        r_gap = r_free-rw, delta_b = delta_b))
+    return result
+  o.try_weights = try_weights
+  results, w_best = o.weight_search(
+    wx                 = wx,
+    scale_start        = scale_start,
+    d_min              = d_min,
+    r_free_r_work_gap  = 6.,
+    r_free_range_width = 0.,
+    delta_b_target     = 10.,
+    nproc              = 1,
+    parallel           = False)
+  assert len(results) == len(tried)
+  return [w/wx for w in tried], w_best/wx
 
 def exercise_search():
   # Start on the plateau: three trials, the starting scale is kept (in the
@@ -61,6 +76,22 @@ def exercise_search():
     tried, best = run_search(r_free_of_scale_1, best, d_min = 1.)
     assert approx_equal(best, 16)
     assert len(tried) == 3
+  # R-free below R-work in all trials: still the best R-free
+  tried, best = run_search(r_free_of_scale_2, 1./16, r_work = 30.)
+  assert approx_equal(best, 1./16)
+  # R-free above R-work by more than allowed: such trials are not used
+  tried, best = run_search(lambda s: 20.-s/64., 1., r_work = 15.)
+  assert approx_equal(tried, [1, 0.25, 4, 16, 64, 256])
+  assert approx_equal(best, 256)
+  tried, best = run_search(lambda s: 20.+(8. if s>10 else 0)-s/64., 1.,
+    r_work = 15.)
+  assert approx_equal(best, 4)
+  # <Bi-Bj> above the limit: such trials are not used
+  # (without the limit the starting scale, 64, would be kept)
+  tried, best = run_search(r_free_of_scale_1, 64,
+    delta_b_of_scale = lambda s: s/4.)
+  assert approx_equal(tried, [64, 16, 256])
+  assert approx_equal(best, 16)
   # The range of scales is never left, whatever R-free does
   o = adp_refinement.refine_adp
   for start in [o.weight_search_scale_min/10, o.weight_search_scale_min, 1,
@@ -83,15 +114,16 @@ def exercise_first_scales():
 
 def exercise_requested():
   o = object.__new__(adp_refinement.refine_adp)
-  def twp(opt, fix_wxu = None, wxu_scale = 1.):
+  def twp(opt, fix_wxu = None, wxu_scale = 1., wu = 1.):
     return group_args(optimize_adp_weight = opt, fix_wxu = fix_wxu,
-      wxu_scale = wxu_scale)
+      wxu_scale = wxu_scale, wu = wu)
   # Auto: by resolution, and not if the user sets the weight
   assert o.weight_search_requested(twp(Auto), d_min = 1.2) is True
   assert o.weight_search_requested(twp(Auto), d_min = 0.8) is True
   assert o.weight_search_requested(twp(Auto), d_min = 1.3) is False
   assert o.weight_search_requested(twp(Auto, fix_wxu=1.), d_min=1.) is False
   assert o.weight_search_requested(twp(Auto, wxu_scale=2.), d_min=1.) is False
+  assert o.weight_search_requested(twp(Auto, wu=2.), d_min=1.) is False
   # as requested otherwise
   for d_min in [0.8, 3.]:
     assert o.weight_search_requested(twp(True), d_min = d_min) is True
@@ -126,6 +158,77 @@ def exercise_failed_trials():
   assert o.next_trial_weight(results=[r, r2], tried=[1., 4., 16.],
     wx=1.) is None
 
+class refine_adp_recording(adp_refinement.refine_adp):
+  # keeps the weights tried, in order
+  def try_weights(self, weights, nproc, parallel, print_stats=True):
+    self.tried.extend(weights)
+    return adp_refinement.refine_adp.try_weights(self, weights=weights,
+      nproc=nproc, parallel=parallel, print_stats=print_stats)
+
+def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None):
+  model, fmodels, refined, n_parameters = \
+    tst_minimization_adp.get_model_and_fmodels("all", h = None)
+  target_weights = tst_minimization_adp.target_weights(wx = wx, w = 1)
+  target_weights.twp = group_args(
+    optimize_adp_weight = optimize_adp_weight,
+    fix_wxu             = None,
+    wxu_scale           = 1.,
+    wu                  = 1.)
+  all_params = group_args(
+    main = group_args(nproc = 1, scattering_table = "n_gaussian"),
+    ncs  = group_args(constraints = group_args(apply_to_adp = False)),
+    target_weights = group_args(weight_selection_criteria = group_args(
+      r_free_minus_r_work             = None,
+      r_free_range_width              = None,
+      mean_diff_b_iso_bonded_fraction = None,
+      min_diff_b_iso_bonded           = None)))
+  refine_adp_recording.tried = []
+  log = StringIO()
+  o = refine_adp_recording(
+    model                 = model,
+    fmodels               = fmodels,
+    target_weights        = target_weights,
+    individual_adp_params = adp_refinement.individual_adp_master_params.\
+      extract(),
+    adp_restraints_params = adp_refinement.adp_restraints_master_params.\
+      extract(),
+    h_params              = group_args(refine = None),
+    log                   = log,
+    all_params            = all_params,
+    weight_scale_start    = weight_scale_start)
+  assert fmodels.fmodel_xray().xray_structure is model.get_xray_structure()
+  return o, target_weights.adp_weights_result, log.getvalue()
+
+def exercise_refine_adp():
+  """
+  refine_adp as phenix.refine calls it (1.5 A data): the search is done or
+  not as requested, starts where told, reports the scale it found and leaves
+  the weight and the model of the chosen trial.
+  """
+  wx = 0.7
+  # no search: one trial with the weight given
+  for optimize_adp_weight in [False, Auto]:
+    o, w, log = run_refine_adp(optimize_adp_weight, wx = wx)
+    assert approx_equal(o.tried, [wx])
+    assert o.weight_scale is None
+    assert approx_equal(w.wx, wx)
+    assert log.count("Best ADP weight") == 0
+  # search
+  for scale_start, first in [(None, [1, 0.25, 4]), (16., [16, 4, 64])]:
+    o, w, log = run_refine_adp(True, wx = wx,
+      weight_scale_start = scale_start)
+    assert approx_equal([t/wx for t in o.tried[:3]], first)
+    assert o.weight_scale is not None
+    assert min([abs(o.weight_scale-t/wx) for t in o.tried]) < 1.e-6
+    assert approx_equal(w.wx, wx*o.weight_scale)
+    assert approx_equal(w.wx_scale, 1)
+    assert log.count("Best ADP weight") == 1
+    assert len(o.tried) <= 8, o.tried
+  # no data term: no search (and no division by zero)
+  o, w, log = run_refine_adp(True, wx = 0.)
+  assert approx_equal(o.tried, [0])
+  assert o.weight_scale is None
+
 if(__name__ == "__main__"):
   t0 = time.time()
   exercise_search()
@@ -133,5 +236,6 @@ if(__name__ == "__main__"):
   exercise_requested()
   exercise_preferred()
   exercise_failed_trials()
+  exercise_refine_adp()
   print("Time: %6.2f"%(time.time()-t0))
   print("OK")
