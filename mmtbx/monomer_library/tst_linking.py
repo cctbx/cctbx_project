@@ -2676,6 +2676,51 @@ def lys_plp_link_files():
   names = [sorted(atoms[i].name.strip() for i in p.i_seqs) for p in simple]
   assert names.count(["C4A", "NZ"]) == 2
 
+def lys_plp_link_conformers():
+  """
+  The LYS-PLP link has its angles and plane in every conformer when a neighbour
+  of its bond is split, with the atoms of the bond split or not, and with the
+  PLP before or after the Lys.
+  """
+  from mmtbx.regression.tst_reduce2_schiff_base_h import (
+    plp_str, lys_plp_link_objects, model_of)
+  from mmtbx.regression.tst_reduce2_schiff_base_h_2 import in_conformers
+  def label(atom):
+    return (atom.name.strip() + " " + atom.parent().altloc).strip()
+  def check(text, expected_angles, expected_planes, case):
+    model = model_of(text, lys_plp_link_objects())
+    model.process(make_restraints=True)
+    atoms = model.get_hierarchy().atoms()
+    grm = model.get_restraints_manager().geometry
+    for proxies, expected in [(grm.angle_proxies, expected_angles),
+                              (grm.planarity_proxies, expected_planes)]:
+      found = []
+      for p in proxies:
+        if set(atoms[i].parent().resname for i in p.i_seqs) != set(
+            ["LYS", "PLP"]): continue
+        found.append(" - ".join(sorted(label(atoms[i]) for i in p.i_seqs)))
+      assert sorted(found) == sorted(expected), (case, found)
+  chain_b = plp_str.replace("PLP A", "PLP B")
+  rows = chain_b.splitlines()
+  plp = [row for row in rows if row[17:20] == "PLP"]
+  others = [row for row in rows if row[17:20] != "PLP"]
+  plp_first = "\n".join(others[:1] + plp + others[1:]) + "\n"
+  for order, text in [("next after Lys", plp_str), ("chain B", chain_b),
+                      ("PLP first", plp_first)]:
+    check(text, ["C4A - CE - NZ", "C4 - C4A - NZ"], ["C4 - C4A - CE - NZ"],
+      order)
+    check(in_conformers(text, ("CE",)),
+      ["C4A - CE A - NZ", "C4A - CE B - NZ", "C4 - C4A - NZ"],
+      ["C4 - C4A - CE A - NZ", "C4 - C4A - CE B - NZ"], (order, "CE"))
+    check(in_conformers(text, ("C4",)),
+      ["C4A - CE - NZ", "C4 A - C4A - NZ", "C4 B - C4A - NZ"],
+      ["C4 A - C4A - CE - NZ", "C4 B - C4A - CE - NZ"], (order, "C4"))
+    check(in_conformers(text, ("NZ", "C4")),
+      ["C4A - CE - NZ A", "C4A - CE - NZ B",
+       "C4 A - C4A - NZ A", "C4 B - C4A - NZ B"],
+      ["C4 A - C4A - CE - NZ A", "C4 B - C4A - CE - NZ B"],
+      (order, "NZ and C4"))
+
 def cyclic_peptide_with_split_n():
   """
   The first N of a cyclic peptide in two conformers. Automatic linking does not
@@ -2737,6 +2782,7 @@ def run(cases=None):
     exclusion_within_residue()
   if only_i is None or 1 in only_i:
     lys_plp_named_link()
+    lys_plp_link_conformers()
     lys_plp_link_files()
     cyclic_peptide_with_split_n()
   #
