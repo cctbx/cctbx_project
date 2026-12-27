@@ -5897,12 +5897,13 @@ def half_map_grid_message(number, half_map_data, mask_data):
   -------
   str
   """
-  grids = [str(data.all()) for data in (half_map_data, mask_data)]
+  grids = ["%s grid points" % str(data.all())
+    for data in (half_map_data, mask_data)]
   if half_map_data.size() == mask_data.size(): # the origin is the reason
     grids = ["%s starting at %s" % (grid, str(data.origin()))
       for grid, data in zip(grids, (half_map_data, mask_data))]
-  return ("Half map %s has %s grid points and the map %s: the mask of the "
-    "map cannot be applied to it" % (number, grids[0], grids[1]))
+  return ("Half map %s has %s and the map %s: the mask of the map cannot "
+    "be applied to it" % (number, grids[0], grids[1]))
 
 def get_and_apply_soft_mask_to_maps(
     resolution = None,  #params.crystal_info.resolution
@@ -8435,7 +8436,9 @@ def write_output_files(params,
   mask = mask.set_selected(~s, 0)
   if params.map_modification.soft_mask or box_ncs_au:
     # the mask is applied to the half maps, which are then cut out with
-    #  maptbx.copy: they need the grid points and the origin of the map
+    #  maptbx.copy: they need the grid points and the origin of the map.
+    #  size(), not all(): half maps with the same number of points in
+    #  another shape can finish (if the box fits), and should go on doing so
     for i, hm in enumerate(half_map_data_list):
       if hm.size() != mask.size() or hm.origin() != mask.origin():
         raise Sorry(half_map_grid_message(i + 1, hm, mask))
