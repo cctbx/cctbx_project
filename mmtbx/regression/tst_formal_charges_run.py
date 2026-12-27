@@ -1,21 +1,25 @@
 """
 formal_charges.run on models with altlocs or H and D, by each method, with
-given charges and multiplicities, and on shared or symmetry-related atoms.
-The charges of residues are in tst_formal_charges, the residue template
-rules in tst_formal_charges_templates.
+given charges and multiplicities, on shared or symmetry-related atoms, and
+through electrons.run(engine="formal_charges"). The charges of residues
+are in tst_formal_charges, the residue template rules in
+tst_formal_charges_templates.
 """
 import math
+from contextlib import redirect_stdout
+from io import StringIO
+import iotbx.pdb
 import mmtbx.model
 from cctbx import geometry_restraints
-from libtbx.utils import null_out
+from libtbx.utils import Sorry, null_out
 from libtbx import group_args
-from mmtbx.ligands import formal_charges
+from mmtbx.ligands import electrons, formal_charges
 from mmtbx.model import conformers
 from mmtbx.regression.formal_charges_utils import (
-  assert_charges, assert_raises, assert_stops, ccd_residue,
-  ccd_residue_with_h, charges, chemical_components_present, doublet,
-  get_model, given_charge, i_seq_of, model_with_h, pdb_act_special,
-  pdb_ala_ala_ala, pdb_cys_symmetry, pdb_cys_zn, restraint_cif, sites_of)
+  assert_charges, assert_raises, assert_stops, ccd_residue, ccd_residue_with_h,
+  charges, chemical_components_present, cif_sulfate, doublet, get_model,
+  given_charge, i_seq_of, model_with_h, pdb_act_special, pdb_ala_ala_ala,
+  pdb_cys_symmetry, pdb_cys_zn, pdb_sulfate, pdb_unl, restraint_cif, sites_of)
 
 # ASP side chain in A and B, HD2 only in A
 pdb_asp_altlocs = """\
@@ -741,6 +745,144 @@ def test_symmetry_copies():
   assert charges(model, method="template_free").total == -1
 
 
+def test_electrons_engine():
+  """electrons.run(engine="formal_charges") gives the formal_charges total, or
+  with return_formal_charges its charges as electrons per i_seq, 0 for an
+  uncharged atom and a KeyError for another key (a bond, an i_seq outside
+  the model), with get_total_charge, get_charged_atoms (in the order of the
+  model: a Zn before a TYR without HH) and show."""
+  model = get_model(ccd_residue("ASP", ("HD2",)))
+  assert electrons.run(model=model, engine="formal_charges") == -1
+  result = electrons.run(model=model, engine="formal_charges",
+                         return_formal_charges=True)
+  od2 = i_seq_of(model, 1, "OD2")
+  assert result.get_total_charge() == -1 and dict(result) == {od2: 1}
+  assert [(a.name.strip(), e) for a, e in result.get_charged_atoms()] == \
+    [("OD2", 1)], result.get_charged_atoms()
+  assert result.hierarchy is model.get_hierarchy()
+  cg = i_seq_of(model, 1, "CG")
+  assert result[od2] == 1 and result[cg] == 0 and result.get(cg) is None
+  for key in ((cg, od2), model.get_number_of_atoms(), -1):
+    assert_raises(KeyError, lambda: result[key])
+  assert str(result) == result.show(), str(result)
+  assert "OD2" in result.show() and "-1" in result.show(), result.show()
+  header, atoms = ccd_residue("TYR", ("HH",)).split("\n", 1)
+  zn = ("HETATM   90 ZN    ZN B   2      30.000  30.000  30.000  1.00 20.00"
+        "          ZN\n")
+  result = electrons.run(model=get_model(f"{header}\n{zn}{atoms}"),
+                         engine="formal_charges", return_formal_charges=True)
+  assert [a.name.strip() for a, e in result.get_charged_atoms()] == \
+    ["ZN", "OH"], result.get_charged_atoms()
+
+
+def test_electrons_engine_lists():
+  """show of the electrons.run result lists the units where the templates
+  were taken over the atoms and those without a template, or says that no
+  atom is charged. A plain total comes with the totals no template confirms
+  printed, and nothing else (paraquat: nothing); verbose=True prints show
+  instead. Both go to log where one is given, also where run makes the
+  model from records (NO; ASP without HD2)."""
+  assert electrons.run(model=get_model(ccd_residue("HOH")),
+    engine="formal_charges", return_formal_charges=True).show() == \
+    "  no charged atoms\n"
+  khj = get_model(ccd_residue("KHJ"), stop_for_unknowns=False)
+  result = electrons.run(model=khj, engine="formal_charges",
+                         return_formal_charges=True)
+  assert "2 from residue templates, 0 from its atoms" in result.show(), \
+    result.show()
+  shown = electrons.run(model=get_model(pdb_sulfate, cif_sulfate),
+                        engine="formal_charges",
+                        return_formal_charges=True).show()
+  assert "not checked by a template: 9QX A 1 " in shown, shown
+  sulfate = get_model(pdb_sulfate, cif_sulfate)
+  log, printed = StringIO(), StringIO()
+  with redirect_stdout(printed):
+    assert electrons.run(model=sulfate, engine="formal_charges") == -2
+    assert electrons.run(model=sulfate, engine="formal_charges",
+                         log=log) == -2
+    assert electrons.run(raw_records=ccd_residue("NO").splitlines(),
+                         engine="formal_charges", log=log) == -1
+  assert printed.getvalue().startswith(
+    "  not checked by a template: 9QX A 1 ") and \
+    printed.getvalue().count("\n") == 1, printed.getvalue()
+  assert [l[:36] for l in log.getvalue().splitlines()] == [
+    "  not checked by a template: 9QX A 1",
+    "  not checked by a template: NO A 1 "], log.getvalue()
+  printed = StringIO()
+  with redirect_stdout(printed):
+    assert electrons.run(model=khj, engine="formal_charges") == 2
+  assert printed.getvalue() == "", printed.getvalue()
+  printed = StringIO()
+  with redirect_stdout(printed):
+    assert electrons.run(model=khj, engine="formal_charges",
+                         verbose=True) == 2
+  assert "2 from residue templates, 0 from its atoms" in \
+    printed.getvalue(), printed.getvalue()
+  log, printed = StringIO(), StringIO()
+  with redirect_stdout(printed):
+    assert electrons.run(model=sulfate, engine="formal_charges",
+                         verbose=True, log=log) == -2
+  assert log.getvalue() == shown, log.getvalue()
+  assert printed.getvalue() == "", printed.getvalue()
+  records = ccd_residue("ASP", ("HD2",)).splitlines()
+  log, printed = StringIO(), StringIO()
+  with redirect_stdout(printed):
+    assert electrons.run(raw_records=records, engine="formal_charges",
+                         verbose=True, log=log) == -1
+  assert " OD2 " in log.getvalue() and printed.getvalue() == "", \
+    (log.getvalue(), printed.getvalue())
+  with redirect_stdout(printed):
+    assert electrons.run(raw_records=records, engine="formal_charges",
+                         verbose=True) == -1
+  assert " OD2 " in printed.getvalue(), printed.getvalue()
+
+
+def test_electrons_engine_options():
+  """electrons.run passes on extra_sigma_bonds, a stop (CYS without HB2 and
+  HG) and given charges and multiplicities, all three and the engine also
+  where it makes the model from records or a hierarchy (TYR without HH with
+  a doublet: 0; a Cu, which stops without a charge, given 2; ALA without
+  OXT, which stops without the bond of C: 0). An unknown engine, or given
+  charges or multiplicities with the old one, is a ValueError."""
+  model = get_model(pdb_unl, stop_for_unknowns=False)
+  extra = dict((i_seq_of(model, 1, n), 4) for n in ("C1", "C2", "C3"))
+  assert electrons.run(model=model, engine="formal_charges",
+                       extra_sigma_bonds=extra) == 0
+  cys = get_model(ccd_residue("CYS", ("HB2", "HG")))
+  assert_raises(Sorry,
+                lambda: electrons.run(model=cys, engine="formal_charges"),
+               "CB lack(s) a bond")
+  model = model_with_h(pdb_cys_zn)
+  zn = given_charge("element ZN", 1)
+  assert electrons.run(model=model, engine="formal_charges",
+    specific_atom_charges=zn) == charges(model).total - 1
+  tyr = get_model(ccd_residue("TYR", ("HH",)))
+  unpaired = doublet("name OH")
+  assert electrons.run(model=tyr, engine="formal_charges") == -1
+  assert electrons.run(model=tyr, engine="formal_charges",
+                       specific_atom_multiplicities=unpaired) == 0
+  for code, drop, total, keywords in (
+      ("TYR", ("HH",), 0, {"specific_atom_multiplicities": unpaired}),
+      ("CU", (), 2, {"specific_atom_charges":
+                     given_charge("element CU", 2)}),
+      ("ALA", ("OXT", "HXT"), 0, {"extra_sigma_bonds": {i_seq_of(get_model(
+        ccd_residue("ALA", ("OXT", "HXT"))), 1, "C"): 1}})):
+    records = ccd_residue(code, drop).splitlines()
+    inp = iotbx.pdb.input(lines=records, source_info=None)
+    for source in ({"raw_records": records},
+                   {"pdb_hierarchy": inp.construct_hierarchy(),
+                    "crystal_symmetry": inp.crystal_symmetry()}):
+      assert electrons.run(engine="formal_charges", **source,
+                           **keywords) == total, (code, keywords)
+  for keywords, text in (
+      ({"engine": "other"}, "unknown engine 'other'"),
+      ({"specific_atom_charges": zn}, "engine='formal_charges'"),
+      ({"specific_atom_multiplicities": unpaired},
+       "engine='formal_charges'")):
+    assert_raises(ValueError, lambda: electrons.run(model=model, **keywords),
+                  text)
+
+
 if __name__ == "__main__":
   if not chemical_components_present():
     print("chem_data/chemical_components missing, skipping")
@@ -770,4 +912,7 @@ if __name__ == "__main__":
     test_names_in_stops()
     test_shared_atoms()
     test_symmetry_copies()
+    test_electrons_engine()
+    test_electrons_engine_lists()
+    test_electrons_engine_options()
     print("OK")
