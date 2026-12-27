@@ -2013,7 +2013,8 @@ def get_lib_link(mon_lib_srv,
   # this list seems to be only from GeoStd - NWM
   for link_link_id in mon_lib_srv.link_link_id_list:
     chem_link = link_link_id.chem_link
-    if (chem_link.name in cif_types.non_chain_links): continue
+    if (   chem_link.name in cif_types.non_chain_links
+        or chem_link.id in cif_types.non_chain_links): continue
     if (    chem_link.comp_id_1 == ""
         and chem_link.mod_id_1 == ""
         and chem_link.group_comp_1 == ""

@@ -2584,6 +2584,109 @@ pdb_interpretation {
   for line in lines[i+1:i+3]:
     assert line.endswith('TYR A   7 "'), line
 
+def lys_plp_named_link():
+  """
+  A PLP bonded to a Lys NZ, as its own residue, gets the LYS-PLP link.
+
+  Automatic linking finds a link named for the two residues (here
+  LYS-PLP) in the library, but applies it only if the link has an origin
+  id in standard_cif_links; without one it leaves the pair unbonded. The
+  link is given as a restraints file, so the test does not depend on the
+  installed GeoStd. Lys 42 and the PLP of its LLP are from 1y7l. The PLP is
+  in its own chain, or next after the Lys in the same chain, where the link
+  is not to be taken for a link of the chain (non_chain_links).
+  """
+  import iotbx.cif
+  import iotbx.pdb
+  import mmtbx.model
+  from cctbx.geometry_restraints.linking_class import linking_class
+  pdb_str = """\
+CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
+ATOM      1  N   LYS A  42      11.857  -0.451  31.240  1.00 11.18           N
+ATOM      2  CA  LYS A  42      12.713  -1.618  31.418  1.00 10.99           C
+ATOM      3  C   LYS A  42      12.198  -2.909  30.798  1.00 11.62           C
+ATOM      4  O   LYS A  42      12.965  -3.856  30.626  1.00 12.09           O
+ATOM      5  CB  LYS A  42      13.041  -1.832  32.896  1.00 10.41           C
+ATOM      6  CG  LYS A  42      13.708  -0.598  33.507  1.00 11.58           C
+ATOM      7  CD  LYS A  42      15.082  -0.327  32.886  1.00 12.23           C
+ATOM      8  CE  LYS A  42      15.974   0.459  33.845  1.00 12.46           C
+ATOM      9  NZ  LYS A  42      15.243   1.628  34.373  1.00 12.13           N
+HETATM   10  N1  PLP B 301      13.452   6.161  35.223  1.00 11.31           N
+HETATM   11  C2  PLP B 301      13.049   4.978  35.645  1.00 12.05           C
+HETATM   12  C2A PLP B 301      11.849   4.851  36.568  1.00 11.96           C
+HETATM   13  C3  PLP B 301      13.768   3.807  35.238  1.00 12.56           C
+HETATM   14  O3  PLP B 301      13.357   2.592  35.664  1.00 12.14           O
+HETATM   15  C4  PLP B 301      14.855   3.961  34.426  1.00 11.42           C
+HETATM   16  C4A PLP B 301      15.539   2.836  33.947  1.00 13.11           C
+HETATM   17  C5  PLP B 301      15.265   5.240  34.009  1.00 11.31           C
+HETATM   18  C6  PLP B 301      14.515   6.325  34.436  1.00 11.84           C
+HETATM   19  C5A PLP B 301      16.507   5.544  33.178  1.00 11.07           C
+HETATM   20  O4P PLP B 301      16.456   4.925  31.888  1.00 10.91           O
+HETATM   21  P   PLP B 301      17.787   4.306  31.237  1.00 13.03           P
+HETATM   22  O1P PLP B 301      17.531   3.789  29.874  1.00 11.46           O
+HETATM   23  O2P PLP B 301      18.889   5.483  31.285  1.00 11.67           O
+HETATM   24  O3P PLP B 301      18.301   3.179  32.268  1.00 11.78           O
+END
+"""
+  link_cif = """\
+data_link_list
+loop_
+_chem_link.id
+_chem_link.comp_id_1
+_chem_link.mod_id_1
+_chem_link.group_comp_1
+_chem_link.comp_id_2
+_chem_link.mod_id_2
+_chem_link.group_comp_2
+_chem_link.name
+ LYS-PLP  LYS  .  .  PLP  .  .  other_description
+data_link_LYS-PLP
+loop_
+_chem_link_bond.link_id
+_chem_link_bond.atom_1_comp_id
+_chem_link_bond.atom_id_1
+_chem_link_bond.atom_2_comp_id
+_chem_link_bond.atom_id_2
+_chem_link_bond.type
+_chem_link_bond.value_dist
+_chem_link_bond.value_dist_esd
+ LYS-PLP  1  NZ  2  C4A  double  1.273  0.020
+loop_
+_chem_link_angle.link_id
+_chem_link_angle.atom_1_comp_id
+_chem_link_angle.atom_id_1
+_chem_link_angle.atom_2_comp_id
+_chem_link_angle.atom_id_2
+_chem_link_angle.atom_3_comp_id
+_chem_link_angle.atom_id_3
+_chem_link_angle.value_angle
+_chem_link_angle.value_angle_esd
+ LYS-PLP  1  CE  1  NZ   2  C4A  119.260  3.000
+ LYS-PLP  1  NZ  2  C4A  2  C4   120.090  3.000
+"""
+  link_id = linking_class().get_origin_id("link_LYS-PLP")
+  for chain_id in ["B", "A"]:
+    model = mmtbx.model.manager(
+      model_input = iotbx.pdb.input(source_info=None,
+        lines=pdb_str.replace("PLP B", "PLP %s" % chain_id)),
+      restraint_objects = [("lys_plp_link.cif",
+                            iotbx.cif.reader(input_string=link_cif).model())],
+      log = StringIO())
+    model.process(make_restraints=True)
+    names = [a.name.strip() for a in model.get_hierarchy().atoms()]
+    nz, c4a = names.index("NZ"), names.index("C4A")
+    grm = model.get_restraints_manager().geometry
+    simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
+    bonds = [p for p in simple if set(p.i_seqs) == set([nz, c4a])]
+    assert len(bonds) == 1, "NZ-C4A bonds: %d" % len(bonds)
+    assert abs(bonds[0].distance_ideal - 1.273) < 1.e-6, \
+      bonds[0].distance_ideal
+    assert bonds[0].origin_id == link_id, (chain_id, bonds[0].origin_id)
+    angles = [p for p in grm.angle_proxies
+              if nz in p.i_seqs and c4a in p.i_seqs]
+    assert [p.origin_id for p in angles] == [link_id]*2, (
+      chain_id, [p.origin_id for p in angles])
+
 def run(cases=None):
   only_i = None
   if cases is not None:
@@ -2610,6 +2713,7 @@ def run(cases=None):
         print(cmd)
         run_and_test(cmd, pdb, 1, True)
     exclusion_within_residue()
+    lys_plp_named_link()
   #
   cifs = ""
   for pdb in pdbs:
