@@ -13,7 +13,8 @@ not imported before it, in an empty working folder of its own, which is
 removed afterwards (the report names one that could not be).  It is a check
 to run by hand (some minutes); it is not part of the suite or of the nightly
 list.  The test files of sub-folders are never run: tests/llm calls language
-models.
+models.  Nor is tst_utils.py, the tests' shared helper, which is not a test
+file (NOT_TEST_FILES; the suite leaves it out too).
 
 Which agent code the files see
   The tree this tool is in.  Where that tree is the one libtbx.langchain is
@@ -127,6 +128,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIELDS = ("name", "exit", "seconds", "last_line")
+# Files named like test files that are not: helpers the test files import.
+# The suite has the same list (NOT_TEST_FILES of run_all_tests.py, there
+# without ".py").
+NOT_TEST_FILES = ("tst_utils.py",)
 OPTIONS = ("nproc", "out", "baseline", "log_dir", "time_limit")
 
 
@@ -144,7 +149,8 @@ def test_files(tests_dir, names=None):
   -------
   list of str
       File names, sorted. Only files of the folder itself: a sub-folder's
-      test files are never run, nor is a link to a file elsewhere.
+      test files are never run, nor is a link to a file elsewhere, nor
+      a helper (NOT_TEST_FILES).
 
   Raises
   ------
@@ -157,7 +163,7 @@ def test_files(tests_dir, names=None):
     return os.path.isfile(real) and os.path.dirname(real) == real_dir
   found = sorted(n for n in os.listdir(tests_dir)
                  if n.startswith("tst_") and n.endswith(".py")
-                 and in_the_folder(n))
+                 and n not in NOT_TEST_FILES and in_the_folder(n))
   if not names:
     return found
   wanted = [n if n.endswith(".py") else n + ".py" for n in names]

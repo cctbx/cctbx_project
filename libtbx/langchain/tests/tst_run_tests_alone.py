@@ -60,11 +60,14 @@ def _by_name(results):
 def test_only_the_test_files_of_the_folder_itself():
   """tst_*.py of the folder, sorted; no helper, nothing of a sub-folder.
 
-  tests/llm holds tests that call a language model: they are never run,
-  not through a link in the folder either.
+  tst_utils.py is the tests' shared helper, not a test file, whatever
+  its name: the suite does not run it either.  tests/llm holds tests
+  that call a language model: they are never run, not through a link in
+  the folder either.
   """
   top, tests = _tests_dir(
-    {"tst_b.py": "", "tst_a.py": "", "helper.py": "", "tst_c.txt": ""},
+    {"tst_b.py": "", "tst_a.py": "", "helper.py": "", "tst_c.txt": "",
+     "tst_utils.py": "", "tst_utils_of_mine.py": ""},
     sub_files={"tst_model_call.py": ""})
   try:
     try:
@@ -74,10 +77,13 @@ def test_only_the_test_files_of_the_folder_itself():
     except (OSError, NotImplementedError, AttributeError):
       refused = ["tst_model_call.py"]  # no links here
     os.mkdir(os.path.join(tests, "tst_a_folder.py"))  # nor is a folder
-    assert_equal(rta.test_files(tests), ["tst_a.py", "tst_b.py"])
+    assert_equal(rta.test_files(tests),
+                 ["tst_a.py", "tst_b.py", "tst_utils_of_mine.py"])
     assert_equal(rta.test_files(tests, names=["tst_b.py"]), ["tst_b.py"])
     assert_equal(rta.test_files(tests, names=["tst_b"]), ["tst_b.py"])
-    for name in refused + ["tst_a_folder.py", "helper.py"]:
+    assert_equal(rta.NOT_TEST_FILES, ("tst_utils.py",))
+    for name in refused + ["tst_a_folder.py", "helper.py", "tst_utils.py",
+                           "tst_utils"]:
       try:
         rta.test_files(tests, names=[name])
       except ValueError as e:
@@ -101,6 +107,10 @@ def test_a_test_of_a_sub_folder_is_not_run():
                  os.path.join(tests, "tst_link.py"))
     except (OSError, NotImplementedError, AttributeError):
       pass  # no links here
+    # ... nor is the helper, which would count as a file that passed
+    with open(os.path.join(tests, "tst_utils.py"), "w",
+              encoding="utf-8") as f:
+      f.write("open(%r, 'w').close()\n" % ran)
     for from_tree in (False, True):
       results = rta.run_all(tests, nproc=2, from_tree=from_tree)
       assert_equal([(r["name"], r["exit"]) for r in results],
