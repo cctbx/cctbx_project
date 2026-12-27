@@ -1112,6 +1112,381 @@ def test_recovery_file_when_two_files_list_the_same_labels():
 
 
 # =============================================================================
+# CHOICES PRINTED BEFORE THE "Sorry:" LINE (taken from the whole log)
+# =============================================================================
+#
+# phenix.refine prints the message with its choices on standard output and
+# then a one-line "Sorry:". The client keeps the text from "Sorry:" on as
+# the error text and writes the rest under "LOG TEXT:" in the command's
+# log, which it passes as full_log. REFINE_BLOCK and REFINE_SORRY are from a
+# real run of phenix.refine on lyso2001_scala1.mtz (2026-12-26), with the
+# folder shortened; the other texts are made in the same form.
+
+REFINE_ERROR_TEXT = (
+    "FAILED: Sorry: Multiple equally suitable arrays of observed xray "
+    "data found.")
+
+REFINE_BLOCK = """\
+Multiple equally suitable arrays of observed xray data found.
+
+Possible choices:
+  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa
+  /data/lyso2001_scala1.mtz:I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged
+
+Please use miller_array.labels.name
+to specify an unambiguous substring of the target label.
+"""
+
+# The choices of REFINE_BLOCK, as a recovery lists them (sorted)
+LYSO_CHOICES = sorted([
+    "IMEAN_CuKa,SIGIMEAN_CuKa",
+    "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"])
+
+REFINE_SORRY = (
+    "Sorry: Multiple equally suitable arrays of observed xray data found.")
+
+OLDER_BLOCK = """\
+Multiple equally suitable arrays of observed xray data found.
+
+Possible choices:
+  /data/older.mtz:FP,SIGFP
+  /data/older.mtz:F(+),SIGF(+),F(-),SIGF(-)
+
+Please use scaling.input.xray_data.obs_labels
+to specify an unambiguous substring of the target label.
+"""
+
+PHASES_BLOCK = """\
+Multiple equally suitable arrays of experimental phases found.
+
+Possible choices:
+  /data/phased.mtz:HLAM,HLBM,HLCM,HLDM
+  /data/phased.mtz:HLanomA,HLanomB,HLanomC,HLanomD
+
+Please use miller_array.labels.name.
+to specify an unambiguous substring of the target label.
+"""
+
+XTRIAGE_ERROR_TEXT = "FAILED: \n" + REFINE_BLOCK.replace(
+    "miller_array.labels.name", "scaling.input.xray_data.obs_labels"
+    ) + "\n" + REFINE_SORRY
+
+
+def _command_log(log_text, error_text, after=""):
+    """The command's log as the client writes it."""
+    return ("WORKING DIRECTORY: /work\n"
+            "COMMAND THAT WAS RUN: phenix.refine m.pdb d.mtz\n"
+            "LOG TEXT: %s\nERROR TEXT: %s\n%s" % (log_text, error_text, after))
+
+
+def _analyze(error_text, full_log, program="phenix.refine"):
+    return create_analyzer().analyze(
+        error_text, program, {}, MockSession({}), full_log=full_log)
+
+
+def assert_label(recovery, key, label, msg=None):
+    """The label a recovery sets with one key.  (Only this key is
+    compared: a recovery can also carry the labels for other programs
+    of the session.)"""
+    assert_equal(recovery.flags.get(key), label, msg)
+
+
+def test_choices_before_sorry_are_read_from_the_whole_log():
+    """refine: the error text has no choices, the command's log has."""
+    full_log = _command_log(
+        "Starting job\n=====\n\n" + REFINE_BLOCK, REFINE_SORRY)
+    recovery = _analyze(REFINE_ERROR_TEXT, full_log)
+    assert_not_none(recovery)
+    assert_equal(recovery.error_type, "ambiguous_data_labels")
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
+    # the block opens the program's output: it follows "LOG TEXT: "
+    recovery = _analyze(
+        REFINE_ERROR_TEXT, _command_log(REFINE_BLOCK, REFINE_SORRY))
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    # no line of the kind after the block: the block runs to the end
+    recovery = _analyze(REFINE_ERROR_TEXT, "Starting job\n" + REFINE_BLOCK)
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    # xtriage in a folder with a long name: the 500 characters the client
+    # keeps of the error text end before the first choice is complete
+    long_block = REFINE_BLOCK.replace("/data/", "/" + "d" * 500 + "/")
+    error_text = ("FAILED: \n" + long_block)[:508]
+    assert_none(_analyze(error_text, None, "phenix.xtriage"))
+    # (the list of the step's error text is the one read, also when the
+    # program printed an older one)
+    for printed in ("", OLDER_BLOCK):
+        full_log = _command_log(
+            printed, "\n" + long_block + "\n" + REFINE_SORRY)
+        recovery = _analyze(error_text, full_log, "phenix.xtriage")
+        assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+    # the hint of xtriage ("Please use ...obs_labels") is part of the
+    # message: it names the parameter
+    xtriage_block = REFINE_BLOCK.replace(
+        "miller_array.labels.name", "scaling.input.xray_data.obs_labels")
+    recovery = _analyze(
+        REFINE_ERROR_TEXT, _command_log(xtriage_block, REFINE_SORRY),
+        "phenix.xtriage")
+    # (which of the two arrays xtriage gets is not the subject here)
+    assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
+    assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+
+
+def test_no_whole_log_no_choices_no_recovery():
+    """Control: without the log, and with a log that has no choices, the
+    answer is as before."""
+    assert_none(_analyze(REFINE_ERROR_TEXT, None))
+    assert_none(_analyze(REFINE_ERROR_TEXT, ""))
+    assert_none(_analyze(
+        REFINE_ERROR_TEXT, _command_log("Starting job\n", REFINE_SORRY)))
+    # the words of the message without a list of choices after them
+    assert_none(_analyze(REFINE_ERROR_TEXT, _command_log(
+        "Multiple equally suitable arrays of observed xray data found.\n"
+        "Starting job\nPossible choices:\n  /data/a.mtz:FP,SIGFP\n",
+        REFINE_SORRY)))
+
+
+def test_whole_log_last_block_is_used():
+    """An older block in the same log is not the one of this error."""
+    full_log = _command_log(
+        OLDER_BLOCK + "\nStarting job\n\n" + REFINE_BLOCK, REFINE_SORRY)
+    recovery = _analyze(REFINE_ERROR_TEXT, full_log)
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
+    # the older block ended in its own "Sorry:" line
+    full_log = _command_log(
+        OLDER_BLOCK + "\n" + REFINE_SORRY + "\nStarting job\n\n"
+        + REFINE_BLOCK, REFINE_SORRY)
+    recovery = _analyze(REFINE_ERROR_TEXT, full_log)
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    # a "Sorry:" line of another error before the message does not count
+    full_log = _command_log(
+        "Starting job\n"
+        "Sorry: Crystal symmetry mismatch between different files.\n\n"
+        + REFINE_BLOCK, REFINE_SORRY)
+    recovery = _analyze(REFINE_ERROR_TEXT, full_log)
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+
+
+def test_whole_log_only_the_message_is_read():
+    """Lines after the message are not choices, with no "Sorry:" line in
+    the log at all (the old wizards print a line of stars instead)."""
+    later = ("\nReading the data\n  /data/other.mtz:FOBS,SIGFOBS\n"
+             "Please use other.keyword\nto specify\n")
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log="Starting job\n" + REFINE_BLOCK + later)
+    assert_equal(info["choices"], [
+        "IMEAN_CuKa,SIGIMEAN_CuKa",
+        "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"])
+    assert_equal(info["keyword"], "miller_array.labels.name")
+    # the same directly after the list of choices
+    cut = REFINE_BLOCK[:REFINE_BLOCK.index("Please use")]
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log="Starting job\n" + cut + "Reading the data\n" + later)
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "obs_labels")
+    # and with no blank line before what follows: the paragraph after the
+    # list is read only when it is the message's "Please ..." lines
+    assert cut.endswith("merged\n\n")
+    full_log = cut[:-1] + (
+        "Reading the data\n  /data/other.mtz:FOBS,SIGFOBS\n"
+        "Please use other.keyword\nto specify\n") + REFINE_SORRY
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels", full_log=full_log)
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "obs_labels")
+    # lines joined to the "Please ..." lines are not read
+    full_log = (REFINE_BLOCK.rstrip("\n")
+                + "\n  /data/other.mtz:FOBS,SIGFOBS\n" + REFINE_SORRY)
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels", full_log=full_log)
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "miller_array.labels.name")
+    # a paragraph that starts with "Please" and is not the message's
+    text = REFINE_BLOCK.replace(
+        "Please use miller_array.labels.name\n"
+        "to specify an unambiguous substring of the target label.\n",
+        "Please read this diagnostic:\n  /data/other.mtz:FOBS,SIGFOBS\n"
+        "Please use other.keyword\nto specify a value.\n")
+    assert "other.keyword" in text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=text + REFINE_SORRY)
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "obs_labels")
+    # "Please use <parameter>" without its second line is not read
+    text = REFINE_BLOCK.replace("to specify an unambiguous", "and specify an")
+    assert "and specify an" in text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=text + REFINE_SORRY)
+    assert_equal(info["keyword"], "obs_labels")
+    # two lines of other text that start like the message's, with the
+    # name of a known parameter in them
+    text = REFINE_BLOCK.replace(
+        "Please use miller_array.labels.name\n"
+        "to specify an unambiguous substring of the target label.\n",
+        "Please use miller_array.labels.name from an earlier run\n"
+        "to specify which diagnostic this describes.\n")
+    assert "earlier run" in text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=_command_log(text, REFINE_SORRY))
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "obs_labels")
+    text = REFINE_BLOCK.replace(
+        "Please use miller_array.labels.name\n",
+        "Please use miller_array.labels.name from an earlier run\n")
+    assert "earlier run" in text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=_command_log(text, REFINE_SORRY))
+    assert_equal(info["keyword"], "obs_labels")
+    text = REFINE_BLOCK.replace(
+        "to specify an unambiguous substring", "to specify which thing")
+    assert "which thing" in text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=_command_log(text, REFINE_SORRY))
+    assert_equal(info["keyword"], "obs_labels")
+    # the message without a parameter name ("Please specify ...")
+    full_log = (cut + "Please specify an unambiguous substring of the "
+                "target label.\n\n" + REFINE_SORRY)
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels", full_log=full_log)
+    assert_equal(len(info["choices"]), 2)
+    assert_equal(info["keyword"], "obs_labels")
+
+
+def test_whole_log_block_ends_at_the_sorry_line():
+    """Lines after the "Sorry:" line, and the client's next part, are
+    not choices."""
+    after = "MTZ LABEL INFO: \n  /data/other.mtz:FOBS,SIGFOBS\n"
+    recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
+        "Starting job\n\n" + REFINE_BLOCK, REFINE_SORRY, after=after))
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels", full_log=_command_log(
+            "Starting job\n\n" + REFINE_BLOCK, REFINE_SORRY, after=after))
+    assert_equal(info["choices"], [
+        "IMEAN_CuKa,SIGIMEAN_CuKa",
+        "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"])
+    # a list in a later part of the client's step log is not read
+    recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
+        "Starting job\n\n" + REFINE_BLOCK, REFINE_SORRY,
+        after="MTZ LABEL INFO: \n" + OLDER_BLOCK))
+    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    # a "Sorry:" line without the client's "ERROR TEXT: " ends it too
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=REFINE_BLOCK + "  " + REFINE_SORRY + "\n" + after)
+    assert_equal(len(info["choices"]), 2)
+
+
+def test_whole_log_rows_of_other_file_types():
+    """A list with rows of a file that is not an MTZ file gives what the
+    same message gives in the error text: the MTZ rows and the
+    parameter that the message names."""
+    mtz_row = "  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa\n"
+    other_row = "  /data/d.cif:r1abcsf,_refln.intensity_meas\n"
+    for rows in (mtz_row + other_row, other_row + mtz_row):
+        block = REFINE_BLOCK.replace(
+            "  /data/lyso2001_scala1.mtz:IMEAN_CuKa,SIGIMEAN_CuKa\n", rows)
+        assert rows in block
+        in_text = create_analyzer()._extract_error_info(
+            "FAILED: \n" + block + "\n" + REFINE_SORRY,
+            "ambiguous_data_labels")
+        from_log = create_analyzer()._extract_error_info(
+            REFINE_ERROR_TEXT, "ambiguous_data_labels",
+            full_log=_command_log("Starting job\n\n" + block, REFINE_SORRY))
+        assert_equal(len(in_text["choices"]), 2, rows)
+        assert_equal(from_log["choices"], in_text["choices"], rows)
+        assert_equal(from_log["keyword"], "miller_array.labels.name", rows)
+        assert_equal(in_text["keyword"], "miller_array.labels.name", rows)
+
+
+def test_whole_log_error_text_with_a_traceback():
+    """A program run inside the client's process: the error text is the
+    message's first line and a traceback that ends in the "Sorry:" line.
+    Lines after the list that repeat the message do not hide the list."""
+    error_text = (
+        "Multiple equally suitable arrays of observed xray data found.\n"
+        "Traceback (most recent call last):\n"
+        '  File "runtime.py", line 1, in run\n'
+        "    raise Sorry(msg)\n"
+        "libtbx.utils." + REFINE_SORRY)
+    for sorry_line in (REFINE_SORRY, "libtbx.utils." + REFINE_SORRY):
+        text = error_text.replace("libtbx.utils." + REFINE_SORRY, sorry_line)
+        recovery = _analyze(text, _command_log(
+            "Starting job\n\n" + REFINE_BLOCK, text))
+        assert_not_none(recovery, sorry_line)
+        assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    # the traceback printed by the program itself, after the list
+    recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
+        "Starting job\n\n" + REFINE_BLOCK
+        + "Traceback (most recent call last):\n"
+        "libtbx.utils." + REFINE_SORRY + "\n", REFINE_SORRY))
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+    # the same with the source line of the traceback, which holds the
+    # message, and with the message's first line printed once more
+    for after_list in (
+            "Traceback (most recent call last):\n"
+            '    raise Sorry("Multiple equally suitable arrays of observed '
+            'xray data found.")\n'
+            "libtbx.utils." + REFINE_SORRY + "\n",
+            "\nMultiple equally suitable arrays of observed xray data "
+            "found.\n"):
+        recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
+            "Starting job\n\n" + REFINE_BLOCK + after_list, REFINE_SORRY))
+        assert_not_none(recovery, after_list)
+        assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa", after_list)
+
+
+def test_whole_log_block_of_another_error_is_not_used():
+    """A block of the other kind of ambiguity gives no choices for
+    this error."""
+    full_log = _command_log("Starting job\n\n" + PHASES_BLOCK, REFINE_SORRY)
+    assert_none(_analyze(REFINE_ERROR_TEXT, full_log))
+    # the last list is the one looked at: an older message of this error
+    # before a list for another kind of array is not used
+    full_log = _command_log(OLDER_BLOCK + "\n" + PHASES_BLOCK, REFINE_SORRY)
+    assert_none(_analyze(REFINE_ERROR_TEXT, full_log))
+    # the error text that holds the "Sorry:" line twice (a program that
+    # prints it on both of its outputs) still has its list in the log
+    recovery = _analyze(
+        REFINE_SORRY + "\n" + REFINE_SORRY, _command_log(
+            "Starting job\n\n" + REFINE_BLOCK,
+            REFINE_SORRY + "\n" + REFINE_SORRY))
+    assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
+
+
+def test_whole_log_is_not_read_for_experimental_phases():
+    """Control: a one-line "Sorry:" for ambiguous experimental phases
+    gives no recovery from the log, as before (the phases label would
+    replace the data label)."""
+    sorry = ("Sorry: Multiple equally suitable arrays of experimental "
+             "phases found.")
+    error_text = "FAILED: \n" + sorry
+    full_log = _command_log("Starting job\n\n" + PHASES_BLOCK, sorry)
+    assert_none(_analyze(error_text, full_log))
+    # with the list in the error text itself the choice is made as before
+    recovery = _analyze("FAILED: \n" + PHASES_BLOCK + "\n" + sorry, full_log)
+    assert_label(recovery, "miller_array.labels.name", "HLAM")
+
+
+def test_choices_in_the_error_text_win_over_the_whole_log():
+    """xtriage: the choices are in the error text, as before; the log is
+    not looked at."""
+    full_log = _command_log("Starting job\n\n" + OLDER_BLOCK, REFINE_SORRY)
+    for log in (None, full_log):
+        recovery = _analyze(XTRIAGE_ERROR_TEXT, log, "phenix.xtriage")
+        assert_not_none(recovery)
+        # (which of the two arrays xtriage gets is not the subject here)
+        assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
+        assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+        assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
 # THE USER'S OWN REQUEST DECIDES WHETHER ANOMALOUS DATA ARE WANTED
 # =============================================================================
 
