@@ -137,6 +137,12 @@ def _load_available_programs():
                     "experiment_types": prog_def.get("experiment_types", []),
                 }
 
+        if not programs:
+            # programs.yaml missing: the registry gives no program and
+            # raises nothing.  An empty list is not kept; the fallbacks
+            # below take over.
+            raise ValueError("the program registry has no programs")
+
         _cached_programs = programs
         return programs
 
