@@ -1269,8 +1269,13 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       preserved with flag).
 - [ ] If changing the v117.2 fill-in logic in `extract_directives`,
       verify K1-K8 in `tst_after_program_fill_from_raw.py`.  K1 (fix
-      fires) and K3 (guard against hallucinated flag) are the
-      essential pair.  K8 states what the guard does not cover:
+      fires) and K3 (advice without a stop: nothing is filled and the
+      LLM's flag is not kept) are the essential pair.  K3 checks that
+      result, not the fill's own stop-intent guard: the fill is reached
+      with the flag set, and with the guard removed the result is the
+      same, because `_resolve_after_program` sets `after_program` only
+      for advice with a stop and a flag left without one is dropped.
+      No test fails without that guard.  K8 states what it does not cover:
       advice that is one task ("Refine the model.") stops after that
       task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
