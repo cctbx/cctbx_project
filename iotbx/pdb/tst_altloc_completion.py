@@ -938,6 +938,11 @@ def exercise_label_occupancy_and_bonded():
   # at a distance given, such as the ideal one of a bond edit
   assert altloc_completion.bonded(c1, c3, distance=1.9)
   assert not altloc_completion.bonded(c1, c2, distance=1.93)
+  # no bond at exactly the limit
+  from cctbx.eltbx import covalent_radii
+  limit = 2 * covalent_radii.table("C").radius() + \
+    altloc_completion.BOND_TOLERANCE
+  assert not altloc_completion.bonded(c1, c2, distance=limit)
   # the parent of an H: the nearest heavy atom bonded to it
   h = hierarchy([atom_line("N", "", "XXX", 1, (0, 0, 0), "N"),
                  atom_line("CA", "", "XXX", 1, (1.4, 0, 0), "C"),
