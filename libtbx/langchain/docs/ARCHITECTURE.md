@@ -7204,8 +7204,8 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 1. **Detection**: After a program fails, the error output is matched against
    `detection_patterns` in `recoverable_errors.yaml`
 2. **Extraction**: Regex patterns extract the parameter name and available choices
-   from the error message or, for the ambiguous-array errors, from the
-   command's log when the error text has no choices
+   from the error message or, for the `ambiguous_data_labels` error,
+   from the command's log when the error text has no choices
 3. **Resolution**: A strategy selects the best choice based on program type and
    workflow context (e.g., anomalous vs merged data)
 4. **Storage**: The resolution is saved as a file-keyed recovery strategy in the
@@ -7218,18 +7218,22 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 For `ambiguous_data_labels`, when the error text has none (`phenix.refine`
 prints the message with its choices and then a one-line `Sorry:`, and the
 client's error text starts at that line), they are read from the log of
-the command, which the client
-passes as `full_log` (`ErrorAnalyzer._last_choices_block` has the rules):
-the last `Possible choices:` list of the step's error text or, if that has
-none, of what the program printed.  The nearest non-blank line before the
-list must match one of this error's `detection_patterns`; only rows of an `.mtz` file
-whose path has no space count as choices, as in the error text.  What the
-log holds after the list is not read.
+the command, which the client passes as `full_log`
+(`ErrorAnalyzer._last_choices_block` has the rules): the last list of the
+step's error text or, if that has none, of what the program printed.  The
+list follows a line that starts with the error's `choices_header`
+(`Possible choices:`).  The nearest non-blank line before the list must
+match one of this error's `detection_patterns`; only rows of an `.mtz`
+file whose path has no space count as choices, as in the error text.
+After the list, only the text that names the parameter is read
+(`keyword_extraction`).  That name is recorded and shown with the
+recovery; the retry command takes its parameter from
+`data_label_parameters`.
 
 Not covered:
 
-- A log with the message a second time, later and without a list (no
-  program in the tree writes that): the list of the first message is used.
+- A log in which the program fails twice with this error and prints the
+  list only the first time: the first list is used.
 - `ambiguous_experimental_phases`: the log is not read. The recovery writes
   the phases label to the parameter of the data label, where it would
   replace a data label that the user set.

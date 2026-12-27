@@ -6,6 +6,9 @@
 # Each error type includes:
 #   - detection_patterns: Patterns to identify the error in log output
 #   - keyword_extraction: Regex to extract the parameter name from error
+#   - choices_header: Start of the line before the list of choices;
+#     an error that has it reads its choices from the command's log
+#     when the error text has none
 #   - choice_extraction: Regex to extract available options
 #   - resolution: Strategy for resolving the error
 #   - max_retries: Maximum recovery attempts before giving up
@@ -48,6 +51,14 @@ errors:
     # Note: The keyword may appear on its own line
     keyword_extraction: 'Please use\s+(\S+)\s*\n?\s*to specify'
 
+    # The line that stands before the list of choices.  With it, the
+    # choices are read from the command's log when the error text has
+    # none (ErrorAnalyzer._last_choices_block): the list after the
+    # last line that starts with this text, if the line before it
+    # matches detection_patterns.  keyword_extraction is then matched
+    # at the first text after the list.
+    choices_header: 'Possible choices:'
+
     # Regex to extract available choices (applied line-by-line)
     # Matches lines like: /path/to/data.mtz:IMEAN,SIGIMEAN
     # Group 1: file path, Group 2: label string
@@ -73,6 +84,11 @@ errors:
   ambiguous_experimental_phases:
     description: "MTZ file contains multiple suitable experimental phase arrays"
     max_retries: 3
+
+    # (No choices_header: the choices of this error are not read from
+    # the command's log.  The recovery writes its label to the
+    # parameter of the data label, where it would replace a data label
+    # that the user set.)
 
     # Patterns to detect this error
     detection_patterns:

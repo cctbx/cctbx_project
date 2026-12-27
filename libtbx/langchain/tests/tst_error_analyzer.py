@@ -1142,8 +1142,8 @@ def _analyze(error_text, full_log, program="phenix.refine"):
 
 def assert_label(recovery, key, label, msg=None):
     """The label a recovery sets with one key.  (Only this key is
-    compared: a recovery can also carry the labels for other programs
-    of the session.)"""
+    compared, so that these tests do not depend on what else a
+    recovery holds.)"""
     assert_equal(recovery.flags.get(key), label, msg)
 
 
@@ -1161,7 +1161,9 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
     recovery = _analyze(
         REFINE_ERROR_TEXT, _command_log(REFINE_BLOCK, REFINE_SORRY))
     assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
-    # no line of the kind after the block: the block runs to the end
+    # (the label that reaches the retry command)
+    assert_equal(recovery.selected_label, "IMEAN_CuKa")
+    # nothing after the block
     recovery = _analyze(REFINE_ERROR_TEXT, "Starting job\n" + REFINE_BLOCK)
     assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
     # xtriage in a folder with a long name: the 500 characters the client
@@ -1215,7 +1217,7 @@ def test_whole_log_last_block_is_used():
         + REFINE_BLOCK, REFINE_SORRY)
     recovery = _analyze(REFINE_ERROR_TEXT, full_log)
     assert_label(recovery, "miller_array.labels.name", "IMEAN_CuKa")
-    # a "Sorry:" line of another error before the message does not count
+    # the error line of another error before the message does not count
     full_log = _command_log(
         "Starting job\n"
         "Sorry: Crystal symmetry mismatch between different files.\n\n"
@@ -1272,6 +1274,16 @@ def test_whole_log_only_the_message_is_read():
         full_log=text + REFINE_SORRY)
     assert_equal(len(info["choices"]), 2)
     assert_equal(info["keyword"], "obs_labels")
+    # the name of the parameter on a line of its own is read, as from
+    # an error text (keyword_extraction allows it)
+    text = REFINE_BLOCK.replace(
+        "Please use miller_array.labels.name",
+        "Please use\nmiller_array.labels.name")
+    assert "Please use\nmiller_array" in text
+    for full_log in (text + REFINE_SORRY, _command_log(text, REFINE_SORRY)):
+        info = create_analyzer()._extract_error_info(
+            REFINE_ERROR_TEXT, "ambiguous_data_labels", full_log=full_log)
+        assert_equal(info["keyword"], "miller_array.labels.name")
     # "Please use <parameter>" without its second line is not read
     text = REFINE_BLOCK.replace("to specify an unambiguous", "and specify an")
     assert "and specify an" in text
@@ -1300,13 +1312,41 @@ def test_whole_log_only_the_message_is_read():
         REFINE_ERROR_TEXT, "ambiguous_data_labels",
         full_log=_command_log(text, REFINE_SORRY))
     assert_equal(info["keyword"], "obs_labels")
+    # in capitals, as keyword_extraction reads it from an error text
+    info = create_analyzer()._extract_error_info(
+        REFINE_ERROR_TEXT, "ambiguous_data_labels",
+        full_log=_command_log(
+            REFINE_BLOCK.replace("Please use", "PLEASE USE").replace(
+                "to specify", "TO SPECIFY"), REFINE_SORRY))
+    assert_equal(info["keyword"], "miller_array.labels.name")
+    # blank lines between the two lines, as keyword_extraction allows
     text = REFINE_BLOCK.replace(
-        "to specify an unambiguous substring", "to specify which thing")
-    assert "which thing" in text
+        "Please use miller_array.labels.name",
+        "Please use\n\nmiller_array.labels.name")
+    assert "Please use\n\nmiller_array" in text
     info = create_analyzer()._extract_error_info(
         REFINE_ERROR_TEXT, "ambiguous_data_labels",
         full_log=_command_log(text, REFINE_SORRY))
-    assert_equal(info["keyword"], "obs_labels")
+    assert_equal(info["keyword"], "miller_array.labels.name")
+    # the header of the list is the error's choices_header: without
+    # it the log is not read
+    analyzer = create_analyzer()
+    error_def = dict(analyzer._config["errors"]["ambiguous_data_labels"])
+    full_log = _command_log(REFINE_BLOCK, REFINE_SORRY)
+    assert analyzer._last_choices_block(full_log, error_def) is not None
+    error_def["choices_header"] = "Available choices:"
+    assert analyzer._last_choices_block(full_log, error_def) is None
+    assert analyzer._last_choices_block(
+        full_log.replace("Possible choices:", "Available choices:"),
+        error_def) is not None
+    del error_def["choices_header"]
+    assert analyzer._last_choices_block(full_log, error_def) is None
+    # a log that starts at the header has no line of the message
+    # before the list: not read (the closing "Sorry:" line is not it)
+    error_def = analyzer._config["errors"]["ambiguous_data_labels"]
+    headless = REFINE_BLOCK[REFINE_BLOCK.index("Possible choices:"):]
+    assert analyzer._last_choices_block(
+        headless + REFINE_SORRY, error_def) is None
     # the message without a parameter name ("Please specify ...")
     full_log = (cut + "Please specify an unambiguous substring of the "
                 "target label.\n\n" + REFINE_SORRY)
@@ -1316,9 +1356,9 @@ def test_whole_log_only_the_message_is_read():
     assert_equal(info["keyword"], "obs_labels")
 
 
-def test_whole_log_block_ends_at_the_sorry_line():
-    """Lines after the "Sorry:" line, and the client's next part, are
-    not choices."""
+def test_whole_log_text_after_the_message_is_not_read():
+    """Lines after the message, and the client's next part, are not
+    choices."""
     after = "MTZ LABEL INFO: \n  /data/other.mtz:FOBS,SIGFOBS\n"
     recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
         "Starting job\n\n" + REFINE_BLOCK, REFINE_SORRY, after=after))
@@ -1334,7 +1374,7 @@ def test_whole_log_block_ends_at_the_sorry_line():
         "Starting job\n\n" + REFINE_BLOCK, REFINE_SORRY,
         after="MTZ LABEL INFO: \n" + OLDER_BLOCK))
     assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
-    # a "Sorry:" line without the client's "ERROR TEXT: " ends it too
+    # the same without the client's "ERROR TEXT: " label
     info = create_analyzer()._extract_error_info(
         REFINE_ERROR_TEXT, "ambiguous_data_labels",
         full_log=REFINE_BLOCK + "  " + REFINE_SORRY + "\n" + after)

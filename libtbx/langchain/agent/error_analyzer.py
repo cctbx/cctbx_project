@@ -49,11 +49,6 @@ assert Optional is not None
 assert Any is not None
 assert Tuple is not None
 
-try:
-    from libtbx.langchain.agent.error_classifier import _step_log_parts
-except ImportError:
-    from agent.error_classifier import _step_log_parts
-
 # YAML loading - use same pattern as other knowledge files
 try:
     import yaml
@@ -100,15 +95,6 @@ class ErrorRecovery:
     selected_label: str = ""
     selected_label_pair: str = ""
     strip_flags: List[str] = field(default_factory=list)
-
-
-# Marks of the programs' own message for ambiguous arrays (written by
-# iotbx.reflection_file_utils: the list of choices, then "Please use
-# <parameter>" and "to specify ...", or, with no parameter to name,
-# "Please specify ...").
-_CHOICES_HEADER = "Possible choices:"
-_HINT_WITH_NAME = re.compile(r"^Please use \S+$")
-_HINT_SECOND_LINE = "to specify an unambiguous substring"
 
 
 # =============================================================================
@@ -190,7 +176,7 @@ class ErrorAnalyzer:
                 - experiment_type: "xray", "cryoem", "sad", etc.
             session: Session object for tracking retries
             full_log: The command's whole log, if available.  The
-                choices of an ambiguous-array error are read from it
+                choices of an ambiguous_data_labels error are read from it
                 when log_text has none; the file of an add_parameters
                 error is always read from it.  The error type is
                 never detected from it.
@@ -341,17 +327,15 @@ class ErrorAnalyzer:
                           "ambiguous_experimental_phases"):
             info = self._extract_ambiguous_labels_info(
                 log_text, error_def, error_type)
-            if (info is None and full_log
-                    and error_type == "ambiguous_data_labels"):
+            if info is None and full_log:
                 # phenix.refine prints the message with its choices
                 # and then a one-line "Sorry:"; the error text starts
                 # at that line and has no choices.  They are in the
                 # command's log: only the last list of choices is
                 # read, and only if it belongs to this error, never
-                # the whole log (see the note below).
-                # Not for experimental phases: their label would be
-                # written to the parameter of the data label, and
-                # replace a data label that the user set.
+                # the whole log (see the note below).  Only for an
+                # error that has a choices_header in the YAML file
+                # (not experimental phases: see there).
                 block = self._last_choices_block(full_log, error_def)
                 if block:
                     info = self._extract_ambiguous_labels_info(
@@ -392,13 +376,14 @@ class ErrorAnalyzer:
             # why autobuild_hl_without_phib had never once fired.
             #
             # The whole log is deliberately NOT searched for the two
-            # ambiguous-array errors above.  They extract their label
+            # ambiguous-array errors above (the ambiguous_data_labels
+            # error reads one message of it when the error text has no
+            # choices, _last_choices_block).  They extract their label
             # CHOICES from text printed INSIDE the error block; given
             # the whole log they pick up an earlier, unrelated
             # "Possible choices" section and select a label from a
             # previous failure.  Measured: IMEAN (correct) becomes FP
-            # (from a prior block).  When the error text has no choices
-            # they read one message of the log (_last_choices_block).
+            # (from a prior block).
             search_text = full_log or log_text
             ms = re.findall(
                 r"Getting column labels from (\S+\.mtz) for input data file",
@@ -420,8 +405,12 @@ class ErrorAnalyzer:
         (error_classifier._step_log_parts): the step's own error
         text, and if that has no list, what the program printed.  Any
         other text is read as a whole.  The message is looked for at
-        the last "Possible choices:" line of the part, whatever kind
-        of array that list is for.
+        the last line of the part that starts with the error's
+        ``choices_header`` ("Possible choices:"), whatever kind of
+        array that list is for.  (The message is written by
+        iotbx.reflection_file_utils: the list of choices, then
+        "Please use <parameter>" and "to specify ...", or, with no
+        parameter to name, "Please specify ...".)
 
         Parameters
         ----------
@@ -434,15 +423,15 @@ class ErrorAnalyzer:
         -------
         str or None
             The nearest non-blank line before the list, the rows of
-            the list (the
-            indented lines after "Possible choices:", up to the first
-            line that is blank or not indented), and after the list
-            the two lines "Please use <parameter>" and "to specify an
-            unambiguous substring ...", if they are there (they name
-            the parameter).  None if the part has no list, or if that
-            line before the list does not match one of the error's
-            ``detection_patterns`` (the last list is for a different
-            kind of array).  What follows these lines is not read.
+            the list (the indented lines after the header, up to the
+            first line that is blank or not indented), and the text
+            that names the parameter, if it follows the list in the
+            form of the error's ``keyword_extraction``.  None if the
+            error has no ``choices_header``, if the part has no list,
+            or if that line before the list does not match one of the
+            error's ``detection_patterns`` (the last list is for a
+            different kind of array).  Other text after the list is
+            not read.
         """
         patterns = []
         for pattern in error_def.get("detection_patterns", []):
@@ -454,13 +443,21 @@ class ErrorAnalyzer:
         def is_headline(line):
             return any(p.search(line) for p in patterns)
 
+        try:
+            from libtbx.langchain.agent.error_classifier import \
+                _step_log_parts
+        except ImportError:
+            from agent.error_classifier import _step_log_parts
+        choices_header = error_def.get("choices_header")
+        if not choices_header:
+            return None
         parts = _step_log_parts(full_log)
         printed, error_text = parts if parts else (full_log, "")
         header = None
         for text in (error_text, printed):
             lines = text.split('\n')
             for i, line in enumerate(lines):
-                if line.strip().startswith(_CHOICES_HEADER):
+                if line.strip().startswith(choices_header):
                     header = i
             if header is not None:
                 break
@@ -481,12 +478,20 @@ class ErrorAnalyzer:
                and lines[i][:1] in (" ", "\t")):
             message.append(lines[i])
             i += 1
-        while i < len(lines) and not lines[i].strip():
-            i += 1
-        if (i + 1 < len(lines) and _HINT_WITH_NAME.match(lines[i].strip())
-                and lines[i + 1].strip().startswith(_HINT_SECOND_LINE)):
-            message.append(lines[i])
-            message.append(lines[i + 1])
+        # the text that names the parameter, where it follows the
+        # list: the same pattern that reads it from an error text.
+        # (The name is recorded and shown with the recovery; the
+        # retry command takes its parameter from
+        # data_label_parameters.)
+        hint = error_def.get("keyword_extraction")
+        if hint:
+            try:
+                found = re.match(hint, '\n'.join(lines[i:]).lstrip(),
+                                 re.IGNORECASE | re.MULTILINE)
+            except re.error:
+                found = None
+            if found:
+                message.append(found.group(0))
         return '\n'.join(message)
 
     def _extract_ambiguous_labels_info(self, log_text: str,
