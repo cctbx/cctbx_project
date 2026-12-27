@@ -491,6 +491,80 @@ def restraint_objects_with_ccd(model):
       ccd_message_out=sys.stderr)
   return model.get_restraint_objects()
 
+def _at_most_20(names):
+  """the names a text gives: 20, and how many more there are"""
+  if len(names) > 20:
+    return names[:20] + ["and %d more" % (len(names) - 20)]
+  return names
+
+def _residue_name(r):
+  # a blank chain id is left out: FCO 499
+  return " ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
+    else [r["resname"]]) + [r["resseq"] + r["icode"]])
+
+def _hydrogen_name(h):
+  return _residue_name(h) + " " + h["name"] + (
+    " altloc " + h["altloc"] if h["altloc"] else "")
+
+def left_out_note(left_out, prefix="", uppercase=False, width=80):
+  """
+  The note that follows a clashscore in a text, on lines of its own: what
+  clashscore2 left out of the score.
+
+  Parameters
+  ----------
+  left_out : dict or None
+    clashscore2.left_out_of_score(): residues, the residues without
+    restraints of the MODEL the score is of (with num_clashes_left_out);
+    hydrogens, its H and D without a bonded heavy atom, not scored.
+  prefix : str
+    Starts every line.
+  uppercase : bool
+    The sentences in upper case. The names of the residues keep their case:
+    chain B is not chain b.
+  width : int
+    No line is longer (a PDB record: 80), the prefix counted. No word and
+    no name of a residue is broken: one that is longer than the room the
+    prefix leaves is a line of its own, and that line is longer.
+
+  Returns
+  -------
+  list of str
+    The lines; [] when nothing was left out.
+  """
+  import textwrap
+  if not left_out: return []
+  def cased(text):
+    return text.upper() if uppercase else text
+  room = max(width - len(prefix), 1)
+  def wrapped(text):
+    return textwrap.wrap(cased(text), room, break_long_words=False,
+      break_on_hyphens=False)
+  lines = []
+  residues = left_out.get("residues") or []
+  if residues:
+    n = sum(r["num_clashes_left_out"] for r in residues)
+    lines += wrapped(
+      "%d %s inside %d %s without restraints %s not counted:" % (
+      n, "clash" if n == 1 else "clashes",
+      len(residues), "residue" if len(residues) == 1 else "residues",
+      "is" if n == 1 else "are"))
+    names = _at_most_20([_residue_name(r) for r in residues])
+    if len(names) > 20: names[-1] = cased(names[-1])
+    line = ""
+    for i, name in enumerate(names):
+      if i + 1 < len(names): name += ","
+      if line and len(line) + 1 + len(name) > room:
+        lines.append(line)
+        line = ""
+      line += (" " if line else "") + name
+    lines.append(line)
+  n = len(left_out.get("hydrogens") or [])
+  if n:
+    lines += wrapped("%d H or D %s not scored (no bonded heavy atom)" % (
+      n, "atom" if n == 1 else "atoms"))
+  return [prefix + line for line in lines]
+
 class hydrogen_placement_error(Sorry):
   """reduce2 could not place the H: the one failure for which the model
   statistics report no clashscore. From clashscore2_of_model() only;
@@ -538,21 +612,6 @@ def _restraint_objects_with_files(model):
         raise Sorry("Error reading CIF file:\n  %s\n  (%s)" % (file_name, e))
     result.append((file_name, cif_object))
   return result
-
-def _at_most_20(names):
-  """the names a text gives: 20, and how many more there are"""
-  if len(names) > 20:
-    return names[:20] + ["and %d more" % (len(names) - 20)]
-  return names
-
-def _residue_name(r):
-  # a blank chain id is left out: FCO 499
-  return " ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
-    else [r["resname"]]) + [r["resseq"] + r["icode"]])
-
-def _hydrogen_name(h):
-  return _residue_name(h) + " " + h["name"] + (
-    " altloc " + h["altloc"] if h["altloc"] else "")
 
 def bonded_atoms(model, hd):
   """
@@ -1847,6 +1906,26 @@ class clashscore2(validation):
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "H or D not scored (no bonded heavy atom): " +
         ", ".join(names), file=out)
+
+  def left_out_of_score(self):
+    """
+    What a text says with the clashscore (left_out_note()): of the MODEL
+    the clashscore is of, the residues without restraints and the H and D
+    that were not scored. Copies. None when that MODEL has neither, also
+    if another MODEL has.
+    """
+    def of_scored_model(by_model):
+      for k in by_model:
+        if len(self.list_dict) > 1 and \
+            self.list_dict.get(k) is not self.results:
+          continue
+        return copy.deepcopy(by_model[k])
+      return []
+    result = dict(
+      residues  = of_scored_model(self.residues_without_restraints),
+      hydrogens = of_scored_model(self.hydrogens_left_out))
+    if not result["residues"] and not result["hydrogens"]: return None
+    return result
 
   def print_clashlist_old(self, out=sys.stdout):
     if self.fast:
