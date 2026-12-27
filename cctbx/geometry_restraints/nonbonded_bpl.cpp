@@ -4,6 +4,9 @@
 #include <boost/python/def.hpp>
 #include <boost/python/class.hpp>
 #include <boost/python/args.hpp>
+#include <boost/python/dict.hpp>
+#include <boost/python/extract.hpp>
+#include <boost/python/list.hpp>
 #include <boost/python/return_value_policy.hpp>
 #include <boost/python/return_internal_reference.hpp>
 #include <boost/python/return_by_value.hpp>
@@ -27,6 +30,60 @@ namespace {
         self.minimum_distance,
         self.const_shrink_donor_acceptor
         );
+    }
+
+    static boost::python::dict
+    as_dict(nonbonded_radius_table const& table)
+    {
+      boost::python::dict result;
+      for(nonbonded_radius_table::const_iterator
+            i=table.begin();i!=table.end();i++) {
+        result[i->first] = i->second;
+      }
+      return result;
+    }
+
+    static nonbonded_radius_table
+    as_table(boost::python::object const& table)
+    {
+      nonbonded_radius_table result;
+      boost::python::list keys(table);
+      for(long i=0;i<boost::python::len(keys);i++) {
+        result[boost::python::extract<std::string>(keys[i])()] =
+          boost::python::extract<double>(table[keys[i]])();
+      }
+      return result;
+    }
+
+    // a dict, not a tuple: versions without setstate can read it
+    static boost::python::dict
+    getstate(w_t const& self)
+    {
+      boost::python::dict distances;
+      for(nonbonded_distance_table::const_iterator
+            i=self.distance_table.begin();i!=self.distance_table.end();i++) {
+        distances[i->first] = as_dict(i->second);
+      }
+      boost::python::dict result;
+      result["distance_table"] = distances;
+      result["radius_table"] = as_dict(self.radius_table);
+      result["ionic_radius_table"] = as_dict(self.ionic_radius_table);
+      result["donor_acceptor_table"] = as_dict(self.donor_acceptor_table);
+      return result;
+    }
+
+    static void
+    setstate(w_t& self, boost::python::dict state)
+    {
+      boost::python::object distances = state["distance_table"];
+      boost::python::list keys(distances);
+      for(long i=0;i<boost::python::len(keys);i++) {
+        self.distance_table[boost::python::extract<std::string>(keys[i])()] =
+          as_table(distances[keys[i]]);
+      }
+      self.radius_table = as_table(state["radius_table"]);
+      self.ionic_radius_table = as_table(state["ionic_radius_table"]);
+      self.donor_acceptor_table = as_table(state["donor_acceptor_table"]);
     }
 
     static void

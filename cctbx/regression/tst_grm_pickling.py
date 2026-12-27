@@ -170,6 +170,10 @@ def make_geo_pickle_unpickle(geometry, xrs, prefix):
   # Fails here:
   energy_from_pickle = grm_from_file.energies_sites(sites_cart=xrs.sites_cart())
   assert approx_equal(energy_original.target, energy_from_pickle.target)
+  # the same with the nonbonded interactions made again, as after a move
+  grm_from_file.reset_internals()
+  energy_from_pickle = grm_from_file.energies_sites(sites_cart=xrs.sites_cart())
+  assert approx_equal(energy_original.target, energy_from_pickle.target)
   print("Time pickling/unpickling: %.4f, %.4f" % (t1-t0, t2-t1))
   grm_from_file.show_sorted(
       sites_cart=xrs.sites_cart(),

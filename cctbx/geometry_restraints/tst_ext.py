@@ -11,6 +11,7 @@ from libtbx.test_utils import approx_equal, not_approx_equal, eps_eq, \
 from libtbx.utils import null_out
 from six.moves import cStringIO as StringIO
 import math
+import pickle
 import sys
 from six.moves import range
 from six.moves import zip
@@ -889,6 +890,17 @@ def exercise_nonbonded():
   assert approx_equal(params.default_distance, .3)
   params.minimum_distance = .6
   assert approx_equal(params.minimum_distance, .6)
+  params.distance_table.setdefault("C")["N"] = 3.4
+  params.radius_table["C"] = 1.7
+  params.ionic_radius_table["ZN"] = 0.7
+  params.donor_acceptor_table["N"] = 1
+  loaded = pickle.loads(pickle.dumps(params))
+  assert approx_equal(loaded.minimum_distance, .6)
+  assert list(loaded.distance_table.keys()) == ["C"]
+  assert dict(loaded.distance_table["C"].items()) == {"N": 3.4}
+  assert dict(loaded.radius_table.items()) == {"C": 1.7}
+  assert dict(loaded.ionic_radius_table.items()) == {"ZN": 0.7}
+  assert dict(loaded.donor_acceptor_table.items()) == {"N": 1}
   #
   p = geometry_restraints.nonbonded_simple_proxy(
     i_seqs=[0,1],
