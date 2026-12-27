@@ -121,6 +121,9 @@ def exercise_requested():
   assert o.weight_search_requested(twp(Auto), d_min = 1.2) is True
   assert o.weight_search_requested(twp(Auto), d_min = 0.8) is True
   assert o.weight_search_requested(twp(Auto), d_min = 1.3) is False
+  # None is how the GUI sends Auto
+  assert o.weight_search_requested(twp(None), d_min = 1.2) is True
+  assert o.weight_search_requested(twp(None), d_min = 1.3) is False
   assert o.weight_search_requested(twp(Auto, fix_wxu=1.), d_min=1.) is False
   assert o.weight_search_requested(twp(Auto, wxu_scale=2.), d_min=1.) is False
   assert o.weight_search_requested(twp(Auto, wu=2.), d_min=1.) is False

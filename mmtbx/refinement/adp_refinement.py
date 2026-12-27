@@ -503,7 +503,7 @@ class refine_adp(object):
     the class); twp: target_weights parameters.
     """
     result = twp.optimize_adp_weight
-    if(result is Auto):
+    if(result is Auto or result is None): # None: Auto as the GUI sends it
       result = d_min <= self.weight_search_d_min_limit and \
         twp.fix_wxu is None and twp.wxu_scale == 1 and twp.wu == 1
     return bool(result)

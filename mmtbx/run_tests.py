@@ -95,6 +95,7 @@ general_tests = [
   "$D/refinement/tst_refinement_flags.py",
   "$D/refinement/tst_minimization_riding_h.py",
   "$D/refinement/tst_adp_weight_search.py",
+  "$D/refinement/tst_xyz_weight_search_requested.py",
   "$D/refinement/tst_minimization_adp.py",
   "$D/refinement/tst_weights_normalization_riding_h.py",
   "$D/geometry_restraints/torsion_restraints/tst_reference_model.py",
