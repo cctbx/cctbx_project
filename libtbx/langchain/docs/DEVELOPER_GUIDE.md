@@ -1154,9 +1154,10 @@ retry, after grounding has already validated/dropped any LLM-set
 **Rule for modifying this area**: before changing the fill-in
 logic, ensure all 8 cases in
 `tests/tst_after_program_fill_from_raw.py` (K1-K8) still pass.
-K1 (the C1 fix) and K3 (no stop intent in raw → no fill) are the
-most important — they together define the lock between "do useful
-work" and "don't amplify bad data."
+K1 (the C1 fix) and K3 (advice without a stop: nothing is filled and
+the LLM's flag is not kept) are the most important.  K3 checks that
+result, not the fill's own stop-intent guard: no test fails without
+that guard (see the checklist below).
 
 #### Extended stop-intent phrasings (v117.3)
 
@@ -1247,9 +1248,9 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       with the flag set, and with the guard removed the result is the
       same, because `_resolve_after_program` sets `after_program` only
       for advice with a stop and a flag left without one is dropped.
-      No test fails without that guard.  K8 states what it does not cover:
-      advice that is one task ("Refine the model.") stops after that
-      task's program, with or without the flag.
+      No test fails without that guard.  K8 states the case that K3
+      does not cover: advice that is one task ("Refine the model.")
+      stops after that task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
       `_IMPERATIVE_STOP_MARKERS` / `_POSITIVE_STOP_AFTER_PATTERNS`,
       verify all 9 cases in `tst_extended_stop_phrasings.py`.  K4
