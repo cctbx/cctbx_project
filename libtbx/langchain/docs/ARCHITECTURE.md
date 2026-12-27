@@ -7435,6 +7435,51 @@ the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`
 and `tests/tst_rfree_first_refine.py` (the client's answer for a file, the map
 reaching the builder, the lock, failures, the user's request, older clients).
 
+**New flags only when the user's own words ask (protocol 13).**  The
+language model writes `generate_rfree_flags=True` into the directives also
+when the user said nothing of R-free flags (seen in live runs: "Refine it
+against the data in lyso2001_scala1.mtz. Then stop."), and the first
+refinement then replaced the flags of a data file that has them.
+
+- **The fact.** The client reads the user's own text (`raw_advice`,
+  without a README's part) with `command_builder.asks_for_new_rfree_flags`
+  and sends the answer as `session_info["user_requested_new_rfree_flags"]`
+  (True or False; nothing when there is no answer).  The server cannot
+  make it: it gets the rewritten advice.
+- **The reader** gives one of three answers, with the patterns of
+  `knowledge/programs.yaml` (`phenix.refine`, `strategy_flags`,
+  `generate_rfree_flags`, `user_request`), one sentence at a time:
+  - a request is the setting written out with a true value, or a request
+    pattern;
+  - a "no" is a request taken back (a word of refusal before it, a
+    condition in the sentence, a source of existing flags such as "flags
+    from flags.mtz"), the setting written with another value, or a
+    sentence about the flags that keeps them;
+  - yes: a request and no "no".  No: a "no" and no request, or the text
+    does not speak of R-free flags (the live case).  No answer: both, or
+    the flags are spoken of in a way that is not recognized; the
+    directives then decide, as for a client that sends nothing, so a
+    request in unusual words is not lost.
+- **The decision** (`_apply_invariants`), for a data file known to have
+  flags while no file is locked: True, new flags are made, with or without
+  a directive; False, the file's flags are kept whatever the directives,
+  the plan or the strategy say, and the user is told when such a setting
+  was not used (`get_user_notes()`); the same for a setting that the
+  advice step adds after `build()` from the rewritten advice
+  (`without_removed_settings`); no answer (an older client), a
+  directive decides as before.  On a yes, a setting of the plan or the
+  directives that is off does not stand.
+- **Unchanged.** A file without flags, or of unknown state, gets flags; a
+  locked file keeps its own; no run is stopped.
+- **Not covered.** A request that only a README makes (no answer is
+  sent).  A text that speaks of the flags in words the patterns do not
+  have gets the directive's reading, which can be the unasked setting.
+- **Order of update.** The server first: a client that sends the fact to
+  an older server changes nothing.
+
+Tests: `tests/tst_rfree_first_refine.py` (the decision through BUILD,
+the fallback and the graph; the reader; the transport; the client).
+
 ### Resolution kinds (v119.H17, extended v120)
 
 The agent supports these resolution kinds:

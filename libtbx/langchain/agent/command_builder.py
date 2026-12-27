@@ -45,6 +45,11 @@ assert Tuple is not None
 # Import registry for YAML access
 from libtbx.langchain.agent.program_registry import ProgramRegistry
 
+try:
+  from libtbx.langchain.agent.raw_advice_scanner import without_file_names
+except ImportError:
+  from agent.raw_advice_scanner import without_file_names
+
 
 # =============================================================================
 # EXCLUDE PATTERNS HELPER (v119.H12 — consolidation of H10's closure)
@@ -330,6 +335,13 @@ class CommandContext:
   # that declared that capability.
   client_capabilities: Optional[List[str]] = None
 
+  # The client's answer to "do the user's own words ask for new R-free
+  # flags" (session_info, protocol 13; asks_for_new_rfree_flags()).  True
+  # or False; None when the client did not send it.  The decision on new
+  # flags for a data file that has flags reads it (_apply_invariants).
+  # Appended at the END for positional-construction compatibility.
+  user_requested_new_rfree_flags: Optional[bool] = None
+
   @classmethod
   def from_state(cls, state: dict) -> 'CommandContext':
     """
@@ -423,6 +435,8 @@ class CommandContext:
       input_mtz_has_rfree=session_info.get("input_mtz_has_rfree"),
       # v120.2: per-file R-free map for the actually-selected data MTZ.
       mtz_rfree_map=session_info.get("mtz_rfree_map"),
+      user_requested_new_rfree_flags=session_info.get(
+        "user_requested_new_rfree_flags"),
     )
 
   def _log(self, msg: str):
@@ -489,6 +503,133 @@ def _phil_true(value):
   bool
   """
   return str(value).strip().lower() in ("true", "yes", "on", "1")
+
+
+# A setting written out in a text: its name (with PHIL scopes) and value
+_SETTING_IN_TEXT = re.compile(r"([A-Za-z_][\w.]*)\s*=\s*([A-Za-z0-9]+)")
+# Where one sentence of a text ends, and one part of a sentence
+_SENTENCE_END = re.compile(r"[.;!?](?:\s+|$)|\n\s*\n")
+_CLAUSE_END = re.compile(r",\s|\sbut\s")
+
+
+def asks_for_new_rfree_flags(text, registry=None):
+  """Say whether a text asks for new R-free flags (a new test set).
+
+  For the user's own words, as the client has them: the client sends
+  the answer to the server (session_info
+  "user_requested_new_rfree_flags").  The rewritten advice and the
+  directives are the language model's reading and are not for this
+  function.
+
+  The text is read one sentence at a time (a sentence ends at ".",
+  ";", "!", "?" or an empty line), with the patterns of
+  knowledge/programs.yaml (phenix.refine, strategy_flags,
+  generate_rfree_flags, user_request).
+
+  A request is the setting written out with a value PHIL reads as true
+  (generate_rfree_flags=True, or a PHIL path the registry matches to
+  that flag of phenix.refine), or a request pattern outside the names
+  of files.
+
+  It is taken back, and is then a "no", by a word of refusal before it
+  in the same part of the sentence (a refusal elsewhere in the
+  sentence leaves both a request and a "no"), by a word of a condition in the
+  sentence ("generate flags if the file has none": a file without
+  flags gets them anyway), and by words that say where existing flags
+  are taken from ("new flags from flags.mtz").  A "no" is also the
+  setting written with another value, and a sentence about the flags
+  that has a condition, such a source, or a word that keeps them
+  (not after a refusal).
+
+  Parameters
+  ----------
+  text : str
+    The user's own words.
+  registry : ProgramRegistry, optional
+    The registry to read the patterns from; a new one when None.
+
+  Returns
+  -------
+  bool or None
+    True when the text has a request and no "no".  False when it has a
+    "no" and no request, and when it does not speak of the flags (also
+    for a text that is empty or no string).  None when it has both,
+    when it speaks of the flags and has neither, and when the patterns
+    cannot be read: the caller then has no answer, and the directives
+    decide as before.
+  """
+  if not isinstance(text, str) or not text.strip():
+    return False
+  try:
+    if registry is None:
+      registry = ProgramRegistry()
+    entry = (registry.get_strategy_flags("phenix.refine") or {}).get(
+      "generate_rfree_flags") or {}
+    request = entry.get("user_request") or {}
+    patterns = [re.compile(p) for p in request["patterns"]]
+    refusal, condition, source, keep, topic = [
+      re.compile(request[name]) for name in
+      ("refusal", "condition", "source", "keep", "topic")]
+
+    def sentences(a_text):
+      # (a typographic apostrophe is read as a plain one; other
+      # quotes say nothing: "from 'x.mtz'")
+      a_text = a_text.replace(u"\u2019", "'").replace(u"\u2018", "'")
+      a_text = re.sub(u"[\"`\u201c\u201d]|(?<![a-z])'|'(?![a-z])", " ",
+                      a_text, flags=re.IGNORECASE)
+      for sentence in _SENTENCE_END.split(a_text):
+        sentence = " ".join(sentence.lower().split())
+        if sentence:
+          yield sentence
+
+    asked = declined = spoken_of = False
+    # the setting written out (also outside the names of files: a
+    # word in "no-ligand.pdb" is no refusal)
+    for sentence in sentences(without_file_names(text)):
+      conditional = bool(condition.search(sentence))
+      for clause in _CLAUSE_END.split(sentence):
+        for found in _SETTING_IN_TEXT.finditer(clause):
+          key = found.group(1)
+          if (key != "generate_rfree_flags"
+              and registry.strategy_flag_for_dotted_key(
+                "phenix.refine", key) != "generate_rfree_flags"):
+            continue
+          if (_phil_true(found.group(2)) and not conditional
+              and not refusal.search(clause[:found.start()])):
+            asked = True
+            # (a refusal elsewhere in the sentence: not clear)
+            declined = declined or bool(refusal.search(sentence))
+          else:
+            declined = True
+    # the request in words
+    for sentence in sentences(without_file_names(text)):
+      taken_back = bool(condition.search(sentence)
+                        or source.search(sentence))
+      for clause in _CLAUSE_END.split(sentence):
+        for pattern in patterns:
+          found = pattern.search(clause)
+          if not found:
+            continue
+          if taken_back or refusal.search(clause[:found.start()]):
+            declined = True
+          else:
+            asked = True
+            # (a refusal elsewhere in the sentence, "new flags must
+            # not be made": not clear, and so no answer)
+            declined = declined or bool(refusal.search(sentence))
+        kept = keep.search(clause)
+        if (kept and topic.search(sentence)
+            and not refusal.search(clause[:kept.start()])):
+          declined = True
+      if topic.search(sentence):
+        spoken_of = True
+        if taken_back:
+          declined = True
+  except Exception:
+    return None
+  if asked != declined:
+    return asked
+  return None if (asked or spoken_of) else False
 
 
 def _whole_number(value):
@@ -853,7 +994,9 @@ class CommandBuilder:
     # What the last build() has to tell the user (get_user_notes())
     self._user_notes = []
     # The settings the last build() removed, as (kind, key, value), and
-    # ("generate", program, locked file) when it decided that no new
+    # ("generate", program, the file that has the flags: the locked
+    # file, or the data file when the user's own words do not ask for
+    # new ones) when it decided that no new
     # R-free flags are made (without_removed_settings())
     self._removed_settings = []
 
@@ -887,7 +1030,8 @@ class CommandBuilder:
     (a part of them: the advice step can keep only the first label of a
     list); a request for new R-free flags written as a PHIL path (the
     paths the registry matches to generate_rfree_flags, with a value
-    PHIL reads as true, or Auto), when build() decided for a locked file that
+    PHIL reads as true, or Auto), when build() decided for a locked file,
+    or for a data file with flags on the user's own "no", that
     none are made: the user is told (get_user_notes()).  Another value
     stays: it was not judged here.  What build() put in the command
     stays, also a label it filled in for the locked file.
@@ -921,7 +1065,11 @@ class CommandBuilder:
           note = ("%s=%s was not used: the R-free flags of this session "
                   "are in %s, and no new ones are made"
                   % (key, value, removed[2]))
-          if note not in self._user_notes:
+          # (build() may have told the user already that a setting
+          # for new flags was not used)
+          if note not in self._user_notes and not [
+              told for told in self._user_notes
+              if told.startswith("No new R-free flags are made")]:
             self._user_notes.append(note)
         return ""
       command = pattern.sub(repeat, command)
@@ -4282,7 +4430,17 @@ class CommandBuilder:
       # The user's own request for a new test set (a directive's setting
       # for phenix.refine) is kept while no file is locked, as it was
       # before the per-file map reached this decision.
+      # Where the client says whether the user's own words ask for
+      # one (user_requested_new_rfree_flags, True or False), that
+      # answer is the request: a directive is the language model's
+      # reading of the advice, and it sets generate_rfree_flags also
+      # when the user said nothing of R-free flags.  A client that
+      # does not say gets the directive read as before.
       _asked = False
+      _users_answer = getattr(
+        context, "user_requested_new_rfree_flags", None)
+      if not isinstance(_users_answer, bool):
+        _users_answer = None
       if not context.rfree_mtz and isinstance(context.directives, dict):
         # the program's own settings come before "default", as in
         # _build_strategy
@@ -4305,10 +4463,43 @@ class CommandBuilder:
           if _values:
             _asked = _phil_true(_values[0])
             break
+      _unasked_setting = False
+      if not context.rfree_mtz and _users_answer is not None:
+        # (a setting for new flags that the user's words do not ask
+        # for, in the directives or the strategy)
+        _unasked_setting = not _users_answer and (_asked or any(
+          (_phil_true(strategy.get(_key))
+           or str(strategy.get(_key)).strip().lower() == "auto") and (
+            _key == "generate_rfree_flags"
+            or self._registry.strategy_flag_for_dotted_key(
+              program, _key) == "generate_rfree_flags")
+          for _key in strategy if isinstance(_key, str)))
+        _asked = _users_answer
 
       if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
+        if _unasked_setting:
+          _data = files.get("data_mtz") or files.get("hkl_file") or \
+            files.get("data")
+          if isinstance(_data, (list, tuple)):
+            _data = _data[0] if _data else None
+          note = ("No new R-free flags are made: %s has R-free flags, and "
+                  "the request did not ask for new ones (a setting for new "
+                  "flags was not used)"
+                  % os.path.basename(str(_data or "the data file")))
+          if note not in self._user_notes:
+            self._user_notes.append(note)
+          self._log(context, "BUILD: %s" % note)
+        if not context.rfree_mtz and _users_answer is False:
+          # (the advice step after build() can add the setting again,
+          # from the rewritten advice: without_removed_settings())
+          _data = files.get("data_mtz") or files.get("hkl_file") or \
+            files.get("data")
+          if isinstance(_data, (list, tuple)):
+            _data = _data[0] if _data else None
+          self._removed_settings.append(
+            ("generate", program, str(_data or "the data file")))
         if context.rfree_mtz:
           # (the user's advice is added to the command after build(),
           # and can ask for new flags too: without_removed_settings())
@@ -4334,6 +4525,16 @@ class CommandBuilder:
         # nothing locked), or the user asked for new flags: this is a first
         # refinement that needs a test set, so generate.  Add the flag if the
         # LLM/hints didn't.
+        if _users_answer is True and not context.rfree_mtz:
+          # the user's own request: a setting of the plan or the
+          # directives that is off does not stand against it
+          for _key in list(strategy):
+            if (isinstance(_key, str) and _key != "generate_rfree_flags"
+                and self._registry.strategy_flag_for_dotted_key(
+                  program, _key) == "generate_rfree_flags"):
+              del strategy[_key]
+          if not _phil_true(strategy.get("generate_rfree_flags")):
+            strategy.pop("generate_rfree_flags", None)
         if "generate_rfree_flags" not in strategy:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"

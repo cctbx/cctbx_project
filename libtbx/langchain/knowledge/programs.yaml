@@ -1627,6 +1627,35 @@ phenix.refine:
       flag: "xray_data.r_free_flags.generate={value}"
       type: boolean
       hint: "Only set True on first refinement when no R-free flags exist"
+      # How the user's own words ask for new R-free flags
+      # (command_builder.asks_for_new_rfree_flags; the client sends the
+      # answer as session_info user_requested_new_rfree_flags).  Read
+      # in lower case, one sentence at a time, outside the names of
+      # files (a file's name is read as x and its extension).
+      #   patterns:  a request (flags to be made: "the new flags" are
+      #              flags that exist)
+      #   refusal:   a word before the request, in the same part of
+      #              the sentence, that takes it back
+      #   condition: a word anywhere in the sentence that makes it no
+      #              request ("generate flags if the file has none")
+      #   source:    words anywhere in the sentence that say where
+      #              existing flags are taken from (the flags, not
+      #              the data: "reflections from x.mtz" is no source)
+      #   keep:      a word in a sentence about the flags that says
+      #              they stay as they are (not after a refusal)
+      #   topic:     the flags are spoken of; a text that does so with
+      #              none of the above, or with a request and a
+      #              refusal, gives no answer, and the directives
+      #              decide
+      user_request:
+        patterns:
+          - '(?<!\bthe )(?<!\bthese )(?<!\bthose )(?<!\bmy )(?<!\bour )(?<!\bits )\b(new|fresh|different|another)\s+(set\s+of\s+)?(r[- ]?free|free[- ]?r|free|test|cross[- ]validation)[- ]?(flags?|set|reflections)\b'
+          - '\b(generate|create|make|assign|pick|choose|select)\s+((a|an|the|some|new|fresh|another|different)\s+)*(set\s+of\s+)?(r[- ]?free|free[- ]?r|free|test|cross[- ]validation)[- ]?(flags?|set|reflections)\b'
+        refusal: "\\b(not|no|never|without|don't|dont|doesn't|won't|cannot|can't)\\b|n't\\b"
+        condition: '\b(if|unless|in case)\b'
+        source: '\b((r[- ]?free|free[- ]?r|free|test|cross[- ]validation)[- ]?(flags?|set|reflections)|flags)\s+((are|is|to\s+be)\s+)?((taken|copied|read|used)\s+)?from\s+((the|a|this|that|my|our)\s+)?(file\s+)?(\S*[:/\\])?x\.[a-z0-9.]+'
+        keep: '\b(existing|keep|same|original|current|present|as they are)\b'
+        topic: '\b(r[- ]?free|free[- ]?r|free|test|cross[- ]validation)[- ]?(flags?|set|reflections)\b'
     output_prefix:
       flag: "output.prefix={value}"
       type: string

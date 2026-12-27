@@ -56,7 +56,8 @@ HOW TO ADD A NEW RESPONSE FIELD
 # reserved for the client_capabilities change and is not used: a client
 # that sends 10 is treated like an older client, its map is not used.)
 # 11 -> 12 for user_requested_stop.
-CURRENT_PROTOCOL_VERSION = 12
+# 12 -> 13 for user_requested_new_rfree_flags.
+CURRENT_PROTOCOL_VERSION = 13
 MIN_SUPPORTED_PROTOCOL_VERSION = 1
 
 # The first client version whose R-free facts are checked with the routine
@@ -300,6 +301,23 @@ SESSION_INFO_FIELDS = [
      "have run, or each target given (r_free_target, map_cc_target) "
      "is reached (graph_nodes.session_info_for_stop, "
      "user_stop_condition_pending)."),
+
+    # --- v13: the user asked for new R-free flags ---------------------------
+    # The language model writes generate_rfree_flags=True into the
+    # directives also when the user said nothing of R-free flags, and
+    # the first refinement then replaced the flags of a data file that
+    # has them.  The client sets this from the user's own advice text
+    # (command_builder.asks_for_new_rfree_flags); the server gets the
+    # rewritten advice only.  Default None: a client that does not send
+    # it gets new flags whenever a directive sets them, as before.
+    ("user_requested_new_rfree_flags", None, 13,
+     "True when the user's own advice asks for new R-free flags, False "
+     "when it does not (bool or None).  For a data file that has "
+     "R-free flags, while no file is locked: True, new flags are "
+     "made; False, the file's flags are kept whatever the directives "
+     "say; None, a directive decides.  A file without flags gets "
+     "them, and a locked file keeps its own, whatever is sent "
+     "(command_builder._apply_invariants)."),
 ]
 
 # Convenience lookup: field_name -> (default, version, description)
