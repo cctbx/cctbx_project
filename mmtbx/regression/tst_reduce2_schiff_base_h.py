@@ -184,6 +184,16 @@ _chem_link_angle.value_angle_esd
  LYS-PLP  1  CE  1  NZ   2  C4A  119.260  3.000
  LYS-PLP  1  NZ  2  C4A  2  C4   120.090  3.000
  LYS-PLP  1  NZ  2  C4A  2  H4A  121.320  3.000
+loop_
+_chem_link_plane.link_id
+_chem_link_plane.plane_id
+_chem_link_plane.atom_comp_id
+_chem_link_plane.atom_id
+_chem_link_plane.dist_esd
+ LYS-PLP  plan-1  1  CE   0.020
+ LYS-PLP  plan-1  1  NZ   0.020
+ LYS-PLP  plan-1  2  C4A  0.020
+ LYS-PLP  plan-1  2  C4   0.020
 '''
 
 # Lys B 29 and its myristoyl group of 9lve: an amide

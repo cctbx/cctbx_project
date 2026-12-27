@@ -2638,10 +2638,12 @@ def lys_plp_named_link():
 def lys_plp_link_files():
   """
   A user's LYS-PLP link with the atoms of its bond in the other order is
-  applied as well. One without a bond adds its angles, as any other link.
+  applied as well. One without a bond adds its angles, as any other link. One
+  with a second bond, to an atom in no conformer, is applied to a split NZ.
   """
   from mmtbx.regression.tst_reduce2_schiff_base_h import (
     plp_str, lys_plp_link_cif, lys_plp_link_objects, model_of)
+  from mmtbx.regression.tst_reduce2_schiff_base_h_2 import in_conformers
   start = lys_plp_link_cif.index("loop_\n_chem_link_bond")
   end = lys_plp_link_cif.index("loop_\n_chem_link_angle")
   for link_cif, n_bonds in [
@@ -2659,6 +2661,50 @@ def lys_plp_link_files():
     assert len([p for p in simple if set(p.i_seqs) == pair]) == n_bonds
     assert len([p for p in grm.angle_proxies
                 if pair.issubset(p.i_seqs)]) == 2, n_bonds
+  row = " LYS-PLP  1  NZ  2  C4A  double  1.273  0.020\n"
+  assert row in lys_plp_link_cif
+  model = model_of(in_conformers(plp_str.replace("PLP A", "PLP B"), ("NZ",)),
+    lys_plp_link_objects(lys_plp_link_cif.replace(row,
+      row + " LYS-PLP  1  CE  2  C4A  single  2.400  0.020\n")))
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  grm = model.get_restraints_manager().geometry
+  simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
+  names = [sorted(atoms[i].name.strip() for i in p.i_seqs) for p in simple]
+  assert names.count(["C4A", "NZ"]) == 2
+
+def cyclic_peptide_with_split_n():
+  """
+  The first N of a cyclic peptide in two conformers. Automatic linking does not
+  make the bond that closes the ring in this case (N in A or B, the last C in
+  no conformer), so it must not add the other restraints of the link either: a
+  link gives angles only at atoms that are bonded.
+  """
+  import iotbx.pdb
+  import mmtbx.model
+  rows = []
+  for row in pdbs["linking_test_cyclic_d_amino_acid.pdb"].splitlines():
+    if row.startswith(("ATOM", "HETATM")):
+      if not rows: first = row[17:27]
+      if row[12:16] == " N  " and row[17:27] == first:
+        rows.append(row[:16] + "A" + row[17:54] + "  0.50" + row[60:])
+        row = row[:16] + "B" + row[17:30] + "%8.3f" % (
+          float(row[30:38]) + 0.2) + row[38:54] + "  0.50" + row[60:]
+      rows.append(row)
+  params = mmtbx.model.manager.get_default_pdb_interpretation_params()
+  params.pdb_interpretation.automatic_linking.link_all = True
+  model = mmtbx.model.manager(
+    model_input = iotbx.pdb.input(source_info=None, lines=rows),
+    log = StringIO())
+  model.process(pdb_interpretation_params=params, make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  grm = model.get_restraints_manager().geometry
+  simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
+  bonded = set(frozenset(p.i_seqs) for p in simple)
+  for p in grm.angle_proxies:
+    i, j, k = p.i_seqs
+    assert frozenset([i, j]) in bonded and frozenset([j, k]) in bonded, \
+      [atoms[i_seq].id_str() for i_seq in p.i_seqs]
 
 def run(cases=None):
   only_i = None
@@ -2689,6 +2735,7 @@ def run(cases=None):
   if only_i is None or 1 in only_i:
     lys_plp_named_link()
     lys_plp_link_files()
+    cyclic_peptide_with_split_n()
   #
   cifs = ""
   for pdb in pdbs:

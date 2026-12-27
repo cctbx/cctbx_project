@@ -33,6 +33,14 @@ def _apply_link_using_proxies(link,
                               ):
   assert origin_id
   ######################################
+  def _shared_atoms(atom_group):
+    # atoms without a letter of a residue that is split in conformers
+    if not atom_group.altloc.strip(): return []
+    for ag in atom_group.parent().atom_groups():
+      if not ag.altloc.strip() and ag.resname==atom_group.resname:
+        return list(ag.atoms())
+    return []
+  ######################################
   def _get_restraint_i_seqs(atom_group1,
                             atom_group2,
                             restraint,
@@ -88,6 +96,8 @@ def _apply_link_using_proxies(link,
       if i%2:
         # name
         name = getattr(restraint, attr)
+        if bond_i_seqs and "value_dist" not in keys: # with the bond only
+          atoms = list(atoms) + _shared_atoms(atom_group)
         for atom in atoms:
           # uses names to confirm link
           if atom.name.strip()==name.strip():
@@ -99,9 +109,10 @@ def _apply_link_using_proxies(link,
       else:
         # atoms
         if getattr(restraint, attr)==1:
-          atoms = atom_group1.atoms()
+          atom_group = atom_group1
         else:
-          atoms = atom_group2.atoms()
+          atom_group = atom_group2
+        atoms = atom_group.atoms()
     return i_seqs
   ###############
   def _check_i_seqs(atom_group1, atom_group2, i_seqs):

@@ -90,6 +90,31 @@ def test_plp_link_n_in_two_conformers():
         label)
   print("test_plp_link_n_in_two_conformers OK")
 
+def test_plp_link_carbon_in_two_conformers():
+  """C4A of PLP in A and B, alone or with NZ, and the other atoms of the link in
+  no conformer: the link finds them, so that C4A has its angles and plane, and
+  an H4A of the same conformer, in both."""
+  for split in (('C4A',), ('C4A', 'NZ')):
+    o = place(in_conformers(plp_str, split),
+      restraint_objects=lys_plp_link_objects())
+    m = o.get_model()
+    atoms = m.get_hierarchy().atoms()
+    for altloc, occ in (('A', 0.6), ('B', 0.4)):
+      c4a = find(m, 'PLP', 'C4A', altloc)
+      assert [(a.name.strip(), a.parent().altloc, a.occ)
+        for a in bonded_h(m, c4a)] == [('H4A', altloc, occ)], (split, altloc)
+      nz = find(m, 'LYS', 'NZ', altloc if 'NZ' in split else '')
+      grm = m.get_restraints_manager().geometry
+      angles, planes = [sorted([atoms[i].name.strip() for i in p.i_seqs]
+        for p in proxies if nz.i_seq in p.i_seqs and c4a.i_seq in p.i_seqs)
+        for proxies in (grm.angle_proxies, grm.planarity_proxies)]
+      assert angles == [['CE', 'NZ', 'C4A'], ['NZ', 'C4A', 'C4'],
+        ['NZ', 'C4A', 'H4A']], (split, altloc, angles)
+      assert [sorted(names) for names in planes] == [
+        ['C4', 'C4A', 'CE', 'NZ']], (split, altloc, planes)
+    assert 'H4A' not in not_placed_names(o, 'PLP'), split
+  print("test_plp_link_carbon_in_two_conformers OK")
+
 def test_neighbour_in_two_conformers():
   """The carbon and NZ in no conformer, the other neighbour of the carbon in
   A and B: an H for each, in the plane of its conformer."""
@@ -131,6 +156,7 @@ if __name__ == "__main__":
   else:
     test_n_in_two_conformers()
     test_plp_link_n_in_two_conformers()
+    test_plp_link_carbon_in_two_conformers()
     test_neighbour_in_two_conformers()
     test_oxygen_in_other_conformer()
   print("OK")
