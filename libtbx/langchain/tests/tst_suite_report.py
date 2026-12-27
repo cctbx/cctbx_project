@@ -332,18 +332,29 @@ def test_the_last_lines_of_a_suite_run():
             "      2  tst_shared\n"
             "      1  tst_own_loop\n", text)
   assert_in("  Test files this run did not run: none\n", text)
-  assert_in("ALL TESTS PASSED", text)
-  assert_true(lines[-1].endswith("ALL TESTS PASSED"), lines[-1])
+  # No test failed, and the last line does not say that all passed.
+  assert_not_in("ALL TESTS PASSED", text)
+  assert_true(lines[-1].endswith(
+    "NO TEST FAILED; SOME SAID SKIP (3 lines in 2 test files)"), lines[-1])
   # The line of each file: unchanged without a skip, marked with one.
   assert_in("  %-30s \u2705 PASSED (1.00s)\n" % "API Schema", text)
   assert_in("  %-30s \u2705 PASSED (0.25s), said SKIP 1 time\n" % "Own loop",
             text)
   assert_in("  %-30s \u2705 PASSED (0.25s), said SKIP 2 times\n" % "Shared",
             text)
-  # No skip at all.
-  lines, code = suite.summary(RESULTS, {}, [], None, 1.5)
+  # One line in one file.
+  lines, code = suite.summary(RESULTS, {"tst_shared": ["SKIP (b)"]}, [],
+    None, 1.5)
   assert_equal(code, 0)
-  assert_in("  Said SKIP (a skip is not a pass): none", lines)
+  assert_true(lines[-1].endswith(
+    "NO TEST FAILED; SOME SAID SKIP (1 line in 1 test file)"), lines[-1])
+  # No skip at all: all passed, as the last line says.
+  for skips in ({}, {"tst_shared": [], "tst_own_loop": []}):
+    lines, code = suite.summary(RESULTS, skips, [], None, 1.5)
+    assert_equal(code, 0)
+    assert_in("  Said SKIP (a skip is not a pass): none", lines)
+    assert_true(lines[-1].endswith("ALL TESTS PASSED"), lines[-1])
+    assert_not_in("SAID SKIP", "\n".join(lines))
   # A test file that was not run: a full run fails and says what to do.
   lines, code = suite.summary(RESULTS, {}, ["tst_new", "tst_other"], None, 1.5)
   text = "\n".join(lines)
@@ -361,7 +372,16 @@ def test_the_last_lines_of_a_suite_run():
   assert_equal(code, 0)
   assert_in("  Test files this run did not run: 1 (--quick leaves some out)\n"
             "      tst_new\n", text)
-  assert_in("ALL TESTS PASSED", text)
+  assert_true(lines[-1].endswith("ALL TESTS PASSED"), lines[-1])
+  # A skip and a test file that was not run: the run fails, and its last
+  # lines are those of the failure.
+  lines, code = suite.summary(RESULTS, {"tst_shared": ["SKIP (b)"]},
+    ["tst_new"], None, 1.5)
+  text = "\n".join(lines)
+  assert_equal(code, 1)
+  assert_in("TEST FILES WERE NOT RUN", text)
+  assert_not_in("NO TEST FAILED", text)
+  assert_not_in("ALL TESTS PASSED", text)
   # A failure: as before, with the lines to run the file again.
   results = RESULTS + [("Broken", "tst_broken", False, 0.5)]
   lines, code = suite.summary(results, {"tst_broken": ["SKIP (x)"]}, [],
@@ -372,6 +392,7 @@ def test_the_last_lines_of_a_suite_run():
   assert_in("  %-30s \u274c FAILED (0.50s), said SKIP 1 time\n" % "Broken",
             text)
   assert_in("SOME TESTS FAILED", text)
+  assert_not_in("NO TEST FAILED", text)
   assert_in("  # Broken\n", text)
   assert_in("langchain/tests/tst_broken.py", text)
   assert_not_in("TEST FILES WERE NOT RUN", text)
@@ -592,10 +613,17 @@ def test_the_suite_runner_from_its_command_line():
     assert_equal(status, 1)
     for name in named:
       _write(os.path.join(tests, name + ".py"), _PASSING_FILE)
+    # Every file passes and none says SKIP: all tests passed.
+    status, text = _run_the_suite(top)
+    assert_equal(status, 0, text[-3000:])
+    assert_in("  Said SKIP (a skip is not a pass): none\n", text)
+    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
     says = [name for name in named if name.startswith("tst_")][0]
     _write(os.path.join(tests, says + ".py"),
       _STAND_IN % "print('  SKIP (made up)')")
-    # Every file the runner names is there and passes.
+    # Every file the runner names is there and passes; one says SKIP,
+    # in every run from here on: the last line says so.
+    said_skip = "NO TEST FAILED; SOME SAID SKIP (1 line in 1 test file)"
     status, text = _run_the_suite(top)
     assert_equal(status, 0, text[-3000:])
     assert_in("  Total: %d passed, 0 failed (" % len(named), text)
@@ -608,7 +636,8 @@ def test_the_suite_runner_from_its_command_line():
     not_in_list = ("  Not in the nightly list (tests/cctbx_test_list.py): "
                    "%d of %d test files\n")
     assert_in(not_in_list % (len(test_files), len(test_files)), text)
-    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    assert_true(text.rstrip().endswith(said_skip), text[-300:])
+    assert_not_in("ALL TESTS PASSED", text)
     # A list that names every test file: none is missing from it, and
     # the run passes.
     entry = '"$D/langchain/tests/%s.py",'
@@ -616,7 +645,7 @@ def test_the_suite_runner_from_its_command_line():
     status, text = _run_the_suite(top)
     assert_equal(status, 0, text[-3000:])
     assert_in(not_in_list % (0, len(test_files)), text)
-    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    assert_true(text.rstrip().endswith(said_skip), text[-300:])
     # A list that names every second test file, in the forms an entry may
     # have.  What only a comment names, or an entry for another folder,
     # is not in the list.  A test file that the list names and the run
@@ -637,7 +666,7 @@ def test_the_suite_runner_from_its_command_line():
     status, text = _run_the_suite(top)
     assert_equal(status, 0, text[-3000:])
     assert_in(not_in_list % (len(not_nightly), len(test_files)), text)
-    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    assert_true(text.rstrip().endswith(said_skip), text[-300:])
     # A test file that the runner does not name: the run fails for it.
     _write(os.path.join(tests, "tst_zz_not_named.py"), _PASSING_FILE)
     status, text = _run_the_suite(top)
@@ -648,12 +677,13 @@ def test_the_suite_runner_from_its_command_line():
     assert_in("SOME TEST FILES WERE NOT RUN", text)
     assert_not_in("SOME TESTS FAILED", text)
     assert_not_in("ALL TESTS PASSED", text)
+    assert_not_in("NO TEST FAILED", text)
     # With --quick the run leaves files out, names them, and passes.
     status, text = _run_the_suite(top, "--quick")
     assert_equal(status, 0, text[-3000:])
     assert_in("(--quick leaves some out)\n", text)
     assert_in("      tst_zz_not_named\n", text)
-    assert_true(text.rstrip().endswith("ALL TESTS PASSED"), text[-300:])
+    assert_true(text.rstrip().endswith(said_skip), text[-300:])
     # It did leave out files that the full run runs, and names each.
     quick_total = int(re.search(r"  Total: (\d+) passed, 0 failed", text)
                       .group(1))
@@ -680,6 +710,7 @@ def test_the_suite_runner_from_its_command_line():
     assert_equal(status, 1, text[-3000:])
     assert_in("  Total: %d passed, 1 failed (" % (len(named) - 1), text)
     assert_in("SOME TESTS FAILED", text)
+    assert_not_in("NO TEST FAILED", text)
     assert_in("langchain/tests/%s.py" % says, text)
   finally:
     shutil.rmtree(top)

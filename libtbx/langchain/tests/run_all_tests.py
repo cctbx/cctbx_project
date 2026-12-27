@@ -391,8 +391,11 @@ def summary(results, skip_lines, files_not_run, files_not_nightly,
     """The last lines of a suite run, and its exit status.
 
     A skip is not a pass and is not a failure: the lines that said SKIP
-    are counted, file by file.  A test file that this run did not run is
-    a failure of a full run; with --quick, files are left out on purpose.
+    are counted, file by file, and the last line of a run with no
+    failure in which a test file said SKIP does not say that all tests
+    passed (the exit status of such a run is 0 all the same).  A test
+    file that this run did not run is a failure of a full run; with
+    --quick, files are left out on purpose.
     *files_not_nightly* is None where the nightly list could not be read.
     """
     lines = ["", "", "="*60, "TEST SUMMARY", "="*60]
@@ -416,12 +419,13 @@ def summary(results, skip_lines, files_not_run, files_not_nightly,
     lines.append(
         f"  Total: {passed} passed, {failed} failed ({total_elapsed:.2f}s)")
     said = sorted((-len(v), k) for k, v in skip_lines.items() if v)
+    said_skip = ""
     if said:
         total = -sum(count for count, _ in said)
-        lines.append(
-            "  Said SKIP (a skip is not a pass): %d line%s in %d test file%s"
-            % (total, "" if total == 1 else "s",
-               len(said), "" if len(said) == 1 else "s"))
+        said_skip = "%d line%s in %d test file%s" % (
+            total, "" if total == 1 else "s",
+            len(said), "" if len(said) == 1 else "s")
+        lines.append("  Said SKIP (a skip is not a pass): " + said_skip)
         lines.extend("    %3d  %s" % (-count, module) for count, module in said)
     else:
         lines.append("  Said SKIP (a skip is not a pass): none")
@@ -460,7 +464,12 @@ def summary(results, skip_lines, files_not_run, files_not_nightly,
         lines.append("test file, in NOT_TEST_FILES of tests/run_all_tests.py.")
     if failed > 0 or unregistered:
         return lines, 1
-    lines.append("\n\u2705 ALL TESTS PASSED")
+    if said_skip:
+        # not "all passed": some tests were not run to their end
+        lines.append(
+            "\n\u26a0\ufe0f  NO TEST FAILED; SOME SAID SKIP (%s)" % said_skip)
+    else:
+        lines.append("\n\u2705 ALL TESTS PASSED")
     return lines, 0
 
 
