@@ -13,8 +13,9 @@ clashscore2.clashscore2_of_model() and MolProbity with
 mmtbx.hydrogens.USE_OLD_REDUCE = False on several MODELs: the score, the
 list for Coot and the text of the Probe file are of the same MODEL, the
 first. And the entry on a model without a unit cell.
-The text asked for after the score, and with the JSON:
-tst_clashscore2_model_entry_7.py. The entry: tst_clashscore2_model_entry.py.
+clashscore2 asked for the JSON and the text:
+tst_clashscore2_model_entry_9.py.
+The entry: tst_clashscore2_model_entry.py.
 '''
 
 body = t.pdb_str.split("\n", 1)[1]

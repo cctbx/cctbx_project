@@ -554,6 +554,9 @@ general_tests = [
   "$D/regression/tst_clashscore2_model_entry_7.py",
   "$D/regression/tst_clashscore2_model_entry_8.py",
   "$D/regression/tst_clashscore2_model_entry_9.py",
+  "$D/regression/tst_clashscore2_model_entry_10.py",
+  "$D/regression/tst_clashscore2_model_entry_11.py",
+  "$D/regression/tst_clashscore2_model_entry_12.py",
   ]
 
 molprobity_tests = [

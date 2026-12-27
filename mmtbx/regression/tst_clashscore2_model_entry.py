@@ -17,8 +17,10 @@ started, and the Probe file for Coot is probe2's raw output.
 The old pair with the flag on, and the list of Asn/Gln/His flips:
 tst_clashscore2_model_entry_2.py. MolProbity, the Probe file and pickling:
 tst_clashscore2_model_entry_3.py. Restraint files of the user: _4. Failures:
-_5. Several MODELs, no unit cell: _6. The text asked for late: _7, _8.
-Two processes: _9.
+_5. Several MODELs, no unit cell: _6. An H without a bonded atom, the
+neutron table: _7. The Sorry of H placement: _8. Two processes: _9. The
+order of the atoms: _10. What is left out of the copy: _11. Nothing
+printed: _12.
 '''
 
 # GLY-SER-ALA of tst_reduce_switch.py: one clash (SER OG, ALA N) with H added
