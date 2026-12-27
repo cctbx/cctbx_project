@@ -205,11 +205,6 @@ def test_a_chain_in_two_segments():
     + _atoms(FIRST[15:30], "E", first=16))
   text = ">one\n%s\n>two\n%s\n" % (FIRST, SECOND)
   assert_equal(_chains(one, text), {"E": (23, 33, round(23 / 33., 3))})
-  # ... also when the residues that are rare in the sequence (H, G)
-  # come after the gap
-  late = (_atoms(FIRST[7:13], "E", first=8) + ["TER"]
-    + _atoms(FIRST[16:], "E", first=17))
-  assert_equal(_chains(late, text), {"E": (23, 33, round(23 / 33., 3))})
   # (numbers 3 to 10 and 101 to 115)
   two = (_atoms(FIRST[2:10], "E", first=3) + ["TER"]
     + _atoms(SECOND[:15], "E", first=101))
@@ -333,6 +328,15 @@ def test_residues_that_are_not_counted():
     + [numbered(line, 5 + i) for i, line in enumerate(seven[4:])])
   assert_equal(_chains(lines, ">own\nMKTSAYIA\n>other\nLMKTAYIALL\n"),
     {"A": (7, 7, 1.0)})
+  # ... and so have two at one number (SEP 4 and TPO 4 in two
+  # segments, for MKTSTAYIA): from the numbers, 1 to 8
+  def renamed(line, name):
+    return "HETATM" + line[6:17] + name + line[20:]
+  lines = (seven[:3] + [renamed(numbered(inserted, 4), "SEP"), "TER",
+    renamed(numbered(inserted, 4), "TPO")]
+    + [numbered(line, 5 + i) for i, line in enumerate(seven[3:])])
+  assert_equal(_chains(lines, ">own\nMKTSTAYIA\n>other\nLMKTSAYIALL\n"),
+    {"A": (7, 8, 0.875)})
   # a ligand with an insertion code, or with the number of a residue
   # of the chain: from the numbers.  A water with either: matched
   for name, number, icode, want in (

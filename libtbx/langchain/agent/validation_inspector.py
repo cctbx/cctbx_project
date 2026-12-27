@@ -737,8 +737,9 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
       sequence: two counted residues have one number and insertion
       code (two segments that meet at one number), or a residue that
       is not counted, other than a water, has an insertion code or
-      the number of a counted residue (a modified residue at 3A, or
-      at 4 before a residue at 4A, has no place in the numbers);
+      the number of another residue that is no water (a modified
+      residue at 3A, or at 4 before a residue at 4A or beside a
+      second modified residue at 4, has no place in the numbers);
     - it is found in no sequence, or in sequences of different lengths
       (a fragment found in a whole construct and in a shorter one, a
       tag that two proteins share: which of them the chain is cannot
@@ -794,13 +795,14 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         pieces.setdefault(cid, []).append(
           one_letter_given_three_letter[resname])
     for cid in pieces:
-      n_residues = len([p for p in pieces[cid] if len(p) == 1])
-      if cid in left_out or n_residues < min_residues:
+      if cid in left_out or len(counted[cid]) < min_residues:
         continue
       # A residue number stands for one place of the sequence
       numbers = set(number for number, icode in counted[cid])
+      not_counted = others.get(cid, [])
       if (len(set(counted[cid])) != len(counted[cid])
-          or [1 for number, icode in others.get(cid, ())
+          or len(set(not_counted)) != len(not_counted)
+          or [1 for number, icode in not_counted
             if icode or number in numbers]):
         continue
       found = re.compile("".join(pieces[cid])).search
