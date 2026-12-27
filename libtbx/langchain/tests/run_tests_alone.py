@@ -31,7 +31,12 @@ Which failures count
   failures that master has on the same machine, run this tool in a tree at
   master with out=FILE and give that file as baseline=: the exit status is
   then 1 only for a file that fails now and did not fail there.  The exit
-  status is 2 for an option or a file name this tool does not know.
+  status is 2 for an option or a file name this tool does not know, for
+  a test file whose name out=FILE cannot hold (a tab, a line end), and
+  for a baseline that is not as out=FILE writes it (a line cut short, an
+  exit status that is no number, a file named on two lines): such a line
+  could make a new failure look like one master had, so the file is
+  refused, with the line, before any test file is run.
 
 out=FILE writes one line per file: name, exit status ("timeout" for a file
 stopped after time_limit seconds), seconds, last line of output.  Only the
@@ -113,6 +118,7 @@ if (__name__ == "__main__" and len(sys.argv) == 4
   raise SystemExit(0)  # not sys.exit: the file may have replaced it
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import tempfile
@@ -355,20 +361,85 @@ def exit_status(results, baseline=None):
 
 
 def write_results(path, results):
-  """Write one tab-separated line per file: the FIELDS, in their order."""
+  """Write one tab-separated line per file: the FIELDS, in their order.
+
+  The file name is written as it is, so that two files never share a
+  line's name; in the other fields each run of white space becomes one
+  space.
+
+  Raises
+  ------
+  ValueError
+      For a file name with a tab or a line end, which a line cannot hold.
+      Nothing is written then.
+  """
+  for r in results:
+    if any(c in r["name"] for c in "\t\n\r"):
+      raise ValueError("%s is not written: the file name %r has a tab or "
+                       "a line end" % (path, r["name"]))
   with open(path, "w", encoding="utf-8") as f:
     for r in results:
-      f.write("\t".join(" ".join(str(r[k]).split()) for k in FIELDS) + "\n")
+      f.write("\t".join(
+        [r["name"]]
+        + [" ".join(str(r[k]).split()) for k in FIELDS[1:]]) + "\n")
 
 
 def read_results(path):
-  """Read a file that write_results wrote."""
+  """Read a file that write_results wrote, and nothing else.
+
+  The file may be a baseline, which decides whether a failure is new, so
+  nothing in it is guessed.  Empty lines are passed over.
+
+  Parameters
+  ----------
+  path : str
+      The file.
+
+  Returns
+  -------
+  list of dict
+      One per line, with the FIELDS as keys and text as values.
+
+  Raises
+  ------
+  ValueError
+      If the file cannot be read as UTF-8 text, or at the first line that
+      does not have the four FIELDS, has no file name, has an exit status
+      that is neither a whole number as str() writes it nor "timeout",
+      has seconds that are no number, or names a file an earlier line
+      named.  The message has the file and the number of the line.
+  """
+  try:
+    with open(path, encoding="utf-8") as f:
+      lines = f.read().split("\n")
+  except (OSError, UnicodeError) as e:
+    raise ValueError("%s cannot be read: %s" % (path, e))
   results = []
-  with open(path, encoding="utf-8") as f:
-    for line in f:
-      if line.strip():
-        cells = (line.rstrip("\n").split("\t") + [""] * 4)[:4]
-        results.append(dict(zip(FIELDS, cells)))
+  first_line = {}
+  for number, line in enumerate(lines, 1):
+    if not line:
+      continue
+    def wrong(what):
+      return ValueError("%s, line %d: %s" % (path, number, what))
+    cells = line.split("\t")
+    if len(cells) != len(FIELDS):
+      raise wrong("%d field%s, not the %d of a results line (%s)"
+                  % (len(cells), "" if len(cells) == 1 else "s",
+                     len(FIELDS), ", ".join(FIELDS)))
+    row = dict(zip(FIELDS, cells))
+    if not row["name"]:
+      raise wrong("no file name")
+    if not (row["exit"] == "timeout"
+            or re.fullmatch("0|-?[1-9][0-9]*", row["exit"])):
+      raise wrong("exit status %r is neither a whole number nor timeout"
+                  % row["exit"])
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", row["seconds"]):
+      raise wrong("seconds %r is not a number" % row["seconds"])
+    if row["name"] in first_line:
+      raise wrong("%s is also on line %d"
+                  % (row["name"], first_line[row["name"]]))
+    first_line[row["name"]] = number
+    results.append(row)
   return results
 
 
@@ -392,8 +463,9 @@ def main(args, tests_dir=HERE, log=print):
   Raises
   ------
   ValueError
-      For an option this tool does not have, or a name that is not a
-      test file of the folder.
+      For an option this tool does not have, a name that is not a test
+      file of the folder, a baseline that read_results refuses, or a
+      file name that write_results refuses.
   """
   options = {"nproc": "4", "time_limit": "600"}
   names = []

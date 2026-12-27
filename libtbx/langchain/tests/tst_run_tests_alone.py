@@ -494,17 +494,168 @@ def test_results_file_round_trip():
   rows = [{"name": "tst_a.py", "exit": "0", "seconds": "1.5",
            "last_line": "12 passed"},
           {"name": "tst_b.py", "exit": "timeout", "seconds": "600.0",
-           "last_line": "a line\twith a tab"}]
+           "last_line": "a line\twith a tab"},
+          {"name": "tst_c.py", "exit": "-11", "seconds": "0",
+           "last_line": ""}]
   top = tempfile.mkdtemp(prefix="tst_run_tests_alone_")
   try:
     path = os.path.join(top, "results.tsv")
     rta.write_results(path, rows)
     back = rta.read_results(path)
-    assert_equal([r["name"] for r in back], ["tst_a.py", "tst_b.py"])
+    assert_equal([r["name"] for r in back],
+                 ["tst_a.py", "tst_b.py", "tst_c.py"])
     assert_equal(back[1]["exit"], "timeout")
     assert_equal(back[1]["last_line"], "a line with a tab")
     assert_equal(back[0]["seconds"], "1.5")
+    assert_equal(back[2], rows[2])
+    assert_equal(rta.failed(back), ["tst_b.py", "tst_c.py"])
+    # A file name is written as it is: names that differ only in their
+    # white space stay two files, and the failure of one is not taken
+    # for the failure of the other.
+    def named(pairs):
+      return [{"name": n, "exit": e, "seconds": "0.1", "last_line": ""}
+              for n, e in pairs]
+    names = ["tst_a  b.py", "tst_a b.py", " tst_a b.py", "tst_a b.py "]
+    rta.write_results(path, named((n, "1") for n in names))
+    assert_equal([r["name"] for r in rta.read_results(path)], names)
+    rta.write_results(path, named([("tst_a  b.py", "1")]))
+    now = named([("tst_a  b.py", "0"), ("tst_a b.py", "1")])
+    c = rta.compare(now, rta.read_results(path))
+    assert_equal(c["new_failures"], ["tst_a b.py"])
+    assert_equal(c["failed_in_both"], [])
+    assert_equal(c["fixed"], ["tst_a  b.py"])
+    # A name that a line cannot hold is refused, and the file is left
+    # as it was.
+    for name in ("tst_a\tb.py", "tst_a\nb.py", "tst_a\rb.py"):
+      try:
+        rta.write_results(path, named([("tst_ok.py", "0"), (name, "1")]))
+      except ValueError as e:
+        assert_in(repr(name), str(e))
+        assert_in(path, str(e))
+      else:
+        raise AssertionError("a file name with a tab or a line end")
+      assert_equal([r["name"] for r in rta.read_results(path)],
+                   ["tst_a  b.py"])
   finally:
+    shutil.rmtree(top)
+
+
+def test_a_baseline_that_is_not_as_written_is_refused():
+  """A baseline says which failures were there before, so it is read
+  strictly.  A line cut short, an exit status that is no number and a
+  file named on two lines each made a new failure one that "failed in
+  both"; now the file is refused, with the line, before any test file
+  is run."""
+  top, tests = _tests_dir({"tst_new.py": "raise SystemExit(3)\n"})
+  base = os.path.join(top, "base.tsv")
+  runs = []
+  saved = rta.run_all
+  def with_baseline(text, log=lambda line: None):
+    """The exit status, or the message of the refusal."""
+    with open(base, "wb") as f:
+      f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+    try:
+      return rta.main(["baseline=%s" % base], tests_dir=tests, log=log)
+    except ValueError as e:
+      return str(e)
+  def counted(*args, **keywords):
+    runs.append(1)
+    return saved(*args, **keywords)
+  rta.run_all = counted
+  try:
+    # as written: the file failed before (0), or passed before (1)
+    assert_equal(with_baseline("tst_new.py\t3\t0.4\tfailed\n"), 0)
+    assert_equal(with_baseline("tst_new.py\t0\t0.4\tOK\n"), 1)
+    # ... also with a negative status, a timeout, whole seconds, no last
+    # line, an empty line, and line ends of another system
+    for text in ("tst_new.py\t-11\t0\t\n",
+                 "tst_new.py\ttimeout\t600.0\t\n",
+                 "\ntst_gone.py\t0\t1\tOK\r\n\r\ntst_new.py\t1\t2\t\r\n"):
+      assert_equal((text, with_baseline(text)), (text, 0))
+    # a baseline without the file excuses nothing
+    for text in ("", "\n", "tst_gone.py\t1\t0.4\tfailed\n"):
+      assert_equal((text, with_baseline(text)), (text, 1))
+    # ... and an empty one is still a baseline: the report says what is new
+    lines = []
+    assert_equal(with_baseline("", log=lines.append), 1)
+    assert_in("Failed now, not in the baseline (1):", lines)
+    assert_equal(len(runs), 9)
+    row = "tst_new.py\t%s\t0.4\tOK\n"
+    for text, line, what in (
+        ("tst_new.py", 1, "1 field,"),
+        ("tst_new.py\n", 1, "1 field,"),
+        ("tst_ok.py\t0\t0.4\tOK\ntst_new.py\t3", 2, "2 fields,"),
+        ("tst_new.py\t3\t0.4", 1, "3 fields,"),
+        ("tst_new.py\t3\t0.4\tfailed\tmore\n", 1, "5 fields,"),
+        ("tst_new.py 3 0.4 failed\n", 1, "1 field,"),
+        (row % "ZERO", 1, "exit status 'ZERO' "),
+        (row % "", 1, "exit status '' "),
+        (row % "00", 1, "exit status '00' "),
+        (row % "-0", 1, "exit status '-0' "),
+        (row % "+3", 1, "exit status '+3' "),
+        (row % "3.0", 1, "exit status '3.0' "),
+        (row % " 3", 1, "exit status ' 3' "),
+        (row % "3 ", 1, "exit status '3 ' "),
+        (row % "Timeout", 1, "exit status 'Timeout' "),
+        (row % "None", 1, "exit status 'None' "),
+        # digits of another script are not the digits str() writes
+        (row % "1\u0660", 1, "exit status '1\u0660' "),
+        ("tst_new.py\t3\t0.\u0664\tfailed\n", 1, "seconds '0.\u0664' "),
+        ("\t3\t0.4\tfailed\n", 1, "no file name"),
+        ("tst_new.py\t3\tfast\tfailed\n", 1, "seconds 'fast' "),
+        ("tst_new.py\t3\t\tfailed\n", 1, "seconds '' "),
+        ("tst_new.py\t3\t-1\tfailed\n", 1, "seconds '-1' "),
+        # a file cut off inside the seconds of its last line
+        ("tst_ok.py\t0\t0.4\tOK\ntst_new.py\t3\t0.\t", 2, "seconds '0.' "),
+        ("tst_ok.py\t0\t0.4\tOK\ntst_new.py\t3\t0.", 2, "3 fields,"),
+        # a file named twice, whatever the two lines say
+        ("tst_ok.py\t0\t0.1\tOK\ntst_new.py\t0\t0.1\tOK\n\n"
+         "tst_new.py\t1\t0.2\tfail\n", 4, "tst_new.py is also on line 2"),
+        ("tst_new.py\t1\t0.2\tfail\ntst_new.py\t1\t0.2\tfail\n", 2,
+         "tst_new.py is also on line 1"),
+        ("\ntst_new.py\t0\t0.1\tOK\ntst_new.py\t1\t0.2\tfail\n", 3,
+         "tst_new.py is also on line 2"),
+        # the first line that is wrong is named
+        ("tst_ok.py\t0\t0.1\tOK\ntst_a.py\tx\t0.1\t\ntst_b.py\n", 2,
+         "exit status 'x' ")):
+      message = with_baseline(text)
+      assert_true(isinstance(message, str), (text, message))
+      # the file, the line and what is wrong; where a second line number
+      # is given, it ends the message
+      start = "%s, line %d: " % (base, line)
+      assert_true(message.startswith(start), (start, message))
+      if "also on line" in what:
+        assert_equal(message, start + what)
+      else:
+        assert_true(message[len(start):].startswith(what), (what, message))
+    # a file that cannot be read, or is not text
+    for unreadable in (b"tst_new.py\t3\t0.4\t\xff\xfe\n",):
+      message = with_baseline(unreadable)
+      assert_true(isinstance(message, str), message)
+      assert_in(base, message)
+      assert_in("cannot be read", message)
+    os.remove(base)
+    try:
+      rta.main(["baseline=%s" % base], tests_dir=tests,
+               log=lambda line: None)
+    except ValueError as e:
+      assert_in(base, str(e))
+      assert_in("cannot be read", str(e))
+    else:
+      raise AssertionError("a baseline file that is not there")
+    # none of the refused baselines let a test file run
+    assert_equal(len(runs), 9)
+    # read_results refuses the same when it is called itself
+    with open(base, "w", encoding="utf-8") as f:
+      f.write("tst_new.py\tZERO\t0.4\tOK\n")
+    try:
+      rta.read_results(base)
+    except ValueError as e:
+      assert_in("line 1:", str(e))
+    else:
+      raise AssertionError("a status that is no number")
+  finally:
+    rta.run_all = saved
     shutil.rmtree(top)
 
 
@@ -630,6 +781,24 @@ def test_the_tool_as_a_program():
       assert_equal((wrong, status), (wrong, 2))
       assert_in(wrong.split("=")[0], text)
       assert_false("Traceback" in text)
+    # A baseline that is not as written: status 2, and nothing is run.
+    for text_of_baseline, said in (
+        ("tst_bad.py", ", line 1: 1 field,"),
+        ("tst_bad.py\tZERO\t0.4\tOK\n", ", line 1: exit status 'ZERO' "),
+        ("tst_bad.py\t0\t0.1\tOK\ntst_bad.py\t1\t0.2\tfail\n",
+         ", line 2: tst_bad.py is also on line 1\n"),
+        (None, " cannot be read: ")):
+      path = os.path.join(top, "damaged.tsv")
+      if text_of_baseline is not None:
+        with open(path, "w", encoding="utf-8") as f:
+          f.write(text_of_baseline)
+      else:
+        os.remove(path)
+      status, text = program("baseline=" + path)
+      assert_equal((said, status), (said, 2))
+      assert_in(path + said, text)
+      assert_false("Traceback" in text)
+      assert_false("run by themselves" in text)
   finally:
     shutil.rmtree(top)
 
