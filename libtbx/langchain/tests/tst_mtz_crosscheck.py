@@ -28,9 +28,23 @@ from tests.tst_utils import run_tests_with_fail_fast
 (re, assert_true, assert_in, assert_equal, run_tests_with_fail_fast)
 
 
+def _real_libtbx_langchain():
+    """True where libtbx.langchain can be imported.  Stand-ins made
+    there would hide it: workflow_state imports from
+    libtbx.langchain.agent when it is loaded, and a stand-in package has
+    no modules to import from."""
+    try:
+        import libtbx.langchain
+    except (ImportError, TypeError):  # TypeError: a stand-in is its parent
+        return False
+    return True
+
+
 def _mock_libtbx():
     """Set up mocks so agent modules can be imported without libtbx."""
     import importlib
+    if _real_libtbx_langchain():
+        return
 
     class MockModule:
         def __getattr__(self, name):
