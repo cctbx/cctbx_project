@@ -9,19 +9,19 @@ the lines not understood) as if it were the sequences, so it read
 nothing from any file: the expected number always came from the chain's
 residue numbers, and a chain with its ends missing was "complete".
 
-Now each chain is matched to a sequence of the file by its residues
-(PHENIX's own chain-to-sequence alignment, mmtbx.validation.sequence),
+Now each chain is matched to a sequence of the file by its residues,
 not by the name of the sequence, and the expected number is the length
-of that sequence.  A chain is matched only when every residue of it
-agrees with the sequence; where that is not so (a different residue,
-residues the sequence does not have, segments of one chain that match
-different sequences), the number comes from the residue numbers as
+of that sequence.  A chain is matched only when its residues, with the
+gaps of its residue numbers, are found in the sequence as they stand;
+where that is not so (a different residue, residues the sequence does
+not have, a gap of another width, sequences of two lengths that both
+have the residues), the number comes from the residue numbers as
 before.
 
 Kept as before: no sequence file, a file that cannot be read, a file
 with several models.
 
-Needs cctbx, iotbx and mmtbx (no phenix).  The models are made here
+Needs iotbx and mmtbx (no phenix).  The models are made here
 (CA atoms only); sequence files are written in a new folder.
 
 Run with: libtbx.python tests/tst_sequence_lengths_for_chains.py
@@ -90,7 +90,8 @@ def test_the_expected_length_is_the_length_of_the_sequence():
   part = _atoms(FIRST[3:20], "A", first=4)
   assert_equal(_chains(part), {"A": (17, 17, 1.0)})
   for text in (">chain A\n%s\n" % FIRST, ">A\n%s\n" % FIRST,
-      ">sp|P12345|PROT_HUMAN\n%s\n" % FIRST, FIRST + "\n"):
+      ">sp|P12345|PROT_HUMAN\n%s\n" % FIRST, FIRST + "\n",
+      ">lower case\n%s\n" % FIRST.lower()):
     assert_equal(_chains(part, text), {"A": (17, 33, round(17 / 33., 3))},
       "file: %r" % text[:25])
   # the whole chain: complete
@@ -145,7 +146,8 @@ def test_a_chain_that_does_not_agree_is_counted_from_its_numbers():
 def test_a_chain_in_two_segments():
   """Two segments of one chain ID that agree with one sequence: its
   length.  Segments that agree with two different sequences, or of
-  which one agrees with none: from the numbers."""
+  which one agrees with none, and two copies of a chain under one
+  chain ID: from the numbers."""
   print("Test: a_chain_in_two_segments")
   one = (_atoms(FIRST[2:10], "E", first=3) + ["TER"]
     + _atoms(FIRST[15:30], "E", first=16))
@@ -164,6 +166,19 @@ def test_a_chain_in_two_segments():
   mixed = (_atoms(FIRST[2:10], "E", first=3) + ["TER"]
     + _atoms(changed, "E", first=16))
   assert_equal(_chains(mixed, text), {"E": (23, 28, round(23 / 28., 3))})
+  # the same ten residues twice (4 to 13 and 104 to 113), and two
+  # whole copies (1 to 33 and 101 to 133): not one copy's length
+  twice = (_atoms(FIRST[3:13], "E", first=4) + ["TER"]
+    + _atoms(FIRST[3:13], "E", first=104))
+  assert_equal(_chains(twice, text), {"E": (20, 110, round(20 / 110., 3))})
+  for ter in (["TER"], []):
+    copies = _atoms(FIRST, "E") + ter + _atoms(FIRST, "E", first=101)
+    assert_equal(_chains(copies, text),
+      {"E": (66, 133, round(66 / 133., 3))})
+  # ... and the second copy written first (its numbers go down)
+  back = _atoms(FIRST[3:13], "E", first=104) + ["TER"] + _atoms(
+    FIRST[14:20], "E", first=15)
+  assert_equal(_chains(back, text)["E"][1] == 33, False)
   print("  PASSED")
 
 
@@ -273,7 +288,7 @@ def test_the_agreement_is_exact():
   both = _renamed(_renamed(part, 5, "UNK"), 16, "SEP", record="HETATM")
   assert_equal(_chains(both, text), {"A": (16, 16, 1.0)})
   # a residue left out with the numbers running on: the 16 residues
-  # are aligned with a gap that the numbers do not have
+  # are not in the sequence as they stand
   shifted = _atoms(FIRST[3:8] + FIRST[9:20], "A", first=4)
   assert_equal(_chains(shifted, text), {"A": (16, 16, 1.0)})
   # residue numbers that go down in the chain (4 to 12, then 5 to 12)
@@ -416,101 +431,175 @@ def test_a_chain_that_fits_sequences_of_two_lengths():
   print("  PASSED")
 
 
-def test_no_alignment_that_would_be_too_large():
-  """The alignment's tables grow with the span of the residue numbers
-  times the length of the sequence: beyond the limits nothing is
-  aligned and the chain is counted from its numbers."""
-  print("Test: no_alignment_that_would_be_too_large")
-  import time
-  text = ">x\n%s\n" % (FIRST * 300)       # 9900 letters
-  far = _atoms(FIRST[:2], "A")
+def test_the_gaps_are_those_of_the_residue_numbers():
+  """The sequence must have as many residues in a gap as the residue
+  numbers pass over, however wide the gap; what is not counted has no
+  place in it."""
+  print("Test: the_gaps_are_those_of_the_residue_numbers")
+  text = ">x\n%s\n" % FIRST
+  part = _atoms(FIRST[3:20], "A", first=4)
+  # residues 1 and 9999: a gap wider than a sequence of 9900 has room
+  # for, and one that a sequence of 13200 has
+  far = _atoms(FIRST[0] + FIRST[(9999 - 1) % 33], "A")
   far = [far[0], far[1][:22] + "9999" + far[1][26:]]
-  t0 = time.time()
-  assert_equal(_chains(far, text), {"A": (2, 9999, round(2 / 9999., 3))})
-  assert_true(time.time() - t0 < 20, "took %.0f s" % (time.time() - t0))
-  # the limits are arguments: the same model and file within them and
-  # beyond them
-  folder = tempfile.mkdtemp()
-  try:
-    path = os.path.join(folder, "seq.fa")
-    with open(path, "w", encoding="utf-8") as f:
-      f.write(">x\n%s\n" % FIRST)
-    hierarchy = _model(_atoms(FIRST[3:20], "A", first=4)).get_hierarchy()
-    read = vi._expected_lengths_from_sequence
-    assert_equal(read(hierarchy, path), {"A": 33})
-    assert_equal(read(hierarchy, path, max_cells_per_alignment=18 * 34),
-      {"A": 33})
-    assert_equal(read(hierarchy, path,
-      max_cells_per_alignment=18 * 34 - 1), {})
-    assert_equal(read(hierarchy, path, max_cells_in_all=18 * 34), {"A": 33})
-    assert_equal(read(hierarchy, path, max_cells_in_all=18 * 34 - 1), {})
-    # a water or a ligand far away in the chain's numbering is not
-    # given to the alignment: the size is that of the fragment
-    for name in ("HOH", "ATP"):
-      far = _renamed(_atoms("A", "A", first=9999), 0, name,
-        record="HETATM")
-      hierarchy = _model(
-        _atoms(FIRST[3:20], "A", first=4) + far).get_hierarchy()
-      assert_equal(read(hierarchy, path,
-        max_cells_per_alignment=18 * 34), {"A": 33})
-    # ... also a ligand in one alternative conformation, with the
-    # residues of the chain in another
-    ligand = _renamed(_atoms("A", "A", first=1), 0, "ATP",
-      record="HETATM", altloc="A", occ=0.5)
-    others = _atoms(FIRST[3:20], "A", first=9983)
-    lines = ligand + [l[:16] + "B" + l[17:] for l in others]
-    hierarchy = _model(lines).get_hierarchy()
-    assert_equal(read(hierarchy, path, max_cells_per_alignment=18 * 34),
-      {"A": 33})
-    # insertion codes and a gap in the numbering: residues 1 to 9, each
-    # with a second residue of the same number (letter A), then 30:
-    # 19 residues and 20 numbers passed over
-    lines = []
-    for i in range(9):
-      lines += _atoms("A", "A", first=i + 1)
-      extra = _atoms("A", "A", first=i + 1)[0]
-      lines.append(extra[:26] + "A" + extra[27:])
-    lines += _atoms("A", "A", first=30)
-    hierarchy = _model(lines).get_hierarchy()
-    seen = []
-    from mmtbx.validation import sequence as sequence_validation
-    original = sequence_validation.validation
-    def recording(**kw):
-      seen.append(len(kw["pdb_hierarchy"].models()[0].chains()[0]
-        .as_padded_sequence(pad=True, pad_at_start=False)))
-      return original(**kw)
-    sequence_validation.validation = recording
-    try:
-      read(hierarchy, path, max_cells_per_alignment=40 * 34)
-      read(hierarchy, path, max_cells_per_alignment=40 * 34 - 1)
-    finally:
-      sequence_validation.validation = original
-    # (the first is aligned, and its length is the one computed)
-    assert_equal(seen, [39])
-    # more sequences than the limit
-    hierarchy = _model(_atoms(FIRST[3:20], "A", first=4)).get_hierarchy()
-    many = os.path.join(folder, "many.fa")
-    with open(many, "w", encoding="utf-8") as f:
-      f.write(">x\n%s\n>y\n%s\n" % (FIRST, SECOND))
-    assert_equal(read(hierarchy, many, max_sequences=2), {"A": 33})
-    assert_equal(read(hierarchy, many, max_sequences=1), {})
-    # a counted residue with no atoms (a model made in a program):
-    # it cannot be given to the alignment, so nothing is said
-    import iotbx.pdb.hierarchy
-    hierarchy = _model(_atoms(FIRST[3:20], "A", first=4)).get_hierarchy()
-    empty = iotbx.pdb.hierarchy.residue_group(resseq="  21")
-    empty.append_atom_group(iotbx.pdb.hierarchy.atom_group(resname="ARG"))
-    hierarchy.models()[0].chains()[0].append_residue_group(empty)
-    assert_equal(read(hierarchy, path), {})
-    # residue numbers that go up and down: nothing is aligned, and
-    # nothing of the size of the numbers is made
-    lines = []
-    for i in range(20):
-      lines += _atoms("A", "A", first=(1 if i % 2 == 0 else 1000000))
-    hierarchy = _model(lines).get_hierarchy()
-    assert_equal(read(hierarchy, path), {})
-  finally:
-    shutil.rmtree(folder, ignore_errors=True)
+  assert_equal(_chains(far, ">x\n%s\n" % (FIRST * 300)),
+    {"A": (2, 9999, round(2 / 9999., 3))})
+  assert_equal(_chains(far, ">x\n%s\n" % (FIRST * 400)),
+    {"A": (2, 13200, round(2 / 13200., 3))})
+  # a gap one residue wider or narrower than the sequence has there
+  for first, want in ((16, (23, 33, round(23 / 33., 3))),
+      (17, (23, 29, round(23 / 29., 3))),
+      (15, (23, 27, round(23 / 27., 3)))):
+    gap = (_atoms(FIRST[2:10], "A", first=3)
+      + _atoms(FIRST[15:30], "A", first=first))
+    assert_equal(_chains(gap, text), {"A": want}, "from %d" % first)
+  # a water or a ligand far away in the chain's numbering
+  for name in ("HOH", "ATP"):
+    away = _renamed(_atoms("A", "A", first=9999), 0, name,
+      record="HETATM")
+    assert_equal(_chains(part + away, text),
+      {"A": (17, 33, round(17 / 33., 3))})
+  # a water between the residues of the chain, in the file
+  water = _renamed(_atoms("A", "A", first=300), 0, "HOH", record="HETATM")
+  assert_equal(_chains(part[:9] + water + part[9:], text),
+    {"A": (17, 33, round(17 / 33., 3))})
+  # a ligand written before the residues of a second segment is not
+  # between residues of the chain
+  ligand = _renamed(_atoms("A", "A", first=400), 0, "ATP", record="HETATM")
+  assert_equal(_chains(part[:9] + ["TER"] + ligand + part[9:], text),
+    {"A": (17, 33, round(17 / 33., 3))})
+  # an unknown residue is the X of a sequence, and no other letter
+  unknown = _renamed(part, 5, "UNK")
+  with_x = FIRST[:8] + "X" + FIRST[9:]
+  assert_equal(_chains(unknown, text), {"A": (17, 17, 1.0)})
+  assert_equal(_chains(unknown, ">x\n%s\n" % with_x),
+    {"A": (17, 33, round(17 / 33., 3))})
+  assert_equal(_chains(part, ">x\n%s\n" % with_x), {"A": (17, 17, 1.0)})
+  # residues with an insertion code have the number of the residue
+  # before: residues 1 to 9, each with a second residue of the same
+  # number (letter A), then residue 30
+  lines = []
+  for i in range(9):
+    lines += _atoms("A", "A", first=i + 1)
+    extra = _atoms("A", "A", first=i + 1)[0]
+    lines.append(extra[:26] + "A" + extra[27:])
+  lines += _atoms("A", "A", first=30)
+  for between, want in ((20, (19, 44, round(19 / 44., 3))),
+      (19, (19, 39, round(19 / 39., 3)))):
+    sequence = "A" * 18 + "G" * between + "A" + "W" * (44 - 19 - between)
+    assert_equal(_chains(lines, ">x\n%s\n" % sequence), {"A": want})
+  # residue numbers that go up and down
+  lines = []
+  for i in range(20):
+    lines += _atoms("A", "A", first=(1 if i % 2 == 0 else 9000))
+  assert_equal(_chains(lines, ">x\n%s\n" % ("A" * 30))["A"][:2],
+    (20, 9000))
+  print("  PASSED")
+
+
+def test_a_fragment_found_in_one_of_several_sequences():
+  """Eleven residues that stand in the second of three sequences, and
+  whose first eight stand in the first as well: the second's length."""
+  print("Test: a_fragment_found_in_one_of_several_sequences")
+  sequences = [
+    "DESHCVWKEECNHNRSGHGSVVYAKSQPGEKYNTTVDFFWVYCSKDNENM",
+    "DESHCVWKEEPDFMTMPKCIAAVTWTWQFHMNWDLISMIIMNPKMDHMKTKTENTPQFS",
+    "YIMTWLLIRKPCCLVLVQQTFVKQVSDTANFPSMKEMPDHMAIKCGGPDD"]
+  fragment = _atoms("SHCVWKEEPDF", "A", first=3)
+  for order in ((0, 1, 2), (1, 0, 2), (2, 0, 1)):
+    text = "".join(">s%d\n%s\n" % (i, sequences[i]) for i in order)
+    assert_equal(_chains(fragment, text),
+      {"A": (11, 59, round(11 / 59., 3))}, "order %r" % (order,))
+  # a name line with no sequence after the sequences
+  assert_equal(_chains(fragment, ">s\n%s\n>t\n" % sequences[1]),
+    {"A": (11, 59, round(11 / 59., 3))})
+  print("  PASSED")
+
+
+def test_sequences_parted_by_a_blank_line():
+  """PHENIX programs take a blank line between lines of sequence as
+  the end of a chain; the reader joins the two parts into one sequence
+  of 53.  Such a file is not used: both chains, which are complete,
+  are counted from their numbers.  Blank lines elsewhere do not
+  matter."""
+  print("Test: sequences_parted_by_a_blank_line")
+  both = _atoms(FIRST, "A") + ["TER"] + _atoms(SECOND, "B")
+  as_before = {"A": (33, 33, 1.0), "B": (20, 20, 1.0)}
+  assert_equal(_chains(both), as_before)
+  for text in ("%s\n\n%s\n" % (FIRST, SECOND),
+      ">one\n%s\n\n%s\n" % (FIRST, SECOND),
+      "%s\n \n\n%s\n\n" % (FIRST, SECOND),
+      "%s\r\n\r\n%s\r\n" % (FIRST, SECOND)):
+    assert_equal(_chains(both, text), as_before, "file: %r" % text[-30:])
+  parts = (_atoms(FIRST[3:20], "A", first=4) + ["TER"]
+    + _atoms(SECOND[:15], "B"))
+  from_numbers = {"A": (17, 17, 1.0), "B": (15, 15, 1.0)}
+  assert_equal(_chains(parts, "%s\n\n%s\n" % (FIRST, SECOND)), from_numbers)
+  from_file = {"A": (17, 33, round(17 / 33., 3)), "B": (15, 20, 0.75)}
+  for text in (">one\n%s\n\n>two\n%s\n" % (FIRST, SECOND),
+      "\n\n>one\n\n%s\n\n\n>two\n%s\n\n\n" % (FIRST, SECOND),
+      ">one\n%s\n%s\n>two\n%s\n" % (FIRST[:20], FIRST[20:], SECOND)):
+    assert_equal(_chains(parts, text), from_file, "file: %r" % text[:12])
+  print("  PASSED")
+
+
+def test_a_protein_and_a_nucleic_acid():
+  """A, C, G and T are amino acids and nucleotides both: a protein is
+  not looked for in a sequence of DNA or RNA, nor a nucleic acid in the
+  sequence of a protein.  A nucleotide that is not counted, at an end
+  of a nucleic acid, is a residue of it."""
+  print("Test: a_protein_and_a_nucleic_acid")
+  rna = "GGCUAGCUAGCUAGCUAGGCAUCGAUCGAUCGG"
+  protein = ">p\n%s\n" % FIRST
+  # eight alanines beside a messenger RNA's tail; Gly and Ala in a DNA
+  assert_equal(_chains(_atoms("AAAAAAAA", "B"),
+    protein + ">tail\n%s\n" % ("A" * 28)), {"B": (8, 8, 1.0)})
+  assert_equal(_chains(_atoms("GAGA", "B"), protein + ">dna\nTTGAGACCAT\n"),
+    {"B": (4, 4, 1.0)})
+  # ... and in a protein that has them: its length
+  assert_equal(_chains(_atoms("GAGA", "B"),
+    protein + ">dna\nTTGAGACCAT\n>q\nMKGAGAW\n"),
+    {"B": (4, 7, round(4 / 7., 3))})
+  # an RNA whose letters stand in a protein's sequence
+  part = _nucleotides(rna[3:20], "R", first=4)
+  assert_equal(_chains(part, ">q\nMK%sW\n" % rna.replace("U", "V")),
+    {"R": (17, 17, 1.0)})
+  assert_equal(_chains(_nucleotides("GAGA", "R"), ">q\nMKGAGAW\n"),
+    {"R": (4, 4, 1.0)})
+  # amino acids and a nucleotide under one chain ID, beside a sequence
+  # of RNA that has their letters
+  mixed = _atoms("AAAA", "M") + _nucleotides("A", "M", first=5)
+  assert_equal(_chains(mixed, ">tail\n%s\n" % ("A" * 28)),
+    {"M": (5, 5, 1.0)})
+  # the RNA and a protein, each with its sequence
+  lines = _atoms(FIRST[3:20], "A", first=4) + ["TER"] + part
+  assert_equal(_chains(lines, protein + ">r\n%s\n" % rna), {
+    "A": (17, 33, round(17 / 33., 3)), "R": (17, 33, round(17 / 33., 3))})
+  # a sequence of RNA with a nucleotide not known (N) outside the part
+  # that is built: its length is known all the same
+  with_n = "N" + rna[1:]
+  assert_equal(_chains(part, ">r\n%s\n" % with_n),
+    {"R": (17, 33, round(17 / 33., 3))})
+  # ... and among the residues that are built: no agreement
+  with_n = rna[:9] + "N" + rna[10:]
+  assert_equal(_chains(part, ">r\n%s\n" % with_n), {"R": (17, 17, 1.0)})
+  # the first or the last nucleotide under a name that is not counted:
+  # a triphosphate (by its atoms), a modified nucleotide and an old name
+  for number, name in ((4, "GTP"), (20, "PSU"), (20, "GUA")):
+    renamed = []
+    for line in part:
+      if int(line[22:26]) == number:
+        line = "HETATM" + line[6:17] + name + line[20:]
+      renamed.append(line)
+    assert_equal(_chains(renamed, ">r\n%s\n" % rna), {"R": (16, 16, 1.0)},
+      "%s as residue %d" % (name, number))
+  # selenocysteine is counted and has a letter of its own (U): it does
+  # not agree with a cysteine of the sequence
+  with_c = FIRST[:5] + "C" + FIRST[6:]
+  sec = _renamed(_atoms(with_c[3:20], "A", first=4), 2, "SEC")
+  assert_equal(_chains(sec, ">x\n%s\n" % with_c), {"A": (17, 17, 1.0)})
+  assert_equal(_chains(sec, ">x\n%s\n" % with_c.replace("C", "U")),
+    {"A": (17, 33, round(17 / 33., 3))})
   print("  PASSED")
 
 
