@@ -19,18 +19,12 @@ import re
 import os
 
 # Centralized pattern utilities
-from libtbx.langchain.agent.pattern_manager import (
-    patterns,
-    extract_cycle_number,
-    extract_all_numbers,
-)
+from libtbx.langchain.agent.pattern_manager import patterns
 
 # Event logging for transparency
 from libtbx.langchain.agent.event_log import EventType
 
 # Import from libtbx.langchain
-from libtbx.langchain.agent.template_builder import TemplateBuilder
-
 from libtbx.langchain.agent.metrics_analyzer import (
     derive_metrics_from_history,
     analyze_metrics_trend,
@@ -58,45 +52,6 @@ def _get_command_builder():
     return CommandBuilder, CommandContext
 
 
-def _get_most_recent_file(file_list):
-    """
-    Get the most recent file from a list based on cycle numbering.
-
-    For files with numbered suffixes (e.g., rsr_011_real_space_refined_000.pdb),
-    prefers higher cycle numbers (the first number, e.g., 011).
-    Falls back to modification time.
-
-    Uses centralized cycle extraction from pattern_manager for consistency
-    across all parts of the agent.
-
-    Args:
-        file_list: List of file paths
-
-    Returns:
-        str: Most recent file path, or None if list is empty
-    """
-    if not file_list:
-        return None
-    if len(file_list) == 1:
-        return file_list[0]
-
-    # Sort by cycle number (descending), then all numbers, then path string.
-    # NOTE: path is used as a deterministic tiebreaker instead of mtime so that
-    # local and server execution produce identical results (server cannot stat
-    # client files).  For numbered outputs like refine_001_001.pdb the cycle
-    # number and embedded numbers already cover real ordering; path only
-    # matters when those are tied, which is essentially identical files.
-    def sort_key(path):
-        # Primary: cycle number (for cross-cycle comparison)
-        cycle = extract_cycle_number(path, default=0)
-        # Secondary: all numbers as tuple (for within-cycle comparison)
-        all_nums = extract_all_numbers(path)
-        return (cycle, all_nums, path)
-
-    sorted_files = sorted(file_list, key=sort_key, reverse=True)
-    return sorted_files[0]
-
-
 # =============================================================================
 # YAML MODE CONFIGURATION
 # =============================================================================
@@ -106,25 +61,6 @@ def _get_most_recent_file(file_list):
 USE_YAML_WORKFLOW = True     # Use workflows.yaml for state detection
 USE_YAML_METRICS = True      # Use metrics.yaml for trend analysis
 USE_RULES_SELECTOR = False   # Use rules-based selection (no LLM) - off by default
-
-def set_yaml_mode(enabled=True):
-    """
-    Enable or disable YAML-driven mode globally.
-
-    When enabled:
-    - Workflow state detection uses workflows.yaml
-    - Metrics trend analysis uses metrics.yaml thresholds
-
-    Note: This does NOT affect LLM vs rules selection.
-    Use set_rules_only_mode() for that.
-
-    Args:
-        enabled: True to enable YAML mode, False for legacy hardcoded mode
-    """
-    global USE_YAML_WORKFLOW, USE_YAML_METRICS
-    USE_YAML_WORKFLOW = enabled
-    USE_YAML_METRICS = enabled
-
 
 def set_rules_only_mode(enabled=True):
     """
@@ -138,9 +74,6 @@ def set_rules_only_mode(enabled=True):
     """
     global USE_RULES_SELECTOR
     USE_RULES_SELECTOR = enabled
-
-
-builder = TemplateBuilder()
 
 
 def _names_of_several_files(paths):
@@ -1423,34 +1356,11 @@ def perceive(state):
     valid_progs = workflow_state.get("valid_programs", [])
     state = _log(state, "PERCEIVE: Valid programs: %s" % ", ".join(valid_progs))
 
-    # ── B9: Loop / stuck detection ────────────────────────────────────────────
-    # B9a: If the set of non-STOP valid_programs is identical for N consecutive
-    #      PERCEIVE cycles, the workflow is stuck.  Halt with a rich diagnostic
-    #      so the user (or developer) understands WHY nothing can advance.
-    # B9b: Dead-end check — flag any program whose done-flag is already True
-    #      (indicates a mismatch between condition logic and done_tracking).
-    #
-    # We compare *sorted* program lists so that ordering changes don't reset
-    # the counter, and we exclude STOP because a stuck-with-STOP state is
-    # already handled by the directive system.
-    _STUCK_THRESHOLD = 3  # consecutive identical cycles before halting
-
-    actionable_progs = sorted(p for p in valid_progs if p != "STOP")
-    prev_actionable  = sorted(
-        p for p in state.get("_prev_valid_programs", []) if p != "STOP"
-    )
-    if actionable_progs and actionable_progs == prev_actionable:
-        stuck_count = state.get("_stuck_count", 0) + 1
-    else:
-        stuck_count = 0  # reset on any change
-
-    state = {**state,
-             "_prev_valid_programs": list(valid_progs),
-             "_stuck_count": stuck_count}
-
-    # B9b: Dead-end detection
+    # Dead-end check: flag any program whose done-flag is already True
+    # (a mismatch between the condition logic and done_tracking).  STOP is
+    # left out.
     context_for_loop = workflow_state.get("context", {})
-    for prog in actionable_progs:
+    for prog in sorted(p for p in valid_progs if p != "STOP"):
         # Build the canonical done-flag for this program
         short = prog.replace("phenix.", "").replace(".", "_")
         done_key = short + "_done"
@@ -1458,59 +1368,6 @@ def perceive(state):
             state = _log(state,
                 "PERCEIVE: LOOP WARNING — %s is in valid_programs but %s=True. "
                 "Condition logic and done_tracking may be inconsistent." % (prog, done_key))
-
-    # B9c: Halt with diagnostic if stuck too long
-    if stuck_count >= _STUCK_THRESHOLD and actionable_progs:
-        diag_lines = [
-            "PERCEIVE: STUCK LOOP DETECTED — valid_programs has been %r for %d "
-            "consecutive cycles. Stopping to prevent infinite loop." % (
-                actionable_progs, stuck_count),
-            "PERCEIVE: STUCK DIAGNOSTIC — workflow step: %s" % (
-                workflow_state.get("state", "unknown")),
-            "PERCEIVE: STUCK DIAGNOSTIC — step reason: %s" % (
-                workflow_state.get("reason", "unknown")),
-        ]
-        # Log why each candidate program is blocked
-        try:
-            engine = workflow_state.get("_engine")  # injected by detect_workflow_state if available
-            exp_type = workflow_state.get("experiment_type", "unknown")
-            for prog in actionable_progs:
-                if engine:
-                    reason = engine.explain_unavailable_program(exp_type, prog, context_for_loop)
-                    if reason:
-                        diag_lines.append("PERCEIVE: STUCK DIAGNOSTIC — %s blocked: %s" % (prog, reason))
-        except Exception:
-            pass
-        # Key context flags for the diagnostic
-        key_flags = [k for k in sorted(context_for_loop.keys())
-                     if k.endswith("_done") or k.startswith("has_")]
-        flag_vals = {k: context_for_loop[k] for k in key_flags if context_for_loop.get(k)}
-        diag_lines.append("PERCEIVE: STUCK DIAGNOSTIC — truthy context flags: %s" % flag_vals)
-
-        for line in diag_lines:
-            state = _log(state, line)
-
-        return {
-            **state,
-            "log_analysis": analysis or {},
-            "metrics_history": metrics_history,
-            "metrics_trend": metrics_trend,
-            "workflow_state": workflow_state,
-            "command": "STOP",
-            "stop": True,
-            "stop_reason": "stuck_loop",
-            "abort_message": (
-                "Workflow is stuck: valid_programs=%r has not changed for %d cycles.\n"
-                "Phase: %s\nReason: %s\n\n"
-                "This usually means a done flag, file category, or condition is "
-                "preventing the workflow from advancing. Check the PERCEIVE log above "
-                "for 'STUCK DIAGNOSTIC' entries." % (
-                    actionable_progs, stuck_count,
-                    workflow_state.get("state", "unknown"),
-                    workflow_state.get("reason", "unknown"))
-            ),
-        }
-    # ── end B9 ───────────────────────────────────────────────────────────────
 
     # Log why common programs are NOT available (helps diagnose issues)
     unavailable = workflow_state.get("unavailable_explanations", {})
@@ -2861,9 +2718,6 @@ def plan(state):
 
         state = _log(state, "PLAN: LLM response received (%d chars)" % len(content))
 
-        # Reset failure counter on success
-        state = {**state, "llm_consecutive_failures": 0}
-
     except Exception as e:
         error_msg = str(e)
         state = _log(state, "PLAN: LLM call failed - %s" % error_msg)
@@ -3399,10 +3253,12 @@ def _check_fatal_llm_error(error_msg, provider=None):
 
 def _handle_llm_failure(state, error_msg):
     """
-    Handle LLM failures with tracking and graceful degradation.
+    Handle an LLM failure: a notice, then the rules-based plan.
 
-    After MAX_LLM_FAILURES consecutive failures, stops the workflow
-    with a helpful message instead of silently falling back to rules-only mode.
+    Each failed plan falls back to the rules-based plan for this cycle and
+    says so (the "LLM unavailable" notice below; the driver keeps the
+    run-level record).  Failures are not counted: the graph state is new
+    for each cycle.
 
     Special cases that stop IMMEDIATELY (no retries):
     - API key IP address restriction (won't resolve by retrying)
@@ -3413,10 +3269,8 @@ def _handle_llm_failure(state, error_msg):
         error_msg: Error message from the LLM failure
 
     Returns:
-        Updated state - either with graceful stop or fallback to rules
+        Updated state, with the rules-based plan
     """
-    MAX_LLM_FAILURES = 3  # Stop after this many consecutive failures
-
     # Defensive: this is a failure handler and must never itself raise.
     # Callers pass str(e) or a string error today, but normalize here so a
     # None/non-string error can't turn a handled LLM failure into a crash
@@ -3432,11 +3286,7 @@ def _handle_llm_failure(state, error_msg):
         from libtbx.utils import Sorry
         raise Sorry("AI Agent cannot continue: %s" % fatal_error)
 
-    # Track consecutive failures
-    failures = state.get("llm_consecutive_failures", 0) + 1
-    state = {**state, "llm_consecutive_failures": failures}
-
-    state = _log(state, "PLAN: LLM failure %d/%d" % (failures, MAX_LLM_FAILURES))
+    state = _log(state, "PLAN: LLM failure")
 
     # LLM-unavailable observability.  Graph state is per-cycle (each cycle is a
     # fresh graph.invoke), so this CANNOT be a run-level flag here -- the
@@ -3472,45 +3322,7 @@ def _handle_llm_failure(state, error_msg):
         state = _log(state, _human)
         state = {**state, "llm_notice_emitted_this_invoke": True}
 
-    # Check if we should stop gracefully
-    if failures >= MAX_LLM_FAILURES:
-        state = _log(state, "PLAN: LLM unavailable after %d attempts" % failures)
-
-        # Build helpful message for user
-        provider = state.get("provider", "unknown")
-        stop_message = (
-            "The LLM service (%s) is currently unavailable after %d attempts. "
-            "Last error: %s\n\n"
-            "Options:\n"
-            "  1. Wait and try again later\n"
-            "  2. Run with --use_rules_only=True to continue without LLM\n"
-            "  3. Check your API key and network connection"
-        ) % (provider, failures, error_msg[:200])
-
-        state = _log(state, "PLAN: Stopping - %s" % stop_message)
-
-        # Return a STOP intent
-        intent = {
-            "program": "STOP",
-            "stop": True,
-            "stop_reason": stop_message,
-            "reasoning": "LLM service unavailable after multiple attempts",
-            "llm_unavailable": True,  # Flag for special handling
-        }
-
-        # Emit events
-        state = _emit(state, EventType.STOP_DECISION,
-            stop=True,
-            reason="LLM service unavailable",
-            llm_failures=failures,
-            last_error=error_msg[:200])
-
-        return {
-            **state,
-            "intent": intent
-        }
-
-    # Not at max failures yet - fall back to rules-based planning for this cycle
+    # Fall back to rules-based planning for this cycle
     state = _log(state, "PLAN: Falling back to rules-based planning for this cycle")
     return _mock_plan(state)
 

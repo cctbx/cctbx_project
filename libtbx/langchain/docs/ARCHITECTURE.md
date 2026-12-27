@@ -1625,7 +1625,7 @@ identically:
 The `use_rules_only=True` mode above is *intentional* and clearly announced.
 The agent also falls back to `_mock_plan`/`RulesSelector` *unintentionally*
 when the requested LLM provider cannot be reached: `plan` calls
-`_handle_llm_failure`, which (below `MAX_LLM_FAILURES`) returns `_mock_plan`.
+`_handle_llm_failure`, which returns `_mock_plan` (failures are not counted).
 That fallback used to be silent, so a run could complete on rules without the
 user realizing the LLM never contributed. v120 makes it observable, with a
 deliberate split that survives both local and server execution:
