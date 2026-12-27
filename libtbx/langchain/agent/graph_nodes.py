@@ -3255,15 +3255,17 @@ def _handle_llm_failure(state, error_msg):
     """
     Handle an LLM failure: a notice, then the rules-based plan.
 
-    Each failed plan falls back to the rules-based plan for this cycle and
+    A fatal error stops the run at once (the list below).  Any other
+    failed plan falls back to the rules-based plan for this cycle and
     says so (the "LLM unavailable" notice below; the driver keeps the
     run-level record).  Failures are not counted.  Plan can run up to
     three times in one cycle, but a count kept in the graph state did
     not reach the next plan: its key was not declared in AgentState.
 
-    Special cases that stop IMMEDIATELY (no retries):
-    - API key IP address restriction (won't resolve by retrying)
-    - Invalid API key (won't resolve by retrying)
+    Fatal errors (_check_fatal_llm_error; a second try does not help):
+    - API key IP address restriction
+    - Invalid API key
+    - Quota or rate limit exceeded
 
     Args:
         state: Current graph state
@@ -3271,6 +3273,9 @@ def _handle_llm_failure(state, error_msg):
 
     Returns:
         Updated state, with the rules-based plan
+
+    Raises:
+        Sorry: for a fatal error
     """
     # Defensive: this is a failure handler and must never itself raise.
     # Callers pass str(e) or a string error today, but normalize here so a
