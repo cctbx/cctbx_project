@@ -1152,8 +1152,8 @@ retry, after grounding has already validated/dropped any LLM-set
 `after_program`.
 
 **Rule for modifying this area**: before changing the fill-in
-logic, ensure all 6 cases in
-`tests/tst_after_program_fill_from_raw.py` (K1-K6) still pass.
+logic, ensure all 8 cases in
+`tests/tst_after_program_fill_from_raw.py` (K1-K8) still pass.
 K1 (the C1 fix) and K3 (no stop intent in raw → no fill) are the
 most important — they together define the lock between "do useful
 work" and "don't amplify bad data."
@@ -1240,9 +1240,11 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       (AF_7mjs case still dropped without flag) and K1 (C1 case
       preserved with flag).
 - [ ] If changing the v117.2 fill-in logic in `extract_directives`,
-      verify K1-K6 in `tst_after_program_fill_from_raw.py`.  K1 (fix
+      verify K1-K8 in `tst_after_program_fill_from_raw.py`.  K1 (fix
       fires) and K3 (guard against hallucinated flag) are the
-      essential pair.
+      essential pair.  K8 states what the guard does not cover:
+      advice that is one task ("Refine the model.") stops after that
+      task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
       `_IMPERATIVE_STOP_MARKERS` / `_POSITIVE_STOP_AFTER_PATTERNS`,
       verify all 9 cases in `tst_extended_stop_phrasings.py`.  K4
@@ -2844,6 +2846,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
+| `tst_test_files.py` | 2 | The test files themselves: no test or helper defined twice in one scope (a second definition replaces the first, which then never runs) |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
 | `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
 | `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |

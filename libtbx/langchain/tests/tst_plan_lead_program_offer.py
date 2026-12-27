@@ -21,6 +21,8 @@ code and is kept in sync.  2-space indent.
 
 from __future__ import absolute_import, division, print_function
 
+import sys
+
 
 def _current_unrun_lead(plan_data, cycles):
   """Mirror of ai_agent._get_plan_current_unrun_lead_program."""
@@ -156,3 +158,5 @@ if __name__ == "__main__":
       print("  FAIL: %s -- %s" % (fn.__name__, e))
       f += 1
   print("\n%d passed, %d failed" % (p, f))
+  if f:
+    sys.exit(1)

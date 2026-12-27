@@ -17,22 +17,32 @@ The interaction this fix addresses:
   after_program is missing, call _resolve_after_program() on the
   raw advice to fill it in via _ACTION_TABLE.
 
-Boundary cases (K1-K5):
+Boundary cases:
   K1: flag True + after_program missing + raw has stop intent
       -> after_program filled in from raw
   K2: flag True + after_program ALREADY set -> no change (LLM choice
       wins, fix doesn't fire)
-  K3: flag True + after_program missing + raw has NO stop intent
-      -> no change (fix doesn't fire, can't trust the flag)
+  K3: flag True + after_program missing + raw has NO stop intent and
+      names more than one step -> nothing is filled and the flag is
+      not kept (can't trust the flag)
   K4: flag False/absent + after_program missing -> no change
   K5: raw_advice None (single-input path) -> falls back to user_advice
+  K6: as K1 for another program (xtriage)
+  K7: the stand-in for the LLM does not outlive a test
+  K8: advice that is one task ("Refine the model.") stops after that
+      program, with or without the flag.  This is not the v117.2 fill:
+      the intent classifier reads such advice as a task, and the task's
+      program becomes after_program.
+
+The LLM is replaced by a fixed reply.  The intent classifier is the
+real one: K3 once passed only because a stand-in classifier answered
+"tutorial" for every advice.
 """
 
 from __future__ import absolute_import, division, print_function
 
 import os
 import sys
-import types
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOTS = (
@@ -50,37 +60,21 @@ try:
 except ImportError:
     from libtbx.langchain.agent import directive_extractor as de
 
-# The stand-ins are in place only while one test of this file runs:
-# _run_one removes them after each test, so the tests that run later in
-# the same process get the real modules back.
-_INTENT_NAMES = (
-    "agent.intent_classifier",
-    "libtbx.langchain.agent.intent_classifier",
-)
-_MISSING = object()
+# The stand-in for the LLM is in place only while one test of this file
+# runs: _run_one removes it after each test, so the tests that run later
+# in the same process get the real _call_llm back.
 _saved = {}
 
 
-def _classify_intent_stub(text):
-    return {"intent": "tutorial", "confidence": "medium"}
-
-
 def _with_mock_llm(response_str):
-    """Put the stand-ins in place: an intent classifier that always
-    answers "tutorial", and a _call_llm that returns response_str.
+    """Put the stand-in in place: a _call_llm that returns response_str.
 
-    What they replace is kept for _remove_stand_ins.
+    What it replaces is kept for _remove_stand_ins.
     """
     def _fake(prompt, provider, model, log):
         return response_str
     if not _saved:
         _saved["_call_llm"] = de._call_llm
-        for name in _INTENT_NAMES:
-            _saved[name] = sys.modules.get(name, _MISSING)
-    intent_mod = types.ModuleType("agent.intent_classifier")
-    intent_mod.classify_intent = _classify_intent_stub
-    for name in _INTENT_NAMES:
-        sys.modules[name] = intent_mod
     de._call_llm = _fake
 
 
@@ -89,18 +83,11 @@ def _remove_stand_ins():
     if not _saved:
         return
     de._call_llm = _saved.pop("_call_llm")
-    for name in _INTENT_NAMES:
-        was = _saved.pop(name)
-        if was is _MISSING:
-            sys.modules.pop(name, None)
-        else:
-            sys.modules[name] = was
 
 
 def _stand_in_state():
-    """What the stand-ins replace, as it is now."""
-    return (de._call_llm,) + tuple(
-        sys.modules.get(name, _MISSING) for name in _INTENT_NAMES)
+    """What the stand-in replaces, as it is now."""
+    return (de._call_llm,)
 
 
 def _run_one(test):
@@ -163,25 +150,59 @@ def test_K2_llm_set_after_program_preserved():
     print("  PASS")
 
 
-def test_K3_flag_true_no_stop_intent_in_raw_no_fill():
-    """K3: LLM emits flag but raw='just refine the model' has NO stop
-    intent.  Guard prevents resolver invocation; after_program stays
-    missing (the LLM's flag is possibly hallucinated; we don't amplify)."""
-    print("Test: K3_flag_true_no_stop_intent_in_raw_no_fill")
-    _with_mock_llm(
-        '{"stop_conditions": {"stop_after_requested": true}}')
+def _stop_conditions(advice, reply):
+    """The stop conditions extract_directives gives for this advice
+    when the LLM answers with reply."""
+    _with_mock_llm(reply)
     result = de.extract_directives(
-        "Just refine the model.", provider="openai",
-        log_func=lambda x: None,
-        raw_advice="Just refine the model.",
+        advice, provider="openai", log_func=lambda x: None,
+        raw_advice=advice,
     )
-    sc = result.get("stop_conditions", {})
-    ap = sc.get("after_program")
-    # The fix did not fill in (no stop intent in raw).  The flag's
-    # fate after that is the caller's problem — but the new code path
-    # didn't make anything worse.
-    assert ap is None, (
-        "Expected after_program=None (fix did not fire), got %r" % ap)
+    return result.get("stop_conditions", {})
+
+
+_FLAG_ONLY = '{"stop_conditions": {"stop_after_requested": true}}'
+
+
+def test_K3_flag_true_no_stop_intent_in_raw_no_fill():
+    """K3: the LLM emits the flag, but the advice has no stop intent
+    and names more than one step.  after_program stays missing and the
+    flag is not kept (the LLM's flag is possibly hallucinated; we don't
+    amplify).
+
+    This states the result, not which step gives it: for these advices
+    the flag is already gone when the v117.2 fill is reached, so the
+    test also passes with the fill's own stop-intent guard removed."""
+    print("Test: K3_flag_true_no_stop_intent_in_raw_no_fill")
+    for advice in ("Refine the model and then validate it.",
+                   "Solve the structure."):
+        assert not de._is_stop_after_requested(advice), advice
+        sc = _stop_conditions(advice, _FLAG_ONLY)
+        assert sc.get("after_program") is None, (
+            "Expected after_program=None for %r (nothing filled), "
+            "got %r" % (advice, sc.get("after_program")))
+        assert not sc.get("stop_after_requested"), (
+            "the LLM's flag was kept for %r" % advice)
+    print("  PASS")
+
+
+def test_K8_one_task_stops_after_its_program():
+    """K8: advice that is one task and has no stop word stops after
+    that task's program, whether or not the LLM sets the flag."""
+    print("Test: K8_one_task_stops_after_its_program")
+    for advice, program in (
+            ("Just refine the model.", "phenix.refine"),
+            ("Refine the model.", "phenix.refine"),
+            ("Run xtriage.", "phenix.xtriage")):
+        assert not de._is_stop_after_requested(advice), advice
+        for reply in (_FLAG_ONLY, "{}"):
+            sc = _stop_conditions(advice, reply)
+            assert sc.get("after_program") == program, (
+                "Expected %s for %r with LLM reply %s, got %r" % (
+                    program, advice, reply, sc.get("after_program")))
+            assert sc.get("stop_after_requested") is True, (
+                "no stop flag for %r with LLM reply %s: %r" % (
+                    advice, reply, sc.get("stop_after_requested")))
     print("  PASS")
 
 
@@ -243,8 +264,8 @@ def test_K6_xtriage_raw_fills_in_xtriage_program():
 
 
 def test_K7_stand_ins_do_not_outlive_a_test():
-    """K7: after a test, also one that fails, _call_llm and the intent
-    classifier in sys.modules are what they were before it."""
+    """K7: after a test, also one that fails, _call_llm is what it was
+    before it."""
     print("Test: K7_stand_ins_do_not_outlive_a_test")
     before = _stand_in_state()
     seen = []
@@ -262,7 +283,7 @@ def test_K7_stand_ins_do_not_outlive_a_test():
         raise AssertionError("the failure of the test was lost")
     after = _stand_in_state()
     for was, during, now in zip(before, seen[0], after):
-        assert during is not was, "the stand-ins were not in place"
+        assert during is not was, "the stand-in was not in place"
         assert now is was, "a stand-in is left: %r" % (now,)
     print("  PASS")
 
@@ -276,6 +297,7 @@ def run_all_tests():
         test_K5_no_raw_advice_falls_back_to_user_advice,
         test_K6_xtriage_raw_fills_in_xtriage_program,
         test_K7_stand_ins_do_not_outlive_a_test,
+        test_K8_one_task_stops_after_its_program,
     ]
     passed = 0
     failed = 0
@@ -285,7 +307,7 @@ def run_all_tests():
             passed += 1
         except Exception as e:
             failed += 1
-            print("  FAIL: %s" % e)
+            print("  FAIL: %s: %s" % (t.__name__, e))
     print()
     print("%d passed, %d failed" % (passed, failed))
     return failed == 0

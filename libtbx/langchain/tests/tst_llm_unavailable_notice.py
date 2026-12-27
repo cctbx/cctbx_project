@@ -27,6 +27,7 @@ flag flips.  Source-scan tests skip (not fail) if files aren't found.
 from __future__ import absolute_import, division, print_function
 
 import os
+import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)            # .../libtbx/langchain
@@ -348,3 +349,5 @@ if __name__ == "__main__":
             print("  FAIL: %s -- %s" % (fn.__name__, e))
             failed += 1
     print("\n%d passed, %d failed" % (passed, failed))
+    if failed:
+        sys.exit(1)
