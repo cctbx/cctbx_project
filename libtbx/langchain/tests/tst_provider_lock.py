@@ -18,6 +18,10 @@ import tempfile
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)                       # .../libtbx/langchain
 
+sys.path.insert(0, _ROOT)
+
+from tests.tst_utils import run_tests_with_fail_fast
+
 
 def _find(env, *rel_from_phenix):
     """Resolve a phenix-tree file via env override or common relative roots."""
@@ -210,19 +214,13 @@ _TESTS = [
 
 
 def run_all_tests():
-    for fn in _TESTS:
-        fn()
-    print("All %d tests passed." % len(_TESTS))
-    return True
+    """Run the tests with the shared runner.
+
+    A test that said (skip) is listed as NOT ALL RUN and is not counted
+    as passed; a failure is raised.
+    """
+    return run_tests_with_fail_fast(_TESTS)
 
 
 if __name__ == "__main__":
-    p = f = 0
-    for fn in _TESTS:
-        try:
-            fn(); print("  PASS: %s" % fn.__name__); p += 1
-        except AssertionError as e:
-            print("  FAIL: %s -- %s" % (fn.__name__, e)); f += 1
-    print("\n%d passed, %d failed" % (p, f))
-    if f:
-        sys.exit(1)
+    run_all_tests()

@@ -432,6 +432,70 @@ def test_a_test_file_that_was_not_run_is_found():
     assert_true(os.path.isfile(os.path.join(TESTS_DIR, name + ".py")), name)
 
 
+def test_the_provider_lock_tests_use_the_shared_runner():
+  """tst_provider_lock.py had a loop of its own.
+
+  Its run function said "All 10 tests passed." and its file, run by
+  itself, "10 passed, 0 failed", also where tests had said (skip).  Both
+  now report as the shared runner does.
+  """
+  from tests import tst_provider_lock
+  listed = tst_provider_lock._TESTS
+  try:
+    tst_provider_lock._TESTS = [_passes, _says_skip]
+    text, result, error = _output_of(tst_provider_lock.run_all_tests)
+    assert_true(error is None, repr(error))
+    assert_equal(result, True)
+    assert_equal(text,
+      "  PASS: _passes\n"
+      "  SKIP (no corpus)\n"
+      "  NOT ALL RUN: _says_skip said: SKIP (no corpus)\n"
+      "\n1 passed, 0 failed, 1 not all run (they said SKIP)\n")
+    tst_provider_lock._TESTS = [_passes, _fails, _passes]
+    text, result, error = _output_of(tst_provider_lock.run_all_tests)
+    assert_true(isinstance(error, AssertionError), repr(error))
+    assert_in("First failure: _fails", str(error))
+  finally:
+    tst_provider_lock._TESTS = listed
+  # Every test of the file is in the list that is run, once.
+  assert_equal(sorted(fn.__name__ for fn in listed),
+               sorted(name for name in vars(tst_provider_lock)
+                      if name.startswith("test_")))
+  # The file run by itself, as a copy in a folder that has none of the
+  # files of the installation it reads: each of its tests says (skip),
+  # whatever the installation, and none is counted as passed.
+  top = tempfile.mkdtemp(prefix="tst_suite_report_")
+  try:
+    tests = os.path.join(top, "tree", "libtbx", "langchain", "tests")
+    os.makedirs(tests)
+    for name in ("tst_provider_lock.py", "tst_utils.py"):
+      shutil.copy(os.path.join(TESTS_DIR, name), tests)
+    _write(os.path.join(tests, "__init__.py"), "")
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    # Not the installation's files, by a setting either.
+    for name in ("UTILITIES_PY", "INSTALL_AI_TOOLS_PY", "AI_ANALYSIS_PY",
+                 "AI_AGENT_PY", "GUI_AIAGENT_PY", "GUI_AIANALYSIS_PY"):
+      env.pop(name, None)
+    done = subprocess.run(
+      [sys.executable, os.path.join(tests, "tst_provider_lock.py")],
+      cwd=top, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+      stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    text = done.stdout
+    assert_equal(done.returncode, 0, text[-2000:])
+    lines = text.rstrip().split("\n")
+    assert_equal([line.split(" said: ")[0] for line in lines
+                  if line.startswith("  NOT ALL RUN: ")],
+                 ["  NOT ALL RUN: %s" % fn.__name__ for fn in listed])
+    assert_equal(lines[-1], "0 passed, 0 failed, %d not all run "
+                 "(they said SKIP)" % len(listed))
+    assert_not_in("  PASS: ", text)
+    assert_not_in("tests passed", text)
+  finally:
+    shutil.rmtree(top)
+
+
 def test_the_nightly_list():
   names = suite.nightly_names([
     "$D/langchain/tests/tst_a.py",
