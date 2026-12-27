@@ -312,6 +312,19 @@ def test_residues_that_are_not_counted():
       assert_equal(
         _chains(_renamed(part, index, name, record="HETATM"), text),
         one_less, "%s at %d" % (name, index))
+  # a phosphoserine with an insertion code (3A, after T3) has no place
+  # in the numbers: the chain is counted from them, beside its own
+  # sequence and one that has the counted residues as they stand
+  seven = _atoms("MKTAYIA", "A")
+  inserted = _renamed(seven, 2, "SEP", record="HETATM")[2]
+  inserted = inserted[:26] + "A" + inserted[27:]
+  for sequences in (">own\nMKTSAYIA\n>other\nLMKTAYIALL\n",
+      ">other\nLMKTAYIALL\n"):
+    assert_equal(_chains(seven[:3] + [inserted] + seven[3:], sequences),
+      {"A": (7, 7, 1.0)}, sequences)
+  # (without it, the other sequence is the chain's)
+  assert_equal(_chains(seven, ">other\nLMKTAYIALL\n"),
+    {"A": (7, 10, 0.7)})
   # ... also with the ends of a longer chain missing (51 to 250 of 300)
   long_sequence = (FIRST + SECOND) * 6
   long_sequence = long_sequence[:300]
@@ -323,8 +336,8 @@ def test_residues_that_are_not_counted():
   after = _renamed(_atoms("A", "A", first=22), 0, "SEP", record="HETATM")
   assert_equal(_chains(part + ["TER"] + after, text), known)
   # a water and a ligand numbered next after the chain, and far away
-  # (DU is no nucleotide of the class that is counted)
-  for name in ("HOH", "ATP", "GDP", "DU"):
+  # (ADE is adenine, not a nucleotide of a chain)
+  for name in ("HOH", "ATP", "GDP", "ADE"):
     for number in (21, 9999):
       extra = _renamed(_atoms("A", "A", first=number), 0, name,
         record="HETATM")
@@ -552,6 +565,10 @@ def test_a_protein_and_a_nucleic_acid():
   mixed = _atoms(FIRST[3:20], "M", first=4) + _nucleotides(
     "A", "M", first=21)
   assert_equal(_chains(mixed, protein), {"M": (18, 18, 1.0)})
+  # ... also when the nucleotide is a DU
+  with_du = mixed[:-3] + [line[:17] + " DU" + line[20:]
+    for line in mixed[-3:]]
+  assert_equal(_chains(with_du, protein), {"M": (18, 18, 1.0)})
   # the RNA and a protein, each with its sequence: the protein from
   # its sequence
   lines = _atoms(FIRST[3:20], "A", first=4) + ["TER"] + part
@@ -560,25 +577,49 @@ def test_a_protein_and_a_nucleic_acid():
   print("  PASSED")
 
 
-def test_the_residues_counted_are_those_that_cctbx_names():
+def test_the_residues_that_are_counted():
   """The residues counted are the amino acids of
-  iotbx.pdb.amino_acid_codes and the nucleotides of the class
-  common_rna_dna of iotbx.pdb: ADE is one, DU is none."""
-  print("Test: the_residues_counted_are_those_that_cctbx_names")
+  iotbx.pdb.amino_acid_codes and ten nucleotides, DU among them.  The
+  names of CNS (ADE, URI) are ligands, in the model contents too."""
+  print("Test: the_residues_that_are_counted")
   for name, counted in (("ALA", True), ("MSE", True), ("UNK", True),
       ("SEC", True), ("PYL", True), ("SEP", False), ("DAL", False),
       ("HOH", False), ("DA", False), ("ATP", False)):
     assert_equal(vi._is_amino_acid(name), counted, name)
   for name, counted in (("DA", True), ("DT", True), ("A", True),
-      ("U", True), ("ADE", True), ("URI", True), ("DU", False),
+      ("U", True), ("DU", True), ("ADE", False), ("URI", False),
+      ("GUA", False), ("CYT", False), ("THY", False),
       ("PSU", False), ("GDP", False), ("ALA", False), ("HOH", False)):
     assert_equal(vi._is_nucleotide(name), counted, name)
-  # a DNA chain of five, the last one named ADE and named DU
-  dna = [line[:17] + " D" + line[19:]
-    for line in _nucleotides("GATCA", "D")]
-  for name, want in (("ADE", (5, 5, 1.0)), (" DU", (4, 4, 1.0))):
-    lines = dna[:-3] + [line[:17] + name + line[20:] for line in dna[-3:]]
-    assert_equal(_chains(lines, ">p\n%s\n" % FIRST), {"D": want}, name)
+  text = ">p\n%s\n" % FIRST
+  def contents(lines):
+    found = vi._contents_and_ligand_conformers(
+      _model(lines).get_hierarchy())[0]
+    return (found["residue_count"],
+      [(d["name"], d["chain"], d["resid"]) for d in found["ligands"]])
+  # a DNA chain of five, the last one named DU and named ADE, with
+  # ATOM and with HETATM records (four atoms each)
+  dna = []
+  for line in _nucleotides("GATCA", "D"):
+    dna.append(line[:17] + " D" + line[19:])
+    if " P  " in line:
+      dna.append(line[:12] + " OP1" + line[16:17] + " D" + line[19:30]
+        + "%8.3f" % 9.0 + line[38:])
+  for name, built, ligands in ((" DU", 5, []), ("ADE", 4, [("ADE", "D", 5)])):
+    for record in ("ATOM  ", "HETATM"):
+      lines = dna[:-4] + [record + line[6:17] + name + line[20:]
+        for line in dna[-4:]]
+      assert_equal(_chains(lines, text), {"D": (built, built, 1.0)},
+        "%s %s" % (name, record))
+      assert_equal(contents(lines), (built,
+        ligands if record == "HETATM" else []), "%s %s" % (name, record))
+  # a complete protein with an adenine (ADE) under its chain ID: the
+  # chain is matched, and the adenine is a ligand
+  adenine = ["HETATM" + line[6:17] + "ADE A 301" + line[26:]
+    for line in dna[-4:]]
+  lines = _atoms(FIRST, "A") + adenine
+  assert_equal(_chains(lines, text), {"A": (33, 33, 1.0)})
+  assert_equal(contents(lines), (33, [("ADE", "A", 301)]))
   print("  PASSED")
 
 
@@ -671,9 +712,9 @@ def test_a_fragment_found_in_one_of_several_sequences():
 
 
 def test_files_that_give_nothing_are_as_before():
-  """No file, an empty file, a file with no sequence in it, and a
-  model file with two models: the number comes from the residue
-  numbers, and nothing is raised."""
+  """No file, an empty file, a file with no sequence in it, a model
+  file with two models, and a file that cannot be read: the number
+  comes from the residue numbers, and nothing is raised."""
   print("Test: files_that_give_nothing_are_as_before")
   part = _atoms(FIRST[3:20], "A", first=4)
   want = {"A": (17, 17, 1.0)}
@@ -682,6 +723,18 @@ def test_files_that_give_nothing_are_as_before():
   models = (["MODEL        1"] + part + ["ENDMDL", "MODEL        2"]
     + part + ["ENDMDL"])
   assert_equal(_chains(models, ">one\n%s\n" % FIRST), want)
+  # a file that cannot be read (a stand-in for the reader raises)
+  def unreadable(path):
+    raise IOError("cannot be read")
+  reader = getattr(vi, "_sequences_of_file", None)
+  vi._sequences_of_file = unreadable
+  try:
+    assert_equal(_chains(part, ">one\n%s\n" % FIRST), want)
+  finally:
+    if reader is None:
+      del vi._sequences_of_file
+    else:
+      vi._sequences_of_file = reader
   print("  PASSED")
 
 

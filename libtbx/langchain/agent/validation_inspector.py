@@ -489,11 +489,21 @@ def _residue_class(resname):
   return common_residue_names_get_class(resname)
 
 
+# The nucleotides that are counted as residues.  The class
+# common_rna_dna of iotbx.pdb.common_residue_names_get_class is not
+# used for them: it has the names of CNS (ADE, CYT, GUA, THY, URI),
+# which in a PDB file of today are ligands (ADE is adenine), and DU
+# is in no nucleotide class of it.
+_NUCLEOTIDES = frozenset([
+  "DA", "DT", "DG", "DC", "DU",
+  "A", "T", "G", "C", "U",
+])
+
+
 def _is_nucleotide(resname):
-  """True for a residue name of the class common_rna_dna: the
-  nucleotides that the model contents and the chain completeness
-  count as residues."""
-  return _residue_class(resname) == "common_rna_dna"
+  """True for a nucleotide that the model contents and the chain
+  completeness count as a residue."""
+  return resname in _NUCLEOTIDES
 
 
 def _chain_completeness_inner(model, sequence_path):
@@ -723,6 +733,8 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
     - it has fewer than min_residues counted residues (one or two
       residues are found in nearly any sequence);
     - its residue numbers go down (two copies under one chain ID);
+    - it has a residue that is not counted with an insertion code (a
+      modified residue at 3A has no place in the numbers);
     - it is found in no sequence, or in sequences of different lengths
       (a fragment found in a whole construct and in a shorter one, a
       tag that two proteins share: which of them the chain is cannot
@@ -757,6 +769,10 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         if _is_nucleotide(resname):
           left_out.add(cid)
         if not _is_amino_acid(resname):
+          # (a residue that is not counted has a place only by its
+          # number: with an insertion code it has none)
+          if rg.icode.strip():
+            left_out.add(cid)
           continue
         number = rg.resseq_as_int()
         passed_over = 0
