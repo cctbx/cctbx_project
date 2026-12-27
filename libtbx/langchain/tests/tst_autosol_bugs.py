@@ -40,6 +40,14 @@ from tests.tst_utils import (
 run_tests_with_fail_fast)
 
 
+def _temp_dir():
+  """A new folder for temporary files, removed when the process ends."""
+  import atexit, shutil, tempfile
+  path = tempfile.mkdtemp()
+  atexit.register(shutil.rmtree, path, True)
+  return path
+
+
 # =========================================================================
 # Bug 1a: Strategy-flag alias awareness in inject_user_params
 # =========================================================================
@@ -876,7 +884,7 @@ def test_bug10_ligand_cif_slot_rejects_model_mmcif():
   except ImportError:
     from agent.command_builder import CommandBuilder
 
-  tmpdir = tempfile.mkdtemp()
+  tmpdir = _temp_dir()
   files = ['refine_001_001_modified.pdb', '7qz0.mtz', 'refine_001_001.cif']
   for f in files:
     open(os.path.join(tmpdir, f), 'w', encoding="utf-8").close()
@@ -919,7 +927,7 @@ def test_bug10_ligand_cif_slot_accepts_legitimate_cif():
   except ImportError:
     from agent.command_builder import CommandBuilder
 
-  tmpdir = tempfile.mkdtemp()
+  tmpdir = _temp_dir()
   files = ['protein.pdb', 'data.mtz', 'ligand.ligands.cif']
   for f in files:
     open(os.path.join(tmpdir, f), 'w', encoding="utf-8").close()
@@ -961,7 +969,7 @@ def test_bug10_exclude_patterns_applied_in_best_files_path():
   except ImportError:
     from agent.command_builder import CommandBuilder
 
-  tmpdir = tempfile.mkdtemp()
+  tmpdir = _temp_dir()
   files = ['good_model.pdb', 'fake_ligand_fit.pdb', 'data.mtz']
   for f in files:
     open(os.path.join(tmpdir, f), 'w', encoding="utf-8").close()
@@ -1003,7 +1011,7 @@ def test_bug10_exclude_patterns_applied_in_category_path():
   except ImportError:
     from agent.command_builder import CommandBuilder
 
-  tmpdir = tempfile.mkdtemp()
+  tmpdir = _temp_dir()
   files = ['protein.pdb', 'data.mtz',
            'refine_001_001.cif', 'good_ligand.ligands.cif']
   for f in files:
@@ -1050,7 +1058,7 @@ def test_bug10_unrelated_slots_unaffected():
   except ImportError:
     from agent.command_builder import CommandBuilder
 
-  tmpdir = tempfile.mkdtemp()
+  tmpdir = _temp_dir()
   files = ['protein.pdb', 'data.mtz', '7qz0.fa']
   for f in files:
     open(os.path.join(tmpdir, f), 'w', encoding="utf-8").close()

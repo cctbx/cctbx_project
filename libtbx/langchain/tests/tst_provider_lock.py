@@ -9,9 +9,11 @@ Source-extraction / source-scan style (no PHENIX import); 2-space indent.
 
 from __future__ import absolute_import, division, print_function
 
+import atexit
 import os
 import re
 import json
+import shutil
 import sys
 import tempfile
 
@@ -49,6 +51,8 @@ def _load_config_helpers():
     if not block:
         return None, None
     tmp = tempfile.mkdtemp()
+    # removed when the process ends
+    atexit.register(shutil.rmtree, tmp, True)
     helpers = block.group(1).replace(
         "  try:\n    from libtbx.langchain.core.llm import SUPPORTED_PROVIDERS\n"
         "  except Exception:\n    SUPPORTED_PROVIDERS = "
