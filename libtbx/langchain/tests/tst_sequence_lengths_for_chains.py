@@ -9,15 +9,17 @@ the lines not understood) as if it were the sequences, so it read
 nothing from any file: the expected number always came from the chain's
 residue numbers, and a chain with its ends missing was "complete".
 
-Now each chain is matched to a sequence of the file by its residues,
-not by the name of the sequence, and the expected number is the length
-of that sequence.  A chain is matched only when its residues, with the
-gaps of its residue numbers, are found in the sequence as they stand;
-where that is not so (a different residue, residues the sequence does
-not have, a gap of another width, sequences of two lengths that both
-have the residues, fewer than six residues), the number comes from the
-residue numbers as before.  The sequence file is read by the
-inspector's own reader.
+Now each protein chain is matched to a sequence of the file by its
+residues, not by the name of the sequence, and the expected number is
+the length of that sequence.  A chain is matched only when its
+residues, with the gaps of its residue numbers, are found in the
+sequence as they stand; where that is not so (a different residue,
+residues the sequence does not have, a gap of another width, sequences
+of two lengths that both have the residues, fewer than six residues),
+the number comes from the residue numbers as before.  So it does for a
+DNA or RNA chain, and for every chain when the file has a name in the
+form of a PIR name.  The sequence file is read by the inspector's own
+reader.
 
 Kept as before: no sequence file, a file that cannot be read, a file
 with several models.
@@ -423,8 +425,8 @@ def test_the_gaps_are_those_of_the_residue_numbers():
 
 def test_the_layouts_of_a_sequence_file():
   """What the inspector's reader takes for a sequence: a blank line
-  and a * end one, the title of a PIR entry and a comment line are
-  none; a file with anything else in it is not used."""
+  and a * end one, a comment line is none; a file with anything else
+  in it, or with a name in the form of a PIR name, is not used."""
   print("Test: the_layouts_of_a_sequence_file")
   both = _atoms(FIRST, "A") + ["TER"] + _atoms(SECOND, "B")
   complete = {"A": (33, 33, 1.0), "B": (20, 20, 1.0)}
@@ -432,8 +434,6 @@ def test_the_layouts_of_a_sequence_file():
     + _atoms(SECOND[:15], "B"))
   from_file = {"A": (17, 33, round(17 / 33., 3)), "B": (15, 20, 0.75)}
   from_numbers = {"A": (17, 17, 1.0), "B": (15, 15, 1.0)}
-  pir = ">P1;one\nalpha globulin\n%s*\n>P1;two\nthe other chain\n%s*\n" % (
-    FIRST, SECOND)
   layouts = (
     ("names", ">one\n%s\n>two\n%s\n" % (FIRST, SECOND)),
     ("a blank line", "%s\n\n%s\n" % (FIRST, SECOND)),
@@ -447,11 +447,7 @@ def test_the_layouts_of_a_sequence_file():
       FIRST[:10], FIRST[10:], SECOND)),
     ("lower case", ">one\n%s\n>two\n%s\n" % (FIRST.lower(), SECOND.lower())),
     ("a * after each", "%s*\n%s*\n" % (FIRST, SECOND)),
-    ("PIR", pir),
-    ("PIR with an empty title and another type",
-      ">P1;one\n\n%s*\n>F1;two\n\n%s*\n" % (FIRST, SECOND)),
-    ("names like those of PIR", ">A1;one\n%s\n>B2;two\n%s\n" % (
-      FIRST, SECOND)),
+    ("names with a ;", ">one;x\n%s\n>sp|P1;y\n%s\n" % (FIRST, SECOND)),
     ("a name in another encoding",
       (u">prot\u00e9ine\n%s\n>two\n%s\n" % (FIRST, SECOND)).encode(
         "latin-1")),
@@ -461,7 +457,7 @@ def test_the_layouts_of_a_sequence_file():
     ("a mark at the start", u"\ufeff>one\n%s\n>two\n%s\n" % (FIRST, SECOND)),
   )
   for what, text in layouts:
-    for name in ("seq.fa", "seq.seq", "seq.dat", "seq.pir", "seq.txt"):
+    for name in ("seq.fa", "seq.dat"):
       assert_equal(_chains(both, text, name=name), complete,
         "%s, %s" % (what, name))
       assert_equal(_chains(parts, text, name=name), from_file,
@@ -475,60 +471,42 @@ def test_the_layouts_of_a_sequence_file():
       ("a letter of another alphabet",
         u">one\n%s\u00e9\n>two\n%s\n" % (FIRST, SECOND))):
     assert_equal(_chains(parts, text), from_numbers, what)
-  print("  PASSED")
-
-
-def test_what_a_pir_name_says():
-  """A PIR name says what its sequence is (P1, F1: a protein; DL, DC,
-  RL, RC, N1, N3: DNA or RNA): that is taken before the letters."""
-  print("Test: what_a_pir_name_says")
-  six = _atoms("GAGACA", "B")
-  dna = [line[:17] + " D" + line[19:]
-    for line in _nucleotides("GAGACA", "D")]
-  as_protein = ">P1;x\ntitle\n%s*\n"
-  as_dna = ">DL;x\ntitle\n%s*\n"
-  # a protein written in letters that DNA has too
-  assert_equal(_chains(six, as_protein % "TTGAGACATT"),
-    {"B": (6, 10, 0.6)})
-  assert_equal(_chains(dna, as_protein % "MKGAGACAWK"),
-    {"D": (6, 6, 1.0)})
-  # ... with an empty title
-  assert_equal(_chains(dna, ">P1;x\n\nMKGAGACAWK*\n"),
-    {"D": (6, 6, 1.0)})
-  assert_equal(_chains(six, ">P1;x\n\nTTGAGACATT*\n"),
-    {"B": (6, 10, 0.6)})
-  # a DNA
-  assert_equal(_chains(dna, as_dna % "TTGAGACATT"), {"D": (6, 10, 0.6)})
-  assert_equal(_chains(six, as_dna % "TTGAGACATT"), {"B": (6, 6, 1.0)})
-  for code in ("DC", "RL", "RC", "N1", "N3"):
-    assert_equal(_chains(dna, ">%s;x\ntitle\nTTGAGACATT*\n" % code),
-      {"D": (6, 10, 0.6)}, code)
-  # a type that says neither (XX): by the letters
-  assert_equal(_chains(dna, ">XX;x\ntitle\nTTGAGACATT*\n"),
-    {"D": (6, 10, 0.6)})
-  assert_equal(_chains(six, ">XX;x\ntitle\nTTGAGACATT*\n"),
-    {"B": (6, 6, 1.0)})
-  # the same letters given as a protein and as a DNA: the file is not
-  # used
-  both = as_protein % "TTGAGACATT" + as_dna % "TTGAGACATT"
-  assert_equal(_chains(six, both), {"B": (6, 6, 1.0)})
-  assert_equal(_chains(dna, both), {"D": (6, 6, 1.0)})
-  # a name that only looks like a PIR name begins a sequence like any
-  # other: the chain is in the two sequences, of different lengths
-  whole = _atoms(FIRST, "A")
-  assert_equal(_chains(whole, ">A1;native\n%s\n>fusion\n%sGGGGGG\n" % (
-    FIRST, FIRST)), {"A": (33, 33, 1.0)})
-  assert_equal(_chains(_atoms(FIRST[3:20], "A", first=4),
-    ">A1;native\n%s\n>fusion\n%sGGGGGG\n" % (FIRST, FIRST)),
-    {"A": (17, 17, 1.0)})
+  # a name in the form of a PIR name (> and two characters, then ;):
+  # the next line may be a title or the sequence, so the file is not
+  # used, whatever its name and whatever else it has
+  for what, text in (
+      ("PIR", ">P1;one\nalpha globulin\n%s*\n>P1;two\nthe other\n%s*\n" % (
+        FIRST, SECOND)),
+      ("PIR with an empty title",
+        ">P1;one\n\n%s*\n>F1;two\n\n%s*\n" % (FIRST, SECOND)),
+      ("PIR without a title", ">P1;one\n%s*\n>P1;two\n%s*\n" % (
+        FIRST, SECOND)),
+      ("PIR with a title that begins with >",
+        ">P1;one\n>alpha\n%s*\n>P1;two\n>other\n%s*\n" % (FIRST, SECOND)),
+      ("PIR of a DNA", ">one\n%s\n>two\n%s\n>DL;d\ntitle\nGATTACA*\n" % (
+        FIRST, SECOND)),
+      ("lower case", ">p1;one\ntitle\n%s*\n>two\n%s\n" % (FIRST, SECOND)),
+      ("names like those of PIR", ">A1;one\n%s\n>B2;two\n%s\n" % (
+        FIRST, SECOND)),
+      ("one such name, last", ">one\n%s\n>two\n%s\n>P1;native\n%s\n" % (
+        FIRST, SECOND, FIRST))):
+    for name in ("seq.fa", "seq.pir"):
+      assert_equal(_chains(both, text, name=name), complete,
+        "%s, %s" % (what, name))
+      assert_equal(_chains(parts, text, name=name), from_numbers,
+        "%s, %s" % (what, name))
+  # (a complete chain beside a longer construct under such a name)
+  assert_equal(_chains(_atoms(FIRST, "A"),
+    ">P1;native\n%s\n>fusion\n%sGGGGGG\n" % (FIRST, FIRST)),
+    {"A": (33, 33, 1.0)})
   print("  PASSED")
 
 
 def test_a_protein_and_a_nucleic_acid():
   """A, C, G and T are amino acids and nucleotides both: a protein
-  found in a sequence written in the letters of DNA and RNA, and a
-  nucleic acid found in one that is not, are counted from their
-  numbers."""
+  found in a sequence written in the letters of DNA and RNA is counted
+  from its numbers.  So is every DNA or RNA chain: a few nucleotides
+  are found by chance in a long RNA."""
   print("Test: a_protein_and_a_nucleic_acid")
   rna = "GGCUAGCUAGCUAGCUAGGCAUCGAUCGAUCGG"
   protein = ">p\n%s\n" % FIRST
@@ -544,60 +522,37 @@ def test_a_protein_and_a_nucleic_acid():
   # ... in a protein that has them: its length
   assert_equal(_chains(six, protein + ">q\nMKGAGACAWL\n"),
     {"B": (6, 10, 0.6)})
-  # ... and in the two, of one length: which it is cannot be told
+  # ... and in the two, of one length or of two: which it is cannot be
+  # told
   assert_equal(_chains(six, ">dna\nTTGAGACATT\n>q\nMKGAGACAWL\n"),
     {"B": (6, 6, 1.0)})
-  # an RNA whose letters stand in a protein's sequence
+  assert_equal(_chains(six, ">dna\nGAGACA\n>q\nMKGAGACAWL\n"),
+    {"B": (6, 6, 1.0)})
+  # an RNA: from its numbers, with its own sequence in the file (17
+  # of 33 built), with it written with T, and with none
   part = _nucleotides(rna[3:20], "R", first=4)
-  assert_equal(_chains(part, ">q\nMK%sWL\n" % rna), {"R": (17, 17, 1.0)})
-  # amino acids and nucleotides under one chain ID, beside a sequence
-  # of RNA that has their letters
-  mixed = _atoms("AAAAAA", "M") + _nucleotides("A", "M", first=7)
-  assert_equal(_chains(mixed, ">tail\n%s\n" % ("A" * 28)),
-    {"M": (7, 7, 1.0)})
-  # the RNA and a protein, each with its sequence
-  lines = _atoms(FIRST[3:20], "A", first=4) + ["TER"] + part
-  assert_equal(_chains(lines, protein + ">r\n%s\n" % rna), {
-    "A": (17, 33, round(17 / 33., 3)), "R": (17, 33, round(17 / 33., 3))})
+  for text in (">r\n%s\n" % rna, ">r\n%s\n" % rna.replace("U", "T"),
+      protein, ">q\nMK%sWL\n" % rna):
+    assert_equal(_chains(part, text), {"R": (17, 17, 1.0)})
+  # six nucleotides of a messenger RNA that a long RNA has too
+  long_rna = rna * 40 + "AACGUG" + rna * 40
+  assert_equal(_chains(_nucleotides("AACGUG", "M"),
+    protein + ">r\n%s\n" % long_rna), {"M": (6, 6, 1.0)})
   # a DNA (residue names DG, DA, DT, DC)
   dna = [line[:17] + " D" + line[19:]
     for line in _nucleotides("GATTACAGAT", "D", first=3)]
-  assert_equal(_chains(dna, ">d\nCCGATTACAGATCC\n"),
-    {"D": (10, 14, round(10 / 14., 3))})
-  # ... with a deoxyuridine (DU)
-  with_du = [line.replace(" DT ", " DU ") for line in dna]
-  assert_equal(_chains(with_du, ">d\nCCGAUUACAGAUCC\n"),
-    {"D": (10, 14, round(10 / 14., 3))})
-  # a long chain of one nucleotide with every second number passed
-  # over, in no sequence of the file
-  lines = []
-  for i in range(300):
-    lines += _nucleotides("A" if i < 299 else "C", "R", first=1 + 2 * i)
-  assert_equal(_chains(lines, ">r\n%s\n>s\n%sG\n" % ("A" * 900, "A" * 900)),
-    {"R": (300, 599, round(300 / 599., 3))})
-  assert_equal(_chains(lines, ">r\n%sC%s\n" % ("AC" * 299, "A" * 100)),
-    {"R": (300, 699, round(300 / 699., 3))})
-  # a water in the segment of the RNA
-  water = _renamed(_atoms("A", "R", first=21), 0, "HOH", record="HETATM")
-  assert_equal(_chains(part + water, ">r\n%s\n" % rna),
-    {"R": (17, 33, round(17 / 33., 3))})
-  # a sequence of RNA with a nucleotide not known (N) outside the part
-  # that is built, and among the residues that are built
-  assert_equal(_chains(part, ">r\nN%s\n" % rna[1:]),
-    {"R": (17, 33, round(17 / 33., 3))})
-  assert_equal(_chains(part, ">r\n%sN%s\n" % (rna[:9], rna[10:])),
-    {"R": (17, 17, 1.0)})
-  # the first, the last or a middle nucleotide under a name that is
-  # not counted (a triphosphate, a modified nucleotide, an old name)
-  for number, name in ((4, "GTP"), (20, "PSU"), (10, "GUA")):
-    renamed = []
-    for line in part:
-      if int(line[22:26]) == number:
-        line = "HETATM" + line[6:17] + name + line[20:]
-      renamed.append(line)
-    assert_equal(_chains(renamed, ">r\n%s\n" % rna),
-      {"R": (16, 33, round(16 / 33., 3))},
-      "%s as residue %d" % (name, number))
+  for text in (">d\nCCGATTACAGATCC\n", ">r\nCCGAUUACAGAUCC\n"):
+    assert_equal(_chains(dna, text), {"D": (10, 10, 1.0)})
+  # amino acids and nucleotides under one chain ID: from the numbers,
+  # beside a sequence that has the amino acids
+  mixed = _atoms(FIRST[3:20], "M", first=4) + _nucleotides(
+    "A", "M", first=21)
+  assert_equal(_chains(mixed, protein), {"M": (18, 18, 1.0)})
+  # the RNA and a protein, each with its sequence: the protein from
+  # its sequence
+  lines = _atoms(FIRST[3:20], "A", first=4) + ["TER"] + part
+  assert_equal(_chains(lines, protein + ">r\n%s\n" % rna), {
+    "A": (17, 33, round(17 / 33., 3)), "R": (17, 17, 1.0)})
   print("  PASSED")
 
 

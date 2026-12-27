@@ -629,53 +629,37 @@ def _chain_completeness_inner(model, sequence_path):
   return results
 
 
-# The type codes of a PIR name (>P1;name), and what each says the
-# sequence is: "aa" for a protein, "na" for DNA or RNA, None for XX
-_PIR_TYPES = {
-  "P1": "aa", "F1": "aa",
-  "DL": "na", "DC": "na", "RL": "na", "RC": "na", "N1": "na", "N3": "na",
-  "XX": None,
-}
-
-
 def _sequences_of_file(sequence_path):
-  """The sequences of a sequence file, each as (its letters in upper
-  case, "aa" or "na" where a PIR name says which it is, else None), or
-  None for a file that has anything else in it.  Read here, not with
+  """The sequences of a sequence file, each as its letters in upper
+  case, or None for a file that is not used.  Read here, not with
   iotbx.bioinformatics: any_sequence_format joins sequences parted by
-  a blank line into one and, for a file not named .pir, takes the
-  title line of a PIR entry for sequence; get_sequences parts them and
-  takes the PIR title too.
+  a blank line into one, and get_sequences leaves out a character it
+  does not know without saying so.
 
-  A line that begins with > is a name and begins a sequence; after a
-  PIR name (> and one of _PIR_TYPES, then ;) the next line is its
-  title, which must be there.  A line that begins with ; is a comment.
-  A blank line, and a * at the end of a line, end a sequence (PHENIX
-  programs take a blank line as the end of a chain).  Any other line
-  is sequence, whatever it says: its letters, with spaces and digits
-  left out (a layout of PHENIX's wizards has a residue number on a
-  line of its own)."""
+  A line that begins with > is a name and begins a sequence.  A line
+  that begins with ; is a comment.  A blank line, and a * at the end
+  of a line, end a sequence (PHENIX programs take a blank line as the
+  end of a chain).  Any other line is sequence, whatever it says: its
+  letters, with spaces and digits left out (a layout of PHENIX's
+  wizards has a residue number on a line of its own).
+
+  Not used: a file with anything but letters in a line of sequence,
+  and a file with a name in the form of a PIR name (> and two
+  characters, then ;), where the next line may be a title or the
+  sequence."""
   import io
   import re
   sequences = []
   letters = None  # the parts of the sequence being read
-  kind = None
-  title_next = False
   with io.open(sequence_path, encoding="utf-8", errors="replace") as f:
     for line in f:
       line = line.strip().lstrip(u"\ufeff")
-      if title_next:
-        # (an empty title is a blank line)
-        title_next = False
-        if not line.startswith(">"):
-          continue
       if line.startswith(">") or not line:
+        if line[3:4] == ";":
+          return None
         if letters:
-          sequences.append(("".join(letters), kind))
+          sequences.append("".join(letters))
         letters = None
-        pir_type = line[1:3].upper() if line[3:4] == ";" else None
-        title_next = pir_type in _PIR_TYPES
-        kind = _PIR_TYPES.get(pir_type)
         continue
       if line.startswith(";"):
         continue
@@ -689,101 +673,65 @@ def _sequences_of_file(sequence_path):
         letters = []
       letters.append(text.upper())
       if ends:
-        sequences.append(("".join(letters), kind))
+        sequences.append("".join(letters))
         letters = None
   if letters:
-    sequences.append(("".join(letters), kind))
-  return [(text, kind) for text, kind in sequences if text]
-
-
-def _is_found(pattern, anchors, text):
-  """True if pattern (compiled: letters, and . for each place of any
-  residue) matches somewhere in text.  anchors: {letter: its first
-  place in the pattern}.  The pattern is tried only where its letter
-  that is rarest in text stands in text, not from every place: a long
-  chain of one residue with gaps would else be compared with a long
-  sequence of that residue from each of its places."""
-  rarest, n_rarest = None, None
-  for letter in anchors:
-    n = text.count(letter)
-    if n == 0:
-      return False
-    if n_rarest is None or n < n_rarest:
-      rarest, n_rarest = letter, n
-  at = text.find(rarest)
-  while at >= 0:
-    start = at - anchors[rarest]
-    if start >= 0 and pattern.match(text, start):
-      return True
-    at = text.find(rarest, at + 1)
-  return False
-
-
-# The letters of a sequence of DNA or RNA (with those for a nucleotide
-# that is one of several)
-_NA_LETTERS = frozenset("ACGTURYKMSWBDHVN")
+    sequences.append("".join(letters))
+  return sequences
 
 
 def _expected_lengths_from_sequence(hierarchy, sequence_path,
     min_residues=6):
-  """The expected number of residues of each chain, from a sequence
-  file (FASTA or PIR; see _sequences_of_file).
+  """The expected number of residues of each protein chain, from a
+  sequence file (see _sequences_of_file).
 
-  Each chain of the model is matched to a sequence of the file by its
-  residues, not by the name of the sequence: a name is rarely a chain
-  ID.  The residues that the chain completeness counts are written as
-  one-letter codes, all segments of a chain ID one after the other in
-  the order of the file, with one place of any residue for each residue
-  number passed over (a number with no residue, or with a residue that
-  is not counted: a modified residue); a chain ID is given the length
-  of a sequence when this is found in the sequence as it stands.  So
-  every counted residue is the same as in the sequence, and the
-  sequence has as many residues in a gap as the residue numbers leave
-  out (a gap wider than the sequence allows, or a residue left out with
-  the numbers running on, is no agreement).  An unknown residue (UNK)
-  is the X of a sequence and no other letter.
+  Each protein chain of the model is matched to a sequence of the file
+  by its residues, not by the name of the sequence: a name is rarely a
+  chain ID.  The amino acids of iotbx.pdb.amino_acid_codes (those that
+  the chain completeness counts) are written as its one-letter codes,
+  all segments of a chain ID one after the other in the order of the
+  file, with one place of any residue
+  for each residue number passed over (a number with no residue, or
+  with a residue that is not counted: a modified residue); a chain ID
+  is given the length of a sequence when this is found in the sequence
+  as it stands.  So every counted residue is the same as in the
+  sequence, and the sequence has as many residues in a gap as the
+  residue numbers leave out (a gap wider than the sequence allows, or
+  a residue left out with the numbers running on, is no agreement).
+  An unknown residue (UNK) is the X of a sequence and no other letter.
 
   A chain ID is left out (the caller then counts it from its residue
   numbers) when:
+    - it has a nucleotide: a DNA or RNA chain is not matched (a few
+      nucleotides are found by chance in a long RNA);
     - it has fewer than min_residues counted residues (one or two
       residues are found in nearly any sequence);
-    - it has amino acids and nucleotides both;
     - its residue numbers go down (two copies under one chain ID);
     - it is found in no sequence, or in sequences of different lengths
       (a fragment found in a whole construct and in a shorter one, a
       tag that two proteins share: which of them the chain is cannot
       be told);
-    - it is a protein found in a sequence of DNA or RNA, or a nucleic
-      acid found in the sequence of a protein.  What a sequence is,
-      its PIR name says; without one, it is DNA or RNA when it is
-      written in their letters alone.
+    - it is found in a sequence written in the letters of DNA and RNA
+      alone (A, C, G and T are amino acids too).
 
   Returns dict of {chain_id: residue_count}, the count being that of
   the letters of the sequence; {} where nothing can be read (no
-  sequence in the file, a file with anything but names and sequences,
-  a model file with several models, or any error).
+  sequence in the file, a file that is not used, a model file with
+  several models, or any error).
   """
   result = {}
   try:
     import re
-    from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
-    # sequence -> "aa" or "na"
-    texts = {}
-    for text, kind in (_sequences_of_file(sequence_path) or ()):
-      if kind is None:
-        kind = "na" if _NA_LETTERS.issuperset(text) else "aa"
-      if texts.setdefault(text, kind) != kind:
-        # the same letters given as a protein and as a nucleic acid
-        return result
+    from iotbx.pdb import common_residue_names_get_class
+    from iotbx.pdb.amino_acid_codes import (
+      one_letter_given_three_letter, validate_sequence)
+    texts = set(_sequences_of_file(sequence_path) or ())
     models = hierarchy.models()
     if not texts or len(models) != 1:
       return result
     pieces = {}        # chain ID -> the pattern of its residues, in parts
-    anchors = {}       # chain ID -> {letter: its first place}
-    places = {}        # chain ID -> places in the pattern
     last = {}          # chain ID -> the number of its last residue
-    kinds = {}         # chain ID -> "aa", "na" of its residues
-    goes_down = set()
+    left_out = set()   # chain IDs with a nucleotide, or numbers going down
     for chain_obj in models[0].chains():
       cid = chain_obj.id.strip()
       for rg in chain_obj.residue_groups():
@@ -791,40 +739,32 @@ def _expected_lengths_from_sequence(hierarchy, sequence_path,
         if not ags:
           continue
         resname = ags[0].resname.strip()
-        if resname in _STD_AA:
-          kinds.setdefault(cid, set()).add("aa")
-          letter = one_letter_given_three_letter[resname]
-        elif resname in _STD_NA:
-          kinds.setdefault(cid, set()).add("na")
-          letter = resname[-1]
-        else:
+        if common_residue_names_get_class(resname) == "common_rna_dna":
+          left_out.add(cid)
+        if resname not in one_letter_given_three_letter:
           continue
         number = rg.resseq_as_int()
         passed_over = 0
         if cid in last:
           if number < last[cid]:
-            goes_down.add(cid)
+            left_out.add(cid)
           # (10 and 10A have one number: nothing is passed over)
           passed_over = max(0, number - last[cid] - 1)
         last[cid] = number
         if passed_over:
           pieces[cid].append(".{%d}" % passed_over)
-        pieces.setdefault(cid, []).append(letter)
-        places[cid] = places.get(cid, 0) + passed_over
-        anchors.setdefault(cid, {}).setdefault(letter, places[cid])
-        places[cid] += 1
+        pieces.setdefault(cid, []).append(
+          one_letter_given_three_letter[resname])
     for cid in pieces:
       n_residues = len([p for p in pieces[cid] if len(p) == 1])
-      if (cid in goes_down or len(kinds[cid]) != 1
-          or n_residues < min_residues):
+      if cid in left_out or n_residues < min_residues:
         continue
-      pattern = re.compile("".join(pieces[cid]))
-      found_in = [
-        text for text in texts
-        if _is_found(pattern, anchors[cid], text)]
+      found = re.compile("".join(pieces[cid])).search
+      found_in = [text for text in texts if found(text)]
       if (len(set(len(text) for text in found_in)) == 1
           and not [text for text in found_in
-            if texts[text] not in kinds[cid]]):
+            if not validate_sequence(text, protein=False,
+              nucleic_acid=True, strict_nucleic_acid=False)]):
         result[cid] = len(found_in[0])
   except Exception:
     # Non-critical: the caller counts from the residue numbers.
