@@ -738,20 +738,6 @@ class link_rule(object):
       metal_coordination_cutoff = self.params.metal_coordination_cutoff,
       link_metals = False)
 
-def _link_bonds_atoms(link, swap, a1, a2):
-  '''
-  True if a bond of link joins a1 and a2 by name. link, swap as from
-  is_atom_group_pair_linked(a1.parent(), a2.parent(), ...): component 1 of the
-  link is a1's residue, or a2's if swap.
-  '''
-  comp_1, comp_2 = (a2, a1) if swap else (a1, a2)
-  names = (comp_1.name.strip(), comp_2.name.strip())
-  for b in link.bond_list:
-    ends = {b.atom_1_comp_id: b.atom_id_1.strip(),
-            b.atom_2_comp_id: b.atom_id_2.strip()}
-    if (ends.get(1), ends.get(2)) == names: return True
-  return False
-
 def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
   '''
   The altloc atoms of other residues covalently bonded to the blank atom
@@ -767,7 +753,8 @@ def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
     cs = _bonded_previous_c(parent, prev_rg)
     if cs:
       return [c for c in cs if c.parent().altloc != '']
-  from mmtbx.monomer_library.linking_utils import is_atom_group_pair_linked
+  from mmtbx.monomer_library.linking_utils import (
+    is_atom_group_pair_linked, link_bonds_atoms)
   x, y, z = parent.xyz
   ci, cj, ck = int(x//3), int(y//3), int(z//3)
   result = []
@@ -782,7 +769,7 @@ def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
             continue
           link, swap, _ = is_atom_group_pair_linked(parent.parent(), a.parent(),
             mon_lib_srv)
-          if link is None or not _link_bonds_atoms(link, swap, parent, a):
+          if link is None or not link_bonds_atoms(link, swap, parent, a):
             continue
           if rule.linked(parent, a):
             result.append(a)

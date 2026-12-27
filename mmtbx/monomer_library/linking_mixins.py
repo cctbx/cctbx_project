@@ -755,14 +755,9 @@ Residue classes
       # noted in done and keeps the atoms of the bond from being linked.
       link, swap, link_id = linking_utils.is_atom_group_pair_linked(
         atom_group1, atom_group2, self.mon_lib_srv)
-      if link_id in cif_types.non_chain_links and link.bond_list:
-        pair = [(1, atom1.name.strip()), (2, atom2.name.strip())]
-        if swap:
-          pair = [(1, atom2.name.strip()), (2, atom1.name.strip())]
-        bonds = [sorted([(bond.atom_1_comp_id, bond.atom_id_1),
-                         (bond.atom_2_comp_id, bond.atom_id_2)])
-                 for bond in link.bond_list]
-        if pair not in bonds: continue
+      if (link_id in cif_types.non_chain_links and link.bond_list and
+          not linking_utils.link_bonds_atoms(link, swap, atom1, atom2)):
+        continue
 
       class1 = classes1.important_only
       class2 = classes2.important_only

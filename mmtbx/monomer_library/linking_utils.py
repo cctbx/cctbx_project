@@ -335,6 +335,20 @@ def is_atom_group_pair_linked(atom_group1,
       return mon_lib_srv.link_link_id_dict[simple_key], swap, simple_key
   return None, None, None
 
+def link_bonds_atoms(link, swap, a1, a2):
+  '''
+  True if a bond of link joins a1 and a2 by name. link, swap as from
+  is_atom_group_pair_linked(a1.parent(), a2.parent(), ...): component 1 of the
+  link is a1's residue, or a2's if swap.
+  '''
+  comp_1, comp_2 = (a2, a1) if swap else (a1, a2)
+  names = (comp_1.name.strip(), comp_2.name.strip())
+  for b in link.bond_list:
+    ends = {b.atom_1_comp_id: b.atom_id_1.strip(),
+            b.atom_2_comp_id: b.atom_id_2.strip()}
+    if (ends.get(1), ends.get(2)) == names: return True
+  return False
+
 def is_atom_metal_coordinated(lookup,
                               atom1,
                               atom2,

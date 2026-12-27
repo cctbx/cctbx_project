@@ -2637,9 +2637,10 @@ def lys_plp_named_link():
 
 def lys_plp_link_files():
   """
-  A user's LYS-PLP link with the atoms of its bond in the other order is
-  applied as well. One without a bond adds its angles, as any other link. One
-  with a second bond, to an atom in no conformer, is applied to a split NZ.
+  A user's LYS-PLP link with the atoms of its bond in the other order, or with
+  a space in the name of one, is applied as well. One without a bond adds its
+  angles, as any other link. One with a second bond, to an atom in no conformer,
+  is applied to a split NZ.
   """
   from mmtbx.regression.tst_reduce2_schiff_base_h import (
     plp_str, lys_plp_link_cif, lys_plp_link_objects, model_of)
@@ -2649,6 +2650,8 @@ def lys_plp_link_files():
   for link_cif, n_bonds in [
       (lys_plp_link_cif.replace("1  NZ  2  C4A  double",
                                 "2  C4A  1  NZ  double"), 1),
+      (lys_plp_link_cif.replace("1  NZ  2  C4A  double",
+                                "1  ' NZ'  2  C4A  double"), 1),
       (lys_plp_link_cif[:start] + lys_plp_link_cif[end:], 0)]:
     assert link_cif != lys_plp_link_cif
     model = model_of(plp_str.replace("PLP A", "PLP B"),
