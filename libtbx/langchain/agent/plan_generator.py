@@ -477,8 +477,12 @@ def _build_context(data_characteristics=None,
   # a rebuild word, a constraint, the stop program, a preferred
   # ligand fit (below).  Without it they count as before.
   # (_mentions_mr misses "Run MR." and "Run MR, then refine".)
+  # So does use_molecular_replacement in the directives: the
+  # language model's own reading of the request, whatever words it
+  # put in the text ("... by: - running molecular replacement").
   advice_read = without_file_names(_as_read(user_advice)).lower()
-  _asks_mr = _asks_for_mr(advice_read)
+  _asks_mr = (_asks_for_mr(advice_read)
+              or _directives_ask_for_mr(directives))
   if _mentions_placed and not _mentions_mr and not _asks_mr:
     ctx["model_is_placed"] = True
 
@@ -684,6 +688,7 @@ _REBUILD_KEYWORDS = (
 
 # The stage of a plan that rebuilds the model
 REBUILD_STAGE = "model_rebuilding"
+MR_PROGRAM = "phenix.phaser"
 
 # The words for molecular replacement.  Each place where the advice
 # has one is read by the words of its own clause (_mr_words_read):
@@ -878,6 +883,28 @@ def _mr_words_read(text_lower):
     else:
       read.append(MR_NAMED)
   return read
+
+
+def _directives_ask_for_mr(directives):
+  """True if the workflow preferences of the directives have
+  use_molecular_replacement: True (and nothing else: no other value
+  counts), and phenix.phaser is not on their skip list.
+
+  Args:
+    directives: dict or None.
+
+  Returns:
+    bool
+  """
+  preferences = (directives.get("workflow_preferences")
+                 if isinstance(directives, dict) else None)
+  if not isinstance(preferences, dict):
+    return False
+  if preferences.get("use_molecular_replacement") is not True:
+    return False
+  skipped = preferences.get("skip_programs")
+  return not (isinstance(skipped, (list, tuple, set, frozenset))
+              and MR_PROGRAM in skipped)
 
 
 def _asks_for_mr(text_lower, read=None):

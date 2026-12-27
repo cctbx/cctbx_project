@@ -683,6 +683,104 @@ def test_a_request_for_mr_keeps_mr():
   ))
 
 
+# The live run of 2026-12-27 (Ran R76E, "Solve this structure by
+# molecular replacement with the wild-type model, then refine and
+# rebuild. The mutant may have a conformational change."): the text
+# as the language model rewrote it, and its directives
+ADVICE_RAN = """1. **Input Files Found**: None
+
+2. **Experiment Type**: MR (X-ray molecular replacement). This is inferred from the user's request for molecular replacement with a wild-type search model. No data files are loaded yet, so it cannot be confirmed from file extensions. Reflection data (.mtz/.sca/.hkl), a wild-type model (.pdb/.cif) and ideally a mutant sequence file are expected.
+
+3. **Primary Goal**: Determine the mutant protein structure by:
+   - running molecular replacement (Phaser) with the wild-type model as the search model,
+   - then running iterative refinement (phenix.refine) and model rebuilding (e.g., AutoBuild or rebuilding against the mutant sequence).
+
+   The mutant may adopt a conformational change relative to wild type, so rebuilding is essential.
+
+4. **Key Parameters**:
+   - Wavelength: Not specified
+   - Resolution limit: Not specified
+   - Number of expected sites: Not applicable (MR)
+   - Heavy atom type: Not applicable
+   - Space group: Not specified
+
+5. **Program Parameters**: None
+
+6. **Special Instructions**:
+   - Use the wild-type model as the MR search model.
+   - **Search model preparation**: Consider trimming or pruning the wild-type model (e.g., with phenix.process_predicted_model or Sculptor) or removing flexible regions before MR.
+   - **Conformational change**:
+     - If MR with the whole model is weak, consider splitting the model into domains or rigid bodies for an ensemble or multi-component search.
+     - After MR, inspect difference maps for regions that deviate from wild type.
+   - **Rebuilding**:
+     - Apply the mutation(s) to match the mutant sequence if one is provided.
+     - Rebuild regions that changed conformation, e.g., AutoBuild using the MR solution and the mutant sequence.
+   - **Refinement**: Follow rebuilding with further refinement cycles until R-work and R-free converge to reasonable values for the resolution.
+   - No ligands or quality targets were specified.
+
+7. **Stop Condition**: None"""
+DIRECTIVES_RAN = {
+  "workflow_preferences": {
+    "use_molecular_replacement": True
+  },
+  "constraints": [
+    "Use the wild-type model as the molecular replacement search model",
+    "After molecular replacement, refine and then rebuild the model",
+    "The mutant may have a conformational change relative to wild type, so rebuild regions that deviate"
+  ]
+}
+FILES_RAN = ["R76E.fa", "RanGDP.pdb", "Ran_R76E.mtz"]
+
+
+def test_the_directive_for_mr_is_a_request_for_mr():
+  """use_molecular_replacement: True in the workflow preferences of
+  the directives is a request for MR, beside the words of the advice:
+  the language model wrote "Determine the mutant protein structure
+  by: - running molecular replacement (Phaser) ...", which is no
+  request in plain words, and "rebuild" marked the model as placed.
+  Only True counts, and not where phenix.phaser is on the skip list."""
+  assert "\n   - running molecular replacement (Phaser)" in ADVICE_RAN
+  mr = DIRECTIVES_RAN["workflow_preferences"]
+  assert mr == {"use_molecular_replacement": True}, mr
+
+  def with_preferences(preferences):
+    directives = dict(DIRECTIVES_RAN)
+    if preferences is None:
+      del directives["workflow_preferences"]
+    else:
+      directives["workflow_preferences"] = preferences
+    return directives
+
+  placed = ("refine_rebuild_placed", False, True)
+  _check((
+    (ADVICE_RAN, FILES_RAN, DIRECTIVES_RAN, ("mr_refine", True, True)),
+    # without it, or with anything that is not True: as before
+    (ADVICE_RAN, FILES_RAN, with_preferences(None), placed),
+    (ADVICE_RAN, FILES_RAN, with_preferences({}), placed),
+    (ADVICE_RAN, FILES_RAN,
+     with_preferences({"use_molecular_replacement": False}), placed),
+    (ADVICE_RAN, FILES_RAN,
+     with_preferences({"use_molecular_replacement": "no"}), placed),
+    (ADVICE_RAN, FILES_RAN,
+     with_preferences({"use_molecular_replacement": None}), placed),
+    # MR that is not to be run is not asked for
+    (ADVICE_RAN, FILES_RAN,
+     with_preferences({"use_molecular_replacement": True,
+                       "skip_programs": ["phenix.phaser"]}), placed),
+    # with a plain text and a constraint that says "refine"
+    ("Refine the model.", MODEL,
+     {"constraints": ["Refine and validate the model"]},
+     ("refine_placed", False, False)),
+    ("Refine the model.", MODEL,
+     {"constraints": ["Refine and validate the model"],
+      "workflow_preferences": {"use_molecular_replacement": True}},
+     ("mr_refine", True, True)),
+  ))
+  # the directives are not changed by the reading
+  assert DIRECTIVES_RAN["workflow_preferences"] == {
+    "use_molecular_replacement": True}
+
+
 def test_without_a_request_for_mr_the_plan_is_as_before():
   """No MR word, one that is rejected, or one that is only named
   (no request verb before it): the words that say the model is
@@ -1152,6 +1250,7 @@ _TESTS = [
   test_plan_of_the_live_runs,
   test_plan_of_the_live_runs_read_without_a_model,
   test_a_request_for_mr_keeps_mr,
+  test_the_directive_for_mr_is_a_request_for_mr,
   test_without_a_request_for_mr_the_plan_is_as_before,
   test_mr_that_was_done_is_no_request,
   test_a_rejected_rebuild_takes_the_rebuild_stage_out,

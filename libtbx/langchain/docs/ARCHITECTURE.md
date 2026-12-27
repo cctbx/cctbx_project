@@ -8255,7 +8255,10 @@ the advice asks for molecular replacement in plain words: a request verb
 that has the MR word ("molecular replacement", "phaser", "MR") as what it
 asks for ("run phaser", "solve the structure by MR", "use model.pdb as a
 search model for MR"; `plan_generator._asks_for_mr`).  Polder still
-marks the model as placed.  It is no request in plain words where its
+marks the model as placed.  `use_molecular_replacement: True` in the
+workflow preferences of the directives is such a request too
+(`_directives_ask_for_mr`), unless `phenix.phaser` is on the skip
+list.  An MR word is no request in plain words where its
 clause has a condition, a doubt or a question ("if R-free stays above
 0.40, run Phaser", "you may run Phaser later", "should I run Phaser
 again?") or says that MR was run ("we have already run Phaser").  An
