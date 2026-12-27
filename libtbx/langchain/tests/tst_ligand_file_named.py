@@ -78,12 +78,12 @@ def _ligand(text, files=FILES, best=BEST, named=None, strategy=None):
 
 def _code_alone(text, **kw):
   """_ligand with no file taken at a place: the code alone."""
-  real = graph_nodes._ligand_file_named_at
-  graph_nodes._ligand_file_named_at = lambda *a, **k: None
+  real = graph_nodes._known_ligand_files
+  graph_nodes._known_ligand_files = lambda *a, **k: []
   try:
     return _ligand(text, **kw)
   finally:
-    graph_nodes._ligand_file_named_at = real
+    graph_nodes._known_ligand_files = real
 
 
 # Texts in which a residue code was cut out of the name ATP.pdb
@@ -133,11 +133,6 @@ AS_BEFORE = (
   ("Fit NAD into the density. Do not fit ATP.pdb.", "NAD"),
   # (Codex, round 3: a name that is declined, and a name that goes on)
   ("Do not fit ATP.pdb; fit ATP into the density instead.", "ATP"),
-  ("Instead of GDP fit ATP.pdb", "ATP"),
-  # (Codex, round 4: the blanks in a declining phrase)
-  ("Rather  than fit ATP.pdb, fit ATP into the density.", "ATP"),
-  ("Rather than fit ATP.pdb, fit ATP into the density.", "ATP"),
-  ("Instead\tof GDP fit ATP.pdb", "ATP"),
   ("Fit ATP.pdb.-backup into the density.", "ATP"),
   ("Fit ATP.pdb._backup into the density.", "ATP"),
   ("Fit ATP.pdb~ into the density.", "ATP"),
@@ -147,12 +142,29 @@ AS_BEFORE = (
   ("Fit ATP.Then refine.", "ATP"),
   ("Fit ATP.", "ATP"),
   ("Fit HEM.pdb.", "HEM"),
-  ("Fit ./ATP.pdb into the density.", None),
   ("Replace ATP.pdb with the result.", None),
   ("Fit protein.pdb.", None),
   ("Dock protein.pdb in the map.", None),
   ("Refine the model.", None),
   ("", None),
+)
+# Texts that gave a ligand with the BUILD step's own reader and
+# name none since 2026-12-27, when the one reading of the intent
+# classifier took its place (what they gave is beside them): the
+# builder chooses as for an advice without a ligand.  A sentence
+# that declines in the phrase, or that can be read in two ways,
+# names no ligand; a fit that is declined as a whole has none
+# ("Fit HEM", "Fit GDP.pdb": no word for a ligand asks there).
+NAMES_NOTHING_NOW = (
+  ("Do not fit ADP. Do not dock FAD. Fit HEM.", "HEM"),
+  ("We cannot just fit ATP. Refine too.", "ATP"),
+  ("Do not refine or fit ATP.", "ATP"),
+  ("Do not, under any circumstances, fit ATP.", "ATP"),
+  ("Instead of GDP fit ATP.pdb", "ATP"),
+  ("Instead\tof GDP fit ATP.pdb", "ATP"),
+  ("Rather  than fit ATP.pdb, fit ATP into the density.", "ATP"),
+  ("Rather than fit ATP.pdb, fit ATP into the density.", "ATP"),
+  ("Fit GDP.pdb; do not fit NAD.cif.", "GDP.pdb"),
 )
 
 
@@ -168,8 +180,7 @@ def test_a_named_ligand_file_is_the_ligand():
   for text, expected, before in (
       ("Fit GDP.pdb.", GDP, "GDP"),
       ("Fit NAD.cif into the density.", CIF, "NAD"),
-      ("The ligand is nad.CIF", CIF, "NAD"),
-      ("Fit GDP.pdb; do not fit NAD.cif.", GDP, "GDP")):
+      ("The ligand is nad.CIF", CIF, "NAD")):
     assert_equal(_ligand(text, best=BEST_TWO), expected, repr(text))
     assert_equal(_code_alone(text, best=BEST_TWO), before, repr(text))
   # the file is known by the ligand category too (a name that says
@@ -265,7 +276,6 @@ def test_a_declined_code_is_not_the_ligand():
       ("Without ADP. Fit HEM.", "HEM"),
       ("No need to fit ADP. Fit FAD.", "FAD"),
       ("Do not try to place the ligand ADP. Place GDP.", "GDP"),
-      ("Do not fit ADP. Do not dock FAD. Fit HEM.", "HEM"),
       # "not just" asks for more than the fit and declines nothing
       # (an outside review, 2026-12-26: for one day the code was
       # passed over and the builder chose the other ligand file)
@@ -273,7 +283,6 @@ def test_a_declined_code_is_not_the_ligand():
       ("Do not just fit ATP. Do not fit NAD. Refine too.", "ATP"),
       ("Do not only fit ATP. Validate as well.", "ATP"),
       ("Don't just fit ATP; refine too.", "ATP"),
-      ("We cannot just fit ATP. Refine too.", "ATP"),
       # the words with which a ligand is named may stand before a
       # declined code
       ("Do not fit ligand code ADP. Fit ATP.", "ATP"),
@@ -281,14 +290,21 @@ def test_a_declined_code_is_not_the_ligand():
       # the file that is asked for after a code that is declined
       ("Do not fit ADP. Fit ATP.pdb.", ATP),
       ("Do not fit ADP. Fit /w/ATP.pdb.", ATP),
-      ('Do not fit ADP. Fit "ATP.pdb".', ATP),
-      # a word that declines elsewhere in the clause, not plainly
-      # at the place: the code as before
-      ("Do not refine or fit ATP.", "ATP"),
-      ("Instead of GDP fit ATP.pdb", "ATP"),
-      ("Do not, under any circumstances, fit ATP.", "ATP")):
+      ('Do not fit ADP. Fit "ATP.pdb".', ATP)):
     for files in (FILES, two):
       assert_equal(_ligand(text, files=files), expected, repr(text))
+  # a declined ligand's file is not the builder's choice while
+  # another ligand file is known (since 2026-12-27)
+  text = "Do not fit NAD. Replace ATP with waters."
+  assert_equal(_ligand(text, files=FILES), _nothing_named(files=FILES))
+  assert_equal(_ligand(text, files=two), ATP)
+  assert_equal(_nothing_named(files=two), NAD2)
+  # what the one reading changed: no ligand is named
+  for text, before in NAMES_NOTHING_NOW:
+    for files in (FILES, two):
+      for best in (BEST, BEST_TWO, None):
+        assert_equal(_ligand(text, files=files, best=best),
+                     _nothing_named(files=files, best=best), repr(text))
   # nothing but what is declined: no ligand is named, and the
   # builder chooses as for an advice without a ligand
   for text in (
@@ -297,8 +313,7 @@ def test_a_declined_code_is_not_the_ligand():
       "Do not fit any ligands.", "Fit any ligands you find.",
       'Do not fit "ATP.pdb".', "Do not fit /w/ATP.pdb.",
       "Skip the ATP ligand.", "Do not dock the ligand ATP",
-      "Replace ATP with water.",
-      "Do not fit NAD. Replace ATP with waters."):
+      "Replace ATP with water."):
     for files in (FILES, two):
       for best in (BEST, BEST_TWO, None):
         assert_equal(_ligand(text, files=files, best=best),
@@ -330,7 +345,9 @@ def test_a_file_is_found_however_it_is_written():
       'Fit "ATP.pdb" (NAD ligand) into the density.',
       'Place the "ATP.pdb" in the map.',
       'Dock the ligand "ATP.pdb".',
-      'Refit "ATP.pdb".'):
+      'Refit "ATP.pdb".',
+      # (by "./" since 2026-12-27: the one reading)
+      "Fit ./ATP.pdb into the density."):
     for files in (FILES, two):
       assert_equal(_ligand(text, files=files), ATP, repr(text))
   # the second file is the ligand where it is the one that is named
@@ -345,8 +362,7 @@ def test_a_file_is_found_however_it_is_written():
       ("Fit /w/ATP.pdb into the density.", None),
       ('Fit "protein.pdb".', BEST),
       ('Fit "ATP.pdb.gz".', BEST),
-      ("Fit /other/ATP.pdb.", BEST),
-      ("Fit ./ATP.pdb into the density.", BEST)):
+      ("Fit /other/ATP.pdb.", BEST)):
     assert_equal(_ligand(text, best=best), _code_alone(text, best=best),
                  repr(text))
   assert_equal(_ligand('Fit "ATP.pdb" (NAD ligand).', best=None), "NAD")
@@ -356,7 +372,12 @@ def test_a_file_is_found_however_it_is_written():
 
 
 def test_what_the_advice_names():
-  """_ligand_named_in_advice by itself: (file, code)."""
+  """_ligand_named_in_advice by itself: (file, code).  It is the
+  one reading of the intent classifier since 2026-12-27: nine rows
+  here and three in the next test gave a ligand with the BUILD
+  step's own reader and give none now (a sentence that declines in
+  the phrase or can be read in two ways; "just" after "never" or
+  "can't"; a line that is wrapped)."""
   print("Test: what_the_advice_names")
   a = "/w/ATP.pdb"
   any_atp, any_pdb, nad = "/w/any/ATP.pdb", "/w/ANY.pdb", "/w/ligand_NAD.pdb"
@@ -424,18 +445,18 @@ def test_what_the_advice_names():
       ("Do not just fit ATP. Do not fit NAD. Refine too.", [a],
        (None, "ATP")),
       ("Do not only fit ATP. Validate as well.", [a], (None, "ATP")),
-      ("never just fit ADP", [a], (None, "ADP")),
-      ("we can't just fit ADP", [a], (None, "ADP")),
+      ("never just fit ADP", [a], (None, None)),
+      ("we can't just fit ADP", [a], (None, None)),
       # the words with which the first two patterns begin, and an
       # opening quote, may stand before a declined place
       ("Do not fit ligand code ADP. Fit ATP.", [a], (None, "ATP")),
       ("do not use ligand = ADP; ligand = ATP", [a], (None, "ATP")),
       ("do not use ligand_code ADP; ligand_code ATP", [a], (None, "ATP")),
-      ("never fit the ligand type: ADP. fit GDP", [a], (None, "GDP")),
+      ("never fit the ligand type: ADP. fit GDP", [a], (None, None)),
       ("do not fit ligand code ADP", [a], (None, None)),
       # (the naming words count only after "ligand")
       ("there is no type: ADP ligand", [a], (None, "ADP")),
-      ("this is not code ADP ligand", [a], (None, "ADP")),
+      ("this is not code ADP ligand", [a], (None, None)),
       ('do not fit "ADP into the map', [a], (None, None)),
       ("skip the ADP ligand", [a], (None, None)),
       ("omit ADP ligand", [a], (None, None)),
@@ -448,16 +469,16 @@ def test_what_the_advice_names():
       ("don't refit ADP", [a], (None, None)),
       # not plainly: something else stands between, or the clause
       # ended, or the word is another
-      ("do not refine or fit ADP", [a], (None, "ADP")),
-      ("do not fit GDP or fit ADP", [a], (None, "ADP")),
+      ("do not refine or fit ADP", [a], (None, None)),
+      ("do not fit GDP or fit ADP", [a], (None, None)),
       ("do not wait. fit ADP", [a], (None, "ADP")),
       ("do not wait; fit ADP", [a], (None, "ADP")),
-      ("do not wait\nfit ADP", [a], (None, "ADP")),
+      ("do not wait\nfit ADP", [a], (None, None)),
       ("note: fit ADP", [a], (None, "ADP")),
       ("knot fit ADP", [a], (None, "ADP")),
-      ("do not fit both ADP ligand", [a], (None, "ADP")),
+      ("do not fit both ADP ligand", [a], (None, None)),
       ("do not fit ADP.pdb", ["/w/ADP.pdb"], (None, None)),
-      ("do not fit ADP.pdb or fit ATP.pdb", [a], (None, "ATP")),
+      ("do not fit ADP.pdb or fit ATP.pdb", [a], (None, None)),
       ("", [a], (None, None)), (None, [a], (None, None)),
       (b"fit ATP", [a], (None, None))):
     assert_equal(named(text, files), expected, "%r %r" % (text, files))
@@ -465,14 +486,15 @@ def test_what_the_advice_names():
 
 
 def test_which_file_a_name_is():
-  """_ligand_file_named_at and _known_ligand_files by themselves."""
+  """The file that a text names, and _known_ligand_files by
+  itself.  (The rows of the BUILD step's own lookup of a file, which
+  the one reading of the intent classifier replaced on 2026-12-27.)"""
   print("Test: which_file_a_name_is")
   a, b, c = "/w/ATP.pdb", "/w/old/ATP.pdb", "/w/atp.pdb"
   win = "C:\\work\\lig\\ATP.pdb"
 
-  def named(text, files, at="fit "):
-    start = text.index(at) + len(at) if isinstance(text, str) else 4
-    return graph_nodes._ligand_file_named_at(text, start, files)
+  def named(text, files):
+    return graph_nodes._ligand_named_in_advice(text, files)[0]
 
   for text, files, expected in (
       ("fit ATP.pdb", [a], a),
@@ -583,14 +605,14 @@ def test_which_file_a_name_is():
       ("do not refine! fit ATP.pdb", [a], a),
       ("do not refine? fit ATP.pdb", [a], a),
       ("do not refine; fit ATP.pdb", [a], a),
-      ("do not refine;fit ATP.pdb", [a], a),
-      ("do not refine\nfit ATP.pdb", [a], a),
+      ("do not refine;fit ATP.pdb", [a], None),
+      ("do not refine\nfit ATP.pdb", [a], None),
       ("do not refine. then refine. fit ATP.pdb", [a], a),
       ("refine. do not refine. fit ATP.pdb", [a], a),
       ("refine. do not refine. then fit ATP.pdb", [a], a),
       ("refine. do not fit ATP.pdb", [a], None),
       ("note the knot and fit ATP.pdb", [a], a),
-      ("nothing else, fit ATP.pdb", [a], a),
+      ("nothing else, fit ATP.pdb", [a], None),
       ("fit ATP.pdb, not GDP.pdb", [a], a),
       ("fit ATP.pdb instead of GDP", [a], a),
       (u"fit ATP.pdb\u00e9", [a], None),
@@ -606,13 +628,8 @@ def test_which_file_a_name_is():
       (None, [a], None), (b"fit ATP.pdb", [a], None)):
     assert_equal(named(text, files), expected, "%r %r" % (text, files))
   # only the name that begins at the place counts
-  text = "fit GDP.pdb, not ATP.pdb"
-  assert_equal(named(text, [a]), None)
-  assert_equal(named(text, [a], at="not "), None)
-  text = "fit GDP.pdb, then ATP.pdb"
-  assert_equal(named(text, [a]), None)
-  assert_equal(named(text, [a], at="then "), a)
-  assert_equal(graph_nodes._ligand_file_named_at(text, len(text), [a]), None)
+  assert_equal(named("fit GDP.pdb, not ATP.pdb", [a]), None)
+  assert_equal(named("fit GDP.pdb, then ATP.pdb", [a]), None)
   known = graph_nodes._known_ligand_files
   assert_equal(known(None, None), [])
   assert_equal(known({}, {}), [])

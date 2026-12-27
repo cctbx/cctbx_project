@@ -4176,40 +4176,57 @@ def _build_with_new_builder(state):
         build_logs.append(msg)
 
     # === AUTO-FILL LIGAND CODE FOR LIGANDFIT ===
-    # When the LLM selects ligandfit but doesn't put the ligand
-    # code in the files dict, extract it from user advice.
-    # Common patterns: "fit ATP", "ligand is ATP", "ligand ATP",
-    # "The ligand to be fit is ATP".
+    # Where ligandfit is chosen with no ligand in the files dict:
+    # the ligand code that the LLM put in the strategy, else what
+    # the user's words name (_ligand_named: the one reading of the
+    # intent classifier, carried in the directives).  A ligand file
+    # that the words decline is not fitted where another is left.
+    _lig_request = None
+    if program == "phenix.ligandfit":
+      _lig_request = _ligand_named(
+        state.get("user_advice", ""), state.get("directives"),
+        workflow_state.get("categorized_files"), session_info)
     if (program == "phenix.ligandfit"
         and "ligand" not in corrected_files):
-      user_advice = state.get("user_advice", "")
       # Also check strategy from LLM
       _lig_from_strategy = strategy.get("ligand", "")
       if _lig_from_strategy:
         _ls = str(_lig_from_strategy).strip()
         if (len(_ls) <= 4 and _ls.replace("_", "").isalnum()
-            and "." not in _ls):
+            and "." not in _ls
+            # (not a code that the user's words decline)
+            and not (_lig_request
+                     and _ls.upper() in _lig_request.declined_codes)):
           corrected_files["ligand"] = _ls
           state = _log(state,
             "BUILD: Ligand code '%s' from LLM strategy"
             % _ls)
-      if "ligand" not in corrected_files and user_advice:
-        # What the advice names as the ligand: a ligand file of the
-        # session, or a three-character residue code
-        # (_ligand_named_in_advice).
-        _lig_named, _lig_code = _ligand_named_in_advice(
-          user_advice, _known_ligand_files(
-            workflow_state.get("categorized_files"), session_info))
-        if _lig_named:
-          corrected_files["ligand"] = _lig_named
+      if "ligand" not in corrected_files and _lig_request:
+        if _lig_request.file:
+          corrected_files["ligand"] = _lig_request.file
           state = _log(state,
             "BUILD: Ligand file %s is named in user advice"
-            % _lig_named)
-        elif _lig_code:
-          corrected_files["ligand"] = _lig_code
+            % _lig_request.file)
+        elif _lig_request.code:
+          corrected_files["ligand"] = _lig_request.code
           state = _log(state,
             "BUILD: Extracted ligand code '%s'"
-            " from user advice" % _lig_code)
+            " from user advice" % _lig_request.code)
+        elif _lig_request.instead:
+          corrected_files["ligand"] = _lig_request.instead
+          state = _log(state,
+            "BUILD: Ligand file %s is taken (user advice declines %s)"
+            % (_lig_request.instead,
+               ", ".join(_lig_request.declined_files)))
+    elif (_lig_request
+          and corrected_files.get("ligand") in _lig_request.declined_files
+          and (_lig_request.file or _lig_request.instead)):
+      # the file that was chosen is one that the words decline
+      _lig_left = _lig_request.file or _lig_request.instead
+      state = _log(state,
+        "BUILD: Ligand file %s is taken, not %s (declined in user advice)"
+        % (_lig_left, corrected_files["ligand"]))
+      corrected_files["ligand"] = _lig_left
 
     # === OVERRIDE MODEL FOR REFINEMENT ===
     # The LLM often picks the original (unrefined) model
@@ -4553,8 +4570,6 @@ def _build_with_new_builder(state):
     if (program == "phenix.ligandfit"
         and command
         and "ligand=" not in command):
-      import re as _re_lig2
-      _advice = state.get("user_advice", "")
       _lig_code = None
       # Check corrected_files first (extraction may have
       # put it there but the builder dropped it)
@@ -4564,30 +4579,14 @@ def _build_with_new_builder(state):
       # Check strategy
       if not _lig_code:
         _sl = strategy.get("ligand", "")
-        if _sl and len(str(_sl)) <= 4 and str(_sl).isalnum():
+        if (_sl and len(str(_sl)) <= 4 and str(_sl).isalnum()
+            and not (_lig_request
+                     and str(_sl).upper() in _lig_request.declined_codes)):
           _lig_code = str(_sl)
-      # Extract from advice text
-      if not _lig_code and _advice:
-        _lig_pats = [
-          r'\bligand\s+(?:is|to\s+be\s+fit\s+is|code'
-            r'|type|=)\s*[:\s]*([A-Z][A-Z0-9]{2})\b',
-          r'(?:fit|place|dock)\s+(?:the\s+)?'
-            r'(?:ligand\s+)?([A-Z][A-Z0-9]{2})\b',
-          r'\b([A-Z][A-Z0-9]{2})\s+(?:ligand|into)',
-        ]
-        _SKIP_WORDS = frozenset({
-          "THE", "AND", "FOR", "FIT", "RUN", "USE",
-          "ADD", "ALL", "NOT", "BUT", "HAS", "ARE",
-          "WAS", "CAN", "MAY", "SET", "PDB", "MTZ",
-          "CIF", "MAP", "LOG", "SEQ", "YES"})
-        for _pat in _lig_pats:
-          _m = _re_lig2.search(_pat, _advice,
-                               _re_lig2.IGNORECASE)
-          if _m:
-            _candidate = _m.group(1).upper()
-            if _candidate not in _SKIP_WORDS:
-              _lig_code = _candidate
-              break
+      # The residue code that the user's words name (the one
+      # reading, as above: not a code that is declined)
+      if not _lig_code and _lig_request:
+        _lig_code = _lig_request.code
       if _lig_code:
         command = command + " ligand=%s" % _lig_code
         state = _log(state,
@@ -4618,74 +4617,14 @@ def _build_with_new_builder(state):
 # The categories of the files that are ligands, and the keys under
 # which the client's best files name one
 _LIGAND_FILE_KEYS = ("ligand", "ligand_pdb", "ligand_cif")
-# What the name of a file ends at in a text: the end of the text, a
-# blank, a quote, a bracket, a mark of a sentence or of an emphasis,
-# and dots before one of these ("fit ATP.pdb.").  Anything else goes
-# on with the name ("ATP.pdb.gz", "ATP.pdb_old", "ATP.pdb.-backup"),
-# and that name is not the known file's.
-_NAME_ENDS = re.compile(
-    u"\\.*(?:\\Z|[\\s\"'`*,;:!?|<>()\\[\\]{}\u201c\u201d\u2018\u2019])")
-# Where a clause of the advice ends, and the words with which a
-# clause may decline what it names after them ("do not fit ATP.pdb;
-# fit ATP instead"): the name of a file after such a word is not
-# taken as the ligand
-_CLAUSE_ENDS = re.compile(r"[.!?](?=\s)|[;\n]")
-_DECLINING = (u"(?:\\b(?:not|never|no|cannot|dont|without|except"
-              u"|instead\\s+of|rather\\s+than|skip|omit|avoid)\\b"
-              u"|n['\u2019]t\\b)")
-_DECLINES_WHAT_FOLLOWS = re.compile(_DECLINING, re.IGNORECASE)
-# A place is plainly declined where only this stands between such a
-# word and the place: small words, one word of fitting or using, an
-# article, "ligand" or the words with which a ligand is named, an
-# opening quote ("do not fit ADP", "never try to place the ligand
-# ADP", "skip the ADP ligand", "without ADP", "do not fit ligand
-# code ADP", 'do not fit "ADP').  "just" is none of the small
-# words: "do not just fit ATP", "we cannot just fit ATP" ask for
-# more than the fit and decline nothing (the code was passed over
-# in a version that was never committed, and the builder then
-# chose by itself: an outside review, 2026-12-26).
-_PLAINLY_DECLINED = re.compile(
-    _DECLINING + u"\\s+"
-    u"(?:(?:to|ever|even|also|try\\s+to|need\\s+to)\\s+)*"
-    u"(?:(?:(?:re-?)?fit(?:ting)?|plac(?:e|ing)|dock(?:ing)?"
-    u"|us(?:e|ing)|add(?:ing)?)\\s+)?"
-    u"(?:(?:the|a|an|any)\\s+)?"
-    u"(?:ligand(?:\\s+|[_\\s]*(?:is|to\\s+be\\s+fit\\s+is|code|type|=)"
-    u"\\s*[:\\s]*))?"
-    u"[\"'`(\\[\u201c\u2018]?\\Z", re.IGNORECASE)
-# A three-character residue code
-_CODE = r"(?P<code>[A-Z][A-Z0-9]{2})\b"
-# The places where the advice names the ligand of phenix.ligandfit:
-# "ligand is ATP", "ligand code ATP", "fit [the] [ligand] ATP", "ATP
-# ligand", "ATP into".  They are tried in this order.  After a
-# fitting word ("fit", "refit", "place", "dock" as words of their
-# own: "replace ATP" fits nothing) what is named may also be a file
-# in quotes or brackets or given by its path ("fit "ATP.pdb"", "fit
-# /w/ATP.pdb"): that place has no code, and begins where the match
-# ends.
-_LIGAND_PLACES = tuple(re.compile(_p, re.IGNORECASE) for _p in (
-    r"\bligand\s+(?:is|to\s+be\s+fit\s+is|code"
-    r"|type|=)\s*[:\s]*" + _CODE,
-    r"\bligand[_\s]*(?:type|code|=)\s*" + _CODE,
-    u"\\b(?:(?:re-?)?fit|place|dock)\\s+(?:the\\s+)?(?:ligand\\s+)?"
-    u"(?:" + _CODE + u"|[\"'`(\\[\u201c\u2018]?(?=\\S))",
-    r"\b" + _CODE + r"\s+(?:ligand|into)",
-))
-# Three-character words that stand at such a place and are no code.
-# A place with one of them is passed over before a file is looked
-# for there, as it always was ("fit PDB.pdb" names no file)
-_NOT_A_LIGAND_CODE = frozenset({
-    "THE", "AND", "FOR", "FIT", "RUN", "USE", "ADD", "ALL", "NOT", "BUT",
-    "HAS", "ARE", "WAS", "CAN", "MAY", "SET", "PDB", "MTZ", "CIF", "MAP",
-    "LOG", "SEQ", "YES"})
-# ... and "any" ("fit any ligands": no code since 2026-12-26), at
-# which a file is still looked for first: "fit any/ATP.pdb" and a
-# ligand file ANY.pdb were found before the word was known as no
-# code, and are
-_NO_CODE_BUT_MAY_BEGIN_A_FILE = frozenset({"ANY"})
+# ... and of these, those of a ligand to fit and that of the
+# restraints of one (a file of restraints is under "ligand" too)
+_LIGAND_TO_FIT_KEYS = ("ligand", "ligand_pdb")
+_LIGAND_RESTRAINTS_KEYS = ("ligand_cif",)
 
 
-def _known_ligand_files(categorized_files, session_info):
+def _known_ligand_files(categorized_files, session_info,
+                        keys=_LIGAND_FILE_KEYS):
     """The files known to be ligand files, in the order in which they
     are listed: those of the ligand categories, then the ligand files
     that the client's best files name."""
@@ -4694,7 +4633,7 @@ def _known_ligand_files(categorized_files, session_info):
     for source in (categorized_files, best):
         if not isinstance(source, dict):
             continue
-        for key in _LIGAND_FILE_KEYS:
+        for key in keys:
             value = source.get(key)
             for f in (value if isinstance(value, (list, tuple))
                       else [value]):
@@ -4703,101 +4642,92 @@ def _known_ligand_files(categorized_files, session_info):
     return files
 
 
-def _clause_before(user_advice, start):
-    """The text of the clause in which start lies, up to start."""
-    clause = user_advice[:start]
-    ends = [end.end() for end in _CLAUSE_ENDS.finditer(clause)]
-    return clause[ends[-1]:] if ends else clause
+class _LigandNamed(object):
+    """What _ligand_named gives: file, code, instead and
+    declined_files, as those of the intent classifier's
+    LigandRequest."""
+
+    def __init__(self, file=None, code=None, instead=None,
+                 declined_files=(), declined_codes=()):
+        self.file, self.code, self.instead = file, code, instead
+        self.declined_files = tuple(declined_files)
+        self.declined_codes = tuple(c.upper() for c in declined_codes)
+
+
+def _ligand_named(user_advice, directives, categorized_files, session_info):
+    """What the user's words name as the ligand to fit, for the
+    BUILD step of phenix.ligandfit: the one reading of the intent
+    classifier (ligand_request).  It is the reading that the
+    directives carry (the directive extractor read the user's own
+    words); where they carry none (an older session), that of
+    user_advice, the text this step is given.
+
+    file: a ligand file of the session that the words name (any
+      known ligand file); else
+    code: a three-character residue code that they name; else
+    instead: where the words decline a ligand file of the session
+      and name no other ligand, the file to fit so that the declined
+      one is not chosen: of the files that hold a ligand
+      (_LIGAND_TO_FIT_KEYS, without those of restraints) and are
+      not declined, the client's best ligand file, else the last
+      listed (also where the fit as a whole is declined and this
+      step is reached all the same).  None where nothing is
+      declined: the builder then chooses as it always did.
+    declined_files, declined_codes: the known ligand files and the
+      residue codes that the words decline.
+
+    Nothing is taken out of the files of the session.  None without
+    the classifier.  (Until 2026-12-27 this step read user_advice by
+    itself, with its own patterns and its own words that decline,
+    and a last resort after the builder that took "Do not fit ADP."
+    for ADP.)"""
+    try:
+        from libtbx.langchain.agent.intent_classifier import (
+            ligand_request_of)
+    except ImportError:
+        try:
+            from agent.intent_classifier import ligand_request_of
+        except ImportError:
+            return None
+    best = (session_info or {}).get("best_files")
+    preferred = None
+    for key in _LIGAND_TO_FIT_KEYS:
+        value = best.get(key) if isinstance(best, dict) else None
+        if isinstance(value, str) and value:
+            preferred = value
+            break
+    named = ligand_request_of(
+        directives, user_advice,
+        _known_ligand_files(categorized_files, session_info))
+    restraints = _known_ligand_files(
+        categorized_files, session_info, _LIGAND_RESTRAINTS_KEYS)
+    to_fit_files = [
+        f for f in _known_ligand_files(
+            categorized_files, session_info, _LIGAND_TO_FIT_KEYS)
+        if f not in restraints]
+    to_fit = ligand_request_of(
+        directives, user_advice, to_fit_files, preferred)
+    instead = None
+    if not named.ligand and to_fit.declined_files:
+        left = [f for f in to_fit_files if f not in to_fit.declined_files]
+        if left:
+            instead = preferred if preferred in left else left[-1]
+    return _LigandNamed(
+        named.file, named.code, instead, named.declined_files,
+        named.declined_codes)
 
 
 def _ligand_named_in_advice(user_advice, ligand_files):
-    """What the advice names as the ligand to fit, for the BUILD step
-    of phenix.ligandfit where no ligand was chosen: (file, None) for
-    a ligand file of the session, (None, code) for a three-character
-    residue code, (None, None) for nothing.
-
-    The places of _LIGAND_PLACES are looked at, pattern by pattern
-    in their order, each pattern from the start of the text.  At a
-    place:
-
-    1. a place is passed over if its code is a word of
-       _NOT_A_LIGAND_CODE, or if the place is plainly declined
-       (_PLAINLY_DECLINED: "Do not fit ADP. Fit ATP." names ATP);
-    2. else a file of ligand_files that is named there is the
-       ligand (_ligand_file_named_at: not after a word that
-       declines);
-    3. else a residue code there is the ligand, unless it is a
-       word of _NO_CODE_BUT_MAY_BEGIN_A_FILE ("any");
-    4. else the next place is looked at.
-
-    If no place is left the advice names no ligand.  (Until
-    2026-12-26 only the first place of each pattern was looked at,
-    and its code was taken also where it was declined; a file in
-    quotes or given by its path from the root was not found; and
-    "place" was read inside "replace".)"""
-    if not isinstance(user_advice, str) or not user_advice:
-        return None, None
-    for pattern in _LIGAND_PLACES:
-        for found in pattern.finditer(user_advice):
-            code = (found.group("code") or "").upper()
-            start = found.start("code") if code else found.end()
-            if code in _NOT_A_LIGAND_CODE or _PLAINLY_DECLINED.search(
-                    _clause_before(user_advice, start)):
-                continue
-            named = _ligand_file_named_at(user_advice, start,
-                                          ligand_files)
-            if named:
-                return named, None
-            if code and code not in _NO_CODE_BUT_MAY_BEGIN_A_FILE:
-                return None, code
-    return None, None
-
-
-def _ligand_file_named_at(user_advice, start, ligand_files):
-    """The ligand file whose name stands at start in the advice, or
-    None.
-
-    start is a place at which the advice may name the ligand of
-    phenix.ligandfit (_ligand_named_in_advice): where a residue code
-    was found ("fit ATP"), which may be the beginning of the name of
-    a file ("fit ATP.pdb", "fit lig/ATP.pdb"), or what stands after
-    a fitting word ("fit "ATP.pdb"", "fit /w/ATP.pdb").  A file is
-    named only if it is a file of ligand_files (the files known to
-    be ligands): the text at start is the name of the
-    file (with a dot in it), or that name with folders of its path
-    before it, or its whole path, and the name ends there
-    (_NAME_ENDS: "ATP.pdb_old" and "ATP.pdb.gz" are not ATP.pdb).
-    No file is named where a word that declines stands before the
-    place in its clause (_DECLINES_WHAT_FOLLOWS: "do not fit
-    ATP.pdb; fit ATP instead").  The names are compared as written
-    first, then without regard to case; "\\" and "/" are the same.
-    Of several files that are named so, the last listed is taken
-    (the most recent, as elsewhere)."""
-    if not isinstance(user_advice, str) or not ligand_files:
-        return None
-    if _DECLINES_WHAT_FOLLOWS.search(_clause_before(user_advice, start)):
-        return None
-    text = user_advice.replace("\\", "/")
-    for as_written in (True, False):
-        named = None
-        for f in ligand_files:
-            parts = f.replace("\\", "/").split("/")
-            if "." not in parts[-1]:
-                continue
-            for i in range(len(parts)):
-                if i and not parts[i]:
-                    continue
-                name = "/".join(parts[i:])
-                found = text[start:start + len(name)]
-                if ((found == name if as_written
-                     else found.lower() == name.lower())
-                        and _NAME_ENDS.match(
-                            text, start + len(name))):
-                    named = f
-                    break
-        if named:
-            return named
-    return None
+    """What a text names as the ligand to fit: (file, None) for a
+    ligand file of ligand_files, (None, code) for a three-character
+    residue code, (None, None) for nothing.  The one reading of the
+    intent classifier (ligand_request), of this text alone."""
+    try:
+        from libtbx.langchain.agent.intent_classifier import ligand_request
+    except ImportError:
+        from agent.intent_classifier import ligand_request
+    request = ligand_request(user_advice, ligand_files)
+    return request.file, request.code
 
 
 def build(state):

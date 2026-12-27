@@ -609,6 +609,22 @@ DIRECTIVE_EXTRACTION_PROMPT_WITH_RAW = (
 # EXTRACTION FUNCTION
 # =============================================================================
 
+def _by_the_rules(user_advice, rules_raw, raw_advice):
+    """extract_directives_simple for extract_directives, which gives
+    it user_advice as the user's own text where there is no
+    raw_advice (rules_raw): the reading of a ligand request is then
+    not carried, since the text is not known to be the user's own
+    words (_carry_the_ligand_request)."""
+    directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
+    if not (isinstance(raw_advice, str) and raw_advice.strip()):
+        preferences = directives.get("workflow_preferences")
+        if isinstance(preferences, dict):
+            preferences.pop("ligand_request", None)
+            if not preferences:
+                del directives["workflow_preferences"]
+    return directives
+
+
 def extract_directives(user_advice, provider="google", model=None, log_func=None,
                        use_rules_only=False, raw_advice=None,
                        original_files=None):
@@ -706,7 +722,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
     # Skip LLM if use_rules_only is set
     if use_rules_only:
         log("DIRECTIVES: Skipping LLM (use_rules_only=True), using simple patterns")
-        return extract_directives_simple(user_advice, raw_advice=rules_raw)
+        return _by_the_rules(user_advice, rules_raw, raw_advice)
 
     # Build the prompt
     # v116.20: use .replace() instead of .format() because the prompt template
@@ -743,7 +759,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may struggle with complex JSON extraction tasks
             if provider == "ollama":
                 log("DIRECTIVES: Falling back to simple pattern extraction for ollama")
-                return extract_directives_simple(user_advice, raw_advice=rules_raw)
+                return _by_the_rules(user_advice, rules_raw, raw_advice)
             return {}
 
         # Log response length for debugging
@@ -761,7 +777,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may not follow JSON formatting instructions well
             if provider == "ollama":
                 log("DIRECTIVES: Trying simple pattern extraction as ollama fallback")
-                simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
+                simple_directives = _by_the_rules(user_advice, rules_raw, raw_advice)
                 if simple_directives:
                     log("DIRECTIVES: Simple extraction found: %s" % list(simple_directives.keys()))
                     return simple_directives
@@ -774,6 +790,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         directives = validate_directives(
             directives, log, user_advice=user_advice,
             raw_advice=raw_advice)
+        # New R-free flags only where the user's own text asks for
+        # them (not where a language model added the setting)
+        _drop_unasked_rfree_flags(directives, rules_raw, log)
 
         # v116.19a (Option A): narrow grounding guardrail — drop
         # LLM-fabricated after_program / prefer_programs in two cases:
@@ -859,7 +878,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # If validation stripped everything for ollama, try simple extraction
         if not directives and provider == "ollama":
             log("DIRECTIVES: Validation emptied directives, trying simple extraction")
-            simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
+            simple_directives = _by_the_rules(user_advice, rules_raw, raw_advice)
             if simple_directives:
                 return simple_directives
 
@@ -980,6 +999,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _apply_workflow_intent_fallback(
             directives, _advice_for_intent,
             original_files=original_files)
+        # What the user's own words say of fitting a ligand, for
+        # the skip list below and for the plan and the BUILD step
+        _carry_the_ligand_request(directives, user_advice, raw_advice)
         _strike_rejected_programs(
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
@@ -3529,6 +3551,15 @@ def validate_directives(
                     else:
                         _log("DIRECTIVES: Invalid value for "
                              "%s: %r" % (key, value))
+                elif key == "ligand_request":
+                    # the reading of the user's words on a ligand
+                    # fit (_carry_the_ligand_request): kept where it
+                    # is of the form that its readers take
+                    if _is_a_ligand_request(value):
+                        valid_wf[key] = value
+                    else:
+                        _log("DIRECTIVES: Invalid value for "
+                             "%s: %r" % (key, value))
 
             if valid_wf:
                 validated["workflow_preferences"] = valid_wf
@@ -4271,6 +4302,8 @@ def format_directives_for_display(directives):
     if "workflow_preferences" in directives:
         lines.append("\n  Workflow Preferences:")
         for key, value in directives["workflow_preferences"].items():
+            if key == "ligand_request":
+                value = _ligand_request_as_text(value)
             lines.append("    %s: %s" % (key, value))
 
     if "constraints" in directives:
@@ -4834,6 +4867,209 @@ def _stop_after_rejected_task(directives, intent_result):
         after_program=task, skip_validation=True,
         stop_after_requested=True)
     return True
+
+
+# The setting that makes a program write new R-free flags, and how
+# a text asks for it: by the setting itself (with a value, "=True",
+# "to True", or with none), or by a word for making within a sentence
+# of a word for the flags and at most _NEW_FLAGS_REACH characters
+# from it: before the flags ("generate new R-free flags"), or after
+# them where it can only be about them ("... no R-free flags,
+# generate them", "the flags should be regenerated"; not "use the
+# R-free flags and make a new model").
+_RFREE_FLAGS_SETTING = "generate_rfree_flags"
+_NEW_FLAGS_REACH = 60
+_SETS_RFREE_FLAGS = re.compile(
+    r"(?P<name>generate_rfree_flags|r_free_flags\s*\.\s*generate)\b"
+    r"(?:\s*(?:=|:|\bto\b|\bis\b|\bas\b)\s*(?P<value>\w+))?",
+    re.IGNORECASE)
+# (a word before the setting in its sentence that refuses it)
+_REFUSES_THE_SETTING = re.compile(
+    r"\b(?:not|never|no|without|dont|avoid)\b|n['\u2019]t\b"
+    r"(?=[^.;!?\n]*\Z)", re.IGNORECASE)
+_RFREE_WORDS = r"(?:r[\s_-]*free|free[\s_-]*r|rfree|cross[\s_-]*validation)"
+_RFREE_FLAGS_WORDS = (
+    r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?(?:flags?|sets?|reflections)"
+    r"|(?:flags?|sets?)\s+(?:for|of)\s+%(rfree)s|test[\s_-]*sets?)"
+    % dict(rfree=_RFREE_WORDS))
+_MAKING_WORDS = (
+    r"(?:(?:re)?generat\w*|creat\w*|mak(?:e|es|ing)|(?:re-?)?assign\w*"
+    r"|add(?:s|ing)?|new|fresh)")
+_MAKING_OF_THEM = (
+    r"(?:(?:re)?generated|created|made|(?:newly\s+|re-?)?assigned|added"
+    r"|(?:(?:re)?generate|create|make|assign|add)\s+"
+    r"(?:them|it|one|ones|new\s+ones|a\s+new\s+(?:set|one)))")
+_MAKES_RFREE_FLAGS = re.compile(
+    r"\b(?P<first>%(making)s)\b[^.;!?\n]{0,%(reach)d}?\b%(flags)s\b"
+    r"|\b%(flags)s\b[^.;!?\n]{0,%(reach)d}?\b(?P<second>%(them)s)\b"
+    % dict(making=_MAKING_WORDS, them=_MAKING_OF_THEM,
+           flags=_RFREE_FLAGS_WORDS, reach=_NEW_FLAGS_REACH), re.IGNORECASE)
+
+
+def _asks_for_new_rfree_flags(text):
+    """What a text says of making new R-free flags: True if it asks
+    for them ("generate new R-free flags", "make a new test set",
+    the setting itself with a true value; also under a condition of
+    its own, "if the file has no R-free flags, generate them"),
+    False if it sets the setting to a false value or every mention
+    is a refusal ("do not generate R-free flags"), None if it does
+    not speak of making them."""
+    if not isinstance(text, str) or not text:
+        return None
+    text = without_file_names(text)
+    said = []
+    lower = text.lower()
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier import rejected_at
+        except ImportError:
+            from agent.intent_classifier import rejected_at
+    except Exception:
+        rejected_at = None
+    for found in _SETS_RFREE_FLAGS.finditer(lower):
+        value = True
+        if found.group("value"):
+            try:
+                value = _bool_from_text(found.group("value"))
+            except ValueError:
+                pass
+        sentence = re.split(r"[.;!?\n]", lower[:found.start("name")])[-1]
+        if _REFUSES_THE_SETTING.search(sentence):
+            value = False
+        said.append(value)
+    for found in _MAKES_RFREE_FLAGS.finditer(lower):
+        start = found.start("first" if found.group("first") else "second")
+        said.append(not (rejected_at and rejected_at(lower, start)))
+    if not said:
+        return None
+    return any(said)
+
+
+def _drop_unasked_rfree_flags(directives, text, log):
+    """Take generate_rfree_flags out of the program settings unless
+    the text asks for it (_asks_for_new_rfree_flags) with that value.
+
+    text: the user's own text (the raw advice), or the advice where
+    there is none.  A language model that rewrites the advice can add
+    "if the MTZ has no R-free flags, generate them with
+    generate_rfree_flags=True" as a precaution of its own, and the
+    model that makes the directives then writes the setting: a file
+    that had flags got new ones, and the R-free of the run was no
+    longer that of the user's test set (a live run, 2026-12-27).
+    Where a file has no flags the command builder makes them without
+    this setting."""
+    settings = directives.get("program_settings")
+    if not isinstance(settings, dict):
+        return
+    asked = None
+    for program in list(settings):
+        of_program = settings[program]
+        if (not isinstance(of_program, dict)
+                or _RFREE_FLAGS_SETTING not in of_program):
+            continue
+        if asked is None:
+            asked = (_asks_for_new_rfree_flags(text),)
+        value = of_program[_RFREE_FLAGS_SETTING]
+        if isinstance(value, str):
+            try:
+                value = _bool_from_text(value)
+            except ValueError:
+                value = None
+        if asked[0] is not None and value is asked[0]:
+            continue
+        log("DIRECTIVES: Dropped %s=%r for %s (the user's text %s)" % (
+            _RFREE_FLAGS_SETTING, of_program[_RFREE_FLAGS_SETTING], program,
+            "does not ask for new R-free flags" if asked[0] is None
+            else "says otherwise"))
+        del of_program[_RFREE_FLAGS_SETTING]
+        if not of_program:
+            del settings[program]
+    if not settings:
+        del directives["program_settings"]
+
+
+def _carry_the_ligand_request(directives, user_advice, raw_advice):
+    """Read once what the user's own words say of fitting a ligand
+    (the intent classifier's ligand_request) and put it into the
+    directives, workflow_preferences["ligand_request"], as plain
+    data: whether the fit is asked for or declined, the ligands that
+    are named to be fitted and those that are declined.  The plan
+    generator and the BUILD step go by it, and read the text they
+    are given only where the directives carry nothing.
+
+    The user's own words are those of raw_advice (without the
+    headings and without the text of a README file).  Where there
+    are none (no raw_advice, or that of a README file alone)
+    nothing is carried, and the readers read their text as they
+    did.
+
+    Nothing is carried either where neither the user's words nor
+    user_advice say anything of a ligand: the directives of a run
+    without a ligand are as they were.  Something is carried where
+    the words say nothing and user_advice does (a text that a
+    language model wrote from the words): the words then decide.
+    A field of that name that is already there (a language model
+    can have written one) is replaced or taken out.  Nothing is
+    done without the classifier."""
+    try:
+        try:
+            from libtbx.langchain.agent import intent_classifier as ic
+            from libtbx.langchain.agent.advice_preprocessor import (
+                users_own_words)
+        except ImportError:
+            from agent import intent_classifier as ic
+            from agent.advice_preprocessor import users_own_words
+        preferences = directives.get("workflow_preferences")
+        if isinstance(preferences, dict):
+            preferences.pop(ic.LIGAND_REQUEST, None)
+            if not preferences:
+                del directives["workflow_preferences"]
+        words = users_own_words(raw_advice)
+        if not words:
+            return
+        read = ic.ligand_request(words)
+        if not (ic.says_something(read)
+                or ic.says_something(ic.ligand_request(user_advice))):
+            return
+        preferences = directives.get("workflow_preferences")
+        if not isinstance(preferences, dict):
+            preferences = directives["workflow_preferences"] = {}
+        preferences[ic.LIGAND_REQUEST] = read.as_data()
+    except Exception:
+        return
+
+
+def _is_a_ligand_request(data):
+    """True if data is what _carry_the_ligand_request writes (the
+    intent classifier reads it).  False without the classifier."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier import (
+                ligand_request_from_data)
+        except ImportError:
+            from agent.intent_classifier import ligand_request_from_data
+        return ligand_request_from_data(data) is not None
+    except Exception:
+        return False
+
+
+def _ligand_request_as_text(data):
+    """One line for the display of the directives: what the
+    user's own words say of fitting a ligand (the carried reading)."""
+    if not isinstance(data, dict):
+        return str(data)
+    parts = [{"asked": "asked for", "declined": "declined"}.get(
+        data.get("decision"), "nothing said")]
+    named = [code or written
+             for code, written in (data.get("places") or ())
+             if code or written]
+    if named:
+        parts.append("ligand named: %s" % ", ".join(named))
+    refused = list(data.get("declined_codes") or ()) + list(
+        data.get("declined_names") or ())
+    if refused:
+        parts.append("not to be fitted: %s" % ", ".join(refused))
+    return "; ".join(parts) + " (the user's own words)"
 
 
 def _skip_a_declined_ligand_fit(directives, advice_lower):
@@ -5627,6 +5863,9 @@ def extract_directives_simple(
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
     _apply_workflow_intent_fallback(directives, advice_lower)
+    # What the user's own words say of fitting a ligand, for the
+    # skip list below and for the plan and the BUILD step
+    _carry_the_ligand_request(directives, user_advice, raw_advice)
     _strike_rejected_programs(
         directives, advice_lower, _found_by,
         _skip_a_declined_ligand_fit(directives, advice_lower))

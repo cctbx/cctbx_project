@@ -447,9 +447,217 @@ def test_get_preprocessing_prompt():
     print("  PASSED")
 
 
+def test_the_prompt_asks_for_no_setting_the_user_did_not_ask_for():
+    """The prompt showed generate_rfree_flags=True as its example of a
+    good key, and the model then wrote "If the MTZ has no R-free
+    flags, generate them with generate_rfree_flags=True" for advice
+    that says nothing of flags (two keyed runs of 2026-12-27, a note
+    from batch B); a new test set then replaced the file's own.  The
+    setting is now named only as the translation of the user's words
+    for it, and the prompt says that the model adds no setting of its
+    own as a precaution or under a condition of its own."""
+    print("Test: the_prompt_asks_for_no_setting_the_user_did_not_ask_for")
+    prompt = get_preprocessing_prompt(
+        raw_advice="The model placed_model.pdb is already placed in the"
+        " cell, so do not run molecular replacement. Refine it against"
+        " the data in lyso2001_scala1.mtz. Then stop.",
+        file_list=["placed_model.pdb", "lyso2001_scala1.mtz"])
+    lines = [line for line in prompt.splitlines()
+             if "generate_rfree_flags" in line
+             or "r_free_flags.generate" in line]
+    # (only as the translation of the user's own words for it)
+    assert len(lines) == 1, lines
+    assert '"generate R-free flags"' in lines[0], lines[0]
+    assert "ONLY where the user's text asks" in lines[0], lines[0]
+    assert "NEVER write this flags setting" in prompt
+    assert "ONLY settings that the user" in prompt
+    assert "setting of your own as a precaution" in prompt
+    assert "under a condition of your" in prompt
+    # (what the user asks for under a condition is kept)
+    assert "condition that the user's text states is kept" in prompt
+    print("  PASSED")
+
+
 # =============================================================================
 # TEST: extract_files_from_processed_advice
 # =============================================================================
+
+# A live run of 2026-12-27 (batch B): the user's words, the text that
+# the language model made of them, and the directives that the model
+# then gave
+_FLAGS_RUN_WORDS = (
+    "The model placed_model.pdb is already placed in the cell, so do not"
+    " run molecular replacement. Refine it against the data in"
+    " lyso2001_scala1.mtz. Then stop.")
+_FLAGS_RUN_REWRITE = """1. **Input Files Found**: placed_model.pdb, lyso2001_scala1.mtz
+
+2. **Experiment Type**: X-ray crystallography, refinement only. The model is already placed in the cell, so molecular replacement is not needed.
+
+3. **Primary Goal**: Refine the pre-placed model (placed_model.pdb) against the reflection data in lyso2001_scala1.mtz, for example with phenix.refine.
+
+4. **Key Parameters**:
+   - Wavelength: Not mentioned
+   - Resolution limit: Not mentioned (use the full data resolution)
+   - Number of expected sites: Not applicable
+   - Heavy atom type: Not applicable
+   - Space group: Not mentioned (take it from the MTZ/model)
+
+5. **Program Parameters**:
+   None
+
+6. **Special Instructions**:
+   - Do NOT run molecular replacement (Phaser or similar). The model is already positioned in the unit cell.
+   - Do not run model building, ligand fitting or experimental phasing.
+   - If the MTZ has no R-free flags, generate them with `generate_rfree_flags=True`. Otherwise use the existing flags.
+   - The filename suggests lysozyme, but no sequence file is provided.
+
+7. **Stop Condition**: None"""
+_FLAGS_RUN_REPLY = {
+    "program_settings": {"phenix.refine": {"generate_rfree_flags": True}},
+    "stop_conditions": {"max_refine_cycles": 1},
+    "file_preferences": {"model": "placed_model.pdb",
+                         "data_mtz": "lyso2001_scala1.mtz"},
+    "workflow_preferences": {"model_is_placed": True,
+                             "skip_programs": ["phenix.phaser"]},
+    "constraints": [
+        "Do not run molecular replacement; the model is already placed"
+        " in the unit cell.",
+        "Refine placed_model.pdb against lyso2001_scala1.mtz, then stop.",
+        "If the MTZ has no R-free flags, generate them; otherwise use"
+        " existing flags.",
+        "Do not run model building, ligand fitting or experimental"
+        " phasing."]}
+
+
+def _directives_with_model(rewrite, words, reply, **kw):
+    """The directives of the language-model path, with a stand-in for
+    the model that gives the reply; and what was logged."""
+    import copy
+    import json
+    try:
+        from libtbx.langchain.agent import directive_extractor as de
+    except ImportError:
+        from agent import directive_extractor as de
+    logged = []
+    real = de._call_llm
+    de._call_llm = lambda *a, **k: json.dumps(copy.deepcopy(reply))
+    try:
+        directives = de.extract_directives(
+            rewrite, provider="openai", log_func=logged.append,
+            raw_advice=(combine_raw_advice(words, None)
+                        if words is not None else None), **kw)
+    finally:
+        de._call_llm = real
+    return directives, logged
+
+
+def test_new_rfree_flags_only_where_the_user_asks():
+    """The fault (a live run of 2026-12-27): the advice says nothing
+    of R-free flags, the language model that rewrites it added "If
+    the MTZ has no R-free flags, generate them with
+    generate_rfree_flags=True", and the model that makes the
+    directives wrote generate_rfree_flags=True for phenix.refine: a
+    file with flags of its own got a new test set.  The directive
+    extractor now keeps the setting only where the user's own text
+    asks for new flags."""
+    print("Test: new_rfree_flags_only_where_the_user_asks")
+    try:
+        from libtbx.langchain.agent import directive_extractor as de
+    except ImportError:
+        from agent import directive_extractor as de
+    # the run as it was: the setting is taken out and that is logged;
+    # nothing else of the reply changes
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
+    assert "program_settings" not in directives, directives
+    assert any("Dropped generate_rfree_flags=True for phenix.refine"
+               in line for line in logged), logged
+    for key in ("file_preferences", "constraints"):
+        assert directives[key] == _FLAGS_RUN_REPLY[key], directives[key]
+    assert directives["workflow_preferences"]["model_is_placed"] is True
+    # another setting of the program stays, under each name of the
+    # flags setting that the model can give
+    for name in ("generate_rfree_flags",
+                 "data_manager.r_free_flags.generate",
+                 "xray_data.r_free_flags.generate",
+                 "r_free_flags.generate"):
+        reply = dict(_FLAGS_RUN_REPLY, program_settings={
+            "phenix.refine": {name: True, "nproc": 4},
+            "default": {name: True}})
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS, reply)
+        assert directives["program_settings"] == {
+            "phenix.refine": {"nproc": 4}}, (name, directives)
+    # the user asks for new flags: the setting is kept
+    for words in (
+            _FLAGS_RUN_WORDS + " Generate new R-free flags.",
+            _FLAGS_RUN_WORDS + " Please make a new test set.",
+            _FLAGS_RUN_WORDS + " Use generate_rfree_flags=True.",
+            _FLAGS_RUN_WORDS + " Use xray_data.r_free_flags.generate=True.",
+            # (a review, 2026-12-27)
+            _FLAGS_RUN_WORDS + " Set generate_rfree_flags to True.",
+            _FLAGS_RUN_WORDS + " Create new flags for R-free.",
+            _FLAGS_RUN_WORDS + "\nR-free flags: generate a new set.",
+            # (also under a condition that the user states)
+            _FLAGS_RUN_WORDS + " If the file has no R-free flags,"
+            " generate them."):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, words, _FLAGS_RUN_REPLY)
+        assert directives["program_settings"] == {
+            "phenix.refine": {"generate_rfree_flags": True}}, (
+                words, directives)
+        assert not any("Dropped" in line for line in logged), logged
+    # the user says not to: a setting to make them is not kept
+    for words in (
+            _FLAGS_RUN_WORDS + " Do not generate new R-free flags.",
+            _FLAGS_RUN_WORDS + " Keep the R-free flags of the file.",
+            _FLAGS_RUN_WORDS + " Use generate_rfree_flags=False.",
+            # (a review, 2026-12-27: these kept the setting)
+            _FLAGS_RUN_WORDS + " Do not use generate_rfree_flags=True.",
+            _FLAGS_RUN_WORDS + " Use the existing R-free flags and make"
+            " a new model."):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, words, _FLAGS_RUN_REPLY)
+        assert "program_settings" not in directives, (words, directives)
+    # ... and the user's own "False" is kept where the model gives it
+    reply = dict(_FLAGS_RUN_REPLY, program_settings={
+        "phenix.refine": {"generate_rfree_flags": False}})
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE,
+        _FLAGS_RUN_WORDS + " Use generate_rfree_flags=False.", reply)
+    assert directives["program_settings"] == {
+        "phenix.refine": {"generate_rfree_flags": False}}, directives
+    # without the user's own text (an older client): the text given
+    # is read, and it has the sentence: as it was
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE, None, _FLAGS_RUN_REPLY)
+    assert directives["program_settings"] == {
+        "phenix.refine": {"generate_rfree_flags": True}}, directives
+    # what a text says of new flags
+    asks = de._asks_for_new_rfree_flags
+    for text, expected in (
+            ("Generate new R-free flags.", True),
+            ("The free R flags should be regenerated.", True),
+            ("Assign 5% of reflections to the free set.", True),
+            ("Do not use the existing flags, generate fresh R-free flags.",
+             True),
+            ("Never generate R-free flags.", False),
+            ("Don't create a new test set; use the one in the file.", False),
+            ("generate_rfree_flags=False", False),
+            ("Refine until R-free is below 0.25 and make a new model.", None),
+            ("Use the existing R-free flags and make a new model.", None),
+            ("If the MTZ has no R-free flags, generate them.", True),
+            ("If the file has no test set, please create one.", True),
+            ("R-free flags must be newly assigned.", True),
+            ("Set generate_rfree_flags to True.", True),
+            ("Do not use generate_rfree_flags=True.", False),
+            ("Do not set generate_rfree_flags.", False),
+            ("Use the R-free flags from old.mtz.", None),
+            ("Refine new_rfree_flags.pdb.", None),
+            ("", None), (None, None), (3, None)):
+        assert asks(text) is expected, (text, asks(text))
+    print("  PASSED")
+
 
 def test_extract_files_from_processed_advice():
     """Test extraction of file names from processed advice."""

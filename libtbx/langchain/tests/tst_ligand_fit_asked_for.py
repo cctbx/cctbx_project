@@ -1145,6 +1145,84 @@ def test_a_refusal_with_more_to_it_keeps_the_fit():
   print("  PASSED")
 
 
+def test_a_model_named_for_having_no_ligand_is_a_model():
+  """A PDB file whose name says that the ligand is not in it
+  (nsf-d2_noligand.pdb, 1J4R_no_ligand.pdb: the tutorials' models) is
+  the model and no ligand file: the plan refines it, and fits the
+  ligand where one is asked for (the live runs of 2026-12-27 got the
+  plan for data analysis alone and stopped after one refinement)."""
+  print("Test: a_model_named_for_having_no_ligand_is_a_model")
+  asks = "Refine the model, then fit ATP and refine again."
+  for model in ("nsf-d2_noligand.pdb", "1J4R_no_ligand.pdb",
+                "model_without_ligand.pdb", "NSF_NoLigand.pdb",
+                "apo_ligand_site.pdb", "model_sans_ligand.pdb"):
+    files = ["/w/" + model, "/w/data.mtz", "/w/ligand_atp.pdb"]
+    stages, template, asked = _plan(asks, files=files)
+    assert_true("refinement" in stages and "ligand_fitting" in stages,
+                (model, template, stages))
+    ctx = pg._build_context(user_advice=asks, available_files=files)
+    assert_equal((ctx["has_search_model"], ctx["has_ligand_code"]),
+                 (True, True), model)
+    # (the model alone, and nothing said of a ligand: no ligand stage)
+    files = ["/w/" + model, "/w/data.mtz"]
+    stages, template, asked = _plan("Refine the model.", files=files)
+    assert_true("refinement" in stages and "ligand_fitting" not in stages,
+                (model, template, stages))
+    ctx = pg._build_context(user_advice="Refine the model.",
+                            available_files=files)
+    assert_equal((ctx["has_search_model"], ctx["has_ligand_code"]),
+                 (True, False), model)
+  # (beside another PDB file the plan has its ligand stage, as it had
+  # when the model's own name counted as a ligand's: the tutorial)
+  for advice in ("", "Refine this model and then fit the ATP ligand."):
+    files = ["/w/nsf-d2.mtz", "/w/nsf-d2_noligand.pdb", "/w/atp.pdb"]
+    ctx = pg._build_context(user_advice=advice, available_files=files)
+    assert_equal((ctx["has_search_model"], ctx["has_ligand_code"]),
+                 (True, True), advice)
+  ctx = pg._build_context(
+    user_advice="Refine the model. Do not fit the ligand.",
+    available_files=files)
+  assert_equal((ctx["has_search_model"], ctx["has_ligand_code"]),
+               (True, False))
+  # (not where the advice sets that model aside: two models, no ligand)
+  two = ["/w/refine_001.pdb", "/w/nsf-d2.mtz", "/w/nsf-d2_noligand.pdb"]
+  advice = "Refine refine_001.pdb. Do not use nsf-d2_noligand.pdb."
+  stages, template, asked = _plan(advice, files=two)
+  assert_true("ligand_fitting" not in stages, (template, stages))
+  # (and a declined ligand file beside the two models leaves no stage)
+  for more in (["/w/GDP.cif"], ["/w/ligand_GDP.pdb"]):
+    text = advice + " Do not fit GDP."
+    stages, template, asked = _plan(text, files=two + more)
+    assert_true("ligand_fitting" not in stages, (text, more, stages))
+  # (beside another PDB file the plan is as it was: the review of
+  # 2026-12-27)
+  for files, text, has_stage in (
+      (["/w/nsf-d2_noligand.pdb", "/w/older_noligand.pdb", "/w/nsf-d2.mtz",
+        "/w/atp.pdb"],
+       "Refine nsf-d2_noligand.pdb. Do not use older_noligand.pdb. Then"
+       " fit ATP and refine again.", True),
+      (["/w/nsf-d2_noligand.pdb", "/w/nsf-d2.mtz", "/w/atp.pdb",
+        "/w/GDP.cif"],
+       "Refine and validate the model. Do not fit GDP.", True),
+      (["/w/nsf-d2_noligand.pdb", "/w/nsf-d2.mtz", "/w/drug.pdb",
+        "/w/ligand_GDP.pdb"],
+       "Refine and validate the model. Do not fit GDP.", True),
+      (["/w/refine_001.pdb", "/w/drug_resistant_noligand.pdb",
+        "/w/data.mtz"],
+       "Refine and validate refine_001.pdb. Do not use"
+       " drug_resistant_noligand.pdb.", False)):
+    stages, template, asked = _plan(text, files=files)
+    assert_equal("ligand_fitting" in stages, has_stage, (text, stages))
+  # (a ligand file is one as before)
+  for ligand in ("ligand_atp.pdb", "lig_1.pdb", "atp.lig.pdb"):
+    ctx = pg._build_context(
+      user_advice="", available_files=["/w/model.pdb", "/w/data.mtz",
+                                       "/w/" + ligand])
+    assert_equal((ctx["has_search_model"], ctx["has_ligand_code"]),
+                 (True, True), ligand)
+  print("  PASSED")
+
+
 def test_the_names_read_without_the_word_ligand_are_in_a_file():
   """The names that are a ligand without the word "ligand" come from
   knowledge/ligand_names.yaml: ATP, ADP, NAD, FAD and heme.  A file

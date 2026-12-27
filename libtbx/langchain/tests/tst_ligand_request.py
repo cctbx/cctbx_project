@@ -82,9 +82,13 @@ def _directives(pair, model=False):
     de._call_llm = real
 
 
-def _request(directives):
-  """What the directives carry of the ligand request (a dict)."""
+def _request(directives, carried=True):
+  """What the directives carry of the ligand request (a dict).
+  carried=None: {} where they carry none (neither the user's words
+  nor the text given say anything of a ligand)."""
   request = ((directives or {}).get("workflow_preferences") or {}).get(FIELD)
+  if carried is None and request is None:
+    return {}
   assert_true(isinstance(request, dict), "no %s in %r" % (FIELD, directives))
   return request
 
@@ -579,6 +583,7 @@ def test_a_fit_declined_in_the_users_words_is_not_made():
   whatever the rewritten text says.  Where the fit is asked for, the
   program is offered and the plan has the stage."""
   print("Test: a_fit_declined_in_the_users_words_is_not_made")
+  rebuilds = []
   for pair in PAIRS:
     d = _directives(pair)
     offered = FIT in _offered(pair["rewrite"], d)
@@ -588,7 +593,14 @@ def test_a_fit_declined_in_the_users_words_is_not_made():
       assert_true(not stage, pair["user"])
     elif pair["decision"] == "asked":
       assert_true(offered, pair["user"])
-      assert_true(stage, pair["user"])
+      # (the plan with a rebuild stage has no ligand stage: where
+      # the rewritten text has a rebuild word, "Experiment Type:
+      # X-ray refinement / model building", the fit is offered and
+      # is in no stage, as it was)
+      rebuilt = "model_rebuilding" in _stages(pair["rewrite"], d)
+      assert_true(stage or rebuilt, pair["user"])
+      rebuilds.append(rebuilt)
+  assert_equal(sum(rebuilds), 1, rebuilds)
   print("  PASSED")
 
 
@@ -639,7 +651,7 @@ def test_the_words_alone_give_the_same():
   alone, where the directives carry nothing (an older session)."""
   print("Test: the_words_alone_give_the_same")
   for text, expected in WORDS_ALONE:
-    d = de.extract_directives_simple(text)
+    d = de.extract_directives_simple(text, raw_advice=text)
     assert_equal(_request(d).get("decision"), "asked", repr(text))
     assert_true(not _skipped(d), repr(text))
     for files in (TWO, THREE):
@@ -648,8 +660,8 @@ def test_the_words_alone_give_the_same():
                      "%r %d files, directives %s" % (
                        text, len(files), bool(directives)))
   for text in NOTHING_NAMED:
-    d = de.extract_directives_simple(text)
-    assert_equal(_request(d).get("decision"), None, repr(text))
+    d = de.extract_directives_simple(text, raw_advice=text)
+    assert_equal(_request(d, None).get("decision"), None, repr(text))
     assert_true(not _skipped(d), repr(text))
     for files in (TWO, THREE):
       for directives in (d, {}):
@@ -671,23 +683,27 @@ def test_a_declined_file_is_not_the_builders_choice():
   for text in ("Fit the ligand. Do not fit NAD.",
                "Fit the ligand. Do not fit ligand_NAD.pdb.",
                'Fit the ligand. Do not fit "/w/ligand_NAD.pdb".'):
-    d = de.extract_directives_simple(text)
+    d = de.extract_directives_simple(text, raw_advice=text)
     for directives in (d, {}):
       assert_equal(_ligand(text, directives, files=TWO), ATP, repr(text))
   # with three, the declined one is not taken and nothing else changes
-  d = de.extract_directives_simple("Fit the ligand. Do not fit NAD.")
+  d = de.extract_directives_simple(
+    "Fit the ligand. Do not fit NAD.",
+    raw_advice="Fit the ligand. Do not fit NAD.")
   got = _ligand("Fit the ligand. Do not fit NAD.", d, files=THREE)
   assert_true(got in (ATP, FAD), got)
   # the code as a word of the name: NADH.pdb is not NAD
   nadh = "/w/ligand_NADH.pdb"
   files = BASE + [ATP, nadh]
-  d = de.extract_directives_simple("Fit the ligand. Do not fit NAD.")
+  d = de.extract_directives_simple(
+    "Fit the ligand. Do not fit NAD.",
+    raw_advice="Fit the ligand. Do not fit NAD.")
   assert_equal(_ligand("Fit the ligand. Do not fit NAD.", d, files=files),
                _builders_choice(files=files))
   # by its path: the file of that name in another folder stays
   other = "/old/ligand_NAD.pdb"
   text = "Fit the ligand. Do not fit /old/ligand_NAD.pdb."
-  d = de.extract_directives_simple(text)
+  d = de.extract_directives_simple(text, raw_advice=text)
   assert_equal(_ligand(text, d, files=BASE + [other, NAD], best=None), NAD)
   # nothing is taken out of what the session holds
   before = copy.deepcopy(d)
@@ -698,18 +714,20 @@ def test_a_declined_file_is_not_the_builders_choice():
 
 def test_a_readme_is_read_as_before():
   """Where the user wrote no advice and the text is that of a README
-  file, the user's words are none: the reading is that of the text
-  the extractor is given, as it was."""
+  file, the user's words are none: nothing is carried, and the
+  reading is that of the text given, as it was."""
   print("Test: a_readme_is_read_as_before")
   readme = ("This tutorial refines a model.  Do not fit the ligand in "
             "this exercise.")
   rewrite = "3. **Primary Goal**: Fit the ATP ligand and refine."
   raw = combine_raw_advice(None, readme)
   d = de.extract_directives_simple(rewrite, raw_advice=raw)
+  assert_equal(_request(d, None), {})
+  assert_equal(d, de.extract_directives_simple(rewrite))
   assert_equal(
-    _request(d).get("decision"),
+    ic.ligand_request_of(d, rewrite).decision,
     ic.ligand_fit_in_advice(without_file_names(rewrite).lower()))
-  assert_equal(_request(d).get("decision"), "asked")
+  assert_equal(ic.ligand_fit_instruction(rewrite, d), "asked")
   # ... and the user's words decide where there are both
   raw = combine_raw_advice("Do not fit the ligand.", readme)
   d = de.extract_directives_simple(rewrite, raw_advice=raw)
@@ -769,7 +787,7 @@ def test_the_decision_and_the_ligand_cannot_disagree():
   and no command gets a ligand file that the words decline
   (declined_files: the files of ligand_files that are declined)."""
   print("Test: the_decision_and_the_ligand_cannot_disagree")
-  count = 0
+  count = all_declined = 0
   for text in _texts():
     count += 1
     r = ic.ligand_request(text, ligand_files=[ATP, NAD])
@@ -783,11 +801,203 @@ def test_the_decision_and_the_ligand_cannot_disagree():
     assert_equal(ic.ligand_request(stood_in).decision, r.decision,
                  repr(text))
     if r.decision != ic.DECLINED and count % 7 == 0:
-      d = de.extract_directives_simple(text)
+      d = de.extract_directives_simple(text, raw_advice=text)
       got = _ligand(text, d, files=TWO)
-      assert_true(got not in r.declined_files, "%r %r" % (text, got))
+      # (where every ligand file is declined and the fit is still
+      # made, none is left to take: the builder chooses)
+      if set(r.declined_files) != set([ATP, NAD]):
+        assert_true(got not in r.declined_files, "%r %r" % (text, got))
+      else:
+        all_declined += 1
+  assert_true(0 < all_declined < 20, all_declined)
   assert_true(count > 3000, count)
   print("  PASSED (%d texts)" % count)
+
+
+def _command(text, directives, files, named=None, best=None,
+             strategy=None):
+  """The command that BUILD makes for phenix.ligandfit."""
+  session_info = {"experiment_type": "xray"}
+  if best:
+    session_info["best_files"] = dict(best)
+  state = dict(
+    session_info=session_info, available_files=list(files),
+    workflow_state=dict(
+      state="xray_refined", experiment_type="xray",
+      valid_programs=[FIT, "STOP"],
+      categorized_files=_categorize_files(list(files), files_local=False)),
+    history=[], directives=copy.deepcopy(directives), cycle_number=4,
+    files_local=False, attempt_number=0, user_advice=text,
+    previous_attempts=[], bad_inject_params={},
+    intent=dict(program=FIT, files=dict(named or {}),
+                strategy=dict(strategy or {})))
+  return graph_nodes.build(state).get("command") or ""
+
+
+def test_what_is_carried_and_when():
+  """Nothing is carried where the user's own words are not known
+  (no raw advice), or where neither they nor the text given say
+  anything of a ligand: the directives are then as they were.  The
+  reading of the words is carried where only the text given says
+  something; a field that a language model wrote is replaced or
+  taken out; the validator keeps what is of the form and takes out
+  what is not; the display has one line."""
+  print("Test: what_is_carried_and_when")
+  for text in ("Refine the model.", "Run xtriage and stop.",
+               "Solve the structure by MR with resolution 2.5."):
+    d = de.extract_directives_simple(text, raw_advice=text)
+    assert_true(FIELD not in (d.get("workflow_preferences") or {}), d)
+  assert_equal(de.extract_directives_simple("Good luck with this one."), {})
+  # the words say nothing, the text given does
+  d = de.extract_directives_simple(
+    "Primary Goal: Refine the model. Do not fit the ligand.",
+    raw_advice=combine_raw_advice("Refine the model.", None))
+  assert_equal(_request(d), {
+    "decision": None, "places": [], "declined_codes": [],
+    "declined_names": []})
+  assert_true(not _skipped(d), d)
+  # ... also through extract_directives where it has no raw advice
+  # and goes by the rules (a review, 2026-12-27)
+  text = "Primary Goal: Fit ATP into the density."
+  d = de.extract_directives(text, use_rules_only=True)
+  assert_equal(_request(d, None), {})
+  assert_equal(d, de.extract_directives_simple(text))
+  d = de.extract_directives(text, use_rules_only=True, raw_advice="Fit ATP.")
+  assert_equal(_request(d).get("decision"), "asked")
+  # without the user's own words: as it was
+  for text in ("Fit ATP.", "Do not fit the ligand.",
+               "Fit the ligand. Do not fit NAD."):
+    d = de.extract_directives_simple(text)
+    assert_equal(_request(d, None), {}, text)
+    with_words = de.extract_directives_simple(text, raw_advice=text)
+    assert_equal(_request(with_words),
+                 ic.ligand_request(text).as_data(), text)
+    with_words["workflow_preferences"].pop(FIELD)
+    if not with_words["workflow_preferences"]:
+      del with_words["workflow_preferences"]
+    assert_equal(with_words, d, text)
+  # a field from a language model: replaced, or taken out
+  real = de._call_llm
+  try:
+    for text, model_wrote, expected in (
+        ("Fit ATP into the density.", {"decision": "declined"}, "asked"),
+        ("Fit ATP into the density.", "declined", "asked"),
+        ("Refine the model again.", {"decision": "declined"}, None)):
+      de._call_llm = lambda *a, **k: json.dumps(
+        {"workflow_preferences": {FIELD: model_wrote}})
+      d = de.extract_directives(
+        text, provider="openai", raw_advice=combine_raw_advice(text, None))
+      assert_equal(_request(d, None).get("decision"), expected, text)
+      assert_true(not _skipped(d), d)
+      if expected is None:
+        assert_true(FIELD not in (d.get("workflow_preferences") or {}), d)
+  finally:
+    de._call_llm = real
+  # the validator
+  good = ic.ligand_request("Fit ATP. Do not fit NAD.").as_data()
+  kept = de.validate_directives({"workflow_preferences": {FIELD: good}})
+  assert_equal(kept, {"workflow_preferences": {FIELD: good}})
+  for bad in ("asked", {"decision": "maybe"}, ["ATP"], None):
+    assert_equal(
+      de.validate_directives({"workflow_preferences": {FIELD: bad}}), {})
+  # the display
+  shown = de.format_directives_for_display(
+    {"workflow_preferences": {FIELD: good}})
+  assert_true(
+    "ligand_request: asked for; ligand named: ATP; not to be fitted: NAD "
+    "(the user's own words)" in shown, shown)
+  print("  PASSED")
+
+
+def test_directives_without_the_reading_do_not_take_it_out():
+  """merge_directives: directives that carry no reading (those made
+  from a text alone) leave the reading of the user's words as it
+  is, whichever side they are on; nothing is changed in place."""
+  print("Test: directives_without_the_reading_do_not_take_it_out")
+  words = {"workflow_preferences": {
+    FIELD: ic.ligand_request("Do not fit the ligand.").as_data(),
+    "skip_programs": [FIT]}}
+  other = {"workflow_preferences": {"skip_programs": ["phenix.autobuild"]},
+           "stop_conditions": {"after_program": "phenix.refine"}}
+  for base, over in ((words, other), (other, words)):
+    before = copy.deepcopy((base, over))
+    merged = de.merge_directives(base, over)
+    assert_equal(_request(merged).get("decision"), "declined")
+    assert_true(_skipped(merged))
+    assert_equal((base, over), before)
+  print("  PASSED")
+
+
+def test_a_declined_file_that_was_chosen_is_not_fitted():
+  """Where the files of the command already name a ligand file that
+  the user's words decline (a language model chose it), and another
+  is left, that one is fitted.  A file that is not declined stays;
+  so does a declined one where none is left.  The file to fit in
+  the place of a declined one is never one that holds restraints
+  only (ligand_cif)."""
+  print("Test: a_declined_file_that_was_chosen_is_not_fitted")
+  def ligands(command):
+    return [w[len("ligand="):] for w in command.split()
+            if w.startswith("ligand=")]
+  text = "Fit the ligand. Do not fit NAD."
+  d = de.extract_directives_simple(text, raw_advice=text)
+  for directives in (d, {}):
+    assert_equal(ligands(_command(
+      text, directives, TWO, {"ligand": NAD}, BEST)), [ATP])
+    assert_equal(ligands(_command(
+      text, directives, TWO, {"ligand": ATP}, BEST)), [ATP])
+    # none is left: as it was chosen
+    assert_equal(ligands(_command(
+      text, directives, BASE + [NAD], {"ligand": NAD})), [NAD])
+  # a residue code from the language model (the strategy) that the
+  # words decline is not taken (a review, 2026-12-27)
+  words = "Do not fit NAD. Fit ATP.pdb."
+  carried = de.extract_directives_simple(
+    "Fit NAD into the density.", raw_advice=words)
+  assert_equal(_request(carried).get("declined_codes"), ["NAD"])
+  for strategy, expected in (({"ligand": "NAD"}, [ATP]),
+                             ({"ligand": "GDP"}, ["GDP"])):
+    assert_equal(ligands(_command(
+      "Fit NAD into the density.", carried, TWO, best=BEST,
+      strategy=strategy)), expected)
+  # where the fit as a whole is declined and this step is reached
+  # all the same (an older session), a declined file is not chosen
+  # while another is left
+  assert_equal(ligands(_command("Do not fit NAD.", {}, TWO, best=BEST)),
+               [ATP])
+  # restraints are not taken in the place of a declined ligand:
+  # with a ligand file left that one, with none the builder chooses
+  cif = "/w/ATP_restraints.cif"
+  files = BASE + [ATP, NAD, cif]
+  assert_equal(ligands(_command(text, d, files, best=BEST)), [ATP])
+  assert_equal(ligands(_command(text, d, files)),
+               ligands(_command("Refine the model.", {}, files)))
+  print("  PASSED")
+
+
+def test_the_last_resort_reads_the_same():
+  """Where the builder gives no ligand (the session has no ligand
+  file): the residue code that the words ask for is added to the
+  command, and a code that is declined is not ("Do not fit ADP."
+  gave ligand=ADP until 2026-12-27)."""
+  print("Test: the_last_resort_reads_the_same")
+  for text, expected in (
+      ("Fit ATP into the density.", "ligand=ATP"),
+      ("The ligand is NAD.", "ligand=NAD"),
+      ("Do not fit ADP. Fit ATP.", "ligand=ATP")):
+    for directives in (
+        de.extract_directives_simple(text, raw_advice=text),
+        de.extract_directives_simple(text), {}):
+      command = _command(text, directives, BASE)
+      assert_true(expected in command.split(), "%r %r" % (text, command))
+  for text in ("Do not fit ADP.", "Do not dock the ligand ADP.",
+               "Refine the model."):
+    for directives in (
+        de.extract_directives_simple(text, raw_advice=text),
+        de.extract_directives_simple(text), {}):
+      command = _command(text, directives, BASE)
+      assert_true("ligand=" not in command, "%r %r" % (text, command))
+  print("  PASSED")
 
 
 def test_a_reading_that_fails_is_logged():

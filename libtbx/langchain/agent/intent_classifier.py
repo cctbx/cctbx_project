@@ -1391,6 +1391,45 @@ def ligand_request_from_data(data, ligand_files=None, preferred=None):
         return None
 
 
+# The field of workflow_preferences in the directives in which the
+# directive extractor carries what it read in the user's own words
+# (LigandRequest.as_data)
+LIGAND_REQUEST = "ligand_request"
+
+
+def says_something(request):
+    """True if a LigandRequest has a decision, a ligand that is
+    named or one that is declined."""
+    return bool(request.decision or request.places
+                or request.declined_codes or request.declined_names)
+
+
+def carried_ligand_request(directives, ligand_files=None, preferred=None):
+    """The LigandRequest that the directives carry (what the
+    directive extractor read in the user's own words, in
+    workflow_preferences), with the ligand files of a session.
+    None where they carry none, or one that is not of the form (no
+    words of the user's own were known, an older session,
+    directives made by hand): the text is then to be read."""
+    preferences = (directives.get("workflow_preferences")
+                   if isinstance(directives, dict) else None)
+    if not isinstance(preferences, dict):
+        return None
+    return ligand_request_from_data(
+        preferences.get(LIGAND_REQUEST), ligand_files, preferred)
+
+
+def ligand_request_of(directives, advice, ligand_files=None, preferred=None):
+    """What is said of fitting a ligand, for a reader that has the
+    directives and a text: the reading that the directives carry
+    (carried_ligand_request: that of the user's own words), else
+    the reading of the text (ligand_request).  Never raises."""
+    carried = carried_ligand_request(directives, ligand_files, preferred)
+    if carried is not None:
+        return carried
+    return ligand_request(advice, ligand_files, preferred)
+
+
 def _words_of_the_name(path):
     """The words of the name of a file, in lower case: its name
     without folders and without what stands after its last dot,
@@ -1534,7 +1573,9 @@ def ligand_fit_in_advice(advice):
 def ligand_fit_instruction(advice, directives=None):
     """What is said of fitting a ligand, in the directives and in
     the text: DECLINED if phenix.ligandfit is on the skip list of
-    the directives, whatever the text says; else what the text says
+    the directives, whatever the text says; else the decision that
+    the directives carry (carried_ligand_request: the reading of the
+    user's own words); else what the text says
     (ligand_fit_in_advice: ASKED, DECLINED or None).
 
     The program is on the skip list where the workflow engine takes
@@ -1549,6 +1590,9 @@ def ligand_fit_instruction(advice, directives=None):
     if (isinstance(skipped, _HOLDS_NAMES) and skipped
             and LIGAND_FIT in skipped):
         return DECLINED
+    carried = carried_ligand_request(directives)
+    if carried is not None:
+        return carried.decision
     return ligand_fit_in_advice(advice)
 
 # ================================================================

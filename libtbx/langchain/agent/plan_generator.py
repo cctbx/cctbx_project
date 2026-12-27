@@ -55,10 +55,10 @@ except ImportError:
 
 try:
   from libtbx.langchain.agent.intent_classifier import (
-    rejected_at, ligand_fit_instruction, ligand_request, ASKED, DECLINED)
+    rejected_at, ligand_fit_instruction, ligand_request_of, ASKED, DECLINED)
 except ImportError:
   from agent.intent_classifier import (
-    rejected_at, ligand_fit_instruction, ligand_request, ASKED, DECLINED)
+    rejected_at, ligand_fit_instruction, ligand_request_of, ASKED, DECLINED)
 
 try:
   from libtbx.langchain.agent.raw_advice_scanner import (
@@ -224,6 +224,18 @@ def _build_context(data_characteristics=None,
   # always mean a ligand coordinate file, never a protein
   # model.  Safe to skip has_search_model.
   _ligand_pdb_certain = ("ligand", "lig_", "lig.")
+  # ... but a name that says the ligand is not in the file is
+  # the name of a model: nsf-d2_noligand.pdb, 1J4R_no_ligand.pdb
+  # (the models of the tutorials; the same names as in
+  # workflow_state._categorize_files).  Such a file is a model
+  # (has_search_model).  Beside another PDB file it also counts
+  # as a ligand's name in all that follows, as it always did:
+  # the pair nsf-d2_noligand.pdb and atp.pdb keeps its ligand
+  # stage.  Alone it shows no ligand.
+  _no_ligand_in_pdb = (
+    "no_ligand", "noligand", "sans_ligand", "without_ligand",
+    "apo_ligand")
+  _no_ligand_models = []
   #
   # Tier 2 (ambiguous): These MIGHT indicate a ligand
   # file but also appear in protein model names (e.g.
@@ -249,7 +261,10 @@ def _build_context(data_characteristics=None,
       # safe to use here — broader hints like "drug" or
       # "inhibitor" can appear in protein model filenames
       # (drug_resistant_mutant.pdb, inhibitor_complex.pdb).
-      if any(h in bn for h in _ligand_pdb_certain):
+      if any(h in bn for h in _no_ligand_in_pdb):
+        ctx["has_search_model"] = True
+        _no_ligand_models.append(f)
+      elif any(h in bn for h in _ligand_pdb_certain):
         ctx["has_ligand_code"] = True
         _ligand_files.append(f)
         # Don't set has_search_model for ligand PDBs
@@ -286,6 +301,9 @@ def _build_context(data_characteristics=None,
       ctx["has_ligand_code"] = True
     else:
       ctx["has_search_model"] = True
+  if _no_ligand_models and len(_pdb_paths) >= 2:
+    ctx["has_ligand_code"] = True
+    _ligand_files.extend(_no_ligand_models)
   # (the files as they are named: GDP.cif and gdp.cif are two)
   _ligand_files.extend(
     f for f in files
@@ -312,6 +330,8 @@ def _build_context(data_characteristics=None,
   # catching model.pdb + drug.pdb as model + ligand).
   _has_ligand_pdb = any(
     any(h in pbn for h in _ligand_pdb_certain)
+    and (len(_pdb_paths) >= 2
+         or not any(h in pbn for h in _no_ligand_in_pdb))
     for pbn in pdb_files
   )
   if not _has_ligand_pdb and len(pdb_files) >= 2:
@@ -363,8 +383,9 @@ def _build_context(data_characteristics=None,
   # are present but not named with .cif extension
   # (1J4R-ligand tutorial).
   # What is said of fitting a ligand: asked for, declined
-  # (in the advice, or by phenix.ligandfit on the skip
-  # list) or nothing.  The one reading, also behind the
+  # (by phenix.ligandfit on the skip list, in the user's
+  # own words as the directives carry them, else in the
+  # advice) or nothing.  The one reading, also behind the
   # skip list that the directive extractor writes.
   _fit = ligand_fit_instruction(advice, d)
   if not ctx["has_ligand_code"]:
@@ -410,7 +431,9 @@ def _build_context(data_characteristics=None,
     # refused ("Do not fit GDP. Add HEM.", "Use HEM instead.").
     # (PDB files are counted by their full names: model.pdb in
     # two folders is two files.)
-    _declined = ligand_request(user_advice or "", _ligand_files)
+    # (the reading that the directives carry, of the user's own
+    # words; else that of the advice)
+    _declined = ligand_request_of(d, user_advice or "", _ligand_files)
     if (set(_declined.declined_files) == set(_ligand_files)
         and not _declined.places and _declined.ligand is None
         and not _PUTS_IN_UNREFUSED.search(advice)):
