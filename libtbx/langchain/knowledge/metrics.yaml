@@ -267,7 +267,10 @@ bonds_rmsd:
 
   extraction:
     patterns:
-      - '[Bb]onds?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      # "bonds RMSD" is required: "Unresolved non-hydrogen bonds: 25"
+      # is a count, and "Bond RMSD: 0.0200" in a phenix.refine log is a
+      # target of the weight search.
+      - '[Bb]onds\s*RMSD\s*[=:]\s*([0-9.]+)'
 
 
 angles_rmsd:
@@ -284,7 +287,8 @@ angles_rmsd:
 
   extraction:
     patterns:
-      - '[Aa]ngles?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      # "angles RMSD" is required (see bonds_rmsd).
+      - '[Aa]ngles\s*RMSD\s*[=:]\s*([0-9.]+)'
 
 
 molprobity_score:
