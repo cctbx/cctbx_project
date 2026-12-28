@@ -269,6 +269,29 @@ def _done_programs_from_session(session_data):
   return done
 
 
+def _unrun_and_must_run(stage, session_data, structure_model):
+  """True for a stage that one program of a later stage must not make
+  the plan leave (the hold of record_stage_cycle): it has not run a
+  cycle, its lead program (programs[0], e.g. phenix.autobuild or
+  phenix.ligandfit) has not completed in this session, its success
+  criteria are not met, and it has not been held before.
+
+  A variant of the lead (phenix.autobuild_denmod) counts as the lead.
+  _program_matches_phase is not used for that: it returns True for an
+  empty list, which would report the lead as run when nothing has
+  succeeded yet.
+  """
+  lead = stage.programs[0] if stage.programs else None
+  done = _done_programs_from_session(session_data)
+  lead_ran = bool(lead) and any(
+    (dp == lead or dp.startswith(lead + "_")) for dp in done)
+  return (stage.cycles_used == 0
+          and lead is not None
+          and not lead_ran
+          and not _criteria_met(stage, structure_model)
+          and stage.reactive_deviations < 1)
+
+
 # ── Success-criteria checker (v119.H15 Item 1) ──────
 
 def _criteria_met(stage, structure_model):
@@ -729,39 +752,10 @@ class StructurePlan(object):
               # count one reactive_deviation.  The next cycle returns here so the
               # lead program runs.  Capped at 1 so the agent can't loop on the
               # detour; on a 2nd deviation the normal catch-up below proceeds.
-              _lead = curr.programs[0] if curr.programs else None
-              _done = _done_programs_from_session(session_data)
-              # Has the lead program already run?  NB: do NOT use
-              # _program_matches_phase(lead, _done) here — that helper returns
-              # True for an EMPTY list ("no filter"), which would falsely report
-              # the lead as run when history has no successes (exactly the case
-              # the hold must catch).  Check membership directly, counting a
-              # variant (autobuild_denmod) of the lead (autobuild) as the lead.
-              _lead_ran = bool(_lead) and any(
-                (dp == _lead or dp.startswith(_lead + "_"))
-                for dp in _done)
-              _crit_met = _criteria_met(curr, structure_model)
-              if (curr.cycles_used == 0
-                  and _lead is not None
-                  and not _lead_ran
-                  and not _crit_met
-                  and curr.reactive_deviations < 1):
-                curr.reactive_deviations += 1
-                logger.info(
-                  "PLAN_GUARD: Holding %s stage while side-cycle (%s) "
-                  "executes (reactive_deviations: %d/1)"
-                  % (curr.id, program_name,
-                     curr.reactive_deviations))
-                # Observability: record the HELD deviation (curr -> curr, the
-                # stage we deliberately stayed on) so session JSON shows the
-                # detour without implying we abandoned the stage.
-                self.record_plan_deviation(
-                  session_data,
-                  from_stage_id=curr.id,
-                  to_stage_id=curr.id,
-                  program_name=program_name,
-                  cycle_number=cycle_number,
-                )
+              if _unrun_and_must_run(
+                  curr, session_data, structure_model):
+                self._hold_stage(curr, curr, program_name,
+                                 session_data, cycle_number)
                 return
               logger.info(
                 "Plan deviation: program %s matches "
@@ -770,6 +764,53 @@ class StructurePlan(object):
                 "criteria check"
                 % (program_name, s.id, i,
                    curr.id, curr_idx))
+              # Walk forward with strict semantics.  Each
+              # intermediate stage's criteria are checked;
+              # stages that don't meet criteria → FAILED,
+              # not COMPLETE.  The first stage we advance
+              # INTO (the new active one) gets entered_via
+              # tagged so the gate evaluator and resume
+              # logic can see this was a deviation.
+              #
+              # One case stops the walk at its first step.
+              # The gate sees a stage's success one decision
+              # late (the structure model it reads holds
+              # results up to the cycle before), so the
+              # stage the plan is leaving may have met its
+              # goal already: the plan should then have
+              # been in the NEXT stage when this program
+              # was chosen, and that stage is held by the
+              # rule above if it is un-run and must-run.
+              # Without this, "refine, then fit the ligand"
+              # loses its ligand stages to one validation
+              # run after a refinement that met its goal.
+              reached_its_goal = (
+                bool(curr.success_criteria)
+                and _criteria_met(curr, structure_model))
+              first_advance = True
+              held = None
+              while (self.current_stage_index < i
+                     and self.advance(
+                       force=False,
+                       structure_model=structure_model,
+                       via=("deviation"
+                            if first_advance else None),
+                     )):
+                entered = self.current_stage()
+                if (first_advance
+                    and reached_its_goal
+                    and self.current_stage_index < i
+                    and entered is not None
+                    and _unrun_and_must_run(
+                      entered, session_data,
+                      structure_model)):
+                  held = entered
+                  break
+                first_advance = False
+              if held is not None:
+                self._hold_stage(curr, held, program_name,
+                                 session_data, cycle_number)
+                return
               # v119.H15 Item 1: structured deviation
               # event for session JSON
               self.record_plan_deviation(
@@ -779,22 +820,6 @@ class StructurePlan(object):
                 program_name=program_name,
                 cycle_number=cycle_number,
               )
-              # Walk forward with strict semantics.  Each
-              # intermediate stage's criteria are checked;
-              # stages that don't meet criteria → FAILED,
-              # not COMPLETE.  The first stage we advance
-              # INTO (the new active one) gets entered_via
-              # tagged so the gate evaluator and resume
-              # logic can see this was a deviation.
-              first_advance = True
-              while (self.current_stage_index < i
-                     and self.advance(
-                       force=False,
-                       structure_model=structure_model,
-                       via=("deviation"
-                            if first_advance else None),
-                     )):
-                first_advance = False
               # Count for the new current stage if it
               # matches the program (defensive against
               # overshoot e.g. if target was SKIPPED).
@@ -818,6 +843,30 @@ class StructurePlan(object):
           curr.cycles_used += 1
       else:
         curr.cycles_used += 1
+
+  def _hold_stage(self, left, held, program_name,
+                  session_data, cycle_number):
+    """Hold an un-run, must-run stage while a program of a later
+    stage runs as a side cycle: the stage stays (or becomes) the
+    active one, no cycle is counted for it, and it is not held a
+    second time.  `left` is the stage the plan was in; it is `held`
+    itself when the plan stays where it is."""
+    held.reactive_deviations += 1
+    logger.info(
+      "PLAN_GUARD: Holding %s stage while side-cycle (%s) "
+      "executes (reactive_deviations: %d/1)"
+      % (held.id, program_name,
+         held.reactive_deviations))
+    # Observability: record the HELD deviation (to the stage the
+    # plan is kept in) so session JSON shows the detour without
+    # implying that the stage was abandoned.
+    self.record_plan_deviation(
+      session_data,
+      from_stage_id=left.id,
+      to_stage_id=held.id,
+      program_name=program_name,
+      cycle_number=cycle_number,
+    )
 
   def mark_phase_complete(self, cycle_number,
                           metrics=None):

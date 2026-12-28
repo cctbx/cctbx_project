@@ -55,6 +55,7 @@ from knowledge.plan_schema import (
     StageDef, StructurePlan,
     STAGE_ACTIVE, STAGE_COMPLETE,
     STAGE_FAILED, STAGE_SKIPPED,
+    _criteria_met,
 )
 
 
@@ -282,6 +283,10 @@ def test_multistage_catchup_mixed_criteria():
       - advance stage_2 (criteria not met → FAILED)
       - land on stage_3 ACTIVE.
 
+    stage_2 has run a cycle here.  A stage_2 that has never
+    run is held once instead (tst_reactive_deviation_hold,
+    and the second half of this test).
+
     We use distinct metric names to give each stage its own
     pass/fail story."""
     stages = [
@@ -306,6 +311,7 @@ def test_multistage_catchup_mixed_criteria():
     ]
     plan = StructurePlan(goal="multistage", stages=stages)
     plan.stages[0].status = STAGE_ACTIVE
+    plan.stages[1].cycles_used = 1  # ran before (after a retreat, say)
     sm = FakeStructureModel({"r_free": 0.30})  # meets s1, fails s2
     session_data = {}
 
@@ -336,6 +342,34 @@ def test_multistage_catchup_mixed_criteria():
     assert len(deviations) == 1, (
         "Expected 1 deviation event for the catch-up, got %d"
         % len(deviations))
+
+    # The same chain with an s2 that has never run: the walk
+    # stops there once and holds it; a second program of the
+    # later stage gives it up as above.
+    for stage in stages:
+        stage.status = "pending"
+        stage.cycles_used = 0
+        stage.entered_via = None
+        stage.failure_reason = None
+    plan = StructurePlan(goal="multistage", stages=stages)
+    plan.stages[0].status = STAGE_ACTIVE
+    session_data = {}
+    plan.record_stage_cycle(
+        "prog3", structure_model=sm,
+        session_data=session_data, cycle_number=10)
+    assert plan.stages[0].status == STAGE_COMPLETE
+    assert plan.stages[1].status == STAGE_ACTIVE, (
+        "an s2 that never ran is held, got %r"
+        % plan.stages[1].status)
+    assert plan.stages[1].cycles_used == 0
+    assert plan.stages[2].status == "pending"
+    plan.record_stage_cycle(
+        "prog3", structure_model=sm,
+        session_data=session_data, cycle_number=11)
+    assert plan.stages[1].status == STAGE_FAILED
+    assert plan.stages[1].failure_reason == "abandoned_by_deviation"
+    assert plan.stages[2].status == STAGE_ACTIVE
+    assert len(session_data["plan_deviations"]) == 2
     print("  PASS: test_multistage_catchup_mixed_criteria")
 
 
@@ -542,23 +576,23 @@ def test_unrun_stage_held_not_failed_on_first_deviation():
     )
 
     # The un-run stage is HELD active, not FAILED, on the first deviation.
-    # If the hold cannot evaluate criteria (gate_evaluator unavailable →
-    # _criteria_met degrades to True → no hold), the stage advances to FAILED
-    # instead; accept that degradation rather than report a false failure.
-    held = plan.stages[0].status == STAGE_ACTIVE
-    degraded = plan.stages[0].status == STAGE_FAILED
-    assert held or degraded, (
-        "un-run stage should be HELD active (or FAILED if criteria eval "
-        "degraded), got %r" % plan.stages[0].status)
-    if held:
-        assert plan.stages[0].reactive_deviations == 1, (
-            "a held deviation must increment reactive_deviations")
-        assert plan.stages[0].cycles_used == 0, (
-            "holding must not count a cycle for the un-run stage")
-        print("  PASS: test_unrun_stage_held_not_failed_on_first_deviation")
-    else:
-        print("  PASS (degraded): "
+    # The hold needs _criteria_met to evaluate a goal: where the gate
+    # evaluator cannot be loaded every goal counts as met, nothing is held
+    # and the walk marks the stage COMPLETE.  Whether goals can be evaluated
+    # is asked of _criteria_met itself, so that a broken hold fails this test.
+    if _criteria_met(stages[0], sm):
+        assert plan.stages[0].status == STAGE_COMPLETE, plan.stages[0].status
+        print("  PASS (goals cannot be evaluated here): "
               "test_unrun_stage_held_not_failed_on_first_deviation")
+        return
+    assert plan.stages[0].status == STAGE_ACTIVE, (
+        "un-run stage should be HELD active, got %r"
+        % plan.stages[0].status)
+    assert plan.stages[0].reactive_deviations == 1, (
+        "a held deviation must increment reactive_deviations")
+    assert plan.stages[0].cycles_used == 0, (
+        "holding must not count a cycle for the un-run stage")
+    print("  PASS: test_unrun_stage_held_not_failed_on_first_deviation")
 
 
 # =====================================================================

@@ -125,7 +125,8 @@ KNOWN_AGENT_MODULES = {
     "command_postprocessor", "contract", "event_log", "file_utils",
     "graph_nodes", "metrics_analyzer", "mtz_inspector", "nl_to_phil",
     "pattern_manager", "perceive_checks", "placement_checker", "planner",
-    "program_registry", "rate_limit_handler", "rules_selector", "session",
+    "program_registry", "rate_limit_handler", "raw_advice_scanner",
+    "rules_selector", "session",
     "template_builder", "workflow_engine", "workflow_state",
 }
 
