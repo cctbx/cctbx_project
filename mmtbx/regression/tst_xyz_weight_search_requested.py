@@ -20,6 +20,9 @@ def run():
   f = weights.xyz_weight_search_requested
   limit = weights.weight_search_d_min_limit
   assert limit == 1.2
+  # the default
+  assert iotbx.phil.parse(
+    weights.core_params_str).extract().optimize_xyz_weight is Auto
   # Auto: by resolution
   for d_min, expected in [(0.6, True), (1.0, True), (limit, True),
                           (limit + 0.01, False), (2.0, False), (4.0, False)]:
