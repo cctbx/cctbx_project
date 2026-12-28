@@ -1471,6 +1471,44 @@ def test_phenix_program_name_under_the_package_name():
                         "READ task phenix.xtriage"],
                  done.stderr[-600:])
 
+def test_a_name_inside_a_longer_name_is_not_that_program():
+    """ "Real space refine" names phenix.real_space_refine: the
+    "refine" in it is no mention of phenix.refine."""
+    for text, program in (
+            ("real space refinement", "phenix.real_space_refine"),
+            ("Stop after real space refine.",
+             "phenix.real_space_refine"),
+            ("Real-space refine the model.",
+             "phenix.real_space_refine"),
+            ("Refine the model.", "phenix.refine"),
+            ("refinement", "phenix.refine"),
+            ("Do a real space refine and then a refinement",
+             "phenix.refine"),
+            ("auto build the model", "phenix.autobuild"),
+            ("sharpen the map", "phenix.map_sharpening"),
+            ):
+        r = classify_intent(text)
+        assert_equal((r["intent"], r["task_program"]),
+                     ("task", program), text)
+    # left out, it is not the task, and phenix.refine is not either
+    r = classify_intent("Skip real space refine.")
+    assert_true(r["intent"] != "task", r)
+    assert_equal(r.get("rejected_task"), "phenix.real_space_refine")
+
+
+def test_a_denied_stop_names_no_task():
+    """ "Do not stop after xtriage" does not make xtriage the one
+    thing to do."""
+    for text in ("Do not stop after xtriage.",
+                 "Don't stop after refinement.",
+                 "Never stop after the first refinement."):
+        r = classify_intent(text)
+        assert_true(r["intent"] != "task", text)
+        assert_true(not r.get("task_program"), text)
+    r = classify_intent("Stop after xtriage.")
+    assert_equal((r["intent"], r["task_program"]),
+                 ("task", "phenix.xtriage"))
+
 
 def run_all_tests():
     run_tests_with_fail_fast()

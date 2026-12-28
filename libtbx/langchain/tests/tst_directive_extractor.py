@@ -1356,6 +1356,260 @@ def test_unit_cell_in_valid_settings():
     assert_equal(VALID_SETTINGS["unit_cell"], str)
     assert_equal(VALID_SETTINGS["space_group"], str)
 
+def _skips_and_stop(advice):
+    """The skip list and the stop conditions the rules read."""
+    result = extract_directives_simple(advice, raw_advice=advice)
+    return (
+        result.get("workflow_preferences", {}).get("skip_programs", []),
+        result.get("stop_conditions", {}))
+
+
+def test_a_skip_is_read_for_each_way_of_writing_the_name():
+    """A program the text leaves out is put on the skip list in
+    whichever way its name is written: with a blank or a hyphen
+    between its words, or none."""
+    for advice, program in (
+            ("Skip autobuild.", "phenix.autobuild"),
+            ("Do not run auto build.", "phenix.autobuild"),
+            ("Skip auto-build.", "phenix.autobuild"),
+            ("Skip the auto build.", "phenix.autobuild"),
+            ("No ligand-fit.", "phenix.ligandfit"),
+            ("Skip real-space refine.", "phenix.real_space_refine"),
+            ("Don\u2019t run autobuild.", "phenix.autobuild"),
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_equal(skips, [program], advice)
+        assert_true("after_program" not in stop, advice)
+    # a skip that is denied leaves nothing out, and a program the
+    # table does not have is read as before
+    for advice in (
+            "Skip autosol.",
+            "Do not skip auto build.",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_equal(skips, [], advice)
+
+
+def test_a_denied_skip_of_the_validation_skips_nothing():
+    """ "Never skip validation" does not ask to leave the validation
+    out; "skip validation" does."""
+    for advice in (
+            "Never skip validation.",
+            "Do not skip validation.",
+            "Don't skip validation.",
+            "We cannot skip validation.",
+            "There is no need to skip validation.",
+            "Do not skip the validation.",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(not stop.get("skip_validation"), advice)
+        assert_equal(skips, [], advice)
+    for advice in (
+            "Skip validation.",
+            "Refine the model, no validation.",
+            "Don't validate.",
+            "Do one refinement, skip validation",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(stop.get("skip_validation") is True, advice)
+
+
+def test_a_denied_stop_sets_no_stop():
+    """ "Do not stop after xtriage" asks the agent to go on: no
+    stop is set, and no limit of one refinement."""
+    for advice in (
+            "Do not stop after xtriage.",
+            "Don't stop after refinement.",
+            "Never stop after the first refinement.",
+            "Do not stop after the first refinement, go on.",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        for key in ("after_program", "stop_after_requested",
+                    "max_refine_cycles"):
+            assert_true(key not in stop, "%s: %s" % (advice, key))
+    for advice, program in (
+            ("Stop after xtriage.", "phenix.xtriage"),
+            ("Stop after refinement.", "phenix.refine"),
+            ("Please stop after the first refinement.",
+             "phenix.refine"),
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_equal(stop.get("after_program"), program, advice)
+        assert_true(stop.get("stop_after_requested") is True, advice)
+    skips, stop = _skips_and_stop(
+        "Please stop after the first refinement.")
+    assert_equal(stop.get("max_refine_cycles"), 1)
+    # a denial of another stop does not undo this one
+    skips, stop = _skips_and_stop(
+        "Do not stop early; stop after refinement.")
+    assert_equal(stop, {"after_program": "phenix.refine",
+                        "stop_after_requested": True,
+                        "skip_validation": True})
+
+
+def _settings_after_model(advice, space_group, raw_advice=None,
+                          scope="default", lines=None):
+    """program_settings of extract_directives for the advice when the
+    language model's answer gives this space group (None: an empty
+    answer; no model is called)."""
+    import json
+    import agent.directive_extractor as extractor
+    reply = {} if space_group is None else {
+        "program_settings": {scope: {"space_group": space_group}}}
+    real_call = extractor._call_llm
+    extractor._call_llm = (
+        lambda prompt, provider, model, log: json.dumps(reply))
+    try:
+        directives = extractor.extract_directives(
+            advice, raw_advice=raw_advice,
+            log_func=(lines.append if lines is not None
+                      else lambda line: None))
+    finally:
+        extractor._call_llm = real_call
+    return (directives or {}).get("program_settings") or {}
+
+
+def test_a_space_group_the_text_does_not_hold_is_dropped():
+    """A space group in the language model's answer is kept only if
+    the text names that group (in any spelling).  One the text does
+    not hold is dropped and a line is logged; what the text gives
+    after the words "space group" is then read as it is with no
+    answer."""
+    for advice, reply, expected in (
+            ("refine the model against the data", "P21", None),
+            ("refine model.pdb against data_P21.mtz", "P21", None),
+            ("space group p212121, refine the model", "P21", "p212121"),
+            ("refine in space group R3:R", "R3", "R3:R"),
+            # the text holds it: kept as the answer has it
+            ("use space group P 21 21 21 for refinement", "P212121",
+             "P212121"),
+            ("space group P2(1)2(1)2(1), refine the model", "P212121",
+             "P212121"),
+            ("refine in space group P21", "P 1 21 1", "P 1 21 1"),
+            ("the crystal is P21, refine the model", "P21", "P21"),
+            ("The space group is P41212 or P43212", "P41212", "P41212"),
+            ("refine in space group P21", "P21", "P21"),
+            ("space group Pnma, refine the model", "Pnma", "Pnma"),
+            ("the crystals are Pnma, refine the model", "P n m a",
+             "P n m a"),
+            ("space group 19, refine the model", "P212121", "P212121"),
+            ("space group number 19, refine", "P 21 21 21",
+             "P 21 21 21"),
+            ("space group P-1, refine the model", "P -1", "P -1"),
+            ("space group I4/mmm, refine the model", "I 4/m m m",
+             "I 4/m m m"),
+            # a blank before the setting, a number that ends its
+            # sentence, a symbol with an e glide
+            ("Refine in space group R 3 :R.", "R3:R", "R3:R"),
+            ("Refine in space group P 4/n :1.", "P4/n:1", "P4/n:1"),
+            ("Refine in the space group 19.", "P212121", "P212121"),
+            ("The crystal is Cmce; refine the model.", "Cmce", "Cmce"),
+            ):
+        lines = []
+        settings = _settings_after_model(advice, reply, lines=lines)
+        got = settings.get("default", {}).get("space_group")
+        assert_equal(got, expected, advice)
+        said = [line for line in lines
+                if "space_group" in line and "dropped" in line]
+        assert_equal(bool(said), got != reply, advice)
+    # in the settings of one program
+    settings = _settings_after_model(
+        "refine the model against the data", "P21",
+        scope="phenix.refine")
+    assert_true("space_group" not in settings.get("phenix.refine", {}),
+                settings)
+    settings = _settings_after_model(
+        "refine in space group P21", "P21", scope="phenix.refine")
+    assert_equal(settings["phenix.refine"]["space_group"], "P21")
+    # a long run of blanks after the words is read in a short time
+    import time
+    started = time.time()
+    settings = _settings_after_model(
+        "space group" + " " * 19989, "P1")
+    assert_true(time.time() - started < 5.0, time.time() - started)
+
+
+def test_a_space_group_the_text_rejects_is_dropped():
+    """A space group the text names only to reject it ("do not use
+    space group P21", "P21 is wrong", "not P21", "instead of P21")
+    is not set, whether the language model's answer gave it or the
+    text reader did."""
+    for advice, reply, expected in (
+            ("do not use space group P21", "P21", ""),
+            ("do not use space group P21", None, ""),
+            ("Do not use space group P21.", "P 1 21 1", ""),
+            ("the space group is not P21", "P21", ""),
+            ("space group P21 is wrong, use C2", "P21", ""),
+            ("space group P21 is wrong, use C2", None, ""),
+            ("space group P21 is wrong, use C2", "C2", "C2"),
+            ("space group P21, not C2", "C2", "P21"),
+            ("space group P21, not C2", "P21", "P21"),
+            # (the text reader's value, words and all, as it is with
+            # no answer: the command builder cuts it to C2)
+            ("use space group C2 instead of P21", "P21",
+             "C2 instead of P21"),
+            ("use space group C2 instead of P21", "C2", "C2"),
+            # named once to reject it and once to ask for it
+            ("not P21 at first; in the end use space group P21",
+             "P21", "P21"),
+            ):
+        settings = _settings_after_model(advice, reply)
+        got = settings.get("default", {}).get("space_group")
+        assert_equal(got or "", expected, "%s / %s" % (advice, reply))
+    # the line before the symbol's line rejects something else
+    settings = _settings_after_model(
+        "Twinning: no\nSpace group: P21\nRefine the model.", "P21")
+    assert_equal(settings.get("default", {}).get("space_group"), "P21")
+    # the rules alone read it in the same way
+    for advice, expected in (
+            ("do not use space group P21", None),
+            ("Do not use space group P21. Refine the model.", None),
+            ("refine in space group P21", "P21"),
+            ("space group P21, not C2", "P21")):
+        result = extract_directives_simple(advice)
+        got = result.get("program_settings", {}).get(
+            "default", {}).get("space_group")
+        assert_equal(got, expected, advice)
+    # no "space group" words in the text: nothing a client's own
+    # reading could put back, and no empty value is sent
+    settings = _settings_after_model("P21 is wrong, use C2", "P21")
+    assert_true("space_group" not in settings.get("default", {}),
+                settings)
+
+
+def test_an_empty_space_group_is_sent_for_one_the_text_rejects():
+    """Where a space group is dropped and the text has one after the
+    words "space group", the answer carries an empty space_group: a
+    client fills in only the settings that are missing, from its own
+    reading of the text, and would put the dropped one back."""
+    settings = _settings_after_model("do not use space group P21", "P21")
+    assert_true("space_group" in settings.get("default", {}), settings)
+    assert_equal(settings["default"]["space_group"], "")
+    # nothing dropped: no empty value
+    for advice, reply in (
+            ("refine the model against the data", None),
+            ("refine the model against the data", "P21"),
+            ("Space group: None", None)):
+        settings = _settings_after_model(advice, reply)
+        assert_true("space_group" not in settings.get("default", {}),
+                    "%s: %s" % (advice, settings))
+
+
+def test_the_users_own_text_decides_on_a_space_group():
+    """With the user's own text beside the rewritten advice, the
+    user's text decides where it names the group; where it does not
+    name it, the rewritten advice does."""
+    rewritten = "Primary Goal: refine the model.\nSpace group: P21\n"
+    for raw, expected in (
+            ("refine; space group P21 is wrong", ""),
+            ("refine in space group P21", "P21"),
+            ("refine the model", "P21"),
+            ):
+        settings = _settings_after_model(
+            rewritten, "P21", raw_advice=raw)
+        got = settings.get("default", {}).get("space_group")
+        assert_equal(got or "", expected, raw)
+
 
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
