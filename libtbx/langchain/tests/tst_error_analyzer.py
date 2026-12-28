@@ -2479,6 +2479,34 @@ def test_choices_of_a_file_that_can_be_read():
     print("  PASSED")
 
 
+def test_workflow_state_lists_arrays_with_the_one_reader():
+    """workflow_state lists the arrays of a file with
+    mtz_inspector.observation_arrays: one reader of the file."""
+    from agent import workflow_state
+    try:
+        from libtbx.langchain.agent import mtz_inspector
+        mtz_inspector.observation_arrays
+    except (ImportError, AttributeError):
+        from agent import mtz_inspector
+    asked = []
+
+    def arrays(path):
+        asked.append(path)
+        return [("IMEAN,SIGIMEAN", False, True, 2.0),
+                ("I(+),SIGI(+),I(-),SIGI(-)", True, False, 2.5)]
+    saved = mtz_inspector.observation_arrays
+    mtz_inspector.observation_arrays = arrays
+    try:
+        assert_equal(workflow_state._read_mtz_array_labels("/data/x.mtz"), [
+            ("IMEAN,SIGIMEAN", False),
+            ("I(+),SIGI(+),I(-),SIGI(-)", True)])
+    finally:
+        mtz_inspector.observation_arrays = saved
+    assert_equal(asked, ["/data/x.mtz"])
+    # (a file that cannot be read has no arrays)
+    assert_equal(workflow_state._read_mtz_array_labels("/no/such.mtz"), [])
+
+
 def test_first_label_selects_one_array_in_iotbx():
     """The label of a recovery is the first column name of the array.
     With real files and the real messages: it selects that array alone,

@@ -144,8 +144,8 @@ def observation_arrays(mtz_path):
     -----
     The label strings are those of iotbx's messages (with ",merged"
     where iotbx writes it), which inspect_mtz does not give.
-    workflow_state._read_mtz_array_labels lists the same arrays with
-    the first two items only.
+    workflow_state._read_mtz_array_labels takes the first two items
+    of each array from here.
 
     Whether phenix.xtriage accepts an array is asked of its own check
     of the input (too incomplete, too few acentric reflections, one
