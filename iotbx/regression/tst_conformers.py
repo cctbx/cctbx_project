@@ -2059,17 +2059,17 @@ def test_single_conformer_atoms():
   assert joined == ["SER A 1", "ACT A 3"], joined
 
 def test_single_conformer_residue_names():
-  """Residue groups of one residue that come out next to each other
-  become one, named by its first selected atom group with an altloc: SER
-  in conformer B of 1ejg residue 22, sharing the blank N; PRO in C, the
-  blank N in a SER residue group, the water of chain B in its chain; SER
-  in B also after a residue with altlocs (SER 1). LYS 1 and the LIG 1
-  bonded to it, two residues, stay two residue groups; a residue group
-  that holds three residues of conformer A (LIG, a water and a Na+, each
-  in altloc A) becomes three, the atoms in their order. The residues are
-  those of the model: the LIG 1 in A, bonded to a LYS 1 with its CB in A
-  and B, stays apart in conformer B too, and NAG 401 (C2 without an
-  altloc, C1 in A) with NDG 401 (C1 in B) is one residue in B, NDG."""
+  """Residue groups of one residue that come out next to each other become
+  one, named by its first selected atom group with an altloc that holds a
+  non-H atom: SER in conformer B of 1ejg residue 22, sharing the blank N;
+  PRO in C, the blank N in a SER residue group, the water of chain B in its
+  chain; SER in B also after a residue with altlocs (SER 1). LYS 1 and the
+  LIG 1 bonded to it, two residues, stay two residue groups; a residue group
+  that holds three residues of conformer A (LIG, a water and a Na+, each in
+  altloc A) becomes three, the atoms in their order. The residues are those
+  of the model: the LIG 1 in A, bonded to a LYS 1 with its CB in A and B,
+  stays apart in conformer B too, and NAG 401 (C2 without an altloc, C1 in
+  A) with NDG 401 (C1 in B) is one residue in B, NDG."""
   h = hierarchy(two_residue_groups)
   found = single_conformers(h, two_residue_groups_bonds)
   assert residue_groups(found["A"][1]) == [
@@ -2133,6 +2133,84 @@ def test_single_conformer_residue_names():
                                  ((401, "C2", ""), (401, "C1", "B"))])["B"][1]
   assert residue_groups(single) == [
     ("A", 401, [("", "NDG", ["C2", "C1"])])], residue_groups(single)
+
+def test_single_conformer_h_only_atom_group():
+  """An atom group with only an H names a residue only where none of its
+  atom groups holds a non-H atom: SER 22 in B, which takes the H in A of ALA
+  22 on their N without an altloc, stays SER, also where N and CA have no
+  altloc and that H is at 0.5; CYS 249 without an altloc, with the H in A of
+  CSO 249 on its N, stays CYS in B, the CSO listed before it or after it."""
+  # an atom group that gives a conformer only an H does not name it: ALA 22
+  # in A and SER 22 in B on an N without an altloc, whose H, in A at full
+  # occupancy, B takes
+  lines = [atom(1, " C", " ", "GLY", 21, -1.3),
+           atom(2, " N", " ", "ALA", 22, 0.0),
+           atom(3, " CA", "A", "ALA", 22, 1.5, 0.5),
+           atom(4, " CB", "A", "ALA", 22, 3.0, 0.5),
+           atom(5, " H", "A", "ALA", 22, -0.9),
+           atom(6, " CA", "B", "SER", 22, 1.6, 0.5),
+           atom(7, " CB", "B", "SER", 22, 3.1, 0.5),
+           atom(8, " OG", "B", "SER", 22, 4.6, 0.5)]
+  pairs = [((21, "C", ""), (22, "N", "")), ((22, "N", ""), (22, "H", "A")),
+           ((22, "CB", "B"), (22, "OG", "B"))]
+  for altloc in "AB":
+    pairs += [((22, "N", ""), (22, "CA", altloc)),
+              ((22, "CA", altloc), (22, "CB", altloc))]
+  found = single_conformers(hierarchy(lines), pairs)
+  assert residue_groups(found["A"][1])[1] == (
+    "A", 22, [("", "ALA", ["N", "CA", "CB", "H"])]), \
+    residue_groups(found["A"][1])
+  assert residue_groups(found["B"][1])[1] == (
+    "A", 22, [("", "SER", ["N", "H", "CA", "CB", "OG"])]), \
+    residue_groups(found["B"][1])
+  # also with SER listed before ALA, and with the H of ALA listed first,
+  # then SER, and the N last
+  h_first = lines[:1] + lines[4:5] + lines[5:] + lines[2:4] + lines[1:2]
+  for listed in (lines[:2] + lines[5:] + lines[2:5], h_first):
+    found = single_conformers(hierarchy(listed), pairs)
+    names = [(rg.resseq_as_int(), rg.atom_groups()[0].resname)
+             for rg in found["B"][1].residue_groups()]
+    assert names == [(21, "GLY"), (22, "SER")], names
+  # with N and CA without an altloc, B takes the H in A at 0.5 too
+  lines = lines[:2] + [atom(3, " CA", " ", "ALA", 22, 1.5),
+                       atom(4, " CB", "A", "ALA", 22, 3.0, 0.5),
+                       atom(5, " H", "A", "ALA", 22, -0.9, 0.5),
+                       atom(6, " CB", "B", "SER", 22, 3.1, 0.5),
+                       atom(7, " OG", "B", "SER", 22, 4.6, 0.5)]
+  pairs = [((21, "C", ""), (22, "N", "")), ((22, "N", ""), (22, "CA", "")),
+           ((22, "N", ""), (22, "H", "A")), ((22, "CA", ""), (22, "CB", "A")),
+           ((22, "CA", ""), (22, "CB", "B")),
+           ((22, "CB", "B"), (22, "OG", "B"))]
+  for listed in (lines, lines[:3] + lines[5:] + lines[3:5]):
+    found = single_conformers(hierarchy(listed), pairs)
+    groups = residue_groups(found["B"][1])[1]
+    assert groups[:2] == ("A", 22) and groups[2][0][1] == "SER", groups
+    assert sorted(groups[2][0][2]) == ["CA", "CB", "H", "N", "OG"], groups
+  # an atom group that gives only an H does not name a residue when it
+  # comes first either: CSO 249 in A, with an H on the N of CYS 249 without
+  # an altloc, listed before the CYS or after it; B holds CYS with that H
+  cso = [atom(1, " H", "A", "CSO", 249, -0.9, 0.5, record="HETATM"),
+         atom(2, " CB", "A", "CSO", 249, 5.6, 0.5, record="HETATM"),
+         atom(3, " SG", "A", "CSO", 249, 7.4, 0.5, record="HETATM"),
+         atom(4, " OD", "A", "CSO", 249, 9.0, 0.5, record="HETATM")]
+  cys = [atom(5, " N", " ", "CYS", 249, 0.0),
+         atom(6, " CA", " ", "CYS", 249, 1.4),
+         atom(7, " CB", " ", "CYS", 249, 5.7),
+         atom(8, " SG", " ", "CYS", 249, 7.5)]
+  ser = [atom(9, " CA", "A", "SER", 300, 30.0, 0.5),
+         atom(10, " CA", "B", "SER", 300, 31.0, 0.5)]
+  pairs = [((249, "N", ""), (249, "CA", "")),
+           ((249, "CA", ""), (249, "CB", "")),
+           ((249, "CB", ""), (249, "SG", "")),
+           ((249, "N", ""), (249, "H", "A")),
+           ((249, "CA", ""), (249, "CB", "A")),
+           ((249, "CB", "A"), (249, "SG", "A")),
+           ((249, "SG", "A"), (249, "OD", "A"))]
+  for listed in (cso + cys + ser, cys + cso + ser):
+    found = single_conformers(hierarchy(listed), pairs)
+    groups = residue_groups(found["B"][1])[0]
+    assert groups[:2] == ("A", 249) and groups[2][0][1] == "CYS", groups
+    assert sorted(groups[2][0][2]) == ["CA", "CB", "H", "N", "SG"], groups
 
 def test_single_conformer_layout():
   """A residue in two places, with a residue of the conformer between,
@@ -2262,6 +2340,7 @@ if __name__ == "__main__":
   test_joining_through_atoms_of_residues_that_join()
   test_single_conformer_atoms()
   test_single_conformer_residue_names()
+  test_single_conformer_h_only_atom_group()
   test_single_conformer_layout()
   test_same_number_unbonded()
   print("OK")

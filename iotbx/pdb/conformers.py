@@ -1151,10 +1151,13 @@ def clear_altlocs(hierarchy, residue_of):
   as mmCIF can read them, a residue gets one residue group per run of its
   atom groups, as no atom moves).
   The atom group takes the residue name of the residue's first atom group
-  with an altloc (the conformer's, or the one its residue joins the
-  conformer with), else of its first atom group. No atom is copied or
-  moved out of its order: atom k stays atom k, so what indexes the atoms
-  (restraints, scatterers) stays valid.
+  with an altloc that holds a non-H atom (the conformer's, or the one its
+  residue joins the conformer with), else of its first atom group that
+  holds a non-H atom, else of its first atom group: an atom group that
+  gives the conformer only an H or D (rule 4) names it only where none of
+  its atom groups holds a non-H atom. No atom is copied or moved out of its
+  order: atom k stays atom k, so what indexes the atoms (restraints,
+  scatterers) stays valid.
 
   Parameters
   ----------
@@ -1176,16 +1179,24 @@ def clear_altlocs(hierarchy, residue_of):
     for chain in model.chains():
       last = None # the residue of the atom group before
       target = None # the atom group of that residue
-      named = False # target has the residue name of an atom group with
-                    # an altloc
+      named = 0 # the rank (below) of the atom group target is named after
       for rg in list(chain.residue_groups()):
         for ag in list(rg.atom_groups()):
-          labelled = bool(ag.altloc.strip())
+          # what names the residue: its first atom group with an altloc
+          # that holds a non-H atom (2), else its first atom group that
+          # holds a non-H atom (1), else its first atom group (0); one that
+          # gives only an H or D (rule 4) has the lowest rank
+          names = 0
+          for atom in ag.atoms():
+            if not atom.element_is_hydrogen():
+              names = 1
+          if names == 1 and ag.altloc.strip():
+            names = 2
           resname = ag.resname
           k = residue_of_group[ag.memory_id()]
           if k != last:
             last = k
-            named = labelled
+            named = names
             if rg.atom_groups()[0].memory_id() == ag.memory_id():
               target = ag
               ag.altloc = ""
@@ -1203,8 +1214,8 @@ def clear_altlocs(hierarchy, residue_of):
           ag.resname = target.resname
           target.parent().merge_atom_groups(target, ag)
           rg.remove_atom_group(ag)
-          if labelled and not named:
+          if names > named:
             target.resname = resname
-            named = True
+            named = names
         if rg.atom_groups_size() == 0:
           chain.remove_residue_group(rg)
