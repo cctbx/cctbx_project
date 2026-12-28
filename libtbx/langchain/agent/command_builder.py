@@ -438,12 +438,13 @@ class CommandContext:
 # A strategy key selects an array of the X-ray data file by its label
 # when its name ends with one of these PHIL names (as
 # command_postprocessor reads label settings: by the last component) ...
-DATA_LABEL_KEY_ENDINGS = ("obs_labels", "labels", "labels.name")
+DATA_LABEL_KEY_ENDINGS = (
+  "obs_labels", "labels", "labels.name", "input_labels")
 # ... and what stands before that is nothing (a short name) or ends with
 # one of these scopes.  A label in another scope belongs to another
 # input (experimental_phases.labels, neutron_data.labels) or to the
 # R-free flags (xray_data.r_free_flags.label).
-DATA_LABEL_SCOPES = ("xray_data", "miller_array")
+DATA_LABEL_SCOPES = ("xray_data", "miller_array", "autobuild")
 
 
 # Settings of the R-free flags that hold for one file only: the PHIL
@@ -1267,8 +1268,20 @@ class CommandBuilder:
     # A locked file that is gone: no command is built with it, or
     # with a data file it would have replaced, however the files of
     # this command were chosen (_locked_file_is_gone).
-    if self._locked_file_is_gone(program, files, context,
-                                 available_files):
+    _moved_lock = self._locked_file_named_where_it_moved(
+      program, files, context)
+    if _moved_lock:
+      self._log(context,
+          "BUILD: the locked R-free flag file %s is not found; %s, "
+          "which has its name, is kept as the data file"
+          % (str(context.rfree_mtz), _moved_lock))
+      self._user_notes.append(
+        "%s: %s is used as the data file with the R-free flags of this "
+        "session: the file recorded for them, %s, is not found, and "
+        "this file has its name"
+        % (program, _moved_lock, str(context.rfree_mtz)))
+    elif self._locked_file_is_gone(program, files, context,
+                                   available_files):
       self._log(context,
           "BUILD: the locked R-free flag file %s is not found; no "
           "%s command is built" % (str(context.rfree_mtz), program))
@@ -1277,6 +1290,7 @@ class CommandBuilder:
         "keep the test set of this session)" % str(context.rfree_mtz)]
       return None
     if (self._keeps_locked_rfree_data(program) and context.rfree_mtz
+            and not _moved_lock
             and self._file_is_available(context.rfree_mtz)):
       _lock_abs = os.path.abspath(str(context.rfree_mtz))
       for _slot in self._LOCKED_DATA_SLOTS:
@@ -3547,9 +3561,12 @@ class CommandBuilder:
     its name), so the builder puts it in a data slot by itself and, for
     the programs with keep_locked_rfree_data, in place of a data file
     that was named.  Whether it is there can be looked at only where
-    the files are the agent's own (context.files_local) and the names
-    are of this disk: another file of the command, or else a file of
-    the session, is found on disk and the locked one is not.  (The
+    the files are the agent's own (context.files_local), the folder
+    of the locked file is on this disk (a server can see the input
+    files of a client and not its session's folder: nothing is then
+    known of the locked file) and the names are of this disk: another
+    file of the command, or else a file of the session, is found on
+    disk and the locked one is not.  (The
     locked file can be the command's only file: it takes the place of
     the one data file of the session, as for phenix.xtriage with no
     sequence.  The session's files, session_files: the available
@@ -3574,6 +3591,8 @@ class CommandBuilder:
     """
     lock = context.rfree_mtz
     if not lock or not context.files_local or os.path.exists(str(lock)):
+      return False
+    if not os.path.isdir(os.path.dirname(str(lock))):
       return False
     def leads_to(path):
       return os.path.normcase(os.path.realpath(str(path)))
@@ -3600,6 +3619,45 @@ class CommandBuilder:
       return False
     return any(isinstance(f, str) and os.path.exists(f)
                for f in session_files)
+
+  def _locked_file_named_where_it_moved(self, program, files, context):
+    """The data file named for this command that is the session's
+    locked R-free flag file in a new place, or None.
+
+    A session folder can be moved.  The lock is then a path that is
+    gone, and a data file that is on disk and has the lock's file name
+    is taken to be that file: it stays the data file (the locked path
+    would fail the program), and build() tells the user.  Only for a
+    program with keep_locked_rfree_data, where the files are the
+    agent's own (context.files_local).
+
+    Parameters
+    ----------
+    program : str
+      The program name.
+    files : dict
+      The files chosen for the command, by slot.
+    context : CommandContext
+      For the lock and files_local.
+
+    Returns
+    -------
+    str or None
+      The named file, as it was given.
+    """
+    lock = context.rfree_mtz
+    if (not lock or not context.files_local
+        or os.path.exists(str(lock))
+        or not self._keeps_locked_rfree_data(program)):
+      return None
+    name = os.path.normcase(os.path.basename(str(lock)))
+    for slot in self._LOCKED_DATA_SLOTS:
+      value = (files or {}).get(slot)
+      for f in (value if isinstance(value, (list, tuple)) else [value]):
+        if (f and os.path.normcase(os.path.basename(str(f))) == name
+            and os.path.exists(str(f))):
+          return str(f)
+    return None
 
   def _keeps_locked_rfree_data(self, program):
     """True if a data file named for the program gives way to the

@@ -416,6 +416,16 @@ def test_the_other_settings_of_the_command_stay():
   for word in ("refinement_data=original", "n_cycle_build_max=3"):
     assert_in(word, _words(named), named)
   assert_equal(len(notes), 1, notes)
+  # A label of the named file, which has flags of its own, does not
+  # go to the locked file: AutoBuild's own setting as the others
+  flagged = dict(RMAP)
+  flagged[os.path.basename(BETA)] = True
+  for key in ("labels", "input_labels", "autobuild.input_labels"):
+    command, _, _ = _build(
+      "phenix.autobuild", {"data_mtz": BETA, "model": MODEL},
+      strategy={key: "IMEAN SIGIMEAN"}, rmap=flagged)
+    assert_equal(_data_files(command), [LOCK], command)
+    assert_true("IMEAN" not in command, "%s: %s" % (key, command))
   print("  PASSED")
 
 
@@ -948,23 +958,44 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
         {"data_mtz": gone, "model": gone_model}, lock=lock,
         files_local=True)
       assert_in(lock, _values(command), program)
-    # A session folder that was moved: the file with the name of the
-    # locked file, in the new folder, is another data file to the
-    # builder (the lock is the path the session recorded).  No
-    # command, named or not, and the reason names the recorded path.
+      # the folder of the locked file is not on this disk (a server
+      # that sees the input files and not the session's folder):
+      # nothing is known of the locked file, as before
+      elsewhere = os.path.join(
+        folder, "not on this disk", "refine_001_data.mtz")
+      for chosen in ({"data_mtz": data, "model": model}, {"model": model}):
+        command, logs, notes, builder = _built(
+          program, files, chosen, lock=elsewhere, files_local=True)
+        assert_in(elsewhere, _values(command), program)
+        assert_true(data not in command, command)
+    # A session folder that was moved: a named data file that is on
+    # disk and has the file name of the locked file is the locked file
+    # in its new place.  It stays the data file, and the user is told.
+    # Not named, nothing says where the locked file went: no command,
+    # and the reason names the recorded path.
     moved_to = os.path.join(folder, "new place")
     os.mkdir(moved_to)
     moved = os.path.join(moved_to, os.path.basename(lock))
     with open(moved, "w", encoding="utf-8") as handle:
       handle.write("")
     for program in KEEP:
-      for named in ({"data_mtz": moved, "model": model}, {"model": model}):
-        command, logs, notes, builder = _built(
-          program, [moved, seq, model], named, lock=lock, files_local=True)
-        assert_true(command is None, "%s: %r" % (program, command))
-        assert_equal(builder._last_missing_slots, [
-          "the locked R-free flag file %s (not found: put it back to keep "
-          "the test set of this session)" % lock], program)
+      command, logs, notes, builder = _built(
+        program, [moved, seq, model], {"data_mtz": moved, "model": model},
+        lock=lock, files_local=True)
+      assert_true(command is not None, "%s: %s" % (program, logs))
+      assert_in(moved, _values(command), program)
+      assert_true(lock not in _values(command), command)
+      assert_equal(notes, [
+        "%s: %s is used as the data file with the R-free flags of this "
+        "session: the file recorded for them, %s, is not found, and "
+        "this file has its name" % (program, moved, lock)], program)
+      command, logs, notes, builder = _built(
+        program, [moved, seq, model], {"model": model}, lock=lock,
+        files_local=True)
+      assert_true(command is None, "%s: %r" % (program, command))
+      assert_equal(builder._last_missing_slots, [
+        "the locked R-free flag file %s (not found: put it back to keep "
+        "the test set of this session)" % lock], program)
     # A folder that is a link: "link/../x" is not the file that
     # abspath makes of it.  The files are looked up as they are named.
     if os.name != "nt":
@@ -1012,21 +1043,22 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
           {"data_mtz": linked_data, "model": gone_model}, lock=gone_lock,
           files_local=True)
         assert_true(command is None, "%s: %r" % (program, command))
-      # A file that is there and has the name of the locked file once
-      # abspath has rewritten it: it is another file, not the locked
-      # one, which is gone.
+      # A named file that is there and has the file name of a locked
+      # file that is gone (here the path that abspath makes of it):
+      # it is taken for the locked file in another place, and stays
+      # the data file, also where it is the one file on disk.
       same_name_lock = os.path.abspath(linked_data)
       assert_true(not os.path.exists(same_name_lock))
       for program in KEEP:
-        # ... so it is a data file that the locked one would replace:
-        # no command, also where it is the one file on disk
         for others in ((seq_w, model_w), (gone_seq, gone_model)):
           command, logs, notes, builder = _built(
             program, [linked_data, others[0], others[1]],
             {"data_mtz": linked_data, "model": others[1]},
             lock=same_name_lock, files_local=True)
-          assert_true(command is None, "%s: %r" % (program, command))
-          assert_in(same_name_lock, " ".join(builder._last_missing_slots))
+          assert_true(command is not None, "%s: %s" % (program, logs))
+          assert_in(linked_data, _values(command), program)
+          assert_true(same_name_lock not in _values(command), command)
+          assert_equal(len(notes), 1, notes)
       # ... and a program that keeps the data file it was given is
       # not held up by it
       command, logs, notes, builder = _built(
