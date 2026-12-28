@@ -153,7 +153,13 @@ def observation_arrays(mtz_path):
     """
     try:
         from iotbx.reflection_file_reader import any_reflection_file
-        from mmtbx.scaling.xtriage import check_for_pathological_input_data
+        try:
+            from mmtbx.scaling.xtriage import \
+                check_for_pathological_input_data
+        except ImportError:
+            # (without mmtbx the arrays are listed, all as accepted)
+            def check_for_pathological_input_data(*args, **kwds):
+                pass
         found = []
         for arr in any_reflection_file(mtz_path).as_miller_arrays():
             if arr.is_xray_intensity_array() or arr.is_xray_amplitude_array():

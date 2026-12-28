@@ -1273,15 +1273,16 @@ class ErrorAnalyzer:
         if exp_type in ["sad", "mad", "mrsad"]:
             return True
 
-        # 4. Check history for phasing programs
-        history = context.get("history", [])
-        phasing_indicators = ["autosol", "hyss", "phaser_ep", "solve"]
-        for entry in history:
+        # 4. Check history for phasing programs: the programs that
+        # need anomalous data (program_data_preferences.anomalous),
+        # by the name of the program that was run, not by a word in
+        # its command ("ordered_solvent" has "solve")
+        for entry in context.get("history", []):
             if isinstance(entry, dict):
-                prog = (entry.get("program", "") + " " + entry.get("command", "")).lower()
-                for indicator in phasing_indicators:
-                    if indicator in prog:
-                        return True
+                words = (entry.get("program") or entry.get("command")
+                         or "").split()
+                if words and self._program_in(words[0], "anomalous"):
+                    return True
 
         return False
 

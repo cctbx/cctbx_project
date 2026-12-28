@@ -1684,6 +1684,24 @@ def test_rewritten_advice_does_not_ask_for_anomalous_data():
     assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
     assert_equal(recovery.selected_label, "IMEAN_CuKa")
     assert_equal(recovery.flags["miller_array.labels.name"], "IMEAN_CuKa")
+    # (a command in the history is no sign of phasing by a word in
+    # it, "ordered_solvent" or a folder "resolved"; an earlier run of
+    # a phasing program is)
+    for program, command, expected in (
+            ("phenix.refine", "phenix.refine m.pdb d.mtz ordered_solvent=True",
+             "IMEAN_CuKa"),
+            ("phenix.refine", "phenix.refine /data/resolved/d.mtz m.pdb",
+             "IMEAN_CuKa"),
+            ("", "phenix.refine m.pdb d.mtz ordered_solvent=True",
+             "IMEAN_CuKa"),
+            ("phenix.autosol", "phenix.autosol d.mtz", "I_CuKa(+)"),
+            ("", "phenix.autosol d.mtz", "I_CuKa(+)")):
+        recovery = create_analyzer().analyze(
+            log_text=AMBIGUOUS_REFINE_LOG, program="phenix.refine",
+            context={"project_advice": LIVE_REWRITTEN_ADVICE,
+                     "history": [{"program": program, "command": command}]},
+            session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
+        assert_equal(recovery.selected_label, expected, command)
     # the same with the anomalous array listed first (its labels end in
     # ",merged", which is no sign of a merged array), and with a merged
     # array of a name that is in no list
