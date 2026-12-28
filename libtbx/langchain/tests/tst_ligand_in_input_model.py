@@ -58,6 +58,7 @@ from tests.tst_utils import assert_equal, assert_in, assert_not_in
 from tests.tst_utils import assert_true
 
 # Imported here, not inside a try: a failed import must fail the test.
+from agent.program_registry import _quote_if_needed
 from agent import workflow_engine
 from agent import workflow_state
 
@@ -357,14 +358,14 @@ def test_a_requested_fit_holds_the_automatic_stop():
 
 
 def _built(advice, extra=(), with_ligand_in_input=True, hint=None,
-           files_local=False, hint_key="ligand"):
+           files_local=False, hint_key="ligand", inputs=INPUTS):
   """(the command, the error of the build step, its log) after an
   analysis, a refinement and a validation, with a ligand fit asked
   for: the real workflow state, the rules-only plan step and the real
   builder."""
   graph = _graph_nodes()
   history = [XTRIAGE, REFINE, MOLPROBITY]
-  files = INPUTS + list(extra) + REFINED
+  files = list(inputs) + list(extra) + REFINED
   info = {"experiment_type": "xray"}
   if with_ligand_in_input:
     info["input_has_ligand"] = True
@@ -391,10 +392,10 @@ LEFT_OUT = "Left out of the ligand slot"
 
 
 def test_the_input_model_is_not_the_ligand_on_the_server():
-  """On the server (the client's files cannot be read) a PDB file is
-  given to phenix.ligandfit as the ligand only if it is known to be
-  one: by its name or by the client's hint.  With a fit asked for and
-  no ligand file, the input model was given as the ligand."""
+  """On the server (the client's files cannot be read) a PDB file
+  that is known to be something else is not given to phenix.ligandfit
+  as the ligand.  With a fit asked for and no ligand file, the input
+  model was given as the ligand."""
   model, refined = INPUTS[0], REFINED[0]
   for with_ligand in (True, False):
     tag = "input_has_ligand=%s" % with_ligand
@@ -404,11 +405,38 @@ def test_the_input_model_is_not_the_ligand_on_the_server():
     assert_equal(command, "", tag)
     assert_in("ligand", error or "", tag)
     assert_in(LEFT_OUT, log, tag)
-    # a PDB file that nothing says is a ligand is not one either
+    # one PDB file that nothing is known about is the ligand (a
+    # ligand under a neutral name): the input model is named in the
+    # history, the refined model by its name
+    for name in ("/w/ATP.pdb", "/w/zzz.pdb", "/w/compound7.pdb"):
+      for inputs in (INPUTS, INPUTS[1:]):
+        command, error, log = _built(
+          "Fit the ligand.", [name], with_ligand, inputs=inputs)
+        assert_in("ligand=" + name, command.split(), tag)
+        assert_in("model=" + refined, command.split(), tag)
+        assert_equal(error, None, tag)
+    # ... two such files: one of them, as before this rule, and not
+    # the input model
     command, error, log = _built(
-      "Fit the ligand.", ["/w/ATP.pdb"], with_ligand)
-    assert_equal(command, "", tag)
-    # ... but with the client's hint it is
+      "Fit the ligand.", ["/w/ATP.pdb", "/w/zzz.pdb"], with_ligand)
+    ligands = [w for w in command.split() if w.startswith("ligand=")]
+    assert_equal(len(ligands), 1, tag)
+    assert_in(ligands[0], ("ligand=/w/ATP.pdb", "ligand=/w/zzz.pdb"), tag)
+    assert_in(LEFT_OUT, log, tag)
+    # ... a CIF file beside such a file: the choice between them is
+    # the one made before this rule (a ligand is often given as its
+    # PDB file and the CIF file of its restraints; the PDB file is
+    # taken)
+    for cif in ("/w/zzz.cif", "/w/ATP.cif"):
+      command, error, log = _built(
+        "Fit the ligand.", ["/w/zzz.pdb", cif], with_ligand)
+      assert_in("ligand=/w/zzz.pdb", command.split(), tag + cif)
+    # ... and with the client's hint for one of them, that one
+    command, error, log = _built(
+      "Fit the ligand.", ["/w/ATP.pdb", "/w/zzz.pdb"], with_ligand,
+      hint="/w/zzz.pdb")
+    assert_in("ligand=/w/zzz.pdb", command.split(), tag)
+    # with the client's hint
     command, error, log = _built(
       "Fit the ligand.", ["/w/ATP.pdb"], with_ligand, hint="/w/ATP.pdb")
     assert_in("ligand=/w/ATP.pdb", command.split(), tag)
@@ -475,7 +503,6 @@ def test_the_rule_is_for_the_ligand_slot_on_the_server():
   upper = ["/w/M.PDB", INPUTS[1]]
   for files_local, slot, files, expected in (
       (False, "ligand", both, FITTED),
-      (False, "ligand", INPUTS, None),
       (False, "ligand", upper, None),
       (True, "ligand", upper, "/w/M.PDB"),
       (False, "model", INPUTS, model),
@@ -520,6 +547,409 @@ def test_the_rule_is_for_the_ligand_slot_on_the_server():
                       "ligand_pdb": None, "model": "/w/m.pdb"}),
                set(["ATP.pdb", "l.cif"]))
   assert_equal(hints({"ligand_pdb": ["/w/x.pdb"]}), set(["x.pdb"]))
+
+
+def _slot(files, history=(), best_files=None, chosen=None,
+          categories=None, rule_alone=False, candidates=None):
+  """The file the builder finds by itself for the ligand slot on the
+  server.
+
+  Parameters
+  ----------
+  files : list of str
+      The files of the session.
+  history : list
+      The history entries the builder's context holds.
+  best_files : dict or None
+      The client's best files.
+  chosen : dict or None
+      {slot: file} already chosen for this command.
+  categories : dict or None
+      The categories of the files; those of their names if None.
+  rule_alone : bool
+      Ask only the rule (_server_ligand_candidates).
+  candidates : list of str or None
+      With rule_alone, the files the rule is asked about; all the
+      files if None.
+
+  Returns
+  -------
+  tuple or list
+      (the file found or None, the log); with rule_alone, the list of
+      the files that the rule keeps.
+  """
+  from agent.command_builder import CommandBuilder, CommandContext
+  if categories is None:
+    categories = workflow_state._categorize_files(files, files_local=False)
+  info = {"experiment_type": "xray"}
+  if best_files:
+    info["best_files"] = best_files
+  context = CommandContext.from_state({
+    "session_info": info, "directives": {}, "files_local": False,
+    "history": list(history),
+    "workflow_state": {"categorized_files": categories}})
+  lines = []
+  context.log = lines.append
+  builder = CommandBuilder()
+  builder._selection_details = {}
+  builder._user_notes = []
+  builder._available_basenames = set(os.path.basename(f) for f in files)
+  builder._available_paths = set(files)
+  for slot, path in (chosen or {}).items():
+    builder._record_selection(slot, path, "test")
+  if rule_alone:
+    return builder._server_ligand_candidates(
+      list(files if candidates is None else candidates), context)
+  found = builder._find_one_file_for_slot(
+    "phenix.no_such_program", "ligand", {"extensions": [".pdb", ".cif"]},
+    files, context)
+  return found, "\n".join(str(line) for line in lines)
+
+
+def _entry(command, program=None, result=OK, **more):
+  """A history entry.
+
+  Parameters
+  ----------
+  command : str
+      The command of the entry.
+  program : str or None
+      Its program; the first word of the command if None.
+  result : str
+      Its result text.
+  more : dict
+      Further keys of the entry.
+
+  Returns
+  -------
+  dict
+      The entry.
+  """
+  entry = {"program": program or command.split()[0], "command": command,
+           "result": result}
+  entry.update(more)
+  return entry
+
+
+def test_what_makes_a_pdb_file_something_else_on_the_server():
+  """The parts of the rule one at a time: a PDB file that nothing is
+  known about is taken for the ligand slot when it is the only one; a
+  file is known to be something else by its category, by another slot
+  of the command, by a command of the history, or by the client's best
+  files."""
+  model, data = INPUTS
+  # nothing known: the one PDB file is taken
+  assert_equal(_slot(INPUTS)[0], model)
+  # ... not when it is chosen for another slot of the command
+  found, log = _slot(INPUTS, chosen={"model": model})
+  assert_equal(found, None)
+  assert_in(LEFT_OUT, log)
+  assert_equal(_slot(INPUTS, chosen={"model": [model]})[0], None)
+  assert_equal(_slot(INPUTS, chosen={"ligand": model})[0], model)
+  # ... not when a command of the history gave it to a program that
+  # takes no ligand PDB file: as a word or as the value of a keyword,
+  # with or without quotes, the program named with or without "phenix."
+  for command in ("phenix.refine /w/m.pdb /w/d.mtz",
+                  "phenix.refine /w/d.mtz /w/m.pdb",
+                  "  phenix.refine  /w/d.mtz   /w/m.pdb  ",
+                  "phenix.refine '/w/m.pdb' d.mtz",
+                  'phenix.refine "/w/m.pdb" d.mtz',
+                  "phenix.molprobity model=/w/m.pdb",
+                  "phenix.molprobity model='/w/m.pdb' keep_hydrogens=True",
+                  "phenix.molprobity --model=/w/m.pdb",
+                  "phenix.refine job_title=#2 /w/m.pdb",
+                  "phenix.refine /w/m.pdb space_group=\"P 21 21 21\"",
+                  "phenix.refine /w/m.pdb labels='F,SIGF' x='it'\"'\"'s'",
+                  "phenix.refine input.pdb.file_name=/w/m.pdb"):
+    assert_equal(_slot(INPUTS, history=[_entry(command)])[0], None,
+                 command)
+  for program in ("refine", "Phenix.Refine", " phenix.refine "):
+    assert_equal(_slot(INPUTS, history=[
+      _entry("phenix.refine /w/m.pdb", program)])[0], None, program)
+  # (a name with a blank, "=", an apostrophe or a backslash in it, as
+  # the agent writes it into a command: _quote_if_needed)
+  for name in ("/w/input model.pdb", "/w/it's a model.pdb",
+               "/w/a 'b' c.pdb", "C:\\my work\\m.pdb", "/w/a=b.pdb",
+               "/w/a /w/d.mtz b.pdb", "/w/a\tb.pdb", "/w/a\xa0b c.pdb"):
+    for form in ("phenix.refine %s /w/d.mtz", "phenix.refine model=%s"):
+      command = form % _quote_if_needed(name)
+      assert_equal(_slot([name, data])[0], name)
+      assert_equal(_slot([name, data], history=[_entry(command)])[0],
+                   None, command)
+  for name, command in (
+      ("/w/input model.pdb", "phenix.refine '/w/input model.pdb' /w/d.mtz"),
+      ("/w/input model.pdb", 'phenix.refine model="/w/input model.pdb"'),
+      ("/w/it's a.pdb", "phenix.refine '/w/it'\"'\"'s a.pdb' /w/d.mtz"),
+      ("/w/it's a.pdb", 'phenix.refine "/w/it\'s a.pdb"'),
+      ("/w/a=b.pdb", "phenix.refine /w/a=b.pdb /w/d.mtz"),
+      ("/w/a=b.pdb", "phenix.refine model=/w/a=b.pdb"),
+      ("/w/a+b(1).pdb", "phenix.refine /w/a+b(1).pdb"),
+      ("C:\\work\\m.pdb", "phenix.refine C:\\work\\m.pdb C:\\work\\d.mtz"),
+      ("C:\\my work\\m.pdb", "phenix.refine 'C:\\my work\\m.pdb'"),
+      ("C:\\my work\\m.pdb", 'phenix.refine "C:\\my work\\m.pdb"'),
+      ("C:\\work\\m.pdb", "phenix.refine model=C:\\work\\m.pdb"),
+      ("C:\\work\\m.pdb", "phenix.refine model='C:\\work\\m.pdb'")):
+    assert_equal(_slot([name, data])[0], name)
+    assert_equal(_slot([name, data], history=[_entry(command)])[0],
+                 None, command)
+  # ... but these do not say that it is no ligand.  The name written
+  # another way than the session writes it (without its folders, with
+  # other folders, as a part of a longer word, in other letters):
+  for command in ("phenix.refine m.pdb d.mtz",
+                  "phenix.refine '/elsewhere/m.pdb' d.mtz",
+                  "phenix.refine /elsewhere/w/m.pdb",
+                  "phenix.refine x/w/m.pdb",
+                  "phenix.refine /w/m.pdb.bak",
+                  "phenix.refine /w/m.pdb,/w/n.pdb",
+                  "phenix.refine /W/M.PDB",
+                  "phenix.refine a/w/m.pdb=/w/m.pdbx",
+                  "phenix.refine a/b=/w/m.pdb",
+                  "phenix.refine\t/w/m.pdb\n/w/d.mtz",
+                  "phenix.refine /w/d.mtz /w/m.pdb\n",
+                  "phenix.refine /w/d.mtz /w/m.pdb\t",
+                  "\t/w/m.pdb /w/d.mtz",
+                  "phenix.refine x\t/w/m.pdb",
+                  "phenix.refine x\xa0/w/m.pdb y",
+                  "phenix.refine '/w/m.pdb /w/d.mtz'",
+                  "phenix.refine x='a /w/m.pdb b'",
+                  "phenix.refine x=\"a /w/m.pdb b\"",
+                  "phenix.refine C:\\w\\m.pdb"):
+    assert_equal(_slot(INPUTS, history=[_entry(command)])[0], model,
+                 command)
+  for name, command in (
+      ("C:\\work\\m.pdb", "phenix.refine m.pdb d.mtz"),
+      ("C:\\work\\m.pdb", "phenix.refine D:\\other\\m.pdb"),
+      ("C:\\work\\m.pdb", "phenix.refine C:/work/m.pdb"),
+      ("C:\\work\\m.pdb", "phenix.refine c:\\WORK\\m.pdb"),
+      ("/w/m.pdb", "phenix.refine C:\\work\\m.pdb")):
+    assert_equal(_slot([name, data], history=[_entry(command)])[0],
+                 name, command)
+  # A command that is not all made of words as the agent writes them
+  # is not read, whatever it names: its words cannot be told apart
+  # for certain (a quote that is not closed or is inside a word, text
+  # joined to a quoted text, a blank after a backslash).
+  for command in ("phenix.refine /w/m.pdb 'd.mtz",
+                  "phenix.refine '/w/m.pdb",
+                  "phenix.refine model='/w/m.pdb",
+                  "phenix.refine '/w/m.pdb\"",
+                  "phenix.refine /w/m.pdb /w/it's.mtz",
+                  "phenix.refine /w/m.pdb x='a b'c",
+                  "phenix.refine /w/m.pdb x:'a b'",
+                  "phenix.refine /w/m.pdb 'a'\"'\"",
+                  "phenix.refine /w/m.pdb '",
+                  "phenix.refine /w/m.pdb x=\"",
+                  "phenix.refine /w/m.pdb /w/my\\ data.mtz",
+                  "phenix.refine /w/m.pdb '/w/my data.mtz'\n",
+                  "phenix.refine /w/m.pdb x=\"a b\"\n",
+                  "phenix.refine /w/m.pdb x=\"a b\"\"c d\""):
+    assert_equal(_slot(INPUTS, history=[_entry(command)])[0], model,
+                 command)
+  for name, command in (
+      ("/w/a'b'c.pdb", "phenix.refine /w/a'b'c.pdb /w/d.mtz"),
+      ("C:\\w\\a'b'c.pdb", "phenix.refine C:\\w\\a'b'c.pdb C:\\w\\d.mtz")):
+    assert_equal(_slot([name, data], history=[_entry(command)])[0],
+                 name, command)
+  # A file whose name holds another file's name, or is like it with
+  # something taken out, or ends as it does: the command names the
+  # one, and says nothing of the other.
+  for protein, ligand in (("/w/a /w/x.pdb b.pdb", "/w/x.pdb"),
+                          ("/w/it's /w/x.pdb b.pdb", "/w/x.pdb"),
+                          ("/w/a\t/w/x.pdb", "/w/x.pdb"),
+                          ("/w/a\t/w/x.pdb\nb.pdb", "/w/x.pdb"),
+                          ("/w/a\xa0/w/x.pdb", "/w/x.pdb"),
+                          ("/w/a b.pdb", "b.pdb"),
+                          ("/w/a=b.pdb", "b.pdb"),
+                          ("/w/x/b.pdb", "b.pdb")):
+    for form in ("phenix.refine %s /w/d.mtz", "phenix.refine model=%s"):
+      command = form % _quote_if_needed(protein)
+      assert_equal(
+        _slot([protein, ligand, data], rule_alone=True,
+              history=[_entry(command)]), [ligand, data], command)
+  # (white space that is no blank is a part of a name at the ends of a
+  # command too)
+  for protein in ("/w/x.pdb\n", "/w/x.pdb\t", "/w/x.pdb\xa0"):
+    files = [protein, "/w/x.pdb", data]
+    command = "phenix.refine /w/d.mtz " + protein
+    assert_equal(_slot(files, rule_alone=True, history=[_entry(command)]),
+                 files, repr(command))
+  for protein in ("\n/w/x.pdb", "\t/w/x.pdb"):
+    files = [protein, "/w/x.pdb", data]
+    assert_equal(_slot(files, rule_alone=True, history=[
+      _entry(protein + " /w/d.mtz", "phenix.refine")]), files[1:],
+      repr(protein))
+  # A word that reads in two ways, each a file of the session (the name
+  # of one, and a keyword before the name of the other), names neither:
+  # the agent writes that word for the one and for the other.
+  for whole, part in (("model=/w/x.pdb", "/w/x.pdb"), ("a=b.pdb", "b.pdb")):
+    command = "phenix.refine %s /w/d.mtz" % whole
+    for files in ([whole, part, data], [part, whole, data]):
+      assert_equal(_slot(files, rule_alone=True,
+                         history=[_entry(command)]), files, command)
+    # (also where one of the two is no candidate for the slot)
+    for asked in ([whole], [part]):
+      assert_equal(
+        _slot([whole, part, data], rule_alone=True, candidates=asked,
+              history=[_entry(command)]), asked, command)
+    # (... and where the one is the model of this command, the other
+    # is found for the slot)
+    assert_equal(_slot([part, whole, data], chosen={"model": part},
+                       history=[_entry(command)])[0], whole, command)
+    # (with one of the two alone in the session, the word names it)
+    for one in (whole, part):
+      assert_equal(_slot([one, data], rule_alone=True,
+                         history=[_entry(command)]), [data], command)
+    # (after one more keyword the word reads in one way)
+    command = "phenix.refine model=%s" % whole
+    assert_equal(_slot([whole, part, data], rule_alone=True,
+                       history=[_entry(command)]), [part, data], command)
+  # A name with a quote in it and no blank is written without quotes
+  # around it (_quote_if_needed), and a command can then be read in two
+  # ways: phenix.refine '/w/a b.pdb' is written for the file /w/a b.pdb,
+  # and for the two files '/w/a and b.pdb'.  In a session with such a
+  # name no command of the history is read.
+  spaced = "/w/a b.pdb"
+  command = "phenix.refine %s /w/d.mtz" % _quote_if_needed(spaced)
+  assert_equal(_slot([spaced, data], rule_alone=True,
+                     history=[_entry(command)]), [data])
+  for quoted in ("'/w/a", "b.pdb'", "/w/it's.mtz", 'C:\\w\\"x".pdb'):
+    files = [spaced, quoted, data]
+    assert_equal(_slot(files, rule_alone=True, history=[_entry(command)]),
+                 files, quoted)
+    # (... whatever files the rule is asked about)
+    assert_equal(_slot(files, rule_alone=True, candidates=[spaced, data],
+                       history=[_entry(command)]), [spaced, data], quoted)
+  # (a name with a quote and a blank is written in quotes, and read)
+  files = [spaced, "/w/it's a.mtz", data]
+  assert_equal(_slot(files, rule_alone=True, history=[_entry(command)]),
+               files[1:])
+  # (a keyword stands outside the quotes, and a text in quotes is a
+  # name as it is: the agent writes 'model=/w/a b.pdb' only for a file
+  # of that name)
+  odd = ["model=/w/a b.pdb", "/w/a b.pdb", data]
+  for command in ("phenix.refine model='/w/a b.pdb'",
+                  'phenix.refine model="/w/a b.pdb"'):
+    assert_equal(_slot(odd, rule_alone=True, history=[_entry(command)]),
+                 odd[:1] + odd[2:], command)
+  for command in ("phenix.refine %s" % _quote_if_needed(odd[0]),
+                  'phenix.refine "model=/w/a b.pdb"',
+                  "phenix.refine x='model=/w/a b.pdb'"):
+    assert_equal(_slot(odd, rule_alone=True, history=[_entry(command)]),
+                 odd[1:], command)
+    assert_equal(_slot(odd[1:], rule_alone=True,
+                       history=[_entry(command)]), odd[1:], command)
+  # (written in a way that is not read, both stay)
+  for protein, ligand, command in (
+      ("C:\\w\\a'b'c.pdb", "C:\\w\\abc.pdb",
+       "phenix.refine C:\\w\\a'b'c.pdb C:\\w\\d.mtz"),
+      ("/w/a\\ b.pdb", "/w/b.pdb", "phenix.refine /w/a\\ b.pdb /w/d.mtz"),
+      ("/w/a /w/x.pdb b.pdb", "/w/x.pdb",
+       "phenix.refine /w/a\\ /w/x.pdb\\ b.pdb /w/d.mtz"),
+      ("/w/a /w/x.pdb b.pdb", "/w/x.pdb",
+       "phenix.refine x:'/w/a /w/x.pdb b.pdb' /w/d.mtz")):
+    assert_equal(
+      _slot([protein, ligand, data], rule_alone=True,
+            history=[_entry(command)]), [protein, ligand, data], command)
+  # A program the agent does not know (it may have prepared the
+  # ligand), and a program that takes a ligand PDB file, whatever the
+  # slot:
+  for command in ("phenix.elbow /w/m.pdb",
+                  "phenix.elbow --final_geometry=/w/m.pdb",
+                  "some_script.py /w/m.pdb",
+                  "phenix.ligandfit ligand=/w/m.pdb",
+                  "phenix.ligandfit /w/m.pdb",
+                  "phenix.ligandfit model=/w/m.pdb ligand=/w/l.pdb",
+                  "phenix.ligandfit --model=/w/m.pdb",
+                  "phenix.pdbtools /w/r.pdb /w/m.pdb",
+                  "phenix.pdbtools model=/w/m.pdb"):
+    assert_equal(_slot(INPUTS, history=[_entry(command)])[0], model,
+                 command)
+  # ... nor does a run that failed (by its result, or by its status
+  # where it has no result)
+  for entry in (
+      _entry("phenix.refine /w/m.pdb /w/d.mtz", result="FAILED: Sorry"),
+      _entry("phenix.refine /w/m.pdb /w/d.mtz", result="",
+             status="FAILED")):
+    assert_equal(_slot(INPUTS, history=[entry])[0], model, repr(entry))
+  assert_equal(_slot(INPUTS, history=[
+    _entry("phenix.refine /w/m.pdb /w/d.mtz", result="",
+           status="SUCCESS")])[0], None)
+  # ... and entries that are no commands are passed over
+  for entry in ({"program": "phenix.refine", "result": OK},
+                {"program": "phenix.refine", "command": None},
+                {"program": None, "command": "phenix.refine /w/m.pdb"},
+                {"command": "phenix.refine /w/m.pdb"},
+                "a line of text", None):
+    assert_equal(_slot(INPUTS, history=[entry])[0], model, repr(entry))
+  # ... not when the best files give it under an entry that is no
+  # ligand entry (as one name or in a list)
+  for best in ({"model": model}, {"model": ["", model]},
+               {"model": (None, model)}, {"search_model": model}):
+    assert_equal(_slot(INPUTS, best_files=best)[0], None, repr(best))
+  # (a name written another way, another file, a value that is no
+  # name, and a ligand entry say nothing against it)
+  for best in ({"search_model": "/elsewhere/m.pdb"}, {"model": "m.pdb"},
+               {"data_mtz": data}, {"ligand_pdb": model},
+               {"ligand": [model]}, {"ligand_cif": model},
+               {"model": {"path": model}}, {"model": [[model]]},
+               {"model": None, "resolution": 2.0}):
+    assert_equal(_slot(INPUTS, best_files=best)[0], model, repr(best))
+  for name, best in (("C:\\w\\x.pdb", {"ligand_pdb": "C:/w/x.pdb"}),
+                     ("C:\\w\\x.pdb", {"ligand": "x.pdb"})):
+    assert_equal(_slot([name, data], best_files=best)[0], name, repr(best))
+  # ... and not when its name gives it a category of its own
+  for named in (REFINED[0], "/w/PHASER.1.pdb", "/w/docked_ATP.pdb"):
+    assert_equal(_slot([named, data])[0], None, named)
+  # two files that nothing is known about: both stay, and one of them
+  # is taken as before this rule; with one of them known to be
+  # something else, the other is
+  two = ["/w/a.pdb", "/w/b.pdb", data]
+  assert_in(_slot(two)[0], two[:2])
+  assert_equal(_slot(two, rule_alone=True), two)
+  assert_equal(_slot(two, chosen={"model": "/w/a.pdb"})[0], "/w/b.pdb")
+  assert_equal(_slot(two, chosen={"model": "/w/b.pdb"})[0], "/w/a.pdb")
+  # a file known to be a ligand goes before one that nothing is known
+  # about, whatever their order
+  for files in ([LIGAND, "/w/a.pdb", data], ["/w/a.pdb", LIGAND, data]):
+    assert_equal(_slot(files)[0], LIGAND)
+    assert_equal(_slot(files, rule_alone=True), [LIGAND, data])
+  # two files of one name in two folders: what names one of them by
+  # its path says nothing about the other
+  same = ["/protein/x.pdb", "/compound/x.pdb", data]
+  for known in (dict(chosen={"model": "/protein/x.pdb"}),
+                dict(best_files={"model": "/protein/x.pdb"}),
+                dict(history=[_entry("phenix.refine /protein/x.pdb")])):
+    assert_equal(_slot(same, rule_alone=True, **known),
+                 ["/compound/x.pdb", data], repr(known))
+  # (also where the file named is a file of the session that is no
+  # candidate for the slot)
+  assert_equal(
+    _slot(same, rule_alone=True, candidates=same[1:],
+          history=[_entry("phenix.refine /protein/x.pdb")]), same[1:])
+  # ... and a name that is no name of the session says nothing of
+  # either, nor of one of them alone
+  for reference in ("x.pdb", "/elsewhere/x.pdb"):
+    for known in (dict(history=[_entry("phenix.refine " + reference)]),
+                  dict(best_files={"model": reference}),
+                  dict(chosen={"model": reference})):
+      assert_equal(_slot(same, rule_alone=True, **known), same,
+                   repr(known))
+      assert_equal(_slot(same[1:], rule_alone=True, **known), same[1:],
+                   repr(known))
+  # (what the rule keeps, in the order given: a file that is no PDB
+  # file stays)
+  assert_equal(_slot(["/w/a.pdb", data, "/w/ATP.cif"], rule_alone=True),
+               ["/w/a.pdb", data, "/w/ATP.cif"])
+  # (... and a CIF file known to be a ligand goes before a PDB file
+  # that nothing is known about)
+  assert_equal(_slot(["/w/a.pdb", data, "/w/ATP.cif"], rule_alone=True,
+                     best_files={"ligand_cif": "/w/ATP.cif"}),
+               [data, "/w/ATP.cif"])
+  hinted = ["/w/a.pdb", "/w/b.pdb", data]
+  assert_equal(_slot(hinted, best_files={"ligand": "/w/b.pdb"})[0],
+               "/w/b.pdb")
+  # a CIF file is not held to the rule
+  assert_equal(_slot(["/w/ATP.cif", data],
+                     chosen={"model": "/w/x.pdb"})[0], "/w/ATP.cif")
 
 
 # =============================================================================

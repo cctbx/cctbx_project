@@ -43,7 +43,8 @@ from libtbx.langchain.agent.pattern_manager import extract_cycle_number, extract
 assert Tuple is not None
 
 # Import registry for YAML access
-from libtbx.langchain.agent.program_registry import ProgramRegistry
+from libtbx.langchain.agent.program_registry import (
+  ProgramRegistry, _quote_if_needed)
 
 
 # =============================================================================
@@ -2355,6 +2356,252 @@ class CommandBuilder:
         return True
     return False
 
+  def _shows_what_is_no_ligand(self, entry):
+    """True if the files in the command of a history entry are no
+    ligands: the run did not fail, and its program is one the agent
+    knows (programs.yaml) that has no slot for a ligand PDB file.
+
+    The agent writes a file into such a command only for a slot, and
+    none of its slots is a ligand's.  A program the agent does not
+    know shows nothing (it may have prepared the ligand), and neither
+    does one that takes a ligand PDB file (phenix.ligandfit,
+    phenix.pdbtools).
+
+    Parameters
+    ----------
+    entry : dict
+        A history entry, with "program", "command", "result" and
+        possibly "status".
+
+    Returns
+    -------
+    bool
+    """
+    try:
+      from libtbx.langchain.agent.workflow_state import _run_failed
+    except ImportError:
+      from agent.workflow_state import _run_failed
+    if not isinstance(entry, dict):
+      return False
+    program, command = entry.get("program"), entry.get("command")
+    if not isinstance(program, str) or not isinstance(command, str):
+      return False
+    if _run_failed(entry.get("result", ""), entry.get("status")):
+      return False
+    # (the registry knows a program with or without "phenix.")
+    definition = self._registry.get_program(program.strip().lower())
+    if not isinstance(definition, dict):
+      return False
+    # (its slots, required and optional)
+    for slots in (definition.get("inputs") or {}).values():
+      for name, slot in (slots or {}).items():
+        if "ligand" in name and ".pdb" in (
+            (slot or {}).get("extensions") or []):
+          return False
+    return True
+
+  # A keyword before a value (model=, --model=, a.b.c=), and a word of
+  # a command as the agent writes one, up to the next blank: without a
+  # quote in it; or, after a keyword or not, a text in single quotes as
+  # shlex.quote writes it (an apostrophe as '"'"') or in double quotes
+  # (_words_of).
+  _KEYWORD = r"-{0,2}[A-Za-z_][\w.\-]*="
+  _WORD = re.compile(
+    r"""(?P<bare>[^ '"]+)(?= |\Z)"""
+    r"""|(?:%s)?"""
+    r"""(?:'(?P<single>(?:[^']|'"'"')*)'|"(?P<double>[^"]*)")(?= |\Z)"""
+    % _KEYWORD)
+
+  @classmethod
+  def _words_of(cls, command):
+    """For each word of a command, what it can be the name of.
+
+    The agent joins the words of a command with blanks, and puts a
+    name that holds a blank in single quotes (_quote_if_needed).  So
+    a command is read only if all of it is made of words in those
+    forms (_WORD), with blanks between them; any other white space is
+    a character of a word, at the ends of the command too.  Anything
+    else is not read at all, because its words cannot be told apart
+    for certain: a quote inside a word, a quote that is not closed,
+    text joined to a quoted text, a blank after a backslash.
+
+    A text in quotes is a name as it is, with or without a keyword in
+    front of the quotes.  A word without quotes can be a name, or a
+    keyword and a name (model=/w/m.pdb).
+
+    Parameters
+    ----------
+    command : str
+        The command of a history entry.
+
+    Returns
+    -------
+    list of tuple of str, or None
+        For each word the texts it can be the name of; None if the
+        command is not read.
+    """
+    if "\\ " in command:
+      return None
+    words, at = [], 0
+    for found in cls._WORD.finditer(command):
+      if command[at:found.start()].strip(" "):
+        return None
+      at = found.end()
+      text = found.group("bare")
+      if text is None:
+        text = found.group("double")
+        if text is None:
+          text = found.group("single").replace("'\"'\"'", "'")
+        words.append((text,))
+        continue
+      keyword = re.match(cls._KEYWORD, text)
+      words.append((text, text[keyword.end():]) if keyword else (text,))
+    return None if command[at:].strip(" ") else words
+
+  @classmethod
+  def _files_named_in(cls, command, files):
+    """Of the files of a session, those that a command names.
+
+    A word names a file where it can be the name of one file of the
+    session, character for character, and of one only (_words_of).
+    The agent writes the word model=/w/x.pdb for the file /w/x.pdb and
+    for a file of that whole name: in a session that holds both, the
+    word names neither.  A name written another way (without its
+    folders, with other folders) names nothing.
+
+    The agent puts quotes around a name only if it holds a blank
+    (_quote_if_needed).  A name with a quote in it and no blank
+    therefore puts a quote into a word, and the words of a command can
+    then be told apart in more than one way: in a session with such a
+    name no command is read.
+
+    Parameters
+    ----------
+    command : str
+        The command of a history entry.
+    files : set of str
+        All the files of the session, as the session names them.
+
+    Returns
+    -------
+    set of str
+        Those of the files that the command names.
+    """
+    if any(_quote_if_needed(f) == f and ("'" in f or '"' in f)
+           for f in files):
+      return set()
+    named = set()
+    for texts in cls._words_of(command) or ():
+      found = [text for text in texts if text in files]
+      if len(found) == 1:
+        named.update(found)
+    return named
+
+  def _files_known_as_no_ligand(self, files, context):
+    """Of the given files, those that the session shows to be something
+    else than a ligand.
+
+    What shows it: the file is chosen for another slot of this command,
+    the client's best files give it (under a ligand entry it is a
+    known ligand, and the caller asks about that first), or the
+    command of a run of the history names it
+    (_shows_what_is_no_ligand, _files_named_in).  In each of the three the
+    file is named exactly as the session names it; a name written
+    another way shows nothing, and the file then stays a candidate, as
+    it was before this rule.
+
+    Parameters
+    ----------
+    files : list of str
+        The files asked about.
+    context : CommandContext
+        Its best_files and history are read.
+
+    Returns
+    -------
+    set of str
+        Those of the files that are known to be no ligand.
+    """
+    # (a slot or an entry can hold one file or a list of files)
+    named = []
+    for slot, details in (getattr(self, "_selection_details", None)
+                          or {}).items():
+      if slot != "ligand" and isinstance(details, dict):
+        named.append(details.get("path"))
+    named.extend((context.best_files or {}).values())
+    known = set()
+    for value in named:
+      known.update(
+        item for item in (
+          value if isinstance(value, (list, tuple)) else [value])
+        if isinstance(item, str))
+    # (a word of a command is read against all the files of the
+    # session, not only against those asked about)
+    session = set(files).union(getattr(self, "_available_paths", None) or ())
+    for entry in context.history or []:
+      if self._shows_what_is_no_ligand(entry):
+        known.update(self._files_named_in(entry["command"], session))
+    return set(f for f in files if f in known)
+
+  def _server_ligand_candidates(self, candidates, context):
+    """The candidates for the ligand slot on the server, where the
+    client's files cannot be read.
+
+    A file that is no PDB file stays.  A PDB file stays if it is known
+    to be a ligand: it is in the category "ligand" (by its name; a
+    fitted ligand is there too), or the client's best files give it as
+    a ligand (ligand_hints_of: by the name without folders).  A PDB
+    file is left out if it is known to be something else: its name
+    gave it a category of its own (it is not in "unclassified_pdb"),
+    or the session shows it (_files_known_as_no_ligand).  A PDB file
+    that nothing is known about (a ligand under a neutral name, or a
+    file whose name the session writes in more than one way) stays
+    where no candidate is known to be a ligand; of several such files
+    the later steps choose as they did before this rule.
+
+    Parameters
+    ----------
+    candidates : list of str
+        The files that passed the earlier steps for the slot.
+    context : CommandContext
+        Its categorized_files, best_files and history are read.
+
+    Returns
+    -------
+    list of str
+        The candidates that stay, in their order.
+    """
+    try:
+      from libtbx.langchain.agent.workflow_state import ligand_hints_of
+    except ImportError:
+      from agent.workflow_state import ligand_hints_of
+    categories = context.categorized_files or {}
+    hinted = ligand_hints_of(context.best_files) or ()
+    # (a hinted file is under a ligand entry of the best files; it is
+    # asked about as a ligand before it is asked about as another file)
+    ligands = set(
+      f for f in candidates
+      if f in (categories.get("ligand") or [])
+      or os.path.basename(f) in hinted)
+    unclassified = set(categories.get("unclassified_pdb") or [])
+    no_ligands = self._files_known_as_no_ligand(candidates, context)
+    kept = []
+    for f in candidates:
+      if not f.lower().endswith('.pdb') or f in ligands:
+        kept.append(f)
+      elif f not in unclassified or f in no_ligands:
+        self._log(context, "BUILD: Left out of the ligand slot (known "
+            "to be something else): %s" % os.path.basename(f))
+      elif ligands:
+        self._log(context, "BUILD: Left out of the ligand slot (not "
+            "known to be a ligand, and another file is): %s"
+            % os.path.basename(f))
+      else:
+        self._log(context, "BUILD: Kept for the ligand slot (nothing "
+            "says that it is something else): %s" % os.path.basename(f))
+        kept.append(f)
+    return kept
+
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,
               available_files: List[str], context: CommandContext
               ) -> Optional[str]:
@@ -2964,32 +3211,12 @@ class CommandBuilder:
       candidates = filtered
 
     # On the server the client's files cannot be read, so the guard
-    # above cannot run.  There a PDB file goes into the ligand slot only
-    # if it is known to be a ligand: it is in the category "ligand" (by
-    # its name; a fitted ligand is there too), or the client's best
-    # files give it as a ligand (ligand_hints_of: by the name without
-    # folders, as for the categories, which take the hint only for a
-    # file that has no other category).  Any other PDB file is left
-    # out (the input model was given to phenix.ligandfit as the ligand
-    # when a fit was asked for and no ligand file was there).
+    # above cannot run.  There the slot takes a PDB file known to be a
+    # ligand, and otherwise the one PDB file that nothing says is
+    # something else (_server_ligand_candidates).
     if (input_name == "ligand" and '.pdb' in extensions
         and not context.files_local):
-      try:
-        from libtbx.langchain.agent.workflow_state import ligand_hints_of
-      except ImportError:
-        from agent.workflow_state import ligand_hints_of
-      known_ligands = set(
-        (context.categorized_files or {}).get("ligand") or [])
-      hinted = ligand_hints_of(context.best_files) or ()
-      filtered = []
-      for f in candidates:
-        if (f.lower().endswith('.pdb') and f not in known_ligands
-            and os.path.basename(f) not in hinted):
-          self._log(context, "BUILD: Left out of the ligand slot (not "
-              "known to be a ligand): %s" % os.path.basename(f))
-          continue
-        filtered.append(f)
-      candidates = filtered
+      candidates = self._server_ligand_candidates(candidates, context)
 
     # Apply priority_patterns from input_def (prefer files matching these patterns)
     priority_patterns = input_def.get("priority_patterns", [])
