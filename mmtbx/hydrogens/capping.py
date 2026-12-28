@@ -273,6 +273,14 @@ def _atom_label(atom):
   if altloc: label += ' (altloc %s)' % altloc
   return label
 
+def _add_bond(table, i, j):
+  """Put the bond of atoms i and j into table, {i_seq: set of bonded
+  i_seqs}, under both atoms."""
+  for k, l in ((i, j), (j, i)):
+    if k not in table:
+      table[k] = set()
+    table[k].add(l)
+
 def bond_table(model, covalent_only=False, symmetry_bonds=None,
                metal_bonds=None):
   '''
@@ -329,10 +337,7 @@ def bond_table(model, covalent_only=False, symmetry_bonds=None,
     else: continue
     if proxy.origin_id == metal:
       if metal_bonds is not None:
-        for k, l in ((i, j), (j, i)):
-          if k not in metal_bonds:
-            metal_bonds[k] = set()
-          metal_bonds[k].add(l)
+        _add_bond(metal_bonds, i, j)
       continue
     target = table
     if covalent is not None:
@@ -344,10 +349,7 @@ def bond_table(model, covalent_only=False, symmetry_bonds=None,
           (i == j or not bonded(atoms[i], atoms[j]))):
         if symmetry_bonds is None: continue
         target = symmetry_bonds
-    for k, l in ((i, j), (j, i)):
-      if k not in target:
-        target[k] = set()
-      target[k].add(l)
+    _add_bond(target, i, j)
   return table
 
 # ==============================================================================
@@ -1117,8 +1119,7 @@ def _registry_bond_table(bond_registry):
   for proxy in bond_registry.proxies:
     if proxy.origin_id == metal: continue
     i, j = proxy.i_seqs
-    table.setdefault(i, set()).add(j)
-    table.setdefault(j, set()).add(i)
+    _add_bond(table, i, j)
   return table
 
 def add_capping_h_restraints(hierarchy, mon_lib_srv, geometry_proxy_registries,
