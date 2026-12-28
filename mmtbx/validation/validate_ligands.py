@@ -81,15 +81,18 @@ in the model; without H the profile is skipped. Settings: \
 validate_ligands.ligand_interactions. Writes <basename>_ligand_interactions.json."
 include scope mmtbx.validation.ligand_interactions.master_phil_str
 frag_consistency {
+  check_balance = False
+    .type = bool
+    .help = "Apply the balance check (reflection data only, not cryo-EM maps): flag a ligand whose fragments differ in the ratio of mean model to mean observed density, that is in their density scale (see balance_ratio). Off by default until the check has been calibrated."
   delta_weak = 0.20
     .type = float
     .help = "Flag a fragment as localized-weak if its RSCC is this far below the overall ligand RSCC. Provisional default; calibrate on more ligands."
   obs_floor = 0.30
     .type = float
-    .help = "Minimum mean observed (omit-map, sigma) density for a fragment to enter the model/observed balance check. Provisional default."
+    .help = "Minimum mean observed (omit-map, sigma) density for a fragment to enter the model/observed balance check. Provisional default. Used only with check_balance=True."
   balance_ratio = 1.5
     .type = float
-    .help = "Flag inconsistent modeling if max/min of per-fragment (mean model / mean observed) density across ordered fragments reaches this. Provisional default."
+    .help = "Flag inconsistent modeling if max/min of per-fragment (mean model / mean observed) density across ordered fragments reaches this. Provisional default. Used only with check_balance=True."
 }
 alt_conf {
   overlap_dist = 2.0
@@ -1739,7 +1742,8 @@ class ligand_result(object):
       frag_mod      = list(frag_mod.values()),
       delta_weak    = fcp.delta_weak,
       obs_floor     = fcp.obs_floor,
-      balance_ratio = fcp.balance_ratio)
+      balance_ratio = fcp.balance_ratio,
+      check_balance = fcp.check_balance)
     ccs = group_args(
           rscc = cc_total,
           rscc_sites = cc_total_sites,
