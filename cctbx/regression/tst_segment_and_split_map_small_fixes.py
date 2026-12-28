@@ -906,6 +906,45 @@ def tst_run_without_phenix_soft_mask():
   info_file = os.path.join(out_dir, "segment_and_split_map_info.pkl")
   assert os.path.isfile(info_file), "no %s" % info_file
 
+def tst_origin_shift_of_map_boxed_twice():
+  """The origin shift of a run is the shift from the map that was given to
+  the boxed map. A run with symmetry boxes the map twice (around the
+  density, then a range of z for helical symmetry, or an au box). For a
+  map that does not start at (0, 0, 0), given with its symmetry, the shift
+  includes the origin of that map, as it does for a map that is boxed
+  once, and the run keeps as many symmetry operators as for the same map
+  at (0, 0, 0)."""
+  import random
+  import iotbx.mrcfile
+  from cctbx.array_family import flex
+  from cctbx.maptbx.segment_and_split_map import run
+  map_origin = (-9, -7, -5)
+  for boxing, select_au_box in (("once", None), ("twice_helical", False),
+      ("twice_au_box", True)):
+    shifts, operators = [], []
+    for origin in ((0, 0, 0), map_origin):
+      tag = "origin_shift_%s_%d" % (boxing, origin[0])
+      args, out_dir, map_all = write_map_and_half_maps(tag,
+        map_origin = origin, half_map_origin = origin)
+      origin_cart = iotbx.mrcfile.map_reader(
+        file_name = args[0].split(" = ")[1]).unit_cell().orthogonalize(
+        tuple([float(o) / n for o, n in zip(origin, map_all)]))
+      run_args = [args[0]] + args[3:] + ["soft_mask = False"]
+      if select_au_box is not None: # the symmetry is moved with the map
+        run_args += ["select_au_box = %s" % select_au_box,
+          "ncs_file = %s" % write_helical_ncs_file(tag, origin_cart)]
+      random.seed(0) # an au box is built from random points
+      flex.set_random_seed(0)
+      tracking_data = run(run_args, out = StringIO())[2]
+      shutil.rmtree(out_dir, ignore_errors = True)
+      shifts.append(tracking_data.origin_shift)
+      if select_au_box is not None:
+        operators.append(tracking_data.shifted_ncs_info.number_of_operators)
+    for i in range(3):
+      assert abs(shifts[1][i] - (shifts[0][i] - origin_cart[i])) < 1.e-3, (
+        boxing, shifts, origin_cart)
+    assert len(set(operators)) < 2, (boxing, operators)
+
 HALF_MAP_SCALES = (2., 4.) # exact in the single precision of map files
 
 def write_map_and_half_maps(tag, map_origin = None, half_map_origin = None):
@@ -936,14 +975,14 @@ def write_map_and_half_maps(tag, map_origin = None, half_map_origin = None):
     "output_directory = %s" % out_dir]
   return args, out_dir, mm.map_data().all()
 
-def write_helical_ncs_file(tag):
+def write_helical_ncs_file(tag, shift_cart = (0., 0., 0.)):
   """Write a file with helical symmetry along z (7 operators, 60 degrees
-  and 3 A apart) and return its name."""
+  and 3 A apart), its axis moved by shift_cart, and return its name."""
   import math
   from scitbx import matrix
   from mmtbx.ncs.ncs import ncs
   file_name = PREFIX + tag + ".ncs_spec"
-  center = matrix.col((20., 20., 20.))
+  center = matrix.col((20., 20., 20.)) + matrix.col(shift_cart)
   rotations, translations = [], []
   for i in range(-3, 4):
     c, s = math.cos(i * math.pi / 3), math.sin(i * math.pi / 3)
@@ -1203,6 +1242,7 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
   tst_fraction_complete_removed,
+  tst_origin_shift_of_map_boxed_twice,
   tst_box_solvent_fraction_without_phenix,
   tst_run_without_phenix_soft_mask, tst_half_maps_boxed_like_map,
   tst_half_maps_other_origin_or_grid,

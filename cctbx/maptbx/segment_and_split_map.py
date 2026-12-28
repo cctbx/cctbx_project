@@ -5633,6 +5633,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
 
         print("\nRunning map-box again with boxed range ...", file = out)
         del box
+        map_data.reshape(unboxed_grid) # the origin of the map as given
         box = run_map_box(args, lower_bounds = lower_bounds,
           map_data = map_data,
           crystal_symmetry = crystal_symmetry,
@@ -5650,6 +5651,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       lower_bounds, upper_bounds = get_bounds_for_helical_symmetry(params,
          crystal_symmetry = crystal_symmetry, box = box)
       print("\nRunning map-box again with restricted Z range ...", file = out)
+      map_data.reshape(unboxed_grid) # the origin of the map as given
       box = run_map_box(args,
         map_data = map_data,
         crystal_symmetry = crystal_symmetry,
