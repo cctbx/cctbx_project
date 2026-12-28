@@ -76,7 +76,10 @@ conformer X holds:
    at that place: a CYS without an altloc at 0.40 with a CSO in C at 0.60 at
    its place is in A and B. No residue joins X through an atom that a
    residue so keeps out: an ethanol in A only, bonded to the OXT that an
-   acetate in A and B at 0.40 shares, stays out of C with the acetate.
+   acetate in A and B at 0.40 shares, stays out of C with the acetate. Nor
+   through one that rule 1 leaves out once residues have joined: an acetate
+   in B bonded to the CB without an altloc of a LEU stays out of a conformer
+   C that an ILE of that residue, in A with its own CB, joins.
 3. In a residue that joins X with another altloc, its own H and D of X
    in place of those of that altloc with the same name
    (altloc_completion.normalized_name): an H in A and a D in B on the N
@@ -152,6 +155,13 @@ Known limits:
   bonded to the C in A and to the OXT without an altloc of an acetate in A
   and B at 0.40 (an atom altloc completion shares), joins C through that
   OXT, and the acetate through the ethanol.
+- Where a residue under two names joins X only through a residue that has
+  joined through one of its own atoms without an altloc, rule 1 takes
+  these atoms out after all, and another residue that joined through one
+  of them stays: LEU without an altloc at 0.5, ILE in A at 0.3 and in B at
+  the place of LEU, an ethanol in A on the CB of LEU and a second on its CA
+  and on the CG1 of the ILE in A; C holds the ILE in A and both ethanols,
+  the first bonded to nothing in C (as in A).
 - Atoms without an altloc that belong to one altloc give the other
   conformers a broken residue, which the rule does not repair: 1US0 LYS
   194, whose CD, CE and NZ without an altloc carry the occupancy of A, CD
@@ -558,7 +568,8 @@ def _h_counts(site_of, m):
 def _joining_entry(groups, m, linked_atoms):
   """How the residue of groups joins a conformer it has no heavy atoms of
   (rules 2 and 3): group_args(own, atoms_of, h_names, cut, full, blank,
-  on_blank, outside_of, model, occupancy, together, covered, blank_atoms),
+  on_blank, outside_of, model, occupancy, together, covered, blank_atoms,
+  two_name),
   its own labels, the atoms of each altloc, the H and D names of each altloc,
   whether it has an atom in linked_atoms, whether its altlocs add up to full
   occupancy, whether it has atoms without an altloc, those of its own labels
@@ -567,9 +578,9 @@ def _joining_entry(groups, m, linked_atoms):
   its atoms, the index of its MODEL, the occupancies of its altlocs added up,
   whether it is one of alternatives at one place that add up to full
   occupancy (False until _full_alternatives sets it), and whether it has an
-  atom without an altloc whose occupancy covers its altlocs' (rule 2c), and
-  its atoms without an altloc; None for a residue without labels of its
-  own."""
+  atom without an altloc whose occupancy covers its altlocs' (rule 2c), its
+  atoms without an altloc, and what _two_name_residues gives for it (rule
+  1); None for a residue without labels of its own."""
   from libtbx import group_args
   from scitbx.array_family import flex
   from iotbx.pdb.altloc_completion import conformer_labels, label_occupancy
@@ -641,7 +652,8 @@ def _joining_entry(groups, m, linked_atoms):
                     full=_full(total), blank=blank, on_blank=on_blank,
                     outside_of=outside_of, model=m.model_of[min(members)],
                     occupancy=total, together=False, covered=covered,
-                    blank_atoms=blank_atoms)
+                    blank_atoms=blank_atoms,
+                    two_name=_two_name_residues([groups], m))
 
 def _root(root, k):
   """The representative of k in root, a list of parents
@@ -819,11 +831,20 @@ def _leave_out_other_names(selection, two_name, m):
           not any(selection[j] for j in partners)):
         selection[i] = False
 
+def _blank_atoms_stay(entry):
+  """Whether the atoms without an altloc of the residue of entry
+  (_joining_entry) stay in a conformer that it does not join: one of them
+  covers its altlocs' occupancy, or they are its alternative at the place
+  of one of its altlocs."""
+  return entry.covered or len(entry.on_blank) > 0
+
 def _join_residues(selection, altloc, joining, h_count_on, m, left_out):
   """Rules 2 and 3 for conformer altloc: the residues of joining that join
-  it, repeated until none does. None joins through an atom of left_out
-  before the residue of that atom has joined. Returns the atoms of other
-  residues that those that join are bonded to."""
+  it, repeated until none does, with rule 1 for each one under two names as
+  it joins. None joins through an atom of left_out until its residue has
+  joined, or until no residue joins any more and the atom stays without
+  its residue (which can still join after that: Known limits). Returns the
+  atoms of other residues that those that join are bonded to."""
   from scitbx.array_family import flex
   from iotbx.pdb.altloc_completion import normalized_name
   # in the order of their first altloc: of two alternatives at one place,
@@ -868,17 +889,28 @@ def _join_residues(selection, altloc, joining, h_count_on, m, left_out):
           selection[i] = True
       own_sites[entry.model].extend(sites)
       through.update(entry.outside_of[label])
+      # rule 1 where it is under two names
+      _leave_out_other_names(selection, entry.two_name, m)
       for i in entry.blank_atoms:
         no_link.discard(i)
       joined = True
     pending = waiting
+    if not joined:
+      # no residue joins any more: an atom of no_link that stays in the
+      # conformer without its residue (below) counts from here on
+      for entry in pending:
+        if _blank_atoms_stay(entry):
+          for i in entry.blank_atoms:
+            if i in no_link:
+              no_link.discard(i)
+              joined = True
   # a residue that does not join keeps out its atoms without an altloc
   # whose occupancy does not cover its altlocs (shared by altloc
   # completion), unless they are its alternative at the place of one of its
   # altlocs, and with them its atoms of altloc, which are H and D only and
   # the last of its atoms in the conformer
   for entry in pending:
-    if entry.covered or len(entry.on_blank) > 0:
+    if _blank_atoms_stay(entry):
       continue
     for i in entry.blank_atoms:
       selection[i] = False
@@ -1075,10 +1107,10 @@ def conformer_selections(hierarchy, bonded, linked_atoms=None,
   result = []
   for altloc in altlocs:
     # rule 1 before rule 2, so that a bond to an atom left out does not
-    # count, and after it, for a residue under two names that joins. No
-    # residue joins through an atom that a residue keeps out once residues
+    # count; _join_residues applies it to a residue under two names that
+    # joins. No residue joins through an atom that leaves once residues
     # have joined (left_out): rule 2 again, where such an atom counts only
-    # once its residue has joined, until no new atom is kept out
+    # once it is known to stay, until no new atom leaves
     left_out = set()
     settled = False
     while not settled:
@@ -1092,7 +1124,6 @@ def conformer_selections(hierarchy, bonded, linked_atoms=None,
       through = _join_residues(selection, altloc, joining, h_count_on, m,
                                left_out)
       gone = set((before & ~selection).iselection()) & through
-      _leave_out_other_names(selection, two_name, m)
       settled = gone <= left_out
       left_out.update(gone)
     _take_free_h(selection, free)
