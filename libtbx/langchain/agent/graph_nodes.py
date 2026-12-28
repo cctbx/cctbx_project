@@ -4715,8 +4715,11 @@ def _ligand_named(user_advice, directives, categorized_files, session_info):
     to_fit = ligand_request_of(
         directives, user_advice, to_fit_files, preferred)
     instead = None
-    if not named.ligand and to_fit.declined_files:
-        left = [f for f in to_fit_files if f not in to_fit.declined_files]
+    # (a declined restraints file counts too: the builder could take
+    # it for the ligand)
+    declined = set(named.declined_files) | set(to_fit.declined_files)
+    if not named.ligand and declined:
+        left = [f for f in to_fit_files if f not in declined]
         if left:
             instead = preferred if preferred in left else left[-1]
     return _LigandNamed(

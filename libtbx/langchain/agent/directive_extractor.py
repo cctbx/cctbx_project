@@ -28,6 +28,7 @@ Usage:
 
 from __future__ import absolute_import, division, print_function
 
+import bisect
 import json
 import os
 import re
@@ -4869,71 +4870,132 @@ def _stop_after_rejected_task(directives, intent_result):
     return True
 
 
-# The setting that makes a program write new R-free flags, and how
-# a text asks for it: by the setting itself (with a value, "=True",
-# "to True", or with none; not where a refusing word stands at most
-# _SETTING_REFUSAL_REACH words before it with no comma or "and"
-# between), or by a word for making within a sentence of a word for
-# the flags and at most _NEW_FLAGS_REACH characters from it: before
-# the flags ("generate new R-free flags"; not with a word of keeping
-# between, "make sure the existing R-free flags are kept"), or after
-# them where it can only be about them ("... no R-free flags,
-# generate them", "the flags should be regenerated"; not "use the
-# R-free flags and make a new model", not "the flags generated in
-# the last run").
+# The setting that makes a program write new R-free flags, and what
+# the user's own text says of it (_asks_for_new_rfree_flags).  New
+# flags replace the test set of a file that has one, so the setting
+# stands only where the text plainly asks for them; whatever else the
+# text says of flags leaves the choice to the command builder, which
+# makes flags for a file that has none.
+#   The setting itself, where the text writes it, comes first: with a
+#     false value, or with a refusing word at most
+#     _SETTING_REFUSAL_REACH words before it in its clause, it
+#     declines; otherwise it asks.
+#   asks: a word for making and then the flags as what is made, with
+#     nothing between them but words like "a new set of" (_OF_THEM:
+#     "generate new R-free flags", "assign new flags"; not "make a
+#     new model and keep the R-free flags"), or the flags and, at
+#     most _NEW_FLAGS_REACH characters on in their sentence, a making
+#     that is about them ("the flags should be regenerated", "the
+#     R-free flags are wrong, regenerate them");
+#   declines: a making that is refused ("do not generate new flags"),
+#     a change that is refused ("do not change the R-free flags"), or
+#     the flags there are to be kept or used ("use the existing
+#     R-free flags", "keep the R-free flags");
+#   neither: a making under a condition ("if the file has no R-free
+#     flags, generate them": whether a file has flags is the
+#     builder's to see), and anything else ("report how many R-free
+#     flags are present", "report the command line flags").
 _RFREE_FLAGS_SETTING = "generate_rfree_flags"
 _NEW_FLAGS_REACH = 60
-_SETTING_REFUSAL_REACH = 3
+_SETTING_REFUSAL_REACH = 5
 _SETS_RFREE_FLAGS = re.compile(
     r"(?P<name>(?:\w+\.)*(?:generate_rfree_flags"
     r"|r_free_flags\s*\.\s*generate))\b"
     r"(?:\s*(?:=|:|\bto\b|\bis\b|\bas\b)\s*(?P<value>\w+))?",
     re.IGNORECASE)
-# (a refusing word shortly before the setting, in its clause)
+# (a refusing word shortly before the setting, in its clause; quotes
+# and brackets around the setting do not count as words)
 _REFUSES_THE_SETTING = re.compile(
     r"(?:\b(?:not|never|no|without|dont|avoid)\b|n['\u2019]t\b)"
-    r"(?:\s+(?!and\b|or\b|but\b|then\b)[\w'\u2019-]+){0,%d}\s*\Z"
+    r"(?:\s+(?!and\b|or\b|but\b|then\b)[\w'\u2019-]+){0,%d}"
+    r"[\s`'\"\u2018\u201c(\[]*\Z"
     % _SETTING_REFUSAL_REACH, re.IGNORECASE)
-# (words between a making word and the flags that speak of keeping
-# the flags there are, and "make sure", which makes nothing)
-_KEEPS_THE_FLAGS = re.compile(
-    r"\b(?:existing|current|present|same|original|old|previous|kept|keep"
-    r"|preserv\w*|retain\w*|reus\w*|unchanged)\b", re.IGNORECASE)
 _MAKE_SURE = re.compile(r"mak(?:e|es|ing)\s+(?:sure|certain)\b",
                         re.IGNORECASE)
 _RFREE_WORDS = r"(?:r[\s_-]*free|free[\s_-]*r|rfree|cross[\s_-]*validation)"
 _RFREE_FLAGS_WORDS = (
-    r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?(?:flags?|sets?|reflections)"
-    r"|(?:flags?|sets?)\s+(?:for|of)\s+%(rfree)s|test[\s_-]*sets?)"
+    r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?"
+    r"(?:flags?|sets?|reflections|columns?|arrays?|labels?)"
+    r"|(?:flags?|sets?)\s+(?:for|of)\s+%(rfree)s|test[\s_-]*sets?"
+    r"|freer(?:_flags?)?)"
     % dict(rfree=_RFREE_WORDS))
+# (what may stand between a word for making or changing and the
+# flags: nothing that could be another thing that is made)
+_OF_THEM = (
+    r"(?:(?:a|an|the|some|any|my|our|your|these|those|of|for|new|fresh"
+    r"|another|different|separate|random|own|existing|current|present"
+    r"|old|original|sets?|\d+(?:\.\d+)?\s*%?|percent|reflections"
+    r"|to|as|into),?\s+)*")
+# (no participles: "the newly generated R-free flags" makes nothing)
+_MAKING_VERBS = (
+    r"(?:(?:re)?generat(?:e|es|ing|ion)|creat(?:e|es|ing|ion)"
+    r"|(?:re-?)?assign(?:s|ing|ment)?|replac(?:e|es|ing)"
+    r"|overwrit(?:e|es|ing)|redo(?:es|ing)?)")
 _MAKING_WORDS = (
-    r"(?:(?:re)?generat\w*|creat\w*|mak(?:e|es|ing)|(?:re-?)?assign\w*"
-    r"|add(?:s|ing)?|new|fresh)")
+    r"(?:%s|mak(?:e|es|ing)|add(?:s|ing)?|new|fresh)" % _MAKING_VERBS)
 _MAKING_OF_THEM = (
     r"(?:be\s+(?:newly\s+)?(?:(?:re)?generated|created|made"
     r"|(?:re-?)?assigned|added)"
     r"|(?:(?:re)?generate|create|make|assign|add)\s+"
     r"(?:them|it|one|ones|(?:new|fresh)\s+ones"
     r"|a\s+(?:new|fresh)\s+(?:set|one)))")
+# (the bare word "flags" is the R-free flags only as what a making
+# verb makes: "assign new flags"; not "add the flags", "new flags")
 _MAKES_RFREE_FLAGS = re.compile(
-    r"\b(?P<first>%(making)s)\b[^.;!?\n]{0,%(reach)d}?\b%(flags)s\b"
+    r"\b(?P<first>%(making)s)\s+%(of)s%(flags)s\b"
+    r"|\b(?P<bare>%(verbs)s)\s+%(of)sflags\b"
     r"|\b%(flags)s\b[^.;!?\n]{0,%(reach)d}?\b(?P<second>%(them)s)\b"
-    % dict(making=_MAKING_WORDS, them=_MAKING_OF_THEM,
-           flags=_RFREE_FLAGS_WORDS, reach=_NEW_FLAGS_REACH), re.IGNORECASE)
+    % dict(making=_MAKING_WORDS, verbs=_MAKING_VERBS, of=_OF_THEM,
+           them=_MAKING_OF_THEM, flags=_RFREE_FLAGS_WORDS,
+           reach=_NEW_FLAGS_REACH), re.IGNORECASE)
+# (a change of the flags; it says something only where it is refused)
+_CHANGES_RFREE_FLAGS = re.compile(
+    r"\b(?P<verb>chang(?:e|es|ing)|alter(?:s|ing)?|modif(?:y|ies|ying)"
+    r"|touch(?:es|ing)?|reset(?:s|ting)?|updat(?:e|es|ing))\s+"
+    r"%(of)s(?:%(flags)s|flags)\b"
+    % dict(of=_OF_THEM, flags=_RFREE_FLAGS_WORDS), re.IGNORECASE)
+# (a making under a condition: the sentence has one of these)
+_UNDER_A_CONDITION = re.compile(
+    r"\b(?:if|unless|otherwise|whenever|in\s+case|only\s+when"
+    r"|(?:when|where)\s+(?:there|the|it|they|no|none|needed|necessary)"
+    r"|as\s+(?:needed|necessary))\b", re.IGNORECASE)
+# ("the flags should not be regenerated", "must never be replaced")
+_NOT_RIGHT_BEFORE = re.compile(
+    r"(?:\b(?:not|never|no\s+longer)|n['\u2019]t)\s+(?:\w+\s+)?\Z",
+    re.IGNORECASE)
+_SENTENCE_OF_FLAGS_ENDS = re.compile(r"[;!?\n]|\.(?:\s|\Z)")
+# (the flags there are to be kept or used; after a word of keeping,
+# whatever stands before the flags describes them: "keep the new
+# R-free flags")
+_KEEPING_WORDS = r"(?:keep\w*|kept|preserv\w*|retain\w*|reus\w*|use|using)"
+_KEEPS_RFREE_FLAGS = re.compile(
+    r"\b(?P<verb>%(keep)s)\s+(?:the\s+|these\s+|those\s+|my\s+)?"
+    r"(?:(?:existing|current|present|same|original|old)\s+"
+    r"|(?<!\buse\s)(?<!\busing\s)[\w-]+\s+){0,3}?%(flags)s\b"
+    r"|\b(?:existing|current|present|same|original)\s+%(flags)s\b"
+    r"|\b%(flags)s\b[^.!?\n]{0,%(reach)d}?\b(?:(?P<them>%(keep)s)\s+"
+    r"(?:them|those|these|it)\b"
+    r"|(?:are|be|is|stay|remain)\s+(?:kept|preserved|retained|reused"
+    r"|unchanged|the\s+same)\b)"
+    % dict(keep=_KEEPING_WORDS, flags=_RFREE_FLAGS_WORDS,
+           reach=_NEW_FLAGS_REACH), re.IGNORECASE)
 
 
 def _asks_for_new_rfree_flags(text):
-    """What a text says of making new R-free flags: True if it asks
-    for them ("generate new R-free flags", "make a new test set",
-    the setting itself with a true value; also under a condition of
-    its own, "if the file has no R-free flags, generate them"),
-    False if it sets the setting to a false value or every mention
-    is a refusal ("do not generate R-free flags"), None if it does
-    not speak of making them."""
+    """What a text says of making new R-free flags: True if it
+    plainly asks for them ("generate new R-free flags", "make a new
+    test set", "assign new flags", the setting itself with a true
+    value), False if it declines them (the setting with a false
+    value or refused, "do not generate R-free flags", "do not change
+    the R-free flags", "use the existing R-free flags"), None if it
+    does neither: it does not speak of the flags, or asks under a
+    condition ("if the file has no R-free flags, generate them"), or
+    speaks of them otherwise ("report how many R-free flags are
+    present").  Where the text writes the setting, that decides, and
+    a false value or a refusal of it comes before a true one."""
     if not isinstance(text, str) or not text:
         return None
     text = without_file_names(text)
-    said = []
     lower = text.lower()
     try:
         try:
@@ -4942,6 +5004,18 @@ def _asks_for_new_rfree_flags(text):
             from agent.intent_classifier import rejected_at
     except Exception:
         rejected_at = None
+    ends = [0] + [end.end() for end in
+                  _SENTENCE_OF_FLAGS_ENDS.finditer(lower)] + [len(lower)]
+    def under_a_condition(position):
+        at = bisect.bisect_right(ends, position)
+        return bool(_UNDER_A_CONDITION.search(
+            lower, ends[at - 1], ends[min(at, len(ends) - 1)]))
+    def refused(position):
+        return bool(
+            rejected_at and rejected_at(lower, position)
+            or _NOT_RIGHT_BEFORE.search(
+                lower, max(0, position - _NEW_FLAGS_REACH), position))
+    said = []
     for found in _SETS_RFREE_FLAGS.finditer(lower):
         value = True
         if found.group("value"):
@@ -4953,22 +5027,49 @@ def _asks_for_new_rfree_flags(text):
                           lower[:found.start("name")])[-1]
         if _REFUSES_THE_SETTING.search(clause):
             value = False
-        said.append(value)
+        # (asked for under a condition: the builder's to see)
+        if not (value and under_a_condition(found.start("name"))):
+            said.append(value)
+    if said:
+        return all(said)
+    # ("make sure" makes nothing, and the name of the setting is no
+    # word for making: their places stay, as blanks)
+    def blank(found):
+        return " " * len(found.group(0))
+    lower = _SETS_RFREE_FLAGS.sub(blank, _MAKE_SURE.sub(blank, lower))
+    kept = [(found.start("verb"), found.end())
+            for found in _KEEPS_RFREE_FLAGS.finditer(lower)
+            if found.group("verb")
+            and not found.group("verb").startswith("us")
+            and not refused(found.start("verb"))]
     for found in _MAKES_RFREE_FLAGS.finditer(lower):
-        if found.group("first") and (
-                _KEEPS_THE_FLAGS.search(found.group(0))
-                or _MAKE_SURE.match(lower, found.start("first"))):
+        start = found.start(found.lastgroup)
+        if any(first <= start < last for first, last in kept):
             continue
-        start = found.start("first" if found.group("first") else "second")
-        said.append(not (rejected_at and rejected_at(lower, start)))
-    if not said:
-        return None
-    return any(said)
+        if refused(start):
+            said.append(False)
+        elif not under_a_condition(start):
+            said.append(True)
+    if any(said):
+        return True
+    if said:
+        return False
+    for found in _CHANGES_RFREE_FLAGS.finditer(lower):
+        if refused(found.start("verb")):
+            return False
+    for found in _KEEPS_RFREE_FLAGS.finditer(lower):
+        verb = "verb" if found.group("verb") else (
+            "them" if found.group("them") else None)
+        if not (verb and refused(found.start(verb))):
+            return False
+    return None
 
 
 def _drop_unasked_rfree_flags(directives, text, log):
     """Take generate_rfree_flags out of the program settings unless
-    the text asks for it (_asks_for_new_rfree_flags) with that value.
+    the text (_asks_for_new_rfree_flags) plainly says what the
+    setting says: a true value stands only where the text asks for
+    new flags, a false one only where it declines them.
 
     text: the user's own text (the raw advice), or the advice where
     there is none.  A language model that rewrites the advice can add
@@ -4977,8 +5078,10 @@ def _drop_unasked_rfree_flags(directives, text, log):
     model that makes the directives then writes the setting: a file
     that had flags got new ones, and the R-free of the run was no
     longer that of the user's test set (a live run, 2026-12-27).
-    Where a file has no flags the command builder makes them without
-    this setting."""
+    The command builder takes a true value as a request for new
+    flags whatever the file has, and makes flags for a file that has
+    none without this setting: so a request under a condition, and
+    any other word of the flags, leaves it to the builder."""
     settings = directives.get("program_settings")
     if not isinstance(settings, dict):
         return
@@ -5000,7 +5103,7 @@ def _drop_unasked_rfree_flags(directives, text, log):
             continue
         log("DIRECTIVES: Dropped %s=%r for %s (the user's text %s)" % (
             _RFREE_FLAGS_SETTING, of_program[_RFREE_FLAGS_SETTING], program,
-            "does not ask for new R-free flags" if asked[0] is None
+            "does not plainly ask for it" if asked[0] is None
             else "says otherwise"))
         del of_program[_RFREE_FLAGS_SETTING]
         if not of_program:

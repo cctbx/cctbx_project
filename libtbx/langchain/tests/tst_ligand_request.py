@@ -276,12 +276,49 @@ def test_what_is_declined_and_what_is_fitted_instead():
                "Do not fit ADP. Fit HEM.",
                "Do not fit NAD. The ligand is SO4.",
                "Do not fit NAD. The ligand is too small.",
-               "Do not fit ADP. Fit GDP.pdb.",
                "Do not fit ATP. The ligand is ATP.pdb.",
                "Do not fit ADP. Refine the model.",
                "Do not fit ADP. Fit the map."):
     r = ic.ligand_request(text, [ATP, NAD], ATP)
     assert_equal((r.decision, r.ligand), (ic.DECLINED, None), repr(text))
+  # a sentence that names a file to fit keeps the refusal of another
+  # ligand from declining the fit as a whole, in either order and
+  # with the names of the files or without them (an outside review,
+  # 2026-12-28): the file is the ligand, not the preferred one
+  GDP, NADCIF = "/w/GDP.pdb", "/w/NAD.cif"
+  for text, codes, names in (
+      ("Do not fit ADP. Fit GDP.pdb.", ["ADP"], []),
+      ("Fit GDP.pdb. Do not fit NAD.cif.", [], ["NAD.cif"]),
+      ("Do not fit NAD.cif. Fit GDP.pdb.", [], ["NAD.cif"])):
+    r = ic.ligand_request(text, [ATP, GDP, NADCIF], ATP)
+    assert_equal((r.decision, r.ligand, list(r.declined_codes),
+                  list(r.declined_names)), (None, GDP, codes, names),
+                 repr(text))
+    assert_equal(ic.ligand_request(without_file_names(text)).decision,
+                 None, repr(text))
+    d = de.extract_directives_simple(text, raw_advice=text)
+    assert_true(FIT not in d.get("workflow_preferences", {}).get(
+      "skip_programs", []), repr(text))
+  # ... a refusal alone still declines it, and so does one beside a
+  # sentence that names no file to fit
+  for text in ("Do not fit NAD.", "Do not fit NAD.cif.",
+               "Do not fit ADP. Refine GDP.pdb.",
+               "Do not fit the ligand. Fit GDP.pdb.",
+               "Do not fit ADP. The ligand is GDP.pdb."):
+    assert_equal(ic.ligand_request(text, [ATP, GDP, NADCIF], ATP).decision,
+                 ic.DECLINED, repr(text))
+  # after an order, "with no" sets something else aside as "without"
+  # does: the file is still named (an outside review, 2026-12-28)
+  for words in ("without waters", "with no waters"):
+    text = "Run ligandfit. Fit ligand_NAD.pdb %s. Do not fit FAD." % words
+    r = ic.ligand_request(text, [ATP, NAD, "/w/ligand_FAD.pdb"], ATP)
+    assert_equal((r.decision, r.ligand), (ic.ASKED, NAD), repr(text))
+  for text in ("Place ATP with no restraints, then stop.",
+               "Fit ATP with no waters."):
+    assert_equal(ic.ligand_request(text).decision, ic.ASKED, repr(text))
+  # ... and only there
+  for text in ("Fit no ligand.", "We fit the ligand with no success."):
+    assert_true(ic.ligand_request(text).decision != ic.ASKED, repr(text))
   # the same ligand declined and asked for: no ligand is named
   r = ic.ligand_request("Do not fit ADP. Fit ADP.", [ATP, "/w/ADP.pdb"], ATP)
   assert_equal((r.decision, r.ligand, r.instead), (ic.ASKED, None, ATP))
@@ -969,6 +1006,28 @@ def test_a_declined_file_that_was_chosen_is_not_fitted():
   assert_equal(ligands(_command(
     "Do not fit NAD. Fit ATP.pdb.", {}, TWO, named={"ligand": [NAD]},
     best=BEST)), [ATP])
+  # a declined restraints file is not the builder's choice while a
+  # ligand file is left (a third review, 2026-12-27)
+  GDP, NADCIF = "/w/GDP.pdb", "/w/NAD.cif"
+  assert_equal(ligands(_command(
+    "Fit GDP.pdb. Do not fit NAD.cif.", {}, BASE + [GDP, NADCIF],
+    best={"ligand_pdb": GDP, "ligand_cif": NADCIF})), [GDP])
+  # ... and the file that the words name is fitted where the client
+  # prefers another ligand file, in either order, with the reading
+  # carried (a new session: the fit is not on the skip list) and
+  # without it (an outside review, 2026-12-28)
+  # (a name that is known as that of a ligand file: GDP.pdb alone,
+  # with nothing to read, is not)
+  LGDP = "/w/ligand_GDP.pdb"
+  for said in ("Fit ligand_GDP.pdb. Do not fit NAD.cif.",
+               "Do not fit ADP. Fit ligand_GDP.pdb.",
+               "Fit ligand_GDP.pdb."):
+    read = de.extract_directives_simple(said, raw_advice=said)
+    assert_true(not _skipped(read), repr(said))
+    for directives in (read, {}):
+      assert_equal(ligands(_command(
+        said, directives, BASE + [ATP, LGDP, NADCIF],
+        best={"ligand_pdb": ATP, "ligand_cif": NADCIF})), [LGDP], repr(said))
   # where the fit as a whole is declined and this step is reached
   # all the same (an older session), a declined file is not chosen
   # while another is left

@@ -164,7 +164,9 @@ NAMES_NOTHING_NOW = (
   ("Instead\tof GDP fit ATP.pdb", "ATP"),
   ("Rather  than fit ATP.pdb, fit ATP into the density.", "ATP"),
   ("Rather than fit ATP.pdb, fit ATP into the density.", "ATP"),
-  ("Fit GDP.pdb; do not fit NAD.cif.", "GDP.pdb"),
+  # ("Fit GDP.pdb; do not fit NAD.cif." was here: a declined
+  # restraints file now gives way to a ligand file that is left,
+  # tst_ligand_request.py)
 )
 
 

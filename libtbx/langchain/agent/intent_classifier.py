@@ -358,7 +358,10 @@ _NEGATING = (
 _SETS_ASIDE = r"without|instead of|rather than|except"
 _DECLINES = re.compile(
     r"\b(?:" + _NEGATING + r"|" + _SETS_ASIDE + r")\b", re.IGNORECASE)
-_NEGATES = re.compile(r"\b(?:" + _NEGATING + r")\b", re.IGNORECASE)
+# (after an order "with no" sets aside as "without" does: "fit
+# ligand_NAD.pdb with no waters")
+_NEGATES = re.compile(
+    r"(?<!\bwith )\b(?:" + _NEGATING + r")\b", re.IGNORECASE)
 # Where the phrase of a request ends, if not with its sentence: what
 # comes after is not about the request ("fit the ligand and do not
 # run validation", "fit ATP, not ADP")
@@ -650,6 +653,8 @@ _PLACES = tuple(re.compile(_p) for _p in (
     u"(?:ligand\\s+)?" + _CODE_OR_FILE,
     r"\b(?P<code>" + _A_CODE + r")\s+(?:ligand|into)",
 ))
+# (the number of the pattern with the fitting word: "fit GDP.pdb")
+_PLACE_AFTER_A_FIT_WORD = 2
 # What the name of a file ends at: the end of the text, a blank, a
 # quote, a bracket, a mark of a sentence or of an emphasis, and dots
 # before one of these ("fit ATP.pdb.").  Anything else goes on with
@@ -1258,6 +1263,11 @@ def _read_sentences(advice):
         # the other side may limit it, "... but only until ...")
         this.after_but = "but" in before or "but" in after
         _read(this)
+        # (read here, with files that have no names: the decision
+        # does not go by the names of the files)
+        this.names_a_file = this.kind == _NOTHING and any(
+            place[0] == _PLACE_AFTER_A_FIT_WORD and place[3] is not None
+            for place in _places_of(this))
         read.append((this, numbers))
     # the names of the files, if every stand-in has one
     if names is not None and len(stand_ins) == len(names):
@@ -1495,13 +1505,26 @@ def ligand_request(advice, ligand_files=None, preferred=None):
     The decision is that of ligand_fit_in_advice.  A fit that is
     declined has no ligand ("Do not fit ADP. Fit HEM.": HEM is no
     word for a ligand, so no sentence asks, and the fit is
-    declined, as it was).  Anything that is no text says nothing.
-    Never raises."""
+    declined, as it was).  Beside a sentence that names a file to
+    fit after a fitting word ("Do not fit ADP. Fit GDP.pdb."), the
+    refusal of a named ligand does not decline the fit as a whole:
+    the decision is None, as for "Fit GDP.pdb." alone, and the file
+    is the ligand where it is one of the session.  Anything that is
+    no text says nothing.  Never raises."""
     try:
         if not isinstance(advice, str):
             return LigandRequest()
         read = _read_sentences(advice)
         codes, names, places, seen = [], [], [], set()
+        # (a sentence that names a file to fit, "Fit GDP.pdb.", asks
+        # by no word for a ligand; the refusal of another ligand
+        # beside it, "Do not fit NAD.cif.", does not decline the fit
+        # as a whole.  A refusal that names no ligand does: "Do not
+        # fit the ligand. Fit GDP.pdb.")
+        names_a_file = any(
+            sentence.names_a_file for sentence in read) and all(
+            sentence.declined_codes or sentence.declined_names
+            for sentence in read if sentence.kind in (_REFUSES, _HELD))
         for sentence in read:
             for found, kept in ((sentence.declined_codes, codes),
                                 (sentence.declined_names, names)):
@@ -1523,6 +1546,8 @@ def ligand_request(advice, ligand_files=None, preferred=None):
         kinds = [sentence.kind for sentence in read]
         if _ASKS in kinds:
             decision = ASKED
+        elif names_a_file:
+            decision = None
         elif ((_REFUSES in kinds or _HELD in kinds)
               and _UNCLEAR not in kinds):
             decision = DECLINED

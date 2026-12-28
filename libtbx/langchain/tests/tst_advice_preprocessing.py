@@ -600,10 +600,16 @@ def test_new_rfree_flags_only_where_the_user_asks():
             _FLAGS_RUN_WORDS + "\nR-free flags: generate a new set.",
             # (a second review, 2026-12-27)
             "Refine without NCS and set generate_rfree_flags=True.",
+            # (a third review, 2026-12-27)
+            _FLAGS_RUN_WORDS + " Regenerate the existing R-free flags.",
+            _FLAGS_RUN_WORDS + " Regenerate the FreeR column.",
+            _FLAGS_RUN_WORDS + " Make sure new R-free flags are generated.",
+            _FLAGS_RUN_WORDS + " Assign new flags, the old ones are wrong.",
             _FLAGS_RUN_WORDS + " R-free flags: generate a fresh set.",
-            # (also under a condition that the user states)
-            _FLAGS_RUN_WORDS + " If the file has no R-free flags,"
-            " generate them."):
+            # (an outside review, 2026-12-28)
+            _FLAGS_RUN_WORDS + " Please replace the R-free flags with"
+            " new ones.",
+            _FLAGS_RUN_WORDS + " Generate new, random R-free flags."):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE, words, _FLAGS_RUN_REPLY)
         assert directives["program_settings"] == {
@@ -627,7 +633,38 @@ def test_new_rfree_flags_only_where_the_user_asks():
             _FLAGS_RUN_WORDS + " Never set"
             " xray_data.r_free_flags.generate=True.",
             _FLAGS_RUN_WORDS + " Do not use"
-            " data_manager.r_free_flags.generate=True."):
+            " data_manager.r_free_flags.generate=True.",
+            # (a third review, 2026-12-27)
+            _FLAGS_RUN_WORDS + " Do not use `generate_rfree_flags=True`.",
+            _FLAGS_RUN_WORDS + " Do not set the PHIL parameter"
+            " generate_rfree_flags=True.",
+            # (an outside review, 2026-12-28: the user's own False
+            # comes before a word for making that is about the model,
+            # and a making word reaches only what it makes)
+            _FLAGS_RUN_WORDS + " Run with generate_rfree_flags=False."
+            " Make a new model and keep the existing R-free flags.",
+            _FLAGS_RUN_WORDS + " Refine the new model with the existing"
+            " R-free flags.",
+            _FLAGS_RUN_WORDS + " Do not change the R-free flags.",
+            _FLAGS_RUN_WORDS + " Do not generate new flags.",
+            _FLAGS_RUN_WORDS + " The R-free flags should not be"
+            " regenerated.",
+            # ... and flags that are spoken of without a plain request
+            # for new ones do not keep the setting: new flags would
+            # replace the test set of the file
+            _FLAGS_RUN_WORDS + " Report how many R-free flags are present.",
+            _FLAGS_RUN_WORDS + " Report the command line flags.",
+            _FLAGS_RUN_WORDS + " What about the flags?",
+            _FLAGS_RUN_WORDS + " The R-free flags were lost, generated new"
+            " ones are needed.",
+            # ... nor does a request under a condition: the command
+            # builder makes flags for a file that has none, and takes
+            # the setting as a request whatever the file has
+            _FLAGS_RUN_WORDS + " If the file has no R-free flags,"
+            " generate them.",
+            _FLAGS_RUN_WORDS + " Generate R-free flags if there are none.",
+            _FLAGS_RUN_WORDS + " If the file has no test set, use"
+            " generate_rfree_flags=True."):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE, words, _FLAGS_RUN_REPLY)
         assert "program_settings" not in directives, (words, directives)
@@ -639,12 +676,25 @@ def test_new_rfree_flags_only_where_the_user_asks():
         _FLAGS_RUN_WORDS + " Use generate_rfree_flags=False.", reply)
     assert directives["program_settings"] == {
         "phenix.refine": {"generate_rfree_flags": False}}, directives
-    # without the user's own text (an older client): the text given
-    # is read, and it has the sentence: as it was
+    # (an outside review, 2026-12-28: also with a sentence after it
+    # that has a word for making, and where the flags are declined
+    # in words)
+    for more in (" Make a new model and keep the existing R-free flags.",
+                 "", ):
+        for said in (" Run with generate_rfree_flags=False.",
+                     " Do not change the R-free flags."):
+            directives, logged = _directives_with_model(
+                _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS + said + more, reply)
+            assert directives["program_settings"] == {
+                "phenix.refine": {"generate_rfree_flags": False}}, (
+                    said, more, directives)
+    # without the user's own text (an older client) the text given
+    # is read.  It has the sentence of the rewrite, which asks under
+    # a condition: the setting is not kept, and the builder makes
+    # flags where the file has none
     directives, logged = _directives_with_model(
         _FLAGS_RUN_REWRITE, None, _FLAGS_RUN_REPLY)
-    assert directives["program_settings"] == {
-        "phenix.refine": {"generate_rfree_flags": True}}, directives
+    assert "program_settings" not in directives, directives
     # what a text says of new flags
     asks = de._asks_for_new_rfree_flags
     for text, expected in (
@@ -657,9 +707,16 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Don't create a new test set; use the one in the file.", False),
             ("generate_rfree_flags=False", False),
             ("Refine until R-free is below 0.25 and make a new model.", None),
-            ("Use the existing R-free flags and make a new model.", None),
-            ("If the MTZ has no R-free flags, generate them.", True),
-            ("If the file has no test set, please create one.", True),
+            ("Use the existing R-free flags and make a new model.", False),
+            # (under a condition: neither, the builder sees to it)
+            ("If the MTZ has no R-free flags, generate them.", None),
+            ("If the file has no test set, please create one.", None),
+            ("Generate R-free flags if there are none.", None),
+            ("Make new R-free flags only if the file has none.", None),
+            ("If the MTZ has no R-free flags, generate them with"
+             " generate_rfree_flags=True.", None),
+            ("If the flags are wrong, do not use generate_rfree_flags.",
+             False),
             ("R-free flags must be newly assigned.", True),
             ("Set generate_rfree_flags to True.", True),
             ("Do not use generate_rfree_flags=True.", False),
@@ -668,12 +725,57 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Do not use NCS, set generate_rfree_flags=True.", True),
             ("R-free flags: generate a fresh set.", True),
             ("The free R flags should be regenerated.", True),
-            ("Make sure the existing R-free flags are preserved.", None),
-            ("Keep the R-free flags generated in the previous run.", None),
+            ("Make sure the existing R-free flags are preserved.", False),
+            ("Keep the R-free flags generated in the previous run.", False),
+            ("The R-free flags are in the file; keep them.", False),
+            ("Refine new_model.pdb and keep the R-free flags.", False),
+            # (a third review, 2026-12-27)
+            ("Regenerate the existing R-free flags.", True),
+            ("Make sure new R-free flags are generated.", True),
+            ("Generate R-free flags, do not keep the old ones.", True),
+            ("New R-free flags should be assigned.", True),
+            ("Do not use `generate_rfree_flags=True`.", False),
+            ("Do not set the PHIL parameter generate_rfree_flags=True.",
+             False),
+            # (a fourth review, 2026-12-27)
+            ("Set generate_rfree_flags=False, keeping the existing R-free"
+             " flags.", False),
+            ("Keep the newly generated R-free flags.", False),
+            ("Keep the new R-free flags.", False),
+            ("Use new R-free flags.", True),
+            ("Regenerate the FreeR column.", True),
+            ("Do not keep the old R-free flags, make new ones.", True),
+            # (an outside review, 2026-12-28)
+            ("Assign new flags, the old ones are wrong.", True),
+            ("Run with generate_rfree_flags=False. Make a new model and"
+             " keep the existing R-free flags.", False),
+            ("Run with generate_rfree_flags=False. Generate new R-free"
+             " flags.", False),
+            ("Use generate_rfree_flags=True but not"
+             " generate_rfree_flags=True in the second run.", False),
+            ("Refine the new model with the existing R-free flags.", False),
+            ("Make a new model and keep the R-free flags.", False),
+            ("Create a new model and new R-free flags.", True),
+            ("Do not make a new model; generate new R-free flags.", True),
+            ("Do not change the R-free flags.", False),
+            ("Do not generate new flags.", False),
+            ("Do not replace the flags.", False),
+            ("The R-free flags should not be regenerated.", False),
+            ("Please replace the R-free flags with new ones.", True),
+            ("Redo the R-free flags.", True),
+            ("Generate new, random R-free flags.", True),
+            ("Generate a new set of 5% R-free flags.", True),
+            # spoken of, and no plain request: neither
+            ("Report how many R-free flags are present.", None),
+            ("Report the command line flags.", None),
+            ("Add the flags --strict and --fast.", None),
+            ("The R-free flags were lost, generated new ones are needed.",
+             None),
+            ("What about the flags?", None),
             ("Make a new test set.", True),
             ("Never set xray_data.r_free_flags.generate=True.", False),
             ("Do not use data_manager.r_free_flags.generate=True.", False),
-            ("Use the R-free flags from old.mtz.", None),
+            ("Use the R-free flags from old.mtz.", False),
             ("Refine new_rfree_flags.pdb.", None),
             ("", None), (None, None), (3, None)):
         assert asks(text) is expected, (text, asks(text))

@@ -7170,11 +7170,26 @@ and the ligand files that the client's best files name):
    the ligand files that are left: the client's best ligand file if
    it is one of them, else the last listed.  A restraints file
    (`ligand_cif`) is never taken in the place of a ligand.  A
+   declined restraints file counts as declined too: it is not the
+   builder's choice while a ligand file is left.  A
    declined file that the language model chose (alone or in a
    list) gives way to what the words name (a file, else a code),
    else to a file that is left.  Where no other ligand file is left, the builder
    chooses as without the advice.
 4. Otherwise the advice names no ligand and the builder chooses.
+
+A sentence that names a file to fit after a fitting word ("Fit
+GDP.pdb.") asks by no word for a ligand, so alone it leaves the
+decision open, as before.  Beside the refusal of another named ligand
+("Fit GDP.pdb. Do not fit NAD.cif.", "Do not fit ADP. Fit GDP.pdb.")
+it keeps the fit from being declined as a whole (since 2026-12-28):
+the fit is not put on the skip list, and rule 1 gives `GDP.pdb` where
+it is a ligand file of the session, also where the client prefers
+another.  A refusal that names no ligand still declines ("Do not fit
+the ligand. Fit GDP.pdb.").  This is read with files that have no
+names, so the decision does not go by the names of the files.  After
+an order, "with no" sets something else aside as "without" does ("Fit
+ligand_NAD.pdb with no waters." names the file).
 
 A sentence that is unclear, or that declines and asks in one phrase
 ("Instead of GDP fit ATP.pdb", "skip GDP and fit ATP.pdb", "Do not
@@ -7389,18 +7404,32 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  The setting is the user's only
-where the user's own text asks for new flags: the directive extractor
+path) is kept while nothing is locked.  The builder takes a true value as a
+request for new flags whatever the file has, so the setting stands only where
+the user's own text plainly says what it says: the directive extractor
 (`_drop_unasked_rfree_flags`, after `validate_directives` on the path with a
-language model) takes it out of the program settings unless the raw advice
-(else the advice) asks for it with that value (`_asks_for_new_rfree_flags`:
-the setting itself, "=True", "to True" or alone; or a word for making before
-a word for the flags, or after them where it is about them, at most
-`_NEW_FLAGS_REACH` characters apart in one sentence; a refusal gives false,
-for the setting where the refusing word stands at most `_SETTING_REFUSAL_REACH`
-words before it in its clause; words of keeping the flags there are ask for
-nothing),
-with the log line `DIRECTIVES: Dropped generate_rfree_flags=... for ...`.
+language model) reads the raw advice (else the advice) with
+`_asks_for_new_rfree_flags`.  A true value stays only where the text plainly
+asks for new flags, a false one only where it plainly declines them; anything
+else loses the setting, with the log line
+`DIRECTIVES: Dropped generate_rfree_flags=... for ...`, and the builder
+decides by the file (flags are made where it has none).  Where the text writes
+the setting itself, that decides before any other word, and a false value or a
+refusal of it (a refusing word at most `_SETTING_REFUSAL_REACH` words before
+it in its clause) before a true one ("Run with generate_rfree_flags=False.
+Make a new model and keep the existing R-free flags." declines).  Plainly
+asking: a word for making and then the flags as what is made, with only words
+like "a new set of" between them ("generate new R-free flags", "assign new
+flags", "regenerate the FreeR column"; not "refine the new model with the
+existing R-free flags"), or the flags and then a making that is about them, at
+most `_NEW_FLAGS_REACH` characters on in the sentence ("the flags should be
+regenerated").  Plainly declining: a making or a change that is refused ("do
+not generate new flags", "do not change the R-free flags"), or the flags
+there are to be kept or used ("use the existing R-free flags").  Neither, so
+that the setting goes: a making under a condition ("if the file has no R-free
+flags, generate them": the builder sees whether the file has them), a request
+to look at the flags ("report how many R-free flags are present"), and flags
+of another kind ("report the command line flags").
 Before 2026-12-27 a language model that rewrote the advice added "if the MTZ
 has no R-free flags, generate them with generate_rfree_flags=True" of its
 own, the setting followed, and a file that had flags got a new test set; the
