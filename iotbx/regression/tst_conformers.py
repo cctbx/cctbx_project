@@ -132,12 +132,17 @@ def test_conformers():
 
 def test_conformer_altlocs():
   """An altloc that holds only the H or D of H/D exchange pairs
-  (hierarchy.exchangeable_hd_selections()) is no conformer: an H in A and
-  a D in B on the N of a GLY are one conformer, A, which holds the H;
-  beside a SER in A and B, an H in C and a D in D on the N of a GLY give
-  no conformers C and D, and A and B hold the H of C; that GLY selected
-  alone has one conformer, C. A His with HD1 in A
-  and HE2 in B (H only, no pair) has two conformers."""
+  (hierarchy.exchangeable_hd_selections()) is no conformer: an H in A and a
+  D in B on the N of a GLY are one conformer, A, which holds the H; beside a
+  SER in A and B, an H in C and a D in D on the N of a GLY give no
+  conformers C and D, and A and B hold the H of C; that GLY selected alone
+  has one conformer, C. A His with HD1 in A and HE2 in B (H only, no pair)
+  has two conformers, and so has a ligand with an HX in A on its SE and a DX
+  in B on its N, two atoms bonded to one C1: A holds the HX and B the DX,
+  and without the bond of N to C1 both hold both; an H in A and a D in B
+  stay a pair where altloc_completion.h_parent gives no atom for one or
+  both, and so do an H in C and a D in D on the OG in A and in B of a SER,
+  one atom."""
   gly = [atom(1, " N", " ", "GLY", 1, 0.0), atom(2, " CA", " ", "GLY", 1, 1.5),
          atom(3, " H", "A", "GLY", 1, -1.0, 0.4),
          atom(4, " D", "B", "GLY", 1, -1.0, 0.6, element="D")]
@@ -172,6 +177,42 @@ def test_conformer_altlocs():
                  atom(2, " NE2", " ", "HIS", 24, 2.2),
                  atom(3, " HD1", "A", "HIS", 24, -1.0, 0.5),
                  atom(4, " HE2", "B", "HIS", 24, 3.2, 0.5)])
+  assert conformers.conformer_altlocs(h) == ["A", "B"]
+  # an HX in A on SE and a DX in B on N, both bonded to C1: no pair, and
+  # each conformer holds its own
+  h = hierarchy([atom(1, "SE", " ", "LIG", 1, 0.0, 1.0, "SE", "HETATM"),
+                 atom(2, " C1", " ", "LIG", 1, 2.5, record="HETATM"),
+                 atom(3, " N", " ", "LIG", 1, 5.0, record="HETATM"),
+                 atom(4, " HX", "A", "LIG", 1, -1.4, 0.5, record="HETATM"),
+                 atom(5, " DX", "B", "LIG", 1, 6.0, 0.5, "D", "HETATM")])
+  assert conformers.conformer_altlocs(h) == ["A", "B"]
+  got = selections(h, bond_table(h, [
+    ((1, "SE", ""), (1, "C1", "")), ((1, "C1", ""), (1, "N", "")),
+    ((1, "SE", ""), (1, "HX", "A")), ((1, "N", ""), (1, "DX", "B"))]))
+  shared = [(1, "C1", "")]
+  assert got == {
+    "A": shared + [(1, "HX", "A"), (1, "N", ""), (1, "SE", "")],
+    "B": shared + [(1, "DX", "B"), (1, "N", ""), (1, "SE", "")]}, got
+  # without the bond of N to C1 the two sites are no alternatives: A and B
+  # are two conformers still, and hold the same atoms
+  got = selections(h, bond_table(h, [
+    ((1, "SE", ""), (1, "C1", "")),
+    ((1, "SE", ""), (1, "HX", "A")), ((1, "N", ""), (1, "DX", "B"))]))
+  both = shared + [(1, "DX", "B"), (1, "HX", "A"), (1, "N", ""),
+                   (1, "SE", "")]
+  assert got == {"A": both, "B": both}, got
+  # an H in A and a D in B, one or both 3 A from the N: still a pair
+  for x_h, x_d in ((-3.0, -3.0), (-1.0, -3.0), (-3.0, -1.0)):
+    h = hierarchy(gly[:2] + [atom(3, " H", "A", "GLY", 1, x_h, 0.4),
+                             atom(4, " D", "B", "GLY", 1, x_d, 0.6,
+                                  element="D")])
+    assert conformers.conformer_altlocs(h) == ["A"], (x_h, x_d)
+  # an H in C on the OG in A and a D in D on the OG in B: one atom, a pair
+  h = hierarchy([atom(1, " CB", " ", "SER", 1, 0.0),
+                 atom(2, " OG", "A", "SER", 1, 1.4, 0.5),
+                 atom(3, " OG", "B", "SER", 1, -1.4, 0.5),
+                 atom(4, " HG", "C", "SER", 1, 2.35, 0.5),
+                 atom(5, " DG", "D", "SER", 1, -2.35, 0.5, element="D")])
   assert conformers.conformer_altlocs(h) == ["A", "B"]
 
 def test_linked_atoms():

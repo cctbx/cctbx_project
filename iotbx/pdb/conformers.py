@@ -201,6 +201,10 @@ Known limits:
   conformer of neither takes the copies of the first, also at occupancy
   0: 9SQ2 LYS 185, with H in A at 0.00 and D in B at 1.00 on its NZ,
   gives C the H of A.
+- An H in A and a D in B of one name on two atoms make A and B two
+  conformers (conformer_altlocs()) also where their two sites are no
+  alternatives: rule 4 then gives both conformers both, and the two hold
+  the same atoms.
 - On a hierarchy completed by altloc completion, a copy takes part of its
   atom's occupancy, so rule 2 can give a residue to conformers other than
   those of the hierarchy before completion: an acetate in A, B and C at
@@ -1036,8 +1040,14 @@ def conformer_altlocs(hierarchy):
 
   An altloc is a conformer unless all its atoms are the H or D of H/D
   exchange pairs (hierarchy.exchangeable_hd_selections()): an H in A and
-  a D in B at one site are one atom, not two conformers. Where no altloc
-  is a conformer, the first altloc is the one conformer of hierarchy.
+  a D in B at one site are one atom, not two conformers. An H and a D of
+  one name are no pair where altloc_completion.h_parent(), over the non-H
+  atoms of their residue group, gives each a parent and the two parents'
+  names differ (the copies of an atom in two altlocs share its name): their
+  altlocs are two conformers, also where rule 4 gives both the same atoms
+  (two sites that are no alternatives). Where h_parent() gives no parent
+  for one or both, they stay a pair. Where no altloc is a conformer, the
+  first altloc is the one conformer of hierarchy.
 
   Parameters
   ----------
@@ -1058,8 +1068,24 @@ def conformer_altlocs(hierarchy):
       flex.size_t_range(hierarchy.atoms_size())):
     hierarchy = hierarchy.deep_copy()
     hierarchy.atoms().reset_i_seq()
+  from iotbx.pdb.altloc_completion import h_parent
+  atoms = hierarchy.atoms()
+  heavy_of = {} # the non-H atoms of a residue group
   paired = set()
   for pair in hierarchy.exchangeable_hd_selections():
+    # one site: the H and the D on one atom (by its name: its copies in
+    # two altlocs are one atom), where h_parent gives each one among the
+    # non-H atoms of its residue group
+    parents = []
+    for i in (pair[0][0], pair[1][0]):
+      rg = atoms[i].parent().parent()
+      if rg.memory_id() not in heavy_of:
+        heavy_of[rg.memory_id()] = [atom for atom in rg.atoms()
+                                    if not atom.element_is_hydrogen()]
+      parents.append(h_parent(atoms[i], heavy_of[rg.memory_id()]))
+    if (parents[0] is not None and parents[1] is not None and
+        parents[0].name != parents[1].name):
+      continue
     paired.update(pair[0] + pair[1])
   result = []
   for label in labels:
