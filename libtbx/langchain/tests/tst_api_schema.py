@@ -476,7 +476,9 @@ KEPT_RESULTS = {
     "strategy_memory": ({"data_quality": "good", "phasing": "MR"}, {}),
     "expert_assessment": ({"action": "guide_step", "confidence": "high"},
                           {}),
-    "structure_model": ({"data_characteristics": {"resolution": 2.1}},
+    "structure_model": ({"data_characteristics": {"resolution": 2.1},
+                         "model_state": {"chains": [{"chain_id": "A"}],
+                                         "ligands": [], "waters": 0}},
                         None),
     "validation_history": ({"snapshots": [{"cycle": 3, "r_free": 0.27}]},
                            None),
@@ -533,6 +535,26 @@ def test_parse_response_v2_keeps_results_between_cycles():
     assert_equal(record["asu_copies"], 4)
     assert_equal(record["strategy_memory"], {})
     assert_equal(record["session_blocked_programs"], [])
+
+    # A structure model that no validation has filled in (the server
+    # could not read the client's model): its empty lists and its
+    # zero are not counts of the model, and the client would report
+    # them as such.  It is not kept, as before.
+    from agent.structure_model import StructureModel
+    never_validated = StructureModel().to_dict()
+    assert_equal(never_validated["model_state"]["chains"], [])
+    for empty in (never_validated,
+                  {"data_characteristics": {"resolution": 2.1}},
+                  {"model_state": {"chains": [], "waters": 0}},
+                  {"model_state": None}, "a text", {}):
+        record = _remote_history_record(
+            response({"structure_model": empty, "asu_copies": 4}))
+        assert_equal(record["structure_model"], None, repr(empty)[:60])
+        assert_equal(record["asu_copies"], 4)
+    validated = StructureModel().to_dict()
+    validated["model_state"]["chains"] = [{"chain_id": "A"}]
+    record = _remote_history_record(response({"structure_model": validated}))
+    assert_equal(record["structure_model"], validated)
 
     print("  PASSED")
 

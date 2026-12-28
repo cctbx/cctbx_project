@@ -473,6 +473,34 @@ def build_request_from_params(params, session=None, log_content="", history=None
 # RESPONSE PARSING (Server -> Client)
 # =============================================================================
 
+def _validated_structure_model(structure_model):
+    """The structure model of a response, if a validation has filled
+    it in; else None.
+
+    The server makes a structure model in every cycle, also where it
+    cannot read the client's model file.  Its lists of chains and
+    ligands are then empty and its count of waters is 0, and the
+    client would report them as counts of the model.  A model that
+    was validated has a chain.
+
+    Parameters
+    ----------
+    structure_model : object
+        metadata["structure_model"] of the response.
+
+    Returns
+    -------
+    dict or None
+        The structure model as it was sent, or None.
+    """
+    if not isinstance(structure_model, dict):
+        return None
+    model_state = structure_model.get("model_state")
+    if not isinstance(model_state, dict) or not model_state.get("chains"):
+        return None
+    return structure_model
+
+
 def parse_response_v2(response):
     """
     Parse a v2 API response into the format expected by existing client code.
@@ -556,7 +584,8 @@ def parse_response_v2(response):
         # history record that run_ai_agent.py builds in local mode.
         "strategy_memory": metadata.get("strategy_memory", {}),
         "expert_assessment": metadata.get("expert_assessment", {}),
-        "structure_model": metadata.get("structure_model"),
+        "structure_model": _validated_structure_model(
+            metadata.get("structure_model")),
         "validation_history": metadata.get("validation_history"),
         "session_blocked_programs": metadata.get(
             "session_blocked_programs", []),
