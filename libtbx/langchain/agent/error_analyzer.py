@@ -353,11 +353,7 @@ class ErrorAnalyzer:
                     block and self._extract_ambiguous_labels_info(
                         block, error_def, error_type) for block in blocks]
                 own_text = self._step_error_text(full_log)
-                if blocks[0] == blocks[1]:
-                    # (the step's own text has no list, or the log is
-                    # no step log)
-                    printed = None
-                elif own and printed and not self._log_list_continues(
+                if own and printed and not self._log_list_continues(
                         own_text, own, printed):
                     # what the program printed can be an older list:
                     # only if the step's own list is cut and this is
@@ -367,21 +363,15 @@ class ErrorAnalyzer:
                         own_text, error_def, printed):
                     # (the step's own text is cut in its first row)
                     printed = None
-                best = None
-                for from_log in (own, printed):
-                    if not from_log:
-                        continue
-                    rows = from_log["choice_details"]
-                    if info is not None and not (
-                            rows != info.get("choice_details")
+                # (a printed list that is left is the step's own
+                # list with the rest of it, or the only one)
+                for from_log in (printed, own):
+                    if from_log and (info is None or (
+                            from_log["choice_details"]
+                            != info.get("choice_details")
                             and self._log_list_continues(
-                                log_text, info, from_log)):
-                        continue
-                    size = (len(rows), len(rows[-1][1]))
-                    if best is None or size > best[0]:
-                        best = (size, from_log)
-                if best:
-                    return best[1]
+                                log_text, info, from_log))):
+                        return from_log
             return info
 
         # v119.H17: strip_parameter resolutions don't need extracted
