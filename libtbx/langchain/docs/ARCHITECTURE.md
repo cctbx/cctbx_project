@@ -472,10 +472,15 @@ an earlier validation (`_changes_model`).  So a run recorded without its
 program name is not counted; the agent's own records name the program
 of every successful run.
 
-`needs_post_ligandfit_refine` is still read in the whole command of an
-entry that names its program: a later command that names a refined
-model ends the wait for a refinement after ligandfit, and one that
-names a ligandfit folder starts it again.
+`needs_post_ligandfit_refine` is also read from the program name (the
+program alone, where the name holds a whole command): a successful run of
+`phenix.ligandfit` starts the wait for a refinement and a successful run
+of `phenix.refine` or `phenix.real_space_refine` ends it, whatever the
+files and folders in the command are called.  A run whose result is
+empty and whose status is not a success counts as failed
+(`_run_failed`).  With the session's refinement on the user's skip list
+(`phenix.refine`, or `phenix.real_space_refine` in cryo-EM) the workflow
+engine does not hold the session for the wait (`get_workflow_state`).
 
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)

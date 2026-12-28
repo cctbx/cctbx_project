@@ -3436,6 +3436,14 @@ class WorkflowEngine:
         context = self.build_context(files, history_info, analysis, directives,
                                      session_info, files_local=files_local)
 
+        # The user excluded the refinement that the wait after a ligand
+        # fit is for: the session is not held for it.
+        refinement = ("phenix.real_space_refine" if experiment_type == "cryoem"
+                      else "phenix.refine")
+        if refinement in ((directives or {}).get(
+                "workflow_preferences", {}).get("skip_programs") or []):
+            context["needs_post_ligandfit_refine"] = False
+
         # Add automation_path to context for program filtering
         context["automation_path"] = "automated" if maximum_automation else "stepwise"
 

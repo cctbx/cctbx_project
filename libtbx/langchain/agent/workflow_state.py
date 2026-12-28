@@ -2546,10 +2546,19 @@ def _analyze_history(history):
         # Track whether refinement is needed after ligandfit.
         # After ligandfit adds a ligand, the complex always needs re-refinement.
         # This flag is True when ligandfit succeeded but no refine happened after.
-        if named and not _is_failed_result(result):
-            if "ligandfit" in combined:
+        # Read from the name of the program that ran: a file or folder
+        # of the command named after a program (refine_001_001.pdb,
+        # LigandFit_run_1_/) neither ends nor starts the wait.  Nor
+        # does a run that failed, also one with an empty result whose
+        # status is not a success (_run_failed).
+        if named and not _run_failed(result, entry.get("status")):
+            # (the program alone, where the name holds a whole command)
+            ran = _program_and_arguments(prog, cmd)[0]
+            if "ligandfit" in ran:
                 info["needs_post_ligandfit_refine"] = True
-            elif "refine" in combined and "real_space" not in combined:
+            elif "refine" in ran:
+                # (phenix.refine, or phenix.real_space_refine: the
+                # refinement of a cryo-EM session)
                 info["needs_post_ligandfit_refine"] = False
 
         # A validation counts for the model it was run on.  A later

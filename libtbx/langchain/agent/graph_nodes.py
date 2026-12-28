@@ -1992,7 +1992,9 @@ def user_stop_condition_pending(stop_conditions, context,
       plan's marker of its current stage) has not succeeded, or it
       has and the ligand it fitted is not yet in a refined model
       (needs_post_ligandfit_refine: agent/workflow_engine.py keeps
-      the step open then, for the combine step and the refinement);
+      the step open then, for the combine step and the refinement;
+      not when the user skipped that refinement: the flag is then
+      off);
     - fewer refinements than max_refine_cycles have been run (counted
       as agent/workflow_engine.py counts them when it takes the
       refinement programs out: rsr_count for cryo-EM, else
