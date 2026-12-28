@@ -938,10 +938,12 @@ def pdb_from_cif(code, cif_text, drop=(), extra=()):
       k + 1, n, code, float(x[k]) + 20, float(y[k]) + 20, float(z[k]) + 20, el[k]))
   return '\n'.join(out + list(extra) + ['END'])
 
-def build(model, chain='A', resseq=1, altloc=''):
+def build(model, chain='A', resseq=1, altloc='', limit=False):
+  '''limit: with the iteration limits (limit_iterations=True); default without.'''
+  kw = dict(limit_iterations=True) if limit else {}
   for rg in model.get_hierarchy().residue_groups():
     if rg.parent().id == chain and rg.resseq_as_int() == resseq:
-      return rdkit_utils.residue_molecule(model, rg, altloc=altloc)
+      return rdkit_utils.residue_molecule(model, rg, altloc=altloc, **kw)
   raise AssertionError('no residue %s %d' % (chain, resseq))
 
 def smiles(r):
@@ -998,16 +1000,17 @@ class stand_in(object):
   (n: number of the call, from 1): an Exception: raised; true: RuntimeError with
   RDKit's text at the iteration limit; else the call is passed on with the
   arguments it was given. limits: the maxIterations of each call, None if not
-  given.
+  given; keywords: the keyword names of each call.
   '''
   def __init__(self, stop):
-    self.stop, self.calls, self.limits = stop, 0, []
+    self.stop, self.calls, self.limits, self.keywords = stop, 0, [], []
   def __enter__(self):
     from rdkit.Chem import rdDetermineBonds
     self.module, self.real = rdDetermineBonds, rdDetermineBonds.DetermineBondOrders
     def replaced(mol, **kw):
       self.calls += 1
       self.limits.append(kw.get('maxIterations'))
+      self.keywords.append(sorted(kw))
       what = self.stop(self.calls, kw.get('charge', 0))
       if isinstance(what, Exception):
         raise what
@@ -1712,83 +1715,116 @@ def exercise_failure():
 def exercise_iteration_limit():
   '''
   EVB: DetermineBondOrders does not return in the input atom order (stopped
-  after 10 min). With the iteration limit residue_molecule returns: the molecule
-  (total charge -8, eight sulfonates) if one of the atom orders or the restraint
-  file gives it, else a failure that names the limit of the path taken: the one
-  of the search if a searched total stopped (no formal charges in the restraint
-  file), else the one of a formal total.
+  after 10 min). With the iteration limits on residue_molecule returns: the
+  molecule (total charge -8, eight sulfonates) if one of the atom orders or the
+  restraint file gives it, else a failure that names the limit of the path
+  taken: the one of the search if a searched total stopped (no formal charges
+  in the restraint file), else the one of a formal total. The limit of a formal
+  total is 10000 here, for the time: a call that stops takes 0.4 s, not 4 s.
   '''
   model = evb_model('exercise_iteration_limit')
   if model is None:
     return
-  r = build(model, resseq=202)
+  saved = rdkit_utils.bond_order_max_iterations
+  rdkit_utils.bond_order_max_iterations = 10000
+  try:
+    r = build(model, resseq=202, limit=True)
+  finally:
+    rdkit_utils.bond_order_max_iterations = saved
   if r.ok:
     assert r.total_charge == -8, r.total_charge
     assert len([a for a in r.mol.GetAtoms() if a.GetAtomicNum() > 1]) == 96
   else:
     limit = rdkit_utils.bond_order_search_max_iterations \
-      if r.search['at_limit'] else rdkit_utils.bond_order_max_iterations
+      if r.search['at_limit'] else 10000
     assert 'reached the iteration limit (%d) for EVB' % limit in r.reason, \
       r.reason
 
-def exercise_iteration_limit_reached():
+def exercise_no_limit_by_default():
   '''
-  EVB with RDKit at the limit 1, so that every call reaches it: failure with a
-  reason that names the limit. With formal charges in the restraint file (GeoStd):
-  the formal total in all 12 atom orders; the totals -10..+10 are not searched and
-  the file's charges are not called inconsistent. Without: the search ends at -10.
-  residue_rigid_components then gives approximate components with that reason.
-  Fails if RDKit words its error at the limit differently. Nothing to assert if
-  the molecule comes from the restraint file, without a call.
+  By default DetermineBondOrders is called as before the limits: no call is given
+  maxIterations, so none can stop there (no fixed limit keeps every ligand that
+  is built without one). ZAC at its formal total, ZGU through the search of the
+  totals, and residue_rigid_components. With limit_iterations=True every call
+  is given one.
   '''
-  model = evb_model('exercise_iteration_limit_reached')
-  if model is None:
+  zac = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
+  zgu = get_model(pdb_from_cif('ZGU', zgu_cif), cifs=(('ZGU', zgu_cif),))
+  with stand_in(lambda n, q: None) as s:
+    r = build(zac)
+    assert r.ok and (r.total_charge, r.total_charge_source) == (-1, 'formal charges')
+    assert smiles(r) == 'CC(=O)[O-]', smiles(r)
+    assert s.calls == 1, s.calls
+    r = build(zgu)
+    assert r.ok and (r.total_charge, r.total_charge_source) == (1, 'search')
+    assert r.search['calls'] == 21 and r.search['at_limit'] == [], r.search
+    assert s.calls == 22, s.calls
+    rc = rdkit_utils.residue_rigid_components(zac,
+      zac.get_hierarchy().only_residue_group())
+    assert rc.approximate is None and rc.molecule.ok and s.calls == 23
+  assert s.limits == [None] * 23, s.limits
+  assert not [k for k in s.keywords if 'maxIterations' in k], s.keywords
+  with stand_in(lambda n, q: None) as s:
+    build(zac, limit=True)
+    build(zgu, limit=True)
+    rdkit_utils.residue_rigid_components(zac,
+      zac.get_hierarchy().only_residue_group(), limit_iterations=True)
+  first = rdkit_utils.bond_order_max_iterations
+  second = rdkit_utils.bond_order_search_max_iterations
+  assert s.limits == [first] + [second] * 21 + [first], s.limits
+
+def exercise_limit_values():
+  '''
+  The two values keep ligands that are built without a limit. Formal total:
+  GeoStd's OXK (ideal coordinates) is built at -5; at 10000 it is refused
+  (skipped without the file). Search of the totals: NDP and ONM need 524289
+  iterations to rule out a total; a stand-in that finishes a total only when
+  given that many, on ZGU.
+  '''
+  s = stand_in(None)
+  s.stop = lambda n, q: s.limits[-1] is None or s.limits[-1] < 524289
+  model = get_model(pdb_from_cif('ZGU', zgu_cif), cifs=(('ZGU', zgu_cif),))
+  with s:
+    r = build(model, limit=True)
+  assert r.ok and (r.total_charge, r.total_charge_source) == (1, 'search'), r.reason
+  assert s.calls == 21, s.calls
+  from mmtbx.monomer_library import server
+  path = server.server().geostd_path
+  if path is not None:
+    path = os.path.join(path, 'o', 'data_OXK.cif')
+  if path is None or not os.path.isfile(path):
+    print('Skipping the OXK part of exercise_limit_values: no GeoStd file for OXK')
     return
-  reason = 'DetermineBondOrders reached the iteration limit (1) for EVB at '
-  saved = (rdkit_utils.bond_order_max_iterations,
-    rdkit_utils.bond_order_search_max_iterations)
-  rdkit_utils.bond_order_max_iterations = 1
-  rdkit_utils.bond_order_search_max_iterations = 1
-  try:
-    r = build(model, resseq=202)
-    rg = [rg for rg in model.get_hierarchy().residue_groups()
-      if rg.resseq_as_int() == 202][0]
-    rc = rdkit_utils.residue_rigid_components(model, rg)
-  finally:
-    rdkit_utils.bond_order_max_iterations, \
-      rdkit_utils.bond_order_search_max_iterations = saved
-  if r.ok and r.total_charge_source == 'restraint file' and r.search['calls'] == 0:
-    return
-  assert not r.ok and r.mol is None and r.fragment_mol is None
-  assert r.total_charge is None, r.total_charge
-  if r.search['calls'] == 12:
-    reason += 'the formal total -8 in all 12 atom orders'
-  else:
-    reason += 'the total charge -10 (no formal charges), where the search of ' \
-      '-10..+10 ends: the total charge is not decided'
-    assert r.search['calls'] == 1 and r.search['at_limit'] == [-10], r.search
-  assert r.reason == reason, r.reason
-  assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
-  assert r.search['valid'] == [], r.search
-  assert rc.approximate == 'approximate: ' + reason, rc.approximate
-  assert len(rc.components) > 0
-  assert sum([c.size() for c in rc.components]) > 0
+  with open(path) as f:
+    model = get_model(pdb_from_cif('OXK', f.read()))
+  r = build(model, limit=True)
+  assert r.ok, r.reason
+  assert (r.total_charge, r.total_charge_source) == (-5, 'formal charges'), \
+    (r.total_charge, r.total_charge_source)
 
 def exercise_limit_mixed_orders():
   '''
   A call that stops at the iteration limit decides nothing. ZAC at its formal
   total: eleven atom orders stop at the limit, one fails with another error. No
-  molecule, the totals are not searched, the reason counts the orders.
+  molecule, the totals are not searched, the reason counts the orders, and
+  the other causes when there are two.
   '''
   model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
   with stand_in(lambda n, q: ValueError(charge_text) if n == 2 else n <= 12) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert not r.ok and r.mol is None and r.fragment_mol is None
   assert r.total_charge is None and s.calls == 12 and r.search['calls'] == 12, r.search
   assert r.reason == 'DetermineBondOrders reached the iteration limit (%d) for ZAC ' \
     'at the formal total -1 in 11 of 12 atom orders; in the other 1: %s' % (
     rdkit_utils.bond_order_max_iterations, charge_text), r.reason
   assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
+  # two other causes: counted by cause, the most frequent first
+  with stand_in(lambda n, q: ValueError(charge_text) if n in (2, 3) else
+      (ValueError('another cause') if n == 4 else n <= 12)) as s:
+    r = build(model, limit=True)
+  assert not r.ok and s.calls == 12, r.reason
+  assert r.reason.endswith(' in 9 of 12 atom orders; in the other 3: 2: %s; '
+    '1: another cause' % charge_text), r.reason
 
 def exercise_limit_second_pass():
   '''
@@ -1801,7 +1837,7 @@ def exercise_limit_second_pass():
   model = get_model(pdb_from_cif('ZSO', coval), cifs=(('ZSO', coval),))
   with stand_in(lambda n, q: ValueError(charge_text) if n <= 12 or n == 14
       else n <= 24) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert not r.ok and r.mol is None and s.calls == 24 and r.search['calls'] == 24
   assert r.reason == 'DetermineBondOrders reached the iteration limit (%d) for ZSO ' \
     'at the total -2 (the formal total -3 without the charge on a carbon with four ' \
@@ -1823,7 +1859,7 @@ def exercise_limit_before_carbon_charge():
   coval = zso_cif.replace(' single ', ' coval  ')
   model = get_model(pdb_from_cif('ZSO', coval), cifs=(('ZSO', coval),))
   with stand_in(lambda n, q: n == 1) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert not r.ok and r.mol is None and r.fragment_mol is None, r.charge_notes
   assert r.total_charge is None and r.charge_certain is None
   assert r.reason.startswith(head + '1 of 12 atom orders; in the other 11: '), r.reason
@@ -1831,7 +1867,7 @@ def exercise_limit_before_carbon_charge():
     r.charge_notes
   assert s.calls == 12 and r.search['calls'] == 12, r.search
   with stand_in(lambda n, q: True) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert not r.ok and r.mol is None and s.calls == 12 and r.search['calls'] == 12
   assert r.reason == head + 'all 12 atom orders', r.reason
 
@@ -1852,7 +1888,7 @@ def exercise_limit_search():
   for q_stop, calls, valid, before in ((-10, 1, [], ''),
       (10, 21, [1], '; valid before it: +1')):
     with stand_in(lambda n, q: q == q_stop) as s:
-      r = build(model)
+      r = build(model, limit=True)
     assert not r.ok and r.mol is None and r.total_charge is None, r.total_charge
     assert r.fragment_mol is None and r.total_charge_source is None
     assert s.calls == calls and r.search['calls'] == calls, r.search
@@ -1861,14 +1897,14 @@ def exercise_limit_search():
     assert r.reason == head + 'ZGU at the total charge %+d' % q_stop + end + \
       before, r.reason
   # without a stop: at_limit is empty and the total is taken
-  r = build(model)
+  r = build(model, limit=True)
   assert r.ok and r.total_charge == 1 and r.search['at_limit'] == [], r.search
   assert r.search['calls'] == 21, r.search
   coval = znm_cif.replace(' double ', ' coval  ').replace(' single ', ' coval  ')
   model = get_model(pdb_from_cif('ZNM', coval), cifs=(('ZNM', coval),))
   for q_stop, calls, valid, before in ((0, 11, [-2], '-2'), (1, 12, [-2, 0], '-2 +0')):
     with stand_in(lambda n, q: q == q_stop) as s:
-      r = build(model)
+      r = build(model, limit=True)
     assert not r.ok and r.mol is None and r.total_charge is None, r.total_charge
     assert r.fragment_mol is None and r.total_charge_source is None
     assert s.calls == calls and r.search['calls'] == calls, r.search
@@ -1889,7 +1925,7 @@ def exercise_limit_of_search():
   assert second > first, (first, second)
   model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
   with stand_in(lambda n, q: ValueError(charge_text) if n <= 12 else None) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert r.ok and (r.total_charge, r.total_charge_source) == (-1, 'search'), r.reason
   assert s.limits == [first] * 12 + [second] * 21, s.limits
 
@@ -1902,7 +1938,7 @@ def exercise_built_after_stopped_order():
   limit = rdkit_utils.bond_order_max_iterations
   model = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
   with stand_in(lambda n, q: n == 1) as s:
-    r = build(model)
+    r = build(model, limit=True)
     assert r.ok and r.mol is not None, r.reason
     assert (r.total_charge, r.total_charge_source, r.charge_certain) == (-1,
       'formal charges', True), (r.total_charge, r.total_charge_source)
@@ -1911,7 +1947,7 @@ def exercise_built_after_stopped_order():
       'order'], r.charge_notes
     assert smiles(r) == 'CC(=O)[O-]', smiles(r)
     assert s.calls == 2 and s.limits == [limit, limit], s.limits
-    r = build(model)
+    r = build(model, limit=True)
     assert r.ok and r.search['order'] == 'input' and s.limits == [limit] * 3, s.limits
 
 def exercise_limit_file_bonds():
@@ -1924,7 +1960,7 @@ def exercise_limit_file_bonds():
   '''
   model = get_model(pdb_from_cif('ZSO', zso_cif), cifs=(('ZSO', zso_cif),))
   with stand_in(lambda n, q: True) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert r.ok and r.mol is not None, r.reason
   assert (r.total_charge, r.total_charge_source, r.charge_certain) == (
     -2, 'restraint file', True), (r.total_charge, r.total_charge_source)
@@ -1936,7 +1972,7 @@ def exercise_limit_file_bonds():
   assert one != zso_cif
   model = get_model(pdb_from_cif('ZSO', one), cifs=(('ZSO', one),))
   with stand_in(lambda n, q: True) as s:
-    r = build(model)
+    r = build(model, limit=True)
   assert not r.ok and r.mol is None and r.total_charge is None, r.charge_notes
   assert r.reason == 'DetermineBondOrders reached the iteration limit (%d) for ZSO ' \
     'at the formal total -3 in all 12 atom orders' % \
@@ -1947,19 +1983,36 @@ def exercise_limit_file_bonds():
 def exercise_limit_message():
   '''
   RDKit's own error at the limit, without library data: the limit at 1, so that
-  every call reaches it. ZAC (formal charges): all 12 atom orders; ZGU (none):
-  the first total. Fails if RDKit words its error at the limit differently.
+  every call reaches it. ZAC (formal charges): all 12 atom orders, the totals are
+  not searched and the file's charges are not called inconsistent;
+  residue_rigid_components then gives approximate components with that reason.
+  ZGU (no formal charges): the first total. Fails if RDKit words its error at
+  the limit differently.
   '''
   saved = (rdkit_utils.bond_order_max_iterations,
     rdkit_utils.bond_order_search_max_iterations)
   rdkit_utils.bond_order_max_iterations = 1
   rdkit_utils.bond_order_search_max_iterations = 1
   try:
-    r = build(get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),)))
+    zac = get_model(pdb_from_cif('ZAC', zac_cif), cifs=(('ZAC', zac_cif),))
+    r = build(zac, limit=True)
     assert not r.ok and r.mol is None and r.search['calls'] == 12, r.search
-    assert r.reason == 'DetermineBondOrders reached the iteration limit (1) for ZAC ' \
-      'at the formal total -1 in all 12 atom orders', r.reason
-    r = build(get_model(pdb_from_cif('ZGU', zgu_cif), cifs=(('ZGU', zgu_cif),)))
+    reason = 'DetermineBondOrders reached the iteration limit (1) for ZAC ' \
+      'at the formal total -1 in all 12 atom orders'
+    assert r.reason == reason, r.reason
+    assert r.fragment_mol is None and r.total_charge is None, r.total_charge
+    assert 'inconsistent' not in r.reason + ' '.join(r.charge_notes), r.charge_notes
+    assert r.search['valid'] == [] and r.search['at_limit'] == [], r.search
+    rc = rdkit_utils.residue_rigid_components(zac,
+      zac.get_hierarchy().only_residue_group(), limit_iterations=True)
+    assert rc.approximate == 'approximate: ' + reason, rc.approximate
+    assert len(rc.components) > 0
+    assert sum([c.size() for c in rc.components]) > 0
+    # by default the limit is not used: the same residue is built
+    rc = rdkit_utils.residue_rigid_components(zac,
+      zac.get_hierarchy().only_residue_group())
+    assert rc.approximate is None and rc.molecule.ok, rc.approximate
+    r = build(get_model(pdb_from_cif('ZGU', zgu_cif), cifs=(('ZGU', zgu_cif),)), limit=True)
     assert not r.ok and r.mol is None and r.search['calls'] == 1, r.search
     assert r.reason == 'DetermineBondOrders reached the iteration limit (1) for ZGU ' \
       'at the total charge -10 (no formal charges), where the search of -10..+10 ' \
@@ -2038,7 +2091,8 @@ def run():
   exercise_split_neighbour()
   exercise_failure()
   exercise_iteration_limit()
-  exercise_iteration_limit_reached()
+  exercise_no_limit_by_default()
+  exercise_limit_values()
   exercise_limit_mixed_orders()
   exercise_limit_second_pass()
   exercise_limit_before_carbon_charge()
