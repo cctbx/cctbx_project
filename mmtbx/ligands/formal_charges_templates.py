@@ -754,13 +754,28 @@ def _set_states(context, residue, mapping, n_h):
 
 def _pair(edges, first=()):
   """Maximum matching over edges [(i, j)] of sorted i_seqs, with as many
-  of the edges in first as such a matching can have."""
+  of the edges in first as such a matching can have. Each connected
+  component is matched on its own: one matching of a whole model takes
+  time that grows faster than the model. It is matched as a graph of its
+  own, its atoms numbered in their order and its edges sorted: like
+  residues then give the same graph, and get the same pairs, wherever
+  they are in the model."""
   import networkx as nx
   g = nx.Graph()
   g.add_edges_from(edges, weight=1)
   g.add_edges_from(first, weight=2)
-  return sorted(tuple(sorted(p)) for p in nx.max_weight_matching(g,
-    maxcardinality=True))
+  pairs = []
+  for nodes in nx.connected_components(g):
+    order = sorted(nodes)
+    number = dict((i_seq, k) for k, i_seq in enumerate(order))
+    weighted = []
+    for i, j, weight in g.subgraph(nodes).edges(data="weight"):
+      weighted.append(tuple(sorted((number[i], number[j]))) + (weight,))
+    piece = nx.Graph()
+    piece.add_weighted_edges_from(sorted(weighted))
+    for p in nx.max_weight_matching(piece, maxcardinality=True):
+      pairs.append(tuple(sorted(order[k] for k in p)))
+  return sorted(pairs)
 
 def _pair_edits(residues, external_orders):
   """Bond orders changed by the extra and missing bonds of bonded atoms;
@@ -1168,8 +1183,8 @@ def solve(context, n_h):
     exact=set(r.key for r in residues if r.exact), deprotonated=set(),
     radicals=set(), overruled={})
   external_orders = {}
-  # a residue without H stops below; pairing the bonds of a whole model
-  # without H takes seconds
+  # a residue without H stops below: the pairs of its atoms, nearly all
+  # short of a bond, would not be used, so they are left out of the pairing
   _pair_edits([r for r in residues if not r.without_h], external_orders)
   for residue in residues:
     if residue.without_h:

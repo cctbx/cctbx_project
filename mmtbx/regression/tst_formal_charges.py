@@ -319,9 +319,12 @@ def test_model_as_it_is():
   and HG1), nor an O that lacks a C with a C that lacks an H (the ester UR9),
   and a C pairs with one C only (LYS without HB2, both HG and HD2 stops for CB
   and CG). An N, S or O short of a bond is -1 (the enolate O of THR without
-  HB, HG1 and HG21 and of SER without HA, HB2 and HG). Choline without a CH3
-  on its N+ is 0, as are UJI (four O on an Sb+) without an O, and LLP
-  without an H on C2' and C5', on two sides of its ring."""
+  HB, HG1 and HG21 and of SER without HA, HB2 and HG). Glycerol without HO1,
+  H11, H2, H31 and HO3 has two pairings that tie: four copies in one model
+  have the same O charged, and no matching takes more than the five atoms of
+  one.
+  Choline without a CH3 on its N+ is 0, as are UJI (four O on an Sb+) without
+  an O, and LLP without an H on C2' and C5', on two sides of its ring."""
   for code, drop, names in (
       ("CYS", ("HB2", "HG"), "CB"), ("HIS", his_but_nd1_ce1(), "CE1"),
       ("PHS", ("HP1",), "P"), ("LCP", ("O4",), "CL"),
@@ -340,6 +343,26 @@ def test_model_as_it_is():
                            ("SER", ("HA", "HB2", "HG"), "OG")):
     assert_charges(get_model(ccd_residue(code, drop), stop_for_unknowns=False),
       -1, [(name, -1)])
+  gol = ccd_residue("GOL", ("HO1", "H11", "H2", "H31", "HO3")).splitlines()
+  lines = [gol[0]]
+  for k in range(4):
+    for l in gol[1:]:
+      l = l.replace(" A   1 ", f" A{k + 1:4d} ")
+      lines.append(f"{l[:30]}{float(l[30:38]) + 15 * k:8.3f}{l[38:]}")
+  model = get_model("\n".join(lines) + "\n", stop_for_unknowns=False)
+  import networkx
+  matching = networkx.max_weight_matching
+  sizes = []
+  def record(g, **kwargs):
+    sizes.append(len(g))
+    return matching(g, **kwargs)
+  networkx.max_weight_matching = record
+  try:
+    r = assert_charges(model, -4)
+  finally:
+    networkx.max_weight_matching = matching
+  assert len(r.charged) == 4 and len(set(r.charged)) == 1, r.charged
+  assert sizes and max(sizes) == 5, sizes
   for code, drop in (("CHT", ("C6", "H61", "H62", "H63")),
                      ("UJI", ("O01", "H1")),
                      ("LLP", ("H2'2", "H5'2"))):
