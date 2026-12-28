@@ -5839,6 +5839,19 @@ the result could not be parsed — fail-safe: falls through to obtain_model).
 When the result is `"placed"`, `build_context` overrides `has_placed_model = True`
 so normal refinement routing takes over.
 
+For cryo-EM, `docked_since_needs_dock` is True once `phenix.dock_in_map` has
+run without failing: `"needs_dock"` is then a finding about the model before
+that docking and no longer routes to `dock_model`.  It is False again when a
+later `phenix.real_space_refine` fails with "Symmetry and/or box dimensions
+mismatch", or a later `phenix.map_correlations` finds the model outside the
+map or gives a correlation of 0.15 or less.  The record matters only when
+`placement_probe_result` is `"needs_dock"`.  The correlation of an entry is
+the first of `cc_mask`, `map_cc` and `cc_volume` that is a number; zero is one.
+The docking is run once, so when it has run and the finding stands the
+`dock_model` step offers no docking: the reason says that the docking ran
+(`dock_in_map_ran`: it ran without failing), and with no other program left
+the session stops and the reason also says what to check.
+
 The probe never repeats: `placement_probed = True` in `history_info` prevents
 `placement_uncertain` from being set on subsequent cycles.
 

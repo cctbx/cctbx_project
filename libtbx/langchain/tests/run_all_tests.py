@@ -2611,6 +2611,8 @@ def main():
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
+            ("Docked after the placement check",
+             "tst_docked_after_placement_check"),
             ("Refine geometry from the log",
              "tst_refine_geometry_from_log"),
             ("Graph state keys",

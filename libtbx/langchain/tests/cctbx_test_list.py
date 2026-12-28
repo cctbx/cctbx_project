@@ -36,6 +36,7 @@ tst_list = [
   "$D/langchain/tests/tst_best_files_tracker.py",
   "$D/langchain/tests/tst_command_builder.py",
   "$D/langchain/tests/tst_data_file_kinds.py",
+  "$D/langchain/tests/tst_docked_after_placement_check.py",
   "$D/langchain/tests/tst_command_small_fixes.py",
   "$D/langchain/tests/tst_decision_flow.py",
   "$D/langchain/tests/tst_directive_extractor.py",

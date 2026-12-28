@@ -449,6 +449,8 @@ class WorkflowEngine:
             # phenix.model_vs_data / phenix.map_correlations ran as a probe).
             "placement_probed": history_info.get("placement_probed", False),
             "placement_probe_result": history_info.get("placement_probe_result", None),
+            "docked_since_needs_dock": history_info.get("docked_since_needs_dock", False),
+            "dock_in_map_ran": history_info.get("dock_in_map_ran", False),
 
             # Filled in below once has_placed_model and cell_mismatch are known.
             "placement_uncertain": False,
@@ -1628,7 +1630,26 @@ class WorkflowEngine:
 
         # ── Tier 3: probe result known → route based on map CC ───────────────
         if context.get("placement_probed"):
-            if context.get("placement_probe_result") == "needs_dock":
+            if (context.get("placement_probe_result") == "needs_dock" and
+                    not context.get("docked_since_needs_dock")):
+                # (a "needs docking" found before phenix.dock_in_map
+                # ran is of the model before the docking.  One found
+                # after it stands: a real_space_refine that fails with
+                # "Symmetry and/or box dimensions mismatch", or a map
+                # correlation that finds the model outside the map or
+                # is as low as "needs docking".  Only a docking in the
+                # history counts: not a file named as a docked model,
+                # and not a docking the user skipped.)
+                if context.get("dock_in_map_ran"):
+                    # (the docking is run once: workflows.yaml.  If
+                    # no other program is left the session stops,
+                    # with this advice.)
+                    return self._make_step_result(steps, "dock_model",
+                        "phenix.dock_in_map ran and a check after it "
+                        "found the model still not placed in the map",
+                        advice="Check that the model belongs to this map "
+                        "and that the map is the full map; the docking is "
+                        "not run a second time")
                 return self._make_step_result(steps, "dock_model",
                     "Placement probe (map_correlations) confirmed model is not placed "
                     "(CC ≤ 0.15) — running docking")
@@ -1678,15 +1699,20 @@ class WorkflowEngine:
         return self._make_step_result(steps, "complete",
             "Workflow complete")
 
-    def _make_step_result(self, steps, step_name, reason):
-        """Build step result dict."""
+    def _make_step_result(self, steps, step_name, reason, advice=None):
+        """Build step result dict.  advice: what the user can do if the
+        step has no program left to run (in place of the general
+        advice of get_workflow_state)."""
         step_def = steps.get(step_name, {})
-        return {
+        result = {
             "step": step_name,
             "description": step_def.get("description", ""),
             "goal": step_def.get("goal", ""),
             "reason": reason,
         }
+        if advice:
+            result["advice"] = advice
+        return result
 
     def _placement_gate_removes_autosol(self, context):
         """Check if the model-is-placed gate will remove phenix.autosol.
@@ -3502,7 +3528,9 @@ class WorkflowEngine:
                       % (requested_after, reason))
         elif valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
             reason = "STUCK: " + reason
-            if experiment_type == "xray":
+            if step_info.get("advice"):
+                reason += " - " + step_info["advice"]
+            elif experiment_type == "xray":
                 reason += " - Upload a sequence (.fa) for AlphaFold or a model (.pdb) for MR"
             else:
                 reason += " - Upload a sequence (.fa) or model (.pdb)"

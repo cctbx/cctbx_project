@@ -2376,6 +2376,14 @@ def _analyze_history(history):
         # Placement probe results (Tier 3)
         "placement_probed": False,
         "placement_probe_result": None,
+        # dock_in_map ran without failing, and nothing since has found
+        # its model misplaced (a real_space_refine that failed with
+        # "Symmetry and/or box dimensions mismatch"; a map_correlations
+        # that found it outside the map, or gave a correlation as low
+        # as "needs docking")
+        "docked_since_needs_dock": False,
+        # dock_in_map ran without failing (not taken back)
+        "dock_in_map_ran": False,
     }
 
     # Initialize done flags and count fields from YAML (single source of truth)
@@ -2637,16 +2645,20 @@ def _analyze_history(history):
                 #   obtain_model → predict/dock fallback.
                 _is_xray_probe = ("model_vs_data" in _ecomb and not _seen_refine_or_dock)
                 _is_cryoem_probe = ("map_correlations" in _ecomb and not _seen_refine_or_dock)
+                _rl = (_result or "").lower()
+                _outside_signals = [
+                    "entirely outside map",
+                    "outside map",
+                    "model is outside",
+                    "model entirely outside",
+                    "stopping as model",
+                ]
+                _model_outside = any(s in _rl for s in _outside_signals)
+                if "map_correlations" in _ecomb and _model_outside:
+                    # evidence from after any docking so far
+                    info["docked_since_needs_dock"] = False
                 if _is_cryoem_probe or _is_xray_probe:
-                    _rl = (_result or "").lower()
-                    _outside_signals = [
-                        "entirely outside map",
-                        "outside map",
-                        "model is outside",
-                        "model entirely outside",
-                        "stopping as model",
-                    ]
-                    if any(s in _rl for s in _outside_signals):
+                    if _model_outside:
                         # Hard evidence: model is not in the map at all
                         info["placement_probed"] = True
                         info["placement_probe_result"] = "needs_dock"
@@ -2666,7 +2678,6 @@ def _analyze_history(history):
                 # cell doesn't match the data cell → needs MR.
                 # Set placement_probed so the next cycle routes to
                 # dock_in_map (cryo-EM) or phaser (X-ray).
-                _rl = (_result or "").lower()
                 _sym_mismatch_signals = [
                     "symmetry and/or box",
                     "dimensions mismatch",
@@ -2687,11 +2698,20 @@ def _analyze_history(history):
                         info["placement_probe_result"] = (
                             "needs_dock" if _is_rsr
                             else "needs_mr")
+                    if _is_rsr:
+                        # evidence from after any docking so far
+                        info["docked_since_needs_dock"] = False
                 continue   # Ignore failed cycles for remaining detection
 
             # Once refinement or docking has run, anything after is validation
             if _refines_or_docks(_ecomb):
                 _seen_refine_or_dock = True
+            if ("dock_in_map" in _ecomb and
+                    not _run_failed(_result, _entry.get("status"))):
+                # a "needs docking" found so far is of the model
+                # before this docking
+                info["docked_since_needs_dock"] = True
+                info["dock_in_map_ran"] = True
 
             # model_vs_data before any refine → X-ray placement probe
             if "model_vs_data" in _ecomb and not _seen_refine_or_dock:
@@ -2749,34 +2769,34 @@ def _analyze_history(history):
                         except (ValueError, TypeError):
                             pass
 
-            # map_correlations before any refine/dock → cryo-EM placement probe
-            if "map_correlations" in _ecomb and not _seen_refine_or_dock:
-                _analysis = _entry.get("analysis", _entry.get("metrics", {}))
-                _cc = None
-                if isinstance(_analysis, dict):
-                    _cc = (_analysis.get("cc_mask") or _analysis.get("map_cc")
-                           or _analysis.get("cc_volume"))
-                if _cc is not None:
-                    try:
-                        _cc = float(_cc)
-                        info["placement_probed"] = True
-                        info["placement_probe_result"] = (
-                            "placed" if _cc > 0.15 else "needs_dock"
-                        )
-                    except (ValueError, TypeError):
-                        pass
+            # map_correlations before any refine/dock → cryo-EM placement
+            # probe.  After one, a correlation as low as "needs docking"
+            # is evidence from after any docking so far.
+            if "map_correlations" in _ecomb:
+                _cc = _map_cc_of(_entry)
+                if _cc is not None and not _seen_refine_or_dock:
+                    info["placement_probed"] = True
+                    info["placement_probe_result"] = (
+                        "placed" if _cc > MAP_CC_NEEDS_DOCK else "needs_dock"
+                    )
+                elif _cc is not None and _cc <= MAP_CC_NEEDS_DOCK:
+                    info["docked_since_needs_dock"] = False
 
     # ── Post-probe correction: unset validation_done if it was set by a ─────
-    # placement probe rather than actual post-refinement validation.
+    # placement probe rather than a validation after a refinement or docking.
     # model_vs_data has done_tracking.flag = "validation_done" in YAML,
     # so _set_done_flags() always sets it.  But if model_vs_data ran BEFORE
-    # any refinement (i.e. as a placement probe), it's not real validation.
+    # any refinement or docking (i.e. as a placement probe), it's not real
+    # validation.
     # Leaving it set causes the workflow to think validation is complete and
     # skip to "complete" phase prematurely.
     if info.get("placement_probed") and info.get("validation_done"):
-        # Check if any validation program ran AFTER refinement
+        # Check if any validation program ran AFTER a refinement or a
+        # docking (the steps after which the placement-probe pass
+        # above reads model_vs_data and map_correlations as
+        # validations: _refines_or_docks)
         _validation_after_refine = False
-        _seen_refine = False
+        _seen_refine = False  # a refinement or a docking
         for _entry in (history or []):
             if not isinstance(_entry, dict):
                 continue
@@ -2786,7 +2806,7 @@ def _analyze_history(history):
             if _run_failed(_entry.get("result", ""), _entry.get("status")):
                 continue
             _ep = (_entry.get("program") or "").lower()
-            if "refine" in _ep and "model_vs_data" not in _ep:
+            if _refines_or_docks(_ep):
                 _seen_refine = True
             if _seen_refine and _ep in ("phenix.molprobity", "phenix.model_vs_data",
                                          "phenix.map_correlations", "phenix.validation_cryoem"):
@@ -2847,6 +2867,30 @@ def _refines_or_docks(ran):
     return (("refine" in ran and "real_space" not in ran and
              "model_vs_data" not in ran) or
             "dock_in_map" in ran or "real_space_refine" in ran)
+
+
+# A map correlation up to this says that the model is not placed in
+# the map ("needs docking").
+MAP_CC_NEEDS_DOCK = 0.15
+
+
+def _map_cc_of(entry):
+    """Return the map correlation a history entry reports as a float:
+    the first of cc_mask, map_cc and cc_volume that is a finite number
+    (a correlation of zero is one; True and False are none), or
+    None."""
+    try:
+        from libtbx.langchain.agent.workflow_engine import _finite_number
+    except ImportError:
+        from agent.workflow_engine import _finite_number
+    analysis = entry.get("analysis", entry.get("metrics", {}))
+    if not isinstance(analysis, dict):
+        return None
+    for name in ("cc_mask", "map_cc", "cc_volume"):
+        value = _finite_number(analysis.get(name))
+        if value is not None:
+            return value
+    return None
 
 
 def _program_and_arguments(program, command):
