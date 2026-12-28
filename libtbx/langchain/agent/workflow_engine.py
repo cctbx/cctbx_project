@@ -37,6 +37,10 @@ from libtbx.langchain.knowledge.yaml_loader import (
 # Import program registry for program info
 from libtbx.langchain.agent.program_registry import ProgramRegistry
 
+# The steps at which a session with nothing but STOP to offer has
+# reached the end of its workflow.  At any other step it is stuck.
+END_STEPS = ("complete", "validate")
+
 
 def _mr_done(context):
     """True when molecular replacement has run (Phaser or Voyager picard).
@@ -57,10 +61,22 @@ def program_ran(context, done_flag):
 
     build_context also sets the done flag of a program the user skips
     (skip_programs), and of an analysis of the data that was tried and
-    did not complete, so that the workflow moves on past its step, and
-    lists such a flag in context["done_by_skip"].  A flag set that way
-    is not evidence of what the program would have produced (phases
-    from autosol, an analysis of the data).
+    that the client ignored, so that the workflow moves on past its
+    step, and lists such a flag in context["done_by_skip"].  A flag
+    set that way is not evidence of what the program would have
+    produced (phases from autosol, an analysis of the data).
+
+    Parameters
+    ----------
+    context : dict or None
+        The workflow context (build_context).
+    done_flag : str
+        The name of a done flag ("autosol_done").
+
+    Returns
+    -------
+    bool
+        True if the flag is set and is not in context["done_by_skip"].
     """
     if not context:
         return False
@@ -75,6 +91,13 @@ def phases_exist(context):
     them only where the user also supplied a phased data file: "skip
     autosol" with such a file says that the phases are there already.
     The file alone, with no skip of autosol, is not read that way.
+
+    Where the data files are not on this disk, a file with phases is
+    known by its name only.  A session that would otherwise have
+    nothing to run is then given the older reading of the skip, that
+    the phases are in the data: in that reading the skip is not
+    listed in context["done_by_skip"] (build_context,
+    read_as_before), and autosol counts as a program that ran.
 
     Parameters
     ----------
@@ -110,7 +133,8 @@ class WorkflowEngine:
     # =========================================================================
 
     def build_context(self, files, history_info, analysis=None, directives=None,
-                      session_info=None, files_local=True):
+                      session_info=None, files_local=True,
+                      read_as_before=False):
         """
         Build a context dict from files, history, and analysis.
 
@@ -121,6 +145,18 @@ class WorkflowEngine:
             history_info: Analyzed history dict
             analysis: Current log analysis dict
             directives: Optional user directives dict
+            read_as_before: True gives the older reading of a skip: a
+                program the user skips counts as one that ran (its
+                done flag is not listed in context["done_by_skip"]).
+                Not for a skipped autosol where the data files are on
+                this disk: whether they hold phases is then known.
+                A ligand that came with an input model
+                (input_has_ligand) then counts as a ligand fitted in
+                this session (has_ligand_fit).
+                (workflow_state._or_read_as_before says when it is
+                asked for: where a session has nothing of its own
+                left to run, or AutoSol is skipped and a program
+                that the user names is left out.)
 
         Returns:
             dict: Context for condition evaluation
@@ -279,9 +315,13 @@ class WorkflowEngine:
             # Done flags that a skip set, not the history (program_ran)
             "done_by_skip": [],
             # Those of them set for an analysis of the data that was
-            # tried and did not complete (_passed_not_completed)
+            # tried and that the client ignored (_passed_not_completed)
             "passed_not_completed": [],
         }
+        if read_as_before and (session_info or {}).get("input_has_ligand"):
+            # The older reading: a ligand that came with an input
+            # model counted as a ligand fitted in this session
+            context["has_ligand_fit"] = True
 
         # =====================================================================
         # Auto-include done flags from program_registration.
@@ -376,22 +416,26 @@ class WorkflowEngine:
                     done_flag = program_to_done_flag.get(prog)
                     if done_flag and not context.get(done_flag):
                         context[done_flag] = True
-                        context["done_by_skip"].append(done_flag)
+                        if (not read_as_before
+                                or (done_flag == "autosol_done"
+                                    and files_local)):
+                            context["done_by_skip"].append(done_flag)
         else:
             context["use_mr_sad"] = False
             context["wants_validation_only"] = False
 
-        # An analysis of the data that was tried and did not complete
-        # by its status (TIMEOUT, the client's IGNORED, ...;
-        # workflow_state._analyze_history) is passed like one that the
-        # user skips: the same command, offered again, would not
-        # complete again, and the client ends a session after three
-        # such commands.
+        # An analysis of the data that the client ignored (its status
+        # IGNORED; workflow_state._analyze_history) is passed like one
+        # that the user skips: the same command, offered again, would
+        # be ignored again.  Where the user skips it as well, the
+        # skip has set the flag already; the analysis was passed all
+        # the same, and a stop after it holds (_apply_directives).
         for done_flag in sorted(
                 history_info.get("analysis_not_completed") or ()):
             if not context.get(done_flag):
                 context[done_flag] = True
                 context["done_by_skip"].append(done_flag)
+            if done_flag in context["done_by_skip"]:
                 context["passed_not_completed"].append(done_flag)
 
         # v115.09 Fix 4: MR-SAD with model but no search_model.
@@ -2140,20 +2184,21 @@ class WorkflowEngine:
                 elif self._is_program_already_done(after_program, context):
                     after_program_done = True
 
-            # No retry of an analysis of the data that did not
-            # complete: the same command would not complete again.
-            # after_program_done then stays as it is, whatever the
-            # metrics, and the stop after the analysis holds, as it
-            # did when such a run counted as one that worked.
+            # An analysis of the data that the client ignored was
+            # passed (build_context), and is not offered again: the
+            # same command would be ignored again.  A stop after it
+            # is then handled as after a run that worked, which is
+            # what such an entry counted as before: it holds, unless
+            # the metrics are poor (below).
             _passed = bool(
                 after_program_done and
                 self._passed_not_completed(after_program, context))
             if _passed:
                 modifications.append(
-                    "%s did not complete and is not offered again; "
-                    "the stop after it holds" % after_program)
+                    "%s was ignored by the client and is not offered "
+                    "again" % after_program)
 
-            if after_program_done and not _passed:
+            if after_program_done:
                 # Quality override: don't declare done when metrics
                 # clearly indicate the result is bad.  The program
                 # "ran" but didn't accomplish its purpose.
@@ -2206,7 +2251,9 @@ class WorkflowEngine:
                 # entries; it defaults to an empty set for callers
                 # that don't pass real history (e.g. the test
                 # entry points at the bottom of this file).
-                if after_program_done and context:
+                # (An analysis that was passed is not among them,
+                # and is not to be tried again.)
+                if after_program_done and context and not _passed:
                     _succeeded = context.get(
                         "successful_programs") or set()
                     if after_program not in _succeeded:
@@ -2333,6 +2380,7 @@ class WorkflowEngine:
                             "after_program %s completed)"
                             % (non_stop, after_program))
                     result[:] = ["STOP"]
+                    self._stop_asked_for_holds = True
                     modifications.append(
                         "Set valid_programs=[STOP] "
                         "(user-explicit stop after %s)"
@@ -2346,7 +2394,10 @@ class WorkflowEngine:
                         "(plan progression hint, no user stop) "
                         "— leaving valid_programs intact"
                         % after_program)
-            else:
+            elif not _passed:
+                # (Not for an analysis that the client ignored: where
+                # poor metrics let the session go on, it goes on
+                # without that analysis, which is not offered again.)
                 # after_program not yet run - add it to valid programs
                 should_add = self._check_program_prerequisites(after_program, context, step_name)
 
@@ -2359,6 +2410,7 @@ class WorkflowEngine:
                     else:
                         # Not in list - add at front
                         result.insert(0, after_program)
+                        self._added_by_directive = after_program
                         modifications.append("Added %s (after_program directive)" % after_program)
                 else:
                     modifications.append("Skipped adding %s (prerequisites not met)" % after_program)
@@ -2529,7 +2581,8 @@ class WorkflowEngine:
 
     def _passed_not_completed(self, program, context):
         """True if the program is an analysis of the data that was
-        tried, did not complete, and whose step build_context passed.
+        tried, was ignored by the client, and whose step
+        build_context passed.
 
         Parameters
         ----------
@@ -3280,7 +3333,7 @@ class WorkflowEngine:
 
     def get_workflow_state(self, experiment_type, files, history_info, analysis=None,
                            directives=None, maximum_automation=True, session_info=None,
-                           files_local=True):
+                           files_local=True, read_as_before=False):
         """
         Get complete workflow state (compatible with workflow_state.py output).
 
@@ -3294,12 +3347,15 @@ class WorkflowEngine:
             session_info: Optional session state dict; used for client-supplied
                           data that the server cannot read directly (e.g.
                           unplaced_model_cell — CRYST1 from the client-side PDB)
+            read_as_before: True reads a skipped program as one that
+                          ran (build_context)
 
         Returns:
             dict: Workflow state compatible with existing code
         """
         context = self.build_context(files, history_info, analysis, directives,
-                                     session_info, files_local=files_local)
+                                     session_info, files_local=files_local,
+                                     read_as_before=read_as_before)
 
         # Add automation_path to context for program filtering
         context["automation_path"] = "automated" if maximum_automation else "stepwise"
@@ -3329,6 +3385,9 @@ class WorkflowEngine:
                      context.get("has_sequence"),
                      context.get("has_predicted_model")))
 
+        # (set by _apply_directives, for the state below)
+        self._stop_asked_for_holds = False
+        self._added_by_directive = None
         valid_programs = self.get_valid_programs(experiment_type, step_info, context, directives)
 
         # Get priority_when info for each valid program
@@ -3350,7 +3409,7 @@ class WorkflowEngine:
             reason += " (CC: %.3f)" % context["map_cc"]
 
         # Check for stuck state (no programs available except STOP)
-        if valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
+        if valid_programs == ["STOP"] and step_name not in END_STEPS:
             reason = "STUCK: " + reason
             if experiment_type == "xray":
                 reason += " - Upload a sequence (.fa) for AlphaFold or a model (.pdb) for MR"
@@ -3398,7 +3457,9 @@ class WorkflowEngine:
         # and confusing the LLM.  Filtering here is cleaner and mirrors the
         # session_blocked filtering above.
         # Exemptions: cryoem (different pipeline), has_placed_model_from_history
-        # (refine_done etc. mean a map exists), autosol_done, phaser_done.
+        # (refine_done etc. mean a map exists), phaser_done, and phases
+        # that exist (phases_exist: autosol ran, or is skipped with a
+        # phased data file).
         if (experiment_type == "xray" and
                 "phenix.autobuild" in valid_programs):
             _ab_ctx = context  # already built above
@@ -3439,6 +3500,12 @@ class WorkflowEngine:
             "valid_programs": valid_programs,
             "program_priorities": program_priorities,  # NEW: priority_when triggers
             "forced_program": forced_program,  # NEW: from after_program directive
+            # The stop that the user asked for holds: the program of
+            # the stop has run and nothing but STOP is offered
+            "stop_asked_for_holds": self._stop_asked_for_holds,
+            # The program that only the directive put on the list
+            # (the step did not offer it), or None
+            "added_by_directive": self._added_by_directive,
             "reason": reason,
             "conditions": {},
             "step_info": step_info,

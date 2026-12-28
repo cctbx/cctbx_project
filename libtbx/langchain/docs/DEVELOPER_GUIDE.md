@@ -1880,7 +1880,7 @@ phenix.new_program:
     flag: "new_program_done"    # Flag name in workflow context
     strategy: "run_once"        # "set_flag" | "run_once" | "count"
     history_detection:          # YAML-driven done-flag detection
-      markers: ["new_program"]  # Match any of these in history (OR logic)
+      markers: ["new_program"]  # Any of these in the entry's program (OR)
       # exclude_markers: [...]  # Reject match if present (checked FIRST)
       # alt_markers: ["other_name"]  # Alternative markers (with alt_requires)
       # alt_requires: ["some_flag"]  # ALL must match alongside alt_markers
@@ -1896,9 +1896,13 @@ phenix.new_program:
 
 **`history_detection`** replaces if/elif blocks in `_analyze_history()`.
 Use it when your program only needs a boolean done flag set on success.
-Do NOT use it if your program needs cascading flags (like
-predict_and_build → refine_done), or exclusion logic (like refine excluding
-real_space).
+The markers are looked for in the name of the program that ran (the
+entry's program name, or the first word of its command where it names
+none), not in the files of the command.  Exclusions are written in the
+rule (`exclude_markers`: `phenix.refine` excludes `real_space`).  Do
+NOT use it if your program sets a second flag from an argument of the
+command that the rule cannot express (predict_and_build:
+`predict_full_done` unless `stop_after_predict=true`).
 
 **`stop_directive_patterns`** (optional, top-level): If users may reference your
 program in stop conditions (e.g., "stop after running new_program"), add regex
@@ -2804,7 +2808,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 |------|-------|-------------|
 | `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
-| `tst_run_outcome_words.py` | 12 | A history entry whose result has, as its status, a word for a run that did not complete (`TIMEOUT`, `CANCELLED`, `KILLED`, `ABORTED`, `SKIPPED`, `ERROR`, or the client's `IGNORED` for a command that failed on its input: the first word, alone on its line or with a colon) is a failed run (`_is_failed_result`): not counted as a refinement, not among the programs that worked, no stop after it is met, no done flag; results of runs that worked, in any older form, as before; the server reads the entry the client sends as the client does; an `IGNORED` entry is no placement check and its text is not read for placement evidence (and it does not put the client's R-free facts aside: because of that entry the next refinement of a file with flags asks for no new ones); a failed refinement is none where a validation must follow a refinement; an analysis of the data (`phenix.xtriage`, `phenix.mtriage`) that did not complete by such a word sets no done flag in the history but its step is passed as for a skipped program (`done_by_skip`), so it is not offered again and what asks for the analysis first (`phenix.autosol`, a program asked for by name) goes on, and a stop asked for after the analysis holds with no retry; one that failed in the older way is offered again as before |
+| `tst_run_outcome_words.py` | 12 | A history entry whose result has the client's status `IGNORED` is a failed run (`_is_failed_result`); no other word is a status; an ignored analysis of the data is passed and not offered again (ARCHITECTURE.md, "A result with the client's status") |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
@@ -2818,7 +2822,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_decision_flow.py` | 21 | Directive flow architecture |
 | `tst_metrics_analyzer.py` | 19 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
-| `tst_directives_integration.py` | 22 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran; phases supplied with a skipped autosol count |
+| `tst_directives_integration.py` | 31 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran; the older reading as a last resort (`_or_read_as_before`) |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
@@ -2835,7 +2839,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_summary_display.py` | 12 | Summary formatting |
 | `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
-| `tst_history_analysis.py` | 17 | History analysis, anomalous workflow support; which program ran is read from the program's name, not from the files of its command; an entry that names no program is not read for what ran |
+| `tst_history_analysis.py` | 19 | History analysis, anomalous workflow support; which program an entry ran (`_program_of_entry`: its name, else the first word of its command) |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_docs_tools.py` | 8 | Documentation generation |

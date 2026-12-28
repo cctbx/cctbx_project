@@ -300,11 +300,18 @@ def test_which_programs_clear_validation():
         "command of blanks %r, named %r: validation_done" % (blank, name))
     assert_equal(_validated(start + [blank]), True,
       "string entry of blanks %r: validation_done" % blank)
-  # a string names no program, so it is no validation itself (an entry
-  # is read as a run of the program it names: tst_history_analysis.py)
+  # a string says which program ran by its first word, where that is
+  # a program of programs.yaml (tst_history_analysis.py), so it can be
+  # the validation itself
   assert_equal(
-    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb"]), False,
+    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb"]), True,
     "string entries, molprobity last: validation_done")
+  assert_equal(
+    _validated(["phenix.molprobity a.pdb", "phenix.refine a.pdb"]), False,
+    "string entries, refine last: validation_done")
+  assert_equal(
+    _validated(["phenix.refine a.pdb", "sh run.sh phenix.molprobity a.pdb"]),
+    False, "string entries, another first word: validation_done")
   print("  PASSED")
 
 

@@ -573,7 +573,8 @@ def test_file_named_after_a_program_is_not_a_run_of_it():
 
 def test_each_program_sets_its_own_done_flag():
   """A run of a program sets its flag where the entry names the
-  program.  An entry that names none sets no flag from its command."""
+  program, or names none and its command starts with the program.
+  Behind another first word the command sets no flag."""
   print("Test: each_program_sets_its_own_done_flag")
   for rule in _done_rules():
     program = rule["program"]
@@ -588,37 +589,52 @@ def test_each_program_sets_its_own_done_flag():
       if rule["count_field"]:
         assert_equal(info[rule["count_field"]], 1, program)
     if rule["program_markers"]:
-      # (a program known by the first word of its command: see
-      # test_an_entry_that_names_no_program_is_not_read)
+      # (a program also known by the first word of its command: see
+      # test_an_entry_that_does_not_say_which_program_ran_is_not_read)
       continue
-    # no program name: the command is not read for what ran, however
-    # it is written
+    # no program name: the first word of the command says which
+    # program ran, with or without a folder before it ...
     for start in ("", "/opt/phenix/build/bin/", "/opt/my\\ tools/bin/",
-                  "'/opt/my tools/bin/'", "nice ", "C:\\Phenix\\bin\\"):
+                  "'/opt/my tools/bin/'", "C:\\Phenix\\bin\\"):
+      for info in (_info(("", start + command)), _info(start + command),
+                   _info(("unknown", start + command))):
+        assert_true(info[rule["flag"]],
+                    "%s not set by %r" % (rule["flag"], start + command))
+        if rule["count_field"]:
+          assert_equal(info[rule["count_field"]], 1, start + command)
+    # ... and behind another first word the command is not read for
+    # what ran
+    for start in ("nice ", "sh run.sh ", "time -p ", "x", "phenix.x "):
       for info in (_info(("", start + command)), _info(start + command),
                    _info(("unknown", start + command))):
         assert_false(info[rule["flag"]],
                      "%s set by %r" % (rule["flag"], start + command))
         if rule["count_field"]:
-          assert_equal(info[rule["count_field"]], 0, program)
+          assert_equal(info[rule["count_field"]], 0, start + command)
   # a rule with an argument: autobuild with maps_only is the density
   # modification, and only then
-  info = _info(("phenix.autobuild", "phenix.autobuild d.mtz maps_only=True"))
-  assert_true(info["autobuild_denmod_done"])
-  assert_true(info["autobuild_done"])
+  for info in (
+      _info(("phenix.autobuild", "phenix.autobuild d.mtz maps_only=True")),
+      _info(("", "phenix.autobuild d.mtz maps_only=True")),
+      _info("phenix.autobuild d.mtz maps_only=True")):
+    assert_true(info["autobuild_denmod_done"])
+    assert_true(info["autobuild_done"])
   for info in (
       _info(("phenix.autobuild", "phenix.autobuild d.mtz seq.fa")),
-      _info(("", "phenix.autobuild d.mtz maps_only=True")),
+      _info(("", "phenix.autobuild d.mtz seq.fa")),
+      _info(("", "nice phenix.autobuild d.mtz maps_only=True")),
       _info(("phenix.table_one", "phenix.table_one maps_only=True")),
       _info(("phenix.table_one",
              "phenix.table_one autobuild/m.pdb maps_only=True"))):
     assert_false(info["autobuild_denmod_done"])
   # predict_and_build has no rule in programs.yaml; the same reading
   build = "phenix.predict_and_build seq.fa data.mtz"
-  info = _info(("phenix.predict_and_build", build))
-  assert_true(info["predict_done"])
-  assert_true(info["predict_full_done"])
-  for info in (_info(("", build)), _info(build), _info(("none", build))):
+  for info in (_info(("phenix.predict_and_build", build)),
+               _info(("", build)), _info(build), _info(("none", build))):
+    assert_true(info["predict_done"])
+    assert_true(info["predict_full_done"])
+  for info in (_info(("", "nice " + build)), _info("nice " + build),
+               _info(("none", "nice " + build))):
     assert_false(info["predict_done"])
     assert_false(info["predict_full_done"])
   # a rule with an exclusion: real-space refinement is no phenix.refine
@@ -656,15 +672,32 @@ def test_runs_are_counted_by_the_program_that_ran():
      "phenix.validation_cryoem m_real_space_refined_000.pdb m.ccp4"))
   assert_equal(info["rsr_count"], 1)
   assert_equal(info["refine_count"], 0)
+  # The wait for a refinement after ligandfit is the one reading that
+  # is still of the whole command (the command that combines the model
+  # and the ligand names a refined model as a rule, and that ends the
+  # wait: tst_validation_cleared_by_later_model.py)
+  fit = ("phenix.ligandfit", "phenix.ligandfit model.pdb lig.pdb")
+  assert_true(_info(fit)["needs_post_ligandfit_refine"])
+  assert_false(_info(fit, refine)["needs_post_ligandfit_refine"])
+  combine = ("phenix.pdbtools", "phenix.pdbtools refine_001_001.pdb "
+             "ligand_fit_1_1.pdb output.file_name=with_ligand.pdb")
+  assert_false(_info(fit, combine)["needs_post_ligandfit_refine"])
+  combine = ("phenix.pdbtools", "phenix.pdbtools placed.pdb "
+             "ligand_fit_1_1.pdb output.file_name=with_ligand.pdb")
+  assert_true(_info(fit, combine)["needs_post_ligandfit_refine"])
   # a model that came from real-space refinement, refined against
   # X-ray data: one phenix.refine, no real-space refinement
   info = _info(("phenix.refine",
     "phenix.refine m_real_space_refined_000.pdb data.mtz"))
   assert_equal(info["refine_count"], 1)
   assert_equal(info["rsr_count"], 0)
-  # an entry that does not name its program is not read for what ran
+  # ... also where the later entry names no program and is read by
+  # the first word of its command
   info = _info(refine, ("", "phenix.molprobity refine_001_model.pdb"))
   assert_equal(info["refine_count"], 1)
+  assert_true(info["validation_done"])
+  info = _info(refine, ("", "phenix.refine refine_001_model.pdb d.mtz"))
+  assert_equal(info["refine_count"], 2)
   print("  PASSED")
 
 
@@ -689,24 +722,33 @@ def test_placement_probe_is_read_from_the_program():
   info = _analyze_history([dict(probe, **changed)])
   assert_true(info["placement_probed"])
   assert_equal(info["placement_probe_result"], "placed")
-  # an entry that names no program is no probe
+  # an entry that names no program is the probe by the first word of
+  # its command, and none behind another first word
   for changed in (
       {"program": "",
        "command": "phenix.model_vs_data refine_001.pdb data.mtz"},
       {"program": "unknown"}):
     info = _analyze_history([dict(probe, **changed)])
+    assert_true(info["placement_probed"], changed)
+    assert_equal(info["placement_probe_result"], "placed", changed)
+    changed = dict(changed, command=_no_program(
+      "phenix.model_vs_data refine_001.pdb data.mtz"))
+    info = _analyze_history([dict(probe, **changed)])
     assert_false(info["placement_probed"], changed)
     assert_equal(info["placement_probe_result"], None, changed)
-  # after a refinement, or a docking, it is a validation; an entry
-  # that names no program is neither
+  # after a refinement, or a docking, it is a validation; the earlier
+  # entry is read by its name or by the first word of its command
   for program in ("phenix.refine", "phenix.dock_in_map",
                   "phenix.real_space_refine"):
     for named in (program, "", "unknown"):
       earlier = {"program": named, "command": program + " model.pdb",
                  "result": _OK}
       info = _analyze_history([earlier, probe])
-      assert_equal(info["placement_probed"], named != program,
-                   (program, named))
+      assert_false(info["placement_probed"], (program, named))
+      if named != program:
+        earlier["command"] = _no_program(earlier["command"])
+        info = _analyze_history([earlier, probe])
+        assert_true(info["placement_probed"], (program, named))
   # a failed refinement that names the symmetry: molecular replacement
   failed = {"program": "phenix.refine",
             "command": "phenix.refine model_vs_data.pdb data.mtz",
@@ -761,35 +803,198 @@ def _unnamed(command, name=_NO_KEY, **more):
   return entry
 
 
-def test_an_entry_that_names_no_program_is_not_read():
-  """An entry is read as a run of the program it names.  One that
-  names none (a line of text; no name, blanks, a word for "not known")
-  sets no flag and no count from its command, is no probe, and is no
-  refinement or docking before one: its command can hold a file or a
-  folder named after a program.  Two older readings of the first word
-  of its command stay: PICARD's flag, and that a step which changes
-  the model clears an earlier validation."""
-  print("Test: an_entry_that_names_no_program_is_not_read")
+def _no_program(command):
+  """The command behind a first word that is no program of
+  programs.yaml: an entry with it and no program name does not say
+  which program ran.
+
+  Parameters
+  ----------
+  command : str
+      A command line.
+
+  Returns
+  -------
+  str
+  """
+  return "sh run.sh " + command
+
+
+def test_an_entry_with_no_name_is_read_by_the_first_word_of_its_command():
+  """An entry that names no program (no name, blanks, a word for "not
+  known"; a line of text) says which program ran by the first word of
+  its command, if that is a program of programs.yaml.  It is then
+  read as the entry that names that program.  The rest of the
+  command stays unread: it can hold a file or a folder named after a
+  program."""
+  print("Test: an_entry_with_no_name_is_read_by_the_first_word_of_its_"
+        "command")
   from agent.workflow_state import (
-    _analyze_history, _names_program, detect_workflow_state)
+    _analyze_history, _names_program, _program_of_entry,
+    detect_workflow_state)
+  from knowledge.yaml_loader import load_programs
+  programs = sorted(load_programs())
+  assert_true(len(programs) >= 20, len(programs))
   for name in _NO_NAME[1:]:
     assert_false(_names_program((name or "").lower()), name)
   for name in ("phenix.refine", "refine", "unknown_program", "x"):
     assert_true(_names_program(name), name)
-  # a data file in a folder named refine, then the probe: the probe
-  # is read, and the model is not placed
+  # the program of an entry: its name, or else the first word of its
+  # command where that is a program
+  for program, command, expected in (
+      ("phenix.refine", "", ("phenix.refine", True)),
+      ("phenix.refine", "phenix.xtriage data.mtz", ("phenix.refine", True)),
+      ("my_tool", "phenix.xtriage data.mtz", ("my_tool", True)),
+      ("", "phenix.xtriage /d/data.mtz", ("phenix.xtriage", True)),
+      ("unknown", "phenix.xtriage /d/data.mtz", ("phenix.xtriage", True)),
+      ("n/a", "phenix.molprobity m.pdb", ("phenix.molprobity", True)),
+      ("", "phenix.xtriage", ("phenix.xtriage", True)),
+      ("", "  phenix.refine\tm.pdb", ("phenix.refine", True)),
+      ("", "phenix.voyager.picard d.mtz", ("phenix.voyager.picard", True)),
+      # (with a folder, and without the prefix: the first word is
+      # read as for the steps that change the model)
+      ("", "/opt/phenix/bin/phenix.refine m.pdb", ("phenix.refine", True)),
+      ("", "'/opt/my tools/phenix.refine' m.pdb", ("phenix.refine", True)),
+      ("", "c:\\phenix\\bin\\phenix.refine m.pdb", ("phenix.refine", True)),
+      ("", "refine m.pdb d.mtz", ("phenix.refine", True)),
+      # the first word is no program of programs.yaml
+      ("", "sh phenix.refine m.pdb", ("", False)),
+      ("unknown", "python run.py phenix.refine", ("unknown", False)),
+      ("", "phenix.refine>refine.log m.pdb", ("", False)),
+      ("", "phenix.refine_extra m.pdb", ("", False)),
+      # ... but what the dispatcher is called on Windows is no part
+      # of the name
+      ("", "phenix.refine.bat m.pdb", ("phenix.refine", True)),
+      ("", "c:\\phenix\\build\\bin\\phenix.refine.bat m.pdb",
+       ("phenix.refine", True)),
+      ("", "refine.exe m.pdb", ("phenix.refine", True)),
+      ("unknown", "phenix.xtriage.bat d.mtz", ("phenix.xtriage", True)),
+      ("", "phenix.refine.bat.bat m.pdb", ("", False)),
+      ("", "phenix.refine.exe.bat m.pdb", ("", False)),
+      ("", "phenix.refine.sh m.pdb", ("", False)),
+      ("", "phenix.refine.batch m.pdb", ("", False)),
+      ("", ".bat m.pdb", ("", False)),
+      ("", "phenix.bat m.pdb", ("", False)),
+      ("", "xphenix.refine m.pdb", ("", False)),
+      ("", "phenix.refine=1", ("", False)),
+      ("", "phenix.refine, then phenix.molprobity", ("", False)),
+      ("", "(phenix.refine m.pdb)", ("", False)),
+      ("", "phasertng.picard d.mtz", ("", False)),
+      ("", "ran phenix.refine by hand", ("", False)),
+      ("", "refine/data.mtz", ("", False)),
+      ("", "data.mtz refine", ("", False)),
+      ("", '"phenix.refine m.pdb', ("", False)),
+      ("none", "", ("none", False)),
+      ("", "", ("", False)),
+      ("", "   ", ("", False))):
+    assert_equal(_program_of_entry(program, command), expected,
+                 (program, command))
+  # every program of programs.yaml is known by the first word, in
+  # any case of letters
+  for program in programs:
+    assert_equal(_program_of_entry("", program + " a.pdb b.mtz"),
+                 (program, True))
+    assert_equal(_program_of_entry("", program.upper() + " A.pdb"),
+                 (program, True))
+    assert_equal(_program_of_entry(None, program.title() + " A.pdb"),
+                 (program, True))
+  # The entry is read exactly as the one that names the program:
+  # every key of the history's reading, for every program, every way
+  # of naming none, and as a line of text.  (Not "last_run": that
+  # record is of a last entry that names its program, and is not
+  # made by this reading.)
+  def keys(info):
+    """The keys of a reading of the history that are compared.
+
+    Parameters
+    ----------
+    info : dict
+        What _analyze_history returns.
+
+    Returns
+    -------
+    list of str
+    """
+    return sorted(key for key in info if key != "last_run")
+
+  checked = 0
+  for program in programs:
+    command = "%s model.pdb data.mtz" % program
+    named = _analyze_history(
+      [{"program": program, "command": command, "result": _OK}])
+    for name in _NO_NAME:
+      info = _analyze_history([_unnamed(command, name)])
+      for key in keys(named):
+        assert_equal(info[key], named[key], (program, name, key))
+        checked += 1
+    # (a line of text has no result; neither has this entry)
+    plain = _analyze_history([{"program": program, "command": command}])
+    info = _analyze_history([command])
+    for key in keys(plain):
+      assert_equal(info[key], plain[key], (program, key))
+  assert_true(checked > 5000, checked)
+  refine = "phenix.refine model.pdb data.mtz"
+  info = _analyze_history(
+    [_unnamed(refine, "unknown", analysis={"r_free": 0.25})])
+  assert_equal(info["last_program"], "phenix.refine")
+  assert_equal(sorted(info["programs_run"]), ["phenix.refine"])
+  assert_equal(sorted(info["successful_programs"]), ["phenix.refine"])
+  assert_equal(info["last_r_free"], 0.25)
+  assert_equal(info["refine_count"], 1)
+  assert_true(info["refine_done"])
+  # ... also at any place in a history of runs that name their programs
+  history = [
+    _run("phenix.xtriage", "data.mtz", {"resolution": 2.0}),
+    _run("phenix.model_vs_data", "model.pdb data.mtz", {"r_free": 0.30}),
+    _run("phenix.refine", "model.pdb data.mtz", {"r_free": 0.28}),
+    _run("phenix.ligandfit", "model_2.pdb lig.pdb"),
+    _run("phenix.molprobity", "model_3.pdb")]
+  checked = 0
+  for program in programs:
+    command = "%s model.pdb data.mtz" % program
+    for at in range(len(history) + 1):
+      named = _analyze_history(
+        history[:at] + [{"program": program, "command": command,
+                         "result": _OK}] + history[at:])
+      for name in (_NO_KEY, "unknown", " "):
+        info = _analyze_history(
+          history[:at] + [_unnamed(command, name)] + history[at:])
+        for key in keys(named):
+          assert_equal(info[key], named[key], (program, at, name, key))
+          checked += 1
+  assert_true(checked > 10000, checked)
+  # a failed run is none, as for an entry that names its program
+  for name in (_NO_KEY, None, "unknown"):
+    info = _analyze_history(
+      [_unnamed(refine, name, result="FAILED: Sorry")])
+    assert_equal(info["refine_count"], 0, name)
+    assert_false(info["refine_done"], name)
+    assert_equal(sorted(info["successful_programs"]), [], name)
+  # (a failure given in the status is read as for a named entry too)
+  for more in ({"result": "FAILED: Sorry"},
+               {"result": "", "status": "FAILED"},
+               {"result": None, "status": "failed"}):
+    named = _analyze_history(
+      [dict(_unnamed(refine, "phenix.refine"), **more)])
+    for name in (_NO_KEY, None, "unknown"):
+      info = _analyze_history([_unnamed(refine, name, **more)])
+      for key in keys(named):
+        assert_equal(info[key], named[key], (more, name, key))
+  # The rest of the command stays unread.  A data file in a folder
+  # named refine, then the probe: xtriage ran, no refinement did, the
+  # probe is read and the model is not placed
   probe = {"program": "phenix.model_vs_data", "result": "SUCCESS",
            "command": "phenix.model_vs_data model.pdb data.mtz",
            "analysis": {"r_free": 0.62}}
   first = "phenix.xtriage refine/data.mtz"
-  entries = [first] + [_unnamed(first, name) for name in _NO_NAME]
-  for entry in entries:
+  for entry in [first] + [_unnamed(first, name) for name in _NO_NAME]:
     info = _analyze_history([entry, probe])
+    assert_true(info["xtriage_done"], entry)
     assert_equal(info["refine_count"], 0, entry)
+    assert_false(info["refine_done"], entry)
     assert_true(info["placement_probed"], entry)
     assert_equal(info["placement_probe_result"], "needs_mr", entry)
     assert_false(info["validation_done"], entry)
-    assert_false(info["xtriage_done"], entry)
   # the same for a map in a folder named dock_in_map
   correlations = {
     "program": "phenix.map_correlations", "result": "SUCCESS",
@@ -798,29 +1003,128 @@ def test_an_entry_that_names_no_program_is_not_read():
   first = "phenix.mtriage dock_in_map/data.mrc"
   for entry in [first] + [_unnamed(first, name) for name in _NO_NAME]:
     info = _analyze_history([entry, correlations])
+    assert_true(info["mtriage_done"], entry)
+    assert_false(info["dock_done"], entry)
     assert_true(info["placement_probed"], entry)
     assert_equal(info["placement_probe_result"], "needs_dock", entry)
     assert_equal(info["rsr_count"], 0, entry)
-  # a docking or a refinement that its entry names still comes before:
-  # the correlations are then a validation
+  # ... and files named after other programs
+  for command, flag in (
+      ("phenix.xtriage logs/phasertng.picard.log", "picard_done"),
+      ("phenix.xtriage autobuild_1/overall_best.mtz", "autobuild_done"),
+      ("phenix.molprobity ligandfit_1/phenix.refine.pdb", "refine_done"),
+      ("phenix.pdbtools refine_001.pdb lig.pdb", "refine_done")):
+    for entry in (command, _unnamed(command), _unnamed(command, "unknown")):
+      info = _analyze_history([entry])
+      assert_false(info[flag], entry)
+      assert_equal(info["refine_count"], 0, entry)
+      assert_false(info["ligandfit_done"], entry)
+  # A docking or a refinement comes before the correlations, which
+  # are then a validation, whether its entry names it or its command
+  # starts with it
   for program in ("phenix.dock_in_map", "phenix.real_space_refine"):
-    earlier = {"program": program, "result": _OK,
-               "command": program + " model.pdb map.mrc"}
-    info = _analyze_history([earlier, correlations])
-    assert_false(info["placement_probed"], program)
-    # ... and the same step without its name does not
-    for name in _NO_NAME:
-      info = _analyze_history(
-        [_unnamed(earlier["command"], name), correlations])
-      assert_true(info["placement_probed"], (program, name))
-    info = _analyze_history([earlier["command"], correlations])
-    assert_true(info["placement_probed"], program)
+    command = program + " model.pdb map.mrc"
+    earlier = {"program": program, "result": _OK, "command": command}
+    for entry in [earlier] + [
+        _unnamed(command, name) for name in _NO_NAME]:
+      info = _analyze_history([entry, correlations])
+      assert_false(info["placement_probed"], entry)
+    # (a line of text is not looked at for the probe, as before)
+    info = _analyze_history([command, correlations])
+    assert_true(info["placement_probed"], command)
+  # The wait for a refinement after ligandfit starts and ends as for
+  # an entry that names its program
+  ligandfit = "phenix.ligandfit model.pdb lig.pdb"
+  fitted = [_run("phenix.ligandfit", "model.pdb lig.pdb")]
+  for name in _NO_NAME:
+    info = _analyze_history([_unnamed(ligandfit, name)])
+    assert_true(info["needs_post_ligandfit_refine"], name)
+    assert_true(info["ligandfit_done"], name)
+    info = _analyze_history(fitted + [_unnamed(refine, name)])
+    assert_false(info["needs_post_ligandfit_refine"], name)
+    # (this reading is of the whole command, for a named entry too)
+    for later in ("phenix.xtriage refine_001.mtz",
+                  "phenix.xtriage data.mtz",
+                  "phenix.pdbtools refine_001.pdb ligand_fit_1.pdb",
+                  "phenix.pdbtools placed.pdb ligand_fit_1.pdb"):
+      program, arguments = later.split(" ", 1)
+      assert_equal(
+        _analyze_history(fitted + [_unnamed(later, name)])[
+          "needs_post_ligandfit_refine"],
+        _analyze_history(fitted + [_run(program, arguments)])[
+          "needs_post_ligandfit_refine"], (later, name))
+  # The workflow.  The session the first-word rule is for: xtriage
+  # ran, its entry has no program name
+  files = ["/d/data.mtz", "/d/seq.fa", "/d/model.pdb"]
+  command = "phenix.xtriage /d/data.mtz"
+  expected = ("xray_analyzed", ["phenix.model_vs_data"])
+  for entry in ({"program": "phenix.xtriage", "command": command,
+                 "result": "SUCCESS"},
+                {"command": command, "result": "SUCCESS"},
+                {"program": "unknown", "command": command,
+                 "result": "SUCCESS"},
+                {"program": None, "command": command, "result": "SUCCESS"},
+                command):
+    state = detect_workflow_state(
+      [entry], files, session_info={"experiment_type": "xray"},
+      files_local=False)
+    assert_equal((state["state"], state["valid_programs"]), expected, entry)
+  # ... and with a first word that is no program, xtriage has not run
+  state = detect_workflow_state(
+    [{"command": _no_program(command), "result": "SUCCESS"}], files,
+    session_info={"experiment_type": "xray"}, files_local=False)
+  assert_equal((state["state"], state["valid_programs"]),
+               ("xray_initial", ["phenix.xtriage"]))
+  # refinements whose entries do not name them are counted: after
+  # three of them refinement is not offered again, as for named ones
+  history, names = _xray_run(3, False)
+  named_state = detect_workflow_state(history, names, files_local=False)
+  assert_false("phenix.refine" in named_state["valid_programs"])
+  for entry in history[2:]:
+    entry["program"] = "unknown"
+  assert_equal(_analyze_history(history)["refine_count"], 3)
+  state = detect_workflow_state(history, names, files_local=False)
+  assert_equal(state["valid_programs"], named_state["valid_programs"])
+  assert_equal(state["state"], named_state["state"])
+  print("  PASSED")
+
+
+def test_an_entry_that_does_not_say_which_program_ran_is_not_read():
+  """An entry that names no program, and whose command does not start
+  with a program of programs.yaml, does not say which program ran.
+  It sets no flag and no count from its command, is no probe, and is
+  no refinement or docking before one.  Two older readings of the
+  first word of its command stay: PICARD's flag, and that a step
+  which changes the model clears an earlier validation."""
+  print("Test: an_entry_that_does_not_say_which_program_ran_is_not_read")
+  from agent.workflow_state import _analyze_history, detect_workflow_state
+  probe = {"program": "phenix.model_vs_data", "result": "SUCCESS",
+           "command": "phenix.model_vs_data model.pdb data.mtz",
+           "analysis": {"r_free": 0.62}}
+  correlations = {
+    "program": "phenix.map_correlations", "result": "SUCCESS",
+    "command": "phenix.map_correlations model.pdb map.mrc",
+    "analysis": {"map_cc": 0.07}}
+  # no run of the program further on in its command
+  first = _no_program("phenix.xtriage refine/data.mtz")
+  for entry in [first] + [_unnamed(first, name) for name in _NO_NAME]:
+    info = _analyze_history([entry, probe])
+    assert_equal(info["refine_count"], 0, entry)
+    assert_true(info["placement_probed"], entry)
+    assert_equal(info["placement_probe_result"], "needs_mr", entry)
+    assert_false(info["validation_done"], entry)
+    assert_false(info["xtriage_done"], entry)
+  # a docking or a refinement that its entry does not say is none
+  # before the correlations
+  for program in ("phenix.dock_in_map", "phenix.real_space_refine"):
+    command = _no_program(program + " model.pdb map.mrc")
+    for entry in [command] + [_unnamed(command, name) for name in _NO_NAME]:
+      info = _analyze_history([entry, correlations])
+      assert_true(info["placement_probed"], (program, entry))
+      assert_equal(info["rsr_count"], 0, entry)
   # every way of naming no program reads the same, and as the entry
   # without its command
-  refine = "phenix.refine model.pdb data.mtz"
-  named = _analyze_history([dict(_unnamed(refine), program="phenix.refine")])
-  assert_equal(named["refine_count"], 1)
-  assert_true(named["refine_done"])
+  refine = _no_program("phenix.refine model.pdb data.mtz")
   for name in _NO_NAME:
     info = _analyze_history([_unnamed(refine, name)])
     assert_equal(info["refine_count"], 0, name)
@@ -842,16 +1146,10 @@ def test_an_entry_that_names_no_program_is_not_read():
   info = _analyze_history([refine])
   assert_equal(info["last_program"], refine)
   assert_equal(sorted(info["programs_run"]), [refine])
-  # a failed run, and one whose failure is in its status
-  for more in ({"result": "FAILED: Sorry"},
-               {"result": "", "status": "FAILED"}):
-    for name in (_NO_KEY, None, "unknown"):
-      info = _analyze_history([_unnamed(refine, name, **more)])
-      assert_equal(info["refine_count"], 0, more)
-  # In a history of runs that name their programs, an entry that names
-  # none changes nothing but what an entry is known by and what its
+  # In a history of runs that name their programs, such an entry
+  # changes nothing but what an entry is known by and what its
   # analysis carries, wherever it stands and whatever its command.
-  # (It can clear the validation: below.)
+  # (The validation is cleared only by an entry that is read: below.)
   history = [
     _run("phenix.xtriage", "data.mtz", {"resolution": 2.0}),
     _run("phenix.model_vs_data", "model.pdb data.mtz", {"r_free": 0.30}),
@@ -862,11 +1160,14 @@ def test_an_entry_that_names_no_program_is_not_read():
   assert_true(alone["validation_done"])
   assert_true(alone["needs_post_ligandfit_refine"])
   assert_equal(alone["placement_probe_result"], "placed")
-  commands = ["%s model.pdb data.mtz" % rule["program"]
+  commands = [_no_program("%s model.pdb data.mtz" % rule["program"])
               for rule in _done_rules() if not rule["program_markers"]]
-  commands += ["phenix.predict_and_build seq.fa data.mtz",
-               "phenix.pdbtools refine_001.pdb lig.pdb",
+  commands += [_no_program("phenix.predict_and_build seq.fa data.mtz"),
                "phenix.xtriage>refine.log refine/data.mtz",
+               "phenix.refine_extra model.pdb data.mtz",
+               "phenix.refine.sh model.pdb data.mtz",
+               "(phenix.refine model.pdb data.mtz)",
+               "python phenix.ligandfit model.pdb lig.pdb",
                "ran phenix.refine and phenix.dock_in_map by hand"]
   assert_true(len(commands) >= 20, len(commands))
   checked = 0
@@ -878,22 +1179,21 @@ def test_an_entry_that_names_no_program_is_not_read():
       for at in range(len(history) + 1):
         info = _analyze_history(history[:at] + [entry] + history[at:])
         for key in sorted(alone):
-          if key == "validation_done":
-            assert_in(info[key], (True, False), (at, entry))
-          elif key not in _OF_THE_ENTRY:
+          if key not in _OF_THE_ENTRY:
             assert_equal(info[key], alone[key], (key, at, entry))
             checked += 1
   assert_true(checked > 10000, checked)
-  # The wait for a refinement after ligandfit: an entry that names no
-  # program neither starts it nor ends it
-  ligandfit = "phenix.ligandfit model.pdb lig.pdb"
+  # The wait for a refinement after ligandfit: such an entry neither
+  # starts it nor ends it
+  ligandfit = _no_program("phenix.ligandfit model.pdb lig.pdb")
   fitted = [_run("phenix.ligandfit", "model.pdb lig.pdb")]
   refined = fitted + [_run("phenix.refine", "model_2.pdb data.mtz")]
   assert_true(_analyze_history(fitted)["needs_post_ligandfit_refine"])
   assert_false(_analyze_history(refined)["needs_post_ligandfit_refine"])
   for name in _NO_NAME:
     for before, wait in (([], False), (refined, False), (fitted, True)):
-      for command in (ligandfit, refine, "phenix.xtriage data.mtz"):
+      for command in (ligandfit, refine,
+                      _no_program("phenix.xtriage data.mtz")):
         info = _analyze_history(before + [_unnamed(command, name)])
         assert_equal(info["needs_post_ligandfit_refine"], wait,
                      (name, command, len(before)))
@@ -903,21 +1203,21 @@ def test_an_entry_that_names_no_program_is_not_read():
       info = _analyze_history(before + [command])
       assert_equal(info["needs_post_ligandfit_refine"], wait, command)
   # As before, a later step that changes the model clears the
-  # validation, also where its entry does not name it: the model that
-  # was validated is not the last one.  Every way of naming no program
-  # reads the same here too.
+  # validation where its entry names no program: by the first word of
+  # its command, which is then a program of programs.yaml (every
+  # program that changes the model is one), and the entry is read as
+  # any entry that names it.
   for name in _NO_NAME:
-    info = _analyze_history(history + [_unnamed(refine, name)])
-    assert_false(info["validation_done"], name)
-    assert_equal(info["refine_count"], 1, name)
-    # (any step that changes the model, not refinement alone)
     for command in ("phenix.pdbtools model.pdb remove=water",
                     "phenix.autobuild data.mtz seq.fa",
-                    "phenix.dock_in_map model.pdb map.ccp4"):
+                    "phenix.dock_in_map model.pdb map.ccp4",
+                    "phenix.refine model.pdb data.mtz"):
       info = _analyze_history(history + [_unnamed(command, name)])
       assert_false(info["validation_done"], (name, command))
-      assert_false(info["autobuild_done"], (name, command))
-      assert_false(info["dock_done"], (name, command))
+      # (a step behind another first word clears nothing)
+      info = _analyze_history(
+        history + [_unnamed(_no_program(command), name)])
+      assert_true(info["validation_done"], (name, command))
     info = _analyze_history(
       history + [_unnamed("phenix.xtriage refine_001.mtz", name)])
     assert_true(info["validation_done"], name)
@@ -926,13 +1226,13 @@ def test_an_entry_that_names_no_program_is_not_read():
     for failed in ({"result": "FAILED: Sorry"},
                    {"result": "", "status": "FAILED"},
                    {"result": None, "status": "failed"}):
-      info = _analyze_history(history + [_unnamed(refine, name, **failed)])
+      info = _analyze_history(history + [_unnamed(
+        "phenix.refine model.pdb data.mtz", name, **failed)])
       assert_true(info["validation_done"], (name, failed))
-    info = _analyze_history(
-      history + [_unnamed(refine, name, result="", status="SUCCESS")])
+    info = _analyze_history(history + [_unnamed(
+      "phenix.refine model.pdb data.mtz", name, result="",
+      status="SUCCESS")])
     assert_false(info["validation_done"], name)
-  info = _analyze_history(history + [refine])
-  assert_false(info["validation_done"])
   # (where the entry names its program, the name decides, as before)
   info = _analyze_history(history + [
     {"program": "phenix.refine", "command": "", "result": _OK}])
@@ -945,18 +1245,19 @@ def test_an_entry_that_names_no_program_is_not_read():
   # (PICARD) is read from that word, exactly as before
   rules = [rule for rule in _done_rules() if rule["program_markers"]]
   assert_equal([rule["flag"] for rule in rules], ["picard_done"])
-  for command, done in (
-      ("phasertng.picard data.mtz model.pdb", True),
-      ("phenix.voyager.picard data.mtz model.pdb", True),
-      ("/opt/bin/phasertng.picard data.mtz", True),
-      ("phenix.xtriage logs/phasertng.picard.log", False),
-      ("phenix.xtriage picard_1/phasertng.picard/data.mtz", False),
-      ("phenix.phaser PHASER.1.pdb picard_1/phasertng.picard/d.mtz", False)):
+  for command, done, phaser in (
+      ("phasertng.picard data.mtz model.pdb", True, 0),
+      ("phenix.voyager.picard data.mtz model.pdb", True, 0),
+      ("/opt/bin/phasertng.picard data.mtz", True, 0),
+      ("phenix.xtriage logs/phasertng.picard.log", False, 0),
+      ("phenix.xtriage picard_1/phasertng.picard/data.mtz", False, 0),
+      ("phenix.phaser PHASER.1.pdb picard_1/phasertng.picard/d.mtz",
+       False, 1)):
     for entry in [command] + [_unnamed(command, name)
                               for name in _NO_NAME]:
       info = _analyze_history([entry])
       assert_equal(info["picard_done"], done, entry)
-      assert_equal(info["phaser_count"], 0, entry)
+      assert_equal(info["phaser_count"], phaser, entry)
       assert_equal(info["refine_count"], 0, entry)
   info = _analyze_history([
     _unnamed("phasertng.picard refine/data.mtz", "unknown"), probe])
@@ -968,13 +1269,14 @@ def test_an_entry_that_names_no_program_is_not_read():
   info = _analyze_history([_unnamed(
     "phasertng.picard.log>logs/run.log d.mtz", "unknown")])
   assert_false(info["picard_done"])
-  # The workflow: refinements that their entries do not name are not
-  # counted, so refinement is still offered after three of them
+  # The workflow: refinements behind a first word that is no program
+  # are not counted, so refinement is still offered after three
   history, names = _xray_run(3, False)
   state = detect_workflow_state(history, names, files_local=False)
   assert_false("phenix.refine" in state["valid_programs"])
   for entry in history[2:]:
     entry["program"] = "unknown"
+    entry["command"] = _no_program(entry["command"])
   assert_equal(_analyze_history(history)["refine_count"], 0)
   state = detect_workflow_state(history, names, files_local=False)
   assert_true("phenix.refine" in state["valid_programs"])
@@ -986,6 +1288,130 @@ def _run(program, arguments, analysis=None):
   return {"program": program, "result": "SUCCESS",
           "command": "%s %s" % (program, arguments),
           "analysis": analysis or {}}
+
+
+def test_a_validation_after_a_refinement_is_read_by_the_same_rule():
+  """After a placement check, a validation counts if it followed a
+  refinement.  Which entry is a refinement and which a validation is
+  asked as everywhere else in the reading of the history
+  (_program_of_entry): by the entry's name, else by the first word of
+  its command."""
+  print("Test: a_validation_after_a_refinement_is_read_by_the_same_rule")
+  from agent.workflow_state import _analyze_history
+  probe = _run("phenix.model_vs_data", "model.pdb data.mtz",
+               {"r_free": 0.30})
+  refine = "phenix.refine model.pdb data.mtz"
+  check = "phenix.molprobity model_2.pdb"
+  named = [probe, _run("phenix.refine", "model.pdb data.mtz"),
+           _run("phenix.molprobity", "model_2.pdb")]
+  assert_true(_analyze_history(named)["validation_done"])
+  # a validation with no refinement before it is the placement check
+  assert_equal(_analyze_history(named[:1])["placement_probe_result"],
+               "placed")
+  assert_false(_analyze_history(named[:1])["validation_done"])
+  assert_false(_analyze_history([probe, named[2]])["validation_done"])
+  for name in _NO_NAME:
+    # entries that name no program: read by the first word
+    info = _analyze_history(
+      [probe, _unnamed(refine, name), _unnamed(check, name)])
+    assert_true(info["validation_done"], name)
+    assert_equal(info["refine_count"], 1, name)
+    # ... and not read where the first word is no program: there is
+    # then no refinement before the validation
+    info = _analyze_history(
+      [probe, _unnamed(_no_program(refine), name), named[2]])
+    assert_false(info["validation_done"], name)
+    info = _analyze_history(
+      [probe, named[1], _unnamed(_no_program(check), name)])
+    assert_false(info["validation_done"], name)
+  # as lines of text, and as a dispatcher is called on Windows
+  for lines in ([refine, check],
+                ["phenix.refine.bat model.pdb data.mtz",
+                 "c:\\phenix\\bin\\phenix.molprobity.bat model_2.pdb"]):
+    info = _analyze_history(
+      [probe] + [_unnamed(line) for line in lines])
+    assert_true(info["validation_done"], lines)
+  # a run that failed is neither, named or not
+  for failed in ("FAILED: Sorry", "IGNORED: unknown parameter"):
+    for name in ("phenix.refine", "unknown"):
+      info = _analyze_history(
+        [probe, _unnamed(refine, name, result=failed), named[2]])
+      assert_false(info["validation_done"], (failed, name))
+      info = _analyze_history(
+        [probe, named[1],
+         _unnamed(check, "phenix.molprobity" if name != "unknown"
+                  else name, result=failed)])
+      assert_false(info["validation_done"], (failed, name))
+  # Once a program is given up (its last two runs failed) its runs
+  # that the client ignored are read as before, by their text alone,
+  # and that in every pass.
+  ignored = _unnamed(refine, "phenix.refine",
+                     result="IGNORED: unknown parameter")
+  assert_false(
+    _analyze_history([probe, ignored, named[2]])["validation_done"])
+  assert_true(_analyze_history(
+    [probe, ignored, ignored, named[2]])["validation_done"])
+  assert_true(_analyze_history(named + [ignored])["validation_done"])
+  assert_false(
+    _analyze_history(named + [ignored, ignored])["validation_done"])
+  # ... of that program alone: the ignored run of another program
+  # stays a failed run
+  rebuilt = {"program": "phenix.autobuild", "command": "phenix.autobuild x",
+             "result": "IGNORED: bad input"}
+  refined = {"program": "phenix.refine", "command": "phenix.refine x",
+             "result": "IGNORED: bad input"}
+  for history, built, refinements in (
+      ([rebuilt, refined], False, 0),
+      ([rebuilt, rebuilt, refined], True, 0),
+      ([refined, rebuilt, rebuilt], True, 0),
+      ([rebuilt, rebuilt, refined, refined], True, 2),
+      ([refined, refined, rebuilt], False, 2)):
+    info = _analyze_history(history)
+    assert_equal(bool(info.get("autobuild_done")), built, history)
+    assert_equal(info.get("refine_count"), refinements, history)
+    assert_equal(bool(info.get("refine_done")), bool(refinements), history)
+    assert_equal(
+      sorted(info["successful_programs"]),
+      ["phenix.autobuild"] * built + ["phenix.refine"] * bool(refinements),
+      history)
+  # ... but not for an analysis of the data: its step is passed at
+  # once where the client ignored it, which is no run of it
+  from agent.workflow_state import _analyses_the_data
+  for program, analysis in (
+      ("phenix.xtriage", True), ("phenix.mtriage", True),
+      ("phenix.refine", False), ("phenix.model_vs_data", False),
+      ("phenix.autosol", False), ("", False)):
+    assert_equal(_analyses_the_data(program), analysis, program)
+  unread = {"program": "phenix.xtriage", "command": "phenix.xtriage d.mtz",
+            "result": "IGNORED: Unrecognized parameter"}
+  for runs in (1, 2, 3):
+    info = _analyze_history([unread] * runs)
+    assert_false(info.get("xtriage_done"), runs)
+    assert_equal(sorted(info.get("analysis_not_completed")), ["xtriage_done"],
+                 runs)
+  # ... and for the placement check (the second pass): the check
+  # of a program that is given up is read as before, where an
+  # entry with the metrics of a comparison was a check that ran
+  check = {"program": "phenix.model_vs_data",
+           "command": "phenix.model_vs_data model.pdb d.mtz",
+           "result": "IGNORED: Unrecognized parameter",
+           "analysis": {"r_free": 0.30, "r_work": 0.28}}
+  before = {"program": "phenix.xtriage", "command": "phenix.xtriage d.mtz",
+            "result": "SUCCESS: ok"}
+  once = _analyze_history([before, check])
+  assert_false(once.get("placement_probed"))
+  assert_equal(once.get("placement_probe_result"), None)
+  for info in (_analyze_history([before, check, check]),
+               _analyze_history([before, check], ignored_as_before=True)):
+    assert_true(info.get("placement_probed"))
+    assert_equal(info.get("placement_probe_result"), "placed")
+  # ... and so is every ignored run where that is asked for
+  # (ignored_as_before: the last resort of detect_workflow_state)
+  assert_true(_analyze_history(
+    [probe, ignored, named[2]], ignored_as_before=True)["validation_done"])
+  assert_false(_analyze_history(
+    named + [ignored], ignored_as_before=True)["validation_done"])
+  print("  PASSED")
 
 
 def _xray_run(refinements, validated):

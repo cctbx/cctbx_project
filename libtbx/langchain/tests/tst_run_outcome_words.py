@@ -1,27 +1,29 @@
-"""A run that did not complete is not a run that worked.
+"""A command that the client ignored is not a run that worked.
 
-A history entry whose result has, as its status, a word for a run that
-did not complete ("TIMEOUT", "CANCELLED", "KILLED: ...", "SKIPPED",
-"ERROR: ...": the first word, alone on its line or with a colon)
-was read as a successful run of its program: a refinement that timed
-out counted as a refinement, met a stop after phenix.refine and set
-the done flags.  The client lists such a cycle as failed (its result
-does not start with SUCCESS); the server now reads it the same way
-(workflow_state._is_failed_result).
+The client has three status words for a cycle: "SUCCESS: ...", "FAILED:
+..." and "IGNORED: ...".  It writes IGNORED for a command that failed
+on its input (an unknown parameter, a missing file) or that it did not
+start at all, and handles that cycle as a failed one.  The server read
+an entry with that result as a successful run of its program: an
+ignored refinement counted as a refinement, met a stop after
+phenix.refine and set the done flags.  It now reads the status (the
+first word of the result, alone on its line or with a colon) as a
+failure (workflow_state._is_failed_result).
 
-The same for "IGNORED: ...", which the client writes for a command
-that failed on its input (an unknown parameter, a missing file) or
-that it did not start at all: the client handles such a cycle as a
-failed one, and the server counted it as a run that worked.
+No other word is read as a status: the client writes none.  A result
+that begins with "TIMEOUT", "CANCELLED", "KILLED", "ABORTED",
+"SKIPPED" or "ERROR" is read as before.
 
 One place passes an ignored command over: where the client's R-free
 facts are put aside after a refinement that failed on its flags
 (graph_nodes._rfree_map_for_builder).  The message of an ignored
 command is no finding on the data file that is refined next.
 
+An analysis of the data that the client ignored sets no done flag,
+and its step is passed all the same.
+
 Synthetic histories; no program is run.
 """
-from __future__ import absolute_import, division, print_function
 
 from libtbx.langchain.tests.tst_utils import (
   assert_equal, assert_true, run_tests_with_fail_fast)
@@ -31,9 +33,19 @@ from libtbx.langchain.agent.workflow_state import (
 
 REFINE = "phenix.refine"
 FILES = ["data.mtz", "PHASER.1.pdb", "seq.fa"]
-# results of a run that did not complete: the status word alone on its
-# line, or with a colon after it
-NOT_COMPLETED = (
+# the results the client writes for a command it ignored: the status
+# alone on its line, or with a colon after it
+IGNORED = (
+  "IGNORED: Unrecognized PHIL parameter: foo=1",
+  "IGNORED: divergence-detected missing file (model.pdb)",
+  "IGNORED: file not found: model.pdb",
+  "IGNORED", "IGNORED:", "Ignored: bad input", "ignored : bad input",
+  "  IGNORED: bad input", "IGNORED\nbad input", "IGNORED\r\nbad input",
+  "IGNORED\t: bad input", "IGNORED \t\nbad input", "\nIGNORED\n",
+)
+# other words at the start of a result: no status of the client, and
+# read as before (no failure is said)
+NO_STATUS = (
   "TIMEOUT", "timeout", "Timeout", "  TIMEOUT", "\nTIMEOUT\n",
   "TIMEOUT\r\nno output for 3600 s", "TIMEOUT: no output for 3600 s",
   "TIMEOUT\t: no output", "TIMEOUT \t\nno output",
@@ -44,22 +56,15 @@ NOT_COMPLETED = (
   "SKIPPED", "Skipped: the program is on the skip list",
   "ERROR", "error", "ERROR: bad input", "Error: bad input",
   "ERROR : bad input", "ERROR\nno log was written", "Error:",
-) + (
-  # a command the client ignored, in the client's own wording
-  "IGNORED: Unrecognized PHIL parameter: foo=1",
-  "IGNORED: divergence-detected missing file (model.pdb)",
-  "IGNORED: file not found: model.pdb",
-  "IGNORED", "IGNORED:", "Ignored: bad input", "ignored : bad input",
-  "  IGNORED: bad input", "IGNORED\nbad input", "IGNORED\r\nbad input",
 )
-# the results the client writes for a command it ignored
-IGNORED = tuple(r for r in NOT_COMPLETED if r.upper().lstrip().startswith(
-  "IGNORED"))
 # ... and those that were failures before
 FAILED_BEFORE = (
   "FAILED: TIMEOUT", "FAILED", "Sorry: no data", "*** Error: no model",
   "Traceback (most recent call last):", "FATAL: no licence",
-  "Sorry no data", "Exception: bad input")
+  "Sorry no data", "Exception: bad input",
+  # (a failure said after one of the other words)
+  "ERROR: Sorry: bad input", "TIMEOUT: FAILED",
+  "KILLED: Traceback (most recent call last):")
 # results of a run that worked, or that say nothing of a failure
 COMPLETED = (
   "SUCCESS: done", "SUCCESS", "SUCCESS: done\nTIMEOUT of the next step",
@@ -80,9 +85,9 @@ COMPLETED = (
   "Ignored 3 waters", "IGNORED atoms: 3", "Ignored the test set: none",
   "IGNOREDX", "Not IGNORED", "SUCCESS: 3 waters IGNORED",
   "SUCCESS: done\nIGNORED: a quoted line", "ignored_atoms=0",
-  "", None, 0)
+  "", None, 0) + NO_STATUS
 # results that are no text (the old code raised for these)
-NO_TEXT = (404, 3.5, True, ["TIMEOUT"], {"status": "ok"})
+NO_TEXT = (404, 3.5, True, ["IGNORED"], {"status": "ok"})
 
 
 def _history(result, program=REFINE):
@@ -114,11 +119,19 @@ def _reading(result):
           state["valid_programs"] == ["STOP"])
 
 
-def test_the_words_for_a_run_that_did_not_complete():
-  """_is_failed_result: the first word of the result, alone on its
-  line or with a colon after it."""
-  print("Test: the_words_for_a_run_that_did_not_complete")
-  for result in NOT_COMPLETED + FAILED_BEFORE:
+def test_the_status_of_a_command_the_client_ignored():
+  """_is_failed_result: IGNORED as the first word of the result, alone
+  on its line or with a colon after it.  No other word is a status."""
+  print("Test: the_status_of_a_command_the_client_ignored")
+  assert_true(len(IGNORED) >= 10)
+  assert_true(len(NO_STATUS) >= 30)
+  for result in IGNORED:
+    assert_equal(workflow_state._is_ignored_result(result), True,
+                 repr(result))
+  for result in FAILED_BEFORE + COMPLETED + NO_TEXT:
+    assert_equal(workflow_state._is_ignored_result(result), False,
+                 repr(result))
+  for result in IGNORED + FAILED_BEFORE:
     assert_equal(_is_failed_result(result), True, repr(result))
   for result in COMPLETED + NO_TEXT:
     assert_equal(_is_failed_result(result), False, repr(result))
@@ -131,11 +144,12 @@ def test_the_words_for_a_run_that_did_not_complete():
   print("  PASSED")
 
 
-def test_a_refinement_that_did_not_complete_is_none():
+def test_an_ignored_refinement_is_none():
   """It is not counted, is not among the programs that worked, and
-  does not meet a stop after phenix.refine."""
-  print("Test: a_refinement_that_did_not_complete_is_none")
-  for result in NOT_COMPLETED + FAILED_BEFORE:
+  does not meet a stop after phenix.refine.  A result that begins
+  with another word is read as before."""
+  print("Test: an_ignored_refinement_is_none")
+  for result in IGNORED + FAILED_BEFORE:
     assert_equal(_reading(result), (0, False, False), repr(result))
   # the controls: a run that worked, also with a result in an older
   # form or with no result at all
@@ -144,10 +158,10 @@ def test_a_refinement_that_did_not_complete_is_none():
   print("  PASSED")
 
 
-def test_no_done_flag_from_a_run_that_did_not_complete():
+def test_no_done_flag_from_an_ignored_command():
   """A program's done flag (programs.yaml) is set by a run that
   worked only."""
-  print("Test: no_done_flag_from_a_run_that_did_not_complete")
+  print("Test: no_done_flag_from_an_ignored_command")
   flags = (("phenix.xtriage", "xtriage_done"),
            ("phenix.autobuild", "autobuild_done"),
            ("phenix.ligandfit", "ligandfit_done"),
@@ -155,19 +169,22 @@ def test_no_done_flag_from_a_run_that_did_not_complete():
   for program, flag in flags:
     assert_equal(bool(_analyze_history(
       _history("SUCCESS: done", program)[2:]).get(flag)), True, program)
-    for result in ("TIMEOUT", "CANCELLED", "KILLED: signal 9", "SKIPPED",
-                   "ERROR: bad input", "FAILED: TIMEOUT"):
+    for result in (IGNORED[0], "IGNORED", "FAILED: TIMEOUT",
+                   "Sorry: no data"):
       assert_equal(bool(_analyze_history(
         _history(result, program)[2:]).get(flag)), False,
         "%s %r" % (program, result))
-  # a placement check that did not complete is inconclusive and is
-  # not run again, as any failed check
-  for result in ("TIMEOUT", "FAILED: TIMEOUT"):
-    info = _analyze_history(
-      _history(result, "phenix.model_vs_data")[2:])
-    assert_equal((info.get("placement_probed"),
-                  info.get("placement_probe_result")), (True, None),
-                 repr(result))
+    # (the other words are no status: the flag is set, as before)
+    for result in NO_STATUS:
+      assert_equal(bool(_analyze_history(
+        _history(result, program)[2:]).get(flag)), True,
+        "%s %r" % (program, result))
+  # a placement check that failed is inconclusive and is not run
+  # again, as before
+  info = _analyze_history(
+    _history("FAILED: TIMEOUT", "phenix.model_vs_data")[2:])
+  assert_equal((info.get("placement_probed"),
+                info.get("placement_probe_result")), (True, None))
   print("  PASSED")
 
 
@@ -244,9 +261,14 @@ def test_the_text_of_an_ignored_command_is_no_placement_evidence():
   for probe in ("phenix.model_vs_data", "phenix.map_correlations"):
     for words in outside:
       # a program that failed: the model is not in the map
-      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s"):
+      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: Sorry: %s"):
         assert_equal(_placement(probe, form % words),
                      (True, "needs_dock"), (probe, form, words))
+      # (a result that begins with another word and says no failure
+      # is no failed check, as before)
+      for form in ("ERROR: %s", "TIMEOUT: %s"):
+        assert_equal(_placement(probe, form % words), (False, None),
+                     (probe, form, words))
       # ... also with the word IGNORED further on in its text
       for form in ("FAILED: Sorry: %s\nIGNORED: a quoted line",
                    "Sorry: %s\n  ignored\n"):
@@ -257,7 +279,7 @@ def test_the_text_of_an_ignored_command_is_no_placement_evidence():
         assert_equal(_placement(probe, form % words), (False, None),
                      (probe, form, words))
     # a check that failed in another way: inconclusive, not run again
-    for result in ("FAILED: no data", "TIMEOUT", "ERROR: bad input"):
+    for result in ("FAILED: no data", "Sorry: bad input"):
       assert_equal(_placement(probe, result), (True, None),
                    (probe, result))
     # a probe ignored after one that gave an answer leaves the answer
@@ -275,8 +297,11 @@ def test_the_text_of_an_ignored_command_is_no_placement_evidence():
   for program, answer in (("phenix.refine", "needs_mr"),
                           ("phenix.real_space_refine", "needs_dock")):
     for words in mismatch:
-      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s"):
+      for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: Sorry: %s"):
         assert_equal(_placement(program, form % words), (True, answer),
+                     (program, form, words))
+      for form in ("ERROR: %s", "TIMEOUT: %s"):
+        assert_equal(_placement(program, form % words), (False, None),
                      (program, form, words))
       for form in ignored:
         assert_equal(_placement(program, form % words), (False, None),
@@ -306,8 +331,7 @@ def test_a_failed_refinement_is_none_for_the_order_of_validation():
     return bool(_analyze_history(history).get("validation_done"))
 
   assert_equal(validated([probe]), False)
-  for result in IGNORED + ("FAILED: no data", "TIMEOUT",
-                           "Sorry: bad input"):
+  for result in IGNORED + ("FAILED: no data", "Sorry: bad input"):
     assert_equal(validated([refine(result), probe]), False, repr(result))
     assert_equal(_placement_of([refine(result), probe]),
                  _placement_of([probe]), repr(result))
@@ -328,7 +352,7 @@ def test_a_failed_refinement_is_none_for_the_order_of_validation():
   # a model that is validated stays so after a refinement that the
   # client ignored or that failed (no later model), and not after
   # one that worked
-  for result in IGNORED + ("FAILED: no data", "TIMEOUT"):
+  for result in IGNORED + ("FAILED: no data",):
     assert_equal(validated(
       [refine("SUCCESS: done"), good, refine(result)]), True, repr(result))
   assert_equal(validated(
@@ -367,9 +391,13 @@ def test_an_ignored_refinement_leaves_the_flags_facts():
   for phrase in RFREE_FAILURE_PHRASES:
     # the control: a refinement that failed on its flags, in any form
     # of a failed result, puts the facts aside
-    for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: %s",
+    for form in ("FAILED: Sorry: %s", "Sorry: %s", "ERROR: Sorry: %s",
                  "FAILED: Sorry: %s\nIGNORED: a quoted line"):
       assert_equal(facts(form % phrase), None, form % phrase)
+    # (a result that begins with another word and says no failure is
+    # no failed refinement, as before)
+    for form in ("ERROR: %s", "TIMEOUT: %s", "KILLED\n%s"):
+      assert_equal(facts(form % phrase), the_map, form % phrase)
     # a command the client ignored: the facts stand, whatever its text
     for form in ("IGNORED: Sorry: %s", "IGNORED: %s", "ignored: %s",
                  "IGNORED\n%s", "IGNORED: %s in model2.mtz",
@@ -523,13 +551,12 @@ def _after(files, *runs, **directives):
   return state["state"], state["valid_programs"]
 
 
-def test_an_analysis_that_did_not_complete_is_not_offered_again():
-  """An analysis of the data whose result has a status word of this
-  file sets no done flag, and the analysis step is passed all the
-  same, as for an analysis that the user skips: offered again, with
-  the same command, it would not complete again, and the client ends a
-  session after three such commands."""
-  print("Test: an_analysis_that_did_not_complete_is_not_offered_again")
+def test_an_analysis_that_the_client_ignored_is_not_offered_again():
+  """An analysis of the data that the client ignored sets no done
+  flag, and the analysis step is passed all the same, as for an
+  analysis that the user skips: offered again, with the same command,
+  it would be ignored again."""
+  print("Test: an_analysis_that_the_client_ignored_is_not_offered_again")
   for program, flag, files, before, after in ANALYSES:
     # the controls: no run, a run that worked, and a run that failed
     # in the older way, which is offered again as before
@@ -538,7 +565,17 @@ def test_an_analysis_that_did_not_complete_is_not_offered_again():
     for result in FAILED_BEFORE:
       assert_equal(_after(files, (program, result)), before,
                    "%s %r" % (program, result))
-    for result in NOT_COMPLETED:
+    # (a result that begins with another word is a run that worked,
+    # as before)
+    for result in NO_STATUS:
+      where = "%s %r" % (program, result)
+      assert_equal(_after(files, (program, result)), after, where)
+      info = _analyze_history([{
+        "program": program, "command": program + " " + files[0],
+        "result": result, "analysis": {}}])
+      assert_equal(bool(info.get(flag)), True, where)
+      assert_equal(sorted(info["analysis_not_completed"]), [], where)
+    for result in IGNORED:
       where = "%s %r" % (program, result)
       assert_equal(_after(files, (program, result)), after, where)
       info = _analyze_history([{
@@ -557,7 +594,7 @@ def test_an_analysis_that_did_not_complete_is_not_offered_again():
     # The step is passed in the way of a skipped program: the done
     # flag of the workflow's context is set and is listed as no
     # evidence that the analysis ran.  A run that worked is evidence,
-    # before or after one that did not complete.
+    # before or after one that the client ignored.
     def passed(*results):
       """How the step of the analysis is passed.
 
@@ -576,19 +613,22 @@ def test_an_analysis_that_did_not_complete_is_not_offered_again():
         [{"program": program, "command": program + " " + files[0],
           "result": result, "analysis": {}} for result in results],
         files, files_local=False)["context"]
+      assert_equal(sorted(context["passed_not_completed"]),
+                   sorted(f for f in context["done_by_skip"] if f == flag))
       return bool(context.get(flag)), list(context["done_by_skip"])
 
     assert_equal(passed(), (False, []), program)
     assert_equal(passed("FAILED: no data"), (False, []), program)
-    assert_equal(passed("TIMEOUT"), (True, [flag]), program)
-    assert_equal(passed("TIMEOUT", IGNORED[0]), (True, [flag]), program)
+    assert_equal(passed(IGNORED[3]), (True, [flag]), program)
+    assert_equal(passed(IGNORED[3], IGNORED[0]), (True, [flag]), program)
     assert_equal(passed("SUCCESS: done"), (True, []), program)
-    assert_equal(passed("TIMEOUT", "SUCCESS: done"), (True, []), program)
-    assert_equal(passed("SUCCESS: done", "TIMEOUT"), (True, []), program)
+    assert_equal(passed("TIMEOUT"), (True, []), program)
+    assert_equal(passed(IGNORED[3], "SUCCESS: done"), (True, []), program)
+    assert_equal(passed("SUCCESS: done", IGNORED[3]), (True, []), program)
     # A stop asked for after the analysis itself holds, as after a run
     # that worked: the analysis is not offered again.  After a run
     # that failed in the older way it is offered again, as before;
-    # so is another program that did not complete.
+    # so is another program that the client ignored.
     def stop_after(asked, *runs):
       """What is offered with a stop asked for after a program.
 
@@ -608,38 +648,81 @@ def test_an_analysis_that_did_not_complete_is_not_offered_again():
         "after_program": asked, "stop_after_requested": True})[1]
 
     assert_equal(stop_after(program, (program, "SUCCESS: done")), ["STOP"])
-    for result in ("TIMEOUT", IGNORED[0], "SKIPPED"):
+    for result in IGNORED + ("TIMEOUT", "SKIPPED"):
       assert_equal(stop_after(program, (program, result)), ["STOP"],
                    "%s %r" % (program, result))
     assert_equal(stop_after(program)[0], program)
     assert_equal(stop_after(program, (program, "FAILED: no data"))[0],
                  program)
     assert_true("STOP" not in stop_after(
-      after[1][0], (program, "SUCCESS: done"), (after[1][0], "TIMEOUT")))
-    # ... also where the metrics of the session are poor, which sends
-    # a program that ran back to be tried again
+      after[1][0], (program, "SUCCESS: done"), (after[1][0], IGNORED[0])))
+    # Where the metrics of the session are poor, the stop does not
+    # hold and the program of the stop is offered again, as before.
+    # After an analysis that the client ignored the session goes on in
+    # the same way, without the analysis.
     for refinement, poor in ((REFINE, {"r_free": 0.55}),
                              ("phenix.real_space_refine", {"map_cc": 0.6})):
       before_it = (refinement, "SUCCESS: done", poor)
-      assert_equal(stop_after(program, before_it, (program, "TIMEOUT")),
-                   ["STOP"], "%s %r" % (program, poor))
-      assert_true(program not in _after(
-        files, before_it, (program, "TIMEOUT"),
-        stop_conditions={"after_program": program})[1])
+      worked = stop_after(program, before_it, (program, "SUCCESS: done"))
+      if (refinement == REFINE) == (program == "phenix.xtriage"):
+        # (the metric of the session's own kind of data)
+        assert_true(program in worked and "STOP" not in worked, worked)
+      for result in IGNORED[:4]:
+        where = "%s %r %r" % (program, poor, result)
+        # (an analysis that ran is evidence, and is handled as before
+        # whatever the client ignored after it or before it)
+        assert_equal(stop_after(program, before_it, (program, "SUCCESS: done"),
+                                (program, result)), worked, where)
+        assert_equal(stop_after(program, (program, result), before_it,
+                                (program, "SUCCESS: done")), worked, where)
+        assert_equal(stop_after(program, before_it, (program, result)),
+                     [p for p in worked if p != program], where)
+        assert_equal(stop_after(program, (program, result), before_it),
+                     [p for p in worked if p != program], where)
+        assert_true(program not in _after(
+          files, before_it, (program, result),
+          stop_conditions={"after_program": program})[1], where)
+      # (with good metrics the stop holds)
+      good = (refinement, "SUCCESS: done",
+              {"r_free": 0.22} if refinement == REFINE else {"map_cc": 0.85})
+      assert_equal(stop_after(program, good, (program, IGNORED[0])),
+                   ["STOP"], program)
     # (an analysis that the user skips is another matter: a stop after
     # it is not met, and the workflow goes on, as before)
+    skip = {"skip_programs": [program]}
+    asked = {"after_program": program, "stop_after_requested": True}
     assert_equal(
-      _after(files, workflow_preferences={"skip_programs": [program]},
-             stop_conditions={"after_program": program,
-                              "stop_after_requested": True}), after, program)
+      _after(files, workflow_preferences=skip, stop_conditions=asked),
+      after, program)
+    # ... but an analysis that was tried, was ignored, and is skipped
+    # as well was passed: the stop after it holds, as with no skip
+    for result in IGNORED:
+      assert_equal(
+        _after(files, (program, result), workflow_preferences=skip,
+               stop_conditions=asked)[1], ["STOP"],
+        "%s %r" % (program, result))
+      assert_equal(
+        _after(files, (program, result), workflow_preferences=skip),
+        after, "%s %r" % (program, result))
+    context = detect_workflow_state(
+      [{"program": program, "command": program + " " + files[0],
+        "result": IGNORED[0], "analysis": {}}], files, files_local=False,
+      directives={"workflow_preferences": skip})["context"]
+    assert_equal(context["done_by_skip"], [flag], program)
+    assert_equal(context["passed_not_completed"], [flag], program)
+    # (one that failed in the older way, and is skipped, was not)
+    assert_equal(
+      _after(files, (program, "FAILED: no data"),
+             workflow_preferences=skip, stop_conditions=asked),
+      after, program)
     # (as a hint of a plan, with no stop asked for, the workflow goes on)
     assert_equal(
-      _after(files, (program, "TIMEOUT"),
+      _after(files, (program, IGNORED[0]),
              stop_conditions={"after_program": program}), after, program)
   # only the analysis of the session's own data counts: not another
   # program, and not the analysis of the other kind of data
   xray, cryoem = ANALYSES[0][2], ANALYSES[1][2]
-  for result in ("TIMEOUT", IGNORED[0]):
+  for result in IGNORED[:4]:
     assert_equal(_after(xray, (REFINE, result)), ANALYSES[0][3], result)
     assert_equal(_after(xray, ("phenix.mtriage", result)),
                  ANALYSES[0][3], result)
@@ -681,7 +764,7 @@ def _asked_by_name(files, directives, programs, *runs):
 def test_what_asks_for_the_analysis_first_goes_on_after_it():
   """What the workflow lets run only after the analysis of the data
   (phenix.autosol, a program asked for by name) is let run after an
-  analysis that did not complete, as after one that worked."""
+  analysis that the client ignored, as after one that worked."""
   print("Test: what_asks_for_the_analysis_first_goes_on_after_it")
   after_autosol = {"stop_conditions": {"after_program": "phenix.autosol"}}
   after_build = {
@@ -707,7 +790,7 @@ def test_what_asks_for_the_analysis_first_goes_on_after_it():
     # the control: without the analysis none of them is let run
     without = _asked_by_name(files, directives, programs)
     assert_equal(without[1], [False] * len(programs), where)
-    for result in ("TIMEOUT", "CANCELLED", IGNORED[0], "SKIPPED"):
+    for result in IGNORED + ("TIMEOUT", "SKIPPED"):
       assert_equal(
         _asked_by_name(files, directives, programs, (analysis, result)),
         worked, "%s %r" % (where, result))
@@ -743,19 +826,19 @@ def test_what_asks_for_the_analysis_first_goes_on_after_it():
   assert_true(first in why_not())
   assert_true(first in why_not(("phenix.xtriage", "FAILED: no data")))
   assert_true(first not in why_not(("phenix.xtriage", "SUCCESS: done")))
-  for result in ("TIMEOUT", IGNORED[0]):
+  for result in IGNORED:
     assert_true(first not in why_not(("phenix.xtriage", result)), result)
   print("  PASSED")
 
 
 def test_the_server_reads_the_entry_as_the_client_does():
   """The client lists a cycle as failed when its result does not start
-  with SUCCESS.  For the words of this file the server agrees, with
-  the entry as the client sends it."""
+  with SUCCESS.  For its three statuses the server agrees, with the
+  entry as the client sends it."""
   print("Test: the_server_reads_the_entry_as_the_client_does")
   from libtbx.langchain.agent.api_client import build_request_v2
   from libtbx.langchain.agent.session import AgentSession
-  for result in NOT_COMPLETED + FAILED_BEFORE + (
+  for result in IGNORED + FAILED_BEFORE + (
       "SUCCESS: done", "SUCCESS"):
     session = AgentSession.__new__(AgentSession)
     session.data = {"cycles": [
@@ -780,11 +863,11 @@ def test_the_pattern_is_anchored():
   """The pattern is tried at the start of the result only (match), so
   the time does not grow with the length of a log."""
   print("Test: the_pattern_is_anchored")
-  pattern = workflow_state._NOT_COMPLETED_RESULT
-  assert_true(pattern.match("  TIMEOUT") is not None)
-  assert_true(pattern.match("x TIMEOUT") is None)
-  assert_true(pattern.match("TIMEOUT x") is None)
-  long_text = "SUCCESS: done\n" + ("  " * 200000) + "TIMEOUT"
+  pattern = workflow_state._IGNORED_RESULT
+  assert_true(pattern.match("  IGNORED") is not None)
+  assert_true(pattern.match("x IGNORED") is None)
+  assert_true(pattern.match("IGNORED x") is None)
+  long_text = "SUCCESS: done\n" + ("  " * 200000) + "IGNORED"
   assert_equal(_is_failed_result(long_text), False)
   assert_equal(_is_failed_result((" " * 400000) + "x"), False)
   print("  PASSED")

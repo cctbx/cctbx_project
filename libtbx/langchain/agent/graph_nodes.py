@@ -2607,10 +2607,10 @@ def plan(state):
             try:
                 from libtbx.langchain.agent \
                     .error_classifier \
-                    import count_consecutive_failures
+                    import fails_in_a_row
             except ImportError:
                 from agent.error_classifier \
-                    import count_consecutive_failures
+                    import fails_in_a_row
 
             workflow_state = state.get(
                 "workflow_state", {})
@@ -2620,9 +2620,7 @@ def plan(state):
             for _prog in list(vp):
                 if _prog == "STOP":
                     continue
-                _consec = count_consecutive_failures(
-                    _history, _prog)
-                if _consec >= 2:
+                if fails_in_a_row(_history, _prog):
                     _excluded.append(_prog)
             if _excluded:
                 filtered = [

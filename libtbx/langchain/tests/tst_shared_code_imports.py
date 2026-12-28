@@ -73,7 +73,8 @@ FORBIDDEN_IN_SHARED = [
 
 KNOWN_AGENT_MODULES = {
     "advice_preprocessor", "best_files_tracker", "command_builder",
-    "command_postprocessor", "contract", "event_log", "file_utils",
+    "command_postprocessor", "contract", "error_classifier", "event_log",
+    "file_utils",
     "graph_nodes", "metrics_analyzer", "mtz_inspector", "nl_to_phil",
     "pattern_manager", "perceive_checks", "placement_checker", "planner",
     "program_registry", "rate_limit_handler", "rules_selector", "session",
