@@ -3,12 +3,14 @@ import time
 from cctbx import sgtbx
 from cctbx import geometry_restraints
 
+from mmtbx.monomer_library import cif_types
 from mmtbx.monomer_library import linking_setup
 from mmtbx.monomer_library import linking_utils
 from mmtbx.monomer_library import glyco_utils
 from mmtbx.monomer_library import bondlength_defaults
 from libtbx.utils import Sorry
 from functools import cmp_to_key
+from itertools import product
 
 origin_ids = geometry_restraints.linking_class.linking_class()
 
@@ -32,9 +34,32 @@ def _apply_link_using_proxies(link,
                               ):
   assert origin_id
   ######################################
+  def _get_altlocs(atom_groups):
+    # the conformers that need their own angles, torsions, chiralities and
+    # planes: that of the bond, or all of the two residues if the bond is
+    # between atoms in no conformer
+    altlocs = set(ag.altloc.strip() for ag in atom_groups)
+    if altlocs == set([""]):
+      for atom_group in atom_groups:
+        for ag in atom_group.parent().atom_groups():
+          altlocs.add(ag.altloc.strip())
+    if len(altlocs)>1: altlocs.discard("")
+    return sorted(altlocs)
+  ######################################
+  def _get_atoms(atom_group, altloc):
+    # atoms of atom_group and, for a conformer, the rest of the residue in it:
+    # the atoms in no conformer, or those of altloc if atom_group has no letter
+    atoms = list(atom_group.atoms())
+    if altloc is None: return atoms
+    if atom_group.altloc.strip(): altloc = ""
+    for ag in atom_group.parent().atom_groups():
+      if ag.altloc.strip()==altloc: atoms.extend(ag.atoms())
+    return atoms
+  ######################################
   def _get_restraint_i_seqs(atom_group1,
                             atom_group2,
                             restraint,
+                            altloc=None,
                             ):
     i_seqs = []
     keys = restraint.cif_keywords()
@@ -98,9 +123,10 @@ def _apply_link_using_proxies(link,
       else:
         # atoms
         if getattr(restraint, attr)==1:
-          atoms = atom_group1.atoms()
+          atom_group = atom_group1
         else:
-          atoms = atom_group2.atoms()
+          atom_group = atom_group2
+        atoms = _get_atoms(atom_group, altloc)
     return i_seqs
   ###############
   def _check_i_seqs(atom_group1, atom_group2, i_seqs):
@@ -153,10 +179,14 @@ def _apply_link_using_proxies(link,
     count+=1
     bond_i_seqs.append(i_seqs)
   #
-  for angle in link.angle_list:
+  altlocs = [None] # without a bond only the atoms of the two atom groups
+  if bond_i_seqs: altlocs = _get_altlocs([atom_group1, atom_group2])
+  #
+  for altloc, angle in product(altlocs, link.angle_list):
     i_seqs = _get_restraint_i_seqs(atom_group1,
                                    atom_group2,
                                    angle,
+                                   altloc,
         )
     if i_seqs is None: continue
     proxy = geometry_restraints.angle_proxy(
@@ -167,10 +197,11 @@ def _apply_link_using_proxies(link,
       )
     geometry_proxy_registries.angle.add_if_not_duplicated(proxy=proxy)
   #
-  for tor in link.tor_list:
+  for altloc, tor in product(altlocs, link.tor_list):
     i_seqs = _get_restraint_i_seqs(atom_group1,
                                    atom_group2,
                                    tor,
+                                   altloc,
         )
     if i_seqs is None: continue
     proxy = geometry_restraints.dihedral_proxy(
@@ -182,10 +213,11 @@ def _apply_link_using_proxies(link,
       )
     geometry_proxy_registries.dihedral.add_if_not_duplicated(proxy=proxy)
   #
-  for chir in link.chir_list:
+  for altloc, chir in product(altlocs, link.chir_list):
     i_seqs = _get_restraint_i_seqs(atom_group1,
                                    atom_group2,
                                    chir,
+                                   altloc,
         )
     if i_seqs is None: continue
     volume_ideal = 2.4
@@ -206,22 +238,24 @@ def _apply_link_using_proxies(link,
   #
   planes = {}
   weights = {}
-  for plane in link.plane_list:
+  for altloc, plane in product(altlocs, link.plane_list):
     i_seqs = _get_restraint_i_seqs(atom_group1,
                                    atom_group2,
                                    plane,
+                                   altloc,
         )
     if i_seqs is None: continue
-    planes.setdefault(plane.plane_id, [])
-    planes[plane.plane_id]+=i_seqs
-    weights.setdefault(plane.plane_id, [])
-    weights[plane.plane_id].append(1/plane.dist_esd**2)
+    key = (altloc, plane.plane_id)
+    planes.setdefault(key, [])
+    planes[key]+=i_seqs
+    weights.setdefault(key, [])
+    weights[key].append(1/plane.dist_esd**2)
   if planes:
-    for plane_id in planes:
-      if len(planes[plane_id])<4: continue
+    for key in planes:
+      if len(planes[key])<4: continue
       proxy = geometry_restraints.planarity_proxy(
-        i_seqs=planes[plane_id],
-        weights=weights[plane_id],
+        i_seqs=planes[key],
+        weights=weights[key],
         origin_id=origin_id,
         )
       geometry_proxy_registries.planarity.add_if_not_duplicated(proxy=proxy)
@@ -738,6 +772,14 @@ Residue classes
           print("  Atom %s rejected from bonding due to valence issues." % atom2.quote(), file=log)
           continue
       # got a link....
+      # a link of non_chain_links is made by the two atoms of its bond only.
+      # Another close pair of the two residues is left out here, before it is
+      # noted in done and keeps the atoms of the bond from being linked.
+      link, swap, link_id = linking_utils.is_atom_group_pair_linked(
+        atom_group1, atom_group2, self.mon_lib_srv)
+      if (link_id in cif_types.non_chain_links and link.bond_list and
+          not linking_utils.link_bonds_atoms(link, swap, atom1, atom2)):
+        continue
 
       class1 = classes1.important_only
       class2 = classes2.important_only

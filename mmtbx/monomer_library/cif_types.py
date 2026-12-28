@@ -12,7 +12,9 @@ from six.moves import range
 
 peptide_comp_groups = ("L-peptide", "D-peptide")
 dna_rna_comp_groups = ("DNA", "RNA")
-non_chain_links = ("SS-bridge",)
+# links, by name or id, that are not applied between consecutive residues of a
+# chain, only by disulfide or automatic linking
+non_chain_links = ("SS-bridge", "LYS-PLP")
 
 class looped_data(object):
   "mix-in to extract keywords from self.__class__.__doc__"
