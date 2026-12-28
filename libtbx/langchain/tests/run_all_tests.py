@@ -2637,6 +2637,8 @@ def main():
             ("Run outcome words", "tst_run_outcome_words"),
             ("Report verifier", "tst_report_verifier"),
             ("Summary file", "tst_summary_file"),
+            ("Summary table and descriptions",
+             "tst_summary_table_and_descriptions"),
             ("Automatic twin law", "tst_twin_law_automatic"),
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),

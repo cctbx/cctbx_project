@@ -14,6 +14,7 @@ tst_list = [
   "$D/langchain/tests/tst_v112_13_fixes.py",
   "$D/langchain/tests/tst_perceive_stop_checks.py",
   "$D/langchain/tests/tst_audit_fixes.py",
+  "$D/langchain/tests/tst_summary_table_and_descriptions.py",
   "$D/langchain/tests/tst_rfree_lock_reconciliation.py",
   "$D/langchain/tests/tst_rfree_lock_named_data.py",
   "$D/langchain/tests/tst_rfree_lock_flag_settings.py",

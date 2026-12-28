@@ -37,6 +37,76 @@ except Exception:
 # Module-level helpers for superseded-issue provenance matching
 # ---------------------------------------------------------------------------
 
+# The result of a step in the summary.  Words, not symbols: the summary
+# may be built on the server, and the text encoding of the server's
+# reply (agent/utils.py, text_as_simple_string) keeps letters, digits
+# and the usual punctuation only, so a check mark or a cross arrives as
+# nothing.
+STEP_RESULT_OK = "OK"
+STEP_RESULT_FAILED = "FAILED"
+# a failure made good by a later step (see the note under the table)
+STEP_RESULT_FAILED_SUPERSEDED = STEP_RESULT_FAILED + "*"
+
+# What a cycle has as its program when it is no run of a program: a
+# decision to stop, or a cycle that names none (the session ended, or
+# the cycle was started and not finished).  See program_of_cycle.
+NOT_A_PROGRAM_RUN = ("STOP", None, "unknown", "")
+
+# The description of the best model in the summary, by the stage the
+# best-files tracker gave it.  _describe_output_file, which describes a
+# file by its name when there are no best files, uses the same words
+# (it has its own for refined models).
+BEST_MODEL_DESCRIPTIONS = {
+    "refined": "Best refined model",
+    "rsr_output": "Best refined model",
+    "autobuild_output": "Best model from automated building",
+    "ligand_fit_output": "Fitted ligand coordinates",
+    "with_ligand": "Model with fitted ligand",
+    "phaser_output": "Molecular replacement solution",
+    "docked": "Docked model in map",
+}
+# for a stage not listed above
+BEST_MODEL_DESCRIPTION_OTHER = "Best model"
+# for a file the user gave and no cycle wrote: its stage is a guess
+# from its name
+BEST_MODEL_DESCRIPTION_INPUT = "Input model"
+# for a session file that records no stage (the path only), as before
+BEST_MODEL_DESCRIPTION_NO_RECORD = "Best refined model"
+DATA_WITH_FLAGS_DESCRIPTION = "Reflection data with R-free flags"
+DATA_DESCRIPTION = "Reflection data"
+
+
+def program_of_cycle(cycle):
+    """The program a cycle of a session ran, or a member of
+    NOT_A_PROGRAM_RUN.
+
+    A cycle recorded with a command and no program name (none, an
+    empty one or "unknown") has the program its command names
+    (workflow_state._program_identity), when that is a program of the
+    agent.
+
+    Args:
+        cycle: A cycle record of the session (dict)
+
+    Returns:
+        str or None
+    """
+    program = cycle.get("program", "unknown")
+    if (program in NOT_A_PROGRAM_RUN and program != "STOP"
+            and (cycle.get("command") or "").strip()):
+        try:
+            from libtbx.langchain.agent.workflow_state import (
+                _program_identity)
+            from libtbx.langchain.knowledge.yaml_loader import get_program
+        except ImportError:
+            from agent.workflow_state import _program_identity
+            from knowledge.yaml_loader import get_program
+        named = _program_identity("", cycle["command"])
+        if get_program(named):
+            program = named
+    return program
+
+
 def _strip_stage_prefix(basename):
     """Strip leading stage-prefix from a PHENIX output filename stem.
 
@@ -2712,7 +2782,7 @@ class AgentSession:
             f"{'#'*60}",
             f"Session ID: {self.data.get('session_id', 'N/A')}",
             f"Project Advice: {self.data.get('project_advice', 'None')}",
-            f"Total Cycles: {sum(1 for c in self.data['cycles'] if c.get('program') not in ['STOP', None, 'unknown'])}",
+            f"Total Cycles: {sum(1 for c in self.data['cycles'] if program_of_cycle(c) not in NOT_A_PROGRAM_RUN)}",
         ]
 
         for i in range(1, len(self.data["cycles"]) + 1):
@@ -3561,13 +3631,15 @@ class AgentSession:
             "resolution": self.data.get("resolution"),
             "workflow_path": workflow_path,
             "steps": steps,
+            "plan_stages_not_run": self._plan_stages_not_run(),
             "final_metrics": final_metrics,
             "final_files": final_files,
             "input_quality": input_quality,
             # Exclude STOP cycles from counts - STOP is a decision, not a real program run
-            "total_cycles": sum(1 for c in cycles if c.get("program") not in ["STOP", None, "unknown"]),
+            # ... nor is the cycle that ends a session and names no program
+            "total_cycles": sum(1 for c in cycles if program_of_cycle(c) not in NOT_A_PROGRAM_RUN),
             "successful_cycles": sum(1 for c in cycles
-                                    if c.get("program") not in ["STOP", None, "unknown"]
+                                    if program_of_cycle(c) not in NOT_A_PROGRAM_RUN
                                     and "SUCCESS" in str(c.get("result", ""))),
             "run_name": run_name,
             "is_tutorial": is_tutorial,
@@ -3613,7 +3685,8 @@ class AgentSession:
 
     def _determine_workflow_path(self, cycles, experiment_type):
         """Determine the workflow path taken."""
-        programs = [c.get("program", "") for c in cycles if c.get("program")]
+        programs = [program_of_cycle(c) for c in cycles]
+        programs = [p for p in programs if p]
 
         if experiment_type == "cryoem" or "Cryo-EM" in str(experiment_type):
             if "phenix.predict_and_build" in programs:
@@ -3642,22 +3715,38 @@ class AgentSession:
         """Extract step-by-step summary including reasoning and expert."""
         steps = []
         stop_info = None
+        stop_names_no_program = False
         for cycle in cycles:
-            program = cycle.get("program", "unknown")
+            program = program_of_cycle(cycle)
 
-            # Capture STOP cycle separately
-            if program == "STOP":
-                stop_info = {
+            # Capture STOP cycle separately; also a cycle that names no
+            # program and says why the session ended
+            if program == "STOP" or program == "":
+                info = {
                     "cycle": cycle.get("cycle_number", "?"),
                     "reasoning": cycle.get("reasoning", ""),
                     "explanation": cycle.get("explanation", ""),
                     "expert_assessment": cycle.get(
                         "expert_assessment", {}),
                 }
+                if program == "":
+                    if not (info["reasoning"] or info["explanation"]):
+                        # no decision was recorded: the result says why
+                        info["reasoning"] = cycle.get("result") or ""
+                    if not (info["reasoning"] or info["explanation"]):
+                        # a cycle that was started and not finished
+                        continue
+                stop_info = info
+                stop_names_no_program = (program == "")
                 continue
 
             if program in [None, "unknown"]:
                 continue
+
+            if stop_names_no_program:
+                # the session went on after it: it was not the end
+                stop_info = None
+                stop_names_no_program = False
 
             result = cycle.get("result", "")
             success = "SUCCESS" in str(result)
@@ -3709,7 +3798,10 @@ class AgentSession:
         result = str(cycle.get("result", ""))
 
         # Check for failed runs FIRST - don't show misleading metrics
-        if "FAILED" in result.upper() or "IGNORED" in result.upper():
+        # (also a run the Result column does not show as a success:
+        # "SKIPPED", "TIMEOUT", a repeated command, no result)
+        if ("FAILED" in result.upper() or "IGNORED" in result.upper()
+                or "SUCCESS" not in result):
             # Extract the error message if possible
             if ":" in result:
                 error_part = result.split(":", 1)[1].strip()
@@ -3985,6 +4077,191 @@ class AgentSession:
         else:
             return "Needs improvement"
 
+    def _input_files_like(self, path):
+        """The files the user gave that are the file at path, or have
+        its extension: (is path one of them, how many have the
+        extension)."""
+        given = [os.path.realpath(f)
+                 for f in self.data.get("original_files") or [] if f]
+        extension = os.path.splitext(path)[1].lower()
+        return (os.path.realpath(path) in given,
+                sum(1 for f in given if f.lower().endswith(extension)))
+
+    def _best_model_description(self, record):
+        """What the summary calls the best model: by the stage in its
+        best-files record (a model from molecular replacement is not a
+        refined model).  A file the user gave, and no cycle of the
+        session wrote, is the input model: the tracker has its stage
+        from its name only.  (A model of the session that the user
+        gives again on a resume is in original_files too.)  A cycle
+        wrote the model it lists only if its run succeeded and its
+        program is one that changes the model (_changes_model) or
+        phenix.ligandfit: a measurement, a map calculation or a failed
+        run lists the model it was given.  With no record, or none of
+        the stage, as before."""
+        try:
+            from libtbx.langchain.agent.workflow_state import _changes_model
+        except ImportError:
+            from agent.workflow_state import _changes_model
+        def wrote_a_model(cycle):
+            program = program_of_cycle(cycle)
+            return ("SUCCESS" in str(cycle.get("result") or "") and (
+                _changes_model(program, cycle.get("command") or "")
+                or program == "phenix.ligandfit"))
+        if not record or not record.get("stage"):
+            return BEST_MODEL_DESCRIPTION_NO_RECORD
+        path = os.path.realpath(record["path"])
+        # (a relative path is looked for where _discover_cycle_outputs
+        # looks for it)
+        session_dir = self._get_session_dir()
+        bases = [os.getcwd()] + (
+            [session_dir, os.path.dirname(session_dir)]
+            if session_dir else [])
+        written = any(
+            os.path.realpath(os.path.join(base, f)) == path
+            for cycle in self.data.get("cycles", [])
+            if wrote_a_model(cycle)
+            for f in cycle.get("output_files") or [] if f
+            for base in bases)
+        if not written and self._input_files_like(record["path"])[0]:
+            return BEST_MODEL_DESCRIPTION_INPUT
+        return BEST_MODEL_DESCRIPTIONS.get(
+            record["stage"], BEST_MODEL_DESCRIPTION_OTHER)
+
+    def _data_file_description(self, record):
+        """What the summary calls the best data file.  It is said to
+        have R-free flags when its record says so, when it is the file
+        this session locked as the one with the flags, or when it is
+        the one data file the user gave and the client found flags in
+        the input data (input_mtz_has_rfree; that is one answer for
+        all the input data).  With no record, as before."""
+        if not record:
+            return DATA_WITH_FLAGS_DESCRIPTION
+        if (record.get("metrics") or {}).get("has_rfree_flags"):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        locked = self.data.get("rfree_mtz")
+        if locked and (os.path.realpath(locked) ==
+                       os.path.realpath(record["path"])):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        if (self.data.get("input_mtz_has_rfree") and
+                self._input_files_like(record["path"]) == (True, 1)):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        return DATA_DESCRIPTION
+
+    def _plan_stages_not_run(self):
+        """The stages of the session's plan that were not run, as
+        words (ligand_fitting -> "ligand fitting"), in the plan's
+        order.
+
+        A program was run when a cycle of the session names it and
+        its result says that the run succeeded, or failed after it was
+        started.  No run: a cycle with the result "IGNORED: ..." (the
+        command failed on its input, or the client did not start it),
+        a duplicate the client refused, a cycle with no result.
+
+        A stage was run when the plan counted a cycle for it and a
+        program it lists was run, or when one of these was run
+        anywhere in the session: its lead program (the first it
+        lists, as in plan_schema._unrun_and_must_run), a program it
+        lists that no other stage of the plan lists, or a variant of
+        one of them (plan_schema._program_matches_phase).  A
+        refinement therefore does not stand for a rebuilding stage
+        that lists phenix.autobuild and then phenix.refine.  (The
+        count alone is no run: the client counts the cycle when the
+        program is chosen, before the command is run.)
+
+        Also left out:
+        - a stage that was skipped, or that lists no program;
+        - a stage whose own programs (those above) the user excluded
+          (plan_generator._program_is_skipped);
+        - after a stop the user asked for (after_program with
+          stop_after_requested): the stages after the first one that
+          lists that program, and every stage when none lists it.
+          They were not asked for, unless the directives name one of
+          their programs (start_with_program, prefer_programs): those
+          stages stay;
+        - every stage when the user's limit of cycles (after_cycle)
+          was reached, counted as the stop check counts them
+          (perceive_checks.check_directive_stop): every cycle before
+          the one that ends the session.
+        """
+        try:
+            from libtbx.langchain.knowledge.plan_schema import (
+                _program_matches_phase)
+            from libtbx.langchain.agent.plan_generator import (
+                _program_is_skipped)
+            from libtbx.langchain.agent.workflow_state import (
+                _is_failed_result, _is_ignored_result)
+        except ImportError:
+            from knowledge.plan_schema import _program_matches_phase
+            from agent.plan_generator import _program_is_skipped
+            from agent.workflow_state import (
+                _is_failed_result, _is_ignored_result)
+        def started(result):
+            # a run that succeeded, or one that failed after it was
+            # started (not "IGNORED: ...", a refused duplicate, or a
+            # command with no result)
+            result = str(result or "")
+            return "SUCCESS" in result or (
+                _is_failed_result(result)
+                and not _is_ignored_result(result))
+        plan = self.data.get("plan") or {}
+        # ("phases" is the name older session files have for the stages)
+        all_stages = plan.get("stages") or plan.get("phases") or []
+        directives = self.data.get("directives") or {}
+        stop = directives.get("stop_conditions") or {}
+        ran = [program_of_cycle(cycle)
+               for cycle in self.data.get("cycles", [])
+               if started(cycle.get("result"))]
+        ran = [program for program in ran
+               if program not in NOT_A_PROGRAM_RUN]
+        cycles = self.data.get("cycles", [])
+        completed = len(cycles) - (
+            1 if cycles and program_of_cycle(cycles[-1])
+            in NOT_A_PROGRAM_RUN else 0)
+        if stop.get("after_cycle") and completed >= stop["after_cycle"]:
+            return []
+        stages = list(all_stages)
+        if stop.get("stop_after_requested") and stop.get("after_program"):
+            named = [stop.get("start_with_program")] + list(
+                (directives.get("workflow_preferences") or {}).get(
+                    "prefer_programs") or [])
+            asked_for = [
+                i for i, stage in enumerate(stages)
+                if stop.get("after_program") in (stage.get("programs") or [])]
+            last = asked_for[0] if asked_for else -1
+            stages = [
+                stage for i, stage in enumerate(stages)
+                if i <= last or any(
+                    program in named
+                    for program in stage.get("programs") or [])]
+        names = []
+        for stage in stages:
+            programs = stage.get("programs") or []
+            if stage.get("status") == "skipped":
+                continue
+            if stage.get("cycles_used") and any(
+                    _program_matches_phase(program, programs)
+                    for program in ran):
+                continue
+            elsewhere = set(
+                program for other in all_stages if other is not stage
+                for program in other.get("programs") or [])
+            its_own = [program for program in programs
+                       if program == programs[0]
+                       or program not in elsewhere]
+            # (true also of a stage that lists no program)
+            if all(_program_is_skipped(directives, program)
+                   for program in its_own):
+                continue
+            if any(_program_matches_phase(program, its_own)
+                   for program in ran):
+                continue
+            # (a stage with no name is "unknown", as in
+            # plan_schema.StageDef.from_dict)
+            names.append((stage.get("id") or "unknown").replace("_", " "))
+        return names
+
     def _get_final_output_files(self, cycles):
         """
         Get the most relevant final output files with descriptions.
@@ -3998,12 +4275,14 @@ class AgentSession:
         # Use best_files from session - these are the definitive outputs
         # Handle both old format (best_files.category) and new format (best_files.best.category)
         best_files_raw = self.data.get("best_files", {})
+        best_records = {}  # category -> the record, where there is one
         if "best" in best_files_raw:
             # New format: best_files.best.category.path
             best_files = {}
             for category, info in best_files_raw.get("best", {}).items():
                 if isinstance(info, dict) and "path" in info:
                     best_files[category] = info["path"]
+                    best_records[category] = info
         else:
             # Old format: best_files.category = path
             best_files = best_files_raw
@@ -4012,8 +4291,10 @@ class AgentSession:
             # Define what we want to show and in what order
             # Each entry: (category, display_type, description_template)
             categories_to_show = [
-                ("model", "model", "Best refined model"),
-                ("data_mtz", "data", "Reflection data with R-free flags"),
+                ("model", "model", self._best_model_description(
+                    best_records.get("model"))),
+                ("data_mtz", "data", self._data_file_description(
+                    best_records.get("data_mtz"))),
                 ("map_coeffs_mtz", "map_coeffs", "Map coefficients for visualization"),
                 ("map", "map", "Best electron density map"),
                 ("full_map", "map", "Full reconstructed map"),
@@ -4074,7 +4355,7 @@ class AgentSession:
                                 "name": chosen,
                                 "path": chosen_path,
                                 "type": "ligand",
-                                "description": "Fitted ligand coordinates",
+                                "description": BEST_MODEL_DESCRIPTIONS["ligand_fit_output"],
                             })
                             seen_types.add("ligand")
                         if "ligand" in seen_types:
@@ -4238,14 +4519,14 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Best model from automated building",
+                    "description": BEST_MODEL_DESCRIPTIONS["autobuild_output"],
                     "priority": True
                 }
             elif "phaser" in basename_lower or is_picard_model_name(basename_lower):
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Molecular replacement solution"
+                    "description": BEST_MODEL_DESCRIPTIONS["phaser_output"]
                 }
             elif "autosol" in basename_lower:
                 return {
@@ -4263,7 +4544,7 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Docked model in map"
+                    "description": BEST_MODEL_DESCRIPTIONS["docked"]
                 }
             elif "with_ligand" in basename_lower or (
                     "_modified" in basename_lower and
@@ -4271,13 +4552,13 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Model with fitted ligand"
+                    "description": BEST_MODEL_DESCRIPTIONS["with_ligand"]
                 }
             elif "ligand_fit" in basename_lower:
                 return {
                     "name": basename,
                     "type": "ligand",
-                    "description": "Fitted ligand coordinates"
+                    "description": BEST_MODEL_DESCRIPTIONS["ligand_fit_output"]
                 }
             else:
                 return {
@@ -4673,11 +4954,11 @@ class AgentSession:
         lines.append("|-------|---------|--------|------------|")
         for step in data["steps"]:
             if step["success"]:
-                result_symbol = "\u2713"
+                result_symbol = STEP_RESULT_OK
             elif step.get("superseded_by"):
-                result_symbol = "\u2717*"
+                result_symbol = STEP_RESULT_FAILED_SUPERSEDED
             else:
-                result_symbol = "\u2717"
+                result_symbol = STEP_RESULT_FAILED
             program_short = step["program"].replace("phenix.", "")
             key_metric = step['key_metric']
             key_metric = key_metric.replace('\n', ' ').replace(
@@ -4690,6 +4971,11 @@ class AgentSession:
                 "| %s | %s | %s | %s |"
                 % (step['cycle'], program_short,
                    result_symbol, key_metric))
+        if data.get("plan_stages_not_run"):
+            lines.append("")
+            lines.append(
+                "**Stages of the plan that were not run:** %s"
+                % ", ".join(data["plan_stages_not_run"]))
         if _has_superseded_step:
             lines.append("")
             lines.append(
@@ -4707,9 +4993,9 @@ class AgentSession:
             for step in data["steps"]:
                 program_short = step["program"].replace("phenix.", "")
                 if step["success"]:
-                    status_str = "\u2713"
+                    status_str = STEP_RESULT_OK
                 else:
-                    status_str = "\u2717"
+                    status_str = STEP_RESULT_FAILED
                 lines.append(
                     "**Cycle %s: %s** %s"
                     % (step['cycle'], program_short, status_str))
@@ -4755,7 +5041,7 @@ class AgentSession:
             lines.append("")
             stop_reasoning = (
                 stop_info.get("reasoning")
-                or stop_info.get("explanation", "")).strip()
+                or stop_info.get("explanation") or "").strip()
             if stop_reasoning:
                 if len(stop_reasoning) > 600:
                     stop_reasoning = stop_reasoning[:597] + "..."
@@ -4977,7 +5263,8 @@ class AgentSession:
 
         lines.append("STEPS TAKEN:")
         for step in data["steps"]:
-            status = "OK" if step["success"] else "FAILED"
+            status = (STEP_RESULT_OK if step["success"]
+                      else STEP_RESULT_FAILED)
             fc = _fc_by_cycle.get(step["cycle"])
             if fc and fc.get("superseded_by"):
                 tag = " [SUPERSEDED by %s]" % fc["superseded_by"]
@@ -5000,12 +5287,18 @@ class AgentSession:
                         % (ea.get("action", ""), ea_analysis))
         lines.append("")
 
+        if data.get("plan_stages_not_run"):
+            lines.append(
+                "STAGES OF THE PLAN THAT WERE NOT RUN: %s"
+                % ", ".join(data["plan_stages_not_run"]))
+            lines.append("")
+
         # Stop decision (v113)
         stop_info = data.get("stop_info")
         if stop_info and isinstance(stop_info, dict):
             stop_reasoning = (
                 stop_info.get("reasoning")
-                or stop_info.get("explanation", "")).strip()
+                or stop_info.get("explanation") or "").strip()
             if stop_reasoning:
                 if len(stop_reasoning) > 400:
                     stop_reasoning = stop_reasoning[:397] + "..."
