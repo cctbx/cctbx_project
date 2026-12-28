@@ -411,7 +411,7 @@ def _validate_programs(data):
         'stop_directive_patterns',  # Regex patterns for stop-condition parsing
         'ambiguous_bare_parameters',  # Words ambiguous without a scope
         'keep_locked_rfree_data',  # Named data gives way to the R-free lock
-        'phases_of_replaced_data',  # Slot for the phases of that named data
+        'locked_rfree_data_as',  # Slot for the R-free lock beside named data
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs
@@ -638,32 +638,34 @@ def _validate_programs(data):
                 prog_def['keep_locked_rfree_data'], bool):
             issues.append(('error', "Program '%s' keep_locked_rfree_data must be true or false" % prog_name))
 
-        # Validate phases_of_replaced_data: one of the program's own
-        # input slots, for a program that has keep_locked_rfree_data,
-        # and not a slot the locked file itself goes into (the names
-        # of CommandBuilder._LOCKED_DATA_SLOTS: the reader does nothing
-        # for these)
-        if 'phases_of_replaced_data' in prog_def:
-            _slot = prog_def['phases_of_replaced_data']
-            _inputs = prog_def.get('inputs') or {}
-            _slots = set(_inputs.get('required') or {}) | set(
-                _inputs.get('optional') or {})
-            if not isinstance(_slot, str) or _slot not in _slots:
-                issues.append(('error', "Program '%s' phases_of_replaced_data must name one of its input slots" % prog_name))
+        # Validate locked_rfree_data_as: one of the program's own
+        # input slots, which takes one file and is not a slot the data
+        # file is in (the names of _LOCKED_DATA_SLOTS in
+        # agent/command_builder.py), for a program that does not put
+        # the locked file in place of the named one.
+        if 'locked_rfree_data_as' in prog_def:
+            _slot = prog_def['locked_rfree_data_as']
+            _inputs = prog_def.get('inputs')
+            if not isinstance(_inputs, dict):
+                _inputs = {}
+            _slot_def = None
+            for _group in ('required', 'optional'):
+                _slots = _inputs.get(_group)
+                if not isinstance(_slots, dict):
+                    continue
+                if isinstance(_slot, str) and _slot in _slots:
+                    _slot_def = _slots[_slot]
+                    if not isinstance(_slot_def, dict):
+                        _slot_def = {}
+            if _slot_def is None:
+                issues.append(('error', "Program '%s' locked_rfree_data_as must name one of its input slots" % prog_name))
             elif _slot in ('data_mtz', 'hkl_file', 'data'):
-                issues.append(('error', "Program '%s' phases_of_replaced_data must not name a data slot (the locked R-free flag file goes there)" % prog_name))
-            else:
-                # (one file is put there: not a slot for several)
-                _slot_def = ((_inputs.get('required') or {}).get(_slot)
-                             or (_inputs.get('optional') or {}).get(_slot)
-                             or {})
-                if isinstance(_slot_def, dict) and (
-                        _slot_def.get('multiple')
-                        or _slot_def.get('multiple_with_capability')):
-                    issues.append(('error', "Program '%s' phases_of_replaced_data must name a slot that takes one file" % prog_name))
-            # (a value there that is not true or false is reported above)
-            if prog_def.get('keep_locked_rfree_data', False) is False:
-                issues.append(('error', "Program '%s' phases_of_replaced_data needs keep_locked_rfree_data: true" % prog_name))
+                issues.append(('error', "Program '%s' locked_rfree_data_as must not name a data slot" % prog_name))
+            elif (_slot_def.get('multiple')
+                    or _slot_def.get('multiple_with_capability')):
+                issues.append(('error', "Program '%s' locked_rfree_data_as must name a slot that takes one file" % prog_name))
+            if prog_def.get('keep_locked_rfree_data') is True:
+                issues.append(('error', "Program '%s' locked_rfree_data_as is not for a program with keep_locked_rfree_data: true" % prog_name))
 
         # Check command template
         command = prog_def.get('command', {})

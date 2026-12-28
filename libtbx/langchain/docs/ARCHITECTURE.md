@@ -6146,17 +6146,20 @@ Two coordinated steps in `command_builder.py` keep the refine data file and the
 generate decision consistent with the locked R-free MTZ:
 
 - **F2 — reconcile the data slot to the lock.**  For the programs with
-  `keep_locked_rfree_data: true` in `programs.yaml`: `phenix.refine`, and
-  `phenix.autobuild`, which refines the model it builds (before, it was run
-  on a data file the language model named, without the session's R-free
-  flags).  Any other program keeps a data file that is named for it.
-  A named file that carries phases (category `phased_data_mtz`: the
-  phased MTZ of AutoSol) stays the source of the phases of
-  `phenix.autobuild`: it goes into the slot named by
-  `phases_of_replaced_data` (`map_coeffs`, `map_file=`), in place of a
-  file the builder chose there by itself; a file asked for there by
-  name stays, and the user is told that the named data file is not
-  used.  A locked file that is gone is not put in
+  `keep_locked_rfree_data: true` in `programs.yaml`: `phenix.refine`.
+  Any other program keeps a data file that is named for it.
+  `phenix.autobuild`, which refines the model it builds, keeps the
+  named file too (before, it was run on that file alone, without the
+  session's R-free flags) and gets the locked file beside it, in the
+  slot named by `locked_rfree_data_as` (`refinement_file`,
+  `refinement_file=`; `_give_locked_file_beside_data`): AutoBuild
+  merges the two files, with the phases of the data file and the
+  R-free flags of the file for refinement, so a named file that
+  carries phases stays their source and nothing else of the command
+  changes.  The user is told.  A file asked for in that slot by name
+  stays, and the user is told that the R-free flags are not those of
+  the session.  The builder never fills the slot by its own choice
+  (`auto_fill: false`).  A locked file that is gone is not put in
   (`_locked_file_is_gone`): where the files are the agent's own,
   another file of the command, or else a file of the session, is on
   disk and the locked file is not (the locked file can be the
