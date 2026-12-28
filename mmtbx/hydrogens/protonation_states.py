@@ -224,7 +224,8 @@ def c_end_state(heavy, h, at_break=False):
   A chain's own end is usual as COO-, or as Phenix's small neutral cap, an
   H named HC on the C in place of OXT (COH); either side of a break is
   always flagged. Not usable for QM: a C with neither OXT nor HC, or with
-  both.
+  both, or without its O. Atoms are known by name: from_model gives the
+  name O to an oxygen or sulphur named otherwise in a modified residue.
 
   Parameters
   ----------
@@ -242,6 +243,8 @@ def c_end_state(heavy, h, at_break=False):
   oxt, hc = "OXT" in heavy, "HC" in h
   if oxt and hc:
     what, usual, qm_ok = "OXT and HC (an error)", False, False
+  elif (oxt or hc) and "O" not in heavy:
+    what, usual, qm_ok = "no O", False, False
   elif oxt:
     what, usual, qm_ok = ("COOH (neutral)", False, True) if "HXT" in h \
       else ("COO-", True, True)
@@ -473,6 +476,13 @@ def from_model(model, placed_h_only=False):
       if any(elements[k] == "O" for j in on_n if j != heavy["CA"].i_seq
              for k in own[j]):
         n_linked = True                              # an amide of its own
+      if "O" not in heavy:
+        # some modified residues name the O, or an S in its place, otherwise
+        on_c = own.get(heavy["C"].i_seq, ())
+        for name, a in list(heavy.items()):
+          if (name != "OXT" and a.i_seq in on_c
+              and elements[a.i_seq] in ("O", "S")):
+            heavy["O"] = a
       key = ("%s %s %s" % (chain.id, rg.resid().strip(), resname)).strip()
       carriers = [n for n in CARRIERS.get(resname, ()) if n in heavy]
       if resname == "CYS":
