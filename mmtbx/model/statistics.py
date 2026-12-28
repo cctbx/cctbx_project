@@ -211,9 +211,11 @@ class geometry(object):
     score without text is there, also after compute_in_parallel(), the
     request gives that result as it is, without the text.
     A result of reduce2 and probe2 leaves out the clashes inside a residue
-    without restraints, and an H without a bonded atom in such a residue.
-    The result then also has residues_without_restraints and
-    hydrogens_left_out (per MODEL, as clashscore2 has them) and
+    without restraints, an atom of unknown element, and an H without a
+    bonded heavy atom.
+    The result then also has residues_without_restraints,
+    unknown_element_left_out and hydrogens_left_out (per MODEL, as
+    clashscore2 has them) and
     left_out_of_score (those of the MODEL the score is of, for the note
     that show() prints under the clashscore); each only when there is
     something in it. They stay in result(slim=True).
@@ -274,7 +276,8 @@ class geometry(object):
     if module is not None and isinstance(self.cached_clash,
                                          module.clashscore2):
       # copies: they stay when the clash object is dropped
-      for name in ("residues_without_restraints", "hydrogens_left_out"):
+      for name in ("residues_without_restraints", "hydrogens_left_out",
+                   "unknown_element_left_out"):
         if getattr(self.cached_clash, name):
           setattr(result, name, copy.deepcopy(getattr(self.cached_clash, name)))
       left_out = self.cached_clash.left_out_of_score()

@@ -516,7 +516,9 @@ def left_out_note(left_out, prefix="", uppercase=False, width=80):
   left_out : dict or None
     clashscore2.left_out_of_score(): residues, the residues without
     restraints of the MODEL the score is of (with num_clashes_left_out);
-    hydrogens, its H and D without a bonded heavy atom, not scored.
+    unknown_element, its atoms of unknown element, not scored (the key is
+    there only when there are such atoms); hydrogens, its H and D without
+    a bonded heavy atom, not scored.
   prefix : str
     Starts every line.
   uppercase : bool
@@ -559,6 +561,10 @@ def left_out_note(left_out, prefix="", uppercase=False, width=80):
         line = ""
       line += (" " if line else "") + name
     lines.append(line)
+  n = len(left_out.get("unknown_element") or [])
+  if n:
+    lines += wrapped("%d %s of unknown element not scored" % (
+      n, "atom" if n == 1 else "atoms"))
   n = len(left_out.get("hydrogens") or [])
   if n:
     lines += wrapped("%d H or D %s not scored (no bonded heavy atom)" % (
@@ -1910,9 +1916,11 @@ class clashscore2(validation):
   def left_out_of_score(self):
     """
     What a text says with the clashscore (left_out_note()): of the MODEL
-    the clashscore is of, the residues without restraints and the H and D
-    that were not scored. Copies. None when that MODEL has neither, also
-    if another MODEL has.
+    the clashscore is of, the residues without restraints, the atoms of
+    unknown element (the key unknown_element, only when there are such
+    atoms: data saved before has none) and the H and D that were not
+    scored. Copies. None when that MODEL has none of them, also if another
+    MODEL has.
     """
     def of_scored_model(by_model):
       for k in by_model:
@@ -1924,7 +1932,9 @@ class clashscore2(validation):
     result = dict(
       residues  = of_scored_model(self.residues_without_restraints),
       hydrogens = of_scored_model(self.hydrogens_left_out))
-    if not result["residues"] and not result["hydrogens"]: return None
+    unknown = of_scored_model(self.unknown_element_left_out)
+    if unknown: result["unknown_element"] = unknown
+    elif not result["residues"] and not result["hydrogens"]: return None
     return result
 
   def print_clashlist_old(self, out=sys.stdout):
