@@ -686,7 +686,10 @@ def test_last_run_is_one_entry():
         return [(m["cycle"], m["program"], m[key])
                 for m in state["metrics_history"]]
     xtriage = entry(1, "phenix.xtriage", "data.mtz", resolution=2.0)
-    folder = os.path.join(os.getcwd(), "tst_metrics_analyzer_no_such")
+    # (a folder that is not there, and not under the working folder:
+    # a name with "/tmp/" in it is an intermediate file to the agent)
+    folder = os.path.join(os.path.abspath(os.sep),
+                          "tst_metrics_analyzer_no_such")
     files = [os.path.join(folder, name)
              for name in ("data.mtz", "model.pdb", "seq.fa")]
 
