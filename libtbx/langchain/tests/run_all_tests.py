@@ -2619,6 +2619,8 @@ def main():
              "tst_graph_state_keys"),
             ("Builder context",
              "tst_builder_context"),
+            ("Outputs of a cycle",
+             "tst_session_cycle_outputs"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
             ("State with only STOP offered",
