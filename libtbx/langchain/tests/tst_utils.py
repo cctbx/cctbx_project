@@ -1,5 +1,8 @@
 """Minimal test utilities for the agent test suite."""
 
+import contextlib
+import importlib
+import sys
 import traceback
 
 
@@ -122,3 +125,83 @@ def run_tests_with_fail_fast(test_functions=None, verbose=True):
         # above at the point of failure.
         raise AssertionError(summary)
     return True
+
+
+# The names under which the intent classifier and the plan generator
+# are imported
+CLASSIFIER_MODULES = ("libtbx.langchain.agent.intent_classifier",
+                      "agent.intent_classifier")
+PLAN_GENERATOR_MODULES = ("libtbx.langchain.agent.plan_generator",
+                          "agent.plan_generator")
+
+
+@contextlib.contextmanager
+def the_real_classifier():
+    """Each test runs, and the plan generator is imported, with the
+    real intent classifier under both of its names.  In a run of the
+    whole suite, test files that ran before this one
+    (tst_after_program_fill_from_raw.py is one) have left a stand-in
+    for it in sys.modules; the reader of the directives then finds no
+    classifier, reads no intent, and gives no stop, and a test here
+    would pass or fail for that and not for the code.  A plan
+    generator that was imported before (it keeps the rule for a
+    rejection that it found when it was imported) is given the real
+    one.  What was there is put back afterwards."""
+    before = dict((name, sys.modules.get(name)) for name in CLASSIFIER_MODULES)
+    rules = []
+    # (an import also names the module in its package: what the package
+    # had under that name is put back too, and nothing is left there
+    # if it had nothing or was not imported yet)
+    nothing = object()
+
+    def package_of(name):
+        return sys.modules.get(name.rpartition(".")[0])
+    named = dict(
+        (name, getattr(package_of(name), "intent_classifier", nothing))
+        for name in CLASSIFIER_MODULES)
+    for name in CLASSIFIER_MODULES:
+        sys.modules.pop(name, None)
+    try:
+        real = None
+        for name in CLASSIFIER_MODULES:
+            try:
+                real = importlib.import_module(name)
+                break
+            except ImportError:
+                pass
+        assert real is not None and hasattr(real, "rejected_at"), real
+        # under both names, and in each package that is imported: a
+        # reader that takes the classifier from its package ("from
+        # agent import intent_classifier") gets the real one too
+        for name in CLASSIFIER_MODULES:
+            sys.modules[name] = real
+            if package_of(name) is not None:
+                package_of(name).intent_classifier = real
+        for name in CLASSIFIER_MODULES:
+            assert sys.modules[name] is real, name
+            package = package_of(name)
+            assert package is None or package.intent_classifier is real, name
+        for name in PLAN_GENERATOR_MODULES:
+            generator = sys.modules.get(name)
+            if hasattr(generator, "rejected_at") and not any(
+                    generator is other for other, rule in rules):
+                rules.append((generator, generator.rejected_at))
+                generator.rejected_at = real.rejected_at
+        yield
+    finally:
+        for generator, rule in rules:
+            generator.rejected_at = rule
+        for name in CLASSIFIER_MODULES:
+            if before[name] is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = before[name]
+        for name in CLASSIFIER_MODULES:
+            package = package_of(name)
+            if package is None:
+                continue
+            if named[name] is nothing:
+                if hasattr(package, "intent_classifier"):
+                    delattr(package, "intent_classifier")
+            else:
+                package.intent_classifier = named[name]
