@@ -860,8 +860,8 @@ def test_ion_lock_without_flips():
   print("test_ion_lock_without_flips OK")
 
 def test_hierarchy_with_hydrogens_his():
-  """hierarchy_with_hydrogens() (the copy that clashscore and the model
-  statistics score), flips off: each His ring keeps its input orientation
+  """hierarchy_with_hydrogens() (the copy that mmtbx.clashscore scores),
+  flips off: each His ring keeps its input orientation
   and its protonation is chosen, also for a His whose Zn binds only the
   flipped ring."""
   def run(s):

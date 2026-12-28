@@ -89,13 +89,42 @@ def _submodel_atom_key(atom):
   chain = rg.parent()
   return (chain.id, rg.resseq, rg.icode, ag.altloc, ag.resname, atom.name)
 
+def _atom_key_with_segid(atom):
+  return _submodel_atom_key(atom) + (atom.segid,)
+
+def _positions_of(selected, work_atoms, atoms_of_model):
+  """
+  Where the selected H and D of a processed model (work_atoms) are in the
+  MODEL it was made of (atoms_of_model), by their labels with the segid:
+  processing can change the order of the atoms.
+
+  Returns
+  -------
+  list of int or None
+    Sorted. None: nothing is selected, or the labels of a selected atom are
+    also those of an H or D that is not selected, so they do not tell which
+    atom it is.
+  """
+  if selected is None: return None
+  n_selected = collections.Counter([_atom_key_with_segid(work_atoms[i])
+    for i in selected.iselection()])
+  found = collections.defaultdict(list)
+  for position, atom in enumerate(atoms_of_model):
+    if not atom.element_is_hydrogen(): continue
+    key = _atom_key_with_segid(atom)
+    if key in n_selected: found[key].append(position)
+  if sorted(n_selected.items()) != sorted(
+      [(key, len(v)) for key, v in found.items()]):
+    return None
+  return sorted([position for v in found.values() for position in v])
+
 def _atom_index_by_key(hierarchy):
-  """Map each atom's identity key to its index in hierarchy.atoms() order.
-  Returns None if any two atoms share a key, since the mapping would then be
-  ambiguous."""
+  """Map each atom's identity key, with the segid, to its index in
+  hierarchy.atoms() order. Returns None if any two atoms share a key, since
+  the mapping would then be ambiguous."""
   ret = {}
   for i, a in enumerate(hierarchy.atoms()):
-    key = _submodel_atom_key(a)
+    key = _atom_key_with_segid(a)
     if key in ret:
       return None
     ret[key] = i
@@ -106,7 +135,7 @@ def _gather_atom_parameters(key_to_index, hierarchy):
   given single-model hierarchy, ordered by the master's atom indices.  Returns
   (sites, occs, bs) or None when the hierarchy's atoms do not correspond
   one-to-one with the master's (for example a malformed ensemble whose models
-  differ in composition)."""
+  differ in composition, or in a segid: the master has its own)."""
   from scitbx.array_family import flex
   if key_to_index is None:
     return None
@@ -119,7 +148,7 @@ def _gather_atom_parameters(key_to_index, hierarchy):
   bs = flex.double(n)
   assigned = [False] * n
   for a in atoms:
-    idx = key_to_index.get(_submodel_atom_key(a))
+    idx = key_to_index.get(_atom_key_with_segid(a))
     if idx is None or assigned[idx]:
       return None
     assigned[idx] = True
@@ -250,9 +279,6 @@ class _unrestrained_residues(object):
     # atom as a clash names it -> index of its residue; -1: the residue
     # has restraints, or two residue groups have an atom with these labels
     self.atoms = {}
-    # memory_id() of the atom groups of these residues, also of two with
-    # the same labels; they hold as long as the hierarchy is held
-    self.atom_group_ids = set()
 
   def add(self, label, record):
     self.residues.append(record)
@@ -427,7 +453,6 @@ def residues_without_restraints(model, ccd_message_out=None,
             index = found.add(label, dict(chain_id=chain.id.strip(),
               resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
               resname=resname.strip()))
-            found.atom_group_ids.update([ag.memory_id() for ag in groups])
           residues.append((label, index, groups))
     if not found.residues: continue
     labels = set(found.labels)
@@ -514,109 +539,73 @@ def _restraint_objects_with_files(model):
     result.append((file_name, cif_object))
   return result
 
-def _atom_key_with_segid(atom):
-  return _submodel_atom_key(atom) + (atom.segid,)
+def _at_most_20(names):
+  """the names a text gives: 20, and how many more there are"""
+  if len(names) > 20:
+    return names[:20] + ["and %d more" % (len(names) - 20)]
+  return names
 
-def _unbonded_h_without_restraints(model, nuclear):
+def _residue_name(r):
+  # a blank chain id is left out: FCO 499
+  return " ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
+    else [r["resname"]]) + [r["resseq"] + r["icode"]])
+
+def _hydrogen_name(h):
+  return _residue_name(h) + " " + h["name"] + (
+    " altloc " + h["altloc"] if h["altloc"] else "")
+
+def bonded_atoms(model, hd=None):
   """
-  The H and D in the residues without restraints
-  (residues_without_restraints()) that have no bond to a heavy atom when the
-  model is interpreted as for probe2, MODEL by MODEL: probe2 stops on an H
-  without a neighbour. A UNL with restraint objects keeps its bonded H.
-  The interpretation can change the order of the atoms, so an H is found in
-  it by its labels with the segid. In a MODEL where the labels of such an H
-  are not those of one atom, before or after, nothing is left out, as when
-  the interpretation fails: probe2 reports what it finds.
+  The bonds of a model with restraints, per atom, from the simple and the
+  symmetry bond proxies of the geometry at its coordinates.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    With a restraints manager.
+  hd : flex.bool, optional
+    The atoms that count as H or D. None: by the element of the atoms, as
+    probe2 takes them.
 
   Returns
   -------
-  (flex.bool, dict)
-    The atoms that stay, and id of a MODEL : list of dict(chain_id, resseq,
-    icode, resname, altloc, name) of the others. (None, {}) when all stay;
-    the model is interpreted only when such a residue has an H or D.
-
-  Raises
-  ------
-  Sorry
-    No atom of a MODEL would stay.
+  (flex.bool, flex.bool)
+    The atom has a bond; the atom has a bond to an atom that is not H or D.
   """
-  import iotbx.pdb
   from scitbx.array_family import flex
-  hierarchy = model.get_hierarchy()
-  if not hydrogens_are_kept(model, True):
-    return None, {}
-  no_restraints = residues_without_restraints(model,
-    ccd_message_out=null_out())
-  hierarchy.atoms().reset_i_seq()
-  keep = flex.bool(hierarchy.atoms_size(), True)
-  left_out = {}
-  for m in hierarchy.models():
-    found = no_restraints.get(m.id)
-    if found is None: continue
-    candidates = {} # labels of the H : (position in the MODEL, its record)
-    n_with_key = collections.Counter()
-    position = 0
-    for chain in m.chains():
-      for rg in chain.residue_groups():
-        for ag in rg.atom_groups():
-          unrestrained = ag.memory_id() in found.atom_group_ids
-          for atom in ag.atoms():
-            key = _atom_key_with_segid(atom)
-            n_with_key[key] += 1
-            if unrestrained and atom.element_is_hydrogen():
-              candidates[key] = (position, dict(chain_id=chain.id.strip(),
-                resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
-                resname=ag.resname.strip(), altloc=ag.altloc.strip(),
-                name=atom.name.strip()))
-            position += 1
-    if not candidates: continue
-    if max([n_with_key[key] for key in candidates]) > 1: continue
-    one = iotbx.pdb.hierarchy.root()
-    one.append_model(m.detached_copy())
-    interpreted = mmtbx.model.manager(
-      model_input       = None,
-      pdb_hierarchy     = one,
-      crystal_symmetry  = model.crystal_symmetry(),
-      restraint_objects = model.get_restraint_objects(),
-      stop_for_unknowns = False,
-      log               = null_out())
-    interpreted.add_crystal_symmetry_if_necessary()
-    try:
-      interpreted.process(make_restraints=True,
-        pdb_interpretation_params=probe2.getPdbInterpretationParams(nuclear))
-    except Exception:
-      continue # probe2 reports what it finds
-    if interpreted.get_restraints_manager() is None: continue
-    atoms = interpreted.get_hierarchy().atoms()
-    key_of = {} # index in the interpreted model : labels of a candidate
-    n_with_key = collections.Counter()
-    for i, atom in enumerate(atoms):
-      key = _atom_key_with_segid(atom)
-      if key in candidates:
-        n_with_key[key] += 1
-        if atom.element_is_hydrogen(): key_of[i] = key
-    if len(key_of) != len(candidates) or max(n_with_key.values()) > 1:
-      continue
-    simple, asu = interpreted.get_restraints_manager().geometry.\
-      get_all_bond_proxies(sites_cart=interpreted.get_sites_cart())
-    pairs = [p.i_seqs for p in simple] + [(p.i_seq, p.j_seq) for p in asu]
-    for i, j in pairs:
-      for h, x in ((i, j), (j, i)):
-        if h in key_of and not atoms[x].element_is_hydrogen():
-          candidates.pop(key_of[h], None)
-    if not candidates: continue
-    if len(candidates) == m.atoms_size():
-      raise Sorry("All atoms of MODEL %s are H or D without a bonded atom: "
-        "nothing to score." % (m.id.strip() or "1"))
-    first = m.atoms()[0].i_seq
-    left_out[m.id] = []
-    for position, h_record in sorted(candidates.values(),
-        key=lambda c: c[0]):
-      keep[first + position] = False
-      left_out[m.id].append(h_record)
-  if not left_out:
-    return None, {}
-  return keep, left_out
+  simple, asu = model.get_restraints_manager().geometry.get_all_bond_proxies(
+    sites_cart=model.get_sites_cart())
+  if hd is None:
+    hd = flex.bool([atom.element_is_hydrogen()
+      for atom in model.get_hierarchy().atoms()])
+  bonded = flex.bool(hd.size(), False)
+  to_heavy = flex.bool(hd.size(), False)
+  pairs = [proxy.i_seqs for proxy in simple]
+  pairs.extend([(proxy.i_seq, proxy.j_seq) for proxy in asu])
+  for i, j in pairs:
+    bonded[i] = True
+    bonded[j] = True
+    if not hd[j]: to_heavy[i] = True
+    if not hd[i]: to_heavy[j] = True
+  return bonded, to_heavy
+
+def _unbonded_hydrogens(model):
+  """
+  The H and D of a model processed for probe2 that have no bond to a heavy
+  atom: probe2 stops on an H without a neighbour.
+
+  Returns
+  -------
+  flex.bool or None
+    None when there is none.
+  """
+  from scitbx.array_family import flex
+  hd = flex.bool([atom.element_is_hydrogen()
+    for atom in model.get_hierarchy().atoms()])
+  if hd.count(True) == 0: return None
+  unbonded = hd & ~bonded_atoms(model, hd=hd)[1]
+  if unbonded.count(True) == 0: return None
+  return unbonded
 
 def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     condensed_probe=False, probe_unformatted=False):
@@ -632,13 +621,12 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   scattering table of the model is the neutron one (a model without an X-ray
   structure has no table: not nuclear). A residue without restraints gets
   no H and does not stop the run (clashscore2, ignore_missing_restraints);
-  it is listed in residues_without_restraints of the result. An H or D of
-  such a residue that has no bonded heavy atom in the model as probe2
-  interprets it is left out of the copy, because probe2 stops on an H
-  without a neighbour; these are listed in hydrogens_left_out of the result.
-  An H without a neighbour in any other residue still stops the run with
-  probe2's error. Clashes with symmetry mates are not counted, and placement
-  does not see the mates.
+  it is listed in residues_without_restraints of the result. An H or D
+  without a bonded heavy atom is not scored and is listed in
+  hydrogens_left_out of the result, as for every caller of clashscore2;
+  when it was the last one, H are placed.
+  Clashes with symmetry mates are not counted, and placement does not see
+  the mates.
 
   Parameters
   ----------
@@ -671,19 +659,13 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   if pdb_hierarchy is None:
     pdb_hierarchy = model.get_hierarchy()
   nuclear = model.get_xray_structure() is not None and model.is_neutron()
-  def copy_with(hierarchy):
-    return mmtbx.model.manager(
-      model_input        = None,
-      pdb_hierarchy      = hierarchy,
-      crystal_symmetry   = model.crystal_symmetry(),
-      restraint_objects  = _restraint_objects_with_files(model),
-      stop_for_unknowns  = False,
-      log                = null_out())
-  copy_of_model = copy_with(pdb_hierarchy.deep_copy())
-  keep, left_out = _unbonded_h_without_restraints(copy_of_model, nuclear)
-  if left_out:
-    copy_of_model = copy_with(copy_of_model.get_hierarchy().select(
-      keep, copy_atoms=True))
+  copy_of_model = mmtbx.model.manager(
+    model_input        = None,
+    pdb_hierarchy      = pdb_hierarchy.deep_copy(),
+    crystal_symmetry   = model.crystal_symmetry(),
+    restraint_objects  = _restraint_objects_with_files(model),
+    stop_for_unknowns  = False,
+    log                = null_out())
   data_manager = DataManager(['model'])
   data_manager.add_model('model', copy_of_model)
   try:
@@ -703,7 +685,6 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     if getattr(e, "from_hydrogen_placement", False):
       raise hydrogen_placement_error(str(e)) from None
     raise
-  result.hydrogens_left_out = left_out
   return result
 
 class clashscore2(validation):
@@ -788,6 +769,24 @@ class clashscore2(validation):
       The dots of save_probe_output are probe2's own output: they include
       those inside such a residue, so Coot can show dots of contacts that
       are not in the list.
+      An H or D that has no bond to a heavy atom in the model as probe2
+      gets it (processed with probe2's parameters; the simple and the
+      symmetry bond proxies) is not scored, in any residue: probe2 stops on
+      an H without a neighbour. It is taken out of the model that goes to
+      probe2, so it is in no clash and is not counted as an atom, and out
+      of hydrogenated_model, processed_model and processed_master; the
+      model that was given keeps it. hydrogens_left_out has, per MODEL that
+      has such H, a list of dict(chain_id, resseq, icode, resname, altloc,
+      name), in the order of the model; the summary and the JSON
+      (hydrogens_left_out) name them. A residue of which no atom stays is
+      not in residues_without_restraints. A MODEL of which no atom would
+      stay stops the run (Sorry). When the H of the input were kept and the
+      last H or D of the input (of all its MODELs) is left out, the input
+      without them is scored as a model without H is: H are placed, once,
+      as for keep_hydrogens with a model that has none. Nothing is left out of a MODEL that
+      cannot be processed here, or in which the labels and segid of such
+      an H are also those of an H that has its bond: probe2 reports what
+      it finds.
     count_symmetry_clashes : bool
       Also count the clashes with symmetry mates, one per contact in the
       crystal: a clash is two atoms and the image of the second. They are
@@ -858,12 +857,13 @@ class clashscore2(validation):
       With count_symmetry_clashes: for a MODEL that has no restraints after
       it is processed, and with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
+      All atoms of a MODEL are H or D without a bonded heavy atom.
     """
+    arguments = dict(locals()) # for _scored_with_hydrogens_placed()
+    del arguments["self"]
     validation.__init__(self)
     self.residues_without_restraints = {}
-    # id of a MODEL : the H and D that clashscore2_of_model() left out of
-    # the copy it scored (dict(chain_id, resseq, icode, resname, altloc,
-    # name)); {} from any other caller
+    # id of a MODEL : the H and D without a bonded heavy atom, not scored
     self.hydrogens_left_out = {}
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
@@ -926,6 +926,11 @@ class clashscore2(validation):
     if count_symmetry_clashes:
       contact_cs = reduce_hydrogen.contact_symmetry(symmetry_for_copies)
     # Fix up bogus unit cell when it occurs by checking crystal symmetry.
+    cs = data_manager_model.crystal_symmetry()
+    if box is None and not (cs and cs.unit_cell() and cs.space_group()):
+      # on a copy: the box on the model of the caller is a P 1 crystal in
+      # the next call
+      data_manager_model = data_manager_model.deep_copy()
     data_manager_model.add_crystal_symmetry_if_necessary()
 
     # Before H are placed: placement can join residue groups that have the
@@ -990,17 +995,22 @@ class clashscore2(validation):
     master_key_to_index = None
     master_reusable = False   # no waters: reuse the master manager in place
     probe_unformatted = None  # of the MODEL that results are of
+    keep = None # the atoms of original_hierarchy that are scored; None: all
+    n_hd = None # the H and D of original_hierarchy, counted when needed
+    first_atom = 0 # of this MODEL in original_hierarchy
     for i_mod, model in enumerate(pdb_hierarchy.models()):
 
       # Construct a hierarchy for the current submodel
       r = iotbx.pdb.hierarchy.root()
       mdc = original_hierarchy.models()[i_mod].detached_copy()
       r.append_model(mdc)
+      n_atoms_of_model = r.atoms_size()
 
       occ_max = flex.max(r.atoms().extract_occ())
 
       work_model_manager = None
       model_is_processed = False
+      kept_as_master = False # this MODEL is self.processed_master
       if contact_cs is not None:
         # Clashes with symmetry mates: this MODEL at its own coordinates, in
         # the cell of the copies. A bond across symmetry depends on the
@@ -1022,6 +1032,7 @@ class clashscore2(validation):
         model_is_processed = True
         if keep_processed_model and self.processed_master is None:
           self.processed_master = work_model_manager
+          kept_as_master = True
           if n_models == 1:
             self.processed_model = work_model_manager
           if _hierarchy_contains_waters(work_model_manager.get_hierarchy()):
@@ -1053,6 +1064,7 @@ class clashscore2(validation):
             processed_master = master
             if keep_processed_model:
               self.processed_master = master
+              kept_as_master = True
               if n_models == 1:
                 self.processed_model = processed_master
             master_key_to_index = _atom_index_by_key(master.get_hierarchy())
@@ -1082,16 +1094,103 @@ class clashscore2(validation):
           processed_master, master_key_to_index, r)
         model_is_processed = work_model_manager is not None
 
-      if work_model_manager is None:
-        # Fall back to the unprocessed per-model manager; probe2 processes it.
-        work_model_manager = mmtbx.model.manager(
+      def of_this_model(hierarchy):
+        return mmtbx.model.manager(
           model_input       = None,
-          pdb_hierarchy     = r,
+          pdb_hierarchy     = hierarchy,
           stop_for_unknowns = False,
-          crystal_symmetry  = data_manager_model.crystal_symmetry(),
+          crystal_symmetry  = data_manager_model.crystal_symmetry()
+            if contact_cs is None else contact_cs,
           restraint_objects = ro,
           log               = model_log)
-        model_is_processed = False
+      def processed_here(manager):
+        """whether the manager has restraints, made here as probe2 would"""
+        try:
+          manager.process(make_restraints=True,
+            pdb_interpretation_params=probe2.getPdbInterpretationParams(
+              nuclear), plain_pairs_radius=probe2.PLAIN_PAIRS_RADIUS)
+        except Exception:
+          return False
+        return manager.get_restraints_manager() is not None
+
+      if work_model_manager is None:
+        # Fall back to a manager of this MODEL alone. With a master it is
+        # processed here, as probe2 would, so that its bonds are known;
+        # otherwise, or if that fails, probe2 processes it and reports.
+        if processed_master is not None:
+          work_model_manager = of_this_model(r.deep_copy())
+          model_is_processed = processed_here(work_model_manager)
+        if not model_is_processed:
+          work_model_manager = of_this_model(r)
+
+      # An H or D without a bonded heavy atom is not scored: probe2 stops
+      # on an H without a neighbour. The MODEL without it is processed
+      # again: a model that atoms are taken out of has no interpreted
+      # residues, which probe2 asks for.
+      positions = None # in this MODEL, of the H that are left out
+      if model_is_processed:
+        positions = _positions_of(_unbonded_hydrogens(work_model_manager),
+          work_model_manager.get_hierarchy().atoms(),
+          original_hierarchy.models()[i_mod].atoms())
+      if positions:
+        if len(positions) == n_atoms_of_model:
+          raise Sorry("All atoms of MODEL %s are H or D without a bonded "
+            "atom: nothing to score." % (model.id.strip() or "1"))
+        atoms_of_model = original_hierarchy.models()[i_mod].atoms()
+        if keep is None:
+          keep = flex.bool(original_hierarchy.atoms_size(), True)
+        records = []
+        for position in positions:
+          keep[first_atom + position] = False
+          atom = atoms_of_model[position]
+          ag = atom.parent()
+          rg = ag.parent()
+          records.append(dict(chain_id=rg.parent().id.strip(),
+            resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
+            resname=ag.resname.strip(), altloc=ag.altloc.strip(),
+            name=atom.name.strip()))
+        self.hydrogens_left_out[model.id] = records
+        if kept:
+          if n_hd is None:
+            n_hd = sum([atom.element_is_hydrogen()
+              for atom in original_hierarchy.atoms()])
+          if keep.count(False) == n_hd:
+            # the last H or D of the input: a model without H gets them
+            # placed
+            return self._scored_with_hydrogens_placed(arguments, keep, box)
+        r = iotbx.pdb.hierarchy.root()
+        r.append_model(original_hierarchy.models()[i_mod].detached_copy())
+        r = r.select(keep[first_atom:first_atom + n_atoms_of_model],
+          copy_atoms=True)
+        occ_max = flex.max(r.atoms().extract_occ())
+        work_model_manager = of_this_model(r)
+        if kept and model.id in no_restraints:
+          # The residues of the MODEL that is scored: two residue groups
+          # can have the same labels, so the labels do not tell which of
+          # them lost all its atoms. As before, the H of the input are
+          # kept here, so no placement has joined residue groups.
+          found = residues_without_restraints(work_model_manager,
+            ccd_message_out=null_out(), mon_lib_srv=mon_lib_srv)
+          if model.id in found:
+            no_restraints[model.id] = found[model.id]
+          else:
+            del no_restraints[model.id]
+        model_is_processed = processed_here(work_model_manager)
+        if not model_is_processed:
+          if contact_cs is not None:
+            raise Sorry("count_symmetry_clashes: the model has no "
+              "restraints after it is processed.")
+          work_model_manager = of_this_model(r)
+        if kept_as_master:
+          self.processed_master = self.processed_model = None
+          if model_is_processed:
+            self.processed_master = work_model_manager
+            if n_models == 1:
+              self.processed_model = work_model_manager
+            if _hierarchy_contains_waters(r):
+              # probe2 adds Phantom Hydrogens: the kept model stays pristine.
+              work_model_manager = work_model_manager.deep_copy()
+      first_atom += n_atoms_of_model
 
       if verbose:
         print("\nFinding clashes with mmtbx.probe2...\n", file=out)
@@ -1125,9 +1224,9 @@ class clashscore2(validation):
       self.clash_dict_b_cutoff[model.id] = self.probe_clashscore_manager.\
                                            clashscore_b_cutoff
       self.list_dict[model.id] = self.probe_clashscore_manager.bad_clashes
-      if self.probe_clashscore_manager.residues_without_restraints:
-        self.residues_without_restraints[model.id] = \
-          self.probe_clashscore_manager.residues_without_restraints
+      residues = self.probe_clashscore_manager.residues_without_restraints
+      if residues:
+        self.residues_without_restraints[model.id] = residues
       if (n_models == 1) or (self.clashscore is None):
         self.results = self.probe_clashscore_manager.bad_clashes
         probe_unformatted = self.probe_clashscore_manager.probe_unformatted
@@ -1137,6 +1236,10 @@ class clashscore2(validation):
                                    clashscore_b_cutoff
     # the manager that is kept is that of the last MODEL
     self.probe_clashscore_manager.probe_unformatted = probe_unformatted
+    if keep is not None:
+      # without the H that were not scored; the model that was given, which
+      # this can be, keeps them
+      self.hydrogenated_model = self.hydrogenated_model.select(keep)
     if box is not None:
       # what is reported as coordinates, in the frame of the caller
       _shifted_forth(self.hydrogenated_model, box)
@@ -1146,6 +1249,46 @@ class clashscore2(validation):
       if save_probe_output:
         manager = self.probe_clashscore_manager
         manager.probe_json = _shift_saved_dots(manager.probe_json, box[0])
+
+  def _scored_with_hydrogens_placed(self, arguments, keep, box):
+    """
+    The H and D of the input were kept, and the last of them is left out
+    (hydrogens_left_out): the input without them is scored as a model
+    without H is, so H are placed on it. One more pass of __init__(), with
+    its arguments as they were given, on the atoms that stay of the model
+    as it was given (of hydrogenated_model moved to that frame, for a model
+    in a box). That pass is clashscore2's, also for a subclass. No third
+    pass: H are placed in it and not kept, and only kept H lead here.
+
+    Parameters
+    ----------
+    arguments : dict
+      The arguments of __init__().
+    keep : flex.bool
+      The atoms of hydrogenated_model that stay: all but the H and D.
+    box : tuple or None
+      Of _shifted_back(), when hydrogenated_model is the copy at its place
+      in the crystal.
+    """
+    from iotbx.data_manager import DataManager
+    if box is None:
+      # the model as given: hydrogenated_model can have a working box
+      without = arguments["data_manager"].get_model().select(keep)
+    else:
+      without = self.hydrogenated_model.select(keep)
+      _shifted_forth(without, box)
+    left_out = self.hydrogens_left_out
+    data_manager = DataManager(['model'])
+    data_manager.add_model('model', without)
+    if arguments["verbose"]:
+      print("\nNo H/D atoms with a bonded heavy atom - forcing hydrogen "
+        "addition!\n", file=arguments["out"])
+    # not self.__init__(): that of a subclass has its own arguments
+    clashscore2.__init__(self, **dict(arguments, data_manager=data_manager,
+      keep_hydrogens=False))
+    for k, records in self.hydrogens_left_out.items():
+      left_out[k] = left_out.get(k, []) + records
+    self.hydrogens_left_out = left_out
 
   def __setstate__(self, state):
     # A result pickled before count_symmetry_clashes has none of its
@@ -1206,7 +1349,7 @@ class clashscore2(validation):
     if self.count_symmetry_clashes and not self.clash_dict_inside_model:
       print(prefix + "No unit cell: clashes with symmetry mates are not "
         "counted.", file=out)
-    self.show_residues_without_restraints(out=out, prefix=prefix)
+    self.show_left_out(out=out, prefix=prefix)
 
   def show_residues_without_restraints(self, out=sys.stdout, prefix=""):
     """
@@ -1216,11 +1359,7 @@ class clashscore2(validation):
     """
     for k in sorted(self.residues_without_restraints):
       residues = self.residues_without_restraints[k]
-      # a blank chain id is left out: FCO 499
-      names = [" ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
-        else [r["resname"]]) + [r["resseq"] + r["icode"]]) for r in residues]
-      if len(names) > 20:
-        names = names[:20] + ["and %d more" % (len(names) - 20)]
+      names = _at_most_20([_residue_name(r) for r in residues])
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "Residues without restraints: " +
         ", ".join(names), file=out)
@@ -1228,6 +1367,19 @@ class clashscore2(validation):
         % sum(r["num_clashes_left_out"] for r in residues), file=out)
       print(prefix + "  no H are added to them: their clashes with other "
         "residues are incomplete", file=out)
+
+  def show_left_out(self, out=sys.stdout, prefix=""):
+    """
+    show_residues_without_restraints(), and per MODEL that has them the H
+    and D that were not scored (hydrogens_left_out), in one line.
+    """
+    self.show_residues_without_restraints(out=out, prefix=prefix)
+    for k in self.hydrogens_left_out:
+      names = _at_most_20([_hydrogen_name(h)
+        for h in self.hydrogens_left_out[k]])
+      model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
+      print(prefix + model + "H or D not scored (no bonded heavy atom): " +
+        ", ".join(names), file=out)
 
   def print_clashlist_old(self, out=sys.stdout):
     if self.fast:
@@ -1294,6 +1446,9 @@ class clashscore2(validation):
         summary_results[k]["num_clashes_left_out"] = sum(
           r["num_clashes_left_out"] for r in residues)
         summary_results[k]["residues_without_restraints"] = residues
+      if k in self.hydrogens_left_out:
+        # only for a MODEL that has such H
+        summary_results[k]["hydrogens_left_out"] = self.hydrogens_left_out[k]
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 

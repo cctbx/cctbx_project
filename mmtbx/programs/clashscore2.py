@@ -84,7 +84,8 @@ Example:
 
   keep_hydrogens = False
     .type = bool
-    .help = '''Keep hydrogens in input file'''
+    .help = '''Keep hydrogens in input file. An H or D without a bonded \
+               heavy atom is not scored; the output names it.'''
 
   do_flips = False
     .type = bool
@@ -201,7 +202,7 @@ Example:
       print(round(self.results.get_clashscore(),2), file=self.logger)
       # stdout stays the number alone
       for out in _streams_but_stdout(self.logger):
-        self.results.show_residues_without_restraints(out=out)
+        self.results.show_left_out(out=out)
 
   def get_results(self):
     return self.results

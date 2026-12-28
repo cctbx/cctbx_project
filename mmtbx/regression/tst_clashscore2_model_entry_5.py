@@ -83,19 +83,31 @@ def test_probe_file_failure():
     assert result.clashes.probe_file == file_name
     assert len(result.clashes.results) == 1
 
-# SER HG without its OG: an H without a bonded atom in a residue that has
-# restraints, on which probe2 stops (in a residue without restraints such an
-# H is left out: tst_clashscore2_model_entry_7.py)
-serine_og = " OG  SER A   2      11.800  12.950   9.000  1.00 10.00           O"
+# SER with its HG, and UNL: the model has an H with its bond, so its H are
+# kept, none is placed and none is left out
+serine_og = ("ATOM     10  OG  SER A   2      11.800  12.950   9.000  1.00 "
+  "10.00           O\n")
 assert t.pdb_str.count(serine_og) == 1
-orphan_text = t.pdb_str.replace(serine_og,
-  " HG  SER A   2      12.340  13.113   9.623  1.00 10.00           H") + \
-  t.unl + "END\n"
+text_with_one_h = t.pdb_str.replace(serine_og, serine_og +
+  "ATOM     16  HG  SER A   2      12.340  13.113   9.623  1.00 10.00"
+  "           H\n") + t.unl + "END\n"
+
+class probe2_stops(object):
+  """every run of probe2 replaced by an error, for the time of the block"""
+  error = "probe2 stops here"
+  def __enter__(self):
+    self.saved = clashscore2.probe2.Program.run
+    def run(program, *args, **kwds):
+      raise Sorry(self.error)
+    clashscore2.probe2.Program.run = run
+    return self
+  def __exit__(self, *args):
+    clashscore2.probe2.Program.run = self.saved
 
 def test_probe2_error_is_not_no_score():
-  """a model on which probe2 stops: its error from the entry, from the
-  statistics and from MolProbity, and not 'no score'"""
-  model = t.model_from_str(orphan_text)
+  """probe2 stops: its error from the entry, from the statistics and from
+  MolProbity, and not 'no score'"""
+  model = t.model_from_str(text_with_one_h)
   with tempfile.TemporaryDirectory() as tmp:
     file_name = planted(tmp)
     calls = (
@@ -104,12 +116,11 @@ def test_probe2_error_is_not_no_score():
         condensed_probe=False).clash(),
       lambda: molprobity(model, file_name, keep_hydrogens=True))
     for i, call in enumerate(calls):
-      with t.flag_off() as spy:
+      with t.flag_off() as spy, probe2_stops():
         try:
           call()
         except Sorry as e:
-          assert "Found Hydrogen with no" in str(e), (i, str(e))
-          assert "SER" in str(e) and "HG" in str(e), (i, str(e))
+          assert str(e) == probe2_stops.error, (i, str(e))
         else:
           raise AssertionError("call %d: the error of probe2 is lost" % i)
       assert spy.calls == [], (i, spy.calls)

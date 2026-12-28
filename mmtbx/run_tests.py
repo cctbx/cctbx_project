@@ -557,6 +557,19 @@ general_tests = [
   "$D/regression/tst_clashscore2_model_entry_10.py",
   "$D/regression/tst_clashscore2_model_entry_11.py",
   "$D/regression/tst_clashscore2_model_entry_12.py",
+  "$D/regression/tst_clashscore2_unbonded_h.py",
+  "$D/regression/tst_clashscore2_unbonded_h_command.py",
+  "$D/regression/tst_clashscore2_unbonded_h_no_cell.py",
+  "$D/regression/tst_clashscore2_unbonded_h_no_cell_2.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement_2.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement_3.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement_4.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement_5.py",
+  "$D/regression/tst_clashscore2_unbonded_h_placement_6.py",
+  "$D/regression/tst_clashscore2_unbonded_h_program.py",
+  "$D/regression/tst_clashscore2_unbonded_h_same_labels.py",
+  "$D/regression/tst_clashscore2_unbonded_h_segid.py",
   ]
 
 molprobity_tests = [
