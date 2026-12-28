@@ -10,16 +10,21 @@ altloc and those of one altloc only. Residue by residue (residues()),
 conformer X holds:
 
 1. The atoms without an altloc (an altloc that is a space counts as none)
-   and those of altloc X; in a residue under two names (residues(); a
-   microheterogeneity site is one), X leaves out an atom without an altloc
-   under one residue name where it holds an atom of the same atom name under
-   the other residue name, or a non-H atom under the other residue name
-   closer than SAME_PLACE_DISTANCE to it, and an H or D without an altloc
-   bonded only to atoms it so leaves out (2BWX residue 249: the N, CA, C and
-   O of CYS have no altloc, those of CSO are in C; conformer C takes those
-   of CSO, and not an H of the N of CYS without an altloc; where a MET has
-   no altloc and an MSE in B is at its place, B holds the SE and not the
-   SD).
+   and those of altloc X. In a residue under two names (residues(); a
+   microheterogeneity site is one), X leaves out, in turn:
+   (a) an atom without an altloc where X holds, under the other residue
+       name, an atom of its atom name or, for a non-H atom, a non-H atom
+       closer than SAME_PLACE_DISTANCE to it;
+   (b) a non-H atom without an altloc that is bonded to non-H atoms, all of
+       them left out by (a);
+   (c) an H or D without an altloc that is bonded only to atoms X leaves
+       out.
+   2BWX residue 249: the N, CA, C and O of CYS have no altloc, those of CSO
+   are in C; conformer C takes those of CSO, and not an H of the N of CYS
+   without an altloc. A MET without an altloc with an MSE in B at its
+   place: B holds the SE, not the SD. A CSO without an altloc with a CYS in
+   C at its place: C holds neither the OD of CSO, bonded to its SG, nor the
+   HD on that OD.
 2. A residue with heavy atoms in other altlocs but none in X joins X with
    the atoms of the first of its altlocs, in alphabetical order, that may
    join, when
@@ -172,10 +177,17 @@ Known limits:
   have no altloc and are at 0.60, with its CB in B at 0.30 and in C at
   0.40, is not in A at all where it joins A by no case of rule 2, a gap in
   its chain.
-- In a residue under two names, an atom without an altloc that the other
-  name has neither by name nor at its place stays in the conformer of that
-  name: a CSO without an altloc, with its OD, and a CYS in C at its place
-  give conformer C the CYS and that OD.
+- In a residue under two names, an atom without an altloc under the name a
+  conformer does not take, with no namesake and no atom at its place in that
+  conformer, stays unless it is bonded to non-H atoms and all of them leave:
+  an MSE in B listed without SE and CE, at the place of a MET without an
+  altloc, holds the SD and CE of MET, and a SER in C at the place of a SEP
+  without an altloc holds the P, O1P, O2P and O3P of the SEP; a CSO in C
+  listed without its SG, at the place of a CYS without an altloc, has no SG
+  in C, and an MSE in B listed without an OXT, at the place of a C-terminal
+  MET without an altloc, has no OXT in B. Filling in an atom that a name
+  lacks is the task of altloc completion, which does not do so from the
+  atoms under another name.
 - Rule 4 cannot tell an H left out of a conformer from another
   protonation state and treats it as left out, which H/D exchange labels
   need (the usual H-only altlocs: an H in one altloc and a D in another,
@@ -207,8 +219,8 @@ FULL_OCCUPANCY = 0.99
 # non-H atoms of two altlocs closer than this are alternatives of one place
 # (no bond between non-H atoms is as short): a residue does not join a
 # conformer on an atom of the conformer's altloc (rule 2), and in a residue
-# under two names an atom without an altloc leaves a conformer that holds
-# one of the other name there (rule 1)
+# under two names a non-H atom without an altloc leaves a conformer that
+# holds one of the other name there (rule 1)
 SAME_PLACE_DISTANCE = 1.0
 
 def _full(total):
@@ -801,9 +813,11 @@ def _two_name_residues(grouped, m):
 def _leave_out_other_names(selection, two_name, m):
   """Rule 1 in a residue under two names: an atom without an altloc leaves
   the conformer where it holds an atom of the same name under the other
-  name, or a non-H atom under the other name closer than
-  SAME_PLACE_DISTANCE to it, and so does an H or D without an altloc bonded
-  only to atoms that leave; two_name as _two_name_residues gives it."""
+  name, or, where it is a non-H atom, a non-H atom under the other name
+  closer than SAME_PLACE_DISTANCE to it; so does a non-H atom without an
+  altloc bonded to non-H atoms that are all atoms of the residue without
+  an altloc that leave, and an H or D without an altloc bonded only to
+  atoms that leave; two_name as _two_name_residues gives it."""
   from scitbx.array_family import flex
   for residue in two_name:
     held = set()
@@ -824,6 +838,18 @@ def _leave_out_other_names(selection, two_name, m):
           others.append(j)
       if _on_site(m.sites.select(flex.size_t([i])), m.sites.select(others),
                   SAME_PLACE_DISTANCE):
+        selection[i] = False
+    # a non-H atom leaves with the non-H atoms it is bonded to, where these
+    # are all atoms of the residue without an altloc that have left
+    gone = set()
+    for i, resname, name in residue.blank:
+      if not selection[i]:
+        gone.add(i)
+    for i, resname, name in residue.blank:
+      if m.is_h[i]:
+        continue
+      heavy = [j for j in m.bonded.get(i, ()) if not m.is_h[j]]
+      if len(heavy) > 0 and all(j in gone for j in heavy):
         selection[i] = False
     for i, resname, name in residue.blank:
       partners = m.bonded.get(i, ())

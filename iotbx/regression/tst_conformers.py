@@ -1067,10 +1067,13 @@ def test_cys_and_cso_of_one_number():
   on CSO, C holds no H of CYS, and A holds both. With all of CYS without an
   altloc, between GLY 248 and GLY 250, at a lower and at a higher occupancy
   than CSO, with and without the bonds to its neighbours, A and B hold CYS
-  only and C holds CSO and the SG of CYS, which CSO lacks; an H in A and a D
-  in B on the N of CYS are in A and B. Where CSO has its SG and OD and an
-  acetate in A is bonded to the SG of CYS, C holds neither that SG nor the
-  acetate, and B holds the acetate."""
+  only and C holds CSO as listed, without the SG of CYS, which CSO lacks; an
+  H in A and a D in B on the N of CYS are in A and B. Where CSO has its SG
+  and OD and an acetate in A is bonded to the SG of CYS, C holds neither
+  that SG nor the acetate, and B holds the acetate. In the reverse layout, a
+  CSO without an altloc, with its OD and HD, and a CYS in C at its place, C
+  holds CYS alone and A all of CSO: the OD leaves with the SG it is bonded
+  to, and the HD with the OD."""
   backbone = [" N", " CA", " C", " O"]
   lines = [atom(k + 1, name, " ", "CYS", 249, 1.4 * k, 0.7)
            for k, name in enumerate(backbone)]
@@ -1117,9 +1120,9 @@ def test_cys_and_cso_of_one_number():
   assert [n for n in got["A"] if n[1] in ("H", "D")] == [(249, "D", "A"),
     (249, "H", "")], got["A"]
   # with all of CYS without an altloc, between GLY 248 and GLY 250: still
-  # one residue; A and B hold CYS only, C CSO and the SG of CYS, at a lower
-  # and at a higher occupancy of CYS than of CSO, also where no bond joins
-  # the residue to its neighbours
+  # one residue; A and B hold CYS only, C CSO as listed, without the SG of
+  # CYS, at a lower and at a higher occupancy of CYS than of CSO, also
+  # where no bond joins the residue to its neighbours
   cys = [(249, name.strip(), "") for name in sorted(backbone + [" CB",
                                                               " SG"])]
   for q_cys, q_cso in ((0.4, 0.6), (0.7, 0.3)):
@@ -1151,8 +1154,8 @@ def test_cys_and_cso_of_one_number():
         assert [n for n in got[altloc] if n[0] == 249] == sorted(cys), \
           (q_cys, altloc, got[altloc])
       assert [n for n in got["C"] if n[0] == 249] == [(249, "C", "C"),
-        (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
-        (249, "SG", "")], got["C"]
+        (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C")], \
+        got["C"]
     # an H in A and a D in B on the N of CYS are in A and B with that N
     h = hierarchy(lines[:7] + [
       atom(16, " H", "A", "CYS", 249, -1.0, 0.5),
@@ -1178,6 +1181,32 @@ def test_cys_and_cso_of_one_number():
     (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
     (249, "OD", "C"), (249, "SG", "C")], got["C"]
   assert (260, "C1", "A") in got["B"], got["B"]
+  # the reverse: CSO without an altloc, with its OD and HD, and CYS in C at
+  # its place: C holds CYS alone, A all of CSO
+  heavy = [(" N", 0.0), (" CA", 1.4), (" C", 2.8), (" O", 4.2), (" CB", 5.6),
+           (" SG", 7.4)]
+  lines = [atom(k + 1, name, " ", "CSO", 249, x, 0.4, record="HETATM")
+           for k, (name, x) in enumerate(heavy)]
+  lines += [atom(7, " OD", " ", "CSO", 249, 9.0, 0.4, record="HETATM"),
+            atom(8, " HD", " ", "CSO", 249, 9.9, 0.4, record="HETATM")]
+  lines += [atom(k + 9, name, "C", "CYS", 249, x, 0.6)
+            for k, (name, x) in enumerate(heavy)]
+  lines.append(atom(15, " CA", "A", "SER", 300, 30.0, 0.5))
+  h = hierarchy(lines)
+  pairs = [((249, "SG", ""), (249, "OD", "")),
+           ((249, "OD", ""), (249, "HD", ""))]
+  for altloc in ("", "C"):
+    pairs += [((249, "N", altloc), (249, "CA", altloc)),
+              ((249, "CA", altloc), (249, "C", altloc)),
+              ((249, "C", altloc), (249, "O", altloc)),
+              ((249, "CA", altloc), (249, "CB", altloc)),
+              ((249, "CB", altloc), (249, "SG", altloc))]
+  got = selections(h, bond_table(h, pairs))
+  names = sorted(name.strip() for name, x in heavy)
+  assert [n for n in got["C"] if n[0] == 249] == [
+    (249, name, "C") for name in names], got["C"]
+  assert [n for n in got["A"] if n[0] == 249] == [
+    (249, name, "") for name in sorted(names + ["OD", "HD"])], got["A"]
 
 def test_two_names_at_one_place():
   """PRO in A and SER in B of one residue on an N without an altloc, their
@@ -1185,9 +1214,11 @@ def test_two_names_at_one_place():
   its CG in B, and ILE 25 in A with its CB 1.5 A from that of LEU: conformer
   C, which ILE joins, holds the CB of ILE only. MET without an altloc and
   MSE in B at its place, SE 0.15 A from SD: B holds MSE with its SE and not
-  the SD of MET, A holds MET. Only non-H atoms are at one place: B keeps an
-  HA without an altloc 0.9 A from the CA of SER, and the N without an altloc
-  0.9 A from an H of SER."""
+  the SD of MET, A holds MET; likewise with MSE without an altloc and MET in
+  B; with MSE in B listed without CE, B holds neither the SD of MET, 0.15 A
+  from its SE, nor the CE of MET. Only non-H atoms are at one place: B keeps
+  an HA without an altloc 0.9 A from the CA of SER, and the N without an
+  altloc 0.9 A from an H of SER; without bonds B keeps that N."""
   lines = [atom(1, " N", " ", "PRO", 22, 0.0),
            atom(2, " CA", "A", "PRO", 22, 1.4, 0.5),
            atom(3, " CA", "B", "SER", 22, 1.5, 0.5),
@@ -1217,6 +1248,9 @@ def test_two_names_at_one_place():
     ((22, "N", ""), (22, "H", "B"))]))
   assert got["B"] == [(22, "C", "B"), (22, "CA", "B"), (22, "CB", "B"),
     (22, "H", "B"), (22, "HA", ""), (22, "N", "")], got["B"]
+  # an atom without an altloc and without bonds stays
+  got = selections(hierarchy(lines), {})["B"]
+  assert (22, "N", "") in got, got
   h = hierarchy([atom(1, " N", " ", "LEU", 25, 0.0),
                  atom(2, " CA", " ", "LEU", 25, 1.5),
                  atom(3, " C", " ", "LEU", 25, 3.0),
@@ -1231,31 +1265,56 @@ def test_two_names_at_one_place():
     ((25, "CA", ""), (25, "CB", "A")), ((25, "CB", "A"), (25, "CG1", "A"))]))
   assert got["C"] == [(25, "C", ""), (25, "CA", ""), (25, "CB", "A"),
     (25, "CG1", "A"), (25, "N", ""), (99, "O", "C")], got["C"]
-  # MET 2 without an altloc and MSE 2 in B at its place, SE 0.15 A from SD
+  # MET 2 without an altloc and MSE 2 in B at its place, SE 0.15 A from SD,
+  # and MSE without an altloc and MET in B
   names = [(" N", 0.0), (" CA", 1.5), (" C", 3.0), (" CB", -1.5),
            (" CG", -3.0), (" CE", -6.0)]
+  common = ["C", "CA", "CB", "CE", "CG", "N"]
+  met = ("MET", " SD", "S")
+  mse = ("MSE", "SE", "SE")
+  for first, second in ((met, mse), (mse, met)):
+    lines = [atom(k + 1, name, " ", first[0], 2, x, 0.6)
+             for k, (name, x) in enumerate(names)]
+    lines.append(atom(7, first[1], " ", first[0], 2, -4.5, 0.6, first[2]))
+    lines += [atom(k + 8, name, "B", second[0], 2, x + 0.1, 0.4)
+              for k, (name, x) in enumerate(names)]
+    lines += [atom(14, second[1], "B", second[0], 2, -4.65, 0.4, second[2]),
+              atom(15, " O", "A", "HOH", 9, 40.0, 0.5, record="HETATM")]
+    h = hierarchy(lines)
+    pairs = []
+    for altloc, chalcogen in (("", first[1].strip()),
+                              ("B", second[1].strip())):
+      pairs += [((2, "N", altloc), (2, "CA", altloc)),
+                ((2, "CA", altloc), (2, "C", altloc)),
+                ((2, "CA", altloc), (2, "CB", altloc)),
+                ((2, "CB", altloc), (2, "CG", altloc)),
+                ((2, "CG", altloc), (2, chalcogen, altloc)),
+                ((2, chalcogen, altloc), (2, "CE", altloc))]
+    got = selections(h, bond_table(h, pairs))
+    assert [n for n in got["A"] if n[0] == 2] == sorted(
+      [(2, name, "") for name in common + [first[1].strip()]]), got["A"]
+    assert [n for n in got["B"] if n[0] == 2] == sorted(
+      [(2, name, "B") for name in common + [second[1].strip()]]), got["B"]
+  # MSE in B listed without CE: the SD of MET leaves B by the place of SE
+  # alone, and the CE of MET with the SD
   lines = [atom(k + 1, name, " ", "MET", 2, x, 0.6)
            for k, (name, x) in enumerate(names)]
-  lines.append(atom(7, " SD", " ", "MET", 2, -4.5, 0.6))
-  lines += [atom(k + 8, name, "B", "MSE", 2, x + 0.1, 0.4, record="HETATM")
-            for k, (name, x) in enumerate(names)]
-  lines += [atom(14, "SE", "B", "MSE", 2, -4.65, 0.4, "SE", "HETATM"),
-            atom(15, " O", "A", "HOH", 9, 40.0, 0.5, record="HETATM")]
+  lines.append(atom(7, " SD", " ", "MET", 2, -4.5, 0.6, "S"))
+  lines += [atom(k + 8, name, "B", "MSE", 2, x + 0.1, 0.4)
+            for k, (name, x) in enumerate(names[:5])]
+  lines += [atom(13, "SE", "B", "MSE", 2, -4.65, 0.4, "SE"),
+            atom(14, " O", "A", "HOH", 9, 40.0, 0.5, record="HETATM")]
   h = hierarchy(lines)
-  pairs = []
-  for altloc, chalcogen in (("", "SD"), ("B", "SE")):
+  pairs = [((2, "CG", ""), (2, "SD", "")), ((2, "SD", ""), (2, "CE", "")),
+           ((2, "CG", "B"), (2, "SE", "B"))]
+  for altloc in ("", "B"):
     pairs += [((2, "N", altloc), (2, "CA", altloc)),
               ((2, "CA", altloc), (2, "C", altloc)),
               ((2, "CA", altloc), (2, "CB", altloc)),
-              ((2, "CB", altloc), (2, "CG", altloc)),
-              ((2, "CG", altloc), (2, chalcogen, altloc)),
-              ((2, chalcogen, altloc), (2, "CE", altloc))]
+              ((2, "CB", altloc), (2, "CG", altloc))]
   got = selections(h, bond_table(h, pairs))
-  common = ["C", "CA", "CB", "CE", "CG", "N"]
-  assert [n for n in got["A"] if n[0] == 2] == sorted(
-    [(2, name, "") for name in common + ["SD"]]), got["A"]
-  assert [n for n in got["B"] if n[0] == 2] == sorted(
-    [(2, name, "B") for name in common + ["SE"]]), got["B"]
+  assert [n for n in got["B"] if n[0] == 2] == [
+    (2, name, "B") for name in ["C", "CA", "CB", "CG", "N", "SE"]], got["B"]
 
 def test_two_names_in_any_layout():
   """A residue under two names, whatever the names and the layout, neither
