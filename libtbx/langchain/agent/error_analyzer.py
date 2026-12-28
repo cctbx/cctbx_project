@@ -427,9 +427,6 @@ class ErrorAnalyzer:
                     # (the step's own text has no list, or the log is
                     # no step log)
                     printed = None
-                    if own and not self._list_starts_as(
-                            own_text, error_def, own):
-                        own = None
                 elif own and printed and not self._log_list_continues(
                         own_text, own, printed):
                     # what the program printed can be an older list:
