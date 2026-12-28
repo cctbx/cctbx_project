@@ -1398,7 +1398,7 @@ class ligand_result(object):
       model         = self.model,
       residue_group = ag_ligand.parent(),
       altloc        = ag_ligand.altloc.strip(),
-      limit_iterations = getattr(self.params, 'limit_bond_order_search', False))
+      limit_iterations = self.params.limit_bond_order_search)
     self.ligand_rigid_components_isels = rc.components
     self._frag_mol, self._rdkit_frags = rc.mol, rc.frags
     self.fragments_approximate = rc.approximate
@@ -1920,7 +1920,7 @@ class ligand_result(object):
       return self._interactions
     self._interactions = interaction_profile(self.model, self.ligand_isel,
       self.sel_str, self.params.ligand_interactions,
-      limit_iterations=getattr(self.params, 'limit_bond_order_search', False))
+      limit_iterations=self.params.limit_bond_order_search)
     return self._interactions
 
   # ----------------------------------------------------------------------------
