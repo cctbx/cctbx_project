@@ -554,7 +554,7 @@ def _hydrogen_name(h):
   return _residue_name(h) + " " + h["name"] + (
     " altloc " + h["altloc"] if h["altloc"] else "")
 
-def bonded_atoms(model, hd=None):
+def bonded_atoms(model, hd):
   """
   The bonds of a model with restraints, per atom, from the simple and the
   symmetry bond proxies of the geometry at its coordinates.
@@ -563,9 +563,8 @@ def bonded_atoms(model, hd=None):
   ----------
   model : mmtbx.model.manager
     With a restraints manager.
-  hd : flex.bool, optional
-    The atoms that count as H or D. None: by the element of the atoms, as
-    probe2 takes them.
+  hd : flex.bool
+    The atoms that count as H or D.
 
   Returns
   -------
@@ -575,9 +574,6 @@ def bonded_atoms(model, hd=None):
   from scitbx.array_family import flex
   simple, asu = model.get_restraints_manager().geometry.get_all_bond_proxies(
     sites_cart=model.get_sites_cart())
-  if hd is None:
-    hd = flex.bool([atom.element_is_hydrogen()
-      for atom in model.get_hierarchy().atoms()])
   bonded = flex.bool(hd.size(), False)
   to_heavy = flex.bool(hd.size(), False)
   pairs = [proxy.i_seqs for proxy in simple]
@@ -607,6 +603,102 @@ def _unbonded_hydrogens(model):
   if unbonded.count(True) == 0: return None
   return unbonded
 
+def _atom_record(atom):
+  ag = atom.parent()
+  rg = ag.parent()
+  return dict(chain_id=rg.parent().id.strip(),
+    resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
+    resname=ag.resname.strip(), altloc=ag.altloc.strip(),
+    name=atom.name.strip())
+
+def _unresolved(model, elements=None):
+  """
+  The atoms that the interpretation of the model could not give an element:
+  no element in the hierarchy and the scattering type "?" in the X-ray
+  structure that the model has. An element X, a blank element that cannot
+  be guessed and a symbol that is no element all end there, and are not
+  told apart any more. A model without an X-ray structure has none: the
+  structure is not built for the question (it cannot be with an X), and
+  one that is built from the hierarchy has a guess from the atom name or
+  stops, never "?".
+
+  Parameters
+  ----------
+  elements : flex.std_string, optional
+    The elements of the atoms of the model, when the caller has them.
+
+  Returns
+  -------
+  flex.bool or None
+    None when there is none.
+  """
+  from scitbx.array_family import flex
+  if elements is None:
+    elements = model.get_hierarchy().atoms().extract_element()
+    if not [e for e in set(elements) if not e.strip()]: return None
+  if model.scattering_dictionary() is None: return None
+  types = model.get_xray_structure().scatterers().extract_scattering_types()
+  if types.size() != elements.size(): return None
+  unresolved = flex.bool([not e.strip() and t == "?"
+    for e, t in zip(elements, types)])
+  if unresolved.count(True) == 0: return None
+  return unresolved
+
+def _of_unknown_element(hierarchy, model):
+  """
+  The atoms that are not scored, because the interpretation that probe2
+  needs stops on them: those of element X (an UNX atom of the PDB) and,
+  the atoms the interpretation of the model could not resolve
+  (_unresolved()). The hierarchy is that of the model, or a copy with the
+  same atoms in the same order. Every other atom without element is left
+  to the usual guess from its name. The elements are read once.
+
+  Returns
+  -------
+  flex.bool or None
+    None when there is none.
+  """
+  from scitbx.array_family import flex
+  elements = hierarchy.atoms().extract_element()
+  distinct = set(elements)
+  explicit = [e for e in distinct if e.strip().upper() == "X"]
+  blank = [e for e in distinct if not e.strip()]
+  if not explicit and not blank: return None
+  unknown = None
+  if explicit: unknown = flex.bool([e in explicit for e in elements])
+  if blank:
+    unresolved = _unresolved(model, elements=elements)
+    if unresolved is not None:
+      unknown = unresolved if unknown is None else unknown | unresolved
+  return unknown
+
+def _unresolved_in(hierarchy, model):
+  """
+  The atoms of a hierarchy given beside an interpreted model that are the
+  unresolved atoms of the model (_unresolved()): same MODEL and labels,
+  with altloc and segid, once in the model and once in the hierarchy, and
+  no element in the hierarchy. A blank element in the hierarchy alone is
+  no sign. A model with no unresolved atom pays the look at its elements.
+
+  Returns
+  -------
+  list of int
+    Positions in hierarchy.atoms().
+  """
+  unresolved = _unresolved(model)
+  if unresolved is None: return []
+  def keys(root):
+    return [(m.id, _atom_key_with_segid(atom))
+      for m in root.models() for atom in m.atoms()]
+  of_model = keys(model.get_hierarchy())
+  given = keys(hierarchy)
+  wanted = set([of_model[i] for i in unresolved.iselection()])
+  n_model = collections.Counter([k for k in of_model if k in wanted])
+  n_given = collections.Counter([k for k in given if k in wanted])
+  elements = hierarchy.atoms().extract_element()
+  return [i for i, k in enumerate(given) if k in wanted
+    and n_model[k] == 1 and n_given[k] == 1 and not elements[i].strip()]
+
 def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     condensed_probe=False, probe_unformatted=False):
   """Clashscore of a model, with reduce2 and probe2: clashscore2 for a
@@ -624,7 +716,17 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   it is listed in residues_without_restraints of the result. An H or D
   without a bonded heavy atom is not scored and is listed in
   hydrogens_left_out of the result, as for every caller of clashscore2;
-  when it was the last one, H are placed.
+  when it was the last one, H are placed. An atom of unknown element is
+  not scored either, and is listed in unknown_element_left_out. In a model
+  as read that is an atom of element X; a blank element is guessed from the
+  atom name and a symbol that is no element stops the run, as before. In an
+  interpreted model it is every atom that the interpretation left without
+  element (scattering type "?"): there an X, a blank that cannot be guessed
+  and a symbol that is no element cannot be told apart. Rebuilding the
+  X-ray structure from the hierarchy (reset_after_changing_hierarchy())
+  can replace the unknown scattering type by a guess from the atom name;
+  the element as read is then gone: UNX UNK stops the run, and an atom
+  such as C1 is scored as carbon.
   Clashes with symmetry mates are not counted, and placement does not see
   the mates.
 
@@ -633,7 +735,10 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   model : mmtbx.model.manager
   pdb_hierarchy : iotbx.pdb.hierarchy.root, optional
     The atoms to score in place of those of the model (the model with the H
-    that its statistics leave out).
+    that its statistics leave out). An unresolved atom of the model is
+    taken over to it by MODEL and labels with altloc and segid, when the
+    match is not ambiguous; a blank element in this hierarchy alone is
+    guessed from the atom name.
   fast, condensed_probe : bool
     As in clashscore2. fast gives the score without the list.
   probe_unformatted : bool
@@ -653,15 +758,26 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
     A Sorry: reduce2 cannot place the H.
   Sorry
     A restraint file cannot be read; an error of probe2; all atoms of a
-    MODEL are H or D that would be left out.
+    MODEL are H or D, or atoms of unknown element, that would be left out.
   """
   from iotbx.data_manager import DataManager
+  # The X-ray structure is not built for the question: it cannot be with
+  # an atom of element X.
+  nuclear = model.scattering_dictionary() is not None and model.is_neutron()
+  # The copy is a model as read: an unresolved atom of the model gets X.
   if pdb_hierarchy is None:
-    pdb_hierarchy = model.get_hierarchy()
-  nuclear = model.get_xray_structure() is not None and model.is_neutron()
+    copy_of_hierarchy = model.get_hierarchy().deep_copy()
+    unresolved = _unresolved(model)
+    if unresolved is None: unresolved = []
+    else: unresolved = unresolved.iselection()
+  else:
+    copy_of_hierarchy = pdb_hierarchy.deep_copy()
+    unresolved = _unresolved_in(copy_of_hierarchy, model)
+  atoms = copy_of_hierarchy.atoms()
+  for i in unresolved: atoms[i].element = " X"
   copy_of_model = mmtbx.model.manager(
     model_input        = None,
-    pdb_hierarchy      = pdb_hierarchy.deep_copy(),
+    pdb_hierarchy      = copy_of_hierarchy,
     crystal_symmetry   = model.crystal_symmetry(),
     restraint_objects  = _restraint_objects_with_files(model),
     stop_for_unknowns  = False,
@@ -707,6 +823,7 @@ class clashscore2(validation):
     "clash_dict_b_cutoff_inside_model",
     "residues_without_restraints",
     "hydrogens_left_out",
+    "unknown_element_left_out",
   ]
   program_description = "Analyze clashscore for protein model"
   gui_list_headers = ["Atom 1", "Atom 2", "Overlap"]
@@ -787,6 +904,26 @@ class clashscore2(validation):
       cannot be processed here, or in which the labels and segid of such
       an H are also those of an H that has its bond: probe2 reports what
       it finds.
+      An atom of unknown element is not scored: the interpretation that
+      probe2 needs stops on an element it does not know. It is taken out
+      before H are placed, so placement does not see it, and it is in none
+      of the models that are kept; the model that was given keeps it.
+      In a model as read that is an atom of element X (an UNX atom of the
+      PDB); a blank element is guessed from the atom name and a symbol
+      that is no element stops the run, as before. In an interpreted
+      model it is every atom that the interpretation left without element
+      (scattering type "?", with restraints or without, also in a
+      selection): there an X, a blank that cannot be guessed and a symbol
+      that is no element cannot be told apart. Rebuilding the X-ray
+      structure from the hierarchy (reset_after_changing_hierarchy()) can
+      replace the unknown scattering type by a guess from the atom name;
+      the element as read is then gone: UNX UNK stops the run, and an
+      atom such as C1 is scored as carbon.
+      unknown_element_left_out has, per MODEL that has such atoms, a list
+      of dict as in hydrogens_left_out; the summary and the JSON
+      (unknown_element_left_out) name them. An H that had its only heavy
+      neighbour in such an atom is left out as above. A MODEL that is only
+      such atoms stops the run (Sorry).
     count_symmetry_clashes : bool
       Also count the clashes with symmetry mates, one per contact in the
       crystal: a clash is two atoms and the image of the second. They are
@@ -857,7 +994,8 @@ class clashscore2(validation):
       With count_symmetry_clashes: for a MODEL that has no restraints after
       it is processed, and with fast, condensed_probe or
       probe_clashscore_manager.use_contact_records = False.
-      All atoms of a MODEL are H or D without a bonded heavy atom.
+      All atoms of a MODEL are H or D without a bonded heavy atom, or
+      are of unknown element.
     """
     arguments = dict(locals()) # for _scored_with_hydrogens_placed()
     del arguments["self"]
@@ -865,6 +1003,8 @@ class clashscore2(validation):
     self.residues_without_restraints = {}
     # id of a MODEL : the H and D without a bonded heavy atom, not scored
     self.hydrogens_left_out = {}
+    # id of a MODEL : the atoms of unknown element (X), not scored
+    self.unknown_element_left_out = {}
     self.b_factor_cutoff = b_factor_cutoff
     self.fast = fast
     self.condensed_probe = condensed_probe
@@ -917,6 +1057,24 @@ class clashscore2(validation):
       # model is counted at its place in the crystal, on a copy.
       data_manager_model, box = _shifted_back(data_manager_model,
         for_mates=True)
+    # An atom of unknown element is not scored: out of the copy before H
+    # are placed.
+    scored = None # the atoms of the model as given that are scored; None: all
+    unknown = _of_unknown_element(data_manager_model.get_hierarchy(),
+      model=data_manager.get_model())
+    if unknown is not None:
+      first = 0
+      for model in data_manager_model.get_hierarchy().models():
+        atoms = model.atoms()
+        records = [_atom_record(atom) for i, atom in enumerate(atoms)
+          if unknown[first + i]]
+        first += atoms.size()
+        if len(records) == atoms.size():
+          raise Sorry("All atoms of MODEL %s are of unknown element: "
+            "nothing to score." % (model.id.strip() or "1"))
+        if records: self.unknown_element_left_out[model.id] = records
+      scored = ~unknown
+      data_manager_model = data_manager_model.select(scored)
     if include_symmetric_copies or count_symmetry_clashes:
       from mmtbx.hydrogens import reduce_hydrogen
       symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(
@@ -1142,13 +1300,7 @@ class clashscore2(validation):
         records = []
         for position in positions:
           keep[first_atom + position] = False
-          atom = atoms_of_model[position]
-          ag = atom.parent()
-          rg = ag.parent()
-          records.append(dict(chain_id=rg.parent().id.strip(),
-            resseq=str(rg.resseq_as_int()), icode=rg.icode.strip(),
-            resname=ag.resname.strip(), altloc=ag.altloc.strip(),
-            name=atom.name.strip()))
+          records.append(_atom_record(atoms_of_model[position]))
         self.hydrogens_left_out[model.id] = records
         if kept:
           if n_hd is None:
@@ -1157,7 +1309,8 @@ class clashscore2(validation):
           if keep.count(False) == n_hd:
             # the last H or D of the input: a model without H gets them
             # placed
-            return self._scored_with_hydrogens_placed(arguments, keep, box)
+            return self._scored_with_hydrogens_placed(arguments, keep, box,
+              scored)
         r = iotbx.pdb.hierarchy.root()
         r.append_model(original_hierarchy.models()[i_mod].detached_copy())
         r = r.select(keep[first_atom:first_atom + n_atoms_of_model],
@@ -1250,7 +1403,7 @@ class clashscore2(validation):
         manager = self.probe_clashscore_manager
         manager.probe_json = _shift_saved_dots(manager.probe_json, box[0])
 
-  def _scored_with_hydrogens_placed(self, arguments, keep, box):
+  def _scored_with_hydrogens_placed(self, arguments, keep, box, scored):
     """
     The H and D of the input were kept, and the last of them is left out
     (hydrogens_left_out): the input without them is scored as a model
@@ -1269,15 +1422,21 @@ class clashscore2(validation):
     box : tuple or None
       Of _shifted_back(), when hydrogenated_model is the copy at its place
       in the crystal.
+    scored : flex.bool or None
+      The atoms of the model as given that are in hydrogenated_model: all
+      but those of unknown element. None: all.
     """
     from iotbx.data_manager import DataManager
     if box is None:
       # the model as given: hydrogenated_model can have a working box
+      if scored is not None:
+        keep = scored.deep_copy().set_selected(scored.iselection(), keep)
       without = arguments["data_manager"].get_model().select(keep)
     else:
       without = self.hydrogenated_model.select(keep)
       _shifted_forth(without, box)
     left_out = self.hydrogens_left_out
+    unknown = self.unknown_element_left_out # none in the next pass
     data_manager = DataManager(['model'])
     data_manager.add_model('model', without)
     if arguments["verbose"]:
@@ -1289,6 +1448,7 @@ class clashscore2(validation):
     for k, records in self.hydrogens_left_out.items():
       left_out[k] = left_out.get(k, []) + records
     self.hydrogens_left_out = left_out
+    self.unknown_element_left_out = unknown
 
   def __setstate__(self, state):
     # A result pickled before count_symmetry_clashes has none of its
@@ -1299,7 +1459,8 @@ class clashscore2(validation):
                         ("clash_dict_inside_model", {}),
                         ("clash_dict_b_cutoff_inside_model", {}),
                         ("residues_without_restraints", {}),
-                        ("hydrogens_left_out", {})):
+                        ("hydrogens_left_out", {}),
+                        ("unknown_element_left_out", {})):
       if not hasattr(self, name):
         setattr(self, name, value)
 
@@ -1370,10 +1531,17 @@ class clashscore2(validation):
 
   def show_left_out(self, out=sys.stdout, prefix=""):
     """
-    show_residues_without_restraints(), and per MODEL that has them the H
-    and D that were not scored (hydrogens_left_out), in one line.
+    show_residues_without_restraints(), and per MODEL that has them the
+    atoms of unknown element (unknown_element_left_out) and the H and D
+    (hydrogens_left_out) that were not scored, in one line each.
     """
     self.show_residues_without_restraints(out=out, prefix=prefix)
+    for k in self.unknown_element_left_out:
+      names = _at_most_20([_hydrogen_name(a)
+        for a in self.unknown_element_left_out[k]])
+      model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
+      print(prefix + model + "Atoms of unknown element not scored: " +
+        ", ".join(names), file=out)
     for k in self.hydrogens_left_out:
       names = _at_most_20([_hydrogen_name(h)
         for h in self.hydrogens_left_out[k]])
@@ -1449,6 +1617,9 @@ class clashscore2(validation):
       if k in self.hydrogens_left_out:
         # only for a MODEL that has such H
         summary_results[k]["hydrogens_left_out"] = self.hydrogens_left_out[k]
+      if k in self.unknown_element_left_out:
+        summary_results[k]["unknown_element_left_out"] = \
+          self.unknown_element_left_out[k]
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 

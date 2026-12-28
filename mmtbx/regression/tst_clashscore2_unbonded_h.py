@@ -18,7 +18,9 @@ In a residue without restraints: tst_clashscore2_model_entry_7.py. The
 command: tst_clashscore2_unbonded_h_program.py. The last H of the input:
 tst_clashscore2_unbonded_h_placement.py. MODELs that differ in a segid:
 tst_clashscore2_unbonded_h_segid.py. A residue of which no atom stays:
-tst_clashscore2_unbonded_h_same_labels.py.
+tst_clashscore2_unbonded_h_same_labels.py. The processed model that is
+kept: tst_clashscore2_unbonded_h_processed.py. An atom of element X:
+tst_clashscore2_unknown_element.py.
 '''
 
 # a water H without its O
