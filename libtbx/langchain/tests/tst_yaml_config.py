@@ -412,8 +412,9 @@ def test_twin_law_is_written_as_phenix_refine_takes_it():
         twin_hint], refine["hints"]
 
     # 3. no file that the agent runs or reads names a twin law for a
-    #    command in another way.  (phenix_knowledge.py is not read: no
-    #    code that runs imports it, and it still has the earlier name.)
+    #    command in another way.  (phenix_knowledge.py, in a tree
+    #    that still has it, is not read: no code that runs imports
+    #    it, and it has the earlier name.)
     #    A spelling is a name followed by "=" (a setting), or a name
     #    with a scope, whatever follows it (a key of a strategy in a
     #    prompt's example, quoted or not, or a name in plain text).

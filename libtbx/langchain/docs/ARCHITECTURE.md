@@ -6045,8 +6045,9 @@ checked this way on 2026-12-24.  ``tst_yaml_config.py``
 in the command (for a strategy given directly, and for the strategy
 that the agent's own rule makes after xtriage has found twinning) and
 in ``agent/command_templates.json``.  It also reads the agent's
-``.py``, ``.yaml`` and ``.json`` files (tests, documents and the
-unused ``phenix_knowledge.py`` apart) for another spelling: a name
+``.py``, ``.yaml`` and ``.json`` files (tests and documents apart,
+and ``phenix_knowledge.py`` in a tree that still has that unused
+file) for another spelling: a name
 followed by ``=``, or any name with a scope (a word with a ``.`` that
 ends in ``twin_law``).  That is a search of the text, not of what a language
 model may write: a scoped name that a model puts into a strategy or a
@@ -6064,16 +6065,18 @@ earlier one, so a later "no twinning" withdraws a law.
 ``build_context`` applies it to the current analysis, which decides
 before the history, unless that analysis is of the log of a failed run
 (``log_is_of_a_failed_run``): the log a request carries is the previous
-cycle's, and when its program (the client's ``log_program``, else the
-log parser's label) is that of the history's last entry and that run
-failed, its partial log neither adds a law nor withdraws one.  The two
-names are compared as names of programs the agent knows
+cycle's, and when the client names its program (``log_program``, sent
+only where the history and the log file's name agree), that program is
+the one of the history's last entry and that run failed, its partial
+log neither adds a law nor withdraws one.  The log parser's label is
+not read for this: it says what kind of log it is, not which run's.
+The two names are compared as names of programs the agent knows
 (``workflow_engine.known_program``: a key of ``programs.yaml``, the
 name in any case as it stands or with "phenix." put before it), so
 "xtriage" in the one
-and "phenix.xtriage" in the other are one program.  A log that nothing
-names, or of another program, is read as before, and so is one where
-either name is no known program ("unknown", "N/A").
+and "phenix.xtriage" in the other are one program.  A log that the
+client does not name, or of another program, is read as before, and
+so is one where either name is no known program ("unknown", "N/A").
 Until 2026-12 the current analysis gave its
 operator to the command whatever its fraction and conclusion were, and
 a law once found was never withdrawn.  A twin law that the user or the

@@ -13,7 +13,6 @@ The commands here are built by the real perceive / plan / build path
 rules-only selector, from made-up xtriage results.  No program and no
 language model is run.
 """
-from __future__ import absolute_import, division, print_function
 
 from libtbx.langchain.tests.tst_utils import (
   assert_equal, assert_true, run_tests_with_fail_fast)
@@ -314,17 +313,16 @@ def test_the_log_of_a_failed_run_decides_nothing():
   If that run failed, what its partial log says about twinning does
   not add a law and does not take one away: the latest successful
   assessment stands.  The client names the program of the log
-  (session_info["log_program"]); without that, the name the log
-  parser gave the analysis is used."""
+  (session_info["log_program"]), whatever the log parser calls it."""
   print("Test: the_log_of_a_failed_run_decides_nothing")
   yes, no = _xtriage(0.29), _xtriage(0.10, True)
   for result in FAILURES:
-    for named_by in ("client", "parser"):
+    for label in (None, XTRIAGE, "phenix.refine"):
       def check(history, current, law, tag, program=XTRIAGE):
-        tag = "%s, %s, named by the %s" % (tag, result, named_by)
-        if named_by == "client":
-          return _check(history, current, law, tag, log_program=program)
-        return _check(history, dict(current, program=program), law, tag)
+        tag = "%s, %s, the parser's label %s" % (tag, result, label)
+        if label:
+          current = dict(current, program=label)
+        return _check(history, current, law, tag, log_program=program)
       # no twinning before; the failed run's log has a law
       check([no, dict(yes, result=result)], yes["analysis"], None,
             "a good no, then a failed yes")
@@ -396,11 +394,26 @@ def test_the_log_of_a_run_that_worked_decides_as_before():
     # ... and a log that nothing names is read as before
     _check([no, dict(yes, result=result)], yes["analysis"], LAW,
            "a log nothing names: " + result)
-    # the name is compared whatever its case and blanks
-    _check([no, dict(yes, result=result)],
-           dict(yes["analysis"], program=" Phenix.Xtriage "), None,
-           "the name in another case")
-  # the client's name goes before the parser's label (content
+    # ... and so is a log that only the log parser names: its label
+    # says what kind of log it is, not which run's (the client names
+    # the log when it can confirm that)
+    for label in (XTRIAGE, " Phenix.Xtriage "):
+      _check([no, dict(yes, result=result)],
+             dict(yes["analysis"], program=label), LAW,
+             "a log only the parser names: " + result)
+      _check([dict(yes, result=result)],
+             dict(yes["analysis"], program=label), LAW,
+             "a failed run alone that only the parser names")
+      _check([dict(yes, analysis={}), dict(yes, result=result)],
+             dict(yes["analysis"], program=label), LAW,
+             "a good run with no analysis, then a failed one")
+      _check([yes, dict(no, result=result)],
+             dict(no["analysis"], program=label), None,
+             "a failed no that only the parser names")
+    # the client's name is compared whatever its case and blanks
+    _check([no, dict(yes, result=result)], yes["analysis"], None,
+           "the name in another case", log_program=" Phenix.Xtriage ")
+  # the client's name decides, not the parser's label (content
   # matching can be wrong): with the failed xtriage named by the
   # client the log is its log whatever the label says, and with
   # another program named by the client it is not
@@ -414,25 +427,22 @@ def test_the_log_of_a_run_that_worked_decides_as_before():
     [no, dict(failed, program=" Phenix.Xtriage ")])
   assert_equal(history_info["last_run"],
                {"program": XTRIAGE, "failed": True})
-  for info, analysis, expected in (
-      ({"log_program": XTRIAGE}, {}, True),
-      ({"log_program": " PHENIX.xtriage"}, None, True),
-      ({}, {"program": "Phenix.Xtriage"}, True),
-      ({"log_program": None}, {"program": XTRIAGE}, True),
-      ({"log_program": ""}, {"program": XTRIAGE}, True),
-      (None, {"program": XTRIAGE}, True),
-      ({"log_program": "phenix.refine"}, {"program": XTRIAGE}, False),
-      ({}, {"program": "phenix.refine"}, False),
-      ({}, {}, False), ({}, None, False), (None, None, False),
-      ({"log_program": 7}, {"program": 7}, False),
-      ({}, {"program": "  "}, False)):
-    assert_equal(we.log_is_of_a_failed_run(analysis, history_info, info),
-                 expected, "%r %r" % (info, analysis))
+  for info, expected in (
+      ({"log_program": XTRIAGE}, True),
+      ({"log_program": " PHENIX.xtriage"}, True),
+      ({"log_program": "xtriage"}, True),
+      ({"log_program": None}, False), ({"log_program": ""}, False),
+      ({"log_program": "  "}, False), ({}, False), (None, False),
+      ({"log_program": "phenix.refine"}, False),
+      ({"log_program": 7}, False),
+      # the parser's label is no key of the session information
+      ({"program": XTRIAGE}, False)):
+    assert_equal(we.log_is_of_a_failed_run(history_info, info),
+                 expected, repr(info))
   for other in (None, {}, {"last_run": None}, {"last_run": "x"},
                 ws._analyze_history([no, yes])):
     assert_equal(we.log_is_of_a_failed_run(
-      {"program": XTRIAGE}, other, {"log_program": XTRIAGE}), False,
-      repr(other)[:60])
+      other, {"log_program": XTRIAGE}), False, repr(other)[:60])
   # entries that are no run: the last one decides nothing
   for last in ("a line of text", None, {"result": "FAILED: x"},
                {"program": "", "result": "FAILED: x"}):
@@ -471,41 +481,30 @@ def test_the_two_names_are_compared_as_names_of_known_programs():
       ("phenix.no_such_program", "phenix.no_such_program", False)):
     history_info = ws._analyze_history([no, dict(yes, program=entry_name,
                                                  result=failed)])
-    for info, analysis in (({"log_program": log_name}, {}),
-                           ({}, {"program": log_name})):
-      assert_equal(
-        we.log_is_of_a_failed_run(analysis, history_info, info), expected,
-        "%r %r %r" % (entry_name, info, analysis))
-  # the client's name comes first: the parser's label is read only
-  # where the client sent none, not where the client's name is of
-  # another program or of none
+    assert_equal(
+      we.log_is_of_a_failed_run(history_info, {"log_program": log_name}),
+      expected, "%r %r" % (entry_name, log_name))
+  # only the client's name is read: a name of another program or of
+  # none, or no name, does not put the log aside
   history_info = ws._analyze_history([no, dict(yes, result=failed)])
   for log_program, expected in (
       ("phenix.refine", False), ("unknown", False), ("N/A", False),
-      # (blanks are a name the client sent, and no program)
-      (" ", False),
-      ("", True), (None, True), (XTRIAGE, True), ("xtriage", True)):
+      (" ", False), ("", False), (None, False),
+      (XTRIAGE, True), ("xtriage", True)):
     assert_equal(
-      we.log_is_of_a_failed_run({"program": XTRIAGE}, history_info,
+      we.log_is_of_a_failed_run(history_info,
                                 {"log_program": log_program}),
       expected, repr(log_program))
-  assert_equal(we.log_is_of_a_failed_run(
-    {"program": "phenix.refine"}, history_info,
-    {"log_program": XTRIAGE}), True)
-  # the whole way to the command, both ways round, by client and parser
+  # the whole way to the command, both ways round
   for entry_name, log_name in (("xtriage", XTRIAGE), (XTRIAGE, "xtriage"),
                                ("xtriage", "Xtriage")):
-    for named_by in ("client", "parser"):
-      def check(history, current, law, tag):
-        tag = "%s (%s / %s, by the %s)" % (tag, entry_name, log_name,
-                                           named_by)
-        if named_by == "client":
-          return _check(history, current, law, tag, log_program=log_name)
-        return _check(history, dict(current, program=log_name), law, tag)
-      check([no, dict(yes, program=entry_name, result=failed)],
-            yes["analysis"], None, "a good no, then a failed yes")
-      check([yes, dict(no, program=entry_name, result=failed)],
-            no["analysis"], LAW, "a good yes, then a failed no")
+    tag = " (%s / %s)" % (entry_name, log_name)
+    _check([no, dict(yes, program=entry_name, result=failed)],
+           yes["analysis"], None, "a good no, then a failed yes" + tag,
+           log_program=log_name)
+    _check([yes, dict(no, program=entry_name, result=failed)],
+           no["analysis"], LAW, "a good yes, then a failed no" + tag,
+           log_program=log_name)
   # controls: another program's failed run does not put the log aside,
   # however the two are written; and two placeholders are no program
   for entry_name, log_name in (("refine", "xtriage"),

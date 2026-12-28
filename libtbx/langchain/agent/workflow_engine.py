@@ -46,8 +46,19 @@ _DEFAULT_TWINNING_THRESHOLD = 0.20
 
 
 def _finite_number(value):
-    """value as a float, if it is a finite number or the text of one;
-    else None (also for True and False, which are no measurements)."""
+    """A value as a float, if it is a finite number or the text of one.
+
+    Parameters
+    ----------
+    value : object
+        A measurement as an analysis or a history entry gives it.
+
+    Returns
+    -------
+    float or None
+        None for what is no finite number, also for True and False,
+        which are no measurements.
+    """
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -60,8 +71,18 @@ def _finite_number(value):
 
 
 def _says_yes(value):
-    """A flag of an analysis as a bool; as text, only "true", "yes" and
-    "1" are yes ("False" is not)."""
+    """A flag of an analysis as a bool.
+
+    Parameters
+    ----------
+    value : object
+        The flag: a bool, or text.
+
+    Returns
+    -------
+    bool
+        As text, only "true", "yes" and "1" are yes ("False" is not).
+    """
     if isinstance(value, str):
         return value.strip().lower() in ("true", "yes", "1")
     return bool(value)
@@ -69,7 +90,13 @@ def _says_yes(value):
 
 def twinning_threshold():
     """The twin fraction above which data are taken as twinned
-    (shared.twinning_threshold in workflows.yaml)."""
+    (shared.twinning_threshold in workflows.yaml).
+
+    Returns
+    -------
+    float
+        The threshold; a default if workflows.yaml gives none.
+    """
     try:
         value = _finite_number((load_workflows() or {}).get(
             "shared", {}).get("twinning_threshold"))
@@ -103,6 +130,17 @@ def twin_assessment(analysis):
     current analysis, which decides before the history unless it is
     the analysis of a failed run (log_is_of_a_failed_run).  A twin law
     that the user or the language model names is not handled here.
+
+    Parameters
+    ----------
+    analysis : dict or None
+        The analysis of one log (twin_fraction, twin_law,
+        no_twinning_suspected).
+
+    Returns
+    -------
+    dict or None
+        The assessment as described above, or None.
     """
     if not isinstance(analysis, dict):
         return None
@@ -131,6 +169,17 @@ def known_program(name):
     agent knows:
     what an entry holds where the program is not known ("unknown",
     "N/A"), a command line, a value that is no text.
+
+    Parameters
+    ----------
+    name : object
+        What a history entry, the client or the log parser gives as
+        the name of a program.
+
+    Returns
+    -------
+    str or None
+        The key of programs.yaml, or None.
     """
     if not isinstance(name, str):
         return None
@@ -142,33 +191,44 @@ def known_program(name):
     return None
 
 
-def log_is_of_a_failed_run(analysis, history_info, session_info):
+def log_is_of_a_failed_run(history_info, session_info):
     """True if the current analysis is known to be of the log of the
     history's last entry, and that run failed.
 
     The log a request carries is the log of the previous cycle.  It
-    is known to be the last entry's if its program is that entry's:
-    the program the client names (log_program in session_info, sent
-    only when the history and the log file's name agree), else the
-    name the log parser gave the analysis.  The two names are compared
-    as names of programs the agent knows (known_program): the entry
-    and the log can write one program in two ways ("xtriage",
-    "phenix.xtriage"), as the history reader accepts both for a run.
-    A log that nothing names, that names another program, or whose
-    name or the entry's is no known program ("unknown") is not put
-    aside.
+    is known to be the last entry's if the client says so: the
+    client names the program of the log (log_program in
+    session_info) only when the history and the log file's name
+    agree, and that program is the entry's.  The two names are
+    compared as names of programs the agent knows (known_program):
+    the entry and the client can write one program in two ways
+    ("xtriage", "phenix.xtriage"), as the history reader accepts
+    both for a run.  A log that the client does not name, that it
+    names as another program's, or whose name or the entry's is no
+    known program ("unknown") is not put aside.  The name that the
+    log parser gives an analysis is not read: it says what kind of
+    log it is, not which run's.
 
     What the partial log of a failed run says is not a result:
     build_context does not take a twinning assessment from it.
+
+    Parameters
+    ----------
+    history_info : dict or None
+        The analyzed history (its "last_run").
+    session_info : dict or None
+        The session information (its "log_program").
+
+    Returns
+    -------
+    bool
     """
     last = (history_info or {}).get("last_run")
     if not isinstance(last, dict) or not last.get("failed"):
         return False
-    program = (session_info or {}).get("log_program")
-    if not program and isinstance(analysis, dict):
-        program = analysis.get("program")
     ran = known_program(last.get("program"))
-    return ran is not None and known_program(program) == ran
+    return ran is not None and known_program(
+        (session_info or {}).get("log_program")) == ran
 
 
 def _mr_done(context):
@@ -242,7 +302,7 @@ class WorkflowEngine:
         # analysis of the log of a failed run decides nothing, as that
         # run's entry in the history decides nothing.
         twinning = None
-        if not log_is_of_a_failed_run(analysis, history_info, session_info):
+        if not log_is_of_a_failed_run(history_info, session_info):
             twinning = twin_assessment(analysis)
         if twinning is None:
             twinning = {

@@ -24,10 +24,6 @@ try:
     from libtbx.langchain.agent.best_files_tracker import is_picard_model_name
 except ImportError:
     from agent.best_files_tracker import is_picard_model_name
-try:
-    from libtbx.langchain.agent.workflow_engine import twin_assessment
-except ImportError:
-    from agent.workflow_engine import twin_assessment
 
 logger = logging.getLogger(__name__)
 
@@ -2281,6 +2277,13 @@ def _analyze_history(history):
     from programs.yaml via program_registration. Complex flags (counts, success
     conditions) are still handled manually below.
     """
+    # (the engine is imported where it is used, as elsewhere in this
+    # module)
+    try:
+        from libtbx.langchain.agent.workflow_engine import twin_assessment
+    except ImportError:
+        from agent.workflow_engine import twin_assessment
+
     # =========================================================================
     # Initialize flags from YAML done_tracking configs
     # =========================================================================
