@@ -61,7 +61,21 @@ def exercise_single_source_shared():
   assert altloc_completion.report_lines(r) == [
     "%s C2: altloc A -> shared (needed by B)" % rg_id]
   assert list(h.atoms().extract_i_seq()) == list(range(h.atoms_size()))
-  # without altlocs nothing changes
+  # C2 only in A and C3 only in B are both shared: the emptied atom groups
+  # are removed
+  h = hierarchy(xxx([
+    ("C1", "",  (0,    0, 0), 1.00),
+    ("C2", "A", (1.5,  0, 0), 0.50),
+    ("C3", "B", (-1.5, 0, 0), 0.50)]))
+  r = h.complete_altlocs()
+  assert sorted(x[1:] for x in r.shared) == [("C2", "A"), ("C3", "B")], \
+    r.shared
+  assert [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()] == [
+    ("", 3)], [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()]
+
+def exercise_nothing_to_complete():
+  """A model without altlocs, and a residue group whose atom group
+  remove_atom emptied, are left as they are."""
   h = hierarchy(xxx([("C1", "", (0, 0, 0), 1.00),
                      ("C2", "", (1.5, 0, 0), 1.00)]))
   s0 = h.as_pdb_string()
@@ -76,17 +90,6 @@ def exercise_single_source_shared():
     ag.remove_atom(0)
     assert altloc_completion.microheterogeneity_sites(h) == []
     assert not h.complete_altlocs().changed
-  # C2 only in A and C3 only in B are both shared: the emptied atom groups
-  # are removed
-  h = hierarchy(xxx([
-    ("C1", "",  (0,    0, 0), 1.00),
-    ("C2", "A", (1.5,  0, 0), 0.50),
-    ("C3", "B", (-1.5, 0, 0), 0.50)]))
-  r = h.complete_altlocs()
-  assert sorted(x[1:] for x in r.shared) == [("C2", "A"), ("C3", "B")], \
-    r.shared
-  assert [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()] == [
-    ("", 3)], [(ag.altloc, ag.atoms_size()) for ag in h.atom_groups()]
 
 def exercise_multi_source_copies():
   h = hierarchy(multi_source_lines())
@@ -958,6 +961,7 @@ def exercise_label_occupancy_and_bonded():
 
 def run():
   exercise_single_source_shared()
+  exercise_nothing_to_complete()
   exercise_multi_source_copies()
   exercise_inconsistent_occupancies()
   exercise_ambiguous_sorry()

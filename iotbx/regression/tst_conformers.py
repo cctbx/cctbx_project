@@ -188,41 +188,17 @@ def test_linked_atoms():
 
 def test_full_occupancy():
   """An unbonded residue whose altlocs' occupancies, each the smallest of
-  its heavy atoms, add up to FULL_OCCUPANCY joins the other conformers
-  with its first altloc: a Na+ at two sites (A 0.50, B 0.49) is in C with
-  its A site, a water in B only at 1.00 in A and C. A water in A only at
-  0.6, and an acetate whose A atoms are at 0.5 and 0.4 and B atoms at 0.5,
-  stay in their own. The sum is rounded to two decimals: a Na+ at A 0.06,
-  B 0.57 and C 0.36 is in D. An acetate in A at 0.5, listed in two
-  places, stays out of B: its A counts once; one in A at 0.55 and 0.50 in
-  its two places, in either order, and in B at 0.45 stays out of C: A
-  counts at 0.50. A
+  its heavy atoms, add up to FULL_OCCUPANCY joins the other conformers with
+  its first altloc: a Na+ at two sites (A 0.50, B 0.49) is in C with its A
+  site, a water in B only at 1.00 in A and C. A water in A only at 0.6, and
+  an acetate whose A atoms are at 0.5 and 0.4 and B atoms at 0.5, stay in
+  their own. The sum is rounded to two decimals: a Na+ at A 0.06, B 0.57 and
+  C 0.36 is in D. An acetate in A at 0.5, listed in two places, stays out of
+  B: its A counts once; one in A at 0.55 and 0.50 in its two places, in
+  either order, and in B at 0.45 stays out of C: A counts at 0.50. A
   glycerol in A and B at 0.5 each is in C also where a water of its number
-  in B at 0.3 shares its residue group. Only an atom of C on its site, not
-  a water of C 2.1 A from it, keeps a Na+ at full occupancy out of C.
-  Residues of altlocs only, none in common, at one place count together:
-  an acetate in A at 0.47 with one of another number in B at 0.53 at its
-  place (6ZA1: SF4 A 303 and 6ML B 304), and two waters in A and B at 0.5,
-  are in C with their residue of A; two acetates at 0.4 each and two Na+
-  at 0.5 each 1.5 A apart are not, nor are Na+ in A, B and C in a row,
-  0.8 A apart, in D: the first and the last are not at one place, nor with
-  the one in A between them, B 1.8 A from C, so B takes no Na+ of C. Where
-  one of them is full alone, it is the one: a water in B at 0.99 with one
-  in A at 0.65 at its place (9YGW HOH 524 and 519) is in C, that of A not.
-  A water of C 1.5 A from two waters in A and B at 0.5 at one place keeps
-  them out of C, as it keeps out a residue whose own altlocs do not add up
-  (44PS, 8I1A). Two waters at one place both in A, at 0.5 each, are no
-  alternatives and stay out of B; nor are a water in A in one MODEL and
-  one in B at its place in another; nor a SER with its side chain in B,
-  which has atoms without an altloc, and a water in A on its OG: C takes
-  the SER's side chain, not the water; nor two waters in A and B whose O
-  are 1.9 A apart and whose H are at one place. An atom without an altloc
-  counts for rule 2(c) where its occupancy covers the residue's altlocs
-  together: an acetate in A and B at 0.4, whose OXT in A only altloc
-  completion shares, stays out of C after completion, as does an HXT in C
-  on that OXT, bonded to it or not, and the H1 in C of an acetate all in A
-  and B at 0.4; one whose C without an altloc is at 0.78, its O in A and B
-  at 0.4, is in C."""
+  in B at 0.3 shares its residue group. Only an atom of C on its site, not a
+  water of C 2.1 A from it, keeps a Na+ at full occupancy out of C."""
   h = hierarchy([atom(1, " N", " ", "SER", 1, 0.0),
                  atom(2, " CA", " ", "SER", 1, 1.5),
                  atom(3, " CB", "A", "SER", 1, 3.0, 0.33),
@@ -291,6 +267,25 @@ def test_full_occupancy():
                  atom(3, " O", "C", "HOH", 201, 17.9, 0.3, record="HETATM")])
   got = selections(h, {})["C"]
   assert got == [(101, "NA", "A"), (201, "O", "C")], got
+
+def test_alternatives_at_one_place():
+  """Residues of altlocs only, none in common, at one place count together:
+  an acetate in A at 0.47 with one of another number in B at 0.53 at its
+  place (6ZA1: SF4 A 303 and 6ML B 304), and two waters in A and B at 0.5,
+  are in C with their residue of A; two acetates at 0.4 each and two Na+ at
+  0.5 each 1.5 A apart are not, nor are Na+ in A, B and C in a row, 0.8 A
+  apart, in D: the first and the last are not at one place, nor with the one
+  in A between them, B 1.8 A from C, so B takes no Na+ of C. Where one of
+  them is full alone, it is the one: a water in B at 0.99 with one in A at
+  0.65 at its place (9YGW HOH 524 and 519) is in C, that of A not. A water
+  of C 1.5 A from two waters in A and B at 0.5 at one place keeps them out
+  of C, as it keeps out a residue whose own altlocs do not add up (44PS,
+  8I1A). Two waters at one place both in A, at 0.5 each, are no alternatives
+  and stay out of B; nor are a water in A in one MODEL and one in B at its
+  place in another; nor a SER with its side chain in B, which has atoms
+  without an altloc, and a water in A on its OG: C takes the SER's side
+  chain, not the water; nor two waters in A and B whose O are 1.9 A apart
+  and whose H are at one place."""
   h = hierarchy([atom(1, " CB", "A", "SER", 1, 3.0, 0.33),
                  atom(2, " CB", "B", "SER", 1, 3.1, 0.33),
                  atom(3, " CB", "C", "SER", 1, 3.2, 0.34),
@@ -395,6 +390,14 @@ def test_full_occupancy():
   got = [n for n in selections(h, bonded)["C"] if n[0] > 1]
   assert got == [(2, "CA", ""), (2, "CB", "B"), (2, "N", ""),
                  (2, "OG", "B")], got
+
+def test_atoms_shared_by_completion():
+  """An atom without an altloc counts for rule 2(c) where its occupancy
+  covers the residue's altlocs together: an acetate in A and B at 0.4, whose
+  OXT in A only altloc completion shares, stays out of C after completion,
+  as does an HXT in C on that OXT, bonded to it or not, and the H1 in C of
+  an acetate all in A and B at 0.4; one whose C without an altloc is at
+  0.78, its O in A and B at 0.4, is in C."""
   from libtbx.utils import null_out
   ser = [atom(1, " N", " ", "SER", 1, 0.0), atom(2, " CA", " ", "SER", 1, 1.5),
          atom(3, " CB", "A", "SER", 1, 3.0, 0.4),
@@ -989,19 +992,8 @@ def test_residue_under_two_names():
   In the layout of 1jxt, the backbone of residue 22 without an altloc and
   named PRO, the side chain of PRO in A and those of SER in B and C, not
   bonded to it: B and C hold the backbone and their SER side chain, not the
-  PRO one. In 2BWX residue 249, N, CA, C and O of CYS without an altloc and
-  CSO in C with its own: C holds those of CSO only, and not the H in A of
-  the N of CYS or the HA in A, at full occupancy, of its CA, atoms C does
-  not hold; with an H of its N without an altloc and a D of that name in A,
-  and no H on CSO, C holds no H of CYS, and A holds both. PRO in A, SER in B and
-  THR in C of one residue, in three
-  residue groups next to each other, are one residue. LEU 25 without an
-  altloc but its CG in B, and ILE 25 in A with its CB 1.5 A from that of
-  LEU: conformer C, which ILE joins, holds the CB of ILE only. MET without
-  an altloc and MSE in B at its place, SE 0.15 A from SD: B holds MSE with
-  its SE and not the SD of MET, A holds MET. Only non-H atoms are at one
-  place: B keeps an HA without an altloc 0.9 A from the CA of SER, and the N
-  without an altloc 0.9 A from an H of SER."""
+  PRO one. PRO in A, SER in B and THR in C of one residue, in three residue
+  groups next to each other, are one residue."""
   h = hierarchy([atom(1, " N", " ", "PRO", 22, 0.0),
                  atom(2, " CA", "A", "PRO", 22, 1.5, 0.4),
                  atom(3, " CA", "B", "SER", 23, 1.5, 0.3),
@@ -1066,6 +1058,19 @@ def test_residue_under_two_names():
   for altloc in "BC":
     assert got[altloc] == [(22, "C", ""), (22, "CA", ""),
       (22, "CB", altloc), (22, "N", ""), (22, "OG", altloc)], got[altloc]
+
+def test_cys_and_cso_of_one_number():
+  """In 2BWX residue 249, N, CA, C and O of CYS without an altloc and CSO in
+  C with its own: C holds those of CSO only, and not the H in A of the N of
+  CYS or the HA in A, at full occupancy, of its CA, atoms C does not hold;
+  with an H of its N without an altloc and a D of that name in A, and no H
+  on CSO, C holds no H of CYS, and A holds both. With all of CYS without an
+  altloc, between GLY 248 and GLY 250, at a lower and at a higher occupancy
+  than CSO, with and without the bonds to its neighbours, A and B hold CYS
+  only and C holds CSO and the SG of CYS, which CSO lacks; an H in A and a D
+  in B on the N of CYS are in A and B. Where CSO has its SG and OD and an
+  acetate in A is bonded to the SG of CYS, C holds neither that SG nor the
+  acetate, and B holds the acetate."""
   backbone = [" N", " CA", " C", " O"]
   lines = [atom(k + 1, name, " ", "CYS", 249, 1.4 * k, 0.7)
            for k, name in enumerate(backbone)]
@@ -1173,6 +1178,16 @@ def test_residue_under_two_names():
     (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
     (249, "OD", "C"), (249, "SG", "C")], got["C"]
   assert (260, "C1", "A") in got["B"], got["B"]
+
+def test_two_names_at_one_place():
+  """PRO in A and SER in B of one residue on an N without an altloc, their
+  atoms listed in turn: B holds the N and SER. LEU 25 without an altloc but
+  its CG in B, and ILE 25 in A with its CB 1.5 A from that of LEU: conformer
+  C, which ILE joins, holds the CB of ILE only. MET without an altloc and
+  MSE in B at its place, SE 0.15 A from SD: B holds MSE with its SE and not
+  the SD of MET, A holds MET. Only non-H atoms are at one place: B keeps an
+  HA without an altloc 0.9 A from the CA of SER, and the N without an altloc
+  0.9 A from an H of SER."""
   lines = [atom(1, " N", " ", "PRO", 22, 0.0),
            atom(2, " CA", "A", "PRO", 22, 1.4, 0.5),
            atom(3, " CA", "B", "SER", 22, 1.5, 0.5),
@@ -2323,6 +2338,8 @@ if __name__ == "__main__":
   test_conformer_altlocs()
   test_linked_atoms()
   test_full_occupancy()
+  test_alternatives_at_one_place()
+  test_atoms_shared_by_completion()
   test_h_sites()
   test_h_sites_of_a_residue()
   test_h_sites_beside_altlocs()
@@ -2330,6 +2347,8 @@ if __name__ == "__main__":
   test_h_partner_state()
   test_h_parent_distance()
   test_residue_under_two_names()
+  test_cys_and_cso_of_one_number()
+  test_two_names_at_one_place()
   test_two_names_in_any_layout()
   test_two_residues_of_one_number()
   test_residue_in_two_places()
