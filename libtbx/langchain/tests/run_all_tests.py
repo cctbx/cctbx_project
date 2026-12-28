@@ -2641,6 +2641,8 @@ def main():
             ("Ligand fit asked for", "tst_ligand_fit_asked_for"),
             ("Validation peaks and RSCC",
              "tst_validation_inspector_peaks_rscc"),
+            ("Sequence lengths for chains",
+             "tst_sequence_lengths_for_chains"),
             ("File categorizer (file_utils)",
              "tst_file_categorizer"),
             ("Ligand file named in the advice",
