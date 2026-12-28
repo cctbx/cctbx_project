@@ -1178,6 +1178,37 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
             printed, "\n" + long_block + "\n" + REFINE_SORRY)
         recovery = _analyze(error_text, full_log, "phenix.xtriage")
         assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+    # (and when the error text is the one line, and the older list that
+    # the program printed is the longer one)
+    head = "Possible choices:\n"
+    assert head in REFINE_BLOCK
+    older = REFINE_BLOCK.replace("/data/", "/old/").replace(
+        head, head + "  /old/lyso2001_scala1.mtz:IEXTRA,SIGIEXTRA\n")
+    recovery = _analyze(REFINE_ERROR_TEXT, _command_log(
+        older, "\n" + REFINE_BLOCK + "\n" + REFINE_SORRY))
+    assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
+    assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+    # (and when the client's text is cut after the first choice, which
+    # the older list has too: the step's own list is whole)
+    first = "IMEAN_CuKa,SIGIMEAN_CuKa"
+    older = REFINE_BLOCK.replace(
+        "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged",
+        "IOLD,SIGIOLD\n  /data/lyso2001_scala1.mtz:IOLDER,SIGIOLDER")
+    assert older.count("/data/lyso2001_scala1.mtz:") == 3
+    cut_text = XTRIAGE_ERROR_TEXT[
+        :XTRIAGE_ERROR_TEXT.index(first) + len(first)]
+    recovery = _analyze(cut_text, _command_log(
+        older, "\n" + REFINE_BLOCK + "\n" + REFINE_SORRY), "phenix.xtriage")
+    assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+    # (also when it is cut at the end of the step's whole list)
+    last = "I_CuKa(-),SIGI_CuKa(-),merged"
+    longer = REFINE_BLOCK.replace(
+        last, last + "\n  /data/lyso2001_scala1.mtz:IOLD,SIGIOLD")
+    cut_text = XTRIAGE_ERROR_TEXT[
+        :XTRIAGE_ERROR_TEXT.index(last) + len(last)]
+    recovery = _analyze(cut_text, _command_log(
+        longer, "\n" + REFINE_BLOCK + "\n" + REFINE_SORRY), "phenix.xtriage")
+    assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
     # the hint of xtriage ("Please use ...obs_labels") is part of the
     # message: it names the parameter
     xtriage_block = REFINE_BLOCK.replace(
@@ -1188,6 +1219,74 @@ def test_choices_before_sorry_are_read_from_the_whole_log():
     # (which of the two arrays xtriage gets is not the subject here)
     assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
     assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
+
+
+def test_list_cut_by_the_client_is_completed_from_the_log():
+    """The client passes the start of the error text; a list that is
+    cut there is completed from the command's log, if that has the
+    same list."""
+    pairs = "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged"
+    row = "  /data/lyso2001_scala1.mtz:"
+    message = XTRIAGE_ERROR_TEXT
+    cut_choices = sorted([LYSO_CHOICES[0], pairs[:10]])
+
+    def choices(error_text, full_log):
+        recovery = _analyze(error_text, full_log, "phenix.xtriage")
+        return recovery and sorted(recovery.all_choices)
+
+    # cut in the labels of the second choice
+    cut = message[:message.index(pairs) + 10]
+    assert_equal(choices(cut, None), cut_choices)
+    assert_equal(choices(cut, _command_log(REFINE_BLOCK, "Sorry")),
+                 LYSO_CHOICES)
+    # cut inside the path of the second row
+    cut_path = message[:message.index(pairs) - 8]
+    assert cut_path.rstrip().endswith("/data/lyso2001_sca")
+    assert_equal(choices(cut_path, None), LYSO_CHOICES[:1])
+    assert_equal(choices(cut_path, _command_log(REFINE_BLOCK, "Sorry")),
+                 LYSO_CHOICES)
+    # (not if the log's next row is of another file)
+    other_file = REFINE_BLOCK.replace(
+        row + "I_CuKa(+)", "  /other.mtz:I_CuKa(+)")
+    assert other_file != REFINE_BLOCK
+    assert_equal(choices(cut_path, _command_log(other_file, "Sorry")),
+                 LYSO_CHOICES[:1])
+    # the step log's own error text is cut too: what the program
+    # printed has the whole list
+    assert_equal(choices(cut, _command_log(REFINE_BLOCK, cut)),
+                 LYSO_CHOICES)
+    # (also when both are cut before the first choice)
+    headless = message[:message.index("Possible choices:") + 20]
+    assert_none(choices(headless, None))
+    assert_equal(choices(headless, _command_log(REFINE_BLOCK, headless)),
+                 LYSO_CHOICES)
+    # (and when the step's own text is cut a little later than the
+    # client's)
+    assert_equal(choices(cut, _command_log(
+        REFINE_BLOCK, message[:len(cut) + 3])), LYSO_CHOICES)
+    # the whole list is in the step log's own error text only
+    assert_equal(choices(cut, _command_log("...", message)), LYSO_CHOICES)
+    # a log with another list is not used: another first choice,
+    # another label or file at the place of the cut, a shorter list
+    for other in (
+            REFINE_BLOCK.replace("IMEAN_CuKa,SIGIMEAN_CuKa", "IO,SIGIO"),
+            REFINE_BLOCK.replace("I_CuKa(+),SIGI_CuKa(+)", "J(+),SIGJ(+)"),
+            other_file,
+            REFINE_BLOCK.replace(row + pairs + "\n", "")):
+        assert other != REFINE_BLOCK
+        assert_equal(choices(cut, _command_log(other, "Sorry")),
+                     cut_choices, other)
+    # an error text that goes on after its list is complete: a log
+    # with a longer label at the same place is not used
+    whole = message.replace(pairs, pairs[:10])
+    assert pairs[:10] + "\n" in whole
+    assert_equal(choices(whole, _command_log(REFINE_BLOCK, "Sorry")),
+                 cut_choices)
+    # (a log with fewer choices than the error text is not its list)
+    assert not create_analyzer()._log_list_continues(
+        "x.mtz:A\n  x.mtz:B",
+        {"choice_details": [("x.mtz", "A"), ("x.mtz", "B")]},
+        {"choice_details": [("x.mtz", "A")]})
 
 
 def test_no_whole_log_no_choices_no_recovery():

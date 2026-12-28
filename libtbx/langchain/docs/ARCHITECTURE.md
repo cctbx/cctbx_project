@@ -7205,7 +7205,7 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
    `detection_patterns` in `recoverable_errors.yaml`
 2. **Extraction**: Regex patterns extract the parameter name and available choices
    from the error message or, for the `ambiguous_data_labels` error,
-   from the command's log when the error text has no choices
+   from the command's log when the error text has no choices or its list is cut
 3. **Resolution**: A strategy selects the best choice based on program type and
    workflow context (e.g., anomalous vs merged data)
 4. **Storage**: The resolution is saved as a file-keyed recovery strategy in the
@@ -7217,7 +7217,8 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 `ambiguous_experimental_phases` the choices are read from the error text.
 For `ambiguous_data_labels`, when the error text has none (`phenix.refine`
 prints the message with its choices and then a one-line `Sorry:`, and the
-client's error text starts at that line), they are read from the log of
+client's error text starts at that line) or its list is cut (see "A list
+cut by the client" below), they are read from the log of
 the command, which the client passes as `full_log`
 (`ErrorAnalyzer._last_choices_block` has the rules): the last list of the
 step's error text or, if that has none, of what the program printed.  The
@@ -7229,6 +7230,20 @@ After the list, only the text that names the parameter is read
 (`keyword_extraction`).  That name is recorded and shown with the
 recovery; the retry command takes its parameter from
 `data_label_parameters`.
+
+**A list cut by the client.**  The client passes the first 500
+characters of the error, so with long paths the list of choices is
+cut.  The list of the command's log is used when it is the same
+list with the rest of it: each choice of the error text at the same
+place, and the error text ending in its last choice (possibly cut
+short) or in the start of the log's next row.  If the step's own
+error text in the log is cut too, what the program printed is
+read; if the step's own list is whole, what the program printed
+is not looked at (it can be an older list that starts in the same
+way).  If the error text goes on in another way after its list, the
+list is complete and is used as it is
+(`ErrorAnalyzer._log_list_continues`,
+`test_list_cut_by_the_client_is_completed_from_the_log`).
 
 Not covered:
 
