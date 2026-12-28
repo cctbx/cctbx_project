@@ -497,14 +497,25 @@ done flag of a program on the skip list (`skip_programs`), so that the
 workflow moves on past its step, and lists each flag it set that way in
 `context["done_by_skip"]`. Where a done flag is read as evidence of what
 the program produced, `program_ran(context, flag)` is asked instead, and
-it is false for a flag set by a skip. Two things are read that way: the
-analysis is past only when xtriage (mtriage) has run or is itself
-skipped, or when a later program has really run; and phases exist only
-when autosol has really run (the step `build_from_phases`, and the two
-checks that let autobuild be offered and chosen). Before this, "skip
-autobuild" also skipped xtriage, and "skip autosol" offered autobuild
-with no phases. One rule is separate and unchanged: with a model file
-present, a skip of Phaser or autosol is taken as "the model is placed".
+it is false for a flag set by a skip. Three things are read that way:
+
+- the analysis is past only when xtriage (mtriage) has run or is itself
+  skipped, or when a later program has really run;
+- a skipped autosol gives no phases: neither for the step
+  `build_from_phases`, nor for `phases_for_autobuild`, the one condition
+  of the two checks that let autobuild be offered and chosen and of the
+  reason given when it is not. That condition is met by MR that ran, by
+  a skip of Phaser, by autosol that ran and by a placed model in the
+  history; not by a skip of autosol or of Voyager picard;
+- a high R-free after a refinement is read as a wrong MR solution only
+  when MR has really run (`_mr_ran`).
+
+Before this, "skip autobuild" also skipped xtriage, "skip autosol"
+offered autobuild with no phases, and "skip Phaser and autobuild" with a
+high R-free sent the run back to obtain a model. A skip of Phaser is
+read differently, and on purpose: it says that the structure is solved.
+With a model file present the model is taken as placed (a skip of
+autosol does not say that), and autobuild's phase check is passed.
 
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:

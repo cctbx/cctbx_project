@@ -2855,6 +2855,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metrics_analyzer.py` | 24 | Metric extraction and trends |
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 21 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran |
+| `tst_skip_is_not_work_done.py` | 7 | A skipped program is not read as work done: a skipped autosol does not say that the model is placed, and does not count as phases in the reason given for no autobuild (as in the two checks that offer and accept it); skipped MR is no MR solution to call wrong after a high R-free. As before: a skip of Phaser says that the structure is solved (with a model file the model is placed; autobuild's phase check is passed); a skip of Voyager picard is no phases for autobuild |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
 | `tst_builder_context.py` | 5 | What the graph gives the command builder: the facts of a run that reach it in build, for a prerequisite program and in fallback, and the fields that stay at their default (`rfree_resolution`, `model_hetatm_residues`, `input_mtz_has_rfree`, `mtz_inspection`; also `recovery_strategies` in fallback and for a prerequisite) |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |

@@ -174,7 +174,8 @@ def log_is_of_a_failed_run(analysis, history_info, session_info):
 
 
 def _mr_done(context):
-    """True when molecular replacement has run (Phaser or Voyager picard).
+    """True when molecular replacement has run (Phaser or Voyager picard)
+    or the user skipped it; _mr_ran is true only when it ran.
 
     context["mr_done"] is set by build_context from the history;
     phaser_done and picard_done are also read because build_context sets
@@ -185,6 +186,17 @@ def _mr_done(context):
         return False
     return bool(context.get("mr_done") or context.get("phaser_done")
                 or context.get("picard_done"))
+
+
+def _mr_ran(context):
+    """True when molecular replacement has run: as _mr_done, but a done
+    flag that a skip set (skip_programs) does not count.  For the
+    checks that need MR to have run (the analysis is past; an MR
+    solution is wrong).  Autobuild's check for phases also counts a
+    skip of Phaser, on purpose: see phases_for_autobuild."""
+    return bool(context.get("mr_done")
+                or program_ran(context, "phaser_done")
+                or program_ran(context, "picard_done"))
 
 
 def program_ran(context, done_flag):
@@ -200,6 +212,32 @@ def program_ran(context, done_flag):
         return False
     return bool(context.get(done_flag)) and done_flag not in (
         context.get("done_by_skip") or ())
+
+
+def phases_for_autobuild(context):
+    """True when the session is taken to have what autobuild builds
+    from: the one condition of the checks that offer phenix.autobuild,
+    accept a choice of it, and say why it is not offered.
+
+    That is so when molecular replacement has run (_mr_ran: Phaser or
+    Voyager picard), when the user skipped Phaser, which says that the
+    structure is solved, when autosol has run, or when the history or
+    the files show a placed model (has_placed_model_from_history).  An
+    autosol or a Voyager picard that the user skipped (skip_programs)
+    has produced no phases.
+
+    Parameters
+    ----------
+    context : dict
+        The workflow context (build_context).
+
+    Returns
+    -------
+    bool
+    """
+    return bool(_mr_ran(context) or context.get("phaser_done") or
+                program_ran(context, "autosol_done") or
+                context.get("has_placed_model_from_history"))
 
 
 class WorkflowEngine:
@@ -987,8 +1025,9 @@ class WorkflowEngine:
                 workflow_prefs = directives.get("workflow_preferences", {})
                 skip_programs = workflow_prefs.get("skip_programs", [])
 
-                # If skip_programs includes phaser/autosol, user says model is ready
-                if any(p in skip_programs for p in ["phenix.phaser", "phenix.autosol"]):
+                # A skip of Phaser says that the model is ready.  A
+                # skip of autosol says nothing about where the model is.
+                if "phenix.phaser" in skip_programs:
                     if files.get("model"):
                         return True
 
@@ -1318,9 +1357,7 @@ class WorkflowEngine:
             context.get("xtriage_done") or
             # Downstream programs whose completion proves analysis is past
             program_ran(context, "refine_done") or
-            context.get("mr_done") or
-            program_ran(context, "phaser_done") or
-            program_ran(context, "picard_done") or
+            _mr_ran(context) or
             program_ran(context, "autobuild_done") or
             program_ran(context, "autosol_done") or
             context.get("autosol_attempted", False) or
@@ -1438,11 +1475,13 @@ class WorkflowEngine:
         # Step 2e (Bug F fix): R-free very high after MR — route to
         # obtain_model so the agent can retry phaser.  v115.05: also
         # require autobuild_done (incomplete model, not wrong MR).
+        # (MR that the user skipped has not run: there is no MR
+        # solution to call wrong.)
         _r_free_now = context.get("r_free")
         if (_r_free_now is not None and
                 _r_free_now >= 0.45 and
                 context.get("refine_count", 0) >= 1 and
-                _mr_done(context) and
+                _mr_ran(context) and
                 context.get("has_model_for_mr") and
                 context.get("autobuild_done")):
             return self._make_step_result(steps, "obtain_model",
@@ -3285,9 +3324,7 @@ class WorkflowEngine:
         # reason about it (and so that it appears in the session log).
         if (program == "phenix.autobuild" and
                 experiment_type == "xray" and
-                not _mr_done(context) and
-                not context.get("autosol_done") and
-                not context.get("has_placed_model_from_history")):
+                not phases_for_autobuild(context)):
             reasons.append(
                 "autobuild requires a phased MTZ (PHIB/FOM). "
                 "Run molecular replacement or phenix.autosol first."
@@ -3502,16 +3539,12 @@ class WorkflowEngine:
         # after BUILD has already built the command — wasting an attempt slot
         # and confusing the LLM.  Filtering here is cleaner and mirrors the
         # session_blocked filtering above.
-        # Exemptions: cryoem (different pipeline), has_placed_model_from_history
-        # (refine_done etc. mean a map exists), autosol_done, phaser_done.
+        # Exemptions: cryoem (different pipeline), and what
+        # phases_for_autobuild accepts.
         if (experiment_type == "xray" and
                 "phenix.autobuild" in valid_programs):
             _ab_ctx = context  # already built above
-            _phasing_satisfied = (
-                _ab_ctx.get("phaser_done") or
-                program_ran(_ab_ctx, "autosol_done") or
-                _ab_ctx.get("has_placed_model_from_history")
-            )
+            _phasing_satisfied = phases_for_autobuild(_ab_ctx)
             if not _phasing_satisfied:
                 valid_programs = [
                     p for p in valid_programs
@@ -3522,7 +3555,7 @@ class WorkflowEngine:
                     "phaser_done=%s autosol_done=%s "
                     "has_placed_model_from_history=%s",
                     _ab_ctx.get("phaser_done"),
-                    _ab_ctx.get("autosol_done"),
+                    program_ran(_ab_ctx, "autosol_done"),
                     _ab_ctx.get("has_placed_model_from_history"),
                 )
 

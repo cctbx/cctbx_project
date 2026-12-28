@@ -2623,6 +2623,8 @@ def main():
              "tst_stop_only_state"),
             ("R-free lock and a named data file",
              "tst_rfree_lock_named_data"),
+            ("A skip is not work done",
+             "tst_skip_is_not_work_done"),
             ("Validation cleared by later model",
              "tst_validation_cleared_by_later_model"),
             ("Ligand in the input model",

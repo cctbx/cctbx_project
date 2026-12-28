@@ -3237,22 +3237,18 @@ def validate_program_choice(chosen_program, workflow_state):
                 # Lazy import to avoid circular dependencies
                 try:
                     from libtbx.langchain.agent.workflow_engine import (
-                        program_ran)
+                        phases_for_autobuild, program_ran)
                 except ImportError:
-                    from agent.workflow_engine import program_ran
-                # a skipped autosol has produced no phases
-                phasing_done = (
-                    context.get("phaser_done") or
-                    program_ran(context, "autosol_done")
-                )
-                placed_from_history = context.get(
-                    "has_placed_model_from_history")
-                if not phasing_done and not placed_from_history:
+                    from agent.workflow_engine import (
+                        phases_for_autobuild, program_ran)
+                # a skipped autosol has produced no phases (and is
+                # reported below as not done)
+                if not phases_for_autobuild(context):
                     error = (
                         "phenix.autobuild requires a phased MTZ "                        "(PHIB/FOM columns). Run phenix.phaser or "                        "phenix.autosol first to obtain phase information. "                        "Current state: phaser_done=%s, autosol_done=%s."
                     ) % (
                         context.get("phaser_done", False),
-                        context.get("autosol_done", False),
+                        program_ran(context, "autosol_done"),
                     )
                     return False, error
         # P6 fix: predict_and_build guard for autosol.
