@@ -1870,6 +1870,103 @@ def test_no_joining_onto_atoms_of_x():
     ((3, "N", "A"), (3, "CA", "A")), ((3, "CA", "A"), (4, "N", ""))]))
   assert (3, "N", "A") in got["B"], got["B"]
 
+# SER 1 with its CB in A, B and C: the conformers of the two tests below
+ser_abc = [atom(1, " N", " ", "SER", 1, 0.0),
+           atom(2, " CA", " ", "SER", 1, 1.5),
+           atom(3, " CB", "A", "SER", 1, 3.0, 0.4),
+           atom(4, " CB", "B", "SER", 1, 3.1, 0.4),
+           atom(5, " CB", "C", "SER", 1, 3.2, 0.2)]
+
+def test_no_joining_through_atoms_kept_out():
+  """No residue joins a conformer through an atom without an altloc that
+  its residue keeps out of it (rule 2): an ethanol in A only, bonded to the
+  OXT that an acetate in A and B at 0.4 shares, is in B and stays out of C;
+  with the acetate in B and C and the ethanol in B, it stays out of A and
+  is in C. Of two ligands at one place, LG1 in A on the OXT of one such
+  acetate and LG2 in B on that of another, C holds neither."""
+  for first, second, out in (("A", "B", "C"), ("B", "C", "A")):
+    h = hierarchy(ser_abc + [
+      atom(6, " OXT", " ", "ACT", 2, 18.8, 0.4, record="HETATM"),
+      atom(7, " C", first, "ACT", 2, 20.0, 0.4, record="HETATM"),
+      atom(8, " O", first, "ACT", 2, 21.2, 0.4, record="HETATM"),
+      atom(9, " C", second, "ACT", 2, 20.1, 0.4, record="HETATM"),
+      atom(10, " O", second, "ACT", 2, 21.3, 0.4, record="HETATM"),
+      atom(11, " C1", first, "EOH", 3, 17.4, 0.4, record="HETATM"),
+      atom(12, " O1", first, "EOH", 3, 16.0, 0.4, record="HETATM")])
+    got = selections(h, bond_table(h, [
+      ((2, "C", first), (2, "O", first)), ((2, "C", first), (2, "OXT", "")),
+      ((2, "C", second), (2, "O", second)),
+      ((2, "C", second), (2, "OXT", "")),
+      ((3, "C1", first), (3, "O1", first)),
+      ((3, "C1", first), (2, "OXT", ""))]))
+    assert [n for n in got[out] if n[0] > 1] == [], got[out]
+    assert [n for n in got[second] if n[0] > 1] == [
+      (2, "C", second), (2, "O", second), (2, "OXT", ""),
+      (3, "C1", first), (3, "O1", first)], got[second]
+  # LG1 joins C through the OXT of acetate 2, kept out; without it LG2
+  # joins through that of acetate 3, kept out too
+  lines = [atom(10, " C1", "A", "LG1", 4, 30.0, 0.4, record="HETATM"),
+           atom(11, " C1", "B", "LG2", 5, 30.3, 0.4, record="HETATM")]
+  pairs = [((4, "C1", "A"), (2, "OXT", "")), ((5, "C1", "B"), (3, "OXT", ""))]
+  for resseq, x in ((2, 18.8), (3, 38.8)):
+    lines += [
+      atom(20, " OXT", " ", "ACT", resseq, x, 0.4, record="HETATM"),
+      atom(21, " C", "A", "ACT", resseq, x + 1.2, 0.4, record="HETATM"),
+      atom(22, " C", "B", "ACT", resseq, x + 1.3, 0.4, record="HETATM")]
+    pairs += [((resseq, "OXT", ""), (resseq, "C", "A")),
+              ((resseq, "OXT", ""), (resseq, "C", "B"))]
+  h = hierarchy(ser_abc + lines)
+  got = selections(h, bond_table(h, pairs))["C"]
+  assert [n for n in got if n[0] > 1] == [], got
+
+def test_joining_through_atoms_of_residues_that_join():
+  """An atom without an altloc of a residue that joins a conformer counts
+  for rule 2(d): an acetate in A on the C1, at 0.3, of a LIG in A and B
+  that joins C is in C, and the water whose A site is 0.5 A from it joins C
+  with its B site, wherever the water is listed. Where a residue has joined
+  through such an atom and the atom is then kept out, it counts once its
+  residue has joined: ethanol 3 in A at the place of acetate 2 in B and C,
+  bonded to its OXT, stays out of D, which the acetate, bonded to a LIG
+  without an altloc, joins; ethanol 4 in A on that OXT joins D after the
+  acetate, whichever of ethanol 3 and the acetate is listed first."""
+  act = [atom(6, " C1", "A", "ACT", 4, 10.0, 0.5, record="HETATM"),
+         atom(7, " C2", "A", "ACT", 4, 11.5, 0.5, record="HETATM")]
+  lig = [atom(8, " C1", " ", "LIG", 5, 8.5, 0.3, record="HETATM"),
+         atom(9, " C2", "A", "LIG", 5, 7.0, 0.5, record="HETATM"),
+         atom(10, " C2", "B", "LIG", 5, 6.9, 0.5, record="HETATM")]
+  hoh = [atom(11, " O", "A", "HOH", 6, 12.0, 0.5, record="HETATM"),
+         atom(12, " O", "B", "HOH", 6, 20.0, 0.5, record="HETATM")]
+  for listed in (ser_abc + act + lig + hoh, ser_abc + act + hoh + lig):
+    h = hierarchy(listed)
+    got = selections(h, bond_table(h, [
+      ((4, "C1", "A"), (4, "C2", "A")), ((4, "C1", "A"), (5, "C1", "")),
+      ((5, "C1", ""), (5, "C2", "A")), ((5, "C1", ""), (5, "C2", "B"))]))
+    assert [n for n in got["C"] if n[0] > 1] == [
+      (4, "C1", "A"), (4, "C2", "A"), (5, "C1", ""), (5, "C2", "A"),
+      (6, "O", "B")], got["C"]
+  act = [atom(1, " OXT", " ", "ACT", 2, 18.8, 0.4, record="HETATM"),
+         atom(2, " C", "B", "ACT", 2, 20.0, 0.4, record="HETATM"),
+         atom(3, " O", "B", "ACT", 2, 21.2, 0.4, record="HETATM"),
+         atom(4, " C", "C", "ACT", 2, 20.1, 0.4, record="HETATM"),
+         atom(5, " O", "C", "ACT", 2, 21.3, 0.4, record="HETATM")]
+  eoh = [atom(6, " C1", "A", "EOH", 3, 20.4, 0.2, record="HETATM"),
+         atom(7, " O1", "A", "EOH", 3, 21.6, 0.2, record="HETATM")]
+  rest = [atom(8, " C1", "A", "EOH", 4, 17.4, 0.2, record="HETATM"),
+          atom(9, " O1", "A", "EOH", 4, 16.0, 0.2, record="HETATM"),
+          atom(10, " C1", " ", "LIG", 5, 22.6, record="HETATM"),
+          atom(11, " O", "D", "HOH", 9, 60.0, 0.2, record="HETATM")]
+  pairs = [((2, "OXT", ""), (2, "C", "B")), ((2, "OXT", ""), (2, "C", "C")),
+           ((2, "C", "B"), (2, "O", "B")), ((2, "C", "C"), (2, "O", "C")),
+           ((3, "C1", "A"), (3, "O1", "A")), ((3, "C1", "A"), (2, "OXT", "")),
+           ((4, "C1", "A"), (4, "O1", "A")), ((4, "C1", "A"), (2, "OXT", "")),
+           ((5, "C1", ""), (2, "O", "B")), ((5, "C1", ""), (2, "O", "C"))]
+  for listed in (eoh + act + rest, act + eoh + rest):
+    h = hierarchy(listed)
+    got = selections(h, bond_table(h, pairs))["D"]
+    assert got == [(2, "C", "B"), (2, "O", "B"), (2, "OXT", ""),
+                   (4, "C1", "A"), (4, "O1", "A"), (5, "C1", ""),
+                   (9, "O", "D")], got
+
 def single_conformers(h, pairs):
   """{altloc: (selection, hierarchy of the conformer)}: the selected atoms
   of h with their altlocs cleared; pairs as bond_table takes them."""
@@ -2122,6 +2219,8 @@ if __name__ == "__main__":
   test_joining_needs_a_bond_in_the_conformer()
   test_no_joining_where_x_adds_an_h()
   test_no_joining_onto_atoms_of_x()
+  test_no_joining_through_atoms_kept_out()
+  test_joining_through_atoms_of_residues_that_join()
   test_single_conformer_atoms()
   test_single_conformer_residue_names()
   test_single_conformer_layout()

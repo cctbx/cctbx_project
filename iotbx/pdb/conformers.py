@@ -71,7 +71,9 @@ conformer X holds:
    an altloc stay in X where non-H atoms of them are closer than
    SAME_PLACE_DISTANCE to non-H atoms of one of its altlocs, its alternative
    at that place: a CYS without an altloc at 0.40 with a CSO in C at 0.60 at
-   its place is in A and B.
+   its place is in A and B. No residue joins X through an atom that a
+   residue so keeps out: an ethanol in A only, bonded to the OXT that an
+   acetate in A and B at 0.40 shares, stays out of C with the acetate.
 3. In a residue that joins X with another altloc, its own H and D of X
    in place of those of that altloc with the same name
    (altloc_completion.normalized_name): an H in A and a D in B on the N
@@ -143,6 +145,10 @@ Known limits:
   without an altloc is in C with that water.
 - A conformer takes its own alternative at a place also at occupancy 0:
   7TQJ SFS 302 in B at 0.00, on SF4 301 in A at 1.00, is B's.
+- Two residues can be in X through each other alone: an ethanol in A,
+  bonded to the C in A and to the OXT without an altloc of an acetate in A
+  and B at 0.40 (an atom altloc completion shares), joins C through that
+  OXT, and the acetate through the ethanol.
 - Atoms without an altloc that belong to one altloc give the other
   conformers a broken residue, which the rule does not repair: 1US0 LYS
   194, whose CD, CE and NZ without an altloc carry the occupancy of A, CD
@@ -792,9 +798,11 @@ def _leave_out_other_names(selection, two_name, m):
           not any(selection[j] for j in partners)):
         selection[i] = False
 
-def _join_residues(selection, altloc, joining, h_count_on, m):
+def _join_residues(selection, altloc, joining, h_count_on, m, left_out):
   """Rules 2 and 3 for conformer altloc: the residues of joining that join
-  it, repeated until none does."""
+  it, repeated until none does. None joins through an atom of left_out
+  before the residue of that atom has joined. Returns the atoms of other
+  residues that those that join are bonded to."""
   from scitbx.array_family import flex
   from iotbx.pdb.altloc_completion import normalized_name
   # in the order of their first altloc: of two alternatives at one place,
@@ -814,6 +822,8 @@ def _join_residues(selection, altloc, joining, h_count_on, m):
       m.sites.select((m.water & of_altloc & in_model).iselection()))
     own_sites.append(
       m.sites.select((m.heavy & of_altloc & in_model).iselection()))
+  through = set() # atoms of other residues bonded to those that join
+  no_link = set(left_out) # no residue joins through these
   joined = True
   while joined:
     joined = False
@@ -823,7 +833,8 @@ def _join_residues(selection, altloc, joining, h_count_on, m):
       label = None
       for candidate in entry.own:
         sites = _joining_sites(entry, candidate, altloc, selection,
-          h_count_on, m, own_sites[entry.model], water_sites[entry.model])
+          h_count_on, m, own_sites[entry.model], water_sites[entry.model],
+          no_link)
         if sites is not None:
           label = candidate
           break
@@ -835,6 +846,9 @@ def _join_residues(selection, altloc, joining, h_count_on, m):
         if not (m.is_h[i] and normalized_name(m.atoms[i]) in replaced):
           selection[i] = True
       own_sites[entry.model].extend(sites)
+      through.update(entry.outside_of[label])
+      for i in entry.blank_atoms:
+        no_link.discard(i)
       joined = True
     pending = waiting
   # a residue that does not join keeps out its atoms without an altloc
@@ -849,13 +863,16 @@ def _join_residues(selection, altloc, joining, h_count_on, m):
       selection[i] = False
     for i in entry.atoms_of.get(altloc, ()):
       selection[i] = False
+  return through
 
 def _joining_sites(entry, label, altloc, selection, h_count_on, m,
-                   own_sites, water_sites):
+                   own_sites, water_sites, no_link):
   """Rule 2 for one altloc, label, of the residue of entry
   (_joining_entry): the sites of its non-H atoms where it may join
-  conformer altloc, else None; own_sites and water_sites those of the
-  non-H atoms and the waters of altloc in the residue's MODEL."""
+  conformer altloc, else None; own_sites those of the non-H atoms of altloc
+  in the residue's MODEL and of the residues that have joined, water_sites
+  those of the waters of altloc there, no_link the atoms of other residues
+  that do not count for rule 2(d)."""
   from scitbx.array_family import flex
   from iotbx.pdb.water_altlocs import DISTANCE_CUTOFF
   sites = m.sites.select(
@@ -867,7 +884,7 @@ def _joining_sites(entry, label, altloc, selection, h_count_on, m,
   # label (an H in its place)
   for j in entry.outside_of[label]:
     counts = h_count_on.get(j, {})
-    if (selection[j] and
+    if (selection[j] and j not in no_link and
         counts.get(altloc.strip(), 0) <= counts.get(label, 0)):
       linked = True
   if not linked:
@@ -1037,16 +1054,27 @@ def conformer_selections(hierarchy, bonded, linked_atoms=None,
   _full_alternatives(joining, m)
   result = []
   for altloc in altlocs:
-    selection = flex.bool(m.n, False)
-    for key in altloc_indices.keys():
-      if not key.strip():
-        selection.set_selected(altloc_indices[key], True)
-    selection.set_selected(altloc_indices[altloc], True)
     # rule 1 before rule 2, so that a bond to an atom left out does not
-    # count, and after it, for a residue under two names that joins
-    _leave_out_other_names(selection, two_name, m)
-    _join_residues(selection, altloc, joining, h_count_on, m)
-    _leave_out_other_names(selection, two_name, m)
+    # count, and after it, for a residue under two names that joins. No
+    # residue joins through an atom that a residue keeps out once residues
+    # have joined (left_out): rule 2 again, where such an atom counts only
+    # once its residue has joined, until no new atom is kept out
+    left_out = set()
+    settled = False
+    while not settled:
+      selection = flex.bool(m.n, False)
+      for key in altloc_indices.keys():
+        if not key.strip():
+          selection.set_selected(altloc_indices[key], True)
+      selection.set_selected(altloc_indices[altloc], True)
+      _leave_out_other_names(selection, two_name, m)
+      before = selection.deep_copy()
+      through = _join_residues(selection, altloc, joining, h_count_on, m,
+                               left_out)
+      gone = set((before & ~selection).iselection()) & through
+      _leave_out_other_names(selection, two_name, m)
+      settled = gone <= left_out
+      left_out.update(gone)
     _take_free_h(selection, free)
     _take_beside_h(selection, beside, m)
     result.append((altloc, selection))
