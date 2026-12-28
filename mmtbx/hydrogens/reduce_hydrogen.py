@@ -547,10 +547,11 @@ def outgoing_peptide_bond(rg, next_rg, peptide_bond_cutoff=2.0):
 
 # ==============================================================================
 
-def heavy_neighbors_in_restraints(atom, mon_lib_srv):
+def heavy_neighbors_in_restraints(atom, mon_lib_srv, with_elements=False):
   '''
   Names of the non-H atoms bonded to atom in the dictionary placement uses,
-  else in the CCD. None if neither knows the residue.
+  else in the CCD. None if neither knows the residue. with_elements: (name,
+  element) of each.
   '''
   name = atom.name.strip()
   mlq = None
@@ -576,7 +577,8 @@ def heavy_neighbors_in_restraints(atom, mon_lib_srv):
     for this, other in (b, b[::-1]):
       if (this.strip() == name
           and types.get(other, '').strip().upper() not in ['H', 'D']):
-        rc.append(other)
+        rc.append((other, types.get(other, '').strip().upper())
+                  if with_elements else other)
   return rc
 
 # ==============================================================================
@@ -8264,6 +8266,21 @@ class place_hydrogens():
     An exception are HD1 and HE2 of HIS. The mover functionality in reduce will
     take care of those.
 
+    A link counts as one bond, except for the carbon of a carbonyl that has
+    condensed with an N of another residue (Schiff base: Lys NZ = C15 of
+    retinal, = C4A of PLP): its dictionary =O is absent and the link stands in
+    its place, so the link counts 2 for the carbon and the carbon keeps the H
+    of the aldehyde. Not for a link to a symmetry mate. The link has to be
+    between 1/1.25 and 1.25 times the ideal of its bond proxy: a screen for a
+    believable bond, which says nothing on the bond order or the protonation.
+    Limits: the N counts the link 1 and keeps one H whatever the state (right
+    for a protonated Schiff base, one too many for a deprotonated one, as the
+    M state of 1cwq). An amine made by reducing the Schiff base has two H on
+    the carbon and gets the one of the dictionary. An H without an altloc
+    cannot use a linked N that has one: the H is then not placed and is
+    reported. An H with an altloc is checked against the atoms without one
+    and those of its conformer.
+
     TODO: Could restraints manager have a list of links with relevant information?
           Then we don't have to loop through all proxies here.
     """
@@ -8405,14 +8422,48 @@ class place_hydrogens():
       if not partners or len(heavy) < 2: return float('inf')
       return min(atoms[i_seq].distance(atoms[p]) for p in partners)
     # Count bond orders, not neighbours: an acyl-enzyme ester carbon (CA, =O,
-    # link to SER OG) has no room for H (4jxg). Links count 1.
+    # link to SER OG) has no room for H (4jxg).
     mon_lib_srv = self.model.get_mon_lib_srv()
     order_cache = {}
     def _residue(atom):
       rg = atom.parent().parent()
       return (rg.parent().id, rg.resid(), atom.parent().resname.strip())
-    def _bond_order(i, j):
-      if _residue(atoms[i]) != _residue(atoms[j]): return 1
+    # A carbon whose dictionary =O is absent, with one link to an N in its
+    # place and its other dictionary neighbours bonded (Schiff base). Among
+    # the atoms the H i_h is placed from: no letter or its own.
+    def _link_replaces_carbonyl_o(i, j, i_h):
+      if elements[i].strip() != 'C' or elements[j].strip() != 'N': return False
+      if i in mate_sites: return False
+      c = atoms[i]
+      alts = ('', _altloc(i_h))
+      here = [k for k in set(bonds[i]) if _altloc(k) in alts
+              and elements[k].strip() not in ('H', 'D')]
+      if [k for k in here if _residue(atoms[k]) != _residue(c)] != [j]:
+        return False
+      # a screen for a believable bond: within 1.25 x the ideal of the proxy
+      # as for a peptide bond across letters (Optimizers), and not shorter
+      # than the ideal / 1.25 (two superposed chains: 0.75 A in 1cwq without
+      # altlocs)
+      ideal = ideal_distance[frozenset((i, j))]
+      if not ideal / 1.25 <= c.distance(atoms[j]) <= 1.25 * ideal: return False
+      expected = heavy_neighbors_in_restraints(c, mon_lib_srv,
+        with_elements = True)
+      if not expected: return False
+      orders = _bond_orders(c.parent().resname.strip(), mon_lib_srv,
+                            order_cache)
+      bonded = set(atoms[k].name.strip() for k in here if k != j)
+      absent = [(name, element) for name, element in expected
+                if name.strip() not in bonded]
+      if len(absent) != 1 or len(bonded) != len(expected) - 1: return False
+      name, element = absent[0]
+      if element != 'O': return False
+      if orders.get(frozenset((c.name.strip(), name.strip()))) != 2:
+        return False
+      return not any(a.name.strip() == name.strip()
+        and a.parent().altloc in alts for a in c.parent().parent().atoms())
+    def _bond_order(i, j, i_h):
+      if _residue(atoms[i]) != _residue(atoms[j]):
+        return 2 if _link_replaces_carbonyl_o(i, j, i_h) else 1
       orders = _bond_orders(atoms[i].parent().resname.strip(), mon_lib_srv,
                             order_cache)
       order = orders.get(frozenset((atoms[i].name.strip(), atoms[j].name.strip())), 1)
@@ -8429,7 +8480,7 @@ class place_hydrogens():
       nbs = bonds[j_seq]
       alts = [_altloc(i_h)] if _altloc(i_h) else (
         sorted(set(_altloc(n) for n in nbs) - set([''])) or [''])
-      return max(sum(_bond_order(j_seq, n) for n in nbs
+      return max(sum(_bond_order(j_seq, n, i_h) for n in nbs
                      if _altloc(n) in ('', alt)) for alt in alts)
     missing_neighbor = 'a missing heavy neighbour'
     for i_seq in sorted(reversed(list(sel_remove)), key=_drop_order):
