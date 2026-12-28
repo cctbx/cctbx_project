@@ -76,12 +76,14 @@ except ImportError:
 # space group) read the text as it is.
 try:
     from libtbx.langchain.agent.advice_words import (
-        ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        ACTION_KEYWORDS, DENYING, NOT_WORD, SETS_ASIDE,
+        STEP_NOT_COUNTED_BEFORE, STOP_BY_A_JUST_WORD,
+        VALIDATION_LEFT_OUT, rejected_at)
 except ImportError:
     from agent.advice_words import (
-        ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        ACTION_KEYWORDS, DENYING, NOT_WORD, SETS_ASIDE,
+        STEP_NOT_COUNTED_BEFORE, STOP_BY_A_JUST_WORD,
+        VALIDATION_LEFT_OUT, rejected_at)
 try:
     from libtbx.langchain.agent.raw_advice_scanner import (
         without_file_names)
@@ -820,7 +822,14 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # The LLM sometimes returns an empty dict (or only stop_conditions) even
         # when the advice contains an explicit unit cell.  This pass is
         # deterministic and only fills in fields the LLM left empty.
+        # A space group is set only if a text names it and does not
+        # reject it, whether the answer gave it or the fallback.
+        symmetry_texts = _texts_of_the_advice(raw_advice, user_advice)
+        directives, dropped = _drop_space_groups_the_text_does_not_keep(
+            directives, symmetry_texts, log)
         directives = _apply_crystal_symmetry_fallback(directives, user_advice, log)
+        directives = _space_group_by_the_text(
+            directives, symmetry_texts, dropped, log)
 
         # v117.2: when the LLM set stop_after_requested=True but did NOT
         # set after_program, fall back to the regex resolver on the raw
@@ -2961,6 +2970,250 @@ def _space_group_in_text(text):
     return typed or None
 
 
+# ----------------------------------------------------------------
+# The space group of a language model's answer, against the text
+# ----------------------------------------------------------------
+
+# What may be a space-group symbol in a text: a lattice letter and
+# what a symbol goes on with ("P 21 21 21", "P2(1)", "C 2/c", "Pnma",
+# "R3:H", "I-4"), up to SPACE_GROUP_SYMBOL_PARTS parts.  Words after
+# it may be taken in ("P21 and"), and a word may be taken for one
+# ("and"): each cut at a blank is tried (_readings_of) and cctbx is
+# asked.  Part of a file name is none ("data_P21.mtz").
+SPACE_GROUP_SYMBOL_PARTS = 12
+_SYMBOL_IN_TEXT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.\-])[PIFCRHAB]"
+    r"(?:[ \t]?(?:-?[1-6]|[abcdmn/]|\([1-5]\))){1,%d}(?::[RH12])?"
+    r"(?![A-Za-z0-9_]|\.[A-Za-z])" % SPACE_GROUP_SYMBOL_PARTS,
+    re.IGNORECASE)
+# A space group given by its number ("space group 19", "space group
+# number 19", "space group no. 19"): group 1 is the number
+_SPACE_GROUP_NUMBER_RE = re.compile(
+    r"space[_ ]?group(?![A-Za-z])\s*(?:(?:number|no\.?|#)\s*)?[=:]?\s*"
+    r"(?:(?:is|of)\s+)?([0-9]{1,3})(?![0-9A-Za-z.])",
+    re.IGNORECASE)
+# The words "space group" right before a symbol
+_SPACE_GROUP_WORDS_BEFORE_RE = re.compile(
+    r"space[_ ]?group[ \t]*[=:]?[ \t]*(?:(?:is|of)[ \t]+)?$")
+# Small words between a word that says "not" and a symbol ("not in
+# P21", "cannot be P21", "do not use space group P21")
+SPACE_GROUP_SMALL_WORDS = (
+    r"in", r"be", r"use", r"using", r"the", r"space[_ ]?group")
+# A symbol is rejected by a word of "not" or a word that sets aside
+# before it ("not P21", "instead of P21") ...
+_SYMBOL_DENIED_BEFORE_RE = re.compile(
+    r"\b(?:" + NOT_WORD + r"|" + SETS_ASIDE + r")[ \t]+(?:(?:"
+    + r"|".join(SPACE_GROUP_SMALL_WORDS) + r")[ \t]+)*$")
+# ... or by what is said of it after it ("P21 is wrong")
+SPACE_GROUP_WRONG_WORDS = (
+    r"wrong", r"incorrect", r"not\s+(?:right|correct)")
+_SYMBOL_WRONG_AFTER_RE = re.compile(
+    r"[ \t]*(?:is|was|seems|looks)[ \t]+(?:" + r"|".join(SPACE_GROUP_WRONG_WORDS)
+    + r")\b")
+# How far before a symbol the words that reject it are looked for
+SPACE_GROUP_LOOK_BACK = 60
+
+
+def _cut_readings_of(typed):
+    """The ways a typed symbol may be read, each as (the reading,
+    where it ends in typed): the whole of it and each part of it up
+    to a blank ("P21 is wrong" may be "P21"), the longest first,
+    without brackets ("P2(1)" is "P21").  A setting stays with its
+    symbol ("R3:R" is not "R3")."""
+    typed = typed.rstrip()
+    cuts = [len(typed)] + [
+        at for at in range(len(typed) - 1, 0, -1) if typed[at] in " \t"]
+    readings = []
+    for cut in cuts:
+        reading = re.sub(r"[()]", "", typed[:cut]).strip()
+        if reading and reading not in [one for one, _ in readings]:
+            readings.append((reading, len(typed[:cut].rstrip())))
+    return readings
+
+
+def _readings_of(typed):
+    """The readings of _cut_readings_of, without their ends."""
+    return [reading for reading, _ in _cut_readings_of(typed)]
+
+
+def _group_of(symbol):
+    """What a symbol stands for, to compare two symbols by: the space
+    group cctbx reads it as, in its setting (None if it reads none);
+    without cctbx, the symbol without blanks and case."""
+    try:
+        from cctbx import sgtbx
+    except ImportError:
+        return re.sub(r"[\s_]", "", symbol).lower()
+    try:
+        return sgtbx.space_group_info(symbol).group()
+    except Exception:
+        return None
+
+
+def _places_of_space_group(value, text):
+    """Where the text names the space group of value: a list of (start,
+    end) in the text, the end being that of the symbol without the
+    words taken in after it."""
+    wanted = [group for group in map(_group_of, _readings_of(value))
+              if group is not None]
+    typed = [(found.start(), found.end(), found.group())
+             for found in _SYMBOL_IN_TEXT_RE.finditer(text)]
+    # what stands after the words "space group" where that is of no
+    # such form, and a space group given by its number
+    starts = set(start for start, _, _ in typed)
+    typed.extend(
+        (found.start(1), found.end(1), found.group(1))
+        for pattern in (_SPACE_GROUP_TEXT_RE, _SPACE_GROUP_NUMBER_RE)
+        for found in pattern.finditer(text)
+        if found.start(1) not in starts)
+    places = []
+    for start, _, symbol in typed:
+        for reading, cut in _cut_readings_of(symbol):
+            group = _group_of(reading)
+            if group is not None and any(group == one for one in wanted):
+                if (start, start + cut) not in places:
+                    places.append((start, start + cut))
+                break
+    return places
+
+
+def _space_group_rejected_at(text_lower, start, end):
+    """Say whether the lower-case text rejects the symbol it has at
+    start to end: by the words before it or before its "space group"
+    ("do not use space group P21", "not P21", "instead of P21"), or by
+    what it says of it ("P21 is wrong")."""
+    # the words of the symbol's own line only: the line before it may
+    # end in a word that rejects something else ("Twinning: no")
+    line_at = max(text_lower.rfind("\n", 0, start) + 1,
+                  start - SPACE_GROUP_LOOK_BACK)
+    before = text_lower[line_at:start]
+    words = _SPACE_GROUP_WORDS_BEFORE_RE.search(before)
+    return bool(
+        rejected_at(before, words.start() if words else len(before))
+        or _SYMBOL_DENIED_BEFORE_RE.search(before)
+        or _SYMBOL_WRONG_AFTER_RE.match(text_lower, end))
+
+
+_TEXT_REJECTS = "the text rejects it"
+_TEXT_DOES_NOT_NAME = "the text does not name it"
+
+
+def _text_keeps_space_group(value, texts):
+    """Say whether the texts keep a space group value: (True, None), or
+    (False, why).  The first text that names the group decides (the
+    user's own text comes first): the group is kept unless that text
+    rejects it each time it names it.  A group that no text names is
+    not kept.  A value no part of which can be a symbol is not judged
+    here."""
+    if not isinstance(value, str) or not value.strip():
+        return True, None
+    for text in texts:
+        places = _places_of_space_group(value, text)
+        if not places:
+            continue
+        lower = text.lower()
+        if len(lower) != len(text):
+            return True, None
+        if all(_space_group_rejected_at(lower, start, end)
+               for start, end in places):
+            return False, _TEXT_REJECTS
+        return True, None
+    return False, _TEXT_DOES_NOT_NAME
+
+
+def _drop_space_groups_the_text_does_not_keep(directives, texts, log):
+    """Take out of program_settings each space_group the texts do not
+    keep (_text_keeps_space_group), with a log line.  Returns (the
+    directives, True if one was taken out); the caller's dict is not
+    changed."""
+    settings = (directives or {}).get("program_settings")
+    if not isinstance(settings, dict):
+        return directives, False
+    dropped = False
+    for scope in list(settings):
+        of_scope = settings[scope]
+        if not isinstance(of_scope, dict) or "space_group" not in of_scope:
+            continue
+        kept, why = _text_keeps_space_group(of_scope["space_group"], texts)
+        if kept:
+            continue
+        if not dropped:
+            directives = dict(directives)
+            settings = dict(settings)
+            directives["program_settings"] = settings
+            dropped = True
+        of_scope = dict(of_scope)
+        value = of_scope.pop("space_group")
+        log("DIRECTIVES: space_group=%s (%s) dropped: %s"
+            % (value, scope, why))
+        if of_scope:
+            settings[scope] = of_scope
+        else:
+            del settings[scope]
+    if dropped and not settings:
+        del directives["program_settings"]
+    return directives, dropped
+
+
+def _texts_of_the_advice(raw_advice, user_advice):
+    """The texts a space group is looked for in: the user's own text
+    first, where there is one, then the advice the model read."""
+    texts = []
+    for text in (raw_advice, user_advice):
+        if text and isinstance(text, str) and text not in texts:
+            texts.append(text)
+    return texts
+
+
+def _space_group_by_the_text(directives, texts, dropped, log):
+    """Leave in the directives of a language model only a space group
+    that a text names and does not reject.  Called after
+    _apply_crystal_symmetry_fallback has read the text where the
+    answer had no space group (or none was left: dropped), so that
+    the fallback's space group is judged in the same way.
+
+    Where a group was dropped and none is set, and a text has
+    something after the words "space group", the default settings get
+    an empty space_group: a client fills in the settings that are
+    missing from its own reading of the text, and would put the
+    dropped group back.  An empty value sets nothing on a command.
+
+    Parameters
+    ----------
+    directives : dict
+        Validated directives, after the fallback.
+    texts : list of str
+        The texts (_texts_of_the_advice).
+    dropped : bool
+        Whether a space group of the answer was dropped before the
+        fallback.
+    log : callable
+
+    Returns
+    -------
+    dict
+        The directives; the caller's dict is not changed.
+    """
+    directives, again = _drop_space_groups_the_text_does_not_keep(
+        directives, texts, log)
+    if not (dropped or again):
+        return directives
+    settings = directives.get("program_settings") or {}
+    if any(isinstance(of_scope, dict) and of_scope.get("space_group")
+           for of_scope in settings.values()):
+        return directives
+    if not any(_space_group_in_text(text) for text in texts):
+        return directives
+    directives = dict(directives)
+    settings = dict(settings)
+    settings["default"] = dict(settings.get("default") or {})
+    settings["default"]["space_group"] = ""
+    directives["program_settings"] = settings
+    log("DIRECTIVES: empty space_group sent, so that a client "
+        "does not read the dropped one from the text")
+    return directives
+
+
 # A number in a text, with its exponent if it has one ("2.5", "0.25e1";
 # the texts are read in lower case).  It starts where its digits start
 # (no digit or point before it), so that a search does not try again
@@ -4775,6 +5028,40 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
 _ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
+_VALIDATION_WORD = "validat"
+
+
+def _asks_to_skip_validation(advice_lower):
+    """Say whether the lower-case text itself asks that the
+    validation is skipped.  A denied skip does not ("never skip
+    validation", "we cannot skip validation")."""
+    return any(
+        rejected_at(advice_lower, found.end() - len(_VALIDATION_WORD))
+        for found in _ASKS_TO_SKIP_VALIDATION.finditer(advice_lower))
+
+
+def _stop_is_denied(advice_lower, at):
+    """Say whether the lower-case text denies the "stop" it has at
+    this place ("do not stop after refinement"), as the intent
+    classifier reads it; False without the classifier."""
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier \
+                import stop_is_denied
+        except ImportError:
+            from agent.intent_classifier import stop_is_denied
+        return stop_is_denied(advice_lower, at)
+    except Exception:
+        return False
+
+
+# The words by which the rules reader finds a program that is left
+# out ("skip", "no", "avoid", "don't run", "do not use"), up to the
+# program's name.  Whether it is left out is then read at the name
+# (advice_words.rejected_at).
+_LEFT_OUT = (
+    r"(?:skip|no|avoid|(?:don['\u2019]?t|do\s+not)\s+(?:run|use))"
+    r"\s+(?:the\s+)?")
 
 
 def _stop_after_rejected_task(directives, intent_result):
@@ -4872,7 +5159,7 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
         # the stop point and the two flags that came with it (to
         # skip the validation: unless the text itself asks for that)
         struck = ["after_program", "stop_after_requested"]
-        if not _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if not _asks_to_skip_validation(advice_lower):
             struck.append("skip_validation")
     if (sc.get("start_with_program")
             and rejected(sc["start_with_program"])):
@@ -5309,29 +5596,33 @@ def extract_directives_simple(
     # rejection at its name (advice_words.rejected_at): "do not run
     # autobuild for more than 2 cycles" states a limit, and "do not
     # skip xtriage" asks for xtriage.
+    # A name is read in each way it is written: with a blank, a
+    # hyphen or an underscore between its words, or none.
     skip_program_patterns = [
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>autobuild)', 'phenix.autobuild'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>ligand\s*fit)', 'phenix.ligandfit'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>molprobity)', 'phenix.molprobity'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>phaser)', 'phenix.phaser'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>mtriage)', 'phenix.mtriage'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>xtriage)', 'phenix.xtriage'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>(?:real.?space.?)?refine)', 'phenix.real_space_refine'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>validation)', 'phenix.molprobity'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>map.?sharpening)', 'phenix.map_sharpening'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>resolve)', 'phenix.resolve_cryo_em'),
+        (_LEFT_OUT + r"(?P<name>auto[\s_-]*build)", 'phenix.autobuild'),
+        (_LEFT_OUT + r"(?P<name>ligand[\s_-]*fit)", 'phenix.ligandfit'),
+        (_LEFT_OUT + r"(?P<name>molprobity)", 'phenix.molprobity'),
+        (_LEFT_OUT + r"(?P<name>phaser)", 'phenix.phaser'),
+        (_LEFT_OUT + r"(?P<name>mtriage)", 'phenix.mtriage'),
+        (_LEFT_OUT + r"(?P<name>xtriage)", 'phenix.xtriage'),
+        (_LEFT_OUT + r"(?P<name>(?:real[\s_-]*space[\s_-]*)?refine)", 'phenix.real_space_refine'),
+        (_LEFT_OUT + r"(?P<name>validation)", 'phenix.molprobity'),
+        (_LEFT_OUT + r"(?P<name>map[\s_-]*sharpening)", 'phenix.map_sharpening'),
+        (_LEFT_OUT + r"(?P<name>resolve)", 'phenix.resolve_cryo_em'),
     ]
-
+    skipped = []
     for pattern, program in skip_program_patterns:
         if any(rejected_at(advice_lower, found.start("name"))
                for found in re.finditer(
                    pattern, advice_lower, re.IGNORECASE)):
-            if "workflow_preferences" not in directives:
-                directives["workflow_preferences"] = {"skip_programs": []}
-            if "skip_programs" not in directives["workflow_preferences"]:
-                directives["workflow_preferences"]["skip_programs"] = []
-            if program not in directives["workflow_preferences"]["skip_programs"]:
-                directives["workflow_preferences"]["skip_programs"].append(program)
+            skipped.append(program)
+    for program in skipped:
+        if "workflow_preferences" not in directives:
+            directives["workflow_preferences"] = {"skip_programs": []}
+        if "skip_programs" not in directives["workflow_preferences"]:
+            directives["workflow_preferences"]["skip_programs"] = []
+        if program not in directives["workflow_preferences"]["skip_programs"]:
+            directives["workflow_preferences"]["skip_programs"].append(program)
 
     # Check for stop conditions
     if "stop" in advice_lower or "skip" in advice_lower or "don't" in advice_lower or "no valid" in advice_lower:
@@ -5344,7 +5635,11 @@ def extract_directives_simple(
             directives["stop_conditions"]["after_cycle"] = int(cycle_match.group(1))
 
         # "stop after first/one refinement" - also accept "stop after refinement"
-        if re.search(r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine', advice_lower):
+        # (not a stop that is denied: "do not stop after refinement")
+        if any(not _stop_is_denied(advice_lower, found.start())
+               for found in re.finditer(
+                   r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine',
+                   advice_lower)):
             directives["stop_conditions"]["after_program"] = "phenix.refine"
             # v116.x: this regex matches "stop after" — an explicit user stop.
             directives["stop_conditions"]["stop_after_requested"] = True
@@ -5353,7 +5648,7 @@ def extract_directives_simple(
                 directives["stop_conditions"]["max_refine_cycles"] = 1
 
         # "skip validation" or "don't validate" or "no validation"
-        if _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if _asks_to_skip_validation(advice_lower):
             directives["stop_conditions"]["skip_validation"] = True
 
         # Clean up empty stop_conditions
@@ -5749,8 +6044,11 @@ def _extract_crystal_symmetry_simple(user_advice, directives):
             break
 
     # --- space group ---
+    # (not one the text names only to reject it: "do not use space
+    # group P21")
     sg = _space_group_in_text(user_advice)
-    if sg:
+    if sg and _text_keeps_space_group(
+            sg, [user_advice]) != (False, _TEXT_REJECTS):
         if "program_settings" not in directives:
             directives["program_settings"] = {}
         if "default" not in directives["program_settings"]:

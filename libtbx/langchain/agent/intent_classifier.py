@@ -908,12 +908,69 @@ def _detect_task(advice_lower):
     if (len(advice_lower) < 80
             and "structure" not in advice_lower
             and "solve" not in advice_lower):
-        for program, aliases in _PROGRAM_ALIASES.items():
-            for alias in aliases:
-                if re.search(alias, advice_lower,
-                             re.IGNORECASE):
-                    return program
+        return _first_program_named(advice_lower)
 
+    return None
+
+
+# A stop that is denied: "do not stop after xtriage", "don't ever
+# stop after the first refinement", "never stop there"
+_DENIED_STOP = re.compile(
+    r"\b" + advice_words.NOT_WORD + r"\s+(?:"
+    + any_of(*advice_words.SMALL_WORDS) + r"\s+)*stop\b")
+# "Stop" with the words that lead from it to what is named
+_STOP_RIGHT_BEFORE = re.compile(
+    r"\bstop\s+(?:(?:after|at|with|on|once|when|running|doing|the|a"
+    r"|first|one)\s+)*$")
+# How far before a "stop" the words that deny it may start
+_DENIED_STOP_LOOK_BACK = 60
+# What stands between the words of an alias that has a gap
+_ALIAS_GAP = ".*"
+
+
+def stop_is_denied(advice_lower, at):
+    """Say whether the lower-case text denies the word "stop" that
+    starts at this place ("do not stop after xtriage")."""
+    return any(found.end() == at + len("stop")
+               for found in _DENIED_STOP.finditer(
+                   advice_lower, max(0, at - _DENIED_STOP_LOOK_BACK),
+                   at + len("stop")))
+
+
+def _after_a_denied_stop(advice_lower, position):
+    """Say whether what is named at this place is where the text
+    says not to stop ("do not stop after the first refinement")."""
+    before = advice_lower[
+        max(0, position - _DENIED_STOP_LOOK_BACK):position]
+    stop = _STOP_RIGHT_BEFORE.search(before)
+    return bool(stop) and stop_is_denied(
+        advice_lower, position - len(before) + stop.start())
+
+
+def _first_program_named(advice_lower):
+    """The first program of the alias table that the lower-case
+    text names, or None.  A name that starts inside a longer name
+    of another program is no mention of its own program: the
+    "refine" and the "refinement" of "real space refinement" do not
+    name phenix.refine.  (An alias with a gap, "fit.*ligand", is no
+    name that others can stand in.)  Nor is a name the task where
+    the text says not to stop after it ("do not stop after
+    xtriage")."""
+    mentions = []
+    for program, aliases in _PROGRAM_ALIASES.items():
+        for alias in aliases:
+            for found in re.finditer(
+                    alias, advice_lower, re.IGNORECASE):
+                if not _after_a_denied_stop(
+                        advice_lower, found.start()):
+                    mentions.append((program, found.start(),
+                                     found.end(), _ALIAS_GAP in alias))
+    for program, start, _, _ in mentions:
+        if not any(
+                other != program and not gap
+                and first < start < last
+                for other, first, last, gap in mentions):
+            return program
     return None
 
 
