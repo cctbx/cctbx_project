@@ -42,11 +42,12 @@ def test_two_workers():
   error of another part, and of the clash part with the flag on, is not
   raised, as before"""
   with t.flag_off() as spy:
+    # the workers are forks: they have the replaced run of probe2
     try:
-      statistics_of(t5.orphan_text, 2, use_hydrogens=True)
+      with t5.probe2_stops():
+        statistics_of(t5.text_with_one_h, 2, use_hydrogens=True)
     except Sorry as e:
-      assert "Found Hydrogen with no" in str(e), str(e)
-      assert "SER" in str(e) and "HG" in str(e), str(e)
+      assert str(e) == t5.probe2_stops.error, str(e)
     else:
       raise AssertionError("the error of probe2 is lost with two workers")
     # no H placed: no score. The error of another part is not raised.

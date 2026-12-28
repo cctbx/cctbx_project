@@ -9,10 +9,10 @@ With mmtbx.hydrogens.USE_OLD_REDUCE = False, the model statistics and
 MolProbity on a model that has its H and a residue without restraints with
 an H: probe2 stops on an H without a bonded atom, so that H is left out of
 the copy that is scored, and named (hydrogens_left_out). The neutron table
-of the model gives nuclear X-H lengths through
-clashscore2.clashscore2_of_model().
-An H without a bonded atom in a residue that has restraints still stops:
-tst_clashscore2_model_entry_5.py. The order of the atoms: _10. The parents
+of the model gives nuclear X-H lengths and radii through
+clashscore2.clashscore2_of_model(), also in the text of the Probe file.
+An H without a bonded atom in a residue that has restraints:
+tst_clashscore2_unbonded_h.py. The order of the atoms: _10. The parents
 of the atoms, a MODEL that would be empty, the same labels twice: _11.
 The entry: tst_clashscore2_model_entry.py.
 '''
@@ -81,8 +81,30 @@ def test_neutron_table_gives_nuclear_lengths():
   d = distance(scored_copy(model), "OG", "HG")
   assert approx_equal(d, 0.98, eps=0.01, out=None), d
 
+# 2.8 A from SER OG: probe2 gives it Phantom Hydrogens
+water = ("HETATM 9001  O   HOH W   1      11.800  15.600   9.900  1.00 15.00"
+  "           O\n")
+
+def test_neutron_table_in_the_probe_text():
+  """the same atoms with their H and a water, without and with the neutron
+  table: the text of the Probe file has other contacts with the Phantom
+  Hydrogens of the water, which probe2 places at the nuclear O-H length"""
+  text = rows(scored_copy(t.model_from_str(t.models[0][1]))) + water + "END\n"
+  to_phantoms = []
+  for neutron in (False, True):
+    model = t.model_from_str(text, process=False)
+    if neutron:
+      model.setup_scattering_dictionaries(scattering_table="neutron")
+    with t.flag_off():
+      probe_text = clashscore2.clashscore2_of_model(model,
+        probe_unformatted=True).probe_clashscore_manager.probe_unformatted
+    to_phantoms.append([l for l in probe_text.splitlines() if "HOH  H?" in l])
+    assert len(to_phantoms[-1]) > 10, probe_text
+  assert to_phantoms[0] != to_phantoms[1]
+
 if __name__ == "__main__":
   if t.data_available(validation=True):
     test_unbonded_h_is_left_out()
     test_neutron_table_gives_nuclear_lengths()
+    test_neutron_table_in_the_probe_text()
     print("OK")
