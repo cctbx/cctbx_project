@@ -18,16 +18,17 @@ A named file that carries phases (the phased MTZ of AutoSol) stays the
 source of the phases of phenix.autobuild (phases_of_replaced_data), and
 a locked file that is found to be gone is not put into a command.
 
-The file names are made up; no file is opened and no program is run
-(one test makes empty files in a temporary folder to have paths that
-exist).
+The file names are made up and no program is run.  The tests that need
+paths that exist (a locked file that is there, or gone) make small
+files in a temporary folder with a blank in its name, so the commands
+they read have a quoted file name.
 
 Run with: python tests/tst_rfree_lock_named_data.py
 """
 
-from __future__ import absolute_import, division, print_function
 import copy
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -43,11 +44,16 @@ from tests.tst_utils import (
 # Fixtures
 # ---------------------------------------------------------------------
 
-BETA = "/data/beta-blip/beta_blip_P3221.mtz"       # original, no flags
-LOCK = "/run/sub_03_refine/refine_001_data.mtz"    # locked, has flags
-MODEL = "/run/sub_04_refine/refine_002_001.pdb"
-MAP = "/run/sub_04_refine/refine_002_001.mtz"
-SEQ = "/data/beta-blip/sequence.fa"
+# The made-up files are under a folder that is on no disk (_build
+# checks it), so that a command built with the files taken as the
+# agent's own (files_local, the default) finds none of them on any
+# machine: what a test sees does not depend on the files of the host.
+ROOT = "/no_such_folder_tst_rfree_lock_named_data"
+BETA = ROOT + "/data/beta-blip/beta_blip_P3221.mtz"     # original, no flags
+LOCK = ROOT + "/run/sub_03_refine/refine_001_data.mtz"  # locked, has flags
+MODEL = ROOT + "/run/sub_04_refine/refine_002_001.pdb"
+MAP = ROOT + "/run/sub_04_refine/refine_002_001.mtz"
+SEQ = ROOT + "/data/beta-blip/sequence.fa"
 FILES = [BETA, LOCK, MODEL, MAP, SEQ]
 RMAP = {"beta_blip_P3221.mtz": False, "refine_001_data.mtz": True}
 
@@ -61,6 +67,7 @@ def _build(program, named=None, lock=LOCK, strategy=None, rmap=RMAP,
   state["corrected_files"].  Returns (command, log lines, notes to the
   user)."""
   from agent.command_builder import CommandBuilder, CommandContext
+  assert_true(not os.path.exists(ROOT), ROOT)
   state = {
     "session_info": {
       "experiment_type": "xray",
@@ -83,11 +90,50 @@ def _build(program, named=None, lock=LOCK, strategy=None, rmap=RMAP,
   return command, logs, list(builder._user_notes)
 
 
+def _words(command):
+  """The words of a command, read as the builder writes them
+  (program_registry._quote_if_needed): separated by blanks, and a word
+  with a blank in it in the quotes of shlex.quote.  A backslash is a
+  character of the word (a Windows path), which shlex.split would
+  drop.  The temporary folders of this file have a blank in their
+  name, so each command that names a file on disk is read this way.
+
+  Parameters
+  ----------
+  command : str
+      A command line, as the builder returns it (may be None).
+
+  Returns
+  -------
+  list of str
+  """
+  reader = shlex.shlex(command or "", posix=True)
+  reader.whitespace_split = True
+  reader.escape = ""
+  reader.commenters = ""
+  return list(reader)
+
+
+def _values(command):
+  """The words of a command without their keywords (data=x gives x).
+
+  Parameters
+  ----------
+  command : str
+      A command line, as the builder returns it (may be None).
+
+  Returns
+  -------
+  list of str
+  """
+  return [word.split("=")[-1] for word in _words(command)]
+
+
 def _data_files(command):
   """The data files of a command: every word that is, or ends in,
   one of the two data file names."""
   found = []
-  for word in (command or "").split():
+  for word in _words(command):
     value = word.split("=")[-1]
     if value in (BETA, LOCK):
       found.append(value)
@@ -97,6 +143,33 @@ def _data_files(command):
 # ---------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------
+
+def test_a_command_is_read_as_the_builder_writes_it():
+  """_words is the inverse of the builder's quoting, also for a path
+  with a blank, a backslash or a quote in it."""
+  print("Test: a_command_is_read_as_the_builder_writes_it")
+  from agent.program_registry import _quote_if_needed
+  for path in ("/d/data.mtz", "/tmp/a b/data.mtz", "/tmp/a  b c/d e.mtz",
+               "C:\\Users\\x\\data.mtz",
+               "C:\\Users\\First Last\\AppData\\Local\\Temp\\d.mtz",
+               "/home/pat o'brien/my data.mtz",
+               '/tmp/a "b" c/d.mtz', "/tmp/#1 set/d.mtz"):
+    for form in ("%s", "data=%s", "xray_data.file_name=%s"):
+      word = form % path
+      command = "phenix.refine %s %s nproc=4" % (
+        form % _quote_if_needed(path), _quote_if_needed("/m/model.pdb"))
+      assert_equal(_words(command),
+                   ["phenix.refine", word, "/m/model.pdb", "nproc=4"],
+                   command)
+      assert_equal(_values(command)[1], path, command)
+  # (a path with a quote and no blank is written as it is, so it
+  # cannot be read back: not a path of these tests)
+  assert_equal(_quote_if_needed("/home/o'brien/data.mtz"),
+               "/home/o'brien/data.mtz")
+  assert_equal(_words(""), [])
+  assert_equal(_words(None), [])
+  print("  PASSED")
+
 
 def test_autobuild_named_data_gives_way_to_the_locked_file():
   """The reported case: the reply names the original data file for
@@ -109,7 +182,7 @@ def test_autobuild_named_data_gives_way_to_the_locked_file():
     assert_true(command, "a command is built: %s" % named)
     assert_true(command.startswith("phenix.autobuild "), command)
     assert_equal(_data_files(command), [LOCK], command)
-    assert_in("data=%s" % LOCK, command.split(), command)
+    assert_in("data=%s" % LOCK, _words(command), command)
     assert_in(MODEL, command, command)
     # the user is told, in the words used for phenix.refine
     assert_equal(notes, [
@@ -341,7 +414,7 @@ def test_the_other_settings_of_the_command_stay():
   assert_equal(named, chosen)
   assert_equal(_data_files(named), [LOCK], named)
   for word in ("refinement_data=original", "n_cycle_build_max=3"):
-    assert_in(word, named.split(), named)
+    assert_in(word, _words(named), named)
   assert_equal(len(notes), 1, notes)
   print("  PASSED")
 
@@ -356,7 +429,7 @@ def test_with_data_files_that_can_be_read():
   import tempfile
   from tests.tst_rfree_lock_flag_settings import _write_files
   from agent.command_builder import CommandBuilder, CommandContext
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_named_data_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   try:
     paths = _write_files(folder)
     if paths is None:
@@ -384,7 +457,7 @@ def test_with_data_files_that_can_be_read():
 
     for files_local in (True, False):
       chosen, _, notes = build({"model": MODEL}, files_local)
-      assert_in("data=%s" % paths["lock"], chosen.split(), chosen)
+      assert_in("data=%s" % paths["lock"], _words(chosen), chosen)
       assert_equal(notes, [])
       for name, log_text in (
           ("noflags", "reconciled data_mtz -> locked R-free MTZ "
@@ -411,7 +484,7 @@ def test_with_data_files_that_can_be_read():
 # RUN ALL TESTS
 # =============================================================================
 
-PHASED = "/run/AutoSol_run_1_/ha_phased.mtz"        # data with phases
+PHASED = ROOT + "/run/AutoSol_run_1_/ha_phased.mtz"  # data with phases
 PHASE_NOTE = "phenix.autobuild: the phases are read from %s"
 
 
@@ -463,8 +536,8 @@ def test_a_named_phased_file_stays_the_phase_source():
     command, logs, notes, _ = _built(
       program, [PHASED, LOCK, SEQ], {"data_mtz": PHASED},
       capabilities=capabilities)
-    assert_in("data=" + LOCK, command.split(), tag)
-    assert_in("map_file=" + PHASED, command.split(), tag)
+    assert_in("data=" + LOCK, _words(command), tag)
+    assert_in("map_file=" + PHASED, _words(command), tag)
     assert_equal(notes, [_data_note(program, PHASED)], tag)
     # the map coefficients of a refinement are there too
     for files in ([PHASED, LOCK, MAP, SEQ], [MAP, SEQ, LOCK, PHASED],
@@ -472,10 +545,10 @@ def test_a_named_phased_file_stays_the_phase_source():
       # (what the builder makes of these files by itself)
       alone, _, _, _ = _built(program, files, None,
                               capabilities=capabilities)
-      assert_in("map_file=" + MAP, alone.split(), tag)
+      assert_in("map_file=" + MAP, _words(alone), tag)
       command, logs, notes, builder = _built(
         program, files, {"data_mtz": PHASED}, capabilities=capabilities)
-      words = command.split()
+      words = _words(command)
       assert_in("data=" + LOCK, words, tag)
       assert_in("map_file=" + PHASED, words, tag)
       assert_equal([w for w in words if w.startswith("map_file=")],
@@ -490,14 +563,14 @@ def test_a_named_phased_file_stays_the_phase_source():
                    "phases_of_replaced_data", tag)
       # nothing else in the command is other than without the name
       assert_equal(sorted(w for w in words if not w.startswith("map_file=")),
-                   sorted(w for w in alone.split()
+                   sorted(w for w in _words(alone)
                           if not w.startswith("map_file=")), tag)
     # a file asked for by name as the source of the phases stays, and
     # the user is told that the named data file is not used
     command, logs, notes, _ = _built(
       program, [PHASED, LOCK, MAP, SEQ],
       {"data_mtz": PHASED, "map_coeffs": MAP}, capabilities=capabilities)
-    words = command.split()
+    words = _words(command)
     assert_in("data=" + LOCK, words, tag)
     assert_in("map_file=" + MAP, words, tag)
     assert_true(PHASED not in command, command)
@@ -509,7 +582,7 @@ def test_a_named_phased_file_stays_the_phase_source():
     command, logs, notes, _ = _built(
       program, [PHASED, LOCK, MAP, SEQ],
       {"data_mtz": PHASED, "map_coeffs": PHASED}, capabilities=capabilities)
-    assert_in("map_file=" + PHASED, command.split(), tag)
+    assert_in("map_file=" + PHASED, _words(command), tag)
     assert_equal(notes, [_data_note(program, PHASED)], tag)
     # a named file without phases: the phases are the builder's choice,
     # as before
@@ -768,7 +841,7 @@ def test_the_phases_stay_where_the_files_can_be_read():
   give.)"""
   print("Test: the_phases_stay_where_the_files_can_be_read")
   program = "phenix.autobuild"
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   try:
     paths = {}
     for key, name in (("phased", "AutoSol_run_1_/ha_phased.mtz"),
@@ -783,12 +856,12 @@ def test_the_phases_stay_where_the_files_can_be_read():
     files = [paths[key] for key in ("phased", "lock", "map", "seq")]
     alone, _, _, _ = _built(program, files, None, lock=paths["lock"],
                             files_local=True, categories_by_name=True)
-    assert_in("data=" + paths["lock"], alone.split())
-    assert_in("map_file=" + paths["map"], alone.split())
+    assert_in("data=" + paths["lock"], _words(alone))
+    assert_in("map_file=" + paths["map"], _words(alone))
     command, logs, notes, _ = _built(
       program, files, {"data_mtz": paths["phased"]}, lock=paths["lock"],
       files_local=True, categories_by_name=True)
-    words = command.split()
+    words = _words(command)
     assert_in("data=" + paths["lock"], words)
     assert_equal([w for w in words if w.startswith("map_file=")],
                  ["map_file=" + paths["phased"]])
@@ -796,7 +869,7 @@ def test_the_phases_stay_where_the_files_can_be_read():
       _data_note(program, paths["phased"], paths["lock"]),
       PHASE_NOTE % paths["phased"]])
     assert_equal(sorted(w for w in words if not w.startswith("map_file=")),
-                 sorted(w for w in alone.split()
+                 sorted(w for w in _words(alone)
                         if not w.startswith("map_file=")))
   finally:
     shutil.rmtree(folder, ignore_errors=True)
@@ -812,7 +885,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
   file names that are on no disk) the locked file is taken to be
   there, as before."""
   print("Test: a_locked_file_that_is_gone_is_not_put_in")
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   try:
     data = os.path.join(folder, "data.mtz")
     seq = os.path.join(folder, "seq.fa")
@@ -836,7 +909,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
       # on the server the same names cannot be looked at: as before
       command, logs, notes, builder = _built(
         program, files, named, lock=lock, files_local=False)
-      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      assert_in(lock, _values(command), program)
       assert_true(data not in command, command)
       # the locked file is there: it is the data file
       with open(lock, "w", encoding="utf-8") as handle:
@@ -844,7 +917,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
       try:
         command, logs, notes, builder = _built(
           program, files + [lock], named, lock=lock, files_local=True)
-        assert_in(lock, [w.split("=")[-1] for w in command.split()],
+        assert_in(lock, _values(command),
                   program)
         assert_true(data not in command, command)
         assert_equal(notes, [_data_note(program, data, lock)], program)
@@ -874,7 +947,24 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
         program, [gone, gone_seq, gone_model],
         {"data_mtz": gone, "model": gone_model}, lock=lock,
         files_local=True)
-      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      assert_in(lock, _values(command), program)
+    # A session folder that was moved: the file with the name of the
+    # locked file, in the new folder, is another data file to the
+    # builder (the lock is the path the session recorded).  No
+    # command, named or not, and the reason names the recorded path.
+    moved_to = os.path.join(folder, "new place")
+    os.mkdir(moved_to)
+    moved = os.path.join(moved_to, os.path.basename(lock))
+    with open(moved, "w", encoding="utf-8") as handle:
+      handle.write("")
+    for program in KEEP:
+      for named in ({"data_mtz": moved, "model": model}, {"model": model}):
+        command, logs, notes, builder = _built(
+          program, [moved, seq, model], named, lock=lock, files_local=True)
+        assert_true(command is None, "%s: %r" % (program, command))
+        assert_equal(builder._last_missing_slots, [
+          "the locked R-free flag file %s (not found: put it back to keep "
+          "the test set of this session)" % lock], program)
     # A folder that is a link: "link/../x" is not the file that
     # abspath makes of it.  The files are looked up as they are named.
     if os.name != "nt":
@@ -909,7 +999,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
           {"data_mtz": data_w, "model": model_w}, lock=linked_lock,
           files_local=True)
         assert_true(command is not None, "%s: %s" % (program, logs))
-        assert_in(linked_lock, [w.split("=")[-1] for w in command.split()],
+        assert_in(linked_lock, _values(command),
                   program)
         command, logs, notes, builder = _built(
           program, [linked_data, seq_w, model_w],
@@ -986,7 +1076,7 @@ def test_a_locked_file_that_is_gone_is_not_chosen_either():
   command is built and the reason names the locked file: for every
   program that would get it."""
   print("Test: a_locked_file_that_is_gone_is_not_chosen_either")
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   try:
     data, seq, model, lock = _session_on_disk(folder)
     files = [data, seq, model]
@@ -998,7 +1088,7 @@ def test_a_locked_file_that_is_gone_is_not_chosen_either():
       # on the server the names cannot be looked at: as before
       command, logs, notes, builder = _built(
         program, files, None, lock=lock, files_local=False)
-      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      assert_in(lock, _values(command), program)
       command, logs, notes, builder = _built(
         program, files, None, lock=lock, files_local=True)
       assert_true(command is None, "%s: %r" % (program, command))
@@ -1011,7 +1101,7 @@ def test_a_locked_file_that_is_gone_is_not_chosen_either():
       try:
         command, logs, notes, builder = _built(
           program, files + [lock], None, lock=lock, files_local=True)
-        assert_in(lock, [w.split("=")[-1] for w in command.split()],
+        assert_in(lock, _values(command),
                   program)
       finally:
         os.remove(lock)
@@ -1026,7 +1116,7 @@ def test_a_locked_file_that_is_gone_is_not_chosen_either():
       command, logs, notes, builder = _built(
         program, names, None, lock=lock, files_local=True,
         categories_by_name=True)
-      assert_in(lock, [w.split("=")[-1] for w in command.split()], program)
+      assert_in(lock, _values(command), program)
   finally:
     shutil.rmtree(folder)
   print("  PASSED")
@@ -1037,7 +1127,7 @@ def test_which_commands_a_gone_locked_file_holds_up():
   command, slot by slot (a slot may hold several files)."""
   print("Test: which_commands_a_gone_locked_file_holds_up")
   from agent.command_builder import CommandBuilder, CommandContext
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   try:
     data, seq, model, lock = _session_on_disk(folder)
     assert_true(not os.path.exists(lock))
@@ -1089,7 +1179,7 @@ def test_which_commands_a_gone_locked_file_holds_up():
                       the_lock=None), False)
     assert_equal(gone(refine, {"model": model, "data_mtz": data},
                       the_lock=data), False)
-    # the files of a slot may come as a tuple (Codex, round 4)
+    # the files of a slot may come as a tuple
     assert_equal(gone(xtriage, {"data_mtz": (lock,), "seq_file": seq}), True)
     assert_equal(gone(xtriage, {"data_mtz": (data,), "seq_file": (seq,)}),
                  False)
@@ -1120,7 +1210,7 @@ def test_which_commands_a_gone_locked_file_holds_up():
       # (the same name with nothing on disk under it is the locked file)
       assert_equal(gone(xtriage, {"data_mtz": not_there, "seq_file": seq},
                         the_lock=not_there), True)
-      # ... also with neither file on disk (Codex, round 2): the path
+      # ... also with neither file on disk: the path
       # through the link is the stored file, not the one abspath names
       os.remove(stored)
       assert_true(not os.path.exists(there))
@@ -1149,7 +1239,7 @@ def test_which_commands_a_gone_locked_file_holds_up():
       # a lock whose own path cannot be followed (a link through a
       # folder that is gone): realpath makes the name of a file that
       # is on disk of it, and a file that is on disk is not the file
-      # that is gone (Codex, round 3)
+      # that is gone
       odd = os.path.join(folder, "locked_link.mtz")
       os.symlink(os.path.join("deleted_dir", "..", os.path.basename(data)),
                  odd)
@@ -1179,7 +1269,7 @@ def test_the_fallback_does_not_put_a_gone_locked_file_back():
   from agent import graph_nodes
   from agent.workflow_state import _categorize_files
   AUTO = "phenix.autobuild"
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
 
   def run(files, named, lock, local):
     workflow = dict(
@@ -1218,11 +1308,11 @@ def test_the_fallback_does_not_put_a_gone_locked_file_back():
       handle.write(b"MTZ ")
     try:
       built, checked, final = run(files + [lock], data, lock, True)
-      assert_in("data=" + lock, (final.get("command") or "").split())
+      assert_in("data=" + lock, _words(final.get("command")))
     finally:
       os.remove(lock)
     built, checked, final = run(files, data, lock, False)
-    assert_in("data=" + lock, (final.get("command") or "").split())
+    assert_in("data=" + lock, _words(final.get("command")))
   finally:
     shutil.rmtree(folder)
   print("  PASSED")
@@ -1235,7 +1325,7 @@ def test_a_gone_locked_file_that_is_the_only_file_of_the_command():
   that the names are of this disk; the session's own files show it.
   No command is built, and the reason names the locked file."""
   print("Test: a_gone_locked_file_that_is_the_only_file_of_the_command")
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
   XTRIAGE = "phenix.xtriage"
   try:
     data = os.path.join(folder, "data.mtz")
@@ -1245,8 +1335,7 @@ def test_a_gone_locked_file_that_is_the_only_file_of_the_command():
     reason = ["the locked R-free flag file %s (not found: put it back to "
               "keep the test set of this session)" % lock]
 
-    def words(command):
-      return [w.split("=")[-1] for w in (command or "").split()]
+    words = _values
 
     # the session has its data file alone, or files that are of no
     # use to the command (a model): the locked file is the command's
@@ -1329,7 +1418,7 @@ def test_the_fallback_gives_no_command_of_a_gone_locked_file_alone():
   from agent import graph_nodes
   from agent.workflow_state import detect_workflow_state
   XTRIAGE = "phenix.xtriage"
-  folder = tempfile.mkdtemp(prefix="tst_rfree_lock_")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
 
   def run(files, lock, local=True):
     session = dict(experiment_type="xray", rfree_mtz=lock)
@@ -1361,11 +1450,11 @@ def test_the_fallback_gives_no_command_of_a_gone_locked_file_alone():
       handle.write(b"MTZ ")
     try:
       final = run([data, lock], lock)
-      assert_equal((final.get("command") or "").split(), [XTRIAGE, lock])
+      assert_equal(_words(final.get("command")), [XTRIAGE, lock])
     finally:
       os.remove(lock)
     final = run([data], lock, local=False)
-    assert_equal((final.get("command") or "").split(), [XTRIAGE, lock])
+    assert_equal(_words(final.get("command")), [XTRIAGE, lock])
   finally:
     shutil.rmtree(folder)
   print("  PASSED")

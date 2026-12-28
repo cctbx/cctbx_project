@@ -6172,7 +6172,13 @@ generate decision consistent with the locked R-free MTZ:
   and does not build the command with the file that is gone).  Which
   of the chosen files is the locked one is told by the file a path
   leads to on the disk (realpath), not by the text of the path, and a
-  file that is on disk is never the one that is gone.
+  file that is on disk is never the one that is gone.  A session
+  folder that was moved is not followed: the lock is the path the
+  session recorded, so a file with the locked file's name in another
+  folder is another data file, and the reason asks for the locked
+  file at its recorded path (before, such a session failed in
+  `phenix.refine`, which was given the path that is gone, and ran
+  `phenix.autobuild` only where the moved file was named for it).
   In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,
