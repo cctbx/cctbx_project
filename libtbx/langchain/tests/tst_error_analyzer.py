@@ -1626,6 +1626,9 @@ def test_choices_in_the_error_text_win_over_the_whole_log():
         assert_in("scaling.input.xray_data.obs_labels", recovery.flags)
         assert_equal(sorted(recovery.all_choices), LYSO_CHOICES)
         assert_equal(recovery.affected_file, "/data/lyso2001_scala1.mtz")
+
+
+# =============================================================================
 # THE USER'S OWN REQUEST DECIDES WHETHER ANOMALOUS DATA ARE WANTED
 # =============================================================================
 
@@ -1677,54 +1680,6 @@ def test_rewritten_advice_does_not_ask_for_anomalous_data():
             assert_equal(recovery.flags[name],
                          expected if program == "phenix.refine"
                          else "I_CuKa(+)", program)
-    # a merged array whose name has a pattern of anomalous labels
-    # ("FAN") is still the merged one, also when it is listed second
-    fan_name = swapped.replace("IMEAN_CuKa,SIGIMEAN_CuKa",
-                               "FANCD2_FMEAN,SIGFANCD2_FMEAN")
-    recovery = create_analyzer().analyze(
-        log_text=fan_name, program="phenix.refine",
-        context={"project_advice": LIVE_REWRITTEN_ADVICE},
-        session=MockSession({"raw_advice": LIVE_RAW_ADVICE}))
-    assert_equal(recovery.selected_label, "FANCD2_FMEAN")
-    # ... and it is not counted as an anomalous array: xtriage and
-    # autosol get the array of Bijvoet pairs, with or without a
-    # request for anomalous data
-    for words in (LIVE_RAW_ADVICE, "Solve it by SAD."):
-        recovery = create_analyzer().analyze(
-            log_text=fan_name.replace(
-                "miller_array.labels.name",
-                "scaling.input.xray_data.obs_labels"),
-            program="phenix.xtriage",
-            context={"project_advice": LIVE_REWRITTEN_ADVICE},
-            session=MockSession({"raw_advice": words}))
-        assert_equal(recovery.flags[
-            "scaling.input.xray_data.obs_labels"], "I_CuKa(+)", words)
-        assert_equal(recovery.selected_label,
-                     "I_CuKa(+)" if "SAD" in words else "FANCD2_FMEAN")
-        assert_equal(recovery.flags.get(
-            "autosol.input.xray_data.obs_labels", "I_CuKa(+)"),
-            "I_CuKa(+)", words)
-    # a request for anomalous data takes the array of Bijvoet pairs,
-    # also when the name with "FAN" is listed first
-    recovery = create_analyzer().analyze(
-        log_text=AMBIGUOUS_REFINE_LOG.replace(
-            "IMEAN_CuKa,SIGIMEAN_CuKa", "FANCD2_FMEAN,SIGFANCD2_FMEAN"),
-        program="phenix.refine", context={"project_advice": ""},
-        session=MockSession({"raw_advice": "Solve it by SAD."}))
-    assert_equal(recovery.selected_label, "I_CuKa(+)")
-    # no merged array, and anomalous differences listed before the
-    # observations in Bijvoet pairs: the observations, not DANO
-    differences = AMBIGUOUS_REFINE_LOG.replace(
-        "IMEAN_CuKa,SIGIMEAN_CuKa", "DANO_CuKa,SIGDANO_CuKa")
-    assert differences.index("DANO_CuKa") < differences.index("I_CuKa(+)")
-    for words in (LIVE_RAW_ADVICE, "Solve it by SAD."):
-        recovery = create_analyzer().analyze(
-            log_text=differences, program="phenix.refine",
-            context={"project_advice": LIVE_REWRITTEN_ADVICE},
-            session=MockSession({"raw_advice": words}))
-        assert_equal(recovery.selected_label, "I_CuKa(+)", words)
-        assert_equal(recovery.flags,
-                     {"miller_array.labels.name": "I_CuKa(+)"}, words)
     # the caller's context is not changed
     context = {"project_advice": LIVE_REWRITTEN_ADVICE}
     create_analyzer().analyze(
@@ -1861,9 +1816,10 @@ def test_xtriage_takes_the_anomalous_array_when_there_is_one():
         assert_equal(recovery.selected_choice.startswith("I_CuKa(+)"),
                      expected == "/data/peak.mtz", words)
         assert_equal(len(recovery.flags), 1, words)
-    # two anomalous arrays: the label of the first is also the start
-    # of the second, so a retry with it would stop again.  The request
-    # decides, as before this rule, and no other flag is written.
+    # two arrays of Bijvoet pairs: it is not known which one is meant.
+    # The first is taken for xtriage and for the program that needs
+    # anomalous data, as before this rule (not the merged array: the
+    # phasing that may follow cannot use it)
     two = XTRIAGE_LOG.replace(
         "\n\nPlease use",
         "\n  /data/lyso2001_scala1.mtz:I_CuKa(+)_2,SIGI_CuKa(+)_2,"
@@ -1872,9 +1828,22 @@ def test_xtriage_takes_the_anomalous_array_when_there_is_one():
     recovery = create_analyzer().analyze(
         log_text=two, program="phenix.xtriage",
         context={"project_advice": ""}, session=MockSession({}))
-    assert_equal(recovery.selected_choice, "IMEAN_CuKa,SIGIMEAN_CuKa")
+    assert_equal(recovery.selected_choice,
+                 "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged")
     assert_equal(recovery.flags, {
-        "scaling.input.xray_data.obs_labels": "IMEAN_CuKa"})
+        "scaling.input.xray_data.obs_labels": "I_CuKa(+)",
+        "autosol.input.xray_data.obs_labels": "I_CuKa(+)"})
+    assert_equal(recovery.selected_label, "IMEAN_CuKa")
+    # (refine stops on the same file: it gets the merged array)
+    recovery = create_analyzer().analyze(
+        log_text=two.replace("scaling.input.xray_data.obs_labels",
+                             "miller_array.labels.name"),
+        program="phenix.refine",
+        context={"project_advice": ""}, session=MockSession({}))
+    assert_equal(recovery.flags.get("miller_array.labels.name"),
+                 "IMEAN_CuKa")
+    assert_equal(recovery.flags.get("autosol.input.xray_data.obs_labels"),
+                 "I_CuKa(+)")
     # another program that stops first is retried with the array the
     # request asks for; the flags hold the anomalous one for xtriage
     # and for the program that needs anomalous data
@@ -1906,6 +1875,14 @@ def test_keywords_are_whole_words_outside_file_names():
             ("This is an MRSAD case.", anomalous),
             ("MR-SAD, then refine.", anomalous),
             ("Refine against the Se-Met data.", anomalous),
+            ("Refine the selenomethionine model.", merged),
+            ("Refine the SeMet protein against the native data.", merged),
+            ("Refine after SIRAS.", anomalous),
+            ("Refine after MAD.", anomalous),
+            ("Selenium data; refine.", anomalous),
+            ("Refine the MIRAS model.", anomalous),
+            ("Refine after SSAD.", anomalous),
+            ("SeSAD data; refine.", anomalous),
             ("Refine the Se-methionine protein.", anomalous),
             ("There is a heavy atom, refine.", anomalous),
             ("Locate the heavy atoms; refine.", anomalous),
@@ -1942,12 +1919,514 @@ def test_keywords_are_whole_words_outside_file_names():
     assert_equal(recovery.selected_choice, merged)
 
 
-# =============================================================================
+def test_arrays_are_classified_from_the_file():
+    """Where the file of the choices can be read, the arrays are
+    anomalous or merged as iotbx reads them, whatever their names:
+    amplitudes with anomalous differences, pairs named plus and minus,
+    and merged arrays with names that look anomalous."""
+    print("Test: arrays_are_classified_from_the_file")
+    try:
+        from cctbx import crystal, miller, xray
+        from cctbx.array_family import flex
+        from iotbx import mtz, reflection_file_reader, reflection_file_utils
+    except ImportError:
+        print("  SKIPPED (cctbx not available)")
+        return
+    import shutil
+    import tempfile
+    from six.moves import cStringIO as StringIO
+    symmetry = crystal.symmetry((30, 40, 50, 90, 90, 90), "P212121")
+
+    def array(anomalous, kind):
+        a_set = miller.build_set(symmetry, anomalous_flag=anomalous, d_min=3)
+        return a_set.array(
+            data=flex.double(a_set.size(), 10.),
+            sigmas=flex.double(a_set.size(), 1.)).set_observation_type(kind)
+
+    def server_for(file_name, err):
+        return reflection_file_utils.reflection_file_server(
+            crystal_symmetry=symmetry, force_symmetry=True,
+            reflection_files=[
+                reflection_file_reader.any_reflection_file(file_name)],
+            err=err)
+
+    def is_anomalous(file_name, label):
+        return server_for(file_name, StringIO()).get_xray_data(
+            file_name=None, labels=[label], ignore_all_zeros=True,
+            parameter_scope="scaling.input.xray_data",
+            parameter_name="obs_labels").anomalous_flag()
+
+    amplitudes = xray.observation_types.amplitude()
+    intensities = xray.observation_types.intensity()
+    plus_minus = mtz.label_decorator(
+        anomalous_plus_suffix="plus", anomalous_minus_suffix="minus")
+    # name, arrays (root label, anomalous, kind, decorator), the label
+    # of the merged array and of the anomalous one
+    cases = (
+        ("differences", (
+            ("F_nat", False, amplitudes, None),
+            ("F_peak", True,
+             xray.observation_types.reconstructed_amplitude(), None)),
+         "F_nat", "F_peak"),
+        ("merged_named_plus", (
+            ("F_NADplus", False, amplitudes, None),
+            ("F", True, amplitudes, None)),
+         "F_NADplus", "F(+)"),
+        ("pairs_named_plus", (
+            ("IMEAN", False, intensities, None),
+            ("I", True, intensities, plus_minus)),
+         "IMEAN", "Iplus"),
+        ("merged_named_fan", (
+            ("F", True, amplitudes, None),
+            ("FANCD2", False, amplitudes, None)),
+         "FANCD2", "F(+)"),
+    )
+    folder = tempfile.mkdtemp()
+    try:
+        for name, arrays, merged_label, anomalous_label in cases:
+            file_name = os.path.join(folder, name + ".mtz")
+            dataset = None
+            for label, anomalous, kind, decorator in arrays:
+                if dataset is None:
+                    dataset = array(anomalous, kind).as_mtz_dataset(
+                        column_root_label=label)
+                else:
+                    dataset.add_miller_array(
+                        array(anomalous, kind), column_root_label=label,
+                        label_decorator=decorator)
+            dataset.mtz_object().write(file_name)
+            message = _xray_data_message(file_name, symmetry)
+            assert_true(is_anomalous(file_name, anomalous_label), name)
+            assert_true(not is_anomalous(file_name, merged_label), name)
+            # xtriage and autosol get the anomalous array, whatever
+            # the request; the other programs the merged one for a
+            # plain request
+            recovery = create_analyzer().analyze(
+                log_text=message, program="phenix.xtriage",
+                context={"project_advice": ""},
+                session=MockSession({"raw_advice": "Refine the model."}))
+            assert_equal(recovery.flags, {
+                "scaling.input.xray_data.obs_labels": anomalous_label,
+                "autosol.input.xray_data.obs_labels": anomalous_label}, name)
+            assert_equal(recovery.selected_label, merged_label, name)
+            # (with a request for anomalous data it is also the label
+            # for the other programs)
+            recovery = create_analyzer().analyze(
+                log_text=message, program="phenix.xtriage",
+                context={"project_advice": ""},
+                session=MockSession({"raw_advice": "Solve it by SAD."}))
+            assert_equal(recovery.flags, {
+                "scaling.input.xray_data.obs_labels": anomalous_label}, name)
+            assert_equal(recovery.selected_label, anomalous_label, name)
+            recovery = create_analyzer().analyze(
+                log_text=message.replace(
+                    "scaling.input.xray_data.obs_labels",
+                    "miller_array.labels.name"),
+                program="phenix.refine", context={"project_advice": ""},
+                session=MockSession({"raw_advice": "Refine the model."}))
+            assert_equal(recovery.flags.get("miller_array.labels.name"),
+                         merged_label, name)
+            # a request for anomalous data: refine gets that array
+            recovery = create_analyzer().analyze(
+                log_text=message.replace(
+                    "scaling.input.xray_data.obs_labels",
+                    "miller_array.labels.name"),
+                program="phenix.refine", context={"project_advice": ""},
+                session=MockSession({"raw_advice": "Solve it by SAD."}))
+            assert_equal(recovery.flags.get("miller_array.labels.name"),
+                         anomalous_label, name)
+            # a file that cannot be read: the names decide.  Pairs named
+            # plus and minus are then not known as anomalous
+            os.remove(file_name)
+            recovery = create_analyzer().analyze(
+                log_text=message, program="phenix.xtriage",
+                context={"project_advice": ""},
+                session=MockSession({"raw_advice": "Refine the model."}))
+            assert recovery is not None, name
+            if name == "pairs_named_plus":
+                assert_equal(recovery.flags, {
+                    "scaling.input.xray_data.obs_labels": "IMEAN"})
+            else:
+                assert_equal(recovery.flags.get(
+                    "scaling.input.xray_data.obs_labels"),
+                    anomalous_label, name)
+    finally:
+        shutil.rmtree(folder)
+    print("  PASSED")
+
+
+def _xray_data_message(file_name, symmetry):
+    """The message of iotbx for a file with several suitable arrays of
+    observations, as phenix.xtriage gets it."""
+    from iotbx import reflection_file_reader, reflection_file_utils
+    from libtbx.utils import Sorry
+    from six.moves import cStringIO as StringIO
+    err = StringIO()
+    try:
+        reflection_file_utils.reflection_file_server(
+            crystal_symmetry=symmetry, force_symmetry=True,
+            reflection_files=[
+                reflection_file_reader.any_reflection_file(file_name)],
+            err=err).get_xray_data(
+                file_name=None, labels=None, ignore_all_zeros=True,
+                parameter_scope="scaling.input.xray_data",
+                parameter_name="obs_labels")
+    except Sorry:
+        return err.getvalue()
+    raise AssertionError("no ambiguity in %s" % file_name)
+
+
+def test_choices_of_a_file_that_can_be_read():
+    """With real files and iotbx's own messages: pairs that iotbx
+    lists with ",merged"; two merged arrays; a list that the client
+    cut; a choice in a file that cannot be read, or not in its file."""
+    print("Test: choices_of_a_file_that_can_be_read")
+    try:
+        from cctbx import crystal, miller
+        from cctbx.array_family import flex
+        from libtbx.utils import Sorry
+    except ImportError:
+        print("  SKIPPED (cctbx not available)")
+        return
+    import shutil
+    import tempfile
+    symmetry = crystal.symmetry((30, 40, 50, 90, 90, 90), "P212121")
+    a_set = miller.build_set(symmetry, anomalous_flag=False, d_min=3)
+    pair_set = miller.build_set(symmetry, anomalous_flag=True, d_min=3)
+
+    def array(the_set, intensities=True):
+        result = the_set.array(
+            data=flex.double(the_set.size(), 10.),
+            sigmas=flex.double(the_set.size(), 1.))
+        if intensities:
+            return result.set_observation_type_xray_intensity()
+        return result.set_observation_type_xray_amplitude()
+
+    def xtriage(message, words="Refine the model.", full_log=None):
+        return create_analyzer().analyze(
+            log_text=message, program="phenix.xtriage",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": words}), full_log=full_log)
+
+    scaling = "scaling.input.xray_data.obs_labels"
+    autosol = "autosol.input.xray_data.obs_labels"
+    folder = tempfile.mkdtemp()
+    try:
+        # plus and minus columns filled for every reflection: iotbx
+        # lists the array of pairs with ",merged"
+        file_name = os.path.join(folder, "filled.mtz")
+        dataset = array(a_set).as_mtz_dataset(column_root_label="IMEAN")
+        for label, kind in (("Iplus", "K"), ("SIGIplus", "M"),
+                            ("Iminus", "K"), ("SIGIminus", "M")):
+            dataset.add_column(label=label, type=kind).set_reals(
+                miller_indices=a_set.indices(),
+                data=flex.double(a_set.size(), 10.))
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert "Iplus,SIGIplus,Iminus,SIGIminus,merged" in message, message
+        recovery = xtriage(message)
+        assert_equal(recovery.flags, {scaling: "Iplus", autosol: "Iplus"})
+        assert_equal(recovery.selected_label, "IMEAN")
+        # a choice of a file that cannot be read is classified by its
+        # name; the choices of the file that can be read, by the file
+        remote = message.replace(
+            "\n\nPlease use",
+            "\n  /remote/other.mtz:FANCD2,SIGFANCD2\n\nPlease use")
+        assert "/remote/other.mtz" in remote
+        recovery = create_analyzer().analyze(
+            log_text=remote, program="phenix.autosol",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": "Refine the model."}))
+        assert_equal(recovery.selected_label, "Iplus")
+        # a choice that the file does not hold: by its name
+        absent = message.replace(
+            "Iplus,SIGIplus,Iminus,SIGIminus,merged",
+            "I_X(+),SIGI_X(+),I_X(-),SIGI_X(-)")
+        assert_equal(xtriage(absent).flags.get(scaling), "I_X(+)")
+
+        # pairs that are 8% complete, beside merged data that are 60%
+        # complete: phenix.xtriage stops on such pairs, so it gets
+        # the merged array, as before
+        def part(the_array, keep):
+            return the_array.select(flex.bool(
+                [keep(i) for i in range(the_array.size())]))
+
+        file_name = os.path.join(folder, "sparse.mtz")
+        merged = part(array(a_set), lambda i: i % 5 < 3)
+        sparse = part(array(pair_set), lambda i: (i // 2) % 16 == 0)
+        assert 0.07 < sparse.completeness(as_non_anomalous_array=True) < 0.1
+        dataset = merged.as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(sparse, column_root_label="I")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert "I(+),SIGI(+),I(-),SIGI(-)" in message, message
+        assert_equal(xtriage(message).flags, {scaling: "IMEAN"})
+        try:
+            from mmtbx.scaling.xtriage import check_for_pathological_input_data
+        except ImportError:
+            check_for_pathological_input_data = None
+        if check_for_pathological_input_data is not None:
+            # (xtriage's own check stops on these pairs)
+            try:
+                check_for_pathological_input_data(
+                    sparse, completeness_as_non_anomalous=True)
+            except Sorry:
+                pass
+            else:
+                raise AssertionError("xtriage accepts the sparse pairs")
+        # (a request for anomalous data still gets them)
+        assert_equal(xtriage(message, "Solve it by SAD.").flags,
+                     {scaling: "I(+)"})
+        # all centric reflections and 20 acentric ones: over 10%
+        # complete, and xtriage stops on them too (it asks for 25)
+        file_name = os.path.join(folder, "centric.mtz")
+        full_pairs = array(pair_set)
+        centric = full_pairs.centric_flags().data()
+        kept = 0
+        keep = flex.bool()
+        for is_centric in centric:
+            keep.append(bool(is_centric) or kept < 20)
+            kept += not is_centric
+        few_acentric = full_pairs.select(keep)
+        assert few_acentric.completeness(as_non_anomalous_array=True) > 0.1
+        dataset = array(a_set).as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(few_acentric, column_root_label="I")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert "I(+),SIGI(+),I(-),SIGI(-)" in message, message
+        assert_equal(xtriage(message).flags, {scaling: "IMEAN"})
+        # (pairs just over the limit, 11% complete, are taken: a pair
+        # of mates counts once)
+        file_name = os.path.join(folder, "over.mtz")
+        over = part(array(pair_set), lambda i: (i // 2) % 12 == 0)
+        assert 0.1 < over.completeness(as_non_anomalous_array=True) < 0.12
+        dataset = merged.as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(over, column_root_label="I")
+        dataset.mtz_object().write(file_name)
+        assert_equal(xtriage(_xray_data_message(file_name, symmetry)).flags,
+                     {scaling: "I(+)", autosol: "I(+)"})
+        # sparse pairs listed before complete ones: the complete ones
+        file_name = os.path.join(folder, "two_pairs.mtz")
+        dataset = merged.as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(sparse, column_root_label="I_a")
+        dataset.add_miller_array(array(pair_set), column_root_label="I_b")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert message.index("I_a(+)") < message.index("I_b(+)")
+        # (also for a request for anomalous data)
+        assert_equal(xtriage(message, "Solve it by SAD.").flags,
+                     {scaling: "I_b(+)"})
+        assert_equal(xtriage(message).flags,
+                     {scaling: "I_b(+)", autosol: "I_b(+)"})
+        # (and with anomalous arrays only)
+        only_name = os.path.join(folder, "pairs_only.mtz")
+        dataset = sparse.as_mtz_dataset(column_root_label="I_a")
+        dataset.add_miller_array(array(pair_set), column_root_label="I_b")
+        dataset.mtz_object().write(only_name)
+        assert_equal(xtriage(_xray_data_message(only_name, symmetry)).flags,
+                     {scaling: "I_b(+)"})
+        # complete pairs to lower resolution than the merged data (3 A
+        # and 3.45 A): the session takes its resolution from xtriage,
+        # so xtriage gets the merged array, as before, and autosol
+        # the pairs (anomalous_max_d_min_ratio)
+        file_name = os.path.join(folder, "lower.mtz")
+        lower = miller.build_set(symmetry, anomalous_flag=True, d_min=3.45)
+        dataset = array(a_set).as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(array(lower), column_root_label="I")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert_equal(xtriage(message).flags,
+                     {scaling: "IMEAN", autosol: "I(+)"})
+        assert_equal(xtriage(message).selected_choice, "IMEAN,SIGIMEAN")
+        # (and pairs to higher resolution than the merged data)
+        higher_name = os.path.join(folder, "higher.mtz")
+        dataset = array(miller.build_set(
+            symmetry, anomalous_flag=False, d_min=3.45)).as_mtz_dataset(
+                column_root_label="IMEAN")
+        dataset.add_miller_array(array(pair_set), column_root_label="I")
+        dataset.mtz_object().write(higher_name)
+        assert_equal(xtriage(_xray_data_message(higher_name, symmetry)).flags,
+                     {scaling: "IMEAN", autosol: "I(+)"})
+        # (when refine is the one that stops, the same flags: the
+        # message here names xtriage's parameter)
+        recovery = create_analyzer().analyze(
+            log_text=message, program="phenix.refine",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": "Refine the model."}))
+        assert_equal(recovery.flags, {
+            scaling: "IMEAN", autosol: "I(+)"})
+        # (the ratio is a parameter: without it the pairs are taken)
+        analyzer = create_analyzer()
+        analyzer._config = dict(
+            analyzer._config, anomalous_max_d_min_ratio=None)
+        recovery = analyzer.analyze(
+            log_text=message, program="phenix.xtriage",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": "Refine the model."}))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        # the same labels in a second file: the choices are not in
+        # one file, and the request decides, as before
+        second = message.replace(
+            "\n\nPlease use",
+            "\n  /other/lower.mtz:IMEAN,SIGIMEAN\n\nPlease use")
+        assert "/other/lower.mtz" in second
+        assert_equal(xtriage(second).flags, {scaling: "IMEAN"})
+
+        # two arrays of pairs, the first to lower resolution than the
+        # merged data: xtriage gets the second, and autosol the same
+        # one (the signal measured is that of the data phased)
+        file_name = os.path.join(folder, "three.mtz")
+        dataset = array(a_set).as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(array(lower), column_root_label="I_a")
+        dataset.add_miller_array(array(pair_set), column_root_label="I_b")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert message.index("I_a(+)") < message.index("I_b(+)")
+        assert_equal(xtriage(message).flags,
+                     {scaling: "I_b(+)", autosol: "I_b(+)"})
+        # a choice that is not found in the file, listed before pairs
+        # that are: the pairs that were read are taken
+        unread = message.replace(
+            "  " + file_name + ":I_a(+)",
+            "  " + file_name + ":I_X(+),SIGI_X(+),I_X(-),SIGI_X(-)\n"
+            "  " + file_name + ":I_a(+)")
+        assert unread.index("I_X(+)") < unread.index("I_a(+)")
+        assert_equal(xtriage(unread).flags,
+                     {scaling: "I_b(+)", autosol: "I_b(+)"})
+        assert_equal(xtriage(unread, "Solve it by SAD.").flags,
+                     {scaling: "I_a(+)"})
+        # the same labels in two files that can be read: what is
+        # true of the array in both
+        analyzer = create_analyzer()
+        info = {"choice_details": [
+            (file_name, "I_b(+),SIGI_b(+),I_b(-),SIGI_b(-)"),
+            (only_name, "I_b(+),SIGI_b(+),I_b(-),SIGI_b(-)"),
+            (file_name, "I_a(+),SIGI_a(+),I_a(-),SIGI_a(-)"),
+            (only_name, "I_a(+),SIGI_a(+),I_a(-),SIGI_a(-)")]}
+        found = analyzer._arrays_from_files(
+            info, [labels for _, labels in info["choice_details"]])
+        assert_equal(found["I_b(+),SIGI_b(+),I_b(-),SIGI_b(-)"][:2],
+                     (True, True))
+        # (I_a: complete pairs in the first file, sparse ones in the other)
+        assert_equal(found["I_a(+),SIGI_a(+),I_a(-),SIGI_a(-)"][:2],
+                     (True, False))
+
+        # two merged arrays, the derivative listed first: the one with
+        # a known name of merged data
+        file_name = os.path.join(folder, "derivative.mtz")
+        dataset = array(a_set, False).as_mtz_dataset(column_root_label="FHG")
+        dataset.add_miller_array(array(a_set, False), column_root_label="FP")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        assert message.index("FHG,SIGFHG") < message.index("FP,SIGFP")
+        assert_equal(xtriage(message).selected_label, "FP")
+
+        # the client's error text is cut in the second choice; the
+        # command's log has the whole list
+        file_name = os.path.join(folder, "cut.mtz")
+        dataset = array(a_set).as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(array(pair_set), column_root_label="I")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        cut = message[:message.index("I(+),SIGI(+)") + len("I(+),SI")]
+        # (without the log: the cut choice is not found in the file
+        # and the parameter's name is missing)
+        assert_equal(sorted(xtriage(cut).flags), [
+            autosol, "obs_labels", scaling])
+        recovery = xtriage(cut, full_log=_command_log(message, "Sorry"))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        assert_equal(recovery.selected_label, "IMEAN")
+        # the error text is cut inside the path of the second row
+        cut_path = message[:message.index("I(+),SIGI(+)") - 8]
+        assert cut_path.rstrip().endswith(file_name[:-7])
+        assert_equal(xtriage(cut_path).flags, {"obs_labels": "IMEAN"})
+        recovery = xtriage(cut_path, full_log=_command_log(message, "Sorry"))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        # (not if the log's next row is of another file)
+        recovery = xtriage(cut_path, full_log=_command_log(
+            message.replace(file_name + ":I(+)", "/other.mtz:I(+)"), "Sorry"))
+        assert_equal(recovery.flags, {"obs_labels": "IMEAN"})
+        # the step log's own error text is cut too; what the program
+        # printed has the whole list
+        recovery = xtriage(cut, full_log=_command_log(message, cut))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        # (also when it is cut before its first choice, and the
+        # client's text has no choice either)
+        headless = message[:message.index("Possible choices:") + 20]
+        recovery = xtriage(headless, full_log=_command_log(message, headless))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        # (the step log's own error text is cut a little later than
+        # the client's: the list that the program printed is taken)
+        recovery = xtriage(cut, full_log=_command_log(
+            message, message[:len(cut) + 3]))
+        assert "I(+),SIGI(+),I(-),SIGI(-)" in recovery.all_choices, (
+            recovery.all_choices)
+        # the whole list is in the step log's own error text only
+        recovery = xtriage(cut, full_log=_command_log("...", message))
+        assert_equal(recovery.flags, {scaling: "I(+)", autosol: "I(+)"})
+        # (a log with another list is not used)
+        other = message.replace("IMEAN,SIGIMEAN", "IOTHER,SIGIOTHER")
+        recovery = xtriage(cut, full_log=_command_log(other, "Sorry"))
+        assert "obs_labels" in recovery.flags
+        # ... nor a log whose list differs in the last row (label or
+        # file), or is shorter
+        for other in (
+                message.replace("I(+),SIGI(+)", "J(+),SIGJ(+)"),
+                message.replace(file_name + ":I(+)", "/other.mtz:I(+)"),
+                message[:message.index("I(+),SIGI(+)")].rstrip().rsplit(
+                    "\n", 1)[0] + "\n  " + file_name + ":IMEAN,SIGIMEAN\n"):
+            assert other != message
+            recovery = xtriage(cut, full_log=_command_log(other, "Sorry"))
+            assert "obs_labels" in recovery.flags, other
+        # pairs listed first, and the merged label cut to one letter
+        file_name = os.path.join(folder, "cut2.mtz")
+        dataset = array(pair_set).as_mtz_dataset(column_root_label="I")
+        dataset.add_miller_array(array(a_set), column_root_label="IMEAN")
+        dataset.mtz_object().write(file_name)
+        message = _xray_data_message(file_name, symmetry)
+        cut = message[:message.index("IMEAN,SIGIMEAN") + 1]
+        recovery = create_analyzer().analyze(
+            log_text=cut, program="phenix.refine",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": "Refine the model."}),
+            full_log=_command_log(message, "Sorry"))
+        assert_equal(recovery.selected_label, "IMEAN")
+        # an error text that goes on after its list is complete: a
+        # log with a longer label at the same place is not used
+        whole = message.replace("IMEAN,SIGIMEAN", "IM")
+        longer = _command_log(message, "Sorry")
+        assert "IM\n" in whole
+        recovery = create_analyzer().analyze(
+            log_text=whole, program="phenix.refine",
+            context={"project_advice": ""},
+            session=MockSession({"raw_advice": "Refine the model."}),
+            full_log=longer)
+        assert_equal(recovery.selected_label, "IM")
+        # (a log with fewer choices than the error text is not its list)
+        assert not create_analyzer()._log_list_continues(
+            "x.mtz:A\n  x.mtz:B",
+            {"choice_details": [("x.mtz", "A"), ("x.mtz", "B")]},
+            {"choice_details": [("x.mtz", "A")]})
+    finally:
+        shutil.rmtree(folder)
+    # a file that cannot be read: anomalous differences in lower case
+    # are known by name too
+    lower = AMBIGUOUS_REFINE_LOG.replace(
+        "IMEAN_CuKa,SIGIMEAN_CuKa", "F_nat,SIGF_nat").replace(
+            "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-),SIGI_CuKa(-),merged",
+            "F_peak,SIGF_peak,danoF_peak,SIGdanoF_peak,ISYMF_peak").replace(
+                "miller_array.labels.name", scaling)
+    assert "danoF_peak" in lower and "F_nat" in lower
+    assert_equal(xtriage(lower).flags.get(scaling), "F_peak")
+    print("  PASSED")
+
 
 def test_first_label_selects_one_array_in_iotbx():
     """The label of a recovery is the first column name of the array.
     With real files and the real messages: it selects that array alone,
-    also when it is part of the names of another array."""
+    also when it is part of the names of another array.  (A check of
+    what iotbx does with such a label; only its assertions on the
+    flags for xtriage depend on the choice of the array.)"""
     print("Test: first_label_selects_one_array_in_iotbx")
     try:
         from cctbx import crystal, miller
@@ -2001,7 +2480,7 @@ def test_first_label_selects_one_array_in_iotbx():
                        ("I_2", pair_set)], True)
         for file_name, plain, xtriage_flag in (
                 (f_file, "F,SIGF", "F(+),SIGF(+),F(-),SIGF(-)"),
-                (i_file, "IMEAN,SIGIMEAN", "IMEAN,SIGIMEAN")):
+                (i_file, "IMEAN,SIGIMEAN", "I(+),SIGI(+),I(-),SIGI(-)")):
             err = StringIO()
             try:
                 array_for(file_name, None, err=err)

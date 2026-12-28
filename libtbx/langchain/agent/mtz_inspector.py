@@ -123,6 +123,54 @@ _INSPECTED = {}
 RFREE_MAP_BY_PATH = "/"
 
 
+def observation_arrays(mtz_path):
+    """
+    List the arrays of observations of a reflection file.
+
+    Parameters
+    ----------
+    mtz_path : str
+        The reflection file.
+
+    Returns
+    -------
+    list of tuple
+        (label string, anomalous flag, whether phenix.xtriage
+        accepts the array, resolution limit) for each array of
+        intensities or of amplitudes.  Empty if the file cannot be
+        read or cctbx is not available.
+
+    Notes
+    -----
+    The label strings are those of iotbx's messages (with ",merged"
+    where iotbx writes it), which inspect_mtz does not give.
+    workflow_state._read_mtz_array_labels lists the same arrays with
+    the first two items only.
+
+    Whether phenix.xtriage accepts an array is asked of its own check
+    of the input (too incomplete, too few acentric reflections, one
+    plane of reflections), before any resolution cut.
+    """
+    try:
+        from iotbx.reflection_file_reader import any_reflection_file
+        from mmtbx.scaling.xtriage import check_for_pathological_input_data
+        found = []
+        for arr in any_reflection_file(mtz_path).as_miller_arrays():
+            if arr.is_xray_intensity_array() or arr.is_xray_amplitude_array():
+                accepted = True
+                try:
+                    check_for_pathological_input_data(
+                        arr, completeness_as_non_anomalous=True)
+                except Exception:
+                    accepted = False
+                found.append((arr.info().label_string(),
+                              bool(arr.anomalous_flag()),
+                              accepted, arr.d_min()))
+        return found
+    except Exception:
+        return []
+
+
 def rfree_map_for_files(paths):
     """Whether each MTZ file of a list has R-free flags, by path.
 

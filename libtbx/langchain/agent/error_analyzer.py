@@ -82,8 +82,8 @@ class ErrorRecovery:
         all_choices: All available options
         selected_label: The main label extracted (e.g., "FTOXD3"), which
             is stored for the other programs that read the file.  It
-            differs from selected_choice when a program of
-            anomalous_when_present is retried
+            can name another array than selected_choice when a
+            program of anomalous_when_present is retried
             (_resolve_ambiguous_labels).
         selected_label_pair: The full label pair (e.g., "FTOXD3,SIGFTOXD3")
         strip_flags: List of flag-name prefixes to REMOVE from the
@@ -863,6 +863,65 @@ class ErrorAnalyzer:
                 return file_path
         return error_info.get("affected_file", "unknown")
 
+    def _arrays_from_files(self, error_info: Dict[str, Any],
+                           choices: List[str]) -> Dict[str, tuple]:
+        """
+        What iotbx reads of each choice in its file.
+
+        Parameters
+        ----------
+        error_info : dict
+            What was extracted from the message (the file of each
+            choice).
+        choices : list of str
+            The label strings of the choices, as the message has them.
+
+        Returns
+        -------
+        dict
+            {choice: (anomalous flag, whether phenix.xtriage accepts
+            the array, resolution limit)}
+            for the choices
+            that their file holds as an array of observations
+            (mtz_inspector.observation_arrays).  A choice is missing
+            if its file cannot be read here (a file of another
+            machine, no cctbx) or does not hold it: the names of its
+            labels then decide.  Labels listed for several files:
+            missing unless each file holds them with the same flag;
+            accepted if accepted in each; the lowest resolution.
+        """
+        try:
+            from libtbx.langchain.agent.mtz_inspector import \
+                observation_arrays
+        except ImportError:
+            try:
+                from agent.mtz_inspector import observation_arrays
+            except ImportError:
+                return {}
+        arrays_of = {}
+        found = {}
+        for choice in set(choices):
+            # (the same labels can be listed for several files: what
+            # is true of the array in each of them)
+            paths = [file_path for file_path, labels in
+                     error_info.get("choice_details", [])
+                     if labels == choice] or [
+                         self._file_of_choice(error_info, choice)]
+            in_files = []
+            for path in paths:
+                if path not in arrays_of:
+                    arrays_of[path] = dict(
+                        (found_array[0], found_array[1:])
+                        for found_array in observation_arrays(path))
+                in_files.append(arrays_of[path].get(choice))
+            if None in in_files or len(
+                    set(in_file[0] for in_file in in_files)) > 1:
+                continue
+            found[choice] = (
+                in_files[0][0], all(in_file[1] for in_file in in_files),
+                max(in_file[2] for in_file in in_files))
+        return found
+
     @staticmethod
     def _log_list_continues(log_text: str, info: Dict[str, Any],
                             from_log: Dict[str, Any]) -> bool:
@@ -912,12 +971,19 @@ class ErrorAnalyzer:
 
         Selection logic:
         1. Determine if program/context needs anomalous data
-        2. Classify each choice as anomalous or merged
+        2. Classify each choice as anomalous or merged: as iotbx
+           reads the file, or by the names of its labels if it is
+           not found there
         3. Select the appropriate choice
-        4. The flags give the anomalous array of the file to the
-           programs that measure the anomalous signal or need
-           anomalous data, whatever was selected; one of them that
-           failed is retried with it
+        4. If one file has all the choices and one of them is an
+           array of anomalous observations (the first of several),
+           the flags give that array to the programs that measure the
+           anomalous signal or need anomalous data, whatever was
+           selected; one of them that failed is retried with it.
+           Not an array that phenix.xtriage does not accept or, for
+           the program that measures the signal, one of lower
+           resolution than the selected array
+           (anomalous_max_d_min_ratio in recoverable_errors.yaml)
         5. Build the recovery with correct parameter
         """
         choices = error_info.get("choices", [])
@@ -928,22 +994,34 @@ class ErrorAnalyzer:
         # Determine if we need anomalous data
         needs_anomalous = self._needs_anomalous_data(program, context)
 
-        # Classify choices
-        anomalous_choices = [c for c in choices if self._is_anomalous_label(c)]
-        # (an array of Bijvoet pairs is no merged one: iotbx can write
-        # ",merged" after its labels)
-        pair_patterns = self._label_patterns.get(
-            "anomalous_pair_indicators", [])
-        pair_choices = [c for c in choices
-                        if any(re.search(p, c) for p in pair_patterns)]
-        merged_choices = [c for c in choices if self._is_merged_label(c)
-                          and c not in pair_choices]
+        # Classify choices: as iotbx reads the file; a choice that
+        # is not found that way, by the names of its labels.  (An
+        # array with an anomalous name is no merged one: iotbx can
+        # write ",merged" after the labels of Bijvoet pairs.)
+        arrays = self._arrays_from_files(error_info, choices)
+        anomalous_choices = [
+            c for c in choices
+            if (arrays[c][0] if c in arrays
+                else self._is_anomalous_label(c))]
+        # (a known name of merged data, IMEAN or FP, is taken before
+        # another array that is not anomalous, such as the data of a
+        # derivative: see other_choices below)
+        merged_choices = [c for c in choices if c not in anomalous_choices
+                          and self._is_merged_label(c)]
+
+        # (an anomalous array that phenix.xtriage does not accept, too
+        # incomplete or with too few acentric reflections, is taken
+        # only if there is no other; and one that was not read from
+        # its file only if none was read)
+        accepted = [c for c in anomalous_choices
+                    if c in arrays and arrays[c][1]]
+        if not [c for c in anomalous_choices if c in arrays]:
+            accepted = list(anomalous_choices)
 
         # Select appropriate choice with clear reasoning
         if needs_anomalous:
             if anomalous_choices:
-                # (Bijvoet pairs before a name with another pattern)
-                selected = (pair_choices or anomalous_choices)[0]
+                selected = (accepted or anomalous_choices)[0]
                 reason = f"Selected anomalous data for {program} (phasing workflow)"
             else:
                 # No anomalous available - warn but proceed
@@ -962,8 +1040,7 @@ class ErrorAnalyzer:
                 reason = f"Using first available data array for {program}"
             else:
                 # Only anomalous available - that's okay for most programs
-                # (observations in Bijvoet pairs before differences)
-                selected = (pair_choices or anomalous_choices)[0]
+                selected = (accepted or anomalous_choices)[0]
                 reason = f"Using anomalous data (only option) for {program}"
 
         # Extract the main label for the flag value
@@ -982,28 +1059,51 @@ class ErrorAnalyzer:
         # parameters' names are taken from data_label_parameters: the
         # client cuts a long message before the name.  With the
         # choices in several files the choice is also one of the
-        # file: the request decides.  With several arrays of Bijvoet
-        # pairs it is not known which one is meant: the request
-        # decides.  The first label of an array selects that array
-        # alone: iotbx prefers the array that has the whole label.)
+        # file: the request decides.  With several anomalous arrays
+        # it is not known which one is meant: the first is taken, so
+        # that the phasing programs do not get merged data.  The
+        # first label of an array selects that array alone: iotbx
+        # prefers the array that has the whole label.)
         retry_choice = selected
         flags = {keyword: label_value}
-        one_file = len(set(self._file_of_choice(error_info, c)
-                           for c in choices)) == 1
-        if (len(pair_choices) == 1 and one_file
-                and selected not in pair_choices):
-            anomalous_label = self._extract_main_label(pair_choices[0])
+        files = set(file_path for file_path, _ in
+                    error_info.get("choice_details", []))
+        # Not an array that phenix.xtriage does not accept: it stops
+        # on it, and with the merged array it runs.  And a program of
+        # anomalous_when_present gets the anomalous array only if it
+        # goes to about the resolution of the selected one (not
+        # lower, not higher): the
+        # session takes the resolution of the data from what
+        # phenix.xtriage reports.
+        ratio = self._config.get("anomalous_max_d_min_ratio")
+        same_limit = [
+            c for c in accepted
+            if not ratio or c not in arrays or selected not in arrays
+            or (arrays[c][2] <= ratio * arrays[selected][2]
+                and arrays[selected][2] <= ratio * arrays[c][2])]
+        if len(files) == 1 and selected not in anomalous_choices:
             parameters = self._config.get("data_label_parameters") or {}
             for name, entry in parameters.items():
-                if (self._program_in(name, "anomalous_when_present")
-                        or self._program_in(name, "anomalous")):
-                    flags[entry["parameter"]] = anomalous_label
-            if self._program_in(program, "anomalous_when_present"):
-                retry_choice = pair_choices[0]
-                flags[keyword] = anomalous_label
+                if self._program_in(name, "anomalous_when_present"):
+                    if same_limit:
+                        flags[entry["parameter"]] = self._extract_main_label(
+                            same_limit[0])
+                elif self._program_in(name, "anomalous") and accepted:
+                    # (the array whose signal is measured, if one
+                    # is; else the first that is accepted)
+                    flags[entry["parameter"]] = self._extract_main_label(
+                        (same_limit or accepted)[0])
+            if (same_limit
+                    and self._program_in(program, "anomalous_when_present")):
+                retry_choice = same_limit[0]
+                flags[keyword] = self._extract_main_label(retry_choice)
                 reason = (f"Selected anomalous data for {program} (it "
-                          f"measures the anomalous signal) and for phasing; "
-                          f"for the other programs: {reason}")
+                          f"measures the anomalous signal); the other "
+                          f"programs get {label_value}")
+            elif len(flags) > 1:
+                # (the client's notice lists every flag)
+                reason += ("; the other flags are for the programs "
+                           "that measure or need the anomalous signal")
 
         return ErrorRecovery(
             error_type="ambiguous_data_labels",

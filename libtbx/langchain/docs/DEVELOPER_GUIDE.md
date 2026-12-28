@@ -2843,7 +2843,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_validator.py` | 50 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_refine_geometry_from_log.py` | 7 | Bond and angle RMSD of a phenix.refine log are those of the refined model (the last row of the table of refinement steps), not a count of unresolved restraints, a starting value or a target of the weight search; `own_pattern_only: true` in an entry of `programs.yaml` (these two only) makes `extract_metric_from_log` use the entry's pattern alone, every other entry is pooled with the general patterns as before |
-| `tst_error_analyzer.py` | 72 | Error recovery system; choices of an ambiguous-array error read from the command's log when the error text has none or its list is cut; anomalous or merged data decided from the user's own words (whole-word keywords) and the directives, not the rewritten advice; xtriage takes the anomalous array when there is one |
+| `tst_error_analyzer.py` | 74 | Error recovery system; choices of an ambiguous-array error read from the command's log when the error text has none or its list is cut; anomalous or merged data decided from the user's own words (whole-word keywords) and the directives, not the rewritten advice; xtriage takes the anomalous array when there is one that it accepts and that goes to about the same resolution; arrays are anomalous or merged as iotbx reads the file, by name only for a choice not found there; a list of choices cut by the client is completed from the log |
 | `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 30 | YAML configuration validation, twin-law parameter name |
@@ -3608,7 +3608,7 @@ This applies to every kind of change:
 | `workflows.yaml` — reorder steps, change conditions | **Yes** | Server-side workflow; client never reads it |
 | `command_builder.py` — change file selection, dedup logic | **Yes** | Runs on server only; client receives the final command string |
 | `graph_nodes.py` — change planning, validation, guards | **Yes** | Runs on server only |
-| `recoverable_errors.yaml` — add/change error recovery | **Yes** | Server-side knowledge |
+| `recoverable_errors.yaml` — add/change error recovery | **Yes** | The server reads `data_label_parameters`, and `detection_patterns` to recognise R-free failures in the history; errors are detected and resolved (`ErrorAnalyzer`) by the client from its own copy, so a new or changed recovery reaches a user with the client's next update |
 | `prompts_hybrid.py` — change LLM prompts | **Yes** | Server-side only |
 | `session_info` — add a new field server reads | **Safe IF** default provided | Old clients won't send it; server must `.get(field, default)` |
 | `session_info` — remove a field server reads | **UNSAFE** | Old clients still send it; server ignoring it changes behavior |
