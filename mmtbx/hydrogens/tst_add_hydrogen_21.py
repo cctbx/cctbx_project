@@ -486,6 +486,14 @@ def gtp_split_phosphate():
       rows.append(l)
   return '\n'.join(rows) + '\n'
 
+ribose_atoms = ("C1'", "C2'", "C3'", "C4'", "C5'", "O2'", "O3'", "O4'", "O5'")
+
+def gtp_ribose_in_a():
+  # GTP: the nine ribose atoms in A only (0.60), the rest without altloc
+  return ''.join((l[:16] + 'A' + l[17:54] + '%6.2f' % 0.60 + l[60:]
+    if l[:6] == 'HETATM' and l[12:16].strip() in ribose_atoms else l) + '\n'
+    for l in gtp_alone().splitlines())
+
 def as_d(rows, name):
   # the H row of that name as D
   assert rows.count(' %s ' % name) == 1
@@ -498,7 +506,7 @@ def shared_placement(name):
   with the mon_lib entries; the copies of GTP are 30 A apart along x.
   plain: A to D as in pdb_star_dict; E: GTP written with *; F: GTP with PG
   and its O in A and B; G, H, I: GTP without O2', C5', C1'; J: GTP with C1*
-  among ' names.
+  among ' names; K: GTP with the ribose in A only.
   kept (keep_existing_H): A: GTP with the ten H of the file; F, G: the split
   phosphate with H1', with the ten H.
   neutron (keep_existing_H, use_neutron_distances): A: the ten H, H1' as D1';
@@ -514,7 +522,8 @@ def shared_placement(name):
         + in_chain(without(gtp, 'A', ["O2'"]), 'A', 'G', 90.)
         + in_chain(without(gtp, 'A', ["C5'"]), 'A', 'H', 120.)
         + in_chain(without(gtp, 'A', ["C1'"]), 'A', 'I', 150.)
-        + in_chain(gtp, 'A', 'J', 180.).replace(" C1' ", " C1* "))
+        + in_chain(gtp, 'A', 'J', 180.).replace(" C1' ", " C1* ")
+        + in_chain(gtp_ribose_in_a(), 'A', 'K', 210.))
       kw = {}
     elif name == 'kept':
       text = (gtp + gtp_file_h
@@ -582,6 +591,28 @@ def test_star_dictionary_split_phosphate():
       sorted(a.name.strip() for a in hs))
     assert [a.occ for a in hs] == [occ] * 12, (letter, [a.occ for a in hs])
   assert chain_hd(model, 'F', '') == []
+
+def test_star_dictionary_ribose_in_one_letter():
+  # the ribose in A only (0.60), base and phosphates without altloc: the H
+  # are placed from the blank atoms, which see the ' names of A. All 12 H
+  # (4 without that: H8 HN1 HN21 HN22). The ribose H are written without
+  # altloc, with the occupancy of their parent in A
+  obj = shared_placement('plain')
+  model = obj.get_model()
+  hs = chain_hd(model, 'K')
+  assert sorted(a.name.strip() for a in hs) == star_dict_h['A'], sorted(
+    a.name.strip() for a in hs)
+  assert not records(obj, 'K'), records(obj, 'K')
+  found = sorted((a.name.strip(), a.parent().altloc, a.occ) for a in hs)
+  assert found == sorted((n, '', 0.60 if n in ribose_parent else 1.)
+    for n in star_dict_h['A']), found
+  bonds = bond_names(model)
+  for name in star_dict_h['A']:
+    mine = [b for b in bonds if ('K', '', name) in b]
+    assert len(mine) == 1, (name, mine)
+    if name in ribose_parent:
+      other = [k for k in mine[0] if k[2] != name][0]
+      assert other == ('K', 'A', ribose_parent[name]), (name, mine)
 
 def test_star_dictionary_split_phosphate_kept_h():
   # a kept H or D without altloc counts for A and for B: it is not added
@@ -714,6 +745,7 @@ if (__name__ == "__main__"):
   else:
     test_star_dictionary_prime_model()
     test_star_dictionary_split_phosphate()
+    test_star_dictionary_ribose_in_one_letter()
     test_star_dictionary_split_phosphate_kept_h()
     test_star_dictionary_parent_absent()
     test_star_dictionary_mixed_names()
