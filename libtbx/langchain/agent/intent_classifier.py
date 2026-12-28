@@ -1265,8 +1265,11 @@ def _read_sentences(advice):
         _read(this)
         # (read here, with files that have no names: the decision
         # does not go by the names of the files)
+        # (only as an order: "Fit GDP.pdb.", "2. Then fit GDP.pdb.";
+        # not "We fit GDP.pdb previously.")
         this.names_a_file = this.kind == _NOTHING and any(
             place[0] == _PLACE_AFTER_A_FIT_WORD and place[3] is not None
+            and _ORDER_OPENER.match(sentence[:place[1]])
             for place in _places_of(this))
         read.append((this, numbers))
     # the names of the files, if every stand-in has one

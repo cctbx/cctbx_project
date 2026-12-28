@@ -4920,38 +4920,50 @@ _RFREE_FLAGS_WORDS = (
     r"|freer(?:_flags?)?)"
     % dict(rfree=_RFREE_WORDS))
 # (what may stand between a word for making or changing and the
-# flags: nothing that could be another thing that is made)
+# flags: nothing that could be another thing that is made, and at
+# most _WORDS_OF_THEM words, so that a long text is read in time)
+_WORDS_OF_THEM = 8
 _OF_THEM = (
-    r"(?:(?:a|an|the|some|any|my|our|your|these|those|of|for|new|fresh"
+    r"(?:(?:a|an|the|some|any|all|every|both|more|further|additional"
+    r"|extra|other|my|our|your|these|those|of|for|new|fresh"
     r"|another|different|separate|random|own|existing|current|present"
-    r"|old|original|sets?|\d+(?:\.\d+)?\s*%?|percent|reflections"
-    r"|to|as|into),?\s+)*")
+    r"|old|original|sets?|\d+(?:\.\d+)?(?:\s*%)?|percent|reflections"
+    r"|to|as|into),?\s+){0," + str(_WORDS_OF_THEM) + r"}")
 # (no participles: "the newly generated R-free flags" makes nothing)
 _MAKING_VERBS = (
     r"(?:(?:re)?generat(?:e|es|ing|ion)|creat(?:e|es|ing|ion)"
     r"|(?:re-?)?assign(?:s|ing|ment)?|replac(?:e|es|ing)"
     r"|overwrit(?:e|es|ing)|redo(?:es|ing)?)")
+# ("new" makes where it is not of flags that are there: "use new
+# R-free flags", not "check the new R-free flags")
 _MAKING_WORDS = (
-    r"(?:%s|mak(?:e|es|ing)|add(?:s|ing)?|new|fresh)" % _MAKING_VERBS)
+    r"(?:%s|mak(?:e|es|ing)|add(?:s|ing)?"
+    r"|(?<!\bthe )(?<!\bthese )(?<!\bthose )(?<!\bmy )(?<!\bour )"
+    r"(?<!\byour )(?:new|fresh))" % _MAKING_VERBS)
+# (the verbs that make the bare word "flags" the R-free flags)
+_MAKING_VERBS_OF_FLAGS = (
+    r"(?:(?:re)?generat(?:e|es|ing|ion)|(?:re-?)?assign(?:s|ing|ment)?)")
 _MAKING_OF_THEM = (
     r"(?:be\s+(?:newly\s+)?(?:(?:re)?generated|created|made"
     r"|(?:re-?)?assigned|added)"
     r"|(?:(?:re)?generate|create|make|assign|add)\s+"
     r"(?:them|it|one|ones|(?:new|fresh)\s+ones"
     r"|a\s+(?:new|fresh)\s+(?:set|one)))")
-# (the bare word "flags" is the R-free flags only as what a making
-# verb makes: "assign new flags"; not "add the flags", "new flags")
+# (the bare word "flags" is the R-free flags only as what is
+# generated or assigned: "assign new flags"; not "add the flags",
+# "replace the flags --strict and --fast", "new flags")
 _MAKES_RFREE_FLAGS = re.compile(
     r"\b(?P<first>%(making)s)\s+%(of)s%(flags)s\b"
     r"|\b(?P<bare>%(verbs)s)\s+%(of)sflags\b"
     r"|\b%(flags)s\b[^.;!?\n]{0,%(reach)d}?\b(?P<second>%(them)s)\b"
-    % dict(making=_MAKING_WORDS, verbs=_MAKING_VERBS, of=_OF_THEM,
+    % dict(making=_MAKING_WORDS, verbs=_MAKING_VERBS_OF_FLAGS, of=_OF_THEM,
            them=_MAKING_OF_THEM, flags=_RFREE_FLAGS_WORDS,
            reach=_NEW_FLAGS_REACH), re.IGNORECASE)
 # (a change of the flags; it says something only where it is refused)
 _CHANGES_RFREE_FLAGS = re.compile(
     r"\b(?P<verb>chang(?:e|es|ing)|alter(?:s|ing)?|modif(?:y|ies|ying)"
-    r"|touch(?:es|ing)?|reset(?:s|ting)?|updat(?:e|es|ing))\s+"
+    r"|touch(?:es|ing)?|reset(?:s|ting)?|updat(?:e|es|ing)"
+    r"|replac(?:e|es|ing)|overwrit(?:e|es|ing))\s+"
     r"%(of)s(?:%(flags)s|flags)\b"
     % dict(of=_OF_THEM, flags=_RFREE_FLAGS_WORDS), re.IGNORECASE)
 # (a making under a condition: the sentence has one of these)
@@ -4963,7 +4975,9 @@ _UNDER_A_CONDITION = re.compile(
 _NOT_RIGHT_BEFORE = re.compile(
     r"(?:\b(?:not|never|no\s+longer)|n['\u2019]t)\s+(?:\w+\s+)?\Z",
     re.IGNORECASE)
-_SENTENCE_OF_FLAGS_ENDS = re.compile(r"[;!?\n]|\.(?:\s|\Z)")
+# (a line that ends does not end its sentence: "If the MTZ has no
+# R-free flags,\ngenerate new R-free flags."; an empty line does)
+_SENTENCE_OF_FLAGS_ENDS = re.compile(r"[;!?]|\.(?:\s|\Z)|\n\s*\n")
 # (the flags there are to be kept or used; after a word of keeping,
 # whatever stands before the flags describes them: "keep the new
 # R-free flags")

@@ -7178,8 +7178,9 @@ and the ligand files that the client's best files name):
    chooses as without the advice.
 4. Otherwise the advice names no ligand and the builder chooses.
 
-A sentence that names a file to fit after a fitting word ("Fit
-GDP.pdb.") asks by no word for a ligand, so alone it leaves the
+A sentence that names a file to fit after a fitting word, as an
+order ("Fit GDP.pdb.", "Please fit GDP.pdb."; not "We fit GDP.pdb
+previously."), asks by no word for a ligand, so alone it leaves the
 decision open, as before.  Beside the refusal of another named ligand
 ("Fit GDP.pdb. Do not fit NAD.cif.", "Do not fit ADP. Fit GDP.pdb.")
 it keeps the fit from being declined as a whole (since 2026-12-28):
@@ -7421,7 +7422,8 @@ Make a new model and keep the existing R-free flags." declines).  Plainly
 asking: a word for making and then the flags as what is made, with only words
 like "a new set of" between them ("generate new R-free flags", "assign new
 flags", "regenerate the FreeR column"; not "refine the new model with the
-existing R-free flags"), or the flags and then a making that is about them, at
+existing R-free flags", "check the new R-free flags"; the bare word "flags"
+only after a word for generating or assigning), or the flags and then a making that is about them, at
 most `_NEW_FLAGS_REACH` characters on in the sentence ("the flags should be
 regenerated").  Plainly declining: a making or a change that is refused ("do
 not generate new flags", "do not change the R-free flags"), or the flags

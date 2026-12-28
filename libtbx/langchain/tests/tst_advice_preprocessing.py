@@ -765,6 +765,18 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Redo the R-free flags.", True),
             ("Generate new, random R-free flags.", True),
             ("Generate a new set of 5% R-free flags.", True),
+            # (a review, 2026-12-28)
+            ("Please regenerate all R-free flags.", True),
+            ("Do not generate any more R-free flags.", False),
+            ("Replace the flags --strict and --fast with their default"
+             " values.", None),
+            ("Check the new R-free flags in the MTZ.", None),
+            ("Generate the new R-free flags.", True),
+            ("If the MTZ has no R-free flags,\ngenerate new R-free flags.",
+             None),
+            ("If the model is good, stop.\nGenerate new R-free flags.",
+             True),
+            ("Refine it.\n\nGenerate new R-free flags.", True),
             # spoken of, and no plain request: neither
             ("Report how many R-free flags are present.", None),
             ("Report the command line flags.", None),
@@ -779,6 +791,16 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Refine new_rfree_flags.pdb.", None),
             ("", None), (None, None), (3, None)):
         assert asks(text) is expected, (text, asks(text))
+    # a long text is read in time (a review, 2026-12-28: a pattern
+    # that tried every split of the blanks after a number)
+    import time
+    for text in ("Generate " + "1  " * 32 + "model.",
+                 "generate " + "a new set of the " * 1500 + "x",
+                 "new " * 6000, "r-free flags " * 2000,
+                 "do not change " + "the old " * 3000):
+        start = time.time()
+        asks(text)
+        assert time.time() - start < 2, (text[:30], time.time() - start)
     print("  PASSED")
 
 

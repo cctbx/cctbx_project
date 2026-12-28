@@ -289,7 +289,8 @@ def test_what_is_declined_and_what_is_fitted_instead():
   for text, codes, names in (
       ("Do not fit ADP. Fit GDP.pdb.", ["ADP"], []),
       ("Fit GDP.pdb. Do not fit NAD.cif.", [], ["NAD.cif"]),
-      ("Do not fit NAD.cif. Fit GDP.pdb.", [], ["NAD.cif"])):
+      ("Do not fit NAD.cif. Fit GDP.pdb.", [], ["NAD.cif"]),
+      ("Do not fit ADP. Please fit GDP.pdb.", ["ADP"], [])):
     r = ic.ligand_request(text, [ATP, GDP, NADCIF], ATP)
     assert_equal((r.decision, r.ligand, list(r.declined_codes),
                   list(r.declined_names)), (None, GDP, codes, names),
@@ -304,7 +305,11 @@ def test_what_is_declined_and_what_is_fitted_instead():
   for text in ("Do not fit NAD.", "Do not fit NAD.cif.",
                "Do not fit ADP. Refine GDP.pdb.",
                "Do not fit the ligand. Fit GDP.pdb.",
-               "Do not fit ADP. The ligand is GDP.pdb."):
+               "Do not fit ADP. The ligand is GDP.pdb.",
+               # (only an order names a file to fit: a review,
+               # 2026-12-28)
+               "Do not fit ATP. We fit GDP.pdb previously.",
+               "Do not fit ADP. I would fit GDP.pdb."):
     assert_equal(ic.ligand_request(text, [ATP, GDP, NADCIF], ATP).decision,
                  ic.DECLINED, repr(text))
   # after an order, "with no" sets something else aside as "without"
