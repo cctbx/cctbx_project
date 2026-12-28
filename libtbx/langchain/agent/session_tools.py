@@ -579,13 +579,15 @@ def rebuild_best_files(data):
         # the metrics of a cycle go to the files recorded for them when
         # it ran (written_files, found_files: session.py record_result);
         # for a cycle with no such record, to every file listed, as
-        # before; so too where a recorded file is not there (the
-        # project was moved)
+        # before; so too where none of the files listed for the cycle
+        # is where it was (the project was moved; a deleted output is
+        # not that: session.py _rebuild_best_files_from_cycles)
         scored_files = output_files
-        if "written_files" in cycle:
-            recorded = cycle["written_files"] + cycle["found_files"]
-            if all(os.path.exists(f) for f in recorded):
-                scored_files = recorded
+        stamps = cycle.get("output_file_stamps") or {}
+        moved = bool(stamps) and not any(
+            os.path.exists(f) for f in stamps)
+        if "written_files" in cycle and not moved:
+            scored_files = cycle["written_files"] + cycle["found_files"]
         for f in scored_files:
             if f and os.path.exists(f):
                 # Build file-specific metrics

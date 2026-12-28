@@ -1133,8 +1133,14 @@ def test_a_deleted_output_does_not_score_the_input_on_a_reload():
     assert_equal(_best(again).path, built)
     assert_equal(_best(again).cycle, 1)
     assert_equal(again.data["cycles"][1]["written_files"], [refined])
-    # a reset keeps the records of the files
+    # the rebuild used when cycles are removed gives the same
     import agent.session_tools as session_tools
+    rebuilt = dict(session.data)
+    session_tools.rebuild_best_files(rebuilt)
+    best = rebuilt["best_files"]["best"]["model"]
+    assert_equal(os.path.abspath(best["path"]), built)
+    assert_equal(best["cycle"], 1)
+    # a reset keeps the records of the files
     data = dict(session.data)
     session_tools.reset_session(data)
     assert_in(os.path.realpath(built), data["removed_cycle_file_stamps"])
