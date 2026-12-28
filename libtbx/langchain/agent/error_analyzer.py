@@ -1052,13 +1052,14 @@ class ErrorAnalyzer:
         # its file only if none was read)
         accepted = [c for c in anomalous_choices
                     if c in arrays and arrays[c][1]]
-        if not [c for c in anomalous_choices if c in arrays]:
+        known = [c for c in anomalous_choices if c in arrays]
+        if not known:
             accepted = list(anomalous_choices)
 
         # Select appropriate choice with clear reasoning
         if needs_anomalous:
             if anomalous_choices:
-                selected = (accepted or anomalous_choices)[0]
+                selected = (accepted or known or anomalous_choices)[0]
                 reason = f"Selected anomalous data for {program} (phasing workflow)"
             else:
                 # No anomalous available - warn but proceed
@@ -1077,7 +1078,7 @@ class ErrorAnalyzer:
                 reason = f"Using first available data array for {program}"
             else:
                 # Only anomalous available - that's okay for most programs
-                selected = (accepted or anomalous_choices)[0]
+                selected = (accepted or known or anomalous_choices)[0]
                 reason = f"Using anomalous data (only option) for {program}"
 
         # Extract the main label for the flag value

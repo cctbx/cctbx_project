@@ -2315,6 +2315,19 @@ def test_choices_of_a_file_that_can_be_read():
                      {scaling: "I_b(+)", autosol: "I_b(+)"})
         assert_equal(xtriage(unread, "Solve it by SAD.").flags,
                      {scaling: "I_a(+)"})
+        # (also when the only pairs that were read are ones xtriage
+        # does not accept: a choice that was not read is not taken)
+        sparse_name = os.path.join(folder, "sparse_read.mtz")
+        dataset = merged.as_mtz_dataset(column_root_label="IMEAN")
+        dataset.add_miller_array(sparse, column_root_label="I_a")
+        dataset.mtz_object().write(sparse_name)
+        unread = _xray_data_message(sparse_name, symmetry).replace(
+            "  " + sparse_name + ":I_a(+)",
+            "  " + sparse_name + ":I_X(+),SIGI_X(+),I_X(-),SIGI_X(-)\n"
+            "  " + sparse_name + ":I_a(+)")
+        assert unread.index("I_X(+)") < unread.index("I_a(+)")
+        assert_equal(xtriage(unread, "Solve it by SAD.").flags,
+                     {scaling: "I_a(+)"})
         # the same labels in two files that can be read: what is
         # true of the array in both
         analyzer = create_analyzer()
