@@ -12,7 +12,7 @@ import iotbx.phil
 time_weights_xray_chem_py  = 0.0
 
 core_params_str = """
-  optimize_xyz_weight = False
+  optimize_xyz_weight = Auto
     .alias = optimise_xyz_weight
     .type = bool
     .short_caption = Optimize X-ray/stereochemistry weight
