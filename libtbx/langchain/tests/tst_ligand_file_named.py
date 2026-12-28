@@ -624,6 +624,11 @@ def test_the_advice_is_read_once():
     assert_equal(graph_nodes._ligand_named_in_advice(text, ["/w/ATP.pdb"]),
                  (None, None))
     assert_true(time.time() - began < 10.0, time.time() - began)
+  # a place that is begun and not finished, with many blanks
+  began = time.time()
+  assert_equal(graph_nodes._ligand_named_in_advice(
+    "ligand is ATP. ligand is " + " " * 60000, []), (None, "ATP"))
+  assert_true(time.time() - began < 10.0, time.time() - began)
   print("  PASSED")
 
 

@@ -4740,7 +4740,7 @@ def _build_with_new_builder(state):
       if not _lig_code and _advice:
         _lig_pats = [
           r'\bligand\s+(?:is|to\s+be\s+fit\s+is|code'
-            r'|type|=)\s*[:\s]*([A-Z][A-Z0-9]{2})\b',
+            r'|type|=)[:\s]*([A-Z][A-Z0-9]{2})\b',
           r'(?:fit|place|dock)\s+(?:the\s+)?'
             r'(?:ligand\s+)?([A-Z][A-Z0-9]{2})\b',
           r'\b([A-Z][A-Z0-9]{2})\s+(?:ligand|into)',
@@ -4819,7 +4819,7 @@ _THE_LIGAND = r"(?:the\s+)?(?:ligand\s+)?"
 # /w/ATP.pdb"), and the place begins where the match ends.
 _LIGAND_PLACES = tuple(re.compile(_p, re.IGNORECASE) for _p in (
     r"\bligand\s+(?:is|to\s+be\s+fit\s+is|code"
-    r"|type|=)\s*[:\s]*" + _CODE,
+    r"|type|=)[:\s]*" + _CODE,
     r"\bligand[_\s]*(?:type|code|=)\s*" + _CODE,
     _FIT + _THE_LIGAND + _CODE,
     _FIT + _THE_LIGAND + u"[\"'`(\\[\u201c\u2018]?(?=\\S)",

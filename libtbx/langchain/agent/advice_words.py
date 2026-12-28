@@ -85,6 +85,9 @@ NOT_WORDS = (
     r"(?:do|does|did|is|are|was|were|has|have|had|wo|would|should|"
     r"could|ca|must|need)nt")
 NOT_WORD = any_of(*NOT_WORDS)
+# "No need", which before a word that sets aside denies it as a
+# word of "not" does ("there is no need to skip xtriage")
+NO_NEED = r"no\s+need"
 # Every word that may decline what a sentence asks for
 MAY_DECLINE_WORDS = NOT_WORDS + (
     r"no", r"none", r"nothing", r"neither", r"nor",
@@ -492,9 +495,11 @@ _WORD_AT = re.compile(r"\w")
 # ... if it is itself denied: "do not skip xtriage", "never omit
 # the validation", "we cannot skip xtriage"
 # ("do not ever skip xtriage", "never try to omit the validation":
-# the small words may stand between, as after a rejecting word)
+# the small words may stand between, as after a rejecting word),
+# or after "no need to": "there is no need to avoid the ATP ligand"
 _DENIED_BEFORE = re.compile(
-    r"\b" + NOT_WORD + r"\s+(?:" + any_of(*SMALL_WORDS) + r"\s+)*$")
+    r"\b" + any_of(NOT_WORD, NO_NEED)
+    + r"\s+(?:" + any_of(*SMALL_WORDS) + r"\s+)*$")
 # (A stated limit: only a word right before it denies a rejecting
 # word.  "Not without rebuilding" asks for the rebuilding, but an
 # order not to come to an end without something, "do not stop

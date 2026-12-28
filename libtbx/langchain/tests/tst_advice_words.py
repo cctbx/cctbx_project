@@ -320,6 +320,28 @@ def test_a_denied_rejecting_word_rejects_nothing():
       assert_equal(_ligand(text), (None, "ATP"), text)
       text = "%s %s ligand fitting." % (deny, aside)
       assert_true(_fit(text) != DECLINED, text)
+  # "no need to" denies the word that sets aside, as "not" does
+  for aside in ("skip", "omit", "avoid", "leave out"):
+    for text in ("there is no need to %s xtriage" % aside,
+                 "you do not need to %s xtriage" % aside):
+      assert_equal(_reading(text, "xtriage"), NO_ORDER, text)
+  assert_equal(_ligand("There is no need to avoid the ATP ligand; fit it."),
+               (None, "ATP"))
+  # (without such a word after it, it rejects as before)
+  assert_equal(_reading("there is no need to run xtriage", "xtriage"),
+               REJECTED)
+  # a refusal of the fit that "but" puts off is no refusal for the
+  # whole session: the fit is not on the skip list
+  for text in (
+      "Solve the structure. Do not fit ATP, but only until refinement"
+      " is done.",
+      "Skip ligand fitting, but only until refinement is complete.",
+      "Do not fit the ligand but not before the model is refined."):
+    # (the skip list has a form of its own for "skip ligand
+    # fitting", which reads no "but", as it always did)
+    if not text.startswith("Skip"):
+      assert_equal(_skipped(text), [], text)
+    assert_true(_fit(text) != DECLINED, text)
   # the small words may stand between the two
   for small in SMALL:
     for text in ("do not %s skip xtriage" % small,

@@ -152,15 +152,20 @@ def program_is_not_the_task(advice_lower, program, found_by=()):
 # ";", ":", "!" or "?" before a blank or the end, at the word "but",
 # at an empty line and where the item of a list begins ("- ", "* ",
 # "2. ", "2) " at the start of a line).  A single line break (a
-# wrapped line) ends nothing.  The ligand words are those of
+# wrapped line) ends nothing.  "But" ends no sentence where it puts
+# off what was said or makes it depend on something (_PUTS_OFF:
+# "do not fit ATP, but only until refinement is done" is no refusal
+# for the whole session).  The ligand words are those of
 # plan_generator._LIGAND_PATTERN.
 ASKED = "asked"
 DECLINED = "declined"
 LIGAND_FIT = "phenix.ligandfit"
 _HOLDS_NAMES = (list, tuple, set, frozenset, dict, str)
+_PUTS_OFF = (r"(?:(?:only|not)\s+)?"
+             r"(?:until|unless|if|when|while|once|before|after)\b")
 _SENTENCE_END = re.compile(
     r"[.;:!?](?=\s|\Z)"
-    r"|\bbut\b"
+    r"|\bbut\b(?!\s+" + _PUTS_OFF + r")"
     r"|\n[ \t]*\n"
     r"|\n[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+",
     re.IGNORECASE)
@@ -315,10 +320,11 @@ _ORDER_OPENER = re.compile(
 # not fit the ligand", also with a blank line or the mark of a
 # list after the colon), or one with a question mark in it or after
 # it.  What is put off, narrowed, made to depend on something or
-# said in another way is not ruled out.  (Not read: what "but"
-# adds after a refusal.  "Skip ligand fitting, but only until
-# refinement is done" refuses, as "do not fit the ligand, but
-# refine" does.)
+# said in another way is not ruled out.  (What "but" adds
+# after a refusal is read only where it puts the refusal off,
+# _PUTS_OFF: "skip ligand fitting, but only until refinement is
+# done" is no plain refusal; "do not fit the ligand, but refine"
+# refuses.)
 # (the words: advice_words.FIT_ORDERS, FIT_INGS, STEP_NOUNS,
 # STEP_VERBS, DENYING_WORDS, SETTING_ASIDE_WORDS)
 _FIT_VERB = advice_words.FIT_ORDER

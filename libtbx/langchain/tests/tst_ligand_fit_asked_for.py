@@ -596,9 +596,12 @@ def test_what_declines_and_what_does_not():
       ("Refine; do not fit the ligand.", ic.DECLINED),
       ("Refine, but do not fit the ligand.", ic.DECLINED),
       ("Do not fit the ligand but refine.", ic.DECLINED),
-      # (a stated limit: what "but" adds after a refusal is not read)
+      # what "but" adds after a refusal is read only where it puts
+      # the refusal off or makes it depend on something
       ("Skip ligand fitting, but only until refinement is complete.",
-       ic.DECLINED),
+       None),
+      ("Do not fit the ligand, but only if the density is poor.", None),
+      ("Do not fit the ligand but unless the map is clear.", None),
       ("Do not refine, but fit the ligand.", ic.ASKED),
       ("If the density is poor:\n- Do not fit the ligand.", None),
       ("If the density is poor:\n\nDo not fit the ligand.", None),

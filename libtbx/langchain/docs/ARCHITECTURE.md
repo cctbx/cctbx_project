@@ -8909,8 +8909,10 @@ colon is no plain refusal (it may depend on what stands before the
 colon: "if the density is poor: do not fit the ligand", also with a
 blank line or the mark of a list after the colon), nor is one with a
 question mark in it or after it.  What "but" adds after a refusal is
-not read ("skip ligand fitting, but only until refinement is done"
-refuses, as "do not fit the ligand, but refine" does).  Everything else is no plain
+read only where it puts the refusal off or makes it depend on
+something ("skip ligand fitting, but only until refinement is done"
+is no plain refusal; "do not fit the ligand, but refine" refuses).
+Everything else is no plain
 refusal, whatever it means: a word before the refusal ("today, do not
 fit the ligand", "in chain B, ...", "if the density is poor, ...",
 "validate the model, do not place ATP"), a word after it ("... yet",
