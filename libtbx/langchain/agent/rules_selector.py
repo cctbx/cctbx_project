@@ -44,7 +44,7 @@ _RULES_CONFIG_CACHE = None
 def _load_rules_config():
     """Load rules_config from workflows.yaml shared section.
 
-    Returns dict with keys: default_priority, ligand_priority, state_aliases.
+    Returns dict with keys: default_priority, ligand_priority.
     Falls back to hardcoded config with DeprecationWarning if YAML fails.
     """
     global _RULES_CONFIG_CACHE
@@ -80,61 +80,28 @@ def _load_rules_config():
             "phenix.ligandfit", "phenix.elbow",
             "phenix.pdbtools", "phenix.refine",
         ],
-        "state_aliases": {
-            "xray_initial": "analyze",
-            "cryoem_initial": "analyze",
-            "molecular_replacement": "obtain_model",
-        },
     }
     return _RULES_CONFIG_CACHE
 
 
-def _get_phase_rules_priority(experiment_type, state_name, files=None):
-    """Load rules_priority for a workflow step from YAML.
+def _get_phase_rules_priority(state_name):
+    """The order in which the rules-only selector tries the candidates.
+
+    One list for every state (default_priority of shared/rules_config in
+    workflows.yaml), and ligand_priority for a name with "ligand" in
+    it.  The steps of workflows.yaml carry no list of their own.  The
+    order in which the programs are offered counts only when none of
+    them is in the list.
 
     Args:
-        experiment_type: 'xray' or 'cryoem'
         state_name: Current workflow state/step name
-        files: Dict of categorized files (for conditional priorities)
 
     Returns:
         List of program names in priority order, or empty list.
     """
     config = _load_rules_config()
-
-    # Handle ligand substring match (not a specific step)
     if "ligand" in state_name.lower():
         return config.get("ligand_priority", [])
-
-    # Resolve state aliases
-    aliases = config.get("state_aliases", {})
-    step_name = aliases.get(state_name, state_name)
-
-    # Try to load from the specific workflow step
-    try:
-        try:
-            from libtbx.langchain.knowledge.yaml_loader import load_workflows
-        except ImportError:
-            from knowledge.yaml_loader import load_workflows
-        workflows = load_workflows()
-        wf = workflows.get(experiment_type, {})
-        steps_dict = wf.get("steps") or wf.get("phases") or {}
-        step = steps.get(step_name, {})
-        priority = step.get("rules_priority")
-
-        if priority is not None:
-            # Handle conditional priority (dict with default/when_* keys)
-            if isinstance(priority, dict):
-                if "when_sequence_only" in priority and files:
-                    if files.get("sequence") and not files.get("pdb"):
-                        return priority["when_sequence_only"]
-                return priority.get("default", [])
-            elif isinstance(priority, list):
-                return priority
-    except Exception:
-        pass
-
-    # Fall back to default priority
     return config.get("default_priority", [])
 
 
@@ -213,9 +180,7 @@ class RulesSelector:
         # 3. Select best program from valid options
         program, reason = self._select_program(
             valid_programs,
-            experiment_type,
             state_name,
-            files,
             history_info,
             metrics_trend,
             workflow_state
@@ -322,8 +287,8 @@ class RulesSelector:
     # PROGRAM SELECTION
     # =========================================================================
 
-    def _select_program(self, valid_programs, experiment_type, state_name,
-                       files, history_info, metrics_trend, workflow_state):
+    def _select_program(self, valid_programs, state_name,
+                       history_info, metrics_trend, workflow_state):
         """
         Select the best program from valid options.
 
@@ -345,12 +310,12 @@ class RulesSelector:
 
         # Multiple candidates - use priority rules
         return self._prioritize_programs(
-            candidates, experiment_type, state_name,
-            files, history_info, metrics_trend, workflow_state
+            candidates, state_name,
+            history_info, metrics_trend, workflow_state
         )
 
-    def _prioritize_programs(self, candidates, experiment_type, state_name,
-                            files, history_info, metrics_trend, workflow_state):
+    def _prioritize_programs(self, candidates, state_name,
+                            history_info, metrics_trend, workflow_state):
         """
         Prioritize among multiple valid programs.
 
@@ -392,8 +357,7 @@ class RulesSelector:
                 if "phenix.molprobity" in candidates:
                     return "phenix.molprobity", "Quality good (CC=%.3f), validating" % map_cc
 
-        priority = _get_phase_rules_priority(
-            experiment_type, state_name, files)
+        priority = _get_phase_rules_priority(state_name)
 
         # Find first candidate in priority list
         for prog in priority:

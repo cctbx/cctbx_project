@@ -858,14 +858,16 @@ def test_no_hardcoded_program_mappings_in_directive_extractor():
 
 
 # ===================================================================
-# FIX 6 TESTS — rules_priority in workflows.yaml
+# FIX 6 TESTS — one priority order (shared/rules_config) in workflows.yaml
 # ===================================================================
 
 
-def test_rules_priority_in_workflow_phases():
-    """Key workflow steps must have rules_priority in YAML.
+def test_no_rules_priority_in_workflow_steps():
+    """No workflow step carries a rules_priority list of its own.
 
-    Phases: analyze, obtain_model, refine, validate (both xray and cryoem).
+    The rules-only selector did not read the lists: its lookup raised
+    a NameError that a wide except hid.  The one order is
+    shared/rules_config default_priority.
     """
     import yaml as _yaml
 
@@ -873,30 +875,25 @@ def test_rules_priority_in_workflow_phases():
     with open(yaml_path, encoding='utf-8') as f:
         workflows = _yaml.safe_load(f)
 
-    expected_steps = {
-        "xray": ["analyze", "obtain_model", "refine", "validate"],
-        "cryoem": ["analyze", "obtain_model", "refine", "validate"],
-    }
-
-    missing = []
-    for wf_name, step_names in expected_steps.items():
+    found = []
+    for wf_name in ("xray", "cryoem"):
         wf = workflows.get(wf_name, {})
         wf_steps = wf.get("steps") or wf.get("phases") or {}
-        for step_name in step_names:
-            step = wf_steps.get(step_name, {})
-            rp = step.get("rules_priority")
-            if not rp:
-                missing.append(f"{wf_name}/{step_name}")
+        assert wf_steps, wf_name
+        for step_name, step in wf_steps.items():
+            if isinstance(step, dict) and "rules_priority" in step:
+                found.append(f"{wf_name}/{step_name}")
 
-    assert not missing, (
-        "These workflow steps are missing rules_priority:\n  "
-        + "\n  ".join(missing)
+    assert not found, (
+        "These workflow steps have a rules_priority list, which nothing "
+        "reads:\n  " + "\n  ".join(found)
     )
-    print("  test_rules_priority_in_workflow_steps PASSED")
+    print("  test_no_rules_priority_in_workflow_steps PASSED")
 
 
 def test_rules_config_in_shared():
-    """shared/rules_config must have default_priority, ligand_priority, and aliases."""
+    """shared/rules_config must have default_priority and ligand_priority,
+    and the selector must use them for every step."""
     import yaml as _yaml
 
     yaml_path = os.path.join(_ROOT_DIR, "knowledge", "workflows.yaml")
@@ -906,17 +903,22 @@ def test_rules_config_in_shared():
     config = workflows.get("shared", {}).get("rules_config", {})
     assert config, "shared/rules_config section missing from workflows.yaml"
 
-    required_keys = ["default_priority", "ligand_priority", "state_aliases"]
+    required_keys = ["default_priority", "ligand_priority"]
     missing = [k for k in required_keys if k not in config]
     assert not missing, (
         f"shared/rules_config missing keys: {missing}"
     )
+    assert "state_aliases" not in config, "state_aliases is read by nothing"
 
-    # Verify aliases map to real phases
-    aliases = config["state_aliases"]
-    assert aliases.get("xray_initial") == "analyze", "xray_initial alias wrong"
-    assert aliases.get("cryoem_initial") == "analyze", "cryoem_initial alias wrong"
-    assert aliases.get("molecular_replacement") == "obtain_model", "molecular_replacement alias wrong"
+    from agent import rules_selector
+    for wf_name in ("xray", "cryoem"):
+        wf = workflows.get(wf_name, {})
+        for name in list(wf.get("steps") or {}) + [
+                "xray_initial", "cryoem_analyzed", "xray_refined"]:
+            expected = (config["ligand_priority"] if "ligand" in name
+                        else config["default_priority"])
+            assert rules_selector._get_phase_rules_priority(
+                name) == expected, name
 
     print("  test_rules_config_in_shared PASSED")
 
