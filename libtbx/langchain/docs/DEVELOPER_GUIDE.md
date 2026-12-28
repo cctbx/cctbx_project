@@ -1152,11 +1152,12 @@ retry, after grounding has already validated/dropped any LLM-set
 `after_program`.
 
 **Rule for modifying this area**: before changing the fill-in
-logic, ensure all 6 cases in
-`tests/tst_after_program_fill_from_raw.py` (K1-K6) still pass.
-K1 (the C1 fix) and K3 (no stop intent in raw → no fill) are the
-most important — they together define the lock between "do useful
-work" and "don't amplify bad data."
+logic, ensure all 8 cases in
+`tests/tst_after_program_fill_from_raw.py` (K1-K8) still pass.
+K1 (the C1 fix) and K3 (advice without a stop: nothing is filled and
+the LLM's flag is not kept) are the most important.  K3 checks that
+result, not the fill's own stop-intent guard: no test fails without
+that guard (see the checklist below).
 
 #### Extended stop-intent phrasings (v117.3)
 
@@ -1240,9 +1241,16 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       (AF_7mjs case still dropped without flag) and K1 (C1 case
       preserved with flag).
 - [ ] If changing the v117.2 fill-in logic in `extract_directives`,
-      verify K1-K6 in `tst_after_program_fill_from_raw.py`.  K1 (fix
-      fires) and K3 (guard against hallucinated flag) are the
-      essential pair.
+      verify K1-K8 in `tst_after_program_fill_from_raw.py`.  K1 (fix
+      fires) and K3 (advice without a stop: nothing is filled and the
+      LLM's flag is not kept) are the essential pair.  K3 checks that
+      result, not the fill's own stop-intent guard: the fill is reached
+      with the flag set, and with the guard removed the result is the
+      same, because `_resolve_after_program` sets `after_program` only
+      for advice with a stop and a flag left without one is dropped.
+      No test fails without that guard.  K8 states the case that K3
+      does not cover: advice that is one task ("Refine the model.")
+      stops after that task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
       `_IMPERATIVE_STOP_MARKERS` / `_POSITIVE_STOP_AFTER_PATTERNS`,
       verify all 9 cases in `tst_extended_stop_phrasings.py`.  K4
@@ -2806,10 +2814,10 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
-| `tst_directive_validator.py` | 48 | Intent validation and modification |
+| `tst_directive_validator.py` | 54 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_error_analyzer.py` | 55 | Error recovery system |
-| `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
+| `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
 | `tst_file_categorization.py` | 49 | File type detection (including denmod_mtz) |
@@ -2837,16 +2845,16 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
-| `tst_docs_tools.py` | 8 | Documentation generation |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
+| `tst_test_files.py` | 7 | The test files themselves, read as text: no test or helper defined twice in one scope (a second definition replaces the first, which then never runs); no main block that catches the failures of its tests and ends with exit status 0; no run function that drops the result of a function reporting failures by its result |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
 | `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
-| `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
+| `tst_hardcoded_cleanup.py` | 36 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**
 
@@ -3935,12 +3943,14 @@ Frozen fixture tests against real old-client payloads:
 | `client_v1/cryoem_initial.json` | v1 | 4 (missing 9) | Cryo-EM first cycle with half-maps |
 | `client_v3/xray_ligandfit.json` | v3 | 13 (complete) | Same X-ray scenario, full fields |
 
-### `tests/tst_shared_code_imports.py` — 5 tests
+### `tests/tst_shared_code_imports.py` — 7 tests
 
-Import safety for shared `agent/` modules:
+Import safety for shared and client-only `agent/` modules:
 
 | Test | What it catches |
 |------|----------------|
+| `test_the_import_scanner_reads_every_form` | The scanner of the two tests below: an import after a comma, split between `from` and `import`, inside `try` or a function; the agent's own modules are none; a module imported by a call is not seen |
+| `test_no_forbidden_imports_in_client_only` | LLM SDKs in the client-only modules (`session.py`, `best_files_tracker.py`) |
 | `test_no_forbidden_imports_in_shared` | LLM SDKs (langchain, openai, anthropic) in shared code |
 | `test_agent_imports_reference_known_modules` | Import of `agent.X` where X doesn't exist in PHENIX |
 | `test_server_only_has_llm_imports` | Sanity check: `graph_nodes.py` should have LLM imports |
@@ -3953,7 +3963,7 @@ Import safety for shared `agent/` modules:
 cd /path/to/agent_debug
 PYTHONPATH=. python tests/tst_contract_compliance.py      # 10 tests
 PYTHONPATH=. python tests/tst_old_client_compat.py        # 6 tests
-PYTHONPATH=. python tests/tst_shared_code_imports.py      # 5 tests
+PYTHONPATH=. python tests/tst_shared_code_imports.py      # 7 tests
 PYTHONPATH=. python tests/tst_audit_fixes.py              # 31 tests (pre-existing)
 ```
 
@@ -4000,7 +4010,7 @@ The protocol version system provides a deprecation lifecycle:
 
 - [ ] `tst_contract_compliance.py` passes (10 tests)
 - [ ] `tst_old_client_compat.py` passes (6 tests)
-- [ ] `tst_shared_code_imports.py` passes (5 tests)
+- [ ] `tst_shared_code_imports.py` passes (7 tests)
 - [ ] `tst_audit_fixes.py` passes (31 tests)
 - [ ] Manual test: one cycle with current PHENIX client against new server
 
@@ -4030,7 +4040,7 @@ The protocol version system provides a deprecation lifecycle:
 | `programs/ai_agent.py` | Client: sends `client_protocol_version`, handles `warnings` |
 | `tests/tst_contract_compliance.py` | 10 static analysis + contract tests |
 | `tests/tst_old_client_compat.py` | 6 frozen fixture tests |
-| `tests/tst_shared_code_imports.py` | 5 import safety tests |
+| `tests/tst_shared_code_imports.py` | 7 import safety tests |
 | `tests/tst_utils.py` | Test infrastructure (assert helpers, test runner) |
 | `tests/fixtures/client_v1/` | 2 frozen old-client payloads |
 | `tests/fixtures/client_v3/` | 1 frozen current-client payload |

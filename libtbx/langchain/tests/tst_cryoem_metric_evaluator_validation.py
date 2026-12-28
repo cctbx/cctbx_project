@@ -45,7 +45,7 @@ These tests verify:
 import sys
 import os
 
-# Allow running standalone without libtbx.langchain on the path.
+# Run as a file: this folder and its parent go on the path.
 HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOTS = (
     os.path.abspath(os.path.join(HERE, "..")),
@@ -54,46 +54,6 @@ _ROOTS = (
 for _root in _ROOTS:
     if _root not in sys.path:
         sys.path.insert(0, _root)
-
-# Stub libtbx so the import chain works without PHENIX.
-# Both libtbx.langchain.knowledge.yaml_loader and the agent module
-# are stubbed; the yaml_loader stub returns production-matching
-# thresholds for r_free and map_cc.
-if "libtbx" not in sys.modules:
-    import types as _types
-    for _mod in (
-        "libtbx", "libtbx.langchain",
-        "libtbx.langchain.agent",
-        "libtbx.langchain.knowledge",
-        "libtbx.langchain.knowledge.yaml_loader",
-    ):
-        sys.modules[_mod] = _types.ModuleType(_mod)
-
-    yl = sys.modules["libtbx.langchain.knowledge.yaml_loader"]
-
-    def _get_metric_threshold(name, level=None, resolution=None):
-        # Production thresholds from metrics.yaml.  Cryo-EM
-        # map_cc.acceptable = 0.70 is the success threshold;
-        # get_target("map_cc") returns this via
-        # get_threshold(metric, "acceptable").
-        thresholds = {
-            "r_free": {"acceptable": 0.20, "good": 0.18, "excellent": 0.15,
-                       "target": 0.20},
-            "map_cc": {"acceptable": 0.70, "good": 0.80, "excellent": 0.90,
-                       "target": 0.70},
-        }
-        if name in thresholds:
-            if level in thresholds[name]:
-                return thresholds[name][level]
-            return thresholds[name].get("target")
-        return None
-
-    yl.get_metric_threshold = _get_metric_threshold
-    yl.get_metric_direction = lambda name: (
-        "lower_is_better" if name == "r_free" else "higher_is_better")
-    yl.is_metric_good = lambda name, val, resolution=None: False
-    yl.is_metric_acceptable = lambda name, val, resolution=None: True
-    yl.load_metrics = lambda: {}
 
 try:
     from libtbx.langchain.agent.metric_evaluator import (

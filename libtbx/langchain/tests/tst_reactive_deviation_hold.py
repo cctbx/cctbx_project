@@ -281,3 +281,5 @@ if __name__ == "__main__":
       print("  FAIL: %s -- %s" % (fn.__name__, e))
       f += 1
   print("\n%d passed, %d failed" % (p, f))
+  if f:
+    sys.exit(1)

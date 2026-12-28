@@ -99,23 +99,22 @@ class ValidationResult:
 # DYNAMIC PROGRAM LOADING FROM YAML
 # =============================================================================
 
-# Cache for loaded programs
-_cached_programs = None
-_cached_all_phenix_programs = None
+# No program list is kept in this module.  ProgramRegistry answers from
+# the copy of programs.yaml that knowledge/yaml_loader.py holds, and that
+# copy is replaced by reload_all_configs() at the start of a session.  A
+# list kept here would go on giving the programs of the first call.
 
 
 def _load_available_programs():
     """
     Load the set of available programs from programs.yaml via ProgramRegistry.
 
+    The dict is built at each call from what the registry holds, so it
+    follows reload_all_configs().
+
     Returns:
         Dict mapping program name to its definition including strategy_flags
     """
-    global _cached_programs
-
-    if _cached_programs is not None:
-        return _cached_programs
-
     try:
         # Import the program registry which loads from YAML
         try:
@@ -127,23 +126,34 @@ def _load_available_programs():
         programs = {}
 
         # Get all program names from the registry
-        for prog_name in registry.list_programs():
+        for prog_name in registry.get_all_programs():
             prog_def = registry.get_program(prog_name)
             if prog_def:
                 programs[prog_name] = {
                     "strategy_flags": list(registry.get_strategy_flags(prog_name).keys()),
                     "description": prog_def.get("description", ""),
                     "category": prog_def.get("category", ""),
-                    "experiment_types": prog_def.get("experiment_types", []),
+                    # a copy: the registry holds this list
+                    "experiment_types": list(
+                        prog_def.get("experiment_types", [])),
                 }
 
-        _cached_programs = programs
+        if not programs:
+            # programs.yaml missing: the registry gives no program and
+            # raises nothing.  The fallbacks below take over.
+            raise ValueError("the program registry has no programs")
+
         return programs
 
     except Exception as e:
         # Fallback: try to load YAML directly
         try:
-            return _load_programs_from_yaml_directly()
+            programs = _load_programs_from_yaml_directly()
+            if not programs:
+                # a programs.yaml that names no program (an empty
+                # mapping) is no list either
+                raise ValueError("programs.yaml names no program")
+            return programs
         except Exception:
             # Last resort: return hardcoded minimal set
             print(f"Warning: Could not load programs from registry: {e}")
@@ -233,11 +243,6 @@ def _get_all_phenix_programs():
     Returns:
         Set of all known PHENIX program names
     """
-    global _cached_all_phenix_programs
-
-    if _cached_all_phenix_programs is not None:
-        return _cached_all_phenix_programs
-
     # These are programs that exist in PHENIX but are NOT in the agent workflow
     # We maintain this list to give better error messages
     known_but_unavailable = {
@@ -269,9 +274,8 @@ def _get_all_phenix_programs():
 
     # Combine with programs that ARE available
     available = set(_load_available_programs().keys())
-    _cached_all_phenix_programs = available | known_but_unavailable
 
-    return _cached_all_phenix_programs
+    return available | known_but_unavailable
 
 
 def _normalize_program_name(name: str) -> str:

@@ -300,7 +300,7 @@ def test_best_model_selection_prefers_refined():
     "/path/to/refine_001_001.pdb",
     cycle=2, category="model")
 
-  best = tracker.get_best_path("model")
+  best = tracker.get_best_dict().get("model")
   assert_true(best is not None, "Should have a best model")
   assert_in("refine", best.lower(), "Should prefer refined model: %s" % best)
 
@@ -324,7 +324,7 @@ def test_best_model_selection_prefers_recent():
     "/path/to/refine_003_001.pdb",
     cycle=3, category="model")
 
-  best = tracker.get_best_path("model")
+  best = tracker.get_best_dict().get("model")
   assert_true(best is not None, "Should have a best model")
   # Should prefer the most recent (refine_003)
   assert_in("003", best, "Should prefer most recent refined model: %s" % best)
@@ -348,7 +348,7 @@ def test_best_mtz_locked():
               metrics={"has_rfree_flags": True})
 
   # Best data_mtz should be the locked one (first with R-free)
-  best = tracker.get_best_path("data_mtz")
+  best = tracker.get_best_dict().get("data_mtz")
   assert_equal(best, "/path/to/data.mtz", "Should use locked R-free data_mtz")
 
   print("  PASSED")
@@ -588,7 +588,7 @@ def test_cryo_em_file_selection_workflow():
     "/data/rsr_001_real_space_refined_001.pdb",
     cycle=5, category="model")
 
-  best = tracker.get_best_path("model")
+  best = tracker.get_best_dict().get("model")
   assert_true(best is not None, "Should have a best model")
   # Most recent RSR output should win
   assert_in("001", best, "Should prefer most recent RSR output: %s" % best)
@@ -642,7 +642,7 @@ def test_xray_file_selection_workflow():
   tracker.evaluate_file("/data/refine_001_001.pdb", cycle=2, category="model")
   tracker.evaluate_file("/data/refine_002_001.pdb", cycle=3, category="model")
 
-  best_model = tracker.get_best_path("model")
+  best_model = tracker.get_best_dict().get("model")
   assert_in(
     "refine_002", best_model,
     "Should use most recent refined model:"
@@ -656,7 +656,7 @@ def test_xray_file_selection_workflow():
     cycle=2, category="data_mtz",
               metrics={"has_rfree_flags": True})
 
-  best_mtz = tracker.get_best_path("data_mtz")
+  best_mtz = tracker.get_best_dict().get("data_mtz")
   assert_equal(best_mtz, "/data/data.mtz", "Should use locked R-free data_mtz")
 
   print("  PASSED")

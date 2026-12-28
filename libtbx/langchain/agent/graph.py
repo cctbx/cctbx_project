@@ -120,33 +120,3 @@ def build_agent_graph():
   workflow.add_edge("output", END)
 
   return workflow.compile()
-
-
-# Convenience function for external use
-def invoke_agent(available_files, log_text="", history=None, user_advice="", max_cycles=20):
-  """
-  Convenience function to invoke the agent graph.
-
-  Args:
-    available_files: List of files available on client
-    log_text: Log text to analyze
-    history: List of previous cycle records
-    user_advice: User instructions
-    max_cycles: Maximum cycles
-
-  Returns:
-    dict: Final state with command and reasoning
-  """
-  from graph_state import create_initial_state
-
-  app = build_agent_graph()
-
-  initial_state = create_initial_state(
-    available_files=available_files,
-    log_text=log_text,
-    history=history,
-    user_advice=user_advice,
-    max_cycles=max_cycles
-  )
-
-  return app.invoke(initial_state)

@@ -19,11 +19,6 @@ from agent.best_files_tracker import BestFilesTracker
 # TEST HELPERS
 # =============================================================================
 
-def assert_none(actual, message=""):
-    if actual is not None:
-        raise AssertionError(f"{message}: expected None, got {actual}")
-
-
 def assert_equal(actual, expected, message=""):
     """Assert two values are equal."""
     if actual != expected:
@@ -326,16 +321,16 @@ def test_dual_mtz_tracking():
                          category="map_coeffs_mtz")
 
     # Both should be tracked separately
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/data.mtz")
-    assert_equal(tracker.get_best_path("map_coeffs_mtz"), "/path/refine_001_001.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/data.mtz")
+    assert_equal(tracker.get_best_dict().get("map_coeffs_mtz"), "/path/refine_001_001.mtz")
 
     # Update map coeffs - should change
     tracker.evaluate_file("/path/refine_002_001.mtz", cycle=2,
                          category="map_coeffs_mtz")
 
     # data_mtz should be unchanged (locked), map_coeffs_mtz should update
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/data.mtz")
-    assert_equal(tracker.get_best_path("map_coeffs_mtz"), "/path/refine_002_001.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/data.mtz")
+    assert_equal(tracker.get_best_dict().get("map_coeffs_mtz"), "/path/refine_002_001.mtz")
 
     print("  PASSED")
 
@@ -672,16 +667,16 @@ def test_session_integration_simulation():
                           metrics={"map_cc": 0.75})
 
     # Verify best files
-    assert_equal(tracker.get_best_path("model"), "/path/rsr_001_000.pdb",
+    assert_equal(tracker.get_best_dict().get("model"), "/path/rsr_001_000.pdb",
                 "Best model should be refined")
-    assert_equal(tracker.get_best_path("map"), "/path/denmod_map.ccp4",
+    assert_equal(tracker.get_best_dict().get("map"), "/path/denmod_map.ccp4",
                 "Best map should be denmod")
 
     # Failed cycles should not update best
-    old_model = tracker.get_best_path("model")
+    old_model = tracker.get_best_dict().get("model")
     simulate_record_result(tracker, 5, "phenix.real_space_refine",
                           ["/path/rsr_002_000.pdb"], "FAILED: crashed")
-    assert_equal(tracker.get_best_path("model"), old_model,
+    assert_equal(tracker.get_best_dict().get("model"), old_model,
                 "Failed cycle should not update best")
 
     print("  PASSED")
@@ -715,16 +710,16 @@ def test_session_persistence_simulation():
     tracker2 = BestFilesTracker.from_dict(loaded_data.get("best_files"))
 
     # Verify all best files restored
-    assert_equal(tracker2.get_best_path("model"), "/path/model.pdb")
-    assert_equal(tracker2.get_best_path("map"), "/path/map.ccp4")
-    assert_equal(tracker2.get_best_path("data_mtz"), "/path/data.mtz")
+    assert_equal(tracker2.get_best_dict().get("model"), "/path/model.pdb")
+    assert_equal(tracker2.get_best_dict().get("map"), "/path/map.ccp4")
+    assert_equal(tracker2.get_best_dict().get("data_mtz"), "/path/data.mtz")
 
     # Verify data_mtz is locked (should not change)
     result = tracker2.evaluate_file("/path/new_data.mtz", cycle=2,
                                     category="data_mtz",
                                     metrics={"has_rfree_flags": True})
     assert_false(result, "data_mtz should remain locked after reload")
-    assert_equal(tracker2.get_best_path("data_mtz"), "/path/data.mtz")
+    assert_equal(tracker2.get_best_dict().get("data_mtz"), "/path/data.mtz")
 
     print("  PASSED")
 
@@ -958,7 +953,7 @@ def test_autobuild_beats_earlier_refine_with_better_metrics():
         metrics={"r_free": 0.35},
         stage="refined"
     )
-    first_best = tracker.get_best_path("model")
+    first_best = tracker.get_best_dict().get("model")
     assert "refine_001_001.pdb" in first_best, "First best should be refine model"
 
     # Add autobuild with better R-free 0.28
@@ -968,7 +963,7 @@ def test_autobuild_beats_earlier_refine_with_better_metrics():
         metrics={"r_free": 0.28},
         stage="autobuild_output"
     )
-    second_best = tracker.get_best_path("model")
+    second_best = tracker.get_best_dict().get("model")
     assert "overall_best.pdb" in second_best, \
         "Autobuild with better R-free should become best model"
 
@@ -988,7 +983,7 @@ def test_refine_beats_autobuild_with_better_metrics():
         metrics={"r_free": 0.30},
         stage="autobuild_output"
     )
-    first_best = tracker.get_best_path("model")
+    first_best = tracker.get_best_dict().get("model")
     assert "overall_best.pdb" in first_best, "First best should be autobuild model"
 
     # Add refine with better R-free 0.25
@@ -998,7 +993,7 @@ def test_refine_beats_autobuild_with_better_metrics():
         metrics={"r_free": 0.25},
         stage="refined"
     )
-    second_best = tracker.get_best_path("model")
+    second_best = tracker.get_best_dict().get("model")
     assert "refine_002_001.pdb" in second_best, \
         "Refine with better R-free should become best model"
 
@@ -1214,13 +1209,13 @@ def test_data_mtz_rfree_flag_locking():
     tracker.evaluate_file("/path/to/original.mtz", cycle=1, category="data_mtz",
                          stage="data_mtz",
                          metrics={})
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/to/original.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/to/original.mtz")
 
     # Second data_mtz WITH R-free flags - should become best and lock
     tracker.evaluate_file("/path/to/data_with_rfree.mtz", cycle=2, category="data_mtz",
                          stage="original_data_mtz",
                          metrics={"has_rfree_flags": True})
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/to/data_with_rfree.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/to/data_with_rfree.mtz")
 
     # Third data_mtz also with R-free flags - should NOT replace (locked)
     result = tracker.evaluate_file("/path/to/another_data.mtz", cycle=3,
@@ -1228,7 +1223,7 @@ def test_data_mtz_rfree_flag_locking():
                                    stage="original_data_mtz",
                                    metrics={"has_rfree_flags": True})
     assert_false(result, "Should not replace locked data_mtz")
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/to/data_with_rfree.mtz",
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/to/data_with_rfree.mtz",
                 "Locked data_mtz should remain")
 
     print("  PASSED")
@@ -1243,23 +1238,23 @@ def test_refine_outputs_both_mtz_types():
     # Original input data
     tracker.evaluate_file("/path/to/original.mtz", cycle=1,
                          metrics={"has_rfree_flags": True})
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/to/original.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/to/original.mtz")
 
     # refine_001_data.mtz - should go to data_mtz but NOT replace locked one
     # (because we already have one with R-free locked)
     result = tracker.evaluate_file("/path/to/refine_001_data.mtz", cycle=2,
                                    metrics={"has_rfree_flags": True})
     assert_false(result, "Should not replace locked data_mtz")
-    assert_equal(tracker.get_best_path("data_mtz"), "/path/to/original.mtz")
+    assert_equal(tracker.get_best_dict().get("data_mtz"), "/path/to/original.mtz")
 
     # refine_001_001.mtz - should go to map_coeffs_mtz
     tracker.evaluate_file("/path/to/refine_001_001.mtz", cycle=2)
-    assert_equal(tracker.get_best_path("map_coeffs_mtz"), "/path/to/refine_001_001.mtz",
+    assert_equal(tracker.get_best_dict().get("map_coeffs_mtz"), "/path/to/refine_001_001.mtz",
                 "refine_001_001.mtz should be map_coeffs_mtz")
 
     # Now add more map coeffs - should update (prefer recent)
     tracker.evaluate_file("/path/to/refine_002_001.mtz", cycle=3)
-    assert_equal(tracker.get_best_path("map_coeffs_mtz"), "/path/to/refine_002_001.mtz",
+    assert_equal(tracker.get_best_dict().get("map_coeffs_mtz"), "/path/to/refine_002_001.mtz",
                 "map_coeffs_mtz should prefer more recent")
 
     print("  PASSED")

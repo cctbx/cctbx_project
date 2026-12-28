@@ -1625,7 +1625,8 @@ identically:
 The `use_rules_only=True` mode above is *intentional* and clearly announced.
 The agent also falls back to `_mock_plan`/`RulesSelector` *unintentionally*
 when the requested LLM provider cannot be reached: `plan` calls
-`_handle_llm_failure`, which (below `MAX_LLM_FAILURES`) returns `_mock_plan`.
+`_handle_llm_failure`, which returns `_mock_plan` for an error that is not
+fatal and raises `Sorry` for a fatal one (failures are not counted).
 That fallback used to be silent, so a run could complete on rules without the
 user realizing the LLM never contributed. v120 makes it observable, with a
 deliberate split that survives both local and server execution:
@@ -1971,7 +1972,10 @@ override → workflow intent fallback).  The v117.2 fill-in is
 positioned after grounding (so it can't be undone) and before intent
 overrides (so they don't accidentally clear what the resolver just
 confirmed).  Boundary tests in `tst_after_program_fill_from_raw.py`
-(K1-K6) lock the interactions.
+(K1-K8) lock the interactions.  The guard on stop intent applies to
+this fill-in only: advice that is one task ("Refine the model.") gets
+that task's program as `after_program` from the intent classifier,
+with or without the LLM's flag (K8).
 
 ### 13. Extended Stop-Intent Phrasing Recognition (v117.3)
 

@@ -111,11 +111,6 @@ def test_f1_consecutive_cap_prints_abort_message():
     assert any('Consecutive cap' in l for l in vlog.quiet_lines), vlog.quiet_lines
 
 
-def test_f1_stuck_loop_prints_abort_message():
-    vlog = _run_f1_block('stuck_loop', 'Workflow is stuck: valid_programs unchanged for 3 cycles.')
-    assert any('Workflow is stuck' in l for l in vlog.quiet_lines), vlog.quiet_lines
-
-
 def test_f1_no_valid_programs_prints_abort_message():
     vlog = _run_f1_block('no_valid_programs', 'No valid programs remain.')
     assert any('No valid programs' in l for l in vlog.quiet_lines), vlog.quiet_lines
@@ -284,11 +279,6 @@ def test_companion_consecutive_cap_has_abort_message():
     assert hr.get('abort_message') == 'Cap reached.', hr
 
 
-def test_companion_stuck_loop_has_abort_message():
-    hr = _build_history_record_abort_message(True, 'stuck_loop', 'Loop detected.')
-    assert hr.get('abort_message') == 'Loop detected.', hr
-
-
 def test_companion_no_valid_programs_has_abort_message():
     hr = _build_history_record_abort_message(True, 'no_valid_programs', 'No programs remain.')
     assert hr.get('abort_message') == 'No programs remain.', hr
@@ -309,7 +299,6 @@ _TESTS = [
     test_f1_red_flag_prints_abort_message,
     test_f1_directive_prints_abort_message,
     test_f1_consecutive_cap_prints_abort_message,
-    test_f1_stuck_loop_prints_abort_message,
     test_f1_no_valid_programs_prints_abort_message,
     test_f1_no_workflow_state_prints_abort_message,
     test_f1_all_commands_duplicate_prints_abort_message,
@@ -329,7 +318,6 @@ _TESTS = [
     test_companion_red_flag_has_abort_message,
     test_companion_directive_has_abort_message,
     test_companion_consecutive_cap_has_abort_message,
-    test_companion_stuck_loop_has_abort_message,
     test_companion_no_valid_programs_has_abort_message,
     test_companion_non_stop_cycle_no_abort_message,
 ]

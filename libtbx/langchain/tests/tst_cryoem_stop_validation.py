@@ -23,7 +23,7 @@ Run with:
 import sys
 import os
 
-# Allow running standalone without libtbx.langchain on the path.
+# Run as a file: this folder and its parent go on the path.
 HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOTS = (
     os.path.abspath(os.path.join(HERE, "..")),
@@ -32,16 +32,6 @@ _ROOTS = (
 for _root in _ROOTS:
     if _root not in sys.path:
         sys.path.insert(0, _root)
-
-# Stub libtbx so the import chain inside metrics_analyzer works without PHENIX.
-if "libtbx" not in sys.modules:
-    import types as _types
-    _libtbx = _types.ModuleType("libtbx")
-    _langchain = _types.ModuleType("libtbx.langchain")
-    _agent = _types.ModuleType("libtbx.langchain.agent")
-    sys.modules["libtbx"] = _libtbx
-    sys.modules["libtbx.langchain"] = _langchain
-    sys.modules["libtbx.langchain.agent"] = _agent
 
 try:
     from libtbx.langchain.agent.metrics_analyzer import analyze_metrics_trend
