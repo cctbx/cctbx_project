@@ -275,6 +275,7 @@ def ensure_common_symbols():
     wk = xray_scattering.wk1995(label, True).fetch()
     ng = xray_scattering.n_gaussian_table_entry(label, 0, 0).gaussian()
     assert approx_equal(wk.at_stol(0)/it.at_stol(0), 1, 5.e-3)
+    assert approx_equal(wk.at_stol(1), it.at_stol(1), 0.1)
 
 def ensure_correct_element_symbol():
   from cctbx.eltbx import tiny_pse
