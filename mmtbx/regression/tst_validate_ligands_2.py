@@ -29,6 +29,7 @@ def run():
   run_test_interactions_failure()
   run_test_interactions_no_h()
   run_test_interactions_expert_level()
+  run_test_limit_bond_order_search()
 
 # ------------------------------------------------------------------------------
 
@@ -333,6 +334,74 @@ def run_test_interactions_expert_level():
   print('OK')
 
 # ------------------------------------------------------------------------------
+
+def run_test_limit_bond_order_search():
+  '''
+  validate_ligands.limit_bond_order_search: False by default, and the builder is
+  then called without the iteration limits. With True each of the three calls
+  that validate_ligands makes is given limit_iterations=True:
+  residue_rigid_components for the fragments, and residue_molecule for the
+  charged groups and for the rings of the interaction profile (the rings take
+  the molecules built for the charged groups; here they get none, so that they
+  build their own). A parameter object without the field (extracted before the
+  switch existed) behaves as with False.
+  '''
+  print('test_limit_bond_order_search')
+  from mmtbx.ligands import rdkit_utils
+  from mmtbx.validation import ligand_interactions as li
+  from mmtbx.validation import validate_ligands as vl_mod
+  params = vl_mod.master_params().extract().validate_ligands
+  assert params.limit_bond_order_search is False
+  real = (rdkit_utils.residue_rigid_components, rdkit_utils.residue_molecule,
+    li.find_charged_groups, li.find_aromatic_rings)
+  where, seen = [], []
+  def inside(name, func, no_molecules=False):
+    def wrapped(*args, **kwargs):
+      if no_molecules:
+        args = args[:3] + ({},) + args[4:]
+      where.append(name)
+      try:
+        return func(*args, **kwargs)
+      finally:
+        where.pop()
+    return wrapped
+  def builder(*args, **kwargs):
+    seen.append((where[-1] if where else None, kwargs.get('limit_iterations', False)))
+    return real[1](*args, **kwargs)
+  fn = 'tst_limit_bond_order_search.pdb'
+  found = {}
+  real_init = vl_mod.manager.__init__
+  def init_without_field(self, *args, **kwargs):
+    del kwargs['params'].limit_bond_order_search
+    real_init(self, *args, **kwargs)
+  rdkit_utils.residue_rigid_components = inside('fragments', real[0])
+  rdkit_utils.residue_molecule = builder
+  li.find_charged_groups = inside('charged groups', real[2])
+  li.find_aromatic_rings = inside('rings', real[3], no_molecules=True)
+  try:
+    for args in ([], ['limit_bond_order_search=True'], None):
+      del seen[:]
+      if args is None:
+        vl_mod.manager.__init__ = init_without_field
+      result, out = _run_vl(raw_records_hbond, fn, ['interactions=True'] + (args or []))
+      p = result.ligand_manager.params
+      if args is None:
+        assert not hasattr(p, 'limit_bond_order_search')
+      else:
+        assert p.limit_bond_order_search is bool(args)
+      lr = find_lr(result.ligand_manager, 'chain C and resseq 301 and resname FMN')
+      assert lr.get_interactions()['status'] == 'ok', lr.get_interactions()
+      found['no field' if args is None else bool(args)] = list(seen)
+  finally:
+    vl_mod.manager.__init__ = real_init
+    rdkit_utils.residue_rigid_components, rdkit_utils.residue_molecule, \
+      li.find_charged_groups, li.find_aromatic_rings = real
+  for key, on in ((False, False), (True, True), ('no field', False)):
+    for name in ('fragments', 'charged groups', 'rings'):
+      given = [limit for n, limit in found[key] if n == name]
+      assert given and given == [on] * len(given), (key, name, found[key])
+    assert not [n for n, limit in found[key] if n is None], found[key]
+  print('OK')
 
 def run_test_get_results_fallback():
   '''

@@ -1220,7 +1220,8 @@ def builder_possible(r, atoms):
       ([note] if note else [])))
   return groups
 
-def find_charged_groups(model, selection, fsc0=None, use_templates=True):
+def find_charged_groups(model, selection, fsc0=None, use_templates=True,
+                        limit_iterations=False):
   """
   Charged groups among the selected atoms (flex.bool or flex.size_t; full-model
   i_seqs and fsc0), per conformer (blank-altloc atoms plus one altloc; resname
@@ -1373,7 +1374,8 @@ def find_charged_groups(model, selection, fsc0=None, use_templates=True):
       bkey = (key, eff)
       if bkey not in built:
         try:
-          r = rdkit_utils.residue_molecule(model, rg, altloc=eff, fsc0=fsc0)
+          r = rdkit_utils.residue_molecule(model, rg, altloc=eff, fsc0=fsc0,
+            limit_iterations=limit_iterations)
         except Exception as e:
           from libtbx import group_args as _ga
           r = _ga(ok=False, reason="%s: %s" % (type(e).__name__, e))
@@ -1651,7 +1653,8 @@ def ring_plane(xyz):
   normal = list(es.vectors()[6:9])
   return c, normal, math.sqrt(max(0., es.values()[2]) / n)
 
-def find_aromatic_rings(model, selection, fsc0=None, molecules=None, planarity_rms=0.1):
+def find_aromatic_rings(model, selection, fsc0=None, molecules=None, planarity_rms=0.1,
+                        limit_iterations=False):
   """
   Rings for pi stacking among the residues of the selected atoms (flex.bool or
   flex.size_t), per conformer (blank-altloc atoms plus one altloc). Kind
@@ -1727,7 +1730,7 @@ def find_aromatic_rings(model, selection, fsc0=None, molecules=None, planarity_r
       if (key, eff) not in molecules:
         try:
           molecules[(key, eff)] = rdkit_utils.residue_molecule(model, rg, altloc=eff,
-            fsc0=fsc0)
+            fsc0=fsc0, limit_iterations=limit_iterations)
         except Exception as e:
           molecules[(key, eff)] = group_args(ok=False, reason="%s: %s" % (
             type(e).__name__, e))
@@ -1991,11 +1994,15 @@ class manager(object):
   The ligand interaction profile. model: mmtbx.model.manager with H, processed
   with restraints; ligand_isel: flex.size_t; sel_str: the ligand's selection
   string (selects exactly ligand_isel); params: extract of master_phil_str (the
-  ligand_interactions scope), default master values.
+  ligand_interactions scope), default master values; limit_iterations: the
+  iteration limits of rdkit_utils.residue_molecule for the charged groups and
+  the rings (off by default).
   """
-  def __init__(self, model, ligand_isel, sel_str, params=None, log=None):
+  def __init__(self, model, ligand_isel, sel_str, params=None, log=None,
+               limit_iterations=False):
     if params is None:
       params = master_params().extract().ligand_interactions
+    self.limit_iterations = limit_iterations
     self.model = model
     self.ligand_isel = flex.size_t(list(ligand_isel))
     self.sel_str = sel_str
@@ -2760,7 +2767,8 @@ class manager(object):
         self.sel_str, search, self.sel_str))
     else:
       region = residues_near(self.model, self.ligand_isel, search)
-    found = find_charged_groups(self.model, region, self._fsc0)
+    found = find_charged_groups(self.model, region, self._fsc0,
+      limit_iterations=self.limit_iterations)
     groups = found.groups
     for k, g in enumerate(groups):
       g["id"] = k
@@ -2834,7 +2842,7 @@ class manager(object):
     else:
       region = residues_near(self.model, self.ligand_isel, search)
     found = find_aromatic_rings(self.model, region, self._fsc0, self._molecules,
-      planarity_rms=pp.planarity_rms)
+      planarity_rms=pp.planarity_rms, limit_iterations=self.limit_iterations)
     rings = found.rings
     on_ligand = [all([i in lig for i in r["atoms"]]) for r in rings]
     self.aromatic_rings = [self._ring_info(r) for k, r in enumerate(rings) if on_ligand[k]]

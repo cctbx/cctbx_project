@@ -137,7 +137,7 @@ def approximate_residue_molecule(model, residue_group, altloc=""):
   return mol, rdkit_to_iseq
 
 def residue_rigid_components(model, residue_group, altloc="", filter_lone_linkers=True,
-                             filename=None, verbose=False):
+                             filename=None, verbose=False, limit_iterations=False):
   """
   Rigid components of one residue conformer: from residue_molecule's fragment_mol
   (caps as implicit H; the residue's metals; added H have no i_seq and are left out
@@ -145,11 +145,13 @@ def residue_rigid_components(model, residue_group, altloc="", filter_lone_linker
   or, if it fails, from approximate_residue_molecule. Returns group_args:
   components (flex.size_t of model i_seqs), mol, frags (rdkit indices, for
   drawing), approximate ("approximate: <reason>" or None), molecule (the
-  residue_molecule result).
+  residue_molecule result). limit_iterations: passed to residue_molecule (its
+  iteration limits, off by default).
   """
   from libtbx import group_args
   try:
-    r = residue_molecule(model, residue_group, altloc=altloc)
+    r = residue_molecule(model, residue_group, altloc=altloc,
+      limit_iterations=limit_iterations)
   except Exception as e:
     r = group_args(ok=False, reason="%s: %s" % (type(e).__name__, e))
   if r.ok:
@@ -1347,6 +1349,10 @@ def _h_site(xyz_x, directions, k, element):
   r = _cap_length.get(element, 1.0)
   return tuple([xyz_x[c] + r * d[c] for c in range(3)])
 
+# The iteration limits of residue_molecule(limit_iterations=True). They are used
+# only on request: no fixed value keeps every ligand that is built without a
+# limit (GeoStd's C2X and D7I are refused at 100000), so by default
+# DetermineBondOrders is called without one.
 # RDKit's DetermineBondOrders has no limit by default: EVB of 6gd6 (136 atoms
 # with H) did not return in 10 min. At this limit a call for EVB stops in 4 s.
 # A call that stops is a failed attempt in that atom order and decides nothing:
@@ -1370,7 +1376,8 @@ bond_order_search_max_iterations = 1048577
 # Exceeded in Determine Bond Orders" in 2026.03)
 _bond_order_limit_message = "Max Iterations Exceeded"
 
-def residue_molecule(model, residue_group, altloc="", fsc0=None):
+def residue_molecule(model, residue_group, altloc="", fsc0=None,
+                     limit_iterations=False):
   """
   RDKit molecule of one residue conformer (blank-altloc atoms plus those of altloc)
   of a processed model, with bond orders and formal charges from
@@ -1419,7 +1426,10 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
   DetermineBondOrders succeeds and the bonds agree with the file; totals whose
   structure charges a carbon set aside when others are valid; one left: taken,
   charge_certain False; else failure.
-  Iteration limit: each DetermineBondOrders call stops after
+  Iteration limit, only with limit_iterations=True (by default no call is given
+  a limit and none of this applies: no fixed value keeps every ligand that is
+  built without one, but without one a call may not return, as for EVB of
+  6gd6): each DetermineBondOrders call stops after
   bond_order_max_iterations iterations at a formal total, after
   bond_order_search_max_iterations in the search of the totals (higher: there
   every total has to finish). A call that stops there decides
@@ -1765,19 +1775,22 @@ def residue_molecule(model, residue_group, altloc="", fsc0=None):
       for p in sorted(bad)]
   def attempt(total, order=None, limit=None):
     """
-    DetermineBondOrders on mol, the atoms renumbered by order (then back), with
-    limit iterations (default bond_order_max_iterations).
+    DetermineBondOrders on mol, the atoms renumbered by order (then back). With
+    limit_iterations: with limit iterations (default bond_order_max_iterations);
+    else without maxIterations, and no call counts as stopped.
     Returns (molecule or None, error or None, stopped at the iteration limit).
     """
     m = Chem.RWMol(mol if order is None else Chem.RenumberAtoms(mol, order))
+    kw = {}
+    if limit_iterations:
+      kw["maxIterations"] = bond_order_max_iterations if limit is None else limit
     try:
       rdDetermineBonds.DetermineBondOrders(m, charge=total, allowChargedFragments=True,
-        embedChiral=True,
-        maxIterations=bond_order_max_iterations if limit is None else limit)
+        embedChiral=True, **kw)
       Chem.SanitizeMol(m)
     except Exception as e:
       error = first_line(e)
-      return None, error, _bond_order_limit_message in error
+      return None, error, limit_iterations and _bond_order_limit_message in error
     if order is not None:
       back = [0] * len(order)
       for k, i in enumerate(order):
