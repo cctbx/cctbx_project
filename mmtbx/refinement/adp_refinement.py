@@ -266,17 +266,17 @@ class refine_adp(object):
   # scale), otherwise the smallest one (the tightest restraints).
   # The search starts from the scale found by the previous search
   # (weight_scale_start) if any. If none: at resolution of
-  # weight_search_d_min_limit and better the data define ADP well and the
+  # mmtbx.refinement.weights.weight_search_d_min_limit and better the data
+  # define ADP well and the
   # best scale is typically 16 to 64, so the search starts from
   # weight_search_scale_start_high_resolution, otherwise from 1.
-  # optimize_adp_weight=Auto: the search is done at resolution of
-  # weight_search_d_min_limit and better, unless the weight is set by the
-  # user (fix_wxu, or wxu_scale or wu other than 1).
+  # optimize_adp_weight=Auto: the search is done at that resolution and
+  # better, unless the weight is set by the user (fix_wxu, or wxu_scale or
+  # wu other than 1), see mmtbx.refinement.weights.weight_search_requested.
   weight_search_step = 4.
   weight_search_r_free_eps = 0.02
   weight_search_scale_min = 1./64
   weight_search_scale_max = 256.
-  weight_search_d_min_limit = 1.2
   weight_search_scale_start_high_resolution = 16.
 
   def __init__(
@@ -502,11 +502,12 @@ class refine_adp(object):
     True if ADP weight is to be searched for (see the comment at the top of
     the class); twp: target_weights parameters.
     """
-    result = twp.optimize_adp_weight
-    if(result is Auto):
-      result = d_min <= self.weight_search_d_min_limit and \
-        twp.fix_wxu is None and twp.wxu_scale == 1 and twp.wu == 1
-    return bool(result)
+    from mmtbx.refinement import weights
+    return weights.weight_search_requested(
+      value         = twp.optimize_adp_weight,
+      d_min         = d_min,
+      weight_is_set = twp.fix_wxu is not None or twp.wxu_scale != 1 or
+                      twp.wu != 1)
 
   def first_trial_scales(self, scale_start, d_min):
     """
@@ -516,7 +517,8 @@ class refine_adp(object):
     scale = scale_start
     if(scale is None):
       scale = 1.
-      if(d_min <= self.weight_search_d_min_limit):
+      from mmtbx.refinement import weights
+      if(d_min <= weights.weight_search_d_min_limit):
         scale = self.weight_search_scale_start_high_resolution
     s_min, s_max = self.weight_search_scale_min, self.weight_search_scale_max
     scale = min(max(scale, s_min), s_max)

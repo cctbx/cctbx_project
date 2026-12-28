@@ -72,6 +72,8 @@ def run():
   run_test16()
   run_test17()
   run_test18()
+  run_test_check_balance_default()
+  run_test_check_balance_tool()
   run_test19()
   run_test20()
   run_test21()
@@ -859,6 +861,64 @@ def run_test19():
   assert n_complex == 2, n_complex
 
 # ------------------------------------------------------------------------------
+
+def run_test_check_balance_default():
+  '''
+  frag_consistency.check_balance is False by default: the ratio check (B) of
+  fragment_consistency is not applied unless asked for. Rule (A), a fragment
+  with a correlation far below that of the whole ligand, is applied as before.
+  '''
+  print('test_check_balance_default')
+  from mmtbx.validation.validate_ligands import master_params
+  from mmtbx.validation.validate_ligands import fragment_consistency as fc
+  p = master_params().extract().validate_ligands.frag_consistency
+  assert p.check_balance is False
+  # every fragment has a high correlation (0.91 to 0.95), only the ratio
+  # check fires:
+  # model/observed 1.20/0.31 for one fragment, 1.57 to 2.14 for the others
+  args = (0.92, [0.94, 0.95, 0.94, 0.91], [0.75, 0.69, 0.64, 0.31],
+          [1.38, 1.08, 1.37, 1.20])
+  r = fc(*args)
+  assert r.flag == 'inspect' and '(B)' in r.reason, (r.flag, r.reason)
+  r = fc(*args, check_balance=p.check_balance)
+  assert r.flag == 'consistent', (r.flag, r.reason)
+  # the weak fragment of run_test18 (6: 0.19 against 0.86 overall), which gives
+  # (A) and (B) together when (B) is on: (A) stays
+  r = fc(0.86, [0.78, 0.93, 0.88, 0.84, 0.73, 0.19],
+              [0.49, 0.60, 0.37, 0.18, 0.24, -0.22],
+              [0.77, 0.95, 0.96, 0.83, 0.96, 0.02],
+              check_balance=p.check_balance)
+  assert r.flag == 'inspect', r.flag
+  assert '(A)' in r.reason and '(B)' not in r.reason, r.reason
+
+def run_test_check_balance_tool():
+  '''
+  Through the program, 1avd with data: with balance_ratio=1.0 any two fragments
+  above obs_floor that have a positive mean model density give a (B) reason.
+  BTN A 400 gets it with check_balance=True and is consistent with the default.
+  '''
+  print('test_check_balance_tool')
+  mtz_fname = libtbx.env.find_in_repositories(
+    relative_path="phenix_regression/reflection_files/1avd.mtz",
+    test=os.path.isfile)
+  pdb_fname = libtbx.env.find_in_repositories(
+    relative_path="phenix_regression/pdb/pdb1avd.ent.gz",
+    test=os.path.isfile)
+  if mtz_fname is None or pdb_fname is None:
+    print('  skipping: phenix_regression not available')
+    return
+  for extra, flag in ([], 'consistent'),\
+      (['frag_consistency.check_balance=True'], 'inspect'):
+    result = run_program(
+      program_class=val_lig.Program,
+      args=[pdb_fname, mtz_fname, 'run_reduce2=False', 'ligand_code=BTN',
+        'frag_consistency.balance_ratio=1.0'] + extra,
+      logger=null_out())
+    lr = find_lr(result.ligand_manager, 'chain A and resseq 400 and resname BTN')
+    ccs = lr.get_ccs()
+    assert len([x for x in ccs.frag_obs.values() if x >= 0.30]) >= 2, ccs.frag_obs
+    assert ccs.fragment_flag == flag, (extra, ccs.fragment_flag)
+    assert ('(B)' in ccs.fragment_reason) == bool(extra), ccs.fragment_reason
 
 def run_test20():
   print('test20')

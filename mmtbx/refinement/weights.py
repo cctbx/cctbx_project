@@ -1,7 +1,7 @@
 from __future__ import division, print_function
 from mmtbx.refinement import print_statistics
 from cctbx.array_family import flex
-from libtbx import adopt_init_args
+from libtbx import adopt_init_args, Auto
 import math
 import sys
 from libtbx.utils import Sorry, user_plus_sys_time
@@ -12,11 +12,14 @@ import iotbx.phil
 time_weights_xray_chem_py  = 0.0
 
 core_params_str = """
-  optimize_xyz_weight = False
+  optimize_xyz_weight = Auto
     .alias = optimise_xyz_weight
     .type = bool
     .short_caption = Optimize X-ray/stereochemistry weight
-    .style = bold noauto
+    .help = Search for the best weight of data relative to geometry \
+            restraints. Auto: done if resolution is 1.2 A or better, \
+            unless the weight is set (fix_wxc, wxc_scale, wc).
+    .style = bold noauto tribool
   optimize_adp_weight = Auto
     .alias = optimise_adp_weight
     .type = bool
@@ -105,6 +108,63 @@ master_params_str = """\
 """%core_params_str
 
 master_params = iotbx.phil.parse(master_params_str)
+
+# Search for a refinement target weight (optimize_xyz_weight,
+# optimize_adp_weight) that is neither asked for nor declined (Auto): it is
+# done at this resolution and better. The weights from the ratio of gradient
+# norms are too tight there: refinement with them makes deposited models at
+# these resolutions worse.
+weight_search_d_min_limit = 1.2
+
+def weight_search_requested(value, d_min, weight_is_set):
+  """
+  Whether a refinement target weight is to be searched for.
+
+  Parameters
+  ----------
+  value : bool, libtbx.Auto or None
+      The parameter that asks for the search (optimize_xyz_weight or
+      optimize_adp_weight). None is how the GUI sends Auto.
+  d_min : float
+      High-resolution limit of the data, in Angstrom.
+  weight_is_set : bool
+      The weight is set by the user.
+
+  Returns
+  -------
+  bool
+      value if it is True or False. If it is Auto or None: True at
+      resolution weight_search_d_min_limit or better, unless weight_is_set.
+  """
+  if(value is Auto or value is None):
+    return d_min <= weight_search_d_min_limit and not weight_is_set
+  return bool(value)
+
+def xyz_weight_search_requested(params, d_min):
+  """
+  Whether the weight of coordinate refinement is to be searched for.
+
+  Parameters
+  ----------
+  params : libtbx.phil.scope_extract
+      Target weight parameters (master_params of this module, extracted).
+  d_min : float
+      High-resolution limit of the data, in Angstrom.
+
+  Returns
+  -------
+  bool
+      See weight_search_requested: params.optimize_xyz_weight is the
+      value, and the weight is set by the user if fix_wxc is given, or
+      wxc_scale or wc differ from their defaults.
+  """
+  defaults = iotbx.phil.parse(core_params_str).extract()
+  return weight_search_requested(
+    value         = params.optimize_xyz_weight,
+    d_min         = d_min,
+    weight_is_set = params.fix_wxc is not None or
+                    params.wxc_scale != defaults.wxc_scale or
+                    params.wc != defaults.wc)
 
 class weights(object):
   def __init__(self,

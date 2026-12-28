@@ -40,6 +40,7 @@ standard_cif_links = [
   ['link_LINK_C-N', 'LINK_C-N from Monomer Library or GeoStd'],
   ['link_LINK_CNp', 'LINK_CNp from Monomer Library or GeoStd'],
   ['link_LINK_CpN', 'LINK_CpN from Monomer Library or GeoStd'],
+  ['link_LYS-PLP', 'LYS-PLP from Monomer Library or GeoStd'],
   ['link_MAN-ASN', 'MAN-ASN from Monomer Library or GeoStd'],
   ['link_MAN-SER', 'MAN-SER from Monomer Library or GeoStd'],
   ['link_MAN-THR', 'MAN-THR from Monomer Library or GeoStd'],

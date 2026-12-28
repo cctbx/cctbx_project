@@ -169,6 +169,7 @@ general_tests = [
   "$D/regression/tst_monomer_library_terminal_nh3.py",
   "$D/regression/tst_where_is_that_cif_file.py",
   "$D/regression/tst_weights_h_zero_occupancy.py",
+  "$D/regression/tst_xyz_weight_search_requested.py",
   "$D/monomer_library/tst_motif.py",
   "$D/monomer_library/tst_cif_triage.py",
   "$D/monomer_library/tst_rotamer_utils.py",
