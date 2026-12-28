@@ -8,7 +8,7 @@
 #   - keyword_extraction: Regex to extract the parameter name from error
 #   - choices_header: Start of the line before the list of choices;
 #     an error that has it reads its choices from the command's log
-#     when the error text has none
+#     when the error text has none, or is cut in its list
 #   - choice_extraction: Regex to extract available options
 #   - resolution: Strategy for resolving the error
 #   - max_retries: Maximum recovery attempts before giving up

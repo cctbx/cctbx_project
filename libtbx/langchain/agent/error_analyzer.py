@@ -197,7 +197,8 @@ class ErrorAnalyzer:
             session: Session object for tracking retries
             full_log: The command's whole log, if available.  The
                 choices of an ambiguous_data_labels error are read from it
-                when log_text has none; the file of an add_parameters
+                when log_text has none or is cut in its list; the file
+                of an add_parameters
                 error is always read from it.  The error type is
                 never detected from it.
 
@@ -397,19 +398,55 @@ class ErrorAnalyzer:
                           "ambiguous_experimental_phases"):
             info = self._extract_ambiguous_labels_info(
                 log_text, error_def, error_type)
-            if info is None and full_log:
-                # phenix.refine prints the message with its choices
-                # and then a one-line "Sorry:"; the error text starts
-                # at that line and has no choices.  They are in the
-                # command's log: only the last list of choices is
-                # read, and only if it belongs to this error, never
-                # the whole log (see the note below).  Only for an
-                # error that has a choices_header in the YAML file
-                # (not experimental phases: see there).
-                block = self._last_choices_block(full_log, error_def)
-                if block:
-                    info = self._extract_ambiguous_labels_info(
-                        block, error_def, error_type)
+            if full_log:
+                # The choices can be missing from the error text, or
+                # cut in it; the command's log has them.
+                # - phenix.refine prints the message with its choices
+                #   and then a one-line "Sorry:"; the error text
+                #   starts at that line and has no choices.
+                # - The client passes the start of the error text
+                #   only, so with long paths its list is cut.  The
+                #   list of the log is used when it is the same list
+                #   with the rest of it.
+                # Only the last list of choices of the log is read,
+                # and only if it belongs to this error, never the
+                # whole log (see the note below); only for an error
+                # that has a choices_header in the YAML file (not
+                # experimental phases: see there).  The step's own
+                # error text, and what the program printed if the
+                # step's own list is cut too.
+                blocks = [
+                    self._last_choices_block(
+                        full_log, error_def, printed_only=printed_only)
+                    for printed_only in (False, True)]
+                own, printed = [
+                    block and self._extract_ambiguous_labels_info(
+                        block, error_def, error_type) for block in blocks]
+                if blocks[0] == blocks[1]:
+                    # (the step's own text has no list, or the log is
+                    # no step log)
+                    printed = None
+                elif own and printed and not self._log_list_continues(
+                        blocks[0], own, printed):
+                    # what the program printed can be an older list:
+                    # only if the step's own list is cut and this is
+                    # that list with the rest of it
+                    printed = None
+                best = None
+                for from_log in (own, printed):
+                    if not from_log:
+                        continue
+                    rows = from_log["choice_details"]
+                    if info is not None and not (
+                            rows != info.get("choice_details")
+                            and self._log_list_continues(
+                                log_text, info, from_log)):
+                        continue
+                    size = (len(rows), len(rows[-1][1]))
+                    if best is None or size > best[0]:
+                        best = (size, from_log)
+                if best:
+                    return best[1]
             return info
 
         # v119.H17: strip_parameter resolutions don't need extracted
@@ -466,8 +503,8 @@ class ErrorAnalyzer:
 
         return None
 
-    def _last_choices_block(self, full_log: str,
-                            error_def: dict) -> Optional[str]:
+    def _last_choices_block(self, full_log: str, error_def: dict,
+                            printed_only: bool = False) -> Optional[str]:
         """
         Return the ambiguous-array message of this error from a log.
 
@@ -488,6 +525,9 @@ class ErrorAnalyzer:
             The log of the command that failed.
         error_def : dict
             The error's entry in recoverable_errors.yaml.
+        printed_only : bool
+            Read only what the program printed, not the step's own
+            error text.
 
         Returns
         -------
@@ -523,6 +563,8 @@ class ErrorAnalyzer:
             return None
         parts = _step_log_parts(full_log)
         printed, error_text = parts if parts else (full_log, "")
+        if printed_only:
+            error_text = ""
         header = None
         for text in (error_text, printed):
             lines = text.split('\n')
@@ -820,6 +862,47 @@ class ErrorAnalyzer:
             if labels == selected:
                 return file_path
         return error_info.get("affected_file", "unknown")
+
+    @staticmethod
+    def _log_list_continues(log_text: str, info: Dict[str, Any],
+                            from_log: Dict[str, Any]) -> bool:
+        """
+        Whether an error text is cut in its list of choices and the
+        choices of a log are the same list with the rest of it.
+
+        Parameters
+        ----------
+        log_text : str
+            The error text.
+        info, from_log : dict
+            What was extracted from the error text and from the log.
+
+        Returns
+        -------
+        bool
+            True if the choices of the error text are those of the
+            log at the same places, in the same files, and the error
+            text ends either with its last choice, which may then be
+            the start of the log's, or with the start of the next row
+            of the log's list.  An error text that goes on in another
+            way after its list is complete: its own list is used.
+        """
+        short = info.get("choice_details", [])
+        full = from_log.get("choice_details", [])
+        if len(full) < len(short):
+            return False
+        if list(short[:-1]) != list(full[:len(short) - 1]):
+            return False
+        last, same_place = short[-1], full[len(short) - 1]
+        if last[0] != same_place[0]:
+            return False
+        end = log_text.rstrip()
+        if end.endswith(last[1]):
+            return same_place[1].startswith(last[1])
+        # cut in the next row, before its labels
+        last_line = end.split('\n')[-1].strip()
+        return (last[1] == same_place[1] and len(full) > len(short)
+                and ("%s:%s" % full[len(short)]).startswith(last_line))
 
     def _resolve_ambiguous_labels(self, error_info: Dict[str, Any],
                                   program: str,
