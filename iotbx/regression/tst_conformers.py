@@ -1357,6 +1357,28 @@ def test_two_names_at_one_place():
   assert [n for n in got["B"] if n[0] == 2] == [
     (2, name, "B") for name in ["C", "CA", "CB", "CG", "N", "SE"]], got["B"]
 
+def test_two_sites_of_one_number():
+  """Two residues of one number, each under two names and each with atoms
+  without an altloc under one of them, stay two residues where their atoms
+  without an altloc are not bonded: LIG 5 with a C1 without an altloc and
+  C2 in A and LG2 5 in B at its place; after ALA 6, LIG 5 with a C1 without
+  an altloc 2.1 A from the first and C2 in C, and LG3 5 in D at its place,
+  bonded to LG2."""
+  h = hierarchy([
+    atom(1, " C1", " ", "LIG", 5, 0.0, record="HETATM"),
+    atom(2, " C2", "A", "LIG", 5, 1.5, 0.5, record="HETATM"),
+    atom(3, " C2", "B", "LG2", 5, 1.6, 0.5, record="HETATM"),
+    atom(4, " N", " ", "ALA", 6, 20.0),
+    atom(5, " C1", " ", "LIG", 5, -2.1, record="HETATM"),
+    atom(6, " C2", "C", "LIG", 5, -3.6, 0.5, record="HETATM"),
+    atom(7, " C2", "D", "LG3", 5, -3.7, 0.5, record="HETATM")])
+  names = []
+  for groups in conformers.residues(h, bond_table(h, [
+      ((5, "C2", "D"), (5, "C2", "B"))])):
+    names.append([(ag.resname, ag.altloc) for ag, i_seqs in groups])
+  assert names == [[("LIG", ""), ("LIG", "A"), ("LG2", "B")], [("ALA", "")],
+                   [("LIG", ""), ("LIG", "C"), ("LG3", "D")]], names
+
 def test_two_names_in_any_layout():
   """A residue under two names, whatever the names and the layout, neither
   conformer holding the atoms of the other: a NAG with its C2 without an
@@ -2512,6 +2534,7 @@ if __name__ == "__main__":
   test_residue_under_two_names()
   test_cys_and_cso_of_one_number()
   test_two_names_at_one_place()
+  test_two_sites_of_one_number()
   test_two_names_in_any_layout()
   test_two_residues_of_one_number()
   test_residue_in_two_places()
