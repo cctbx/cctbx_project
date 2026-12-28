@@ -1326,6 +1326,14 @@ def test_list_cut_by_the_client_is_completed_from_the_log():
     assert pairs[:10] + "\n" in whole
     assert_equal(choices(whole, _command_log(REFINE_BLOCK, "Sorry")),
                  cut_choices)
+    # an error text with another first choice, cut inside the path of
+    # its next row: the log's list is not that list
+    other_first = message.replace(
+        "IMEAN_CuKa,SIGIMEAN_CuKa", "IOLD,SIGIOLD")
+    cut_other = other_first[:other_first.index(pairs) - 8]
+    assert cut_other.rstrip().endswith("/data/lyso2001_sca")
+    assert_equal(choices(cut_other, _command_log(REFINE_BLOCK, "Sorry")),
+                 ["IOLD,SIGIOLD"])
     # the same whole message in what the program printed and in the
     # step's own error text: the list is read, for a one-line error
     # text and for one that is cut
