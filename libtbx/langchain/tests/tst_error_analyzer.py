@@ -1282,6 +1282,13 @@ def test_list_cut_by_the_client_is_completed_from_the_log():
     assert pairs[:10] + "\n" in whole
     assert_equal(choices(whole, _command_log(REFINE_BLOCK, "Sorry")),
                  cut_choices)
+    # the same whole message in what the program printed and in the
+    # step's own error text: the list is read, for a one-line error
+    # text and for one that is cut
+    both = _command_log("Starting job\n\n" + REFINE_BLOCK,
+                        "\n" + REFINE_BLOCK + "\n" + REFINE_SORRY)
+    assert_equal(choices(REFINE_ERROR_TEXT, both), LYSO_CHOICES)
+    assert_equal(choices(cut, both), LYSO_CHOICES)
     # the step's own list is whole and ends in a hint that names no
     # parameter; the client's text is cut after its first choice: an
     # older list that the program printed, with one more choice, is
