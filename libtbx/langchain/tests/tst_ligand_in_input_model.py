@@ -20,6 +20,8 @@ reflection file is opened.
 Run with: python tests/tst_ligand_in_input_model.py
 """
 
+import contextlib
+import io
 import os
 import sys
 
@@ -296,6 +298,68 @@ def test_a_context_made_by_hand_still_combines():
   result = engine._detect_xray_step(steps, context)
   assert_equal(result.get("step"), "analyze", "in the input, no history")
   print("  PASSED")
+
+
+def _graph_nodes():
+  """The agent's graph_nodes module, by either of its two names.
+
+  Returns
+  -------
+  module
+  """
+  try:
+    from libtbx.langchain.agent import graph_nodes
+  except ImportError:
+    from agent import graph_nodes
+  return graph_nodes
+
+
+def test_a_requested_fit_holds_the_automatic_stop():
+  """A model that came with a ligand and a ligand fit the user asked
+  for: the automatic stop of the plan step waits for the fit, as it
+  does for a model with no ligand.  input_has_ligand used to count as
+  "a ligand has been fitted", so the stop was not held back.  The
+  workflow state and the plan step are the real ones (the rules
+  selection and the language model are left out of the plan step: the
+  stop alone is looked at)."""
+  graph = _graph_nodes()
+  history = [XTRIAGE, REFINE]
+  files = INPUTS + [LIGAND] + REFINED[:2]
+  for with_ligand in (False, True):
+    tag = "input_has_ligand=%s" % with_ligand
+    state_of_workflow = _state(history, files, with_ligand, WANTS_LIGANDFIT)
+    context = state_of_workflow["context"]
+    assert_true(context.get("user_wants_ligandfit"), tag)
+    assert_equal(bool(context.get("has_ligand_in_model")), with_ligand, tag)
+    assert_true(not context.get("has_ligand_fit"), tag)
+    state = {
+      "stop": False,
+      "session_info": {"plan_has_pending_stages": False,
+                       "advice_changed": False,
+                       "force_retry_program": None},
+      "metrics_trend": {
+        "should_stop": True,
+        "reason": "SUCCESS: R-free (0.220) below target",
+        "trend_summary": "R-free: 0.220 - TARGET REACHED"},
+      "workflow_state": state_of_workflow,
+      "directives": WANTS_LIGANDFIT,
+      "history": [], "debug_log": [], "events": [],
+    }
+    saved = (graph.select_action_by_rules, graph.get_planning_llm)
+    graph.select_action_by_rules = lambda *a, **k: {"program": None}
+    graph.get_planning_llm = lambda provider=None: (
+      None, "no language model in this test")
+    try:
+      with contextlib.redirect_stdout(io.StringIO()):
+        result = graph.plan(state)
+    finally:
+      graph.select_action_by_rules, graph.get_planning_llm = saved
+    assert_true(not result.get("stop", False), tag + ": no stop")
+    assert_true(not result.get("metrics_trend", {}).get("should_stop"),
+                tag + ": should_stop is cleared")
+    assert_true(any("user wants ligandfit" in str(line)
+                    for line in result.get("debug_log", [])),
+                tag + ": the log names the reason")
 
 
 # =============================================================================
