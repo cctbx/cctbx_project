@@ -1177,12 +1177,17 @@ phenix.refine:
       pattern: 'R-work\s*[=:]\s*([0-9.]+)'
       type: float
       display_name: "R-work"
+    # bonds and angles: the columns of the last row of the log's
+    # table of refinement steps (the row "end:"), not any line that
+    # has "bond" or "angle" and a number
     bonds_rmsd:
-      pattern: '[Bb]onds?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
+      extract: last
       type: float
       display_name: "Bonds RMSD"
     angles_rmsd:
-      pattern: '[Aa]ngles?\s*(?:RMSD)?\s*[=:]\s*([0-9.]+)'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
+      extract: last
       type: float
       display_name: "Angles RMSD"
 ```

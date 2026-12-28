@@ -1716,23 +1716,18 @@ phenix.refine:
     # its result a log has "Unresolved non-hydrogen bonds: 25" (a count),
     # "Bond : 0.016 ..." (the model before refinement) and
     # "Bond RMSD: 0.0200" (a target of the weight search).
-    # A log with no row of the table gives no value.
+    # A log with no row of the table gives no value here
+    # (metric_patterns.extract_metrics_for_program).
     # (?m): a row starts a line, for every reader of these patterns.
     bonds_rmsd:
       pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
       extract: last
-      # (yaml_loader.extract_metric_from_log: this pattern alone where
-      # it matches, not pooled with the patterns of metrics.yaml)
-      own_pattern_only: true
       type: float
       display_name: "Bonds RMSD"
       summary_format: "{value:.4f}"
     angles_rmsd:
       pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
       extract: last
-      # (yaml_loader.extract_metric_from_log: this pattern alone where
-      # it matches, not pooled with the patterns of metrics.yaml)
-      own_pattern_only: true
       type: float
       display_name: "Angles RMSD"
       summary_format: "{value:.3f}"
