@@ -352,15 +352,23 @@ class ErrorAnalyzer:
                 own, printed = [
                     block and self._extract_ambiguous_labels_info(
                         block, error_def, error_type) for block in blocks]
+                own_text = self._step_error_text(full_log)
                 if blocks[0] == blocks[1]:
                     # (the step's own text has no list, or the log is
                     # no step log)
                     printed = None
+                    if own and not self._list_starts_as(
+                            own_text, error_def, own):
+                        own = None
                 elif own and printed and not self._log_list_continues(
-                        blocks[0], own, printed):
+                        own_text, own, printed):
                     # what the program printed can be an older list:
                     # only if the step's own list is cut and this is
                     # that list with the rest of it
+                    printed = None
+                elif printed and not own and not self._list_starts_as(
+                        own_text, error_def, printed):
+                    # (the step's own text is cut in its first row)
                     printed = None
                 best = None
                 for from_log in (own, printed):
@@ -792,6 +800,35 @@ class ErrorAnalyzer:
             if labels == selected:
                 return file_path
         return error_info.get("affected_file", "unknown")
+
+    @staticmethod
+    def _step_error_text(full_log: str) -> str:
+        """The step's own error text of a step log of the client
+        (error_classifier._step_log_parts); "" for another text."""
+        try:
+            from libtbx.langchain.agent.error_classifier import \
+                _step_log_parts
+        except ImportError:
+            from agent.error_classifier import _step_log_parts
+        parts = _step_log_parts(full_log)
+        return parts[1] if parts else ""
+
+    @staticmethod
+    def _list_starts_as(own_text: str, error_def: dict,
+                        from_log: Dict[str, Any]) -> bool:
+        """Whether a list that the program printed can be the list
+        that the step's own error text is cut in, before its first
+        choice is complete: the text after the header of the list
+        (choices_header), if there is any, is the start of the first
+        row of the printed list."""
+        header = error_def.get("choices_header")
+        lines = own_text.rstrip().split('\n')
+        starts = [i for i, line in enumerate(lines)
+                  if header and line.strip().startswith(header)]
+        if not starts or starts[-1] == len(lines) - 1:
+            return True
+        return ("%s:%s" % from_log["choice_details"][0]).startswith(
+            lines[-1].strip())
 
     @staticmethod
     def _log_list_continues(log_text: str, info: Dict[str, Any],
