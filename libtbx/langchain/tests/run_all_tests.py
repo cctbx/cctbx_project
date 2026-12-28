@@ -2619,6 +2619,8 @@ def main():
              "tst_builder_context"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
+            ("State with only STOP offered",
+             "tst_stop_only_state"),
             ("R-free lock and a named data file",
              "tst_rfree_lock_named_data"),
             ("Validation cleared by later model",

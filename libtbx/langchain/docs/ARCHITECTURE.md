@@ -6714,6 +6714,18 @@ refinement even when it appears as a phase-preferred program.
 After ligand fitting changes the model, re-refinement is scientifically
 required regardless of the current cycle count or R-free value.
 
+**Exception:** in the `refine` phase the target counts only after a
+refinement has completed in this session (`refine_count`, or `rsr_count`
+for cryo-EM, above 0). An R-free from a placement check or from model
+building does not take refinement off the list.
+
+**A stop the user asked for.** When a requested stop
+(`after_program` with `stop_after_requested`) reduces the list to `STOP`,
+`_apply_directives` sets `context["stop_requested_after"]`, and the
+reason reads "Stopping after <program> as requested (not done: ...)"
+in place of the "STUCK: ... Upload ..." text, which is kept for a
+session with nothing to go on with.
+
 The validation gate prevents stopping without validation: if R-free is below the success threshold or 3+ refinement cycles have completed, STOP is removed from valid_programs until validation runs.
 
 ## Client-Server Update Model

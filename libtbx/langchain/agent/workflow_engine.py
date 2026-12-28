@@ -2033,7 +2033,12 @@ class WorkflowEngine:
             else:
                 refine_count = context.get("refine_count", 0)
             refine_allowed = (max_refine is None) or (refine_count < max_refine)
-            at_target = self._is_at_target(context, experiment_type)
+            # A target counts as reached only once this session has refined
+            # (refine_count is rsr_count for cryo-EM): an R-free from a
+            # placement check or from model building is no reason to end
+            # with no refinement and no validation.
+            at_target = (refine_count > 0 and
+                         self._is_at_target(context, experiment_type))
 
             # Refinement is a prerequisite for ligandfit: it produces the
             # map_coeffs_mtz that ligandfit needs.  Keep refine available when:
@@ -2142,7 +2147,9 @@ class WorkflowEngine:
             valid_programs: List of valid program names from workflow step
             directives: User directives dict from directive_extractor
             step_name: Current workflow step name
-            context: Workflow context dict (contains refine_count, etc.)
+            context: Workflow context dict (contains refine_count, etc.).
+                When a stop the user asked for reduces the list to STOP,
+                "stop_requested_after" is set in it to that program.
 
         Returns:
             list: Modified valid programs list
@@ -2442,6 +2449,8 @@ class WorkflowEngine:
                             "after_program %s completed)"
                             % (non_stop, after_program))
                     result[:] = ["STOP"]
+                    # for the reason text of get_workflow_state
+                    context["stop_requested_after"] = after_program
                     modifications.append(
                         "Set valid_programs=[STOP] "
                         "(user-explicit stop after %s)"
@@ -3439,7 +3448,14 @@ class WorkflowEngine:
             reason += " (CC: %.3f)" % context["map_cc"]
 
         # Check for stuck state (no programs available except STOP)
-        if valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
+        requested_after = context.get("stop_requested_after")
+        if (valid_programs == ["STOP"] and requested_after
+                and step_name != "complete"):
+            # The user asked for this stop: the session is not stuck, and
+            # the reason says what the stop leaves undone.
+            reason = ("Stopping after %s as requested (not done: %s)"
+                      % (requested_after, reason))
+        elif valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
             reason = "STUCK: " + reason
             if experiment_type == "xray":
                 reason += " - Upload a sequence (.fa) for AlphaFold or a model (.pdb) for MR"
