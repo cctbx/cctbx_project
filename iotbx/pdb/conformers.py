@@ -12,11 +12,14 @@ conformer X holds:
 1. The atoms without an altloc (an altloc that is a space counts as none)
    and those of altloc X; in a residue under two names (residues(); a
    microheterogeneity site is one), X leaves out an atom without an altloc
-   under one residue name where it holds an atom of the same atom name
-   under the other residue name, and an H or D without an altloc bonded
-   only to atoms it so leaves out (2BWX residue 249: the N, CA, C and O of
-   CYS have no altloc, those of CSO are in C; conformer C takes those of
-   CSO, and not an H of the N of CYS without an altloc).
+   under one residue name where it holds an atom of the same atom name under
+   the other residue name, or a non-H atom under the other residue name
+   closer than SAME_PLACE_DISTANCE to it, and an H or D without an altloc
+   bonded only to atoms it so leaves out (2BWX residue 249: the N, CA, C and
+   O of CYS have no altloc, those of CSO are in C; conformer C takes those
+   of CSO, and not an H of the N of CYS without an altloc; where a MET has
+   no altloc and an MSE in B is at its place, B holds the SE and not the
+   SD).
 2. A residue with heavy atoms in other altlocs but none in X joins X with
    the atoms of the first of its altlocs, in alphabetical order, that may
    join, when
@@ -159,6 +162,10 @@ Known limits:
   have no altloc and are at 0.60, with its CB in B at 0.30 and in C at
   0.40, is not in A at all where it joins A by no case of rule 2, a gap in
   its chain.
+- In a residue under two names, an atom without an altloc that the other
+  name has neither by name nor at its place stays in the conformer of that
+  name: a CSO without an altloc, with its OD, and a CYS in C at its place
+  give conformer C the CYS and that OD.
 - Rule 4 cannot tell an H left out of a conformer from another
   protonation state and treats it as left out, which H/D exchange labels
   need (the usual H-only altlocs: an H in one altloc and a D in another,
@@ -189,7 +196,9 @@ FULL_OCCUPANCY = 0.99
 
 # non-H atoms of two altlocs closer than this are alternatives of one place
 # (no bond between non-H atoms is as short): a residue does not join a
-# conformer on an atom of the conformer's altloc (rule 2)
+# conformer on an atom of the conformer's altloc (rule 2), and in a residue
+# under two names an atom without an altloc leaves a conformer that holds
+# one of the other name there (rule 1)
 SAME_PLACE_DISTANCE = 1.0
 
 def _full(total):
@@ -780,8 +789,10 @@ def _two_name_residues(grouped, m):
 def _leave_out_other_names(selection, two_name, m):
   """Rule 1 in a residue under two names: an atom without an altloc leaves
   the conformer where it holds an atom of the same name under the other
-  name, and so does an H or D without an altloc bonded only to atoms that
-  leave; two_name as _two_name_residues gives it."""
+  name, or a non-H atom under the other name closer than
+  SAME_PLACE_DISTANCE to it, and so does an H or D without an altloc bonded
+  only to atoms that leave; two_name as _two_name_residues gives it."""
+  from scitbx.array_family import flex
   for residue in two_name:
     held = set()
     for i, resname, name in residue.labelled:
@@ -792,6 +803,16 @@ def _leave_out_other_names(selection, two_name, m):
         if other_resname != resname and other_name == name:
           selection[i] = False
           break
+    for i, resname, name in residue.blank:
+      if m.is_h[i]:
+        continue
+      others = flex.size_t()
+      for j, other_resname, other_name in residue.labelled:
+        if selection[j] and not m.is_h[j] and other_resname != resname:
+          others.append(j)
+      if _on_site(m.sites.select(flex.size_t([i])), m.sites.select(others),
+                  SAME_PLACE_DISTANCE):
+        selection[i] = False
     for i, resname, name in residue.blank:
       partners = m.bonded.get(i, ())
       if (m.is_h[i] and selection[i] and len(partners) > 0 and
@@ -897,9 +918,8 @@ def _joining_sites(entry, label, altloc, selection, h_count_on, m,
   return sites
 
 def _on_site(label_sites, sites, distance):
-  """Whether one of sites, of non-H atoms of the conformer's altloc, is
-  closer than distance to one of label_sites, those of the non-H atoms of
-  an altloc of a residue (rule 2)."""
+  """Whether one of sites is closer than distance to one of label_sites,
+  both of non-H atoms; False where sites is empty."""
   if sites.size() == 0:
     return False
   return label_sites.min_distance_between_any_pair(sites) < distance

@@ -997,7 +997,11 @@ def test_residue_under_two_names():
   THR in C of one residue, in three
   residue groups next to each other, are one residue. LEU 25 without an
   altloc but its CG in B, and ILE 25 in A with its CB 1.5 A from that of
-  LEU: conformer C, which ILE joins, holds the CB of ILE only."""
+  LEU: conformer C, which ILE joins, holds the CB of ILE only. MET without
+  an altloc and MSE in B at its place, SE 0.15 A from SD: B holds MSE with
+  its SE and not the SD of MET, A holds MET. Only non-H atoms are at one
+  place: B keeps an HA without an altloc 0.9 A from the CA of SER, and the N
+  without an altloc 0.9 A from an H of SER."""
   h = hierarchy([atom(1, " N", " ", "PRO", 22, 0.0),
                  atom(2, " CA", "A", "PRO", 22, 1.5, 0.4),
                  atom(3, " CA", "B", "SER", 23, 1.5, 0.3),
@@ -1118,7 +1122,7 @@ def test_residue_under_two_names():
     lines += [atom(k + 2, name, " ", "CYS", 249, 1.4 * k, q_cys)
               for k, name in enumerate(backbone)]
     lines += [atom(6, " CB", " ", "CYS", 249, 1.6, q_cys),
-              atom(7, " SG", " ", "CYS", 249, 3.4, q_cys)]
+              atom(7, " SG", " ", "CYS", 249, 8.0, q_cys)]
     lines += [atom(8 + k, name, "C", "CSO", 249, 1.4 * k, q_cso,
                    record="HETATM") for k, name in enumerate(backbone)]
     lines.append(atom(12, " CB", "C", "CSO", 249, 1.6, q_cso,
@@ -1169,13 +1173,14 @@ def test_residue_under_two_names():
     (249, "CA", "C"), (249, "CB", "C"), (249, "N", "C"), (249, "O", "C"),
     (249, "OD", "C"), (249, "SG", "C")], got["C"]
   assert (260, "C1", "A") in got["B"], got["B"]
-  h = hierarchy([atom(1, " N", " ", "PRO", 22, 0.0),
-                 atom(2, " CA", "A", "PRO", 22, 1.4, 0.5),
-                 atom(3, " CA", "B", "SER", 22, 1.5, 0.5),
-                 atom(4, " C", "A", "PRO", 22, 2.6, 0.5),
-                 atom(5, " C", "B", "SER", 22, 2.7, 0.5),
-                 atom(6, " CB", "A", "PRO", 22, 1.9, 0.5),
-                 atom(7, " CB", "B", "SER", 22, 2.0, 0.5)])
+  lines = [atom(1, " N", " ", "PRO", 22, 0.0),
+           atom(2, " CA", "A", "PRO", 22, 1.4, 0.5),
+           atom(3, " CA", "B", "SER", 22, 1.5, 0.5),
+           atom(4, " C", "A", "PRO", 22, 2.6, 0.5),
+           atom(5, " C", "B", "SER", 22, 2.7, 0.5),
+           atom(6, " CB", "A", "PRO", 22, 1.9, 0.5),
+           atom(7, " CB", "B", "SER", 22, 2.0, 0.5)]
+  h = hierarchy(lines)
   assert len(h.only_chain().residue_groups()) == 2, \
     len(h.only_chain().residue_groups())
   pairs = [((22, "N", ""), (22, "CA", altloc)) for altloc in "AB"]
@@ -1188,6 +1193,15 @@ def test_residue_under_two_names():
   got = selections(h, bonded)
   assert got["B"] == [(22, "C", "B"), (22, "CA", "B"), (22, "CB", "B"),
                       (22, "N", "")], got["B"]
+  # an H closer than SAME_PLACE_DISTANCE to an atom of the other name is
+  # not at its place: an HA without an altloc on both CA, an H of SER on N
+  h = hierarchy(lines + [atom(8, " HA", " ", "PRO", 22, 0.6),
+                         atom(9, " H", "B", "SER", 22, -0.9, 0.5)])
+  got = selections(h, bond_table(h, pairs + [
+    ((22, "CA", "A"), (22, "HA", "")), ((22, "CA", "B"), (22, "HA", "")),
+    ((22, "N", ""), (22, "H", "B"))]))
+  assert got["B"] == [(22, "C", "B"), (22, "CA", "B"), (22, "CB", "B"),
+    (22, "H", "B"), (22, "HA", ""), (22, "N", "")], got["B"]
   h = hierarchy([atom(1, " N", " ", "LEU", 25, 0.0),
                  atom(2, " CA", " ", "LEU", 25, 1.5),
                  atom(3, " C", " ", "LEU", 25, 3.0),
@@ -1202,6 +1216,31 @@ def test_residue_under_two_names():
     ((25, "CA", ""), (25, "CB", "A")), ((25, "CB", "A"), (25, "CG1", "A"))]))
   assert got["C"] == [(25, "C", ""), (25, "CA", ""), (25, "CB", "A"),
     (25, "CG1", "A"), (25, "N", ""), (99, "O", "C")], got["C"]
+  # MET 2 without an altloc and MSE 2 in B at its place, SE 0.15 A from SD
+  names = [(" N", 0.0), (" CA", 1.5), (" C", 3.0), (" CB", -1.5),
+           (" CG", -3.0), (" CE", -6.0)]
+  lines = [atom(k + 1, name, " ", "MET", 2, x, 0.6)
+           for k, (name, x) in enumerate(names)]
+  lines.append(atom(7, " SD", " ", "MET", 2, -4.5, 0.6))
+  lines += [atom(k + 8, name, "B", "MSE", 2, x + 0.1, 0.4, record="HETATM")
+            for k, (name, x) in enumerate(names)]
+  lines += [atom(14, "SE", "B", "MSE", 2, -4.65, 0.4, "SE", "HETATM"),
+            atom(15, " O", "A", "HOH", 9, 40.0, 0.5, record="HETATM")]
+  h = hierarchy(lines)
+  pairs = []
+  for altloc, chalcogen in (("", "SD"), ("B", "SE")):
+    pairs += [((2, "N", altloc), (2, "CA", altloc)),
+              ((2, "CA", altloc), (2, "C", altloc)),
+              ((2, "CA", altloc), (2, "CB", altloc)),
+              ((2, "CB", altloc), (2, "CG", altloc)),
+              ((2, "CG", altloc), (2, chalcogen, altloc)),
+              ((2, chalcogen, altloc), (2, "CE", altloc))]
+  got = selections(h, bond_table(h, pairs))
+  common = ["C", "CA", "CB", "CE", "CG", "N"]
+  assert [n for n in got["A"] if n[0] == 2] == sorted(
+    [(2, name, "") for name in common + ["SD"]]), got["A"]
+  assert [n for n in got["B"] if n[0] == 2] == sorted(
+    [(2, name, "B") for name in common + ["SE"]]), got["B"]
 
 def test_two_names_in_any_layout():
   """A residue under two names, whatever the names and the layout, neither
@@ -1300,7 +1339,7 @@ def test_two_names_in_any_layout():
                  "B": [(21, "C", ""), (22, "CA", "B"), (22, "N", "B")]}, got
   h = hierarchy([atom(1, " N", " ", "LEU", 25, 0.0),
                  atom(2, " CA", " ", "LEU", 25, 1.5),
-                 atom(3, " C", " ", "LEU", 25, 2.9),
+                 atom(3, " C", " ", "LEU", 25, -1.5),
                  atom(4, " CB", " ", "LEU", 25, 1.6),
                  atom(5, " CG1", "B", "ILE", 25, 3.1, 0.5),
                  atom(6, " CG1", "C", "ILE", 25, 3.2, 0.5)])
@@ -1316,7 +1355,7 @@ def test_two_names_in_any_layout():
   # an H of LEU without an altloc and without bonds stays
   h = hierarchy([atom(1, " N", " ", "LEU", 25, 0.0),
                  atom(2, " CA", " ", "LEU", 25, 1.5),
-                 atom(3, " C", " ", "LEU", 25, 2.9),
+                 atom(3, " C", " ", "LEU", 25, -1.5),
                  atom(4, " CB", " ", "LEU", 25, 1.6),
                  atom(5, " HA", " ", "LEU", 25, 1.4),
                  atom(6, " CG1", "B", "ILE", 25, 3.1, 0.5),
