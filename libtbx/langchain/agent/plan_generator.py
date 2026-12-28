@@ -59,6 +59,10 @@ try:
 except ImportError:
   from agent.intent_classifier import (
     rejected_at, ligand_fit_instruction, ASKED, DECLINED)
+try:
+  from libtbx.langchain.agent import advice_words
+except ImportError:
+  from agent import advice_words
 
 try:
   from libtbx.langchain.agent.raw_advice_scanner import (
@@ -390,9 +394,13 @@ def _build_context(data_characteristics=None,
     )):
       ctx["experiment_type"] = "xray"
 
-  # Anomalous from advice
+  # Anomalous from advice.  The words are looked for in the
+  # names of files too, as before: a name tells what the
+  # file is (peak_sad.sca is anomalous data) and asks for
+  # nothing, so the plan of "solve the structure with
+  # peak_sad.sca" is one of experimental phasing.
   if not ctx["has_anomalous_atoms"]:
-    if any(w in advice for w in (
+    if any(w in advice_as_given for w in (
       "sad", "mad", "anomalous", "selenium",
       "se-met", "s-sad", "sulfur",
       "atom_type", "heavy atom",
@@ -612,14 +620,13 @@ def _build_context(data_characteristics=None,
   return ctx
 
 
+# The words for a ligand (advice_words.LIGAND_KINDS, LIGAND_NAMES)
+# and what else speaks of one
 _LIGAND_PATTERN = re.compile(
-  r'\b(?:'
-  r'ligand|ligandfit|atp|adp|nad|fad|heme|'
-  r'cofactor|inhibitor|substrate|drug|'
-  r'small.?molecule|binding.?site|'
-  r'fit.?ligand|place.?ligand|'
-  r'ligand.?fitting'
-  r')\b',
+  r'\b' + advice_words.any_of(*(
+    advice_words.LIGAND_KINDS + advice_words.LIGAND_NAMES + (
+      r'ligandfit', r'binding.?site', r'fit.?ligand',
+      r'place.?ligand', r'ligand.?fitting'))) + r'\b',
   re.IGNORECASE,
 )
 

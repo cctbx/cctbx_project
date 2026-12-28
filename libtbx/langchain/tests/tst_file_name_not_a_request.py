@@ -21,8 +21,6 @@ Every reading here is made without a language model, or with a
 stand-in for its reply.
 """
 
-from __future__ import absolute_import, division, print_function
-
 import contextlib
 import io
 import json
@@ -36,12 +34,11 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 try:
-    from tests.tst_rebuild_request_rejected import _the_real_classifier
+    from tests.tst_utils import the_real_classifier
 except ImportError:
-    from libtbx.langchain.tests.tst_rebuild_request_rejected import (
-        _the_real_classifier)
+    from libtbx.langchain.tests.tst_utils import the_real_classifier
 
-with _the_real_classifier():
+with the_real_classifier():
     try:
         from libtbx.langchain.agent import (
             directive_extractor, intent_classifier, plan_generator,
@@ -70,6 +67,8 @@ _NAMES = (
     "~/runs/autobuild/x.%s", ".\\phaser\\out.%s", "sad.%s",
     "just_run_xtriage.%s", "do_not_refine.%s", "cryo-em.%s",
 )
+# ... and those of them that also tell that the data are anomalous
+_TELL_ANOMALOUS = ("mr_sad_model.%s", "anomalous.%s", "sad.%s")
 # What may stand right before and right after a name
 _AROUND = (("", ""), ('"', '"'), ("'", "'"), ("(", ")"), ("", "."),
            ("", ","), ("model=", ""), (u"\u201c", u"\u201d"))
@@ -126,8 +125,17 @@ def _reading(text):
     }
 
 
-def _same_reading(text, control):
+def _same_reading(text, control, anomalous=False):
+    """The text is read as the control.  anomalous: a name in the
+    text tells that the data are anomalous (sad.mtz); the plan
+    context then says so, as before, and nothing else differs."""
     got, want = _reading(text), _reading(control)
+    if anomalous:
+        for key in ("context", "context, no directives"):
+            context = json.loads(want[key])
+            assert context["has_anomalous_atoms"] is False, control
+            context["has_anomalous_atoms"] = True
+            want[key] = json.dumps(context, sort_keys=True, default=str)
     for key in sorted(want):
         assert got[key] == want[key], (
             text, control, key, got[key], want[key])
@@ -196,14 +204,16 @@ def test_a_file_name_reads_as_any_other_name():
     """Whatever words the name of a file holds, a request reads
     exactly as the same request with a file named sample: in the
     directives, the plan context, the plan and what the engine
-    offers."""
+    offers.  One thing a name still tells: that the data are
+    anomalous (test_a_name_still_tells_what_the_file_is)."""
     count = 0
     for name in _NAMES:
         for i, (before, after) in enumerate(_AROUND):
             ext = ("pdb", "mtz", "cif")[(count + i) % 3]
             _same_reading(
                 "refine %s%s%s" % (before, name % ext, after),
-                "refine %ssample.%s%s" % (before, ext, after))
+                "refine %ssample.%s%s" % (before, ext, after),
+                anomalous=name in _TELL_ANOMALOUS)
             count += 1
     assert count == len(_NAMES) * len(_AROUND), count
     # other requests, other extensions, more than one name
@@ -325,6 +335,36 @@ def test_a_name_still_tells_what_the_file_is():
         assert _context(text)["model_is_placed"] is False, text
         assert _offered(text)[0] == "xray_analyzed", (
             text, _offered(text))
+    # A name also tells that the data are anomalous, as before: the
+    # plan for data that are named so is one of experimental phasing
+    # (it was one of prediction and molecular replacement while the
+    # names of files were not looked at for this).
+    phasing = ["data_assessment", "experimental_phasing",
+               "build_and_refine", "final_refinement", "validation"]
+    for text, data, stages in (
+            ("Solve the structure with peak_sad.sca and seq.fa",
+             "peak_sad.sca", phasing),
+            ("Solve the structure with p9_mad.sca", "p9_mad.sca",
+             phasing),
+            ("Solve the structure with peak.sca and seq.fa", "peak.sca",
+             None)):
+        files = ["/w/" + data, "/w/seq.fa"]
+        directives = _quiet(
+            directive_extractor.extract_directives_simple, text)
+        context = _quiet(plan_generator._build_context, user_advice=text,
+                         available_files=files, directives=directives)
+        assert context["has_anomalous_atoms"] is bool(stages), (
+            text, context)
+        plan = _quiet(plan_generator.generate_plan, user_advice=text,
+                      available_files=files, directives=directives,
+                      cycle_number=0)
+        found = [s.id for s in plan.stages]
+        if stages:
+            assert found == stages, (text, found)
+        else:
+            assert "experimental_phasing" not in found, (text, found)
+    # ... and asks for nothing: no MR-SAD from mr_sad_model.pdb
+    assert _context("refine mr_sad_model.pdb")["wants_mr_sad"] is False
 
 
 def test_what_is_no_file_name_is_read_as_before():
@@ -663,7 +703,7 @@ _TESTS = [
 
 def run_all_tests():
     for fn in _TESTS:
-        with _the_real_classifier():
+        with the_real_classifier():
             fn()
     print("All %d tests passed." % len(_TESTS))
     return True
@@ -676,7 +716,7 @@ if __name__ == "__main__":
         if only and fn.__name__ not in only:
             continue
         try:
-            with _the_real_classifier():
+            with the_real_classifier():
                 fn()
             print("  PASS: %s" % fn.__name__)
             p += 1

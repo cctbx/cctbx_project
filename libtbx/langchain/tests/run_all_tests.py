@@ -2670,6 +2670,7 @@ def main():
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),
             ("Ligand fit asked for", "tst_ligand_fit_asked_for"),
+            ("Advice words", "tst_advice_words"),
             ("Validation peaks and RSCC",
              "tst_validation_inspector_peaks_rscc"),
             ("File categorizer (file_utils)",

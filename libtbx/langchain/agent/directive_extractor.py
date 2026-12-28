@@ -75,6 +75,14 @@ except ImportError:
 # the names of files.  The readers of values (resolution, unit cell,
 # space group) read the text as it is.
 try:
+    from libtbx.langchain.agent.advice_words import (
+        ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+except ImportError:
+    from agent.advice_words import (
+        ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+try:
     from libtbx.langchain.agent.raw_advice_scanner import (
         without_file_names)
 except ImportError:
@@ -4291,141 +4299,86 @@ def format_directives_for_display(directives):
 
 # Action → (xray_program, cryoem_program, keywords)
 # Keywords are matched longest-first.  Single-word keywords use word-
-# boundary matching; multi-word use substring matching.
+# boundary matching; multi-word use substring matching.  The keywords
+# are those of advice_words.ACTION_KEYWORDS, where each is also a
+# thing that a list of rejected things may hold.
 _ACTION_TABLE = {
     "analyze": {
         "xray": "phenix.xtriage",
         "cryoem": "phenix.mtriage",
-        "keywords": [
-            "analyze data", "data quality", "data analysis",
-            "analyze map", "xtriage", "mtriage", "map quality",
-            "map triage",
-        ],
+        "keywords": list(ACTION_KEYWORDS["analyze"]),
     },
     "solve": {
         "xray": "phenix.phaser",
         "cryoem": None,
-        "keywords": [
-            # v119.H14: removed "solve the structure" and
-            # "solve structure" — these are goal phrases, not method
-            # requests.  When a README says "Solve the structure..."
-            # combined with another action (e.g., "...and stop after
-            # refinement"), the multi-action branch was setting
-            # start_with_program=phenix.phaser, which forced phaser
-            # into the workflow even on SAD/MAD datasets where the
-            # correct method is autosol.  The remaining keywords
-            # still match explicit method requests ("molecular
-            # replacement", "phaser", "mr "), which is the intended
-            # semantic of the `solve` action.  See run_39_openai
-            # batch analysis (1029B-sad and similar datasets).
-            "molecular replacement", "phaser", "mr ",
-        ],
+        "keywords": list(ACTION_KEYWORDS["solve"]),
     },
     "phase": {
         "xray": "phenix.autosol",
         "cryoem": None,
-        "keywords": [
-            "experimental phasing", "sad phasing",
-            "mad phasing", "autosol", "anomalous phasing",
-        ],
+        "keywords": list(ACTION_KEYWORDS["phase"]),
     },
     "predict_build": {
         "xray": "phenix.predict_and_build",
         "cryoem": "phenix.predict_and_build",
-        "keywords": [
-            "predict and build", "predict, build",
-            "predict then build", "predict_and_build",
-        ],
+        "keywords": list(ACTION_KEYWORDS["predict_build"]),
     },
     "predict": {
         "xray": "phenix.predict_and_build",
         "cryoem": "phenix.predict_and_build",
-        "keywords": [
-            "predict a model", "predict model", "predict",
-        ],
+        "keywords": list(ACTION_KEYWORDS["predict"]),
     },
     "build": {
         "xray": "phenix.autobuild",
         "cryoem": "phenix.predict_and_build",
-        "keywords": [
-            "build a model", "build model", "build the model",
-            "model building", "autobuild", "map to model",
-            "map_to_model", "build",
-        ],
+        "keywords": list(ACTION_KEYWORDS["build"]),
     },
     "denmod": {
         "xray": "phenix.autobuild_denmod",
         "cryoem": "phenix.resolve_cryo_em",
-        "keywords": [
-            "density modif", "density-modif", "density mod",
-            "denmod", "resolve_cryo_em", "resolve cryo",
-            "improve map", "improve the map", "improve phases",
-        ],
+        "keywords": list(ACTION_KEYWORDS["denmod"]),
     },
     "sharpen": {
         "xray": None,
         "cryoem": "phenix.map_sharpening",
-        "keywords": [
-            "map sharpening", "auto-sharpen", "autosharpen",
-            "sharpen",
-        ],
+        "keywords": list(ACTION_KEYWORDS["sharpen"]),
     },
     "refine": {
         "xray": "phenix.refine",
         "cryoem": "phenix.real_space_refine",
-        "keywords": [
-            "real_space_refine", "refinement", "refine",
-            "pick water", "add water",
-        ],
+        "keywords": list(ACTION_KEYWORDS["refine"]),
     },
     "ligandfit": {
         "xray": "phenix.ligandfit",
         "cryoem": None,
-        "keywords": [
-            "ligand fit", "fit ligand", "ligandfit",
-            "place ligand", "fit the ligand",
-            "place the ligand", "fit atp", "fit nad",
-            "fit fad", "fit heme", "add ligand",
-            "add the ligand", "dock ligand",
-        ],
+        "keywords": list(ACTION_KEYWORDS["ligandfit"]),
     },
     "validate": {
         "xray": "phenix.molprobity",
         "cryoem": "phenix.molprobity",
-        "keywords": [
-            "validation", "validate", "molprobity",
-        ],
+        "keywords": list(ACTION_KEYWORDS["validate"]),
     },
     "polder": {
         "xray": "phenix.polder",
         "cryoem": None,
-        "keywords": [
-            "polder map", "omit map", "polder",
-        ],
+        "keywords": list(ACTION_KEYWORDS["polder"]),
     },
     "dock": {
         "xray": None,
         "cryoem": "phenix.dock_in_map",
-        "keywords": [
-            "dock in map", "dock into map", "dock_in_map",
-        ],
+        "keywords": list(ACTION_KEYWORDS["dock"]),
     },
     "symmetry": {
         "xray": None,
         "cryoem": "phenix.map_symmetry",
-        "keywords": [
-            "map symmetry", "find symmetry",
-            "determine symmetry", "apply symmetry",
-            "apply ncs", "ncs", "oligomer",
-        ],
+        "keywords": list(ACTION_KEYWORDS["symmetry"]),
     },
 }
 
-# Pre-compiled negation pattern — checks text immediately
-# before a keyword match for negation words.
-_NEGATION_BEFORE_RE = re.compile(
-    r"(?:don'?t|do\s+not|never|skip|no)\s*$",
-    re.IGNORECASE)
+# The words right before a keyword by which a step is left out of
+# the count of steps (advice_words.STEP_NOT_COUNTED_WORDS, where it
+# is said why this count is not the one reading of a rejection).
+_NEGATION_BEFORE_RE = re.compile(STEP_NOT_COUNTED_BEFORE, re.IGNORECASE)
 
 
 def _detect_actions(advice_lower):
@@ -4436,7 +4389,15 @@ def _detect_actions(advice_lower):
     first to avoid partial matches ("predict and build" before
     "predict" and "build").  Single-word keywords use word-boundary
     matching to avoid false positives ("solve" inside "resolve").
-    Negated actions ("don't build", "skip refinement") are excluded.
+    An action is left out where one of a few words stands right
+    before its first keyword ("don't build", "skip refinement"):
+    advice_words.STEP_NOT_COUNTED_WORDS.  This is the count of the
+    steps of a text as it always was, not the reading of what the
+    text rejects (advice_words.reading_at): a program that is
+    rejected in other words ("refine, do not run autobuild") is
+    counted here and taken out of the directives afterwards
+    (_strike_rejected_programs), so that such a text is not read as
+    a single step and given a stop it did not have.
 
     Compound rule: if both "predict" and "build" are detected
     separately, they merge into a single "predict_build" action.
@@ -4505,8 +4466,12 @@ _POSITIVE_STOP_AFTER_PATTERNS = (
     re.compile(r'\bstop\s+once\b', re.IGNORECASE),
     re.compile(r'\bstop\s+if\b', re.IGNORECASE),
     re.compile(r'\bstop\s+at\b', re.IGNORECASE),
-    re.compile(r'\bonly\s+run\b', re.IGNORECASE),
-    re.compile(r'\bjust\s+(?:do|run)\b', re.IGNORECASE),
+    # (the "just" words that ask for a stop by themselves:
+    # advice_words.STOP_BY_A_JUST_WORD)
+) + tuple(
+    re.compile(r'\b' + just + r'\s+' + verb + r'\b', re.IGNORECASE)
+    for just, verb in STOP_BY_A_JUST_WORD
+) + (
     # v117.3: contiguous-phrase patterns for phrasings that
     # _IMPERATIVE_STOP_MARKERS catches near the program name but
     # that ALSO deserve global recognition (so _is_stop_after_requested
@@ -4520,8 +4485,7 @@ _POSITIVE_STOP_AFTER_PATTERNS = (
     re.compile(r'\bis\s+the\s+last\s+step\b', re.IGNORECASE),
 )
 
-_NEGATIVE_STOP_PATTERN = re.compile(
-    r"(?:don'?t|do\s+not|never)\s+stop", re.IGNORECASE)
+_NEGATIVE_STOP_PATTERN = re.compile(DENYING + r"\s+stop", re.IGNORECASE)
 
 # "Stop Condition: None" / "Stop Condition: not specified" / heading-
 # only — explicit NO-stop-condition signal in README/preprocessed
@@ -4810,7 +4774,7 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
-_ASKS_TO_SKIP_VALIDATION = re.compile(r"(?:skip|no|don'?t)\s+validat")
+_ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
 
 
 def _stop_after_rejected_task(directives, intent_result):
@@ -5340,22 +5304,28 @@ def extract_directives_simple(
                 directives["program_settings"]["phenix.polder"] = {}
             directives["program_settings"]["phenix.polder"]["selection"] = _polder_sel
 
-    # Check for skip program patterns
+    # Check for skip program patterns.  A program is left out only
+    # where the rule that every reader of the advice shares reads a
+    # rejection at its name (advice_words.rejected_at): "do not run
+    # autobuild for more than 2 cycles" states a limit, and "do not
+    # skip xtriage" asks for xtriage.
     skip_program_patterns = [
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?autobuild', 'phenix.autobuild'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?ligand\s*fit', 'phenix.ligandfit'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?molprobity', 'phenix.molprobity'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?phaser', 'phenix.phaser'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?mtriage', 'phenix.mtriage'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?xtriage', 'phenix.xtriage'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?:real.?space.?)?refine', 'phenix.real_space_refine'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?validation', 'phenix.molprobity'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?map.?sharpening', 'phenix.map_sharpening'),
-        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?resolve', 'phenix.resolve_cryo_em'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>autobuild)', 'phenix.autobuild'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>ligand\s*fit)', 'phenix.ligandfit'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>molprobity)', 'phenix.molprobity'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>phaser)', 'phenix.phaser'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>mtriage)', 'phenix.mtriage'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>xtriage)', 'phenix.xtriage'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>(?:real.?space.?)?refine)', 'phenix.real_space_refine'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>validation)', 'phenix.molprobity'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>map.?sharpening)', 'phenix.map_sharpening'),
+        (r'(?:skip|no|avoid|(?:don\'?t|do\s+not)\s+(?:run|use))\s+(?:the\s+)?(?P<name>resolve)', 'phenix.resolve_cryo_em'),
     ]
 
     for pattern, program in skip_program_patterns:
-        if re.search(pattern, advice_lower, re.IGNORECASE):
+        if any(rejected_at(advice_lower, found.start("name"))
+               for found in re.finditer(
+                   pattern, advice_lower, re.IGNORECASE)):
             if "workflow_preferences" not in directives:
                 directives["workflow_preferences"] = {"skip_programs": []}
             if "skip_programs" not in directives["workflow_preferences"]:

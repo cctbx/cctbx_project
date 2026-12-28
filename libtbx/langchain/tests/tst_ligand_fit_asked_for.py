@@ -20,7 +20,6 @@ the real extract_directives_simple, and the programs offered by the
 real PERCEIVE, PLAN and BUILD steps.  No program and no language model
 is run (the reply of a language model is stood in for).
 """
-from __future__ import absolute_import, division, print_function
 import json
 import copy
 import os
@@ -329,9 +328,10 @@ DECLINED = (
 # nor plainly declined
 NO_INSTRUCTION = tuple(t for t in NOT_ASKED if t not in DECLINED)
 # (the patterns of the directive extractor that put phenix.ligandfit
-# on the skip list before this reading did, for texts that are not
-# plainly declined; not changed here)
-SKIPPED_BY_THE_OLDER_PATTERNS = ("Do not skip ligand fitting.",)
+# on the skip list before this reading did now ask the rule that
+# every reader shares: "Do not skip ligand fitting." leaves nothing
+# out any more)
+SKIPPED_BY_THE_OLDER_PATTERNS = ()
 FILES = ["data.mtz", "protein.pdb", "ATP.pdb"]
 
 
@@ -692,11 +692,13 @@ def test_what_declines_and_what_does_not():
       ("No without or ligand fitting.", None),
       ("No more ligand fitting.", None),
       ("Leave out the waters and ligand fitting.", ic.DECLINED),
-      ("Leave out fitting the ligand in chain B.", ic.ASKED),
+      # (where it is not to be fitted: not declined, and not read
+      # as a request either)
+      ("Leave out fitting the ligand in chain B.", None),
       # The request is read as it was, with one exception: a word
       # that sets aside does not decline after a request that opens
       # its sentence as an order
-      ("Leave out waters and fit the ligand.", ic.ASKED),
+      ("Leave out waters and fit the ligand.", None),
       ("Fitting the ligand without refinement is ruled out.", None),
       ("Please fit the ligand without moving the protein.", ic.ASKED),
       ("Then, fit the ligand without moving the protein.", ic.ASKED),

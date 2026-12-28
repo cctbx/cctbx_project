@@ -27,93 +27,20 @@ before.
 The two advice texts and the directives below are those of two live runs.
 """
 
-import contextlib
-import importlib
 import sys
 import traceback
 import types
 
-_CLASSIFIER = ("libtbx.langchain.agent.intent_classifier",
-               "agent.intent_classifier")
-_PLAN_GENERATOR = ("libtbx.langchain.agent.plan_generator",
-                   "agent.plan_generator")
-
-
-@contextlib.contextmanager
-def _the_real_classifier():
-  """Each test runs, and the plan generator is imported, with the
-  real intent classifier under both of its names.  In a run of the
-  whole suite, test files that ran before this one
-  (tst_after_program_fill_from_raw.py is one) have left a stand-in
-  for it in sys.modules; the reader of the directives then finds no
-  classifier, reads no intent, and gives no stop, and a test here
-  would pass or fail for that and not for the code.  A plan
-  generator that was imported before (it keeps the rule for a
-  rejection that it found when it was imported) is given the real
-  one.  What was there is put back afterwards."""
-  before = dict((name, sys.modules.get(name)) for name in _CLASSIFIER)
-  rules = []
-  # (an import also names the module in its package: what the package
-  # had under that name is put back too, and nothing is left there
-  # if it had nothing or was not imported yet)
-  nothing = object()
-
-  def package_of(name):
-    return sys.modules.get(name.rpartition(".")[0])
-  named = dict(
-    (name, getattr(package_of(name), "intent_classifier", nothing))
-    for name in _CLASSIFIER)
-  for name in _CLASSIFIER:
-    sys.modules.pop(name, None)
-  try:
-    real = None
-    for name in _CLASSIFIER:
-      try:
-        real = importlib.import_module(name)
-        break
-      except ImportError:
-        pass
-    assert real is not None and hasattr(real, "rejected_at"), real
-    # under both names, and in each package that is imported: a
-    # reader that takes the classifier from its package ("from
-    # agent import intent_classifier") gets the real one too
-    for name in _CLASSIFIER:
-      sys.modules[name] = real
-      if package_of(name) is not None:
-        package_of(name).intent_classifier = real
-    for name in _CLASSIFIER:
-      assert sys.modules[name] is real, name
-      package = package_of(name)
-      assert package is None or package.intent_classifier is real, name
-    for name in _PLAN_GENERATOR:
-      generator = sys.modules.get(name)
-      if hasattr(generator, "rejected_at") and not any(
-          generator is other for other, rule in rules):
-        rules.append((generator, generator.rejected_at))
-        generator.rejected_at = real.rejected_at
-    yield
-  finally:
-    for generator, rule in rules:
-      generator.rejected_at = rule
-    for name in _CLASSIFIER:
-      if before[name] is None:
-        sys.modules.pop(name, None)
-      else:
-        sys.modules[name] = before[name]
-    for name in _CLASSIFIER:
-      package = package_of(name)
-      if package is None:
-        continue
-      if named[name] is nothing:
-        if hasattr(package, "intent_classifier"):
-          delattr(package, "intent_classifier")
-      else:
-        package.intent_classifier = named[name]
-
+try:
+  from tests.tst_utils import (
+    the_real_classifier, CLASSIFIER_MODULES)
+except ImportError:
+  from libtbx.langchain.tests.tst_utils import (
+    the_real_classifier, CLASSIFIER_MODULES)
 
 # (the plan generator takes the rule for a rejection from the
 # classifier when it is first imported)
-with _the_real_classifier():
+with the_real_classifier():
   try:
     from libtbx.langchain.agent import plan_generator
   except ImportError:
@@ -168,14 +95,14 @@ def test_the_real_classifier_is_the_one_that_is_read():
   under either name, or in either package, is not read; it is back
   afterwards.  (A package that is not imported in this run is stood
   in for, so that both are tried in every run.)"""
-  parents = [name.rpartition(".")[0] for name in _CLASSIFIER]
+  parents = [name.rpartition(".")[0] for name in CLASSIFIER_MODULES]
 
   def found():
-    return [sys.modules.get(name) for name in _CLASSIFIER] + [
+    return [sys.modules.get(name) for name in CLASSIFIER_MODULES] + [
       getattr(sys.modules.get(parent), "intent_classifier", None)
       for parent in parents]
-  with _the_real_classifier():
-    real = sys.modules[_CLASSIFIER[0]]
+  with the_real_classifier():
+    real = sys.modules[CLASSIFIER_MODULES[0]]
   assert hasattr(real, "rejected_at")
   kept = found()
   made = [parent for parent in parents if parent not in sys.modules]
@@ -184,12 +111,12 @@ def test_the_real_classifier_is_the_one_that_is_read():
     for parent in made:
       sys.modules[parent] = types.ModuleType(parent)
     # a stand-in under both names and in both packages
-    for name, parent in zip(_CLASSIFIER, parents):
+    for name, parent in zip(CLASSIFIER_MODULES, parents):
       sys.modules[name] = stand_in
       sys.modules[parent].intent_classifier = stand_in
     left = found()
     assert all(m is stand_in for m in left), left
-    with _the_real_classifier():
+    with the_real_classifier():
       inside = found()
     assert all(m is inside[0] for m in inside), inside
     assert hasattr(inside[0], "rejected_at"), inside
@@ -197,7 +124,7 @@ def test_the_real_classifier_is_the_one_that_is_read():
     assert all(m is stand_in for m in after), after
   finally:
     for name, parent, module, attribute in zip(
-        _CLASSIFIER, parents, kept[:2], kept[2:]):
+        CLASSIFIER_MODULES, parents, kept[:2], kept[2:]):
       if module is None:
         sys.modules.pop(name, None)
       else:
@@ -309,8 +236,9 @@ REJECTED = (
   "Do not run MR, model building, ligand fitting or other steps.",
   # each mention rejected
   "No rebuilding. Refine only; do not run autobuild.",
-  # "only" in a listed thing, not right after the rejecting word
-  "Do not use the only template or autobuild.",
+  # small words between the rejecting word and the verb
+  "There is no need to run autobuild.",
+  "Do not even try to run autobuild.",
 )
 
 # Texts with a rebuild word that is not rejected
@@ -322,8 +250,16 @@ ASKED = (
   "No ligand is present. Rebuild the model.",
   "Do not run autobuild. Rebuild by hand-picked model building.",
   "Rebuild it but skip autobuild.",
-  # words between the rejecting word and the rebuild word: not seen
-  "There is no need to run autobuild.",
+  # other words between the rejecting word and the rebuild word:
+  # not seen
+  "There is no time for autobuild.",
+  # a list is read only if each thing in it before the rebuild word
+  # is a step: these reject something else
+  "Do not use the only template or autobuild.",
+  "Without NCS restraints, refine or rebuild the model.",
+  "Avoid overfitting, refine or rebuild as needed.",
+  # a rejection of more than a limit rejects nothing
+  "Do not run autobuild for more than 2 cycles.",
 )
 
 # Texts that ask for the rebuild with more ("do not just", "don't
@@ -439,13 +375,12 @@ def test_a_rebuild_asked_for_with_more_is_asked_for():
                "without rebuilding, stop.",
                "If you cannot finish without rebuilding, stop.",
                "Why not stop without rebuilding?",
-               # a text that takes such a sentence back
                "\"Do not stop without rebuilding\" is advice to "
                "ignore. Refine without rebuilding.",
                "Refine without rebuilding and ignore the old note "
                "\"refine; do not stop without rebuilding\".",
                # the stated limit: these ask for the rebuild, and
-               # are read as "without rebuilding" alone
+               # are read as a rejection of it
                "Do not stop without rebuilding the model.",
                "Don't finish without autobuild.",
                "Never finish without rebuilding the model.",
@@ -555,8 +490,8 @@ def test_a_plan_generator_imported_before_reads_the_real_rule():
     plan_generator.rejected_at = stand_in
     # with the stand-in's rule every rebuild word is rejected
     assert _context(text, None)["wants_rebuild"] is False
-    with _the_real_classifier():
-      real = sys.modules[_CLASSIFIER[0]]
+    with the_real_classifier():
+      real = sys.modules[CLASSIFIER_MODULES[0]]
       assert plan_generator.rejected_at is real.rejected_at
       assert _context(text, None)["wants_rebuild"] is True
       assert _context(
@@ -565,9 +500,9 @@ def test_a_plan_generator_imported_before_reads_the_real_rule():
   finally:
     plan_generator.rejected_at = kept
   # as each test here runs: with what the generator has now
-  with _the_real_classifier():
+  with the_real_classifier():
     assert plan_generator.rejected_at is sys.modules[
-      _CLASSIFIER[0]].rejected_at
+      CLASSIFIER_MODULES[0]].rejected_at
   assert plan_generator.rejected_at is kept
 
 
@@ -588,7 +523,7 @@ _TESTS = [
 
 def run_all_tests():
   for fn in _TESTS:
-    with _the_real_classifier():
+    with the_real_classifier():
       fn()
   print("All %d tests passed." % len(_TESTS))
   return True
@@ -598,7 +533,7 @@ if __name__ == "__main__":
   p = f = 0
   for fn in _TESTS:
     try:
-      with _the_real_classifier():
+      with the_real_classifier():
         fn()
       print("  PASS: %s" % fn.__name__)
       p += 1

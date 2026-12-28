@@ -26,6 +26,17 @@ from __future__ import absolute_import, division, print_function
 
 import re
 
+try:
+    from libtbx.langchain.agent import advice_words
+    from libtbx.langchain.agent.advice_words import (
+        any_of, reading_at, rejected_at, not_the_task_at,
+        REJECTED, WITH_MORE)
+except ImportError:
+    from agent import advice_words
+    from agent.advice_words import (
+        any_of, reading_at, rejected_at, not_the_task_at,
+        REJECTED, WITH_MORE)
+
 
 # ================================================================
 # Intent categories
@@ -40,174 +51,78 @@ TUTORIAL = "tutorial"
 # "MR" as a word
 # ================================================================
 
-# Right after the letters MR: they are not part of a file name
-# ("MR.pdb", "1abc-MR.pdb", "MR-1.mtz", "results/MR.pdb": what is left
-# of the run of non-blank characters holds a dot and then a letter or
-# a digit).  "run MR." and "do MR (model.pdb)" are not file names.
-# Other words in the name of a file (PHASER.1.pdb, autobuild_1.pdb)
-# are not seen here: the readers of the advice take the names of
-# files out of the text (raw_advice_scanner.without_file_names)
-# before they call classify_intent or use these patterns.  This
-# module imports nothing but re, so that it can be loaded by itself.
-NOT_IN_A_FILE_NAME = r"(?!\S*\.\w)"
-# MR as a word for molecular replacement (the texts are matched without
-# regard to case).  Read here and by the tutorial patterns of
-# directive_extractor.extract_directives_simple.
-MR_AS_A_WORD = r"\bMR\b" + NOT_IN_A_FILE_NAME
+# MR as a word for molecular replacement, and what shows that the
+# letters are not part of a file name: written with the other words
+# of advice (advice_words), read here and by the tutorial patterns
+# of directive_extractor.extract_directives_simple.  When it is
+# loaded this module imports re and advice_words (which imports re),
+# and nothing else.
+NOT_IN_A_FILE_NAME = advice_words.NOT_IN_A_FILE_NAME
+MR_AS_A_WORD = advice_words.MR_AS_A_WORD
 
 # ================================================================
 # A rejected program
 # ================================================================
 
-# What the text names is rejected where a rejecting word stands
-# right before it: "skip xtriage", "no autobuild", "without phaser", "avoid
-# the refinement", "never run autosol", "don't run autosol", "do not
-# use phaser", "skip running xtriage".  Other words between the two
-# ("no need to run xtriage") are not seen.
-# With "just" or "only" right after a rejecting word that denies
-# ("do not just run phaser", "don't only run autobuild", "never just
-# run autosol": _DENIES) the text asks for what it names and for
-# more: no rejection, but what is named is not the task and not
-# where the agent stops (WITH_MORE).  After any other rejecting word
-# it is a rejection: "skip only running autobuild" leaves autobuild
-# out.  (With no verb after it, "skip only autobuild", it is one of
-# the other words between the two, which are not seen.)
-_REJECTING_WORD = re.compile(
-    r"\b(?:skip|no|without|avoid|never)\b"
-    r"|\bdon['\u2019]?t\b|\bdo\s+not\b")
-_REJECTION = (
-    r"(?:" + _REJECTING_WORD.pattern + r")\s+"
-    r"(?:(?P<more>(?:just|only)\s+)?"
-    r"(?:run(?:ning)?|us(?:e|ing)|do(?:ing)?|try(?:ing)?"
-    r"|check(?:ing)?(?:\s+for)?|calculat(?:e|ing)|analyz(?:e|ing)"
-    r"|comput(?:e|ing)|generat(?:e|ing)|perform(?:ing)?"
-    r"|includ(?:e|ing)|attempt(?:ing)?)"
-    r"\s+)?"
-    r"(?:the\s+|a\s+|any\s+)?")
-_REJECTED_BEFORE = re.compile(_REJECTION)
-_DENIES = re.compile(r"never|don['\u2019]?t|do\s+not")
-# One thing of a list of rejected things (up to three words), and
-# such a list up to the place where its next thing is named:
-# "do not run MR or " (autobuilding), "no phaser, " (autobuild or
-# ligandfit).  "or" is never a word of a thing, so that a list can
-# be divided in one way only (the time to read it then grows with
-# its length, not with the number of ways).  A period stands only
-# inside a word ("phenix.refine"): a list ends with its sentence.
-_LISTED_WORD = r"(?!(?:or|nor)\b)[\w\-]+(?:\.[\w\-]+)*"
-_LISTED = _LISTED_WORD + r"(?:\s+" + _LISTED_WORD + r"){0,2}"
-_REJECTED_LIST_BEFORE = re.compile(
-    _REJECTION
-    + r"(?:" + _LISTED
-    + r"\s*(?:,\s*(?:(?:or|nor)\s+)?|\s(?:or|nor)\s+)(?:the\s+)?)+")
-# A list is taken for one only if "or" or "nor" joins it: right
-# before the thing named, or after it ("no phaser, refine the model"
-# is no list).  The word after "or" is asked for, so that "or" is
-# not seen in a word cut off where the reading ends.
-_OR_BEFORE = re.compile(r"\b(?:or|nor)\s+(?:the\s+)?$")
-_OR_AFTER = re.compile(
-    _LISTED + r"\s*(?:,\s*" + _LISTED + r"\s*)*,?\s*\b(?:or|nor)\s+\w")
-# ... unless the rejecting word is itself denied: "do not skip
-# xtriage"
-_DENIED_BEFORE = re.compile(
-    r"(?:\bdon['\u2019]?t|\bnot|\bnever)\s+$")
-# "Without" rejects whatever stands before it.  A sentence that
-# forbids coming to an end without what it names ("do not stop
-# without running molprobity") asks for it, and is read as a
-# rejection all the same (a stated limit): what must run before a
-# run ends is not read here.
-# How far back from the name a rejecting word is looked for, and
-# how far after it the "or" of a list (characters; a list of
-# rejected things is shorter)
-_REJECTION_LOOK_BACK = 200
-# "phenix." and what else stands before a name in its full form
-# ("phenix.voyager." before "picard")
-_FULL_NAME_BEFORE = re.compile(r"\bphenix\.(?:[\w\-]+\.)*$")
+# What the words right before a name say of it is read in one
+# place, advice_words.reading_at, for every reader of the advice:
+# REJECTED ("do not run phaser", "omit autobuild"), WITH_MORE ("do
+# not just run phaser") or nothing.  rejected_at and not_the_task_at
+# are the two questions asked of it; they are named here as well
+# because this module is where the readers have always found them.
+_reading_at = reading_at
 
 
-# What the words right before a name say of it (_reading_at)
-REJECTED = "rejected"
-WITH_MORE = "with more"
+# A program written by its full name ("phenix.refine")
+_FULL_NAME = re.compile(r"phenix\.\w+")
 
 
-def _reading_at(advice_lower, position):
-    """What the words right before what is named at this position
-    of the lower-case text say of it: REJECTED ("do not run
-    phaser"), WITH_MORE (asked for, and not as all there is to do:
-    "do not just run phaser"; only after a word that denies, so
-    "skip only running phaser" is REJECTED) or None (nothing, or a
-    denied rejecting word: "do not skip xtriage").  A rejecting word
-    reaches the name alone or as one of a list joined by "or"; the
-    last one that reaches it decides.  A name in its full form
-    ("phenix.autosol") is taken from where that form starts."""
-    # Only the text right before the name (twice the look back, so
-    # that a word at its start is seen whole) and right after it
-    # is read: the time does not grow with the length of the text.
-    first = max(0, position - 2 * _REJECTION_LOOK_BACK)
-    before = advice_lower[first:position]
-    full = _FULL_NAME_BEFORE.search(before)
-    if full:
-        position = first + full.start()
-        before = before[:full.start()]
-    words = list(_REJECTING_WORD.finditer(
-        before, max(0, len(before) - _REJECTION_LOOK_BACK)))
-    for word in reversed(words):
-        start = word.start()
-        found = _REJECTED_BEFORE.fullmatch(before, start)
-        if not found:
-            found = _REJECTED_LIST_BEFORE.fullmatch(before, start)
-            if not found or not (
-                    _OR_BEFORE.search(before)
-                    or _OR_AFTER.match(
-                        advice_lower, position,
-                        position + _REJECTION_LOOK_BACK)):
-                continue
-        if _DENIED_BEFORE.search(before[:start]):
-            return None
-        if found.group("more") and _DENIES.fullmatch(word.group()):
-            return WITH_MORE
-        return REJECTED
-    return None
-
-
-def rejected_at(advice_lower, position):
-    """Say whether what is named at this position of the lower-case
-    text is rejected by the words right before it ("do not run
-    phaser"): the text does not want it."""
-    return _reading_at(advice_lower, position) == REJECTED
-
-
-def not_the_task_at(advice_lower, position):
-    """Say whether what is named at this position of the lower-case
-    text is not what the text asks the agent to do and then stop:
-    it is rejected, or asked for with more ("do not just run
-    phaser")."""
-    return _reading_at(advice_lower, position) is not None
+def _full_names_in(advice_lower):
+    """The full program names written in the text, each as (start,
+    the program it stands for or None).  "phenix.ligand_fit" stands
+    for phenix.ligandfit: the names are read as _detect_task reads
+    them."""
+    found = list(_FULL_NAME.finditer(advice_lower))
+    if not found:
+        return []
+    try:
+        from libtbx.langchain.agent.directive_extractor \
+            import _fix_program_name
+    except ImportError:
+        from agent.directive_extractor import _fix_program_name
+    return [(m.start(), _fix_program_name(m.group(0))) for m in found]
 
 
 def program_is_rejected(advice_lower, program, found_by=(),
                         read=rejected_at):
     """Say whether the lower-case text names this program and
     rejects it each time it names it.  It names it by one of its
-    aliases or by its own name; where it names it by none of
-    these, by one of found_by (regular expressions: what a reader
-    of the text found the program by, such as "determine the
-    symmetry" for map symmetry).  Every place where a name starts
-    counts.  read: what is asked at each place (rejected_at)."""
+    aliases, by its own name or by a full name that stands for it
+    ("phenix.ligand_fit"); where it names it by none of these, by
+    one of found_by (regular expressions: what a reader of the
+    text found the program by, such as "determine the symmetry"
+    for map symmetry).  Every place where a name starts counts.
+    read: what is asked at each place (rejected_at)."""
     def places(names):
         return set(
             m.start() for name in names
             for m in re.finditer(
                 "(?=(?:%s))" % name, advice_lower, re.IGNORECASE))
     mentions = places(tuple(_PROGRAM_ALIASES.get(program, ())) + (
-        re.escape(program.lower()),)) or places(found_by)
+        re.escape(program.lower()),))
+    mentions.update(start for start, stands_for
+                    in _full_names_in(advice_lower)
+                    if stands_for == program)
+    mentions = mentions or places(found_by)
     return bool(mentions) and all(
         read(advice_lower, position) for position in mentions)
 
 
 def program_is_not_the_task(advice_lower, program, found_by=()):
     """Say whether the lower-case text names this program and, each
-    time it names it, rejects it or asks for more than it ("do not
-    just run phaser"): the program is then not the task and not
+    time it names it, rejects it, asks for more than it ("do not
+    just run phaser") or only says how it is to be run ("do not
+    skip xtriage"): the program is then not the task and not
     where the agent stops.  The arguments are those of
     program_is_rejected."""
     return program_is_rejected(
@@ -249,14 +164,11 @@ _SENTENCE_END = re.compile(
     r"|\n[ \t]*\n"
     r"|\n[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+",
     re.IGNORECASE)
-_LIGAND_NOUN = (
-    r"(?:ligand|atp|adp|nad|fad|heme|cofactor|inhibitor|substrate|drug|"
-    r"small.?molecule)")
+# (the words for a ligand: advice_words.LIGAND_KINDS, LIGAND_NAMES)
+_LIGAND_NOUN = advice_words.ligand_noun()
 # ... and in a plain refusal (_REFUSAL) also several of them: "do
 # not fit any ligands"
-_LIGAND_NOUNS = (
-    r"(?:(?:ligand|cofactor|inhibitor|substrate|drug|small.?molecule)s?|"
-    r"atp|adp|nad|fad|heme)")
+_LIGAND_NOUNS = advice_words.ligand_noun(plural=True)
 # what a ligand word is followed by when it is not the ligand itself
 # that is meant: one of these nouns ("add ligand restraints", "place
 # waters in the ligand pockets", "the ligand-binding site"), "-bound"
@@ -278,8 +190,9 @@ _FIT_REQUEST = re.compile(
     # limonene ligand", "place ATP", "a plan that adds the ligand"
     r"(?<![\w\-])(?<!\bthe )(?<!\ba )(?<!\ban )(?<!\bits )(?<!\btheir )"
     r"(?<!\bour )(?<!\byour )"
-    r"(?:fit(?! (?:of|to)\b)|fits|fitting|place|places|placing|add|adds|"
-    r"adding|dock|docks|docking)"
+    # (the fitting words: advice_words.FIT_WORDS)
+    + any_of(*(word + r"(?! (?:of|to)\b)" if word == "fit" else word
+               for word in advice_words.FIT_WORDS)) +
     r"(?: [\w'\u2019][\w\-'\u2019]*){0,3}? " + _LIGAND_NOUN + r"\b"
     + _NOT_THE_LIGAND +
     # the fit named: "ligand fitting", "ligand-fit", "ligandfit",
@@ -306,18 +219,10 @@ _FIT_REQUEST = re.compile(
 #   ('"fit the ligand without refinement" is ruled out'), and in a
 #   question ("fit the ligand without refinement?").
 # What a "not" belongs to is not worked out.
-_NEGATING = (
-    r"no|not|never|none|nothing|neither|nor|cannot|"
-    # every word that ends in n't (don't, isn't, haven't), and the
-    # same without the apostrophe (dont, isnt, havent)
-    r"\w+n['\u2019]t|"
-    r"(?:do|does|did|is|are|was|were|has|have|had|wo|would|should|could|"
-    r"ca|must|need)nt|"
-    r"skip\w*|avoid\w*|omit\w*|exclud\w*|ignor\w*|refrain\w*|"
-    r"forgo\w*|forego\w*|refus\w*|disabl\w*|postpon\w*|defer\w*|"
-    r"delay\w*|hold off|"
-    r"cancel\w*|unnecessary|needless")
-_SETS_ASIDE = r"without|instead of|rather than|except"
+# (the words that may decline, and those that set something aside:
+# advice_words.MAY_DECLINE_WORDS, SETS_ASIDE_WORDS)
+_NEGATING = advice_words.MAY_DECLINE
+_SETS_ASIDE = advice_words.SETS_ASIDE
 _DECLINES = re.compile(
     r"\b(?:" + _NEGATING + r"|" + _SETS_ASIDE + r")\b", re.IGNORECASE)
 _NEGATES = re.compile(r"\b(?:" + _NEGATING + r")\b", re.IGNORECASE)
@@ -325,11 +230,13 @@ _NEGATES = re.compile(r"\b(?:" + _NEGATING + r")\b", re.IGNORECASE)
 # comes after is not about the request ("fit the ligand and do not
 # run validation", "fit ATP, not ADP")
 _PHRASE_END = re.compile(r",| and | then ", re.IGNORECASE)
-# ... but "not just", "not only": more is asked for, nothing is
-# declined ("do not just fit the ligand; refine too").  With a word
-# of time after it ("not just yet", "not just now") it declines.
+# ... but "not just", "not only", "never just", "don't simply" (a
+# word that says not, then a "just" word: advice_words.NOT_WORDS,
+# JUST_WORDS): more is asked for, nothing is declined ("do not just
+# fit the ligand; refine too").  With a word of time after it ("not
+# just yet", "not just now") it declines.
 _NOT_JUST = re.compile(
-    r"\b(?:not|(?:do|does|did)n['\u2019]t) (?:just|only|merely|simply)\b"
+    r"\b" + advice_words.NOT_WORD + r" " + advice_words.JUST + r"\b"
     r"(?! (?:yet|now|then|today|currently)\b)",
     re.IGNORECASE)
 # The words a sentence may begin with before what it says.  Before
@@ -342,7 +249,7 @@ _NOT_JUST = re.compile(
 _OPENING_WORDS = (
     r"(?:(?:please|also|and|then|so|ok|okay|now|next|finally)[, ]+)*")
 _OPENER = r"\W*(?:\d+[.)]\W*)?" + _OPENING_WORDS
-_OPENS_WITH_AN_ORDER = re.compile(r"(?:fit|place|add|dock) ")
+_OPENS_WITH_AN_ORDER = re.compile(advice_words.FIT_ORDER + r" ")
 _ORDER_OPENER = re.compile(
     u"(?:(?:[-*\u2022]|\\d+[.)]) )?" + _OPENING_WORDS + r"\Z")
 
@@ -412,19 +319,22 @@ _ORDER_OPENER = re.compile(
 # adds after a refusal.  "Skip ligand fitting, but only until
 # refinement is done" refuses, as "do not fit the ligand, but
 # refine" does.)
-_FIT_VERB = r"(?:fit|place|add|dock)"
-_FIT_ING = r"(?:fitting|placing|adding|docking)"
+# (the words: advice_words.FIT_ORDERS, FIT_INGS, STEP_NOUNS,
+# STEP_VERBS, DENYING_WORDS, SETTING_ASIDE_WORDS)
+_FIT_VERB = advice_words.FIT_ORDER
+_FIT_ING = advice_words.FIT_ING
 _THE = r"(?:(?:the|a|an|any) )?"
 _FIT_OBJECT = r" " + _THE + _LIGAND_NOUNS + r"(?: ligands?)?"
 _FIT_NAMED = _THE + r"(?:phenix\.ligandfit|ligand[ \-]?fit(?:ting)?)"
 _FIT_DONE = (r"(?:" + _FIT_ING + _FIT_OBJECT + r"|" + _FIT_NAMED + r")")
 _FIT_SAID = (r"(?:" + _FIT_VERB + _FIT_OBJECT + r"|" + _FIT_DONE + r")")
-_A_STEP = _THE + (
-    r"(?:refinement|refining|rebuilding|autobuilding|autobuild|"
-    r"model[ \-]building|building|molecular replacement|mr|phaser|"
-    r"phasing|autosol|xtriage|validation|validating|molprobity|"
-    r"polder|density modification|sharpening|water picking|waters)")
-_A_VERB = r"(?:refine|rebuild|autobuild|validate)"
+_A_STEP = _THE + any_of(*advice_words.STEP_NOUNS)
+_A_VERB = any_of(*advice_words.STEP_VERBS)
+# the words that set aside what follows them, but "no" and "without",
+# which have forms of their own in a refusal
+_SKIPPING = any_of(*(
+    word for word in advice_words.SETTING_ASIDE_WORDS
+    if word not in (r"no", r"without")))
 
 
 def _others(thing, joined_by):
@@ -436,24 +346,21 @@ def _others(thing, joined_by):
 
 _REFUSAL = re.compile(
     _OPENER + r"(?:"
-    r"(?:do not|don['\u2019]?t|never) (?:"
+    + advice_words.DENYING + r" (?:"
     r"(?:run|do|perform|use) " + _others(_A_STEP, "or|nor") + _FIT_SAID
     + r"|(?:(?:try|attempt)(?: to)? )?"
     + _others(_A_VERB, "or|nor") + _FIT_SAID
     + r")"
-    r"|(?:skip|omit|avoid|leave out) "
+    + r"|" + _SKIPPING + r" "
     + _others(_A_STEP, "and") + _FIT_DONE
     + r"|no " + _others(_A_STEP, "or|nor") + _FIT_DONE
-    + r"|(?:(?:just|only) )?"
+    + r"|(?:" + advice_words.JUST + r" )?"
     r"(?:refine|rebuild|validate|continue|proceed|finish|stop)"
     r"(?: (?:the|this|my) (?:model|structure|protein))?"
     r" without " + _FIT_DONE
     + r")(?P<after>.*)\Z",
     re.DOTALL)
-_WHERE = (
-    r"(?: (?:in|into|to|on|for) (?:(?:the|this|my|our) )?"
-    r"(?:(?:electron )?density(?: map)?|map"
-    r"|model|structure))?")
+_WHERE = advice_words.WHERE_OF_THE_SESSION
 _AFTER_THE_FIT = _WHERE + r"\W*\Z"
 _A_WORD = re.compile(r"\w")
 _STAND_IN = []
@@ -462,31 +369,27 @@ _STAND_IN = []
 def _file_stand_in():
     """The pattern of what may follow the fit in a plain refusal:
     nothing, or the stand-in that raw_advice_scanner puts for the
-    name of a file (x and an extension of its list, as
-    raw_advice_scanner._stand_in makes it), with one opening quote
+    name of a file (raw_advice_scanner.stand_in_form), with one
+    opening quote
     or bracket or the letter of a drive before it, or none, and one
     closing quote or bracket after it, or none; then where the fit
     is not to be made (_WHERE), or nothing."""
-    if not _STAND_IN:
-        pattern = _AFTER_THE_FIT
+    if _STAND_IN:
+        return _STAND_IN[0]
+    try:
         try:
-            try:
-                from libtbx.langchain.agent import raw_advice_scanner as s
-            except ImportError:
-                from agent import raw_advice_scanner as s
-            packed = "|".join(re.escape(e) for e in s._PACKED_EXTENSIONS)
-            plain = "|".join(
-                re.escape(e) for e in s._FILE_EXTENSIONS
-                if e not in s._PACKED_EXTENSIONS)
-            pattern = (
-                u"(?: (?:[\"'`(\\[\u201c\u2018]|(?-i:[a-z]):)?"
-                + re.escape(s.FILE_NAME_STAND_IN)
-                + r"\.(?:(?:" + plain + r")\.(?:" + packed + r")|"
-                + plain + r"|" + packed + r")"
-                + u"[\"'`)\\]\u201d\u2019]?)?" + _AFTER_THE_FIT)
-        except Exception:
-            pass
-        _STAND_IN.append(re.compile(pattern, re.IGNORECASE))
+            from libtbx.langchain.agent.raw_advice_scanner import (
+                stand_in_form)
+        except ImportError:
+            from agent.raw_advice_scanner import stand_in_form
+    except ImportError:
+        # without the scanner no name of a file was replaced
+        return re.compile(_AFTER_THE_FIT, re.IGNORECASE)
+    _STAND_IN.append(re.compile(
+        u"(?: (?:[\"'`(\\[\u201c\u2018]|(?-i:[a-z]):)?"
+        + stand_in_form()
+        + u"[\"'`)\\]\u201d\u2019]?)?" + _AFTER_THE_FIT,
+        re.IGNORECASE))
     return _STAND_IN[0]
 
 
@@ -524,6 +427,54 @@ def _asks(sentence, request, a_question=False):
     return not after.search(sentence, request.end(), end)
 
 
+# A sentence names a fit of its own, of something for which this
+# module has no word, where a fitting word after which a residue
+# code names the ligand (advice_words.CODE_VERB) has right after it
+# a word for a ligand ("fit the ligands"), such a code ("fit NAG
+# into the density"), the stand-in of a file ("fit x.pdb") or "it"
+# or "them" ("then fit it").  The BUILD step looks for the ligand
+# at the same places (graph_nodes._LIGAND_PLACES).  A sentence of
+# that kind is no request here.  But a text that has one, not
+# rejected by the words before it (rejected_at), does not decline
+# the fit: "Do not fit ADP. Fit NAG into the density." says nothing
+# that this module can act on.
+# The same words also dock a model in a map and place copies of it,
+# which is no fit of a ligand ("dock x.pdb into the map", "fit it to
+# the map", "dock two copies of the model", "place one copy").  So:
+# a file, "it" and "them" do not count where the map, the model or
+# the structure is where they go ...
+_INTO_THE_MAP = (r" (?:in|into|to|on) (?:(?:the|this|my|our) )?"
+                 r"(?:map|model|structure)\b")
+# ... and a word of three characters counts as a code only where
+# the sentence ends after it or goes on with a mark, with "ligand",
+# with where it goes or with "and" or "or".
+_AFTER_A_CODE = (r"(?=$|[.,;:!?)]"
+                 r"| (?:ligand|in|into|to|at|on|near|and|or)\b)")
+_ANOTHER_FIT = re.compile(
+    r"(?<![\w\-])" + advice_words.CODE_VERB
+    + r" (?:(?:the|a|an|any) )?(?:ligand )?"
+    r"(?:(?:(?:it|them)\b"
+    r"|" + re.escape(advice_words.FILE_NAME_STAND_IN) + r"\.\w+\b)"
+    r"(?!" + _INTO_THE_MAP + r")"
+    r"|" + _LIGAND_NOUNS + r"\b"
+    r"|(?P<code>" + advice_words.RESIDUE_CODE + r")\b"
+    + _AFTER_A_CODE + r")",
+    re.IGNORECASE)
+
+
+def _names_another_fit(sentence):
+    """True if the sentence (lower case, single blanks) names a fit
+    of its own that the words before it do not reject: see
+    _ANOTHER_FIT, above."""
+    for found in _ANOTHER_FIT.finditer(sentence):
+        code = found.group("code")
+        if code and code.upper() in advice_words.NOT_A_LIGAND_CODE:
+            continue
+        if not rejected_at(sentence, found.start()):
+            return True
+    return False
+
+
 def _plainly_refuses(sentence):
     """True if the sentence is a plain refusal of the fit: see
     _REFUSAL, above."""
@@ -545,10 +496,12 @@ def ligand_fit_in_advice(advice):
 
     DECLINED: no sentence asks, a sentence plainly refuses the fit
     ("do not fit the ligand", "skip ligand fitting", "do not fit any
-    ligands": _plainly_refuses), and every sentence with a request
-    in it does.  (A refusal also knows the plural of the nouns,
-    "ligands", "inhibitors"; a request does not: "fit the ligands"
-    is none, as before.)
+    ligands": _plainly_refuses), every sentence with a request
+    in it does, and no other sentence names a fit of its own ("Do
+    not fit ADP. Fit NAG into the density.": _names_another_fit).
+    (A refusal also knows the plural of the nouns, "ligands",
+    "inhibitors"; a request does not: "fit the ligands" is none,
+    as before.)
 
     None: neither a request nor a plain refusal ("refine with ADP
     restraints", "the ligand is in limonene.pdb"), or a request that
@@ -570,6 +523,8 @@ def ligand_fit_in_advice(advice):
                 and _plainly_refuses(sentence)):
             refused = True
         elif not requests:
+            if _names_another_fit(sentence):
+                unclear = True
             continue
         elif _asks(sentence, requests[0], a_question):
             return ASKED
@@ -604,70 +559,10 @@ def ligand_fit_instruction(advice, directives=None):
 # Program name patterns (for task detection)
 # ================================================================
 
-# Canonical program names and their common aliases
-_PROGRAM_ALIASES = {
-    "phenix.xtriage": [
-        r"xtriage", r"data\s+quality",
-        r"twinning", r"twinning\s+analysis",
-    ],
-    "phenix.phaser": [
-        r"phaser", r"molecular\s+replacement\b",
-        MR_AS_A_WORD,
-    ],
-    "phenix.refine": [
-        r"\brefine\b", r"refinement",
-    ],
-    "phenix.real_space_refine": [
-        r"real.?space.?refin",
-    ],
-    "phenix.autobuild": [
-        r"autobuild", r"auto.?build",
-        r"model\s+building",
-    ],
-    "phenix.autosol": [
-        r"autosol", r"auto.?sol",
-    ],
-    "phenix.ligandfit": [
-        r"ligand\s*fit", r"fit.*ligand",
-        r"place.*ligand", r"ligand\s+fitting",
-    ],
-    "phenix.polder": [
-        r"polder", r"omit\s+map",
-    ],
-    "phenix.molprobity": [
-        r"molprobity", r"validat(?:e|ion)",
-    ],
-    "phenix.mtriage": [
-        r"mtriage",
-    ],
-    "phenix.map_to_model": [
-        r"map.?to.?model",
-    ],
-    "phenix.map_sharpening": [
-        r"map.?sharpen", r"sharpen.*map",
-        r"auto.?sharpen",
-    ],
-    "phenix.dock_in_map": [
-        r"dock.*(?:in|into)\s+map",
-    ],
-    "phenix.resolve_cryo_em": [
-        r"resolve.?cryo",
-        r"resolve_cryo_em",
-        r"density\s+modif",
-    ],
-    "phenix.map_symmetry": [
-        r"map.?symmetry",
-    ],
-    "phenix.predict_and_build": [
-        r"predict.?and.?build",
-    ],
-    "phenix.process_predicted_model": [
-        r"process.?predict",
-    ],
-    "phenix.ensemble_refinement": [
-        r"ensemble.?refin",
-    ],
-}
+# Canonical program names and their common aliases: written with
+# the other words of advice, where each is also a step that a list
+# of rejected things may hold
+_PROGRAM_ALIASES = advice_words.PROGRAM_ALIAS_PATTERNS
 
 # ================================================================
 # Task trigger patterns
@@ -810,9 +705,12 @@ def classify_intent(user_advice):
             reason: str — human-readable explanation.
             rejected_task: str — only where the text seemed to
                 ask for one program and rejects it ("don't run
-                autosol") or asks for more than it ("don't just
-                run phaser"): that program.  The other keys then
-                say how the text is read without it.
+                autosol"), asks for more than it ("don't just
+                run phaser") or only says how it is to be run
+                ("do not skip xtriage", "do not run autobuild
+                for more than 2 cycles"): that program.  The
+                other keys then say how the text is read
+                without it.
 
     The text is classified as it is given.  The caller takes the
     names of files out of it first (refine PHASER.1.pdb asks for a

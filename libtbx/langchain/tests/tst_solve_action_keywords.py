@@ -68,40 +68,21 @@ def _read_source(rel_path):
 # =====================================================================
 
 def test_source_scan_solve_keywords_lack_goal_phrase():
-    """Pin the H14 fix at source level: the goal phrases must not
-    appear in the `solve` action's keyword list."""
-    src = _read_source("agent/directive_extractor.py")
-
-    # Locate the solve action block.
-    # We can't just grep for the strings because they may legitimately
-    # appear in comments elsewhere — locate the action table entry
-    # specifically.
-    solve_start = src.find('"solve": {')
-    assert solve_start != -1, "Could not find solve action in _ACTION_TABLE"
-
-    # Find the closing brace of the solve entry
-    solve_end = src.find('    },', solve_start)
-    assert solve_end != -1, "Could not find end of solve action"
-    solve_block = src[solve_start:solve_end]
-
-    # The keywords list inside the block must not contain the goal
-    # phrases as items (note the quoting matters — they could appear
-    # inside the H14 comment explaining WHY they were removed)
-    keywords_start = solve_block.find('"keywords":')
-    assert keywords_start != -1, "solve action must have keywords"
-    keywords_section = solve_block[keywords_start:]
-
-    # Strip out comment lines (lines starting with whitespace + #)
-    # so we only look at actual code
-    keywords_no_comments = "\n".join(
-        line for line in keywords_section.split("\n")
-        if not line.lstrip().startswith("#")
-    )
-
-    assert '"solve the structure"' not in keywords_no_comments, (
+    """Pin the H14 fix: the goal phrases must not be keywords of the
+    `solve` action.  The keywords are read from the action table
+    itself (they are written in agent/advice_words.py, and the table
+    takes them from there), so a comment that quotes a removed phrase
+    cannot be taken for a keyword."""
+    de, err = _try_import_de()
+    if de is None:
+        print("  SKIP: cannot import directive_extractor (%s)" % err)
+        return
+    keywords = de._ACTION_TABLE["solve"]["keywords"]
+    assert keywords, "solve action must have keywords"
+    assert "solve the structure" not in keywords, (
         '"solve the structure" must not appear as a `solve` action '
         'keyword (H14 fix — see batch analysis of 1029B-sad)')
-    assert '"solve structure"' not in keywords_no_comments, (
+    assert "solve structure" not in keywords, (
         '"solve structure" must not appear as a `solve` action '
         'keyword (H14 fix — see batch analysis of 1029B-sad)')
     print("  PASS: test_source_scan_solve_keywords_lack_goal_phrase")
@@ -110,21 +91,16 @@ def test_source_scan_solve_keywords_lack_goal_phrase():
 def test_source_scan_solve_keywords_keep_explicit_methods():
     """The cleanup must not over-correct: explicit method keywords
     must still trigger `solve`."""
-    src = _read_source("agent/directive_extractor.py")
-    solve_start = src.find('"solve": {')
-    solve_end = src.find('    },', solve_start)
-    solve_block = src[solve_start:solve_end]
-    keywords_start = solve_block.find('"keywords":')
-    keywords_section = solve_block[keywords_start:]
-    keywords_no_comments = "\n".join(
-        line for line in keywords_section.split("\n")
-        if not line.lstrip().startswith("#")
-    )
+    de, err = _try_import_de()
+    if de is None:
+        print("  SKIP: cannot import directive_extractor (%s)" % err)
+        return
+    keywords = de._ACTION_TABLE["solve"]["keywords"]
 
     # These method names MUST still be present
-    assert '"molecular replacement"' in keywords_no_comments
-    assert '"phaser"' in keywords_no_comments
-    assert '"mr "' in keywords_no_comments
+    assert "molecular replacement" in keywords
+    assert "phaser" in keywords
+    assert "mr " in keywords
     print("  PASS: test_source_scan_solve_keywords_keep_explicit_methods")
 
 

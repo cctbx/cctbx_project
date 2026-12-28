@@ -32,9 +32,11 @@ History:
 
 When Phase 2B activates, this module will gain
 `infer_experiment_type()` and `scan_raw_advice()` helpers and
-become the canonical (LLM-free) preprocessor.  v119.H4.1 ships
-only `scan_files_in_advice` since that's all the metric block
-needs.
+become the canonical (LLM-free) preprocessor.  v119.H4.1 shipped
+only `scan_files_in_advice`, which is all the metric block needs;
+`without_file_names` and `stand_in_form` (the advice with the names
+of its files taken out, for the readers of what it asks for) came
+later.
 
 Regex shape is non-backtracking by construction (see plan rev 3
 §3.2):
@@ -51,6 +53,11 @@ from __future__ import absolute_import, division, print_function
 import os
 import re
 import unicodedata
+
+try:
+    from libtbx.langchain.agent import advice_words
+except ImportError:
+    from agent import advice_words
 
 
 # Closed allowlist of crystallography file extensions.
@@ -174,7 +181,7 @@ _FILE_NAME_WITH_FOLDERS = re.compile(
     % '|'.join(_FILE_EXTENSIONS),
     re.IGNORECASE,
 )
-FILE_NAME_STAND_IN = 'x'
+FILE_NAME_STAND_IN = advice_words.FILE_NAME_STAND_IN
 # The extensions of the list above that say how a file is packed, not
 # what it is.
 _PACKED_EXTENSIONS = ('gz',)
@@ -198,14 +205,18 @@ _PACKED_EXTENSIONS = ('gz',)
 #     "ligand".
 # Any other name is x.pdb, also after a fitting word ("fit model.pdb
 # into the map", "fit PHASER.1.pdb").
-LIGAND_NAME_WORDS = frozenset((
-    'ligand', 'lig', 'atp', 'adp', 'nad', 'fad', 'heme', 'cofactor',
-    'inhibitor', 'substrate', 'drug'))
-# (not after a letter or a digit: "misfit"; a hyphen or dash of any
-# kind before it is looked for where the word is used: "re-fit")
+# (the words for a ligand that are one word, advice_words.LIGAND_KINDS
+# and LIGAND_NAMES, and "lig")
+LIGAND_NAME_WORDS = frozenset(
+    [word for word in (advice_words.LIGAND_KINDS
+                       + advice_words.LIGAND_NAMES) if word.isalpha()]
+    + ['lig'])
+# The fitting words (advice_words.FIT_WORDS; not after a letter or a
+# digit: "misfit"; a hyphen or dash of any kind before it is looked
+# for where the word is used: "re-fit")
 _FITTING_WORD = re.compile(
-    r'(?<!\w)(?:fit|fits|fitting|place|placing|add|adding|dock|'
-    r'docking)(?=\s)',
+    r'(?<!\w)' + advice_words.any_of(*advice_words.FIT_WORDS)
+    + r'(?=\s)',
     re.IGNORECASE)
 _FILLER_WORD = re.compile(r'\s+(?:the|a|in|file)(?=\s)', re.IGNORECASE)
 _BLANKS = re.compile(r'\s+')
@@ -286,6 +297,25 @@ def _stand_in(match):
                 and before[1].lower() not in _PACKED_EXTENSIONS):
             kept = '%s.%s' % (before[1], extension)
     return '%s.%s' % (FILE_NAME_STAND_IN, kept)
+
+
+def stand_in_form():
+    """The pattern of every stand-in that _stand_in writes.
+
+    Returns
+    -------
+    str
+        A piece of a regular expression: x and an extension of
+        _FILE_EXTENSIONS (x.pdb), or x, an extension that is not one
+        for a packed file and one that is (x.mrc.gz).
+    """
+    packed = '|'.join(re.escape(e) for e in _PACKED_EXTENSIONS)
+    plain = '|'.join(
+        re.escape(e) for e in _FILE_EXTENSIONS
+        if e not in _PACKED_EXTENSIONS)
+    return (re.escape(FILE_NAME_STAND_IN)
+            + r'\.(?:(?:' + plain + r')\.(?:' + packed + r')|'
+            + plain + r'|' + packed + r')')
 
 
 def without_file_names(text):

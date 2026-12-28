@@ -574,24 +574,34 @@ def test_asked_for_with_more_is_not_rejected():
             ("don't run autobuild", "autobuild"),
             ("do not run mr or autobuilding", "autobuild"),
             # ... and with the word elsewhere: before the rejecting
-            # word, after the name, after the verb in a list, or in
-            # a listed thing
+            # word, after the name, or after a word that sets aside
+            # ("no need to", as "skip only running")
             ("just do not run phaser", "phaser"),
             ("just skip xtriage", "xtriage"),
             ("do not run phaser, just refine", "phaser"),
+            ("no need to just run xtriage", "xtriage")):
+        assert_equal(both(text, name), (True, True), text)
+    # where the rejection is denied or is of more than a limit,
+    # the name is not rejected and is not the task
+    for text, name in (
+            ("do not skip xtriage", "xtriage"),
+            ("never omit the validation", "validation"),
+            ("do not run autobuild for more than 2 cycles", "autobuild")):
+        assert_equal(both(text, name), (False, True), text)
+    # where nothing reaches the name, neither says so
+    for text, name in (
+            ("just run phaser", "phaser"),
+            ("only run refinement", "refinement"),
+            # a list reaches a name only through steps: with the
+            # word after the verb or in a listed thing, or with a
+            # thing that is no step, there is no list, and the last
+            # name is read as before ("no phaser, just refine or
+            # autobuild" asks for it)
             ("do not run only refinement or autobuild", "autobuild"),
             ("no phaser, just refine or autobuild", "autobuild"),
             ("do not use the only template or autobuild", "autobuild"),
             ("skip read-only files or autobuild", "autobuild"),
-            ("no adjustment, phaser or autobuild", "autobuild")):
-        assert_equal(both(text, name), (True, True), text)
-    # where nothing reaches the name, or the rejection is denied,
-    # neither says so
-    for text, name in (
-            ("just run phaser", "phaser"),
-            ("only run refinement", "refinement"),
-            ("do not skip xtriage", "xtriage"),
-            ("no need to just run xtriage", "xtriage"),
+            ("no adjustment, phaser or autobuild", "autobuild"),
             # the word with no verb after it, or after the verb,
             # and no list: not read, as before
             ("skip only autobuild", "autobuild"),
@@ -779,8 +789,11 @@ def test_the_rule_for_a_rejection():
         # denied
         ("do not skip xtriage", "xtriage", False),
         ("never skip phaser or xtriage", "xtriage", False),
+        # small words in between
+        ("no need to run xtriage", "xtriage", True),
+        ("never even try to run xtriage", "xtriage", True),
         # other words in between, or no rejecting word
-        ("no need to run xtriage", "xtriage", False),
+        ("no time to run xtriage", "xtriage", False),
         ("not phaser", "phaser", False),
         ("i know phaser", "phaser", False),
         ("piano xtriage", "xtriage", False),
@@ -830,9 +843,12 @@ def test_the_rule_for_a_rejection():
     # and is not seen in a word cut off where the reading ends
     start = "no phaser, autobuild"
     for text, rejected in (
-            (start + ", resolve or ligandfit", True),
-            (start + " " + "x" * 170 + " or ligandfit", True),
-            (start + " " + "x" * 190 + " or ligandfit", False),
+            (start + ", refinement or ligandfit", True),
+            (start + ", phaser" * 20 + " or ligandfit", True),
+            (start + ", phaser" * 30 + " or ligandfit", False),
+            # (what is no step ends the list)
+            (start + ", resolve or ligandfit", False),
+            (start + " " + "x" * 170 + " or ligandfit", False),
             # the reading ends 200 characters after the name starts:
             # here between "or" and "ganism"
             (start + ", abcdefg" * 20 + ", abcdef or" + "ganism", False)):
@@ -983,9 +999,19 @@ def test_no_other_program_takes_the_place_of_a_rejected_one():
     assert_equal(classify_intent("don't run autosol")["rejected_task"],
                  "phenix.autosol")
     for text in ("sharpen the map", "run phaser without refinement",
-                 "do not skip xtriage", "", None):
+                 "", None):
         assert_true("rejected_task" not in classify_intent(text),
                     repr(text))
+    # ... also where it is only said how the program is to be run:
+    # it is not the task, and the agent does not stop after it
+    for text, program in (
+            ("do not skip xtriage", "phenix.xtriage"),
+            ("do not run autobuild for more than 2 cycles",
+             "phenix.autobuild")):
+        assert_equal(classify_intent(text)["rejected_task"], program)
+        assert_equal(_reading(text)[0], (SOLVE, None, None), text)
+        assert_true("stop_conditions" not in _reading(text)[1], text)
+        assert_true("workflow_preferences" not in _reading(text)[1], text)
     # what the user says of the validation is kept ("validation" is
     # a name of the rejected task here)
     for text in ("skip validation", "solve the structure, skip validation"):
@@ -1088,13 +1114,15 @@ def test_texts_that_are_not_rejections_are_read_as_before():
     stop_after = lambda program: {"stop_conditions": {
         "after_program": program, "skip_validation": True,
         "stop_after_requested": True}}
-    # a denied rejection asks for the program
+    # a denied rejection says how the work is to be done: the
+    # program is not left out, and the agent does not stop after it
+    # (the text was read as a task; its directives left the program
+    # out and had no stop after it)
     for text in ("do not skip xtriage", "don't skip xtriage",
                  "never skip xtriage"):
-        assert_equal(_reading(text)[0], (TASK, "phenix.xtriage", None),
-                     text)
+        assert_equal(_reading(text), ((SOLVE, None, None), {}), text)
     # words between the rejection and the program: not seen
-    assert_equal(_reading("there is no need to run xtriage"), (
+    assert_equal(_reading("there is no time to run xtriage"), (
         (TASK, "phenix.xtriage", None), stop_after("phenix.xtriage")))
     # the rejection is of something else
     assert_equal(_reading("run phaser without refinement")[0],
@@ -1354,6 +1382,41 @@ def test_directives_are_read_without_the_classifier():
         assert_true(function.__module__ == module.__name__)
 
 
+def test_a_full_name_in_another_spelling_is_a_mention():
+    """The fault: "Do not run phenix.ligand_fit." was the task
+    phenix.ligandfit with a stop after it.  The full name stands
+    for phenix.ligandfit (as _detect_task reads it) and is none of
+    its aliases, so the text did not seem to name the program and
+    nothing was rejected.  A full name is a mention of the program
+    it stands for."""
+    from agent.intent_classifier import (
+        program_is_rejected, program_is_not_the_task)
+    for text, program in (
+            ("do not run phenix.ligand_fit.", "phenix.ligandfit"),
+            ("never run phenix.auto_build", "phenix.autobuild"),
+            ("skip phenix.ligandfit", "phenix.ligandfit"),
+            ("do not run phenix.refine", "phenix.refine")):
+        assert_equal(program_is_rejected(text, program), True, text)
+        assert_equal(program_is_not_the_task(text, program), True, text)
+        (intent, task, _), directives = _reading(text)
+        assert_true(task != program, text)
+        assert_true(program not in repr(
+            directives.get("stop_conditions")), text)
+    # controls: asked for; rejected in one place and asked for in
+    # another; another program's full name
+    for text, program in (
+            ("run phenix.ligand_fit", "phenix.ligandfit"),
+            ("do not run phenix.ligand_fit now. run ligandfit later",
+             "phenix.ligandfit"),
+            ("do not run phenix.refine. run phenix.ligand_fit",
+             "phenix.ligandfit"),
+            ("do not run phenix.real_space_refine", "phenix.refine")):
+        assert_equal(program_is_rejected(text, program), False, text)
+    assert_equal(_reading("run phenix.ligand_fit")[0][:2],
+                 (TASK, "phenix.ligandfit"))
+    print("  PASSED")
+
+
 def test_phenix_program_name_under_the_package_name():
     """classify_intent does not raise where the module is imported as
     libtbx.langchain.agent.intent_classifier and there is no top-level
@@ -1373,11 +1436,19 @@ def test_phenix_program_name_under_the_package_name():
         "    print('TOP_LEVEL_AGENT'); sys.exit(0)",
         "except ImportError:",
         "    pass",
-        "name = 'libtbx.langchain.agent.intent_classifier'",
-        "spec = importlib.util.spec_from_file_location(name, sys.argv[1])",
-        "module = importlib.util.module_from_spec(spec)",
-        "sys.modules[name] = module",
-        "spec.loader.exec_module(module)",
+        "import os",
+        "def load(short, path):",
+        "    name = 'libtbx.langchain.agent.' + short",
+        "    spec = importlib.util.spec_from_file_location(name, path)",
+        "    module = importlib.util.module_from_spec(spec)",
+        "    sys.modules[name] = module",
+        "    spec.loader.exec_module(module)",
+        "    return module",
+        "# (the vocabulary it imports is this folder's, not that of",
+        "# an installed package of another version)",
+        "load('advice_words', os.path.join(",
+        "    os.path.dirname(sys.argv[1]), 'advice_words.py'))",
+        "module = load('intent_classifier', sys.argv[1])",
         "for text in ('run phenix.refine', 'just run phenix.xtriage'):",
         "    r = module.classify_intent(text)",
         "    print('READ', r['intent'], r['task_program'])",
@@ -1386,6 +1457,7 @@ def test_phenix_program_name_under_the_package_name():
         done = subprocess.run(
             [sys.executable, "-c", code, module.__file__],
             cwd=empty_folder, capture_output=True, text=True)
+    assert_equal(done.returncode, 0, done.stderr[-600:])
     for marker, why in (
             ("NO_PACKAGE", "libtbx.langchain.agent is not importable"),
             ("TOP_LEVEL_AGENT", "a top-level package agent is importable"

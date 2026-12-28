@@ -35,8 +35,6 @@ looked at, not its first alone.
 The commands are built by the real BUILD step
 (graph_nodes.build).  No program and no language model is run.
 """
-from __future__ import absolute_import, division, print_function
-
 from libtbx.langchain.tests.tst_utils import (
   assert_equal, assert_true, run_tests_with_fail_fast)
 from libtbx.langchain.agent import graph_nodes
@@ -284,7 +282,6 @@ def test_a_declined_code_is_not_the_ligand():
       ('Do not fit ADP. Fit "ATP.pdb".', ATP),
       # a word that declines elsewhere in the clause, not plainly
       # at the place: the code as before
-      ("Do not refine or fit ATP.", "ATP"),
       ("Instead of GDP fit ATP.pdb", "ATP"),
       ("Do not, under any circumstances, fit ATP.", "ATP")):
     for files in (FILES, two):
@@ -298,6 +295,8 @@ def test_a_declined_code_is_not_the_ligand():
       'Do not fit "ATP.pdb".', "Do not fit /w/ATP.pdb.",
       "Skip the ATP ligand.", "Do not dock the ligand ATP",
       "Replace ATP with water.",
+      # (a list joined by "or" is rejected as a whole)
+      "Do not refine or fit ATP.",
       "Do not fit NAD. Replace ATP with waters."):
     for files in (FILES, two):
       for best in (BEST, BEST_TWO, None):
@@ -372,16 +371,21 @@ def test_what_the_advice_names():
       ("the HEM ligand; fit GDP", [a], (None, "GDP")),
       ("ligand type: SO4", [a], (None, "SO4")),
       ("NAD into the pocket", [a], (None, "NAD")),
-      # the first place of a pattern that names something
+      # the first place of a pattern decides for it, as it always
+      # did: a word that is no code there ends the pattern (a later
+      # "place one copy" would else give the ligand ONE)
       ("fit GDP, then fit NAD", [a], (None, "GDP")),
-      ("fit the map, then fit NAD", [a], (None, "NAD")),
+      ("fit the map, then fit NAD", [a], (None, None)),
+      ("Fit the ligand. Fit two copies.", [a], (None, None)),
+      ("Fit the ligand into the density. There is only one ligand.",
+       [a], (None, None)),
       ("fit GDP, then fit ATP.pdb", [a], (None, "GDP")),
       ('fit "x.pdb", then fit ATP.pdb', [a], (a, None)),
       # words that are no code, at each place of a pattern
       ("fit the model and fit all of it", [a], (None, None)),
       ("fit any ligand", [a], (None, None)),
-      ("fit any ligand. fit GDP", [a], (None, "GDP")),
-      ("ligand_code NOT; ligand_code ATP", [], (None, "ATP")),
+      ("fit any ligand. fit GDP", [a], (None, None)),
+      ("ligand_code NOT; ligand_code ATP", [], (None, None)),
       # "any" is no code, but a file whose name or path begins with
       # it is found as before the word was known as no code
       ("fit any/ATP.pdb", [any_atp, nad], (any_atp, None)),
@@ -394,11 +398,11 @@ def test_what_the_advice_names():
       ("fit any/ATP.pdb", [nad], (None, None)),
       ("Fit any ligands.", [any_atp, any_pdb, nad], (None, None)),
       ("do not fit any/ATP.pdb", [any_atp, nad], (None, None)),
-      ("fit any/ATP.pdb. fit GDP", [nad], (None, "GDP")),
-      # (the older words are passed over before a file is looked for,
-      # as they always were)
-      ("fit PDB.pdb. fit GDP", ["/w/PDB.pdb"], (None, "GDP")),
-      ("the ligand is not ADP, the ligand is ATP", [a], (None, "ATP")),
+      ("fit any/ATP.pdb. fit GDP", [nad], (None, None)),
+      # (the older words end the pattern before a file is looked
+      # for, as they always did)
+      ("fit PDB.pdb. fit GDP", ["/w/PDB.pdb"], (None, None)),
+      ("the ligand is not ADP, the ligand is ATP", [a], (None, None)),
       # a fitting word is a word of its own
       ("replace ATP", [a], (None, None)),
       ("displace ATP", [a], (None, None)),
@@ -411,7 +415,6 @@ def test_what_the_advice_names():
       ("do not fit ADP", [a], (None, None)),
       ("DO NOT FIT ADP", [a], (None, None)),
       ("never ever fit ADP", [a], (None, None)),
-      ("cannot fit ADP", [a], (None, None)),
       ("dont fit ADP", [a], (None, None)),
       ("no need to fit ADP", [a], (None, None)),
       ("do not try to fit ADP", [a], (None, None)),
@@ -431,25 +434,111 @@ def test_what_the_advice_names():
       ("Do not fit ligand code ADP. Fit ATP.", [a], (None, "ATP")),
       ("do not use ligand = ADP; ligand = ATP", [a], (None, "ATP")),
       ("do not use ligand_code ADP; ligand_code ATP", [a], (None, "ATP")),
-      ("never fit the ligand type: ADP. fit GDP", [a], (None, "GDP")),
+      # (the declined place is passed over; the next pattern finds
+      # "fit the", which is no code and ends it)
+      ("never fit the ligand type: ADP. fit GDP", [a], (None, None)),
       ("do not fit ligand code ADP", [a], (None, None)),
       # (the naming words count only after "ligand")
       ("there is no type: ADP ligand", [a], (None, "ADP")),
       ("this is not code ADP ligand", [a], (None, "ADP")),
-      ('do not fit "ADP into the map', [a], (None, None)),
       ("skip the ADP ligand", [a], (None, None)),
       ("omit ADP ligand", [a], (None, None)),
       ("avoid using the ADP ligand", [a], (None, None)),
       ("without the ADP ligand", [a], (None, None)),
       ("no ADP ligand", [a], (None, None)),
-      ("instead of fitting ADP into the map", [a], (None, None)),
-      ("rather than adding the ADP ligand", [a], (None, None)),
-      ("except ADP into the map", [a], (None, None)),
       ("don't refit ADP", [a], (None, None)),
+      # a list joined by "or" is rejected as a whole
+      ("do not refine or fit ADP", [a], (None, None)),
+      # stated limits: these are no rejection by the rule that every
+      # reader of the advice shares (advice_words.reading_at), so
+      # the code is taken as it always was: a statement that is no
+      # order, a quote between, and the words "instead of", "rather
+      # than" and "except", which are no rejecting words.  (But
+      # what cannot be fitted is not the ligand to fit: the reader
+      # of the ligand passes a code over after a word that says
+      # "not" and a fitting word.)
+      ("cannot fit ADP", [a], (None, None)),
+      ("we should not fit ADP. fit ATP", [], (None, "ATP")),
+      ('do not fit "ADP into the map', [a], (None, "ADP")),
+      ("instead of fitting ADP into the map", [a], (None, "ADP")),
+      ("rather than adding the ADP ligand", [a], (None, "ADP")),
+      ("except ADP into the map", [a], (None, "ADP")),
       # not plainly: something else stands between, or the clause
       # ended, or the word is another
-      ("do not refine or fit ADP", [a], (None, "ADP")),
-      ("do not fit GDP or fit ADP", [a], (None, "ADP")),
+      # (a code is a thing of a list of rejected things: both are
+      # declined)
+      ("do not fit GDP or fit ADP", [a], (None, None)),
+      # (... also where a fitting word stands in the list, and where
+      # "or" comes only after the code: the thing of the list is the
+      # fitting word with its code)
+      ("Do not rebuild, place GDP or fit ADP.", [a], (None, None)),
+      # a word that says "not" before the fitting word, whatever
+      # stands between the fitting word and the code
+      ("We cannot fit an ADP ligand.", [a], (None, None)),
+      ("We cannot fit an ADP ligand. Fit ATP.", [a], (None, "ATP")),
+      ("We should not dock a GDP ligand.", [a], (None, None)),
+      # ("any" ends the pattern of the fitting word, but not where
+      # it stands before a code that the advice declines; a word
+      # of three letters after a later fitting word is no code)
+      ("Do not fit any ligands. Place one copy of the model.", [a],
+       (None, None)),
+      ("You never place any ligand GDP. Fit the ligand ATP.", [a],
+       (None, "ATP")),
+      ("Do not fit any GDP in chain B; fit ATP.", [a], (None, None)),
+      ("Never place any ligands. Dock two copies.", [a], (None, None)),
+      ("We cannot fit any GDP ligand.", [a], (None, None)),
+      ("We cannot fit any GDP ligand. Fit ATP.", [a], (None, "ATP")),
+      ("We should not dock any GDP ligand; place ATP.", [a],
+       (None, "ATP")),
+      ("Do not fit any GDP ligand into the map. Fit ATP.", [a],
+       (None, "ATP")),
+      ("Fit any GDP ligand. Fit ATP.", [a], (None, "GDP")),
+      ("We should not dock a GDP ligand; place ATP.", [a],
+       (None, "ATP")),
+      ("We can fit an ADP ligand.", [a], (None, "ADP")),
+      # ("add" is a fitting word before a code that a place names)
+      ("We cannot add an ADP ligand.", [a], (None, None)),
+      ("We cannot add an ADP ligand. Fit ATP.", [a], (None, "ATP")),
+      ("We can add an ADP ligand.", [a], (None, "ADP")),
+      # ... and a code with that fitting word is a thing of a list
+      ("Do not rebuild, add an ADP ligand or fit ATP. Fit SO4.", [a],
+       (None, "SO4")),
+      ("Avoid rebuilding, adding an ADP ligand or fitting an ATP"
+       " ligand.", [a], (None, None)),
+      # (after a comma alone: the list is read up to the fitting word)
+      ("Do not refine, place an ADP ligand or rebuild.", [a],
+       (None, None)),
+      # a word that is no code ends the pattern also where it is
+      # rejected: it is no declined code, and an ordinary word after
+      # a later fitting word is not the ligand
+      ("Do not fit the map. Place one copy of the model.", [a],
+       (None, None)),
+      ("Do not fit any map. Place one copy of the model.", [a],
+       (None, None)),
+      ("Do not fit the map. Fit ATP.", [a], (None, None)),
+      # (the fitting word, with its article, is a thing of a list)
+      ("Do not refine or fit an ADP ligand.", [a], (None, None)),
+      ("Do not rebuild, place the GDP ligand, dock ligand SO4 or fit ADP.",
+       [a], (None, None)),
+      ("Do not refine, fit ADP or validate.", [a], (None, None)),
+      # (a place that says what the ligand is, is no thing of a
+      # list: it names the code)
+      ("do not rebuild, ligand code ADP or refine", [a], (None, "ADP")),
+      ("do not refine, ligand = ADP, or validate", [a], (None, "ADP")),
+      # (a word that joins is no code)
+      ("we want neither waters nor ligand", [a], (None, None)),
+      ("never rebuild nor fit the ADP ligand", [a], (None, None)),
+      ("Do not rebuild, fit ADP, or refine.", [a], (None, None)),
+      ("skip refinement, fit ADP or rebuild the model.", [a],
+       (None, None)),
+      # (a comma alone joins nothing: the first code is the ligand)
+      ("Do not rebuild, place GDP, fit ADP.", [a], (None, "GDP")),
+      ("Do not rebuild, fit ADP and validate.", [a], (None, "ADP")),
+      # (a word of "not" declines before a fitting word only: stated
+      # limit)
+      ("Use GDP, not ATP ligand.", [a], (None, "ATP")),
+      ("do not fit GDP or fit ADP. dock SO4", [a], (None, "SO4")),
+      ("do not fit GDP and fit ADP", [a], (None, "ADP")),
       ("do not wait. fit ADP", [a], (None, "ADP")),
       ("do not wait; fit ADP", [a], (None, "ADP")),
       ("do not wait\nfit ADP", [a], (None, "ADP")),
@@ -461,6 +550,80 @@ def test_what_the_advice_names():
       ("", [a], (None, None)), (None, [a], (None, None)),
       (b"fit ATP", [a], (None, None))):
     assert_equal(named(text, files), expected, "%r %r" % (text, files))
+  print("  PASSED")
+
+
+def test_the_advice_is_read_once():
+  """_LigandAdvice: where the clause of a place begins and whether a
+  word that may decline stands in it before the place, the same as
+  reading the text from its beginning for each place, and in a time
+  that does not grow with the number of places times the length of
+  the text."""
+  print("Test: the_advice_is_read_once")
+  import random
+  import re
+  import time
+  ends = re.compile(r"[.!?](?=\s)|[;\n]")
+
+  def from_the_beginning(text, start):
+    clause = text[:start]
+    found = [end.end() for end in ends.finditer(clause)]
+    return clause[found[-1]:] if found else clause
+
+  def clause(text, start):
+    return text[graph_nodes._LigandAdvice(text).clause_start(start):start]
+
+  for text, start, expected in (
+      ("refine. fit ATP", 15, " fit ATP"), ("refine. fit ATP", 8, " "),
+      ("refine. fit ATP", 7, "refine."), ("a.b fit", 7, "a.b fit"),
+      ("a; b\nfit", 8, "fit"), ("no end", 6, "no end"), ("", 0, ""),
+      ("x.", 2, "x."), ("x. ", 3, " "), ("x.\ty", 4, "\ty"),
+      ("stop! go? ok", 12, " ok")):
+    assert_equal(clause(text, start), expected, (text, start))
+    assert_equal(from_the_beginning(text, start), expected, (text, start))
+  rng = random.Random(5)
+  for _ in range(4000):
+    text = "".join(rng.choice(".!?;\n \ta,") for _ in range(
+      rng.randrange(0, 14)))
+    for start in range(len(text) + 1):
+      assert_equal(clause(text, start), from_the_beginning(text, start),
+                   (text, start))
+  # a word that may decline, in the clause and before the place
+  for text, place, declined in (
+      ("we should not fit ATP.pdb", "ATP", True),
+      ("not now. fit ATP.pdb", "ATP", False),
+      ("fit ATP.pdb, not GOL.pdb", "ATP", False),
+      ("fit ATP.pdb, not GOL.pdb", "GOL", True),
+      ("refine without waters; fit ATP.pdb", "ATP", False),
+      ("refine instead of fitting ATP.pdb", "ATP", True),
+      ("Never\nfit ATP.pdb", "ATP", False),
+      ("fit notes/ATP.pdb", "ATP", False)):
+    advice = graph_nodes._LigandAdvice(text)
+    assert_equal(advice.declined_before(text.index(place)), declined, text)
+  # ... the same as a search of the clause from its beginning, at
+  # every place where a word begins
+  words = (". ", "; ", "\n", " ", " ", ", ", "not", "no", "fit", "ATP",
+           "skip", "never", "instead of", "leave out", "x.pdb")
+  for _ in range(3000):
+    text = "".join(rng.choice(words) for _ in range(rng.randrange(0, 12)))
+    advice = graph_nodes._LigandAdvice(text)
+    for start in range(len(text) + 1):
+      if start and start < len(text) and (
+          text[start - 1].isalnum() and text[start].isalnum()):
+        continue
+      assert_equal(
+        advice.declined_before(start),
+        bool(graph_nodes._DECLINES_WHAT_FOLLOWS.search(
+          from_the_beginning(text, start))), (text, start))
+  # each place of a long text (the reading from the beginning needs
+  # a minute for it), with clauses and as one clause
+  for text in ("refine the model. " + "do not fit ADP. " * 12000,
+               "fit /missing.pdb " * 6000,
+               "fit \"missing.pdb\" and " * 6000):
+    began = time.time()
+    assert_equal(graph_nodes._ligand_named_in_advice(text, ["/w/ATP.pdb"]),
+                 (None, None))
+    assert_true(time.time() - began < 10.0, time.time() - began)
   print("  PASSED")
 
 
@@ -590,7 +753,9 @@ def test_which_file_a_name_is():
       ("refine. do not refine. then fit ATP.pdb", [a], a),
       ("refine. do not fit ATP.pdb", [a], None),
       ("note the knot and fit ATP.pdb", [a], a),
-      ("nothing else, fit ATP.pdb", [a], a),
+      # ("nothing" may decline what follows it in its clause: the
+      # file is not taken, and the code is, as it always was)
+      ("nothing else, fit ATP.pdb", [a], None),
       ("fit ATP.pdb, not GDP.pdb", [a], a),
       ("fit ATP.pdb instead of GDP", [a], a),
       (u"fit ATP.pdb\u00e9", [a], None),

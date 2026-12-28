@@ -14,20 +14,18 @@ The directives are those of the real extract_directives_simple and
 extract_directives (with a stand-in for the language model), the plans
 those of the real generate_plan.  No program and no model is run.
 """
-from __future__ import absolute_import, division, print_function
 import contextlib
 import io
 import json
 
 from libtbx.langchain.tests.tst_utils import (
-  assert_equal, assert_true, run_tests_with_fail_fast)
-from libtbx.langchain.tests.tst_rebuild_request_rejected import (
-  _the_real_classifier)
+  assert_equal, assert_true, run_tests_with_fail_fast,
+  the_real_classifier)
 
 # (with the real intent classifier, at the import and in each test: in
 # a run of the whole suite an earlier test file has left a stand-in
 # for it, and the directives then hold no stop at all)
-with _the_real_classifier():
+with the_real_classifier():
   from libtbx.langchain.agent import directive_extractor
   from libtbx.langchain.agent import plan_generator
   from libtbx.langchain.agent import raw_advice_scanner
@@ -174,13 +172,14 @@ def test_the_stand_in_of_a_fitted_ligand():
       (u"fit ATP.pdb \ue000lig ", u"fit x.pdb \ue000lig "),
       ("", ""), (None, None)):
     assert_equal(without_file_names(text), expected, repr(text))
-  # each fitting word, and no other word
-  for word in ("fit", "fits", "fitting", "place", "placing", "add",
-               "adding", "dock", "docking"):
+  # each fitting word (the table of every reader of the advice:
+  # tst_advice_words.py), and no other word
+  for word in ("fit", "fits", "fitting", "place", "places", "placing",
+               "add", "adds", "adding", "dock", "docks", "docking"):
     for form in (word, word.upper(), word.capitalize()):
       assert_equal(without_file_names("%s ATP.pdb" % form),
                    "%s ATP x.pdb" % form)
-  for word in ("fitted", "fitter", "places", "placed", "adds", "docks",
+  for word in ("fitted", "fitter", "placed", "added", "docked",
                "refit", "put", "build", "use", "with", "superpose"):
     assert_equal(without_file_names("%s ATP.pdb" % word),
                  "%s x.pdb" % word)
@@ -346,7 +345,7 @@ def test_a_constraint_is_read_without_the_file_names():
 
 
 def run_all_tests():
-  with _the_real_classifier():
+  with the_real_classifier():
     run_tests_with_fail_fast()
 
 
