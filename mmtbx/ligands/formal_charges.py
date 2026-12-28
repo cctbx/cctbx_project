@@ -340,9 +340,12 @@ def _unpaired_electrons(hierarchy, is_metal, is_h, given,
   metals a multiplicity of 2 selects: one atom, also of a given charge, or
   several (atoms of a given charge apart; run,
   specific_atom_multiplicities). Sorry for a selection of H only or of
-  atoms of given charges only."""
+  atoms of given charges only, and for two selections that share an atom
+  (H, metals and, in a selection of several atoms, atoms of a given charge
+  apart)."""
   cache = hierarchy.atom_selection_cache()
   unpaired, groups = {}, []
+  selected_by = {} # {i_seq: the selection whose electron it may hold}
   for item in specific_atom_multiplicities or []:
     if item.multiplicity != 2 or item.atom_selection is None:
       continue
@@ -352,15 +355,23 @@ def _unpaired_electrons(hierarchy, is_metal, is_h, given,
     if selected and not heavy:
       raise Sorry(f"specific_atom_multiplicities: {item.atom_selection!r} "
         f"selects only H")
+    free = heavy
+    if len(heavy) > 1:
+      free = [i for i in heavy if i not in given]
+      if not free:
+        raise Sorry(f"specific_atom_multiplicities: every atom of "
+          f"{item.atom_selection!r} has a given charge; select the atom "
+          f"that has the unpaired electron")
+    for i in free:
+      if i in selected_by:
+        raise Sorry(f"specific_atom_multiplicities: {selected_by[i]!r} and "
+          f"{item.atom_selection!r} both select "
+          f"{hierarchy.atoms()[i].id_str()}; give each unpaired electron "
+          f"a selection that shares no atom with the others")
+      selected_by[i] = item.atom_selection
     if len(heavy) == 1:
       unpaired[heavy[0]] = 1
-      continue
-    free = [i for i in heavy if i not in given]
-    if heavy and not free:
-      raise Sorry(f"specific_atom_multiplicities: every atom of "
-        f"{item.atom_selection!r} has a given charge; select the atom that "
-        f"has the unpaired electron")
-    if free:
+    elif free:
       groups.append((item.atom_selection, free))
   return unpaired, groups
 
@@ -1075,8 +1086,10 @@ def run(model, extra_sigma_bonds=None, specific_atom_charges=None,
     charge leaves it no closed shell), or, among several, on the first one
     charged without it, atoms of a given charge apart (Sorry where none
     is, or where all have a given charge); a selection of H only stops,
-    one of no atom is skipped; an entry of another multiplicity or without
-    a selection is ignored.
+    and so do two entries that share an atom (H, metals and, in an entry of
+    several atoms, atoms of a given charge apart); a selection of no atom is
+    skipped; an entry of another multiplicity or without a selection is
+    ignored.
   method : str
     "consensus" (the default), or "templates" or "template_free": one of
     the two solutions alone, without the check against the other and with
@@ -1096,9 +1109,10 @@ def run(model, extra_sigma_bonds=None, specific_atom_charges=None,
     without a selection or a charge, with a charge that is not an integer
     or on an H (that of a residue of H only may have +1 or -1), a
     multiplicity of 2 on H only or on several atoms all of a given charge
-    or none of them charged, an extra_sigma_bonds i_seq not in the model or
-    with a negative number, an H without a bonded heavy atom, and where the
-    method stops (module docstring).
+    or none of them charged, two such multiplicities that share an atom,
+    an extra_sigma_bonds i_seq not in the model or with a negative number,
+    an H without a bonded heavy atom, and where the method stops (module
+    docstring).
   ValueError
     For an unknown method.
   """

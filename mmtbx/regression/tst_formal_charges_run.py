@@ -562,15 +562,17 @@ def test_given_charges_and_templates():
 def test_multiplicities():
   """specific_atom_multiplicities. TYR without HH is 0 with a doublet on OH
   (each method) or on the residue, ASP without HD2 and HXT -1 (OXT-) with
-  one on the residue. A doublet stays on the one atom it selects where its
-  charge is given (ASP without HD2, OD2 given 0: 0); among several, an atom
-  of a given charge does not take it (LYS without HXT, NZ given +1: +1), nor
-  a metal (CYS and Zn, SG of the CYS; TYR after a Zn). It takes the place of
-  an atom the model lacks (the O of methanol without its CH3: 0). The atom
-  that has it is found by the method asked for first (paraquat, +2 by the
-  consensus and 0 by its atoms alone: +1, on N1, and a stop by its atoms
-  alone, none of them charged). A triplet, a doublet on a Zn, one on no atom
-  and one without a selection leave the charges."""
+  one on the residue and 0 with one on OD2 and one on OXT, or, OXT given 0,
+  with one on OXT and one on the residue: an atom of a given charge may also
+  be in a selection of several atoms. A doublet stays on the one atom it
+  selects where its charge is given (ASP without HD2, OD2 given 0: 0); among
+  several, an atom of a given charge does not take it (LYS without HXT, NZ
+  given +1: +1), nor a metal (CYS and Zn, SG of the CYS; TYR after a Zn). It
+  takes the place of an atom the model lacks (the O of methanol without its
+  CH3: 0). The atom that has it is found by the method asked for first
+  (paraquat, +2 by the consensus and 0 by its atoms alone: +1, on N1, and a
+  stop by its atoms alone, none of them charged). A triplet, a doublet on a
+  Zn, one on no atom and one without a selection leave the charges."""
   tyr = get_model(ccd_residue("TYR", ("HH",)))
   for method in formal_charges.methods:
     assert_charges(tyr, 0, [], method=method,
@@ -580,8 +582,13 @@ def test_multiplicities():
   assert_charges(tyr, -1, specific_atom_multiplicities=triplet)
   for selection in ("name QQ", None):
     assert_charges(tyr, -1, specific_atom_multiplicities=doublet(selection))
-  assert_charges(get_model(ccd_residue("ASP", ("HD2", "HXT"))), -1,
-    [("OXT", -1)], specific_atom_multiplicities=doublet("resname ASP"))
+  asp = get_model(ccd_residue("ASP", ("HD2", "HXT")))
+  assert_charges(asp, -1, [("OXT", -1)],
+    specific_atom_multiplicities=doublet("resname ASP"))
+  assert_charges(asp, 0, [],
+    specific_atom_multiplicities=doublet("name OD2") + doublet("name OXT"))
+  assert_charges(asp, 0, specific_atom_charges=given_charge("name OXT", 0),
+    specific_atom_multiplicities=doublet("name OXT") + doublet("resname ASP"))
   assert_charges(get_model(ccd_residue("ASP", ("HD2",))), 0, [],
     specific_atom_charges=given_charge("name OD2", 0),
     specific_atom_multiplicities=doublet("name OD2"))
@@ -611,8 +618,10 @@ def test_multiplicities():
 def test_multiplicities_that_stop():
   """A doublet stops on an atom whose given charge leaves it none (OH of TYR
   given -1), on an atom of TYR that lacks no bond (OH, CB), on the atoms of
-  TYR, none of them charged (beside a lone H, on that H), on an H only and
-  on atoms that all have a given charge."""
+  TYR, none of them charged (beside a lone H, on that H), on an H only, on
+  atoms that all have a given charge, and where two doublets share an atom
+  (ASP without HD2 and HXT: the residue twice, the residue and its OXT, the
+  OXT twice, also with its charge given)."""
   assert_stops(get_model(ccd_residue("TYR", ("HH",))),
     "OH has charge -1 in specific_atom_charges",
     specific_atom_charges=given_charge("name OH", -1),
@@ -636,6 +645,15 @@ def test_multiplicities_that_stop():
     assert_stops(tyr, "specific_atom_multiplicities", text,
       specific_atom_charges=given_charge("name OH or name N", 0),
       specific_atom_multiplicities=doublet(selection))
+  asp = get_model(ccd_residue("ASP", ("HD2", "HXT")))
+  for first, second in (("resname ASP", "resname ASP"),
+                        ("resname ASP", "name OXT"),
+                        ("name OXT", "name OXT")):
+    assert_stops(asp, "specific_atom_multiplicities", "both select",
+      specific_atom_multiplicities=doublet(first) + doublet(second))
+  assert_stops(asp, "specific_atom_multiplicities", "both select",
+    specific_atom_charges=given_charge("name OXT", 0),
+    specific_atom_multiplicities=2 * doublet("name OXT"))
 
 
 def test_radicals():
