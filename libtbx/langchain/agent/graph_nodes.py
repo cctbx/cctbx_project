@@ -4218,15 +4218,22 @@ def _build_with_new_builder(state):
             "BUILD: Ligand file %s is taken (user advice declines %s)"
             % (_lig_request.instead,
                ", ".join(_lig_request.declined_files)))
-    elif (_lig_request
-          and corrected_files.get("ligand") in _lig_request.declined_files
-          and (_lig_request.file or _lig_request.instead)):
-      # the file that was chosen is one that the words decline
-      _lig_left = _lig_request.file or _lig_request.instead
-      state = _log(state,
-        "BUILD: Ligand file %s is taken, not %s (declined in user advice)"
-        % (_lig_left, corrected_files["ligand"]))
-      corrected_files["ligand"] = _lig_left
+    elif _lig_request:
+      # a file that was chosen and that the words decline gives way to
+      # what they name (a file, else a code), else to a file that is
+      # left
+      _lig_chosen = corrected_files.get("ligand")
+      if not isinstance(_lig_chosen, (list, tuple)):
+        _lig_chosen = [_lig_chosen]
+      _lig_left = (_lig_request.file or _lig_request.code
+                   or _lig_request.instead)
+      if _lig_left and any(
+          isinstance(f, str) and f in _lig_request.declined_files
+          for f in _lig_chosen):
+        state = _log(state,
+          "BUILD: Ligand %s is taken, not %s (declined in user advice)"
+          % (_lig_left, ", ".join(str(f) for f in _lig_chosen)))
+        corrected_files["ligand"] = _lig_left
 
     # === OVERRIDE MODEL FOR REFINEMENT ===
     # The LLM often picks the original (unrefined) model

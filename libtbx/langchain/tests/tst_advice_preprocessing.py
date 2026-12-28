@@ -598,6 +598,9 @@ def test_new_rfree_flags_only_where_the_user_asks():
             _FLAGS_RUN_WORDS + " Set generate_rfree_flags to True.",
             _FLAGS_RUN_WORDS + " Create new flags for R-free.",
             _FLAGS_RUN_WORDS + "\nR-free flags: generate a new set.",
+            # (a second review, 2026-12-27)
+            "Refine without NCS and set generate_rfree_flags=True.",
+            _FLAGS_RUN_WORDS + " R-free flags: generate a fresh set.",
             # (also under a condition that the user states)
             _FLAGS_RUN_WORDS + " If the file has no R-free flags,"
             " generate them."):
@@ -615,7 +618,16 @@ def test_new_rfree_flags_only_where_the_user_asks():
             # (a review, 2026-12-27: these kept the setting)
             _FLAGS_RUN_WORDS + " Do not use generate_rfree_flags=True.",
             _FLAGS_RUN_WORDS + " Use the existing R-free flags and make"
-            " a new model."):
+            " a new model.",
+            # (a second review, 2026-12-27)
+            _FLAGS_RUN_WORDS + " Make sure the existing R-free flags are"
+            " preserved.",
+            _FLAGS_RUN_WORDS + " Keep the R-free flags generated in the"
+            " previous run.",
+            _FLAGS_RUN_WORDS + " Never set"
+            " xray_data.r_free_flags.generate=True.",
+            _FLAGS_RUN_WORDS + " Do not use"
+            " data_manager.r_free_flags.generate=True."):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE, words, _FLAGS_RUN_REPLY)
         assert "program_settings" not in directives, (words, directives)
@@ -652,6 +664,15 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Set generate_rfree_flags to True.", True),
             ("Do not use generate_rfree_flags=True.", False),
             ("Do not set generate_rfree_flags.", False),
+            ("Refine without NCS and set generate_rfree_flags=True.", True),
+            ("Do not use NCS, set generate_rfree_flags=True.", True),
+            ("R-free flags: generate a fresh set.", True),
+            ("The free R flags should be regenerated.", True),
+            ("Make sure the existing R-free flags are preserved.", None),
+            ("Keep the R-free flags generated in the previous run.", None),
+            ("Make a new test set.", True),
+            ("Never set xray_data.r_free_flags.generate=True.", False),
+            ("Do not use data_manager.r_free_flags.generate=True.", False),
             ("Use the R-free flags from old.mtz.", None),
             ("Refine new_rfree_flags.pdb.", None),
             ("", None), (None, None), (3, None)):

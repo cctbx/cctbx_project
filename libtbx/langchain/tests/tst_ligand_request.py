@@ -960,6 +960,15 @@ def test_a_declined_file_that_was_chosen_is_not_fitted():
     assert_equal(ligands(_command(
       "Fit NAD into the density.", carried, TWO, best=BEST,
       strategy=strategy)), expected)
+  # a declined file that was chosen gives way also to a residue code
+  # that the words name, and where it was chosen as a list (a second
+  # review, 2026-12-27)
+  assert_equal(ligands(_command(
+    "Do not fit NAD. Fit ATP.", {}, TWO, named={"ligand": NAD}, best=BEST)),
+    ["ATP"])
+  assert_equal(ligands(_command(
+    "Do not fit NAD. Fit ATP.pdb.", {}, TWO, named={"ligand": [NAD]},
+    best=BEST)), [ATP])
   # where the fit as a whole is declined and this step is reached
   # all the same (an older session), a declined file is not chosen
   # while another is left

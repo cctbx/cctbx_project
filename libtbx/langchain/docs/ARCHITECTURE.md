@@ -7145,53 +7145,48 @@ if USE_NEW_COMMAND_BUILDER:
 ```
 
 Before the builder is called, BUILD fills the ligand of
-`phenix.ligandfit` from the advice where none was chosen
-(`_ligand_named_in_advice`).  It looks at the places where the advice
-names a ligand (`_LIGAND_PLACES`: "the ligand is NAD", "ligand code
-NAD", "fit [the] [ligand] NAD", "the NAD ligand", "NAD into"),
-pattern by pattern in this order, each from the start of the text.  A
-place with a code is passed over if its three characters are a word
-and no code (`THE`, `PDB`, ...) or if it is plainly declined
-(`_PLAINLY_DECLINED`: only small words, one word of fitting or using,
-an article, "ligand" or the words with which a ligand is named, and
-an opening quote stand between a declining word and the place: "do
-not fit ADP", "skip the ADP ligand", "do not fit ligand code ADP";
-"just" is none of the small words, so "do not just fit ATP" names
-ATP; until 2026-12-26 the
-first code decided also where it was declined, and "Do not fit ADP.
-Fit ATP." gave `ligand=ADP`).  Otherwise, at a place:
+`phenix.ligandfit` where none was chosen (`_ligand_named`).  It does
+not read the advice itself (until 2026-12-27 it had patterns of its
+own, `_LIGAND_PLACES`, which took "Do not, under any circumstances,
+fit ATP." as `ligand=ATP`): it takes the one reading of the intent
+classifier, `ligand_request_of`: the reading of the user's own words
+that the directives carry (`workflow_preferences["ligand_request"]`,
+see "What the advice says of fitting a ligand"), else, where they
+carry none (no words of the user's own were known, an older session),
+the reading of the advice text.  From the reading and the ligand
+files of the session (`_known_ligand_files`: the ligand categories,
+and the ligand files that the client's best files name):
 
-1. A ligand file of the session that is named there is the ligand
-   (`_ligand_file_named_at`; `_known_ligand_files`: the ligand
-   categories, and the ligand files that the client's best files
-   name; of several files of the name the last listed).  The name
-   of a file is not a residue code: "Fit ATP.pdb into the density"
-   names the file, not the code `ATP` (until 2026-12-25 the command
-   got `ligand=ATP`).  After a fitting word the file may also stand
-   in quotes or brackets or be given by its whole path
-   ("Fit "ATP.pdb"", "fit /w/ATP.pdb"; until 2026-12-26 these were
-   left to the builder, which took another ligand file where the
-   session had two).  The known names are looked for at the place
-   (the file's name, with folders of its path or without, ending
-   there: `ATP.pdb_old` and `ATP.pdb.-x` are not `ATP.pdb`); no name
-   is cut out of the advice.  No file is named where a word that
-   declines stands before the place in its clause ("do not fit
-   ATP.pdb; fit ATP instead").
-2. Otherwise a three-character residue code there is the ligand,
-   unless it is the word `ANY` ("fit any ligands"; a file is looked
-   for first, so that "fit any/ATP.pdb" still names the file).
-3. Otherwise the next place is looked at.  If none is left the
-   advice names no ligand and the builder chooses as without it.
+1. A ligand file of the session that the words name is the ligand
+   ("Fit ATP.pdb into the density" names the file, not the code
+   `ATP`; also in quotes or brackets, by its whole path or as
+   `./ATP.pdb`; of several files of the name the last listed).
+2. Otherwise a residue code that the words name is the ligand
+   ("Fit ATP.", "the ligand is NAD").  A residue code that the
+   language model put in its strategy comes before the words, but
+   not one that the words decline.
+3. Otherwise, where the words decline a ligand file of the session
+   ("Do not fit NAD." with `ligand_NAD.pdb`), the ligand is one of
+   the ligand files that are left: the client's best ligand file if
+   it is one of them, else the last listed.  A restraints file
+   (`ligand_cif`) is never taken in the place of a ligand.  A
+   declined file that the language model chose (alone or in a
+   list) gives way to what the words name (a file, else a code),
+   else to a file that is left.  Where no other ligand file is left, the builder
+   chooses as without the advice.
+4. Otherwise the advice names no ligand and the builder chooses.
 
-A fitting word is "fit", "refit", "place" or "dock" as a word of its
-own ("replace ATP with water" fits nothing).  A declining word that
-does not stand plainly before the place ("do not refine or fit ATP")
-leaves the code as it was read before; whether a ligand is fitted at
-all is not decided here.  A path that is not the file's own ("fit
-./ATP.pdb" for `/w/ATP.pdb`) names no file.  The name of a file that
-is no ligand file of the session gives the code it gave (but `ANY`
-is no code: "fit ANY.pdb" with no such ligand file names nothing).
-`tests/tst_ligand_file_named.py`.
+A sentence that is unclear, or that declines and asks in one phrase
+("Instead of GDP fit ATP.pdb", "skip GDP and fit ATP.pdb", "Do not
+fit ADP yet, fit ATP."), names nothing.  The block after the builder
+that adds a ligand code when the command has none takes the code
+from the same reading ("Do not fit ADP." adds none).  Nothing is
+taken out of the session's files, and BUILD never raises for the
+reading.  Log lines: `BUILD: Ligand file ... is named in user
+advice`, `BUILD: Extracted ligand code '...' from user advice`,
+`BUILD: Ligand file ... is taken (user advice declines ...)`,
+`BUILD: Ligand ... is taken, not ... (declined in user advice)`.
+`tests/tst_ligand_file_named.py`, `tests/tst_ligand_request.py`.
 
 ## Automatic Error Recovery
 
@@ -7394,7 +7389,23 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  An entry under a base name (the
+path) is kept while nothing is locked.  The setting is the user's only
+where the user's own text asks for new flags: the directive extractor
+(`_drop_unasked_rfree_flags`, after `validate_directives` on the path with a
+language model) takes it out of the program settings unless the raw advice
+(else the advice) asks for it with that value (`_asks_for_new_rfree_flags`:
+the setting itself, "=True", "to True" or alone; or a word for making before
+a word for the flags, or after them where it is about them, at most
+`_NEW_FLAGS_REACH` characters apart in one sentence; a refusal gives false,
+for the setting where the refusing word stands at most `_SETTING_REFUSAL_REACH`
+words before it in its clause; words of keeping the flags there are ask for
+nothing),
+with the log line `DIRECTIVES: Dropped generate_rfree_flags=... for ...`.
+Before 2026-12-27 a language model that rewrote the advice added "if the MTZ
+has no R-free flags, generate them with generate_rfree_flags=True" of its
+own, the setting followed, and a file that had flags got a new test set; the
+prompt (`ADVICE_PREPROCESSING_PROMPT`) now asks for no setting that the user
+did not ask for.  `tests/tst_advice_preprocessing.py`.  An entry under a base name (the
 whole map of an older client; in a map keyed by paths,
 `mtz_inspector.rfree_map_is_by_path`, the older client's entry for the name)
 is not used when two files of the session have the name; perceive notes
@@ -9056,6 +9067,35 @@ select it; and with `phenix.ligandfit` on the skip list a file named
 `my_ligand.pdb` still gave a ligand stage, which could offer only
 STOP.
 `tests/tst_ligand_fit_asked_for.py`.
+
+**The reading is made once, in the user's own words, and carried**
+(since 2026-12-27).  The advice that the plan and BUILD are given is
+normally the text that a language model wrote from the user's words,
+and a refusal or a request can be lost or added in it.  The directive
+extractor (`_carry_the_ligand_request`, with and without a language
+model) therefore reads the user's own words
+(`advice_preprocessor.users_own_words(raw_advice)`: without the
+headings and without the text of a README file) with
+`intent_classifier.ligand_request` and puts the result into the
+directives as plain data, `workflow_preferences["ligand_request"]`:
+`decision` (`asked`, `declined` or none), `places` (the ligands
+named to be fitted), `declined_codes` and `declined_names`.  The plan
+generator and BUILD take it with `ligand_request_of(directives,
+advice, files)` and `ligand_fit_instruction` (the skip list first,
+then the carried decision, then the text).  It is carried only where
+the user's own words are known and they, or the text given, say
+something of a ligand: without `raw_advice` (an older client, the
+rules fallbacks of `extract_directives` without it), with a README
+alone, and for a run in which no ligand is spoken of, the directives
+are as they were, and the readers read the text they are given as
+before.  A field of that name in a language model's reply is
+replaced or taken out; `validate_directives` keeps one of the right
+form, and the display shows it as one line ("asked for; ligand
+named: ATP; not to be fitted: NAD (the user's own words)").  The
+client's own rules (`ai_agent.py`, `extract_directives_simple`
+without `raw_advice`) still read the text they are given.
+`tests/tst_ligand_request.py`.
+
 The files are
 read, so this acts where the plan is made from real paths (the
 client); with names alone nothing changes.  Without it a live run of

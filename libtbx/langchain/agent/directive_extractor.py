@@ -4871,22 +4871,36 @@ def _stop_after_rejected_task(directives, intent_result):
 
 # The setting that makes a program write new R-free flags, and how
 # a text asks for it: by the setting itself (with a value, "=True",
-# "to True", or with none), or by a word for making within a sentence
-# of a word for the flags and at most _NEW_FLAGS_REACH characters
-# from it: before the flags ("generate new R-free flags"), or after
+# "to True", or with none; not where a refusing word stands at most
+# _SETTING_REFUSAL_REACH words before it with no comma or "and"
+# between), or by a word for making within a sentence of a word for
+# the flags and at most _NEW_FLAGS_REACH characters from it: before
+# the flags ("generate new R-free flags"; not with a word of keeping
+# between, "make sure the existing R-free flags are kept"), or after
 # them where it can only be about them ("... no R-free flags,
 # generate them", "the flags should be regenerated"; not "use the
-# R-free flags and make a new model").
+# R-free flags and make a new model", not "the flags generated in
+# the last run").
 _RFREE_FLAGS_SETTING = "generate_rfree_flags"
 _NEW_FLAGS_REACH = 60
+_SETTING_REFUSAL_REACH = 3
 _SETS_RFREE_FLAGS = re.compile(
-    r"(?P<name>generate_rfree_flags|r_free_flags\s*\.\s*generate)\b"
+    r"(?P<name>(?:\w+\.)*(?:generate_rfree_flags"
+    r"|r_free_flags\s*\.\s*generate))\b"
     r"(?:\s*(?:=|:|\bto\b|\bis\b|\bas\b)\s*(?P<value>\w+))?",
     re.IGNORECASE)
-# (a word before the setting in its sentence that refuses it)
+# (a refusing word shortly before the setting, in its clause)
 _REFUSES_THE_SETTING = re.compile(
-    r"\b(?:not|never|no|without|dont|avoid)\b|n['\u2019]t\b"
-    r"(?=[^.;!?\n]*\Z)", re.IGNORECASE)
+    r"(?:\b(?:not|never|no|without|dont|avoid)\b|n['\u2019]t\b)"
+    r"(?:\s+(?!and\b|or\b|but\b|then\b)[\w'\u2019-]+){0,%d}\s*\Z"
+    % _SETTING_REFUSAL_REACH, re.IGNORECASE)
+# (words between a making word and the flags that speak of keeping
+# the flags there are, and "make sure", which makes nothing)
+_KEEPS_THE_FLAGS = re.compile(
+    r"\b(?:existing|current|present|same|original|old|previous|kept|keep"
+    r"|preserv\w*|retain\w*|reus\w*|unchanged)\b", re.IGNORECASE)
+_MAKE_SURE = re.compile(r"mak(?:e|es|ing)\s+(?:sure|certain)\b",
+                        re.IGNORECASE)
 _RFREE_WORDS = r"(?:r[\s_-]*free|free[\s_-]*r|rfree|cross[\s_-]*validation)"
 _RFREE_FLAGS_WORDS = (
     r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?(?:flags?|sets?|reflections)"
@@ -4896,9 +4910,11 @@ _MAKING_WORDS = (
     r"(?:(?:re)?generat\w*|creat\w*|mak(?:e|es|ing)|(?:re-?)?assign\w*"
     r"|add(?:s|ing)?|new|fresh)")
 _MAKING_OF_THEM = (
-    r"(?:(?:re)?generated|created|made|(?:newly\s+|re-?)?assigned|added"
+    r"(?:be\s+(?:newly\s+)?(?:(?:re)?generated|created|made"
+    r"|(?:re-?)?assigned|added)"
     r"|(?:(?:re)?generate|create|make|assign|add)\s+"
-    r"(?:them|it|one|ones|new\s+ones|a\s+new\s+(?:set|one)))")
+    r"(?:them|it|one|ones|(?:new|fresh)\s+ones"
+    r"|a\s+(?:new|fresh)\s+(?:set|one)))")
 _MAKES_RFREE_FLAGS = re.compile(
     r"\b(?P<first>%(making)s)\b[^.;!?\n]{0,%(reach)d}?\b%(flags)s\b"
     r"|\b%(flags)s\b[^.;!?\n]{0,%(reach)d}?\b(?P<second>%(them)s)\b"
@@ -4933,11 +4949,16 @@ def _asks_for_new_rfree_flags(text):
                 value = _bool_from_text(found.group("value"))
             except ValueError:
                 pass
-        sentence = re.split(r"[.;!?\n]", lower[:found.start("name")])[-1]
-        if _REFUSES_THE_SETTING.search(sentence):
+        clause = re.split(r"[;!?,\n]|\.(?:\s|\Z)",
+                          lower[:found.start("name")])[-1]
+        if _REFUSES_THE_SETTING.search(clause):
             value = False
         said.append(value)
     for found in _MAKES_RFREE_FLAGS.finditer(lower):
+        if found.group("first") and (
+                _KEEPS_THE_FLAGS.search(found.group(0))
+                or _MAKE_SURE.match(lower, found.start("first"))):
+            continue
         start = found.start("first" if found.group("first") else "second")
         said.append(not (rejected_at and rejected_at(lower, start)))
     if not said:
