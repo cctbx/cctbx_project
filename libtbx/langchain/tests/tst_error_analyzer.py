@@ -1326,6 +1326,26 @@ def test_list_cut_by_the_client_is_completed_from_the_log():
     assert pairs[:10] + "\n" in whole
     assert_equal(choices(whole, _command_log(REFINE_BLOCK, "Sorry")),
                  cut_choices)
+    # the step's own list is whole and ends in a hint that names no
+    # parameter; the client's text is cut after its first choice: an
+    # older list that the program printed, with one more choice, is
+    # not taken
+    plain = REFINE_BLOCK.replace(
+        "Please use miller_array.labels.name\nto specify",
+        "Please specify")
+    assert "Please specify an unambiguous" in plain
+    older = REFINE_BLOCK.replace(
+        row + pairs, row + pairs + "\n" + row + "IOLD,SIGIOLD")
+    first = message[:message.index(LYSO_CHOICES[0]) + len(LYSO_CHOICES[0])]
+    assert_equal(choices(first, _command_log(
+        older, "\n" + plain + "\n" + REFINE_SORRY)), LYSO_CHOICES)
+    # the step's own text and the client's are cut inside the path of
+    # the first row: a printed list of another file is not this list
+    in_path = message[:message.index(row) + 12]
+    assert in_path.endswith("/data/lyso")
+    assert_none(choices(in_path, _command_log(OLDER_BLOCK, in_path)))
+    assert_equal(choices(in_path, _command_log(REFINE_BLOCK, in_path)),
+                 LYSO_CHOICES)
     # (a log with fewer choices than the error text is not its list)
     assert not create_analyzer()._log_list_continues(
         "x.mtz:A\n  x.mtz:B",

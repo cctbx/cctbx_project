@@ -7242,7 +7242,10 @@ short) or in the start of the log's next row.  If the step's own
 error text in the log is cut too, what the program printed is
 read; if the step's own list is whole, what the program printed
 is not looked at (it can be an older list that starts in the same
-way).  If the error text goes on in another way after its list, the
+way; whether the step's own list is cut is seen from the step's
+own text).  A step's own text that is cut inside its first row takes
+a printed list only if that list's first row starts in the same way.
+If the error text goes on in another way after its list, the
 list is complete and is used as it is
 (`ErrorAnalyzer._log_list_continues`,
 `test_list_cut_by_the_client_is_completed_from_the_log`).
