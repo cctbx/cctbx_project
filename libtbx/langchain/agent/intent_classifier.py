@@ -1040,7 +1040,15 @@ def _places_of(sentence):
     (the number of the pattern, where, the residue code or None, the
     name of a file as written or None) each.  See _PLACES, above."""
     text = sentence.text
-    if sentence.kind not in (_ASKS, _NOTHING):
+    # (a sentence that is unclear only by a word that sets something
+    # aside still names its ligand, in a phrase without such a word:
+    # "Refine the protein without NCS, then fit ATP."; not in a
+    # question, and not where a word negates: "Do not fit NAD, fit
+    # NAD.")
+    unclear = (sentence.kind == _UNCLEAR
+               and not getattr(sentence, "a_question", False)
+               and not _NEGATES.search(text))
+    if sentence.kind not in (_ASKS, _NOTHING) and not unclear:
         return
     if sentence.asked_for is not None:
         # a closed form names its ligand itself
@@ -1066,6 +1074,17 @@ def _places_of(sentence):
                 word = bisect.bisect_left(declining, phrase)
                 if word < len(declining) and declining[word] < at:
                     continue
+                if unclear:
+                    # (the first request of the sentence is in this
+                    # phrase: what is set aside is not a fit)
+                    if (sentence.request is None
+                            or sentence.request.start() < phrase):
+                        continue
+                    following = bisect.bisect_right(phrases, found.start())
+                    end = (phrases[following] if following < len(phrases)
+                           else len(text))
+                    if word < len(declining) and declining[word] < end:
+                        continue
             elif not (sentence.asked_in[0] <= found.start()
                       < sentence.asked_in[1]):
                 continue

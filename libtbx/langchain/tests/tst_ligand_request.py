@@ -321,6 +321,19 @@ def test_what_is_declined_and_what_is_fitted_instead():
   for text in ("Place ATP with no restraints, then stop.",
                "Fit ATP with no waters."):
     assert_equal(ic.ligand_request(text).decision, ic.ASKED, repr(text))
+  # a sentence that is unclear only by a word that sets something
+  # aside still names its ligand: an older session's BUILD fits it,
+  # as it did (a review, 2026-12-28)
+  said = "Refine the protein without NCS, then fit ATP."
+  r = ic.ligand_request(said, [ATP, NAD], NAD)
+  assert_equal((r.decision, r.ligand), (None, "ATP"), said)
+  command = _command(said, {}, BASE + [NAD], best={"ligand_pdb": NAD})
+  assert_equal([w for w in command.split() if w.startswith("ligand=")],
+               ["ligand=ATP"], said)
+  for said in ("Do not fit NAD, fit NAD.", "Do not fit ATP yet.",
+               "Rather than fit ATP.pdb, fit ATP into the density.",
+               "Refine without NCS and fit the ligand."):
+    assert_equal(ic.ligand_request(said, [ATP, NAD], NAD).ligand, None, said)
   # ... and only there
   for text in ("Fit no ligand.", "We fit the ligand with no success."):
     assert_true(ic.ligand_request(text).decision != ic.ASKED, repr(text))

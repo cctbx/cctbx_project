@@ -766,6 +766,8 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Generate new, random R-free flags.", True),
             ("Generate a new set of 5% R-free flags.", True),
             # (a review, 2026-12-28)
+            ("Generate a new R-free test set.", True),
+            ("Keep the R-free test set.", False),
             ("Please regenerate all R-free flags.", True),
             ("Do not generate any more R-free flags.", False),
             ("Replace the flags --strict and --fast with their default"
@@ -797,6 +799,7 @@ def test_new_rfree_flags_only_where_the_user_asks():
     for text in ("Generate " + "1  " * 32 + "model.",
                  "generate " + "a new set of the " * 1500 + "x",
                  "new " * 6000, "r-free flags " * 2000,
+                 "x." * 9999 + "x", "x.generate_rfree_flags " * 800,
                  "do not change " + "the old " * 3000):
         start = time.time()
         asks(text)

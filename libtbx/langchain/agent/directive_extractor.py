@@ -4898,8 +4898,9 @@ def _stop_after_rejected_task(directives, intent_result):
 _RFREE_FLAGS_SETTING = "generate_rfree_flags"
 _NEW_FLAGS_REACH = 60
 _SETTING_REFUSAL_REACH = 5
+_SETTING_LOOK_BACK = 200
 _SETS_RFREE_FLAGS = re.compile(
-    r"(?P<name>(?:\w+\.)*(?:generate_rfree_flags"
+    r"(?<![\w.])(?P<name>(?:\w+\.)*(?:generate_rfree_flags"
     r"|r_free_flags\s*\.\s*generate))\b"
     r"(?:\s*(?:=|:|\bto\b|\bis\b|\bas\b)\s*(?P<value>\w+))?",
     re.IGNORECASE)
@@ -4914,7 +4915,7 @@ _MAKE_SURE = re.compile(r"mak(?:e|es|ing)\s+(?:sure|certain)\b",
                         re.IGNORECASE)
 _RFREE_WORDS = r"(?:r[\s_-]*free|free[\s_-]*r|rfree|cross[\s_-]*validation)"
 _RFREE_FLAGS_WORDS = (
-    r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?"
+    r"(?:(?:%(rfree)s|free)[\s_-]*(?:r[\s_-]*)?(?:test[\s_-]*)?"
     r"(?:flags?|sets?|reflections|columns?|arrays?|labels?)"
     r"|(?:flags?|sets?)\s+(?:for|of)\s+%(rfree)s|test[\s_-]*sets?"
     r"|freer(?:_flags?)?)"
@@ -5037,8 +5038,12 @@ def _asks_for_new_rfree_flags(text):
                 value = _bool_from_text(found.group("value"))
             except ValueError:
                 pass
-        clause = re.split(r"[;!?,\n]|\.(?:\s|\Z)",
-                          lower[:found.start("name")])[-1]
+        # (only the text right before the setting: the time does not
+        # grow with the length of the text)
+        clause = re.split(
+            r"[;!?,\n]|\.(?:\s|\Z)",
+            lower[max(0, found.start("name") - _SETTING_LOOK_BACK):
+                  found.start("name")])[-1]
         if _REFUSES_THE_SETTING.search(clause):
             value = False
         # (asked for under a condition: the builder's to see)

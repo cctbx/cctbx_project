@@ -7191,6 +7191,10 @@ the ligand. Fit GDP.pdb.").  This is read with files that have no
 names, so the decision does not go by the names of the files.  After
 an order, "with no" sets something else aside as "without" does ("Fit
 ligand_NAD.pdb with no waters." names the file).
+A sentence that is unclear as a whole only by a word that sets
+something aside still names its ligand where its first request stands
+in a later phrase ("Refine the protein without NCS, then fit ATP."
+names ATP; the decision stays open).
 
 A sentence that is unclear, or that declines and asks in one phrase
 ("Instead of GDP fit ATP.pdb", "skip GDP and fit ATP.pdb", "Do not
