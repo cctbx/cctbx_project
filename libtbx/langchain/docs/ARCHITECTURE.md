@@ -7704,7 +7704,7 @@ The agent generates structured summaries of completed sessions with optional LLM
 3. **Input Section**: Files, user advice, experiment type, resolution
 4. **Input Data Quality**: Metrics from xtriage/mtriage (resolution, completeness, twinning)
 5. **Workflow Path**: High-level description of strategy taken
-6. **Steps Performed**: Table of all cycles with key metrics
+6. **Steps Performed**: Table of the program cycles with result (OK, FAILED, FAILED*) and key metric; below it, the stages of the plan that were not run (rules: `_plan_stages_not_run`)
 7. **Final Quality**: Final metrics with quality assessments
 8. **Key Output Files**: Output files from the session with relative paths
 9. **Failure Diagnosis** *(only on fatal error)*: Path to `ai_failure_diagnosis.html` — shown when the session ended due to a diagnosable terminal failure; see [Diagnosable Terminal Errors](#diagnosable-terminal-errors)

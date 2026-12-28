@@ -782,6 +782,11 @@ summary_display:
       metrics: [tfz]
       fallback_format: "Completed"
 
+    phenix.voyager.picard:
+      format: "TFZ: {tfz:.1f}"
+      metrics: [tfz]
+      fallback_format: "Completed"
+
     phenix.predict_and_build:
       # predict_and_build can produce different outputs:
       # - Full run: builds and refines model (r_free available)
