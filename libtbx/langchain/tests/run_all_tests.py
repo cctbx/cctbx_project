@@ -2611,6 +2611,8 @@ def main():
     for _label, _module in (
             ("Data file kinds",
              "tst_data_file_kinds"),
+            ("Docked after the placement check",
+             "tst_docked_after_placement_check"),
             ("Refine geometry from the log",
              "tst_refine_geometry_from_log"),
             ("Graph state keys",
@@ -2619,12 +2621,18 @@ def main():
              "tst_builder_context"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
+            ("State with only STOP offered",
+             "tst_stop_only_state"),
             ("R-free lock and a named data file",
              "tst_rfree_lock_named_data"),
+            ("A skip is not work done",
+             "tst_skip_is_not_work_done"),
             ("Validation cleared by later model",
              "tst_validation_cleared_by_later_model"),
             ("Ligand in the input model",
              "tst_ligand_in_input_model"),
+            ("Wait for a refinement after ligandfit",
+             "tst_wait_for_refine_after_ligandfit"),
             # Log analysis replacement (Steps 1-3).  Each of the next
             # four SKIPS rather than fails when its data directory is
             # absent, and says so on its own last line.  A skip is not a

@@ -443,15 +443,14 @@ def test_a_skipped_autosol_gives_no_phases():
                 _offered("xray", files, ["phenix.autosol"], asked,
                          xtriage_done=True)[:2],
                 _offered("xray", files, (), asked, xtriage_done=True)[:2])
-    # An older rule shows where the skip gave phases before: with a
-    # model file, a skip of autosol (as of Phaser) says that the model
-    # is placed.  Pinned as it is; autobuild is not offered.
+    # ... and with a prediction done: a skip of autosol does not say
+    # that the model is placed (it did; tst_skip_is_not_work_done.py)
     history = dict(xtriage_done=True, predict_done=True)
     assert_equal(_offered("xray", _XRAY_MODEL, **history)[0],
                  "xray_has_prediction")
     assert_equal(
         _offered("xray", _XRAY_MODEL, ["phenix.autosol"], **history)[:2],
-        ("xray_refined", ["phenix.refine"]))
+        _offered("xray", _XRAY_MODEL, **history)[:2])
     # autosol that has run does give phases, skipped afterwards or not
     for skip in ((), ["phenix.autosol"]):
         assert_equal(

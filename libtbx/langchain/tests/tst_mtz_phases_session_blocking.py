@@ -496,8 +496,10 @@ def test_hopeless_rfree_routes_to_obtain_model():
         "Bug F fix must route to obtain_model step"
     assert "0.45" in block, \
         "Bug F fix must use 0.45 as the hopeless R-free threshold"
-    # MR done: phaser_done, or _mr_done(context) (Phaser or picard).
-    assert "phaser_done" in block or "_mr_done(" in block, \
+    # MR ran: phaser_done, or _mr_done(context) or _mr_ran(context)
+    # (Phaser or picard; _mr_ran does not count a skipped one).
+    assert ("phaser_done" in block or "_mr_done(" in block
+            or "_mr_ran(" in block), \
         "Bug F fix must check that MR has run"
     assert "refine_count" in block, \
         "Bug F fix must check refine_count"
