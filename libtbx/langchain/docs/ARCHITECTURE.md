@@ -281,6 +281,22 @@ Persists workflow state across cycles:
   output files (e.g., map coefficients MTZ) and evaluate them through the best_files
   tracker. This ensures `best_files["map_coeffs_mtz"]` is populated even when the
   client doesn't track all output files.
+- **A cycle's metrics go to the files it wrote** — `session.written_in_cycle`
+  leaves out of a cycle's listed and found files those that are as they were
+  before the cycle ran (size and modification time, kept per cycle as
+  `input_file_stamps` for the files the command names and `output_file_stamps`
+  for the files listed or found; `removed_cycle_file_stamps` keeps those of
+  cycles removed by `cleanup_failed_cycles` or `remove_last_cycles`). A program that writes no file of a
+  category gives its metrics to the file of that category its command names; a
+  program whose definition lists no output file (`session.only_measures`) is
+  taken to have written none of the files it lists.
+  `record_result` asks once and saves the files kept with the cycle, by their
+  full paths (`written_files`, `found_files`); the rebuilds of the best files give the
+  cycle's metrics to those files; the rebuild on load also takes, as before, a
+  file found in the cycle's folder that the session does not know (not listed
+  or found for a cycle, not given by the user, not named by a command so far). With nothing to compare (a cycle that listed files and was
+  saved before these records, a project folder that was moved) every listed
+  file is kept.
 - **Duplicate detection** — `is_duplicate_command()` uses a two-tier check: exact
   match against all prior commands, then 80%-token-overlap against successful
   commands. The overlap heuristic now compares file tokens (basenames with

@@ -19,6 +19,7 @@ Usage:
 from __future__ import absolute_import, division, print_function
 
 import os
+import stat
 import re
 import json
 from datetime import datetime
@@ -99,6 +100,33 @@ def _extract_file_basenames(command_str):
     return result
 
 
+def only_measures(program):
+    """True for a program the agent knows whose definition lists no
+    file that it writes (knowledge/programs.yaml, outputs: files),
+    for example phenix.model_vs_data and phenix.molprobity.  A cycle
+    of such a program is taken to leave the files it lists as they
+    were.
+
+    Parameters
+    ----------
+    program : str
+        The program name, as "phenix.X".
+
+    Returns
+    -------
+    bool
+    """
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import get_program
+    except ImportError:
+        from knowledge.yaml_loader import get_program
+    definition = get_program(program)
+    if not definition:
+        return False
+    outputs = definition.get("outputs")
+    return isinstance(outputs, dict) and not outputs.get("files")
+
+
 def _values_in_command(command):
     """
     The words of a recorded command, and the value of each key=value
@@ -130,6 +158,127 @@ def _values_in_command(command):
             if value and value not in values:
                 values.append(value)
     return values
+
+
+def _file_stamps(paths):
+    """Size and modification time of each file that is there, by its
+    real path (one file can be reached under several names).
+
+    Two equal stamps of one file are taken to mean that it was not
+    written between them (a file written again with the same size
+    within the time step of the file system is missed).
+    """
+    stamps = {}
+    for path in paths or []:
+        try:
+            status = os.stat(path)
+        except (OSError, TypeError, ValueError):
+            continue
+        if stat.S_ISREG(status.st_mode):
+            stamps[os.path.realpath(path)] = [
+                status.st_size, status.st_mtime_ns]
+    return stamps
+
+
+def written_in_cycle(cycles, cycle, files, category_of=None,
+                     also_written=(), removed_stamps=None,
+                     writes_no_file=False):
+    """
+    The files of a cycle that the cycle's metrics belong to.
+
+    A client lists, among the output files of a cycle, files the
+    command took as input and files written by earlier cycles.  A file
+    is unchanged when it is as it was before the cycle ran: the same
+    size and modification time as recorded when the command was decided
+    (a file the command names: input_file_stamps of the cycle), when
+    the command of an earlier cycle named it, or when an earlier cycle
+    listed or found it (output_file_stamps), also a cycle that has
+    since been removed (removed_stamps).  A program that writes no file
+    (writes_no_file) leaves every file as it was.  The file is
+    compared as it is now, so this is asked once, when the result of
+    the cycle is recorded; the answer is saved with the cycle
+    (written_files, found_files).  A file that the cycle wrote again
+    counts as written.
+
+    Without category_of, the unchanged files are left out.  With it,
+    one kind of unchanged file is kept, as before: a file that the
+    command names, of a category of which the cycle wrote no file.  A
+    program that only measures (for example phenix.model_vs_data)
+    gives its metrics to the model it was given, and to no other model
+    listed with it, also one that no cycle named or listed before.
+    Where the command names none of the listed kinds of file (its
+    files are not known, or it names a parameter file only), every
+    unchanged file of such a category is kept.
+
+    Without a record to compare, every file is kept, as before: a file
+    that is not on this machine, and every file of a session in which
+    an earlier cycle was saved before the records were made.
+
+    Parameters
+    ----------
+    cycles : list of dict
+        The cycle records of the session, in order.
+    cycle : dict
+        The cycle record: the same object as in cycles, not a copy.
+    files : list of str
+        Files listed or found for the cycle.
+    category_of : callable, optional
+        Gives the category of a file (BestFilesTracker).
+    also_written : list of str, optional
+        Files the cycle wrote that are not among files (found in its
+        folder): their categories count as written.
+    removed_stamps : dict, optional
+        The stamps of the files of cycles removed from the session
+        (removed_cycle_file_stamps), by real path: a list of stamps.
+    writes_no_file : bool, optional
+        The program of the cycle only measures: its definition lists no
+        output file (only_measures).  A file that is there is then
+        unchanged, with or without an earlier record of it.
+
+    Returns
+    -------
+    list of str
+        The files kept, in the order given.
+    """
+    # every stamp recorded for a file before this cycle ran
+    before = {}
+    for key, stamps in (removed_stamps or {}).items():
+        before[key] = list(stamps)
+    for earlier in cycles:
+        if earlier is cycle:
+            break
+        if (earlier.get("output_files") and
+                "output_file_stamps" not in earlier):
+            return list(files)
+        for record in ("input_file_stamps", "output_file_stamps"):
+            for key, stamp in (earlier.get(record) or {}).items():
+                before.setdefault(key, []).append(stamp)
+    named = cycle.get("input_file_stamps") or {}
+    for key, stamp in named.items():
+        before.setdefault(key, []).append(stamp)
+    unchanged = set()
+    for f in files:
+        if not f:
+            continue
+        key = os.path.realpath(f)
+        stamp = _file_stamps([f]).get(key)
+        if stamp is not None and (
+                writes_no_file or stamp in before.get(key, ())):
+            unchanged.add(f)
+    if unchanged and category_of is not None:
+        written = set(category_of(f)
+                      for f in list(files) + list(also_written)
+                      if f and f not in unchanged)
+        # (the command says which file was the input only if it names
+        # a file of one of the listed kinds)
+        names_a_listed_kind = (
+            set(category_of(key) for key in named) &
+            set(category_of(f) for f in files if f)) - {None}
+        unchanged = set(
+            f for f in unchanged
+            if category_of(f) in written
+            or (names_a_listed_kind and os.path.realpath(f) not in named))
+    return [f for f in files if f not in unchanged]
 
 
 class AgentSession:
@@ -368,7 +517,12 @@ class AgentSession:
                 )
 
         # Replay each cycle's output files with their metrics
+        # (a file a command names is known from that cycle on: an
+        # earlier cycle may be the one that wrote it)
+        known_files = self._known_files()
         for cycle in self.data.get("cycles", []):
+            known_files.update(cycle.get("input_file_stamps") or {})
+            known_files.update(cycle.get("output_file_stamps") or {})
             cycle_num = cycle.get("cycle_number", 1)
             program = cycle.get("program", "")
             result = cycle.get("result", "")
@@ -381,7 +535,22 @@ class AgentSession:
 
             # Discover output files — tries stored paths first, then falls
             # back to scanning the expected output directory on disk.
+            # A cycle recorded with the files its metrics went to
+            # (written_files: record_result) gives them to those files
+            # again.  A file that is found as before and that no record
+            # of the session knows (also every file of a project that
+            # was moved) is taken as before.
             output_files = self._discover_cycle_outputs(cycle)
+            recorded = "written_files" in cycle
+            # (none of the files listed for the cycle is where it was:
+            # a project that was moved; a deleted output is not that)
+            stamps = cycle.get("output_file_stamps") or {}
+            moved = bool(stamps) and not any(
+                os.path.exists(f) for f in stamps)
+            if recorded:
+                output_files = self._recorded_or_unknown(
+                    cycle["written_files"], output_files, known_files,
+                    add_unknown=not only_measures(program), moved=moved)
 
             # Determine stage from program
             stage = self._infer_stage_from_program(program)
@@ -493,6 +662,10 @@ class AgentSession:
             # and programs with require_best_files_only (like ligandfit) can't build.
             already_seen = {os.path.basename(f) for f in output_files if f}
             supplemental = self._find_missing_outputs(cycle, already_seen)
+            if recorded:
+                supplemental = self._recorded_or_unknown(
+                    cycle.get("found_files"), supplemental, known_files,
+                    add_unknown=not only_measures(program), moved=moved)
             for sf in supplemental:
                 if sf and os.path.exists(sf):
                     sf_basename = os.path.basename(sf).lower()
@@ -1799,6 +1972,11 @@ class AgentSession:
             cycle["explanation"] = explanation
         if command is not None:
             cycle["command"] = command
+            if not cycle.get("result"):
+                # the files the command names, as they are before it
+                # runs (a decision corrected after the run leaves them)
+                cycle["input_file_stamps"] = _file_stamps(
+                    _values_in_command(command))
         if expert_assessment and isinstance(
           expert_assessment, dict
         ):
@@ -1827,6 +2005,7 @@ class AgentSession:
             if isinstance(output_files, str):
                 output_files = [output_files]
             cycle["output_files"] = list(output_files)
+            cycle["output_file_stamps"] = _file_stamps(output_files)
 
             # Store the output directory for reliable future lookups.
             # Session cycle_number may not match GUI directory numbering
@@ -1878,7 +2057,29 @@ class AgentSession:
                 "real_space" not in program.lower()  # real_space_refine is cryo-EM
             )
 
-            for f in output_files:
+            # The files found in the cycle's folder that the client did
+            # not list (see below) are looked for first: a model among
+            # them is the model the cycle wrote.
+            # Which files the metrics go to is asked here, once, and
+            # saved with the cycle: the best files rebuilt from the
+            # saved session are then those of the run.
+            found = self._find_missing_outputs(
+                cycle, {os.path.basename(f) for f in output_files if f})
+            cycle["output_file_stamps"].update(_file_stamps(found))
+            removed_stamps = self.data.get("removed_cycle_file_stamps")
+            supplemental = written_in_cycle(
+                self.data.get("cycles", []), cycle, found,
+                removed_stamps=removed_stamps)
+            written = written_in_cycle(
+                self.data.get("cycles", []), cycle, output_files,
+                self.best_files._classify_category,
+                also_written=supplemental, removed_stamps=removed_stamps,
+                writes_no_file=only_measures(program))
+            # (saved by full path, as the found files are: a session
+            # read again from another folder finds the same files)
+            cycle["found_files"] = list(supplemental)
+            cycle["written_files"] = [os.path.abspath(f) for f in written]
+            for f in written:
                 # Build file-specific metrics
                 file_metrics = dict(metrics) if metrics else {}
 
@@ -2048,8 +2249,6 @@ class AgentSession:
             # coefficients) alongside refine_001_data.mtz, but the client may
             # only report the _data.mtz.  Without this, best_files["map_coeffs_mtz"]
             # stays empty and ligandfit can't build.
-            already_seen = {os.path.basename(f) for f in output_files if f}
-            supplemental = self._find_missing_outputs(cycle, already_seen)
             for sf in supplemental:
                 if sf and os.path.exists(sf):
                     sf_basename = os.path.basename(sf).lower()
@@ -2214,6 +2413,18 @@ class AgentSession:
             if c.get("program") not in ("CRASH", "")
             and c.get("result", "").startswith("SUCCESS")
         ]
+        # (the files of a removed cycle stay known as they were: a
+        # later cycle that lists one of them unchanged did not write
+        # it; written_in_cycle)
+        try:
+            from libtbx.langchain.agent.session_tools import (
+                keep_file_stamps_of_removed_cycles)
+        except ImportError:
+            from agent.session_tools import (
+                keep_file_stamps_of_removed_cycles)
+        keep_file_stamps_of_removed_cycles(self.data, [
+            cycle for cycle in self.data["cycles"]
+            if not any(cycle is c for c in kept)])
         self.data["cycles"] = kept
 
         removed = original_count - len(self.data["cycles"])
@@ -2844,6 +3055,43 @@ class AgentSession:
                        for sub in _intermediate_substrings)
         ]
 
+        return files
+
+    def _known_files(self):
+        """The real paths of the files the session knows apart from
+        the commands of its cycles: written or found by a cycle, of a
+        cycle that was removed, or given by the user (original_files).
+        (The rebuild adds the files each command names and each cycle
+        lists, cycle by cycle: a file a later cycle only lists may be
+        one an earlier cycle wrote and did not list.)"""
+        known = set(self.data.get("removed_cycle_file_stamps") or {})
+        known.update(os.path.realpath(f)
+                     for f in self.data.get("original_files") or [] if f)
+        for cycle in self.data.get("cycles", []):
+            known.update(
+                os.path.realpath(f)
+                for f in (cycle.get("written_files") or []) +
+                (cycle.get("found_files") or []) if f)
+        return known
+
+    @staticmethod
+    def _recorded_or_unknown(recorded, found, known, add_unknown=True,
+                             moved=False):
+        """The files of a cycle for the rebuild of the best files: the
+        recorded ones that are there, then those of found that no
+        record of the session knows (known: _known_files; none for a
+        program that only measures: add_unknown False).  For a cycle
+        of a project that was moved, found is returned whole, as for a
+        cycle with no record."""
+        if moved:
+            return list(found)
+        files = [f for f in recorded or [] if f and os.path.exists(f)]
+        if not add_unknown:
+            return files
+        have = set(os.path.realpath(f) for f in files) | known
+        for f in found:
+            if f and os.path.realpath(f) not in have:
+                files.append(f)
         return files
 
     def _find_missing_outputs(self, cycle, already_seen):

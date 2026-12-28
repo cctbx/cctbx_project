@@ -299,6 +299,36 @@ def put_back_replaced_rfree_locks(data, removed_cycles):
     return []
 
 
+def keep_file_stamps_of_removed_cycles(data, removed_cycles):
+    """
+    Keep what the session knows of the files of cycles that are being
+    removed.
+
+    The files of a removed cycle stay on disk.  A later cycle that
+    lists one of them unchanged did not write it
+    (session.written_in_cycle), so the size and time recorded for each
+    file (input_file_stamps, output_file_stamps) are kept with the
+    session.  (Here, as put_back_replaced_rfree_locks is: both ways of
+    removing cycles use it.)
+
+    Parameters
+    ----------
+    data : dict
+        The session data; its removed_cycle_file_stamps is changed in
+        place.
+    removed_cycles : list
+        The removed cycle records (an entry that is not a dict is
+        passed over).
+    """
+    removed_stamps = data.setdefault("removed_cycle_file_stamps", {})
+    for cycle in removed_cycles:
+        if not isinstance(cycle, dict):
+            continue
+        for record in ("input_file_stamps", "output_file_stamps"):
+            for key, stamp in (cycle.get(record) or {}).items():
+                removed_stamps.setdefault(key, []).append(stamp)
+
+
 def remove_last_cycles(data, n, session_dir=None):
     """Remove last N cycles from session and update active_files.json and best_files."""
     original_count = len(data.get("cycles", []))
@@ -318,6 +348,7 @@ def remove_last_cycles(data, n, session_dir=None):
     # or released, goes back to the file it was on.
     for replaced in put_back_replaced_rfree_locks(data, removed_cycles):
         print("R-free MTZ lock put back on %s" % os.path.basename(replaced))
+    keep_file_stamps_of_removed_cycles(data, removed_cycles)
 
     # Renumber remaining cycles
     for i, cycle in enumerate(data["cycles"]):
@@ -545,7 +576,17 @@ def rebuild_best_files(data):
             exists = os.path.exists(f) if f else False
             print(f"    File: {os.path.basename(f) if f else 'None'} (exists={exists})")
 
-        for f in output_files:
+        # the metrics of a cycle go to the files recorded for them when
+        # it ran (written_files, found_files: session.py record_result);
+        # for a cycle with no such record, to every file listed, as
+        # before; so too where a recorded file is not there (the
+        # project was moved)
+        scored_files = output_files
+        if "written_files" in cycle:
+            recorded = cycle["written_files"] + cycle["found_files"]
+            if all(os.path.exists(f) for f in recorded):
+                scored_files = recorded
+        for f in scored_files:
             if f and os.path.exists(f):
                 # Build file-specific metrics
                 file_metrics = dict(metrics) if metrics else {}
@@ -639,6 +680,7 @@ def _program_to_stage(program):
 def reset_session(data, session_dir=None):
     """Reset session to empty state."""
     num_cycles = len(data.get("cycles", []))
+    keep_file_stamps_of_removed_cycles(data, data.get("cycles", []))
     data["cycles"] = []
     data["summary"] = ""
 
