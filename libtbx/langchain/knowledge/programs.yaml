@@ -1720,13 +1720,13 @@ phenix.refine:
     # (metric_patterns.extract_metrics_for_program).
     # (?m): a row starts a line, for every reader of these patterns.
     bonds_rmsd:
-      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{2,3}[ \t]+-?\d+\.\d[ \t]'
       extract: last
       type: float
       display_name: "Bonds RMSD"
       summary_format: "{value:.4f}"
     angles_rmsd:
-      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{2,3})[ \t]+-?\d+\.\d[ \t]'
       extract: last
       type: float
       display_name: "Angles RMSD"

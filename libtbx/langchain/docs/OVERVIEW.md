@@ -1181,12 +1181,12 @@ phenix.refine:
     # table of refinement steps (the row "end:"), not any line that
     # has "bond" or "angle" and a number
     bonds_rmsd:
-      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{3}[ \t]+-?\d+\.\d[ \t]'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+(\d+\.\d{3})[ \t]+\d+\.\d{2,3}[ \t]+-?\d+\.\d[ \t]'
       extract: last
       type: float
       display_name: "Bonds RMSD"
     angles_rmsd:
-      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{3})[ \t]+-?\d+\.\d[ \t]'
+      pattern: '(?m)^[ \t]*\w+[ \t]*:[ \t]*\d+\.\d{4}[ \t]+\d+\.\d{4}[ \t]+\d+\.\d{3}[ \t]+(\d+\.\d{2,3})[ \t]+-?\d+\.\d[ \t]'
       extract: last
       type: float
       display_name: "Angles RMSD"
