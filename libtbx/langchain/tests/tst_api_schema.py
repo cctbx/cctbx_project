@@ -476,16 +476,25 @@ KEPT_RESULTS = {
     "strategy_memory": ({"data_quality": "good", "phasing": "MR"}, {}),
     "expert_assessment": ({"action": "guide_step", "confidence": "high"},
                           {}),
-    "structure_model": ({"data_characteristics": {"resolution": 2.1},
-                         "model_state": {"chains": [{"chain_id": "A"}],
-                                         "ligands": [], "waters": 0}},
-                        None),
     "validation_history": ({"snapshots": [{"cycle": 3, "r_free": 0.27}]},
                            None),
-    "session_blocked_programs": (["phenix.autobuild"], []),
     "think_stop_override": ({"code": "user_stop", "analysis": "done"},
                             None),
     "asu_copies": (2, None),
+}
+
+# What the server also leaves there, and the record does not take: the
+# client's gates read the structure model (they can stop a run, and
+# skip, advance or go back a stage of the plan), and the blocked
+# programs are kept out of the rest of the session.  A run in server
+# mode goes on without them, as it did before the record kept results.
+NOT_KEPT = {
+    "structure_model": {"_version": 1,
+                        "data_characteristics": {"resolution": 2.1},
+                        "model_state": {"chains": [{"chain_id": "A"}],
+                                        "ligands": [], "waters": 0,
+                                        "r_free": 0.55}},
+    "session_blocked_programs": ["phenix.autobuild"],
 }
 
 
@@ -534,27 +543,21 @@ def test_parse_response_v2_keeps_results_between_cycles():
     record = _remote_history_record(response({"asu_copies": 4}))
     assert_equal(record["asu_copies"], 4)
     assert_equal(record["strategy_memory"], {})
-    assert_equal(record["session_blocked_programs"], [])
 
-    # A structure model that no validation has filled in (the server
-    # could not read the client's model): its empty lists and its
-    # zero are not counts of the model, and the client would report
-    # them as such.  It is not kept, as before.
-    from agent.structure_model import StructureModel
-    never_validated = StructureModel().to_dict()
-    assert_equal(never_validated["model_state"]["chains"], [])
-    for empty in (never_validated,
-                  {"data_characteristics": {"resolution": 2.1}},
-                  {"model_state": {"chains": [], "waters": 0}},
-                  {"model_state": None}, "a text", {}):
-        record = _remote_history_record(
-            response({"structure_model": empty, "asu_copies": 4}))
-        assert_equal(record["structure_model"], None, repr(empty)[:60])
-        assert_equal(record["asu_copies"], 4)
-    validated = StructureModel().to_dict()
-    validated["model_state"]["chains"] = [{"chain_id": "A"}]
-    record = _remote_history_record(response({"structure_model": validated}))
-    assert_equal(record["structure_model"], validated)
+    # the structure model and the blocked programs are not taken, sent
+    # or not, alone or with the others
+    sent_all = dict((key, sent) for key, (sent, absent)
+                    in KEPT_RESULTS.items())
+    sent_all.update(NOT_KEPT)
+    for metadata in (NOT_KEPT, sent_all, {}):
+        record = _remote_history_record(response(metadata))
+        for key in sorted(NOT_KEPT):
+            assert_true(key not in record,
+                        "%s is in the history record" % key)
+    record = _remote_history_record(response(sent_all))
+    for key, (sent, absent) in sorted(KEPT_RESULTS.items()):
+        assert_equal(record[key], sent)
+
 
     print("  PASSED")
 
