@@ -1775,6 +1775,59 @@ class _OnOneLine(object):
         return False
 
 
+_GAP = ".*"
+_PIECES_OF = {}
+
+
+def found_with_gaps(pattern, text):
+    """True where re.search finds the pattern in the text (without
+    regard to case), for a pattern of pieces with ".*" between them
+    ("build.*model.*map"), in a time that grows with the length of
+    the text and not with its square or cube.  A pattern without
+    ".*" is searched as it is.
+
+    The pieces must not hold ".*" inside a group, and each piece but
+    the last must end at one place for each place where it starts
+    (a word, not "a\s*"): the patterns of extract_directives_simple
+    are so.  Read from the last piece back: a place of a piece
+    counts where, after its end and before the end of that line, a
+    place of the next piece counts."""
+    pieces = _PIECES_OF.get(pattern)
+    if pieces is None:
+        parts = pattern.split(_GAP)
+        if len(parts) == 1:
+            pieces = [re.compile(pattern, re.IGNORECASE)]
+        else:
+            pieces = [re.compile("(?=(" + part + "))", re.IGNORECASE)
+                      for part in parts]
+        _PIECES_OF[pattern] = pieces
+    if len(pieces) == 1:
+        return pieces[0].search(text) is not None
+    # (where the next piece may start: sorted)
+    later = None
+    for piece in reversed(pieces):
+        places = []
+        line_from, line_end = 0, -1
+        for found in piece.finditer(text):
+            if later is None:
+                places.append(found.start())
+                continue
+            end = found.end(1)
+            if not line_from <= end <= line_end:
+                # ("." is anything but a line feed)
+                line_from = end
+                line_end = text.find("\n", end)
+                if line_end < 0:
+                    line_end = len(text)
+            at = bisect.bisect_left(later, end)
+            if at < len(later) and later[at] <= line_end:
+                places.append(found.start())
+        if not places:
+            return False
+        later = places
+    return True
+
+
 def _method_pattern(pattern):
     """What is searched for a pattern of _METHOD_CONSTRAINTS: the
     pattern itself (without regard to case), or, for a word, what

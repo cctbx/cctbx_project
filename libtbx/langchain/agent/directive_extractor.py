@@ -3520,7 +3520,19 @@ def validate_directives(
                     if isinstance(value, list):
                         # Validate program names in list
                         valid_list = []
+                        # (a list inside the list, as a language
+                        # model can write it, is taken apart; what
+                        # is no text is left out)
+                        names = []
                         for prog in value:
+                            names.extend(
+                                prog if isinstance(prog, (list, tuple))
+                                else [prog])
+                        for prog in names:
+                            if not isinstance(prog, str):
+                                _log("DIRECTIVES: Not a program name "
+                                     "in %s: %r" % (key, prog))
+                                continue
                             if prog in VALID_PROGRAMS:
                                 valid_list.append(prog)
                             else:
@@ -5887,10 +5899,21 @@ def extract_directives_simple(
     # _strike_rejected_programs)
     _found_by = {}
 
+    # (a pattern with ".*" in it, in a time that grows with the
+    # length of the text)
+    try:
+        try:
+            from libtbx.langchain.agent.intent_classifier \
+                import found_with_gaps
+        except ImportError:
+            from agent.intent_classifier import found_with_gaps
+    except Exception:
+        def found_with_gaps(pattern, text):
+            return re.search(pattern, text, re.IGNORECASE) is not None
+
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
-            if re.search(pattern, advice_lower,
-                         re.IGNORECASE):
+            if found_with_gaps(pattern, advice_lower):
                 _found_by.setdefault(program, []).append(pattern)
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -5916,7 +5939,7 @@ def extract_directives_simple(
     # Handle density modification separately
     if _allow_patterns and "after_program" not in directives.get("stop_conditions", {}):
         for pattern in denmod_patterns:
-            if re.search(pattern, advice_lower, re.IGNORECASE):
+            if found_with_gaps(pattern, advice_lower):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 # Determine program based on experiment type
