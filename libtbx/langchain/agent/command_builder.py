@@ -2408,9 +2408,17 @@ class CommandBuilder:
   _KEYWORD = r"-{0,2}[A-Za-z_][\w.\-]*="
   _WORD = re.compile(
     r"""(?P<bare>[^ '"]+)(?= |\Z)"""
-    r"""|(?:%s)?"""
+    r"""|(?P<keyword>%s)?"""
     r"""(?:'(?P<single>(?:[^']|'"'"')*)'|"(?P<double>[^"]*)")(?= |\Z)"""
     % _KEYWORD)
+
+  @staticmethod
+  def _keyword_of_an_output(keyword):
+    """True if the value after a keyword names what a run writes and
+    not a file it reads: a keyword that begins with "output" or ends
+    with "prefix" (output.prefix=, output_prefix=, prefix=)."""
+    name = keyword.lstrip("-").rstrip("=").lower()
+    return name.startswith("output") or name.endswith("prefix")
 
   @classmethod
   def _words_of(cls, command):
@@ -2427,7 +2435,8 @@ class CommandBuilder:
 
     A text in quotes is a name as it is, with or without a keyword in
     front of the quotes.  A word without quotes can be a name, or a
-    keyword and a name (model=/w/m.pdb).
+    keyword and a name (model=/w/m.pdb).  After the keyword of an
+    output (_keyword_of_an_output) there is no name of an input.
 
     Parameters
     ----------
@@ -2452,10 +2461,19 @@ class CommandBuilder:
         text = found.group("double")
         if text is None:
           text = found.group("single").replace("'\"'\"'", "'")
-        words.append((text,))
+        before = found.group("keyword")
+        if before and cls._keyword_of_an_output(before):
+          words.append(())
+        else:
+          words.append((text,))
         continue
       keyword = re.match(cls._KEYWORD, text)
-      words.append((text, text[keyword.end():]) if keyword else (text,))
+      if not keyword:
+        words.append((text,))
+      elif cls._keyword_of_an_output(keyword.group()):
+        words.append((text,))
+      else:
+        words.append((text, text[keyword.end():]))
     return None if command[at:].strip(" ") else words
 
   @classmethod
@@ -2579,10 +2597,13 @@ class CommandBuilder:
     hinted = ligand_hints_of(context.best_files) or ()
     # (a hinted file is under a ligand entry of the best files; it is
     # asked about as a ligand before it is asked about as another file)
+    # (only PDB files: a known CIF file does not put an unknown PDB
+    # file out, the choice between the two is made later, as before)
     ligands = set(
       f for f in candidates
-      if f in (categories.get("ligand") or [])
-      or os.path.basename(f) in hinted)
+      if f.lower().endswith('.pdb')
+      and (f in (categories.get("ligand") or [])
+           or os.path.basename(f) in hinted))
     unclassified = set(categories.get("unclassified_pdb") or [])
     no_ligands = self._files_known_as_no_ligand(candidates, context)
     kept = []

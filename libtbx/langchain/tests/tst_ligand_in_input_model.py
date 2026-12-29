@@ -939,11 +939,11 @@ def test_what_makes_a_pdb_file_something_else_on_the_server():
   # file stays)
   assert_equal(_slot(["/w/a.pdb", data, "/w/ATP.cif"], rule_alone=True),
                ["/w/a.pdb", data, "/w/ATP.cif"])
-  # (... and a CIF file known to be a ligand goes before a PDB file
-  # that nothing is known about)
+  # (... and a CIF file known to be a ligand does not put out a PDB
+  # file that nothing is known about)
   assert_equal(_slot(["/w/a.pdb", data, "/w/ATP.cif"], rule_alone=True,
                      best_files={"ligand_cif": "/w/ATP.cif"}),
-               [data, "/w/ATP.cif"])
+               ["/w/a.pdb", data, "/w/ATP.cif"])
   hinted = ["/w/a.pdb", "/w/b.pdb", data]
   assert_equal(_slot(hinted, best_files={"ligand": "/w/b.pdb"})[0],
                "/w/b.pdb")
@@ -955,6 +955,30 @@ def test_what_makes_a_pdb_file_something_else_on_the_server():
 # =============================================================================
 # RUN ALL TESTS
 # =============================================================================
+
+def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
+  """Two things that do not take an unknown PDB file out of the
+  ligand slot on the server: the client's hint for a CIF file (the
+  choice between a PDB file and a CIF file is the one made before the
+  rule), and a parameter value of an earlier command that is spelled
+  like the file (it names no input file)."""
+  ligand = "/w/candidate7.pdb"
+  command, error, log = _built(
+    "Fit the ligand.", [ligand, "/w/ATP.cif"], hint="/w/ATP.cif")
+  assert_in("ligand=" + ligand, command.split())
+  assert_equal(error, None)
+  model, data = INPUTS
+  for value in ("output.prefix=", "output.file_name=", "prefix=",
+                "output_prefix="):
+    found, log = _slot(INPUTS + [ligand], history=[_entry(
+      "phenix.refine %s %s %s%s" % (model, data, value, ligand))])
+    assert_equal(found, ligand, value)
+  # an input written with a keyword still shows what is no ligand
+  found, log = _slot(INPUTS + [ligand], history=[_entry(
+    "phenix.refine model=%s %s" % (ligand, data))])
+  assert_true(found != ligand, found)
+  print("  PASSED")
+
 
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""
