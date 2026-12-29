@@ -175,6 +175,12 @@ class ErrorAnalyzer:
                 - history: List of previous cycle records
                 - experiment_type: "xray", "cryoem", "sad", etc.
             session: Session object for tracking retries
+            full_log: The command's whole log, if available.  The
+                choices of an ambiguous_data_labels error are read from it
+                when log_text has none or is cut in its list; the file
+                of an add_parameters
+                error is always read from it.  The error type is
+                never detected from it.
 
         Returns:
             ErrorRecovery if a recovery is possible, None otherwise
@@ -216,8 +222,8 @@ class ErrorAnalyzer:
         # recovery that this split avoids.  Detection keeps the error
         # text; only extraction gets the wider context.
         #
-        # full_log defaults to log_text, so existing callers are
-        # unaffected.
+        # Without full_log only log_text is read, so existing callers
+        # are unaffected.
         error_info = self._extract_error_info(
             log_text, error_type, full_log=full_log)
         if not error_info:
@@ -318,10 +324,55 @@ class ErrorAnalyzer:
         """
         error_def = self._config.get("errors", {}).get(error_type, {})
 
-        if error_type == "ambiguous_data_labels":
-            return self._extract_ambiguous_labels_info(log_text, error_def, error_type)
-        elif error_type == "ambiguous_experimental_phases":
-            return self._extract_ambiguous_labels_info(log_text, error_def, error_type)
+        if error_type in ("ambiguous_data_labels",
+                          "ambiguous_experimental_phases"):
+            info = self._extract_ambiguous_labels_info(
+                log_text, error_def, error_type)
+            if full_log:
+                # The choices can be missing from the error text, or
+                # cut in it; the command's log has them.
+                # - phenix.refine prints the message with its choices
+                #   and then a one-line "Sorry:"; the error text
+                #   starts at that line and has no choices.
+                # - The client passes the start of the error text
+                #   only, so with long paths its list is cut.  The
+                #   list of the log is used when it is the same list
+                #   with the rest of it.
+                # Only the last list of choices of the log is read,
+                # and only if it belongs to this error, never the
+                # whole log (see the note below); only for an error
+                # that has a choices_header in the YAML file (not
+                # experimental phases: see there).  The step's own
+                # error text, and what the program printed if the
+                # step's own list is cut too.
+                blocks = [
+                    self._last_choices_block(
+                        full_log, error_def, printed_only=printed_only)
+                    for printed_only in (False, True)]
+                own, printed = [
+                    block and self._extract_ambiguous_labels_info(
+                        block, error_def, error_type) for block in blocks]
+                own_text = self._step_error_text(full_log)
+                if own and printed and not self._log_list_continues(
+                        own_text, own, printed):
+                    # what the program printed can be an older list:
+                    # only if the step's own list is cut and this is
+                    # that list with the rest of it
+                    printed = None
+                elif printed and not own and not self._list_starts_as(
+                        own_text, error_def, printed):
+                    # (the step's own text is cut in its first row)
+                    printed = None
+                # (a printed list that is left is the step's own
+                # list with the rest of it, or the only one)
+                for from_log in (printed, own):
+                    if from_log and (info is None or (
+                            from_log["choice_details"]
+                            != info.get("choice_details")
+                            and self._log_list_continues(
+                                log_text, info, from_log))):
+                        return from_log
+            return info
 
         # v119.H17: strip_parameter resolutions don't need extracted
         # info (no choices to parse, no labels to classify — the YAML
@@ -351,17 +402,20 @@ class ErrorAnalyzer:
         # reaches the reselected data MTZ -> silent no-op.  Fall back to the
         # "Using ... for refinement" line (also last-match).
         if error_def.get("resolution") == "add_parameters":
-            # ONLY this branch reads full_log.  The file line lives
+            # This branch searches the whole of full_log.  The file line lives
             # outside the 500-character error window ai_agent passes, so
             # without it the recovery keys to "" and declines -- which is
             # why autobuild_hl_without_phib had never once fired.
             #
-            # Deliberately NOT applied to the other branches.
-            # ambiguous_data_labels extracts its label CHOICES from text
-            # printed INSIDE the error block; given the whole log it
-            # picks up an earlier, unrelated "Possible choices" section
-            # and selects a label from a previous failure.  Measured:
-            # IMEAN (correct) becomes FP (from a prior block).
+            # The whole log is deliberately NOT searched for the two
+            # ambiguous-array errors above (the ambiguous_data_labels
+            # error reads one message of it when the error text has no
+            # choices, _last_choices_block).  They extract their label
+            # CHOICES from text printed INSIDE the error block; given
+            # the whole log they pick up an earlier, unrelated
+            # "Possible choices" section and select a label from a
+            # previous failure.  Measured: IMEAN (correct) becomes FP
+            # (from a prior block).
             search_text = full_log or log_text
             ms = re.findall(
                 r"Getting column labels from (\S+\.mtz) for input data file",
@@ -373,6 +427,109 @@ class ErrorAnalyzer:
                     "affected_file": ms[-1] if ms else ""}
 
         return None
+
+    def _last_choices_block(self, full_log: str, error_def: dict,
+                            printed_only: bool = False) -> Optional[str]:
+        """
+        Return the ambiguous-array message of this error from a log.
+
+        A step log of the client is read in its two parts
+        (error_classifier._step_log_parts): the step's own error
+        text, and if that has no list, what the program printed.  Any
+        other text is read as a whole.  The message is looked for at
+        the last line of the part that starts with the error's
+        ``choices_header`` ("Possible choices:"), whatever kind of
+        array that list is for.  (The message is written by
+        iotbx.reflection_file_utils: the list of choices, then
+        "Please use <parameter>" and "to specify ...", or, with no
+        parameter to name, "Please specify ...".)
+
+        Parameters
+        ----------
+        full_log : str
+            The log of the command that failed.
+        error_def : dict
+            The error's entry in recoverable_errors.yaml.
+        printed_only : bool
+            Read only what the program printed, not the step's own
+            error text.
+
+        Returns
+        -------
+        str or None
+            The nearest non-blank line before the list, the rows of
+            the list (the indented lines after the header, up to the
+            first line that is blank or not indented), and the text
+            that names the parameter, if it follows the list in the
+            form of the error's ``keyword_extraction``.  None if the
+            error has no ``choices_header``, if the part has no list,
+            or if that line before the list does not match one of the
+            error's ``detection_patterns`` (the last list is for a
+            different kind of array).  Other text after the list is
+            not read.
+        """
+        patterns = []
+        for pattern in error_def.get("detection_patterns", []):
+            try:
+                patterns.append(re.compile(pattern, re.IGNORECASE))
+            except re.error:
+                continue
+
+        def is_headline(line):
+            return any(p.search(line) for p in patterns)
+
+        try:
+            from libtbx.langchain.agent.error_classifier import \
+                _step_log_parts
+        except ImportError:
+            from agent.error_classifier import _step_log_parts
+        choices_header = error_def.get("choices_header")
+        if not choices_header:
+            return None
+        parts = _step_log_parts(full_log)
+        printed, error_text = parts if parts else (full_log, "")
+        if printed_only:
+            error_text = ""
+        header = None
+        for text in (error_text, printed):
+            lines = text.split('\n')
+            for i, line in enumerate(lines):
+                if line.strip().startswith(choices_header):
+                    header = i
+            if header is not None:
+                break
+        if header is None:
+            return None
+        start = header - 1
+        while start >= 0 and not lines[start].strip():
+            start -= 1
+        if start < 0 or not is_headline(lines[start]):
+            return None
+
+        # the rows of the list: the indented lines after the header
+        # (one for each array, of any file type);
+        # _extract_ambiguous_labels_info takes the choices from them
+        message = [lines[start], lines[header]]
+        i = header + 1
+        while (i < len(lines) and lines[i].strip()
+               and lines[i][:1] in (" ", "\t")):
+            message.append(lines[i])
+            i += 1
+        # the text that names the parameter, where it follows the
+        # list: the same pattern that reads it from an error text.
+        # (The name is recorded and shown with the recovery; the
+        # retry command takes its parameter from
+        # data_label_parameters.)
+        hint = error_def.get("keyword_extraction")
+        if hint:
+            try:
+                found = re.match(hint, '\n'.join(lines[i:]).lstrip(),
+                                 re.IGNORECASE | re.MULTILINE)
+            except re.error:
+                found = None
+            if found:
+                message.append(found.group(0))
+        return '\n'.join(message)
 
     def _extract_ambiguous_labels_info(self, log_text: str,
                                        error_def: dict,
@@ -630,6 +787,76 @@ class ErrorAnalyzer:
             if labels == selected:
                 return file_path
         return error_info.get("affected_file", "unknown")
+
+    @staticmethod
+    def _step_error_text(full_log: str) -> str:
+        """The step's own error text of a step log of the client
+        (error_classifier._step_log_parts); "" for another text."""
+        try:
+            from libtbx.langchain.agent.error_classifier import \
+                _step_log_parts
+        except ImportError:
+            from agent.error_classifier import _step_log_parts
+        parts = _step_log_parts(full_log)
+        return parts[1] if parts else ""
+
+    @staticmethod
+    def _list_starts_as(own_text: str, error_def: dict,
+                        from_log: Dict[str, Any]) -> bool:
+        """Whether a list that the program printed can be the list
+        that the step's own error text is cut in, before its first
+        choice is complete: the text after the header of the list
+        (choices_header), if there is any, is the start of the first
+        row of the printed list."""
+        header = error_def.get("choices_header")
+        lines = own_text.rstrip().split('\n')
+        starts = [i for i, line in enumerate(lines)
+                  if header and line.strip().startswith(header)]
+        if not starts or starts[-1] == len(lines) - 1:
+            return True
+        return ("%s:%s" % from_log["choice_details"][0]).startswith(
+            lines[-1].strip())
+
+    @staticmethod
+    def _log_list_continues(log_text: str, info: Dict[str, Any],
+                            from_log: Dict[str, Any]) -> bool:
+        """
+        Whether an error text is cut in its list of choices and the
+        choices of a log are the same list with the rest of it.
+
+        Parameters
+        ----------
+        log_text : str
+            The error text.
+        info, from_log : dict
+            What was extracted from the error text and from the log.
+
+        Returns
+        -------
+        bool
+            True if the choices of the error text are those of the
+            log at the same places, in the same files, and the error
+            text ends either with its last choice, which may then be
+            the start of the log's, or with the start of the next row
+            of the log's list.  An error text that goes on in another
+            way after its list is complete: its own list is used.
+        """
+        short = info.get("choice_details", [])
+        full = from_log.get("choice_details", [])
+        if len(full) < len(short):
+            return False
+        if list(short[:-1]) != list(full[:len(short) - 1]):
+            return False
+        last, same_place = short[-1], full[len(short) - 1]
+        if last[0] != same_place[0]:
+            return False
+        end = log_text.rstrip()
+        if end.endswith(last[1]):
+            return same_place[1].startswith(last[1])
+        # cut in the next row, before its labels
+        last_line = end.split('\n')[-1].strip()
+        return (last[1] == same_place[1] and len(full) > len(short)
+                and ("%s:%s" % full[len(short)]).startswith(last_line))
 
     def _resolve_ambiguous_labels(self, error_info: Dict[str, Any],
                                   program: str,
