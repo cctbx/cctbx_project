@@ -30,9 +30,18 @@ class occupancy_and_u_iso_calculator(object):
   selected atoms followed by u_iso of atoms selected by selection_u_iso
   (must be a subset of selection). Target is scaled by its starting value
   (L-BFGS-B stopping rules are absolute).
+
+  at_most_one: list of (indices of selected atoms, occupancy taken by atoms
+  that are not refined, indices of selected atoms that are not limited):
+  occupancies of these atoms add up to one at most (with that occupancy),
+  such as water in different alternative conformations that is too close
+  to be present at the same time. For the limited atoms x is not the
+  occupancy but its part of what the others leave, between 0 and 1
+  (mmtbx.refinement.occupancies.at_most_one_parameters).
   """
   def __init__(self, fmodel, selection, selection_u_iso, q_min, q_max,
-               u_min, u_max, refine_q=True, refine_u_iso=True):
+               u_min, u_max, refine_q=True, refine_u_iso=True,
+               at_most_one=None):
     adopt_init_args(self, locals())
     import cctbx.xray.structure_factors
     assert fmodel.twin_law is None
@@ -98,6 +107,14 @@ class occupancy_and_u_iso_calculator(object):
     self.lower_bound.extend(u_lower)
     self.upper_bound = q_upper.deep_copy()
     self.upper_bound.extend(u_upper)
+    from mmtbx.refinement import occupancies
+    self.limits = occupancies.at_most_one_parameters(
+      sets          = at_most_one if refine_q else None,
+      x_of_q        = list(range(self.n_q)),
+      occupancy_max = q_max)
+    self.limits.set_x(q = self.x[:self.n_q], x = self.x)
+    for i in self.limits.i_x():
+      self.lower_bound[i], self.upper_bound[i] = 0, 1
     for i in range(self.x.size()):
       self.x[i] = min(self.upper_bound[i], max(self.lower_bound[i], self.x[i]))
     self.bound_flags = flex.int(self.x.size(), 2)
@@ -115,25 +132,27 @@ class occupancy_and_u_iso_calculator(object):
       algorithm      = self.fmodel.sfg_params.algorithm).f_calc()
 
   def _set(self, x):
+    """ Put x into the refined part of the structure; returns occupancies. """
     q = x[:self.n_q]
+    self.limits.set_q(x = x, q = q)
     self.xrs_part.scatterers().set_occupancies(q)
     if(self.n_u > 0):
       u_iso = self.xrs_part.extract_u_iso_or_u_equiv()
       u_iso.set_selected(self.selection_u_iso_part, x[self.n_q:])
       self.xrs_part.set_u_iso(values = u_iso,
         selection = self.selection_u_iso_part)
+    return q
 
   def update(self, x):
     self.x = x
     fmodel = self.fmodel
-    self._set(x = x)
+    q = self._set(x = x)
     f_calc = self._f_calc(xray_structure = self.xrs_part)
     fmodel.update(f_calc = f_calc.customized_copy(
       data = f_calc.data() + self.f_calc_fixed.data()))
     tg = self.target_functor(compute_gradients = True)
     t = tg.target_work()
     d_target_d_f_calc = tg.d_target_d_f_calc_work()
-    q = x[:self.n_q]
     small = q < self.occupancy_small
     if(small.count(True) > 0):
       self.xrs_part.scatterers().set_occupancies(
@@ -146,6 +165,8 @@ class occupancy_and_u_iso_calculator(object):
       n_parameters           = 0,
       algorithm              = fmodel.sfg_params.algorithm)
     self.g = g.d_target_d_occupancy()
+    if(len(self.limits.order) > 0):
+      self.g = self.limits.gradients(x = x, q = q, gq = self.g)
     self.g.extend(g.d_target_d_u_iso().select(self.selection_u_iso_part))
     if(small.count(True) > 0):
       self.xrs_part.scatterers().set_occupancies(q)
@@ -197,6 +218,10 @@ class unrestrained_qbr_fsr(object):
   refined. Not used (regular calculation is done) if coordinates are
   refined, data are twinned or structure factor algorithm is not fft or
   direct.
+
+  at_most_one: occupancies of selected atoms that add up to one at most, see
+  occupancy_and_u_iso_calculator; indices are those of selected atoms. Only
+  the calculation with freeze_unselected=True refines with this limit.
   """
   def __init__(self,
                fmodel,
@@ -215,6 +240,7 @@ class unrestrained_qbr_fsr(object):
                selection_b = None,
                freeze_unselected = False,
                max_iterations_joint = 150,
+               at_most_one = None,
                log   = None):
     adopt_init_args(self, locals())
     if(self.selection_b is None): self.selection_b = self.selection
@@ -255,7 +281,8 @@ class unrestrained_qbr_fsr(object):
       u_min           = adptbx.b_as_u(self.b_min),
       u_max           = adptbx.b_as_u(self.b_max),
       refine_q        = self.refine_q,
-      refine_u_iso    = self.refine_b)
+      refine_u_iso    = self.refine_b,
+      at_most_one     = self.at_most_one)
     minimizers.lbfgs(
       calculator     = calculator,
       max_iterations = self.max_iterations_joint,

@@ -17,6 +17,7 @@ import cctbx.geometry_restraints.manager
 from cctbx import crystal
 import cctbx.crystal.coordination_sequences
 from cctbx import sgtbx
+from cctbx.eltbx import chemical_elements
 from cctbx.array_family import flex
 from scitbx.python_utils import dicts
 from scitbx_array_family_flex_ext import reindexing_array
@@ -1159,6 +1160,30 @@ class monomer_mapping_summary(slots_getstate_setstate):
   def summary(self):
     return self
 
+  def with_atoms(self, atoms):
+    """
+    Copy of this summary with its atoms taken from another hierarchy.
+
+    Parameters
+    ----------
+    atoms : iotbx.pdb.hierarchy.af_shared_atom
+        Atoms in which atoms[a.i_seq] is the counterpart of each atom a of
+        this summary, such as all atoms of a copy of the model's hierarchy.
+
+    Returns
+    -------
+    monomer_mapping_summary
+        Each atom a of this summary is replaced by atoms[a.i_seq];
+        everything else is shared with this summary.
+    """
+    result = monomer_mapping_summary()
+    for key in monomer_mapping_summary.__slots__:
+      setattr(result, key, getattr(self, key))
+    for key in ["expected_atoms", "unexpected_atoms", "duplicate_atoms",
+                "ignored_atoms"]:
+      setattr(result, key, [atoms[a.i_seq] for a in getattr(self, key)])
+    return result
+
   def __getstate__(self):
     sdict = super(monomer_mapping_summary, self).__getstate__()
     # The atom arrays have no pickling implemented so convert them to lists of
@@ -1989,7 +2014,8 @@ def get_lib_link(mon_lib_srv,
   # this list seems to be only from GeoStd - NWM
   for link_link_id in mon_lib_srv.link_link_id_list:
     chem_link = link_link_id.chem_link
-    if (chem_link.name in cif_types.non_chain_links): continue
+    if (   chem_link.name in cif_types.non_chain_links
+        or chem_link.id in cif_types.non_chain_links): continue
     if (    chem_link.comp_id_1 == ""
         and chem_link.mod_id_1 == ""
         and chem_link.group_comp_1 == ""
@@ -3890,20 +3916,50 @@ class selection_manager(object):
                all_monomer_mappings,
                pdb_hierarchy,
                special_position_settings,
-               atom_selection_cache):
+               atom_selection_cache,
+               monomer_mapping_i_seqs=None):
     self.all_monomer_mappings      = all_monomer_mappings
+    self.monomer_mapping_i_seqs    = monomer_mapping_i_seqs
     self.sites_cart                = pdb_hierarchy.atoms().extract_xyz()
     self.special_position_settings = special_position_settings
     self.size                      = self.sites_cart.size()
     self.atom_selection_cache      = atom_selection_cache
     self.pdb_hierarchy             = pdb_hierarchy
 
+  def expand_to_model(self, flags):
+    """
+    Flags of the atoms of the model from flags of the interpreted atoms.
+
+    When restraints were copied to NCS copies, all_monomer_mappings has
+    the atoms of the model without the copies, numbered from 0, and
+    monomer_mapping_i_seqs has, for each atom of the model, the i_seq of
+    the atom that stands for it there.
+
+    Parameters
+    ----------
+    flags : flex.bool
+        As long as the model, set at the i_seq that the atoms have in
+        all_monomer_mappings.
+
+    Returns
+    -------
+    flex.bool
+        One flag per atom of the model; an atom of a copy has the flag of
+        its atom in the master, and an atom added to the model after it
+        was interpreted has False. Without monomer_mapping_i_seqs, flags
+        itself.
+    """
+    if (self.monomer_mapping_i_seqs is None): return flags
+    result = flags.select(self.monomer_mapping_i_seqs)
+    result.resize(self.size, False)
+    return result
+
   def sel_classification(self, classification):
     result = flex.bool(self.size, False)
     for summary in self.all_monomer_mappings:
       if (summary.classification == classification):
         result.set_selected(summary.all_associated_i_seqs(), True)
-    return result
+    return self.expand_to_model(result)
 
   def sel_backbone_or_sidechain(self, backbone_flag, sidechain_flag):
     result = flex.bool(self.size, False)
@@ -3927,7 +3983,7 @@ class selection_manager(object):
             result[atom.i_seq] = backbone_flag
           else:
             result[atom.i_seq] = sidechain_flag
-    return result
+    return self.expand_to_model(result)
 
   def sel_backbone(self):
     return self.sel_backbone_or_sidechain(True, False)
@@ -3944,7 +4000,7 @@ class selection_manager(object):
                 in ["P", "O1P", "O2P", "O3'", "O5'",
                          "OP1", "OP2", "O3*", "O5*"]):
             result[atom.i_seq] = True
-    return result
+    return self.expand_to_model(result)
 
   def sel_ribose(self):
     result = flex.bool(self.size, False)
@@ -3955,7 +4011,7 @@ class selection_manager(object):
                 in ["O4'", "C1'", "C2'", "C3'", "C4'", "C5'", "O2'",
                     "O4*", "C1*", "C2*", "C3*", "C4*", "C5*", "O2*"]):
             result[atom.i_seq] = True
-    return result
+    return self.expand_to_model(result)
 
   def sel_within(self, radius, primary_selection):
     assert radius > 0
@@ -4305,6 +4361,7 @@ class build_all_chain_proxies(linking_mixins):
     self.conformation_dependent_restraints_list = []
     model_type_indices = [-1] * len(models)
     self.all_monomer_mappings = []
+    self.monomer_mapping_i_seqs = None
     # self.scattering_type_registry = scattering_type_registry(
     #   # XXX should be same as in pdb_inp.xray_structure_simple
     #   scattering_types=self.pdb_atoms.extract_element(strip=True),
@@ -4669,6 +4726,17 @@ class build_all_chain_proxies(linking_mixins):
         new_cystein_sulphur_i_seqs.extend(flatten_copies)
       self.cystein_sulphur_i_seqs = flex.size_t(
         sorted(new_cystein_sulphur_i_seqs))
+      # all_monomer_mappings stay those of the reduced hierarchy. For each
+      # atom of the full one, the i_seq of the atom interpreted for it:
+      i_seqs = flex.size_t(self.pdb_atoms.size(), 0)
+      i_seqs.set_selected(
+        master_and_rest_iselection,
+        flex.size_t_range(master_and_rest_iselection.size()))
+      for g in nrgl:
+        master_i_seqs = i_seqs.select(g.master_iselection)
+        for c in g.copies:
+          i_seqs.set_selected(c.iselection, master_i_seqs)
+      self.monomer_mapping_i_seqs = i_seqs
 
       # self.scattering_type_registry._show()
     # STOP()
@@ -4779,7 +4847,8 @@ class build_all_chain_proxies(linking_mixins):
       all_monomer_mappings      = self.all_monomer_mappings,
       pdb_hierarchy             = self.pdb_hierarchy,
       special_position_settings = self.special_position_settings,
-      atom_selection_cache      = None)
+      atom_selection_cache      = None,
+      monomer_mapping_i_seqs    = self.monomer_mapping_i_seqs)
     self._check_for_capitalised_element()
 
   def _check_for_capitalised_element(self):
@@ -6023,6 +6092,64 @@ class build_all_chain_proxies(linking_mixins):
     if (have_header):
       print(file=log)
 
+  def his_nitrogens_without_h_as_acceptors(self):
+    """
+    Type a ring nitrogen of HIS that has no hydrogen as an acceptor.
+
+    The restraints library types ND1 and NE2 of HIS as hydrogen bond donors
+    (NR15), whatever the protonation. As a donor an unprotonated nitrogen
+    repels a polar H that points at it with the full vdW distance, which
+    turns the H away from the hydrogen bond. Its non-bonded type becomes
+    the acceptor type of the library (NRD5; the radii are the same) and its
+    hydrogen bond type "A". The H is looked for by name (HD1, HE2, DD1,
+    DE2) in the conformers the nitrogen can be together with. Left alone
+    are: a residue without any H (nothing is known about its protonation),
+    a nitrogen that coordinates a metal (its lone pair is taken; a metal of
+    the model within automatic_linking.metal_coordination_cutoff, symmetry
+    copies not looked at: the bond of the link is made after the types are
+    used), and ring nitrogens of other residues (TRP NE1, bases: without H
+    they are incomplete, not acceptors).
+
+    Returns
+    -------
+    int
+        Number of atoms changed.
+    """
+    h_names = {"ND1": ("HD1", "DD1"), "NE2": ("HE2", "DE2")}
+    acceptor = {"NR15": "NRD5"}
+    metals = chemical_elements.metals_upper_set()
+    symbols = self.nonbonded_energy_type_registry.symbols
+    metal_atoms = None # found when the first candidate needs them
+    cutoff = self.params.automatic_linking.metal_coordination_cutoff
+    n_changed = 0
+    for rg in self.pdb_hierarchy.residue_groups():
+      ags = [ag for ag in rg.atom_groups() if ag.resname == "HIS"]
+      for ag in ags:
+        altloc = ag.altloc.strip()
+        candidates = [a for a in ag.atoms() if a.name.strip() in h_names
+          and symbols[a.i_seq] in acceptor]
+        if(len(candidates) == 0): continue
+        h_present = set()
+        for other in ags:
+          o_altloc = other.altloc.strip()
+          if(altloc and o_altloc and altloc != o_altloc): continue
+          h_present.update(a.name.strip() for a in other.atoms()
+            if a.element_is_hydrogen())
+        if(len(h_present) == 0): continue
+        for a in candidates:
+          if(len(h_present.intersection(h_names[a.name.strip()])) > 0):
+            continue
+          if(metal_atoms is None):
+            metal_atoms = [m for m in self.pdb_hierarchy.atoms()
+              if m.element.strip().upper() in metals]
+          if(len([m for m in metal_atoms if a.distance(m) < cutoff]) > 0):
+            continue
+          symbols[a.i_seq] = acceptor[symbols[a.i_seq]]
+          if(a.i_seq < len(self.type_h_bonds)):
+            self.type_h_bonds[a.i_seq] = "A"
+          n_changed += 1
+    return n_changed
+
   def construct_geometry_restraints_manager(self,
         ener_lib,
         disulfide_link,
@@ -6370,6 +6497,7 @@ class build_all_chain_proxies(linking_mixins):
     self.scattering_type_registry.discard_tables()
     self.nonbonded_energy_type_registry.discard_tables()
     self.geometry_proxy_registries.bond_simple.proxies = None # free memory
+    self.his_nitrogens_without_h_as_acceptors()
     #
     shell_asu_tables = crystal.coordination_sequences.shell_asu_tables(
       pair_asu_table=bond_asu_table,

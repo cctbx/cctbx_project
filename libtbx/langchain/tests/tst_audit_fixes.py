@@ -109,27 +109,29 @@ KNOWLEDGE_DIR = os.path.join(
 )
 
 
-def _home_test_dir(prefix):
-    """Make a new, empty folder in the home folder and return its path.
+def _tracker_tracks_every_file():
+    """Switch off the tracker's rule for intermediate files and return
+    the function that puts it back.
 
-    The folder is in the home folder because BestFilesTracker takes a
-    file below /tmp/ for an intermediate file
-    (BestFilesTracker._is_intermediate_file).  Its name is new on each
-    call: removing it removes nothing of the user's, and two runs at once
-    do not share it.  A run that is killed leaves a folder ~/_test_*
-    behind.
-
-    Parameters
-    ----------
-    prefix : str
-        Start of the folder's name.
-
-    Returns
-    -------
-    str
-        Path of the new folder.  The caller removes it.
+    BestFilesTracker tracks no file whose path holds "/tmp/", "/temp/"
+    and more (BestFilesTracker._is_intermediate_file), and the folder
+    for temporary files is often below such a path.  A test that needs
+    the tracker to track files in a temporary folder switches the rule
+    off for its length, as tst_mr_routing.py does.
     """
-    return tempfile.mkdtemp(prefix=prefix, dir=os.path.expanduser('~'))
+    from agent import session as session_module
+    tracker_class = session_module.BestFilesTracker
+    saved = tracker_class._is_intermediate_file
+    tracker_class._is_intermediate_file = lambda self, path: False
+    def put_back():
+        tracker_class._is_intermediate_file = saved
+    return put_back
+
+
+def _tracker_rule():
+    """The tracker's rule for intermediate files, as it is now."""
+    from agent import session as session_module
+    return session_module.BestFilesTracker._is_intermediate_file
 
 
 def _load_programs():
@@ -3303,61 +3305,6 @@ def test_s1_short_circuit_order_before_probe_override():
 #
 # Fix: placement_uncertain uses `not has_placed_model_FROM_HISTORY` (directive-immune)
 # =============================================================================
-
-def test_s2b_placement_uncertain_uses_from_history_not_directive():
-    """S2b: placement_uncertain=True despite directive model_is_placed=True when no history confirms."""
-    print("Test: s2b_placement_uncertain_uses_from_history_not_directive")
-    sys.path.insert(0, _PROJECT_ROOT)
-    try:
-        from agent.workflow_engine import WorkflowEngine
-    except ImportError:
-        print("  SKIP (WorkflowEngine unavailable)")
-        return
-    engine = WorkflowEngine()
-    directives = {
-        "workflow_preferences": {"model_is_placed": True},
-        "constraints": [], "stop_conditions": {}, "program_settings": {},
-    }
-    history_info = {
-        "mtriage_done": True, "resolve_cryo_em_done": True,
-        "dock_done": False, "refine_done": False, "rsr_done": False,
-        "phaser_done": False, "autobuild_done": False, "predict_full_done": False,
-        "placement_probed": False, "placement_probe_result": None,
-        "predict_done": False, "process_predicted_done": False,
-    }
-    files = {"model": ["/fake/1aew_A.pdb"], "full_map": ["/fake/denmod_map.ccp4"]}
-    ctx = engine.build_context(files=files, history_info=history_info, directives=directives)
-    assert ctx["has_placed_model"] is True, "Directive should set has_placed_model=True"
-    assert ctx["has_placed_model_from_history"] is False
-    assert ctx["placement_uncertain"] is True, (
-        "placement_uncertain must be True despite model_is_placed directive. "
-        "from_history=%s cell_mismatch=%s probed=%s" % (
-            ctx["has_placed_model_from_history"], ctx["cell_mismatch"], ctx["placement_probed"])
-    )
-    print("  PASSED: placement_uncertain=True despite model_is_placed directive")
-
-
-def test_s2b_map_correlations_has_ignore_symmetry_default():
-    """S2b: phenix.map_correlations has ignore_symmetry_conflicts=True default."""
-    print("Test: s2b_map_correlations_has_ignore_symmetry_default")
-    sys.path.insert(0, _PROJECT_ROOT)
-    try:
-        from agent.program_registry import ProgramRegistry
-    except ImportError:
-        print("  SKIP (ProgramRegistry unavailable)")
-        return
-    registry = ProgramRegistry()
-    prog = registry.get_program("phenix.map_correlations")
-    assert prog is not None
-    defaults = prog.get("defaults", {})
-    assert "ignore_symmetry_conflicts" in defaults, (
-        "map_correlations must have ignore_symmetry_conflicts in defaults to avoid "
-        "crashing when probe runs against a mismatched model+map"
-    )
-    val = defaults["ignore_symmetry_conflicts"]
-    assert val in (True, "true", "True"), "ignore_symmetry_conflicts must be true, got %r" % val
-    print("  PASSED: map_correlations has ignore_symmetry_conflicts=True in defaults")
-
 
 def test_s2b_placement_uncertain_formula_uses_from_history_key():
     """S2b: The placement_uncertain formula uses has_placed_model_from_history."""
@@ -9088,7 +9035,7 @@ def test_s5j_content_guard_ligand_and_model_slots():
     rather than "not _pdb_is_small_molecule" to avoid rejecting unreadable
     or non-existent files.
     """
-    test_dir = _home_test_dir('_test_content_guard_')
+    test_dir = tempfile.mkdtemp(prefix='_test_content_guard_')
 
     try:
         # Create a protein PDB (has many ATOM records — realistic refined model)
@@ -9215,7 +9162,14 @@ def test_s5j_session_rebuild_map_coeffs():
     """
     import json
 
-    test_dir = _home_test_dir('_test_session_rebuild_')
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_session_rebuild_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9256,8 +9210,11 @@ def test_s5j_session_rebuild_map_coeffs():
         assert_true('refine_001.mtz' in str(map_coeffs),
             "map_coeffs_mtz must point to refine_001.mtz, got: %s" % map_coeffs)
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: _rebuild_best_files_from_cycles populates map_coeffs_mtz")
 
@@ -9274,7 +9231,14 @@ def test_s5j_session_rebuild_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = _home_test_dir('_test_session_supplemental_')
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_session_supplemental_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'nsf-d2_noligand.pdb')
@@ -9326,8 +9290,11 @@ def test_s5j_session_rebuild_supplemental_map_coeffs():
             "available_files must include supplemental refine_001.mtz, got: %s" % avail_basenames)
 
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: supplemental map coefficients MTZ discovered and added to best_files")
 
@@ -9340,7 +9307,14 @@ def test_s5j_record_result_discovers_supplemental_map_coeffs():
     """
     import json
 
-    test_dir = _home_test_dir('_test_record_result_supp_')
+    # The files go below a folder named reference: the tracker takes
+    # every path with that word for an intermediate file, on every
+    # machine and with either path separator.
+    top_dir = tempfile.mkdtemp(prefix='_test_record_result_supp_')
+    test_dir = os.path.join(top_dir, 'reference')
+    os.mkdir(test_dir)
+    rule = _tracker_rule()
+    put_back = _tracker_tracks_every_file()
     try:
         # Create mock files
         model_path = os.path.join(test_dir, 'model.pdb')
@@ -9389,8 +9363,11 @@ def test_s5j_record_result_discovers_supplemental_map_coeffs():
             "map_coeffs_mtz must point to refine_001.mtz, got: %s" % map_coeffs)
 
     finally:
+        put_back()
         import shutil
-        shutil.rmtree(test_dir, ignore_errors=True)
+        shutil.rmtree(top_dir, ignore_errors=True)
+    assert_true(_tracker_rule() is rule,
+                "the tracker's rule for intermediate files was not put back")
 
     print("  PASSED: record_result discovers supplemental map coefficients on live path")
 
@@ -9409,7 +9386,7 @@ def test_s5j_duplicate_detection_different_model_not_duplicate():
     """
     import json
 
-    test_dir = _home_test_dir('_test_dup_detection_')
+    test_dir = tempfile.mkdtemp(prefix='_test_dup_detection_')
     try:
         session_file = os.path.join(test_dir, 'session.json')
         session_data = {

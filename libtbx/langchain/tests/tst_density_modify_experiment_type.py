@@ -98,11 +98,12 @@ if "agent.program_registry" not in sys.modules:
     sys.modules["libtbx.langchain.agent.program_registry"] = pr
 
 if "agent.intent_classifier" not in sys.modules:
-    intent_mod = types.ModuleType("agent.intent_classifier")
-    def _classify_intent_stub(text):
-        return {"intent": "tutorial", "confidence": "medium"}
-    intent_mod.classify_intent = _classify_intent_stub
-    sys.modules["agent.intent_classifier"] = intent_mod
+    # The real module, under both of its names, and nothing of it
+    # replaced: the tests below pass with the real classifier (as
+    # they do in a run of the whole suite, where it is imported
+    # before this file), and a stand-in left on it would be read by
+    # every test file that runs afterwards.
+    import agent.intent_classifier as intent_mod
     sys.modules["libtbx.langchain.agent.intent_classifier"] = intent_mod
 
 try:

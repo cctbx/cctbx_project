@@ -490,9 +490,17 @@ class ncs_aware_refinement(object):
       assert self.group_mode is None
     b_isos = fmodel.xray_structure.extract_u_iso_or_u_equiv()*adptbx.u_as_b(1.)
     if self.group_mode is not None:
-      #
+      # All B are zero if the overall B of the map is below what B = 0
+      # gives (sharpened maps). Refinement from there gives poor results
+      # (the group fit does not apply a shift that makes B negative), so B
+      # are moved off zero, by random numbers from a generator of its own,
+      # always started the same way: the result must not depend on what
+      # else has used random numbers before. The group fit adds one shift
+      # per group, so these numbers stay in its result as differences
+      # between atoms of a group.
       if(flex.max(b_isos)<1.e-2):
-        b_isos = flex.random_double(model.size())*10
+        generator = flex.mersenne_twister(seed = 0)
+        b_isos = generator.random_double(size = model.size())*10
         model.set_b_iso(values = b_isos)
         fmodel.xray_structure.set_b_iso(values = b_isos)
         fmodel.update_xray_structure(xray_structure = fmodel.xray_structure,

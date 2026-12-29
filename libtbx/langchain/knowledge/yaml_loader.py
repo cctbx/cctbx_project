@@ -628,7 +628,10 @@ def extract_metric_from_log(log_text, metric_name, program_name=None):
     # Add global metric patterns
     patterns.extend(get_metric_patterns(metric_name))
 
-    # Try each pattern
+    # Try each pattern.  The matches are pooled in the order of the
+    # patterns, the program's own first (so with extract "last" the
+    # last match of the last pattern that matches is taken, whatever
+    # the places in the log).
     all_matches = []
     for pattern in patterns:
         if not pattern:

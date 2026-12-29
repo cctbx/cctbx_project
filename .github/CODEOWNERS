@@ -69,12 +69,14 @@
 /mmtbx/f_model/LICENSE.txt
 /mmtbx/dynamics/LICENSE.txt
 
-# Refinement: reciprocal-space machinery, real-space refinement
+# Refinement: reciprocal-space machinery, real-space and ensemble
+# refinement
 /mmtbx/refinement/__init__.py                   @pafonine
 /mmtbx/refinement/adp_refinement.py             @pafonine
 /mmtbx/refinement/anomalous_scatterer_groups.py @pafonine
 /mmtbx/refinement/calculators.py                @pafonine
 /mmtbx/refinement/data.py                       @pafonine
+/mmtbx/refinement/ensemble_refinement/          @pafonine
 /mmtbx/refinement/geometry_minimization.py      @pafonine
 /mmtbx/refinement/group.py                      @pafonine
 /mmtbx/refinement/minimization.py               @pafonine
@@ -134,7 +136,6 @@
 /mmtbx/pdbtools.py                              @pafonine
 /mmtbx/real_space_correlation.py                @pafonine
 /mmtbx/resolve_resources.py                     @pafonine
-/mmtbx/run_tests.py                             @pafonine
 # mmtbx/building
 /mmtbx/building/alt_conf_search.py              @pafonine
 /mmtbx/building/split_into_conformers.py        @pafonine

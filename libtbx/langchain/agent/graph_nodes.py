@@ -13,24 +13,28 @@ The unified CommandBuilder is the single build/fallback command path.
 """
 
 from __future__ import absolute_import, division, print_function
+import bisect
 import json
 import math
 import re
 import os
 
 # Centralized pattern utilities
-from libtbx.langchain.agent.pattern_manager import (
-    patterns,
-    extract_cycle_number,
-    extract_all_numbers,
-)
+from libtbx.langchain.agent.pattern_manager import patterns
 
 # Event logging for transparency
 from libtbx.langchain.agent.event_log import EventType
 
-# Import from libtbx.langchain
-from libtbx.langchain.agent.template_builder import TemplateBuilder
+# The words of the advice (which word rejects, what a residue code
+# is).  (In both forms, as the other readers of the advice import
+# it: a test that stands in for the libtbx.langchain.agent package
+# has no such module there.)
+try:
+    from libtbx.langchain.agent import advice_words
+except ImportError:
+    from agent import advice_words
 
+# Import from libtbx.langchain
 from libtbx.langchain.agent.metrics_analyzer import (
     derive_metrics_from_history,
     analyze_metrics_trend,
@@ -58,45 +62,6 @@ def _get_command_builder():
     return CommandBuilder, CommandContext
 
 
-def _get_most_recent_file(file_list):
-    """
-    Get the most recent file from a list based on cycle numbering.
-
-    For files with numbered suffixes (e.g., rsr_011_real_space_refined_000.pdb),
-    prefers higher cycle numbers (the first number, e.g., 011).
-    Falls back to modification time.
-
-    Uses centralized cycle extraction from pattern_manager for consistency
-    across all parts of the agent.
-
-    Args:
-        file_list: List of file paths
-
-    Returns:
-        str: Most recent file path, or None if list is empty
-    """
-    if not file_list:
-        return None
-    if len(file_list) == 1:
-        return file_list[0]
-
-    # Sort by cycle number (descending), then all numbers, then path string.
-    # NOTE: path is used as a deterministic tiebreaker instead of mtime so that
-    # local and server execution produce identical results (server cannot stat
-    # client files).  For numbered outputs like refine_001_001.pdb the cycle
-    # number and embedded numbers already cover real ordering; path only
-    # matters when those are tied, which is essentially identical files.
-    def sort_key(path):
-        # Primary: cycle number (for cross-cycle comparison)
-        cycle = extract_cycle_number(path, default=0)
-        # Secondary: all numbers as tuple (for within-cycle comparison)
-        all_nums = extract_all_numbers(path)
-        return (cycle, all_nums, path)
-
-    sorted_files = sorted(file_list, key=sort_key, reverse=True)
-    return sorted_files[0]
-
-
 # =============================================================================
 # YAML MODE CONFIGURATION
 # =============================================================================
@@ -106,25 +71,6 @@ def _get_most_recent_file(file_list):
 USE_YAML_WORKFLOW = True     # Use workflows.yaml for state detection
 USE_YAML_METRICS = True      # Use metrics.yaml for trend analysis
 USE_RULES_SELECTOR = False   # Use rules-based selection (no LLM) - off by default
-
-def set_yaml_mode(enabled=True):
-    """
-    Enable or disable YAML-driven mode globally.
-
-    When enabled:
-    - Workflow state detection uses workflows.yaml
-    - Metrics trend analysis uses metrics.yaml thresholds
-
-    Note: This does NOT affect LLM vs rules selection.
-    Use set_rules_only_mode() for that.
-
-    Args:
-        enabled: True to enable YAML mode, False for legacy hardcoded mode
-    """
-    global USE_YAML_WORKFLOW, USE_YAML_METRICS
-    USE_YAML_WORKFLOW = enabled
-    USE_YAML_METRICS = enabled
-
 
 def set_rules_only_mode(enabled=True):
     """
@@ -138,9 +84,6 @@ def set_rules_only_mode(enabled=True):
     """
     global USE_RULES_SELECTOR
     USE_RULES_SELECTOR = enabled
-
-
-builder = TemplateBuilder()
 
 
 def _names_of_several_files(paths):
@@ -1423,34 +1366,11 @@ def perceive(state):
     valid_progs = workflow_state.get("valid_programs", [])
     state = _log(state, "PERCEIVE: Valid programs: %s" % ", ".join(valid_progs))
 
-    # ── B9: Loop / stuck detection ────────────────────────────────────────────
-    # B9a: If the set of non-STOP valid_programs is identical for N consecutive
-    #      PERCEIVE cycles, the workflow is stuck.  Halt with a rich diagnostic
-    #      so the user (or developer) understands WHY nothing can advance.
-    # B9b: Dead-end check — flag any program whose done-flag is already True
-    #      (indicates a mismatch between condition logic and done_tracking).
-    #
-    # We compare *sorted* program lists so that ordering changes don't reset
-    # the counter, and we exclude STOP because a stuck-with-STOP state is
-    # already handled by the directive system.
-    _STUCK_THRESHOLD = 3  # consecutive identical cycles before halting
-
-    actionable_progs = sorted(p for p in valid_progs if p != "STOP")
-    prev_actionable  = sorted(
-        p for p in state.get("_prev_valid_programs", []) if p != "STOP"
-    )
-    if actionable_progs and actionable_progs == prev_actionable:
-        stuck_count = state.get("_stuck_count", 0) + 1
-    else:
-        stuck_count = 0  # reset on any change
-
-    state = {**state,
-             "_prev_valid_programs": list(valid_progs),
-             "_stuck_count": stuck_count}
-
-    # B9b: Dead-end detection
+    # Dead-end check: flag any program whose done-flag is already True
+    # (a mismatch between the condition logic and done_tracking).  STOP is
+    # left out.
     context_for_loop = workflow_state.get("context", {})
-    for prog in actionable_progs:
+    for prog in sorted(p for p in valid_progs if p != "STOP"):
         # Build the canonical done-flag for this program
         short = prog.replace("phenix.", "").replace(".", "_")
         done_key = short + "_done"
@@ -1458,59 +1378,6 @@ def perceive(state):
             state = _log(state,
                 "PERCEIVE: LOOP WARNING — %s is in valid_programs but %s=True. "
                 "Condition logic and done_tracking may be inconsistent." % (prog, done_key))
-
-    # B9c: Halt with diagnostic if stuck too long
-    if stuck_count >= _STUCK_THRESHOLD and actionable_progs:
-        diag_lines = [
-            "PERCEIVE: STUCK LOOP DETECTED — valid_programs has been %r for %d "
-            "consecutive cycles. Stopping to prevent infinite loop." % (
-                actionable_progs, stuck_count),
-            "PERCEIVE: STUCK DIAGNOSTIC — workflow step: %s" % (
-                workflow_state.get("state", "unknown")),
-            "PERCEIVE: STUCK DIAGNOSTIC — step reason: %s" % (
-                workflow_state.get("reason", "unknown")),
-        ]
-        # Log why each candidate program is blocked
-        try:
-            engine = workflow_state.get("_engine")  # injected by detect_workflow_state if available
-            exp_type = workflow_state.get("experiment_type", "unknown")
-            for prog in actionable_progs:
-                if engine:
-                    reason = engine.explain_unavailable_program(exp_type, prog, context_for_loop)
-                    if reason:
-                        diag_lines.append("PERCEIVE: STUCK DIAGNOSTIC — %s blocked: %s" % (prog, reason))
-        except Exception:
-            pass
-        # Key context flags for the diagnostic
-        key_flags = [k for k in sorted(context_for_loop.keys())
-                     if k.endswith("_done") or k.startswith("has_")]
-        flag_vals = {k: context_for_loop[k] for k in key_flags if context_for_loop.get(k)}
-        diag_lines.append("PERCEIVE: STUCK DIAGNOSTIC — truthy context flags: %s" % flag_vals)
-
-        for line in diag_lines:
-            state = _log(state, line)
-
-        return {
-            **state,
-            "log_analysis": analysis or {},
-            "metrics_history": metrics_history,
-            "metrics_trend": metrics_trend,
-            "workflow_state": workflow_state,
-            "command": "STOP",
-            "stop": True,
-            "stop_reason": "stuck_loop",
-            "abort_message": (
-                "Workflow is stuck: valid_programs=%r has not changed for %d cycles.\n"
-                "Phase: %s\nReason: %s\n\n"
-                "This usually means a done flag, file category, or condition is "
-                "preventing the workflow from advancing. Check the PERCEIVE log above "
-                "for 'STUCK DIAGNOSTIC' entries." % (
-                    actionable_progs, stuck_count,
-                    workflow_state.get("state", "unknown"),
-                    workflow_state.get("reason", "unknown"))
-            ),
-        }
-    # ── end B9 ───────────────────────────────────────────────────────────────
 
     # Log why common programs are NOT available (helps diagnose issues)
     unavailable = workflow_state.get("unavailable_explanations", {})
@@ -2861,9 +2728,6 @@ def plan(state):
 
         state = _log(state, "PLAN: LLM response received (%d chars)" % len(content))
 
-        # Reset failure counter on success
-        state = {**state, "llm_consecutive_failures": 0}
-
     except Exception as e:
         error_msg = str(e)
         state = _log(state, "PLAN: LLM call failed - %s" % error_msg)
@@ -3399,24 +3263,30 @@ def _check_fatal_llm_error(error_msg, provider=None):
 
 def _handle_llm_failure(state, error_msg):
     """
-    Handle LLM failures with tracking and graceful degradation.
+    Handle an LLM failure: a notice, then the rules-based plan.
 
-    After MAX_LLM_FAILURES consecutive failures, stops the workflow
-    with a helpful message instead of silently falling back to rules-only mode.
+    A fatal error stops the run at once (the list below).  Any other
+    failed plan falls back to the rules-based plan for this cycle and
+    says so (the "LLM unavailable" notice below; the driver keeps the
+    run-level record).  Failures are not counted.  Plan can run up to
+    three times in one cycle, but a count kept in the graph state did
+    not reach the next plan: its key was not declared in AgentState.
 
-    Special cases that stop IMMEDIATELY (no retries):
-    - API key IP address restriction (won't resolve by retrying)
-    - Invalid API key (won't resolve by retrying)
+    Fatal errors (_check_fatal_llm_error; a second try does not help):
+    - API key IP address restriction
+    - Invalid API key
+    - Quota or rate limit exceeded
 
     Args:
         state: Current graph state
         error_msg: Error message from the LLM failure
 
     Returns:
-        Updated state - either with graceful stop or fallback to rules
-    """
-    MAX_LLM_FAILURES = 3  # Stop after this many consecutive failures
+        Updated state, with the rules-based plan
 
+    Raises:
+        Sorry: for a fatal error
+    """
     # Defensive: this is a failure handler and must never itself raise.
     # Callers pass str(e) or a string error today, but normalize here so a
     # None/non-string error can't turn a handled LLM failure into a crash
@@ -3432,11 +3302,7 @@ def _handle_llm_failure(state, error_msg):
         from libtbx.utils import Sorry
         raise Sorry("AI Agent cannot continue: %s" % fatal_error)
 
-    # Track consecutive failures
-    failures = state.get("llm_consecutive_failures", 0) + 1
-    state = {**state, "llm_consecutive_failures": failures}
-
-    state = _log(state, "PLAN: LLM failure %d/%d" % (failures, MAX_LLM_FAILURES))
+    state = _log(state, "PLAN: LLM failure")
 
     # LLM-unavailable observability.  Graph state is per-cycle (each cycle is a
     # fresh graph.invoke), so this CANNOT be a run-level flag here -- the
@@ -3472,45 +3338,7 @@ def _handle_llm_failure(state, error_msg):
         state = _log(state, _human)
         state = {**state, "llm_notice_emitted_this_invoke": True}
 
-    # Check if we should stop gracefully
-    if failures >= MAX_LLM_FAILURES:
-        state = _log(state, "PLAN: LLM unavailable after %d attempts" % failures)
-
-        # Build helpful message for user
-        provider = state.get("provider", "unknown")
-        stop_message = (
-            "The LLM service (%s) is currently unavailable after %d attempts. "
-            "Last error: %s\n\n"
-            "Options:\n"
-            "  1. Wait and try again later\n"
-            "  2. Run with --use_rules_only=True to continue without LLM\n"
-            "  3. Check your API key and network connection"
-        ) % (provider, failures, error_msg[:200])
-
-        state = _log(state, "PLAN: Stopping - %s" % stop_message)
-
-        # Return a STOP intent
-        intent = {
-            "program": "STOP",
-            "stop": True,
-            "stop_reason": stop_message,
-            "reasoning": "LLM service unavailable after multiple attempts",
-            "llm_unavailable": True,  # Flag for special handling
-        }
-
-        # Emit events
-        state = _emit(state, EventType.STOP_DECISION,
-            stop=True,
-            reason="LLM service unavailable",
-            llm_failures=failures,
-            last_error=error_msg[:200])
-
-        return {
-            **state,
-            "intent": intent
-        }
-
-    # Not at max failures yet - fall back to rules-based planning for this cycle
+    # Fall back to rules-based planning for this cycle
     state = _log(state, "PLAN: Falling back to rules-based planning for this cycle")
     return _mock_plan(state)
 
@@ -4342,7 +4170,6 @@ def _build_with_new_builder(state):
     # "The ligand to be fit is ATP".
     if (program == "phenix.ligandfit"
         and "ligand" not in corrected_files):
-      import re as _re_lig
       user_advice = state.get("user_advice", "")
       # Also check strategy from LLM
       _lig_from_strategy = strategy.get("ligand", "")
@@ -4355,34 +4182,22 @@ def _build_with_new_builder(state):
             "BUILD: Ligand code '%s' from LLM strategy"
             % _ls)
       if "ligand" not in corrected_files and user_advice:
-        # Try several patterns to extract a 3-letter code.
-        # Standard ligand residue codes are exactly 3 chars.
-        _lig_patterns = [
-          r'\bligand\s+(?:is|to\s+be\s+fit\s+is|code'
-            r'|type|=)\s*[:\s]*([A-Z][A-Z0-9]{2})\b',
-          r'\bligand[_\s]*(?:type|code|=)\s*'
-            r'([A-Z][A-Z0-9]{2})\b',
-          r'(?:fit|place|dock)\s+(?:the\s+)?(?:ligand\s+)?'
-            r'([A-Z][A-Z0-9]{2})\b',
-          r'\b([A-Z][A-Z0-9]{2})\s+(?:ligand|into)',
-        ]
-        _SKIP = frozenset({"THE", "AND", "FOR", "FIT",
-                     "RUN", "USE", "ADD", "ALL",
-                     "NOT", "BUT", "HAS", "ARE",
-                     "WAS", "CAN", "MAY", "SET",
-                     "PDB", "MTZ", "CIF", "MAP",
-                     "LOG", "SEQ", "YES"})
-        for pat in _lig_patterns:
-          m = _re_lig.search(pat, user_advice,
-                             _re_lig.IGNORECASE)
-          if m:
-            code = m.group(1).upper()
-            if code not in _SKIP:
-              corrected_files["ligand"] = code
-              state = _log(state,
-                "BUILD: Extracted ligand code '%s'"
-                " from user advice" % code)
-              break
+        # What the advice names as the ligand: a ligand file of the
+        # session, or a three-character residue code
+        # (_ligand_named_in_advice).
+        _lig_named, _lig_code = _ligand_named_in_advice(
+          user_advice, _known_ligand_files(
+            workflow_state.get("categorized_files"), session_info))
+        if _lig_named:
+          corrected_files["ligand"] = _lig_named
+          state = _log(state,
+            "BUILD: Ligand file %s is named in user advice"
+            % _lig_named)
+        elif _lig_code:
+          corrected_files["ligand"] = _lig_code
+          state = _log(state,
+            "BUILD: Extracted ligand code '%s'"
+            " from user advice" % _lig_code)
 
     # === OVERRIDE MODEL FOR REFINEMENT ===
     # The LLM often picks the original (unrefined) model
@@ -4743,16 +4558,12 @@ def _build_with_new_builder(state):
       if not _lig_code and _advice:
         _lig_pats = [
           r'\bligand\s+(?:is|to\s+be\s+fit\s+is|code'
-            r'|type|=)\s*[:\s]*([A-Z][A-Z0-9]{2})\b',
+            r'|type|=)[:\s]*([A-Z][A-Z0-9]{2})\b',
           r'(?:fit|place|dock)\s+(?:the\s+)?'
             r'(?:ligand\s+)?([A-Z][A-Z0-9]{2})\b',
           r'\b([A-Z][A-Z0-9]{2})\s+(?:ligand|into)',
         ]
-        _SKIP_WORDS = frozenset({
-          "THE", "AND", "FOR", "FIT", "RUN", "USE",
-          "ADD", "ALL", "NOT", "BUT", "HAS", "ARE",
-          "WAS", "CAN", "MAY", "SET", "PDB", "MTZ",
-          "CIF", "MAP", "LOG", "SEQ", "YES"})
+        _SKIP_WORDS = advice_words.NOT_A_LIGAND_CODE
         for _pat in _lig_pats:
           _m = _re_lig2.search(_pat, _advice,
                                _re_lig2.IGNORECASE)
@@ -4786,6 +4597,407 @@ def _build_with_new_builder(state):
         # can include it in next_move for downstream duplicate-check bypass.
         "forced_retry": state.get("intent", {}).get("forced_retry", False),
     }
+
+
+# The categories of the files that are ligands, and the keys under
+# which the client's best files name one
+_LIGAND_FILE_KEYS = ("ligand", "ligand_pdb", "ligand_cif")
+# What the name of a file ends at in a text: the end of the text, a
+# blank, a quote, a bracket, a mark of a sentence or of an emphasis,
+# and dots before one of these ("fit ATP.pdb.").  Anything else goes
+# on with the name ("ATP.pdb.gz", "ATP.pdb_old", "ATP.pdb.-backup"),
+# and that name is not the known file's.
+_NAME_ENDS = re.compile(
+    u"\\.*(?:\\Z|[\\s\"'`*,;:!?|<>()\\[\\]{}\u201c\u201d\u2018\u2019])")
+# Where a clause of the advice ends, and the words that may decline
+# what a clause names after them ("we should not fit ATP.pdb; fit
+# ATP instead"): the name of a file after such a word is not taken
+# as the ligand.  (The wide tables of advice_words: a file is taken
+# only where nothing casts a doubt on it.)
+_CLAUSE_ENDS = re.compile(r"[.!?](?=\s)|[;\n]")
+_DECLINES_WHAT_FOLLOWS = re.compile(
+    r"\b" + advice_words.any_of(
+        advice_words.MAY_DECLINE, advice_words.SETS_ASIDE) + r"\b",
+    re.IGNORECASE)
+# A three-character residue code
+_CODE = r"(?P<code>" + advice_words.RESIDUE_CODE + r")\b"
+_CODE_AT = re.compile(_CODE, re.IGNORECASE)
+_FIT = r"\b" + advice_words.CODE_VERB + r"\s+"
+_THE_LIGAND = r"(?:the\s+)?(?:ligand\s+)?"
+# The places where the advice names the ligand of phenix.ligandfit:
+# "ligand is ATP", "ligand code ATP", "fit [the] [ligand] ATP", "ATP
+# ligand", "ATP into".  They are tried in this order.  After a
+# fitting word (advice_words.CODE_VERB: "fit", "refit", "place",
+# "dock" as words of their own: "replace ATP" fits nothing) the code
+# is looked for in every reading of "the" and "ligand" ("fit the
+# map" has the word "the" where a code may stand).  The pattern
+# after it has no code: what stands after the fitting word, "the"
+# and "ligand" may be a file in quotes or brackets or given by its
+# path ("fit "ATP.pdb"", "fit the ligand (ATP.pdb)", "fit
+# /w/ATP.pdb"), and the place begins where the match ends.
+_LIGAND_PLACES = tuple(re.compile(_p, re.IGNORECASE) for _p in (
+    r"\bligand\s+(?:is|to\s+be\s+fit\s+is|code"
+    r"|type|=)[:\s]*" + _CODE,
+    r"\bligand[_\s]*(?:type|code|=)\s*" + _CODE,
+    _FIT + _THE_LIGAND + _CODE,
+    _FIT + _THE_LIGAND + u"[\"'`(\\[\u201c\u2018]?(?=\\S)",
+    r"\b" + _CODE + r"\s+(?:ligand|into)",
+))
+# A place is declined where the words right before it reject it
+# (advice_words.rejected_at: "do not fit ADP", "never try to place
+# the ligand ADP", "skip the ADP ligand", "do not refine or fit
+# ADP", and as one of a list of codes, "do not fit ADP, ATP or GDP
+# into the map"; not "do not just fit ATP", which asks for more,
+# and not "do not skip the ATP ligand"), or a word that says "not"
+# stands right before its fitting word ("we cannot fit ADP", "ADP
+# should not be ... " is not read), and nothing more is said of it
+# after the place: what goes on with the code as the name of a file
+# ("ADP.pdb"), "ligand", where of the session it is not to be
+# fitted (advice_words.WHERE_OF_THE_SESSION), and then the end of
+# the phrase.  "Do not fit ATP in chain B; fit it in chain A"
+# declines a fit in chain B, not ATP.  (The text is in lower case.)
+_NOTHING_MORE = re.compile(
+    u"[^\\s,;!?]*[\"'`)\\]\u201d\u2019]?(?:\\s+ligand)?"
+    + advice_words.WHERE_OF_THE_SESSION
+    + u"\\s*(?:[.!?;,:\\n]|\\Z|(?:and|but|then|or|nor)\\b)")
+# The fitting word of a code that a place has already named, and
+# what may stand between the two: any fitting word of the shared
+# table, also "add" and the forms in "-ing" ("we cannot add an ADP
+# ligand", "avoid adding the ligand ADP"); "add TLS" is not at issue
+# here as it is for the pattern of _FIT, which finds a code.  Both
+# readings below are built from these two, so that the list knows
+# every fitting word that the reading of one code knows.
+_FIT_OF_A_CODE = advice_words.any_of(*advice_words.FITTING_VERBS)
+_BEFORE_A_CODE = (
+    r"(?:" + advice_words.ARTICLE + r"\s+)?(?:ligand\s+)?")
+# A code as a thing of a list of rejected things: with a fitting
+# word before it or without ("do not rebuild, place GDP or fit
+# ADP", "do not rebuild, add an ADP ligand or fit ATP"), an article,
+# and "ligand" before it or after it or without (the text is in
+# lower case)
+_CODE_IN_A_LIST = re.compile(
+    r"(?:" + _FIT_OF_A_CODE + r"\s+)?" + _BEFORE_A_CODE
+    + r"[a-z][a-z0-9]{2}\b(?:\s+ligand\b)?")
+# The fitting word of a code, where it has one: right before the
+# code, with an article and "ligand" between them or without, in
+# whichever pattern of _LIGAND_PLACES the code was found ("we cannot
+# fit an ADP ligand" has its code in the pattern "ADP ligand")
+_FIT_BEFORE_CODE = re.compile(
+    r"\b" + _FIT_OF_A_CODE + r"\s+" + _BEFORE_A_CODE + r"$")
+_FIT_BEFORE_CODE_LOOK_BACK = 40
+# "any" is no code ("fit any ligands"), but a file is looked for
+# where it stands ("fit any/ATP.pdb", a ligand file ANY.pdb)
+_NO_CODE_BUT_MAY_BEGIN_A_FILE = frozenset({"ANY"})
+# ... and the code of which it is the article ("fit any GDP ligand")
+_CODE_AFTER_ANY = re.compile(r"\s+(?:ligand\s+)?" + _CODE, re.IGNORECASE)
+
+
+def _known_ligand_files(categorized_files, session_info):
+    """The files known to be ligand files, in the order in which they
+    are listed: those of the ligand categories, then the ligand files
+    that the client's best files name."""
+    files = []
+    best = (session_info or {}).get("best_files")
+    for source in (categorized_files, best):
+        if not isinstance(source, dict):
+            continue
+        for key in _LIGAND_FILE_KEYS:
+            value = source.get(key)
+            for f in (value if isinstance(value, (list, tuple))
+                      else [value]):
+                if isinstance(f, str) and f and f not in files:
+                    files.append(f)
+    return files
+
+
+class _LigandAdvice(object):
+    """An advice as the reader of the ligand reads it: what is asked
+    of every place in it is worked out once, so that the time does
+    not grow with the number of places times the length of the text.
+
+    Parameters
+    ----------
+    user_advice : str
+        The advice.
+
+    Attributes
+    ----------
+    text : str
+        The advice.
+    lower : str
+        The advice in lower case, place by place.
+    slashes : str
+        The advice with "/" for each backslash.
+    """
+
+    def __init__(self, user_advice):
+        self.text = user_advice
+        self.lower = advice_words.lower_in_place(user_advice)
+        self.slashes = user_advice.replace("\\", "/")
+        # Each end of a clause, with the place from which it is
+        # one: a mark of a sentence ends a clause only with the
+        # blank after it, which stands before the place
+        ends = [(end.start(), end.start() + (
+                    1 if user_advice[end.start()] in ";\n" else 2))
+                for end in _CLAUSE_ENDS.finditer(user_advice)]
+        self._clause_ends = [end for end, _ in ends]
+        self._clause_ends_from = [place for _, place in ends]
+        declining = [(word.start(), word.end()) for word in
+                     _DECLINES_WHAT_FOLLOWS.finditer(user_advice)]
+        self._declining_starts = [start for start, _ in declining]
+        self._declining_ends = [end for _, end in declining]
+
+    def clause_start(self, place):
+        """Where the clause of a place begins.
+
+        Parameters
+        ----------
+        place : int
+            A place in the advice.
+
+        Returns
+        -------
+        int
+            The place after the last end of a clause (_CLAUSE_ENDS,
+            a single character) in the text before the place, or 0.
+        """
+        ends = bisect.bisect_right(self._clause_ends_from, place)
+        return self._clause_ends[ends - 1] + 1 if ends else 0
+
+    def declined_before(self, place):
+        """Say whether a word that may decline what follows it
+        (_DECLINES_WHAT_FOLLOWS) stands whole in the clause of a
+        place, before the place.
+
+        Parameters
+        ----------
+        place : int
+            A place in the advice.
+
+        Returns
+        -------
+        bool
+        """
+        first = bisect.bisect_left(
+            self._declining_starts, self.clause_start(place))
+        return (first < len(self._declining_ends)
+                and self._declining_ends[first] <= place)
+
+    def rejects_place(self, found):
+        """Say whether the words before a place of _LIGAND_PLACES
+        reject what is fitted there: they reject the place, or the
+        fitting word of its code (_FIT_BEFORE_CODE), or say "not"
+        of that fitting word.
+
+        Parameters
+        ----------
+        found : match
+            A match of a pattern of _LIGAND_PLACES that has a code.
+
+        Returns
+        -------
+        bool
+        """
+        start, code_start = found.start(), found.start("code")
+        fit = _FIT_BEFORE_CODE.search(
+            self.lower,
+            max(0, code_start - _FIT_BEFORE_CODE_LOOK_BACK), code_start)
+        first = min(start, fit.start()) if fit else start
+        for place in sorted(set((first, start))):
+            if advice_words.rejected_at(
+                    self.lower, place, _CODE_IN_A_LIST):
+                return True
+        return bool(fit and advice_words.denied_before(self.lower[
+            max(0, fit.start() - advice_words.REJECTION_LOOK_BACK)
+            :fit.start()]))
+
+    def declines(self, found):
+        """Say whether the advice declines the code of a place of
+        _LIGAND_PLACES: the words before it reject what is fitted
+        there (rejects_place), and nothing more is said of the code
+        after it (_NOTHING_MORE).
+
+        Parameters
+        ----------
+        found : match
+            A match of a pattern of _LIGAND_PLACES that has a code.
+
+        Returns
+        -------
+        bool
+        """
+        return bool(
+            _NOTHING_MORE.match(self.lower, found.end("code"))
+            and self.rejects_place(found))
+
+
+    def declines_after_any(self, found, declined):
+        """Say whether the advice declines the code of which the
+        word "any" at a place is the article ("we cannot fit any
+        GDP ligand", "never place any ligand GDP").
+
+        Parameters
+        ----------
+        found : match
+            A match of a pattern of _LIGAND_PLACES whose code is a
+            word of _NO_CODE_BUT_MAY_BEGIN_A_FILE.
+        declined : set of int
+            Where the codes start that the places of the patterns
+            decline.
+
+        Returns
+        -------
+        bool
+            True if a code stands right after the word, with
+            "ligand" between them or without, and its own place
+            declines it, or the words before this place reject
+            what is fitted here (rejects_place) and nothing more is
+            said of the code (_NOTHING_MORE).  Not for a word that
+            is no code after it ("do not fit any ligands").
+        """
+        after = _CODE_AFTER_ANY.match(self.lower, found.end("code"))
+        if not after or (after.group("code").upper()
+                         in advice_words.NOT_A_LIGAND_CODE):
+            return False
+        return bool(
+            after.start("code") in declined
+            or (self.rejects_place(found)
+                and _NOTHING_MORE.match(self.lower, after.end("code"))))
+
+
+def _ligand_named_in_advice(user_advice, ligand_files):
+    """What the advice names as the ligand to fit, for the BUILD step
+    of phenix.ligandfit where no ligand was chosen: (file, None) for
+    a ligand file of the session, (None, code) for a three-character
+    residue code, (None, None) for nothing.
+
+    The patterns of _LIGAND_PLACES are tried in their order, each
+    from the start of the text.  The first place of a pattern that
+    has a code decides for the pattern, and a later place is looked
+    at only if that one is declined:
+
+    1. a place of the pattern without a code (a quote, a path)
+       names the ligand if a file of ligand_files is named there
+       (_ligand_file_named_at); else the next place is looked at:
+       only a file of the session is taken there, never a word.
+       No file is looked for where the name would begin with a
+       word of advice_words.NOT_A_LIGAND_CODE ("fit PDB.pdb"),
+       as it never was;
+    2. a place whose code the advice declines at this place or at
+       another (_LigandAdvice.declines: "Do not fit ADP. Fit ATP."
+       names ATP; "do not fit the ligand ADP into the map" names
+       nothing) is passed over, and the next place is looked at;
+    3. a code that is a word of advice_words.NOT_A_LIGAND_CODE
+       ("fit the map") ends the pattern: an ordinary word of three
+       letters after a later fitting word ("... place one copy")
+       is not taken for the ligand;
+    4. else a file of ligand_files that is named there is the
+       ligand (not after a word that may decline);
+    5. else the code is the ligand, unless it is a word of
+       _NO_CODE_BUT_MAY_BEGIN_A_FILE ("any"), which ends the
+       pattern, but where it stands before a code that the advice
+       declines ("We cannot fit any GDP ligand. Fit ATP." names
+       ATP): that place is passed over, as the place of a
+       declined code is."""
+    if not isinstance(user_advice, str) or not user_advice:
+        return None, None
+    advice = _LigandAdvice(user_advice)
+    places = [list(pattern.finditer(user_advice))
+              for pattern in _LIGAND_PLACES]
+    # A code that one place declines is declined at every place
+    # ("do not fit the ligand ADP into the map" names ADP twice).
+    # A word that is no code is no declined code: it ends its
+    # pattern below, also where it is rejected ("Do not fit the
+    # map. Place one copy." names nothing).
+    declined = set(
+        found.start("code") for of_pattern in places
+        for found in of_pattern
+        if found.groupdict().get("code")
+        and (found.group("code").upper()
+             not in advice_words.NOT_A_LIGAND_CODE)
+        and advice.declines(found))
+    for of_pattern in places:
+        for found in of_pattern:
+            code = (found.groupdict().get("code") or "").upper()
+            if not code:
+                word = _CODE_AT.match(user_advice, found.end())
+                if word and (word.group("code").upper()
+                             in advice_words.NOT_A_LIGAND_CODE):
+                    continue
+                named = _ligand_file_named_at(
+                    advice, found.end(), ligand_files)
+                if named:
+                    return named, None
+                continue
+            if found.start("code") in declined:
+                continue
+            if code in advice_words.NOT_A_LIGAND_CODE:
+                break
+            named = _ligand_file_named_at(
+                advice, found.start("code"), ligand_files)
+            if named:
+                return named, None
+            if code in _NO_CODE_BUT_MAY_BEGIN_A_FILE:
+                if advice.declines_after_any(found, declined):
+                    continue
+                break
+            return None, code
+    return None, None
+
+
+def _ligand_file_named_at(user_advice, start, ligand_files):
+    """The ligand file whose name stands at start in the advice, or
+    None.
+
+    start is a place at which the advice may name the ligand of
+    phenix.ligandfit (_ligand_named_in_advice): where a residue code
+    was found ("fit ATP"), which may be the beginning of the name of
+    a file ("fit ATP.pdb", "fit lig/ATP.pdb"), or what stands after
+    a fitting word ("fit "ATP.pdb"", "fit /w/ATP.pdb").  A file is
+    named only if it is a file of ligand_files (the files known to
+    be ligands): the text at start is the name of the
+    file (with a dot in it), or that name with folders of its path
+    before it, or its whole path, and the name ends there
+    (_NAME_ENDS: "ATP.pdb_old" and "ATP.pdb.gz" are not ATP.pdb).
+    No file is named where a word that may decline stands before
+    the place in its clause (_LigandAdvice.declined_before: "we
+    should not fit ATP.pdb; fit ATP instead").  user_advice is the
+    advice or, from _ligand_named_in_advice, the _LigandAdvice made
+    of it once.  The names are compared as written
+    first, then without regard to case; "\\" and "/" are the same.
+    Of several files that are named so, the last listed is taken
+    (the most recent, as elsewhere)."""
+    if not ligand_files:
+        return None
+    if isinstance(user_advice, _LigandAdvice):
+        advice = user_advice
+    elif isinstance(user_advice, str):
+        advice = _LigandAdvice(user_advice)
+    else:
+        return None
+    if advice.declined_before(start):
+        return None
+    text = advice.slashes
+    for as_written in (True, False):
+        named = None
+        for f in ligand_files:
+            parts = f.replace("\\", "/").split("/")
+            if "." not in parts[-1]:
+                continue
+            for i in range(len(parts)):
+                if i and not parts[i]:
+                    continue
+                name = "/".join(parts[i:])
+                found = text[start:start + len(name)]
+                if ((found == name if as_written
+                     else found.lower() == name.lower())
+                        and _NAME_ENDS.match(
+                            text, start + len(name))):
+                    named = f
+                    break
+        if named:
+            return named
+    return None
 
 
 def build(state):

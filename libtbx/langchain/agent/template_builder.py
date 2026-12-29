@@ -608,24 +608,6 @@ class TemplateBuilder(object):
                 required.append(slot_name)
         return required
 
-    def get_strategy_options(self, program):
-        """
-        Get available strategy options for a program.
-
-        Args:
-            program (str): The program name
-
-        Returns:
-            dict: Strategy flag definitions
-        """
-        if self.use_yaml:
-            return self._registry.get_strategy_flags(program)
-
-        if program not in self.templates:
-            return {}
-
-        return self.templates[program].get("strategy_flags", {})
-
     def get_program_description(self, program):
         """
         Get human-readable description of a program.

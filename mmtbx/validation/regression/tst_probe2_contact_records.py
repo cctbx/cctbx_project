@@ -3,7 +3,7 @@ probe2's dot output must match fingerprints recorded from the Python dot loop th
 replaced, and clashscore2's per-atom-pair contact records must match the per-dot JSON parse.
 """
 from __future__ import absolute_import, division, print_function
-import hashlib, re, time
+import hashlib, json, math, re, time
 import iotbx.cli_parser
 import iotbx.phil
 import iotbx.pdb
@@ -350,34 +350,34 @@ RAW, KIN = ["output.format=raw"], ["output.format=kinemage"]
 # A change to radii or dot output changes these; the assertion lists every new value.
 DOTS_CASES = [
   (KIN, 1443, "d6036127ffb8"),
-  (RAW, 1420, "d54941fa4aac"),
-  (["output.format=json"], 1422, "fedd0694e019"),
+  (RAW, 1420, "5f6b7f337420"),
+  (["output.format=json"], 1422, "b2640ce6ce1b"),
   (["output.count_dots=True"], 33, "ccd04a48fee7"),
   # Waters as source take the Phantom Hydrogen path.
-  (["approach=both", "source_selection=water", "target_selection=all"] + RAW, 456, "f7e87532d07c"),
+  (["approach=both", "source_selection=water", "target_selection=all"] + RAW, 456, "70292c01ba3b"),
   (["approach=both", "source_selection=protein", "target_selection=water"] + KIN, 482, "96c4c6c679fc"),
-  (["approach=once", "source_selection=protein", "target_selection=not protein"] + RAW, 239, "7d179a454a3c"),
+  (["approach=once", "source_selection=protein", "target_selection=not protein"] + RAW, 239, "0a461da456c8"),
   (["output.contact_summary=True"] + KIN, 1448, "5b7c972e3a2b"),
-  (["output.condensed=True"] + RAW, 244, "7af1dbb9b8da"),
-  (["minimum_occupancy=0.5"] + RAW, 1366, "d48b67069b77"),
-  (["excluded_bond_chain_length=3"] + RAW, 2452, "28c49022791d"),
-  (["excluded_bond_chain_length=5"] + RAW, 1169, "f36934dd3981"),
-  (["include_mainchain_mainchain=False"] + RAW, 1186, "04a667e834c2"),
-  (["include_water_water=True", "source_selection=all"] + RAW, 1858, "9032c9ed59f4"),
-  (["overlap_scale_factor=0.3"] + RAW, 1420, "847fa022c2cf"),
+  (["output.condensed=True"] + RAW, 244, "5a11a5c34366"),
+  (["minimum_occupancy=0.5"] + RAW, 1366, "6571044b9214"),
+  (["excluded_bond_chain_length=3"] + RAW, 2452, "304124e501a3"),
+  (["excluded_bond_chain_length=5"] + RAW, 1169, "d97896ae4221"),
+  (["include_mainchain_mainchain=False"] + RAW, 1186, "8e415927e098"),
+  (["include_water_water=True", "source_selection=all"] + RAW, 1858, "da8f638668a5"),
+  (["overlap_scale_factor=0.3"] + RAW, 1420, "cd034b16d014"),
   (["probe.probe_radius=0.0"] + RAW, 322, "aa865fe4eb2a"),
   # Weak H-bond and worse overlap dots need these; the lower cutoffs give this model bad overlaps.
   (["probe.allow_weak_hydrogen_bonds=True", "output.separate_worse_clashes=True",
-    "probe.clash_cutoff=0.1", "probe.worse_clash_cutoff=0.2"] + RAW, 1459, "e29c7edc7040"),
+    "probe.clash_cutoff=0.1", "probe.worse_clash_cutoff=0.2"] + RAW, 1459, "8055e0be22da"),
   (["output.separate_worse_clashes=True"] + KIN, 1446, "fe06808b5670"),
-  (["output.report_hydrogen_bonds=False", "output.report_clashes=False"] + RAW, 1098, "b9817d8b8e50"),
+  (["output.report_hydrogen_bonds=False", "output.report_clashes=False"] + RAW, 1098, "4e71acb829db"),
   (["output.report_vdws=False"] + KIN, 338, "36ce208b2347"),
   (["output.bin_gaps=True"] + KIN, 1514, "f046ec48103b"),
   (["output.color_by_gap=False", "output.merge_contacts=False"] + KIN, 1444, "4c50995f7bab"),
   (["output.atoms_are_masters=True", "output.altid_as_pointmaster=False"] + KIN, 1443, "d9bd0ea6c1cb"),
 ]
 # Two identical models: dots between them would be all clashes.
-TWO_MODELS_CASE = (RAW, 2840, "80312111a108")
+TWO_MODELS_CASE = (RAW, 2840, "3b7bff375244")
 
 def exercise_dots():
   hierarchy, symmetry = frozen()
@@ -388,6 +388,34 @@ def exercise_dots():
     if got != (lines, digest):
       changed.append("  %r," % ((args,) + got,))
   assert not changed, "Changed dot fingerprints:\n" + "\n".join(changed)
+
+def exercise_contact_scores():
+  """
+  The score of a close contact (cc) and of a wide contact (wc) dot, in the
+  raw text and in the JSON, is exp(-(dot gap/gap_weight)^2)/density.
+  """
+  hierarchy, symmetry = frozen()
+  p = iotbx.phil.parse(Helpers.probe_phil_parameters).extract().probe
+  # type, dot gap and score of each record. Raw text:
+  # name:pat:type:source:target:gap:dotGap:spikeX:spikeY:spikeZ:spikeLen:score:...
+  raw = [l.split(":") for l in run_probe2(
+    fresh_model(hierarchy, symmetry), RAW).splitlines() if l.count(":") > 11]
+  raw = [(f[2], float(f[6]), float(f[11])) for f in raw]
+  flat = json.loads(run_probe2(fresh_model(hierarchy, symmetry),
+    ["output.format=json"]))["flat_results"]
+  flat = [(r["type"], r["dotGap"], r["scoreOverDensity"]) for r in flat]
+  # dot gap is written with 3 decimals and the score with 4: the steepest
+  # slope of the score, sqrt(2/e)/gap_weight, times 0.0005, and 0.00005
+  eps = math.sqrt(2/math.e)/p.gap_weight*0.0005/p.density + 0.00005
+  for records in (raw, flat):
+    for contact_type in ("cc", "wc"):
+      found = [r for r in records if r[0] == contact_type]
+      assert len(found) > 10, (contact_type, len(found))
+      for _, dot_gap, score in found:
+        expected = math.exp(-(dot_gap/p.gap_weight)**2)/p.density
+        assert score > 0, (contact_type, dot_gap, score)
+        assert abs(score - expected) < eps, (contact_type, dot_gap, score,
+          expected)
 
 def run_clashscore2(**kwds):
   dm = DataManager()
@@ -426,12 +454,15 @@ def exercise_kinemage_neutron_distances():
   assert nuclear == dots(model_manager=kept, processed=True, use_neutron_distances=True)
 
 if (__name__ == "__main__"):
+  t0 = time.time()
+  # its model has its H: needs neither reduce nor probe
+  exercise_contact_scores()
   if (libtbx.env.has_module("reduce") and libtbx.env.has_module("probe")):
-    t0 = time.time()
     exercise_dots()
     exercise_contact_records()
     exercise_keep_processed_model()
     exercise_kinemage_neutron_distances()
-    print("OK. Time: %8.3f" % (time.time() - t0))
   else:
-    print("Skipping tst_probe2_contact_records: probe or reduce not configured")
+    print("Skipping all of tst_probe2_contact_records but"
+      " exercise_contact_scores: probe or reduce not configured")
+  print("OK. Time: %8.3f" % (time.time() - t0))

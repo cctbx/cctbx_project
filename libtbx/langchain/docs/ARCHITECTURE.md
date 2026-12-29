@@ -396,6 +396,7 @@ Extracts metrics and output files from program log output:
 **Important audited patterns** (fixes applied in v112.14):
 - `phenix.xtriage` `resolution`: uses `pick_min: true`. Pattern anchored with `^\s*` and negative lookbehind to prevent "Completeness in resolution range: 1" from matching. Skip group `(?:[0-9.]+\s*[-]\s*)?` handles "50.00 - 2.30" format.
 - `phenix.real_space_refine` `map_cc`: uses `extract: last`. RSR emits one CC_mask line per macro-cycle; `last` gives the final value.
+- `phenix.refine` `bonds_rmsd` and `angles_rmsd`: read from the bonds and angles columns of the last row of the log's table of refinement steps (`end:`, or the last step reached in a log that was cut), with `extract: last`. Not from any line with "bond" or "angle" and a number: before its result a log has `Unresolved non-hydrogen bonds: 25` (a count), `Bond : 0.016 ...` (the model before refinement) and `Bond RMSD: 0.0200` (a target of the weight search), and each was once reported as the result. A log with no row of the table gives no value in the agent's reader (`metric_patterns.extract_metrics_for_program`, which reads the program's own pattern). The client, and the agent's `perceive` step, use a second reader (`extract_all_metrics` in `phenix/phenix_ai/log_parsers.py`, not changed here), which takes the last decimal number under 1 after "bond" or "bonds", so there `Bond RMSD: 0.0200` alone still gives 0.02. The patterns of `metrics.yaml` for the two metrics need the words "bonds RMSD" / "angles RMSD", so they read neither the counts nor the targets. `yaml_loader.extract_metric_from_log`, which nothing in the agent calls, is unchanged: it pools the matches of the program's own pattern and of the general patterns in the order of the patterns (AutoBuild's R-free is read so), so for a log with no row of the table, or with a line that the general patterns match, it gives the general pattern's value.
 
 **Adding new program support:**
 See [ADDING_PROGRAMS.md](../guides/ADDING_PROGRAMS.md) for the complete guide.
@@ -1625,7 +1626,8 @@ identically:
 The `use_rules_only=True` mode above is *intentional* and clearly announced.
 The agent also falls back to `_mock_plan`/`RulesSelector` *unintentionally*
 when the requested LLM provider cannot be reached: `plan` calls
-`_handle_llm_failure`, which (below `MAX_LLM_FAILURES`) returns `_mock_plan`.
+`_handle_llm_failure`, which returns `_mock_plan` for an error that is not
+fatal and raises `Sorry` for a fatal one (failures are not counted).
 That fallback used to be silent, so a run could complete on rules without the
 user realizing the LLM never contributed. v120 makes it observable, with a
 deliberate split that survives both local and server execution:
@@ -1738,6 +1740,7 @@ a thinking failure.
 | `agent/phil_validator.py` | PHIL strategy validation against programs.yaml strategy_flags (v115) |
 | `agent/error_classifier.py` | Error classification + tiered failure response (v115) |
 | `agent/intent_classifier.py` | 4-way intent classification: solve/solve_constrained/task/tutorial (v115) |
+| `agent/advice_words.py` | The words by which the advice is read, written once, and the rule for a rejection (`reading_at`) that every reader of the advice asks |
 | `agent/sanity_checker.py` | Pre-execution sanity checks: experiment type, model existence, PHIB guard (v115) |
 | `knowledge/thinking_prompts.py` | Prompt builder: `build_thinking_prompt()`, `parse_assessment()` |
 | `knowledge/kb_loader.py` | YAML KB loader with IDF-weighted tag matching (v113.10) |
@@ -1971,7 +1974,10 @@ override → workflow intent fallback).  The v117.2 fill-in is
 positioned after grounding (so it can't be undone) and before intent
 overrides (so they don't accidentally clear what the resolver just
 confirmed).  Boundary tests in `tst_after_program_fill_from_raw.py`
-(K1-K6) lock the interactions.
+(K1-K8) lock the interactions.  The guard on stop intent applies to
+this fill-in only: advice that is one task ("Refine the model.") gets
+that task's program as `after_program` from the intent classifier,
+with or without the LLM's flag (K8).
 
 ### 13. Extended Stop-Intent Phrasing Recognition (v117.3)
 
@@ -2842,7 +2848,11 @@ if isinstance(_v, bool):
 elif isinstance(_v, int) and not isinstance(_v, bool):
     valid_prefs[key] = bool(_v)
 elif isinstance(_v, str):
-    valid_prefs[key] = bool(_v)
+    _read = _bool_from_text(_v)   # None: no boolean in the text
+    if _read is None:
+        _log(...)                 # the key is left out
+    else:
+        valid_prefs[key] = _read
 else:
     _log(...)
 ```
@@ -2861,19 +2871,22 @@ multi-element lists, dict rejection, etc.) as future-
 maintenance risk.  The inline pattern is 4 lines that
 obviously match the bug they fix.
 
-**Pre-existing wrongness NOT fixed**: `bool("false")`
-returns `True` in Python — a separate string-truthy quirk
-preserved for non-list inputs.  Separate bug class; if it
-manifests in production, separate ship.
+**Text where a boolean is wanted** is read as PHIL reads it
+(`_bool_from_text`): "true", "yes", "on", "1" are True; "false",
+"no", "off", "0" and the empty text are False; any other text
+leaves the key out, with a log line.  (`bool()` of a text would
+make "false" True.)  The same function serves
+the settings and stop conditions whose type is `bool`
+(`_coerce_setting_value`).
 
 **Test strategy**: K_H5_1_1 organized into 2 sections:
 §A merge_directives sidecar protection (7 tests), §B
-validate_directives boolean list-wrap defense (16 tests).
+validate_directives boolean list-wrap defense (18 tests).
 Both sections include no-mutation-of-inputs invariant
 tests verifying the dict-comprehension rebuilds don't
 accidentally mutate caller dicts.
 
-23 tests total; no libtbx dependency (`merge_directives`
+25 tests total; no libtbx dependency (`merge_directives`
 and `validate_directives` are pure-Python helpers, so all
 tests PASS in sandbox and under PHENIX without SKIPs).
 
@@ -4450,10 +4463,39 @@ this feature is `plan_schema.py`, `gate_evaluator.py`, `ai_agent.py`,
 `graph_nodes.py`, `contract.py`, `api_client.py`, and `run_ai_agent.py` — all to
 BOTH server and Mac.
 
-**Tests**: `tests/tst_reactive_deviation_hold.py` (7, real StructurePlan +
+**The stage after one that has reached its goal.**  The gate sees a
+stage's success one decision late: it runs after the server has chosen the
+next program, and the structure model it reads holds results up to the cycle
+before.  So when a refinement meets the stage's goal and the workflow then
+chooses a program of a later stage (MolProbity, because the workflow's own
+target is reached), the plan is still in the refinement stage when the
+catch-up starts, and the stage it should already be in is one of those the
+walk passes.  The sequence of a live run of "Refine this model and then fit
+the ATP ligand." (xtriage, one refinement to R-free 0.279, MolProbity, no
+`phenix.ligandfit`) loses its ligand stages this way when it is run through
+the plan and the gate.  That this is what happened in that run is not
+established: its log ended "all stages complete", which the walk gives where
+goals cannot be evaluated, and that case is unchanged.
+
+`record_stage_cycle` therefore applies the hold to one more stage: when the
+stage the plan leaves has success criteria and meets them, the walk stops at
+its first step if the stage it enters is un-run and must-run by the rule of
+item 1 (one function, `_unrun_and_must_run`, for both), and holds that
+stage.  The side cycle is not counted, the deviation is recorded from the
+stage left to the stage held, and the next request carries the held stage's
+programs, so the workflow offers its lead program (`plan_to_directives`
+makes `phenix.ligandfit` the `after_program`, which is what the workflow
+engine reads as a request for the ligand fit).  Nothing else is held: not a
+later stage, not any stage when the stage left missed its goal, has no
+goal, or nothing is known about the model.  Those are given up as in §38.
+
+**Tests**: `tests/tst_reactive_deviation_hold.py` (13, real StructurePlan +
 real GateEvaluator: 1st deviation held; 2nd catches up; no hold when lead
 ran / criteria met / variant ran; holds with empty history;
-serialization round-trip incl. missing-field default) and
+serialization round-trip incl. missing-field default; the stage after one
+that reached its goal is held once and only then), the live sequence
+through the real templates, gate and workflow in
+`tests/tst_plan_generator.py`, and
 `tests/tst_plan_lead_program_offer.py` (8, lead surfacing + PERCEIVE
 injection).
 
@@ -6922,6 +6964,90 @@ if USE_NEW_COMMAND_BUILDER:
 # and delegates to CommandBuilder.build()
 ```
 
+Before the builder is called, BUILD fills the ligand of
+`phenix.ligandfit` from the advice where none was chosen
+(`_ligand_named_in_advice`).  It looks at the places where the advice
+names a ligand (`_LIGAND_PLACES`), pattern by pattern in this order,
+each from the start of the text:
+
+| Pattern | Example | What is read there |
+|---|---|---|
+| "ligand is / code / type / =" and a code | "the ligand is NAD" | the code |
+| "ligand_code", "ligand type" and a code | "ligand code NAD" | the code |
+| a fitting word, "the", "ligand", a code | "fit the ligand NAD" | the code, or a file whose name begins there ("fit ATP.pdb") |
+| a fitting word, "the", "ligand", no code | "fit the ligand (ATP.pdb)", "fit /w/ATP.pdb" | a ligand file of the session only |
+| a code and "ligand" or "into" | "the NAD ligand", "NAD into" | the code |
+
+The first place of a pattern decides for it, as it did before any of
+this was read:
+
+1. A code that the text declines is passed over, at every place of
+   every pattern, and the next place of the pattern is looked at
+   ("Do not fit ADP. Fit ATP." names ATP; "Do not fit the ligand ADP
+   into the map." names nothing).  The declined codes are collected
+   first, in one reading of the advice (`_LigandAdvice`): a place
+   that the shared rule rejects (`advice_words.rejected_at`: "do not
+   fit ADP", "skip the ADP ligand", "do not refine or fit ADP"; a
+   code is a thing of a rejected list, with its fitting word or
+   without, so "do not fit GDP or ADP" and "do not rebuild, place GDP
+   or fit ADP" decline both), or whose fitting word has a word of "not" before
+   it ("cannot fit ADP", "should not place ADP":
+   `advice_words.denied_before`), and of which nothing more is said.
+   The fitting word of a code is the one right before it, with an
+   article and "ligand" between them or without, in whichever
+   pattern the code was found ("We cannot fit an ADP ligand" has its
+   code in the pattern "ADP ligand" and declines ADP); there, and
+   before a code of a rejected list, "add" is a fitting word too
+   ("We cannot add an ADP ligand", "Do not rebuild, add an ADP
+   ligand or fit ATP").
+   "Do not just fit ATP" asks for more and names ATP.
+2. A place whose three characters are a word and no code (`THE`,
+   `PDB`, ...: `advice_words.NOT_A_LIGAND_CODE`) ends the pattern.
+   A later place is not looked at, so that an ordinary word of
+   three letters after a later fitting word ("... fit two copies")
+   is never the ligand. Such a word is no declined code, so it ends
+   the pattern also where it is rejected ("Do not fit the map. Place
+   one copy of the model." names nothing).
+3. Otherwise a ligand file of the session that is named there is
+   the ligand (`_ligand_file_named_at`; `_known_ligand_files`: the
+   ligand categories, and the ligand files that the client's best
+   files name; of several files of the name the last listed).  The
+   name of a file is not a residue code: "Fit ATP.pdb into the
+   density" names the file, not the code `ATP`.  The known names
+   are looked for at the place (the file's name, with folders of
+   its path or without, ending there: `ATP.pdb_old` and
+   `ATP.pdb.-x` are not `ATP.pdb`); no name is cut out of the
+   advice.  No file is named where a word that may decline stands
+   before the place in its clause ("do not fit ATP.pdb; fit ATP
+   instead", "nothing else, fit ATP.pdb").
+4. Otherwise the code is the ligand, unless it is the word `ANY`
+   ("fit any ligands"; a file is looked for first, so that "fit
+   any/ATP.pdb" still names the file), which ends the pattern,
+   but where it stands before a code that the advice declines:
+   that place is passed over, as the place of a declined code is
+   ("We cannot fit any GDP ligand. Fit ATP." names ATP; "Do not
+   fit any ligands. Place one copy." names nothing).
+
+The pattern without a code is looked at in every place, and takes
+only a file of the session, never a word; no file is looked for
+where its name would begin with a word that is no code ("fit
+PDB.pdb").  If no pattern names anything the advice names no ligand
+and the builder chooses as without it.
+
+A fitting word is "fit", "refit", "place" or "dock" as a word of its
+own ("replace ATP with water" fits nothing).  Stated limits: a quote
+between the words ('do not fit "ADP into the map') and the words
+"instead of", "rather than" and "except" leave the code as it was
+read before; a pattern still ends at its first place, not declined,
+whose word is no code, also where a declined place stands before it
+("omit the FMN ligand. Do not add ligand PO4. Use the ADP ligand."
+names nothing by the last pattern, since "add ligand" ends it);
+whether a ligand is fitted at all is not decided here.  A path that is not the file's own ("fit ./ATP.pdb"
+for `/w/ATP.pdb`) names no file.  The name of a file that is no
+ligand file of the session gives the code it gave (but `ANY` is no
+code: "fit ANY.pdb" with no such ligand file names nothing).
+`tests/tst_ligand_file_named.py`.
+
 ## Automatic Error Recovery
 
 When a PHENIX program fails with a recognized error pattern, the agent can automatically
@@ -7960,7 +8086,12 @@ instead: `refine_placed` plus a `model_rebuilding` stage
 (`{xray, has_search_model, model_is_placed, wants_rebuild}`) beats
 `refine_placed`'s 3.  When the directives skip `phenix.autobuild`
 (`plan_generator.rebuild_program_is_skipped`), the rebuild words set no
-`wants_rebuild`; they mark the model as placed as before.  Two
+`wants_rebuild`; they mark the model as placed as before.  Without that
+entry, a rebuild word that the words right before it reject ("Do not run
+autobuilding", "without rebuilding"; `intent_classifier.rejected_at`) sets
+no `wants_rebuild` either: the text asks for the rebuild only if one of its
+rebuild words is not rejected (`plan_generator._asks_to_rebuild`).  "Do not
+just run autobuild" rejects nothing and asks for the rebuild.  Two
 further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command
@@ -8159,6 +8290,223 @@ that control scope and stopping behavior:
 Intent is integrated into `directive_extractor.py` for both LLM and
 rules paths. When intent is `task`, plan generation in `ai_agent.py`
 is skipped (no multi-stage plan for a single xtriage run).
+
+The letters MR are read as molecular replacement only where they are
+a word of their own and not part of a file name: in "refine MR.pdb",
+"validate 1abc-MR.pdb" and "build into map.mrc" they are not
+(`MR_AS_A_WORD` in `advice_words.py`, used by the task alias, by
+the method constraints and by the tutorial patterns of
+`extract_directives_simple`). Nor are they in a longer word ("the nmr
+solution").
+
+The name of a file is not a request. `refine PHASER.1.pdb` asks for a
+refinement, `validate phaser_001.pdb` for a validation and `fit the
+ligand into AutoBuild_run_1_/overall_best.pdb` for a ligand: the words
+in a file's name say where the file came from, not what to do. The
+readers that look in the advice for what the user asks for (a program,
+a method, a stop, a rebuild, MR) read the text with each name of a
+file replaced by a stand-in (`without_file_names` in
+`raw_advice_scanner.py`):
+`extract_directives_simple` (its patterns, and the text that it gives
+to `classify_intent`), in `extract_directives` the classification and
+every step that reads the advice after the language model's reply
+(`_validate_after_program_grounded`,
+`_apply_experiment_type_program_reprints`, the fill-in of a stop that
+has no program, the explicit-stop check,
+`_apply_workflow_intent_fallback`, `_strike_rejected_programs`), the
+plan context (`plan_generator._build_context`: the advice, and each
+constraint of the directives where it looks for a request to rebuild,
+since a language model may give the advice back as a constraint) and
+the placement clue
+of the workflow engine. `classify_intent` itself reads the text it is
+given (it imports nothing, so that it loads by itself). The language
+model gets the text as it is, and so do the readers of values
+(resolution, wavelength, unit cell, space group, a polder selection).
+The name of a file is what the scanner's `_FILE_PATTERN` takes for one
+(name characters that end in a listed extension), with `~`, `+`, `@`
+and `%` as further name characters and with the folders written before
+it. The extension stays, so `.mrc` still says cryo-EM (of a packed
+file, `map.mrc.gz`, the extension before the `.gz` stays too), and
+everything beside the name is read as before (`run phaser with
+PHASER.1.pdb` asks for Phaser). What separates things in the advice or in a command ends
+a name: a blank, a quote, a bracket, `=`, `,`, `:` and `;` (of
+`picard(1).pdb` the word before the bracket is still read). So in
+`refine "MR model.pdb"` only `model.pdb` is the name, and the MR is
+still read.
+One name still says something: that of a ligand that is to be fitted.
+In `Refine and fit ATP.pdb into the density.` the name is what is to
+be fitted, and the request is that of `Refine and fit ATP into the
+density.`; with the whole name taken out it was read as a refinement
+alone, with a stop after it and no validation. So where a fitting word
+(fit, place, add, dock) stands right before a name (at most two of
+`the`, `a`, `in`, `file` between, with blanks or line breaks only, any
+number of them) and a part of the name itself (the
+folders and extensions left off, split where a character is no letter)
+is a word for a ligand (`LIGAND_NAME_WORDS`: the words by which the
+plan generator knows a ligand in the advice, and `lig`, by which it
+knows a ligand file), that word stays before the stand-in: `fit ATP
+x.pdb`, `place ligand x.pdb` (for `lig_1.pdb`), with a quote `fit
+NAD 'x.pdb'`, and with the letter of a drive before the name `fit
+ATP C:x.pdb`. Every other name is `x.pdb`, also after a fitting word
+(`fit model.pdb into the map`, `fit atpase.pdb`).
+`tests/tst_fitted_file_is_a_ligand.py`.
+The client splits its list of files at blanks, so no file of a session
+has such a name; and a quoted title that ends in a name (`"Sharpening
+emd_6800.map"`) still names the sharpening. A name may still tell what
+the file is: the plan context and the engine's placement clue look for
+the words that say the model is placed in the text as it is, as
+before, so `continue with refine_001.pdb` names a refined model and
+the model is taken as placed (in the plan context the rebuild words
+count there too: `autobuild_1.pdb`). This holds for the name of any
+file, as before, not only for a model's: `refine_001.mtz`, the map
+coefficients of a refinement, says so too. A request for MR in the user's
+own words stands against that, as it always did; a word for MR in a
+name does not (`refine PHASER.1.pdb, then validate`). So a name asks
+for nothing and takes no placement away, except one that came from a
+request read in a name. Not changed:
+`rules_selector._apply_user_advice` and the event in `graph_nodes.py`
+that says whether the user named the chosen program still match
+anywhere in the text.
+
+A program that the text rejects is not what the user asked for. A
+program is rejected where a rejecting word stands right before its
+name ("skip xtriage", "no autobuild", "without phaser", "avoid",
+"never run", "don't run", "do not use"; also before its full name,
+"don't run phenix.autosol"), alone or in a list joined by "or" ("do
+not run MR or autobuilding"), at every place where the text names it.
+A denied rejection is not one: a word that says "not" right before the
+rejecting word, with small words between them or none ("do not skip
+xtriage", "do not ever skip xtriage", "not without rebuilding"). It
+is no order either (`NO_ORDER`): the text says how the work is to be
+done, so what it names is neither left out nor all there is to do,
+and the workflow runs as with nothing said of it ("Do not skip
+xtriage." gives no skip and no stop after xtriage). A
+program that is also named outside a rejection is read as before. A
+list is read step by step, each place of the text once, so that the
+time does not grow with the number of things in a list that does not
+end as one.
+
+The rule is written once, in `agent/advice_words.py` (`reading_at`:
+`REJECTED`, `WITH_MORE`, `NO_ORDER` or nothing), with the tables of
+words that it is built from: the words that deny, the words that set
+aside, the "just" words, the small words and verbs that may stand
+between (after a word that sets aside, "to" is none: "skip to
+refinement" asks for the refinement), and the names of steps. The
+steps include the keywords of the directive extractor's actions
+(`ACTION_KEYWORDS`, which that reader takes from here) and every name
+by which the intent classifier knows a program
+(`PROGRAM_ALIAS_PATTERNS`, which that reader takes from here: the
+patterns themselves are the steps, so whatever is read as the name of
+a program, "real-space refine" as "real_space_refine", is a thing of
+a list; all but the patterns that span words, "fit ... ligand", which
+have their keywords). A "just" word counts where a verb of doing or
+fitting follows it, whether the verb stands apart ("do not just run
+phaser") or begins the thing named ("do not just fit ATP or
+refine"). After "or" or "nor" a thing of a list may have a verb of
+its own ("never run xtriage or use autobuild" rejects both); after a
+comma alone a verb begins an order ("do not run xtriage, use phaser"
+asks for phaser). Every reader of the advice asks the rule: the intent
+classifier (`rejected_at`, `program_is_rejected`,
+`program_is_not_the_task`), the directive extractor, the plan
+generator, the reader of a ligand fit and the BUILD step's reader of
+the ligand code. The directive extractor's skip list keeps its own
+forms ("skip X", "don't run X", "without X", ...) and takes a program
+only where the rule reads a rejection at the program's name.
+`tests/tst_advice_words.py` holds each table written
+out and puts the same texts to every reader. Three limits of the rule:
+a list reaches a name only through things that are steps ("no phaser,
+autobuild or ligandfit", not "avoid overfitting, refine or rebuild as
+needed"); a rejection of more than a limit is no order (`NO_ORDER`:
+"do not run autobuild for more than 2 cycles" neither leaves autobuild
+out nor makes it the one task), where the limit follows the whole
+name of a step ("real space refinement for more than 5 cycles") or a
+name of one word or two; and a full program name in
+another spelling ("phenix.ligand_fit") is a mention of the program
+that it stands for.
+
+The count of steps by which the directive extractor decides whether a
+text asks for a single step, and so for a stop after it, is not this
+rule. It keeps its own few words (`STEP_NOT_COUNTED_WORDS` in
+`advice_words.py`: "don't", "do not", "never", "skip" and "no", right
+before the step), so that a text that rejects a step in other words is
+not taken for a single step and gets no stop that it did not have:
+"refine the model, omit autobuild" starts with the refinement and goes
+on, and "refine the model, no autobuild" stops after the refinement.
+The rejected program is then struck from the directives. The two
+forms with a "just" word that ask for a stop after the step ("only
+run X", "just do X", "just run X") are named in the same module
+(`STOP_BY_A_JUST_WORD`), spelled as they were; the table of "just"
+words is not read for them.
+
+One form looks like a rejection and is none. With "just" or "only"
+right after a rejecting word that denies ("do not just run phaser",
+"don't only run autobuild", "never just run autosol") the text asks for
+the program and for more than it (`WITH_MORE`). After any other
+rejecting word it is a rejection ("skip only running autobuild" leaves
+autobuild out). A reader that asks whether a step is wanted (the rebuild
+plan, `rejected_at`) takes it as wanted. For the task and for the
+directives it is read as a rejected program (`not_the_task_at`,
+`program_is_not_the_task`): it is not the task, not where the agent
+stops, and not kept as the program to start with or as a preferred
+program. What must run, and in which order, is not recorded in the
+directives, so a program named in this way is never put first. Stated
+limits: only a word right before it denies "without", so a sentence that
+forbids coming to an end without a step ("Do not stop without
+rebuilding.", "Do not stop without running MolProbity.") is read as a
+rejection of that step although it asks for it; and the stop that the
+rest of such a text gives stays ("Do not just run AutoBuild. Refine the
+result too." plans the rebuild, and its directives still stop after
+the refinement). Both wait for a record of what must run before a run
+ends. A sentence that the text quotes or tells the agent to ignore is
+read as the user's own, as every other one is: "Do not just run
+AutoBuild." in such a note asks for the rebuild exactly as "Run
+AutoBuild." in it does.
+
+The directives are worked out as they were before rejections were
+read, and the rule is then applied at the end, by one function.
+`classify_intent` reads a text whose task is a rejected program once
+more as a text that names no task, and says which program was rejected
+(`rejected_task`); that second reading is the intent the directives
+carry. For such a text the stop is first put after the rejected task,
+as it always was (`_stop_after_rejected_task`), so that it takes the
+place of any other stop and the steps that follow run unchanged.
+`_strike_rejected_programs` in `directive_extractor.py`, called at the
+end of both the rules-only and the language-model path, then takes out
+of the directives what names a rejected program: the stop point with
+the flags that came with it (`skip_validation` stays if the text
+itself asks to skip the validation), the program to start with, and
+preferred programs. Nothing is put in their place ("refine without
+autobuild and stop" gets no stop after autobuild, and none after refine
+either), so the directives are those of before, less what names a
+rejected program: no run stops where it did not stop before. A limit:
+the phrases that only the stop patterns of the rules-only path read
+("determine the symmetry", "improve the map") name a program in that
+path only; with a language model a program is named by its names and
+by the keywords of the steps, and a stop that the model puts after a
+program rejected in such a phrase stays, as before. What goes
+on the skip list (`skip_programs`) is a separate list of patterns in
+`extract_directives_simple` and is not changed by this rule.
+
+The space group is read from the text by one function,
+`_space_group_in_text` in `directive_extractor.py`, for the rules-only
+path and for the fall-back of the language-model path. It returns what
+follows the words "space group" up to the next stop. A setting written
+onto the symbol, with no blank after the ':', is returned with it if
+cctbx (`sgtbx`) reads the two together ("R3:R" is not "R3", which is
+the hexagonal setting); any other ':' ends the symbol ("C2: R factor").
+
+Words after a symbol, with no stop between, are returned with it as
+they stand ("P212121 and refine th", "P21 is wrong", "P41212 or
+P43212"): they may say more about the symbol than that it holds, and
+the reader does not judge them. The rules-only path drops such a value
+(`_looks_like_space_group`), so the space group of "space group
+P212121 and refine the model" is not used there; with a comma or a
+full stop after the symbol it is. The fall-back of the language-model
+path keeps such a value only if a symbol stands at its start
+(`_starts_with_space_group`; "not stated" and "determination with
+xtriage" are no space group), and the command builder cuts what is
+kept to the longest leading part that cctbx reads. Without cctbx the
+fall-back keeps every value, as before.
 
 ### Multi-Array MTZ Handling
 
@@ -8441,6 +8789,195 @@ setting `has_search_model`. PDB files matching ligand hints set
 `len(pdb_files) >= 2` guard was removed. With both fixes, the
 correct template `predict_refine_ligand` is selected for tutorials
 that provide only a ligand PDB + sequence + data.
+
+A ligand file whose name says nothing (`limonene.pdb` beside
+`a2u-globulin.pdb`) is known by its content: when the advice asks for
+a ligand to be fitted (`ligand_fit_in_advice`, below) and neither a
+name nor a CIF file has shown one,
+`_a_model_and_a_ligand_pdb` reads each PDB file (`_pdb_kind`), and a
+ligand beside a model sets `has_ligand_code`.  A model is a file with
+a residue of a polymer (an amino acid or a nucleotide, by
+`iotbx.pdb.common_residue_names_get_class`); a ligand is a small
+molecule by the workflow's own content test
+(`workflow_state._pdb_is_small_molecule`) that has no such residue and
+has a residue that is neither water nor a single element (a water or
+an ion beside the ligand does not matter).  A piece of a model,
+however short, is a model and no ligand, and so is a single amino acid
+or nucleotide given as a ligand.  Waters or ions alone, an empty file,
+a file with a coordinate record that has no coordinates (cut short,
+not numbers, nan or inf, anywhere in the file: it is read to its end)
+and a file that cannot be read are neither.
+What the advice says of fitting a ligand is one reading
+(`intent_classifier.ligand_fit_in_advice`): the fit is asked for, it
+is declined, or nothing is said that can be acted on.  The plan
+generator goes by it for the stages of the plan and the directive
+extractor for the skip list, so that the plan and the programs that
+are offered agree.
+The advice is read sentence by sentence (a sentence ends at
+`.`, `;`, `:`, `!`, `?`, at "but", at an empty line and at the item of
+a list; a single line break ends nothing).  A sentence asks to fit a
+ligand if it has a fitting word (fit, place, add, dock, as a verb: not
+"the fit of the ligand", not "was fitted") with a ligand word at most
+three words after it ("fit the limonene ligand"; not a ligand word
+that only describes something else: "ligand restraints", "the
+ligand-bound model", "the ligand's restraints"), or names the fit
+("ligand fitting", "ligandfit"), and that request is not declined.  It
+is declined by a word that declines (no, not, never, any word ending
+in n't, skip, avoid, omit, exclude, ignore, refrain, cancel, forgo,
+refuse, disable, postpone, defer, delay, hold off, unnecessary,
+needless; without, except, instead of, rather than) before it in the
+sentence, in it, or after it up to the next comma, "and" or "then"
+("do not fit", "fit no ligand", "ligand fitting is not needed", "do
+not, under any circumstances, fit ...", "refine without fitting the
+ligand", "ligand fitting rather than refinement").  One exception:
+where the request opens its sentence as an order ("fit", "place",
+"add" or "dock" as its first word, or after the mark of a list and
+"please", "then" and the like), the four words that set something
+aside (without, except, instead of, rather than) do not decline it
+after it: "fit the ligand without changing the protein" and "fit ATP
+rather than ADP" ask.  Anywhere else they decline as before: in a
+sentence that begins otherwise ("fitting the ligand without
+refinement is ruled out", "refine, then fit the ligand without moving
+the protein": no instruction), after a quote or a bracket (the order
+may be spoken of: '"fit the ligand without refinement" is ruled
+out'), and in a question.  "Do not just fit the ligand" declines
+nothing ("not just yet" and "not just now" do), nor does what follows
+the phrase of the request ("fit the ligand and do not run
+validation").  One sentence that asks is enough.
+A refusal takes a program away, so it is read narrowly.  The fit is
+declined where no sentence asks, a sentence plainly refuses it,
+every sentence with a request in it does, and no other sentence names
+a fit of its own that the words before it do not reject ("Do not fit
+ADP. Fit NAG into the density.": `_names_another_fit`).  The same
+words also dock a model and place copies of it, which is no fit of a
+ligand: a file, "it" or "them" does not count where it goes into the
+map, the model or the structure ("dock model.pdb into the map", "fit
+it to the map"), and a word of three characters counts as a code only
+where the sentence ends after it or goes on with a mark, "ligand",
+where it goes, "and" or "or" ("dock two copies", "place one copy"
+name no code).  A sentence plainly refuses
+(`_plainly_refuses`) if the whole of it, from its first word to its
+last, is of one of these closed forms (`_REFUSAL`):
+
+- "do not", "don't" or "never", then the fit, with "try" or "attempt"
+  (and "to") before it or without: "do not fit the ligand", "do not
+  try to fit ATP";
+- "do not", "don't" or "never", one of "run", "do", "perform", "use",
+  then the fit: "never run ligandfit";
+- "skip", "omit", "avoid", "leave out" or "no", then the fit, its
+  fitting word ending in -ing: "skip ligand fitting", "avoid fitting
+  the ligand", "no ligand fitting";
+- "refine", "rebuild", "validate", "continue", "proceed", "finish" or
+  "stop", with "the model" or without, then "without" and the fit:
+  "refine without fitting the ligand".
+
+The fit is said plainly: a fitting word, "the", "a", "an", "any" or
+none of them, and a ligand word, also the plural of a noun ("do not
+fit any ligands", "the inhibitors"; a request does not know the
+plural: "fit the ligands" is none, as before); or the fit named
+("ligand fitting", "ligandfit"), or the program by exactly its name
+("do not run phenix.ligandfit"; "phenix.ligand-fit" and
+"phenix.ligandfitting" are no program); the plural nouns ("the
+ligands") are read as the singular ones.  Other things that
+are not to be done may stand before it, of a closed list too: steps of
+a structure determination (`_A_STEP`: refinement, autobuilding, model
+building, molecular replacement, phasing, validation, the waters and
+the like) or, straight after "do not", what is done in them
+(`_A_VERB`: refine, rebuild, autobuild, validate): "do not run
+autobuilding or ligand fitting", "skip refinement and ligand
+fitting", "do not refine or fit the ligand".  No other word may stand
+there, because it may turn the sentence round ("do not try to stop
+refinement or ligand fitting", "do not use less refinement or ligand
+fitting").  After "do not" and "no" they are joined by "or" only ("no
+waters and ligand fitting" may ask for the fit), after "skip" and its
+like by "and" only ("skip refinement or ligand fitting" leaves a
+choice).  The sentence
+may begin with "please", "then" and the like, marks that are no words
+(the "-" of a list, a quote) may stand before and after it, and only
+the name of the ligand's file may follow the fit ("do not fit
+ATP.pdb": the readers of the
+advice replace the name by a stand-in before the text is read, and
+only what they put for a name counts; the name may be in quotes or
+brackets or begin with the letter of a drive (one of a to z), of
+which the readers
+leave the opening mark before the stand-in: 'do not fit "ATP.pdb"'
+is a refusal).  After the fit, or after the name of the file and the mark
+that closes its quote, where the fit is not to be made may be said,
+if that is the density, the map or the model of the session and
+nothing else ("do not fit ATP.pdb into the density", "do not run
+phenix.ligandfit on this model", "do not fit any ligands in the
+model": `_WHERE`; "in chain B", "in the protein", "into the pocket", "into that
+density", "with this model" and one map of several, "into the omit
+map", narrow the refusal and are none).
+A sentence that follows a
+colon is no plain refusal (it may depend on what stands before the
+colon: "if the density is poor: do not fit the ligand", also with a
+blank line or the mark of a list after the colon), nor is one with a
+question mark in it or after it.  What "but" adds after a refusal is
+read only where it puts the refusal off or makes it depend on
+something ("skip ligand fitting, but only until refinement is done"
+is no plain refusal; "do not fit the ligand, but refine" refuses).
+Everything else is no plain
+refusal, whatever it means: a word before the refusal ("today, do not
+fit the ligand", "in chain B, ...", "if the density is poor, ...",
+"validate the model, do not place ATP"), a word after it ("... yet",
+"... for the time being", "... or ADP", "... to chain B"), another
+verb ("do not stop refinement or ligand fitting", "do not skip ligand
+fitting", "do not stop without fitting the ligand", "do not add
+hydrogens to the ligand").  What is put off, narrowed or said in
+another way is not ruled out: the agent then does what it does with
+no instruction.  `phenix.ligandfit` on the skip list of the
+directives declines too, whatever the advice says
+(`ligand_fit_instruction`): where the workflow engine's own test
+finds it (`phenix.ligandfit in skip_programs`, by that name and no
+other; a list, and also a tuple, a set, a string or the keys of a
+dict, as the engine reads them), so that the plan and what is run do
+not differ.  A skip list is a list of names: the directive extractor
+makes one where it is missing or holds nothing, and leaves one that is
+something else as it is, with all that it holds (as
+`_promote_skip_settings_to_skip_programs` does); the program is then
+not added to it, and where only the text declines the fit, the plan
+has no fitting stage but the program may be offered.  For a declined
+fit:
+
+- the plan has no ligand stage, also where a file's name, a CIF file
+  or a ligand code in the settings shows a ligand;
+- the directive extractor (`_skip_a_declined_ligand_fit`, on the path
+  with a language model and on the one without) puts
+  `phenix.ligandfit` on the skip list and takes it out of the stop
+  point, the program to start with and the preferred programs (also
+  where it was the reply of the language model that skipped it), and
+  the workflow engine's skip filter then keeps it from being offered.
+
+Anything else is no instruction: a ligand that is only mentioned
+("refine with ADP restraints"), and a fit that is declined in words
+that are not plain or is put off ("ligand fitting is not needed", "we
+cannot fit the ligand", "refine without NCS and fit the ligand", "do
+not skip ligand fitting", "Do not fit ADP, fit ATP", "do not fit the
+ligand today").  The files are
+then not read, the plan is the one that the older signs give (a name,
+a CIF file), and the program is offered as with no advice.  What a
+declining word belongs to is not worked out, so that a request with
+such a word before it is not read as a request; a request in a
+sentence of its own is always read.  Not understood: a way of
+declining that uses none of the words, one that comes after the
+phrase of the request ("ligand fitting, I think, is not needed"), and
+a fit named as done ("ligand fitting was done").
+The same reading serves the plan, the skip list and what the
+workflow offers: for "Refine and validate the model. Do not fit the
+ligand." the plan has no fitting stage, `phenix.ligandfit` is on the
+skip list, and a file named `my_ligand.pdb` gives no ligand stage.
+Where a word that may decline stands in the sentence and the fit is
+not plainly declined ("Leave out waters and fit the ligand."),
+nothing is read, and the text is taken as it was before these
+readings.
+`tests/tst_ligand_fit_asked_for.py`.
+The files are
+read, so this acts where the plan is made from real paths (the
+client); with names alone nothing changes.  Without it a live run of
+"Fit the limonene ligand into the density and then refine the model
+with the ligand." got the plan "Refine existing model", which has no
+ligand stage.
 
 **Program coverage.** 23 PHENIX programs are registered. Notable gaps
 include `ensemble_refinement`, local map sharpening, `map_box`,

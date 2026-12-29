@@ -1152,11 +1152,12 @@ retry, after grounding has already validated/dropped any LLM-set
 `after_program`.
 
 **Rule for modifying this area**: before changing the fill-in
-logic, ensure all 6 cases in
-`tests/tst_after_program_fill_from_raw.py` (K1-K6) still pass.
-K1 (the C1 fix) and K3 (no stop intent in raw → no fill) are the
-most important — they together define the lock between "do useful
-work" and "don't amplify bad data."
+logic, ensure all 8 cases in
+`tests/tst_after_program_fill_from_raw.py` (K1-K8) still pass.
+K1 (the C1 fix) and K3 (advice without a stop: nothing is filled and
+the LLM's flag is not kept) are the most important.  K3 checks that
+result, not the fill's own stop-intent guard: no test fails without
+that guard (see the checklist below).
 
 #### Extended stop-intent phrasings (v117.3)
 
@@ -1240,9 +1241,16 @@ Result: full correct directives reach `workflow_engine._apply_directives`.
       (AF_7mjs case still dropped without flag) and K1 (C1 case
       preserved with flag).
 - [ ] If changing the v117.2 fill-in logic in `extract_directives`,
-      verify K1-K6 in `tst_after_program_fill_from_raw.py`.  K1 (fix
-      fires) and K3 (guard against hallucinated flag) are the
-      essential pair.
+      verify K1-K8 in `tst_after_program_fill_from_raw.py`.  K1 (fix
+      fires) and K3 (advice without a stop: nothing is filled and the
+      LLM's flag is not kept) are the essential pair.  K3 checks that
+      result, not the fill's own stop-intent guard: the fill is reached
+      with the flag set, and with the guard removed the result is the
+      same, because `_resolve_after_program` sets `after_program` only
+      for advice with a stop and a flag left without one is dropped.
+      No test fails without that guard.  K8 states the case that K3
+      does not cover: advice that is one task ("Refine the model.")
+      stops after that task's program, with or without the flag.
 - [ ] If changing v117.3 markers or patterns in
       `_IMPERATIVE_STOP_MARKERS` / `_POSITIVE_STOP_AFTER_PATTERNS`,
       verify all 9 cases in `tst_extended_stop_phrasings.py`.  K4
@@ -2802,14 +2810,15 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
+| `tst_directive_extractor.py` | 93 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
-| `tst_directive_validator.py` | 48 | Intent validation and modification |
+| `tst_directive_validator.py` | 54 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
+| `tst_refine_geometry_from_log.py` | 6 | Bond and angle RMSD of a phenix.refine log are those of the refined model (the last row of the table of refinement steps), not a count of unresolved restraints, a starting value or a target of the weight search; `yaml_loader.extract_metric_from_log` (not called by the agent) pools the program's pattern with the general patterns as before |
 | `tst_error_analyzer.py` | 55 | Error recovery system |
-| `tst_langchain_tools.py` | 34 | Legacy module tests (core, analysis, RAG, validation, prompts, memory) |
+| `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 29 | YAML configuration validation |
 | `tst_file_categorization.py` | 49 | File type detection (including denmod_mtz) |
@@ -2825,6 +2834,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
 | `tst_rfree_lock_flag_settings.py` | 15 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read; the advice does not bring back a removed setting, nor add a request for new R-free flags (`...r_free_flags.generate=True` or `=Auto`) while a file is locked; without a lock that request stays |
 | `tst_input_mtz_has_rfree_plumbing.py` | 7 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
+| `tst_ligand_file_named.py` | 8 | For phenix.ligandfit with no ligand chosen (`_ligand_named_in_advice`): where the residue code that BUILD finds in the advice is the beginning of the name of a ligand file of the session ("Fit ATP.pdb into the density"), that file is the ligand (`_ligand_file_named_at`, `_known_ligand_files`: the ligand categories and the client's best ligand files), not the code `ATP`; the file is found also in quotes or brackets and by its whole path, with a second ligand file in the session; a code at a place that is plainly declined is passed over and the next place decides ("Do not fit ADP. Fit ATP." and "Do not fit ligand code ADP. Fit ATP." name ATP; "Do not just fit ATP." declines nothing and names ATP), and an advice that only declines names no ligand; "replace" is no fitting word and "any" no code; a residue code, and the name of a file that is no ligand file of the session, are read as before (but "Fit ANY.pdb" with no such ligand file names nothing). Commands from the real `graph_nodes.build` |
 | `tst_event_system.py` | 13 | Event logging system |
 | `tst_program_registration.py` | 13 | Program registry tests |
 | `tst_integration.py` | 13 | End-to-end workflow tests |
@@ -2836,17 +2846,22 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
+| `tst_ligand_fit_asked_for.py` | 12 | What the advice says of fitting a ligand is one reading for the plan and for what is run (`intent_classifier.ligand_fit_in_advice`): asked for (a fitting word with a ligand word at most three words after it, or the fit named, and nothing that declines it: a declining word before, in or after it up to the next comma, "and" or "then"; but "without", "except", "instead of", "rather than" do not decline after a request that opens its sentence as an order, so "fit the ligand without changing the protein" asks), declined (the whole sentence is of a closed form, `_REFUSAL`: "do not fit the ligand", "skip ligand fitting", "refine without fitting the ligand", "do not run autobuilding or ligand fitting"; or `phenix.ligandfit` is on the skip list as the workflow engine finds it, whatever holds the list) or nothing ("today, do not fit the ligand", "do not stop refinement or ligand fitting", "do not stop without fitting the ligand", "do not add hydrogens to the ligand", "do not fit the ligand yet"). A request with a model and a ligand by content gives the ligand plan; a declined fit gives no ligand stage whatever the files show, is put on the skip list by the directive extractor (with and without a language model; a skip list that is no list keeps what it held) and is not offered after a refinement (real PERCEIVE, PLAN, BUILD); anything else leaves the plan, the directives and the programs offered as with no instruction; `_pdb_kind` reads a file to its end. A plain refusal may name the ligand's file in quotes or brackets (`do not fit "ATP.pdb"`), the program by its whole name ("do not run phenix.ligandfit") and the plural of a ligand noun ("do not fit any ligands"), and it may say where the fit is not to be made if that is the density, the map or the model of the session ("do not fit ATP.pdb into the density", "do not run phenix.ligandfit on this model"; "in chain B", "into the pocket" and "into the omit map" are no plain refusal). The plural is added to refusals only: requests are read as before, and "Fit the ligands." is still none. Plans from the real `generate_plan` |
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
-| `tst_docs_tools.py` | 8 | Documentation generation |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
+| `tst_intent_classifier.py` | 52 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place; a full program name in another spelling (`phenix.ligand_fit`) is a mention of the program |
+| `tst_advice_words.py` | 18 | The words by which the advice is read are written once (`agent/advice_words.py`): each table written out word by word; the same texts put to every reader (the shared rule `reading_at`, the classifier, the directives, the plan, the reader of a ligand fit, the BUILD step's ligand); a "just" word asks for more; a denied rejecting word and a stated limit are no order (`NO_ORDER`: no skip, no stop, not the task); a list reaches a name only through steps; the small words that may stand between; a long list read in a bounded time; an order not to stop in each spelling of "don't"; the directive extractor's count of steps is as it was (`STEP_NOT_COUNTED_WORDS`), so a rejection adds no stop; every name of a program, in every spelling that the classifier's patterns match, and every action keyword is a step of a list; a "just" word before a thing that begins with its verb; the skip list keeps its forms and asks the shared rule at each program name; the two "just" forms that ask for a stop (`STOP_BY_A_JUST_WORD`); what counts as another fit after a refusal |
+| `tst_file_name_not_a_request.py` | 9 | The name of a file is not a request (`refine PHASER.1.pdb` is a refinement): directives, plan, engine, the steps after a language model's reply; what stands beside the name is still read; a name still tells what the file is (`refine_001.pdb` is a placed model); `without_file_names` |
+| `tst_fitted_file_is_a_ligand.py` | 4 | A ligand file that is to be fitted keeps its word for the ligand when the names of files are taken out (`fit ATP.pdb` reads as `fit ATP`: no stop after the refinement of `Refine and fit ATP.pdb into the density.`), every other name is `x.pdb` as before; a constraint of the directives is read without the names of files (`Refine and validate autobuild_001.pdb.` given back by a language model asks for no rebuild), a rebuild that a constraint asks for is planned as before |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |
 | `tst_phaser_multimodel.py` | 3 | Phaser multi-model handling |
 | `tst_utils.py` | 2 | Assert helpers |
+| `tst_test_files.py` | 7 | The test files themselves, read as text: no test or helper defined twice in one scope (a second definition replaces the first, which then never runs); no main block that catches the failures of its tests and ends with exit status 0; no run function that drops the result of a function reporting failures by its result |
 | `tst_v112_13_fixes.py` | — | Companion files, intermediate filtering, file categorisation (v112.13) |
 | `tst_audit_fixes.py` | 239 | Audit regressions: `_is_failed_result`, zombie state, xtriage resolution, RSR map_cc, max_refine_cycles landing (v112.14); session management keywords, `get_results()` safety, restart_mode auto-set (v112.31 P1/P3/P4); completed-workflow extension via `advice_changed` phase step-back (v112.31 Q1); S2L probe crash detection (v112.52); diagnosable terminal errors — detection, HTML report, no-Sorry UX (v112.55–56); HETATM-based ligand detection, noligand false-positive fix (v112.57–59); Results page working directory + failure diagnosis reference, fatal-diagnosis skip (v112.60–62); crystal symmetry regex fallback, scoped PHIL form (v112.64); ligandfit file selection: refine MTZ classification, word-boundary patterns, content-based PDB guards, supplemental file discovery, duplicate detection (v112.70) |
-| `tst_hardcoded_cleanup.py` | 37 | Hardcoded categorizer cleanup tests |
+| `tst_hardcoded_cleanup.py` | 36 | Hardcoded categorizer cleanup tests |
 
 Total: **1080+ tests across 38 files**
 
@@ -3935,12 +3950,14 @@ Frozen fixture tests against real old-client payloads:
 | `client_v1/cryoem_initial.json` | v1 | 4 (missing 9) | Cryo-EM first cycle with half-maps |
 | `client_v3/xray_ligandfit.json` | v3 | 13 (complete) | Same X-ray scenario, full fields |
 
-### `tests/tst_shared_code_imports.py` — 5 tests
+### `tests/tst_shared_code_imports.py` — 7 tests
 
-Import safety for shared `agent/` modules:
+Import safety for shared and client-only `agent/` modules:
 
 | Test | What it catches |
 |------|----------------|
+| `test_the_import_scanner_reads_every_form` | The scanner of the two tests below: an import after a comma, split between `from` and `import`, inside `try` or a function; the agent's own modules are none; a module imported by a call is not seen |
+| `test_no_forbidden_imports_in_client_only` | LLM SDKs in the client-only modules (`session.py`, `best_files_tracker.py`) |
 | `test_no_forbidden_imports_in_shared` | LLM SDKs (langchain, openai, anthropic) in shared code |
 | `test_agent_imports_reference_known_modules` | Import of `agent.X` where X doesn't exist in PHENIX |
 | `test_server_only_has_llm_imports` | Sanity check: `graph_nodes.py` should have LLM imports |
@@ -3953,7 +3970,7 @@ Import safety for shared `agent/` modules:
 cd /path/to/agent_debug
 PYTHONPATH=. python tests/tst_contract_compliance.py      # 10 tests
 PYTHONPATH=. python tests/tst_old_client_compat.py        # 6 tests
-PYTHONPATH=. python tests/tst_shared_code_imports.py      # 5 tests
+PYTHONPATH=. python tests/tst_shared_code_imports.py      # 7 tests
 PYTHONPATH=. python tests/tst_audit_fixes.py              # 31 tests (pre-existing)
 ```
 
@@ -4000,7 +4017,7 @@ The protocol version system provides a deprecation lifecycle:
 
 - [ ] `tst_contract_compliance.py` passes (10 tests)
 - [ ] `tst_old_client_compat.py` passes (6 tests)
-- [ ] `tst_shared_code_imports.py` passes (5 tests)
+- [ ] `tst_shared_code_imports.py` passes (7 tests)
 - [ ] `tst_audit_fixes.py` passes (31 tests)
 - [ ] Manual test: one cycle with current PHENIX client against new server
 
@@ -4030,7 +4047,7 @@ The protocol version system provides a deprecation lifecycle:
 | `programs/ai_agent.py` | Client: sends `client_protocol_version`, handles `warnings` |
 | `tests/tst_contract_compliance.py` | 10 static analysis + contract tests |
 | `tests/tst_old_client_compat.py` | 6 frozen fixture tests |
-| `tests/tst_shared_code_imports.py` | 5 import safety tests |
+| `tests/tst_shared_code_imports.py` | 7 import safety tests |
 | `tests/tst_utils.py` | Test infrastructure (assert helpers, test runner) |
 | `tests/fixtures/client_v1/` | 2 frozen old-client payloads |
 | `tests/fixtures/client_v3/` | 1 frozen current-client payload |
@@ -6044,7 +6061,7 @@ python tests/run_all_tests.py --pattern "plan"
 | Suite | Tests | What it covers |
 |-------|-------|---------------|
 | tst_plan_schema | 53 | StageDef, StructurePlan serialization |
-| tst_plan_generator | 39 | Template selection, context building |
+| tst_plan_generator | 43 | Template selection, context building, ligand stage |
 | tst_gate_evaluator | 54 | Success/retreat/advance logic |
 | tst_structure_model | 77 | Model state tracking, round-trips |
 | tst_validation_history | 56 | Per-cycle metric recording |

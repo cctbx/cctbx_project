@@ -201,8 +201,8 @@ def exercise_weights_and_adp():
       target_weights_params=twp, macro_cycle=1, show_summary=True, log=log)
     results.append((w, log.getvalue()))
   (w, log), (w_h, log_h) = results
-  # Both weights are computed on the H-stripped model (a guard on that
-  # stripping, which this change does not touch). H are half the atoms of
+  # Both weights are computed without H (see
+  # regression/tst_weights_h_zero_occupancy.py). H are half the atoms of
   # this fixture and their scattering moves the X-ray ADP gradient by
   # about 10%.
   assert abs(w_h.xyz_weights_result.wx / w.xyz_weights_result.wx - 1) < 0.1

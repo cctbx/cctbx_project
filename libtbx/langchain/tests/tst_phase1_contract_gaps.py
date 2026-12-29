@@ -190,8 +190,7 @@ BOUNDARY_FUNCTIONS = {
 # Coverage for these is inflated -- a reference to one module's
 # function inflates the rating for all modules that define it.
 _AMBIGUOUS_NAMES = {
-    '_log', 'build', 'sort_key', '_get_most_recent_file',
-    'log_wrapper',
+    '_log', 'build', 'sort_key', 'log_wrapper',
 }
 
 

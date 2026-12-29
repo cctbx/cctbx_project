@@ -22,6 +22,7 @@ from tests.tst_utils import (
     assert_is_instance, run_tests_with_fail_fast
 )
 
+from agent import directive_validator
 from agent.directive_validator import (
     validate_directives,
     check_program_available,
@@ -349,6 +350,231 @@ def test_yaml_has_strategy_flags():
             # Just check structure is valid
             assert_is_instance(config, dict)
             break  # Only need to check one
+
+
+MADE_UP = "phenix.tst_made_up_program"
+
+
+def _the_loader_behind_the_registry():
+    """The module that holds the copy of programs.yaml which the
+    validator's ProgramRegistry answers from."""
+    try:
+        from libtbx.langchain.agent import program_registry
+    except ImportError:
+        from agent import program_registry
+    return sys.modules[program_registry.get_all_programs.__module__]
+
+
+class _programs_yaml(object):
+    """Stand-in for a programs.yaml that changes on disk.
+
+    After ``set(change)`` the loader reads the file as ``change`` makes
+    it from the real contents; it does so at the next ``reload()``, as
+    it would for a changed file.  On leaving, the loader has the
+    copies of its files that it had on entering (the same objects),
+    and reads the real files again.
+    """
+
+    def __enter__(self):
+        self.loader = _the_loader_behind_the_registry()
+        self.real = self.loader._load_yaml_file
+        # the loader keeps each file in a module global: _PROGRAMS, ...
+        self.kept = dict(
+            (name, value) for name, value in vars(self.loader).items()
+            if name.startswith("_") and name.isupper())
+        assert "_PROGRAMS" in self.kept, sorted(self.kept)
+        return self
+
+    def set(self, change):
+        real = self.real
+        def read(filename):
+            data = real(filename)
+            if filename == "programs.yaml":
+                return change(dict(data))
+            return data
+        self.loader._load_yaml_file = read
+
+    def reload(self):
+        self.loader.reload_all_configs()
+
+    def __exit__(self, *exc):
+        self.loader._load_yaml_file = self.real
+        for name, value in self.kept.items():
+            setattr(self.loader, name, value)
+        return False
+
+
+def test_program_list_comes_from_the_registry():
+    """The program list comes from ProgramRegistry: programs.yaml is not
+    read directly (the fall-back), and both ways of reading give the
+    same list."""
+    saved = directive_validator._load_programs_from_yaml_directly
+    direct_readings = []
+    def direct():
+        direct_readings.append(1)
+        return saved()
+    directive_validator._load_programs_from_yaml_directly = direct
+    try:
+        first = _load_available_programs()
+        second = _load_available_programs()
+    finally:
+        directive_validator._load_programs_from_yaml_directly = saved
+    assert direct_readings == [], \
+        "programs.yaml read directly %d times" % len(direct_readings)
+    assert_equal(first, second)
+    assert first == saved(), "the registry and the file disagree"
+    assert first["phenix.refine"]["strategy_flags"], first["phenix.refine"]
+
+
+def test_program_list_follows_reload_all_configs():
+    """The client reloads the YAML files at the start of each session.
+    The validator keeps no list of its own, so after a reload it agrees
+    with the registry: a program added to programs.yaml is a valid stop
+    program, and one taken out again is not recognized.  A program
+    named in the advice without "phenix." is found by the same list."""
+    stop = {"stop_conditions": {"after_program": MADE_UP}}
+    advice = "Then use %s on the result." % MADE_UP.replace("phenix.", "")
+    def add(data):
+        data[MADE_UP] = {
+            "description": "made up for this test",
+            "category": "analysis",
+            "experiment_types": ["xray"],
+            "strategy_flags": {"tst_flag": {"flag": "tst_flag={value}"}},
+        }
+        return data
+    with _programs_yaml() as yaml_file:
+        before = validate_directives("Stop after it.", stop)
+        named_before = _extract_program_references(advice)
+        yaml_file.set(add)
+        yaml_file.reload()
+        added = validate_directives("Stop after it.", stop)
+        named = _extract_program_references(advice)
+        available = check_program_available(MADE_UP)
+        listed = list_available_programs()
+        parameters = get_supported_parameters(MADE_UP)
+        yaml_file.set(lambda data: data)
+        yaml_file.reload()
+        removed = validate_directives("Stop after it.", stop)
+        gone = check_program_available(MADE_UP)
+        listed_after = (list_available_programs() +
+                        list_unavailable_programs() +
+                        _extract_program_references(advice))
+    assert_false(before.valid)
+    assert MADE_UP not in named_before, named_before
+    assert_in(MADE_UP, named)
+    assert_true(added.valid, added.issues)
+    assert_equal(added.issues, [])
+    assert_equal(available, (True, "'%s' is available." % MADE_UP))
+    assert_in(MADE_UP, listed)
+    assert_equal(parameters, ["tst_flag"])
+    assert_false(removed.valid)
+    assert "not recognized" in removed.issues[0], removed.issues
+    assert_equal(gone, (False, "'%s' is not recognized." % MADE_UP))
+    assert MADE_UP not in listed_after, listed_after
+    assert_false(validate_directives("Stop after it.", stop).valid)
+
+
+def test_programs_yaml_missing():
+    """With programs.yaml missing the registry has no program and does
+    not say so.  The validator then goes on to its fallbacks: the file
+    read directly, or else the built-in list.  It keeps neither, so
+    once the registry has programs again the next call takes them.
+
+    A file that goes missing while the loader holds its copy is seen
+    at the next reload, by the validator as by the registry."""
+    import warnings
+    saved = directive_validator._load_programs_from_yaml_directly
+    def no_file():
+        raise FileNotFoundError("Could not find programs.yaml")
+    full = _load_available_programs()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built_in = directive_validator._get_fallback_programs()
+            with _programs_yaml() as yaml_file:
+                directive_validator._load_programs_from_yaml_directly = \
+                    no_file
+                yaml_file.set(lambda data: {})
+                held = _load_available_programs()
+                yaml_file.reload()
+                # no file anywhere: the built-in list
+                missing = _load_available_programs()
+                result = validate_directives(
+                    "Stop after refinement.",
+                    {"stop_conditions": {"after_program": "phenix.refine"}})
+                # the file read directly
+                directive_validator._load_programs_from_yaml_directly = \
+                    saved
+                direct = _load_available_programs()
+            # the registry has programs again
+            back = _load_available_programs()
+    finally:
+        directive_validator._load_programs_from_yaml_directly = saved
+    assert_equal(held, full)
+    assert_equal(missing, built_in)
+    assert_in("phenix.refine", missing)
+    assert_true(result.valid, result.issues)
+    assert_equal(result.issues, [])
+    assert_equal(direct, saved())
+    assert_equal(back, full)
+    assert len(back) > len(missing), (len(back), len(missing))
+
+
+def test_programs_yaml_names_no_program():
+    """A programs.yaml that is there and names no program (an empty
+    mapping) is treated as a missing one: the registry has no program,
+    the file read directly gives none, and the built-in list is used.
+    Before, every program was then "not recognized"."""
+    import warnings
+    saved = directive_validator._load_programs_from_yaml_directly
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built_in = directive_validator._get_fallback_programs()
+            with _programs_yaml() as yaml_file:
+                directive_validator._load_programs_from_yaml_directly = \
+                    lambda: {}
+                yaml_file.set(lambda data: {})
+                yaml_file.reload()
+                empty = _load_available_programs()
+                result = validate_directives(
+                    "Stop after refinement.",
+                    {"stop_conditions": {"after_program": "phenix.refine"}})
+    finally:
+        directive_validator._load_programs_from_yaml_directly = saved
+    assert_equal(empty, built_in)
+    assert_true(result.valid, result.issues)
+    assert_equal(_load_available_programs(), saved())
+
+
+def test_supported_parameters_are_a_copy():
+    """A caller that changes the list it was given does not change the
+    next answer."""
+    first = get_supported_parameters("phenix.refine")
+    assert first, first
+    first.append("tst_not_a_parameter")
+    assert "tst_not_a_parameter" not in \
+        get_supported_parameters("phenix.refine")
+    assert get_supported_parameters("phenix.no_such_program") == []
+
+
+def test_experiment_types_are_a_copy():
+    """A caller that changes the experiment types it was given changes
+    neither the next answer nor the list the program registry holds."""
+    from agent.program_registry import ProgramRegistry
+    given = _load_available_programs()["phenix.refine"]["experiment_types"]
+    assert given, given
+    kept = list(given)
+    del given[:]
+    try:
+        again = _load_available_programs()["phenix.refine"]
+        assert_equal(again["experiment_types"], kept)
+        held = ProgramRegistry().get_program("phenix.refine")
+        assert_equal(held["experiment_types"], kept)
+    finally:
+        # if the list was the registry's own, give it back its content
+        # for the tests after this one
+        given[:] = kept
 
 
 # =============================================================================

@@ -547,10 +547,11 @@ def outgoing_peptide_bond(rg, next_rg, peptide_bond_cutoff=2.0):
 
 # ==============================================================================
 
-def heavy_neighbors_in_restraints(atom, mon_lib_srv):
+def heavy_neighbors_in_restraints(atom, mon_lib_srv, with_elements=False):
   '''
   Names of the non-H atoms bonded to atom in the dictionary placement uses,
-  else in the CCD. None if neither knows the residue.
+  else in the CCD. None if neither knows the residue. with_elements: (name,
+  element) of each.
   '''
   name = atom.name.strip()
   mlq = None
@@ -576,7 +577,8 @@ def heavy_neighbors_in_restraints(atom, mon_lib_srv):
     for this, other in (b, b[::-1]):
       if (this.strip() == name
           and types.get(other, '').strip().upper() not in ['H', 'D']):
-        rc.append(other)
+        rc.append((other, types.get(other, '').strip().upper())
+                  if with_elements else other)
   return rc
 
 # ==============================================================================
@@ -736,20 +738,6 @@ class link_rule(object):
       metal_coordination_cutoff = self.params.metal_coordination_cutoff,
       link_metals = False)
 
-def _link_bonds_atoms(link, swap, a1, a2):
-  '''
-  True if a bond of link joins a1 and a2 by name. link, swap as from
-  is_atom_group_pair_linked(a1.parent(), a2.parent(), ...): component 1 of the
-  link is a1's residue, or a2's if swap.
-  '''
-  comp_1, comp_2 = (a2, a1) if swap else (a1, a2)
-  names = (comp_1.name.strip(), comp_2.name.strip())
-  for b in link.bond_list:
-    ends = {b.atom_1_comp_id: b.atom_id_1.strip(),
-            b.atom_2_comp_id: b.atom_id_2.strip()}
-    if (ends.get(1), ends.get(2)) == names: return True
-  return False
-
 def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
   '''
   The altloc atoms of other residues covalently bonded to the blank atom
@@ -765,7 +753,8 @@ def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
     cs = _bonded_previous_c(parent, prev_rg)
     if cs:
       return [c for c in cs if c.parent().altloc != '']
-  from mmtbx.monomer_library.linking_utils import is_atom_group_pair_linked
+  from mmtbx.monomer_library.linking_utils import (
+    is_atom_group_pair_linked, link_bonds_atoms)
   x, y, z = parent.xyz
   ci, cj, ck = int(x//3), int(y//3), int(z//3)
   result = []
@@ -780,7 +769,7 @@ def _split_partners(parent, rg, prev_rg, cells, rule, mon_lib_srv):
             continue
           link, swap, _ = is_atom_group_pair_linked(parent.parent(), a.parent(),
             mon_lib_srv)
-          if link is None or not _link_bonds_atoms(link, swap, parent, a):
+          if link is None or not link_bonds_atoms(link, swap, parent, a):
             continue
           if rule.linked(parent, a):
             result.append(a)
@@ -819,11 +808,52 @@ def _h_identity_keys(hierarchy):
   return set(_h_identity_key(a) for a in hierarchy.atoms()
              if a.element.strip().upper() in ('H', 'D'))
 
-def _h_parent_names(ag, mon_lib_srv):
-  '''{H name: its parent's name} of the dictionary of ag.'''
+def _conformer_groups(ag):
+  '''
+  The atom groups of ag's residue name in its residue group with its altloc
+  or none; all of them for an ag without altloc.
+  '''
+  rg = ag.parent()
+  return [g for g in rg.atom_groups() if g.resname == ag.resname and
+    (ag.altloc == '' or g.altloc in ('', ag.altloc))]
+
+def _star_as_prime(atom_dict, ag):
+  '''
+  {dictionary name: the name with ' for *} when the H of ag are named with '
+  for the dictionary's * (add_missing_H_atoms_at_bogus_position()), else {}.
+
+  The dictionary names heavy atoms and H with * (the old monomer library:
+  C1*, H1* in GTP, GDP, GSP, 2GP), and in the conformer of ag the heavy atoms
+  have ' names and no atom a * name (the conformer: _conformer_groups()).
+  {} also when two dictionary atoms would get one name, or when an H or D of
+  the conformer has neither the dictionary's name nor that name with ' (the
+  CCD's H5', H5''). A D is looked up as the H of its name. Never ' to *.
+  '''
+  star_elements = set(a.type_symbol for name, a in six.iteritems(atom_dict)
+                      if '*' in name)
+  if 'H' not in star_elements or len(star_elements) < 2: return {}
+  as_prime = dict((name, name.replace('*', "'")) for name in atom_dict)
+  known = set(as_prime.values())
+  if len(known) != len(as_prime): return {}
+  prime = False
+  for g in _conformer_groups(ag):
+    for a in g.atoms():
+      name = a.name.strip().upper()
+      if '*' in name: return {}
+      if a.element.strip().upper() in ('H', 'D'):
+        if name not in known and _hd_swapped(name) not in known: return {}
+      elif "'" in name:
+        prime = True
+  return as_prime if prime else {}
+
+def _dictionary_h_parents(ag, mon_lib_srv):
+  '''
+  ({H name: its parent's name}, atom_dict) of the dictionary of ag;
+  ({}, {}) without a dictionary.
+  '''
   mlq, _ = mon_lib_query(residue=ag, mon_lib_srv=mon_lib_srv, raise_sorry=False)
   result = {}
-  if mlq is None: return result
+  if mlq is None: return result, {}
   atom_dict = mlq.atom_dict()
   for b in mlq.bond_list:
     for h, x in ((b.atom_id_1, b.atom_id_2), (b.atom_id_2, b.atom_id_1)):
@@ -831,7 +861,31 @@ def _h_parent_names(ag, mon_lib_srv):
         result[h] = x
         # the v3 CH2 name placement writes for the mon_lib one (HB1 -> HB3)
         if h[-1:] == '1': result.setdefault(h[:-1] + '3', x)
+  return result, atom_dict
+
+def _with_prime_names(ag, parents, atom_dict):
+  '''
+  parents ({H name: parent name}), and where the H of ag are named with ' for
+  the dictionary's * (_star_as_prime()) also {H1': C1'} for {H1*: C1*}. A
+  dictionary H whose name has no * gets its parent's ' name (HO1: O1'); else
+  the dictionary's own names win.
+  '''
+  as_prime = _star_as_prime(atom_dict, ag)
+  if not as_prime: return parents
+  result = dict(parents)
+  for h, x in six.iteritems(parents):
+    if h in atom_dict and as_prime[h] == h:
+      result[h] = as_prime.get(x, x)
+    else:
+      result.setdefault(as_prime.get(h, h), as_prime.get(x, x))
   return result
+
+def _h_parent_names(ag, mon_lib_srv):
+  '''
+  {H name: its parent's name} of the dictionary of ag, under the names
+  placement gives the H of ag (_with_prime_names()).
+  '''
+  return _with_prime_names(ag, *_dictionary_h_parents(ag, mon_lib_srv))
 
 def _split_ca_groups(rg, n):
   '''
@@ -7913,6 +7967,28 @@ class place_hydrogens():
 
     In one residue/entity, all newly placed H are superposed, they will be
     moved to their expected position later.
+
+    The H get the names of the dictionary, with one exception
+    (_star_as_prime()): a dictionary that names heavy atoms and H with *
+    (C1*, H1*: GTP, GDP, GSP, 2GP, CMP, UVC, E of the old monomer library) and
+    a residue whose heavy atoms are named with ' and none with *. Its H are
+    compared and named with ' for * (H1', H5'1, HO2'). As H1* next to C1' the
+    interpretation no longer read ' as *, and GTP, GDP, GSP and 2GP lost the
+    restraints of the ribose and its 8 H. The caller's atoms are not renamed.
+    Limits:
+    - never ' to *: a model with * names against a dictionary with ' names
+      is not mended (ATP written with C1*: 4 of 12 H, and clashscore2 stops
+      on the atoms without energy type)
+    - not when two dictionary atoms would get one name, when the residue
+      mixes the spellings, or when a kept H fits neither spelling (the CCD's
+      H5', H5''): the names of the dictionary, as before
+    - where the names are converted, the H and D of the whole conformer
+      count as there: a kept H without altloc is not added again in a
+      lettered group of the residue (elsewhere it still is)
+    - the names keep the dictionary's suffixes (H5'1, H5'2), not the CCD's
+      H5', H5''
+    - these old entries have one X-H length for every mode (C-H 1.09 A, also
+      at X-ray distances)
     '''
     # TODO temporary fix until v3 names are in mon lib
     alternative_names = [
@@ -8118,6 +8194,17 @@ class place_hydrogens():
                 expected_h = [h for h in expected_h if h not in state_rule[1]]
                 expected_h.extend(h for h in state_rule[0]
                                   if h not in expected_h)
+            # dictionary C1*, H1*, model C1': the H as H1' (docstring)
+            as_prime = _star_as_prime(atom_dict, ag)
+            if as_prime:
+              expected_h = [as_prime.get(h, h) for h in expected_h]
+              # the H and D of the same conformer are there, also those
+              # without altloc for a lettered group; a D (by its element)
+              # takes the site of the H of its name
+              for g in _conformer_groups(ag):
+                for a in g.atoms():
+                  if a.element.strip().upper() not in ('H', 'D'): continue
+                  actual.extend((a.name.strip().upper(), _hd_swapped(a.name)))
             missing_h = list(set(expected_h).difference(set(actual)))
             if (amide_ag is not None and 'H' in missing_h and
                 any(set([b.atom_id_1, b.atom_id_2]) == set(['N', 'H'])
@@ -8264,6 +8351,21 @@ class place_hydrogens():
     An exception are HD1 and HE2 of HIS. The mover functionality in reduce will
     take care of those.
 
+    A link counts as one bond, except for the carbon of a carbonyl that has
+    condensed with an N of another residue (Schiff base: Lys NZ = C15 of
+    retinal, = C4A of PLP): its dictionary =O is absent and the link stands in
+    its place, so the link counts 2 for the carbon and the carbon keeps the H
+    of the aldehyde. Not for a link to a symmetry mate. The link has to be
+    between 1/1.25 and 1.25 times the ideal of its bond proxy: a screen for a
+    believable bond, which says nothing on the bond order or the protonation.
+    Limits: the N counts the link 1 and keeps one H whatever the state (right
+    for a protonated Schiff base, one too many for a deprotonated one, as the
+    M state of 1cwq). An amine made by reducing the Schiff base has two H on
+    the carbon and gets the one of the dictionary. An H without an altloc
+    cannot use a linked N that has one: the H is then not placed and is
+    reported. An H with an altloc is checked against the atoms without one
+    and those of its conformer.
+
     TODO: Could restraints manager have a list of links with relevant information?
           Then we don't have to loop through all proxies here.
     """
@@ -8405,14 +8507,48 @@ class place_hydrogens():
       if not partners or len(heavy) < 2: return float('inf')
       return min(atoms[i_seq].distance(atoms[p]) for p in partners)
     # Count bond orders, not neighbours: an acyl-enzyme ester carbon (CA, =O,
-    # link to SER OG) has no room for H (4jxg). Links count 1.
+    # link to SER OG) has no room for H (4jxg).
     mon_lib_srv = self.model.get_mon_lib_srv()
     order_cache = {}
     def _residue(atom):
       rg = atom.parent().parent()
       return (rg.parent().id, rg.resid(), atom.parent().resname.strip())
-    def _bond_order(i, j):
-      if _residue(atoms[i]) != _residue(atoms[j]): return 1
+    # A carbon whose dictionary =O is absent, with one link to an N in its
+    # place and its other dictionary neighbours bonded (Schiff base). Among
+    # the atoms the H i_h is placed from: no letter or its own.
+    def _link_replaces_carbonyl_o(i, j, i_h):
+      if elements[i].strip() != 'C' or elements[j].strip() != 'N': return False
+      if i in mate_sites: return False
+      c = atoms[i]
+      alts = ('', _altloc(i_h))
+      here = [k for k in set(bonds[i]) if _altloc(k) in alts
+              and elements[k].strip() not in ('H', 'D')]
+      if [k for k in here if _residue(atoms[k]) != _residue(c)] != [j]:
+        return False
+      # a screen for a believable bond: within 1.25 x the ideal of the proxy
+      # as for a peptide bond across letters (Optimizers), and not shorter
+      # than the ideal / 1.25 (two superposed chains: 0.75 A in 1cwq without
+      # altlocs)
+      ideal = ideal_distance[frozenset((i, j))]
+      if not ideal / 1.25 <= c.distance(atoms[j]) <= 1.25 * ideal: return False
+      expected = heavy_neighbors_in_restraints(c, mon_lib_srv,
+        with_elements = True)
+      if not expected: return False
+      orders = _bond_orders(c.parent().resname.strip(), mon_lib_srv,
+                            order_cache)
+      bonded = set(atoms[k].name.strip() for k in here if k != j)
+      absent = [(name, element) for name, element in expected
+                if name.strip() not in bonded]
+      if len(absent) != 1 or len(bonded) != len(expected) - 1: return False
+      name, element = absent[0]
+      if element != 'O': return False
+      if orders.get(frozenset((c.name.strip(), name.strip()))) != 2:
+        return False
+      return not any(a.name.strip() == name.strip()
+        and a.parent().altloc in alts for a in c.parent().parent().atoms())
+    def _bond_order(i, j, i_h):
+      if _residue(atoms[i]) != _residue(atoms[j]):
+        return 2 if _link_replaces_carbonyl_o(i, j, i_h) else 1
       orders = _bond_orders(atoms[i].parent().resname.strip(), mon_lib_srv,
                             order_cache)
       order = orders.get(frozenset((atoms[i].name.strip(), atoms[j].name.strip())), 1)
@@ -8429,7 +8565,7 @@ class place_hydrogens():
       nbs = bonds[j_seq]
       alts = [_altloc(i_h)] if _altloc(i_h) else (
         sorted(set(_altloc(n) for n in nbs) - set([''])) or [''])
-      return max(sum(_bond_order(j_seq, n) for n in nbs
+      return max(sum(_bond_order(j_seq, n, i_h) for n in nbs
                      if _altloc(n) in ('', alt)) for alt in alts)
     missing_neighbor = 'a missing heavy neighbour'
     for i_seq in sorted(reversed(list(sel_remove)), key=_drop_order):
@@ -8594,7 +8730,9 @@ class place_hydrogens():
     '''
     Record the lone H (no bond in the processed model) that _run() removes.
 
-    The parent is looked up by the H's name, then as H (a D's name with H).
+    The parent is looked up by the H's name, then as H (a D's name with H);
+    an H that placement named with ' for the dictionary's * under that name,
+    with the parent's name in the same spelling (_with_prime_names()).
     no_restraints if the residue has no bonds at all. If the dictionary
     knows neither name: not_parameterized on N if chain-start placement
     added the H, else unknown_atoms without a parent, also listed in the
@@ -8618,9 +8756,10 @@ class place_hydrogens():
       rg = ag.parent()
       chain = rg.parent()
       if ag.resname not in parents:
-        parents[ag.resname] = _h_parent_names(ag, self.query_mon_lib_srv)
+        parents[ag.resname] = _dictionary_h_parents(ag, self.query_mon_lib_srv)
       # the supplied name, then as H (DE21 -> HE21); the record keeps the name
-      names = parents[ag.resname]
+      # (the dictionary once per residue name, the ' names per residue)
+      names = _with_prime_names(ag, *parents[ag.resname])
       parent = (names.get(atom.name.strip()) or
         names.get(normalized_name(atom).strip(), ''))
       if ((chain.parent().id, chain.id, rg.resseq, rg.icode) in

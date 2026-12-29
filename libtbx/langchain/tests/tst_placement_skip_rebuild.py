@@ -20,6 +20,8 @@ import the GUI program), exercising the exact condition that was changed.
 
 from __future__ import absolute_import, division, print_function
 
+import sys
+
 
 def _compute_skip_ids(template_id, ev_metric, ev_value):
   """Mirror of the placement-skip skip-set logic in ai_agent.py (kept in sync).
@@ -107,3 +109,5 @@ if __name__ == "__main__":
       print("  FAIL: %s -- %s" % (fn.__name__, e))
       f += 1
   print("\n%d passed, %d failed" % (p, f))
+  if f:
+    sys.exit(1)

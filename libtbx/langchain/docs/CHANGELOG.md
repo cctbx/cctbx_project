@@ -166,6 +166,12 @@ client gets Phaser and one sequence file, as before.
   runs but refines no atoms (it still refines sigma-A against picard's
   own test set, which does not change the model);
   `use_xref=False` would stop picard exporting any solution).
+  Later (2026-12-22): the argument is `phasertng.macxref.protocol=off`,
+  because picard from phasertng 03c280597 on has no
+  `macxref.macrocycle` (the picard before it gives the same result with
+  either), and `picard_llg`, `picard_r_factor` and `space_group` are
+  read from the client's last summary line, else from picard's "Best
+  Solution:" line, which that picard does not print.
 - `workflows.yaml`: picard is offered beside Phaser in obtain_model and
   molecular_replacement; both use the new `not_done: mr` condition
   (`mr_done` = phaser_done or picard_done), so a second MR program is

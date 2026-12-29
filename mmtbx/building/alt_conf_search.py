@@ -58,6 +58,11 @@ master_phil_str = """
             geometry from the present backbone miss the sharp peaks of a \\
             map of very high resolution. They are then fitted to and \\
             judged by the map of full resolution
+  exclude_free_r_reflections = True
+    .type = bool
+    .help = Maps are computed without the free reflections, so that R-free \
+            of the model that is built does not depend on them. With False \
+            the maps are slightly better and R-free is biased
   t_grow = 0.5
     .type = float
     .help = Minimal mFo-DFc density (sigma) at the atoms placed while a \\
@@ -238,8 +243,15 @@ class maps(object):
   """Sigma-scaled mFo-DFc ("diff") and 2mFo-DFc ("full") maps and their
   values at sites (eight-point interpolation). "coarse" is the mFo-DFc map
   at the resolution search_d_min (the same as "diff" if the data do not go
-  beyond it)."""
-  def __init__(self, fmodel, map_d_min, grid_step, log, search_d_min=None):
+  beyond it). Without a fraction f of the reflections (the free ones) a peak
+  is sqrt(1-f) times as high in units of the sigma of its map: the maps are
+  divided by this (free_scale), so that the thresholds of the search mean
+  the same for a peak with and without the free reflections. The noise of
+  such a map is not what it is with all reflections: in these units it is
+  larger by the same factor, and a peak changes at random by about sqrt(f),
+  so that a few more points and candidates near a threshold pass or fail."""
+  def __init__(self, fmodel, map_d_min, grid_step, log, search_d_min=None,
+               exclude_free_r_reflections=False):
     self.unit_cell = fmodel.xray_structure.unit_cell()
     self.d_min_data = fmodel.f_obs().d_min()
     d_min = max(self.d_min_data, map_d_min)
@@ -247,32 +259,43 @@ class maps(object):
     edm = fmodel.electron_density_map()
     self.data = {}
     self.sigma = {} # of the maps before scaling: values()*sigma is e/A**3
+    self.free_scale = 1.
+    if exclude_free_r_reflections:
+      flags = fmodel.r_free_flags().data()
+      self.free_scale = math.sqrt(1.-flags.count(True)/max(1., flags.size()))
     cg = None
     for key, mt in (("diff", "mFo-DFc"), ("full", "2mFo-DFc")):
       mc = edm.map_coefficients(map_type=mt, isotropize=True,
-        fill_missing=False).resolution_filter(d_min=d_min)
+        fill_missing=False,
+        exclude_free_r_reflections=exclude_free_r_reflections
+        ).resolution_filter(d_min=d_min)
       if cg is None:
         cg = maptbx.crystal_gridding(unit_cell=mc.unit_cell(),
           space_group_info=mc.space_group_info(), step=grid_step,
           symmetry_flags=maptbx.use_space_group_symmetry)
       fft_map = mc.fft_map(crystal_gridding=cg)
-      self.sigma[key] = fft_map.statistics().sigma()
+      self.sigma[key] = fft_map.statistics().sigma()*self.free_scale
       fft_map.apply_sigma_scaling()
       self.data[key] = fft_map.real_map_unpadded()
+      self.data[key] *= 1./self.free_scale
     # difference map of lower resolution, on the same grid
     self.data["coarse"] = self.data["diff"]
     self.sigma["coarse"] = self.sigma["diff"]
     self.two_scale = search_d_min is not None and search_d_min > d_min+0.01
     if self.two_scale:
       mc = edm.map_coefficients(map_type="mFo-DFc", isotropize=True,
-        fill_missing=False).resolution_filter(d_min=search_d_min)
+        fill_missing=False,
+        exclude_free_r_reflections=exclude_free_r_reflections
+        ).resolution_filter(d_min=search_d_min)
       fft_map = mc.fft_map(crystal_gridding=cg)
-      self.sigma["coarse"] = fft_map.statistics().sigma()
+      self.sigma["coarse"] = fft_map.statistics().sigma()*self.free_scale
       fft_map.apply_sigma_scaling()
       self.data["coarse"] = fft_map.real_map_unpadded()
-    print("  maps: d_min=%.2f%s grid step=%.2f A grid=%s" % (d_min,
+      self.data["coarse"] *= 1./self.free_scale
+    print("  maps: d_min=%.2f%s grid step=%.2f A grid=%s%s" % (d_min,
       (" and %.2f" % search_d_min) if self.two_scale else "", grid_step,
-      str(cg.n_real())), file=log)
+      str(cg.n_real()), ", free reflections excluded (maps divided by %.3f)"
+      % self.free_scale if exclude_free_r_reflections else ""), file=log)
 
   def values(self, key, sites):
     """sites: (...,3) Cartesian -> (...) map values."""
@@ -283,6 +306,7 @@ class maps(object):
     return v.as_numpy_array().reshape(sites.shape[:-1])
 
 MAX_NEW = 7 # new conformers of a residue: altloc labels A-H
+COINCIDE = 0.02 # copies of an atom not farther apart (A) are at one place
 
 # an atom that coordinates a metal ion can be as close as 1.8 A to it
 METAL_RADIUS = 0.8
@@ -300,6 +324,70 @@ def _distances(a, b):
 def _cube(g):
   """Points (n**3,3) of the cubic grid with coordinates g (n,)."""
   return np.array([(x, y, z) for x in g for y in g for z in g])
+
+def symmetry_copies(centers, radii, targets, reach, crystal_symmetry):
+  """
+  Symmetry copies of spheres that come near a set of points.
+
+  Copies by lattice translations are included, the spheres themselves are
+  not. All spheres are compared with all points for each operation and
+  translation in range: meant for the residues of one search (hundreds),
+  not for all atoms of a large model.
+
+  Parameters
+  ----------
+  centers : array_like, shape (n, 3)
+      Cartesian centers of the spheres.
+  radii : array_like, shape (n,)
+      Their radii.
+  targets : array_like, shape (m, 3)
+      Cartesian points.
+  reach : array_like, shape (m,)
+      A copy counts if its surface is within this distance of the point.
+  crystal_symmetry : cctbx.crystal.symmetry or None
+      None, or no unit cell or space group: no copies.
+
+  Returns
+  -------
+  list of (int, numpy.ndarray, numpy.ndarray)
+      (i, r, t): the copy of what belongs to sphere i has the Cartesian
+      coordinates x.dot(r.T)+t.
+  """
+  result = []
+  if crystal_symmetry is None or len(centers) == 0 or len(targets) == 0:
+    return result
+  uc = crystal_symmetry.unit_cell()
+  if uc is None or crystal_symmetry.space_group() is None: return result
+  centers = np.asarray(centers, dtype=float)
+  targets = np.asarray(targets, dtype=float)
+  radii = np.asarray(radii, dtype=float)
+  reach = np.asarray(reach, dtype=float)
+  o = np.array(uc.orthogonalization_matrix()).reshape(3, 3)
+  f = np.array(uc.fractionalization_matrix()).reshape(3, 3)
+  # a distance d is at most d*|a*| in the fractional coordinate along a
+  margin = (radii.max()+reach.max())*np.array(uc.reciprocal_parameters()[:3])
+  tf = targets.dot(f.T)
+  lo, hi = tf.min(axis=0)-margin, tf.max(axis=0)+margin
+  cf = centers.dot(f.T)
+  for op in crystal_symmetry.space_group().all_ops():
+    r = np.array(op.r().as_double()).reshape(3, 3)
+    t = np.array(op.t().as_double())
+    identity = op.is_unit_mx()
+    x = cf.dot(r.T)+t
+    u_min = np.ceil(lo-x.max(axis=0)).astype(int)
+    u_max = np.floor(hi-x.min(axis=0)).astype(int)
+    r_cart = o.dot(r).dot(f)
+    for u0 in range(u_min[0], u_max[0]+1):
+      for u1 in range(u_min[1], u_max[1]+1):
+        for u2 in range(u_min[2], u_max[2]+1):
+          if identity and (u0, u1, u2) == (0, 0, 0): continue
+          u = np.array([u0, u1, u2], dtype=float)
+          d = _distances((x+u).dot(o.T), targets)
+          near = (d < radii[:, None]+reach[None, :]).any(axis=1)
+          t_cart = o.dot(t+u)
+          result.extend([(int(i), r_cart, t_cart)
+            for i in np.where(near)[0]])
+  return result
 
 def shift_grid(params):
   """Shifts (n,3) of a stretch that are tried: a grid of step seg_step
@@ -964,27 +1052,47 @@ def find_conformers(hierarchy, mon_lib_srv, maps, params, log, nproc=1):
     len(found)), file=log)
   return found
 
-def resolve_competition(found, params, log):
-  """New atoms of different residues in the same density: best one wins."""
+def resolve_competition(found, params, log, crystal_symmetry=None):
+  """New atoms of different residues in the same density: best one wins.
+  With crystal_symmetry the symmetry copies of the new atoms take part: a
+  conformer that claims the density of a copy of another one competes with
+  it, and one that claims the density of its own copy is left out."""
   items = []
   for f in found:
     for c in f.conformers:
       d = _distances(c[2], f.ref
         ).min(axis=1)
-      items.append((c[0], f, c, c[2][d >= params.d_shared]))
+      items.append([c[0], f, c, c[2][d >= params.d_shared], []])
   items.sort(key=lambda x: x[0], reverse=True)
+  # symmetry copies of the new atoms that come close to new atoms
+  with_new = [it for it in items if len(it[3]) > 0]
+  if crystal_symmetry is not None and len(with_new) > 0:
+    centers = np.array([it[3].mean(axis=0) for it in with_new])
+    radii = np.array([np.linalg.norm(it[3]-c, axis=1).max()
+      for it, c in zip(with_new, centers)])
+    for i, r, t in symmetry_copies(centers, radii, centers,
+        radii+params.same_density, crystal_symmetry):
+      with_new[i][4].append(with_new[i][3].dot(r.T)+t)
+  def same(x1, x2):
+    d2 = ((x1[:, None, :]-x2[None, :, :])**2).sum(axis=2)
+    return d2.min() < params.same_density**2
   accepted = []
   n_rej = 0
-  for score, f, c, new in items:
+  for score, f, c, new, copies in items:
     ok = True
-    for _, f2, _, new2 in accepted:
-      if f2 is f or len(new) == 0 or len(new2) == 0: continue
-      d2 = ((new[:, None, :]-new2[None, :, :])**2).sum(axis=2)
-      if d2.min() < params.same_density**2: ok = False; break
-    if ok: accepted.append((score, f, c, new))
+    if len(new) > 0:
+      # its own symmetry copy
+      if [1 for x in copies if same(new, x)]: ok = False
+      for _, f2, _, new2, copies2 in accepted:
+        if not ok: break
+        if len(new2) == 0: continue
+        if not f2 is f and same(new, new2): ok = False
+        elif [1 for x in copies2 if same(new, x)]: ok = False
+    if ok: accepted.append((score, f, c, new, copies))
     else: n_rej += 1
   keep = {}
-  for score, f, c, new in accepted: keep.setdefault(id(f), []).append(c)
+  for score, f, c, new, copies in accepted:
+    keep.setdefault(id(f), []).append(c)
   result = []
   for f in found:
     if id(f) in keep:
@@ -993,11 +1101,14 @@ def resolve_competition(found, params, log):
     file=log)
   return result
 
-def resolve_sterics(found, hierarchy, params, log):
+def resolve_sterics(found, hierarchy, params, log, crystal_symmetry=None):
   """A new conformer is kept if in every other residue (or ligand) it
   comes close to there is a conformation it does not clash with: a present
   one or a new one that is kept. The others are left out, the weakest
-  first. Water is not looked at: it is updated in refinement."""
+  first. Water is not looked at: it is updated in refinement. With
+  crystal_symmetry the symmetry copies of the residues and ligands are
+  neighbours as well, and a conformer that clashes with its own symmetry
+  copy is left out (the two have one label and one occupancy)."""
   if not params.sterics or len(found) == 0: return found
   from iotbx.pdb import water_altlocs
   get_class = iotbx.pdb.common_residue_names_get_class
@@ -1005,7 +1116,8 @@ def resolve_sterics(found, hierarchy, params, log):
   groups = [] # dict(key, xyz{altloc: (n,3)}, r, p, names per altloc)
   key_index = {}
   for i_chain, chain in enumerate(hierarchy.models()[0].chains()):
-    for i_rg, rg in enumerate(chain.residue_groups()):
+    rgs = list(chain.residue_groups())
+    for i_rg, rg in enumerate(rgs):
       ags = rg.atom_groups()
       if get_class(ags[0].resname) == "common_water": continue
       blank = [a for g in ags if not g.altloc.strip() for a in g.atoms()
@@ -1023,6 +1135,9 @@ def resolve_sterics(found, hierarchy, params, log):
       confs = [c for c in confs if len(c) > 0]
       if len(confs) == 0: continue
       item = group_args(i_chain=i_chain, i_rg=i_rg, confs=[], new=[],
+        copy_of=None,
+        # peptide bond to the residue before (not across a chain break)
+        bonded_prev=(i_rg > 0 and _bonded(rgs[i_rg-1], rg)),
         id_str="%s %s %s" % (chain.id, ags[0].resname, rg.resid()))
       for c in confs:
         r, p = _vdw([a.element for a in c])
@@ -1036,8 +1151,6 @@ def resolve_sterics(found, hierarchy, params, log):
       item.radius = float(np.linalg.norm(xyz-item.center, axis=1).max())
       key_index[(i_chain, i_rg)] = len(groups)
       groups.append(item)
-  centers = np.array([g.center for g in groups])
-  radii = np.array([g.radius for g in groups])
   # separation in bonds across the peptide link, by atom name
   def link_sep(names_a, names_b, a_is_first):
     """(na,nb) bonds between atoms of residue a and of the bonded residue
@@ -1067,13 +1180,46 @@ def resolve_sterics(found, hierarchy, params, log):
         ).min(axis=1)
       sel = d >= params.d_shared
       it = group_args(f=f, c=c, gi=gi, x=c[2], r=r, p=p, names=list(f.names),
-        sel=sel, alive=True, score=c[0])
+        sel=sel, alive=True, score=c[0], src=None)
       items.append(it)
       if gi is not None: groups[gi].new.append(it)
-  def linked(f, g):
-    if f.i_chain != g.i_chain: return None
-    if g.i_rg == f.i_rg+1: return True
-    if g.i_rg == f.i_rg-1: return False
+  # symmetry copies of the residues that come close to a new conformer,
+  # with the copies of their new conformers
+  moving = [it for it in items if it.sel.any()]
+  if crystal_symmetry is not None and len(moving) > 0:
+    c0 = np.array([it.x[it.sel].mean(axis=0) for it in moving])
+    reach = np.array([np.linalg.norm(it.x[it.sel]-c, axis=1).max()+4.
+      for it, c in zip(moving, c0)])
+    # spheres that hold the present atoms and those of the new conformers
+    spheres = []
+    for g in groups:
+      xyz = np.concatenate([c[0] for c in g.confs]+[it.x for it in g.new])
+      c = xyz.mean(axis=0)
+      spheres.append((c, float(np.linalg.norm(xyz-c, axis=1).max())))
+    for j, r, t in symmetry_copies(np.array([c for c, _ in spheres]),
+        np.array([radius for _, radius in spheres]), c0, reach,
+        crystal_symmetry):
+      g = groups[j]
+      copy = group_args(i_chain=None, i_rg=None, copy_of=j,
+        bonded_prev=False, id_str=g.id_str+" (symmetry copy)",
+        confs=[(x.dot(r.T)+t, rc, pc, nc) for x, rc, pc, nc in g.confs],
+        new=[group_args(f=it.f, c=it.c, gi=None, x=it.x.dot(r.T)+t, r=it.r,
+          p=it.p, names=it.names, sel=it.sel, score=it.score, src=it)
+          for it in g.new],
+        center=spheres[j][0].dot(r.T)+t, radius=spheres[j][1])
+      groups.append(copy)
+  centers = np.array([g.center for g in groups])
+  radii = np.array([g.radius for g in groups])
+  def is_alive(it):
+    return it.alive if it.src is None else it.src.alive
+  def linked(it, g):
+    """True if the residue of the conformer precedes residue g and is
+    bonded to it, False if it follows it and is bonded, else None."""
+    f = it.f
+    if g.i_chain is None or f.i_chain != g.i_chain: return None
+    if g.i_rg == f.i_rg+1 and g.bonded_prev: return True
+    if g.i_rg == f.i_rg-1 and it.gi is not None and \
+        groups[it.gi].bonded_prev: return False
     return None
   _bonded_cache = {}
   def bonded_groups(i, j):
@@ -1101,17 +1247,23 @@ def resolve_sterics(found, hierarchy, params, log):
     for j in near:
       if j == it.gi: continue
       g = groups[j]
-      link = linked(it.f, g)
+      link = linked(it, g)
       # backbone atoms moved together with the neighbour are not judged
       if link is not None and len(it.c[3]) > 0: continue
       if link is None and it.gi is not None and bonded_groups(it.gi, j):
         continue
+      if g.copy_of is not None and g.copy_of == it.gi:
+        # its own symmetry copy is there whenever the conformer is
+        own = [other for other in g.new if other.src is it]
+        if len(own) > 0 and clash(x, r, p, nm, own[0].x, own[0].r,
+            own[0].p, own[0].names, None):
+          result.append(j); continue
       ok = False
       for xc, rc, pc, nc in g.confs:
         if not clash(x, r, p, nm, xc, rc, pc, nc, link): ok = True; break
       if not ok:
         for other in g.new:
-          if other.alive and not clash(x, r, p, nm, other.x, other.r,
+          if is_alive(other) and not clash(x, r, p, nm, other.x, other.r,
               other.p, other.names, link): ok = True; break
       if not ok: result.append(j)
     return result
@@ -1204,6 +1356,16 @@ def apply_conformers(found, hierarchy, params, labels="ABCDEFGH"):
   for rg, altloc, edit in neighbour_edits:
     ags = rg.atom_groups()
     target = [g for g in ags[1:] if g.altloc == altloc]
+    if len(target) == 0 and len(ags) > 1 and ags[0].altloc.strip() and \
+        altloc in labels[1:]:
+      # the neighbour has fewer copies than the conformer has labels: it
+      # gets a copy of its first one, which shares its occupancy
+      ag2 = ags[0].detached_copy()
+      ag2.altloc = altloc
+      for a, a2 in zip(ags[0].atoms(), ag2.atoms()):
+        a.occ = a2.occ = 0.5*a.occ
+      rg.append_atom_group(ag2)
+      target = [ag2]
     if len(target) == 0: continue
     ref = dict((a.name.strip(), a.xyz) for a in ags[0].atoms())
     for a in target[0].atoms():
@@ -1415,9 +1577,18 @@ def diverge_signs(x, sep, differ, delta, axis, cutoff=4.0, bond=1.95):
 def diverge_by_adp(hierarchy, params, log):
   """Coincident copies of an atom (complete conformers made by copying) are
   moved apart along the longest axis of its anisotropic ADP, and the ADP is
-  shortened along this axis so that mean position and second moments are
-  kept. Signs are chosen so that bonded atoms of one conformer move the
-  same way, starting from atoms next to conformers that already differ."""
+  shortened along this axis by the second moment of the moves. The mean
+  position is kept; the second moment is kept when the copies that coincide
+  are all the copies of the atom (otherwise it grows a little). Signs are
+  chosen so that bonded atoms of one conformer move the same way, starting
+  from atoms next to conformers that already differ. Copies that coincide
+  are taken in pairs, in the order of their labels: the first pair gets the
+  separation derived from the ADP, the second pair a half of it, the third
+  a third; a pair that would land on a copy placed before it (which happens
+  with unequal occupancies, and with many copies) gets a smaller separation,
+  so that no two copies stay at one place. A copy without a pair stays
+  where it is. Atoms with an isotropic ADP have no axis and are not
+  moved."""
   from mmtbx.building import split_into_conformers
   atoms = hierarchy.atoms()
   # copies: key (chain, resid, name) -> {altloc: atom}
@@ -1439,53 +1610,85 @@ def diverge_by_adp(hierarchy, params, log):
   xa = np.array([sites[k][la].xyz for k in keys])
   xb = np.array([sites[k][lb].xyz for k in keys])
   sep = xa-xb
-  differ = np.linalg.norm(sep, axis=1) > 0.02
+  differ = np.linalg.norm(sep, axis=1) > COINCIDE
   n = len(keys)
+  # sets of labels whose copies of the atom coincide
+  clusters = []
+  for k in keys:
+    left = sorted(sites[k]); sets = []
+    while len(left) > 0:
+      x0 = np.array(sites[k][left[0]].xyz)
+      same = [l for l in left
+        if np.linalg.norm(np.array(sites[k][l].xyz)-x0) <= COINCIDE]
+      left = [l for l in left if not l in same]
+      if len(same) > 1: sets.append(same)
+    clusters.append(sets)
+  def limit(qa, qb):
+    # the copy with the smaller occupancy moves more (see below): it is not
+    # moved by more than diverge_max
+    return params.diverge_max*math.sqrt(min(qa, qb)/max(qa, qb))
   delta = np.zeros(n); axis = np.zeros((n, 3))
   for i, k in enumerate(keys):
-    if differ[i]: continue
-    u = sites[k][la].uij
+    if len(clusters[i]) == 0: continue
+    a, b = [sites[k][l] for l in clusters[i][0][:2]]
+    u = a.uij
     if u[0] < 0: continue # isotropic
     es = adptbx.eigensystem(u)
     w = es.values() # largest first
     d2 = w[0]-0.5*(w[1]+w[2])
     if d2 <= 0: continue
     d = min(params.diverge_scale*math.sqrt(d2), params.diverge_max)
-    # the copy with the smaller occupancy moves more (see below): it is not
-    # moved by more than diverge_max
-    qa = max(sites[k][la].occ, 0.05); qb = max(sites[k][lb].occ, 0.05)
-    d = min(d, params.diverge_max*math.sqrt(min(qa, qb)/max(qa, qb)))
+    d = min(d, limit(max(a.occ, 0.05), max(b.occ, 0.05)))
     if d < params.diverge_min: continue
     delta[i] = d; axis[i] = es.vectors(0)
   sign = diverge_signs(xa, sep, differ, delta, axis)
-  n_moved = 0
+  n_moved = n_coincide = 0
   for i, k in enumerate(keys):
+    if len(clusters[i]) > 0: n_coincide += 1
     if delta[i] == 0: continue
-    a, b = sites[k][la], sites[k][lb]
-    qa, qb = max(a.occ, 0.05), max(b.occ, 0.05)
     e = axis[i]*sign[i]
-    x = np.array(a.xyz)
-    a.xyz = tuple(x+e*delta[i]*math.sqrt(qb/qa))
-    b.xyz = tuple(x-e*delta[i]*math.sqrt(qa/qb))
-    frac = (qa+qb) # third copy, if any, stays
-    d2 = delta[i]**2*frac
-    for at in sites[k].values():
-      u = at.uij
-      if u[0] < 0: continue # isotropic
-      m = np.array(matrix.sym(sym_mat3=u).as_mat3()).reshape(3, 3)
-      # the copies can have different ADP and the separation can be larger
-      # than what this ADP has along the axis: the smallest eigenvalue is
-      # not made smaller than half of what it was
-      w_min = min(adptbx.eigenvalues(u))
-      if w_min <= 0: continue
-      e = axis[i]
-      t_max = 1./float(e.dot(np.linalg.solve(m-0.5*w_min*np.eye(3), e)))
-      m = m-min(d2, t_max)*np.outer(e, e)
-      at.uij = (m[0, 0], m[1, 1], m[2, 2], m[0, 1], m[0, 2], m[1, 2])
-      at.b = float(np.trace(m))/3.*8*math.pi**2
+    for same in clusters[i]:
+      x = np.array(sites[k][same[0]].xyz)
+      d2 = 0.
+      placed = [x] if len(same)%2 else [] # the copy without a pair stays
+      for m in range(len(same)//2):
+        a, b = sites[k][same[2*m]], sites[k][same[2*m+1]]
+        qa, qb = max(a.occ, 0.05), max(b.occ, 0.05)
+        d = d_first = min(delta[i]/(m+1), limit(qa, qb))
+        # not onto a copy placed before: any separation of the pair keeps
+        # the mean position
+        for trial in range(20):
+          xa_new = x+e*d*math.sqrt(qb/qa)
+          xb_new = x-e*d*math.sqrt(qa/qb)
+          if all(min(np.linalg.norm(xa_new-y), np.linalg.norm(xb_new-y)) >
+                 2*COINCIDE for y in placed): break
+          d *= 0.8
+        else:
+          d = d_first
+          xa_new = x+e*d*math.sqrt(qb/qa)
+          xb_new = x-e*d*math.sqrt(qa/qb)
+        a.xyz = tuple(xa_new)
+        b.xyz = tuple(xb_new)
+        placed.extend([xa_new, xb_new])
+        d2 += d**2*(qa+qb)
+      for l in same:
+        at = sites[k][l]
+        u = at.uij
+        if u[0] < 0: continue # isotropic
+        m = np.array(matrix.sym(sym_mat3=u).as_mat3()).reshape(3, 3)
+        # the separation can be larger than what this ADP has along the
+        # axis: the smallest eigenvalue is not made smaller than half of
+        # what it was
+        w_min = min(adptbx.eigenvalues(u))
+        if w_min <= 0: continue
+        e0 = axis[i]
+        t_max = 1./float(e0.dot(np.linalg.solve(m-0.5*w_min*np.eye(3), e0)))
+        m = m-min(d2, t_max)*np.outer(e0, e0)
+        at.uij = (m[0, 0], m[1, 1], m[2, 2], m[0, 1], m[0, 2], m[1, 2])
+        at.b = float(np.trace(m))/3.*8*math.pi**2
     n_moved += 1
   print("  atoms with coincident copies moved apart along ADP: %d of %d, "
-    "mean half-separation %.2f A" % (n_moved, int((~differ).sum()),
+    "mean half-separation %.2f A" % (n_moved, n_coincide,
     delta[delta > 0].mean() if n_moved else 0), file=log)
 
 def prune(hierarchy, maps, params, log):
@@ -1565,12 +1768,14 @@ def run(model, fmodel, params, log=None, later_round=False, last_round=True,
     params.t_low = params.t_low_next_rounds
     params.t_mean = params.t_mean_next_rounds
   m = maps(fmodel, params.map_d_min, params.grid_step, log,
-    search_d_min=params.search_d_min)
+    search_d_min=params.search_d_min,
+    exclude_free_r_reflections=params.exclude_free_r_reflections)
   hierarchy = _no_h(model.get_hierarchy().deep_copy())
   found = find_conformers(hierarchy, model.get_mon_lib_srv(), m, params, log,
     nproc=nproc)
-  found = resolve_competition(found, params, log)
-  found = resolve_sterics(found, hierarchy, params, log)
+  cs = model.crystal_symmetry()
+  found = resolve_competition(found, params, log, crystal_symmetry=cs)
+  found = resolve_sterics(found, hierarchy, params, log, crystal_symmetry=cs)
   for f in found:
     print("   %s  mean mFo-DFc: %s" % (f.id_str, " ".join(["%.1f" % c[1]
       for c in f.conformers])), file=log)
@@ -1618,7 +1823,8 @@ def run_prune(model, fmodel, params, log=None):
   """prune() for a refined model. Returns group_args: hierarchy (a copy,
   H kept), n_pruned."""
   if log is None: log = sys.stdout
-  m = maps(fmodel, params.map_d_min, params.grid_step, log)
+  m = maps(fmodel, params.map_d_min, params.grid_step, log,
+    exclude_free_r_reflections=params.exclude_free_r_reflections)
   hierarchy = model.get_hierarchy().deep_copy()
   n = prune(hierarchy, m, params, log)
   return group_args(hierarchy=hierarchy, n_pruned=n)

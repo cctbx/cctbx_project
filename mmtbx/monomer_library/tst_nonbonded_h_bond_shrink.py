@@ -187,11 +187,124 @@ def exercise_model_no_h():
     model = get_model(pdb_str, shrink_h=shrink_h, strip_h=True)
     assert approx_equal(get_vdw(model, "N", 5, "O", 1), 3.12)
 
+# HIS with H on ND1 only and a water that donates a hydrogen bond to NE2.
+his_str = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
+ATOM      1  N   HIS A  41       9.526  -0.444  34.915  1.00  3.82           N
+ATOM      2  CA  HIS A  41       9.470  -0.322  33.459  1.00  3.42           C
+ATOM      3  C   HIS A  41      10.123  -1.576  32.898  1.00  3.09           C
+ATOM      4  O   HIS A  41      11.239  -1.914  33.292  1.00  3.28           O
+ATOM      5  CB  HIS A  41      10.213   0.958  33.072  1.00  3.57           C
+ATOM      6  CG  HIS A  41      10.538   1.146  31.629  1.00  3.38           C
+ATOM      7  ND1 HIS A  41      11.400   2.147  31.263  1.00  4.05           N
+ATOM      8  CD2 HIS A  41      10.266   0.469  30.472  1.00  3.55           C
+ATOM      9  CE1 HIS A  41      11.615   2.030  29.926  1.00  4.13           C
+ATOM     10  NE2 HIS A  41      10.950   1.032  29.410  1.00  3.80           N
+ATOM     11  HA  HIS A  41       8.553  -0.270  33.157  1.00  3.36           H
+ATOM     12  HB2 HIS A  41       9.673   1.713  33.352  1.00  3.57           H
+ATOM     13  HB3 HIS A  41      11.056   0.971  33.550  1.00  3.57           H
+ATOM     14  HD1 HIS A  41      11.658   2.796  31.762  1.00  4.08           H
+ATOM     15  HD2 HIS A  41       9.699  -0.262  30.401  1.00  3.56           H
+ATOM     16  HE1 HIS A  41      12.118   2.633  29.428  1.00  4.11           H
+HETATM   17  O   HOH A2116      11.357   0.870  26.660  1.00  3.81           O
+HETATM   18  H1  HOH A2116      11.254   0.074  26.387  1.00  3.86           H
+HETATM   19  H2  HOH A2116      11.197   0.847  27.491  1.00  3.86           H
+END
+"""
+
+trp_str = """\
+CRYST1   42.252   41.097   71.820  90.00 104.31  90.00 P 1 21 1
+ATOM     18  N   TRP A   5       8.193  -0.332  10.347  1.00 14.10           N
+ATOM     19  CA  TRP A   5       7.629  -1.348  11.219  1.00 11.04           C
+ATOM     20  C   TRP A   5       6.623  -2.188  10.473  1.00 10.27           C
+ATOM     21  O   TRP A   5       6.032  -1.755   9.474  1.00 12.05           O
+ATOM     22  CB  TRP A   5       6.994  -0.687  12.432  1.00 10.95           C
+ATOM     23  CG  TRP A   5       5.806   0.121  12.139  1.00  9.93           C
+ATOM     24  CD1 TRP A   5       5.767   1.434  11.869  1.00 11.61           C
+ATOM     25  CD2 TRP A   5       4.462  -0.351  12.081  1.00  9.63           C
+ATOM     26  NE1 TRP A   5       4.479   1.829  11.631  1.00 12.69           N
+ATOM     27  CE2 TRP A   5       3.643   0.752  11.781  1.00 11.19           C
+ATOM     28  CE3 TRP A   5       3.842  -1.589  12.304  1.00  8.84           C
+ATOM     29  CZ2 TRP A   5       2.247   0.636  11.649  1.00 11.57           C
+ATOM     30  CZ3 TRP A   5       2.454  -1.691  12.185  1.00 10.08           C
+ATOM     31  CH2 TRP A   5       1.686  -0.597  11.855  1.00 11.10           C
+ATOM     32  H   TRP A   5       7.860   0.449  10.455  1.00 14.71           H
+ATOM     33  HA  TRP A   5       8.327  -1.926  11.552  1.00 11.11           H
+ATOM     34  HB2 TRP A   5       6.770  -1.368  13.088  1.00 11.26           H
+ATOM     35  HB3 TRP A   5       7.639  -0.088  12.837  1.00 11.26           H
+ATOM     36  HD1 TRP A   5       6.519   1.988  11.821  1.00 12.41           H
+ATOM     37  HE1 TRP A   5       4.227   2.637  11.440  1.00 13.04           H
+ATOM     38  HE3 TRP A   5       4.335  -2.343  12.511  1.00  9.37           H
+ATOM     39  HZ2 TRP A   5       1.727   1.371  11.443  1.00 11.89           H
+ATOM     40  HZ3 TRP A   5       2.057  -2.516  12.318  1.00 10.17           H
+ATOM     41  HH2 TRP A   5       0.765  -0.698  11.782  1.00 11.41           H
+END
+"""
+
+he2_str = "ATOM     20  HE2 HIS A  41      10.807   0.889  28.574  1.00  3.78           H"
+
+def exercise_his_acceptor():
+  # the ring N without H is an acceptor: polar H at H-bond distance,
+  # 1.05 + 1.55 - 0.6
+  model = get_model(his_str)
+  assert approx_equal(get_vdw(model, "H2", 2116, "NE2", 41), 2.00)
+  types = model.get_restraints_manager().geometry.nonbonded_types
+  names = [a.name.strip() for a in model.get_hierarchy().atoms()]
+  assert types[names.index("NE2")] == "NRD5"
+  assert types[names.index("ND1")] == "NR15"
+  d_heavy = get_vdw(model, "O", 2116, "NE2", 41)
+  # the ring N with H is a donor: full radius sum
+  model = get_model(his_str.replace("HETATM   17", he2_str+"\nHETATM   17"))
+  assert approx_equal(get_vdw(model, "H2", 2116, "NE2", 41), 2.60)
+  # the heavy atoms are not affected by the type of the ring N
+  assert approx_equal(get_vdw(model, "O", 2116, "NE2", 41), d_heavy)
+  types = model.get_restraints_manager().geometry.nonbonded_types
+  names = [a.name.strip() for a in model.get_hierarchy().atoms()]
+  assert types[names.index("NE2")] == "NR15"
+  # a residue without any H tells nothing about its protonation
+  lines = [l for l in his_str.splitlines()
+    if not (l[17:20] == "HIS" and l[76:78].strip() == "H")]
+  model = get_model("\n".join(lines))
+  assert approx_equal(get_vdw(model, "H2", 2116, "NE2", 41), 2.60)
+  # no shrinking asked for: no effect
+  model = get_model(his_str, shrink_h=0)
+  assert approx_equal(get_vdw(model, "H2", 2116, "NE2", 41), 2.60)
+  # what probe and reduce2 read follows the type
+  model = get_model(his_str)
+  atoms = model.get_hierarchy().atoms()
+  assert model.get_specific_h_bond_type(names.index("NE2")) == "A"
+  assert model.get_specific_h_bond_type(names.index("ND1")) == "D"
+  # the H is found by its name, not by its distance: a stretched N-H is
+  # still an N-H
+  ne2 = [a for a in atoms if a.name.strip() == "NE2"][0].xyz
+  far = "ATOM     20  HE2 HIS A  41    %8.3f%8.3f%8.3f  1.00  3.78           H" % (
+    ne2[0]-0.143*1.45/0.85, ne2[1]-0.143*1.45/0.85, ne2[2]-0.836*1.45/0.85)
+  model = get_model(his_str.replace("HETATM   17", far+"\nHETATM   17"))
+  types = model.get_restraints_manager().geometry.nonbonded_types
+  assert types[names.index("NE2")] == "NR15"
+  # a ring N bonded to a metal is not an acceptor: its lone pair is taken
+  zn = "HETATM   17 ZN    ZN A2116      11.249   0.913  27.386  1.00  3.81          ZN"
+  lines = [l for l in his_str.splitlines() if not "HOH" in l]
+  model = get_model("\n".join(lines[:-1]+[zn, "END"]))
+  types = model.get_restraints_manager().geometry.nonbonded_types
+  names_zn = [a.name.strip() for a in model.get_hierarchy().atoms()]
+  assert types[names_zn.index("NE2")] == "NR15", types[names_zn.index("NE2")]
+  # the ring N of TRP has the same library type; without its H the residue
+  # is incomplete, and NE1 is not an acceptor
+  for with_he1 in (True, False):
+    lines = [l for l in trp_str.splitlines()
+      if with_he1 or not " HE1 " in l]
+    model = get_model("\n".join(lines))
+    types = model.get_restraints_manager().geometry.nonbonded_types
+    names_w = [a.name.strip() for a in model.get_hierarchy().atoms()]
+    assert types[names_w.index("NE1")] == "NR15"
+
 def run():
   exercise_params_table()
   exercise_model_default()
   exercise_model_shrink_zero()
   exercise_model_no_h()
+  exercise_his_acceptor()
   print("OK")
 
 if (__name__ == "__main__"):

@@ -599,7 +599,10 @@ master_phil = iotbx.phil.parse("""
        .type = bool
        .help = Use soft mask (smooth change from inside to outside with radius\
              based on resolution of map). Required if you use half-map \
-             sharpening without a model, otherwise optional.
+             sharpening without a model, otherwise optional. The mask \
+             around the molecule comes from Phenix (phenix.autosol). \
+             Without Phenix that mask is not applied and the log says \
+             so. Boxes cut from the map still get soft edges.
        .short_caption = Soft mask
 
      use_weak_density = False
@@ -5130,6 +5133,11 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   the space group. The magnified map of a map file gets the space group
   of the file.
 
+  With density_select, half maps are boxed as the map is: with the bounds
+  of its box, counted from the first grid point of each map (a NOTE in out
+  if the origins differ). Sorry at that step if a half map has another
+  number of grid points than the map.
+
   Returns
   -------
   tuple
@@ -5573,6 +5581,9 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     args.append("output_file_name_prefix = %s" %(file_name_prefix))
     from mmtbx.command_line.map_box import run as run_map_box
     args.append("keep_input_unit_cell_and_grid = False") # for new defaults
+    # as given: map_box moves the origin of the map_data it boxes
+    unboxed_grid = map_data.accessor()
+    half_map_origins = [hm.origin() for hm in half_map_data_list]
 
     assert params.crystal_info.use_sg_symmetry is not None
     wrapping = params.crystal_info.use_sg_symmetry
@@ -5674,6 +5685,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     origin_shift = box.shift_cart
     # Note: moving cell with (0, 0, 0) in middle to (0, 0, 0) at corner means
     #   total_shift_cart and origin_shift both positive
+    unboxed_crystal_symmetry = crystal_symmetry # maps before boxing
     map_data = box.map_box
     map_data = scale_map(map_data, out = out)
     crystal_symmetry = box.box_crystal_symmetry
@@ -5691,14 +5703,31 @@ def get_params(args, map_data = None, crystal_symmetry = None,
     ii = 0
     for hm in half_map_data_list:
       ii+= 1
-      hm = hm.shift_origin() # shift if necessary
-      hm = box.cut_and_copy_map(map_data = hm).as_double()
-      hm.reshape(flex.grid(hm.all()))
+      if hm.all() != unboxed_grid.all():
+        raise Sorry("Half map %s has %s grid points and the map %s: the "
+          "box of the map cannot be cut out of it" %(
+          ii, str(hm.all()), str(unboxed_grid.all())))
+      if half_map_origins[ii-1] != unboxed_grid.origin():
+        print("NOTE: half map %s has origin %s and the map %s. The box is "
+          "cut out counting from the first grid point of each." %(ii,
+          str(half_map_origins[ii-1]), str(unboxed_grid.origin())), file = out)
+      # the same box as map_data: its bounds, cut the same way
+      hm = run_map_box(["keep_input_unit_cell_and_grid = False"],
+        map_data = hm.shift_origin(), # the caller's map keeps its origin
+        crystal_symmetry = unboxed_crystal_symmetry,
+        lower_bounds = box.gridding_first,
+        upper_bounds = box.gridding_last,
+        wrapping = wrapping,
+        write_output_files = False,
+        log = null_out()).map_box.as_double()
       new_half_map_data_list.append(hm)
-      cutout_half_map_file = os.path.join(params.output_files.output_directory,
-       "cutout_half_map_%s.ccp4" %(ii))
-      print("Writing cutout half_map data to %s" %(cutout_half_map_file), file = out)
-      write_ccp4_map(crystal_symmetry, cutout_half_map_file, new_half_map_data_list[-1])
+      if params.output_files.write_output_maps:
+        cutout_half_map_file = os.path.join(
+          params.output_files.output_directory,
+          "cutout_half_map_%s.ccp4" %(ii))
+        print("Writing cutout half_map data to %s" %(cutout_half_map_file),
+          file = out)
+        write_ccp4_map(crystal_symmetry, cutout_half_map_file, hm)
 
     half_map_data_list = new_half_map_data_list
     if params.map_modification.soft_mask:
@@ -5712,8 +5741,10 @@ def get_params(args, map_data = None, crystal_symmetry = None,
         map_data = map_data, crystal_symmetry = crystal_symmetry,
         half_map_data_list = half_map_data_list,
         out = out)
-      print("\nSolvent fraction from soft mask procedure: %7.2f (not used)\n" %(
-        soft_mask_solvent_fraction), file = out)
+      if soft_mask_solvent_fraction is not None: # None: no mask obtained
+        print(
+          "\nSolvent fraction from soft mask procedure: %7.2f (not used)\n" %(
+          soft_mask_solvent_fraction), file = out)
     shifted_ncs_object = box.ncs_object
     if not shifted_ncs_object or shifted_ncs_object.max_operators()<2:
       from mmtbx.ncs.ncs import ncs
@@ -5848,6 +5879,32 @@ def write_info_file(params = None, tracking_data = None, out = sys.stdout):
        tracking_data)
 
 
+def half_map_grid_message(number, half_map_data, mask_data):
+  """The message for a half map that the mask of the map cannot be
+  applied to, because it does not have as many grid points as the map or
+  (with as many) does not start at the same grid point.
+
+  Parameters
+  ----------
+  number : int
+    Which half map it is (1 or 2).
+  half_map_data : flex.double
+    The half map.
+  mask_data : flex.double
+    The mask, which has the grid of the map.
+
+  Returns
+  -------
+  str
+  """
+  grids = ["%s grid points" % str(data.all())
+    for data in (half_map_data, mask_data)]
+  if half_map_data.size() == mask_data.size(): # the origin is the reason
+    grids = ["%s starting at %s" % (grid, str(data.origin()))
+      for grid, data in zip(grids, (half_map_data, mask_data))]
+  return ("Half map %s has %s and the map %s: the mask of the map cannot "
+    "be applied to it" % (number, grids[0], grids[1]))
+
 def get_and_apply_soft_mask_to_maps(
     resolution = None,  #params.crystal_info.resolution
     wang_radius = None, #params.crystal_info.wang_radius
@@ -5865,6 +5922,10 @@ def get_and_apply_soft_mask_to_maps(
   Then apply the soft mask around the macromolecular region.
   Returns: mask_data, map_data, half_map_data_list,
     solvent_fraction, smoothed_mask_data, original_map_data.
+  If no mask is obtained (always without phenix), mask_data,
+    solvent_fraction and smoothed_mask_data are None and the maps are
+    returned as they came.
+  Sorry if a half map has another number of grid points than the mask.
   """
 
   smoothed_mask_data = None
@@ -5920,8 +5981,9 @@ def get_and_apply_soft_mask_to_maps(
 
     new_half_map_data_list = []
     if not half_map_data_list: half_map_data_list = []
-    for half_map in half_map_data_list:
-      assert half_map.size() == mask_data.size()
+    for i, half_map in enumerate(half_map_data_list):
+      if half_map.size() != mask_data.size():
+        raise Sorry(half_map_grid_message(i + 1, half_map, mask_data))
       half_map, smoothed_mask_data = apply_soft_mask(map_data = half_map,
         mask_data = mask_data.as_double(),
         rad_smooth = rad_smooth,
@@ -8372,6 +8434,14 @@ def write_output_files(params,
   mask = map_data.deep_copy()
   mask = mask.set_selected(s, 1)
   mask = mask.set_selected(~s, 0)
+  if params.map_modification.soft_mask or box_ncs_au:
+    # the mask is applied to the half maps, which are then cut out with
+    #  maptbx.copy: they need the grid points and the origin of the map.
+    #  size(), not all(): half maps with the same number of points in
+    #  another shape can finish (if the box fits), and should go on doing so
+    for i, hm in enumerate(half_map_data_list):
+      if hm.size() != mask.size() or hm.origin() != mask.origin():
+        raise Sorry(half_map_grid_message(i + 1, hm, mask))
   if params.map_modification.soft_mask:
     # buffer and smooth the mask
     map_data_ncs_au, smoothed_mask_data = apply_soft_mask(map_data = map_data_ncs_au,

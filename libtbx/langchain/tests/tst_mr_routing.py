@@ -183,7 +183,9 @@ def test_picard_command():
                              "blip.pdb beta.seq blip.seq"), cmd)
   assert_in("phasertng.threads.number=8", cmd)
   # picard must not refine atoms against a test set it picks itself
-  assert_in("phasertng.macxref.macrocycle=off", cmd)
+  # (in the form the picard before and after the Voyager changes takes)
+  assert_in("phasertng.macxref.protocol=off", cmd)
+  assert_not_in("macrocycle", cmd)
   # Phaser is unchanged: first model only
   cmd = r.build_command(PHASER, {"data_mtz": "data.mtz",
                                  "model": ["beta.pdb", "blip.pdb"]}, {})
@@ -1493,6 +1495,40 @@ def test_picard_log_metrics():
   assert_equal(m.get("picard_r_factor"), 41.83)
   assert_equal(m.get("space_group"), "P3221")
   assert_not_in("llg", m)
+  # the picard after the Voyager changes prints no "Best Solution:"
+  # line: the three come from the client's summary line, which wins
+  # when both are there, unless it has "?" for a value
+  later = ("    Exit Code: 0\nPICARD SELECTED SOLUTION: status=solved "
+           "zscore=33.52 packs=? complete=? poses=2 llg=1225.00 "
+           "rfactor=28.95 space_group=P3221 model=picard_1.1.pdb\n")
+  m = extract_metrics_for_program(later, PICARD)
+  assert_equal((m.get("tfz"), m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (33.52, 1225.0, 28.95, "P3221"))
+  both = _PICARD_LOG + (
+    "PICARD SELECTED SOLUTION: status=solved zscore=31.29 poses=2 "
+    "llg=-1840.31 rfactor=? space_group=? model=picard_1.1.pdb\n")
+  m = extract_metrics_for_program(both, PICARD)
+  assert_equal((m.get("tfz"), m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (31.29, -1840.31, 41.83, "P3221"))
+  assert_not_in("llg", m)
+  # a summary line's own values overrule the log line's
+  m = extract_metrics_for_program(_PICARD_LOG + later, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor")),
+               (1225.0, 28.95))
+  # only the last summary line is read: what it lacks is not taken from
+  # the summary line of a run before it
+  last = later.replace("llg=1225.00 rfactor=28.95 space_group=P3221",
+                       "llg=? rfactor=? space_group=P3121")
+  assert_equal(last.count("?"), 4)
+  m = extract_metrics_for_program(later + last, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (None, None, "P3121"))
+  # nor is a space group that the last summary line lacks
+  last = last.replace("space_group=P3121", "space_group=?")
+  assert_equal(last.count("?"), 5)
+  m = extract_metrics_for_program(later + last, PICARD)
+  assert_equal((m.get("picard_llg"), m.get("picard_r_factor"),
+                m.get("space_group")), (None, None, None))
   # a picard with no selected solution reports no tfz
   m = extract_metrics_for_program("LOOP INFO tfz=3.2 llg=40\n", PICARD)
   assert_not_in("tfz", m)
@@ -2609,7 +2645,18 @@ def test_command_values_keep_windows_paths():
 
 
 # Advice and its rule-based directives before picard was added (see
-# test_rule_based_advice_without_picard_is_read_as_before)
+# test_rule_based_advice_without_picard_is_read_as_before).
+# Twelve values were changed later, with the rule that a rejected
+# program is not the task (intent_classifier.rejected_at): nine texts
+# that reject Phaser lost the skip_validation left over from Phaser
+# having been taken for the task, and three ("Do not use picard or
+# Phaser", "Do not use phenix.phaser", "Do not use
+# phenix.voyager.picard or phenix.phaser") lost their stop after
+# Phaser.
+# Three more were changed with the one rule for the words of advice
+# (agent/advice_words.py): a setting-aside that is denied ("Do not
+# skip Phaser", "Never avoid phaser", "do not skip AutoBuild") no
+# longer puts the program on the list of programs to skip.
 AS_BEFORE_PICARD = (
   ("Avoid phasertng.picard; use Phaser",
    {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
@@ -2622,15 +2669,15 @@ AS_BEFORE_PICARD = (
   ("Do not use 'picard'",
    {}),
   ("Do not use PhaserTNG",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Do not use phasertng or picard or phaser",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Do not use phenix.voyager.picard or phenix.phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Do not use picard",
    {}),
   ("Do not use picard or Phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Do not use the new picard; fit ATP",
    {'workflow_preferences': {'model_is_placed': True}}),
   ("Don't use `picard` for MR",
@@ -2664,19 +2711,22 @@ AS_BEFORE_PICARD = (
   ("Run picard, then stop",
    {}),
   ("Skip Phaser; skip picard",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("Skip Voyager",
    {}),
   ("Skip phaser_voyager",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phaser_voyager/model.pdb",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phasertng.mtz",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Skip phasertng.picard",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+  # (a file: before, phenix.phaser was skipped)
   ("Skip phasertng.picard.pdb",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Skip phenix.voyager.picard and phenix.phaser",
    {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Solve by MR with Voyager and build the model",
@@ -2694,7 +2744,7 @@ AS_BEFORE_PICARD = (
   ("avoid \"picard\"",
    {}),
   ("avoid phaser-voyager",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
   ("avoid the picard",
    {}),
   ("avoid voyager.sdf",
@@ -2751,26 +2801,29 @@ AS_BEFORE_PICARD = (
    {}),
   ("Avoid \"mtriage\"",
    {'stop_conditions': {'after_program': 'phenix.mtriage', 'skip_validation': True, 'stop_after_requested': True}}),
+  # (denied: before, phenix.phaser was put on the skip list)
   ("Do not skip Phaser",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Do not skip picard",
    {}),
   ("Do not use phenix.phaser",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {}),
   ("Don\u2019t use picard",
    {}),
   ("Fit ATP into the picard solution",
    {'workflow_preferences': {'model_is_placed': True}}),
   ("Fit ligand into the molecular replacement solution",
    {'stop_conditions': {'start_with_program': 'phenix.ligandfit'}, 'workflow_preferences': {'prefer_programs': ['phenix.ligandfit']}}),
+  # (denied: before, phenix.phaser was put on the skip list)
   ("Never avoid phaser",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.phaser']}}),
+   {}),
   ("Refine the model from the Picard project",
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Refine the model from the Voyager project",
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
+  # (a file in a folder: before, the stop was after phenix.phaser)
   ("Refine the model in /work/phasertng/model.pdb",
-   {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
+   {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Refine the model in /work/picard/model.pdb",
    {'stop_conditions': {'after_program': 'phenix.refine', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Run molecular replacement, then fit ligand",
@@ -2791,8 +2844,9 @@ AS_BEFORE_PICARD = (
    {'stop_conditions': {'after_program': 'phenix.phaser', 'skip_validation': True, 'stop_after_requested': True}}),
   ("Use voyager data in /data/voyager_runs/beta.mtz, then refine",
    {}),
+  # (denied: before, phenix.autobuild was put on the skip list)
   ("do not skip AutoBuild",
-   {'stop_conditions': {'skip_validation': True}, 'workflow_preferences': {'skip_programs': ['phenix.autobuild']}}),
+   {}),
   ("fit the ligand",
    {'stop_conditions': {'after_program': 'phenix.ligandfit', 'skip_validation': True, 'stop_after_requested': True}, 'workflow_preferences': {'model_is_placed': True, 'prefer_programs': ['phenix.ligandfit']}}),
   ("just run picard",
@@ -2814,7 +2868,10 @@ def test_rule_based_advice_without_picard_is_read_as_before():
   for the advice texts listed, also those that name picard, Voyager
   or a package: as a
   program asked for, rejected or stopped after, as a folder, a file or
-  part of an ordinary word."""
+  part of an ordinary word.  Seven values, marked in the list, are
+  later: the name of a file is not read as a request
+  (tst_file_name_not_a_request.py), and a program that the advice
+  says not to skip is not skipped (tst_advice_words.py)."""
   from agent.directive_extractor import extract_directives_simple
   for advice, before in AS_BEFORE_PICARD:
     assert_equal(extract_directives_simple(advice), before, advice)
@@ -3174,7 +3231,10 @@ def test_picard_tfz_of_the_last_selected_solution():
   for last_value, first_value in (
       ("zscore=12.50", "zscore=1.50"), ("LLG = 612", "LLG = -20"),
       ("R-factor = 41.83/", "R-factor = 60.00/"),
-      ("sg = P3221", "sg = P3121")):
+      ("sg = P3221", "sg = P3121"),
+      # (the client's summary line has the space group too and, as the
+      # later line, is the one read)
+      ("space_group=P3221", "space_group=P3121")):
     assert_equal(first.count(last_value), 1, last_value)
     first = first.replace(last_value, first_value)
   log = first + _PICARD_LOG
