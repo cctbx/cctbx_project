@@ -38,11 +38,10 @@ jobs:
       cd $(Pipeline.Workspace)/modules
       git clone https://github.com/discamb-project/pyDiSCaMB.git
       cd pyDiSCaMB
-      git checkout 1c036bbb1eb7da23f473b865552bd64fc6645f6b
-      sed -i 's/:/\//g' .gitmodules
-      sed -i 's/git@/https:\/\//g' .gitmodules
-      git submodule init
-      git submodule update
+      # head of pyDiSCaMB with the submodule commits it records; log them
+      git submodule update --init
+      git log -1 --format=%H
+      git submodule status
     displayName: Download pyDiSCaMB
 
   # change optimization level (linux, macOS)

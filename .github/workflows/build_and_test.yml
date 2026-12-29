@@ -86,6 +86,18 @@ jobs:
             fi
           done
 
+      # head of pyDiSCaMB with the submodule commits it records, as in
+      # .azure-pipelines/download-source.yml; log them
+      - name: Download pyDiSCaMB
+        run: |
+          set -xe
+          cd ./modules
+          git clone https://github.com/discamb-project/pyDiSCaMB.git
+          cd pyDiSCaMB
+          git submodule update --init
+          git log -1 --format=%H
+          git submodule status
+
       # the build jobs get the sources from an artifact, which is kept for the
       # 30 days in which a job can be re-run; an entry in the cache can be
       # evicted sooner. A tarball keeps the file modes, which a zipped
@@ -324,7 +336,8 @@ jobs:
         uses: ./modules/cctbx_project/.github/actions/match_branches
 
       # bootstrap.py takes the Python version without the dot, e.g. 311, and
-      # without one uses its default
+      # without one uses its default. OpenMP is on; macOS uses the compilers of
+      # Xcode with llvm-openmp of conda_base.
       - name: Run bootstrap.py
         run: |
           set -xe
@@ -332,6 +345,7 @@ jobs:
           ln -s ./modules/cctbx_project/libtbx/auto_build/bootstrap.py .
           python ./modules/cctbx_project/libtbx/auto_build/bootstrap.py base build \
             ${PYTHON_VERSION:+--python=${PYTHON_VERSION//./}} \
+            --config-flags=--enable_openmp_if_possible=True \
             --nproc=${{ matrix.nproc }}
           source ./build/setpaths.sh
           libtbx.configure \
@@ -373,6 +387,24 @@ jobs:
           retention-days: 30
           # a re-run of the job uploads it again
           overwrite: true
+
+      # into conda_base, so that the TAAM tests run instead of being skipped.
+      # macOS: with llvm-openmp of conda_base, the OpenMP library of cctbx.
+      # A failure does not stop the job: the tests below still run, without
+      # those of pyDiSCaMB.
+      - name: Install pyDiSCaMB
+        id: install_pydiscamb
+        continue-on-error: true
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.nproc }}
+        run: |
+          set -xe
+          if [ "$RUNNER_OS" = macOS ]; then
+            export OpenMP_ROOT=$PWD/conda_base
+          fi
+          source ./build/setpaths.sh
+          cd ./modules/pyDiSCaMB
+          libtbx.python -m pip install .
 
       # run times of the tests from the latest run on master, so that the
       # longest tests start first; only runs on master save them
@@ -418,6 +450,24 @@ jobs:
             nproc=${{ matrix.nproc }} \
             timings=../timings/timings.csv
 
+      # a run of its own, also after a failure above: mmtbx lists one of these
+      # tests, and run_tests_parallel does not take a test twice. Two OpenMP
+      # threads, so that the parallel code of pyDiSCaMB runs with more than one.
+      - name: Run pyDiSCaMB tests
+        id: run_pydiscamb_tests
+        if: ${{ !cancelled() && steps.install_pydiscamb.outcome == 'success' }}
+        run: |
+          set -xe
+          source ./build/setpaths.sh
+          mkdir -p tests/pydiscamb
+          cd tests/pydiscamb
+          export PYTHONDEVMODE=1
+          export OMP_NUM_THREADS=2
+          libtbx.run_tests_parallel \
+            directory=${{ github.workspace }}/modules/cctbx_project/mmtbx/regression/discamb \
+            max_retries=2 \
+            nproc=${{ matrix.nproc }}
+
       - name: Save test timings
         if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.run_tests.outcome != 'skipped' }}
         uses: actions/cache/save@v5
@@ -426,14 +476,14 @@ jobs:
           key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save test directory
-        if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
+        if: ${{ failure() && (steps.run_tests.outcome == 'failure' || steps.run_pydiscamb_tests.outcome == 'failure') }}
         continue-on-error: true
         run: |
           set -xe
           tar -Jcf tests_${{ matrix.os }}_${{ steps.python.outputs.name }}.tar.xz tests
 
       - name: Upload test directory
-        if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
+        if: ${{ failure() && (steps.run_tests.outcome == 'failure' || steps.run_pydiscamb_tests.outcome == 'failure') }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -691,7 +741,7 @@ jobs:
         uses: ./modules/cctbx_project/.github/actions/match_branches
 
       # bootstrap.py takes the Python version without the dot, e.g. 311, and
-      # without one uses its default
+      # without one uses its default. OpenMP is on.
       - name: Run bootstrap.py
         shell: cmd
         run: |
@@ -705,7 +755,7 @@ jobs:
           copy .\modules\cctbx_project\libtbx\auto_build\bootstrap.py .
           set PYTHON_FLAG=
           if not "%PYTHON_VERSION%"=="" set PYTHON_FLAG=--python=%PYTHON_VERSION:.=%
-          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build %PYTHON_FLAG% --nproc=${{ matrix.nproc }}
+          python .\modules\cctbx_project\libtbx\auto_build\bootstrap.py base build %PYTHON_FLAG% --config-flags=--enable_openmp_if_possible=True --nproc=${{ matrix.nproc }}
           if %errorlevel% neq 0 exit /b %errorlevel%
           call .\build\setpaths.bat
           call libtbx.configure ^
@@ -750,6 +800,25 @@ jobs:
           retention-days: 30
           # a re-run of the job uploads it again
           overwrite: true
+
+      # into conda_base, so that the TAAM tests run instead of being skipped.
+      # A failure does not stop the job: the tests below still run, without
+      # those of pyDiSCaMB.
+      - name: Install pyDiSCaMB
+        id: install_pydiscamb
+        continue-on-error: true
+        shell: cmd
+        run: |
+          if exist "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" (
+            call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          )
+          if exist "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" (
+            call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          )
+          call .\build\setpaths.bat
+          cd .\modules\pyDiSCaMB
+          call libtbx.python -m pip install .
+          if %errorlevel% neq 0 exit /b %errorlevel%
 
       # run times of the tests from the latest run on master, so that the
       # longest tests start first; only runs on master save them
@@ -801,6 +870,25 @@ jobs:
             timings=..\timings\timings.csv
           if %errorlevel% neq 0 exit /b %errorlevel%
 
+      # a run of its own, also after a failure above: mmtbx lists one of these
+      # tests, and run_tests_parallel does not take a test twice. Two OpenMP
+      # threads, so that the parallel code of pyDiSCaMB runs with more than one.
+      - name: Run pyDiSCaMB tests
+        id: run_pydiscamb_tests
+        if: ${{ !cancelled() && steps.install_pydiscamb.outcome == 'success' }}
+        shell: cmd
+        run: |
+          call .\build\setpaths.bat
+          if not exist tests\pydiscamb mkdir tests\pydiscamb
+          cd tests\pydiscamb
+          set PYTHONDEVMODE=1
+          set OMP_NUM_THREADS=2
+          call libtbx.run_tests_parallel ^
+            directory=${{ github.workspace }}\modules\cctbx_project\mmtbx\regression\discamb ^
+            max_retries=2 ^
+            nproc=${{ matrix.nproc }}
+          if %errorlevel% neq 0 exit /b %errorlevel%
+
       - name: Save test timings
         if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.run_tests.outcome != 'skipped' }}
         uses: actions/cache/save@v5
@@ -809,7 +897,7 @@ jobs:
           key: test-timings-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save test directory
-        if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
+        if: ${{ failure() && (steps.run_tests.outcome == 'failure' || steps.run_pydiscamb_tests.outcome == 'failure') }}
         continue-on-error: true
         shell: cmd
         run: |
@@ -817,7 +905,7 @@ jobs:
           if %errorlevel% neq 0 exit /b %errorlevel%
 
       - name: Upload test directory
-        if: ${{ failure() && steps.run_tests.outcome == 'failure' }}
+        if: ${{ failure() && (steps.run_tests.outcome == 'failure' || steps.run_pydiscamb_tests.outcome == 'failure') }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
