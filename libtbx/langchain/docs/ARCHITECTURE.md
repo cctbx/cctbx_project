@@ -5847,7 +5847,9 @@ file and a ligand code from the advice are taken as before.
 Where this leaves no PDB file, and no file is known to be a ligand,
 the PDB files that were left out and that the session does not show as
 something else are candidates again (`predicted_ATP.pdb`, alone or
-beside `ADP.cif`, is the ligand).
+beside `ADP.cif`, is the ligand). An only candidate comes back this
+way if another slot of the command already has its PDB file; a file
+that the model slot of the command took (`phaser_ATP.pdb`) does not.
 With a fit asked for and no such file or code, no command is built and
 the build step reports `missing: ligand`.
 

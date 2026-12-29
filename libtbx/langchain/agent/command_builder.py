@@ -2601,7 +2601,8 @@ class CommandBuilder:
     the later steps choose as they did before this rule.  Where that
     leaves no PDB file (the slot empty, or with a CIF file, which may
     be another compound), a PDB file that only its name put out stays
-    too.
+    too; an only candidate does so if another slot of the command
+    already has its PDB file.
 
     Parameters
     ----------
@@ -2652,14 +2653,22 @@ class CommandBuilder:
     # there (a CIF file, which may be another compound).  A PDB file
     # that only its name put out (the session does not show it as
     # something else) then stays, and the choice is the one made
-    # before the rule.  (Not where the only candidate is left out.)
-    if (kept or len(candidates) > 1) and not ligands and not [
-        f for f in kept if f.lower().endswith('.pdb')]:
+    # before the rule.  (Where the only candidate is left out, only
+    # if another slot of this command has its PDB file: the command
+    # then has its model, and the candidate is not that file.)
+    has_model = False
+    for slot, details in (getattr(self, "_selection_details", None)
+                          or {}).items():
+      if (slot != "ligand" and isinstance(details, dict)
+          and str(details.get("path") or "").lower().endswith('.pdb')):
+        has_model = True
+    if ((kept or len(candidates) > 1 or has_model) and not ligands
+        and not [f for f in kept if f.lower().endswith('.pdb')]):
       by_name_only = set(f for f in candidates
                          if f not in kept and f not in no_ligands)
       if by_name_only:
         self._log(context, "BUILD: Kept for the ligand slot (left out "
-            "by the name alone, beside a file that is no PDB file): %s"
+            "by the name alone, and no other PDB file stays): %s"
             % ", ".join(sorted(os.path.basename(f) for f in by_name_only)))
         return [f for f in candidates if f in kept or f in by_name_only]
     return kept
