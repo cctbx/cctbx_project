@@ -168,10 +168,31 @@ class refine_adp_recording(adp_refinement.refine_adp):
     return adp_refinement.refine_adp.try_weights(self, weights=weights,
       nproc=nproc, parallel=parallel, print_stats=print_stats)
 
-def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None):
+def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None,
+      weight_scale_confirmed = False, high_resolution = False,
+      start_preferred = False):
   model, fmodels, refined, n_parameters = \
     tst_minimization_adp.get_model_and_fmodels("all", h = None)
   target_weights = tst_minimization_adp.target_weights(wx = wx, w = 1)
+  if(high_resolution):
+    # as if the data were at resolution where Auto means a search
+    from mmtbx.refinement import weights
+    d_min = fmodels.fmodel_xray().f_obs().d_min()
+    assert d_min > weights.weight_search_d_min_limit
+
+    class recording(refine_adp_recording):
+      def weight_search_requested(self, twp, d_min):
+        return twp.optimize_adp_weight is not False
+  else: recording = refine_adp_recording
+  if(start_preferred):
+    # as if the search found the weight it started from to be the best
+    class recording(recording):
+      def weight_search(self, wx, scale_start, d_min, **kwds):
+        results, w_best = super().weight_search(wx = wx,
+          scale_start = scale_start, d_min = d_min, **kwds)
+        assert w_best is not None
+        return results, wx*self.first_trial_scales(
+          scale_start = scale_start, d_min = d_min)[0]
   target_weights.twp = group_args(
     optimize_adp_weight = optimize_adp_weight,
     fix_wxu             = None,
@@ -187,7 +208,7 @@ def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None):
       min_diff_b_iso_bonded           = None)))
   refine_adp_recording.tried = []
   log = StringIO()
-  o = refine_adp_recording(
+  o = recording(
     model                 = model,
     fmodels               = fmodels,
     target_weights        = target_weights,
@@ -198,7 +219,8 @@ def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None):
     h_params              = group_args(refine = None),
     log                   = log,
     all_params            = all_params,
-    weight_scale_start    = weight_scale_start)
+    weight_scale_start    = weight_scale_start,
+    weight_scale_confirmed = weight_scale_confirmed)
   assert fmodels.fmodel_xray().xray_structure is model.get_xray_structure()
   return o, target_weights.adp_weights_result, log.getvalue()
 
@@ -214,19 +236,64 @@ def exercise_refine_adp():
     o, w, log = run_refine_adp(optimize_adp_weight, wx = wx)
     assert approx_equal(o.tried, [wx])
     assert o.weight_scale is None
+    assert o.weight_scale_confirmed is False
     assert approx_equal(w.wx, wx)
     assert log.count("Best ADP weight") == 0
   # search
-  for scale_start, first in [(None, [1, 0.25, 4]), (16., [16, 4, 64])]:
+  # (the last one starts from the scale the other two end at)
+  for scale_start, first, confirmed in [
+        (None, [1, 0.25, 4], False),
+        (16.,  [16, 4, 64],  False),
+        (256., [256, 64],    True)]:
     o, w, log = run_refine_adp(True, wx = wx,
       weight_scale_start = scale_start)
-    assert approx_equal([t/wx for t in o.tried[:3]], first)
+    assert approx_equal([t/wx for t in o.tried[:len(first)]], first)
     assert o.weight_scale is not None
     assert min([abs(o.weight_scale-t/wx) for t in o.tried]) < 1.e-6
     assert approx_equal(w.wx, wx*o.weight_scale)
     assert approx_equal(w.wx_scale, 1)
     assert log.count("Best ADP weight") == 1
     assert len(o.tried) <= 8, o.tried
+    # confirmed: the search returned the scale it started from
+    assert approx_equal(o.weight_scale, 256)
+    assert o.weight_scale_confirmed is confirmed
+  # the first search of a run (no scale to start from) does not confirm,
+  # even if it returns the scale it started from
+  o, w, log = run_refine_adp(True, wx = wx, start_preferred = True)
+  assert approx_equal(o.weight_scale, 1)
+  assert o.weight_scale_confirmed is False
+  o, w, log = run_refine_adp(True, wx = wx, weight_scale_start = 1.,
+    start_preferred = True)
+  assert approx_equal(o.weight_scale, 1)
+  assert o.weight_scale_confirmed is True
+  # a scale confirmed by the previous search, the search is on by Auto (or
+  # None, which is how the GUI sends Auto): used, no search
+  for auto in [Auto, None]:
+    o, w, log = run_refine_adp(auto, wx = wx, weight_scale_start = 4.,
+      weight_scale_confirmed = True, high_resolution = True)
+    assert approx_equal(o.tried, [wx*4])
+    assert approx_equal(o.weight_scale, 4)
+    assert o.weight_scale_confirmed is True
+    assert approx_equal(w.wx, wx*4)
+    assert approx_equal(w.wx_scale, 1)
+    assert log.count("Best ADP weight") == 1
+    assert log.count("ADP weight search is not repeated") == 1
+  # the same with the search asked for (True): it is always done
+  o, w, log = run_refine_adp(True, wx = wx, weight_scale_start = 4.,
+    weight_scale_confirmed = True)
+  assert approx_equal([t/wx for t in o.tried[:3]], [4, 1, 16])
+  assert log.count("ADP weight search is not repeated") == 0
+  # nothing to confirm without a scale: search
+  o, w, log = run_refine_adp(Auto, wx = wx, weight_scale_confirmed = True,
+    high_resolution = True)
+  assert approx_equal([t/wx for t in o.tried[:3]], [1, 0.25, 4])
+  assert log.count("ADP weight search is not repeated") == 0
+  # search not asked for: the scale is not used
+  o, w, log = run_refine_adp(False, wx = wx, weight_scale_start = 4.,
+    weight_scale_confirmed = True)
+  assert approx_equal(o.tried, [wx])
+  assert o.weight_scale is None
+  assert o.weight_scale_confirmed is False
   # no data term: no search (and no division by zero)
   o, w, log = run_refine_adp(True, wx = 0.)
   assert approx_equal(o.tried, [0])
