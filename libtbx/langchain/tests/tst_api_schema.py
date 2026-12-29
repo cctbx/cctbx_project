@@ -467,6 +467,91 @@ def test_parse_response_v2_stop():
     print("  PASSED")
 
 
+# What the server leaves in response["metadata"] for the client to keep
+# from cycle to cycle (phenix_ai/run_ai_agent.py,
+# _attach_thinking_metadata), and what the history record holds when the
+# server sent none (as the record that run_ai_agent.py builds in local
+# mode).
+KEPT_RESULTS = {
+    "strategy_memory": ({"data_quality": "good", "phasing": "MR"}, {}),
+    "expert_assessment": ({"action": "guide_step", "confidence": "high"},
+                          {}),
+    "validation_history": ({"snapshots": [{"cycle": 3, "r_free": 0.27}]},
+                           None),
+    "think_stop_override": ({"code": "user_stop", "analysis": "done"},
+                            None),
+    "asu_copies": (2, None),
+}
+
+def _remote_history_record(response):
+    """The history record the remote agent gets for a response of the
+    server: the response as JSON text and back, then parse_response_v2
+    (phenix_ai/remote_agent.py)."""
+    sent = deserialize_response(serialize_response(response))
+    return parse_response_v2(sent)["history_record"]
+
+
+def test_parse_response_v2_keeps_results_between_cycles():
+    """In server mode the client reads the results it keeps from cycle
+    to cycle from the history record that parse_response_v2 makes.
+    Each one the server sends is in that record, as it is in local
+    mode; so is the run's expert assessment."""
+    print("Test: parse_response_v2_keeps_results_between_cycles")
+
+    def response(metadata):
+        made = create_response(
+            program="phenix.refine",
+            command="phenix.refine model.pdb data.mtz",
+            reasoning="Model needs refinement")
+        made.setdefault("metadata", {}).update(metadata)
+        return made
+
+    record = _remote_history_record(response(
+        dict((key, sent) for key, (sent, absent) in KEPT_RESULTS.items())))
+    for key, (sent, absent) in sorted(KEPT_RESULTS.items()):
+        assert_true(key in record, "%s is not in the history record" % key)
+        assert_equal(record[key], sent)
+
+    # a server that sends none of them (an older one, or a cycle with
+    # nothing to keep): the same record as in local mode
+    record = _remote_history_record(response({}))
+    for key, (sent, absent) in sorted(KEPT_RESULTS.items()):
+        assert_true(key in record, "%s is not in the history record" % key)
+        assert_equal(record[key], absent)
+
+    # one result alone does not bring the others
+    record = _remote_history_record(response({"asu_copies": 4}))
+    assert_equal(record["asu_copies"], 4)
+    assert_equal(record["strategy_memory"], {})
+    print("  PASSED")
+
+
+def test_parse_response_v2_gives_the_message_of_every_stop():
+    """The client prints the message of a stop (abort_message) for
+    every stop reason.  In server mode it reads it from the history
+    record of parse_response_v2, which gives it for every stop, as the
+    record of local mode does; a response that is not a stop has
+    none."""
+    print("Test: parse_response_v2_gives_the_message_of_every_stop")
+
+    for stop_reason in ("red_flag", "converged", "user_requested",
+                        "consecutive_cap", None):
+        record = _remote_history_record(create_stop_response(
+            stop_reason=stop_reason,
+            reasoning="Stopped: %s" % stop_reason))
+        assert_true(record["stop"], stop_reason)
+        assert_equal(record["stop_reason"], stop_reason)
+        assert_equal(record["abort_message"], "Stopped: %s" % stop_reason)
+
+    record = _remote_history_record(create_response(
+        program="phenix.refine", command="phenix.refine model.pdb data.mtz",
+        reasoning="Model needs refinement"))
+    assert_false(record["stop"])
+    assert_true("abort_message" not in record, record.get("abort_message"))
+
+    print("  PASSED")
+
+
 def test_serialize_deserialize_request():
     """Test request serialization round-trip."""
     print("Test: serialize_deserialize_request")
