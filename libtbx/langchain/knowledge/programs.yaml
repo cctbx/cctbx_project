@@ -838,6 +838,14 @@ phenix.autobuild:
   # name.  Read by _slot_for_locked_rfree_data in
   # agent/command_builder.py.
   locked_rfree_data_as: refinement_file
+  # The settings that go with the locked file in that slot, where the
+  # command does not set them already: the original observations of
+  # the file for refinement are refined against (without this
+  # AutoBuild takes the filtered amplitudes that phenix.refine wrote
+  # into the file).  Read by _settings_with_locked_rfree_data in
+  # agent/command_builder.py.
+  locked_rfree_data_settings:
+    refinement_data: original
   log_detection:
     markers: ["phenix.autobuild", "autobuild"]
     priority: 20  # After autobuild_denmod

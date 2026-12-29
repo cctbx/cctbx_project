@@ -67,6 +67,8 @@ KEEP = ("phenix.refine",)
 BESIDE = ("phenix.autobuild",)
 BOTH = KEEP + BESIDE
 
+# the setting that goes with the locked file beside the data file
+WITH_LOCK = "refinement_data=original"
 FLAGS_NOTE = ("%s: %s stays the data file. The R-free flags of this "
               "session are read from %s, the file for refinement")
 
@@ -232,7 +234,7 @@ def test_autobuild_named_data_stays_and_the_flags_are_the_locked_ones():
     # the command of a session with no locked file, and one word more
     without, _, _ = _build("phenix.autobuild", named, lock=None)
     assert_equal(sorted(set(_words(command)) - set(_words(without))),
-                 ["refinement_file=%s" % LOCK], command)
+                 [WITH_LOCK, "refinement_file=%s" % LOCK], command)
     assert_equal(sorted(set(_words(without)) - set(_words(command))), [],
                  without)
   print("  PASSED")
@@ -467,7 +469,8 @@ def test_build_follows_the_setting():
 
 
 def test_the_other_settings_of_the_command_stay():
-  """Only the file for refinement is added: the settings of the reply
+  """Only the file for refinement is added, with its setting: the
+  settings of the reply
   are in the command, and so is a label given for the named data
   file, which is still the data file."""
   print("Test: the_other_settings_of_the_command_stay")
@@ -491,7 +494,8 @@ def test_the_other_settings_of_the_command_stay():
       strategy={key: "IMEAN SIGIMEAN"}, rmap=flagged, lock=None)
     assert_equal(_data_files(command), [BETA], command)
     assert_equal(sorted(set(_words(command)) - set(_words(without))),
-                 ["refinement_file=%s" % LOCK], "%s: %s" % (key, command))
+                 [WITH_LOCK, "refinement_file=%s" % LOCK],
+                 "%s: %s" % (key, command))
     assert_equal(sorted(set(_words(without)) - set(_words(command))), [],
                  key)
   print("  PASSED")
@@ -636,7 +640,8 @@ def test_a_named_phased_file_stays_the_data_file():
           files_local=files_local, capabilities=capabilities)[0]
         assert_equal(
           [word for word in _words(command)
-           if not word.startswith("refinement_file=")],
+           if not word.startswith("refinement_file=")
+           and word != WITH_LOCK],
           _words(without), tag)
         assert_equal(notes, [FLAGS_NOTE % (program, phased, LOCK)], tag)
   print("  PASSED")
@@ -853,6 +858,13 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
       for chosen in ({"data_mtz": data, "model": model}, {"model": model}):
         command, logs, notes, builder = _built(
           program, files, chosen, lock=elsewhere, files_local=True)
+        if "data_mtz" in chosen and program in BESIDE:
+          # (beside a named data file that is on disk, a locked file
+          # that is not on disk is left out, with its folder or
+          # without: the command for the data file alone)
+          assert_true(elsewhere not in _values(command), command)
+          assert_in(data, _values(command), command)
+          continue
         assert_in(elsewhere, _values(command), program)
         if "data_mtz" in chosen:
           _uses_lock(program, command, data, elsewhere)
@@ -1464,6 +1476,140 @@ def test_a_recovery_for_the_locked_file_is_for_it_as_the_data_file():
   command = _built(program, files, {"data_mtz": LOCK, "model": MODEL},
                    recovery=stored(LOCK))[0]
   assert_in("use_hl_if_present=False", _words(command), command)
+  print("  PASSED")
+
+
+def test_the_original_observations_go_with_the_locked_file():
+  """Where the locked file is given beside the data file,
+  phenix.autobuild is told to refine against the original
+  observations of that file (locked_rfree_data_settings:
+  refinement_data=original).  Not where a refinement_data is set
+  already, and not where the locked file is not given beside the
+  data."""
+  print("Test: the_original_observations_go_with_the_locked_file")
+  from knowledge.yaml_loader import load_programs
+  from agent.yaml_tools import validate_yaml_structure
+  from agent.command_builder import CommandBuilder
+  AUTO = "phenix.autobuild"
+  WORD = "refinement_data=original"
+  programs = load_programs()
+  marked = dict((name, entry["locked_rfree_data_settings"])
+                for name, entry in programs.items()
+                if "locked_rfree_data_settings" in (entry or {}))
+  assert_equal(marked, {AUTO: {"refinement_data": "original"}})
+  named = {"data_mtz": BETA, "model": MODEL}
+  command, logs, notes = _build(AUTO, named)
+  assert_equal(_flag_files(command), [LOCK], command)
+  assert_in(WORD, _words(command), command)
+  without, _, _ = _build(AUTO, named, lock=None)
+  assert_equal(sorted(set(_words(command)) - set(_words(without))),
+               ["refinement_data=original", "refinement_file=%s" % LOCK],
+               command)
+  assert_true(WORD not in _words(without), without)
+  # a setting that is there already stays
+  command, logs, notes = _build(
+    AUTO, named, strategy={"refinement_data": "sharpened"})
+  assert_equal(_flag_files(command), [LOCK], command)
+  assert_in("refinement_data=sharpened", _words(command), command)
+  assert_true(WORD not in _words(command), command)
+  # the locked file is the data file: it is not given beside it
+  command, logs, notes = _build(AUTO, {"data_mtz": LOCK, "model": MODEL})
+  assert_equal(_flag_files(command), [], command)
+  assert_true(WORD not in _words(command), command)
+  # a file asked for as the file for refinement: not the locked one
+  other = ROOT + "/data/beta-blip/other_flags.mtz"
+  command = _built(AUTO, [BETA, other, LOCK, MODEL, SEQ],
+                   {"data_mtz": BETA, "model": MODEL,
+                    "refinement_file": other})[0]
+  assert_true(WORD not in _words(command), command)
+  # phenix.refine has no such setting
+  command, logs, notes = _build("phenix.refine", named)
+  assert_true(WORD not in _words(command), command)
+  # the reader of the setting
+  builder = CommandBuilder()
+  assert_equal(builder._settings_with_locked_rfree_data(AUTO),
+               {"refinement_data": "original"})
+  for program in KEEP + ("phenix.xtriage", "phenix.no_such_program", None):
+    assert_equal(builder._settings_with_locked_rfree_data(program), {},
+                 program)
+  inputs = {"required": {"data_mtz": {}}, "optional": {"other": {}}}
+  for entry, expected in (
+      ({"locked_rfree_data_settings": {"a": "b"}}, {}),
+      ({"locked_rfree_data_as": "other", "inputs": inputs}, {}),
+      ({"locked_rfree_data_as": "other", "inputs": inputs,
+        "locked_rfree_data_settings": {"a": "b"}}, {"a": "b"}),
+      ({"locked_rfree_data_as": "other", "inputs": inputs,
+        "locked_rfree_data_settings": ["a"]}, {}),
+      ({"locked_rfree_data_as": "other", "inputs": inputs,
+        "locked_rfree_data_settings": "a=b"}, {})):
+
+    class Registry(object):
+      def get_program(self, program, entry=entry):
+        return entry
+
+    stub = CommandBuilder()
+    stub._registry = Registry()
+    assert_equal(stub._settings_with_locked_rfree_data("phenix.x"),
+                 expected, repr(entry))
+
+  # the checker of the YAML
+  def issues_about(entries):
+    return [issue for issue in
+            validate_yaml_structure(entries, "programs.yaml")
+            if "locked_rfree_data_settings" in str(issue)]
+
+  def changed(**fields):
+    entries = copy.deepcopy(programs)
+    entries[AUTO].update(fields)
+    return entries
+
+  assert_equal(issues_about(programs), [])
+  for value in ("refinement_data=original", ["refinement_data"], True,
+                {"no_such_flag": "original"}):
+    assert_equal(issues_about(changed(locked_rfree_data_settings=value)),
+      [("error", "Program 'phenix.autobuild' locked_rfree_data_settings "
+        "must map strategy flags of the program to values")], repr(value))
+  wrong = changed()
+  del wrong[AUTO]["locked_rfree_data_as"]
+  assert_equal(issues_about(wrong),
+    [("error", "Program 'phenix.autobuild' locked_rfree_data_settings "
+      "is only for a program with locked_rfree_data_as")])
+  print("  PASSED")
+
+
+def test_a_locked_file_whose_folder_is_gone_is_not_given_beside():
+  """The folder of the locked file is gone with it, or the locked
+  file is a bare name that is not there, and the named data file is
+  on disk: phenix.autobuild gets the command for the data file alone,
+  as before the locked file was given beside the data."""
+  print("Test: a_locked_file_whose_folder_is_gone_is_not_given_beside")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
+  try:
+    data = os.path.join(folder, "data.mtz")
+    seq = os.path.join(folder, "seq.fa")
+    model = os.path.join(folder, "refine_002_001.pdb")
+    for path in (data, seq, model):
+      with open(path, "w", encoding="utf-8") as handle:
+        handle.write("")
+    files = [data, seq, model]
+    named = {"data_mtz": data, "model": model}
+    program = "phenix.autobuild"
+    no_lock = _built(program, files, named, lock=None, files_local=True)[0]
+    for lock in (os.path.join(folder, "gone", "refine_001_data.mtz"),
+                 "no_such_refine_001_data.mtz"):
+      assert_true(not os.path.exists(lock), lock)
+      command, logs, notes, builder = _built(
+        program, files, named, lock=lock, files_local=True)
+      assert_equal(command, no_lock, lock)
+      assert_equal(len(notes), 1, notes)
+      assert_in("is not found", notes[0])
+      # on the server nothing can be looked at: the locked file is
+      # given, as before
+      command = _built(program, files, named, lock=lock,
+                       files_local=False)[0]
+      assert_equal(_flag_files(command), [lock], command)
+  finally:
+    shutil.rmtree(folder)
   print("  PASSED")
 
 

@@ -6157,7 +6157,13 @@ generate decision consistent with the locked R-free MTZ:
   R-free flags of the file for refinement, so a named file that
   carries phases stays their source.  AutoBuild refines against the
   file for refinement: its observations are used with its flags, and
-  labels set for the data file are not checked against it.  The rest
+  labels set for the data file are not checked against it.  With the
+  locked file the builder gives the settings that the entry names for
+  it (`locked_rfree_data_settings`: `refinement_data=original`), so
+  that AutoBuild refines against the original observations of the
+  file for refinement and not the filtered amplitudes that
+  `phenix.refine` wrote into it; a `refinement_data` that the command
+  has already stays.  The rest
   of the command is as it was: a recovery setting stored for the
   locked file (`use_hl_if_present=False`) is for it as the data file
   and is not added for it here (`_apply_recovery_strategies`).  The
@@ -6166,7 +6172,9 @@ generate decision consistent with the locked R-free MTZ:
   the session.  `CommandBuilder` never fills the slot by its own
   choice (`auto_fill: false`; the older `TemplateBuilder`, which the
   agent does not build its commands with, does not read that key).
-  Where the locked file is found to be gone and a data file is named,
+  Where the locked file is found to be gone (it is not on disk, with
+  its folder or without, and the named data file is) and a data file
+  is named,
   `phenix.autobuild` gets the command for the data file alone, as
   before, and the user is told that the R-free flags are read from
   the data file.  For the other cases a locked file that is gone is

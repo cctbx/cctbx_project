@@ -412,6 +412,7 @@ def _validate_programs(data):
         'ambiguous_bare_parameters',  # Words ambiguous without a scope
         'keep_locked_rfree_data',  # Named data gives way to the R-free lock
         'locked_rfree_data_as',  # Slot for the R-free lock beside named data
+        'locked_rfree_data_settings',  # Strategy flags given with that slot
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs
@@ -666,6 +667,24 @@ def _validate_programs(data):
                 issues.append(('error', "Program '%s' locked_rfree_data_as must name a slot that takes one file" % prog_name))
             if prog_def.get('keep_locked_rfree_data') is True:
                 issues.append(('error', "Program '%s' locked_rfree_data_as is not for a program with keep_locked_rfree_data: true" % prog_name))
+
+        # Validate locked_rfree_data_settings: strategy flags of the
+        # program with their values, for a program that names a slot
+        # for the locked file.
+        if 'locked_rfree_data_settings' in prog_def:
+            _settings = prog_def['locked_rfree_data_settings']
+            _flags = prog_def.get('strategy_flags')
+            if not isinstance(_flags, dict):
+                _flags = {}
+            _are_flags = isinstance(_settings, dict)
+            if _are_flags:
+                for _key in _settings:
+                    if _key not in _flags:
+                        _are_flags = False
+            if not _are_flags:
+                issues.append(('error', "Program '%s' locked_rfree_data_settings must map strategy flags of the program to values" % prog_name))
+            if 'locked_rfree_data_as' not in prog_def:
+                issues.append(('error', "Program '%s' locked_rfree_data_settings is only for a program with locked_rfree_data_as" % prog_name))
 
         # Check command template
         command = prog_def.get('command', {})
