@@ -601,6 +601,50 @@ class ErrorAnalyzer:
                 message.append(found.group(0))
         return '\n'.join(message)
 
+    def choose_before_run(self, data_file: str, program: str,
+                          context: Optional[Dict[str, Any]] = None,
+                          session=None) -> Optional[ErrorRecovery]:
+        """
+        The recovery for a data file with several equally suitable
+        arrays, made before a program has stopped on it.
+
+        Parameters
+        ----------
+        data_file : str
+            The reflection file.
+        program : str
+            The program that is to read it (e.g. "phenix.xtriage").
+        context : dict, optional
+            As for analyze.
+        session : object, optional
+            As for analyze.
+
+        Returns
+        -------
+        ErrorRecovery or None
+            What analyze returns for the text the program would stop
+            with (mtz_inspector.ambiguous_data_message); None if the
+            program would read the file without labels, or if that
+            cannot be found out here.
+        """
+        try:
+            from libtbx.langchain.agent.mtz_inspector import \
+                ambiguous_data_message
+        except ImportError:
+            try:
+                from agent.mtz_inspector import ambiguous_data_message
+            except ImportError:
+                return None
+        parameters = self._config.get("data_label_parameters") or {}
+        parameter = (parameters.get(program)
+                     or parameters.get("default") or {}).get("parameter")
+        message = ambiguous_data_message(data_file, parameter)
+        if not message:
+            return None
+        return self.analyze(log_text=message, program=program,
+                            context=context or {}, session=session,
+                            full_log=message)
+
     def _extract_ambiguous_labels_info(self, log_text: str,
                                        error_def: dict,
                                        error_type: str = "ambiguous_data_labels") -> Optional[Dict[str, Any]]:
@@ -1424,6 +1468,58 @@ def analyze_error(log_text: str, program: str,
     Equivalent to ErrorAnalyzer().analyze(...).
     """
     return get_analyzer().analyze(log_text, program, context, session)
+
+
+def choose_data_arrays_before_run(session, files,
+                                  program: str = "phenix.xtriage",
+                                  context: Optional[Dict[str, Any]] = None
+                                  ) -> List[ErrorRecovery]:
+    """
+    Choose and store the data array of each file that has several
+    equally suitable ones, before the first program reads it.
+
+    The session is left as it is after the program has stopped on the
+    file and the client has stored the recovery, without the stop:
+    the stored labels are the ones of that recovery
+    (ErrorAnalyzer.choose_before_run).
+
+    Parameters
+    ----------
+    session : object
+        The client's session (get_recovery_strategy,
+        set_recovery_strategy, data).
+    files : list of str
+        The files the user gave.  Only MTZ files are read; a file
+        with a stored recovery is left as it is.
+    program : str, optional
+        The first program that reads the data.
+    context : dict, optional
+        As for ErrorAnalyzer.analyze.
+
+    Returns
+    -------
+    list of ErrorRecovery
+        The recoveries stored, one for each file with a choice.
+    """
+    stored = []
+    if session is None:
+        return stored
+    analyzer = get_analyzer()
+    for path in files or []:
+        if not path or not str(path).lower().endswith(".mtz"):
+            continue
+        if session.get_recovery_strategy(path):
+            continue
+        recovery = analyzer.choose_before_run(path, program, context,
+                                              session)
+        if recovery is None or not recovery.flags:
+            continue
+        session.set_recovery_strategy(
+            recovery.affected_file, recovery.flags, recovery.retry_program,
+            recovery.reason, selected_label=recovery.selected_label,
+            selected_label_pair=recovery.selected_label_pair)
+        stored.append(recovery)
+    return stored
 
 
 _detector_instance = None

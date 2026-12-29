@@ -53,6 +53,7 @@ tst_list = [
   "$D/langchain/tests/tst_file_categorization.py",
   "$D/langchain/tests/tst_file_utils.py",
   "$D/langchain/tests/tst_history_analysis.py",
+  "$D/langchain/tests/tst_data_array_choice_before_run.py",
   "$D/langchain/tests/tst_skip_is_not_work_done.py",
   "$D/langchain/tests/tst_integration.py",
   "$D/langchain/tests/tst_metric_patterns.py",

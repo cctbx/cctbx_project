@@ -7306,6 +7306,23 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 5. **Retry**: On the next cycle, `force_retry` bypasses the LLM's program choice,
    the command builder applies recovery flags, and the command is re-executed
 
+**The choice before the first run.** For a data file with several equally
+suitable arrays the first program, `phenix.xtriage`, used to stop, and
+steps 1 to 5 then chose the array.  The client now makes that choice
+before the first cycle of a new session (`ai_agent.py`,
+`_choose_data_arrays_before_first_run`, under `auto_recovery`):
+`error_analyzer.choose_data_arrays_before_run` asks, for each MTZ file
+the user gave that has no stored recovery, what `phenix.xtriage` would
+write (`mtz_inspector.ambiguous_data_message`: iotbx's own selection, as
+`phenix.xtriage` calls it, so there is a text exactly where that
+program would stop), gives the text to `ErrorAnalyzer.analyze`
+(`choose_before_run`) and stores the recovery (step 4) without a forced
+retry.  The stored labels are therefore the ones of the recovery after
+a stop, and they reach the server with every request as before.  A file
+iotbx reads without help stores nothing; if the choice cannot be made
+(no cctbx, an older agent or client, any error) the run goes on as
+before and steps 1 to 5 still apply.
+
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.
 For `ambiguous_data_labels`, when the error text has none (`phenix.refine`

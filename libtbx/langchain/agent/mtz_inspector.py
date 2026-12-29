@@ -177,6 +177,62 @@ def observation_arrays(mtz_path):
         return []
 
 
+def ambiguous_data_message(mtz_path, parameter):
+    """
+    What a program writes when it cannot choose the data of a file.
+
+    Parameters
+    ----------
+    mtz_path : str
+        The reflection file.
+    parameter : str
+        The program's parameter for the labels of the data, with its
+        scope (phenix.xtriage: scaling.input.xray_data.obs_labels).
+
+    Returns
+    -------
+    str or None
+        The text iotbx writes when it finds several equally suitable
+        arrays of observations in the file: the message, the list of
+        possible choices (file:labels) and the line that names the
+        parameter.  None if iotbx chooses an array itself, if the file
+        is not there or cannot be read, and without cctbx.
+
+    Notes
+    -----
+    iotbx is asked as phenix.xtriage asks it (get_xray_data with no
+    labels, arrays of zeros left out), so there is a text exactly
+    where phenix.xtriage, run without labels, would stop with it.
+    """
+    if not mtz_path or not parameter:
+        return None
+    try:
+        from iotbx import reflection_file_utils
+        from libtbx.utils import Sorry
+        from io import StringIO
+    except ImportError:
+        return None
+    scope, _, name = str(parameter).rpartition(".")
+    written = StringIO()
+    try:
+        if not os.path.isfile(str(mtz_path)):
+            return None
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=None, force_symmetry=True,
+            reflection_files=[], err=written)
+        server.get_xray_data(
+            file_name=str(mtz_path), labels=None, ignore_all_zeros=True,
+            parameter_scope=scope, parameter_name=name)
+    except Sorry as e:
+        text = written.getvalue()
+        if "Possible choices:" in text and str(e) in text:
+            return text + "\nSorry: %s\n" % e
+        return None
+    except Exception:
+        return None
+    return None
+
+
 def rfree_map_for_files(paths):
     """Whether each MTZ file of a list has R-free flags, by path.
 
