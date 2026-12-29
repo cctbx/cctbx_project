@@ -311,8 +311,9 @@ SESSION_INFO_FIELDS = [
     # rewritten advice only.  Default None: a client that does not send
     # it gets new flags whenever a directive sets them, as before.
     ("user_requested_new_rfree_flags", None, 13,
-     "True when the user's own advice asks for new R-free flags, False "
-     "when it does not (bool or None).  For a data file that has "
+     "False when the user's own advice does not speak of R-free flags "
+     "(the client's reader gives that answer or none; bool or None).  "
+     "For a data file that has "
      "R-free flags, while no file is locked: True, new flags are "
      "made; False, the file's flags are kept whatever the directives "
      "say; None, a directive decides.  A file without flags gets "

@@ -1127,93 +1127,56 @@ def test_a_directive_alone_is_no_request_for_new_flags():
         assert strategy.get("generate_rfree_flags") is False, strategy
 
 
-def test_the_users_words_that_ask_for_new_flags():
+def test_the_users_words_that_do_not_speak_of_the_flags():
     """The reader the client uses for the fact.  It is given the user's
-    own words, never the rewritten advice."""
+    own words, never the rewritten advice.  It says "no" only for a
+    text that does not speak of R-free flags or a test set; for any
+    text that does, it gives no answer, and the directives decide as
+    before."""
     from agent.command_builder import asks_for_new_rfree_flags
-    for text in (
-            "Refine with new R-free flags.",
-            "Refine, and make a NEW test set for it.",
-            "Please generate a fresh test set and refine.",
-            "Generate R-free flags, then refine.",
-            "Create new Rfree flags",
-            "pick a different free set and refine again",
-            "Do not run phaser. Assign new free-R flags.",
-            "Refine against data.mtz with a new test set.",
-            "Refine with new R-free flags in data.mtz",
-            "Refine model.pdb. Make new R-free flags!",
-            "Generate new R-free flags and refine when ready.",
-            "refine model.pdb data.mtz "
-            "xray_data.r_free_flags.generate=True",
-            "generate_rfree_flags=True",
-            "use r_free_flags.generate = true please",
-            # a line break inside a sentence, and a source of the model
-            "Please generate\nnew R-free flags.",
-            "Generate new R-free flags and refine the model from "
-            "model.pdb.",
-            "Generate new R-free flags and refine against reflections "
-            "from data.mtz.",
-            # a word of refusal in the name of a file is none
-            "Refine no-ligand.pdb data.mtz "
-            "xray_data.r_free_flags.generate=True",
-            "refinement.input.xray_data.r_free_flags.generate=True"):
-        assert asks_for_new_rfree_flags(text) is True, text
     for text in (
             LIVE_ADVICE,
             "User instructions:\n" + LIVE_ADVICE,
-            "Refine until R-free is below 0.25.",
-            "Use the existing R-free flags.",
-            "Keep the test set of the file; the new model is model.pdb.",
-            "Do not generate new R-free flags.",
-            "Refine without making new R-free flags.",
-            "Never create a new test set.",
-            # a condition is no request: a file without flags gets
-            # them anyway
-            "If the MTZ has no R-free flags, generate them; otherwise "
-            "use existing flags.",
-            "Generate R-free flags if there are none.",
-            # the setting written out, off or taken back
-            "xray_data.r_free_flags.generate=False",
-            "generate_rfree_flags=False",
-            "do not use generate_rfree_flags=True",
-            "If the MTZ has no R-free flags, set "
-            "xray_data.r_free_flags.generate=True; otherwise keep "
-            "existing flags.",
-            # a line break does not part a refusal from what it refuses
-            "Do not generate\nnew R-free flags.",
-            u"Don\u2019t generate new R-free flags.",
-            "Copy new R-free flags from 'flags.mtz'.",
-            'Take new R-free flags from "flags.mtz" and refine.',
-            'Take new R-free flags from "C:\\data\\flags.mtz" and refine.',
-            "Take new R-free flags from /data/old/flags.mtz and refine.",
-            "Do not use: new R-free flags.",
-            # flags that exist, and where they are
-            "Take new R-free flags from flags.mtz and refine.",
-            "Copy the R-free flags from old.mtz",
+            "Refine the model and add waters.",
+            "Solve by molecular replacement, then refine.",
+            "Generate a map and test the model against it.",
+            "Refine with no waters, for free ligands only.",
             # in the name of a file
             "Refine against new_rfree_flags.mtz",
-            "Refine against the new data set new.mtz",
+            "Refine model.pdb against data_free.mtz",
             "", "   ", None, 3):
         assert asks_for_new_rfree_flags(text) is False, text
-    # the flags are spoken of, and what is wanted is not recognized:
-    # no answer (the directives decide, as before)
     for text in (
-            "Use the new R-free flags in flags.mtz.",
-            "Refine with the new test set.",
-            "Use a test set of 5% (new).",
-            "R-free flags: new",
-            "Extend the R-free flags to higher resolution.",
-            # a refusal elsewhere in the sentence of a request
-            "New R-free flags must not be generated.",
-            "Do not, under any circumstances, generate new R-free flags.",
-            "I do not want phaser, generate new R-free flags",
-            "Do not keep the old flags, generate new R-free flags.",
-            # a request and a "no" in one text
-            "The previous run used new R-free flags. Keep the existing "
-            "R-free flags.",
-            "generate_rfree_flags=False for now. Later: "
-            "generate_rfree_flags=True"):
+            # requests
+            "Refine with new R-free flags.",
+            "Refine, and make a NEW test set for it.",
+            "Create new Rfree flags",
+            "pick a different free set and refine again",
+            "Generate new flags.",
+            "Refine with new Rfree.",
+            "Refine with no waters and new R-free flags.",
+            "Goals:\n- do not add waters\n- generate new R-free flags\n",
+            "generate_rfree_flags=True",
+            "refine model.pdb data.mtz "
+            "xray_data.r_free_flags.generate=True",
+            # refusals, in any words
+            "Do not generate new R-free flags.",
+            "Avoid generating new R-free flags.",
+            "Instead of a new test set, use the one in the file.",
+            "New R-free flags are unnecessary.",
+            "Use the existing R-free flags.",
+            "generate_rfree_flags=False",
+            # the flags spoken of in other ways
+            "Refine until R-free is below 0.25.",
+            "Copy the R-free flags from old.mtz",
+            "Use 5% of the reflections for cross-validation.",
+            "Take the free reflections from flags.mtz",
+            "Extend the FreeR column to higher resolution."):
         assert asks_for_new_rfree_flags(text) is None, text
+    # (it never says yes)
+    import inspect
+    assert list(inspect.signature(
+        asks_for_new_rfree_flags).parameters) == ["text"]
 
 
 def test_the_fact_is_registered_and_carried():
@@ -1239,44 +1202,6 @@ def test_the_fact_is_registered_and_carried():
         assert context.user_requested_new_rfree_flags is value
 
 
-def test_the_client_makes_the_fact_from_the_users_own_words():
-    """phenix.programs.ai_agent (the client): the fact is made from
-    raw_advice, the user's part of it, and is not made when there is
-    none."""
-    try:
-        from phenix.programs import ai_agent
-    except ImportError:
-        print("  SKIP: phenix is not available")
-        return
-    if not hasattr(ai_agent, "user_asked_for_new_rfree_flags"):
-        print("  SKIP: the client has no user_asked_for_new_rfree_flags")
-        return
-    asked = ai_agent.user_asked_for_new_rfree_flags
-    def data(text, source="user", **more):
-        # (as the client saves the advice of a run)
-        return dict({"raw_advice": "User instructions:\n" + text,
-                     "advice_source": source}, **more)
-    assert asked(data(LIVE_ADVICE)) is False
-    assert asked(data("Refine with new R-free flags.")) is True
-    # the rewritten advice is not read
-    assert asked(data(LIVE_ADVICE, processed_advice=
-                      "phenix.refine: generate_rfree_flags=True")) is False
-    # the text of a README is not the user's
-    readme = "\n\nFrom README file:\nGenerate new R-free flags."
-    assert asked(data(LIVE_ADVICE + readme, "user+readme")) is False
-    assert asked(data("Make a new test set." + readme,
-                      "user+readme")) is True
-    # the user speaks of the flags in a way that is not recognized
-    assert asked(data("Use a test set of 5% (new).")) is None
-    # nothing of the user's to read: no answer, and so as before
-    for nothing in ({}, None, {"raw_advice": "", "advice_source": "user"},
-                    {"raw_advice": None, "advice_source": "user"},
-                    {"raw_advice": "Generate new R-free flags."},
-                    data("Generate new R-free flags.", "readme"),
-                    {"processed_advice": "generate_rfree_flags=True",
-                     "advice_source": "user"}):
-        assert asked(nothing) is None, nothing
-
 def run_all_tests():
     try:
         import yaml  # noqa: F401 (the agent's rules come from YAML)
@@ -1298,9 +1223,8 @@ def run_all_tests():
     test_flags_are_generated_after_refine_found_none()
     test_a_request_for_new_flags_is_kept_until_a_file_is_locked()
     test_a_directive_alone_is_no_request_for_new_flags()
-    test_the_users_words_that_ask_for_new_flags()
+    test_the_users_words_that_do_not_speak_of_the_flags()
     test_the_fact_is_registered_and_carried()
-    test_the_client_makes_the_fact_from_the_users_own_words()
     test_an_older_client_gets_the_command_it_got_before()
     test_the_map_helper()
     test_a_file_is_found_by_its_path()

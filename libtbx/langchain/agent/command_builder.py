@@ -336,8 +336,9 @@ class CommandContext:
   client_capabilities: Optional[List[str]] = None
 
   # The client's answer to "do the user's own words ask for new R-free
-  # flags" (session_info, protocol 13; asks_for_new_rfree_flags()).  True
-  # or False; None when the client did not send it.  The decision on new
+  # flags" (session_info, protocol 13; asks_for_new_rfree_flags(), which
+  # gives False or no answer).  True or False; None when the client did
+  # not send it.  The decision on new
   # flags for a data file that has flags reads it (_apply_invariants).
   # Appended at the END for positional-construction compatibility.
   user_requested_new_rfree_flags: Optional[bool] = None
@@ -505,15 +506,9 @@ def _phil_true(value):
   return str(value).strip().lower() in ("true", "yes", "on", "1")
 
 
-# A setting written out in a text: its name (with PHIL scopes) and value
-_SETTING_IN_TEXT = re.compile(r"([A-Za-z_][\w.]*)\s*=\s*([A-Za-z0-9]+)")
-# Where one sentence of a text ends, and one part of a sentence
-_SENTENCE_END = re.compile(r"[.;!?](?:\s+|$)|\n\s*\n")
-_CLAUSE_END = re.compile(r",\s|\sbut\s")
-
-
-def asks_for_new_rfree_flags(text, registry=None):
-  """Say whether a text asks for new R-free flags (a new test set).
+def asks_for_new_rfree_flags(text):
+  """Say whether a text leaves the R-free flags alone, as far as that
+  can be said without reading what it wants.
 
   For the user's own words, as the client has them: the client sends
   the answer to the server (session_info
@@ -521,115 +516,37 @@ def asks_for_new_rfree_flags(text, registry=None):
   directives are the language model's reading and are not for this
   function.
 
-  The text is read one sentence at a time (a sentence ends at ".",
-  ";", "!", "?" or an empty line), with the patterns of
-  knowledge/programs.yaml (phenix.refine, strategy_flags,
-  generate_rfree_flags, user_request).
-
-  A request is the setting written out with a value PHIL reads as true
-  (generate_rfree_flags=True, or a PHIL path the registry matches to
-  that flag of phenix.refine), or a request pattern outside the names
-  of files.
-
-  It is taken back, and is then a "no", by a word of refusal before it
-  in the same part of the sentence (a refusal elsewhere in the
-  sentence leaves both a request and a "no"), by a word of a condition in the
-  sentence ("generate flags if the file has none": a file without
-  flags gets them anyway), and by words that say where existing flags
-  are taken from ("new flags from flags.mtz").  A "no" is also the
-  setting written with another value, and a sentence about the flags
-  that has a condition, such a source, or a word that keeps them
-  (not after a refusal).
+  Only one thing is decided here: a text that does not speak of R-free
+  flags or of a test set at all asks for no new ones.  A text that
+  does speak of them gets no answer, whatever it says of them: what
+  it wants is then left to the directives, as before.  The words that
+  count are the pattern "topic" of knowledge/programs.yaml
+  (phenix.refine, strategy_flags, generate_rfree_flags,
+  user_request), looked for in lower case outside the names of files.
 
   Parameters
   ----------
   text : str
     The user's own words.
-  registry : ProgramRegistry, optional
-    The registry to read the patterns from; a new one when None.
 
   Returns
   -------
   bool or None
-    True when the text has a request and no "no".  False when it has a
-    "no" and no request, and when it does not speak of the flags (also
-    for a text that is empty or no string).  None when it has both,
-    when it speaks of the flags and has neither, and when the patterns
-    cannot be read: the caller then has no answer, and the directives
-    decide as before.
+    False when the text does not speak of the flags (also for a text
+    that is empty or no string).  None when it does, and when the
+    pattern cannot be read: the caller then has no answer, and the
+    directives decide.  Never True.
   """
   if not isinstance(text, str) or not text.strip():
     return False
   try:
-    if registry is None:
-      registry = ProgramRegistry()
-    entry = (registry.get_strategy_flags("phenix.refine") or {}).get(
-      "generate_rfree_flags") or {}
-    request = entry.get("user_request") or {}
-    patterns = [re.compile(p) for p in request["patterns"]]
-    refusal, condition, source, keep, topic = [
-      re.compile(request[name]) for name in
-      ("refusal", "condition", "source", "keep", "topic")]
-
-    def sentences(a_text):
-      # (a typographic apostrophe is read as a plain one; other
-      # quotes say nothing: "from 'x.mtz'")
-      a_text = a_text.replace(u"\u2019", "'").replace(u"\u2018", "'")
-      a_text = re.sub(u"[\"`\u201c\u201d]|(?<![a-z])'|'(?![a-z])", " ",
-                      a_text, flags=re.IGNORECASE)
-      for sentence in _SENTENCE_END.split(a_text):
-        sentence = " ".join(sentence.lower().split())
-        if sentence:
-          yield sentence
-
-    asked = declined = spoken_of = False
-    # the setting written out (also outside the names of files: a
-    # word in "no-ligand.pdb" is no refusal)
-    for sentence in sentences(without_file_names(text)):
-      conditional = bool(condition.search(sentence))
-      for clause in _CLAUSE_END.split(sentence):
-        for found in _SETTING_IN_TEXT.finditer(clause):
-          key = found.group(1)
-          if (key != "generate_rfree_flags"
-              and registry.strategy_flag_for_dotted_key(
-                "phenix.refine", key) != "generate_rfree_flags"):
-            continue
-          if (_phil_true(found.group(2)) and not conditional
-              and not refusal.search(clause[:found.start()])):
-            asked = True
-            # (a refusal elsewhere in the sentence: not clear)
-            declined = declined or bool(refusal.search(sentence))
-          else:
-            declined = True
-    # the request in words
-    for sentence in sentences(without_file_names(text)):
-      taken_back = bool(condition.search(sentence)
-                        or source.search(sentence))
-      for clause in _CLAUSE_END.split(sentence):
-        for pattern in patterns:
-          found = pattern.search(clause)
-          if not found:
-            continue
-          if taken_back or refusal.search(clause[:found.start()]):
-            declined = True
-          else:
-            asked = True
-            # (a refusal elsewhere in the sentence, "new flags must
-            # not be made": not clear, and so no answer)
-            declined = declined or bool(refusal.search(sentence))
-        kept = keep.search(clause)
-        if (kept and topic.search(sentence)
-            and not refusal.search(clause[:kept.start()])):
-          declined = True
-      if topic.search(sentence):
-        spoken_of = True
-        if taken_back:
-          declined = True
+    entry = (ProgramRegistry().get_strategy_flags("phenix.refine") or {}
+             ).get("generate_rfree_flags") or {}
+    topic = re.compile(entry["user_request"]["topic"])
+    words = " ".join(without_file_names(text).lower().split())
+    return None if topic.search(words) else False
   except Exception:
     return None
-  if asked != declined:
-    return asked
-  return None if (asked or spoken_of) else False
 
 
 def _whole_number(value):

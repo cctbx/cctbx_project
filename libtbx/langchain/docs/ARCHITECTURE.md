@@ -7659,22 +7659,16 @@ refinement then replaced the flags of a data file that has them.
 - **The fact.** The client reads the user's own text (`raw_advice`,
   without a README's part) with `command_builder.asks_for_new_rfree_flags`
   and sends the answer as `session_info["user_requested_new_rfree_flags"]`
-  (True or False; nothing when there is no answer).  The server cannot
+  (False; nothing when there is no answer).  The server cannot
   make it: it gets the rewritten advice.
-- **The reader** gives one of three answers, with the patterns of
+- **The reader** decides one thing only, with the pattern `topic` of
   `knowledge/programs.yaml` (`phenix.refine`, `strategy_flags`,
-  `generate_rfree_flags`, `user_request`), one sentence at a time:
-  - a request is the setting written out with a true value, or a request
-    pattern;
-  - a "no" is a request taken back (a word of refusal before it, a
-    condition in the sentence, a source of existing flags such as "flags
-    from flags.mtz"), the setting written with another value, or a
-    sentence about the flags that keeps them;
-  - yes: a request and no "no".  No: a "no" and no request, or the text
-    does not speak of R-free flags (the live case).  No answer: both, or
-    the flags are spoken of in a way that is not recognized; the
-    directives then decide, as for a client that sends nothing, so a
-    request in unusual words is not lost.
+  `generate_rfree_flags`, `user_request`): a text that does not speak of
+  R-free flags or a test set at all asks for no new ones (the live case),
+  and the answer is "no".  A text that does speak of them gets no answer,
+  whatever it says: the directives then decide, as for a client that sends
+  nothing.  The reader never says yes, because what such a text wants
+  cannot be read reliably from its words.
 - **The decision** (`_apply_invariants`), for a data file known to have
   flags while no file is locked: True, new flags are made, with or without
   a directive; False, the file's flags are kept whatever the directives,
@@ -7686,14 +7680,18 @@ refinement then replaced the flags of a data file that has them.
   directives that is off does not stand.
 - **Unchanged.** A file without flags, or of unknown state, gets flags; a
   locked file keeps its own; no run is stopped.
-- **Not covered.** A request that only a README makes (no answer is
-  sent).  A text that speaks of the flags in words the patterns do not
-  have gets the directive's reading, which can be the unasked setting.
+- **Not covered.** A request that only a README makes is not followed
+  when the user also gave advice that does not speak of the flags ("no"
+  is sent); with no advice of the user's, no answer is sent and the
+  directives decide.  A text that speaks of the flags gets the
+  directive's reading, which can be the unasked setting.  The builder
+  still follows a yes (True) if a client sends one; the present client
+  does not.
 - **Order of update.** The server first: a client that sends the fact to
   an older server changes nothing.
 
 Tests: `tests/tst_rfree_first_refine.py` (the decision through BUILD,
-the fallback and the graph; the reader; the transport; the client).
+the fallback and the graph; the reader; the transport).
 
 ### Resolution kinds (v119.H17, extended v120)
 
