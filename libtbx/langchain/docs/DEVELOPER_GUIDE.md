@@ -2846,7 +2846,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_validator.py` | 50 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
 | `tst_refine_geometry_from_log.py` | 7 | Bond and angle RMSD of a phenix.refine log are those of the refined model (the last row of the table of refinement steps), not a count of unresolved restraints, a starting value or a target of the weight search; `own_pattern_only: true` in an entry of `programs.yaml` (these two only) makes `extract_metric_from_log` use the entry's pattern alone, every other entry is pooled with the general patterns as before |
-| `tst_error_analyzer.py` | 66 | Error recovery system; choices of an ambiguous-array error read from the command's log when the error text has none or its list is cut |
+| `tst_error_analyzer.py` | 75 | Error recovery system; choices of an ambiguous-array error read from the command's log when the error text has none or its list is cut; anomalous or merged data decided from the user's own words (whole-word keywords) and the directives, not the rewritten advice; xtriage takes the anomalous array when there is one that it accepts and that goes to about the same resolution; arrays are anomalous or merged as iotbx reads the file, by name only for a choice not found there; a list of choices cut by the client is completed from the log |
 | `tst_langchain_tools.py` | 28 | Legacy module tests (core, analysis, RAG, validation, prompts) |
 | `tst_sanity_checker.py` | 29 | Sanity check logic |
 | `tst_yaml_config.py` | 30 | YAML configuration validation, twin-law parameter name |
@@ -2857,7 +2857,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 21 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran |
 | `tst_skip_is_not_work_done.py` | 7 | A skipped program is not read as work done: a skipped autosol does not say that the model is placed, and does not count as phases in the reason given for no autobuild (as in the two checks that offer and accept it); skipped MR is no MR solution to call wrong after a high R-free. As before: a skip of Phaser says that the structure is solved (with a model file the model is placed; autobuild's phase check is passed); a skip of Voyager picard is no phases for autobuild |
-| `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
+| `tst_command_builder.py` | 38 | Unified command generation, MR-SAD partpdb_file; a recovery's flags give xtriage and autosol the anomalous label, refine the stored one |
 | `tst_builder_context.py` | 5 | What the graph gives the command builder: the facts of a run that reach it in build, for a prerequisite program and in fallback, and the fields that stay at their default (`rfree_resolution`, `model_hetatm_residues`, `input_mtz_has_rfree`, `mtz_inspection`; also `recovery_strategies` in fallback and for a prerequisite) |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_twin_law_automatic.py` | 14 | The twin law the agent adds to phenix.refine by itself: one decision (`twin_assessment`: fraction above `twinning_threshold` of `workflows.yaml`, no "no twinning suspected"), the same for the current analysis and the history; a failed xtriage decides nothing; the latest assessment replaces an earlier one; a law that is asked for is kept. Commands from the real plan and build path; the analysis of the log of a failed last run (named by the client's `log_program` or the parser's label) decides nothing, through `perceive` too; the two names are compared as names of programs the agent knows (`known_program`: "xtriage" is `phenix.xtriage`; "unknown" is none) |
@@ -3616,7 +3616,7 @@ This applies to every kind of change:
 | `workflows.yaml` — reorder steps, change conditions | **Yes** | Server-side workflow; client never reads it |
 | `command_builder.py` — change file selection, dedup logic | **Yes** | Runs on server only; client receives the final command string |
 | `graph_nodes.py` — change planning, validation, guards | **Yes** | Runs on server only |
-| `recoverable_errors.yaml` — add/change error recovery | **Yes** | Server-side knowledge |
+| `recoverable_errors.yaml` — add/change error recovery | **Yes** | The server reads `data_label_parameters`, and `detection_patterns` to recognise R-free failures in the history; errors are detected and resolved (`ErrorAnalyzer`) by the client from its own copy, so a new or changed recovery reaches a user with the client's next update |
 | `prompts_hybrid.py` — change LLM prompts | **Yes** | Server-side only |
 | `session_info` — add a new field server reads | **Safe IF** default provided | Old clients won't send it; server must `.get(field, default)` |
 | `session_info` — remove a field server reads | **UNSAFE** | Old clients still send it; server ignoring it changes behavior |

@@ -246,7 +246,10 @@ errors:
 
 label_patterns:
   # Patterns indicating anomalous (Bijvoet pairs) data
-  # If any pattern matches, the label is considered anomalous
+  # If any pattern matches, the label is considered anomalous.
+  # (The names decide only for a choice that is not found in its file:
+  # where the file can be read, an array is anomalous or merged as
+  # iotbx reads it, ErrorAnalyzer._arrays_from_files.)
   anomalous_indicators:
     - '\(\+\)'       # I(+), F(+), SIGI(+)
     - '\(-\)'        # I(-), F(-), SIGI(-)
@@ -259,7 +262,10 @@ label_patterns:
     - 'FAN'          # Anomalous structure factor
 
   # Patterns indicating merged (averaged) data
-  # If any pattern matches (and no anomalous pattern), label is merged
+  # If any pattern matches (and no anomalous pattern: iotbx can write
+  # ",merged" after the labels of Bijvoet pairs), label is merged.
+  # Among several merged arrays of a file, one with such a name is
+  # taken first.
   merged_indicators:
     - 'IMEAN'        # Mean intensity
     - 'FMEAN'        # Mean amplitude
@@ -312,19 +318,50 @@ program_data_preferences:
     - phenix.morph_model  # Model morphing
     - phenix.den_refine   # DEN refinement
     
+  # Programs that get the anomalous array whenever the file has one,
+  # whatever the request says: they measure the anomalous signal, and
+  # the workflow offers experimental phasing from what they report.
+  # The programs of the `anomalous` list that have an entry in
+  # data_label_parameters (phenix.autosol) get that array too; the
+  # other programs that read the file get the array that the request
+  # asks for.  (Only when all the choices are in one file and at
+  # least one of them is anomalous.  Of several anomalous arrays the
+  # first is taken, because it is not known which one is meant.)
+  anomalous_when_present:
+    - phenix.xtriage      # Data quality analysis
+
+  # (Exceptions, where the file can be read: an anomalous array that
+  # phenix.xtriage's own check of its input does not accept, and, for
+  # the programs of this list, anomalous_max_d_min_ratio below.)
+
   # Programs that can use either (merged preferred for efficiency)
   either:
-    - phenix.xtriage      # Data quality analysis
     - phenix.maps         # Map calculation
     - phenix.get_cc_mtz_pdb  # Correlation calculation
     - phenix.model_vs_data   # Model quality assessment
     - phenix.fobs_minus_fobs_map  # Difference maps
 
 
+# The programs of anomalous_when_present get the anomalous array,
+# against the request, only if phenix.xtriage accepts it (its own
+# check of the input: not too incomplete, enough acentric reflections;
+# the programs of the anomalous list likewise) and
+# only if its resolution limit (d_min) and that of the array the other
+# programs get differ by at most this factor, either way.  The
+# session takes the resolution of the data from what phenix.xtriage
+# reports, so an anomalous array of another resolution (a second data
+# set in the same file) would set the resolution for the merged data
+# too.  The programs of the anomalous list are not affected.
+anomalous_max_d_min_ratio: 1.05
+
+
 # =============================================================================
 # CONTEXT KEYWORDS
 # =============================================================================
-# Keywords in project_advice that indicate workflow type
+# Keywords that indicate workflow type, looked for in the user's own
+# words (raw_advice; else project_advice) as whole words, outside the
+# names of files.  (Only anomalous_workflow is read; merged_workflow
+# is not used.)
 
 context_keywords:
   # Keywords that indicate anomalous data is needed
@@ -334,10 +371,19 @@ context_keywords:
     - "mrsad"
     - "mr-sad"
     - "anomalous"
+    - "anomalously"
     - "phasing"
     - "heavy atom"
+    - "heavy atoms"
+    - "heavy-atom"
+    - "heavy-atoms"
     - "selenium"
     - "se-met"
+    - "se-methionine"
+    - "siras"
+    - "miras"
+    - "ssad"
+    - "sesad"
     - "sulfur sad"
     - "native sad"
     - "experimental phasing"

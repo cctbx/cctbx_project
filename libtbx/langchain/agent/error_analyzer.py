@@ -49,6 +49,11 @@ assert Optional is not None
 assert Any is not None
 assert Tuple is not None
 
+try:
+    from libtbx.langchain.agent.raw_advice_scanner import without_file_names
+except ImportError:
+    from agent.raw_advice_scanner import without_file_names
+
 # YAML loading - use same pattern as other knowledge files
 try:
     import yaml
@@ -68,12 +73,18 @@ class ErrorRecovery:
     Attributes:
         error_type: Type of error (e.g., "ambiguous_data_labels")
         affected_file: Path to the file causing the error
-        flags: Dict of parameter flags to add to command
+        flags: Dict of parameter flags to add to command.  For a file
+            with merged and anomalous arrays it can also hold the label
+            parameters of other programs (_resolve_ambiguous_labels).
         reason: Human-readable explanation of the recovery
         retry_program: Program to force-retry
-        selected_choice: The option that was selected
+        selected_choice: The option that was selected for the retry
         all_choices: All available options
-        selected_label: The main label extracted (e.g., "FTOXD3")
+        selected_label: The main label extracted (e.g., "FTOXD3"), which
+            is stored for the other programs that read the file.  It
+            can name another array than selected_choice when a
+            program of anomalous_when_present is retried
+            (_resolve_ambiguous_labels).
         selected_label_pair: The full label pair (e.g., "FTOXD3,SIGFTOXD3")
         strip_flags: List of flag-name prefixes to REMOVE from the
             retry command (v119.H17).  Used by ``strip_parameter``-
@@ -100,6 +111,11 @@ class ErrorRecovery:
 # =============================================================================
 # ERROR ANALYZER
 # =============================================================================
+
+# The workflow preferences (directives taken from the user's advice)
+# that say experimental phasing is wanted, and so anomalous data.
+PHASING_PREFERENCES = ("use_experimental_phasing", "use_mr_sad")
+
 
 class ErrorAnalyzer:
     """
@@ -171,7 +187,11 @@ class ErrorAnalyzer:
             log_text: Full log/error text from the failed program
             program: Program name that failed (e.g., "phenix.autosol")
             context: Dict containing:
-                - project_advice: User's project description
+                - project_advice: User's project description (the
+                  client gives the language model's rewrite of it;
+                  the user's own words, session.data["raw_advice"],
+                  are read in its place when the session has them,
+                  and the session's directives: _with_users_request)
                 - history: List of previous cycle records
                 - experiment_type: "xray", "cryoem", "sad", etc.
             session: Session object for tracking retries
@@ -187,6 +207,7 @@ class ErrorAnalyzer:
         """
         if not log_text:
             return None
+        context = self._with_users_request(context, session)
 
         # 1. Detect error type
         error_type = self._detect_error_type(log_text)
@@ -283,6 +304,55 @@ class ErrorAnalyzer:
                 )
 
         return None
+
+    def _with_users_request(self, context, session):
+        """
+        Return the context with the user's own request, as the session
+        has it, for the decision whether anomalous data are wanted.
+
+        The client gives project_advice as the language model's rewrite
+        of the advice.  The rewrite follows a form ("Heavy atom type:
+        Not applicable", "Number of expected sites: ...") and adds its
+        own wording ("any other phasing step"), so the keywords that
+        mean "anomalous data are wanted" are found in it for a plain
+        refinement.  Two things of the session are used:
+
+        - raw_advice, what the user wrote (with a README, if one was
+          read): it takes the place of project_advice;
+        - the directives taken from the advice: a workflow preference
+          of PHASING_PREFERENCES sets experimental_phasing_requested.
+          (An atom type among the directives is no such sign: the
+          rule-based extractor sets one for any mention of zinc, iron
+          or sulfur.)
+
+        Parameters
+        ----------
+        context : dict or None
+            The caller's context; it is not changed.
+        session : object or None
+            The session; its ``data`` may hold ``raw_advice`` and
+            ``directives``.
+
+        Returns
+        -------
+        dict or None
+            A copy of the context with what was found; the context
+            itself if the session has neither.
+        """
+        data = getattr(session, "data", None)
+        if not isinstance(data, dict):
+            return context
+        found = {}
+        raw = data.get("raw_advice")
+        if isinstance(raw, str) and raw.strip():
+            found["project_advice"] = raw
+        directives = data.get("directives")
+        preferences = (directives.get("workflow_preferences")
+                       if isinstance(directives, dict) else None)
+        if isinstance(preferences, dict) and any(
+                preferences.get(key) for key in PHASING_PREFERENCES):
+            found["experimental_phasing_requested"] = True
+        return dict(context or {}, **found) if found else context
 
     # =========================================================================
     # DETECTION
@@ -788,6 +858,65 @@ class ErrorAnalyzer:
                 return file_path
         return error_info.get("affected_file", "unknown")
 
+    def _arrays_from_files(self, error_info: Dict[str, Any],
+                           choices: List[str]) -> Dict[str, tuple]:
+        """
+        What iotbx reads of each choice in its file.
+
+        Parameters
+        ----------
+        error_info : dict
+            What was extracted from the message (the file of each
+            choice).
+        choices : list of str
+            The label strings of the choices, as the message has them.
+
+        Returns
+        -------
+        dict
+            {choice: (anomalous flag, whether phenix.xtriage accepts
+            the array, resolution limit)}
+            for the choices
+            that their file holds as an array of observations
+            (mtz_inspector.observation_arrays).  A choice is missing
+            if its file cannot be read here (a file of another
+            machine, no cctbx) or does not hold it: the names of its
+            labels then decide.  Labels listed for several files:
+            missing unless each file holds them with the same flag;
+            accepted if accepted in each; the lowest resolution.
+        """
+        try:
+            from libtbx.langchain.agent.mtz_inspector import \
+                observation_arrays
+        except ImportError:
+            try:
+                from agent.mtz_inspector import observation_arrays
+            except ImportError:
+                return {}
+        arrays_of = {}
+        found = {}
+        for choice in set(choices):
+            # (the same labels can be listed for several files: what
+            # is true of the array in each of them)
+            paths = [file_path for file_path, labels in
+                     error_info.get("choice_details", [])
+                     if labels == choice] or [
+                         self._file_of_choice(error_info, choice)]
+            in_files = []
+            for path in paths:
+                if path not in arrays_of:
+                    arrays_of[path] = dict(
+                        (found_array[0], found_array[1:])
+                        for found_array in observation_arrays(path))
+                in_files.append(arrays_of[path].get(choice))
+            if None in in_files or len(
+                    set(in_file[0] for in_file in in_files)) > 1:
+                continue
+            found[choice] = (
+                in_files[0][0], all(in_file[1] for in_file in in_files),
+                max(in_file[2] for in_file in in_files))
+        return found
+
     @staticmethod
     def _step_error_text(full_log: str) -> str:
         """The step's own error text of a step log of the client
@@ -866,9 +995,20 @@ class ErrorAnalyzer:
 
         Selection logic:
         1. Determine if program/context needs anomalous data
-        2. Classify each choice as anomalous or merged
+        2. Classify each choice as anomalous or merged: as iotbx
+           reads the file, or by the names of its labels if it is
+           not found there
         3. Select the appropriate choice
-        4. Build the recovery with correct parameter
+        4. If one file has all the choices and one of them is an
+           array of anomalous observations (the first of several),
+           the flags give that array to the programs that measure the
+           anomalous signal or need anomalous data, whatever was
+           selected; one of them that failed is retried with it.
+           Not an array that phenix.xtriage does not accept or, for
+           the program that measures the signal, one of lower
+           resolution than the selected array
+           (anomalous_max_d_min_ratio in recoverable_errors.yaml)
+        5. Build the recovery with correct parameter
         """
         choices = error_info.get("choices", [])
         keyword = error_info.get("keyword")
@@ -878,42 +1018,125 @@ class ErrorAnalyzer:
         # Determine if we need anomalous data
         needs_anomalous = self._needs_anomalous_data(program, context)
 
-        # Classify choices
-        anomalous_choices = [c for c in choices if self._is_anomalous_label(c)]
-        merged_choices = [c for c in choices if self._is_merged_label(c)]
+        # Classify choices: as iotbx reads the file; a choice that
+        # is not found that way, by the names of its labels.  (An
+        # array with an anomalous name is no merged one: iotbx can
+        # write ",merged" after the labels of Bijvoet pairs.)
+        arrays = self._arrays_from_files(error_info, choices)
+        anomalous_choices = [
+            c for c in choices
+            if (arrays[c][0] if c in arrays
+                else self._is_anomalous_label(c))]
+        # (a known name of merged data, IMEAN or FP, is taken before
+        # another array that is not anomalous, such as the data of a
+        # derivative: see other_choices below)
+        merged_choices = [c for c in choices if c not in anomalous_choices
+                          and self._is_merged_label(c)]
+
+        # (an anomalous array that phenix.xtriage does not accept, too
+        # incomplete or with too few acentric reflections, is taken
+        # only if there is no other; and one that was not read from
+        # its file only if none was read)
+        accepted = [c for c in anomalous_choices
+                    if c in arrays and arrays[c][1]]
+        known = [c for c in anomalous_choices if c in arrays]
+        if not known:
+            accepted = list(anomalous_choices)
 
         # Select appropriate choice with clear reasoning
         if needs_anomalous:
             if anomalous_choices:
-                selected = anomalous_choices[0]
+                selected = (accepted or known or anomalous_choices)[0]
                 reason = f"Selected anomalous data for {program} (phasing workflow)"
             else:
                 # No anomalous available - warn but proceed
                 selected = choices[0]
                 reason = f"WARNING: No anomalous data found for {program}, using first available"
         else:
+            other_choices = [c for c in choices
+                             if c not in anomalous_choices]
             if merged_choices:
                 selected = merged_choices[0]
                 reason = f"Selected merged data for {program}"
-            elif anomalous_choices:
-                # Only anomalous available - that's okay for most programs
-                selected = anomalous_choices[0]
-                reason = f"Using anomalous data (only option) for {program}"
-            else:
-                selected = choices[0]
+            elif other_choices:
+                # no known name of a merged array (FOBS, IOBS): an
+                # array that is not anomalous is the merged one
+                selected = other_choices[0]
                 reason = f"Using first available data array for {program}"
+            else:
+                # Only anomalous available - that's okay for most programs
+                selected = (accepted or known or anomalous_choices)[0]
+                reason = f"Using anomalous data (only option) for {program}"
 
         # Extract the main label for the flag value
         # E.g., "I_CuKa(+),SIGI_CuKa(+),I_CuKa(-)" -> "I_CuKa(+)"
         label_value = self._extract_main_label(selected)
 
+        # A program that measures the anomalous signal (the workflow
+        # offers experimental phasing from what it reports) and the
+        # programs that need anomalous data (the phasing that may
+        # follow) get the anomalous array of the file, whatever the
+        # request says and whichever program failed.  The flags carry
+        # that array under the label parameter of each of them, and
+        # the command builder gives a program the flag that names its
+        # own parameter.  The stored label, which the other programs
+        # that read the file get, stays the choice above.  (The
+        # parameters' names are taken from data_label_parameters: the
+        # client cuts a long message before the name.  With the
+        # choices in several files the choice is also one of the
+        # file: the request decides.  With several anomalous arrays
+        # it is not known which one is meant: the first is taken, so
+        # that the phasing programs do not get merged data.  The
+        # first label of an array selects that array alone: iotbx
+        # prefers the array that has the whole label.)
+        retry_choice = selected
+        flags = {keyword: label_value}
+        files = set(file_path for file_path, _ in
+                    error_info.get("choice_details", []))
+        # Not an array that phenix.xtriage does not accept: it stops
+        # on it, and with the merged array it runs.  And a program of
+        # anomalous_when_present gets the anomalous array only if it
+        # goes to about the resolution of the selected one (not
+        # lower, not higher): the
+        # session takes the resolution of the data from what
+        # phenix.xtriage reports.
+        ratio = self._config.get("anomalous_max_d_min_ratio")
+        same_limit = [
+            c for c in accepted
+            if not ratio or c not in arrays or selected not in arrays
+            or (arrays[c][2] <= ratio * arrays[selected][2]
+                and arrays[selected][2] <= ratio * arrays[c][2])]
+        if len(files) == 1 and selected not in anomalous_choices:
+            parameters = self._config.get("data_label_parameters") or {}
+            for name, entry in parameters.items():
+                if self._program_in(name, "anomalous_when_present"):
+                    if same_limit:
+                        flags[entry["parameter"]] = self._extract_main_label(
+                            same_limit[0])
+                elif self._program_in(name, "anomalous") and accepted:
+                    # (the array whose signal is measured, if one
+                    # is; else the first that is accepted)
+                    flags[entry["parameter"]] = self._extract_main_label(
+                        (same_limit or accepted)[0])
+            if (same_limit
+                    and self._program_in(program, "anomalous_when_present")):
+                retry_choice = same_limit[0]
+                flags[keyword] = self._extract_main_label(retry_choice)
+                reason = (f"Selected anomalous data for {program} (it "
+                          f"measures the anomalous signal); the other "
+                          f"programs get {label_value}")
+            elif len(flags) > 1:
+                # (the client's notice lists every flag)
+                reason += ("; the other flags are for the programs "
+                           "that measure or need the anomalous signal")
+
         return ErrorRecovery(
             error_type="ambiguous_data_labels",
             affected_file=self._file_of_choice(error_info, selected),
-            flags={keyword: label_value},
+            flags=flags,
             reason=reason,
             retry_program=program,
-            selected_choice=selected,
+            selected_choice=retry_choice,
             all_choices=choices,
             selected_label=label_value,
             selected_label_pair=selected
@@ -1009,43 +1232,58 @@ class ErrorAnalyzer:
 
         Checks in order:
         1. Program type (autosol, hyss, etc. need anomalous)
-        2. Project advice keywords (SAD, MAD, anomalous)
+        2. Project advice keywords (SAD, MAD, anomalous), and the
+           directives taken from the advice
         3. Experiment type
         4. History (previous phasing programs)
         """
-        # Normalize program name
-        prog_normalized = program.lower().replace("phenix.", "")
-
         # 1. Check program preference from config
-        anomalous_programs = self._program_prefs.get("anomalous", [])
-        for ap in anomalous_programs:
-            ap_normalized = ap.lower().replace("phenix.", "")
-            if prog_normalized == ap_normalized:
-                return True
+        if self._program_in(program, "anomalous"):
+            return True
 
-        # 2. Check project advice for keywords
-        advice = (context.get("project_advice") or "").lower()
+        # 2. Check project advice for keywords: whole words, and not
+        # in the name of a file ("made" has "mad"; a file can be
+        # called sad.mtz or peak.sad).  Blanks and line breaks count
+        # as one blank.
+        advice = " ".join(without_file_names(
+            context.get("project_advice") or "").lower().split())
         anomalous_keywords = self._context_keywords.get("anomalous_workflow", [])
         for kw in anomalous_keywords:
-            if kw.lower() in advice:
+            if re.search(r"(?<![a-z0-9.])%s(?![a-z0-9])"
+                         % re.escape(kw.strip().lower()), advice):
                 return True
+
+        # 2b. The directives taken from the advice ask for experimental
+        # phasing (_with_users_request)
+        if context.get("experimental_phasing_requested"):
+            return True
 
         # 3. Check experiment type
         exp_type = (context.get("experiment_type") or "").lower()
         if exp_type in ["sad", "mad", "mrsad"]:
             return True
 
-        # 4. Check history for phasing programs
-        history = context.get("history", [])
-        phasing_indicators = ["autosol", "hyss", "phaser_ep", "solve"]
-        for entry in history:
+        # 4. Check history for phasing programs: the programs that
+        # need anomalous data (program_data_preferences.anomalous),
+        # by the name of the program that was run, not by a word in
+        # its command ("ordered_solvent" has "solve")
+        for entry in context.get("history", []):
             if isinstance(entry, dict):
-                prog = (entry.get("program", "") + " " + entry.get("command", "")).lower()
-                for indicator in phasing_indicators:
-                    if indicator in prog:
-                        return True
+                words = (entry.get("program") or entry.get("command")
+                         or "").split()
+                if words and self._program_in(words[0], "anomalous"):
+                    return True
 
         return False
+
+    def _program_in(self, program: str, preference: str) -> bool:
+        """
+        Say whether a program is in a list of program_data_preferences
+        (recoverable_errors.yaml), with or without "phenix." in front.
+        """
+        name = program.lower().replace("phenix.", "")
+        return any(name == listed.lower().replace("phenix.", "")
+                   for listed in self._program_prefs.get(preference) or [])
 
     def _is_anomalous_label(self, label: str) -> bool:
         """

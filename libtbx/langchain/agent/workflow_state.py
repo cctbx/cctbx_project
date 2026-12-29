@@ -1955,32 +1955,16 @@ def _read_mtz_array_labels(filepath):
 
     Returns list of (label_string, is_anomalous) tuples,
     or empty list if iotbx unavailable or file unreadable.
+    The file is read by mtz_inspector.observation_arrays.
     """
     try:
         try:
-            from iotbx.reflection_file_reader import (
-                any_reflection_file)
+            from libtbx.langchain.agent.mtz_inspector import (
+                observation_arrays)
         except ImportError:
-            from iotbx import reflection_file_reader
-            any_reflection_file = (
-                reflection_file_reader
-                .any_reflection_file)
-
-        reader = any_reflection_file(filepath)
-        if reader is None:
-            return []
-        arrays = reader.as_miller_arrays()
-        obs_arrays = []
-        for ma in arrays:
-            if ma.is_xray_intensity_array():
-                label = ma.info().label_string()
-                is_anom = ma.anomalous_flag()
-                obs_arrays.append((label, is_anom))
-            elif ma.is_xray_amplitude_array():
-                label = ma.info().label_string()
-                is_anom = ma.anomalous_flag()
-                obs_arrays.append((label, is_anom))
-        return obs_arrays
+            from agent.mtz_inspector import observation_arrays
+        return [(found[0], found[1])
+                for found in observation_arrays(filepath)]
     except Exception:
         return []
 

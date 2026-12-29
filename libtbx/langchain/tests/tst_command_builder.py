@@ -1709,6 +1709,87 @@ def test_retry_after_ambiguous_labels_in_two_files():
     print("  PASSED")
 
 
+def test_xtriage_choice_is_not_passed_on_to_refine():
+    """
+    phenix.xtriage is retried with the anomalous array of the file,
+    and phenix.autosol gets it too; a later phenix.refine gets the
+    array that the request asks for.  The same with an error message
+    that the client has cut before the name of the parameter.
+    """
+    print("test_xtriage_choice_is_not_passed_on_to_refine:", end=" ")
+    from agent.error_analyzer import ErrorAnalyzer
+    data = os.path.join(os.sep, "project", "data.mtz")
+    model = os.path.join(os.sep, "project", "model.pdb")
+    log = "\n".join([
+        "Sorry: Multiple equally suitable arrays of observed xray data found.",
+        "", "Possible choices:",
+        "  %s:IMEAN,SIGIMEAN" % data,
+        "  %s:I(+),SIGI(+),I(-),SIGI(-)" % data,
+        "", "Please use scaling.input.xray_data.obs_labels",
+        "to specify an unambiguous substring of the target label.", ""])
+    cut = log[:log.index("Please use")]
+    seq = os.path.join(os.sep, "project", "seq.fa")
+    for advice, refine_label, text in (
+            ("Solve it by SAD.", "I(+)", log),
+            ("", "IMEAN", log),
+            ("Solve the structure.", "IMEAN", cut),
+            ("Refine the model.", "IMEAN", cut),
+            ("Refine the model.", "IMEAN", log)):
+        recovery = ErrorAnalyzer().analyze(
+            text, "phenix.xtriage", {"project_advice": advice}, None)
+        # as the session stores it (session.set_recovery_strategy)
+        stored = {recovery.affected_file: {
+            'flags': recovery.flags, 'program_scope': [],
+            'reason': recovery.reason,
+            'selected_label': recovery.selected_label,
+            'selected_label_pair': recovery.selected_label_pair}}
+        ctx = CommandContext(
+            experiment_type="xray", files_local=False,
+            categorized_files={"data_mtz": [data], "model": [model],
+                               "sequence": [seq]},
+            recovery_strategies=stored)
+        command = CommandBuilder().build("phenix.xtriage", [data], ctx)
+        assert ('scaling.input.xray_data.obs_labels=I(+)' in command or
+                'scaling.input.xray_data.obs_labels="I(+)"' in command), (
+                    advice, command)
+        command = CommandBuilder().build("phenix.autosol", [data, seq], ctx)
+        assert ('autosol.input.xray_data.obs_labels=I(+)' in command or
+                'autosol.input.xray_data.obs_labels="I(+)"' in command), (
+                    advice, command)
+        command = CommandBuilder().build(
+            "phenix.refine", [model, data], ctx)
+        assert ('labels.name=%s' % refine_label in command or
+                'labels.name="%s"' % refine_label in command), command
+    # phenix.refine stops first: it is retried with the array the
+    # request asks for; xtriage and autosol still get the anomalous one
+    refine_log = log.replace("scaling.input.xray_data.obs_labels",
+                             "miller_array.labels.name")
+    recovery = ErrorAnalyzer().analyze(
+        refine_log, "phenix.refine", {"project_advice": ""}, None)
+    ctx.recovery_strategies = {recovery.affected_file: {
+        'flags': recovery.flags, 'program_scope': [],
+        'reason': recovery.reason,
+        'selected_label': recovery.selected_label,
+        'selected_label_pair': recovery.selected_label_pair}}
+    for program, files, expected in (
+            ("phenix.refine", [model, data], "labels.name=IMEAN"),
+            ("phenix.xtriage", [data],
+             "scaling.input.xray_data.obs_labels=I(+)"),
+            ("phenix.autosol", [data, seq],
+             "autosol.input.xray_data.obs_labels=I(+)")):
+        command = CommandBuilder().build(program, files, ctx)
+        assert expected in command.replace('"', ''), (program, command)
+    stored = ctx.recovery_strategies
+    # a stored recovery whose flags name no parameter of the program,
+    # or that has none: the stored label, as before
+    for flags in ({"other.parameter": "X"}, None, {}):
+        stored[recovery.affected_file]['flags'] = flags
+        command = CommandBuilder().build("phenix.xtriage", [data], ctx)
+        assert ('obs_labels=IMEAN' in command or
+                'obs_labels="IMEAN"' in command), (flags, command)
+    print("  PASSED")
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     from tests.tst_utils import run_tests_with_fail_fast

@@ -343,6 +343,8 @@ MTZ content inspection and per-program obs_labels selection:
   returns a dict describing each column group (anomalous intensities, merged
   intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
   file is unchanged; never raises (returns None when the file cannot be read).
+- `observation_arrays(path)` — label string, anomalous flag, whether xtriage
+  accepts it and resolution limit of each array of intensities or amplitudes; empty when the file cannot be read.
 - `rfree_flags_found(path, test_flag_value=None)` — whether the routine
   phenix.refine selects its flags with finds flags in the file with that
   test flag value; used when the locked R-free file replaces the data file.
@@ -7365,6 +7367,108 @@ return dict to the top-level graph output.
   merged intensities and anomalous pairs). The agent picks the right array based on
   whether the program needs anomalous or merged data.  Resolution kind:
   `select_value`.
+  - *How the request is read.*  Whether it asks for anomalous data (for
+    the choice among data arrays and among arrays of experimental
+    phases, standard or anomalous Hendrickson-Lattman coefficients) is
+    read from the session when it has them: the user's own words
+    (`raw_advice`, with the README if one was read, searched for the
+    keywords) and the directives taken
+    from the advice (`use_experimental_phasing`, `use_mr_sad`).  When
+    `raw_advice` is there, the language model's rewrite of the advice is
+    not searched: its form has headings such as "Heavy atom type".  The
+    keywords (`context_keywords.anomalous_workflow`) are matched as
+    whole words, and not in the names of files.  A SAD or MAD
+    experiment type, or a phasing program in the history, asks for
+    anomalous data as before.
+  - *Which array is anomalous.*  The analyser runs in the client.  A
+    choice that its file holds is anomalous or merged as iotbx reads
+    the file (`ErrorAnalyzer._arrays_from_files`, with the reader
+    `mtz_inspector.observation_arrays`), whatever its names:
+    amplitudes with anomalous differences
+    (`F,SIGF,DANOF,SIGDANOF,ISYMF`) and pairs named `Iplus`/`Iminus`
+    are anomalous, `F_NADplus` or `FANCD2` are merged
+    (`test_arrays_are_classified_from_the_file`).  A choice that is not
+    found that way (a file that cannot be read here, a label cut by
+    the client) is classified by the names of its labels
+    (`label_patterns`); an anomalous name is never taken as merged
+    (iotbx can write `,merged` after the labels of Bijvoet pairs).
+    Among several merged arrays, one with a known name of merged data
+    (`IMEAN`, `FP`) is taken before another (the data of a derivative);
+    if none has a known name, the first array that is not anomalous;
+    if all are anomalous, the first one listed.
+  - *xtriage and the phasing programs.*  The programs of
+    `program_data_preferences.anomalous_when_present` (`phenix.xtriage`)
+    and those of the `anomalous` list that have an entry in
+    `data_label_parameters` (`phenix.autosol`) get the anomalous array
+    whenever one file has all the choices and at least one of them is an array
+    of anomalous observations (with several it is not known which is
+    meant, and the first is taken), whatever the request
+    says and whichever program stopped (a file
+    with native merged data and the pairs of a derivative is not told
+    from one data set: xtriage then measures the derivative, unless
+    the pairs stop at clearly lower resolution, see below): xtriage
+    measures the anomalous signal, and the workflow offers experimental
+    phasing from what it reports.  (So a plain request on such a file can
+    now lead to phasing: with no model, autosol is offered beside
+    predict_and_build; after molecular replacement the workflow runs
+    autosol, MR-SAD, before any refinement, unless the model is
+    already confirmed as placed.)  The recovery's flags carry that array
+    under the label parameter of each of these programs, and the command
+    builder gives a program the flag that names its own label parameter.
+    The stored label, which the other programs that have an entry in
+    `data_label_parameters` get, is the choice that the request asks
+    for (the anomalous array if a phasing program, `phenix.autosol`,
+    is the first to stop on the file, as before).  The client stores one
+    recovery for a file, at the first program that stops on the
+    ambiguity (often xtriage), so a refinement after a later phasing
+    run also gets the stored label of that file.
+  - *The label.*  The stored label and the flags hold the first column
+    name of the array.  It selects that array alone, also when it is
+    part of another array's names (`F` beside `F(+)`): iotbx prefers the
+    array that has the whole label
+    (`test_first_label_selects_one_array_in_iotbx`).
+  - *An anomalous array that xtriage does not accept, or of lower
+    resolution.*  Where the file can be read: xtriage and autosol get
+    the anomalous array against the request only if `phenix.xtriage`'s
+    own check of its input accepts it
+    (`check_for_pathological_input_data`: at least 10% complete, at
+    least 25 acentric reflections, more than one plane); otherwise
+    xtriage would stop where it ran before (unless autosol is itself
+    the program that stopped: its choice is then stored for the file).
+    A request for anomalous data takes the first anomalous array that
+    xtriage accepts, if there is one.  xtriage has a second condition:
+    the resolution limit of the anomalous array and that of the array
+    the other programs get differ by at most
+    `anomalous_max_d_min_ratio` (1.05), either way.  The session takes
+    the resolution of the data from what xtriage reports, so pairs to
+    3.2 A beside native data to 1.8 A (a second data set in the file)
+    would set 3.2 A for the programs that follow.  xtriage then gets
+    the merged array, as before, and autosol the pairs.  The check is
+    made on the array as it is in the file, before any resolution cut
+    given to xtriage.  Of several anomalous arrays the first that
+    passes is taken, and autosol gets the array that xtriage gets
+    (the signal measured is that of the data phased); the first
+    array that xtriage's check accepts only if none passes for
+    xtriage.  If any anomalous choice was read from its file, one that
+    was not found there is not taken.  Labels that the message lists
+    for several files are judged by all of those files (accepted in
+    each; the lowest resolution).
+  - *Not covered.*  For a file that cannot be read, pairs with names
+    such as `Iplus`/`Iminus` are not known as anomalous.  An anomalous
+    array that iotbx does not list among the choices (it lists the
+    arrays with the best score) is not looked for.  "Molecular
+    replacement phasing" counts as a request for anomalous data
+    (`phasing`), and so does a folder named on its own
+    (`/data/sad/run1`); the name of a file is left out with its folders.
+    A refusal with a keyword ("do not use the anomalous
+    data") counts as a request; array names in the user's words are not
+    read; an atom type among the directives is not read (the rule-based
+    extractor sets one for any mention of zinc, iron or sulfur).
+  - *Order of update.*  The choice is made in the client and the command
+    is built on the server.  With a client that has this rule and a
+    server that does not, xtriage and autosol get the stored label
+    (the merged array for a plain request), so the server is updated
+    first.
 - **`ambiguous_experimental_phases`**: MTZ file contains multiple phase arrays.
   The agent selects standard vs anomalous HL coefficients based on context.
   Resolution kind: `select_value`.
@@ -7587,6 +7691,9 @@ The agent supports these resolution kinds:
 - **`label_patterns`**: How to classify data labels as anomalous or merged
 - **`program_data_preferences`**: Which programs need anomalous vs merged data
 - **`context_keywords`**: Workflow hints from user advice (e.g., "SAD" → anomalous)
+- **`data_label_parameters`**: The label parameter of each program
+- **`anomalous_max_d_min_ratio`**: When an anomalous array of lower
+  resolution is not given to xtriage against the request
 
 ### Adding a New Recoverable Error
 
@@ -7615,7 +7722,9 @@ The agent supports these resolution kinds:
 After a program succeeds with a selected label (e.g., `obs_labels=I(+)`), the
 recovery strategy for that MTZ file is NOT cleared.  The ambiguity is a property
 of the MTZ file, not the program.  Downstream programs (phaser, refine) that use
-the same MTZ also need the label selection.
+the same MTZ also need the label selection.  They get the stored label,
+which can differ from the label that the failed program was retried with
+(`phenix.xtriage`, see `anomalous_when_present`).
 
 ### Key Files
 
