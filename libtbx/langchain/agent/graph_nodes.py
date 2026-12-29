@@ -4358,6 +4358,8 @@ def _build_with_new_builder(state):
             session_info, state.get("history", []),
             state.get("available_files", []),
             state.get("names_of_several_files")),
+        user_requested_new_rfree_flags=session_info.get(
+            "user_requested_new_rfree_flags"),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=_files_local,
@@ -5154,6 +5156,8 @@ def _fallback_with_new_builder(state):
             session_info, state.get("history", []),
             state.get("available_files", []),
             state.get("names_of_several_files")),
+        user_requested_new_rfree_flags=session_info.get(
+            "user_requested_new_rfree_flags"),
         directives=state.get("directives", {}),
         log=_fallback_log,
         files_local=state.get("files_local", True),

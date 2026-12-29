@@ -72,6 +72,7 @@ NOT_GIVEN_ON_PURPOSE = ("llm_files", "llm_strategy")
 LEFT_OUT_OF_PREREQUISITE = LEFT_OUT_IN_BUILD + (
   "recovery_strategies",
   "mtz_rfree_map",
+  "user_requested_new_rfree_flags",
 )
 
 # Fallback plans without the LLM's files and strategy
@@ -119,6 +120,7 @@ def _session_facts(**changes):
       DATA: {"flags": {}, "reason": "two arrays",
              "selected_label": "I(+)"}},
     "client_capabilities": ["tst_builder_context_capability"],
+    "user_requested_new_rfree_flags": False,
     "client_protocol_version": CURRENT_PROTOCOL_VERSION,
   }
   facts.update(changes)
@@ -264,6 +266,9 @@ def _given_in_build(state, at_build):
     "mtz_rfree_map": (None if session_info.get("rfree_mtz")
                       else session_info["mtz_rfree_map"]),
     "client_capabilities": session_info["client_capabilities"],
+    # the client's answer on new R-free flags, as sent
+    "user_requested_new_rfree_flags":
+      session_info["user_requested_new_rfree_flags"],
   }
 
 

@@ -226,6 +226,13 @@ def build_session_state(session_info, session_resolution=None):
         if session_info.get("mtz_rfree_map") is not None:
             session_state["mtz_rfree_map"] = session_info["mtz_rfree_map"]
 
+        # The user's own words ask for new R-free flags, or do not
+        # (both answers are carried; no answer is not)
+        if isinstance(session_info.get("user_requested_new_rfree_flags"),
+                      bool):
+            session_state["user_requested_new_rfree_flags"] = (
+                session_info["user_requested_new_rfree_flags"])
+
         # P4: session-blocked programs — programs that have failed too many
         # times this session.  Persisted client-side and re-injected each
         # cycle so the server can filter them from valid_programs.

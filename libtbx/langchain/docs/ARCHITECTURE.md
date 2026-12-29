@@ -7600,7 +7600,8 @@ only on positive evidence**, which is what prevents the overwrite; without that
 evidence we never omit generate on an unlocked refine, which is what keeps the MR
 workflow running even if the LLM forgets the flag.  Four cases generate in spite
 of a true entry while nothing is locked: a `generate_rfree_flags` setting of
-true in the directives (under phenix.refine, else under `default`); a
+true in the directives (under phenix.refine, else under `default`), unless
+the client sends `user_requested_new_rfree_flags` False (protocol 13, below); a
 session in which phenix.refine has stopped with `rfree_flags_missing`, or has
 failed in a way `recoverable_errors.yaml` does not know with one of the reader's
 messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
@@ -7643,7 +7644,8 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  An entry under a base name (the
+path) is kept while nothing is locked, unless the client sends
+`user_requested_new_rfree_flags` False (protocol 13, below).  An entry under a base name (the
 whole map of an older client; in a map keyed by paths,
 `mtz_inspector.rfree_map_is_by_path`, the older client's entry for the name)
 is not used when two files of the session have the name; perceive notes
@@ -7683,6 +7685,49 @@ that the guard performs no file reads) and
 the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`;
 and `tests/tst_rfree_first_refine.py` (the client's answer for a file, the map
 reaching the builder, the lock, failures, the user's request, older clients).
+
+**New flags only when the user's own words ask (protocol 13).**  The
+language model writes `generate_rfree_flags=True` into the directives also
+when the user said nothing of R-free flags (seen in live runs: "Refine it
+against the data in lyso2001_scala1.mtz. Then stop."), and the first
+refinement then replaced the flags of a data file that has them.
+
+- **The fact.** The client reads the user's own text (`raw_advice`,
+  without a README's part) with `command_builder.asks_for_new_rfree_flags`
+  and sends the answer as `session_info["user_requested_new_rfree_flags"]`
+  (False; nothing when there is no answer).  The server cannot
+  make it: it gets the rewritten advice.
+- **The reader** decides one thing only, with the pattern `topic` of
+  `knowledge/programs.yaml` (`phenix.refine`, `strategy_flags`,
+  `generate_rfree_flags`, `user_request`): a text that does not speak of
+  R-free flags or a test set at all asks for no new ones (the live case),
+  and the answer is "no".  A text that does speak of them gets no answer,
+  whatever it says: the directives then decide, as for a client that sends
+  nothing.  The reader never says yes, because what such a text wants
+  cannot be read reliably from its words.
+- **The decision** (`_apply_invariants`), for a data file known to have
+  flags while no file is locked: True, new flags are made, with or without
+  a directive; False, the file's flags are kept whatever the directives,
+  the plan or the strategy say, and the user is told when such a setting
+  was not used (`get_user_notes()`); the same for a setting that the
+  advice step adds after `build()` from the rewritten advice
+  (`without_removed_settings`); no answer (an older client), a
+  directive decides as before.  On a yes, a setting of the plan or the
+  directives that is off does not stand.
+- **Unchanged.** A file without flags, or of unknown state, gets flags; a
+  locked file keeps its own; no run is stopped.
+- **Not covered.** A request that only a README makes is not followed
+  when the user also gave advice that does not speak of the flags ("no"
+  is sent); with no advice of the user's, no answer is sent and the
+  directives decide.  A text that speaks of the flags gets the
+  directive's reading, which can be the unasked setting.  The builder
+  still follows a yes (True) if a client sends one; the present client
+  does not.
+- **Order of update.** The server first: a client that sends the fact to
+  an older server changes nothing.
+
+Tests: `tests/tst_rfree_first_refine.py` (the decision through BUILD,
+the fallback and the graph; the reader; the transport).
 
 ### Resolution kinds (v119.H17, extended v120)
 

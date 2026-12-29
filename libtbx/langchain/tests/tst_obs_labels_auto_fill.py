@@ -821,7 +821,8 @@ def test_command_context_mtz_inspection_at_end_of_fields():
     #     A new/undocumented field or a reordering trips this.  When adding
     #     a CommandContext field, append it here in lockstep.
     _expected_tail = ["input_mtz_has_rfree", "mtz_rfree_map",
-                      "client_capabilities"]
+                      "client_capabilities",
+                      "user_requested_new_rfree_flags"]
     assert field_names[_i + 1:] == _expected_tail, (
         "Unexpected CommandContext field(s) after mtz_inspection.\n"
         "  Expected tail: %r\n"
