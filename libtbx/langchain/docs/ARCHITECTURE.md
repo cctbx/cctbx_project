@@ -8384,8 +8384,11 @@ name ("skip xtriage", "no autobuild", "without phaser", "avoid",
 not run MR or autobuilding"), at every place where the text names it.
 A denied rejection is not one: a word that says "not" right before the
 rejecting word, with small words between them or none ("do not skip
-xtriage", "do not ever skip xtriage", "not without rebuilding"). It
-is no order either (`NO_ORDER`): the text says how the work is to be
+xtriage", "do not ever skip xtriage", "not without rebuilding"). The
+word "not" right after "if" does not deny: "if not skip autobuild" is
+"if that is not so, skip autobuild", and autobuild is rejected (only
+that word: "if cannot skip xtriage" is a denied rejection). A denied
+rejection is no order either (`NO_ORDER`): the text says how the work is to be
 done, so what it names is neither left out nor all there is to do,
 and the workflow runs as with nothing said of it ("Do not skip
 xtriage." gives no skip and no stop after xtriage). A

@@ -329,7 +329,8 @@ def map_file_names(text):
     For the reader of the kind of experiment: the name of a map may
     say cryo-EM ("cryoem_map.ccp4") where the text is read without
     the names of files (without_file_names).  The name of a model or
-    of a folder says nothing of it.  Never raises.
+    of a folder says nothing of it: a name with "/" or "\\" right
+    after it is a folder.  Never raises.
 
     Parameters
     ----------
@@ -349,6 +350,8 @@ def map_file_names(text):
             # (the extension that says what the file is: "mrc" of
             # "x.mrc.gz")
             kind = _stand_in(match).split('.')[1]
+            if text[match.end():match.end() + 1] in ('/', '\\'):
+                continue
             if kind.lower() in _MAP_EXTENSIONS:
                 names.append(re.split(r'[/\\]', match.group(0))[-1])
     except Exception:

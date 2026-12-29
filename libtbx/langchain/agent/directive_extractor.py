@@ -5085,9 +5085,11 @@ def extract_directives_simple(
     # cryo-EM are read in advice_with_maps, which has the names of
     # the map files after the text: the name of a map may tell what
     # the file is ("cryoem_map.ccp4", "half_map_1.ccp4"); the name
-    # of a model or of a folder does not.
+    # of a model or of a folder does not.  Each name stands by
+    # itself (" ; " between: no pattern of those words reads across
+    # it, so a name makes no phrase with the text or another name).
     advice_lower = without_file_names(user_advice).lower()
-    advice_with_maps = " ".join(
+    advice_with_maps = " ; ".join(
         [advice_lower] + map_file_names(user_advice)).lower()
 
     # Extract resolution: the first number that the text gives as a

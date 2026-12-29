@@ -269,8 +269,9 @@ def test_what_stands_beside_the_name_is_still_read():
 
 
 def test_a_name_still_tells_the_kind_of_experiment():
-    """The words that say cryo-EM are looked for in the text as it
-    is: a map named cryoem_map.ccp4 or half_map_cryo.ccp4 says
+    """The words that say cryo-EM are looked for in the names of
+    the map files too: a map named cryoem_map.ccp4 or
+    half_map_cryo.ccp4 says
     cryo-EM, and a refinement asked for with it is a real-space
     one, as it was before the names of files were taken out."""
     for text in (
@@ -298,6 +299,17 @@ def test_a_name_still_tells_the_kind_of_experiment():
         " with full.map") == [
             "half_map_1.mrc.gz", "cryoem_map.CCP4", "full.map"]
     assert raw_advice_scanner.map_file_names("refine the model") == []
+    # a folder is no map file, whatever its name ends in
+    assert raw_advice_scanner.map_file_names(
+        "Use cryoem.ccp4/ for output and maps.mrc\\x.pdb") == []
+    text = "Use cryoem.ccp4/ for output; refine model.pdb and stop."
+    assert _stop(text) == ("phenix.refine", None), (text, _stop(text))
+    # the name of a map is read by itself: it makes no phrase with
+    # the words of the text ("density modification" and "map1.ccp4"
+    # are not the modification of a map)
+    text = "Use map1.ccp4. Stop after density modification"
+    assert _stop(text) == ("phenix.autobuild_denmod", None), (
+        text, _stop(text))
     assert raw_advice_scanner.map_file_names(None) == []
     # a program's name in the name of a map does not say X-ray
     text = "Refine the model into phaser_map.mrc and stop"
