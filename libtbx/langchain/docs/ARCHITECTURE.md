@@ -7600,7 +7600,8 @@ only on positive evidence**, which is what prevents the overwrite; without that
 evidence we never omit generate on an unlocked refine, which is what keeps the MR
 workflow running even if the LLM forgets the flag.  Four cases generate in spite
 of a true entry while nothing is locked: a `generate_rfree_flags` setting of
-true in the directives (under phenix.refine, else under `default`); a
+true in the directives (under phenix.refine, else under `default`), unless
+the client sends `user_requested_new_rfree_flags` False (protocol 13, below); a
 session in which phenix.refine has stopped with `rfree_flags_missing`, or has
 failed in a way `recoverable_errors.yaml` does not know with one of the reader's
 messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
@@ -7643,7 +7644,8 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  An entry under a base name (the
+path) is kept while nothing is locked, unless the client sends
+`user_requested_new_rfree_flags` False (protocol 13, below).  An entry under a base name (the
 whole map of an older client; in a map keyed by paths,
 `mtz_inspector.rfree_map_is_by_path`, the older client's entry for the name)
 is not used when two files of the session have the name; perceive notes

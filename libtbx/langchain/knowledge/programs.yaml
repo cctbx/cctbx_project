@@ -1635,7 +1635,7 @@ phenix.refine:
       # new flags; one with them gets no answer, and the directives
       # decide.
       user_request:
-        topic: '(?<![a-z])r[-_ ]?free|(?<![a-z])free[-_ ]?r(?![a-z])|(?<![a-z])flags?(?![a-z])|cross[- ]?validation|(?<![a-z])(test|free|validation)[-_ ]?(sets?|reflections)(?![a-z])|free[-_ ]?r[-_ ]?flags?(?![a-z])'
+        topic: '(?<![a-z])r[-_ ]?free|(?<![a-z])free[-_ ]?r(?![a-z])|(?<![a-z])flags?(?![a-z])|cross[- ]?validation|(?<![a-z])(test|free|validation)[-_ ]?(sets?|reflections)(?![a-z])|free[-_ ]?r[-_ ]?flags?(?![a-z])|(?<![a-z])test[-_ ]?(subset|split|fraction)s?(?![a-z])|(?<![a-z])for (testing|validation)(?![a-z])|(?<![a-z])hold[-_ ]?out(?![a-z])|working[-/ ]test(?![a-z])'
     output_prefix:
       flag: "output.prefix={value}"
       type: string
