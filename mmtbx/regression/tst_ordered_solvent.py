@@ -380,6 +380,48 @@ def exercise_remove_weak():
   assert approx_equal(fmodel.xray_structure.scatterers().extract_occupancies(),
     model.get_xray_structure().scatterers().extract_occupancies())
 
+def exercise_maps_grid():
+  """
+  Maps for water update: grid step is a third of the resolution (0.6 A at
+  most), map value at water is by tricubic interpolation. At 1 A it is the
+  value on a much finer grid within 5%. On 0.6 A grid with linear
+  interpolation (as it was) it is lower by more than 10% for water between
+  grid points.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  model = get_model_h([hoh_line(1, oe1 + (oe1-cd).normalize()*2.8)],
+    cryst1 = cryst1)
+  uc = model.crystal_symmetry().unit_cell()
+  water = model.get_hierarchy().atoms()[model.size()-1]
+  def get_maps(fmodel, grid_step = None):
+    return ordered_solvent.maps(
+      fmodel               = fmodel,
+      model                = model,
+      mask_atoms_selection = None,
+      difference_map_type  = "mFobs-DFmodel",
+      model_map_type       = "Fmodel",
+      data_map_type        = "2mFobs-DFmodel",
+      grid_step            = grid_step)
+  assert approx_equal(ordered_solvent.map_grid_step(d_min = 0.9), 0.3)
+  assert approx_equal(ordered_solvent.map_grid_step(d_min = 3.0), 0.6)
+  fmodel = get_fmodel(model, model, d_min=1.0)
+  m = get_maps(fmodel)
+  assert approx_equal(m.grid_step, 1/3.)
+  value = m.score_atom(atom = water, min_cc = 0.7, min_value = 1.0).value_2
+  site_frac = uc.fractionalize(water.xyz)
+  reference = get_maps(fmodel, grid_step = 0.1).data_map.tricubic_interpolation(
+    site_frac)
+  assert reference > 3
+  assert abs(value/reference-1) < 0.05, value/reference
+  coarse = get_maps(fmodel, grid_step = 0.6).data_map.eight_point_interpolation(
+    site_frac)
+  assert coarse/reference < 0.9, coarse/reference
+  #
+  fmodel = get_fmodel(model, model, d_min=3.0)
+  assert approx_equal(get_maps(fmodel).grid_step, 0.6)
+
 def exercise_no_duplicate_water_h_restraints():
   """ Adding water must not add restraints again for existing water with H """
   P = peptide_h_str
@@ -413,6 +455,7 @@ def get_manager_stub(model, fmodel, params, use_neutron_distances=None):
   o.new_solvent_selection = None
   o._labelled_selection = None
   o._saved_occ, o._saved_u_iso = None, None
+  o._released_sites = set()
   o.water_state = ordered_solvent.water_state()
   o.model_size_init = model.size()
   o.is_neutron_scat_table = False
@@ -758,6 +801,7 @@ def run():
   exercise_filter_by_distance_h()
   exercise_filter_by_distance_matches_adding()
   exercise_remove_weak()
+  exercise_maps_grid()
   exercise_no_duplicate_water_h_restraints()
   exercise_build_h()
   exercise_ideal_water_h_sites()
