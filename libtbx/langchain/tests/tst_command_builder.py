@@ -1826,6 +1826,16 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     assert repeats_a_failed_command(failed, history)
     assert not repeats_a_failed_command(changed, history)
     assert not repeats_a_failed_command(None, history)
+    # a cycle that has no result yet is no failure; one whose outcome
+    # is in "status" is read like one with a "result"
+    unfinished = {"cycle_number": 4, "program": "phenix.refine",
+                  "command": failed}
+    assert failed_before(again, [unfinished]) is None
+    assert failed_before(again, [dict(unfinished, result="")]) is None
+    assert failed_before(
+        again, [dict(unfinished, status="FAILED: Sorry: x")]) is not None
+    assert failed_before(
+        again, [dict(unfinished, status="SUCCESS: ok")]) is None
     # a run that completed is no failed command: a later refinement
     # with the same settings and the next prefix is not a repeat here
     done = [dict(history[1], result="SUCCESS: R-free 0.25")]

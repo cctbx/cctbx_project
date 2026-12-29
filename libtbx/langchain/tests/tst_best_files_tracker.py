@@ -1615,7 +1615,7 @@ def test_markers_are_judged_below_the_working_folder():
         assert_true(tracker.evaluate_file(
             refined, cycle=2, metrics={"r_free": 0.25},
             stage="refined"), folder)
-        assert_equal(tracker.get_best_path("model"), refined, folder)
+        assert_equal(tracker.get_best("model").path, refined, folder)
         # ... and the working folder can be given after the tracker
         # was made (for example one made by from_dict)
         tracker = BestFilesTracker.from_dict(BestFilesTracker().to_dict())
