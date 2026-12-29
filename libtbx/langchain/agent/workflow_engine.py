@@ -140,8 +140,12 @@ def other_map_coeffs(files, available_files):
     """
     known = set()
     for paths in (files or {}).values():
-        if isinstance(paths, (list, tuple)):
-            known.update(paths)
+        if not isinstance(paths, (list, tuple)):
+            continue
+        # (an entry may hold notes instead of names: ignored_formats)
+        for path in paths:
+            if isinstance(path, str):
+                known.add(path)
     found = []
     for path in available_files or []:
         name = os.path.basename(str(path)).lower()

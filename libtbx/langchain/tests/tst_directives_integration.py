@@ -645,6 +645,15 @@ def test_a_skipped_autosol_where_the_data_cannot_be_read():
                     found = _server_session(
                         [data, seq, coeffs], skip, local=local)
                 assert_equal(found[:2], builds, (coeffs, skip, local))
+    # a file that the categories list as one they do not read (a .cv
+    # file: its entry holds notes, not names) does not end the session
+    for skip in ([], [autosol]):
+        for local in (False, True):
+            found = _server_session(
+                [data, seq, "/d/free.cv"], skip, local=local)
+            assert_equal(found[:2],
+                         ("xray_analyzed", ["phenix.predict_and_build"]),
+                         (skip, local))
     # another way on: the skip gives no phases, on the server either
     for files, skip, expected in (
             ([data, seq], [autosol],
