@@ -454,7 +454,9 @@ def exercise_maps_grid():
   assert approx_equal(ordered_solvent.map_grid_step(d_min = 3.0), 0.6)
   fmodel = get_fmodel(model, model, d_min=1.0)
   m = get_maps(fmodel)
-  assert approx_equal(m.grid_step, 1/3.)
+  # the resolution of the data set is 1 A within rounding
+  assert approx_equal(m.grid_step, fmodel.f_obs().d_min()/3)
+  assert abs(m.grid_step-1/3.) < 0.01, m.grid_step
   value = m.score_atom(atom = water, min_cc = 0.7, min_value = 1.0).value_2
   site_frac = uc.fractionalize(water.xyz)
   reference = get_maps(fmodel, grid_step = 0.1).data_map.tricubic_interpolation(
