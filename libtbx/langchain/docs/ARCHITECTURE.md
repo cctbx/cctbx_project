@@ -7306,31 +7306,24 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 5. **Retry**: On the next cycle, `force_retry` bypasses the LLM's program choice,
    the command builder applies recovery flags, and the command is re-executed
 
-**The choice before the first run.** For a data file with several equally
+**The choice before the run.** For a data file with several equally
 suitable arrays the first program, `phenix.xtriage`, used to stop, and
-steps 1 to 5 then chose the array.  For the plain case the client now
-makes that choice before the first cycle of a new session (`ai_agent.py`,
-`_choose_data_arrays_before_first_run`, under `auto_recovery`).
-`error_analyzer.choose_data_arrays_before_run` asks what `phenix.xtriage`
-would write for the file (`mtz_inspector.ambiguous_data_message`: iotbx's
-own selection, as `phenix.xtriage` calls it, so there is a text exactly
-where that program, run without labels, would stop), gives the text to
-`ErrorAnalyzer.analyze` (`choose_before_run`) and stores the recovery
-(step 4) under the file's full path, without a forced retry and without
-counting a recovery attempt.  The stored labels are the ones of the
-recovery after an `phenix.xtriage` stop, and they reach the server with
-every request as before.
-
-A stored recovery replaces a data label given for a program and makes the
-builder prefer its file.  The early choice is therefore made only where
-neither can matter: the user's files hold exactly one MTZ file, and the
-directives set no data label (a program setting whose name has `label` or
-`labin`).  In every other session (two data files, labels given, a resumed
-session, no cctbx, an older agent or client, any error) nothing is stored
-before the run and steps 1 to 5 apply as before.  One difference remains:
-a data label that only the language model puts in its plan for the first
-`phenix.xtriage` run is replaced by the stored one, as it is after any
-recovery.
+steps 1 to 5 then chose the array.  The client now asks the agent code
+about each command just before it runs it (`ai_agent.py`,
+`_label_command_before_run`, under `auto_recovery`).
+`error_analyzer.label_command_before_run` acts only on a command that is
+certain to stop: `phenix.xtriage`, exactly one reflection file, an MTZ
+file, no data label, no space group or unit cell in the command, no
+recovery stored for the file, and iotbx finds the tie
+(`mtz_inspector.ambiguous_data_message`: iotbx's own selection, as
+`phenix.xtriage` calls it).  It gives iotbx's text to
+`ErrorAnalyzer.analyze` (`choose_before_run`), stores the recovery
+(step 4) and counts it as after a stop, and adds the label of
+`phenix.xtriage` to the command.  The session is then as it is after the
+stop and its recovery, without the failed run and the forced retry.  Any
+other command is run as it is; if the choice cannot be made (no cctbx, an
+older agent or client, any error) the program stops as before and steps
+1 to 5 apply.
 
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.

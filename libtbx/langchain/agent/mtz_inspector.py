@@ -210,8 +210,6 @@ def ambiguous_data_message(mtz_path, parameter):
         from io import StringIO
     except ImportError:
         return None
-    if not mtz_path:
-        return None
     scope, _, name = str(parameter).rpartition(".")
     written = StringIO()
     try:
