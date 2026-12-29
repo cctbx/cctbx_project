@@ -122,9 +122,32 @@ def test_exit_dump():
   for logger in (log, result): logger._atexit()
   assert target.getvalue().count(LINE) == 1, ('exit dump', target.getvalue())
 
+def test_one_stream():
+  '''
+  With stdout and stderr the same object (as libtbx.easy_mp sets them for a
+  job), what is logged is still written to it, once.
+  '''
+  def one_stream():
+    sys.stderr = sys.stdout
+  result, messages = run(ramalyze, [], True, get_logger=one_stream)
+  assert result.count(LINE) == 1, ('one stream', result)
+  out, err = sys.stdout, sys.stderr
+  try:
+    sys.stdout = sys.stderr = both = StringIO()
+    kept = StringIO()
+    log = multi_out()
+    log.register('stdout', sys.stdout)
+    log.register('kept', kept)
+    print(LINE, file=_stderr_for_stdout(log))
+  finally:
+    sys.stdout, sys.stderr = out, err
+  assert both.getvalue().count(LINE) == 1, ('one stream', both.getvalue())
+  assert kept.getvalue().count(LINE) == 1, ('one stream', kept.getvalue())
+
 if __name__ == '__main__':
   test_clashscore2()
   test_ramalyze()
   test_cablam()
   test_exit_dump()
+  test_one_stream()
   print('OK')

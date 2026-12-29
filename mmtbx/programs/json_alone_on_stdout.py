@@ -33,7 +33,7 @@ def _stderr_for_stdout(logger):
   if not isinstance(logger, multi_out): return logger
   files = logger.file_objects
   if not any(f is sys.stdout for f in files): return logger
-  has_stderr = any(f is sys.stderr for f in files)
+  has_stderr = any(f is sys.stderr and f is not sys.stdout for f in files)
   result = multi_out()
   for label, f in zip(logger.labels, files):
     if f is sys.stdout:
