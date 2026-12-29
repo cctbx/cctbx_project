@@ -537,6 +537,7 @@ def test_new_rfree_flags_not_where_the_text_is_silent():
             " Reserve 1000 new reflections for validation.",
             " Leave out a new random five percent of the reflections.",
             " Choose a new random subset of reflections.",
+            " Repartition the working and Rf sets first.",
             " Pick a new random 5% of the reflections for validation.",
             " Make a new R<sub>free</sub> set.",
             " If the file has no R-free flags, generate them.",

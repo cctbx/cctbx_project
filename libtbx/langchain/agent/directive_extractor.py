@@ -4803,15 +4803,16 @@ def _stop_after_rejected_task(directives, intent_result):
 # words by which a text may speak of R-free flags or of a test set:
 # "free" (R-free, Rfree, R(free), free R, FreeR_flag, free set),
 # "flag", "test", "validation", "hold out" and "held-out", "withheld",
-# "set aside", "reserve", "leave out", "exclude", "subset", and a
-# percentage ("5% of the reflections").  The list is wide on purpose:
+# "set aside", "reserve", "leave out", "exclude", "subset",
+# "partition", "working set", "Rf", and a percentage ("5% of the
+# reflections").  The list is wide on purpose:
 # a word of it only keeps what the language model wrote.
 _RFREE_FLAGS_SETTING = "generate_rfree_flags"
 _SPEAKS_OF_RFREE_FLAGS = re.compile(
     r"free|flag|\btest|validation|withh[eo]ld|reserv|subset|exclud"
     r"|h[eo]ld[\s_-]*out|\bh[eo]ld\b[^.\n]{0,40}\bout\b"
     r"|\bset\b[^.\n]{0,40}\baside\b|\ble(?:ave|ft)\s+out\b"
-    r"|%|percent")
+    r"|%|percent|partition|\bwork(?:ing)?[\s_-]*sets?\b|\brf\b")
 # The setting written in the advice as true, with a PHIL path that a
 # later step (command_postprocessor.inject_user_params) puts on the
 # command unless the command already makes flags: one that starts with
