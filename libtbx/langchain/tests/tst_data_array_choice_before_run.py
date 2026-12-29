@@ -301,9 +301,14 @@ def _command(*arguments):
 
 def _label(command, session, context=None):
   """label_command_before_run with the words of the command as the
-  client gives them (its _safe_shlex_split, here for this system)."""
+  client gives them (its _safe_shlex_split: on Windows the backslashes
+  of a path are kept and the quotes around a word removed)."""
   try:
-    words = shlex.split(command)
+    if os.name == "nt":
+      words = [word.strip('"').strip("'")
+               for word in shlex.split(command, posix=False)]
+    else:
+      words = shlex.split(command)
   except ValueError:
     words = command.split()
   return error_analyzer.label_command_before_run(
@@ -347,6 +352,14 @@ def test_the_agents_xtriage_command_gets_the_label():
         kept["reason"] = "kept"
         assert_equal(label(command, session), (command, None))
         assert_equal(session.get_recovery_strategy(path)["reason"], "kept")
+      # another spelling of the path: stored as phenix.xtriage reads
+      # it, which is the path the stop names
+      folder, name = os.path.split(path)
+      session = _session(files)
+      new_command, recovery = label(
+        _command(os.path.join(folder, ".", name)), session)
+      assert_equal(recovery.affected_file, path)
+      assert_equal(list(session.data["recovery_strategies"]), [path])
       # the program itself: stops without the label, reads with it
       if _xtriage_stop(path) is not None:
         assert_equal(
@@ -361,7 +374,7 @@ def test_any_other_command_is_left_as_it_is():
   program, and for a phenix.xtriage command that is not of the form
   the agent builds: anything that may select the data (a label under
   any name PHIL accepts, alone or after a file setting in one
-  argument, a parameter file, a second reflection file, a file named
+  argument, even where a file has that whole name, a parameter file, a second reflection file, a file named
   by a parameter, a space group or unit cell), a path that is not
   absolute, a file that is no MTZ file, or one on which the program
   would not stop with the tie.  A path with a blank is left as well:
@@ -377,6 +390,12 @@ def test_any_other_command_is_left_as_it_is():
     os.mkdir(blank)
     shutil.copy(files.tie, blank)
     sequence = "scaling.input.asu_contents.sequence_file=%s" % files.sequence
+    # the tie under a name that is not an MTZ file's
+    as_scalepack = os.path.join(files.folder, "tie.sca")
+    shutil.copy(files.tie, as_scalepack)
+    # a file whose own name holds a second setting
+    with_semicolon = "%s;%s=IMEAN" % (files.sequence, PARAMETER)
+    shutil.copy(files.sequence, with_semicolon)
     def beside(name):
       path = os.path.join(files.folder, name)
       with open(path, "w", encoding="utf-8") as f:
@@ -399,7 +418,7 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.tie, beside("p.phil")),
       _command(file_name % files.tie),
       _command(file_name % files.tie, file_name % beside("other.ref")),
-      _command(os.path.relpath(files.tie)),
+      _command(os.path.basename(files.tie)),
       _command(files.tie, files.lower),
       _command(files.tie, beside("peak.sca")),
       _command(files.tie, beside("peak.hkl")),
@@ -408,7 +427,9 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.tie, "--verbose"),
       _command(files.tie, "'%s;%s=IMEAN'" % (sequence, PARAMETER)),
       _command(files.tie, sequence + ".missing"),
-      _command(beside("peak.sca")),
+      _command(as_scalepack),
+      _command(files.tie, "%s%s" % (
+        "scaling.input.asu_contents.sequence_file=", with_semicolon)),
       _command('"%s"' % os.path.join(blank, "tie.mtz")),
       _command(files.one), _command(files.calculated), _command(files.zeros),
       _command(files.no_mtz), _command(files.missing), _command(),

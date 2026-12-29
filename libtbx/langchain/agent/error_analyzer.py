@@ -1496,7 +1496,7 @@ def _data_file_of_plain_xtriage(words):
     """The MTZ file of a phenix.xtriage command of the form the agent
     builds: the data file by its absolute path, and beside it only
     settings of _plain_xtriage_settings whose value is a file that is
-    there.
+    there and has no ";", which separates settings in PHIL.
 
     Any other word (a label under any name, a parameter file, another
     file, a space group, an option, a setting with more in its value
@@ -1512,7 +1512,9 @@ def _data_file_of_plain_xtriage(words):
     Returns
     -------
     str or None
-        The path as the command has it; None for any other command.
+        The path as phenix.xtriage reads it (os.path.abspath, in
+        iotbx.phil), which is the path its stop names; None for any
+        other command.
     """
     if not words or words[0] != FIRST_DATA_PROGRAM:
         return None
@@ -1525,9 +1527,10 @@ def _data_file_of_plain_xtriage(words):
         if "=" not in word:
             continue
         flags = [flag for flag in plain if word.startswith(flag)]
-        if not flags or not os.path.isfile(word[len(flags[0]):]):
+        if not flags or ";" in word \
+                or not os.path.isfile(word[len(flags[0]):]):
             return None
-    return files[0]
+    return os.path.abspath(files[0])
 
 
 def label_command_before_run(command, words, session,

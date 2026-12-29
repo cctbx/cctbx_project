@@ -7315,7 +7315,7 @@ about each command just before it records and runs it (`ai_agent.py`,
 certain to stop: a `phenix.xtriage` command of the form the agent builds
 (the MTZ file by its absolute path, and beside it only the settings of
 the program's optional input files in `programs.yaml`, each with a file
-that is there as its whole value), for a file with no stored recovery,
+that is there as its whole value and no `;`), for a file with no stored recovery,
 on which iotbx finds the tie (`mtz_inspector.ambiguous_data_message`:
 the file's symmetry and iotbx's own selection, as `phenix.xtriage` calls
 them).  The client gives the words of the command as it splits them to
@@ -7324,7 +7324,8 @@ read its choices.  Any other word in the command (a label
 under any name, a parameter file, a second file, a space group) is not
 interpreted, and the command runs as it is.  For a command it acts on,
 it gives iotbx's text to `ErrorAnalyzer.analyze` (`choose_before_run`),
-stores the recovery (step 4) and counts it as after a stop, and adds the
+stores the recovery (step 4) under the path as `phenix.xtriage` reads it
+and counts it as after a stop, and adds the
 label of `phenix.xtriage` to the command.  The stored recovery, its
 count and the recorded command are then those of the repeated run after
 a stop; the failed run and the forced retry are not there.  If the
