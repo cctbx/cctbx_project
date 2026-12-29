@@ -1339,19 +1339,18 @@ class CommandBuilder:
 
     # 1.6 ... or the locked file beside the data file, for a program
     # that reads the R-free flags from a file of their own
-    _lock_given_beside = False
+    _lock_given_beside, _data_beside_lock = False, []
     if not _moved_lock:
-      _lock_given_beside = self._give_locked_file_beside_data(
-        program, files, context)
+      _lock_given_beside, _data_beside_lock = (
+        self._give_locked_file_beside_data(program, files, context))
 
     # 2. Build strategy (and track sources)
     strategy = self._build_strategy(program, context)
     # (with the locked file beside the data, the settings that go with
     # it, where the strategy does not set them already)
     _lock_settings = []
-    if _lock_given_beside and not os.path.basename(
-        str(context.rfree_mtz)).lower().startswith(
-          self._NO_ORIGINAL_DATA_PREFIX):
+    if _lock_given_beside and not self._NO_ORIGINAL_DATA.match(
+        os.path.basename(str(context.rfree_mtz))):
       for _key, _value in self._settings_with_locked_rfree_data(
           program).items():
         if _key not in strategy:
@@ -1360,6 +1359,20 @@ class CommandBuilder:
           self._log(context,
               "BUILD: %s=%s goes with the locked R-free MTZ"
               % (_key, _value))
+    # (the user is told what the locked file beside the data file is
+    # read for: with the settings, the observations too)
+    for _f in _data_beside_lock:
+      if _lock_settings:
+        self._user_notes.append(
+          "%s: %s stays the data file (its phases are used). The "
+          "refinement is against the original observations in %s, "
+          "with the R-free flags of this session"
+          % (program, _f, str(context.rfree_mtz)))
+      else:
+        self._user_notes.append(
+          "%s: %s stays the data file. The R-free flags of this session "
+          "are read from %s, the file for refinement"
+          % (program, _f, str(context.rfree_mtz)))
     # Only if the file the observations are read from has changed (a second
     # entry of a list or another slot may have been dropped while the locked
     # file was the data file already: the labels are then its own)
@@ -3783,13 +3796,15 @@ class CommandBuilder:
 
     Returns
     -------
-    bool
-      True if the locked file was put into the slot.
+    tuple
+      (True if the locked file is in the slot beside another data
+      file, put there here or asked for there; the data files that
+      the user is to be told about, where it was put there here).
     """
     slot = self._slot_for_locked_rfree_data(program)
     lock = context.rfree_mtz
     if not slot or not lock or self._keeps_locked_rfree_data(program):
-      return False
+      return False, []
     lock_abs = os.path.abspath(str(lock))
     data = []
     for data_slot in self._LOCKED_DATA_SLOTS:
@@ -3806,7 +3821,7 @@ class CommandBuilder:
       if data and asked_for_another:
         self._note_another_file_for_refinement(
           program, slot, current, lock, context)
-      return False
+      return False, []
     # The locked file is found to be gone (the files are the agent's
     # own and a data file of the command is on this disk, while the
     # locked file is not, with its folder or without): the command is
@@ -3822,23 +3837,20 @@ class CommandBuilder:
           "%s: the R-free flags are read from the data file, %s: the "
           "file recorded for the R-free flags of this session, %s, is "
           "not found" % (program, f, str(lock)))
-      return False
+      return False, []
     if current:
       if asked_for_another:
         self._note_another_file_for_refinement(
           program, slot, current, lock, context)
-      return False
+        return False, []
+      # (the locked file was asked for there: the settings follow)
+      return True, []
     files[slot] = lock
     self._record_selection(slot, lock, "rfree_lock_beside_data")
     self._log(context,
         "BUILD: %s -> locked R-free MTZ (%s stays the data file)"
         % (slot, ", ".join(os.path.basename(f) for f in data)))
-    for f in data:
-      self._user_notes.append(
-        "%s: %s stays the data file. The R-free flags of this session "
-        "are read from %s, the file for refinement"
-        % (program, f, str(lock)))
-    return True
+    return True, data
 
   def _note_another_file_for_refinement(self, program, slot, current,
                                         lock, context):
@@ -3869,10 +3881,15 @@ class CommandBuilder:
       "R-free flags of this session"
       % (program, str(current), str(lock)))
 
-  # A locked file under one of these names was written by AutoBuild
-  # or AutoSol: it has no record of its original data, and
-  # phenix.autobuild stops if asked to refine against them
-  _NO_ORIGINAL_DATA_PREFIX = "overall_best"
+  # A locked file under one of these names was written by AutoBuild,
+  # AutoSol or phenix.predict_and_build (not by phenix.refine:
+  # refine_001_data.mtz).  AutoBuild takes no original data from such
+  # a file unless it has a record of them, and stops if asked to
+  # refine against them (phenix/autosol/original_data.py has the rule
+  # for the name)
+  _NO_ORIGINAL_DATA = re.compile(
+    r"(?:.*_refine_data|exptl_fobs_phases_freeR_flags_.*)\.mtz\Z",
+    re.IGNORECASE)
 
   def _settings_with_locked_rfree_data(self, program):
     """The settings a program gets with the session's locked R-free

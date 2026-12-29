@@ -69,8 +69,12 @@ BOTH = KEEP + BESIDE
 
 # the setting that goes with the locked file beside the data file
 WITH_LOCK = "refinement_data=original"
-FLAGS_NOTE = ("%s: %s stays the data file. The R-free flags of this "
-              "session are read from %s, the file for refinement")
+FLAGS_NOTE = ("%s: %s stays the data file (its phases are used). The "
+              "refinement is against the original observations in %s, "
+              "with the R-free flags of this session")
+# ... and where the setting is not given
+FLAGS_ONLY_NOTE = ("%s: %s stays the data file. The R-free flags of this "
+                   "session are read from %s, the file for refinement")
 
 
 def _build(program, named=None, lock=LOCK, strategy=None, rmap=RMAP,
@@ -775,6 +779,9 @@ def test_a_file_for_refinement_that_was_asked_for_stays():
     {"data_mtz": BETA, "model": MODEL, "refinement_file": LOCK})
   assert_equal(_flag_files(command), [LOCK], command)
   assert_equal(notes, [], notes)
+  # ... with the setting that goes with it, as where the builder puts
+  # it there
+  assert_in(WITH_LOCK, _words(command), command)
   # only the file for refinement is named, and the locked file is the
   # data file the builder chooses: the user is told the same
   command, logs, notes, builder = _built(
@@ -1538,12 +1545,25 @@ def test_the_original_observations_go_with_the_locked_file():
   # it before any phenix.refine ran) has no record of its original
   # data, and phenix.autobuild stops if asked for them: the file is
   # given for refinement without the setting
+  # (AutoBuild's rule for the name: any *_refine_data.mtz, so the
+  # file of phenix.predict_and_build too; the user is then told of
+  # the R-free flags only)
   for own in ("overall_best_refine_data.mtz",
-              "Overall_Best_refine_data.mtz"):
+              "Overall_Best_refine_data.mtz",
+              "PredictAndBuild_0_refine_data.mtz",
+              "exptl_fobs_phases_freeR_flags_1.mtz"):
     lock = ROOT + "/run/AutoBuild_run_1_/" + own
-    command = _built(AUTO, [BETA, lock, MODEL, SEQ], named, lock=lock)[0]
+    command, logs, notes, builder = _built(
+      AUTO, [BETA, lock, MODEL, SEQ], named, lock=lock)
     assert_equal(_flag_files(command), [lock], command)
     assert_true(WORD not in _words(command), command)
+    assert_equal(notes, [FLAGS_ONLY_NOTE % (AUTO, BETA, lock)], notes)
+  # ... and a file that phenix.refine wrote is given with it
+  for refined in ("refine_001_data.mtz", "model_refine_001_data.mtz"):
+    lock = ROOT + "/run/sub_03_refine/" + refined
+    command = _built(AUTO, [BETA, lock, MODEL, SEQ], named, lock=lock)[0]
+    assert_equal(_flag_files(command), [lock], command)
+    assert_in(WORD, _words(command), command)
   # the reader of the setting
   builder = CommandBuilder()
   assert_equal(builder._settings_with_locked_rfree_data(AUTO),
