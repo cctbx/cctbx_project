@@ -45,8 +45,12 @@ TRANSPORT_AVAILABLE = True
 # or path separator, so that no reader of the command takes it for an
 # argument or a file.
 COMMAND_CUT_MARKER = " [cut] "
-# One argument of a command: text in quotes may hold blanks.
-_COMMAND_ARGUMENT = re.compile(r"""(?:\\.|"[^"]*"|'[^']*'|\S)+""")
+# One argument of a command, as shlex divides it: text in quotes may
+# hold blanks, a backslash keeps the character after it (also a quote
+# character inside double quotes), and only a blank, a tab or a line
+# end separates two arguments.
+_COMMAND_ARGUMENT = re.compile(
+  r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n])+""")
 
 # Silence unused import warnings - these are used conditionally
 assert sanitize_request is not None
@@ -262,7 +266,7 @@ def _history_command_max_length():
     # stand-in that has a fixed list of names)
     from libtbx.langchain.agent.transport import get_field_settings
     return get_field_settings(
-        get_transport_config() or {}, 'request',
+        get_transport_config(), 'request',
         'history.command').get('max_length')
 
 

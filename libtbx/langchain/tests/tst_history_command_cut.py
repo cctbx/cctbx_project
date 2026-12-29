@@ -207,16 +207,21 @@ def test_tabs_and_control_characters_are_cleaned_before_the_cut():
 
 
 def test_an_argument_in_quotes_is_kept_whole_or_left_out():
-  """Paths with a blank are in quotes: each is one argument.  No part
-  of one is sent, wherever the cut falls.  A full run whose quoted
-  file name holds the words of the stop argument is still a full run
-  (a part of that name was read as the argument)."""
+  """Paths with a blank are in double or single quotes, or have a
+  backslash before the blank: each is one argument.  No part of one is
+  sent, wherever the cut falls.  A full run whose file name holds the
+  words of the stop argument is still a full run (a part of that name
+  was read as the argument): in quotes of either kind, with a quote
+  character after a backslash inside it, and with a no-break space,
+  which is no separator, before the words."""
   print("Test: an_argument_in_quotes_is_kept_whole_or_left_out")
   import shlex
   marker = api_client.COMMAND_CUT_MARKER.strip()
-  for shift in range(40):
-    paths = ['"/data/My Project Files/run %s/input_%03d.fa"' % (
-      "x" * shift, i) for i in range(60)]
+  for shift, path in [(shift, path) for shift in range(40) for path in (
+      '"/data/My Project Files/run %s/input_%03d.fa"',
+      "'/data/My Project Files/run %s/input_%03d.fa'",
+      "/data/My\\ Project\\ Files/run\\ %s/input_%03d.fa")]:
+    paths = [path % ("x" * shift, i) for i in range(60)]
     command = " ".join(["phenix.predict_and_build"] + paths + [FLAG])
     assert_true(len(command) > _limit())
     sent = _sent(command)
@@ -229,12 +234,16 @@ def test_an_argument_in_quotes_is_kept_whole_or_left_out():
       if word != marker:
         assert_true(word in original, "not a whole argument: %r" % word)
   folders = "segment/" * 150
-  full = ('phenix.predict_and_build input_files.xray_data_file=/data/%s'
-    'first.mtz input_files.seq_file="/data/%sa stop_after_predict=True '
-    'b/input.fa"' % (folders, folders))
-  assert_true(len(full) > _limit())
-  assert_true(not _prediction_alone(full.lower()))
-  assert_true(not _prediction_alone(_sent(full).lower()), _sent(full))
+  start = ("phenix.predict_and_build input_files.xray_data_file=/data/%s"
+           "first.mtz input_files.seq_file=" % folders)
+  for name in ('"/data/%sa stop_after_predict=True b/input.fa"',
+               "'/data/%sa stop_after_predict=True b/input.fa'",
+               '"/data/%sa\\" stop_after_predict=True b/input.fa"',
+               "/data/%sa\u00a0stop_after_predict=True"):
+    full = start + name % folders
+    assert_true(len(full) > _limit())
+    assert_true(not _prediction_alone(full.lower()))
+    assert_true(not _prediction_alone(_sent(full).lower()), _sent(full))
   print("  PASSED")
 
 
