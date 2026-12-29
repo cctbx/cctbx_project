@@ -839,8 +839,8 @@ class maps(object):
   Maps for water update.
 
   Difference map (water is searched in), model map and data map (water is
-  scored with), all in units of their rms. Map values at atoms are by
-  tricubic interpolation.
+  scored with), all in units of their rms; the rms before that scaling are
+  kept. Map values at atoms are by tricubic interpolation.
 
   Parameters
   ----------
@@ -859,6 +859,8 @@ class maps(object):
   radius : float
       Radius of the sphere that map correlation at an atom is computed in.
   """
+  negative_fraction = 0.1 # see score_atom
+
   def __init__(self,
                fmodel,
                model,
@@ -882,9 +884,11 @@ class maps(object):
       space_group_info = self.crystal_symmetry.space_group_info(),
       symmetry_flags   = maptbx.use_space_group_symmetry,
       step             = grid_step)
-    self.difference_map = self._get_real_map(map_type = difference_map_type)
-    self.model_map      = self._get_real_map(map_type = model_map_type)
-    self.data_map       = self._get_real_map(map_type = data_map_type)
+    self.difference_map, self.difference_map_sigma = self._get_real_map(
+      map_type = difference_map_type)
+    self.model_map = self._get_real_map(map_type = model_map_type)[0]
+    self.data_map, self.data_map_sigma = self._get_real_map(
+      map_type = data_map_type)
     #self._estimate_diff_map_cutoff()
     # Compute mask in P1 to mask out desired regions
     if mask_atoms_selection is not None:
@@ -930,8 +934,9 @@ class maps(object):
       fill_missing = False,
       isotropize   = True)
     fft_map = coeffs.fft_map(crystal_gridding = self.crystal_gridding)
+    sigma = fft_map.statistics().sigma() # before scaling
     fft_map.apply_sigma_scaling()
-    return fft_map.real_map_unpadded()
+    return fft_map.real_map_unpadded(), sigma
 
   def score_atom(self, atom, min_cc, min_value):
     site_cart = atom.xyz
@@ -948,11 +953,20 @@ class maps(object):
       y=self.data_map.select(sel)).coefficient()
     value_2 = self.data_map.tricubic_interpolation(site_frac)
     diff_map_val = self.difference_map.tricubic_interpolation(site_frac)
+    # Negative difference map at the atom: below -3 rms of the map and
+    # deeper than negative_fraction of density of the atom (both in the same
+    # absolute units). The rms of the difference map is the smaller the
+    # better the model: with nearly exact model (R-work about 0.01) exact
+    # water is at -5...-9 rms of what is left, which is 0.005 of its density.
+    # A tenth of the density is occupancy or B off by an amount that their
+    # refinement corrects.
     cutoff = -3
-    result = (cc > min_cc and value_2 > min_value*atom.occ) and \
-             not (diff_map_val < cutoff)
+    negative = diff_map_val < cutoff and \
+      diff_map_val*self.difference_map_sigma < \
+      -self.negative_fraction*value_2*self.data_map_sigma
+    result = (cc > min_cc and value_2 > min_value*atom.occ) and not negative
     # fails only because the map value is low
-    weak = (not result) and cc > min_cc and not (diff_map_val < cutoff)
+    weak = (not result) and cc > min_cc and not negative
     return group_args(result = result, cc=cc, value_2=value_2, weak=weak)
 
   def _estimate_diff_map_cutoff(self):
@@ -3101,7 +3115,6 @@ class manager(object):
               filter_map=False,
               filter_occ=False,
               filter_adp=False):
-    r_work = self.fmodel.r_work()
     mfp = self.params.secondary_map_and_map_cc_filter
     maps_ = None
     if filter_map: maps_ = self._get_maps()
@@ -3141,7 +3154,7 @@ class manager(object):
                 if(b_isos[i_seq] < self.params.b_iso_min - 1.e-6 or
                    b_isos[i_seq] > self.params.b_iso_max + 1.e-6): keep = False
               #
-              if filter_map and r_work*100 > 5.:
+              if filter_map:
                 good_map = maps_.score_atom(
                   atom      = atom,
                   min_cc    = mfp.poor_cc_threshold,

@@ -380,6 +380,51 @@ def exercise_remove_weak():
   assert approx_equal(fmodel.xray_structure.scatterers().extract_occupancies(),
     model.get_xray_structure().scatterers().extract_occupancies())
 
+def exercise_score_atom():
+  """
+  Map test of one water: water that fails only the map value test stays a
+  candidate (weak) for the check against the difference map computed without
+  it, unless the difference map at it is strongly negative.
+  """
+  from cctbx import crystal
+  flex.set_random_seed(0)
+  cs = crystal.symmetry((10, 10, 10, 90, 90, 90), "P1")
+  n_real = (20, 20, 20)
+  def get_map(value = None):
+    if(value is None): m = flex.random_double(20*20*20) + 2
+    else:              m = flex.double(20*20*20, value)
+    m.reshape(flex.grid(n_real))
+    return m
+  o = ordered_solvent.maps.__new__(ordered_solvent.maps)
+  o.crystal_symmetry, o.radius = cs, 2.0
+  o.difference_map_sigma, o.data_map_sigma = 1., 1.
+  o.model_map = get_map()
+  atom = group_args(xyz = (5, 5, 5), occ = 1.)
+  # good water
+  o.data_map, o.difference_map = o.model_map, get_map(0.)
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.result and not r.weak
+  # low map value only
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 4.0)
+  assert not r.result and r.weak
+  # low map correlation only
+  o.data_map = get_map()
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.cc < 0.5 and r.value_2 > 1.0
+  assert not r.result and not r.weak
+  # negative difference map: not a candidate
+  o.difference_map = get_map(-5.)
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert not r.result and not r.weak
+  o.data_map = o.model_map
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert not r.result and not r.weak
+  # negative difference map that is nothing compared to the density (nearly
+  # exact model: the rms of the difference map is tiny): good water
+  o.difference_map_sigma = 1.e-3
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.result and not r.weak
+
 def exercise_maps_grid():
   """
   Maps for water update: grid step is a third of the resolution (0.6 A at
@@ -801,6 +846,7 @@ def run():
   exercise_filter_by_distance_h()
   exercise_filter_by_distance_matches_adding()
   exercise_remove_weak()
+  exercise_score_atom()
   exercise_maps_grid()
   exercise_no_duplicate_water_h_restraints()
   exercise_build_h()
