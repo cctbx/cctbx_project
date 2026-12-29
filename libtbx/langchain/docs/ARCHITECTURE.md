@@ -7309,21 +7309,24 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 **The choice before the run.** For a data file with several equally
 suitable arrays the first program, `phenix.xtriage`, used to stop, and
 steps 1 to 5 then chose the array.  The client now asks the agent code
-about each command just before it runs it (`ai_agent.py`,
-`_label_command_before_run`, under `auto_recovery`).
+about each command just before it records and runs it (`ai_agent.py`,
+`_label_command_before_run`, under `auto_recovery`, not in a dry run).
 `error_analyzer.label_command_before_run` acts only on a command that is
-certain to stop: `phenix.xtriage`, exactly one reflection file, an MTZ
-file, no data label, no space group or unit cell in the command, no
-recovery stored for the file, and iotbx finds the tie
+certain to stop: a `phenix.xtriage` command of the form the agent builds
+(the MTZ file by its absolute path, and beside it only the settings of
+the program's optional input files in `programs.yaml`), for a file with
+no stored recovery, on which iotbx finds the tie
 (`mtz_inspector.ambiguous_data_message`: iotbx's own selection, as
-`phenix.xtriage` calls it).  It gives iotbx's text to
-`ErrorAnalyzer.analyze` (`choose_before_run`), stores the recovery
-(step 4) and counts it as after a stop, and adds the label of
-`phenix.xtriage` to the command.  The session is then as it is after the
-stop and its recovery, without the failed run and the forced retry.  Any
-other command is run as it is; if the choice cannot be made (no cctbx, an
-older agent or client, any error) the program stops as before and steps
-1 to 5 apply.
+`phenix.xtriage` calls it).  Any other word in the command (a label
+under any name, a parameter file, a second file, a space group) is not
+interpreted, and the command runs as it is.  For a command it acts on,
+it gives iotbx's text to `ErrorAnalyzer.analyze` (`choose_before_run`),
+stores the recovery (step 4) and counts it as after a stop, and adds the
+label of `phenix.xtriage` to the command.  The stored recovery, its
+count and the recorded command are then those of the repeated run after
+a stop; the failed run and the forced retry are not there.  If the
+choice cannot be made (no cctbx, an older agent or client, any error)
+the program stops as before and steps 1 to 5 apply.
 
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.

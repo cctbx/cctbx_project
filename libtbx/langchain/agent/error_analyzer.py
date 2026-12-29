@@ -627,8 +627,9 @@ class ErrorAnalyzer:
         ErrorRecovery or None
             What analyze returns for the text phenix.xtriage would
             stop with (mtz_inspector.ambiguous_data_message); None if
-            it would read the file without labels, or if that cannot
-            be found out here.
+            it would read the file without labels, if that cannot be
+            found out here, or if the session has used up its
+            recoveries of this kind.
         """
         try:
             from libtbx.langchain.agent.mtz_inspector import \
@@ -1474,55 +1475,79 @@ def analyze_error(log_text: str, program: str,
     return get_analyzer().analyze(log_text, program, context, session)
 
 
-# What a phenix.xtriage command may hold beside its one MTZ file for
-# label_command_before_run to act: with a second reflection file, or
-# with a space group or unit cell that is not the file's, what the
-# program reads is not known here.
-_REFLECTION_FILE_ENDINGS = (".mtz", ".sca", ".hkl", ".sdf", ".cif")
-_SYMMETRY_PARAMETERS = ("space_group", "unit_cell")
+def _command_words(command, windows=(os.name == "nt")):
+    """The words of a command as the client runs them (its
+    _safe_shlex_split): on Windows the backslashes of a path are kept
+    and the quotes around a word removed.
+
+    Parameters
+    ----------
+    command : str or None
+    windows : bool, optional
+        Split as on Windows.  Default: as on this system.
+
+    Returns
+    -------
+    list of str
+        Empty for no command and for one with an unclosed quote.
+    """
+    try:
+        if windows:
+            return [word.strip('"').strip("'")
+                    for word in shlex.split(command or "", posix=False)]
+        return shlex.split(command or "")
+    except ValueError:
+        return []
 
 
-def _data_file_of_unlabelled_xtriage(command, label_parameter):
-    """The MTZ file a phenix.xtriage command reads, if the command
-    has no data label and what the program reads is certain.
+def _plain_xtriage_settings():
+    """The settings a phenix.xtriage command of the agent's own form
+    may have: those of the program's optional input files
+    (knowledge/programs.yaml), none of which selects data."""
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import \
+            get_program_inputs
+    except ImportError:
+        try:
+            from knowledge.yaml_loader import get_program_inputs
+        except ImportError:
+            return ()
+    optional = (get_program_inputs(FIRST_DATA_PROGRAM) or {}).get(
+        "optional") or {}
+    return tuple(entry["flag"] for entry in optional.values()
+                 if (entry.get("flag") or "").endswith("="))
+
+
+def _data_file_of_plain_xtriage(command):
+    """The MTZ file of a phenix.xtriage command of the form the agent
+    builds: the data file by its absolute path, and beside it only the
+    settings of _plain_xtriage_settings.
+
+    Any other word (a label under any name, a parameter file, another
+    file, a space group, an option) may select the data or change what
+    the program reads, and is not interpreted here.
 
     Parameters
     ----------
     command : str
         The command about to run.
-    label_parameter : str
-        The data label parameter of phenix.xtriage, with its scope.
 
     Returns
     -------
     str or None
-        The path as the command has it; None for another program, a
-        command that has the label parameter (by its last name), a
-        space group or a unit cell, and a command with no or with
-        several reflection files.
+        The path as the command has it; None for any other command.
     """
-    try:
-        words = shlex.split(command or "")
-    except ValueError:
-        return None
+    words = _command_words(command)
     if not words or words[0] != FIRST_DATA_PROGRAM:
         return None
-    label_name = label_parameter.split(".")[-1]
-    reflection_files = []
-    for word in words[1:]:
-        name, is_setting, value = word.partition("=")
-        last_name = name.strip().split(".")[-1]
-        if not is_setting:
-            value = word
-        elif last_name == label_name or last_name in _SYMMETRY_PARAMETERS:
-            return None
-        if value.lower().endswith(_REFLECTION_FILE_ENDINGS) and (
-                not is_setting or last_name == "file_name"):
-            reflection_files.append(value)
-    if len(reflection_files) != 1 \
-            or not reflection_files[0].lower().endswith(".mtz"):
+    files = [word for word in words[1:] if "=" not in word]
+    settings = [word for word in words[1:] if "=" in word]
+    plain = _plain_xtriage_settings()
+    if len(files) != 1 or not files[0].lower().endswith(".mtz") \
+            or not os.path.isabs(files[0]) \
+            or not all(word.startswith(plain) for word in settings):
         return None
-    return reflection_files[0]
+    return files[0]
 
 
 def label_command_before_run(command, session,
@@ -1532,10 +1557,10 @@ def label_command_before_run(command, session,
     Give a phenix.xtriage command that is about to run, and would stop
     on a data file with several equally suitable arrays, its label.
 
-    The client calls this for each command before it runs it.  Only a
-    command that is certain to stop is changed: phenix.xtriage, one
-    MTZ file, no data label, no space group or unit cell, no recovery
-    stored for the file, and iotbx finds the tie
+    The client calls this for each command before it records and runs
+    it.  Only a command that is certain to stop is changed: one of the
+    form the agent builds (_data_file_of_plain_xtriage), for a file
+    with no recovery stored, on which iotbx finds the tie
     (mtz_inspector.ambiguous_data_message).  The recovery is then the
     one of the stop (ErrorAnalyzer.choose_before_run): it is stored in
     the session and counted as the client stores and counts it after
@@ -1557,20 +1582,18 @@ def label_command_before_run(command, session,
         (command, recovery): the command with the label added and the
         recovery stored, or the command as it was and None.
     """
-    if session is None:
-        return command, None
-    analyzer = get_analyzer()
-    parameter = analyzer._first_data_parameter()
-    data_file = _data_file_of_unlabelled_xtriage(command, parameter)
+    data_file = _data_file_of_plain_xtriage(command)
     if data_file is None or session.get_recovery_strategy(data_file):
         return command, None
+    analyzer = get_analyzer()
     recovery = analyzer.choose_before_run(data_file, context, session)
-    if recovery is None or parameter not in recovery.flags:
+    if recovery is None:
         return command, None
     session.set_recovery_strategy(
         recovery.affected_file, recovery.flags, recovery.retry_program,
         recovery.reason, selected_label=recovery.selected_label,
         selected_label_pair=recovery.selected_label_pair)
+    parameter = analyzer._first_data_parameter()
     return "%s %s=%s" % (command, parameter, recovery.flags[parameter]), \
         recovery
 
