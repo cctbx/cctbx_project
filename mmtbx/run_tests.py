@@ -696,7 +696,7 @@ molprobity_tests = [
   ["$D/monomer_library/tst_linking.py", "18-23"],
   ["$D/monomer_library/tst_linking.py", "24-29"],
   ["$D/monomer_library/tst_linking.py", "30-35"],
-  ["$D/monomer_library/tst_linking.py", "36-38"],
+  ["$D/monomer_library/tst_linking.py", "36-39"],
 ]
 
 if libtbx.env.has_module(name="probe"):

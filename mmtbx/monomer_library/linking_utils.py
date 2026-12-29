@@ -335,6 +335,30 @@ def is_atom_group_pair_linked(atom_group1,
       return mon_lib_srv.link_link_id_dict[simple_key], swap, simple_key
   return None, None, None
 
+def get_link_altlocs(atom_group1, atom_group2):
+  '''
+  The conformers in which a link needs its own angles, torsions, chiralities
+  and planes.
+
+  Parameters
+  ----------
+  atom_group1, atom_group2 : iotbx.pdb.hierarchy.atom_group
+    The atom groups of the two atoms of the bond.
+
+  Returns
+  -------
+  list of str
+    The altloc of the bond, or all of the two residues if the bond is between
+    atoms in no conformer. [""] if nothing is split.
+  '''
+  altlocs = set(ag.altloc.strip() for ag in [atom_group1, atom_group2])
+  if altlocs == set([""]):
+    for atom_group in [atom_group1, atom_group2]:
+      for ag in atom_group.parent().atom_groups():
+        altlocs.add(ag.altloc.strip())
+  if len(altlocs)>1: altlocs.discard("")
+  return sorted(altlocs)
+
 def link_bonds_atoms(link, swap, a1, a2):
   '''
   True if a bond of link joins a1 and a2 by name. link, swap as from
