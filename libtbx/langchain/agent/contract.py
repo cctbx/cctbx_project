@@ -314,9 +314,9 @@ SESSION_INFO_FIELDS = [
      "False when the user's own advice does not speak of R-free flags "
      "(the client's reader gives that answer or none; bool or None).  "
      "For a data file that has "
-     "R-free flags, while no file is locked: True, new flags are "
-     "made; False, the file's flags are kept whatever the directives "
-     "say; None, a directive decides.  A file without flags gets "
+     "R-free flags, while no file is locked: False, the file's flags "
+     "are kept whatever the directives say; anything else, a "
+     "directive decides.  A file without flags gets "
      "them, and a locked file keeps its own, whatever is sent "
      "(command_builder._apply_invariants)."),
 ]

@@ -1640,6 +1640,10 @@ phenix.refine:
       flag: "output.prefix={value}"
       type: string
       hint: "Use short prefix to avoid long filenames (e.g., refine_001)"
+      # The words of the failure when a file of this prefix is there
+      # already (command_builder.failed_before: the same command with
+      # a new prefix is then no repeat of the failure).
+      in_use_message: '(?i)exists already|already exists'
     cycles:
       flag: "main.number_of_macro_cycles={value}"
       type: int
@@ -1851,6 +1855,10 @@ phenix.real_space_refine:
       flag: "output.prefix={value}"
       type: string
       hint: "Use short prefix to avoid long filenames (e.g., rsr_001)"
+      # The words of the failure when a file of this prefix is there
+      # already (command_builder.failed_before: the same command with
+      # a new prefix is then no repeat of the failure).
+      in_use_message: '(?i)exists already|already exists'
     resolution:
       flag: "resolution={value}"
       type: float

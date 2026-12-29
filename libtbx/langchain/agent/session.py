@@ -2593,16 +2593,14 @@ class AgentSession:
         # ── Tier 1: exact match against ALL commands (success AND failure) ───
         # This catches the common loop pattern where the LLM retries an identical
         # command after a failure (e.g., missing required file, unrecognised param).
-        all_failed = self.get_all_failed_commands()
-        failed_nums = {cn for cn, _ in all_failed}
-        for cycle_num, norm_cmd in self.get_all_commands() + all_failed:
+        for cycle_num, norm_cmd in self.get_all_commands():
             if not norm_cmd:
                 continue
             if norm_cmd == norm_new:
-                return True, cycle_num, (cycle_num in failed_nums)
+                return True, cycle_num, False
 
-        # (a failed command that is built again unchanged has a new
-        # output prefix, and is the same failure again)
+        # (the failed commands: the same command, or one that is built
+        # again unchanged and has a new output prefix)
         try:
             from libtbx.langchain.agent.command_builder import failed_before
         except ImportError:

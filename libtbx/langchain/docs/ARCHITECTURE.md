@@ -6743,7 +6743,12 @@ Only runs when `files_local=True` (file content readable on disk).
 Two-tier detection:
 
 **Tier 1 — Exact match:** Compares normalized commands against all prior
-commands (both successful and failed). Catches verbatim retries.
+commands (both successful and failed). Catches verbatim retries.  For the
+failed ones the test is `command_builder.failed_before`, which the validation
+step and the fallback use too: the same command, or the same apart from the
+output prefix, unless the failure's message says that a file of that prefix
+exists already (`in_use_message` of the program's `output_prefix` entry in
+`programs.yaml`) and names the prefix.
 
 **Tier 2 — Overlap heuristic:** For same-program commands, computes
 basename-level token overlap. >80% overlap flags as duplicate. However, file
@@ -7706,14 +7711,12 @@ refinement then replaced the flags of a data file that has them.
   nothing.  The reader never says yes, because what such a text wants
   cannot be read reliably from its words.
 - **The decision** (`_apply_invariants`), for a data file known to have
-  flags while no file is locked: True, new flags are made, with or without
-  a directive; False, the file's flags are kept whatever the directives,
+  flags while no file is locked: False, the file's flags are kept whatever the directives,
   the plan or the strategy say, and the user is told when such a setting
   was not used (`get_user_notes()`); the same for a setting that the
   advice step adds after `build()` from the rewritten advice
-  (`without_removed_settings`); no answer (an older client), a
-  directive decides as before.  On a yes, a setting of the plan or the
-  directives that is off does not stand.
+  (`without_removed_settings`); no answer, or any other value (an older
+  client), a directive decides as before.
 - **Unchanged.** A file without flags, or of unknown state, gets flags; a
   locked file keeps its own; no run is stopped.
 - **Not covered.** A request that only a README makes is not followed

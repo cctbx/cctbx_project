@@ -5086,10 +5086,9 @@ def _fallback_with_new_builder(state):
     # (a failed command that is built again unchanged has a new output
     # prefix: it is still a repeat)
     try:
-        from libtbx.langchain.agent.command_builder import (
-            repeats_a_failed_command)
+        from libtbx.langchain.agent.command_builder import failed_before
     except ImportError:
-        from agent.command_builder import repeats_a_failed_command
+        from agent.command_builder import failed_before
 
     # Use workflow state to get valid programs
     workflow_state = state.get("workflow_state", {})
@@ -5208,8 +5207,8 @@ def _fallback_with_new_builder(state):
                 pass  # Non-fatal during shadow mode
 
         if (cmd and cmd not in previous_commands
-                and not repeats_a_failed_command(
-                    cmd, state.get("history", []))):
+                and failed_before(
+                    cmd, state.get("history", [])) is None):
             state = _log(state, "FALLBACK: Built command for %s" % program)
             state = _builder_notes_to_warnings(state, builder)
 
@@ -5279,8 +5278,9 @@ def _fallback_with_new_builder(state):
                     prereq_cmd = prereq_builder.build(prereq_program, available_files, context)
                     if (prereq_cmd
                             and prereq_cmd not in previous_commands
-                            and not repeats_a_failed_command(
-                                prereq_cmd, state.get("history", []))):
+                            and failed_before(
+                                prereq_cmd, state.get("history", []))
+                            is None):
                         state = _log(state, "FALLBACK: Running prerequisite %s for %s" % (
                             prereq_program, program))
                         return {
