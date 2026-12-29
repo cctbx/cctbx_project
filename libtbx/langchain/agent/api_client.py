@@ -19,6 +19,7 @@ from __future__ import absolute_import, division, print_function
 
 import json
 import os
+import re
 
 # Import schema definitions
 from libtbx.langchain.knowledge.api_schema import (
@@ -38,6 +39,11 @@ from libtbx.langchain.agent.transport import (
     truncate_log_head_tail,
 )
 TRANSPORT_AVAILABLE = True
+
+# Stands where the middle of a history command was cut out
+# (history_command_for_transport).  One word, with no "=", digit or
+# file name, so that no reader of the command takes it for an argument.
+COMMAND_CUT_MARKER = " [...cut...] "
 
 # Silence unused import warnings - these are used conditionally
 assert sanitize_request is not None
@@ -246,6 +252,54 @@ def build_session_state(session_info, session_resolution=None):
 # REQUEST BUILDING (Client -> Server)
 # =============================================================================
 
+def _history_command_max_length():
+    """The length knowledge/transport.yaml allows for the command of a
+    history entry (fields: request: history: item_fields: command), or
+    None where the configuration gives none."""
+    settings = get_transport_config() or {}
+    for key in ('fields', 'request', 'history', 'item_fields', 'command'):
+        settings = settings.get(key)
+        if not isinstance(settings, dict):
+            return None
+    return settings.get('max_length')
+
+
+def history_command_for_transport(command):
+    """The command of a history entry as it is sent to the server.
+
+    The command is cleaned as before (sanitize_string).  One that is
+    longer than knowledge/transport.yaml allows for the command of a
+    history entry keeps its start and its end, in equal parts, with
+    COMMAND_CUT_MARKER where the middle was.  The start names the
+    program and its first files; the arguments that set what the
+    program does follow the files (predict_and_build.stop_after_predict
+    =True makes a run a prediction alone), so a cut that kept the start
+    only lost them.
+
+    Only whole arguments are kept: a part of a file name or of
+    name=value could be read as another argument.  The result is never
+    longer than the limit.
+    """
+    text = sanitize_string(command)
+    max_len = _history_command_max_length()
+    if not max_len or len(text) <= max_len:
+        return text
+    budget = max_len - len(COMMAND_CUT_MARKER)
+    if budget <= 0:
+        return text[:max_len]
+    head_len = budget // 2
+    tail_start = len(text) - (budget - head_len)
+    head = text[:head_len]
+    if not (head[-1:].isspace() or text[head_len].isspace()):
+        # the last word of the head is a part of an argument
+        head = re.sub(r"\S+$", "", head)
+    tail = text[tail_start:]
+    if not (tail[:1].isspace() or text[tail_start - 1].isspace()):
+        # the first word of the tail is a part of an argument
+        tail = re.sub(r"^\S+", "", tail)
+    return (head.rstrip() + COMMAND_CUT_MARKER + tail.lstrip()).strip()
+
+
 def build_request_v2(
     files,
     cycle_number,
@@ -308,7 +362,8 @@ def build_request_v2(
                 # having both a command and a result.
                 "cycle_number": h.get("cycle_number", h.get("cycle", len(normalized_history) + 1)),
                 "program": sanitize_string(h.get("program", ""), max_len=100),
-                "command": sanitize_string(h.get("command", ""), max_len=1000),
+                "command": history_command_for_transport(
+                    h.get("command", "")),
                 "result": sanitize_for_transport(
                     h.get("result", ""),
                     max_len=500,
