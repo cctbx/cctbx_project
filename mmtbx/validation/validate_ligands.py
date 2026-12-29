@@ -4,6 +4,7 @@ import os
 import re
 import traceback
 import iotbx.pdb
+from iotbx.pdb.atom_selection import AtomSelectionError
 from mmtbx import map_tools
 from cctbx import maptbx
 from mmtbx.validation import ligand_interactions
@@ -430,7 +431,8 @@ class manager(list):
 
   def generate_ligand_iselections(self):
     '''
-    Get iselections for each ligand
+    Get iselections for each ligand, each with its selection string. Stops
+    with Sorry if no string selects exactly the atoms of a ligand.
     '''
     ph = self.model.get_hierarchy()
     get_class = iotbx.pdb.common_residue_names_get_class
@@ -461,8 +463,43 @@ class manager(list):
                 else '"%s"' % chain.id
               sel_str = 'chain %s and resseq %s and resname %s ' % (chain_id,
                 rg.resseq_as_int(), resname)
+              altloc_str = ''
               if conformer.altloc and not blank_only:
-                sel_str = sel_str + ' and (altloc %s or altloc " ")' % conformer.altloc
+                altloc_str = ' and (altloc %s or altloc " ")' % conformer.altloc
+              # The results are computed partly from the atoms of the
+              # hierarchy and partly from what the string selects, so the two
+              # have to agree. The insertion code is added only if the string
+              # without it does not select the ligand. No quotes: the string
+              # goes into file names and a phil file.
+              ligand_atoms = set(iselection)
+              candidates = (sel_str + altloc_str,
+                sel_str + 'and resid %s ' % rg.resid().strip() + altloc_str)
+              found = False
+              tried = []
+              for sel_str in candidates:
+                try:
+                  selected = set(self.model.iselection(sel_str))
+                except AtomSelectionError as e:
+                  tried.append('  "%s" is not a valid selection: %s'
+                    % (sel_str.strip(), str(e).splitlines()[0]))
+                  continue
+                if selected == ligand_atoms:
+                  found = True
+                  break
+                tried.append('  "%s" selects %d atoms: %d are not atoms of this '
+                  'ligand, %d atoms of the ligand are missed.' % (
+                  sel_str.strip(), len(selected), len(selected - ligand_atoms),
+                  len(ligand_atoms - selected)))
+              if not found:
+                raise Sorry('\n'.join([
+                  'Ligand %s: neither of the two selection strings tried '
+                  'selects exactly its %d atoms.' % (' '.join((resname + ' '
+                    + chain.id + ' ' + rg.resid()).split()), len(ligand_atoms))]
+                  + tried + [
+                  'The ligand is not validated as the model is. Changing its '
+                  'residue number, insertion code, chain id or altloc in the '
+                  'model file, so that it differs from any other atoms '
+                  'selected (not only in upper and lower case), avoids this.']))
               #print(list(iselection), sel_str)
               yield iselection, sel_str
 

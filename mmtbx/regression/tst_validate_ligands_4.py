@@ -40,6 +40,13 @@ def run():
   run_test36()
   run_test37()
   run_test38()
+  run_test43()
+  run_test45()
+  run_test46()
+  run_test47()
+  run_test50()
+  run_test51()
+  run_test52()
 
 # ------------------------------------------------------------------------------
 
@@ -434,6 +441,211 @@ def run_test38():
       for fn in (pdb_fn, out_fn):
         if os.path.isfile(fn):
           os.remove(fn)
+
+_icode_cryst1 = 'CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1'
+
+_icode_gol = [('C1', 6.578,  9.079, 4.959), ('C2', 6.404, 10.193, 5.989),
+              ('C3', 5.003, 10.183, 6.608), ('O1', 6.482,  7.794, 5.563),
+              ('O2', 6.628, 11.463, 5.370), ('O3', 4.905, 11.289, 7.512)]
+
+def _icode_gol_lines(chain, resid, dx=0.0, occ=1.0, b=20.0, n_atoms=6):
+  '''
+  A glycerol (its first n_atoms atoms) with the residue number and insertion
+  code given (five characters), shifted by dx.
+  '''
+  return ['HETATM%5d  %-3s GOL %s%s   %8.3f%8.3f%8.3f%6.2f%6.2f           %s'
+          % (i + 1, name, chain, resid, x + dx, y, z, occ, b, name[0])
+          for i, (name, x, y, z) in enumerate(_icode_gol[:n_atoms])]
+
+def _icode_ala_lines(chain, resid):
+  '''
+  An alanine at least 5 A from the glycerol, with the residue number and
+  insertion code given (five characters).
+  '''
+  return ['ATOM  %5d  %-3s ALA %s%s   %8.3f%8.3f%8.3f  1.00 30.00           %s'
+          % (i + 1, name, chain, resid, x, y, z, name[0])
+          for i, (name, x, y, z) in enumerate((
+            ('N',  14.220, 4.050, 8.500), ('CA', 13.100, 4.900, 8.900),
+            ('C',  11.900, 4.100, 9.400), ('O',  11.900, 2.900, 9.300),
+            ('CB', 12.700, 5.800, 7.750)))]
+
+def _icode_two_gol(first, second):
+  '''
+  Two glycerols in chain A, 15 A apart, with the residue numbers and insertion
+  codes given (five characters each): the first complete, occupancy 1.00,
+  B 20; the second without O3, occupancy 0.50, B 40.
+  '''
+  return ([_icode_cryst1] + _icode_gol_lines('A', first)
+    + _icode_gol_lines('A', second, dx=15.0, occ=0.5, b=40.0, n_atoms=5))
+
+def _icode_manager(lines):
+  '''
+  The manager after run() for the model given as lines.
+  '''
+  model = mmtbx.model.manager(
+    model_input=iotbx.pdb.input(lines=lines, source_info=None), log=null_out())
+  model.process(make_restraints=True)
+  params = vlmod.master_params().extract().validate_ligands
+  params.ligand_code = []
+  vl = vlmod.manager(model=model, fmodel=None, map_manager=None, params=params,
+                     log=null_out())
+  vl.run()
+  return vl
+
+def _icode_sorry(lines):
+  '''
+  The message of the Sorry that stops the manager on the model given as lines.
+  '''
+  try:
+    _icode_manager(lines)
+  except Sorry as e:
+    return str(e)
+  raise AssertionError('no Sorry')
+
+_icode_sel_str = 'chain A and resseq 1 and resname GOL '
+
+_icode_last_line = ('The ligand is not validated as the model is. Changing its '
+  'residue number, insertion code, chain id or altloc in the model file, so '
+  'that it differs from any other atoms selected (not only in upper and lower '
+  'case), avoids this.')
+
+def run_test43():
+  '''
+  Two ligands that differ only in the insertion code (GOL A 1 and GOL A 1A)
+  are two ligands: each result is that of its own atoms. In the control
+  (GOL A 1 and GOL A 2) the selection strings are as they were.
+  '''
+  print('test43')
+  from iotbx.cli_parser import run_program
+  from mmtbx.programs import validate_ligands as val_lig
+  pdb_fn = 'tst_validate_ligands_4_icode.pdb'
+  json_fn = 'tst_validate_ligands_4_icode_ligand_interactions.json'
+  res = {}
+  try:
+    for second in ('   1A', '   2 '):
+      with open(pdb_fn, 'w') as fh:
+        fh.write('\n'.join(_icode_two_gol('   1 ', second)) + '\nEND\n')
+      result = run_program(
+        program_class = val_lig.Program,
+        args          = [pdb_fn, 'interactions=True'],
+        logger        = null_out())
+      lrs = list(result.ligand_manager)
+      assert len(lrs) == 2, len(lrs)
+      for lr in lrs:
+        atoms = lr.model.get_hierarchy().atoms()
+        heavy = [i for i in lr.ligand_isel
+                 if not atoms[i].element_is_hydrogen()]
+        assert list(lr.ligand_isel_noH) == heavy, (lr.id_str, lr.sel_str)
+        assert list(lr.model.iselection(lr.sel_str)) == list(lr.ligand_isel), \
+          (lr.id_str, lr.sel_str)
+      res[second] = lrs
+  finally:
+    for fn in (pdb_fn, json_fn):
+      if os.path.isfile(fn):
+        os.remove(fn)
+  # 1 and 1A: each from its own atoms
+  for lr, occ, b, bond_n, missing in zip(res['   1A'],
+      (1.0, 0.5), (20.0, 40.0), (5, 4), ([], ['O3'])):
+    assert approx_equal(lr.get_occupancies().occ_mean, occ), lr.id_str
+    assert approx_equal(lr.get_adps().b_mean, b), lr.id_str
+    assert lr.get_adps().n_iso == len(lr.ligand_isel_noH)
+    assert lr.get_rmsds().bond_n == bond_n, (lr.id_str, lr.get_rmsds().bond_n)
+    assert lr.get_missing_atoms().missing_heavy == missing, lr.id_str
+    r = lr.get_interactions()
+    assert r['status'] == 'ok', r
+    assert '"' not in lr.fn_string, lr.fn_string
+  assert res['   1A'][0].fn_string != res['   1A'][1].fn_string
+  # the control: the strings are unchanged
+  assert [lr.sel_str for lr in res['   2 ']] == [
+    'chain A and resseq 1 and resname GOL ',
+    'chain A and resseq 2 and resname GOL ']
+
+def run_test45():
+  '''
+  Two ligands whose insertion codes differ only in case (GOL A 1a and
+  GOL A 1A): neither string selects the first alone, resid is matched without
+  regard to case. The manager stops; the message names the ligand and gives,
+  for each string, the atoms selected, those of them that are not atoms of the
+  ligand and the atoms of the ligand that are missed.
+  '''
+  print('test45')
+  msg = _icode_sorry(_icode_two_gol('   1a', '   1A'))
+  lines = msg.splitlines()
+  assert len(lines) == 4, msg
+  assert lines[0] == ('Ligand GOL A 1a: neither of the two selection strings '
+    'tried selects exactly its 6 atoms.'), msg
+  counts = (' selects 11 atoms: 5 are not atoms of this ligand, 0 atoms of the '
+    'ligand are missed.')
+  assert lines[1] == '  "chain A and resseq 1 and resname GOL"' + counts, msg
+  assert lines[2] == \
+    '  "chain A and resseq 1 and resname GOL and resid 1a"' + counts, msg
+  assert lines[3] == _icode_last_line, msg
+
+def run_test46():
+  '''
+  A protein residue and a ligand with the same residue number and no insertion
+  code in one chain id, separated by TER: the selection string of the ligand
+  has no resid.
+  '''
+  print('test46')
+  vl = _icode_manager([_icode_cryst1] + _icode_ala_lines('A', '   1 ')
+    + ['TER'] + _icode_gol_lines('A', '   1 '))
+  assert [lr.sel_str for lr in vl] == [_icode_sel_str], \
+    [lr.sel_str for lr in vl]
+
+def run_test47():
+  '''
+  A residue number field that cannot be decoded (' 1AB') in a residue that is
+  not a ligand does not stop the search for ligands.
+  '''
+  print('test47')
+  vl = _icode_manager([_icode_cryst1] + _icode_gol_lines('A', '   1 ')
+    + _icode_ala_lines('B', ' 1AB '))
+  assert [lr.sel_str for lr in vl] == [_icode_sel_str], \
+    [lr.sel_str for lr in vl]
+  assert len(vl[0].ligand_isel_noH) == 6
+
+def run_test50():
+  '''
+  A ligand and a residue with another name that differ in the insertion code
+  (GOL A 1 and ALA A 1A): the residue name tells them apart, the selection
+  string of the ligand has no resid.
+  '''
+  print('test50')
+  vl = _icode_manager([_icode_cryst1] + _icode_gol_lines('A', '   1 ')
+    + _icode_ala_lines('A', '   1A'))
+  assert [lr.sel_str for lr in vl] == [_icode_sel_str], \
+    [lr.sel_str for lr in vl]
+
+def run_test51():
+  '''
+  An insertion code that the selection syntax does not accept ('(') on a
+  ligand that the string without resid selects (ALA A 1 and GOL A 1(): the
+  ligand is validated.
+  '''
+  print('test51')
+  vl = _icode_manager([_icode_cryst1] + _icode_ala_lines('A', '   1 ')
+    + _icode_gol_lines('A', '   1('))
+  assert [lr.sel_str for lr in vl] == [_icode_sel_str], \
+    [lr.sel_str for lr in vl]
+  assert len(vl[0].ligand_isel_noH) == 6
+  assert vl[0].get_rmsds().bond_n == 5
+
+def run_test52():
+  '''
+  A single ligand that neither string selects (residue number field '0001'):
+  the message says that each string selects no atom and misses the six of the
+  ligand.
+  '''
+  print('test52')
+  msg = _icode_sorry([_icode_cryst1] + _icode_gol_lines('A', '0001 '))
+  lines = msg.splitlines()
+  assert len(lines) == 4, msg
+  assert lines[0] == ('Ligand GOL A 0001: neither of the two selection strings '
+    'tried selects exactly its 6 atoms.'), msg
+  assert msg.count(' selects 0 atoms: 0 are not atoms of this ligand, 6 atoms '
+    'of the ligand are missed.') == 2, msg
+  assert lines[3] == _icode_last_line, msg
 
 # ------------------------------------------------------------------------------
 
