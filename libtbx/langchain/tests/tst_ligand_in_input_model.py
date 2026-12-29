@@ -1003,12 +1003,27 @@ def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
       "Fit the ligand.", [named_as_model, "/w/ADP.cif"])
     assert_in("ligand=" + named_as_model, command.split())
   # ... and with no other file for the slot: it is fitted, as before
-  # the rule (with no such file at all there is still no command)
-  for named_as_model in ("/w/predicted_ATP.pdb", "/w/placed_ATP.pdb"):
-    command, error, log = _built("Fit the ligand.", [named_as_model])
-    assert_in("ligand=" + named_as_model, command.split())
-  command, error, log = _built("Fit the ligand.", [])
-  assert_equal(command, "")
+  # the rule (also where it is the only candidate: the session holds
+  # no input model, only the refined one, which the model slot takes)
+  for named_as_model in ("/w/predicted_ATP.pdb", "/w/placed_ATP.pdb",
+                         "/w/rsr_ATP.pdb", "/w/search_model_ATP.pdb",
+                         "/w/ATP_search.pdb"):
+    for inputs in (INPUTS, INPUTS[1:]):
+      command, error, log = _built(
+        "Fit the ligand.", [named_as_model], inputs=inputs)
+      assert_in("ligand=" + named_as_model, command.split())
+      assert_in("model=" + REFINED[0], command.split())
+  # ... not a file that the model slot of this command took: it is
+  # not given as the model and as the ligand of one command
+  for named_as_model in ("/w/phaser_ATP.pdb", "/w/docked_ATP.pdb"):
+    for inputs in (INPUTS, INPUTS[1:]):
+      command, error, log = _built(
+        "Fit the ligand.", [named_as_model], inputs=inputs)
+      assert_equal(command, "", named_as_model)
+  # (with no such file at all there is still no command)
+  for inputs in (INPUTS, INPUTS[1:]):
+    command, error, log = _built("Fit the ligand.", [], inputs=inputs)
+    assert_equal(command, "")
   print("  PASSED")
 
 
