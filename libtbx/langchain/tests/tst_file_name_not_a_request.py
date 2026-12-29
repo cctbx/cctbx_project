@@ -268,6 +268,28 @@ def test_what_stands_beside_the_name_is_still_read():
         assert _stop(text) == (after, None), (text, _stop(text))
 
 
+def test_a_name_still_tells_the_kind_of_experiment():
+    """The words that say cryo-EM are looked for in the text as it
+    is: a map named cryoem_map.ccp4 or half_map_cryo.ccp4 says
+    cryo-EM, and a refinement asked for with it is a real-space
+    one, as it was before the names of files were taken out."""
+    for text in (
+            "Refine the model into cryoem_map.ccp4 and stop",
+            "Refine model.pdb against the half_map_cryo.ccp4 and stop",
+            "Refine the model into map.mrc and stop"):
+        assert _stop(text) == ("phenix.real_space_refine", None), (
+            text, _stop(text))
+    # without such a word it is an X-ray refinement, as before
+    for text in ("Refine the model into sample.ccp4 and stop",
+                 "Refine PHASER.1.pdb and stop"):
+        assert _stop(text) == ("phenix.refine", None), (
+            text, _stop(text))
+    # a program's name in the name of a map does not say X-ray
+    text = "Refine the model into phaser_map.mrc and stop"
+    assert _stop(text) == ("phenix.real_space_refine", None), (
+        text, _stop(text))
+
+
 def _context(text, directives=None):
     return _quiet(plan_generator._build_context, user_advice=text,
                   available_files=_FILES, directives=directives)
@@ -692,6 +714,7 @@ _TESTS = [
     test_refine_the_model_of_phaser_is_a_refinement,
     test_a_file_name_reads_as_any_other_name,
     test_what_stands_beside_the_name_is_still_read,
+    test_a_name_still_tells_the_kind_of_experiment,
     test_a_name_still_tells_what_the_file_is,
     test_what_is_no_file_name_is_read_as_before,
     test_without_file_names,

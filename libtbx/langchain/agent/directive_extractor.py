@@ -4546,7 +4546,8 @@ def _is_stop_after_requested(advice):
     return False
 
 
-def _resolve_after_program(directives, advice_lower, original_files=None):
+def _resolve_after_program(directives, advice_lower, original_files=None,
+                           experiment_text=None):
     """General after_program resolver.
 
     Corrects after_program based on how many workflow actions the
@@ -4623,13 +4624,20 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
 
     # FALLBACK signal — text heuristic.  Used only when files
     # weren't supplied OR are mixed (helper returned None).
+    # The cryo-EM words are read in experiment_text where that is
+    # given: the text as the user wrote it, in which the name of a
+    # file may say cryo-EM ("cryoem_map.ccp4") where advice_lower is
+    # without the names.  The X-ray words are names of programs and
+    # methods, and are not read in the name of a file.
     if _exp is None:
+        if experiment_text is None:
+            experiment_text = advice_lower
         _is_cryoem = bool(re.search(
             r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage'
             r'|sharpen|map.sharpening|auto.sharpen'
             r'|resolve.cryo|dock.in.map|map.to.model'
             r'|density.modif\w*\s+map',
-            advice_lower))
+            experiment_text))
         _is_xray = bool(re.search(
             r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|'
             r'sad|mad|molecular.?replacement',
@@ -4893,7 +4901,8 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
 
 
 def _apply_workflow_intent_fallback(directives, advice_lower,
-                                    original_files=None):
+                                    original_files=None,
+                                    experiment_text=None):
     """Apply deterministic workflow intent patterns to directives.
 
     v115.09: Shared by both LLM and rules-based paths.  When the LLM
@@ -4981,7 +4990,8 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
     # v119.H18: pass original_files so files-win experiment-type
     # detection extends here too.
     _resolve_after_program(directives, advice_lower,
-                           original_files=original_files)
+                           original_files=original_files,
+                           experiment_text=experiment_text)
 
 
 # Lowest resolution (A) that the rules-only reader takes from a text
@@ -5062,8 +5072,11 @@ def extract_directives_simple(
     # or a setting word reads advice_lower, which is without the
     # names of files (refine PHASER.1.pdb is not Phaser; the
     # extension stays, so ".mrc" still says cryo-EM).  The readers
-    # of values read user_advice as it is.
+    # of values read user_advice as it is, and so do the words that
+    # say cryo-EM (advice_as_given): a name may tell what the file
+    # is ("cryoem_map.ccp4", "half_map_1.ccp4").
     advice_lower = without_file_names(user_advice).lower()
+    advice_as_given = user_advice.lower()
 
     # Extract resolution: the first number that the text gives as a
     # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and
@@ -5361,7 +5374,7 @@ def extract_directives_simple(
             del directives["stop_conditions"]
 
     # Detect experiment type from context to help with density modification
-    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_lower))
+    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_as_given))
     is_xray = bool(re.search(r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|sad|mad|molecular.?replacement', advice_lower))
 
     # NOTE (Fix 2, v115): Removed "Stop Condition:" parser that used to
@@ -5591,7 +5604,8 @@ def extract_directives_simple(
 
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
-    _apply_workflow_intent_fallback(directives, advice_lower)
+    _apply_workflow_intent_fallback(
+        directives, advice_lower, experiment_text=advice_as_given)
     _strike_rejected_programs(
         directives, advice_lower, _found_by,
         _skip_a_declined_ligand_fit(directives, advice_lower))

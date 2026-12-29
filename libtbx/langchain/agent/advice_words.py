@@ -500,6 +500,9 @@ _WORD_AT = re.compile(r"\w")
 _DENIED_BEFORE = re.compile(
     r"\b" + any_of(NOT_WORD, NO_NEED)
     + r"\s+(?:" + any_of(*SMALL_WORDS) + r"\s+)*$")
+# ("Not" right after "if" denies nothing: "if not skip autobuild"
+# is "if that is not so, skip autobuild".)
+_IF_BEFORE = re.compile(r"\bif\s+$")
 # (A stated limit: only a word right before it denies a rejecting
 # word.  "Not without rebuilding" asks for the rebuilding, but an
 # order not to come to an end without something, "do not stop
@@ -752,7 +755,8 @@ def _or_joins_after(text, start, end, things=None):
 def denied_before(before):
     """Say whether a word that says "not" stands at the end of a
     text, alone or with the small words that may follow a rejecting
-    word ("we cannot ", "should not even ").
+    word ("we cannot ", "should not even ").  A "not" right after
+    "if" is none ("if not ").
 
     Parameters
     ----------
@@ -763,7 +767,10 @@ def denied_before(before):
     -------
     bool
     """
-    return bool(_DENIED_BEFORE.search(before))
+    found = _DENIED_BEFORE.search(before)
+    if not found:
+        return False
+    return not _IF_BEFORE.search(before[:found.start()])
 
 
 def reading_at(advice_lower, position, things=None):
@@ -825,7 +832,7 @@ def reading_at(advice_lower, position, things=None):
             if not (by_or or _or_joins_after(
                     advice_lower, position, after, things)):
                 continue
-        if (_DENIED_BEFORE.search(before[:start])
+        if (denied_before(before[:start])
                 or _limited_at(advice_lower, position, after)):
             return NO_ORDER
         if more and _DENIES.fullmatch(word.group()):
