@@ -12,8 +12,8 @@ import os
 import sys
 from mmtbx.validation.clashscore2 import clashscore2
 from libtbx.program_template import ProgramTemplate
-from libtbx.utils import multi_out
 from mmtbx.programs.json_alone_on_stdout import log_to_stderr_with_json
+from mmtbx.programs.json_alone_on_stdout import _stderr_for_stdout
 from datetime import datetime
 from mmtbx.probe import Helpers
 
@@ -22,20 +22,6 @@ try:
 except ImportError:
   pass
 #from libtbx.utils import Sorry
-
-def _streams_but_stdout(logger):
-  """
-  The streams that logger writes to, with stderr in the place of stdout
-  (the parser's logger is a multi_out of stdout and its log). logger is not
-  changed. --quiet: the parser's log alone, so nothing is shown.
-  """
-  streams = [logger]
-  if isinstance(logger, multi_out): streams = logger.file_objects
-  result = []
-  for f in streams:
-    if f is sys.stdout: f = sys.stderr
-    if not any(f is g for g in result): result.append(f)
-  return result
 
 class Program(log_to_stderr_with_json, ProgramTemplate):
   prog = os.getenv('LIBTBX_DISPATCHER_NAME')
@@ -201,8 +187,8 @@ Example:
     else:
       print(round(self.results.get_clashscore(),2), file=self.logger)
       # stdout stays the number alone
-      for out in _streams_but_stdout(self.logger):
-        self.results.show_residues_without_restraints(out=out)
+      self.results.show_residues_without_restraints(
+        out=_stderr_for_stdout(self.logger))
 
   def get_results(self):
     return self.results
