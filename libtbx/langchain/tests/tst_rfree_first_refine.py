@@ -1047,6 +1047,12 @@ def test_a_directive_alone_is_no_request_for_new_flags():
     for facts in _both_forms({"data.mtz": False}):
         for step in ("build", "fallback"):
             check(True, _with_fact(facts, False), step)
+    # so does a file of unknown state (the client sent no answer for
+    # it), also when the user's words do not speak of flags
+    for step in ("build", "fallback"):
+        check(True, _with_fact({"mtz_rfree_map": {}}, False), step)
+        check(True, _with_fact({"mtz_rfree_map": {}}, False), step,
+              directives=LIVE_DIRECTIVES)
     # the user is told when a setting for new flags is not used, and
     # only then
     from agent.command_builder import CommandBuilder, CommandContext
@@ -1153,6 +1159,9 @@ def test_the_users_words_that_do_not_speak_of_the_flags():
             "Create new Rfree flags",
             "pick a different free set and refine again",
             "Generate new flags.",
+            "Please generate new test sets",
+            "create a new validation set of 5%",
+            "new FreeRflags",
             "Refine with new Rfree.",
             "Refine with no waters and new R-free flags.",
             "Goals:\n- do not add waters\n- generate new R-free flags\n",
