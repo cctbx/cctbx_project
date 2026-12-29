@@ -796,10 +796,12 @@ def test_electrons_engine():
 def test_electrons_engine_lists():
   """show of the electrons.run result lists the units where the templates
   were taken over the atoms and those without a template, or says that no
-  atom is charged. A plain total comes with the totals no template confirms
-  printed, and nothing else (paraquat: nothing); verbose=True prints show
-  instead. Both go to log where one is given, also where run makes the
-  model from records (NO; ASP without HD2)."""
+  atom is charged. A plain total comes with these two lists printed and
+  nothing else (paraquat: the one unit its template decides; a sulfate
+  without a template: its total); verbose=True prints show instead, and with
+  return_formal_charges nothing is printed without it. Both go to log where
+  one is given, also where run makes the model from records (NO; ASP without
+  HD2)."""
   assert electrons.run(model=get_model(ccd_residue("HOH")),
     engine="formal_charges", return_formal_charges=True).show() == \
     "  no charged atoms\n"
@@ -826,10 +828,16 @@ def test_electrons_engine_lists():
   assert [l[:36] for l in log.getvalue().splitlines()] == [
     "  not checked by a template: 9QX A 1",
     "  not checked by a template: NO A 1 "], log.getvalue()
-  printed = StringIO()
+  taken = ("2 from residue templates, 0 from its atoms and bonds alone: the "
+           "templates' charges are taken\n")
+  log, printed = StringIO(), StringIO()
   with redirect_stdout(printed):
     assert electrons.run(model=khj, engine="formal_charges") == 2
-  assert printed.getvalue() == "", printed.getvalue()
+    assert electrons.run(model=khj, engine="formal_charges", log=log) == 2
+    electrons.run(model=khj, engine="formal_charges",
+                  return_formal_charges=True)
+  for text in (printed.getvalue(), log.getvalue()):
+    assert text.count("\n") == 1 and taken in text, text
   printed = StringIO()
   with redirect_stdout(printed):
     assert electrons.run(model=khj, engine="formal_charges",

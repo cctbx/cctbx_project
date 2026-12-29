@@ -1680,15 +1680,21 @@ class _formal_charges_distribution(dict):
     return [[atoms[i], electrons] for i, electrons in sorted(self.items())]
 
   def show(self):
-    """The charged atoms with their charges, the units where the templates
-    were taken over the atoms and the totals no template confirms, as text."""
+    """The charged atoms with their charges, the disagreements and the
+    totals no template confirms (show_disagreements, show_unchecked), as
+    text."""
     text = "".join(f"  {atom.quote()} {-electrons:+d}\n"
                    for atom, electrons in self.get_charged_atoms())
     if not text:
       text = "  no charged atoms\n"
-    for disagreement in self.formal_charges.disagreements:
-      text += f"  {disagreement}: the templates' charges are taken\n"
-    return text + self.show_unchecked()
+    return text + self.show_disagreements() + self.show_unchecked()
+
+  def show_disagreements(self):
+    """formal_charges.disagreements, one per line, as text: the units that
+    are their templates, where the templates' charges were preferred to
+    another or a tied total of the atoms and bonds."""
+    return "".join(f"  {disagreement}: the templates' charges are taken\n"
+                   for disagreement in self.formal_charges.disagreements)
 
   def show_unchecked(self):
     """The totals no template confirms, one per line, as text."""
@@ -1736,9 +1742,10 @@ def run(pdb_filename=None,
     charges an N, O or S for an H it lacks (a water without H is O2-: leave
     such waters out).
   log : file object
-    Where engine="formal_charges" prints: with verbose the charges, else,
-    when it returns the total, the totals no template confirms. sys.stdout
-    by default.
+    Where engine="formal_charges" prints: with verbose, show (the charges
+    and the two lists below), else, when it returns the total,
+    formal_charges.disagreements and formal_charges.unchecked (Returns).
+    sys.stdout by default.
 
   Returns
   -------
@@ -1750,8 +1757,12 @@ def run(pdb_filename=None,
     get_charged_atoms and show, and the attribute formal_charges, the
     formal_charges.model_charges of the run. Check formal_charges.unchecked:
     the charges no template confirms (a conjugated dication or dianion is read
-    as neutral, a radical as a closed shell). run prints them to log when it
-    returns the total; with return_formal_charges only with verbose.
+    as neutral, a radical as a closed shell), and formal_charges.disagreements:
+    the units that are their templates, where the templates' charges were
+    preferred to another or a tied total of the atoms and bonds (not every
+    unit where the templates decide: formal_charges.model_charges). run
+    prints both to log when it returns the total; with return_formal_charges
+    only with verbose.
 
   Raises
   ------
@@ -1818,7 +1829,9 @@ def _run_electrons(model, return_formal_charges, verbose, extra_sigma_bonds,
       specific_atom_multiplicities=specific_atom_multiplicities))
     if verbose: print(distribution.show(), end="", file=log)
     if return_formal_charges: return distribution
-    if not verbose: print(distribution.show_unchecked(), end="", file=log)
+    if not verbose:
+      print(distribution.show_disagreements(), end="", file=log)
+      print(distribution.show_unchecked(), end="", file=log)
     return distribution.get_total_charge()
   atom_valences = electron_distribution(
     model.get_hierarchy(),

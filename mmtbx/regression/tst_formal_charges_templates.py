@@ -864,11 +864,13 @@ def test_restraint_file_without_orders():
 
 
 def test_no_restraints():
-  """A sulfate without restraints has no bonds in the model and stops, as does
-  hydrogen peroxide, whose O have an H each; the O1 of the sulfate alone is
-  -2 and listed in unchecked. With each charge given (O2-, S6+) the sulfate
-  is -2. Trifluoroacetate, whose F have no bonds in the model, stops though
-  it has a template."""
+  """A sulfate without restraints has no bonds in the model and stops, as
+  does hydrogen peroxide, whose O have an H each; the O1 of the sulfate
+  alone is -2 and listed in unchecked. With each charge given (O2-, S6+) the
+  sulfate is -2. Trifluoroacetate, whose F have no bonds in the model, stops
+  though it has a template. Hydrogen peroxide with its restraints is 0;
+  where the model lacks the O-O bond of its template it is 0 by the
+  template, with each O in disagreements (-1 by its bonds)."""
   model = get_model(pdb_sulfate, stop_for_unknowns=False)
   peroxide = get_model(ccd_residue("PEO").replace(" PEO ", " 9QX "),
                        stop_for_unknowns=False)
@@ -890,6 +892,22 @@ def test_no_restraints():
       "restraints, or its charges in specific_atom_charges)")
   finally:
     capping.bond_table = bond_table
+  peo = get_model(ccd_residue("PEO"), stop_for_unknowns=False)
+  o_o = set(i_seq_of(peo, 1, name) for name in ("O1", "O2"))
+  def without_o_o(*args, **kwargs):
+    table = {}
+    for i, bonded in bond_table(*args, **kwargs).items():
+      table[i] = [j for j in bonded if set((i, j)) != o_o]
+    return table
+  assert_charges(peo, 0, [])
+  capping.bond_table = without_o_o
+  try:
+    r = charges(peo)
+  finally:
+    capping.bond_table = bond_table
+  assert r.total == 0 and len(r.result.disagreements) == 2 and all(
+    "0 from residue templates, -1 from its atoms and bonds alone" in d
+    for d in r.result.disagreements), (r.total, r.result.disagreements)
 
 
 def test_restraint_files():

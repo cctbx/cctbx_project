@@ -37,16 +37,19 @@ Where the totals differ or tie, it takes the templates' charges if
   - the atoms tie, the templates have one of the tied totals and an atom
     of the unit is charged for an H it lacks: the model's H set the
     protonation (4-iodopyrazole without the H of its N is -1);
-  - each residue of the unit is its template (the template's H and bonds on
-    every heavy atom and no other, no given charge, and a template with the
-    charges of its entry: not superoxide, 2FK), and the unit has only C, N
-    and O (paraquat is +2, where its atoms alone give 0) or the templates
-    have one of the tied totals (tetraphenylarsonium is +1): these are the
-    molecule's own formal charges. Only these units are in
+  - each residue of the unit is its template (every heavy atom of the
+    template with the template's H and no bond the template lacks, bonds
+    to metals apart, no given charge, and a template with the charges of
+    its entry: not superoxide, 2FK), and the unit has only C, N and O
+    (paraquat is +2, where its atoms alone give 0) or the templates have
+    one of the tied totals (tetraphenylarsonium is +1): these are the
+    molecule's own formal charges. A bond of the template between two
+    atoms of the model counts as there, also where the model's bonds lack
+    it (a restraint entry without the bond). Only these units are in
     model_charges.disagreements.
 
-The model is taken as it is: an atom that lacks a bond its template has is
-charged for it (an N without its H is deprotonated, the SG of half a
+The model is taken as it is: an atom without a neighbour its template has is
+charged for that bond (an N without its H is deprotonated, the SG of half a
 disulfide is S-, a water without H is O2-: leave such waters out), but these
 stop:
   - a C, unless a second C lacks a bond too, bonded to it (read as C=C) or

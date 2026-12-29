@@ -702,9 +702,11 @@ def _residues(context, n_h):
 
 def _set_states(context, residue, mapping, n_h):
   """The _atom_state of every heavy atom of a residue with a template.
-  residue.exact: the residue is its template (every heavy atom with the
-  template's H and bonds and no other, none of a given charge) and the
-  template has the charges of its entry."""
+  residue.exact: the residue is its template (every heavy atom of the
+  template with the template's H and no bond the template lacks, bonds to
+  metals apart, none of a given charge) and the template has the charges
+  of its entry. A bond of the template between two atoms of the residue is
+  not looked up in the model."""
   from rdkit import Chem
   table = Chem.GetPeriodicTable()
   template = residue.template
