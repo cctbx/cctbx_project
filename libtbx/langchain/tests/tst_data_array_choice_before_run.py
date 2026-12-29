@@ -22,6 +22,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+from io import StringIO
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -319,20 +320,26 @@ def test_the_agents_xtriage_command_gets_the_label():
   """label_command_before_run adds the label of the recovery to a
   phenix.xtriage command of the form the agent builds that would stop,
   and stores the recovery in the client's session as the client stores
-  it after the stop: under the path of the command, counted as one
-  recovery attempt, with no retry forced.  phenix.xtriage reads the
-  file with the added label."""
+  it after the stop: under the path as phenix.xtriage reads it, counted
+  as one recovery attempt, with no retry forced.  The commands of the
+  agent's own builder (ProgramRegistry.build_command) are among them.
+  phenix.xtriage reads the file with the added label."""
   print("Test: the_agents_xtriage_command_gets_the_label")
   if not _have_cctbx():
     print("  SKIPPED (cctbx unavailable)")
     return
   files = _Files()
   try:
+    from agent.program_registry import ProgramRegistry
     label = _label
     sequence = "scaling.input.asu_contents.sequence_file=%s" % files.sequence
     for path, for_xtriage in ((files.tie, "I(+)"), (files.lower, "IMEAN")):
-      for command in (_command(path), _command(path, sequence),
-                      _command('"%s"' % path, sequence)):
+      built = [
+        ProgramRegistry().build_command(XTRIAGE, inputs) for inputs in (
+          {"data_mtz": path},
+          {"data_mtz": path, "sequence": files.sequence})]
+      assert_equal(built, [_command(path), _command(path, sequence)])
+      for command in built + [_command('"%s"' % path, sequence)]:
         session = _session(files)
         new_command, recovery = label(command, session, {"history": []})
         assert_equal(new_command,
@@ -396,6 +403,27 @@ def test_any_other_command_is_left_as_it_is():
     # a file whose own name holds a second setting
     with_semicolon = "%s;%s=IMEAN" % (files.sequence, PARAMETER)
     shutil.copy(files.sequence, with_semicolon)
+    # the tie, and a sequence file, under paths with a character that
+    # PHIL interprets: phenix.xtriage does not read these files
+    in_phil = []
+    for name in ("a$b", "a;b", "a{b", "a}b"):
+      os.mkdir(os.path.join(files.folder, name))
+      shutil.copy(files.tie, os.path.join(files.folder, name))
+      in_phil.append(
+        _command("'%s'" % os.path.join(files.folder, name, "tie.mtz")))
+    with_dollar = os.path.join(files.folder, "s$q.fa")
+    shutil.copy(files.sequence, with_dollar)
+    in_phil.append(_command(
+      files.tie, "'scaling.input.asu_contents.sequence_file=%s'" % with_dollar))
+    # a path that is no file, though its shortened form is one
+    try:
+      os.makedirs(os.path.join(files.folder, "deep", "er"))
+      os.symlink(os.path.join(files.folder, "deep", "er"),
+                 os.path.join(files.folder, "link"))
+      in_phil.append(_command(
+        os.path.join(files.folder, "link", os.pardir, "tie.mtz")))
+    except (OSError, NotImplementedError, AttributeError):
+      pass
     def beside(name):
       path = os.path.join(files.folder, name)
       with open(path, "w", encoding="utf-8") as f:
@@ -418,7 +446,6 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.tie, beside("p.phil")),
       _command(file_name % files.tie),
       _command(file_name % files.tie, file_name % beside("other.ref")),
-      _command(os.path.basename(files.tie)),
       _command(files.tie, files.lower),
       _command(files.tie, beside("peak.sca")),
       _command(files.tie, beside("peak.hkl")),
@@ -427,7 +454,6 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.tie, "--verbose"),
       _command(files.tie, "'%s;%s=IMEAN'" % (sequence, PARAMETER)),
       _command(files.tie, sequence + ".missing"),
-      _command(as_scalepack),
       _command(files.tie, "%s%s" % (
         "scaling.input.asu_contents.sequence_file=", with_semicolon)),
       _command('"%s"' % os.path.join(blank, "tie.mtz")),
@@ -435,17 +461,60 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.no_mtz), _command(files.missing), _command(),
       _command(files.no_symmetry),
       _command(files.tie, '"unbalanced'),
-      ""]
+      ""] + in_phil
     for command in commands:
       session = _session(files)
       assert_equal(label(command, session), (command, None))
       assert_true(_nothing_stored(session), (command, session.data))
+    # a relative path, from the folder of the file
+    here = os.getcwd()
+    os.chdir(files.folder)
+    try:
+      command = _command(os.path.basename(files.tie))
+      session = _session(files)
+      assert_equal(label(command, session), (command, None))
+      assert_true(_nothing_stored(session), session.data)
+    finally:
+      os.chdir(here)
+    # a name that is not an MTZ file's: the file is not opened
+    # (the agent code takes the module by either of its two names)
+    inspectors = [mtz_inspector]
+    try:
+      from libtbx.langchain.agent import mtz_inspector as by_full_name
+      inspectors.append(by_full_name)
+    except ImportError:
+      pass
+    probes = [module.ambiguous_data_message for module in inspectors]
+    opened = []
+    def recorded(*args, **kw):
+      opened.append(args)
+      return probes[0](*args, **kw)
+    for module in inspectors:
+      module.ambiguous_data_message = recorded
+    try:
+      session = _session(files)
+      assert_equal(label(_command(as_scalepack), session),
+                   (_command(as_scalepack), None))
+      assert_true(_nothing_stored(session), session.data)
+      assert_equal(opened, [])
+      label(_command(files.tie), _session(files))
+      assert_equal(len(opened), 1)
+    finally:
+      for module, probe in zip(inspectors, probes):
+        module.ambiguous_data_message = probe
     # a session that has used up its recoveries of this kind
     session = _session(files, recovery_attempts={
       "ambiguous_data_labels": {"count": 3, "files_tried": {}}})
-    assert_equal(label(_command(files.tie), session),
-                 (_command(files.tie), None))
+    printed, sys.stdout = sys.stdout, StringIO()
+    try:
+      result = label(_command(files.tie), session)
+      text = sys.stdout.getvalue()
+    finally:
+      sys.stdout = printed
+    assert_equal(result, (_command(files.tie), None))
     assert_true(not session.data.get("recovery_strategies"))
+    # the warning is for the stop, which has not happened
+    assert_true("RECOVERY LIMIT" not in text, text)
   finally:
     files.remove()
   print("  PASSED")

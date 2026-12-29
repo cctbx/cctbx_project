@@ -7312,11 +7312,13 @@ steps 1 to 5 then chose the array.  The client now asks the agent code
 about each command just before it records and runs it (`ai_agent.py`,
 `_label_command_before_run`, under `auto_recovery`, not in a dry run).
 `error_analyzer.label_command_before_run` acts only on a command that is
-certain to stop: a `phenix.xtriage` command of the form the agent builds
-(the MTZ file by its absolute path, and beside it only the settings of
-the program's optional input files in `programs.yaml`, each with a file
-that is there as its whole value and no `;`), for a file with no stored recovery,
-on which iotbx finds the tie (`mtz_inspector.ambiguous_data_message`:
+certain to stop: a `phenix.xtriage` command of the plain form the agent
+builds (the MTZ file, which is there, by its absolute path, and beside
+it only the settings of the program's optional input files in
+`programs.yaml`, each with a file that is there as its whole value;
+every path one that PHIL reads as it is written, so none with `;`, a
+brace or `$`), for a file with no stored recovery, on which iotbx finds
+the tie (`mtz_inspector.ambiguous_data_message`:
 the file's symmetry and iotbx's own selection, as `phenix.xtriage` calls
 them).  The client gives the words of the command as it splits them to
 run it.  A path with a blank is left to the stop: the recovery cannot
@@ -7329,8 +7331,18 @@ and counts it as after a stop, and adds the
 label of `phenix.xtriage` to the command.  The stored recovery, its
 count and the recorded command are then those of the repeated run after
 a stop; the failed run and the forced retry are not there.  If the
-choice cannot be made (no cctbx, an older agent or client, any error)
-the program stops as before and steps 1 to 5 apply.
+choice cannot be made (no cctbx, an older agent or client, any error,
+or the session's recoveries of this kind used up) the program stops as
+before and steps 1 to 5 apply.
+
+An older step with the same aim is in the BUILD node of
+`graph_nodes.py` ("MTZ LABEL INJECTION"): it adds a label from
+`categorized_files["mtz_array_info"]`.  That entry is filled only by
+`_categorize_files_hardcoded`, the fall-back used when the YAML rules
+cannot be loaded, so the step does not act in a normal session and did
+not prevent this stop.  It is left as it is; where it does act its
+label is in the command, and the choice before the run then leaves the
+command alone.
 
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.

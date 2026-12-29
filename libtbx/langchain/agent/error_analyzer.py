@@ -119,6 +119,9 @@ PHASING_PREFERENCES = ("use_experimental_phasing", "use_mr_sad")
 # The first program that reads the data of an X-ray session: the choice
 # of a data array before a run is made for it.
 FIRST_DATA_PROGRAM = "phenix.xtriage"
+# the error of recoverable_errors.yaml that the choice before a run
+# answers
+EARLY_CHOICE_ERROR = "ambiguous_data_labels"
 
 
 class ErrorAnalyzer:
@@ -638,6 +641,10 @@ class ErrorAnalyzer:
                 from agent.mtz_inspector import ambiguous_data_message
             except ImportError:
                 return None
+        # no warning of a used-up limit before any stop: analyze gives
+        # it when the program has stopped
+        if not self._check_retry_limits(session, EARLY_CHOICE_ERROR)[0]:
+            return None
         return self.analyze(
             log_text=ambiguous_data_message(
                 data_file, self._first_data_parameter()),
@@ -1492,11 +1499,41 @@ def _plain_xtriage_settings():
                  if (entry.get("flag") or "").endswith("="))
 
 
+def _phil_reads_as_written(value):
+    """True if PHIL reads <a name>=value as one setting with that value.
+
+    phenix.xtriage gives each of its arguments to PHIL, a file as
+    <its parameter>=<path>.  A value with a ";", a brace or a blank is
+    not read as written, and a "$" stands for a variable there, so the
+    program does not get the file the value names.
+
+    Parameters
+    ----------
+    value : str
+        The value of a setting as the command has it.
+
+    Returns
+    -------
+    bool
+        False also where PHIL is not available or cannot read it.
+    """
+    if "$" in value:
+        return False
+    try:
+        import libtbx.phil
+        objects = libtbx.phil.parse("file_name=%s" % value).objects
+        return len(objects) == 1 \
+            and [word.value for word in objects[0].words] == [value]
+    except Exception:
+        return False
+
+
 def _data_file_of_plain_xtriage(words):
-    """The MTZ file of a phenix.xtriage command of the form the agent
-    builds: the data file by its absolute path, and beside it only
-    settings of _plain_xtriage_settings whose value is a file that is
-    there and has no ";", which separates settings in PHIL.
+    """The MTZ file of a phenix.xtriage command of the plain form the
+    agent builds: the data file by its absolute path, and beside it
+    only settings of _plain_xtriage_settings whose value is a file that
+    is there.  The data file is there too, and PHIL reads each of the
+    paths as it is written (_phil_reads_as_written).
 
     Any other word (a label under any name, a parameter file, another
     file, a space group, an option, a setting with more in its value
@@ -1520,15 +1557,18 @@ def _data_file_of_plain_xtriage(words):
         return None
     files = [word for word in words[1:] if "=" not in word]
     if len(files) != 1 or not files[0].lower().endswith(".mtz") \
-            or not os.path.isabs(files[0]):
+            or not os.path.isabs(files[0]) \
+            or not os.path.isfile(files[0]) \
+            or not _phil_reads_as_written(files[0]):
         return None
     plain = _plain_xtriage_settings()
     for word in words[1:]:
         if "=" not in word:
             continue
         flags = [flag for flag in plain if word.startswith(flag)]
-        if not flags or ";" in word \
-                or not os.path.isfile(word[len(flags[0]):]):
+        value = word[len(flags[0]):] if flags else ""
+        if not flags or not os.path.isfile(value) \
+                or not _phil_reads_as_written(value):
             return None
     return os.path.abspath(files[0])
 
