@@ -21,6 +21,7 @@ Usage:
 from __future__ import absolute_import, division, print_function
 
 import logging
+import math
 import os
 import re
 
@@ -31,13 +32,209 @@ from libtbx.langchain.knowledge.yaml_loader import (
     get_workflow_steps,
     get_workflow_targets,
     get_metric_threshold,
+    get_all_programs,
     get_program,
+    load_workflows,
 )
 
 # Import program registry for program info
 from libtbx.langchain.agent.program_registry import ProgramRegistry
 from libtbx.langchain.agent.raw_advice_scanner import (
     without_file_names)
+
+# The steps at which a session with nothing but STOP to offer has
+# reached the end of its workflow.  At any other step it is stuck.
+END_STEPS = ("complete", "validate")
+
+
+# Used when shared.twinning_threshold is missing from workflows.yaml
+_DEFAULT_TWINNING_THRESHOLD = 0.20
+
+
+def _finite_number(value):
+    """A value as a float, if it is a finite number or the text of one.
+
+    Parameters
+    ----------
+    value : object
+        A measurement as an analysis or a history entry gives it.
+
+    Returns
+    -------
+    float or None
+        None for what is no finite number, also for True and False,
+        which are no measurements.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if math.isnan(value) or math.isinf(value):
+        return None
+    return value
+
+
+def _says_yes(value):
+    """A flag of an analysis as a bool.
+
+    Parameters
+    ----------
+    value : object
+        The flag: a bool, or text.
+
+    Returns
+    -------
+    bool
+        As text, only "true", "yes" and "1" are yes ("False" is not).
+    """
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return bool(value)
+
+
+def twinning_threshold():
+    """The twin fraction above which data are taken as twinned
+    (shared.twinning_threshold in workflows.yaml).
+
+    Returns
+    -------
+    float
+        The threshold; a default if workflows.yaml gives none.
+    """
+    try:
+        value = _finite_number((load_workflows() or {}).get(
+            "shared", {}).get("twinning_threshold"))
+        if value is not None:
+            return value
+    except Exception:
+        pass
+    return _DEFAULT_TWINNING_THRESHOLD
+
+
+def twin_assessment(analysis):
+    """What one analysis of a data file says about twinning.
+
+    Returns None if the analysis says nothing about it (no twin
+    fraction and no "no twinning suspected"), so that an earlier
+    assessment stands.  Otherwise a dict:
+
+      has_twinning   the twin fraction is above twinning_threshold() and
+                     the analysis does not conclude "no twinning
+                     suspected"
+      twin_law       the operator, only if has_twinning (else None)
+      twin_fraction  the fraction as a float, or None
+
+    A fraction that is no finite number (text that is none, NaN,
+    infinity, True) is no fraction.
+
+    This is the one place where the agent decides, without being asked,
+    that a twin law applies.  _analyze_history (workflow_state.py) uses
+    it for each successful entry of the history, the latest one that
+    assesses twinning deciding, and build_context uses it for the
+    current analysis, which decides before the history unless it is
+    the analysis of a failed run (log_is_of_a_failed_run).  A twin law
+    that the user or the language model names is not handled here.
+
+    Parameters
+    ----------
+    analysis : dict or None
+        The analysis of one log (twin_fraction, twin_law,
+        no_twinning_suspected).
+
+    Returns
+    -------
+    dict or None
+        The assessment as described above, or None.
+    """
+    if not isinstance(analysis, dict):
+        return None
+    fraction = _finite_number(analysis.get("twin_fraction"))
+    negative = _says_yes(analysis.get("no_twinning_suspected"))
+    if fraction is None and not negative:
+        return None
+    twinned = (fraction is not None and fraction > twinning_threshold()
+               and not negative)
+    law = analysis.get("twin_law") if twinned else None
+    return {
+        "has_twinning": twinned,
+        "twin_law": law or None,
+        "twin_fraction": fraction,
+    }
+
+
+def known_program(name):
+    """The name under which the agent knows the program `name` (a key
+    of programs.yaml), or None.
+
+    A name is read without regard to case and outer blanks.  It is
+    a key as it stands, or a key once "phenix." is put before it:
+    "xtriage" and " Phenix.Xtriage " are phenix.xtriage.  (A prefix
+    is added, never taken off.)  Anything else is no program the
+    agent knows:
+    what an entry holds where the program is not known ("unknown",
+    "N/A"), a command line, a value that is no text.
+
+    Parameters
+    ----------
+    name : object
+        What a history entry, the client or the log parser gives as
+        the name of a program.
+
+    Returns
+    -------
+    str or None
+        The key of programs.yaml, or None.
+    """
+    if not isinstance(name, str):
+        return None
+    name = name.strip().lower()
+    known = get_all_programs()
+    for candidate in (name, "phenix." + name):
+        if candidate in known:
+            return candidate
+    return None
+
+
+def log_is_of_a_failed_run(history_info, session_info):
+    """True if the current analysis is known to be of the log of the
+    history's last entry, and that run failed.
+
+    The log a request carries is the log of the previous cycle.  It
+    is known to be the last entry's if the client says so: the
+    client names the program of the log (log_program in
+    session_info) only when the history and the log file's name
+    agree, and that program is the entry's.  The two names are
+    compared as names of programs the agent knows (known_program):
+    the entry and the client can write one program in two ways
+    ("xtriage", "phenix.xtriage"), as the history reader accepts
+    both for a run.  A log that the client does not name, that it
+    names as another program's, or whose name or the entry's is no
+    known program ("unknown") is not put aside.  The name that the
+    log parser gives an analysis is not read: it says what kind of
+    log it is, not which run's.
+
+    What the partial log of a failed run says is not a result:
+    build_context does not take a twinning assessment from it.
+
+    Parameters
+    ----------
+    history_info : dict or None
+        The analyzed history (its "last_run").
+    session_info : dict or None
+        The session information (its "log_program").
+
+    Returns
+    -------
+    bool
+    """
+    last = (history_info or {}).get("last_run")
+    if not isinstance(last, dict) or not last.get("failed"):
+        return False
+    ran = known_program(last.get("program"))
+    return ran is not None and known_program(
+        (session_info or {}).get("log_program")) == ran
 
 
 def _mr_done(context):
@@ -52,6 +249,136 @@ def _mr_done(context):
         return False
     return bool(context.get("mr_done") or context.get("phaser_done")
                 or context.get("picard_done"))
+
+
+def program_ran(context, done_flag):
+    """True when the done flag says that the program ran.
+
+    build_context also sets the done flag of a program the user skips
+    (skip_programs), and of an analysis of the data that was tried and
+    that the client ignored, so that the workflow moves on past its
+    step, and lists such a flag in context["done_by_skip"].  A flag
+    set that way is not evidence of what the program would have
+    produced (phases from autosol, an analysis of the data).
+
+    Parameters
+    ----------
+    context : dict or None
+        The workflow context (build_context).
+    done_flag : str
+        The name of a done flag ("autosol_done").
+
+    Returns
+    -------
+    bool
+        True if the flag is set and is not in context["done_by_skip"].
+    """
+    if not context:
+        return False
+    return bool(context.get(done_flag)) and done_flag not in (
+        context.get("done_by_skip") or ())
+
+
+def phases_exist(context):
+    """True when the session has experimental phases to build from.
+
+    Autosol that ran gives them (program_ran).  A skipped autosol gives
+    them only where the user also supplied a phased data file or a
+    file of map coefficients (one of that category, or one that only
+    its name tells: other_map_coeffs): "skip autosol" with such a
+    file says that the phases are there already.
+    The file alone, with no skip of autosol, is not read that way.
+
+    Where the data files are not on this disk, or cannot be read
+    there, a file with phases is known by its name only.  A session
+    that would otherwise have
+    nothing to run is then given the older reading of the skip, that
+    the phases are in the data: in that reading the skip is not
+    listed in context["done_by_skip"] (build_context,
+    read_as_before), and autosol counts as a program that ran.
+
+    Parameters
+    ----------
+    context : dict
+        The workflow context that build_context made.
+
+    Returns
+    -------
+    bool
+    """
+    if not context:
+        return False
+    if program_ran(context, "autosol_done"):
+        return True
+    skipped = "autosol_done" in (context.get("done_by_skip") or ())
+    return bool(skipped and (context.get("has_phased_data_mtz")
+                             or context.get("has_map_coeffs_mtz")
+                             or context.get("has_other_map_coeffs")))
+
+
+def other_map_coeffs(files, available_files):
+    """The MTZ files of a session that are named as map coefficients
+    and are in no category (start_map_coeffs.mtz: the name rules keep
+    such a file out of the data files, and the categories of map
+    coefficients are for the files of known programs).
+
+    Parameters
+    ----------
+    files : dict
+        The categorized files of the session.
+    available_files : list of str or None
+        All the files of the session.
+
+    Returns
+    -------
+    list of str
+    """
+    known = set()
+    for paths in (files or {}).values():
+        if not isinstance(paths, (list, tuple)):
+            continue
+        # (an entry may hold notes instead of names: ignored_formats)
+        for path in paths:
+            if isinstance(path, str):
+                known.add(path)
+    found = []
+    for path in available_files or []:
+        name = os.path.basename(str(path)).lower()
+        if (name.endswith(".mtz") and "map_coeffs" in name
+                and path not in known):
+            found.append(path)
+    return found
+
+
+def data_content_is_known(files):
+    """True when every data MTZ file of a session was read.
+
+    Then a file with phases is known by its content.  A file that is
+    not on this disk, or cannot be read there
+    (workflow_state._mtz_facts gives None), may hold phases under
+    any name.
+
+    Parameters
+    ----------
+    files : dict
+        The categorized files of the session.
+
+    Returns
+    -------
+    bool
+        False with no data MTZ file.
+    """
+    try:
+        from libtbx.langchain.agent import workflow_state
+    except ImportError:
+        from agent import workflow_state
+    data = (files or {}).get("data_mtz") or []
+    if not data:
+        return False
+    for path in data:
+        if workflow_state._mtz_facts(path) is None:
+            return False
+    return True
 
 
 class WorkflowEngine:
@@ -71,7 +398,8 @@ class WorkflowEngine:
     # =========================================================================
 
     def build_context(self, files, history_info, analysis=None, directives=None,
-                      session_info=None, files_local=True):
+                      session_info=None, files_local=True,
+                      read_as_before=False, available_files=None):
         """
         Build a context dict from files, history, and analysis.
 
@@ -82,6 +410,22 @@ class WorkflowEngine:
             history_info: Analyzed history dict
             analysis: Current log analysis dict
             directives: Optional user directives dict
+            available_files: All the files of the session, or None:
+                read for map coefficients that are in no category
+                (other_map_coeffs).
+            read_as_before: True gives the older reading of a skip: a
+                program the user skips counts as one that ran (its
+                done flag is not listed in context["done_by_skip"]).
+                Not for a skipped autosol where the data files are on
+                this disk and were read (data_content_is_known):
+                whether they hold phases is then known.
+                A ligand that came with an input model
+                (input_has_ligand) then counts as a ligand fitted in
+                this session (has_ligand_fit).
+                (workflow_state._or_read_as_before says when it is
+                asked for: where a session has nothing of its own
+                left to run, or AutoSol is skipped and a program
+                that the user names is left out.)
 
         Returns:
             dict: Context for condition evaluation
@@ -106,11 +450,27 @@ class WorkflowEngine:
             "ligandfit" in _d_explicit
         )
 
+        # Twinning: the current analysis decides if it assesses
+        # twinning; otherwise what the history holds stands.  The
+        # analysis of the log of a failed run decides nothing, as that
+        # run's entry in the history decides nothing.
+        twinning = None
+        if not log_is_of_a_failed_run(history_info, session_info):
+            twinning = twin_assessment(analysis)
+        if twinning is None:
+            twinning = {
+                "has_twinning": bool(history_info.get("has_twinning")),
+                "twin_law": history_info.get("twin_law"),
+                "twin_fraction": history_info.get("twin_fraction"),
+            }
+
         context = {
             # File availability - using semantic categories
             "has_data_mtz": bool(files.get("data_mtz")),
             "has_phased_data_mtz": bool(files.get("phased_data_mtz")),
             "has_map_coeffs_mtz": bool(files.get("map_coeffs_mtz")),
+            "has_other_map_coeffs": bool(
+                other_map_coeffs(files, available_files)),
             "has_sequence": bool(files.get("sequence")),
             # SEMANTIC: 'model' = positioned models (phaser_output, refined, docked)
             # SEMANTIC: 'search_model' = templates NOT yet positioned (predicted, pdb_template)
@@ -213,9 +573,11 @@ class WorkflowEngine:
             "has_anomalous": self._get_bool(analysis, history_info, "has_anomalous"),
             "strong_anomalous": self._get_bool(analysis, history_info, "strong_anomalous"),
             "anomalous_measurability": self._get_metric(analysis, history_info, "anomalous_measurability", "anomalous_measurability"),
-            "has_twinning": self._get_bool(analysis, history_info, "has_twinning"),
-            "twin_law": self._get_metric(analysis, history_info, "twin_law", "twin_law"),
-            "twin_fraction": self._get_metric(analysis, history_info, "twin_fraction", "twin_fraction"),
+            # Twinning: one decision (twin_assessment), from the current
+            # analysis if it assesses twinning, else from the history
+            "has_twinning": twinning["has_twinning"],
+            "twin_law": twinning["twin_law"],
+            "twin_fraction": twinning["twin_fraction"],
             "anomalous_resolution": self._get_metric(analysis, history_info, "anomalous_resolution", "anomalous_resolution"),
             "has_ncs": self._get_bool(analysis, history_info, "has_ncs"),
 
@@ -237,7 +599,16 @@ class WorkflowEngine:
 
             # Filled in below once has_placed_model and cell_mismatch are known.
             "placement_uncertain": False,
+            # Done flags that a skip set, not the history (program_ran)
+            "done_by_skip": [],
+            # Those of them set for an analysis of the data that was
+            # tried and that the client ignored (_passed_not_completed)
+            "passed_not_completed": [],
         }
+        if read_as_before and (session_info or {}).get("input_has_ligand"):
+            # The older reading: a ligand that came with an input
+            # model counted as a ligand fitted in this session
+            context["has_ligand_fit"] = True
 
         # =====================================================================
         # Auto-include done flags from program_registration.
@@ -258,12 +629,6 @@ class WorkflowEngine:
         for flag_name in set(get_program_done_flag_map().values()):
             if flag_name not in context:
                 context[flag_name] = history_info.get(flag_name, False)
-
-        # Derive has_twinning from twin_fraction if not explicitly set
-        if not context["has_twinning"] and context.get("twin_fraction"):
-            # Twinning threshold is 0.20 (from workflows.yaml)
-            if context["twin_fraction"] > 0.20:
-                context["has_twinning"] = True
 
         # Derive strong_anomalous from measurability if not explicitly set
         if not context["strong_anomalous"] and context.get("anomalous_measurability"):
@@ -332,9 +697,28 @@ class WorkflowEngine:
                     done_flag = program_to_done_flag.get(prog)
                     if done_flag and not context.get(done_flag):
                         context[done_flag] = True
+                        if (not read_as_before
+                                or (done_flag == "autosol_done"
+                                    and files_local
+                                    and data_content_is_known(files))):
+                            context["done_by_skip"].append(done_flag)
         else:
             context["use_mr_sad"] = False
             context["wants_validation_only"] = False
+
+        # An analysis of the data that the client ignored (its status
+        # IGNORED; workflow_state._analyze_history) is passed like one
+        # that the user skips: the same command, offered again, would
+        # be ignored again.  Where the user skips it as well, the
+        # skip has set the flag already; the analysis was passed all
+        # the same, and a stop after it holds (_apply_directives).
+        for done_flag in sorted(
+                history_info.get("analysis_not_completed") or ()):
+            if not context.get(done_flag):
+                context[done_flag] = True
+                context["done_by_skip"].append(done_flag)
+            if done_flag in context["done_by_skip"]:
+                context["passed_not_completed"].append(done_flag)
 
         # v115.09 Fix 4: MR-SAD with model but no search_model.
         # The model is likely a search model that the categorizer
@@ -1138,18 +1522,22 @@ class WorkflowEngine:
         # has done work, we are demonstrably past the analyze step.
         # Done flags reflect history; file-presence flags reflect on-disk
         # evidence (covers session resumption where history was lost).
+        # A skipped program has not run (program_ran), so only a skip
+        # of xtriage itself passes the analysis.
         past_analysis = (
             context.get("xtriage_done") or
             # Downstream programs whose completion proves analysis is past
-            context.get("refine_done", False) or
-            _mr_done(context) or
-            context.get("autobuild_done", False) or
-            context.get("autosol_done", False) or
+            program_ran(context, "refine_done") or
+            context.get("mr_done") or
+            program_ran(context, "phaser_done") or
+            program_ran(context, "picard_done") or
+            program_ran(context, "autobuild_done") or
+            program_ran(context, "autosol_done") or
             context.get("autosol_attempted", False) or
-            context.get("ligandfit_done", False) or
-            context.get("rsr_done", False) or
-            context.get("dock_done", False) or
-            context.get("predict_done", False) or
+            program_ran(context, "ligandfit_done") or
+            program_ran(context, "rsr_done") or
+            program_ran(context, "dock_done") or
+            program_ran(context, "predict_done") or
             context.get("predict_full_done", False) or
             # File-presence fallback: a positioned model on disk proves
             # placement happened (covers session resumption)
@@ -1187,7 +1575,9 @@ class WorkflowEngine:
                     "Model processed, need phaser")
 
         # Step 2c: After autosol, need autobuild
-        if context.get("autosol_done") and not context.get("autobuild_done") and not context.get("has_refined_model"):
+        if (phases_exist(context)
+                and not context.get("autobuild_done")
+                and not context.get("has_refined_model")):
             return self._make_step_result(steps, "build_from_phases",
                 "Experimental phasing complete, need autobuild")
 
@@ -1361,15 +1751,15 @@ class WorkflowEngine:
         # and has_optimized_full_map as file-presence fallback for session resumption.
         past_analysis = (
             context.get("mtriage_done") or
-            context.get("resolve_cryo_em_done", False) or
-            context.get("map_sharpening_done", False) or
-            context.get("map_symmetry_done", False) or
-            context.get("dock_done", False) or
-            context.get("rsr_done", False) or
-            context.get("map_to_model_done", False) or
-            context.get("autobuild_done", False) or
-            context.get("refine_done", False) or
-            context.get("predict_done", False) or
+            program_ran(context, "resolve_cryo_em_done") or
+            program_ran(context, "map_sharpening_done") or
+            program_ran(context, "map_symmetry_done") or
+            program_ran(context, "dock_done") or
+            program_ran(context, "rsr_done") or
+            program_ran(context, "map_to_model_done") or
+            program_ran(context, "autobuild_done") or
+            program_ran(context, "refine_done") or
+            program_ran(context, "predict_done") or
             # File-presence fallback: if an optimized map exists,
             # some analysis/processing program must have run
             context.get("has_optimized_full_map", False)
@@ -2082,6 +2472,20 @@ class WorkflowEngine:
                 elif self._is_program_already_done(after_program, context):
                     after_program_done = True
 
+            # An analysis of the data that the client ignored was
+            # passed (build_context), and is not offered again: the
+            # same command would be ignored again.  A stop after it
+            # is then handled as after a run that worked, which is
+            # what such an entry counted as before: it holds, unless
+            # the metrics are poor (below).
+            _passed = bool(
+                after_program_done and
+                self._passed_not_completed(after_program, context))
+            if _passed:
+                modifications.append(
+                    "%s was ignored by the client and is not offered "
+                    "again" % after_program)
+
             if after_program_done:
                 # Quality override: don't declare done when metrics
                 # clearly indicate the result is bad.  The program
@@ -2135,7 +2539,9 @@ class WorkflowEngine:
                 # entries; it defaults to an empty set for callers
                 # that don't pass real history (e.g. the test
                 # entry points at the bottom of this file).
-                if after_program_done and context:
+                # (An analysis that was passed is not among them,
+                # and is not to be tried again.)
+                if after_program_done and context and not _passed:
                     _succeeded = context.get(
                         "successful_programs") or set()
                     if after_program not in _succeeded:
@@ -2262,6 +2668,7 @@ class WorkflowEngine:
                             "after_program %s completed)"
                             % (non_stop, after_program))
                     result[:] = ["STOP"]
+                    self._stop_asked_for_holds = True
                     modifications.append(
                         "Set valid_programs=[STOP] "
                         "(user-explicit stop after %s)"
@@ -2275,7 +2682,10 @@ class WorkflowEngine:
                         "(plan progression hint, no user stop) "
                         "— leaving valid_programs intact"
                         % after_program)
-            else:
+            elif not _passed:
+                # (Not for an analysis that the client ignored: where
+                # poor metrics let the session go on, it goes on
+                # without that analysis, which is not offered again.)
                 # after_program not yet run - add it to valid programs
                 should_add = self._check_program_prerequisites(after_program, context, step_name)
 
@@ -2288,6 +2698,7 @@ class WorkflowEngine:
                     else:
                         # Not in list - add at front
                         result.insert(0, after_program)
+                        self._added_by_directive = after_program
                         modifications.append("Added %s (after_program directive)" % after_program)
                 else:
                     modifications.append("Skipped adding %s (prerequisites not met)" % after_program)
@@ -2455,6 +2866,27 @@ class WorkflowEngine:
                   % (result, modifications))
 
         return result
+
+    def _passed_not_completed(self, program, context):
+        """True if the program is an analysis of the data that was
+        tried, was ignored by the client, and whose step
+        build_context passed.
+
+        Parameters
+        ----------
+        program : str
+            A program name, as a directive gives it.
+        context : dict
+            The workflow context (build_context).
+
+        Returns
+        -------
+        bool
+        """
+        tracking = (get_program(program) or {}).get("done_tracking") or {}
+        flag = tracking.get("flag")
+        return bool(flag) and flag in (
+            (context or {}).get("passed_not_completed") or ())
 
     def _is_program_already_done(self, program, context):
         """Check if a program has already been completed.
@@ -3189,7 +3621,8 @@ class WorkflowEngine:
 
     def get_workflow_state(self, experiment_type, files, history_info, analysis=None,
                            directives=None, maximum_automation=True, session_info=None,
-                           files_local=True):
+                           files_local=True, read_as_before=False,
+                           available_files=None):
         """
         Get complete workflow state (compatible with workflow_state.py output).
 
@@ -3203,12 +3636,18 @@ class WorkflowEngine:
             session_info: Optional session state dict; used for client-supplied
                           data that the server cannot read directly (e.g.
                           unplaced_model_cell — CRYST1 from the client-side PDB)
+            read_as_before: True reads a skipped program as one that
+                          ran (build_context)
+            available_files: All the files of the session
+                          (build_context)
 
         Returns:
             dict: Workflow state compatible with existing code
         """
         context = self.build_context(files, history_info, analysis, directives,
-                                     session_info, files_local=files_local)
+                                     session_info, files_local=files_local,
+                                     read_as_before=read_as_before,
+                                     available_files=available_files)
 
         # Add automation_path to context for program filtering
         context["automation_path"] = "automated" if maximum_automation else "stepwise"
@@ -3238,6 +3677,9 @@ class WorkflowEngine:
                      context.get("has_sequence"),
                      context.get("has_predicted_model")))
 
+        # (set by _apply_directives, for the state below)
+        self._stop_asked_for_holds = False
+        self._added_by_directive = None
         valid_programs = self.get_valid_programs(experiment_type, step_info, context, directives)
 
         # Get priority_when info for each valid program
@@ -3259,7 +3701,7 @@ class WorkflowEngine:
             reason += " (CC: %.3f)" % context["map_cc"]
 
         # Check for stuck state (no programs available except STOP)
-        if valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
+        if valid_programs == ["STOP"] and step_name not in END_STEPS:
             reason = "STUCK: " + reason
             if experiment_type == "xray":
                 reason += " - Upload a sequence (.fa) for AlphaFold or a model (.pdb) for MR"
@@ -3307,13 +3749,15 @@ class WorkflowEngine:
         # and confusing the LLM.  Filtering here is cleaner and mirrors the
         # session_blocked filtering above.
         # Exemptions: cryoem (different pipeline), has_placed_model_from_history
-        # (refine_done etc. mean a map exists), autosol_done, phaser_done.
+        # (refine_done etc. mean a map exists), phaser_done, and phases
+        # that exist (phases_exist: autosol ran, or is skipped with a
+        # phased data file).
         if (experiment_type == "xray" and
                 "phenix.autobuild" in valid_programs):
             _ab_ctx = context  # already built above
             _phasing_satisfied = (
                 _ab_ctx.get("phaser_done") or
-                _ab_ctx.get("autosol_done") or
+                phases_exist(_ab_ctx) or
                 _ab_ctx.get("has_placed_model_from_history")
             )
             if not _phasing_satisfied:
@@ -3348,6 +3792,12 @@ class WorkflowEngine:
             "valid_programs": valid_programs,
             "program_priorities": program_priorities,  # NEW: priority_when triggers
             "forced_program": forced_program,  # NEW: from after_program directive
+            # The stop that the user asked for holds: the program of
+            # the stop has run and nothing but STOP is offered
+            "stop_asked_for_holds": self._stop_asked_for_holds,
+            # The program that only the directive put on the list
+            # (the step did not offer it), or None
+            "added_by_directive": self._added_by_directive,
             "reason": reason,
             "conditions": {},
             "step_info": step_info,

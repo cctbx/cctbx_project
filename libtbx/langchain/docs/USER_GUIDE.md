@@ -1819,6 +1819,11 @@ Skip autobuild - I want to build the model manually.
   phase detection. Without this, skipping a phase-gating program (like xtriage
   which gates the "analyze" phase) would deadlock the workflow — the phase
   would only offer the skipped program, leaving no valid programs.
+  A skipped program is passed, but it is not taken to have run: skipping
+  phenix.autosol gives phases only if a data file with phases was supplied.
+  Where a session would then have nothing left to run, the skip is read as
+  in earlier versions (the program counts as run), so that the session
+  goes on.
 
 ### Example 5: MR-SAD Workflow
 
