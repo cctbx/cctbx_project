@@ -41,14 +41,16 @@ from libtbx.langchain.agent.transport import (
 TRANSPORT_AVAILABLE = True
 
 # Stands where the middle of a history command was cut out
-# (history_command_for_transport).  One word, with no "=", digit or
-# file name, so that no reader of the command takes it for an argument.
-COMMAND_CUT_MARKER = " [...cut...] "
+# (history_command_for_transport).  One word, with no "=", digit, dot
+# or path separator, so that no reader of the command takes it for an
+# argument or a file.
+COMMAND_CUT_MARKER = " [cut] "
+# One argument of a command: text in quotes may hold blanks.
+_COMMAND_ARGUMENT = re.compile(r"""(?:\\.|"[^"]*"|'[^']*'|\S)+""")
 
 # Silence unused import warnings - these are used conditionally
 assert sanitize_request is not None
 assert sanitize_response is not None
-assert get_transport_config is not None
 
 # v119.H1: central per-provider default models.  All four _call_*_llm
 # functions below resolve their model defaults via this helper rather
@@ -254,14 +256,14 @@ def build_session_state(session_info, session_resolution=None):
 
 def _history_command_max_length():
     """The length knowledge/transport.yaml allows for the command of a
-    history entry (fields: request: history: item_fields: command), or
-    None where the configuration gives none."""
-    settings = get_transport_config() or {}
-    for key in ('fields', 'request', 'history', 'item_fields', 'command'):
-        settings = settings.get(key)
-        if not isinstance(settings, dict):
-            return None
-    return settings.get('max_length')
+    history entry (request, history.command), or None where the
+    configuration gives none."""
+    # (imported here: a test replaces the transport module with a
+    # stand-in that has a fixed list of names)
+    from libtbx.langchain.agent.transport import get_field_settings
+    return get_field_settings(
+        get_transport_config() or {}, 'request',
+        'history.command').get('max_length')
 
 
 def history_command_for_transport(command):
@@ -277,27 +279,39 @@ def history_command_for_transport(command):
     only lost them.
 
     Only whole arguments are kept: a part of a file name or of
-    name=value could be read as another argument.  The result is never
-    longer than the limit.
+    name=value could be read as another argument.  An argument in
+    quotes that holds blanks is one argument.  The result is never
+    longer than the limit; with a limit too short for the marker it
+    is empty.
+
+    Parameters
+    ----------
+    command : str or None
+        The command of an earlier cycle.
+
+    Returns
+    -------
+    str
+        The text to send.
     """
     text = sanitize_string(command)
     max_len = _history_command_max_length()
-    if not max_len or len(text) <= max_len:
+    if max_len is None or len(text) <= max_len:
+        return text
+    text = text.strip()
+    if len(text) <= max_len:
         return text
     budget = max_len - len(COMMAND_CUT_MARKER)
     if budget <= 0:
-        return text[:max_len]
+        return ""
     head_len = budget // 2
     tail_start = len(text) - (budget - head_len)
-    head = text[:head_len]
-    if not (head[-1:].isspace() or text[head_len].isspace()):
-        # the last word of the head is a part of an argument
-        head = re.sub(r"\S+$", "", head)
-    tail = text[tail_start:]
-    if not (tail[:1].isspace() or text[tail_start - 1].isspace()):
-        # the first word of the tail is a part of an argument
-        tail = re.sub(r"^\S+", "", tail)
-    return (head.rstrip() + COMMAND_CUT_MARKER + tail.lstrip()).strip()
+    spans = [found.span() for found in _COMMAND_ARGUMENT.finditer(text)]
+    head_end = max([end for start, end in spans if end <= head_len] + [0])
+    tail_begin = min([start for start, end in spans
+                      if start >= tail_start] + [len(text)])
+    return (text[:head_end] + COMMAND_CUT_MARKER
+            + text[tail_begin:]).strip()
 
 
 def build_request_v2(

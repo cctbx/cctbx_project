@@ -135,21 +135,22 @@ def test_a_long_command_keeps_its_start_and_its_end():
 
 
 def test_the_marker_cannot_be_read_as_an_argument():
-  """The marker is one word, with no '=', no digit and no file name."""
+  """The marker is one word, with no '=', no digit, no dot (a reader
+  takes a word with a dot for a file) and no path separator."""
   print("Test: the_marker_cannot_be_read_as_an_argument")
   marker = api_client.COMMAND_CUT_MARKER
   assert_equal(len(marker.split()), 1)
   assert_true(marker.startswith(" ") and marker.endswith(" "))
-  assert_true("=" not in marker)
+  assert_true("=" not in marker and "." not in marker)
   assert_true(not any(c.isdigit() for c in marker))
   assert_true("/" not in marker and "\\" not in marker)
   print("  PASSED")
 
 
-def test_the_server_side_sanitizer_leaves_the_sent_command():
+def test_the_transport_sanitizer_leaves_the_sent_command():
   """What the client sends is within the limit the transport layer
   applies afterwards (sanitize_request), so nothing more is cut."""
-  print("Test: the_server_side_sanitizer_leaves_the_sent_command")
+  print("Test: the_transport_sanitizer_leaves_the_sent_command")
   sent = _sent(_predict_command(3 * _limit()))
   again = transport.sanitize_request(
     {"history": [{"command": sent}]})["history"][0]["command"]
@@ -202,6 +203,85 @@ def test_tabs_and_control_characters_are_cleaned_before_the_cut():
   assert_true("\t" not in sent and "\x07" not in sent)
   assert_true(len(sent) <= _limit(), len(sent))
   assert_equal(sent.split()[-1], FLAG)
+  print("  PASSED")
+
+
+def test_an_argument_in_quotes_is_kept_whole_or_left_out():
+  """Paths with a blank are in quotes: each is one argument.  No part
+  of one is sent, wherever the cut falls.  A full run whose quoted
+  file name holds the words of the stop argument is still a full run
+  (a part of that name was read as the argument)."""
+  print("Test: an_argument_in_quotes_is_kept_whole_or_left_out")
+  import shlex
+  marker = api_client.COMMAND_CUT_MARKER.strip()
+  for shift in range(40):
+    paths = ['"/data/My Project Files/run %s/input_%03d.fa"' % (
+      "x" * shift, i) for i in range(60)]
+    command = " ".join(["phenix.predict_and_build"] + paths + [FLAG])
+    assert_true(len(command) > _limit())
+    sent = _sent(command)
+    assert_true(len(sent) <= _limit(), len(sent))
+    original = set(shlex.split(command))
+    words = shlex.split(sent)
+    assert_equal(words[0], "phenix.predict_and_build")
+    assert_equal(words[-1], FLAG)
+    for word in words:
+      if word != marker:
+        assert_true(word in original, "not a whole argument: %r" % word)
+  folders = "segment/" * 150
+  full = ('phenix.predict_and_build input_files.xray_data_file=/data/%s'
+    'first.mtz input_files.seq_file="/data/%sa stop_after_predict=True '
+    'b/input.fa"' % (folders, folders))
+  assert_true(len(full) > _limit())
+  assert_true(not _prediction_alone(full.lower()))
+  assert_true(not _prediction_alone(_sent(full).lower()), _sent(full))
+  print("  PASSED")
+
+
+def test_blanks_at_the_end_do_not_take_the_place_of_the_last_argument():
+  print("Test: blanks_at_the_end_do_not_take_the_place_of_the_last_argument")
+  command = _predict_command(1700)
+  assert_true(len(command) <= _limit())
+  sent = _sent(command + " " * 1200)
+  assert_equal(sent.split()[-1], FLAG)
+  assert_equal(sent, command)
+  print("  PASSED")
+
+
+def test_a_command_of_short_words_stays_within_the_limit():
+  """The marker counts in the length: a command of short words has
+  nothing to spare at the cut."""
+  print("Test: a_command_of_short_words_stays_within_the_limit")
+  for word in ("a", "ab", "abc"):
+    sent = _sent("phenix.refine " + (word + " ") * _limit() + FLAG)
+    assert_true(_limit() - 4 <= len(sent) <= _limit(), len(sent))
+    assert_equal(sent.split()[-1], FLAG)
+  print("  PASSED")
+
+
+def test_the_limit_is_the_one_of_the_configuration():
+  """The cut follows the length the transport configuration gives;
+  with none the command is sent whole; with one too short for the
+  marker nothing is sent (no part of an argument)."""
+  print("Test: the_limit_is_the_one_of_the_configuration")
+  command = _predict_command(400)
+  real = api_client.get_transport_config
+  def configured(settings):
+    return lambda: {"fields": {"request": {"history": {
+      "item_fields": {"command": settings}}}}}
+  try:
+    api_client.get_transport_config = configured({"max_length": 100})
+    sent = _sent(command)
+    assert_true(len(sent) <= 100, len(sent))
+    assert_equal(sent.split()[0], "phenix.predict_and_build")
+    assert_equal(sent.split()[-1], FLAG)
+    api_client.get_transport_config = configured({})
+    assert_equal(_sent(command), command)
+    for short in (0, len(api_client.COMMAND_CUT_MARKER)):
+      api_client.get_transport_config = configured({"max_length": short})
+      assert_equal(_sent(command), "")
+  finally:
+    api_client.get_transport_config = real
   print("  PASSED")
 
 
