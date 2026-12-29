@@ -21,6 +21,7 @@ Entry points:
 
 from __future__ import absolute_import, division, print_function
 
+import bisect
 import logging
 import math
 import os
@@ -202,6 +203,7 @@ def _build_context(data_characteristics=None,
     "wants_mr_sad": False,
     "wants_polder": False,
     "wants_rebuild": False,
+    "no_rebuild": False,
     "wants_validation_only": False,
     "model_is_placed": False,
     "resolution": None,
@@ -478,7 +480,18 @@ def _build_context(data_characteristics=None,
     w in advice_as_given
     for w in _placed_keywords + _REBUILD_KEYWORDS
   )
-  if _mentions_placed and not _mentions_mr:
+  # A request for MR in plain words ("solve by MR", "run phaser")
+  # stands against every word that says the model is placed: these,
+  # a rebuild word, a constraint, the stop program, a preferred
+  # ligand fit (below).  Without it they count as before.
+  # (_mentions_mr misses "Run MR." and "Run MR, then refine".)
+  # So does use_molecular_replacement in the directives: the
+  # language model's own reading of the request, whatever words it
+  # put in the text ("... by: - running molecular replacement").
+  advice_read = without_file_names(_as_read(user_advice)).lower()
+  _asks_mr = (_asks_for_mr(advice_read)
+              or _directives_ask_for_mr(directives))
+  if _mentions_placed and not _mentions_mr and not _asks_mr:
     ctx["model_is_placed"] = True
 
   # Polder override (v115.05): polder ALWAYS implies
@@ -500,12 +513,23 @@ def _build_context(data_characteristics=None,
   # here too.  It asks for no rebuild (_asks_to_rebuild), and when the
   # directives say to skip the rebuild program, the rebuild stage could
   # not be carried out, so no rebuild is wanted.
-  # The model is taken as placed either way, as before.
+  # The model is taken as placed either way, as before, unless the
+  # text asks for MR.
+  # Where a rebuild word is rejected outright (_rejects_rebuild), in
+  # the advice or in a constraint, and none is asked for, the plan
+  # gets no rebuild stage (no_rebuild, _customize_plan).
   _rebuild_skipped = rebuild_program_is_skipped(directives)
+  _rebuild_rejected = False
+  _rebuild_asked = False
   if any(w in advice for w in _REBUILD_KEYWORDS):
-    ctx["model_is_placed"] = True
-    if not _rebuild_skipped and _asks_to_rebuild(advice):
-      ctx["wants_rebuild"] = True
+    if not _asks_mr:
+      ctx["model_is_placed"] = True
+    if _asks_to_rebuild(advice):
+      _rebuild_asked = True
+      if not _rebuild_skipped:
+        ctx["wants_rebuild"] = True
+    elif _rejects_rebuild(advice_read):
+      _rebuild_rejected = True
 
   # Also check directives for placement signals
   d = directives or {}
@@ -517,8 +541,10 @@ def _build_context(data_characteristics=None,
       "refine", "ligandfit", "fit ligand",
       "polder", "validate",
     )):
-      ctx["model_is_placed"] = True
-      break
+      # (polder always means a placed model, as before)
+      if not _asks_mr or "polder" in c_lower:
+        ctx["model_is_placed"] = True
+        break
   # Rebuild intent can also arrive via directives.constraints
   # (e.g. "Improve model by refinement/rebuilding whatever is
   # necessary").  Mirror the advice-based detection above.
@@ -533,10 +559,16 @@ def _build_context(data_characteristics=None,
     c_asks = (without_file_names(c).lower()
               if isinstance(c, str) else "")
     if any(w in c_lower for w in _REBUILD_KEYWORDS):
-      ctx["model_is_placed"] = True
-      if not _rebuild_skipped and _asks_to_rebuild(c_asks):
-        ctx["wants_rebuild"] = True
-        break
+      if not _asks_mr:
+        ctx["model_is_placed"] = True
+      if _asks_to_rebuild(c_asks):
+        _rebuild_asked = True
+        if not _rebuild_skipped:
+          ctx["wants_rebuild"] = True
+      elif _rejects_rebuild(without_file_names(_as_read(c)).lower()):
+        _rebuild_rejected = True
+  ctx["no_rebuild"] = bool(
+    _rebuild_skipped or (_rebuild_rejected and not _rebuild_asked))
   # user_wants_ligandfit → model is placed
   wf = d.get("workflow_preferences", {})
   sc = d.get("stop_conditions", {})
@@ -545,14 +577,16 @@ def _build_context(data_characteristics=None,
   if ("ligandfit" in _after or
       any("ligandfit" in p.lower()
           for p in _prefer)):
-    ctx["model_is_placed"] = True
+    if not _asks_mr:
+      ctx["model_is_placed"] = True
   # after_program is a refinement program
   if _after in (
     "phenix.refine", "phenix.real_space_refine",
     "phenix.ligandfit", "phenix.polder",
     "phenix.molprobity",
   ):
-    ctx["model_is_placed"] = True
+    if not _asks_mr or _after == "phenix.polder":
+      ctx["model_is_placed"] = True
 
   # Polder intent from after_program directive.
   # (The advice-based detection already happened above
@@ -659,6 +693,329 @@ _REBUILD_KEYWORDS = (
 )
 
 
+# The stage of a plan that rebuilds the model
+REBUILD_STAGE = "model_rebuilding"
+MR_PROGRAM = "phenix.phaser"
+
+# The words for molecular replacement.  Each place where the advice
+# has one is read by the words of its own clause (_mr_words_read):
+# rejected, a request for MR in plain words, or only named.  MR
+# words that follow one another are one place ("the Phaser MR
+# solution"), and the start of a file name is none ("PHASER.log",
+# "phaser_1.pdb").
+_ONE_MR_WORD = r"\b(?:molecular\s+replacement|phaser|mr)\b(?!\.\w)"
+_MR_WORD = re.compile(_ONE_MR_WORD + r"(?:\s+" + _ONE_MR_WORD + r")*")
+# A clause ends at a full stop (and not at the dot of phenix.phaser
+# or 0.35), a semicolon, "!", "?" or a line break
+_CLAUSE_END = re.compile(r"[.;!?](?=\s)|\n")
+# A line that ends in one of these words goes on in the next line
+# ("Solve by / MR"): the line break there ends no clause
+_LINE_GOES_ON = re.compile(
+  r"\b(by|with|the|an?|of|to|and|or|for|in|on|using|from|not|no|then"
+  r"|is|was|been|already|run|do|use)([^\S\n]*)\n")
+# A line break before a line that starts with a small letter is a
+# wrapped line too ("Solve using the search model / by molecular
+# replacement"); read in the text as given (_as_read)
+_WRAPPED_LINE = re.compile(r"\n[^\S\n]*(?=[a-z])")
+# Markdown emphasis around a word ("the **MR solution**") is no word
+_EMPHASIS = re.compile(r"[*`]")
+# How far a clause is read before and after an MR word
+_MR_LOOK_BACK = 300
+_MR_LOOK_AHEAD = 50
+
+# "not", "no", "without" up to three words before, in the clause: it
+# is not so ("this is not an MR solution", ", not molecular
+# replacement", "it is unnecessary to run Phaser"; and not "do not
+# just run phaser", which asks for it)
+_NOT_SO = re.compile(
+  r"(?:\b(?:not|no|never|without|unnecessary|needless|pointless)"
+  r"|n['\u2019]t)"
+  r"(?![^\S\n]+(?:just|only|merely|simply)\b)(?:[^\S\n]+\w+){0,3}"
+  r"[^\S\n]+$")
+# No request in plain words: MR that is still to come under a
+# condition ("once the data are scaled, run phaser"), and MR that
+# was run before ("we have already run Phaser", "I have just run
+# Phaser")
+_STILL_TO_COME = re.compile(
+  r"\b(?:once|when|until|unless|after|if|as\s+soon\s+as|whether"
+  r"|assum\w+|check|ensure|verify|confirm|make\s+sure)\b")
+_ALREADY_DONE_BEFORE = re.compile(
+  r"\b(?:have|has|had|already|previously)\s+"
+  r"(?:(?:already|just|now|recently)\s+)?"
+  r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$"
+  r"|\bdid\s+(?:(?:already|just)\s+)?"
+  r"(?:run|do|use|perform|try)\s+(?:the\s+)?$")
+# MR asked for in plain words ("Run phaser again; the model is
+# placed in the wrong cell.").  The verb
+# has the MR word as what it asks for, in one of three forms:
+#   "run phaser", "do a new MR", "use phenix.phaser": the verb, then
+#     at most three words, none of them a preposition that gives the
+#     verb another object ("run refinement with the phaser model",
+#     "use the same cutoff as in the Phaser run")
+#   "solve the structure by MR", "find a solution with phaser"
+#   "use model.pdb as a search model for MR"
+_ASKED_DIRECTLY = re.compile(
+  r"\b(?:run|rerun|do|perform|try|use|carry\s+out|find|get|obtain)\s+"
+  r"(?:(?!(?:with|into|on|of|in|against|from|before|after|since|than"
+  r"|to|like)\b)\w[\w.\-]*\s+){0,3}$")
+_SMALL_WORDS = r"(?:(?:the|an?|new|another)\s+){0,2}$"
+_BY_MR = re.compile(r"\b(?:by|with|using|via|through)\s+" + _SMALL_WORDS)
+_SOLVE_VERB = re.compile(
+  r"\b(?:solve|determine|phase|place|find|get|obtain)\b")
+# ("the same settings as for MR" and "as used for MR" ask for none)
+_FOR_MR = re.compile(
+  r"(?<!\bas\s)(?<!\bused\s)\bfor\s+" + _SMALL_WORDS)
+_USE_VERB = re.compile(r"\buse\b")
+# No request in plain words: MR under a condition, as a fallback or
+# for later ("if R-free stays above 0.40, run Phaser", "run Phaser
+# only if refinement fails", "you may run Phaser later", "only run
+# Phaser as a last resort"), where its
+# need is in doubt ("I do not think it is necessary to run Phaser"),
+# or in a question ("Should I run Phaser again?")
+_REQUEST_IN_DOUBT_BEFORE = re.compile(
+  r"\b(?:may|might|could|necessary|needed|worth|reason\s+to"
+  r"|(?:should|shall|do|can|must)\s+(?:i|we))\b")
+_REQUEST_IN_DOUBT_AFTER = re.compile(
+  r"\b(?:if|unless|when|once|later|afterwards"
+  r"|as\s+a\s+(?:last\s+resort|fall-?back))\b")
+# "Phaser's solution" reads as "Phaser solution"
+_POSSESSIVE = re.compile(r"^['\u2019]s\b")
+# What an MR word names when one of these follows is not MR itself:
+# "use the original Phaser log" asks for no MR ("find an MR
+# solution" does), nor does "determine the space group using the
+# Phaser log", nor "use the Phaser-placed model"
+_NOT_MR_ITSELF_AFTER = re.compile(
+  r"-(?:placed|derived|generated|phased|solved|positioned)\b"
+  r"|\s+(?:solution|model|output|results?|structure|coordinates|logs?"
+  r"|files?|maps?|settings|parameters|statistics|scores?|phases"
+  r"|pdb|mtz|cif)\b")
+# The text says in plain words that the model is placed: no request
+# for MR beside it stands against that ("The model is already
+# placed. Use the same settings as for MR."); "already placed in the
+# wrong cell" says no such thing
+_SAYS_ALREADY_PLACED = re.compile(
+  r"\balready\s+(?:been\s+)?placed\b"
+  r"(?!\s+(?:in\s+(?:the\s+|an?\s+)?)?(?:wrong|incorrect)\w*\b)")
+_FIND_VERB = re.compile(r"\b(?:find|get|obtain)\s")
+_NOT_FOUND_AFTER = re.compile(
+  r"\s+(?:output|results?|logs?|files?|maps?|settings|parameters"
+  r"|statistics|scores?)\b")
+
+MR_REJECTED, MR_NAMED, MR_PLAIN_REQUEST = (
+  "rejected", "named", "plain request")
+
+
+def _clause_ends(text_lower):
+  """Where the clauses of the text end (sorted), for _clause_before."""
+  return [m.end() for m in _CLAUSE_END.finditer(text_lower)]
+
+
+def _clause_before(text_lower, position, ends, reach=_MR_LOOK_BACK):
+  """The words of the clause right before this position, at most
+  reach characters.  ends: _clause_ends(text_lower); found once for a
+  text, so that the time does not grow with the number of places."""
+  i = bisect.bisect_right(ends, position)
+  start = ends[i - 1] if i else 0
+  return text_lower[max(start, position - reach):position]
+
+
+def _clause_after(text_lower, position, reach=_MR_LOOK_AHEAD):
+  """The words of the clause right after this position."""
+  after = text_lower[position:position + reach]
+  end = _CLAUSE_END.search(after)
+  return after[:end.start()] if end else after
+
+
+def _as_read(text):
+  """The text as given (not yet lower case), with its Markdown
+  emphasis made spaces, and then the line break before a line that
+  starts with a small letter: a wrapped line.  For _mr_words_read
+  and _rejects_rebuild, which read by clauses."""
+  return _WRAPPED_LINE.sub(" ", _EMPHASIS.sub(" ", text or ""))
+
+
+def _lines_joined(text_lower):
+  """The text with the line breaks of lines that go on
+  (_LINE_GOES_ON) made spaces.  Every position stays."""
+  return _LINE_GOES_ON.sub(
+    lambda m: m.group(1) + m.group(2) + " ", text_lower)
+
+
+def _mr_words_read(text_lower):
+  """How the lower-case text reads at each place where it has a word
+  for molecular replacement (_MR_WORD), by the words of the clause:
+
+    MR_REJECTED       "do not run MR", ", not molecular replacement",
+                      "this is not an MR solution"
+    MR_PLAIN_REQUEST  "solve by MR", "run phaser"
+    MR_NAMED          any other ("MR with the search model", "refine
+                      the MR solution", "we have already run Phaser",
+                      "Phaser gave a TFZ of 12"): the text is planned
+                      as if the MR words were not read this way
+
+  Args:
+    text_lower: str, lower case.
+
+  Returns:
+    list of str, one for each place, in the order of the text.
+  """
+  text_lower = _lines_joined(text_lower)
+  ends = _clause_ends(text_lower)
+  read = []
+  for m in _MR_WORD.finditer(text_lower):
+    before = _clause_before(text_lower, m.start(), ends)
+    clause_start = m.start() - len(before)
+    if before.endswith("phenix."):
+      before = before[:-len("phenix.")]
+    after = _POSSESSIVE.sub(
+      "", _clause_after(text_lower, m.end()))
+    rest = _clause_after(text_lower, m.end(), reach=_MR_LOOK_BACK)
+    if rejected_at(text_lower, m.start()) or _NOT_SO.search(before):
+      read.append(MR_REJECTED)
+      continue
+
+    def asked(verbs, upto=len(before)):
+      # one of these verbs, before upto in the clause, not rejected
+      return any(
+        not rejected_at(text_lower, clause_start + verb.start())
+        for verb in verbs.finditer(before, 0, upto))
+
+    directly = _ASKED_DIRECTLY.search(before)
+    if directly and _FIND_VERB.match(before, directly.start()):
+      something_else = _NOT_FOUND_AFTER.match(after)
+    else:
+      something_else = _NOT_MR_ITSELF_AFTER.match(after)
+    by_mr = _BY_MR.search(before)
+    for_mr = _FOR_MR.search(before)
+    in_doubt = (
+      _STILL_TO_COME.search(before)
+      or _ALREADY_DONE_BEFORE.search(before)
+      or _REQUEST_IN_DOUBT_BEFORE.search(before)
+      or _REQUEST_IN_DOUBT_AFTER.search(rest)
+      or text_lower[m.end() + len(rest):m.end() + len(rest) + 1] == "?"
+      or rest.rstrip().endswith("?"))
+    if not something_else and not in_doubt and (
+        (directly and asked(_ASKED_DIRECTLY))
+        or (by_mr and asked(_SOLVE_VERB, by_mr.start()))
+        or (for_mr and asked(_USE_VERB, for_mr.start()))):
+      read.append(MR_PLAIN_REQUEST)
+    else:
+      read.append(MR_NAMED)
+  return read
+
+
+def _directives_ask_for_mr(directives):
+  """True if the workflow preferences of the directives have
+  use_molecular_replacement: True (and nothing else: no other value
+  counts), and phenix.phaser is not on their skip list.
+
+  Args:
+    directives: dict or None.
+
+  Returns:
+    bool
+  """
+  preferences = (directives.get("workflow_preferences")
+                 if isinstance(directives, dict) else None)
+  if not isinstance(preferences, dict):
+    return False
+  if preferences.get("use_molecular_replacement") is not True:
+    return False
+  skipped = preferences.get("skip_programs")
+  return not (isinstance(skipped, (list, tuple, set, frozenset))
+              and MR_PROGRAM in skipped)
+
+
+def _asks_for_mr(text_lower, read=None):
+  """True if the lower-case text asks for molecular replacement in
+  plain words: a word for MR that a request verb before it in its
+  clause asks for ("solve by MR", "run phaser"; _ASKED_DIRECTLY and
+  the lines after it), not rejected ("do not run MR"), not under
+  a condition or in a question, and not run before, in a text that
+  does not say the model is already placed.  A word for MR
+  that is only named ("refine the MR solution", "Phaser gave a TFZ
+  of 12") asks for nothing here: the text is read as before.
+
+  Args:
+    text_lower: str, lower case.
+    read: list or None, _mr_words_read(text_lower) if at hand.
+
+  Returns:
+    bool
+  """
+  if any(not rejected_at(text_lower, m.start())
+         for m in _SAYS_ALREADY_PLACED.finditer(text_lower)):
+    return False
+  if read is None:
+    read = _mr_words_read(text_lower)
+  return MR_PLAIN_REQUEST in read
+
+
+# After a rejected rebuild word: the rebuild is allowed under a
+# condition or later ("do not rebuild unless R-free stays high",
+# "do not rebuild now, only after initial refinement"), or the
+# words say what was done ("no model building was done before")
+_REBUILD_ALLOWED_AFTER = re.compile(
+  r"\b(?:unless|until|if|except|when|while|during|after|before|yet|now"
+  r"|first"
+  r"|initially|later|at\s+this\s+(?:stage|point|time)"
+  # only a part of the model is not to be rebuilt ("do not rebuild
+  # the well ordered regions", "do not rebuild chain B")
+  r"|regions?|residues?|chains?|loops?|parts?|domains?|segments?"
+  r"|helix|helices|strands?|sheets?|termin\w+)\b"
+  r"|^\w*\s+(?:was|were|(?:has|had|have)\s+(?:\w+\s+)?been)\b")
+
+
+# A condition before it in the clause: "if R-free is below 0.25, do
+# not rebuild"; or the rejection is itself denied: "do not stop
+# without rebuilding the model" asks for the rebuild
+_REBUILD_ALLOWED_BEFORE = re.compile(
+  r"\b(?:if|unless|when|once|until|while|in\s+case|as\s+long\s+as)\b"
+  r"|(?:\b(?:not|never)\b|n['\u2019]t\b).*\bwithout\s")
+
+
+def _rebuild_mentions(text_lower):
+  """Where the lower-case text has its rebuild words
+  (_REBUILD_KEYWORDS).  Words that overlap ("model rebuilding" holds
+  "rebuild") are one mention.
+
+  Returns:
+    list of [start, end]
+  """
+  mentions = []
+  for start, end in sorted(
+      (m.start(), m.end()) for word in _REBUILD_KEYWORDS
+      for m in re.finditer(re.escape(word), text_lower)):
+    if mentions and start < mentions[-1][1]:
+      mentions[-1][1] = max(mentions[-1][1], end)
+    else:
+      mentions.append([start, end])
+  return mentions
+
+
+def _rejects_rebuild(text_lower):
+  """True if the lower-case text rejects the rebuild outright: it
+  has a rebuild word that the words before it reject, with no
+  condition in the clause ("do not rebuild unless ...", "if ..., do
+  not rebuild") and not as a statement of what was done.
+
+  Args:
+    text_lower: str, lower case.
+
+  Returns:
+    bool
+  """
+  text_lower = _lines_joined(text_lower)
+  ends = _clause_ends(text_lower)
+  return any(
+    rejected_at(text_lower, start)
+    and not _REBUILD_ALLOWED_AFTER.search(
+      _clause_after(text_lower, end, reach=_MR_LOOK_BACK))
+    and not _REBUILD_ALLOWED_BEFORE.search(
+      _clause_before(text_lower, start, ends))
+    for start, end in _rebuild_mentions(text_lower))
+
+
 def _asks_to_rebuild(text_lower):
   """True if the lower-case text has a rebuild word that the words
   right before it do not reject (intent_classifier.rejected_at: "do
@@ -674,16 +1031,9 @@ def _asks_to_rebuild(text_lower):
   Returns:
     bool
   """
-  mentions = []
-  for start, end in sorted(
-      (m.start(), m.end()) for word in _REBUILD_KEYWORDS
-      for m in re.finditer(re.escape(word), text_lower)):
-    if mentions and start < mentions[-1][1]:
-      mentions[-1][1] = max(mentions[-1][1], end)
-    else:
-      mentions.append([start, end])
   return any(
-    not rejected_at(text_lower, start) for start, end in mentions)
+    not rejected_at(text_lower, start)
+    for start, end in _rebuild_mentions(text_lower))
 
 
 def rebuild_program_is_skipped(directives):
@@ -840,6 +1190,9 @@ def _mentions_ligand(text):
 def _customize_plan(plan, context, user_advice):
   """Customize the plan based on context.
 
+  Takes the rebuild stage (REBUILD_STAGE) out where the
+  user rejects the rebuild (context no_rebuild).
+
   Adjusts resolution-dependent thresholds for
   intermediate resolutions not covered by the
   lowres/highres templates.
@@ -849,6 +1202,10 @@ def _customize_plan(plan, context, user_advice):
     context: dict from _build_context.
     user_advice: str.
   """
+  if context.get("no_rebuild"):
+    plan.stages = [
+      s for s in plan.stages if s.id != REBUILD_STAGE]
+
   resolution = context.get("resolution")
   if resolution is None:
     return

@@ -8091,7 +8091,33 @@ entry, a rebuild word that the words right before it reject ("Do not run
 autobuilding", "without rebuilding"; `intent_classifier.rejected_at`) sets
 no `wants_rebuild` either: the text asks for the rebuild only if one of its
 rebuild words is not rejected (`plan_generator._asks_to_rebuild`).  "Do not
-just run autobuild" rejects nothing and asks for the rebuild.  Two
+just run autobuild" rejects nothing and asks for the rebuild.  A rebuild
+rejected outright, with no condition or time in its clause
+(`plan_generator._rejects_rebuild`), or `phenix.autobuild` on the skip
+list, sets `no_rebuild`, and `_customize_plan` takes the
+`model_rebuilding` stage out of whichever plan has it.
+
+**A request for MR and the placed model**: the words that mark the model
+as placed (a rebuild word, a constraint that names refinement, a stop
+after a refinement program, a preferred ligand fit) do not count where
+the advice asks for molecular replacement in plain words: a request verb
+that has the MR word ("molecular replacement", "phaser", "MR") as what it
+asks for ("run phaser", "solve the structure by MR", "use model.pdb as a
+search model for MR"; `plan_generator._asks_for_mr`).  Polder still
+marks the model as placed.  `use_molecular_replacement: True` in the
+workflow preferences of the directives is such a request too
+(`_directives_ask_for_mr`), unless `phenix.phaser` is on the skip
+list.  An MR word is no request in plain words where its
+clause has a condition, a doubt or a question ("if R-free stays above
+0.40, run Phaser", "you may run Phaser later", "should I run Phaser
+again?") or says that MR was run ("we have already run Phaser").  An
+MR word that is only named ("refine the MR solution", "the model came
+from Phaser") or is rejected changes nothing: it asks for no MR and
+marks no model as placed.  Each MR word is read in its own clause
+(`_mr_words_read`).  A request for MR without a request verb
+("Molecular replacement, then refinement.") is not read as a request.
+
+Two
 further fixes make the stage actually run rather than
 being skipped or abandoned: a placement-skip exception preserves the stage when
 the template was explicitly chosen (see ai_agent placement-skip), a command
