@@ -249,9 +249,9 @@ def _classify(heavy, hydrogen, xh_bond, elements, orders, neighbours, names):
 
   kind = None
   if (names is not None and element == 'N' and n_neighbours == 2
-      and names[heavy] == 'N' and names[hydrogen] == 'H'):
+      and names[heavy] == 'N' and names[hydrogen] in ('H', 'D')):
     # backbone N-H of a residue in a chain (N with two neighbours, one an H
-    # named H): the C=O is in the previous residue
+    # named H or D): the C=O is in the previous residue
     kind = 'N-H peptide'
   elif element == 'C':
     if n_neighbours == 4:
@@ -305,7 +305,7 @@ def classify_xh_bonds(elements, bonds, names=None):
     number; None, '', '.' and '?' count as single.
   names : sequence of str, optional
     Atom names, for the backbone rule: an N named 'N' with two neighbours,
-    one an H named 'H', is peptide N-H.
+    one an H named 'H' or 'D', is peptide N-H.
 
   Returns
   -------

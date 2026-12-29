@@ -125,12 +125,13 @@ def test_none_cases():
   assert classify_xh_bonds(['H','H'], [(0,1,s)]) == {0: None}
 
 def test_backbone_name_rule():
-  """An N named N with only CA and an H named H (a residue in a chain) is
+  """An N named N with only CA and an H named H or D (a residue in a chain) is
   peptide N-H; without names, or on a free amine, N-H is tetrahedral."""
   elements, bonds = ['N','C','H'], [(0,1,s),(0,2,s)]
   assert classify_xh_bonds(elements, bonds)[1].kind == NTET
-  rc = classify_xh_bonds(elements, bonds, names=['N','CA','H'])
-  assert rc[1].kind == NPEP, rc
+  for name, element in [('H','H'), ('D','H'), ('D','D')]:
+    rc = classify_xh_bonds(['N','C',element], bonds, names=['N','CA',name])
+    assert rc[1].kind == NPEP, (name, element, rc)
   # a free amine named N (NH2, NH3+) is not a backbone N: all its H alike
   for n_h in (2, 3):
     elements = ['N','C'] + ['H']*n_h
